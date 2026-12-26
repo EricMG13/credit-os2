@@ -561,8 +561,10 @@ class Runner:
             for mid, state, sid in db.execute(
                 "SELECT id, state, session_id FROM messages WHERE state IN (?, ?, ?)", chat.RUNNING
             ).fetchall():
-                if self._valid_turn(db, mid) is not True or (
-                    self._eligible_history(db, sid) is not True
+                current_turn_validity = self._valid_turn(db, mid)
+                inherited_history = turn_prepare.dispatch_inherited(db, mid)
+                if current_turn_validity is not True or (
+                    inherited_history is not False and self._eligible_history(db, sid) is not True
                 ):
                     end = _End("refused", REFUSED_CAUSE, forced_unknown=state != "saved")
                     self._finish_turn(db, mid, end, "", now)
@@ -1650,6 +1652,8 @@ class Runner:
             begun = chat.begin_send(
                 db, live.message_id, live.generation, live.cap, now=self.clock()
             )
+            if begun:
+                turn_prepare.record_dispatch_basis(db, live.message_id, live.inherited_basis)
         if begun:
             live.sent = True
             self.waiters.bump(live.session_id)

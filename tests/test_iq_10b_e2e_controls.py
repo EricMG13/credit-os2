@@ -19,7 +19,7 @@ from test_screens_v2_http import V2
 import react_frontend
 from deploy_workflow.inbox import layout
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import chat, holds, memory
+from deploy_workflow.iq import chat, holds, install, memory, turn_prepare, workbench_schema
 from deploy_workflow.iq.spend import Usage
 from deploy_workflow.storage_core.host_private import open_host_private
 from proof import iq_scripted_runtime as sdk
@@ -143,6 +143,16 @@ class Wave:
     def rows(self, sql, *args):
         with self.deps.store.read() as db:
             return [tuple(row) for row in db.execute(sql, args)]
+
+    def restart_from_snapshot(self):
+        # Preserve the committed state before shutting down the original runner.
+        with closing(sqlite3.connect(":memory:")) as snapshot:
+            with self.deps.store.read() as db:
+                db.backup(snapshot)
+            self.stack.close()
+            with closing(sqlite3.connect(self.accounts / "iq.db")) as db:
+                snapshot.backup(db)
+        self.start()
 
     def retained_neutral(self, table, key, *, pending=False):
         # Seed a retained host-verified view/list. The save API cannot attest a browser display.
@@ -560,7 +570,89 @@ def test_loaded_memory_checks_every_revision_origin(wave, middle_revision):
     assert fresh.session_id != prior.session_id and not fresh.resumed
 
 
-def test_recovery_purges_an_unpinned_followup_with_revoked_sdk_history(wave, monkeypatch):
+@pytest.mark.parametrize(
+    ("case", "inherited", "refused"),
+    [
+        pytest.param("eligible", True, False, id="eligible_history"),
+        pytest.param("revoked", True, True, id="revoked_history"),
+        pytest.param("isolated", False, False, id="isolated_restart"),
+        pytest.param("bound", False, True, id="isolated_selection_revoked"),
+        pytest.param("unavailable", True, True, id="unavailable_history"),
+        pytest.param("queued", False, False, id="queued_isolated_restart"),
+        pytest.param("repeat", True, True, id="repeated_restart"),
+    ],
+)
+def test_dispatched_followup_restart(wave, case, inherited, refused):
+    wave.start("base")
+    sid = wave.session()
+    wave.send(sid, "Basis", topicIds=["id:xp"])
+    complete(wave, sid)
+    prior = wave.clients[0].sessions[-1]
+    if not inherited:
+        wave.grants("xp")
+    fields = {}
+    if case == "bound":
+        wave.flags(writes=True)
+        offer = wave.post("/selections/chooser", {"query": "xq"})
+        choice = wave.post(
+            "/selections/create",
+            CONTEXT
+            | {
+                "sourceRef": offer["chooserRef"],
+                "operationId": offer["operationId"],
+                "memberChoices": [{"issuerId": "xq", "instrumentIds": []}],
+                "subjectIssuerId": "xq",
+            },
+        )
+        fields = {key: choice[key] for key in ("selectionRef", "selectionVersion")} | {
+            "acceptPrivate": True
+        }
+    question = "Followup Dogwood" if inherited else "Explain duration in plain English"
+    wave.scripts[question] = sdk.Script([sdk.TurnStart("t"), sdk.Barrier("restart"), sdk.Idle()])
+    wave.send(sid, question, queued=case == "queued", **fields)
+    until(lambda: "restart" in wave.clients[0]._barriers)
+    mid = complete(wave, sid, "sending")
+    if not inherited:
+        fresh = wave.clients[0].sessions[-1]
+        assert fresh.session_id != prior.session_id and not fresh.resumed
+    assert wave.deps.runner._latest_of(sid).inherited_basis is inherited
+    assert wave.arrivals[-1] == question
+    assert wave.rows("SELECT inherited_history FROM turn_inputs WHERE message_id=?", mid) == [
+        (int(inherited),)
+    ]
+    if case == "unavailable":
+        wave.authority.unlink()
+    elif case in ("revoked", "repeat"):
+        wave.grants("xp")
+    elif case == "bound":
+        wave.grants("xp", "xq")
+
+    wave.restart_from_snapshot()
+    expected = ("failed", "selection_refused") if refused else ("interrupted", None)
+    assert wave.rows("SELECT state, cause FROM messages WHERE id=?", mid) == [expected]
+    assert wave.rows("SELECT body FROM messages WHERE id=?", mid - 1) == [
+        ("" if refused else question,)
+    ]
+    assert wave.rows("SELECT model_prompt FROM turn_inputs WHERE message_id=?", mid) == [
+        ("[purged]" if refused else question,)
+    ]
+    assert wave.rows("SELECT state FROM holds WHERE message_id=?", mid) == [("unknown",)]
+    if case == "queued":
+        assert wave.rows("SELECT state, body FROM queued_messages WHERE message_id=?", mid) == [
+            ("dispatched", question)
+        ]
+    if case == "repeat":
+        messages = wave.call("GET", f"/iq/sessions/{sid}")["messages"]
+        assert messages.count({"id": mid, "state": "refused", "message": "Couldn’t send"}) == 1
+        with wave.deps.store.read() as db:
+            before = install.table_digests(db)
+        wave.deps.runner.recover()
+        with wave.deps.store.read() as db:
+            assert install.table_digests(db) == before
+
+
+@pytest.mark.parametrize("dispatched", [True, False], ids=["legacy", "saved"])
+def test_recovery_purges_an_unrecorded_followup(wave, monkeypatch, dispatched):
     wave.start("base")
     sid = wave.session()
     wave.send(sid, "Basis", topicIds=["id:xp"])
@@ -573,7 +665,10 @@ def test_recovery_purges_an_unpinned_followup_with_revoked_sdk_history(wave, mon
         assert db.execute("SELECT sdk_session_id FROM sessions WHERE id=?", (sid,)).fetchone()[0]
         assert not chat.turn_pins(db, mid)
         generation = chat.acquire_generation(db, mid)
-        assert generation is not None and chat.begin_send(db, mid, generation, 8, now=NOW)
+        assert generation is not None
+        if dispatched:
+            assert chat.begin_send(db, mid, generation, 8, now=NOW)
+        assert turn_prepare.dispatch_inherited(db, mid) is None
     wave.grants("xp")
     wave.start()
     receipt = {"id": mid, "state": "refused", "message": "Couldn’t send"}
@@ -583,7 +678,43 @@ def test_recovery_purges_an_unpinned_followup_with_revoked_sdk_history(wave, mon
     assert wave.rows("SELECT model_prompt FROM turn_inputs WHERE message_id=?", mid) == [
         ("[purged]",)
     ]
-    assert wave.rows("SELECT state FROM holds WHERE message_id=?", mid) == [("unknown",)]
+    assert wave.rows("SELECT state FROM holds WHERE message_id=?", mid) == [
+        ("unknown" if dispatched else "released",)
+    ]
+
+
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
+def test_workbench_upgrades_dispatch_provenance(tmp_path, version):
+    family = workbench_schema.FAMILY
+    prior = install.Family(family.name, version, family.migrations[version - 1].from_ddl)
+    rig = Rig(tmp_path, {})
+    with closing(rig.host):
+        install.ensure(tmp_path, prior)
+        answer = rig.ask("Question retained across upgrade")
+        prompt = turn_prepare.TurnPrompt("Question retained across upgrade", "Retained model input")
+        with rig.store.write() as db:
+            sess = chat.session(db, answer.session_id)
+            prepared = turn_prepare.prepare_turn(db, sess, prompt, include_memory=False)
+            turn_prepare.commit_prepared_in_tx(db, sess.id, answer.id, prepared, now=NOW)
+            assert turn_prepare.dispatch_inherited(db, answer.id) is None
+
+        install.ensure(tmp_path, family)
+        install.ensure(tmp_path, family)
+        with rig.store.write() as db:
+            assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+            sql = "SELECT model_prompt, inherited_history FROM turn_inputs WHERE message_id=?"
+            assert tuple(db.execute(sql, (answer.id,)).fetchone()) == ("Retained model input", None)
+            with pytest.raises(sqlite3.IntegrityError, match="update refused"):
+                turn_prepare.record_dispatch_basis(db, answer.id, False)
+            generation = chat.acquire_generation(db, answer.id)
+            assert generation is not None and chat.begin_send(db, answer.id, generation, 8, now=NOW)
+            with pytest.raises(sqlite3.IntegrityError, match="update refused"):
+                db.execute("UPDATE turn_inputs SET inherited_history=0, model_prompt='Replaced'")
+            turn_prepare.record_dispatch_basis(db, answer.id, False)
+            with pytest.raises(sqlite3.IntegrityError, match="update refused"):
+                turn_prepare.record_dispatch_basis(db, answer.id, True)
+            assert tuple(db.execute(sql, (answer.id,)).fetchone()) == ("Retained model input", 0)
 
 
 @pytest.mark.parametrize("user_title", [False, True])

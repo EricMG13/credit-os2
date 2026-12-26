@@ -241,6 +241,34 @@ def dispatch_prompt(db: sqlite3.Connection, mid: int, question: str, *, isolated
     return prompt
 
 
+def _has_dispatch_basis(db: sqlite3.Connection) -> bool:
+    return (
+        db.execute(
+            "SELECT 1 FROM pragma_table_info('turn_inputs', 'main') WHERE name='inherited_history'"
+        ).fetchone()
+        is not None
+    )
+
+
+def record_dispatch_basis(db: sqlite3.Connection, message_id: int, inherited: bool) -> None:
+    """Record the live basis in the transaction that begins dispatch."""
+    if _has_dispatch_basis(db):
+        db.execute(
+            "UPDATE turn_inputs SET inherited_history=? WHERE message_id=?",
+            (int(inherited), message_id),
+        )
+
+
+def dispatch_inherited(db: sqlite3.Connection, message_id: int) -> bool | None:
+    """Return the dispatch basis, or None for legacy and unrecorded turns."""
+    if not _has_dispatch_basis(db):
+        return None
+    row = db.execute(
+        "SELECT inherited_history FROM turn_inputs WHERE message_id=?", (message_id,)
+    ).fetchone()
+    return bool(row[0]) if row is not None and row[0] is not None else None
+
+
 def preserve_chain_step(
     db: sqlite3.Connection, message_id: int, skill_id: str, step_ref: str, *, now: datetime
 ) -> None:

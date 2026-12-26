@@ -202,11 +202,6 @@ _REFUSAL_GUARD = _TURN_GUARD.replace(
     "AND state = 'refused'", "AND state = 'failed' AND cause = 'selection_refused'"
 )
 _TURN_TABLE = DDL[7].replace("\n);", f"\n, {_TURN_FIELDS});")
-_TURN_MIGRATE = (
-    f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}",
-    "DROP TRIGGER turn_inputs_no_update",
-    _REFUSAL_GUARD,
-)
 _DISPATCH_GUARD = _REFUSAL_GUARD.replace(
     "\nBEGIN",
     """
@@ -228,23 +223,57 @@ AND NOT (
 )
 BEGIN""",
 )
-_REPLACE_TURN_GUARD = ("DROP TRIGGER turn_inputs_no_update", _DISPATCH_GUARD)
+_V4 = (*DDL[:7], _TURN_TABLE, DDL[8], _DISPATCH_GUARD, *DDL[10:])
+_HISTORY_FIELD = (
+    "inherited_history INTEGER CHECK (inherited_history IS NULL OR inherited_history IN (0, 1))"
+)
+_HISTORY_GUARD = _DISPATCH_GUARD.replace(
+    "    OLD.purged_at", "    OLD.inherited_history IS NEW.inherited_history\n    AND OLD.purged_at"
+).replace(
+    "\nBEGIN",
+    """
+AND NOT (
+    OLD.inherited_history IS NULL AND (NEW.inherited_history IS 0 OR NEW.inherited_history IS 1)
+    AND OLD.purged_at IS NULL AND NEW.purged_at IS NULL
+    AND OLD.message_id IS NEW.message_id AND OLD.skill_ids IS NEW.skill_ids
+    AND OLD.chain_step_ref IS NEW.chain_step_ref AND OLD.created_at IS NEW.created_at
+    AND OLD.system_delta_bytes IS NEW.system_delta_bytes AND OLD.input_bytes IS NEW.input_bytes
+    AND OLD.model_prompt IS NEW.model_prompt AND OLD.memory_revs IS NEW.memory_revs
+    AND EXISTS (SELECT 1 FROM messages WHERE id = OLD.message_id
+                AND role = 'assistant' AND state = 'sending')
+)
+BEGIN""",
+)
+_INSTALL_HISTORY = (
+    f"ALTER TABLE turn_inputs ADD COLUMN {_HISTORY_FIELD}",
+    "DROP TRIGGER turn_inputs_no_update",
+    _HISTORY_GUARD,
+)
 FAMILY: Final[install.Family] = install.Family(
     name="iq2workbench",
-    version=4,
-    ddl=(*DDL[:7], _TURN_TABLE, DDL[8], _DISPATCH_GUARD, *DDL[10:]),
+    version=5,
+    ddl=(
+        *DDL[:7],
+        _TURN_TABLE.removesuffix(");") + f", {_HISTORY_FIELD});",
+        DDL[8],
+        _HISTORY_GUARD,
+        *DDL[10:],
+    ),
     migrations=(
-        install.Migration(1, DDL, (*_TURN_MIGRATE[:-1], _DISPATCH_GUARD)),
+        install.Migration(
+            1, DDL, (f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}", *_INSTALL_HISTORY)
+        ),
         install.Migration(
             2,
             (*DDL[:7], _TURN_TABLE, DDL[8], _TURN_GUARD, *DDL[10:]),
-            _REPLACE_TURN_GUARD,
+            _INSTALL_HISTORY,
         ),
         install.Migration(
             3,
             (*DDL[:7], _TURN_TABLE, DDL[8], _REFUSAL_GUARD, *DDL[10:]),
-            _REPLACE_TURN_GUARD,
+            _INSTALL_HISTORY,
         ),
+        install.Migration(4, _V4, _INSTALL_HISTORY),
     ),
 )
 
