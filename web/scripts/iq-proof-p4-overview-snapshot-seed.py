@@ -602,6 +602,7 @@ def main() -> None:
             "folder": run.folder,
             "revisionId": revision_id,
             "runDigest": run.digest,
+            "caseKind": run.case_kind,
         }
         print(json.dumps(data), flush=True)
         # HTTP only. No scheduler or Signal polling loop is needed for this journey.

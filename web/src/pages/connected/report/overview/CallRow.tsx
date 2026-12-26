@@ -378,15 +378,23 @@ const runEvidence = (
 export function TrancheCalls({
   run,
 }: {
-  run: Pick<RowProps["run"], "publicationVerified" | "actionTreatment" | "tranche_proposals">;
+  run: Pick<
+    RowProps["run"],
+    "publicationVerified" | "actionTreatment" | "tranche_proposals" | "trust_strip" | "deal_hold"
+  >;
 }) {
   const proposals = run.tranche_proposals;
-  if (!run.publicationVerified || run.actionTreatment?.["CP-3"] || !proposals?.length) return null;
+  if (!run.publicationVerified || run.actionTreatment?.["CP-3"]) return null;
+  if (!proposals?.length && !(run.trust_strip && run.deal_hold)) return null;
 
   return (
     <div className="grid gap-2 border-t border-border-hairline pt-3">
       <Head trace={runEvidence}>Tranche proposals</Head>
-      <TrancheProposalRows proposals={proposals} />
+      {proposals?.length ? (
+        <TrancheProposalRows proposals={proposals} />
+      ) : (
+        <GapNote>{run.deal_hold}</GapNote>
+      )}
     </div>
   );
 }

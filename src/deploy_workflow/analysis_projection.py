@@ -266,20 +266,29 @@ def project_analysis(inputs: SealedInputs, handoffs: Mapping[str, bytes]) -> dic
         return {"deal_hold": "Deal fields for new-issue runs are not released yet."}
     if inputs.delivery.get("report_sha256"):
         return {}
+    market = inputs.workflow.get("valuation_market")
+    raw = _read_pin(inputs.folder, market)
+    if run.run_type == "primary" and market is not None and raw is None:
+        return {"deal_hold": UNVERIFIED_DEAL}
     result: dict[str, object] = {}
     sources, qa = _trust_sources(inputs, handoffs)
     if trust := projection_trust.trust_projection(inputs.context, handoffs, sources, qa):
         result["trust_strip"] = trust.to_dict()
-    raw = _read_pin(inputs.folder, inputs.workflow.get("valuation_market"))
+    if run.run_type == "primary" and "CP-2" not in handoffs:
+        result["deal_hold"] = "This run has no credit scorecard, so no score or call is given."
+        return result
     if reason := _cp3_reason(handoffs.get("CP-3")):
         if run.run_type == "primary":
             result["deal_hold"] = reason
         return result
-    if raw is None:
-        return result
     proposals = projection_market.valuation_projection(inputs.context, handoffs, raw)
     if proposals is not None:
         result["tranche_proposals"] = [proposal.to_dict() for proposal in proposals]
+    elif run.run_type == "primary" and "trust_strip" in result:
+        result["deal_hold"] = (
+            "The credit scorecard or the market prices for this run are missing or could "
+            "not be used, so no score or call is given."
+        )
     return result
 
 

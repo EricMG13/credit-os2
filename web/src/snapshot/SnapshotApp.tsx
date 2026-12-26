@@ -346,9 +346,13 @@ export function SnapshotApp({
             )}
           </Panel>
         ) : null}
-        {payload.tranche_proposals?.length ? (
+        {payload.tranche_proposals?.length || (payload.trust_strip && payload.deal_hold) ? (
           <Panel title="Tranche proposals">
-            <TrancheProposalRows proposals={payload.tranche_proposals} />
+            {payload.tranche_proposals?.length ? (
+              <TrancheProposalRows proposals={payload.tranche_proposals} />
+            ) : (
+              <p className="text-xs text-pastel-amber-ink">{payload.deal_hold}</p>
+            )}
           </Panel>
         ) : null}
         <RecommendationsStrip
