@@ -29,11 +29,13 @@ from deploy_workflow.iq import (
     forks,
     holds,
     labels,
+    memory,
     outbound,
     queue,
     runtime,
     sdk_config,
     session_locks,
+    turn_prepare,
     workbench_schema,
 )
 from deploy_workflow.iq.chat import REFUSED_CAUSE, Label, Labelled, Pin, Waiters
@@ -48,7 +50,6 @@ from deploy_workflow.iq.runtime import (
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.spend import Hold, Spend, _hold, month_of, usage_of_event
 from deploy_workflow.iq.turn_prepare import TurnTools, framed_opening, turn_binding, turn_tools
-from deploy_workflow.iq.workbench_schema import has_workbench_tables
 from deploy_workflow.model.copilot_adapter import _ABORT_S, _FORCE_S, ToolDef
 from deploy_workflow.model.pricing import money_text
 from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
@@ -266,11 +267,7 @@ def _tool_outcome(last_step: bool, text: str, reply: str | None, early: _End | N
 
 
 def _invalid_basis(valid: bool | None) -> _End | None:
-    if valid is False:
-        return _End("refused", REFUSED_CAUSE, dead=True)
-    if valid is None:
-        return _End("failed", "LibraryUnavailable", dead=True)
-    return None
+    return None if valid is True else _End("refused", REFUSED_CAUSE, dead=True)
 
 
 @dataclass(eq=False)
@@ -561,10 +558,12 @@ class Runner:
         """End unfinished messages at start-up, settle their holds, then sweep orphaned files."""
         with self.store.write() as db:
             now = self.clock()
-            for mid, state in db.execute(
-                "SELECT id, state FROM messages WHERE state IN (?, ?, ?)", chat.RUNNING
+            for mid, state, sid in db.execute(
+                "SELECT id, state, session_id FROM messages WHERE state IN (?, ?, ?)", chat.RUNNING
             ).fetchall():
-                if self._valid_turn(db, mid) is False:
+                if self._valid_turn(db, mid) is not True or (
+                    self._eligible_history(db, sid) is not True
+                ):
                     end = _End("refused", REFUSED_CAUSE, forced_unknown=state != "saved")
                     self._finish_turn(db, mid, end, "", now)
                     if _has_iq_chains(db):
@@ -652,12 +651,29 @@ class Runner:
     def unproven_history(
         self, db: sqlite3.Connection, sess: chat.Session, *, strict: bool = False
     ) -> bool:
-        pins = chat.ancestor_pins(db, sess.id)
         check = self.check_pins if strict else self.filter_pins
-        return check is not None and check(sess.owner_id, pins) != pins
+        pending, checked = {sess.id}, set()
+        while pending:
+            sid = pending.pop()
+            checked.add(sid)
+            pins = chat.ancestor_pins(db, sid)
+            if check is not None and check(sess.owner_id, pins) != pins:
+                return True
+            for refs in turn_prepare.loaded_memory(db, sid):
+                origins = memory.revision_origins(db, sess.owner_id, json.loads(refs))
+                if origins is None:
+                    return True
+                pending.update(origins - checked)
+        return False
 
     def memory_allowed(self, db: sqlite3.Connection, sid: str) -> bool:
         return not self.unproven_history(db, chat.session(db, sid))
+
+    def _eligible_history(self, db: sqlite3.Connection, sid: str) -> bool | None:
+        try:
+            return not self.unproven_history(db, chat.session(db, sid), strict=True)
+        except AuthorityUnavailableError:
+            return None
 
     def _valid_turn(self, db: sqlite3.Connection, mid: int) -> bool | None:
         return True if self.valid_binding is None else self.valid_binding(db, mid)
@@ -665,10 +681,7 @@ class Runner:
     def _live_basis(self, db: sqlite3.Connection, live: _Live) -> bool | None:
         valid = self._valid_turn(db, live.message_id)
         if valid is True and live.inherited_basis:
-            try:
-                return not self.unproven_history(db, chat.session(db, live.session_id), strict=True)
-            except AuthorityUnavailableError:
-                return None
+            return self._eligible_history(db, live.session_id)
         return valid
 
     def _basis_failure(self, live: _Live) -> _End | None:
@@ -708,20 +721,19 @@ class Runner:
                 except (TypeError, ValueError) as error:
                     _LOG.warning("IQ invalid turn tool settings (%s).", type(error).__name__)
                     return _End("failed", "InvalidTurnTools")
-                prompt = str(row["prompt"])
-                if has_workbench_tables(db):
-                    ti = db.execute(
-                        "SELECT model_prompt FROM turn_inputs WHERE message_id = ?", (message_id,)
-                    ).fetchone()
-                    if ti is not None:
-                        prompt = str(ti[0])
                 sess = chat.session(db, row["session_id"])
                 isolated = self.unproven_history(db, sess)
+                prompt = turn_prepare.dispatch_prompt(
+                    db, message_id, str(row["prompt"]), isolated=isolated
+                )
                 sid = None if isolated else row["sdk_session_id"]
                 opening = None if isolated else row["opening"]
-                inherited = not isolated and bool(chat.ancestor_pins(db, sess.id))
+                inherited = not isolated and bool(
+                    chat.ancestor_pins(db, sess.id) or turn_prepare.loaded_memory(db, sess.id)
+                )
                 protected = (
-                    inherited
+                    isolated
+                    or inherited
                     or bool(any(turn_binding(db, message_id)))
                     or any(
                         p.sourceKind in ("issuer", "watchlist", "selection")
@@ -1851,7 +1863,8 @@ class Runner:
         try:
             with self.store.write() as db:
                 was_running = db.execute(
-                    "SELECT stop_requested FROM messages WHERE id = ? AND state IN (?, ?, ?)",
+                    "SELECT stop_requested, state FROM messages "
+                    "WHERE id = ? AND state IN (?, ?, ?)",
                     (message_id, *chat.RUNNING),
                 ).fetchone()
                 now = self.clock()
@@ -1863,8 +1876,13 @@ class Runner:
                         if live and live.message_id == message_id
                         else self._valid_turn(db, message_id)
                     )
-                    if valid is False:
-                        end = replace(end, state="refused", cause=REFUSED_CAUSE)
+                    if valid is not True or end.state == "refused":
+                        end = replace(
+                            end,
+                            state="refused",
+                            cause=REFUSED_CAUSE,
+                            forced_unknown=end.forced_unknown or was_running["state"] != "saved",
+                        )
                 self._finish_turn(db, message_id, end, staged, now)
                 q = "SELECT 1 FROM messages WHERE id = ? AND state = ?"
                 stored_state = "failed" if end.state == "refused" else end.state

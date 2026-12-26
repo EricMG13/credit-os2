@@ -142,13 +142,26 @@ def test_same_save_recovers_pending_binding_after_generation_bump(save_case):
         }
 
 
-def test_admin_can_clear_hidden_desk_default_without_a_token(tmp_path):
+def test_hidden_desk_clear_requires_current_opaque_revision(tmp_path):
     account_files = tmp_path / "accounts"
     account_files.mkdir(mode=0o700)
     lists = watchlists.WatchlistStore(account_files)
     store = _store(tmp_path, lists, _World())
     saved = _hidden_desk(store, lists)
-    before = store.get(1, saved["id"], schema=2)["revision"]
-    reply = _put(store, ADMIN, saved["id"], {"deskDefault": False})
+    screen_id = saved["id"]
+    clear = {"deskDefault": False}
+    for body in (clear, clear | {"expectedSourceRevision": "old-revision"}):
+        with pytest.raises(http_base.Reply) as error:
+            _put(store, ADMIN, screen_id, body)
+        assert error.value.status == 409 and error.value.body["error"] == "revision_conflict"
+        assert store.get(1, screen_id, schema=2)["revision"] == 2
+    token = store.get(1, screen_id, schema=2)["revisionToken"]
+    reply = _put(store, ADMIN, screen_id, clear | {"expectedSourceRevision": token})
     assert reply.status == 200
-    assert reply.body == {"id": saved["id"], "deskDefault": False, "revision": before + 1}
+    assert reply.body == {"id": screen_id, "deskDefault": False, "revision": 3}
+    with store._db() as db:
+        marker = db.execute(
+            "SELECT pending_marker FROM screens WHERE id=?", (screen_id,)
+        ).fetchone()
+        receipt = db.execute("SELECT operation_id FROM save_operations WHERE action='update'")
+        assert [row[0] for row in receipt] == [json.loads(marker[0])["operationId"]]

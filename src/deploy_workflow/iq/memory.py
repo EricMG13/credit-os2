@@ -406,23 +406,42 @@ def select_in_tx(
     visible = _visible(db, owner_id, include_private=session[0] == "private")
     rows = visible.rows
     if session_allowed is not None:
-        created_in = dict(
-            db.execute(
-                "SELECT memory_id, written_in_session FROM memory_revs WHERE owner_id=? AND rev=1",
-                (owner_id,),
-            )
-        )
         rows = tuple(
             row
             for row in rows
-            if all(
-                sid is None or session_allowed(sid)
-                for sid in (created_in[row.id], row.written_in_session)
-            )
+            if (origins := revision_origins(db, owner_id, ((row.id, row.rev),))) is not None
+            and all(session_allowed(sid) for sid in origins)
         )
     rows, block = _bounded_block(rows, min(max_bytes, _MAX_LOAD_BYTES))
     revs = tuple((row.id, row.rev) for row in rows)
     return SelectedMemory(rows, revs, block, visible.private_part_exists)
+
+
+def revision_origins(db: sqlite3.Connection, owner_id: int, refs: object) -> set[str] | None:
+    """Resolve loaded references to every session that ever wrote each item."""
+    if not isinstance(refs, (list, tuple)):
+        return None
+    origins: set[str] = set()
+    for ref in refs:
+        if not isinstance(ref, (list, tuple)) or len(ref) != 2:
+            return None
+        item, revision = ref
+        if not _sqlite_int(item) or not _sqlite_int(revision):
+            return None
+        rows = db.execute(
+            "SELECT m.rev, m.written_in_session, s.owner_id FROM memory_revs m "
+            "LEFT JOIN sessions s ON s.id=m.written_in_session "
+            "WHERE m.owner_id=? AND m.memory_id=?",
+            (owner_id, item),
+        ).fetchall()
+        if not any(row[0] == revision for row in rows):
+            return None
+        for _, sid, owner in rows:
+            if sid is not None:
+                if owner != owner_id:
+                    return None
+                origins.add(sid)
+    return origins
 
 
 def commit_provenance_in_tx(

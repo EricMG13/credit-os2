@@ -406,6 +406,7 @@ def _session_reply(
                 metadata.get(m.id) or (([], False, None) if owner else None),
             )
             for m in messages
+            if not (m.role == "analyst" and m.cause == chat.REFUSED_CAUSE)
         ],
         "files": [
             {"id": f.id, "name": f.name, "mark": f.mark, "state": f.state}

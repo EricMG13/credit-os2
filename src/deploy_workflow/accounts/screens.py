@@ -33,7 +33,6 @@ from deploy_workflow.accounts.watchlists import (
     SaveInput,
     SaveJournal,
     desk_fields,
-    origin_cause,
     revision_token,
     save_origin,
 )
@@ -783,12 +782,18 @@ class Store:
             raise Missing("no such screen")
         if record["deskDefault"] is not False:
             raise Missing("no such screen")
-        _public(row, schema=context.schema)
+        save = context.save
+        if save is None:
+            raise SaveConflict("This changed elsewhere.")
         with self._write() as db:
             self._unchanged(db, account, row)
+            auth = self._check_expected(row, context)
+            assert auth is not None
+            _public(row, schema=context.schema)
+            source = self._copy_source(db, account, save, auth)
             self._set_desk(db, row["id"], 0)
-            cause = origin_cause(row, desk=False)
-            self.save_journal.stamp(db, row["id"], cause, (account, None, None))
+            cause = save_origin(row, save, desk=False, copied=source)
+            self.save_journal.stamp(db, row["id"], cause, (account, save, auth))
         return {"id": row["id"], "deskDefault": False, "revision": row["revision"] + 1}
 
     @staticmethod

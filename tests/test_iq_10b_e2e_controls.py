@@ -439,7 +439,16 @@ def test_revocation_rechecks_before_delivery_and_queue_drain(wave, phase):
             sdk.Idle(),
         ]
     )
-    wave.send(sid, "Pending", topicIds=["id:xp"] if phase in ("direct", "unavailable") else [])
+    fields = {"topicIds": ["id:xp"]} if phase == "direct" else {}
+    if phase == "unavailable":
+        wave.flags(writes=True)
+        offer = wave.post("/selections/chooser", {"query": "xp"})
+        choice = wave.post(
+            "/selections/create",
+            CHOICE | {"sourceRef": offer["chooserRef"], "operationId": offer["operationId"]},
+        )
+        fields = {key: choice[key] for key in ("selectionRef", "selectionVersion")}
+    wave.send(sid, "Pending", **fields)
     until(lambda: wave.clients and "pending" in wave.clients[0]._barriers)
     if phase == "queue":
         qid = wave.send(sid, "Queued basis", queued=True, topicIds=["id:xp"])["item"]["id"]
@@ -448,10 +457,7 @@ def test_revocation_rechecks_before_delivery_and_queue_drain(wave, phase):
     else:
         wave.grants("xp")
     wave.clients[0].release("pending")
-    if phase == "unavailable":
-        complete(wave, sid)
-        assert wave.call("GET", f"/iq/sessions/{sid}")["messages"][-1]["body"] == "Retained answer"
-    elif phase == "queue":
+    if phase == "queue":
         until(lambda: wave.rows("SELECT id FROM queued_messages WHERE state='refused'"))
         assert wave.call("GET", f"/iq/sessions/{sid}/queue/{qid}") == {
             "id": qid,
@@ -466,6 +472,10 @@ def test_revocation_rechecks_before_delivery_and_queue_drain(wave, phase):
             "state": "refused",
             "message": "Couldn’t send",
         }
+        assert "Retained answer" not in json.dumps(wave.call("GET", f"/iq/sessions/{sid}/events"))
+        preview = wave.call("GET", "/iq/sessions")["sessions"][0]["preview"]
+        assert preview == ("Basis" if phase == "followup" else None)
+        assert wave.rows("SELECT state FROM holds WHERE message_id=?", mid) == [("unknown",)]
 
 
 def test_flags_off_saving_needs_no_selection_authority(wave, monkeypatch):
@@ -476,6 +486,104 @@ def test_flags_off_saving_needs_no_selection_authority(wave, monkeypatch):
     listed = wave.call("GET", "/screens?schema=2")["screens"][0]
     assert listed["revisionToken"] == screen["revisionToken"]
     assert "selectionCreateOperationId" not in listed
+
+
+def test_prepared_memory_is_stripped_if_watchlist_changes_before_dispatch(wave, monkeypatch):
+    wave.start("base")
+    source = wave.session()
+    op = wave.call("POST", "/watchlists/save-capability")["createOperationId"]
+    body = {"name": "Dogwood Tiles", "kind": "issuers", "items": ["id:xp"]}
+    watch = wave.call("POST", "/watchlists", body | {"createOperationId": op}, status=201)
+    wave.retained_neutral("watchlists", watch["id"])
+    wave.send(source, "Basis", topicIds=["watchlist:" + watch["id"]])
+    complete(wave, source)
+    text = "Dogwood Tiles named context"
+    with closing(sqlite3.connect(wave.accounts / "iq.db")) as db:
+        db.row_factory = sqlite3.Row
+        memory.add(db, memory.SessionWriter(wave.owner.id, source), text, now=NOW)
+    with wave.deps.store.write() as db:
+        target = chat.continue_into(
+            db, source, model=holds.DEFAULT_MODEL, base_bytes=0, opening=text, now=NOW
+        ).id
+    runner = wave.deps.runner
+    with monkeypatch.context() as paused:
+        paused.setattr(runner, "start", lambda *_: None)
+        wave.send(target, "Q")
+    mid = complete(wave, target, "saved")
+    assert text in wave.rows("SELECT model_prompt FROM turn_inputs WHERE message_id=?", mid)[0][0]
+    wave.call(
+        "PUT",
+        "/watchlists/" + watch["id"],
+        body
+        | {
+            "expectedSourceRevision": watch["revisionToken"],
+            "displayedView": {"columns": ["rv.Peer 3Y DM"]},
+        },
+    )
+    runner.start(target, mid)
+    assert complete(wave, target) == mid
+    assert wave.arrivals[-1] == "Q"
+    assert text not in wave.clients[0].sessions[-1].options["system_message"]["content"]
+    assert wave.rows(
+        "SELECT model_prompt,memory_revs FROM turn_inputs WHERE message_id=?", mid
+    ) == [("Q", "[]")]
+
+
+@pytest.mark.parametrize("middle_revision", [False, True])
+def test_loaded_memory_checks_every_revision_origin(wave, middle_revision):
+    wave.start("base")
+    source, target = wave.session(), wave.session()
+    wave.send(source, "Basis", topicIds=["id:xp"])
+    complete(wave, source)
+    restricted = memory.SessionWriter(wave.owner.id, source)
+    clean = memory.PageWriter(wave.owner.id)
+    text = "Dogwood Tiles named context"
+    with closing(sqlite3.connect(wave.accounts / "iq.db")) as db:
+        db.row_factory = sqlite3.Row
+        if middle_revision:
+            item = memory.add(db, clean, "Original", now=NOW)
+            memory.edit(db, item.id, restricted, memory.Edit(1, "Restricted edit"), now=NOW)
+            memory.edit(db, item.id, clean, memory.Edit(2, text), now=NOW)
+        else:
+            memory.add(db, restricted, text, now=NOW)
+    wave.send(target, "First question")
+    complete(wave, target)
+    assert text in wave.arrivals[-1]
+    prior = wave.clients[0].sessions[-1]
+    wave.grants("xp")
+    # A fresh chat also excludes the item, independent of SDK history isolation.
+    sid = wave.session() if middle_revision else target
+    wave.send(sid, "Follow-up question")
+    until(lambda: len(wave.arrivals) == 3)
+    assert wave.arrivals[-1] == "Follow-up question"
+    fresh = wave.clients[0].sessions[-1]
+    assert fresh.session_id != prior.session_id and not fresh.resumed
+
+
+def test_recovery_purges_an_unpinned_followup_with_revoked_sdk_history(wave, monkeypatch):
+    wave.start("base")
+    sid = wave.session()
+    wave.send(sid, "Basis", topicIds=["id:xp"])
+    complete(wave, sid)
+    with monkeypatch.context() as paused:
+        paused.setattr(wave.deps.runner, "start", lambda *_: None)
+        wave.send(sid, "Followup Dogwood")
+    mid = complete(wave, sid, "saved")
+    with wave.deps.store.write() as db:
+        assert db.execute("SELECT sdk_session_id FROM sessions WHERE id=?", (sid,)).fetchone()[0]
+        assert not chat.turn_pins(db, mid)
+        generation = chat.acquire_generation(db, mid)
+        assert generation is not None and chat.begin_send(db, mid, generation, 8, now=NOW)
+    wave.grants("xp")
+    wave.start()
+    receipt = {"id": mid, "state": "refused", "message": "Couldn’t send"}
+    messages = wave.call("GET", f"/iq/sessions/{sid}")["messages"]
+    assert messages.count(receipt) == 1
+    assert "Followup Dogwood" not in json.dumps(messages)
+    assert wave.rows("SELECT model_prompt FROM turn_inputs WHERE message_id=?", mid) == [
+        ("[purged]",)
+    ]
+    assert wave.rows("SELECT state FROM holds WHERE message_id=?", mid) == [("unknown",)]
 
 
 @pytest.mark.parametrize("user_title", [False, True])
@@ -506,7 +614,7 @@ def test_http_refusal_after_restart(wave, user_title):
     assert item["title"] == ("My own title" if user_title else "New research")
     assert item["preview"] is None
     messages = wave.call("GET", f"/iq/sessions/{sid}")["messages"]
-    assert messages[-1] == {"id": mid, "state": "refused", "message": "Couldn’t send"}
+    assert messages == [{"id": mid, "state": "refused", "message": "Couldn’t send"}]
     assert wave.rows("SELECT body,topic_ids FROM queued_messages") == [("", "[]")]
     assert wave.rows("SELECT model_prompt,memory_revs FROM turn_inputs") == [("[purged]", "[]")]
     assert wave.rows("SELECT body FROM events WHERE kind='delta'") == [("",)]

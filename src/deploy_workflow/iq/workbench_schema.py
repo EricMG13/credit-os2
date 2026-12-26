@@ -207,16 +207,43 @@ _TURN_MIGRATE = (
     "DROP TRIGGER turn_inputs_no_update",
     _REFUSAL_GUARD,
 )
+_DISPATCH_GUARD = _REFUSAL_GUARD.replace(
+    "\nBEGIN",
+    """
+AND NOT (
+    OLD.purged_at IS NULL AND NEW.purged_at IS NULL
+    AND OLD.memory_revs <> '[]' AND NEW.memory_revs = '[]'
+    AND OLD.message_id IS NEW.message_id AND OLD.skill_ids IS NEW.skill_ids
+    AND OLD.chain_step_ref IS NEW.chain_step_ref AND OLD.created_at IS NEW.created_at
+    AND OLD.system_delta_bytes IS NEW.system_delta_bytes
+    AND NEW.input_bytes = length(CAST(NEW.model_prompt AS BLOB))
+    AND EXISTS (
+        SELECT 1 FROM messages m JOIN messages a
+          ON a.session_id = m.session_id AND a.seq = m.seq - 1 AND a.role = 'analyst'
+        WHERE m.id = OLD.message_id AND m.role = 'assistant' AND m.state = 'saved'
+          AND (NEW.model_prompt = a.body OR
+               substr(OLD.model_prompt, -length(NEW.model_prompt) - 2)
+                   = char(10, 10) || NEW.model_prompt)
+    )
+)
+BEGIN""",
+)
+_REPLACE_TURN_GUARD = ("DROP TRIGGER turn_inputs_no_update", _DISPATCH_GUARD)
 FAMILY: Final[install.Family] = install.Family(
     name="iq2workbench",
-    version=3,
-    ddl=(*DDL[:7], _TURN_TABLE, DDL[8], _REFUSAL_GUARD, *DDL[10:]),
+    version=4,
+    ddl=(*DDL[:7], _TURN_TABLE, DDL[8], _DISPATCH_GUARD, *DDL[10:]),
     migrations=(
-        install.Migration(1, DDL, _TURN_MIGRATE),
+        install.Migration(1, DDL, (*_TURN_MIGRATE[:-1], _DISPATCH_GUARD)),
         install.Migration(
             2,
             (*DDL[:7], _TURN_TABLE, DDL[8], _TURN_GUARD, *DDL[10:]),
-            ("DROP TRIGGER turn_inputs_no_update", _REFUSAL_GUARD),
+            _REPLACE_TURN_GUARD,
+        ),
+        install.Migration(
+            3,
+            (*DDL[:7], _TURN_TABLE, DDL[8], _REFUSAL_GUARD, *DDL[10:]),
+            _REPLACE_TURN_GUARD,
         ),
     ),
 )

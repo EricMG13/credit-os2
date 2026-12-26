@@ -203,6 +203,44 @@ def commit_prepared_in_tx(
         memory.commit_provenance_in_tx(db, session_id, prepared.selected_memory, now=now)
 
 
+def loaded_memory(db: sqlite3.Connection, session_id: str) -> list[str]:
+    if not workbench_schema.has_workbench_tables(db):
+        return []
+    # Both continuations and forks link their originating session through source_id.
+    return [
+        row[0]
+        for row in db.execute(
+            """WITH RECURSIVE ancestry(id) AS (
+                   SELECT ? UNION SELECT s.source_id FROM sessions s JOIN ancestry a ON s.id=a.id
+                   WHERE s.source_id IS NOT NULL
+               ) SELECT DISTINCT t.memory_revs FROM turn_inputs t
+                 JOIN messages m ON m.id=t.message_id JOIN ancestry a ON m.session_id=a.id
+                 WHERE t.memory_revs <> '[]'""",
+            (session_id,),
+        )
+    ]
+
+
+def dispatch_prompt(db: sqlite3.Connection, mid: int, question: str, *, isolated: bool) -> str:
+    if not workbench_schema.has_workbench_tables(db):
+        return question
+    row = db.execute(
+        "SELECT model_prompt, memory_revs FROM turn_inputs WHERE message_id=?", (mid,)
+    ).fetchone()
+    if row is None:
+        return question
+    prompt, refs = str(row[0]), row[1]
+    if isolated and refs != "[]":
+        clean = memory.without_block(prompt)
+        prompt = clean if clean and clean != prompt else question
+        db.execute(
+            "UPDATE turn_inputs SET model_prompt=?, memory_revs='[]', input_bytes=? "
+            "WHERE message_id=?",
+            (prompt, len(prompt.encode("utf-8")), mid),
+        )
+    return prompt
+
+
 def preserve_chain_step(
     db: sqlite3.Connection, message_id: int, skill_id: str, step_ref: str, *, now: datetime
 ) -> None:

@@ -1361,7 +1361,7 @@ def _put_v2(
     account: account_store.Account,
     screen_id: str,
 ) -> http_base.Reply:
-    record, save = _save_body(handler, create=False, admin=account.profile_type == "admin")
+    record, save = _save_body(handler, create=False)
     _spec_guard(lambda: _check_v2_levels(record), "check levels")
     done = _spec_guard(
         lambda: store.update(
@@ -1475,14 +1475,10 @@ def _selection_capabilities(
         ) from None
 
 
-def _save_body(
-    handler: http_base.Handler, *, create: bool, admin: bool = False
-) -> tuple[dict[str, Any], SaveInput | None]:
+def _save_body(handler: http_base.Handler, *, create: bool) -> tuple[dict[str, Any], SaveInput]:
     body = handler.json_body(_MAX_BODY)
     if not isinstance(body, dict):
         raise _spec_error(400, "invalid_screen", "Send a JSON object.")
-    if not create and admin and body == {"deskDefault": False}:
-        return body, None
     return SaveInput.split(body, create=create)
 
 
@@ -1567,7 +1563,7 @@ def _update_screen(
     account = request.account
     if request.v2:
         return cast(dict[str, Any], _put_v2(handler, store, account, screen_id).body)
-    body, save = _save_body(handler, create=False, admin=admin)
+    body, save = _save_body(handler, create=False)
     _check_levels(body)
     updated = cast(
         dict[str, Any],
