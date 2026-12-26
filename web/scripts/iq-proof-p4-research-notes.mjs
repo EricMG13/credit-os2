@@ -23,6 +23,7 @@ const notesPath = "/connected/iq/notes";
 const draftTitle = "PrimaryCo Liquidity Review";
 const draftText = "Leverage at 4.2x; targets ~3.5x by 2028.";
 const editedText = draftText + " Monitor liquidity.";
+const policyHold = "Publication is on hold until the owner’s publication policy is approved.";
 const publishedTitle = "Published Sector View";
 const publishedText = "Covenant headroom remains adequate at 3.8x.";
 const screenshots = {
@@ -279,8 +280,25 @@ async function verifyDraft(page, { endpoint, draftNoteId }, expected, out) {
   await visit(page, endpoint, route);
   await noteText(page).waitFor();
   assert.equal(await noteText(page).inputValue(), editedText);
+  const checks = named(page, "form", "Pre-publish checks");
+  await text(checks, policyHold).waitFor();
+  assert.equal(await button(checks, "Publish").isEnabled(), true);
+  assert.doesNotMatch(await checks.innerText(), /private|confidential|locked|scan|web search/iu);
+  const before = (await jsonRequest(page, api)).data;
   const publishPath = `${api}/publish`;
   expected.publishUrl = new URL(publishPath, endpoint).href;
+  let publishPosts = 0;
+  const countPublish = (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (
+      request.method() === "POST" &&
+      pathname.startsWith(`${notesPath}/`) &&
+      pathname.endsWith("/publish")
+    ) {
+      publishPosts += 1;
+    }
+  };
+  page.on("request", countPublish);
   try {
     const [, publish] = await Promise.all([
       page.waitForEvent("console", {
@@ -290,12 +308,17 @@ async function verifyDraft(page, { endpoint, draftNoteId }, expected, out) {
       clickAndRead(page, "Publish", "POST", publishPath, 422),
     ]);
     assert.equal(publish.error, "owner_decisions_pending");
-    const alert = page.getByRole("alert").filter({ has: text(page, "Publishing blocked") });
-    await text(
-      alert,
-      "The server refused this revision because it did not pass the publication checks.",
-    ).waitFor();
+    await button(checks, "Publish").and(checks.locator(":disabled")).waitFor();
+    await checks.locator('[aria-live="polite"]').filter({ hasText: policyHold }).waitFor();
+    assert.equal(await text(checks, policyHold).count(), 1);
+    assert.equal(await checks.getByRole("alert").count(), 0);
+    assert.doesNotMatch(await checks.innerText(), /private|confidential|locked|scan|web search/iu);
+    assert.equal(publishPosts, 1);
+    const after = (await jsonRequest(page, api)).data;
+    for (const field of ["rev", "text", "status"]) assert.equal(after[field], before[field]);
+    assert.equal(after.status, "draft");
   } finally {
+    page.off("request", countPublish);
     expected.publishUrl = undefined;
   }
 }

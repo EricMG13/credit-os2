@@ -19,6 +19,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - `task=V4-00C-offline-2 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=3 gates-first-pass=n`
 - **Not verified:** a real new-issue run, which stays closed.
 
+## 2026-12-25 — V4-00B, 1 of 2: Snapshot and publication wording, and the server's web search answer (#1402, base `iq/all` `f4d816a4b`)
+
+- **Scope.** Run `connected-research-v4-p0-00b-00c`. Frozen rows V4-K4-22, V4-K7-09, V4-G4-25 to 29, 44 and 45. The web search example as a whole holds only with #1403. No refusal, gate, setting or permission changes; web search stays off. `tests/test_iq_workbench_titles.py`, the W1a answer key, gains the new reply field and three stricter checks, confirmed by the owner (D1665).
+- **Evidence** at `22a15e6c2`: [checks](https://github.com/EricMG13/credit-os2/actions/runs/51860823205), [IQ server tests](https://github.com/EricMG13/credit-os2/actions/runs/51860823249) and [browser proofs of Forecast and Research notes](https://github.com/EricMG13/credit-os2/actions/runs/51860823212) pass. The new [tests](https://github.com/EricMG13/credit-os2/actions/runs/51852055861) and [proofs](https://github.com/EricMG13/credit-os2/actions/runs/51852058901) fail on the base for the stated causes. The [fast tests](https://github.com/EricMG13/credit-os2/actions/runs/51865388708) pass on #1403's head, which contains this one.
+- **Reviews,** both pull requests as one diff. Task: Astra, Gemini and Claude, two rounds; at the end Gemini and Claude pass, and Astra holds one Medium that is also on the base, which the owner put in a separate change (D1661). Sensitive review with the security method, combined passes 1 and 2, final challenge and `/code-review`: pass. Later commits change tests only. Impeccable on the rendered states: nothing above P3.
+- `task=V4-00B-1 agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=1 gates-first-pass=n`
+- **Not verified:** publication with an approved policy, and web search with its gate on in a real service. Both stay closed.
+
 ## 2026-12-25 — Connected research V4, slice V4-00C-offline, part 1: frozen synthetic inputs (data only)
 
 - **What.** `proof/syn-k3/` holds the 20 input files of an invented new-issue loan: sources, market extracts, contexts, module answers and the edits for five variants. Nothing reads them yet. Parts 2 and 3 do.
