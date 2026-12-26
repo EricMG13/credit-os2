@@ -5,6 +5,7 @@ import type {
   SelectionWireBinding,
   SelectionCreateRequest,
   TerminalRefusalPoll,
+  ReturnViewProjection,
 } from "./selectionTypes";
 import { createSelection, refreshSelection, returnSelection } from "./apiV2";
 
@@ -66,12 +67,18 @@ export function refreshChangedSelection(reply: SelectionChangedReply) {
   });
 }
 
-export async function selectionReturnPath(selectionRef: string) {
-  const { returnView } = await returnSelection({ selectionRef });
+export async function returnToSelection(selectionRef: string) {
+  const { returnView, viewLabel, viewChanged } = await returnSelection({ selectionRef });
   const path = returnView.originatingRoute;
-  if (!path.startsWith("/") || path.startsWith("//") || /[\\\s]/u.test(path))
+  if (typeof path !== "string" || !/^\/(?!\/)/u.test(path) || /[\\\s]/u.test(path))
     throw new Error(LIBRARY_UNAVAILABLE);
-  return path;
+  // Coverage supplies view state. Signal and reports supply only the route and focus context.
+  const view: Partial<ReturnViewProjection> = returnView;
+  return { ...view, originatingRoute: path, viewLabel, viewChanged };
+}
+
+export async function selectionReturnPath(selectionRef: string) {
+  return (await returnToSelection(selectionRef)).originatingRoute;
 }
 
 export const PICKER_FIELDS = [

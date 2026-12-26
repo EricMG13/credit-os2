@@ -11,6 +11,7 @@ import { PageHeader } from "../../../shell/PageHeader";
 import { SourceContext } from "../../source";
 import { SignalActionsContext, SignalAsOfContext } from "../actions";
 import { request, RequestError } from "../../connected/api";
+import { SurfaceAsk, type SurfaceReturn, useSurfaceReturn } from "../../connected/selectionReturn";
 import { useResource } from "../../connected/useResource";
 import { SignalCompanionsContext, type SignalCompanionsData } from "../companions";
 import { FeedSkeleton } from "../FeedStates";
@@ -19,7 +20,7 @@ import { TARGET } from "../parts/classes";
 import { sceneHref } from "../SignalFrame";
 import { readSlice } from "../slice";
 import { LIVE_SCENE } from "./hold";
-import { SignalLibraryProvider } from "./libraryBridge";
+import { normalizeKey, SignalLibraryProvider, useLibraryIssuerKeys } from "./libraryBridge";
 import { LiveLogos } from "./logos";
 import { HOME_HREF, placeOf } from "./place";
 import type { Failure } from "./service";
@@ -184,9 +185,36 @@ function useLogos(): LiveLogos {
   return logos;
 }
 
+function SignalAsk({
+  issuer,
+  view,
+}: {
+  issuer: { id: string; name: string };
+  view?: SurfaceReturn | null;
+}) {
+  const links = useLibraryIssuerKeys();
+  // The live Signal store uses local numeric room IDs. IQ uses the Library issuer key.
+  const issuerId =
+    links.get(normalizeKey(issuer.name)) ?? (/^\d+$/u.test(issuer.id) ? undefined : issuer.id);
+  return (
+    <SurfaceAsk
+      view={view}
+      rowId={issuer.id}
+      issuerId={issuerId}
+      className="flex h-12 shrink-0 items-center justify-end gap-2 border-b border-secondary px-4 sm:px-8"
+    >
+      <AskInResearchNotes
+        issuer={issuer.name}
+        prompt={"Which recent Signal updates should I review for " + issuer.name + "?"}
+      />
+    </SurfaceAsk>
+  );
+}
+
 export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
   const hasIq = useHasIq();
   const route = useHashRoute();
+  const arrival = useSurfaceReturn("signal", hasIq && !readOnly);
   const logos = useLogos();
   const place = useMemo(() => placeOf(route), [route]);
   const { source, failure, actions: rawActions, asOf } = useLiveSignal(place.at, route);
@@ -243,27 +271,20 @@ export function SignalLive({ readOnly = false }: { readOnly?: boolean }) {
     ];
   }, [scene]);
   useRegisterQuickItems(quickItems);
-  if (place.matched === null) return <NotFound />;
-  if (source === null && failure !== null) {
-    return <Unread failure={failure} onRetry={actions.refresh} />;
-  }
-  const issuerId = place.matched.params["issuer"];
+  const issuerId = place.matched?.params["issuer"];
   const issuer =
     hasIq && !readOnly && issuerId !== undefined
       ? scene?.snapshot.channels.issuers?.find(({ id }) => id === issuerId)
       : undefined;
+  if (place.matched === null) return <NotFound />;
+  if (source === null && failure !== null) {
+    return <Unread failure={failure} onRetry={actions.refresh} />;
+  }
   return (
     <SignalLibraryProvider route={route}>
       {/* The page skeleton has no sidebar, so remove it as the Signal frame enters. */}
       {source === null && <Loading />}
-      {issuer ? (
-        <div className="flex h-12 shrink-0 items-center justify-end border-b border-secondary px-4 sm:px-8">
-          <AskInResearchNotes
-            issuer={issuer.name}
-            prompt={`Which recent Signal updates should I review for ${issuer.name}?`}
-          />
-        </div>
-      ) : null}
+      {issuer && <SignalAsk key={issuer.id} issuer={issuer} view={arrival.view} />}
       <CrossFade stateKey="snapshot" className={issuer ? "h-[calc(100%-3rem)]" : "h-full"}>
         {source === null ? null : (
           <SignalActionsContext value={actions}>

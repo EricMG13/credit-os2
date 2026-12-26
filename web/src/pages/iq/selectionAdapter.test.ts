@@ -1,10 +1,32 @@
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   createFromSavedView,
   refusedPoll,
+  returnToSelection,
   selectionMessage,
   turnBinding,
 } from "./selectionAdapter";
+
+afterEach(() => vi.unstubAllGlobals());
+
+test("preserves the host return projection and its view metadata", async () => {
+  const returnView = {
+    originatingRoute: "/coverage",
+    screenId: "screen",
+    listId: "list",
+    rowOrder: ["D", "A"],
+    selectedRows: ["D"],
+    focusColumn: "issuer.name",
+    focusTarget: { role: "row", rowId: "D" },
+    scrollPosition: { anchorRowKey: "D", anchorOffsetPx: -5 },
+  };
+  const metadata = { viewLabel: "Desk", viewChanged: true };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.resolve(Response.json({ returnView, ...metadata }))),
+  );
+  expect(await returnToSelection("opaque")).toEqual({ ...returnView, ...metadata });
+});
 
 test("O-10 refuses unsaved view creation locally", () => {
   const fetch = vi.spyOn(globalThis, "fetch");
