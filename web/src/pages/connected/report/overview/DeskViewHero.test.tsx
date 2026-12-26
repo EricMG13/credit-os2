@@ -110,6 +110,8 @@ it("labels the model call when a desk view leads and preserves the call landmark
 
 it("keeps the analyst tile mounted and in order across load and refresh failure", async () => {
   const { snapshot, run } = publication("credit_snapshot");
+  run.issuerKey = "id:example";
+  const draftsUrl = "/connected/iq/notes?issuer_id=example";
   const reply: InputsReply = {
     run: { folder, asOf: run.asOf, latest: true },
     leading,
@@ -135,6 +137,12 @@ it("keeps the analyst tile mounted and in order across load and refresh failure"
       return Promise.resolve(Response.json(snapshot));
     }
     if (url === inputUrl) return readInputs();
+    if (url === draftsUrl)
+      return Promise.resolve(
+        Response.json({
+          notes: [{ id: 5, issuer_id: "example", status: "draft", title: "Example draft" }],
+        }),
+      );
     if (url === "/connected/iq/inputs" && init?.method === "POST") {
       return Promise.resolve(
         Response.json({
@@ -162,7 +170,11 @@ it("keeps the analyst tile mounted and in order across load and refresh failure"
   });
   vi.stubGlobal("fetch", fetch);
   window.history.replaceState(null, "", `/report/${folder}#overview`);
-  render(<ReportReader id={folder} mode="synthetic" />);
+  render(
+    <CleanShell iq current="library">
+      <ReportReader id={folder} mode="synthetic" />
+    </CleanShell>,
+  );
   const overview = within(await screen.findByRole("region", { name: "Overview" }));
   const originalCall = overview.getByRole("region", { name: "The call" });
   const originalDesk = await overview.findByRole("region", { name: "Analyst view" });
@@ -172,6 +184,11 @@ it("keeps the analyst tile mounted and in order across load and refresh failure"
   expect(researchLink).toBeVisible();
   expect(researchLink).toHaveAttribute("href", "/iq?issuer=Example%20Issuer");
   const desk = overview.getByRole("region", { name: "Analyst view" });
+  expect(fetch.mock.calls.map(([url]) => url)).toContain(draftsUrl);
+  expect(await within(desk).findByRole("link", { name: "Example draft" })).toHaveAttribute(
+    "href",
+    "/iq?mode=note&noteId=5",
+  );
   const call = overview.getByRole("region", { name: "The call" });
   expect(desk).toBe(originalDesk);
   expect(call).toBe(originalCall);

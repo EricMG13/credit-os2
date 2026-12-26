@@ -447,7 +447,12 @@ const OverviewTiles = memo(function OverviewTiles({
       {preview ? (
         renderCall(false)
       ) : (
-        <AnalystViewRow folder={run.folder} issuer={run.issuer} renderCall={renderCall} />
+        <AnalystViewRow
+          folder={run.folder}
+          issuer={run.issuer}
+          issuerKey={run.issuerKey ?? undefined}
+          renderCall={renderCall}
+        />
       )}
       <OverviewCreditGauges {...props} />
       <JudgementRow {...props} view={judgementView} />

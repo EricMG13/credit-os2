@@ -5,6 +5,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -151,6 +152,7 @@ function CurrentPage({
   route,
   selectionRef,
   search,
+  navigationNonce,
   prior,
   draftIssuer,
   startKey,
@@ -167,6 +169,7 @@ function CurrentPage({
   route: Route;
   selectionRef?: string;
   search: string;
+  navigationNonce: number;
   prior: string | null;
   draftIssuer: string | null;
   startKey: string;
@@ -231,6 +234,7 @@ function CurrentPage({
         sessionId={route.kind === "iq-session" ? route.id : undefined}
         selectionRef={selectionRef}
         search={search}
+        navigationNonce={navigationNonce}
         readOnly={readOnly}
         navigate={navigate}
       />
@@ -244,43 +248,71 @@ function useRouteAccount(
   signedIn: boolean,
   revision: number,
   local: boolean,
-): { account: Account | null; adminAccess: AdminAccess; iqPending?: boolean } {
+  acceptActor: (id: number | null) => void,
+) {
   const [verdict, setVerdict] = useState<{ revision: number; account: Account | null } | null>(
     null,
   );
+  const pending = useRef<AbortController | null>(null);
   if (!signedIn && !local && verdict !== null) setVerdict(null);
-  useEffect(() => {
-    if (!signedIn && !local) return;
-    const controller = new AbortController();
-    void readAccount(controller.signal).then(
-      (account) => {
-        if (controller.signal.aborted) return;
-        if (account) sessionEndedStore.reset(); // a valid session again: drop the ended notice
-        setVerdict({ revision, account: signedIn || account?.local ? account : null });
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        console.warn("Could not verify the profile for protected navigation", error);
-        setVerdict({ revision, account: null });
-      },
-    );
+  const refreshAccount = useCallback(
+    (fresh = false) => {
+      if ((!signedIn && !local) || (pending.current && !fresh)) return Promise.resolve(undefined);
+      pending.current?.abort();
+      const controller = new AbortController();
+      pending.current = controller;
+      const wasEnded = sessionEndedStore.snapshot();
+      return readAccount(controller.signal)
+        .then(
+          (found) => {
+            if (controller.signal.aborted || (!wasEnded && sessionEndedStore.snapshot())) return;
+            const account = signedIn || found?.local ? found : null;
+            acceptActor(account?.id ?? null);
+            setVerdict({ revision, account });
+            if (account) sessionEndedStore.reset();
+            return account;
+          },
+          (error: unknown) => {
+            if (controller.signal.aborted) return;
+            console.warn("Could not verify the profile for protected navigation", error);
+            setVerdict((previous) =>
+              previous?.revision === revision ? previous : { revision, account: null },
+            );
+          },
+        )
+        .finally(() => {
+          if (pending.current === controller) pending.current = null;
+        });
+    },
+    [acceptActor, signedIn, local, revision],
+  );
+  useLayoutEffect(() => {
     return () => {
-      controller.abort();
+      pending.current?.abort();
+      pending.current = null;
     };
-  }, [signedIn, local, revision]);
-  if (!signedIn)
-    return {
-      account:
-        local && verdict?.revision === revision && verdict.account?.local ? verdict.account : null,
-      adminAccess: "off",
-    };
-  if (!verdict) return { account: null, adminAccess: "loading" };
-  const { account } = verdict;
-  const adminAccess = account?.profile_type === "admin" ? "admin" : "other";
-  if (verdict.revision === revision) return { account, adminAccess };
-  // On restore, recheck previously granted access and keep existing denials in place.
-  if (adminAccess === "admin") return { account: null, adminAccess: "loading" };
-  return { account: null, adminAccess, iqPending: hasIqAccess(account, adminAccess) };
+  }, [refreshAccount]);
+  useEffect(() => {
+    void refreshAccount();
+  }, [refreshAccount]);
+  const account = verdict?.account ?? null;
+  const access: AdminAccess = !signedIn
+    ? "off"
+    : !verdict
+      ? "loading"
+      : account?.profile_type === "admin"
+        ? "admin"
+        : "other";
+  const iqAccess = hasIqAccess(account, access);
+  const restoring = signedIn && verdict?.revision !== revision;
+  return {
+    account,
+    // A back/forward cache restore rechecks protected access before showing the page.
+    adminAccess: access === "admin" && restoring ? "loading" : access,
+    iqAccess: iqAccess && !restoring,
+    iqPending: access === "loading" || (iqAccess && restoring),
+    refreshAccount,
+  };
 }
 
 export function ConnectedApp({
@@ -315,31 +347,49 @@ export function ConnectedApp({
   const [accountRestores, setAccountRestores] = useState(0);
   const [prevPath, setPrevPath] = useState(path);
   const [spaPath, setSpaPath] = useState<string | null>(null);
+  const [navigationNonce, setNavigationNonce] = useState(0);
+  const [shellAccount, setShellAccount] = useState<{ id: number | null; epoch: number }>({
+    id: null,
+    epoch: 0,
+  });
+  const knownActorId = useRef<number | null>(null);
   if (prevPath !== path) {
     setPrevPath(path);
     setSpaPath(null);
   }
-  const { account, adminAccess, iqPending } = useRouteAccount(
-    signedIn,
-    accountRestores,
-    !signIn && mode === "live" && !readOnly,
-  );
-  const admin = adminAccess === "admin";
-  const iq = !readOnly && hasIqAccess(account, adminAccess);
-  const actorId = iq && !sessionEnded ? (account?.id ?? null) : null;
+  const acceptActor = useCallback((id: number | null) => {
+    const previous = knownActorId.current;
+    if (previous === id) return;
+    knownActorId.current = id;
+    setKeepQueueActor(id);
+    if (previous !== null) setPaletteOpen(false);
+    setShellAccount(({ epoch }) => ({ id, epoch: previous === null ? epoch : epoch + 1 }));
+  }, []);
   useLayoutEffect(() => {
-    setKeepQueueActor(actorId);
     return () => {
-      setKeepQueueActor(null);
+      if (knownActorId.current !== null) setKeepQueueActor(null);
+      knownActorId.current = null;
     };
-  }, [actorId]);
+  }, []);
+  useLayoutEffect(() => {
+    if (sessionEnded) acceptActor(null);
+  }, [sessionEnded, acceptActor]);
   const spaUrl = spaPath === null ? null : new URL(spaPath, window.location.origin);
   const routed = routeOf(spaUrl?.pathname ?? path, hasSignal, signedIn);
   const adminOnly = isAdminOnlyRoute(routed);
   const iqUser = isIqUserRoute(routed);
+  const local = !signIn && mode === "live" && !readOnly && iqUser;
+  const { account, adminAccess, iqAccess, iqPending, refreshAccount } = useRouteAccount(
+    signedIn,
+    accountRestores,
+    local,
+    acceptActor,
+  );
+  const admin = adminAccess === "admin";
+  const iq = !readOnly && iqAccess;
   const accessPending =
     (adminOnly && adminAccess === "loading") ||
-    (iqUser && (adminAccess === "loading" || iqPending === true));
+    (iqUser && (iqPending || (local && !account && shellAccount.id !== null)));
   const canOpenAdmin = admin || (!readOnly && adminAccess === "off");
   const route: Route =
     !accessPending && ((adminOnly && !canOpenAdmin) || (iqUser && !iq))
@@ -348,7 +398,24 @@ export function ConnectedApp({
   const navigateInApp = useCallback((nextPath: string) => {
     window.history.pushState(null, "", nextPath);
     setSpaPath(nextPath);
+    setNavigationNonce((nonce) => nonce + 1);
   }, []);
+  const goToDraft = navigate === assign ? navigateInApp : navigate;
+  const navigateVerifiedDraft = useCallback(
+    (nextPath: string) => {
+      void refreshAccount(true).then((account) => {
+        if (account) goToDraft(nextPath);
+      });
+    },
+    [goToDraft, refreshAccount],
+  );
+  const onPaletteOpenChange = useCallback(
+    (open: boolean) => {
+      setPaletteOpen(open);
+      if (open) void refreshAccount();
+    },
+    [refreshAccount],
+  );
   const pageNavigate =
     navigate === assign && (route.kind === "admin" || isIqUserRoute(route))
       ? navigateInApp
@@ -364,6 +431,7 @@ export function ConnectedApp({
     if (!tracksHistory) return;
     const onPopState = () => {
       setSpaPath(window.location.pathname + window.location.search + window.location.hash);
+      setNavigationNonce((nonce) => nonce + 1);
     };
     window.addEventListener("popstate", onPopState);
     return () => {
@@ -372,15 +440,26 @@ export function ConnectedApp({
   }, [tracksHistory]);
   useLayoutEffect(watchSessionEnd, []);
   useEffect(() => {
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (!signedIn || !event.persisted) return;
-      setAccountRestores((value) => value + 1);
+    if (!signedIn && !local) return;
+    const onFocus = () => {
+      void refreshAccount();
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onFocus();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (signedIn && event.persisted) setAccountRestores((value) => value + 1);
+      else onFocus();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pageshow", onPageShow);
     return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pageshow", onPageShow);
     };
-  }, [signedIn]);
+  }, [signedIn, local, refreshAccount]);
   // A layout effect runs before the report page's own title effect in the same commit, so the
   // generic title shows while the page loads and never overwrites the page's title.
   useLayoutEffect(() => {
@@ -423,15 +502,15 @@ export function ConnectedApp({
   );
   return (
     <CleanShell
-      key={actorId}
+      key={shellAccount.epoch}
       current={areaOf(route)}
-      navigateDraft={navigate === assign ? navigateInApp : navigate}
+      navigateDraft={signedIn || local ? navigateVerifiedDraft : goToDraft}
       bleed={bleed}
       sections={sections}
       symbol="/symbol.svg"
       quickItems={quickItems}
       paletteNotice={paletteNotice}
-      onPaletteOpenChange={setPaletteOpen}
+      onPaletteOpenChange={onPaletteOpenChange}
       headerExtra={
         !readOnly ? (
           <NotificationsBell readOnly={readOnly} signal={hasSignal} watch={signedIn} />
@@ -458,6 +537,7 @@ export function ConnectedApp({
                 route={route}
                 selectionRef={params.get("selectionRef") ?? undefined}
                 search={routeSearch}
+                navigationNonce={navigationNonce}
                 prior={prior}
                 draftIssuer={draftIssuer}
                 startKey={startKey}

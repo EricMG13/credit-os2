@@ -493,6 +493,7 @@ export function IqChat({
   readOnly = false,
   selectionRef,
   search,
+  navigationNonce = 0,
   savedView,
   flags,
   iqNoteWritesEnabled = false,
@@ -501,6 +502,7 @@ export function IqChat({
   sessionId?: string;
   selectionRef?: string;
   search?: string;
+  navigationNonce?: number;
   savedView?: { request: SelectionCreateRequest; savedRevision?: string };
   flags?: WorkspaceFlagsReply;
   iqNoteWritesEnabled?: boolean;
@@ -598,6 +600,7 @@ export function IqChat({
   const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
   const routeNoteId = initialNoteId(search);
   const [queryNoteId, setQueryNoteId] = useState(routeNoteId);
+  const [prevNavigationNonce, setPrevNavigationNonce] = useState(navigationNonce);
   const initialMode = queryNoteId === null ? "ask" : "note";
   const [noteMode, setNoteMode] = useState<Key>(initialMode);
   const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([initialMode]));
@@ -705,7 +708,9 @@ export function IqChat({
   );
   const sessionPending = !session && (sessionId !== undefined || reloadReq !== null);
 
-  if (queryNoteId !== routeNoteId) {
+  const navigated = navigationNonce !== prevNavigationNonce;
+  if (navigated) setPrevNavigationNonce(navigationNonce);
+  if (queryNoteId !== routeNoteId || (routeNoteId !== null && navigated)) {
     const mode = routeNoteId === null ? "ask" : "note";
     setQueryNoteId(routeNoteId);
     setSelectedNoteId(null);
@@ -1928,7 +1933,8 @@ export function IqChat({
       (entry) => !isRefusedTurn(entry) && entry.id === messageId,
     );
     if (!message || isRefusedTurn(message) || !message.body.trim()) return;
-    const target = note?.status === "draft" ? note : undefined;
+    const target =
+      note?.status === "draft" ? { id: note.id, rev: Math.max(note.rev, keptRevision) } : undefined;
     void keepAnswer(
       { sourceSessionId: session.id, sourceMessageId: message.id, text: message.body },
       noteWritesEnabled,

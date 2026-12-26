@@ -138,9 +138,11 @@ function ComparisonLine({ comparison }: { comparison: Comparison }) {
 function LeadingSection({
   leading,
   researchIssuer,
+  researchIssuerKey,
 }: {
   leading: LeadingBlock;
   researchIssuer?: string;
+  researchIssuerKey?: string;
 }) {
   const { leader, comparison, followers, withdrawn } = leading;
   const divider = "border-t border-border-subtle pt-3";
@@ -148,7 +150,12 @@ function LeadingSection({
     "flex flex-wrap items-center gap-x-3 gap-y-1 text-caption font-normal text-text-small-strong";
   return (
     <div className="flex flex-col gap-3">
-      <DeskViewHero leading={leading} as="h4" researchIssuer={researchIssuer}>
+      <DeskViewHero
+        leading={leading}
+        as="h4"
+        researchIssuer={researchIssuer}
+        researchIssuerKey={researchIssuerKey}
+      >
         {comparison === null ? null : <ComparisonLine comparison={comparison} />}
       </DeskViewHero>
       {followers.length === 0 ? null : (
@@ -185,10 +192,12 @@ function Content({
   reply,
   withdraw,
   researchIssuer,
+  researchIssuerKey,
 }: {
   reply: InputsReply;
   withdraw: WithdrawControl;
   researchIssuer?: string;
+  researchIssuerKey?: string;
 }) {
   const notes = [...reply.notes].sort(compareInputsDesc);
   const l = reply.leading;
@@ -200,7 +209,11 @@ function Content({
   return (
     <div className="flex flex-col gap-4">
       {leading === null ? null : (
-        <LeadingSection leading={leading} researchIssuer={researchIssuer} />
+        <LeadingSection
+          leading={leading}
+          researchIssuer={researchIssuer}
+          researchIssuerKey={researchIssuerKey}
+        />
       )}
       {notes.length === 0 ? null : (
         <ul className="flex flex-col gap-3">
@@ -233,12 +246,13 @@ function Content({
 type AnalystViewRowProps = {
   folder: string;
   issuer?: string;
+  issuerKey?: string;
   renderCall?: (hasDeskView: boolean) => ReactNode;
 };
 
 const skipAccount = () => Promise.resolve(null);
 
-function Block({ folder, issuer, renderCall }: AnalystViewRowProps) {
+function Block({ folder, issuer, issuerKey, renderCall }: AnalystViewRowProps) {
   const enabled = useIqInputs() === true;
   const load = useCallback(
     (signal: AbortSignal) => (enabled ? getInputs(folder, signal) : Promise.resolve(undefined)),
@@ -337,6 +351,7 @@ function Block({ folder, issuer, renderCall }: AnalystViewRowProps) {
             reply={reply}
             withdraw={withdraw}
             researchIssuer={canOpenNotes ? issuer : undefined}
+            researchIssuerKey={canOpenNotes ? issuerKey : undefined}
           />
           {reply.canWrite || reply.canNote ? (
             <div className="flex flex-wrap gap-3">

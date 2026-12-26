@@ -156,6 +156,131 @@ test.each([true, false, undefined, "true"])(
 const SECOND_SID = "b".repeat(32);
 const answer = "Liquidity is supported by existing cash.";
 const source = { source_session_id: TEST_SID, source_message_id: 11, text: answer };
+const accountReply = (id: number, local = false) =>
+  jsonReply({
+    account: {
+      id,
+      local,
+      display_name: `Analyst ${String(id)}`,
+      profile_type: "analyst",
+      capabilities: { iq_access: true },
+    },
+  });
+
+test("preserves unsaved draft edits through delayed and same-account profile checks", async () => {
+  await ResearchRoute.ask();
+  setNoteUrl(5);
+  const profile = makeDeferred();
+  mockFetch((url) => {
+    const path = urlOf(url);
+    if (path === "/auth/me") return profile.promise.then((reply) => reply.clone());
+    if (path.endsWith("/workspace-flags"))
+      return jsonReply({ ...flags, iqNoteWritesEnabled: true });
+    if (path === `${NOTES}/5`) return jsonReply(draft(5));
+    return jsonReply(empty);
+  });
+  const read = vi.mocked(fetch);
+  const authCalls = () => read.mock.calls.filter(([url]) => urlOf(url) === "/auth/me").length;
+  await mount(<ConnectedApp path="/iq" mode="live" />);
+  const editor = await screen.findByRole("textbox", { name: "Note text" });
+  await flush(() => fireEvent.change(editor, { target: { value: "Unsaved analyst text" } }));
+  await flush(() => {
+    profile.resolve(accountReply(3, true));
+  });
+  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue("Unsaved analyst text");
+  for (const event of ["focus", "visibilitychange", "pageshow"]) {
+    const before = authCalls();
+    await flush(() =>
+      (event === "visibilitychange" ? document : window).dispatchEvent(new Event(event)),
+    );
+    expect(authCalls()).toBe(before + 1);
+    expect(screen.getByRole("textbox", { name: "Note text" })).toBe(editor);
+  }
+});
+
+test.each(["focus", "draft jump"])(
+  "purges the previous account’s Keep recovery on %s",
+  async (trigger) => {
+    await ResearchRoute.ask();
+    const sessionPath = `/iq/s/${TEST_SID}`;
+    window.history.replaceState(null, "", `${sessionPath}?mode=note&noteId=5`);
+    const nextProfile = makeDeferred();
+    let actor = 3;
+    mockFetch((url) => {
+      const path = urlOf(url);
+      if (path === "/auth/me")
+        return actor === 4
+          ? nextProfile.promise.then((reply) => reply.clone())
+          : accountReply(actor);
+      if (path === "/connected/activity") return jsonReply({ runs: [] });
+      if (path === "/connected/reports") return jsonReply({ reports: [] });
+      if (path === "/connected/notifications") return jsonReply({ notifications: [] });
+      if (path.endsWith("/workspace-flags"))
+        return jsonReply({ ...flags, iqNoteWritesEnabled: true });
+      if (path === NOTES) return jsonReply({ notes: [draft(actor === 3 ? 5 : 6)] });
+      if (path === `${NOTES}/5` || path.endsWith(TEST_SID)) {
+        if (actor === 4) return jsonReply({ error: "not_found" }, 404);
+        return path === `${NOTES}/5`
+          ? jsonReply(draft(5))
+          : jsonReply(makeSession({ ideaId: 5, messages: [makeMessage({ body: answer })] }));
+      }
+      if (path === `${NOTES}/6`) return jsonReply(draft(6));
+      if (path === `${NOTES}/5/keep`)
+        return jsonReply(
+          { error: "revision_conflict", current_rev: 2, current_text: "Private revision" },
+          409,
+        );
+      if (path.includes("/events")) return pendingResponse();
+      return jsonReply(empty);
+    });
+    await mount(<ConnectedApp path={location.pathname} mode="live" signIn />);
+    await screen.findByDisplayValue(draft(5).text);
+    await click(screen.getByRole("tab", { name: "Ask" }));
+    await click(button("Keep to note"));
+    expect(
+      within(screen.getByRole("region", { name: "Keep to note" })).getByText(answer),
+    ).toBeVisible();
+
+    actor = 4;
+    if (trigger === "focus") {
+      await flush(() => {
+        window.dispatchEvent(new Event("focus"));
+        nextProfile.resolve(accountReply(4));
+      });
+      expect(screen.queryByText(answer)).toBeNull();
+    }
+    await click(button("Search, open command palette"));
+    await click(await screen.findByRole("option", { name: /Draft 6/ }));
+    if (trigger === "draft jump") {
+      expect(location.pathname).toBe(sessionPath);
+      await flush(() => {
+        nextProfile.resolve(accountReply(4));
+      });
+    }
+    expect(await screen.findByDisplayValue(draft(6).text)).toBeVisible();
+    expect(screen.queryByText(answer)).toBeNull();
+  },
+);
+
+test("reopens the same draft from the command palette after switching to Ask", async () => {
+  await ResearchRoute.ask();
+  setNoteUrl(5);
+  mockFetch((url) => {
+    const path = urlOf(url);
+    if (path === "/auth/me") return accountReply(3, true);
+    if (path.endsWith("/workspace-flags")) return jsonReply(flags);
+    if (path === NOTES) return jsonReply({ notes: [draft(5)] });
+    if (path === `${NOTES}/5`) return jsonReply(draft(5));
+    return jsonReply(empty);
+  });
+  await mount(<ConnectedApp path="/iq" mode="live" />);
+  await screen.findByDisplayValue(draft(5).text);
+  await click(screen.getByRole("tab", { name: "Ask" }));
+  await click(button("Search, open command palette"));
+  await click(await screen.findByRole("option", { name: /Draft 5/ }));
+  expect(screen.getByRole("tab", { name: "Note", selected: true })).toBeVisible();
+  expect(screen.getByDisplayValue(draft(5).text)).toBeVisible();
+});
 
 test.each([false, true])(
   "Keep stays off when either required flag is off (%s)",
@@ -180,10 +305,11 @@ test.each([false, true])(
   },
 );
 
-test.each(["committed", "stale", "revoked", "editing", "clean"] as const)(
+test.each(["committed", "stale", "revoked", "editing", "clean", "refreshing"] as const)(
   "Keep stays tied to the source and destination after switching (%s)",
   async (outcome) => {
     const pending = makeDeferred();
+    const refresh = makeDeferred();
     let destination = draft(5);
     const second = draft(6);
     const session1 = makeSession({
@@ -220,6 +346,7 @@ test.each(["committed", "stale", "revoked", "editing", "clean"] as const)(
       }
       if (path === `${NOTES}/5` || path === `${NOTES}/6`) {
         requests.push(path);
+        if (outcome === "refreshing" && destination.rev === 2) return refresh.promise;
         return jsonReply(path.endsWith("/5") ? destination : second);
       }
       if (path.endsWith(TEST_SID)) return jsonReply(session1);
@@ -257,7 +384,7 @@ test.each(["committed", "stale", "revoked", "editing", "clean"] as const)(
       await click(await screen.findByRole("option", { name: /Draft 6/ }));
       expect(location.pathname + location.search).toBe(noteUrl(6));
       expect(await screen.findByDisplayValue(second.text)).toBeVisible();
-    } else if (outcome !== "clean") {
+    } else if (outcome !== "clean" && outcome !== "refreshing") {
       setNoteUrl(6);
       await flush(() => {
         rerender(page(SECOND_SID));
@@ -265,7 +392,12 @@ test.each(["committed", "stale", "revoked", "editing", "clean"] as const)(
       expect(await screen.findByDisplayValue(second.text)).toBeVisible();
     }
     const requestsBefore = [...requests];
-    if (outcome === "committed" || outcome === "editing" || outcome === "clean") {
+    if (
+      outcome === "committed" ||
+      outcome === "editing" ||
+      outcome === "clean" ||
+      outcome === "refreshing"
+    ) {
       destination = draft(5, {
         text: answer,
         rev: 2,
@@ -292,6 +424,18 @@ test.each(["committed", "stale", "revoked", "editing", "clean"] as const)(
         );
       });
       expect(screen.getByRole("link", { name: "Open draft" })).toHaveAttribute("href", noteUrl(5));
+      if (outcome === "refreshing") {
+        expect(requests).toEqual([...requestsBefore, `${NOTES}/5`]);
+        await click(screen.getAllByRole("button", { name: "Keep to note" })[1]);
+        expect(postBodies(`${NOTES}/5/keep`, fetchMock)).toMatchObject([
+          { expected_rev: 1, source_message_id: 11 },
+          { expected_rev: 2, source_message_id: 12 },
+        ]);
+        await flush(() => {
+          refresh.resolve(jsonReply(destination));
+        });
+        return;
+      }
       if (outcome === "editing") {
         expect(requests).toEqual([...requestsBefore, `${NOTES}/5`]);
         expect(screen.getByDisplayValue(unsaved)).toBeVisible();

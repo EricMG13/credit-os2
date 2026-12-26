@@ -308,6 +308,28 @@ it("serializes Keeps for a draft and remembers completed answers after dismissal
   expect(enqueueKeep({ ...keep, operationId: "duplicate" }, true)).toBeUndefined();
 });
 
+it("uses the last kept revision after the lane settles and clears it on account switch", async () => {
+  const fetch = mockFetch((_url, init) => {
+    const body = parseRequestBody(init) as typeof keepWire;
+    return jsonReply({
+      operation_id: body.operation_id,
+      replayed: false,
+      note: { ...note, rev: 2 },
+    });
+  });
+  await enqueueKeep(keep, true);
+  dismissItem(keep.operationId);
+  const next = { ...keep, sourceMessageId: 2, operationId: "next" };
+  await enqueueKeep(next, true);
+  setKeepQueueActor(4);
+  await enqueueKeep(next, true);
+  expect(fetch.mock.calls.map(([, init]) => parseRequestBody(init))).toMatchObject([
+    { expected_rev: 1 },
+    { expected_rev: 2 },
+    { expected_rev: 1 },
+  ]);
+});
+
 it("unlocks the bound form after a definitive refusal", async () => {
   const post = mockFetch(() => jsonReply({ error: "invalid_request" }, 400));
   render(<NoteEditorMode noteWritesEnabled />);

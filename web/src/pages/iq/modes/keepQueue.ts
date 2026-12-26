@@ -22,6 +22,7 @@ let items: readonly KeepItem[] = [];
 let actorId: number | null = null;
 let epoch = 0;
 const lanes = new Map<number, Promise<KeepItem | undefined>>();
+const latestRevByNote = new Map<number, number>();
 const completed = new Set<string>();
 const listeners = new Set<() => void>();
 
@@ -44,6 +45,7 @@ export function setKeepQueueActor(next: number | null) {
   actorId = next;
   epoch += 1;
   lanes.clear();
+  latestRevByNote.clear();
   completed.clear();
   publish([]);
 }
@@ -79,11 +81,14 @@ function settledFailure(item: PendingKeep, failure: unknown): KeepItem {
   return { ...item, status: "failed" };
 }
 
-async function dispatch(item: PendingKeep, generation: number, expectedRev?: number) {
+async function dispatch(item: PendingKeep, generation: number, retry: boolean) {
   if (generation !== epoch) return;
   const sent =
-    item.targetNoteId !== null && expectedRev !== undefined
-      ? { ...item, expectedRev: Math.max(item.expectedRev, expectedRev) }
+    item.targetNoteId !== null && !retry
+      ? {
+          ...item,
+          expectedRev: Math.max(item.expectedRev, latestRevByNote.get(item.targetNoteId) ?? 0),
+        }
       : item;
   let result: KeepItem;
   try {
@@ -92,6 +97,10 @@ async function dispatch(item: PendingKeep, generation: number, expectedRev?: num
         ? await notesApi.keepToNewNote(sent)
         : await notesApi.keepToExistingNote(sent.targetNoteId, sent);
     if (generation !== epoch) return;
+    if (sent.targetNoteId !== null) {
+      const target = sent.targetNoteId;
+      latestRevByNote.set(target, Math.max(latestRevByNote.get(target) ?? 0, receipt.note.rev));
+    }
     completed.add(answerKey(sent));
     result = { ...sent, status: "completed", receipt };
   } catch (failure) {
@@ -105,17 +114,11 @@ async function dispatch(item: PendingKeep, generation: number, expectedRev?: num
 function schedule(item: PendingKeep, retry = false) {
   const generation = epoch;
   const target = item.targetNoteId;
-  if (target === null) return dispatch(item, generation);
+  if (target === null) return dispatch(item, generation, retry);
   const previous = lanes.get(target);
   const next = previous
-    ? previous.then((result) =>
-        dispatch(
-          item,
-          generation,
-          !retry && result?.status === "completed" ? result.receipt.note.rev : undefined,
-        ),
-      )
-    : dispatch(item, generation);
+    ? previous.then(() => dispatch(item, generation, retry))
+    : dispatch(item, generation, retry);
   lanes.set(target, next);
   void next.then(() => {
     if (lanes.get(target) === next) lanes.delete(target);
