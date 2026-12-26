@@ -51,7 +51,8 @@ it.each([
   ["future_scan_code", "Web search locked"],
 ])("honors search choices and web lock %s", async (webLockReason, lockMessage) => {
   const webLocked = webLockReason !== null;
-  openChat({ webLocked, webLockReason, capabilities: { queue: true, fork: false, memory: false } });
+  const capabilities = { queue: true, fork: false, memory: false, webSearch: true };
+  openChat({ webLocked, webLockReason, capabilities });
   const web = await screen.findByRole("button", { name: "Web search" });
   expect(web).toHaveAttribute("aria-pressed", "false");
   expect(web).toHaveProperty("disabled", webLocked);

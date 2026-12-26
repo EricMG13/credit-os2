@@ -369,6 +369,7 @@ export function IqChat({
   const [session, setSession] = useState<SessionReply | null>(null);
   const [cosChoice, setCosChoice] = useState<boolean>();
   const [webChoice, setWebChoice] = useState(false);
+  const webAvailabilityVersion = useRef(0);
   const [attachmentRefresh, setAttachmentRefresh] = useState(false);
   const [promotion, setPromotion] = useState<Promotion | null>(null);
   const clearPromotion = useCallback((applied: Promotion) => {
@@ -476,7 +477,7 @@ export function IqChat({
     },
     [reloadReq],
   );
-  const resource = useResource(loadSession, { keepPreviousValue: true });
+  const resource = useResource(loadSession);
   const loaded = resource.value;
   if (
     reloadReq !== null &&
@@ -534,9 +535,22 @@ export function IqChat({
   const publicNoteWebLocked =
     isLinkedToSession && note?.mnpi_label === "public" && confirmedWebLock;
   const cosEnabled = cosChoice ?? session?.cosDefault ?? true;
-  const webEnabled = webChoice && !webLocked;
+  const webAvailable = session?.capabilities?.webSearch === true;
+  const composerWebReason =
+    scanLockReason ?? (webAvailable ? null : "Web search is not enabled in this workbench.");
+  const webEnabled = webChoice && webAvailable && !webLocked;
   const customSearch = !cosEnabled || webEnabled;
-  if (confirmedWebLock && webChoice) setWebChoice(false);
+  if ((!webAvailable || confirmedWebLock) && webChoice) setWebChoice(false);
+  if (!webAvailable && pendingPrivate?.search.webEnabled) {
+    setPendingPrivate({
+      ...pendingPrivate,
+      search: { ...pendingPrivate.search, webEnabled: false },
+    });
+  }
+  useLayoutEffect(() => {
+    // In-flight sends cannot restore a Web choice after availability drops.
+    if (!webAvailable) webAvailabilityVersion.current += 1;
+  }, [webAvailable]);
   const loadNotes = !readOnly && (sidebarOpen || visitedModes.has("published"));
   const notesResource = useResource(
     useCallback(
@@ -871,6 +885,7 @@ export function IqChat({
   async function sendTurn(text: string, picks: MessageRetryPayload, clearComposer = true) {
     if (inflightRef.current !== null || sending || wf.busy || sessionPending) return;
     const token = epochRef.current;
+    const webVersion = webAvailabilityVersion.current;
     inflightRef.current = "send";
     setSending(true);
     setNotice(null);
@@ -917,7 +932,10 @@ export function IqChat({
             picks,
             clearComposer,
             created: created !== null,
-            search: { cosEnabled, webEnabled },
+            search: {
+              cosEnabled,
+              webEnabled: webEnabled && webVersion === webAvailabilityVersion.current,
+            },
             warn: isWarn ? { matchedCount, scanIncomplete } : undefined,
           });
           if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
@@ -964,7 +982,7 @@ export function IqChat({
         text: current.text,
         ...sendPicks(current.picks),
         cosEnabled: current.search.cosEnabled,
-        webEnabled: isWarn && current.search.webEnabled && !webLocked,
+        webEnabled: isWarn && current.search.webEnabled && webAvailable && !webLocked,
         ...(isWarn ? { acknowledgePrivateWarning: true } : { acceptPrivate: true }),
       });
       if (epochRef.current !== token) return;
@@ -1678,8 +1696,8 @@ export function IqChat({
           onCosToggle={setCosChoice}
           webEnabled={webEnabled}
           onWebToggle={setWebChoice}
-          webLocked={webLocked}
-          webLockReason={confirmedWebLock ? webLockReason : scanLockReason}
+          webLocked={webLocked || !webAvailable}
+          webLockReason={confirmedWebLock ? webLockReason : composerWebReason}
           queuedCount={queue?.items.length ?? 0}
           onOpenAttach={() => {
             if (!attachBlocked) setAttachment((file) => file ?? true);

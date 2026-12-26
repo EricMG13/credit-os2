@@ -48,7 +48,12 @@ export type QueueStateReply = {
   pauseCause: string | null;
 };
 export type MemoryNoticeReply = { activeCount: number; privatePartExists: boolean };
-export type SessionCapabilitiesReply = { fork: boolean; memory: boolean; queue: boolean };
+export type SessionCapabilitiesReply = {
+  fork: boolean;
+  memory: boolean;
+  queue: boolean;
+  webSearch?: boolean;
+};
 export type SessionReply = {
   id: string;
   label: Label;
