@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-26 — V4-00C-offline, part 2: browser proof of the hold (#1406, on #1404)
+
+- **Evidence** at `c64ade4da`: [the proof](https://github.com/EricMG13/credit-os2/actions/runs/51873421871) passes and fails on the old code because the spread is in the reply. With the decision off nothing is shown or sent; with it on inside the proof's own process the same run shows the frozen values. No product code changes. Reviews and fix rounds are those of #1404.
+- `task=V4-00C-offline-2b agent=mx-feature route=codex/gpt-6.2-sol/high/standard fix-rounds=3 gates-first-pass=n`
+- **Not verified:** nothing beyond #1404's line.
+
 ## 2026-12-26 — V4-00C-offline, part 2: deal fields of new-issue runs are held back (#1404, on #1401)
 
 - **Scope.** Run `connected-research-v4-p0-00b-00c`. Frozen rows V4-K3-18, C6-1 to C6-4, C12-1 to C12-8, A3-1 and A3-2. One constant, `RELEASE_PRIMARY_DEALS`, is off; no setting, request or page reaches it. The Overview, the Library reply and the Credit Snapshot give a reason in place of the fields and the score. It holds only together with #1406 to #1408: later reviews of all four corrected it in #1407.
