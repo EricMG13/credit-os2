@@ -1678,6 +1678,73 @@ it("keeps the sibling comparison and note when the mixed note is omitted first",
   expect(screen.queryByRole("option", { name: /Net leverage/ })).toBeNull();
 });
 
+it("withholds a mixed-note comparison before the initial results list settles", async () => {
+  const { result, sibling, mixed, independent } = comparisonSiblingNotes();
+  const refreshedNotes = H.makeDeferred();
+  const recheck = H.makeDeferred();
+  let refreshing = false;
+  let reconciling = false;
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(transcript(result));
+      case RESULTS:
+        return reconciling
+          ? recheck.promise.then((response) => response.clone())
+          : H.pendingResponse();
+      case `${RESULTS}/${sibling.resultId}`:
+        return H.jsonReply(sibling);
+      case NOTES_LIST:
+        return refreshing ? refreshedNotes.promise : H.jsonReply({ notes: [mixed, independent] });
+      case notePath(NOTE):
+        return H.jsonReply(mixed);
+      case notePath(SUCCESSOR):
+        return H.jsonReply(independent);
+      default:
+        return H.pendingResponse();
+    }
+  });
+  const { rerender } = render(page(SID, NOTE));
+  expect(await screen.findAllByRole("region", { name: "Kept comparison" })).toHaveLength(2);
+  changeTab("Ask");
+  const chat = within(await screen.findByRole("list", { name: "Messages" }));
+  expect(chat.getByText(answer)).toBeVisible();
+  expect(chat.getByRole("button", { name: "Cited" })).toBeVisible();
+  const sidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+  expect(sidebar.getByText(mixed.title)).toBeVisible();
+  expect(sidebar.getByText(independent.title)).toBeVisible();
+  expect(toPath(RESULTS).length).toBeGreaterThan(0);
+
+  refreshing = true;
+  await flush(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  const resultRequests = toPath(RESULTS).length;
+  reconciling = true;
+  await flush(() => {
+    refreshedNotes.resolve(Response.json({ notes: [independent] }));
+  });
+  await waitFor(() => {
+    expect(sidebar.queryByText(mixed.title)).toBeNull();
+    expect(toPath(RESULTS).length).toBeGreaterThan(resultRequests);
+  });
+  await flush(() => {
+    recheck.resolve(Response.json({ results: [sibling] }));
+  });
+
+  expect(await chat.findByText("Unavailable")).toBeVisible();
+  expect(chat.queryByText(answer)).toBeNull();
+  expect(chat.queryByRole("button", { name: "Cited" })).toBeNull();
+  expect(sidebar.getByText(independent.title)).toBeVisible();
+  changeTab("Compare");
+  const comparison = within(await screen.findByRole("region", { name: "Joint Cohort Synthesis" }));
+  expect(comparison.getByText(sibling.payload.answer)).toBeVisible();
+  rerender(page(SID, SUCCESSOR));
+  const kept = within(await screen.findByRole("region", { name: "Kept comparison" }));
+  expect(kept.getByText(sibling.payload.answer)).toBeVisible();
+});
+
 it("rechecks an inactive session linked to an omitted mixed note", async () => {
   const { result, sibling, mixed, independent } = comparisonSiblingNotes();
   const secondAnswer = "Session B answer.";

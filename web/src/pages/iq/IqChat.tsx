@@ -268,7 +268,7 @@ function linkedRevocations(
 ) {
   const sources = new Set(initialSources);
   const notes = new Set(initialNotes);
-  const recheckSessions = new Set<string>();
+  const unexpandedLinks: ComparisonRevocation[] = [];
   if (expandInitialNotes) {
     const comparisonMessages = new Set<string>();
     for (const links of noteLinks.values()) {
@@ -290,7 +290,7 @@ function linkedRevocations(
       }
       for (const link of distinctLinks.values()) {
         if (distinctLinks.size === 1) sources.add(link);
-        else recheckSessions.add(link.sessionId);
+        else unexpandedLinks.push(link);
       }
     }
   }
@@ -317,7 +317,7 @@ function linkedRevocations(
       if (predecessor === id) notes.add(successor);
     }
   }
-  return { sources, notes, recheckSessions };
+  return { sources, notes, unexpandedLinks };
 }
 
 function comparisonMessageResult(message: MessageReply) {
@@ -1001,6 +1001,7 @@ export function IqChat({
     () => new Map<string, TypedResultState>(),
   );
   const comparisonIndex = useRef(new Map<string, readonly V2.TypedComparisonItem[]>());
+  const pendingReconcileLinks = useRef(new Map<string, readonly ComparisonRevocation[]>());
   const [comparisonCache, setComparisonCache] = useState(
     () => new Map<string, readonly V2.TypedComparisonItem[]>(),
   );
@@ -1270,13 +1271,38 @@ export function IqChat({
   const loadComparisonSnapshot = useCallback(async (sid: string, signal: AbortSignal) => {
     const epoch = revocationEpoch.current;
     const knownIds = new Set(comparisonIndex.current.get(sid)?.map((item) => item.resultId));
+    const linked = pendingReconcileLinks.current.get(sid);
+    const pendingLinks = linked ? [...linked] : [];
+    if (linked) {
+      for (const item of Object.values(resultsRef.current.get(sid)?.byId ?? {})) {
+        if (!item.available || item.kind !== "comparison" || item.payload.state === "pending")
+          continue;
+        // The list omits legacy transcript comparisons even when access is unchanged.
+        const listable =
+          item.stepId === "W-J"
+            ? "parentResults" in item.payload
+            : item.stepId === undefined && "rows" in item.payload;
+        if (
+          listable &&
+          !linked.some(
+            (link) =>
+              link.resultIds[0] === item.resultId &&
+              (link.messageIds[0] ?? null) === item.messageId,
+          )
+        ) {
+          pendingLinks.push(comparisonSource(sid, item.resultId, item.messageId));
+        }
+      }
+      pendingReconcileLinks.current.set(sid, pendingLinks);
+    }
+    const request = { sid, epoch, knownIds, pendingLinks };
     try {
       const { results: items } = await V2.listSessionResults(sid, signal);
       return Array.isArray(items)
-        ? { sid, epoch, knownIds, items: items.filter(V2.isCompletedComparison) }
+        ? { ...request, items: items.filter(V2.isCompletedComparison) }
         : null;
     } catch (error) {
-      if (isFailure(error) && error.status === 404) return { sid, epoch, knownIds, items: null };
+      if (isFailure(error) && error.status === 404) return { ...request, items: null };
       throw error;
     }
   }, []);
@@ -1562,7 +1588,7 @@ export function IqChat({
     const {
       notes: affectedNotes,
       sources: affectedSources,
-      recheckSessions,
+      unexpandedLinks,
     } = linkedRevocations(
       sources,
       noteIds,
@@ -1573,6 +1599,12 @@ export function IqChat({
     );
 
     revocationEpoch.current += 1;
+    const recheckSessions = new Set<string>();
+    for (const link of unexpandedLinks) {
+      const pending = pendingReconcileLinks.current.get(link.sessionId) ?? [];
+      pendingReconcileLinks.current.set(link.sessionId, [...pending, { ...link }]);
+      recheckSessions.add(link.sessionId);
+    }
     if (comparisonSessionId !== undefined && recheckSessions.delete(comparisonSessionId))
       retryComparisons();
     if (recheckSessions.size) refreshLinkedComparisons.current?.(recheckSessions);
@@ -1707,29 +1739,36 @@ export function IqChat({
     if (stale && !linkedRecheck) retryComparisons();
     const previous = comparisonIndex.current.get(reply.sid) ?? [];
     const next = reply.items ?? [];
+    const nextIds = new Set(next.map((item) => item.resultId));
     const missing = previous.filter(
       (item) =>
-        (reply.items === null || reply.knownIds.has(item.resultId)) &&
-        !next.some((candidate) => candidate.resultId === item.resultId),
+        (reply.items === null || reply.knownIds.has(item.resultId)) && !nextIds.has(item.resultId),
     );
     const refusals = missing.map((item) =>
       comparisonSource(reply.sid, item.resultId, item.messageId),
     );
-    const denied = resultsRef.current.get(reply.sid);
+    // Settle only the links captured by this request, even if another note has since been omitted.
+    const captured = new Set(reply.pendingLinks);
+    const remaining = (pendingReconcileLinks.current.get(reply.sid) ?? []).filter((link) => {
+      if (!captured.has(link)) return true;
+      if (reply.items === null || link.resultIds.some((id) => !nextIds.has(id)))
+        refusals.push(link);
+      return reply.items === null;
+    });
+    if (remaining.length) pendingReconcileLinks.current.set(reply.sid, remaining);
+    else pendingReconcileLinks.current.delete(reply.sid);
     if (reply.items === null) {
       setUnavailableComparisons((current) => new Set(current).add(reply.sid));
       refusals.push(
-        ...Object.values(denied?.byId ?? {})
+        ...Object.values(resultsRef.current.get(reply.sid)?.byId ?? {})
           .filter((item) => item.available && item.kind === "comparison")
           .map((item) => comparisonSource(reply.sid, item.resultId, item.messageId)),
       );
     }
-    if (refusals.length) {
-      invalidateRevocation({ sources: refusals, sticky: true });
-      return;
-    }
+    if (refusals.length) invalidateRevocation({ sources: refusals, sticky: true });
     // A linked recheck can withhold cached results without replacing a session's list.
     if (linkedRecheck || stale || reply.items === null) return;
+    const denied = resultsRef.current.get(reply.sid);
     if (
       deniedComparisons.current.get(reply.sid)?.unscopedWithholding ||
       (denied?.unscopedWithholding && !workflowEpochReconciled(denied))
