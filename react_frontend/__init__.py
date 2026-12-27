@@ -53,6 +53,7 @@ from deploy_workflow.iq import (
     install,
     notes_schema,
     outbound_policy,
+    scenarios_schema,
     schema_1b,
     step_holds_schema,
     workbench_schema,
@@ -169,6 +170,8 @@ from .routes_notes import _iq_chat_any_request as _iq_chat_any_request
 from .routes_notes import _iq_chat_request as _iq_chat_request
 from .routes_notes import _iq_chat_v2_request as _iq_chat_v2_request
 from .routes_notes import _iq_request as _iq_request
+from .routes_scenarios import is_path as _scenario_path
+from .routes_scenarios import scenario_request as _scenario_request
 
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
@@ -820,6 +823,8 @@ def _other_method(
         handler.serve_request(lambda url: _admin_api_request(handler, url, routes))
     elif watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif _scenario_path(path):
+        handler.serve_request(lambda url: _scenario_request(handler, url, routes))
     elif iq_1b.is_1b_path(path):
         handler.serve_request(lambda url: _iq_1b_request(handler, url, routes))
     elif iq_chat_v2.is_v2_path(path) or iq_chat.is_chat_path(path):
@@ -846,6 +851,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     path = url.path
     handler._auth_get(url)
     _snapshot_get(handler, url, routes)
+    _scenario_request(handler, url, routes)
     _admin_api_request(handler, url, routes)
     _watchlists_request(handler, url, routes)
     _iq_1b_request(handler, url, routes)
@@ -1001,6 +1007,7 @@ def _handler(
             self._auth_post(url)
             _admin_api_request(self, url, routes)
             _snapshot_post(self, url, routes)
+            _scenario_request(self, url, routes)
             _watchlists_request(self, url, routes)
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
@@ -1019,6 +1026,7 @@ def _handler(
 
         def _delete(self, url: SplitResult) -> None:
             _admin_api_request(self, url, routes)
+            _scenario_request(self, url, routes)
             _watchlists_request(self, url, routes)
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
@@ -1489,6 +1497,7 @@ def _open_iq(
         install.ensure(accounts, workbench_schema.FAMILY)
         install.ensure(accounts, step_holds_schema.FAMILY)
         install.ensure(accounts, notes_schema.FAMILY)
+        install.ensure(accounts, scenarios_schema.FAMILY)
         deps = iq_routes.Deps(store, layout, accounts, desk, host_private_dir=host_private_dir)
         return deps, chat_store
     except iq_store.StoreRefused as error:
