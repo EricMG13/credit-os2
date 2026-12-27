@@ -480,9 +480,32 @@ def test_public_answer_keeps_into_an_issuer_scoped_private_draft(wave):
     assert wave.call("GET", "/iq" + path) == kept
 
 
+@pytest.mark.usefixtures("private_note_wave")
+def test_pinned_bound_answer_keeps_into_its_own_issuer_scoped_draft(wave):
+    _grant(wave, "a")
+    bound = wave.post(
+        "/notes/bound",
+        {"operation_id": "OP-BOUND-PINNED", "issuer_id": "a"},
+        status=201,
+    )["note"]
+    source = _answer(wave, "RUN-AP", sid=bound["session_id"])
+    path = f"/notes/{bound['id']}"
+    keep = source | {"operation_id": "OP-KEEP-PINNED", "expected_rev": 1}
+
+    kept = wave.post(path + "/keep", keep, status=200)["note"]
+    assert (kept["id"], kept["rev"], kept["session_id"]) == (bound["id"], 2, bound["session_id"])
+    assert (kept["issuer_id"], kept["mnpi_label"]) == ("a", "private")
+    assert kept["text"] == _BODY
+    [entry] = kept["entries"]
+    assert (entry["source_label"], entry["body"]) == ("private", _BODY)
+    assert {key: entry[key] for key in source} == source
+    assert wave.call("GET", "/iq" + path) == kept
+
+
 def test_unpinned_bound_answer_keeps_only_into_its_own_unscoped_draft(wave):
     _start_notes(wave)
     _enable(wave)
+    _grant(wave, "a")
     bound = wave.post("/notes/bound", {"operation_id": "OP-BOUND"}, status=201)["note"]
     assert (bound["issuer_id"], bound["mnpi_label"]) == (None, "private")
     source = _answer(wave, sid=bound["session_id"])
@@ -509,6 +532,7 @@ def test_unpinned_bound_answer_keeps_only_into_its_own_unscoped_draft(wave):
 def test_unpinned_bound_answer_cannot_keep_into_its_own_issuer_scoped_draft(wave):
     _start_notes(wave)
     _enable(wave)
+    _grant(wave, "a")
     bound = wave.post(
         "/notes/bound",
         {"operation_id": "OP-BOUND", "issuer_id": "a"},
