@@ -45,6 +45,7 @@ export default function PrePublishInspector({
   uncheckedProse,
   serverBlock,
   announcePolicyHold = false,
+  policyHoldDisabled = false,
   busy,
   canPublish,
   onPublish,
@@ -57,6 +58,7 @@ export default function PrePublishInspector({
   uncheckedProse: boolean;
   serverBlock: string | null;
   announcePolicyHold?: boolean;
+  policyHoldDisabled?: boolean;
   busy: boolean;
   canPublish: boolean;
   onPublish: () => void;
@@ -68,7 +70,7 @@ export default function PrePublishInspector({
   const overrides = claims?.filter((claim) => claim.kind === "Analyst");
   const blocked = Boolean(mnpiBlocked || mismatches.length || serverBlock);
   const showPolicyHold = canPublish && !blocked;
-  const disabled = blocked || busy || !canPublish;
+  const disabled = blocked || busy || !canPublish || (policyHoldDisabled && showPolicyHold);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();

@@ -267,9 +267,9 @@ function initialQuestion() {
   return query.get("prompt") ?? "";
 }
 
-function initialNoteId(search = window.location.search) {
-  const query = new URLSearchParams(search);
-  const value = query.get("mode") === "note" ? query.get("noteId") : query.get("note");
+function initialNoteId(query: URLSearchParams, resumeDraft: boolean) {
+  const value =
+    query.get("mode") === "note" || resumeDraft ? query.get("noteId") : query.get("note");
   const id = value && /^\d+$/.test(value) ? Number(value) : 0;
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
@@ -613,12 +613,16 @@ export function IqChat({
   }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
   const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
-  const routeNoteId = initialNoteId(search);
+  const routeQuery = new URLSearchParams(search ?? window.location.search);
+  const resumeDraft = Boolean(
+    workspace && sessionId && routeQuery.get("mode") === "ask" && routeQuery.has("noteId"),
+  );
+  const routeNoteId = initialNoteId(routeQuery, resumeDraft);
+  const routeMode = routeNoteId === null || resumeDraft ? "ask" : "note";
   const [queryNoteId, setQueryNoteId] = useState(routeNoteId);
   const [prevNavigationNonce, setPrevNavigationNonce] = useState(navigationNonce);
-  const initialMode = queryNoteId === null ? "ask" : "note";
-  const [noteMode, setNoteMode] = useState<Key>(initialMode);
-  const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([initialMode]));
+  const [noteMode, setNoteMode] = useState<Key>(routeMode);
+  const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([routeMode]));
   if (!workspace && noteMode === "model") {
     setNoteMode("ask");
     if (!visitedModes.has("ask")) setVisitedModes(new Set([...visitedModes, "ask"]));
@@ -730,25 +734,23 @@ export function IqChat({
   const navigated = navigationNonce !== prevNavigationNonce;
   if (navigated) setPrevNavigationNonce(navigationNonce);
   if (queryNoteId !== routeNoteId || (routeNoteId !== null && navigated)) {
-    const mode = routeNoteId === null ? "ask" : "note";
     setQueryNoteId(routeNoteId);
     setSelectedNoteId(null);
-    setNoteMode(mode);
-    setVisitedModes(new Set([mode]));
+    setNoteMode(routeMode);
+    setVisitedModes(new Set([routeMode]));
     setPromotion(null);
   }
   if (prevSessionId !== sessionId) {
     setPrevSessionId(sessionId);
     if (!sessionId || sessionId !== justCreatedId) {
-      const nextMode = routeNoteId === null ? "ask" : "note";
       setStarter(undefined);
       setReplacement(undefined);
       setLookup(undefined);
       setUsePinned(undefined);
       setPickerOpen(false);
       setSelectedNoteId(null);
-      setNoteMode(nextMode);
-      setVisitedModes(new Set([nextMode]));
+      setNoteMode(routeMode);
+      setVisitedModes(new Set([routeMode]));
       setPromotion(null);
       setCosChoice(undefined);
       setWebChoice(false);
@@ -1945,6 +1947,13 @@ export function IqChat({
     setReloadReq((previous) => ({ id: boundId, nonce: (previous?.nonce ?? 0) + 1 }));
     navigate(`/iq/s/${encodeURIComponent(boundId)}?mode=note&noteId=${String(note.id)}`);
   }
+  function backToSession(boundSessionId: string, targetNoteId: number) {
+    setSelectedNoteId(targetNoteId);
+    selectMode("ask");
+    navigate(
+      `/iq/s/${encodeURIComponent(boundSessionId)}?mode=ask&noteId=${String(targetNoteId)}`,
+    );
+  }
   const canKeep = noteWritesEnabled && session !== null && (noteId === null || note !== undefined);
   function keepMessage(messageId: number) {
     if (!canKeep) return;
@@ -2763,8 +2772,10 @@ export function IqChat({
                         key={noteId ?? activeId}
                         note={note}
                         noteWritesEnabled={noteWritesEnabled}
+                        policyHoldDisabled={Boolean(workspace)}
                         boundSessionId={activeId}
                         onBoundNoteCreated={openBoundNote}
+                        onBackToSession={workspace ? backToSession : undefined}
                         onNoteUpdated={setUpdatedNote}
                         issuerId={note?.issuer_id ?? undefined}
                         claims={note?.claims}

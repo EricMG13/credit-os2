@@ -1,3 +1,4 @@
+import { AlertTriangle, Edit03 } from "@untitledui/icons";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { RequestError } from "../../connected/api";
@@ -9,7 +10,7 @@ import NoteModeFrame from "./NoteModeFrame";
 
 export type EditorNote = Pick<
   Awaited<ReturnType<typeof notesApi.get>>,
-  "id" | "rev" | "status" | "title" | "text" | "mnpi_label" | "entries"
+  "id" | "rev" | "status" | "title" | "text" | "mnpi_label" | "entries" | "session_id"
 >;
 
 type Note = EditorNote;
@@ -37,8 +38,10 @@ type Props = {
   mnpiDetail?: string;
   uncheckedProse?: boolean;
   noteWritesEnabled?: boolean;
+  policyHoldDisabled?: boolean;
   onNoteUpdated?: (note: Note) => void;
   onBoundNoteCreated?: (receipt: NoteOperationReceipt) => void;
+  onBackToSession?: (sessionId: string, noteId: number) => void;
   boundSessionId?: string | null;
   pendingPromotion?: Promotion | null;
   onPromotionApplied?: (applied: Promotion) => void;
@@ -128,6 +131,58 @@ function BoundNoteForm({
   );
 }
 
+function unmatchedLines(lines: readonly string[], otherLines: readonly string[]) {
+  const remaining = new Map<string, number>();
+  for (const line of otherLines) remaining.set(line, (remaining.get(line) ?? 0) + 1);
+  return lines.filter((line) => {
+    const count = remaining.get(line) ?? 0;
+    if (count === 0) return true;
+    remaining.set(line, count - 1);
+    return false;
+  });
+}
+
+function LineDifferences({ text, latest }: { text: string; latest: string }) {
+  const draftLines = text.split("\n");
+  const savedLines = latest.split("\n");
+  const unsaved = unmatchedLines(draftLines, savedLines);
+  const serverOnly = unmatchedLines(savedLines, draftLines);
+  return (
+    <section
+      aria-label="Line differences"
+      className="grid min-w-0 gap-1 rounded-md border border-warning-edge bg-surface-card p-2 text-small text-text-primary"
+    >
+      <p className="font-medium">Line differences</p>
+      {unsaved.length + serverOnly.length > 0 ? (
+        <>
+          <p className="text-text-secondary">+ Unsaved edits · − Latest saved revision</p>
+          <ul className="grid gap-1 whitespace-pre-wrap wrap-break-word">
+            {unsaved.map((line, index) => (
+              <li
+                key={`unsaved-${String(index)}`}
+                className="bg-pastel-green-fill text-pastel-green-ink"
+              >
+                {`+ ${line || "(blank line)"}`}
+              </li>
+            ))}
+            {serverOnly.map((line, index) => (
+              <li key={`saved-${String(index)}`} className="bg-warning-fill text-warning-text">
+                {`− ${line || "(blank line)"}`}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p>
+          {text === latest
+            ? "The text is identical."
+            : "The same lines appear in a different order."}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function DraftRecovery({
   text,
   latest,
@@ -149,11 +204,14 @@ function DraftRecovery({
     }
   }
   return (
-    <section className="grid gap-2 rounded-lg border border-border-hairline bg-surface-subtle p-3">
-      <p role="alert" className="text-small text-text-primary">
-        This note changed while you were editing. Your edits are still here.
-        {latest === null && " The latest revision couldn’t be loaded."}
-      </p>
+    <section className="grid min-w-0 gap-2 rounded-lg border border-warning-edge bg-warning-fill p-3">
+      <div className="flex items-start gap-2">
+        <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-warning-text" />
+        <p role="alert" className="text-small font-medium text-text-primary">
+          This note changed while you were editing. Your edits are still here.
+          {latest === null && " The latest revision couldn’t be loaded."}
+        </p>
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button type="button" color="secondary" size="sm" onPress={() => void copy()}>
           Copy unsaved edits
@@ -174,6 +232,7 @@ function DraftRecovery({
           type="button"
           color="secondary"
           size="sm"
+          className="min-h-8 min-w-8 text-warning-text before:border-warning-text/60 hover:bg-warning-fill hover:text-warning-text"
           isDisabled={!latest}
           onPress={() => {
             if (latest) onLoad(latest);
@@ -186,16 +245,19 @@ function DraftRecovery({
         {feedback}
       </p>
       {compare && latest && (
-        <dl className="grid gap-2 text-small text-text-primary sm:grid-cols-2">
-          <div className="min-w-0">
-            <dt className="font-medium">Your unsaved edits</dt>
-            <dd className="whitespace-pre-wrap wrap-break-word">{text}</dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="font-medium">Latest saved revision (rev {latest.rev})</dt>
-            <dd className="whitespace-pre-wrap wrap-break-word">{latest.text}</dd>
-          </div>
-        </dl>
+        <>
+          <dl className="grid gap-2 text-small text-text-primary sm:grid-cols-2">
+            <div className="min-w-0">
+              <dt className="font-medium">Your unsaved edits</dt>
+              <dd className="whitespace-pre-wrap wrap-break-word">{text}</dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="font-medium">Latest saved revision (rev {latest.rev})</dt>
+              <dd className="whitespace-pre-wrap wrap-break-word">{latest.text}</dd>
+            </div>
+          </dl>
+          <LineDifferences text={text} latest={latest.text} />
+        </>
       )}
     </section>
   );
@@ -208,9 +270,11 @@ function NoteEdition({
   mnpiBlocked,
   mnpiDetail,
   uncheckedProse,
+  policyHoldDisabled,
   pendingPromotion,
   onPromotionApplied,
   onNoteUpdated,
+  onBackToSession,
   staleness,
   onAssessImpact,
 }: Props & { note: Note }) {
@@ -226,6 +290,8 @@ function NoteEdition({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const textId = useId();
   const editable = edition.status === "draft";
+  const sessionId = edition.session_id;
+  const canReturn = typeof sessionId === "string" && sessionId.length > 0 && onBackToSession;
   const canPublish = editable || edition.status === "in_review";
   const mnpiLabel = note.mnpi_label === "private" ? "private" : edition.mnpi_label;
   const promotionAllowed =
@@ -257,7 +323,8 @@ function NoteEdition({
   const showUnchecked = hasProseFigures || hasAnalystOverride || edition.publishedAnalystOverride;
   const mismatches =
     currentClaims?.filter((claim) => claim.kind !== "Analyst" && claim.status === "mismatch") ?? [];
-  const clientAllowsPublish = canPublish && !mnpiBlocked && mismatches.length === 0;
+  const clientAllowsPublish =
+    canPublish && !policyHoldDisabled && !mnpiBlocked && mismatches.length === 0;
   const deltaBps = staleness?.deltaBps;
   const signedDelta = deltaBps && (/^[+-]/.test(deltaBps) ? deltaBps : `+${deltaBps}`);
 
@@ -388,6 +455,26 @@ function NoteEdition({
 
   return (
     <div className="grid min-w-0 gap-4">
+      {editable && (policyHoldDisabled || canReturn) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-small text-text-secondary">
+            <Edit03 aria-hidden="true" className="size-4" />
+            Editing draft
+          </span>
+          {canReturn && (
+            <Button
+              type="button"
+              size="sm"
+              color="secondary"
+              onPress={() => {
+                onBackToSession(sessionId, edition.id);
+              }}
+            >
+              Back to session
+            </Button>
+          )}
+        </div>
+      )}
       {staleness && signedDelta && edition.id === note.id && (
         <section className="grid gap-2 rounded-lg border border-border-hairline bg-surface-subtle p-3">
           <h2 className="text-body font-medium text-text-primary tabular-nums">
@@ -491,14 +578,17 @@ function NoteEdition({
         />
       )}
       {!!edition.entries?.length && (
-        <ul aria-label="Kept passages" className="grid gap-2">
-          {edition.entries.map((entry) => (
-            <li key={entry.id} className="grid justify-items-start gap-1">
-              <UncheckedProseBadge />
-              <p className="min-w-0 whitespace-pre-wrap wrap-break-word">{entry.body}</p>
-            </li>
-          ))}
-        </ul>
+        <section className="grid min-w-0 gap-2 rounded-lg border border-border-hairline p-3">
+          <h3 className="text-small font-medium text-text-primary">Kept passages</h3>
+          <ul aria-label="Kept passages" className="grid gap-2">
+            {edition.entries.map((entry) => (
+              <li key={entry.id} className="grid min-w-0 justify-items-start gap-1">
+                <UncheckedProseBadge />
+                <p className="min-w-0 whitespace-pre-wrap wrap-break-word">{entry.body}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {error && (
         <p role="alert" className="max-w-[74ch] text-small text-error-text">
@@ -519,6 +609,7 @@ function NoteEdition({
               : PUBLISH_REFUSALS[refusal]
           }
           announcePolicyHold={refusal === "owner_decisions_pending"}
+          policyHoldDisabled={policyHoldDisabled}
           canPublish={text.trim() !== ""}
           busy={pending !== null || refusal === "owner_decisions_pending"}
           onPublish={() => {
