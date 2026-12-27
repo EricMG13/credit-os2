@@ -34,6 +34,7 @@ function confirmsEdition(received: Note, status: Note["status"], mnpiLabel: Note
 type Props = {
   note?: Note;
   issuerId?: string;
+  issuerNames?: Readonly<Record<string, string>>;
   claims?: readonly ClaimCheck[];
   mnpiBlocked?: boolean;
   mnpiDetail?: string;
@@ -282,11 +283,13 @@ function NoteEdition({
   onNoteUpdated,
   onNoteRevised,
   onNoteUnavailable,
+  onLocalUnavailable,
+  issuerNames,
   onDirtyChange,
   onBackToSession,
   staleness,
   onAssessImpact,
-}: Props & { note: Note }) {
+}: Props & { note: Note; onLocalUnavailable: () => void }) {
   const [edition, setEdition] = useState<Note & { publishedAnalystOverride?: boolean }>(note);
   const [text, setText] = useState(note.text);
   const [handledPromotion, setHandledPromotion] = useState<Promotion | null>(null);
@@ -369,12 +372,15 @@ function NoteEdition({
     try {
       await run(generation);
     } catch (failure) {
-      if (generation !== revocationGeneration.current) return;
       if (failure instanceof RequestError && failure.status === 404) {
-        revocationGeneration.current += 1;
+        if (generation === revocationGeneration.current) {
+          revocationGeneration.current += 1;
+          onLocalUnavailable();
+        }
         onNoteUnavailable?.(edition.id);
         return;
       }
+      if (generation !== revocationGeneration.current) return;
       const blocked = action === "publish" ? publishRefusal(failure) : null;
       if (blocked !== null) {
         setRefusal(blocked);
@@ -400,6 +406,7 @@ function NoteEdition({
         mnpi_label: mnpiLabel,
       })
       .catch(async (failure: unknown) => {
+        if (failure instanceof RequestError && failure.status === 404) throw failure;
         if (generation !== revocationGeneration.current) return null;
         if (
           !(failure instanceof RequestError) ||
@@ -420,8 +427,8 @@ function NoteEdition({
           }
           setRecovery({ latest });
         } catch (readFailure) {
-          if (generation !== revocationGeneration.current) return null;
           if (readFailure instanceof RequestError && readFailure.status === 404) throw readFailure;
+          if (generation !== revocationGeneration.current) return null;
           console.warn(
             "Could not read latest research note revision",
             readFailure instanceof RequestError ? readFailure.status : undefined,
@@ -664,7 +671,7 @@ function NoteEdition({
               return (
                 <li key={entry.id} className="grid min-w-0 justify-items-start gap-1">
                   {attachment ? (
-                    <KeptComparison attachment={attachment} />
+                    <KeptComparison attachment={attachment} issuerNames={issuerNames} />
                   ) : (
                     <>
                       <UncheckedProseBadge />
@@ -709,7 +716,7 @@ function NoteEdition({
 }
 
 export default function NoteEditorMode(props: Props = {}) {
-  const { note, noteWritesEnabled, onNoteUnavailable } = props;
+  const { note, noteWritesEnabled } = props;
   const [unavailableEdition, setUnavailableEdition] = useState<number>();
   if (note && unavailableEdition === note.id) {
     return (
@@ -730,9 +737,8 @@ export default function NoteEditorMode(props: Props = {}) {
           key={note.id}
           {...props}
           note={note}
-          onNoteUnavailable={(affectedEditionId) => {
+          onLocalUnavailable={() => {
             setUnavailableEdition(note.id);
-            onNoteUnavailable?.(affectedEditionId);
           }}
         />
       )}

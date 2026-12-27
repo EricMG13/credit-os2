@@ -28,7 +28,9 @@ type CompareMatrix = {
 
 type CompareMatrixModeProps = {
   workspace?: boolean;
+  sessionResults?: boolean;
   typedResult?: TypedComparisonItem;
+  issuerNames?: Readonly<Record<string, string>>;
   unavailable?: boolean;
   noteWritesEnabled?: boolean;
   onKeepComparison?: (result: TypedComparisonItem) => void;
@@ -287,13 +289,26 @@ function CohortTable({
   );
 }
 
-function JointSynthesis({ joint }: { joint: JointComparisonPayload }) {
+function JointSynthesis({
+  joint,
+  issuerNames,
+}: {
+  joint: JointComparisonPayload;
+  issuerNames?: CompareMatrixModeProps["issuerNames"];
+}) {
+  const names = new Map(
+    joint.cohortMembers.map((id, index) => [
+      id,
+      issuerNames?.[id] ?? `Issuer ${String.fromCharCode(65 + index)}`,
+    ]),
+  );
+  const order = joint.orderOfNames;
   return (
     <div className="grid min-w-0 gap-3">
-      <p className="text-small text-text-small-strong">{joint.cohortMembers.join(" · ")}</p>
       <div>
         <h3 className="text-small font-semibold">Pinned order of names</h3>
-        <StructuredBody viewMode="owner" body={joint.orderOfNames.text} />
+        <p className="text-small text-text-small-strong">{[...names.values()].join(" · ")}</p>
+        {typeof order !== "string" && <StructuredBody viewMode="owner" body={order.text} />}
       </div>
       <StructuredBody viewMode="owner" body={joint.answer} />
       <details className="rounded-ds-md border border-border-hairline bg-surface-subtle px-3 py-2">
@@ -301,8 +316,8 @@ function JointSynthesis({ joint }: { joint: JointComparisonPayload }) {
         <ul className="grid gap-3 pt-3">
           {joint.parentResults.map((parent) => (
             <li key={parent.resultId} className="grid gap-1">
-              <h3 className="text-small font-semibold tabular-nums">
-                {parent.topicKey} · {parent.stepId} · v{parent.resultVersion}
+              <h3 className="text-small font-semibold">
+                {names.get(parent.topicKey) ?? "Parent analysis"}
               </h3>
               <StructuredBody viewMode="owner" body={parent.answer} />
             </li>
@@ -326,6 +341,7 @@ function ComparisonTrace({
   const pins = row
     ? content.sourcePins.filter((pin) => pin.issuerKey === row.issuerId)
     : content.sourcePins;
+  const order = content.joint?.orderOfNames;
   return (
     <ModalOverlay
       isOpen
@@ -349,7 +365,8 @@ function ComparisonTrace({
           {!row && content.joint && (
             <>
               <p className="text-small tabular-nums">
-                Order of names · entry {content.joint.orderOfNames.entryId}
+                Order of names ·{" "}
+                {typeof order === "object" ? `entry ${String(order.entryId)}` : order}
               </p>
               <ul aria-label="Parent result references" className="grid gap-1 text-small">
                 {content.joint.parentResults.map((parent) => (
@@ -387,11 +404,13 @@ function ComparisonTrace({
 function TypedComparisonCard({
   title,
   content,
+  issuerNames,
   onSelectRowTrace,
   children,
 }: {
   title: string;
   content: ComparisonContent;
+  issuerNames?: CompareMatrixModeProps["issuerNames"];
   onSelectRowTrace?: CompareMatrixModeProps["onSelectRowTrace"];
   children?: ReactNode;
 }) {
@@ -406,12 +425,13 @@ function TypedComparisonCard({
         <span className={`${PILL} bg-pastel-grey-fill text-pastel-grey-ink`}>Neutral order</span>
         <button
           type="button"
+          aria-label={`${content.resultId} · v${String(content.resultVersion)} · Claim trace`}
           className={`${TRACE_BUTTON} bg-pastel-blue-fill text-pastel-blue-ink tabular-nums`}
           onClick={() => {
             setTrace("result");
           }}
         >
-          v{content.resultVersion} · Claim trace
+          {content.resultId.slice(0, 8)}… · v{content.resultVersion} · Claim trace
         </button>
       </header>
       {content.matrix ? (
@@ -423,7 +443,7 @@ function TypedComparisonCard({
           }}
         />
       ) : (
-        content.joint && <JointSynthesis joint={content.joint} />
+        content.joint && <JointSynthesis joint={content.joint} issuerNames={issuerNames} />
       )}
       {children}
       {trace !== null && (
@@ -439,13 +459,20 @@ function TypedComparisonCard({
   );
 }
 
-export function KeptComparison({ attachment }: { attachment: TypedResultAttachmentWire }) {
+export function KeptComparison({
+  attachment,
+  issuerNames,
+}: {
+  attachment: TypedResultAttachmentWire;
+  issuerNames?: CompareMatrixModeProps["issuerNames"];
+}) {
   const structured = attachment.structured;
   const joint = "parentResults" in structured ? structured : undefined;
   return (
     <TypedComparisonCard
       key={`${attachment.resultId}:${String(attachment.resultVersion)}`}
       title="Kept comparison"
+      issuerNames={issuerNames}
       content={{
         ...attachment,
         joint,
@@ -458,6 +485,7 @@ export function KeptComparison({ attachment }: { attachment: TypedResultAttachme
 export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
   const {
     workspace,
+    sessionResults,
     matrix,
     metric = "Figure",
     onSelectCell,
@@ -467,6 +495,7 @@ export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
     onRetry,
     unavailable,
     typedResult,
+    issuerNames,
     noteWritesEnabled,
     onKeepComparison,
     onSelectRowTrace,
@@ -477,13 +506,14 @@ export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
         This comparison is unavailable.
       </p>
     );
-  if (typedResult) {
+  if (typedResult && !error) {
     const keep = noteWritesEnabled === true && onKeepComparison;
     return (
       <div className="min-w-0 px-5 py-6">
         <TypedComparisonCard
           key={`${typedResult.resultId}:${String(typedResult.resultVersion)}`}
           title={typedResult.matrix ? TITLE : "Joint Cohort Synthesis"}
+          issuerNames={issuerNames}
           content={{
             ...typedResult,
             joint: typedResult.variant === "joint" ? typedResult.payload : undefined,
@@ -501,16 +531,18 @@ export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
                 Keep to note
               </Button>
             </div>
-          ) : (
+          ) : noteWritesEnabled === false ? (
             <p className="text-small text-text-small-strong">
               Keeping to Research Notes is disabled in this workspace.
             </p>
-          )}
+          ) : null}
         </TypedComparisonCard>
       </div>
     );
   }
   if (!matrix && !loading && !error) {
+    if (sessionResults)
+      return <NoteModeFrame title={TITLE} description="No comparisons in this session yet." />;
     if (workspace) {
       return (
         <NoteModeFrame

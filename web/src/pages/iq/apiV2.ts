@@ -282,7 +282,7 @@ export type JointComparisonPayload = {
     topicKey: string;
     answer: string;
   }[];
-  orderOfNames: { entryId: number; text: string };
+  orderOfNames: "neutral" | { entryId: number; text: string };
   answer: string;
   comparison: CohortComparisonPayload | null;
 };
