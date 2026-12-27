@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -21,7 +21,7 @@ from deploy_workflow.iq import scenario_transfers
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.scenarios_schema import has_scenario_tables
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
-from deploy_workflow.storage_core.host_private import open_host_private
+from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from deploy_workflow.storage_core.publications import DealEntitlementDto, DelivRevisionDto
 from proof import iq_seed
 from react_frontend import deliverables
@@ -33,6 +33,8 @@ CHECKPOINTS = PREFIX + "/checkpoints"
 CONTEXT = PREFIX + "/context?run_folder=" + RUN
 SNAPSHOTS = "/connected/deliverables/snapshot"
 INPUT_FILE = "dated_liquidity_inputs.json"
+ANNUAL = {"cash_tax": "33", "working_capital": "-11", "annualComparison": [{"exact": "33"}]}
+DRIVERS = [{"driver": "Revenue growth", "amount": "1", "unit": "percentage points"}]
 CAPEX = [
     {"date": "2027-06-30", "amount": "10", "unit": "USD millions"},
     {"date": "2027-09-01", "amount": "10", "unit": "USD millions"},
@@ -105,7 +107,7 @@ class _World:
             "driver_deltas": [],
             "dated_capex": CAPEX,
             "tax_wc_mode": "separate",
-            "outputs": {"cash_tax": "33", "working_capital": "-11"},
+            "outputs": ANNUAL,
         } | changes
 
     def context(self) -> dict:
@@ -146,19 +148,14 @@ def _path(checkpoint: dict) -> str:
 
 
 def _revoke(authority: Path, *, actor: int | None = None) -> None:
-    authority.write_text(
-        json.dumps(
-            {
-                "authority_revision": "fx-10",
-                "restore_generation": 0,
-                "dated_at": "2026-01-01T00:00:00+00:00",
-                "revoked_grants": []
-                if actor is None
-                else [{"actor_id": actor, "issuer_id": ISSUER}],
-            }
-        ),
-        encoding="utf-8",
-    )
+    revoked = [] if actor is None else [{"actor_id": actor, "issuer_id": ISSUER}]
+    document = {
+        "authority_revision": "fx-10",
+        "restore_generation": 0,
+        "dated_at": "2026-01-01T00:00:00+00:00",
+        "revoked_grants": revoked,
+    }
+    authority.write_text(json.dumps(document), encoding="utf-8")
 
 
 def _draft(host: Path, digest: str, owner: int, writer: int) -> DelivRevisionDto:
@@ -187,11 +184,8 @@ def _draft(host: Path, digest: str, owner: int, writer: int) -> DelivRevisionDto
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_World]:
-    web, accounts, host = (
-        write_web_folder(tmp_path / "web"),
-        tmp_path / "accounts",
-        tmp_path / "host",
-    )
+    web = write_web_folder(tmp_path / "web")
+    accounts, host = tmp_path / "accounts", tmp_path / "host"
     authority = tmp_path / "authority.json"
     _revoke(authority)
     monkeypatch.setenv(AUTHORITY_ENV, str(authority))
@@ -219,11 +213,8 @@ def test_iq_30d_receipt_listed_context_and_checkpoint_isolation(world: _World) -
     assert context["datedLiquidityInput"] == SCHEDULE
     baseline = {"runFolder": RUN, "edition": 1, "runDigest": world.draft.run_digest}
     assert context["baseline"] == baseline
-    assert context["writableSnapshot"] == {
-        "id": world.draft.id,
-        "version": 3,
-        "runDigest": world.draft.run_digest,
-    }
+    source = {"id": world.draft.id, "version": 3, "runDigest": world.draft.run_digest}
+    assert context["writableSnapshot"] == source
     assert context["checkpoints"] == []
     assert _reply(world.outsider, "GET", CONTEXT, 200)["writableSnapshot"] is None
 
@@ -233,15 +224,21 @@ def test_iq_30d_receipt_listed_context_and_checkpoint_isolation(world: _World) -
     assert checkpoint["outputs"]["cash_tax"] == "33"
     assert checkpoint["outputs"]["working_capital"] == "-11"
     assert world.save() == checkpoint
+    for edits in (
+        {"dated_capex": CAPEX[:1]},
+        {"driver_deltas": DRIVERS},
+        {"outputs": ANNUAL | {"cash_tax": "34"}},
+    ):
+        assert _reply(world.owner, "POST", CHECKPOINTS, 409, world.form(**edits)) == {
+            "error": "operation_conflict"
+        }
     assert world.counts() == (1, 0)
     reset = world.save(operation_id="reset-copy", dated_capex=[])
     assert reset["assumptions"]["dated_capex"] == []
     assert all(row["difference"] == "0.0000" for row in reset["outputs"]["datedCashComparison"])
     assert _reply(world.owner, "GET", _path(checkpoint), 200) == checkpoint | {"transfers": []}
-    assert (
-        len(_reply(world.owner, "GET", CHECKPOINTS + f"?issuer_id={ISSUER}", 200)["checkpoints"])
-        == 2
-    )
+    listed = _reply(world.owner, "GET", f"{CHECKPOINTS}?issuer_id={ISSUER}", 200)
+    assert len(listed["checkpoints"]) == 2
 
 
 def test_iq_30d_legacy_combined_tax_keeps_one_value(world: _World) -> None:
@@ -292,18 +289,33 @@ def _committed(world: _World, checkpoint: dict, transfer: dict, digest: str) -> 
     return receipt
 
 
-def test_iq_30d_transfer_readback_uses_returned_snapshot_id(world: _World) -> None:
+def test_iq_30d_transfer_readback_uses_returned_snapshot_id(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """EX-K4-19/20/23/24."""
     checkpoint = world.save()
-    transfer = world.transfer(checkpoint, 200)
+    write, transaction = ChatStore.write, store.write_transaction
+    host: sqlite3.Connection | None = None
+
+    def host_write(db: sqlite3.Connection) -> AbstractContextManager[None]:
+        nonlocal host
+        host = db
+        return transaction(db)
+
+    def iq_write(iq: ChatStore) -> AbstractContextManager[sqlite3.Connection]:
+        assert host is None or not host.in_transaction
+        return write(iq)
+
+    with monkeypatch.context() as probe:
+        probe.setattr(store, "write_transaction", host_write)
+        probe.setattr(ChatStore, "write", iq_write)
+        transfer = world.transfer(checkpoint, 200)
     receipt = _committed(world, checkpoint, transfer, world.draft.run_digest)
     assert receipt["baseline"] == checkpoint["baseline"]
     minimum = receipt["datedMinimum"]
-    assert (minimum["eventDate"], minimum["cashBeforeDraw"], minimum["availableLiquidity"]) == (
-        "2027-09-15",
-        "-25.0000",
-        "-5.0000",
-    )
+    assert minimum["eventDate"] == "2027-09-15"
+    assert minimum["cashBeforeDraw"] == "-25.0000"
+    assert minimum["availableLiquidity"] == "-5.0000"
     with closing(open_host_private(world.host, read_only=True)) as db:
         revision = entitlements.get_revision(db, str(transfer["committedSnapshotRevisionId"]))
         assert revision is not None and revision.supersedes_id == world.draft.id
@@ -394,13 +406,71 @@ def test_iq_30d_unrelated_snapshot_write_requires_manual_reconciliation(
     assert detail == checkpoint and world.versions() == [1, 2, 3, 4]
 
 
-@pytest.mark.parametrize("edition", [1, 2])
-def test_iq_30d_accepted_live_rebase_seals_and_reopens_the_new_revision(
-    world: _World,
-    edition: int,
+@pytest.mark.parametrize("crash", [False, True])
+@pytest.mark.parametrize("inaccessible", ["revision", "source", "missing_store", "corrupt_store"])
+def test_iq_30d_inaccessible_snapshot_status(
+    world: _World, monkeypatch: pytest.MonkeyPatch, crash: bool, inaccessible: str
+) -> None:
+    checkpoint = world.save()
+    with monkeypatch.context() as failure:
+        if crash:
+            failure.setattr(scenario_transfers, "_record_confirmation", _interrupt)
+        world.transfer(checkpoint, 503 if crash else 200)
+    assert world.versions() == [1, 2, 3, 4]
+    host_file = world.host / HOST_PRIVATE_FILE
+    if inaccessible.endswith("store"):
+        host_file.rename(world.host / "offline.db")
+        if inaccessible == "corrupt_store":
+            host_file.write_text("unreadable")
+    else:
+        version = 3 if inaccessible == "source" else 4
+        with closing(open_host_private(world.host)) as db, store.write_transaction(db):
+            sql = "UPDATE deliv_revisions SET state = 'withdrawn' WHERE version = ?"
+            db.execute(sql, (version,))
+    (record,) = _reply(world.owner, "GET", _path(checkpoint), 200)["transfers"]
+    if inaccessible == "source" and not crash:
+        assert record["status"] == "transferred"
+        return
+    assert record["status"] == ("unconfirmed" if crash else "unavailable")
+    assert record.keys() == {"operationId", "checkpointId", "status"}
+    assert world.context()["checkpoints"][0]["transfers"] == [record]
+    assert world.transfer(checkpoint, 200) == record
+
+
+def test_iq_30d_reverted_admission_rejects_previously_accepted_digest(world: _World) -> None:
+    checkpoint = world.save()
+    digest = _pin(world.run_dir, SCHEDULE | {"opening_cash": "123"}, edition=2)
+    assert world.transfer(checkpoint, 409)["currentBaseline"]["runDigest"] == digest
+    assert _pin(world.run_dir, SCHEDULE, edition=1) == world.draft.run_digest
+    for acceptance in (
+        {"accepted_rebase_edition": 2},
+        {"accepted_rebase_digest": digest},
+        {"accepted_rebase_edition": 2, "accepted_rebase_digest": digest},
+    ):
+        refusal = world.transfer(checkpoint, 409, **acceptance)
+        assert refusal["error"] == "baseline_changed"
+        assert refusal["currentBaseline"] == checkpoint["baseline"]
+    assert world.versions() == [1, 2, 3]
+
+
+def test_iq_30d_fresh_checkpoint_requires_acceptance_for_stale_snapshot(world: _World) -> None:
+    digest = _pin(world.run_dir, SCHEDULE | {"opening_cash": "123"}, edition=2)
+    checkpoint = world.save(edition=2, run_digest=digest)
+    refusal = world.transfer(checkpoint, 409)
+    assert refusal["error"] == "baseline_changed"
+    assert refusal["checkpointBaseline"] == refusal["currentBaseline"] == checkpoint["baseline"]
+    assert world.versions() == [1, 2, 3]
+    accepted = {"accepted_rebase_edition": 2, "accepted_rebase_digest": digest}
+    transfer = world.transfer(checkpoint, 200, **accepted)
+    assert _committed(world, checkpoint, transfer, digest)["outputs"] == checkpoint["outputs"]
+
+
+@pytest.mark.parametrize(("edition", "drivers"), [(1, []), (2, []), (2, DRIVERS)])
+def test_iq_30d_live_rebase_blocks_annual_edits_or_seals_dated_comparison(
+    world: _World, edition: int, drivers: list[dict[str, str]]
 ) -> None:
     """EX-K4-17 also detects a digest replacement without an edition change."""
-    checkpoint = world.save()
+    checkpoint = world.save(driver_deltas=drivers)
     digest = _pin(world.run_dir, SCHEDULE | {"opening_cash": "123"}, edition=edition)
     assert digest != world.draft.run_digest
     context = world.context()
@@ -410,33 +480,32 @@ def test_iq_30d_accepted_live_rebase_seals_and_reopens_the_new_revision(
     assert refusal["error"] == "baseline_changed"
     assert refusal["checkpointBaseline"] == checkpoint["baseline"]
     assert refusal["currentBaseline"] == context["baseline"]
+    assert refusal["rebasedComparison"]["annualComparisonUnavailable"] is True
     rebased = refusal["rebasedComparison"]["datedLiquidity"]["datedMinimum"]
     assert (rebased["eventDate"], rebased["cashBeforeDraw"], rebased["shortfallAmount"]) == (
         "2027-09-15",
         "-22.0000",
         "2.0000",
     )
-    transfer = world.transfer(
-        checkpoint,
-        200,
-        accepted_rebase_edition=edition,
-        accepted_rebase_digest=digest,
-    )
+    accepted = {"accepted_rebase_edition": edition, "accepted_rebase_digest": digest}
+    if drivers:
+        assert refusal["rebasedComparison"]["blocked"]
+        assert world.transfer(checkpoint, 409, **accepted) == refusal
+        assert world.versions() == [1, 2, 3]
+        detail = _reply(world.owner, "GET", _path(checkpoint), 200)
+        assert detail["assumptions"]["driver_deltas"] == DRIVERS
+        assert detail["outputs"] == checkpoint["outputs"]
+        return
+    transfer = world.transfer(checkpoint, 200, **accepted)
     receipt = _committed(world, checkpoint, transfer, digest)
     assert receipt["baseline"] == context["baseline"]
+    assert receipt["annualComparisonUnavailable"] is True
     assert receipt["datedLiquidity"] == refusal["rebasedComparison"]["datedLiquidity"]
     with closing(open_host_private(world.host, read_only=True)) as db:
         saved = entitlements.get_revision(db, str(transfer["committedSnapshotRevisionId"]))
     assert saved is not None
-    assert (
-        deliverables.load_snapshot_run(
-            world.layout,
-            RUN,
-            saved,
-            include_references=False,
-        ).run_id
-        == f"{ISSUER}-2025-03-31-credit_snapshot"
-    )
+    reopened = deliverables.load_snapshot_run(world.layout, RUN, saved, include_references=False)
+    assert reopened.run_id == f"{ISSUER}-2025-03-31-credit_snapshot"
     detail = _reply(world.owner, "GET", _path(checkpoint), 200)
     assert detail.pop("transfers") == [transfer]
     assert detail == checkpoint
