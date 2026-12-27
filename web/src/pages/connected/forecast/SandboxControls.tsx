@@ -12,11 +12,25 @@ export type SandboxControlsProps = {
   onModeChange: (mode: SandboxMode) => void;
   onReset: () => void;
   onOpenSnapshot?: () => void;
+  showSnapshotWhenClean?: boolean;
 };
 
 const ACTION =
   "min-h-8 min-w-8 rounded-ds-sm border border-border-control bg-surface-card px-2 py-1 text-small font-medium text-text-primary outline-focus enabled:cursor-pointer enabled:hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 disabled:border-border-hairline disabled:text-text-disabled";
 const COPY = "max-w-[74ch] text-small text-text-small-strong";
+
+function OpenSnapshot({ onOpen }: { onOpen?: () => void }) {
+  return (
+    <button
+      type="button"
+      disabled={!onOpen}
+      onClick={onOpen}
+      className={`${ACTION} enabled:text-pastel-blue-ink`}
+    >
+      Open Snapshot
+    </button>
+  );
+}
 
 function SandboxEdits({
   onReset,
@@ -34,14 +48,7 @@ function SandboxEdits({
         >
           Unsaved sandbox edits
         </span>
-        <button
-          type="button"
-          disabled={!onOpenSnapshot}
-          onClick={onOpenSnapshot}
-          className={`${ACTION} enabled:text-pastel-blue-ink`}
-        >
-          Open Snapshot
-        </button>
+        <OpenSnapshot onOpen={onOpenSnapshot} />
         <button
           type="button"
           ref={trigger}
@@ -96,6 +103,7 @@ export function SandboxControls({
   onModeChange,
   onReset,
   onOpenSnapshot,
+  showSnapshotWhenClean,
 }: SandboxControlsProps) {
   const sandboxButton = useRef<HTMLButtonElement>(null);
   return (
@@ -135,6 +143,10 @@ export function SandboxControls({
           }}
           onOpenSnapshot={onOpenSnapshot}
         />
+      ) : showSnapshotWhenClean ? (
+        <div>
+          <OpenSnapshot onOpen={onOpenSnapshot} />
+        </div>
       ) : null}
     </div>
   );

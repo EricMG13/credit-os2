@@ -19,6 +19,7 @@ import { DRIVER_BOUNDS } from "@/snapshot/engines/modelEngine";
 import { periodKinds } from "@/utils/periodKinds";
 import { moduleName } from "../api";
 import { deliverablesApi } from "../api/deliverablesApi";
+import { DatedLiquidityCard, ScenarioCheckpointPanel } from "../forecast/DatedLiquidityCard";
 import { useForecastSandbox, type SandboxDriver } from "../forecast/useForecastSandbox";
 import { asOfDate } from "../runFigures";
 import { field, label } from "../layout";
@@ -1018,7 +1019,9 @@ const SANDBOX_DRIVERS = {
   revenueGrowthPp: "Revenue growth (pp)",
   ebitdaMarginPp: "EBITDA margin (pp)",
   capexPctRevenuePp: "Capex (% of sales, pp)",
-  taxWcPp: "Tax & working capital (pp)",
+  taxWcPp: "Combined cash taxes and working capital (pp)",
+  cashTaxPct: "Cash tax (pp)",
+  workingCapitalPct: "Working capital (pp)",
 } satisfies Record<SandboxDriver, string>;
 const SANDBOX_TABLE =
   "w-full table-fixed text-small wrap-anywhere text-text-small-strong tabular-nums";
@@ -1032,7 +1035,7 @@ function SandboxDriverInput({
   driver: SandboxDriver;
   value: number;
   disabled: boolean;
-  setDelta: (driver: SandboxDriver, value: number) => void;
+  setDelta: (driver: SandboxDriver, value: number, unit: string) => void;
 }) {
   const id = useId();
   const { min, max, step } = DRIVER_BOUNDS[driver];
@@ -1061,7 +1064,7 @@ function SandboxDriverInput({
           const target = event.currentTarget;
           const valid = target.validity.valid;
           setDraft({ value: target.value, invalid: !valid });
-          if (valid) setDelta(driver, target.value === "" ? 0 : target.valueAsNumber);
+          if (valid) setDelta(driver, target.value === "" ? 0 : target.valueAsNumber, "pp");
         }}
         onBlur={() => {
           setDraft(null);
@@ -1088,6 +1091,12 @@ function SandboxPanel({
   source: ForecastSource;
 }) {
   const { available, comparison, deltas, setDelta } = sandbox;
+  const split = comparison?.some(
+    ({ label }) => label === "Cash tax" || label === "Working capital",
+  );
+  const drivers = (Object.keys(SANDBOX_DRIVERS) as SandboxDriver[]).filter((driver) =>
+    split ? driver !== "taxWcPp" : driver !== "cashTaxPct" && driver !== "workingCapitalPct",
+  );
   return (
     <Tile span={12} label="Sandbox drivers" title="Sandbox drivers">
       {available && comparison ? (
@@ -1096,7 +1105,7 @@ function SandboxPanel({
             <legend className="mb-2 text-small text-text-small-strong">
               Apply percentage-point changes to each year of the published base case
             </legend>
-            {(Object.keys(SANDBOX_DRIVERS) as SandboxDriver[]).map((driver) => (
+            {drivers.map((driver) => (
               <SandboxDriverInput
                 key={driver}
                 driver={driver}
@@ -1106,7 +1115,7 @@ function SandboxPanel({
               />
             ))}
           </fieldset>
-          {Object.values(available).some((enabled) => !enabled) && (
+          {drivers.some((driver) => !available[driver]) && (
             <p className="text-small text-text-small-strong">
               Some drivers require figures that the published model did not record.
             </p>
@@ -1133,37 +1142,43 @@ function SandboxPanel({
                   <th scope="col" className="px-2 py-2 text-right font-medium">
                     Analyst sandbox
                   </th>
+                  <th scope="col" className="px-2 py-2 text-right font-medium">
+                    Change
+                  </th>
                   <th scope="col" className="w-12 px-1">
                     <span className="sr-only">Trace</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {comparison.map(({ period, label, sourceLabel, baseline, sandbox: adjusted }) => {
-                  const trace = sourceLabel
-                    ? source(label, {
-                        row: sourceLabel,
-                        period,
-                        case: BASE_GROUP,
-                        rawGroup: BASE_GROUP,
-                      })
-                    : undefined;
-                  return (
-                    <tr
-                      key={`${period}:${label}`}
-                      data-trace-item={trace ? true : undefined}
-                      className="border-b border-border-hairline"
-                    >
-                      <th scope="row" className="px-2 py-1 text-left font-medium">
-                        {label}
-                      </th>
-                      <td className="px-2 py-1">{periodLabel(period)}</td>
-                      <td className="px-2 py-1 text-right">{baseline}</td>
-                      <td className="px-2 py-1 text-right">{adjusted}</td>
-                      <td className="w-12 px-1 py-1">{trace}</td>
-                    </tr>
-                  );
-                })}
+                {comparison.map(
+                  ({ period, label, sourceLabel, baseline, sandbox: adjusted, difference }) => {
+                    const trace = sourceLabel
+                      ? source(label, {
+                          row: sourceLabel,
+                          period,
+                          case: BASE_GROUP,
+                          rawGroup: BASE_GROUP,
+                        })
+                      : undefined;
+                    return (
+                      <tr
+                        key={`${period}:${label}`}
+                        data-trace-item={trace ? true : undefined}
+                        className="border-b border-border-hairline"
+                      >
+                        <th scope="row" className="px-2 py-1 text-left font-medium">
+                          {label}
+                        </th>
+                        <td className="px-2 py-1">{periodLabel(period)}</td>
+                        <td className="px-2 py-1 text-right">{baseline}</td>
+                        <td className="px-2 py-1 text-right">{adjusted}</td>
+                        <td className="px-2 py-1 text-right">{difference ?? "–"}</td>
+                        <td className="w-12 px-1 py-1">{trace}</td>
+                      </tr>
+                    );
+                  },
+                )}
               </tbody>
             </table>
           </div>
@@ -1203,15 +1218,22 @@ function ForecastForRun({ view, run, preview = false }: ForecastProps) {
   const input = useMemo(() => forecastInput(handoff), [handoff]);
   const units = model ? modelUnits(model, input, view) : "";
   const source = forecastSources(model, input, href, selectedCase, units);
-  const sandbox = useForecastSandbox(preview ? null : model?.cashflow, input?.value, units);
+  const sandbox = useForecastSandbox(
+    preview ? null : model?.cashflow,
+    input?.value,
+    units,
+    preview ? undefined : run.folder,
+    run.issuer,
+  );
   const snapshotHref =
     !preview && run.publicationVerified && view.folder === run.folder
       ? deliverablesApi.snapshotHref(run.folder)
       : undefined;
   const sandboxControls =
-    model && !preview
+    !preview && (model || sandbox.context)
       ? {
           mode: sandbox.mode,
+          showSnapshotWhenClean: Boolean(snapshotHref),
           dirty: sandbox.dirty,
           onModeChange: sandbox.setMode,
           onReset: sandbox.reset,
@@ -1259,7 +1281,11 @@ function ForecastForRun({ view, run, preview = false }: ForecastProps) {
             </InlineLimitation>
           )}
         </ForecastHeader>
-        {model && !preview && sandbox.mode === "sandbox" && (
+        {!preview && <DatedLiquidityCard sandbox={sandbox} />}
+        {!preview && (sandbox.mode === "sandbox" || sandbox.transfer.status !== "idle") && (
+          <ScenarioCheckpointPanel sandbox={sandbox} />
+        )}
+        {!preview && model && sandbox.mode === "sandbox" && (
           <SandboxPanel
             sandbox={sandbox}
             units={units}
