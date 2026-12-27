@@ -2965,7 +2965,11 @@ def _workflow_sources(workflow: Mapping[str, object] | str) -> Mapping[str, obje
     if isinstance(workflow, str):
         return workflow
     sources = workflow.get("sources")
-    return sources if isinstance(sources, dict) else {}
+    if sources is None:
+        return {}
+    if not isinstance(sources, dict):
+        return "the run's workflow sources record is malformed"
+    return sources
 
 
 def _run_analysis(
@@ -3019,6 +3023,37 @@ def delivery_analysis(
     if mark_applicable:
         analysis[ANALYSIS_APPLICABLE] = True
     return analysis
+
+
+def run_basis(folder: Path) -> dict[str, object]:
+    """The run type and case kind the run's pinned context states, whatever the delivery's state.
+
+    Empty when the run pins no context and its completion names no workflow hash (an earlier run;
+    it is not held), or pins no context under a verified workflow record. `contextUnverified` when
+    the workflow record, its completion pin or the context cannot be read or trusted: the hold
+    fails closed, logged, and never depends on the receipt or the analysis projection succeeding."""
+    try:
+        raw, workflow, run = li.workflow_run(folder)
+        identity = li.run_identity(run)
+        completion = li.report_completion(folder)
+        sources = _workflow_sources(workflow)
+        if isinstance(sources, str):
+            _LOG.warning("credit snapshot: run basis unverified (%s)", sources)
+            raise li.Refused(sources)
+        if sources.get("context") is None and completion.get("workflow_sha256") is None:
+            return {}  # An earlier run that pins no context is not a new issue.
+        if completion.get("workflow_sha256") != li.sha256(raw):
+            _LOG.warning("credit snapshot: run basis unverified (workflow hash mismatch)")
+            raise li.Refused("workflow hash mismatch")
+        context = _context(folder, sources, identity)
+    except (OSError, li.Refused, ValueError, RecursionError) as error:
+        _LOG.warning("credit snapshot: run basis unverified (%s)", type(error).__name__)
+        return {"contextUnverified": True}
+    if isinstance(context, ContextGap):
+        return {"contextUnverified": True}
+    if context is None:
+        return {}
+    return {"run_type": context.run.run_type, "case_kind": context.run.case_kind}
 
 
 def published_delivery_analysis(folder: Path, stored: Mapping[str, object]) -> dict[str, object]:

@@ -37,6 +37,7 @@ class SnapshotKey:
     market_history_state: tuple[bool, int, str | None, str | None] | None = None
     market_book_version: int = 0
     credit_bands_revision: str | None = None
+    release_primary_deals: bool = False
 
     def revision_id(self) -> str:
         return _digest(asdict(self))

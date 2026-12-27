@@ -18,6 +18,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from deploy_workflow import analysis_projection
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.handoff_fields import READER_STATED_GAP, STATED_GAP
 from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
@@ -360,18 +361,33 @@ def _section_facts(
     return found
 
 
+def _held_levels(
+    found: list[tuple[dict[str, Any], dict[str, Any]]], hold: str
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Each typed fact as a gap that says why it is not given: the level is not carried."""
+    text = f"Not supplied: {hold}"
+    return [
+        (field, {**fact, "text": text, "at": None, "gap": True, "reason": hold})
+        for field, fact in found
+        if fact.get("typed")
+    ]
+
+
 def _output_facts(
     code: str,
     output: dict[str, Any],
     sections: list[dict[str, Any]],
     tables: dict[object, dict[str, Any]] | None = None,
+    hold: str | None = None,
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     # An earlier-format handoff states its call in the Reader summary tables.
     if output.get("summary"):
         found = _summary_facts(code, output["summary"])
     else:
         found = _section_facts(code, output, sections)
-    charts = output.get("charts") or []
+    # A held run's scorecard levels and charts are withheld; its module-written text stays.
+    withheld = hold is not None and code == "CP-2"
+    charts = [] if withheld else output.get("charts") or []
     table_map = (_table_index(sections) if tables is None else tables) if charts else {}
     for chart in charts:
         table = table_map.get(chart.get("table"))
@@ -380,7 +396,10 @@ def _output_facts(
             found.extend(_chart_facts(code, chart, table))
     typed = coverage_typed.read(code, sections)
     if typed.state == coverage_typed.TYPED:
-        found.extend(coverage_typed.facts(code, typed))
+        typed_facts = coverage_typed.facts(code, typed)
+        found.extend(
+            _held_levels(typed_facts, hold) if withheld and hold is not None else typed_facts
+        )
     elif typed.state == coverage_typed.NOT_IN_RUN:  # An older run: exact mappings only.
         found.extend(m for f, fa in list(found) if (m := coverage_typed.older(f, fa)) is not None)
     # Where the fact is read, for the link to its run's Evidence page; the page draws neither.
@@ -475,12 +494,13 @@ def run_state(workspace: dict[str, Any], record: dict[str, Any], key: str, previ
 def _run_facts(
     workspace: dict[str, Any],
     assessed_outputs: list[tuple[str, dict[str, Any]]],
+    hold: str | None = None,
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     handoffs = workspace.get("handoffs", {})
     facts: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for code, output in assessed_outputs:
         sections = handoffs.get(output["sha256"], [])
-        facts.extend(_output_facts(code, output, sections))
+        facts.extend(_output_facts(code, output, sections, hold=hold))
     return facts
 
 
@@ -489,7 +509,8 @@ def _run_entry(
 ) -> tuple[dict[str, Any], list[tuple[dict[str, Any], dict[str, Any]]]]:
     fixed = tuple(column["code"] for column in columns())
     entry, assessed_outputs = _run_cells(workspace, key, record, listed, (fixed, frozenset(fixed)))
-    return entry, _run_facts(workspace, assessed_outputs)
+    hold = analysis_projection.published_run_hold(record)
+    return entry, _run_facts(workspace, assessed_outputs, hold)
 
 
 def _order(issuer: dict[str, Any]) -> None:
@@ -847,7 +868,9 @@ def coverage(
             issuer["typed"]["CP-1"]["state"] == coverage_typed.UNREADABLE,
         )
         periods[issuer["key"]] = (str(issuer["name"]), found, left)
-        for field, fact in _run_facts(workspace, assessed[newest]):
+        for field, fact in _run_facts(
+            workspace, assessed[newest], analysis_projection.published_run_hold(records[newest])
+        ):
             fields.setdefault(field["id"], field)
             facts.append({"field": field["id"], "issuer": issuer["key"], "run": newest, **fact})
     newest_run = {key: issuer["runs"][0]["key"] for key, issuer in issuers.items()}
