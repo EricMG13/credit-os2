@@ -611,11 +611,16 @@ def _save_vf(db: sqlite3.Connection, meta: tuple[int, str, datetime], vfm: Any, 
 
 def _post_view_first(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_base.Reply:
     b = _j(raw)
-    pt = cast("str", _str(b, "point", lim=64))
-    kw: dict[str, Any] = {"chain_id": _str(b, "chainId", req=False, lim=64)}
-    kw["thesis_version_id"] = _int(b, "thesisVersionId", req=False)
-    kw["subject_key"] = _str(b, "subjectKey", req=False)
+    cid = _str(b, "chainId", req=False, lim=64)
     with d.store.write() as db, _iq_errors():
+        if cid is not None:
+            _load_action_chain(db, d, a, sid, cid)
+        pt = cast("str", _str(b, "point", lim=64))
+        kw = {
+            "chain_id": cid,
+            "thesis_version_id": _int(b, "thesisVersionId", req=False),
+            "subject_key": _str(b, "subjectKey", req=False),
+        }
         rid = _save_vf(db, (a.id, sid, d.clock()), {pt: b.get("text")}, **kw)
     return _r(201, {"id": rid, "point": pt})
 
@@ -639,7 +644,10 @@ def _cohort_unavailable() -> http_base.Reply:
 
 
 def _issuer_aliases(
-    groups: Mapping[str, inputs.Issuer], name: str, signal_root: Path | None
+    groups: Mapping[str, inputs.Issuer],
+    name: str,
+    signal_root: Path | None,
+    entitled: Container[str] | None,
 ) -> list[str]:
     normalized = name.casefold()
     identities, _ = iq_topics.read_signal_issuers(signal_root, groups)
@@ -647,6 +655,7 @@ def _issuer_aliases(
         key
         for key, group in groups.items()
         if key.startswith("id:")
+        and (entitled is None or key in entitled)
         and (
             group.name.casefold() == normalized
             or any(run.name and run.name.casefold() == normalized for run in group.runs)
@@ -665,7 +674,7 @@ def _cohort_topic(
     if kind in {"watchlist", "sector", "industry", "market", "run"} and sep:
         raise _e("invalid_request")
     if kind == "name" and sep:
-        matches = _issuer_aliases(groups, value, signal_root)
+        matches = _issuer_aliases(groups, value, signal_root, entitled)
         if len(matches) != 1:
             raise _cohort_unavailable()
         key = matches[0]
@@ -708,6 +717,17 @@ def _require_live_cohort(db: sqlite3.Connection, d: Deps, a: Account, ch: cp.Cha
         db, ch, iq_chat._read_entitled_issuers(d, a.id), iq_chat._admitted_issuers(d)
     ):
         raise _cohort_unavailable()
+
+
+def _load_action_chain(db: sqlite3.Connection, d: Deps, a: Account, sid: str, cid: str) -> cp.Chain:
+    try:
+        ch = chains._load_chain(db, cid)
+    except LookupError:
+        raise _cohort_unavailable() from None
+    if (ch.owner_id, ch.session_id) != (a.id, sid):
+        raise _cohort_unavailable()
+    _require_live_cohort(db, d, a, ch)
+    return ch
 
 
 def _topic_picks(d: Deps, a: Account, topics: Sequence[str]) -> dict[str, TopicPick]:
@@ -1693,10 +1713,7 @@ def _lock_continue(
     initial, seat = preflight
     sid = ch.session_id
     with d.runner.locks.hold(sid), d.store.write() as db, _iq_errors():
-        cur = chains._load_chain(db, ch.id)
-        if (cur.owner_id, cur.session_id) != (a.id, sid):
-            raise LookupError("Not found.")
-        _require_live_cohort(db, d, a, cur)
+        cur = _load_action_chain(db, d, a, sid, ch.id)
         if cur.rev != ch.rev:
             raise cp.ChainRevisionConflict(cur.rev)
         return _advance_locked(db, d, a, cur, (meta, seat, initial))
@@ -1723,9 +1740,8 @@ def _post_continue(
 ) -> http_base.Reply:
     sid, cid = ids
     with d.store.read() as db, _iq_errors():
-        found, ch = chat.session(db, sid), chains._load_chain(db, cid)
-        if (ch.owner_id, ch.session_id) != (a.id, sid):
-            raise LookupError("Not found.")
+        _load_action_chain(db, d, a, sid, cid)
+        found = chat.session(db, sid)
     b = _j(raw)
     rev, ap = cast("int", _int(b, "rev", lo=1)), b.get("acceptPrivate", False)
     vfm, ack_warn = b.get("viewFirst"), b.get("acknowledgePrivateWarning", False)
@@ -1740,8 +1756,7 @@ def _post_continue(
     try:
         meta = (vfm, ap, ci, sp, ack_warn, _expected_parents(b.get("expectedParents")))
         with d.store.read() as db:
-            ch = chains._load_chain(db, cid)
-            _require_live_cohort(db, d, a, ch)
+            ch = _load_action_chain(db, d, a, sid, cid)
             if ch.rev != rev:
                 raise cp.ChainRevisionConflict(ch.rev)
             initial = _preflight_continue(db, d, a, ch, meta)
@@ -1761,7 +1776,7 @@ def _post_continue(
             d.waiters.bump(affected_sid)
     except cp.ChainRevisionConflict:
         with d.store.read() as db:
-            ch_d = _ch_d(db, chains._load_chain(db, cid), _chain_topics(d, a))
+            ch_d = _ch_d(db, _load_action_chain(db, d, a, sid, cid), _chain_topics(d, a))
         return _r(409, {"error": "revision_conflict", "message": "Chain changed.", "chain": ch_d})
     return _cont_reply(d, a, res, ch_d)
 
@@ -2076,11 +2091,38 @@ def _canonical_comparison(
         subject_issuer_id=_cohort_topic(target.subject_issuer_id, groups, entitled, d.signal_root),
         expected_instruments=instruments,
     )
-    rows = tuple(replace(row, issuer_id=keys[row.issuer_id]) for row in observations)
+    rows = []
+    for row in observations:
+        key = keys[row.issuer_id]
+        rows.append(replace(row, issuer_id=key, issuer_name=groups[key].name or row.issuer_name))
     comparison = compare_cohort_observations(target, rows, entitled_issuers=members)
     return comparison.to_payload() | {"cohortMembers": sorted(members)}, _cohort_picks(
         d, a, sorted(members)
     )
+
+
+def _comparison_run_sources(
+    d: Deps, session: chat.Session, pins: Mapping[str, chat.Pin]
+) -> dict[str, dict[str, Any]]:
+    """Use the same run metadata as readiness for shared drift tracking."""
+
+    def read(
+        library: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]
+    ) -> dict[str, dict[str, Any]]:
+        sources = {}
+        for key, pin in pins.items():
+            ref = _pinned_ref(refs, key, pin.run, private=True)
+            if ref is None or (ref.digest, ref.label) != (pin.digest, pin.label):
+                raise _cohort_unavailable()
+            snapshot = readiness._snapshot(iq_tools_s2._run_evidence(library, ref), ())
+            del snapshot["files"]
+            sources[key] = snapshot
+        return sources
+
+    sources = iq_tools_s2.evidence_snapshot(_evidence_deps(d), session, read)
+    if sources is None:
+        raise _cohort_unavailable()
+    return sources
 
 
 def _post_compare(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_base.Reply:
@@ -2103,10 +2145,11 @@ def _post_compare(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_base
             raise _e("label_would_rise")
         if cohort_compare.contains_desk_fields(source_pins):
             raise _e("invalid_request")
+        run_sources = _comparison_run_sources(d, session, refs)
         rid = typed_results.record_result(
             db,
             typed_results.ResultInput(sid, "comparison", payload, source_pins, label=label),
-            edges=chains._source_edges(sid, "comparison", sources),
+            edges=chains._source_edges(sid, "comparison", run_sources),
             now=d.clock(),
         )
     d.waiters.bump(sid)

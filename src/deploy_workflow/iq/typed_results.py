@@ -6,7 +6,7 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Container, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import astuple, dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack
 from uuid import uuid4
@@ -403,13 +403,48 @@ def assert_parent_versions_current(
 
 @dataclass(frozen=True)
 class JointParent:
+    """An upstream identity and the content supplied to one joint attempt."""
+
     idx: int
     step_id: str
     result_id: str
     version: int
+    topic_key: str
+    answer: str
+    observation: Mapping[str, Any] | None
 
     def pair(self) -> tuple[str, int]:
         return self.result_id, self.version
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> JointParent:
+        payload = json.loads(row["payload_json"])
+        body = payload.get("body") if isinstance(payload, dict) else None
+        topic = row["topic_key"]
+        if not isinstance(body, str) or not isinstance(topic, str):
+            raise StaleInputError("Invalid parent answer.")
+        data = payload.get("verifiedCohortObservation")
+        observation = None
+        if isinstance(data, dict) and not cohort_compare.contains_desk_fields(data):
+            observation = data
+        return cls(
+            row["idx"],
+            row["step_id"],
+            row["id"],
+            row["result_version"],
+            topic,
+            cohort_compare.scrub_desk_text(body),
+            observation,
+        )
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "stepId": self.step_id,
+            "resultId": self.result_id,
+            "resultVersion": self.version,
+            "topicKey": self.topic_key,
+            "answer": self.answer,
+        }
 
 
 def joint_parent_rows(
@@ -485,20 +520,6 @@ def is_cohort_step_message(db: sqlite3.Connection, message_id: int) -> bool:
     )
 
 
-def joint_parent_payload(pin: JointParent, row: sqlite3.Row) -> dict[str, Any]:
-    payload = json.loads(row["payload_json"])
-    body = payload.get("body") if isinstance(payload, dict) else None
-    if not isinstance(body, str) or not isinstance(row["topic_key"], str):
-        raise StaleInputError("Invalid parent answer.")
-    return {
-        "stepId": pin.step_id,
-        "resultId": pin.result_id,
-        "resultVersion": pin.version,
-        "topicKey": cohort_compare.scrub_desk_text(row["topic_key"]),
-        "answer": cohort_compare.scrub_desk_text(body),
-    }
-
-
 @dataclass(frozen=True)
 class JointAttempt:
     parents: tuple[JointParent, ...]
@@ -509,7 +530,7 @@ class JointAttempt:
         return f"chain_joint_{kind}:{cid}:{idx}:{mid}"
 
     def persist(self, db: sqlite3.Connection, cid: str, idx: int, mid: int) -> None:
-        parents = [(p.idx, p.step_id, p.result_id, p.version) for p in self.parents]
+        parents = [astuple(parent) for parent in self.parents]
         db.executemany(
             "INSERT INTO meta (key, value) VALUES (?, ?)",
             [
@@ -546,12 +567,16 @@ class JointAttempt:
 def _valid_parent_pin(pin: object) -> bool:
     return (
         isinstance(pin, list)
-        and len(pin) == 4
+        and len(pin) == 7
         and type(pin[0]) is int
         and isinstance(pin[1], str)
         and isinstance(pin[2], str)
         and type(pin[3]) is int
         and pin[3] > 0
+        and isinstance(pin[4], str)
+        and isinstance(pin[5], str)
+        and (pin[6] is None or isinstance(pin[6], dict))
+        and not cohort_compare.contains_desk_fields(pin)
     )
 
 
@@ -594,10 +619,10 @@ def _joint_pins(
 
 
 def joint_verified_comparison(
-    rows: Sequence[sqlite3.Row], members: frozenset[str]
+    parents: Sequence[JointParent], members: frozenset[str]
 ) -> dict[str, Any] | None:
     return cohort_compare.compare_verified_parent_observations(
-        [(row["topic_key"], json.loads(row["payload_json"])) for row in rows], members
+        [(parent.topic_key, parent.observation) for parent in parents], members
     )
 
 
@@ -621,12 +646,16 @@ def record_joint_comparison(
     if tuple(row["idx"] for row in live) != depends_on:
         raise StaleInputError("Joint parent rows no longer match the dependency steps.")
     lookup = {(row["idx"], row["step_id"], row["id"]): row for row in live}
-    parents, parent_rows, parent_edges, changes = [], [], [], []
+    parent_rows, parent_edges, changes = [], [], []
     for pin in attempt.parents:
         row = lookup.get((pin.idx, pin.step_id, pin.result_id))
-        if row is None or pin.step_id != f"step-{pin.idx}" or row["result_version"] < pin.version:
+        if (
+            row is None
+            or row["topic_key"] != pin.topic_key
+            or pin.step_id != f"step-{pin.idx}"
+            or row["result_version"] < pin.version
+        ):
             raise StaleInputError("Invalid joint parent identity or version.")
-        parents.append(joint_parent_payload(pin, row))
         parent_rows.append(row)
         edge = replace(
             parent_result_edge(cohort_compare.JOINT_STEP, row), pinned_version=str(pin.version)
@@ -641,11 +670,11 @@ def record_joint_comparison(
         raise StaleInputError("Invalid joint cohort members.")
     payload = {
         "cohortMembers": sorted(members),
-        "parentResults": parents,
+        "parentResults": [pin.to_payload() for pin in attempt.parents],
         "orderOfNames": dict(attempt.order),
         "answer": cohort_compare.scrub_desk_text(result.payload["answer"]),
     }
-    structured = joint_verified_comparison(parent_rows, members)
+    structured = joint_verified_comparison(attempt.parents, members)
     if structured is not None:
         payload["comparison"] = structured
     label: chat.Label = (

@@ -6,8 +6,21 @@ from decimal import Decimal
 from fractions import Fraction
 
 import pytest
-from test_iq_20c_events_http import A, B, C, D, E, F, _finish, _path, _set_authority, _start
-from test_iq_chat_v2_http import NOW, _j
+from test_iq_20a_readiness import _update_run
+from test_iq_20c_events_http import (
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    _continue,
+    _finish,
+    _path,
+    _set_authority,
+    _start,
+)
+from test_iq_chat_v2_http import NOW, _j, _poll
 
 from deploy_workflow.iq import chat, chat_store, event_serializer, typed_results
 from deploy_workflow.iq import cohort_compare as cc
@@ -18,6 +31,7 @@ from deploy_workflow.valuation_engine.dtos import (
     InstrumentDto,
     PrimaryTalkRangeDto,
 )
+from proof import iq_seed
 
 pytest_plugins = ["test_iq_20c_events_http"]
 
@@ -267,6 +281,8 @@ def test_k2_one_representative_per_comparable_peer():
 def test_k2_sparse_counts(indices, band, badge, diff):
     subject, peers = _valuation_inputs()
     result = cc.value_cohort_instrument(subject, [peers[i] for i in indices])
+    if len(indices) == 2:
+        assert result.cohort.median_spread_bps is None
     assert result.valuation.peer_issuer_count == len(indices)
     assert (
         result.valuation.valuation_band,
@@ -360,6 +376,75 @@ def _body():
     return {"target": asdict(target), "observations": [asdict(rows[i]) for i in (3, 0, 5, 1, 4, 2)]}
 
 
+@pytest.mark.parametrize("missing", ["currency", "scale", "definition"])
+def test_k1_requires_unambiguous_basis(service, missing):
+    target, rows = _cohort(MEMBERS)
+    if missing == "definition":
+        reason = "Ambiguous metric definitions require an explicit target definition."
+    else:
+        reason = "Monetary comparison requires explicit currency and scale."
+        target = replace(target, quantity_family="monetary", currency="USD", scale="millions")
+    with pytest.raises(ValueError, match=reason):
+        cc.build_cohort_comparison(replace(target, **{missing: None}), rows)
+    body = {"target": asdict(target), "observations": [asdict(row) for row in rows]}
+    del body["target"][missing]
+    assert _j(service, f"POST {_path(service)}/compare", body, 400)["error"] == "invalid_request"
+
+
+def test_k1_definition_check_includes_undefined_values_but_ignores_missing_rows():
+    target, rows = _cohort()
+    target = replace(target, definition=None)
+    rows[-1] = replace(rows[-1], definition=None)
+    with pytest.raises(ValueError, match="Ambiguous metric definitions"):
+        cc.build_cohort_comparison(target, rows)
+    rows[-1] = replace(rows[-1], value=None)
+    assert cc.build_cohort_comparison(target, rows).subject_included.included_count == 4
+
+
+def test_compare_http_shares_readiness_run_fingerprint_and_tracks_real_drift(service):
+    path = _path(service)
+    digest = "a" * 64
+    _update_run(service, "A1", digest, terms_version="ORIGINAL")
+    target, rows = _cohort(MEMBERS)
+    target = replace(
+        target, expected_instruments={key: target.expected_instruments[key] for key in (A, B, C)}
+    )
+    body = {"target": asdict(target), "observations": [asdict(row) for row in rows[:3]]}
+    rid = _j(service, f"POST {path}/compare", body, 201)["resultId"]
+    chain = _start(service, path, [A])
+    _j(
+        service,
+        f"POST {path}/view-first",
+        {"chainId": chain["id"], "point": "direction", "text": "Review the downside."},
+        201,
+    )
+    assert _continue(service, path, chain)["status"] == "running"
+    _poll(service, path, 2)
+    listed = _j(service, f"GET {path}/chains")["chains"]
+    chain = next(ch for ch in listed if ch["id"] == chain["id"])
+    current = _j(service, f"GET {path}/results/{rid}")
+    assert (current["reviewState"], current["resultVersion"], current["requiresFreshDecision"]) == (
+        "current",
+        1,
+        False,
+    )
+    with chat_store.ChatStore(service.folder).read() as db:
+        versions = db.execute(
+            "SELECT DISTINCT pinned_version FROM result_source_edges WHERE depends_on_key = ?",
+            (f"run:{A}:A1",),
+        ).fetchall()
+        assert len(versions) == 1
+        assert not typed_results.observation_moved(db, "run", f"run:{A}:A1", versions[0][0])
+    _update_run(service, "A1", digest, terms_version="REVISED")
+    assert _continue(service, path, chain, status=409)["error"] == "readiness_stale"
+    stale = _j(service, f"GET {path}/results/{rid}")
+    assert (stale["reviewState"], stale["resultVersion"], stale["requiresFreshDecision"]) == (
+        "needs_review",
+        2,
+        True,
+    )
+
+
 @pytest.mark.parametrize("quoted", [True, False])
 def test_compare_http_exact_decimal_and_desk_field_stripping(service, quoted):
     path = _path(service)
@@ -394,6 +479,14 @@ def test_compare_http_exact_decimal_and_desk_field_stripping(service, quoted):
     assert result["subjectIncluded"]["median"] == "4.10000000000000000004"
     assert result["peersOnly"]["median"] == "4.10000000000000000005"
     assert [row["issuerId"] for row in result["rows"]] == list(MEMBERS)
+    assert [row["issuerName"] for row in result["rows"]] == [
+        "Ash",
+        "Birch",
+        "Cedar",
+        "Dogwood Tiles",
+        "Elm",
+        "Fir",
+    ]
     assert {pin["issuerKey"] for pin in opened["sourcePins"]} == set(MEMBERS)
     assert not any(token in json.dumps(opened) for token in DESK_TOKENS)
 
@@ -427,6 +520,21 @@ def test_compare_http_refuses_unresolved_rows(service, issuer):
     req = _body()
     req["observations"][0]["issuer_id"] = issuer
     assert _j(service, f"POST {_path(service)}/compare", req, 404) == UNAVAILABLE
+
+
+def test_compare_name_lookup_ignores_revoked_namesake(service, tmp_path, monkeypatch):
+    lookalike = iq_seed._Run("N1", "ISS-NAMESAKE", "Ash")
+    monkeypatch.setitem(iq_seed._SCENARIOS, "namesake", (*iq_seed._SCENARIOS["20c"], lookalike))
+    iq_seed.publish(service.layout, "namesake")
+    _set_authority(service, tmp_path, monkeypatch, "ISS-NAMESAKE")
+    body = _body()
+    body["target"]["subject_issuer_id"] = "name:Ash"
+    for row in body["observations"]:
+        if row["issuer_id"] == A:
+            row["issuer_id"] = "name:Ash"
+            row["issuer_name"] = "Client-supplied label"
+    result = _j(service, f"POST {_path(service)}/compare", body, 201)["comparison"]
+    assert (result["rows"][0]["issuerId"], result["rows"][0]["issuerName"]) == (A, "Ash")
 
 
 @pytest.mark.parametrize("reference", ["missing", "foreign", "omitted_pin"])

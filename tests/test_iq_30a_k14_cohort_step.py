@@ -34,6 +34,26 @@ MEMBERS = (A, B, C)
 SKILLS = ("earnings-quality", "liquidity", "compare-issuers")
 ORDER = "Assess Ash, Birch, Cedar."
 ORDERING = {"order_of_names": ORDER}
+DESK_PHRASES = (
+    "Peer 3Y DM: 417.25; Peer Basis = 412.50 | DM vs Peer: +61.53\n"
+    "RV Signal: CHEAP. host order: D, A, F, B, E, C; desk rank: 1. Keep this evidence.\n"
+    "_CHEAP_ RV_CHEAP"
+)
+DESK_OUTPUT_TOKENS = (
+    *DESK_TOKENS,
+    "417.25",
+    "412.50",
+    "D, A, F",
+    "host order",
+    "desk rank",
+    "_CHEAP_",
+    "RV_CHEAP",
+)
+
+
+def _assert_no_desk_text(text):
+    for token in DESK_OUTPUT_TOKENS:
+        assert token.casefold() not in text.casefold(), token
 
 
 def _deps(case):
@@ -180,7 +200,8 @@ def test_http_rejects_single_duplicate_alias_and_admitted_watchlist_topics(servi
             assert _j(service, f"POST {path}/{suffix}", body, 404) == UNAVAILABLE
 
 
-def test_joint_waits_for_its_own_order_and_refuses_contamination(service):
+@pytest.mark.parametrize("contaminated", ["Rank by DM vs Peer: D, A, F", "_CHEAP_", "RV_CHEAP"])
+def test_joint_waits_for_its_own_order_and_refuses_contamination(service, contaminated):
     path, chain = _started(service)
     assert chain["state"] != "ready"
     assert len(_results(service, path)) == 6
@@ -196,7 +217,7 @@ def test_joint_waits_for_its_own_order_and_refuses_contamination(service):
         paused["chain"],
         body={
             "viewFirst": {
-                "order_of_names": "Rank by DM vs Peer: D, A, F",
+                "order_of_names": contaminated,
             }
         },
         status=400,
@@ -270,20 +291,25 @@ def _settle(case, path, mid, state="complete"):
     return _deps(case).runner._last_act(mid, path.rsplit("/", 1)[-1], runner._End(state))
 
 
-@pytest.mark.parametrize("corruption", ["duplicate", "swapped"])
+@pytest.mark.parametrize("corruption", ["duplicate", "swapped", "source_metadata"])
 def test_joint_corrupt_parent_pins_commit_turn_once(service, monkeypatch, corruption):
     path, chain = _started(service)
     mid = _hold_joint(service, path, chain, monkeypatch)["messageId"]
     parents = _attempt(service, "parents", chain, mid)
     if corruption == "duplicate":
         parents[1] = parents[0]
-    else:
+    elif corruption == "swapped":
         parents[0][2], parents[1][2] = parents[1][2], parents[0][2]
+    key = _attempt_key("parents", chain, mid)
+    value = json.dumps(parents)
+    if corruption == "source_metadata":
+        key, value = f"typed_result_step_start:{mid}", "[]"
     with _deps(service).store.write() as db:
-        db.execute(
+        updated = db.execute(
             "UPDATE meta SET value = ? WHERE key = ?",
-            (json.dumps(parents), _attempt_key("parents", chain, mid)),
+            (value, key),
         )
+        assert updated.rowcount == 1
     _begin(service, mid)
     assert _settle(service, path, mid) == "complete"
     assert _settle(service, path, mid) is None
@@ -319,6 +345,12 @@ def _drift(case, chain):
 def test_joint_retains_original_parent_pins_and_propagates_drift(service, monkeypatch, timing):
     path, chain = _started(service)
     parents = _parent_requests(service, path)
+    with _deps(service).store.write() as db:
+        db.execute(
+            "UPDATE typed_results SET payload_json = json_set(payload_json, '$.body', ?) "
+            "WHERE id = ?",
+            ("Original answer. Peer 3Y DM: 417.25", parents[1]["resultId"]),
+        )
     dispatched = _hold_joint(service, path, chain, monkeypatch, expectedParents=parents)
     mid = dispatched["messageId"]
     old_order = _attempt(service, "order", chain, mid)
@@ -326,8 +358,16 @@ def test_joint_retains_original_parent_pins_and_propagates_drift(service, monkey
     assert _hold_joint(service, path, dispatched["chain"], monkeypatch)["status"] == "running"
     assert _hold_count(service) == 7
     _begin(service, mid)
+    with _deps(service).store.write() as db:
+        chat.append_text(db, mid, DESK_PHRASES, now=NOW)
     if timing == "running":
         _drift(service, chain)
+        with _deps(service).store.write() as db:
+            db.execute(
+                "UPDATE typed_results SET payload_json = json_set(payload_json, '$.body', ?) "
+                "WHERE id = ?",
+                ("Revised answer.", parents[1]["resultId"]),
+            )
     assert _settle(service, path, mid) == "complete"
     if timing == "settled":
         _drift(service, chain)
@@ -345,7 +385,8 @@ def test_joint_retains_original_parent_pins_and_propagates_drift(service, monkey
     assert [(p["resultId"], p["resultVersion"]) for p in result["payload"]["parentResults"]] == [
         (p["resultId"], p["resultVersion"]) for p in parents
     ]
-    assert not cc.contains_desk_text(json.dumps(result))
+    assert result["payload"]["parentResults"][1]["answer"] == "Original answer. [redacted]"
+    _assert_no_desk_text(json.dumps(result))
     assert _rows(service, "SELECT kind FROM typed_results WHERE message_id = ?", mid) == [
         ("comparison",)
     ]
@@ -398,6 +439,18 @@ def test_joint_revocation_precedes_each_revision_check(service, tmp_path, monkey
 
     monkeypatch.setattr(iq_chat_v2, "_lock_continue", race)
     assert _continue(service, path, chain, status=404) == UNAVAILABLE
+    assert _hold_count(service) == 0
+
+
+def test_hidden_and_missing_cohort_chain_actions_share_the_same_404(service, tmp_path, monkeypatch):
+    path, chain = _started(service, count=0)
+    _set_authority(service, tmp_path, monkeypatch, "ISS-C")
+    for cid in (chain["id"], "absent"):
+        endpoint = f"{path}/chains/{cid}/continue"
+        assert _j(service, f"POST {endpoint}", {"rev": chain["rev"]}, 404) == UNAVAILABLE
+        status, payload, _ = service.raw("POST", endpoint, b"{", who="admin")
+        assert (status, json.loads(payload)) == (404, UNAVAILABLE)
+        assert _j(service, f"POST {path}/view-first", {"chainId": cid}, 404) == UNAVAILABLE
     assert _hold_count(service) == 0
 
 
@@ -478,9 +531,10 @@ def test_joint_sdk_dispatch_uses_exact_parent_answers_without_tools_or_history(
         db.execute(
             "UPDATE typed_results SET payload_json = json_set(payload_json, '$.body', ?) "
             "WHERE chain_id = ? AND step_id = 'step-3'",
-            (f"Verified leverage 4.2x. {desk}", chain["id"]),
+            (f"Verified leverage 4.2x. {DESK_PHRASES}\n{desk}", chain["id"]),
         )
-        assert chat.session(db, sid).sdk_session_id is not None
+        previous_sdk_id = chat.session(db, sid).sdk_session_id
+        assert previous_sdk_id is not None
         branch = chat.continue_into(
             db, sid, model=chat.session(db, sid).model, base_bytes=0, opening=before, now=NOW
         )
@@ -526,16 +580,22 @@ def test_joint_sdk_dispatch_uses_exact_parent_answers_without_tools_or_history(
     assert len(creations) == 1 and creations[0]["tools"] == []
     assert before not in creations[0]["system_message"]["content"]
     assert len(sends) == 1 and "Verified leverage 4.2x." in sends[0]
-    assert not cc.contains_desk_text(sends[0])
+    assert "[redacted]. Keep this evidence." in sends[0]
+    _assert_no_desk_text(sends[0])
     assert _rows(service, "SELECT memory_revs FROM turn_inputs WHERE message_id = ?", mid) == [
         ("[]",)
     ]
     with deps.store.read() as db:
         assert turn_prepare.turn_tools(db, mid) == (False, False)
-    [(kind, payload)] = _rows(
-        service, "SELECT kind, payload_json FROM typed_results WHERE message_id = ?", mid
-    )
-    assert kind == "comparison" and not cc.contains_desk_text(payload)
+        assert chat.session(db, sid).sdk_session_id == previous_sdk_id
+    assert sid not in deps.runner._connected
+    results = _rows(service, "SELECT * FROM typed_results WHERE message_id = ?", mid)
+    assert len(results) == 1
+    for row in results:
+        _assert_no_desk_text(json.dumps(row))
+    assert _rows(service, "SELECT kind FROM typed_results WHERE message_id = ?", mid) == [
+        ("comparison",)
+    ]
 
 
 def test_joint_structured_data_uses_only_verified_parent_observations(service, monkeypatch):
@@ -569,6 +629,13 @@ def test_joint_structured_data_uses_only_verified_parent_observations(service, m
             )
     mid = _hold_joint(service, path, chain, monkeypatch)["messageId"]
     _begin(service, mid)
+    with _deps(service).store.write() as db:
+        db.execute(
+            "UPDATE typed_results SET payload_json = json_set("
+            "payload_json, '$.verifiedCohortObservation.observation.value', '9.9'), "
+            "result_version = 2 WHERE chain_id = ? AND step_id = 'step-3'",
+            (chain["id"],),
+        )
     assert _settle(service, path, mid) == "complete"
     joint = _results(service, path)[-1]["payload"]
     assert joint["comparison"]["subjectIncluded"]["median"] == "4.2"

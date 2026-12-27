@@ -1760,6 +1760,10 @@ class Runner:
             await self._terminate(live.account_id, client)
 
     def _publish(self, live: _Live, connected: _Connected) -> bool:
+        if live.cohort_step:
+            # Keep the prior resumable session ID and let _drop_session close this one.
+            # _begin still verifies generation ownership before the SDK send.
+            return True
         with self.store.write() as db:
             published = chat.publish_sdk_session(
                 db, live.message_id, live.generation, connected.session.session_id

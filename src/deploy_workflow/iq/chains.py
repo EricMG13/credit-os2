@@ -263,23 +263,18 @@ def _joint_prompt(
         row["step_id"] != f"step-{row['idx']}" for row in rows
     ):
         raise typed_results.StaleInputError("Cohort requires exactly one result per parent step.")
-    parents = tuple(
-        typed_results.JointParent(row["idx"], row["step_id"], row["id"], row["result_version"])
-        for row in rows
-    )
+    parents = tuple(typed_results.JointParent.from_row(row) for row in rows)
     live = tuple(parent.pair() for parent in parents)
     expected = req.expected_parents
     if expected is not None and (len(expected) != len(live) or set(expected) != set(live)):
         raise typed_results.StaleInputError("Cohort parent inputs changed.")
     typed_results.assert_parent_versions_current(db, live)
-    upstream = [
-        typed_results.joint_parent_payload(pin, row) for pin, row in zip(parents, rows, strict=True)
-    ]
+    upstream = [pin.to_payload() for pin in parents]
     members = typed_results.chain_cohort_members(db, ch.id)
     if not members:
         raise typed_results.StaleInputError("Cohort members are unavailable.")
     typed_results.validate_joint_sources(members, rows)
-    comparison = typed_results.joint_verified_comparison(rows, members)
+    comparison = typed_results.joint_verified_comparison(parents, members)
     prompt = cohort_compare.build_joint_step_prompt(sorted(members), upstream, order, comparison)
     return (
         turn_prepare.TurnPrompt(
@@ -627,33 +622,35 @@ def _record_chain_joint(db: sqlite3.Connection, chain: Chain, now: datetime) -> 
 def _complete_joint(
     db: sqlite3.Connection, chain: Chain, step: ChainStep, mid: int, now: datetime
 ) -> bool:
-    answer = db.execute("SELECT body, pins FROM messages WHERE id = ?", (mid,)).fetchone()
-    sources = _step_sources(db, chain, step, chat._pins(answer["pins"]))
-    label = chat.session(db, chain.session_id).label
-    pins = [
-        {
-            "issuerKey": issuer,
-            "folder": source.get("folder"),
-            "digest": source.get("digest"),
-            "label": source.get("label") or label,
-        }
-        for issuer, source in sources.items()
-    ]
-    step_id = cohort_compare.JOINT_STEP
-    result = typed_results.ResultInput(
-        chain.session_id,
-        "comparison",
-        {"answer": answer["body"]},
-        pins,
-        message_id=mid,
-        chain_id=chain.id,
-        step_id=step_id,
-        label=label,
-    )
-    edges = _source_edges(chain.session_id, step_id, sources)
-    observed = (readiness._read_meta(db, _step_source_key(mid)) or {}).get("observed", {})
-    changes = typed_results.observed_source_changes(db, edges, observed)
     try:
+        answer = db.execute("SELECT body, pins FROM messages WHERE id = ?", (mid,)).fetchone()
+        sources = _step_sources(db, chain, step, chat._pins(answer["pins"]))
+        label = chat.session(db, chain.session_id).label
+        pins = [
+            {
+                "issuerKey": issuer,
+                "folder": source.get("folder"),
+                "digest": source.get("digest"),
+                "label": source.get("label") or label,
+            }
+            for issuer, source in sources.items()
+        ]
+        step_id = cohort_compare.JOINT_STEP
+        result = typed_results.ResultInput(
+            chain.session_id,
+            "comparison",
+            {"answer": answer["body"]},
+            pins,
+            message_id=mid,
+            chain_id=chain.id,
+            step_id=step_id,
+            label=label,
+        )
+        edges = _source_edges(chain.session_id, step_id, sources)
+        observed = (readiness._read_meta(db, _step_source_key(mid)) or {}).get("observed", {})
+        if not isinstance(observed, dict):
+            raise typed_results.StaleInputError("Invalid joint source metadata.")
+        changes = typed_results.observed_source_changes(db, edges, observed)
         typed_results.record_joint_comparison(
             db,
             result,
@@ -661,7 +658,7 @@ def _complete_joint(
             now=now,
             sources=typed_results.JointSources(edges, changes),
         )
-    except ValueError:
+    except (ValueError, TypeError, KeyError, RecursionError):
         # Attempt metadata can be invalid independently of the settled turn.
         return False
     return True
