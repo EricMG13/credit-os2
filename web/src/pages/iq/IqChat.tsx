@@ -81,7 +81,7 @@ import { CommandMenus, type PickedSkill, type PickedTopic as MenuTopic } from ".
 import { Composer, type MenuAction } from "./Composer";
 import { EvidenceBreakdownCard, type EvidenceBreakdown } from "./EvidenceBreakdownCard";
 import { InspectorPane } from "./InspectorPane";
-import { cancelQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
+import { cancelQueued, editQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
 import type { ForkRequest } from "./iq1bApi";
 import { MessageList } from "./MessageList";
 import { useBoundNote } from "./modes/useBoundNote";
@@ -224,15 +224,13 @@ function chainPrompt(
 }
 type ContinuationConfirmation = {
   viewFirst?: Record<string, string>;
+  confirmStepIdx?: number;
   accept?: boolean;
   acknowledge?: boolean;
 };
-const nextWorkflowStep = (chain: V2.ChainReply) =>
-  chain.steps.find(
-    (step) =>
-      ["queued", "needs_you", "stopped"].includes(step.state) &&
-      step.dependsOn.every((idx) => chain.steps[idx]?.state === "ready"),
-  )?.idx;
+type SendAttempt = { key: string; id: string };
+const unconfirmedSend = (error: unknown) =>
+  isFailure(error) && (error.status === 0 || error.status >= 500 || error.status < 300);
 const INIT_WF = {
   chains: null as { id: string; items: readonly V2.ChainReply[] } | null,
   drafts: null as { id: string; items: readonly V2.RunDraftReply[] } | null,
@@ -241,7 +239,7 @@ const INIT_WF = {
   requests: new Map<string, V2.ChainReq>(),
   plan: null as BoundPlan | null,
   mode: "auto" as V2.ChainMode,
-  vf: null as { chainId: string; missingPoints: readonly V2.ViewFirstPoint[] } | null,
+  vf: null as V2.ViewFirstRequired | null,
   busy: false,
   err: null as string | null,
   priv: null as { action: WorkflowAction; decision: ContinuationConfirmation } | null,
@@ -739,6 +737,7 @@ export function IqChat({
   const topicVerRef = useRef(0);
   const readinessCatalog = useRef<V2.TopicsReply | undefined>(undefined);
   const inflightRef = useRef<"send" | "wf" | null>(null);
+  const sendAttempt = useRef<SendAttempt | null>(null);
   useEffect(() => {
     return () => {
       epochRef.current += 1;
@@ -866,7 +865,7 @@ export function IqChat({
   const [pollCheckpoint, setPollCheckpoint] = useState<{ id: string; seq: number }>();
   const [deltas, setDeltas] = useState<readonly DeltaChunk[]>([]);
   const [sending, setSending] = useState(false);
-  const [stopping, setStopping] = useState(false);
+  const [stoppingMessageId, setStoppingMessageId] = useState<number | null>(null);
   const [continuing, setContinuing] = useState(false);
   const [summarisingState, setSummarisingState] = useState(false);
   const [continueRefused, setContinueRefused] = useState(false);
@@ -949,7 +948,7 @@ export function IqChat({
       setCursorPos(undefined);
       setQueueBusy(false);
       setSending(false);
-      setStopping(false);
+      setStoppingMessageId(null);
       setContinuing(false);
       setSummarisingState(false);
       setContinueRefused(false);
@@ -1023,7 +1022,7 @@ export function IqChat({
         const lastToolId = incoming.toolEvents?.at(-1)?.id ?? 0;
         setLiveTools((prev) => prev.filter(({ id }) => id > lastToolId));
         setAttachmentRefresh(false);
-        if (!incoming.messages.some(isDraftTurn)) setStopping(false);
+        if (!incoming.messages.some(isDraftTurn)) setStoppingMessageId(null);
         if (!incoming.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary")) {
           setSummarisingState(false);
         }
@@ -1243,6 +1242,11 @@ export function IqChat({
   const running =
     sending ||
     (session?.messages.some((msg) => isDraftTurn(msg) && msg.kind !== "summary") ?? false);
+  const runningMessageId =
+    session?.messages.find(
+      (msg) => isDraftTurn(msg) && msg.role === "assistant" && msg.kind !== "summary" && msg.id > 0,
+    )?.id ?? null;
+  const stopping = runningMessageId !== null && stoppingMessageId === runningMessageId;
   const canContinue =
     session !== null &&
     (session.state === "archived" || session.state === "closed" || continueRefused);
@@ -1527,7 +1531,7 @@ export function IqChat({
         setDeltas((prev) =>
           prev.filter((item) => item.seq > current.lastSeq && !hidden.has(item.messageId)),
         );
-        if (!current.messages.some(isDraftTurn)) setStopping(false);
+        if (!current.messages.some(isDraftTurn)) setStoppingMessageId(null);
         if (!current.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary")) {
           setSummarisingState(false);
         }
@@ -1747,6 +1751,21 @@ export function IqChat({
     if (opts.navigateToCreated) openCreatedSession(nextId);
   }
 
+  async function sendWithOperation(id: string, body: Parameters<typeof sendMessage>[1]) {
+    const key = JSON.stringify([id, body]);
+    const previous = sendAttempt.current;
+    const attempt = previous?.key === key ? previous : { key, id: crypto.randomUUID() };
+    sendAttempt.current = attempt;
+    try {
+      const reply = await sendMessage(id, { ...body, operationId: attempt.id });
+      if (sendAttempt.current === attempt) sendAttempt.current = null;
+      return reply;
+    } catch (error) {
+      if (!unconfirmedSend(error) && sendAttempt.current === attempt) sendAttempt.current = null;
+      throw error;
+    }
+  }
+
   async function sendTurn(
     text: string,
     picks: MessageRetryPayload,
@@ -1781,7 +1800,7 @@ export function IqChat({
       const rev = created?.rev ?? session?.rev;
       if (!nextId || rev === undefined) return;
       sentRev = rev;
-      const sent = await sendMessage(nextId, {
+      const sent = await sendWithOperation(nextId, {
         rev,
         text,
         ...sendPicks(picks),
@@ -1872,7 +1891,7 @@ export function IqChat({
     setSending(true);
     setNotice(null);
     try {
-      const sent = await sendMessage(current.sessionId, {
+      const sent = await sendWithOperation(current.sessionId, {
         rev: current.rev,
         text: current.text,
         ...sendPicks(current.picks),
@@ -1893,9 +1912,15 @@ export function IqChat({
         });
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
-      setPendingPrivate(null);
+      if (!unconfirmedSend(error)) setPendingPrivate(null);
       const kept = takeSourceRefusal(error, current) || (await applySendFailure(error, token));
-      if (!isWarn && current.created && kept && epochRef.current === token)
+      if (
+        !unconfirmedSend(error) &&
+        !isWarn &&
+        current.created &&
+        kept &&
+        epochRef.current === token
+      )
         openCreatedSession(current.sessionId);
     } finally {
       if (epochRef.current === token) {
@@ -1924,7 +1949,12 @@ export function IqChat({
 
   async function runWfAct(
     a: WorkflowAction,
-    { accept = false, acknowledge = false, viewFirst }: ContinuationConfirmation = {},
+    {
+      accept = false,
+      acknowledge = false,
+      viewFirst,
+      confirmStepIdx = a.kind === "continue" ? a.confirmStepIdx : undefined,
+    }: ContinuationConfirmation = {},
   ) {
     if (
       deskActionsBlockedRef.current ||
@@ -1984,7 +2014,10 @@ export function IqChat({
       const r = await V2.continueChain(c.sessionId, c.id, {
         rev: c.rev,
         viewFirst,
-        confirmStepIdx: c.mode === "grill" ? nextWorkflowStep(c) : undefined,
+        confirmStepIdx:
+          c.mode === "grill" && confirmStepIdx === V2.nextWorkflowStep(c)?.idx
+            ? confirmStepIdx
+            : undefined,
         acceptPrivate: accept || undefined,
         stepPrompt: chainPrompt(cache, c.sessionId, c.id),
         acknowledgePrivateWarning: acknowledge || undefined,
@@ -1999,6 +2032,21 @@ export function IqChat({
       return r.chain;
     };
     const vfCh = a.kind === "vf" ? chains.find((x) => x.id === a.chainId) : undefined;
+    const vfStep = vfCh && V2.nextWorkflowStep(vfCh);
+    if (
+      a.kind === "vf" &&
+      a.stepIdx !== undefined &&
+      (!vfCh ||
+        vfCh.rev !== a.rev ||
+        vfStep?.idx !== a.stepIdx ||
+        (vfStep.topicKey ?? null) !== (a.topicKey ?? null))
+    ) {
+      put({
+        vf: null,
+        err: "The workflow step changed. Continue the current step to enter your view.",
+      });
+      return;
+    }
     const t0 = selTopics[0];
     const dk = t0?.key;
     const sid0 = "chain" in a ? a.chain.sessionId : (vfCh?.sessionId ?? session?.id);
@@ -2064,7 +2112,7 @@ export function IqChat({
         wfVerRef.current.drafts += 1;
         put((w) => ({ ...w, drafts: upsert(w.drafts, d.sessionId, d) }));
       } else if (a.kind === "vf") {
-        if (vfCh && nextWorkflowStep(vfCh) !== undefined) viewFirst = a.values;
+        if (vfStep) viewFirst = a.values;
         else {
           // A chain without a runnable step can still save a standalone analyst view.
           const tv = vfCh?.thesisVersionId ?? undefined;
@@ -2194,7 +2242,7 @@ export function IqChat({
         const er = e.error;
         const chain =
           (e.chain as V2.ChainReply | undefined) ?? (a.kind === "continue" ? a.chain : vfCh);
-        const decision = { viewFirst, accept, acknowledge };
+        const decision = { viewFirst, confirmStepIdx, accept, acknowledge };
         if (er === "private_figure_warning" && chain) {
           setInspector(undefined);
           const { matchedCount = 0, scanIncomplete = false } = e;
@@ -2208,7 +2256,17 @@ export function IqChat({
           });
         } else if (er === "view_first_required" && cid) {
           const missingPoints = (e.missingPoints ?? []) as V2.ViewFirstPoint[];
-          put({ vf: { chainId: cid, missingPoints } });
+          const step = chain && V2.nextWorkflowStep(chain);
+          put({
+            vf: {
+              chainId: cid,
+              missingPoints,
+              topicLabel: e.topicLabel ?? step?.topicLabel,
+              ...(step
+                ? { stepIdx: step.idx, rev: chain.rev, topicKey: e.topicKey ?? step.topicKey }
+                : {}),
+            },
+          });
         } else if (
           er === "iq_unavailable" ||
           er === "stopped" ||
@@ -2273,14 +2331,17 @@ export function IqChat({
   }
 
   async function stopTurn() {
-    if (!activeId || stopping) return;
+    if (!activeId || runningMessageId === null || stopping) return;
     const token = epochRef.current;
-    setStopping(true);
+    const clear = () => {
+      setStoppingMessageId((current) => (current === runningMessageId ? null : current));
+    };
+    setStoppingMessageId(runningMessageId);
     try {
-      const res = await stopAnswer(activeId);
+      const res = await stopAnswer(activeId, runningMessageId);
       if (epochRef.current !== token) return;
       if (!res.stopped) {
-        setStopping(false);
+        clear();
         setReloadReq((prev) => ({
           id: activeId,
           nonce: prev?.id === activeId ? prev.nonce + 1 : 0,
@@ -2288,7 +2349,7 @@ export function IqChat({
       }
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
-      setStopping(false);
+      clear();
       if (isFailure(error) && error.error === "iq_unavailable") {
         setIqOff({ reason: error.reason });
         return;
@@ -2380,16 +2441,18 @@ export function IqChat({
     handleReload();
   }
   async function runQueue(request: (sid: string) => Promise<SessionReply["queued"]>) {
-    if (!session || queueBusy) return;
+    if (!session || queueBusy) return false;
     const token = epochRef.current;
     setQueueBusy(true);
     try {
       const queued = await request(session.id);
-      if (epochRef.current !== token || !queued) return;
+      if (epochRef.current !== token || !queued) return false;
       setSession((prev) => prev && { ...prev, queued });
       handleReload();
+      return true;
     } catch (error: unknown) {
       handleWorkbenchError(error, token);
+      return false;
     } finally {
       if (epochRef.current === token) setQueueBusy(false);
     }
@@ -2430,6 +2493,9 @@ export function IqChat({
   }
   function onCancel(id: number) {
     void runQueue((sid) => cancelQueued(sid, id));
+  }
+  function onEdit(id: number, text: string) {
+    return runQueue(async (sid) => (await editQueued(sid, id, text)).queued);
   }
   function onResume() {
     if (deskActionsBlockedRef.current || sendBlocked) return;
@@ -2891,6 +2957,7 @@ export function IqChat({
         queue: resumeBlocked ? { ...queue, paused: false } : queue,
         disabled: queueBusy || sendBlocked,
         onCancel,
+        onEdit,
         onResume,
       }
     : undefined;
@@ -3030,7 +3097,7 @@ export function IqChat({
           onMenuAction={(action) => !attachment && (menuActionRef.current?.(action) ?? false)}
           onSend={submit}
           onStop={
-            session
+            runningMessageId !== null
               ? () => {
                   void stopTurn();
                 }

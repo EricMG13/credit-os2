@@ -106,6 +106,14 @@ export function listTopics(query: string, signal?: AbortSignal): Promise<TopicsR
 }
 
 export type ViewFirstPoint = "direction" | "call" | "order_of_names" | "what_would_change";
+export type ViewFirstRequired = {
+  chainId: string;
+  missingPoints: readonly ViewFirstPoint[];
+  topicKey?: string | null;
+  topicLabel?: string | null;
+  stepIdx?: number | null;
+  rev?: number | null;
+};
 type EvidenceOutcome = EvidenceReply["outcome"];
 export type ChainMode = "auto" | "guided" | "grill";
 export type ChainStepState =
@@ -130,6 +138,12 @@ export type ChainReply = ChainHead & {
   steps: readonly (StepBase & { topicKey: string | null; state: ChainStepState })[];
   thesisDrift?: { pinnedN: number; latestN: number; stale: boolean; label: string | null };
 };
+export const nextWorkflowStep = (chain: ChainReply) =>
+  chain.steps.find(
+    (step) =>
+      ["queued", "needs_you", "stopped"].includes(step.state) &&
+      step.dependsOn.every((idx) => chain.steps[idx]?.state === "ready"),
+  );
 export type RunDraftReply = {
   id: string;
   sessionId: string;

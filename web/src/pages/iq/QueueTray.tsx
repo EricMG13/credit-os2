@@ -1,5 +1,6 @@
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
+import { useState } from "react";
 import type { QueueTrayProps } from "./workbenchTypes";
 
 const PAUSE_REASONS = new Map([
@@ -9,7 +10,91 @@ const PAUSE_REASONS = new Map([
   ["interrupted", "The previous answer was interrupted."],
 ]);
 
-export function QueueTray({ queue, disabled, onCancel, onResume }: QueueTrayProps) {
+function QueueRow({
+  item,
+  disabled,
+  onCancel,
+  onEdit,
+}: Pick<QueueTrayProps, "disabled" | "onCancel" | "onEdit"> & {
+  item: QueueTrayProps["queue"]["items"][number];
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const position = String(item.position);
+  if (draft !== null && onEdit) {
+    const valid = draft.trim() && !draft.includes("\0") && Array.from(draft).length <= 32_000;
+    return (
+      <li>
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!disabled && valid)
+              void onEdit(item.id, draft).then((saved) => {
+                if (saved) setDraft(null);
+              });
+          }}
+        >
+          <textarea
+            aria-label={`Edit follow-up ${position}`}
+            className="min-w-0 flex-1 rounded-md border border-border-control bg-surface-card px-2 py-1 text-small focus-visible:outline-2 focus-visible:outline-focus"
+            disabled={disabled}
+            rows={2}
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+            }}
+          />
+          <Button size="sm" type="submit" isDisabled={disabled || !valid}>
+            Save
+          </Button>
+          <Button
+            size="sm"
+            color="tertiary"
+            isDisabled={disabled}
+            onPress={() => {
+              setDraft(null);
+            }}
+          >
+            Cancel
+          </Button>
+        </form>
+      </li>
+    );
+  }
+  return (
+    <li className="flex items-center justify-between gap-2">
+      <span className="min-w-0 flex-1 truncate text-small" title={item.body}>
+        {item.body}
+      </span>
+      {onEdit && (
+        <Button
+          size="sm"
+          color="tertiary"
+          isDisabled={disabled}
+          aria-label={`Edit follow-up ${position}`}
+          onPress={() => {
+            setDraft(item.body);
+          }}
+        >
+          Edit
+        </Button>
+      )}
+      <Button
+        size="sm"
+        color="tertiary"
+        isDisabled={disabled}
+        aria-label={`Cancel follow-up ${position}`}
+        onPress={() => {
+          onCancel(item.id);
+        }}
+      >
+        Cancel
+      </Button>
+    </li>
+  );
+}
+
+export function QueueTray({ queue, disabled, onCancel, onEdit, onResume }: QueueTrayProps) {
   if (!queue.items.length && !queue.paused) return null;
 
   const items = [...queue.items].sort((a, b) => a.position - b.position);
@@ -36,22 +121,13 @@ export function QueueTray({ queue, disabled, onCancel, onResume }: QueueTrayProp
       {items.length > 0 && (
         <ol className="grid max-h-36 gap-1 overflow-y-auto">
           {items.map((item) => (
-            <li key={item.id} className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-small" title={item.body}>
-                {item.body}
-              </span>
-              <Button
-                size="sm"
-                color="tertiary"
-                isDisabled={disabled}
-                aria-label={`Cancel follow-up ${String(item.position)}`}
-                onPress={() => {
-                  onCancel(item.id);
-                }}
-              >
-                Cancel
-              </Button>
-            </li>
+            <QueueRow
+              key={item.id}
+              item={item}
+              disabled={disabled}
+              onCancel={onCancel}
+              onEdit={onEdit}
+            />
           ))}
         </ol>
       )}

@@ -4,6 +4,7 @@ import type { BadgeColors } from "@/components/base/badges/badge-types";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Pipeline, type PipelineState } from "@/components/pipeline/Pipeline";
+import { nextWorkflowStep, type ViewFirstRequired } from "./apiV2";
 import type * as V2 from "./apiV2";
 import type { PickedSkill } from "./CommandMenus";
 
@@ -11,8 +12,12 @@ export type WorkflowAction =
   | { kind: "files" | "gap" | "draft" | "warn_send" | "warn_cancel" | "check" | "plan" }
   | { kind: "mode"; mode: V2.ChainMode }
   | { kind: "start"; plan: V2.ChainPlanReply }
-  | { kind: "continue" | "rerun"; chain: V2.ChainReply }
-  | { kind: "vf"; chainId: string; values: Partial<Record<V2.ViewFirstPoint, string>> };
+  | { kind: "continue"; chain: V2.ChainReply; confirmStepIdx?: number }
+  | { kind: "rerun"; chain: V2.ChainReply }
+  | ({
+      kind: "vf";
+      values: Partial<Record<V2.ViewFirstPoint, string>>;
+    } & Pick<ViewFirstRequired, "chainId" | "stepIdx" | "rev" | "topicKey">);
 
 type Props = {
   busy?: boolean;
@@ -23,7 +28,7 @@ type Props = {
   chains?: readonly V2.ChainReply[];
   runDrafts?: readonly V2.RunDraftReply[];
   topicNames?: ReadonlyMap<string, string>;
-  viewFirstTarget?: { chainId: string; missingPoints: readonly V2.ViewFirstPoint[] } | null;
+  viewFirstTarget?: ViewFirstRequired | null;
   privateWarning?: { matchedCount: number; scanIncomplete: boolean } | null;
   workflowError?: string | null;
   ready?: { mode: V2.ChainMode; skills: readonly PickedSkill[] } | null;
@@ -280,36 +285,69 @@ export function WorkflowCards(p: Props) {
           <div className="flex justify-end">{btn("Start", { kind: "start", plan })}</div>
         </Card>
       )}
-      {chains.map((c) => (
-        <Card
-          key={c.id}
-          t="Chain"
-          r={
-            <>
-              {tag("sky", cap(c.mode))}
-              {tag(tone(c.state), PIPE[c.state][1])}
-              {c.thesisDrift?.stale && (
-                <span className="text-xs font-medium text-[var(--color-warning-text)]">
-                  {c.thesisDrift.label ??
-                    `written against version ${String(c.thesisDrift.pinnedN)}`}
-                </span>
-              )}
-              {c.thesisDrift?.stale && btn("Re-run", { kind: "rerun", chain: c }, true)}
-            </>
-          }
-        >
-          {pipe("Chain progress", c.steps, c.state)}
-          {c.state !== "ready" && c.state !== "failed" && (
-            <div className="flex justify-end">
-              {btn("Continue", { kind: "continue", chain: c }, false, c.state === "running")}
-            </div>
-          )}
-        </Card>
-      ))}
+      {chains.map((c) => {
+        const next = nextWorkflowStep(c);
+        const current =
+          c.steps.find((step) => step.state === "running") ??
+          next ??
+          c.steps.find((step) => step.state !== "ready");
+        const confirm = c.mode === "grill" && c.state === "needs_you" ? next?.idx : undefined;
+        const awaitsView =
+          confirm !== undefined &&
+          vf?.chainId === c.id &&
+          vf.rev === c.rev &&
+          vf.stepIdx === confirm;
+        const label =
+          confirm !== undefined
+            ? "Confirm step"
+            : next?.state === "stopped"
+              ? "Resume step"
+              : "Continue";
+        return (
+          <Card
+            key={c.id}
+            t="Chain"
+            r={
+              <>
+                {tag("sky", cap(c.mode))}
+                {tag(tone(c.state), PIPE[c.state][1])}
+                {c.steps.length > 0 && (
+                  <span className={SUB}>
+                    Step {current ? current.idx + 1 : c.steps.length} of {c.steps.length}
+                  </span>
+                )}
+                {c.thesisDrift?.stale && (
+                  <span className="text-xs font-medium text-[var(--color-warning-text)]">
+                    {c.thesisDrift.label ??
+                      `written against version ${String(c.thesisDrift.pinnedN)}`}
+                  </span>
+                )}
+                {c.thesisDrift?.stale && btn("Re-run", { kind: "rerun", chain: c }, true)}
+              </>
+            }
+          >
+            {pipe("Chain progress", c.steps, c.state)}
+            {c.state !== "ready" && c.state !== "failed" && (
+              <div className="flex justify-end">
+                {btn(
+                  label,
+                  {
+                    kind: "continue",
+                    chain: c,
+                    ...(confirm === undefined ? {} : { confirmStepIdx: confirm }),
+                  },
+                  false,
+                  c.state === "running" || awaitsView,
+                )}
+              </div>
+            )}
+          </Card>
+        );
+      })}
       {vf && (
-        <Card t="View-first notes">
+        <Card t={vf.topicLabel ? `Your view first — ${vf.topicLabel}` : "View-first notes"}>
           <form
-            key={`${vf.chainId}:${vf.missingPoints.join(",")}`}
+            key={`${vf.chainId}:${String(vf.stepIdx ?? "")}:${String(vf.rev ?? "")}:${vf.topicKey ?? ""}:${vf.missingPoints.join(",")}`}
             className="flex flex-col gap-3"
             onSubmit={(e) => {
               e.preventDefault();
@@ -320,7 +358,15 @@ export function WorkflowCards(p: Props) {
                 const v = fd.get(pt);
                 if (typeof v === "string" && v.trim()) values[pt] = v.trim();
               });
-              p.onAction({ kind: "vf", chainId: vf.chainId, values });
+              const { chainId, stepIdx, rev, topicKey } = vf;
+              p.onAction({
+                kind: "vf",
+                chainId,
+                values,
+                ...(stepIdx === undefined ? {} : { stepIdx }),
+                ...(rev === undefined ? {} : { rev }),
+                ...(topicKey === undefined ? {} : { topicKey }),
+              });
             }}
           >
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

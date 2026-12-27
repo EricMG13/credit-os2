@@ -28,6 +28,8 @@ export type Failure<Current = SessionReply> = {
   matchedCount?: number;
   scanIncomplete?: boolean;
   missingPoints?: readonly string[];
+  topicKey?: string | null;
+  topicLabel?: string | null;
   chain?: unknown;
 };
 
@@ -224,8 +226,12 @@ function failureFor(status: number, body: unknown): IqApiError {
     if (typeof reply.matchedCount === "number") failure.matchedCount = reply.matchedCount;
     if (typeof reply.scanIncomplete === "boolean") failure.scanIncomplete = reply.scanIncomplete;
   }
-  if (status === 409 && error === "view_first_required" && Array.isArray(reply.missingPoints)) {
-    failure.missingPoints = reply.missingPoints.filter((x): x is string => typeof x === "string");
+  if (status === 409 && error === "view_first_required") {
+    if (Array.isArray(reply.missingPoints))
+      failure.missingPoints = reply.missingPoints.filter((x): x is string => typeof x === "string");
+    for (const key of ["topicKey", "topicLabel"] as const) {
+      if (typeof reply[key] === "string" || reply[key] === null) failure[key] = reply[key];
+    }
   }
   if (
     ((status === 409 && (error === "view_first_required" || error === "revision_conflict")) ||
@@ -324,6 +330,7 @@ export async function sendMessage(
     cosEnabled?: boolean;
     webEnabled?: boolean;
     retainHistory?: boolean;
+    operationId?: string;
   } & TurnBinding,
 ): Promise<SentMessage | SelectionNeedsIndependentReply> {
   return (
@@ -338,8 +345,11 @@ export async function sendMessage(
     )
   ).body;
 }
-export function stopAnswer(id: string): Promise<{ stopped: boolean }> {
-  return call(`/connected/iq/sessions/${encodeURIComponent(id)}/stop`, json("POST"));
+export function stopAnswer(id: string, messageId?: number): Promise<{ stopped: boolean }> {
+  return call(
+    `/connected/iq/sessions/${encodeURIComponent(id)}/stop`,
+    json("POST", messageId === undefined ? undefined : { messageId }),
+  );
 }
 export async function attachFile(
   id: string,

@@ -130,6 +130,12 @@ export const cancelQueued = (sid: string, qid: number) =>
   call1b<QueueStateReply>(sess(sid, `queue/${encodeURIComponent(String(qid))}`), {
     method: "DELETE",
   });
+export const editQueued = (sid: string, qid: number, text: string) =>
+  send1b<{ item: QueuedItemReply; queued: QueueStateReply }>(
+    sess(sid, `queue/${encodeURIComponent(String(qid))}`),
+    { text },
+    "PATCH",
+  );
 export const resumeQueue = (sid: string) =>
   call1b<{ queue: QueueStateReply; dispatchedMessageId: number | null }>(
     sess(sid, "queue/resume"),

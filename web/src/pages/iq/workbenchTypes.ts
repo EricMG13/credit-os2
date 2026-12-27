@@ -119,5 +119,6 @@ export interface QueueTrayProps {
   queue: QueueState;
   disabled?: boolean;
   onCancel: (id: number) => void;
+  onEdit?: (id: number, text: string) => Promise<boolean>;
   onResume: () => void;
 }
