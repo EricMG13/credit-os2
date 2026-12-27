@@ -1183,6 +1183,7 @@ class _PreparedStep:
     pins: tuple[chat.Pin, ...]
     private: bool
     decision_keys: tuple[str, ...]
+    paused: bool = False
 
 
 @dataclass(frozen=True)
@@ -1322,7 +1323,7 @@ def _require_current_parents(db: sqlite3.Connection, ch: cp.Chain, step: cp.Chai
         raise _readiness_stale() from None
 
 
-def _preflight_continue(
+def _prepare_continue(
     db: sqlite3.Connection, d: Deps, a: Account, ch: cp.Chain, meta: ContinueInput
 ) -> _PreparedStep | _SourceDrift:
     _, ap, _, _, _ = meta
@@ -1352,22 +1353,34 @@ def _preflight_continue(
     return _PreparedStep(pins, priv_pick, decision_keys)
 
 
+def _preflight_continue(
+    db: sqlite3.Connection, d: Deps, a: Account, ch: cp.Chain, meta: ContinueInput
+) -> _PreparedStep | _SourceDrift:
+    prepared = _prepare_continue(db, d, a, ch, meta)
+    if isinstance(prepared, _SourceDrift) or (step := _runnable_step(ch)) is None:
+        return prepared
+    paused, _ = _step_warning(db, d, ch, step, (prepared, meta))
+    return replace(prepared, paused=paused)
+
+
 def _step_warning(
     db: sqlite3.Connection,
     d: Deps,
     ch: cp.Chain,
     step: cp.ChainStep,
     request: tuple[_PreparedStep, ContinueInput],
-) -> tuple[str, ...]:
+) -> tuple[bool, tuple[str, ...]]:
     prepared, meta = request
     vfm, ap, ci, sp, ack_warn = meta
-    if chat.session(db, ch.session_id).label != "public" or _is_paused(db, ch, step, vfm, ci):
-        return ()
+    if chat.session(db, ch.session_id).label != "public":
+        return False, ()
+    if _is_paused(db, ch, step, vfm, ci):
+        return True, ()
     if prepared.private or any(p.label != "public" for p in prepared.pins):
         if not ap:
             raise _e("label_would_rise")
-        return ()
-    return iq_chat._scan_private_warning(db, d, ch.owner_id, sp, ack_warn) if sp else ()
+        return False, ()
+    return False, iq_chat._scan_private_warning(db, d, ch.owner_id, sp, ack_warn) if sp else ()
 
 
 def _save_step_decision(
@@ -1447,7 +1460,7 @@ def _advance_locked(
 ) -> _ContinueOutcome:
     meta, seat, initial = request
     try:
-        prepared = _preflight_continue(db, d, a, ch, meta)
+        prepared = _prepare_continue(db, d, a, ch, meta)
     except http_base.Reply as reply:
         return _DeferredRefusal(reply, set())
     now = d.clock()
@@ -1456,11 +1469,20 @@ def _advance_locked(
         if _clear_staged(db, ch):
             affected.add(ch.session_id)
         return _DeferredRefusal(_readiness_stale(), affected)
+    step = _runnable_step(ch)
+    vfm, _, ci, sp, _ = meta
+    if (
+        initial is not None
+        and initial.paused
+        and sp is not None
+        and step is not None
+        and not _is_paused(db, ch, step, vfm, ci)
+    ):
+        raise cp.ChainRevisionConflict(ch.rev)
     drift = _verified_drift(db, ch)
     affected = drift.propagate(db, now)
     pending = _fresh_decisions(db, ch, prepared.decision_keys, _load_chain_binding(db, ch.id))
     flags: tuple[str, ...] = ()
-    step = _runnable_step(ch)
     accepted = step is None or _require_fresh_decision(db, ch, step, pending, meta)
     if drift.versions and _clear_staged(db, ch):
         affected.add(ch.session_id)
@@ -1470,7 +1492,7 @@ def _advance_locked(
     try:
         if step is not None:
             _require_current_parents(db, ch, step)
-            flags = _step_warning(db, d, ch, step, (prepared, meta))
+            _, flags = _step_warning(db, d, ch, step, (prepared, meta))
         iq_chat._require_model(d, chat.session(db, ch.session_id).model)
         with chat._savepoint(db):
             res, ch_d = _dispatch_chain_step(db, d, a, ch, (meta, prepared, seat, now, flags))
@@ -1524,8 +1546,9 @@ def _post_continue(
             if ch.rev != rev:
                 raise cp.ChainRevisionConflict(ch.rev)
             initial = _preflight_continue(db, d, a, ch, meta)
-        needs_seat = not isinstance(initial, _SourceDrift) and _runnable_step(ch) is not None
-        seat = iq_chat._check_seat(d, a.id, found.model) if needs_seat else None
+        seat = (
+            None if isinstance(initial, _SourceDrift) else iq_chat._check_seat(d, a.id, found.model)
+        )
         a = iq_chat._live_account(h, d, a)
         if not iq_chat.may_open_iq(a):
             raise _e("forbidden")

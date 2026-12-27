@@ -13,7 +13,6 @@ from deploy_workflow.iq.turn_prepare import SelectionBinding
 from deploy_workflow.iq.workbench_schema import has_table
 
 MAX_QUEUED = 20
-_ITEM_COLUMNS = "id, position, body, topic_ids, accept_private, created_at, updated_at, binding"
 
 
 class InvalidItem(ValueError):
@@ -92,12 +91,13 @@ def enqueue(
         raise InvalidItem("Queue is full.")
     at = utc_text(now)
     row = db.execute(
-        f"""INSERT INTO queued_messages
+        """INSERT INTO queued_messages
                (session_id, owner_id, position, body, topic_ids, accept_private, state,
                 created_at, updated_at, binding)
            SELECT ?, ?, COALESCE(MAX(position), 0) + 1, ?, ?, ?, 'queued', ?, ?, ?
            FROM queued_messages WHERE session_id = ?
-           RETURNING {_ITEM_COLUMNS}""",
+           RETURNING id, position, body, topic_ids, accept_private,
+                     created_at, updated_at, binding""",
         (
             sid,
             owner_id,
@@ -119,9 +119,10 @@ def update_body(
     sid, owner_id, qid = target
     text = _validate_body(body)
     row = db.execute(
-        f"""UPDATE queued_messages SET body = ?, updated_at = ?
+        """UPDATE queued_messages SET body = ?, updated_at = ?
            WHERE id = ? AND session_id = ? AND owner_id = ? AND state = 'queued'
-           RETURNING {_ITEM_COLUMNS}""",
+           RETURNING id, position, body, topic_ids, accept_private,
+                     created_at, updated_at, binding""",
         (text, utc_text(now), qid, sid, owner_id),
     ).fetchone()
     return _item(row) if row is not None else None
@@ -131,7 +132,7 @@ def _queued(db: sqlite3.Connection, sid: str, limit: int = -1) -> tuple[QueuedIt
     if not has_table(db, "queued_messages"):
         return ()
     rows = db.execute(
-        f"""SELECT {_ITEM_COLUMNS}
+        """SELECT id, position, body, topic_ids, accept_private, created_at, updated_at, binding
            FROM queued_messages
            WHERE session_id = ? AND state = 'queued' ORDER BY position LIMIT ?""",
         (sid, limit),

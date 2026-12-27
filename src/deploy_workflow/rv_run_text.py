@@ -27,9 +27,9 @@ from dataclasses import dataclass, replace
 from importlib import import_module
 from itertools import product
 from urllib.parse import unquote
-from xml.etree import ElementTree
 
 from deploy_vii.contracts import Coverage, Span
+from deploy_vii.preparation import _check_part
 from deploy_workflow.sector_rv_refresh import HEADER_SEARCH_ROWS, LOANS_SHEET
 
 INDEX_SHEET = "index & sector rv"
@@ -240,8 +240,18 @@ def _formula_inputs(formula: str, sheet: str, titles: Mapping[str, str]) -> set[
 
 def _formula_xml(raw: str) -> tuple[str, CellRange | None]:
     try:
-        formula = ElementTree.fromstring(raw)
-    except ElementTree.ParseError:
+        try:
+            parser = import_module("defusedxml.ElementTree")
+        except ModuleNotFoundError as error:
+            if error.name != "defusedxml":
+                raise
+            # Runtime-only installs ship openpyxl. Apply the workbook XML checks first.
+            data = raw.encode("utf-8")
+            _check_part(data)
+            formula = import_module("openpyxl.xml.functions").fromstring(data)
+        else:
+            formula = parser.fromstring(raw, forbid_dtd=True)
+    except (SyntaxError, ValueError):
         return "", None
     ref = formula.attrib.get("ref")
     if ref and formula.attrib.get("t") in ("array", "dataTable"):

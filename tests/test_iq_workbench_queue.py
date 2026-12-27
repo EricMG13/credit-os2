@@ -139,7 +139,7 @@ def test_terminal_pause_and_resume_refusal(
     else:
         monkeypatch.setattr(runner.Runner, "_last_act", finish)
     clients[0].release("release")
-    detail = _state(case, path, end_state)
+    detail = _state(case, path, "stopped" if end_state == "complete" else end_state)
     monkeypatch.setattr(runner.Runner, "_last_act", last_act)
     assert len(detail["messages"]) == 2
     assert detail["queued"]["pauseCause"] == ("capped" if end_state == "capped" else "stopped")

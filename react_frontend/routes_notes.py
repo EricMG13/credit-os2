@@ -712,7 +712,8 @@ def _assembly_route(
     _require_grant(actor, stores.host)
     if not iq_selections.note_writes_enabled(stores.host):
         raise refuse(409, "library_unavailable")
-    assert isinstance(routes.iq, iq_routes.Deps)
+    if not isinstance(routes.iq, iq_routes.Deps):
+        raise refuse(409, "iq_unavailable")
     try:
         read_authority(outside=(routes.iq.accounts, routes.iq.layout.root))
         payload = _payload(handler)

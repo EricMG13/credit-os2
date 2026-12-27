@@ -139,9 +139,7 @@ def note_writes_enabled(host_db: sqlite3.Connection) -> bool:
     return row is not None and row[0] == "true"
 
 
-def _flags_payload(
-    preview: bool, send: bool, writes: bool, note_writes: bool = False
-) -> Payload:
+def _flags_payload(preview: bool, send: bool, writes: bool, note_writes: bool = False) -> Payload:
     return {
         "workspacePreview": preview,
         "previewSendEnabled": send,
@@ -717,7 +715,7 @@ def _create(p: Projection, views: CoverageViews, body: Payload) -> Payload:
             return _screen_source(p, views, body, {} if desk else context, source)
         return _chooser_source(p, views, body, context, source)
 
-    def revalidate(saved: Payload) -> tuple[str, Payload | None]:
+    def revalidate(saved: Payload) -> RefreshedView:
         return _current_view(p, views, saved)
 
     if "returnContext" in body and body.get("memberChoices") and not context:
