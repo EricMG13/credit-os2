@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-27 — Repair 9 `fast tests` failures on `iq/all` (`53f1b22e8`, run `52042271984`)
+
+- **Scope.** Restores legacy screens/watchlists `revision`/`revisionToken` projection when `CREDIT_OS_IQ_AUTHORITY` is unset (`watchlists.py`, `screens.py`, `test_iq_save_origin_authority.py`), restores legacy non-object PUT 400 error wording (`watchlist_routes.py`), deduplicates `install.Family` by latest version in `test_iq_store_v2.py::test_r77`, and aligns `test_iq_workbench_titles.py` with `workbench_schema` v5 backup and 10-column `turn_inputs`. Zero frozen answer keys edited.
+- **Evidence.** Pending GitHub Actions CI (`checks`, `iq targeted tests`, `iq-proof.yml`, and manual `fast tests` workflow dispatch) on the PR head.
+- **Reviews.** Root-cause plan by mx-autonomous; initial implementation by mx-feature; Gemini pre-merge reviews (mx-precise rewrite-tournament KEEP 0H/0M, mx-autonomous confidence-review 0H/1M, mx-adversary Combined Pass 2 0H/2M/1L) plus fix round 1 closing M1 (v1 revisionToken under save authority), M2 (per-row _wire_bytes/_check_budget), L1 (literal backup filename), and CI ruff SIM118; scoped `mx-adversary` re-review on `05605081c` returned `PASS (0 High, 0 Medium)`.
+- `task=IQ-ALL-FAST-TESTS-FIX agent=mx-feature route=gemini/gemini-4-carbon/medium/standard fix-rounds=1 gates-first-pass=n`
+- **Not verified:** GitHub Actions CI (`checks`, `fast tests`, `iq-proof.yml`), non-Gemini review seats (Claude `/code-review`, `/security-review`, `mx-architect` whole-branch seat, Codex Combined Pass 1), `/sweep refactoring discover changed-update`, and local `pr_combined_check.py` (prohibited locally).
+
 ## 2026-12-26 — Coverage holds scores and calls for new-issue runs (D1687)
 
 - **Scope.** With the release decision off, a new-issue or unverifiable run yields no Credit Score, valuation score, recommendation or typed CP-2 level on Coverage and IQ run facts; other run types are unchanged.
@@ -975,16 +983,3 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - task=db-cifix agent=mx-feature route=not known fix-rounds=not known gates-first-pass=n
   - task=db-merge-main agent=mx-feature route=not known fix-rounds=not known gates-first-pass=not known
 - **Not verified:** Native Windows host runtime (`GetDriveTypeW`, NTFS junctions/reparse points, `st_birthtime_ns`, `O_TEMPORARY` lock, `Smoke-test.ps1` in PowerShell); full weekly slow pytest suite; real 128 MiB payload allocation in `_unpack`; Codex PR pass 1 (usage limit); Neon xhigh re-review of final head `91ba6f743`; local runs of tests added in the last three PR-manager rounds (ran in GitHub CI on the PR merge ref only) and fast tests (removed 2026-12-15); parked Claude/Fable Lows L7–L9, Neon Lows, and owner-dispositioned `S1b` `D-07` edge notes.
-
-## 2026-12-14 — Start when ready, part 3 (#732): no limit by default
-
-- **Scope:** the default, its ruling and guide, the run page with several modules running, and the library's plan order. The owner accepted the trial below (D1120), which lifted the D1046 hold.
-- **Reviews:** task reviews A and B, combined pass 2 (Gemini), `/code-review`, a security review by hand and the `mx-architect` pre-merge review, on `e1d535865` with the Resume change and `774ac1a27`. One Medium, tests only: Resume tests that assumed one module at a time. Fixed in `e036e4c99`. Combined pass 1 (Codex) did not run: named gap (D1046).
-- **Ledger** (`n` where the first gate run failed or is not shown to have passed):
-  - task=SWR-T4 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
-  - task=SWR-T5 agent=mx-scaffold route=claude/claude-sonnet-5-5/low/standard fix-rounds=1 gates-first-pass=n
-  - task=SWR-T6 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n
-- **Trial, 2026-12-14** (D1098: the `agy` command line on Gemini in place of Copilot; no metered charge): the real launcher at the default, Lite preset, on GoodRx (USD) and Telenet (EUR). In all four runs each module started within a second of its last upstream acceptance, with up to three at once. No run finished: the furthest had eight of ten modules accepted and Fundamental credit started. One stopped on a check refusal, three were ended by the owner. A later run reused accepted modules through the Resume code. Early runs whose prompts the client cut are not counted.
-- **Merge with `f473ceace`:** no conflict. CP-5 audits (D653, off for every pathway) still run one at a time. 1,932 affected tests, the quality gate and `--checks security` pass.
-  - task=SWR-T8 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=0 gates-first-pass=n
-- **Not verified:** Core downside and delivery in a live run above one module at a time; Copilot itself (several sessions on one seat, rate limits, real charges); the Windows runtime.

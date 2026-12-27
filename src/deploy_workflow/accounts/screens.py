@@ -34,6 +34,7 @@ from deploy_workflow.accounts.watchlists import (
     SaveJournal,
     desk_fields,
     revision_token,
+    row_generation,
     save_origin,
 )
 
@@ -445,8 +446,9 @@ def _public(
 def _save_projection(
     row: sqlite3.Row, result: dict[str, Any], generation: int | None
 ) -> dict[str, Any]:
-    if generation is not None:
-        result.update(revision=row["revision"], revisionToken=revision_token(row, generation))
+    effective = row_generation(row, generation)
+    if effective is not None:
+        result["revisionToken"] = revision_token(row, effective)
     return result
 
 

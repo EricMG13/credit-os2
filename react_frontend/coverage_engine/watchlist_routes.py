@@ -125,7 +125,12 @@ def _update(
 ) -> http_base.Reply:
     body = _read_json(handler)
     if not isinstance(body, dict):
-        raise _error(400, "invalid_watchlist", "Send a JSON object.")
+        message = (
+            "Send a JSON object."
+            if AUTHORITY_ENV in os.environ
+            else "Expected revision must be an integer."
+        )
+        raise _error(400, "invalid_watchlist", message)
     if AUTHORITY_ENV in os.environ or "expectedSourceRevision" in body:
         payload, save = _guard(lambda: SaveInput.split(body, create=False))
         updated = _guard(
