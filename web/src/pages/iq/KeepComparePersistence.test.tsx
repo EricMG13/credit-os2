@@ -1339,6 +1339,172 @@ it.each(["draft", "published"] as const)(
   },
 );
 
+it("revokes a migrated draft from an unloaded session on replacement list omission", async () => {
+  const firstList = H.makeDeferred();
+  const detail = H.makeDeferred();
+  const session = H.makeDeferred();
+  const legacy = proseNote(NOTE);
+  const wire = {
+    ...legacy,
+    entries: legacy.entries?.map((entry) => ({ ...entry, source_session_id: SECOND })),
+  };
+  let listStarted = false;
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return session.promise;
+      case NOTES_LIST:
+        if (listStarted) return H.jsonReply({ notes: [] });
+        listStarted = true;
+        return firstList.promise;
+      case notePath(NOTE):
+        return detail.promise;
+      default:
+        return H.pendingResponse();
+    }
+  });
+  render(page(SID, NOTE));
+  await waitFor(() => {
+    expect(toPath(NOTES_LIST)).toHaveLength(1);
+  });
+  await flush(() => {
+    detail.resolve(Response.json(wire));
+  });
+  expect(await screen.findByDisplayValue(wire.text)).toBeVisible();
+  await flush(() => {
+    session.resolve(Response.json(withheldTranscript()));
+  });
+  await waitFor(() => {
+    expect(toPath(SESSION).length).toBeGreaterThan(1);
+  });
+  await flush(() => {
+    firstList.resolve(Response.json({ notes: [wire] }));
+  });
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  expect(toPath(NOTES_LIST)).toHaveLength(2);
+  expect(screen.queryByDisplayValue(wire.text)).toBeNull();
+  expect(screen.queryByText(wire.text)).toBeNull();
+});
+
+function comparisonSiblingNotes() {
+  const result = joint(matrix);
+  const payload = { ...jointWithoutMatrix, answer: "The authorized cohort has room to refinance." };
+  const sibling = {
+    ...joint(),
+    resultId: "d".repeat(32),
+    messageId: MID + 1,
+    payload,
+    comparison: payload,
+  };
+  const note = noteWire(NOTE, result);
+  const independent = noteWire(SUCCESSOR, sibling);
+  const mixed = {
+    ...note,
+    entries: [
+      ...(note.entries ?? []),
+      ...(independent.entries ?? []).map((entry) => ({ ...entry, id: entry.id + 1 })),
+    ],
+  };
+  return { result, sibling, mixed, independent };
+}
+
+it("keeps the sibling comparison and its note when a refreshed list revokes one result", async () => {
+  const { result, sibling, mixed, independent } = comparisonSiblingNotes();
+  const refreshedNotes = H.makeDeferred();
+  let refreshing = false;
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(transcript(result));
+      case RESULTS:
+        return H.jsonReply({ results: refreshing ? [sibling] : [result, sibling] });
+      case DETAIL:
+        return H.jsonReply(result);
+      case `${RESULTS}/${sibling.resultId}`:
+        return H.jsonReply(sibling);
+      case NOTES_LIST:
+        return refreshing ? refreshedNotes.promise : H.jsonReply({ notes: [mixed, independent] });
+      case notePath(NOTE):
+        return H.jsonReply(mixed);
+      case notePath(SUCCESSOR):
+        return H.jsonReply(independent);
+      default:
+        return H.pendingResponse();
+    }
+  });
+  const { rerender } = render(page(SID, NOTE));
+  expect(await screen.findByText(sibling.payload.answer)).toBeVisible();
+  changeTab("Ask");
+  const sidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+  expect(sidebar.getByText(mixed.title)).toBeVisible();
+  expect(sidebar.getByText(independent.title)).toBeVisible();
+  changeTab("Compare");
+  const selector = await screen.findByRole("combobox", { name: "Comparison" });
+  fireEvent.change(selector, { target: { value: result.resultId } });
+  expect(await screen.findByRole("region", { name: "Issuer comparison" })).toBeVisible();
+
+  refreshing = true;
+  await flush(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  const comparison = within(await screen.findByRole("region", { name: "Joint Cohort Synthesis" }));
+  expect(comparison.getByText(sibling.payload.answer)).toBeVisible();
+  changeTab("Note");
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  await flush(() => {
+    refreshedNotes.resolve(Response.json({ notes: [independent] }));
+  });
+  changeTab("Ask");
+  expect(sidebar.getByText(independent.title)).toBeVisible();
+  expect(sidebar.queryByText(mixed.title)).toBeNull();
+  rerender(page(SID, SUCCESSOR));
+  const kept = within(await screen.findByRole("region", { name: "Kept comparison" }));
+  expect(kept.getByText(sibling.payload.answer)).toBeVisible();
+});
+
+it("rejects a reopened note linked to a withheld result and preserves its sibling", async () => {
+  const { sibling, mixed, independent } = comparisonSiblingNotes();
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(withheldTranscript());
+      case RESULTS:
+        return H.jsonReply({ results: [sibling] });
+      case `${RESULTS}/${sibling.resultId}`:
+        return H.jsonReply(sibling);
+      case NOTES_LIST:
+        return H.jsonReply({ notes: [independent] });
+      case notePath(NOTE):
+        return H.jsonReply(mixed);
+      case notePath(SUCCESSOR):
+        return H.jsonReply(independent);
+      default:
+        return H.pendingResponse();
+    }
+  });
+  const { rerender } = render(page());
+  changeTab("Compare");
+  expect(await screen.findByText(sibling.payload.answer)).toBeVisible();
+  changeTab("Ask");
+  const sidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+  expect(sidebar.getByText(independent.title)).toBeVisible();
+  rerender(page(SID, NOTE));
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  expect(toPath(notePath(NOTE))).toHaveLength(1);
+  changeTab("Ask");
+  expect(
+    within(await screen.findByRole("list", { name: "Research notes" })).getByText(
+      independent.title,
+    ),
+  ).toBeVisible();
+  rerender(page(SID, SUCCESSOR));
+  const kept = within(await screen.findByRole("region", { name: "Kept comparison" }));
+  expect(kept.getByText(sibling.payload.answer)).toBeVisible();
+});
+
 it("reloads an initial notes list overtaken by session withholding", async () => {
   const initialNotes = H.makeDeferred();
   const session = H.makeDeferred();
