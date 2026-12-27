@@ -6,8 +6,9 @@ import re
 import sqlite3
 from collections.abc import Callable, Container, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict, cast
 
@@ -102,6 +103,15 @@ class ComparisonAccess:
     entitled: Container[str] | None
     admitted: frozenset[str]
 
+    @cached_property
+    def admitted_ids(self) -> set[str]:
+        # The library keys are case-folded. Stored pins keep their original spelling.
+        return {
+            canon.casefold()
+            for key in self.admitted
+            if (canon := entitlements.canonical_issuer_id(key)) is not None
+        }
+
     def view(self, db: sqlite3.Connection, sid: str) -> event_serializer.SessionEntitlementView:
         return event_serializer.session_entitlement_view(
             db,
@@ -133,6 +143,11 @@ class ComparisonAccess:
             return {}
         projected["reviewReason"] = row["review_reason"]
         if row["kind"] == "comparison":
+            pins = projected["sourcePins"]
+            if not self.entitled or not self.admitted:
+                return {}
+            if pins and not _pins_authorized(pins, self):
+                return {}
             projected.update(_comparison_fields(projected["payload"], row["step_id"]))
         return projected
 
@@ -565,11 +580,55 @@ def _source_pins(db: sqlite3.Connection, sid: str, mid: int, seq: int) -> tuple[
     )
 
 
-def _prose_source(db: sqlite3.Connection, op: Operation, request: KeepAnswer) -> _Source:
+def _keep_withheld_messages(
+    db: sqlite3.Connection, sid: str, access: ComparisonAccess
+) -> frozenset[int]:
+    entitled = access.entitled
+    hidden = event_serializer._withheld_notices(db, sid)
+    hidden |= event_serializer._withheld_chain_messages(db, sid, (entitled, access.admitted))
+    if entitled is not None:
+        # Legacy message pins carry issuer keys without run or digest fields.
+        hidden |= frozenset(
+            mid
+            for mid, raw in db.execute(
+                "SELECT id, pins FROM messages WHERE session_id=? AND pins<>'[]'", (sid,)
+            )
+            if any(pin["key"] not in entitled for pin in json.loads(raw))
+        )
+    rows = typed_results.withheld_result_rows(
+        db,
+        sid,
+        entitled_issuers=entitled,
+        withheld_messages=hidden,
+        admitted_issuers=access.admitted,
+    )
+    return hidden | frozenset(row["message_id"] for row in rows if row["message_id"] is not None)
+
+
+def _prose_source(
+    db: sqlite3.Connection,
+    op: Operation,
+    request: KeepAnswer,
+    policy: AccessPolicy,
+    protected: bool,
+) -> _Source:
     sid, mid = request.source_session_id, request.source_message_id
     if mid is None:
         raise InvalidRequest
+    cohort_step = typed_results.is_cohort_step_message(db, mid) and (
+        db.execute("SELECT 1 FROM messages WHERE id=? AND session_id=?", (mid, sid)).fetchone()
+        is not None
+    )
+    if policy.require_authority and not (protected or cohort_step):
+        read_authority(outside=policy.authority_outside)
     session = _owned_session(db, sid, op.actor_id)
+    access = _read_comparison_access(policy)
+    if cohort_step and (not access.entitled or not access.admitted):
+        raise NotFound
+    if mid in _keep_withheld_messages(db, sid, access):
+        raise NotFound
+    if cohort_step or request.source_result_version is not None:
+        raise InvalidRequest
     row = _answer_row(db, sid, mid)
     pins = _source_pins(db, sid, mid, row["seq"])
     label: MnpiLabel = "private" if session.label == "private" or pins else "public"
@@ -613,6 +672,14 @@ def _comparison_source(
         raise InvalidRequest
     history: tuple[chat.Pin, ...] = ()
     if mid is not None:
+        if row["step_id"] == cohort_compare.JOINT_STEP and typed_results.is_cohort_step_message(
+            db, mid
+        ):
+            step = db.execute(
+                "SELECT state FROM iq_chain_steps WHERE message_id=?", (mid,)
+            ).fetchone()
+            if step["state"] != "ready":
+                raise InvalidRequest
         history = _source_pins(db, session.id, mid, _answer_row(db, session.id, mid)["seq"])
     private = row["label"] == "private" or session.label == "private" or bool(history)
     private_pins = _comparison_pins(projected["sourcePins"]) if private else ()
@@ -630,15 +697,7 @@ def _project_keep_result(
     projected = access.project(db, row, access.view(db, row["session_id"]))
     if not projected:
         raise NotFound
-    # Legacy records also need explicit admission checks when they carry issuer pins.
-    pins = projected["sourcePins"]
     if not is_completed_comparison(projected):
-        if (
-            row["kind"] == "comparison"
-            and pins
-            and not _pins_authorized(pins, access, _admitted_ids(access))
-        ):
-            raise NotFound
         raise InvalidRequest
     return projected
 
@@ -686,11 +745,7 @@ def _source(
 ) -> _Source:
     row = _keep_result(db, request)
     if row is None:
-        if policy.require_authority and not protected:
-            read_authority(outside=policy.authority_outside)
-        if request.source_result_version is not None:
-            raise InvalidRequest
-        return _prose_source(db, op, request)
+        return _prose_source(db, op, request, policy, protected)
     session = _owned_session(db, request.source_session_id, op.actor_id)
     return _comparison_source(db, request, session, row, _read_comparison_access(policy))
 
@@ -709,7 +764,7 @@ def _linked_results(db: sqlite3.Connection, note_id: int) -> list[sqlite3.Row]:
     ):
         return []
     legacy = db.execute(
-        """SELECT DISTINCT r.*, r.source_pins_json AS kept_pins,
+        """SELECT DISTINCT r.*, r.source_pins_json AS kept_pins, e.source_label AS kept_label,
                   e.source_session_id AS kept_session, e.source_message_id AS kept_message
            FROM note_entries e JOIN typed_results r
              ON r.session_id=e.source_session_id AND r.message_id=e.source_message_id
@@ -722,7 +777,8 @@ def _linked_results(db: sqlite3.Connection, note_id: int) -> list[sqlite3.Row]:
         legacy
         + db.execute(
             """SELECT DISTINCT r.*, kept.source_pins_json AS kept_pins,
-                  e.source_session_id AS kept_session, e.source_message_id AS kept_message
+                  e.source_label AS kept_label, e.source_session_id AS kept_session,
+                  e.source_message_id AS kept_message
            FROM note_entries e JOIN note_entry_results kept ON kept.entry_id=e.id
            LEFT JOIN typed_results r ON r.id=kept.result_id
            WHERE e.note_id=?""",
@@ -731,28 +787,39 @@ def _linked_results(db: sqlite3.Connection, note_id: int) -> list[sqlite3.Row]:
     )
 
 
-def _pins_authorized(pins: list[object], access: ComparisonAccess, admitted: set[str]) -> bool:
+def _pins_authorized(pins: list[object], access: ComparisonAccess) -> bool:
     keys = [pin.get("issuerKey") for pin in pins if isinstance(pin, dict) and "issuerKey" in pin]
     entitled = access.entitled
     return bool(keys) and all(
         isinstance(key, str)
         and (canon := entitlements.canonical_issuer_id(key)) is not None
-        and canon.casefold() in admitted
+        and canon.casefold() in access.admitted_ids
         and (entitled is None or (key in entitled and canon in entitled))
         for key in keys
     )
 
 
-def _admitted_ids(access: ComparisonAccess) -> set[str]:
-    # The library's issuer keys are case-folded; historical pins retain their original spelling.
-    return {
-        canon.casefold()
-        for key in access.admitted
-        if (canon := entitlements.canonical_issuer_id(key)) is not None
-    }
+def _require_private_attachment_grants(
+    host_db: sqlite3.Connection, actor_id: int, pins: list[dict[str, Any]], label: str
+) -> None:
+    for pin in pins:
+        # Attachment access always requires a grant, including for the note owner.
+        if (
+            "issuerKey" in pin
+            and (label == "private" or pin.get("label") == "private")
+            and entitlements.get_entitlement_for_issuer(host_db, pin["issuerKey"], actor_id) is None
+        ):
+            raise NotFound
 
 
-def authorize_note_attachments(db: sqlite3.Connection, note_id: int, policy: AccessPolicy) -> bool:
+def authorize_note_attachments(
+    db: sqlite3.Connection,
+    note_id: int,
+    policy: AccessPolicy,
+    *,
+    host_db: sqlite3.Connection,
+    actor_id: int,
+) -> bool:
     """Require live access to every linked comparison, including pre-v8 message keeps."""
     rows = _linked_results(db, note_id)
     if not rows:
@@ -760,23 +827,32 @@ def authorize_note_attachments(db: sqlite3.Connection, note_id: int, policy: Acc
     access = _read_comparison_access(policy)
     if not access.entitled or not access.admitted:
         raise NotFound
-    admitted = _admitted_ids(access)
     views: dict[str, event_serializer.SessionEntitlementView] = {}
     for row in rows:
         sid = row["session_id"]
-        if sid is None or sid != row["kept_session"] or row["message_id"] != row["kept_message"]:
+        if (
+            row["kind"] != "comparison"
+            or sid != row["kept_session"]
+            or row["message_id"] != row["kept_message"]
+        ):
             raise NotFound
         if sid not in views:
             views[sid] = access.view(db, sid)
         projected = access.project(db, row, views[sid])
-        if not projected or not _pins_authorized(json.loads(row["kept_pins"]), access, admitted):
+        kept_pins = json.loads(row["kept_pins"])
+        if not projected or not _pins_authorized(kept_pins, access):
             raise NotFound
-        if not _pins_authorized(projected["sourcePins"], access, admitted):
+        current_pins = projected["sourcePins"]
+        if not current_pins:
             raise NotFound
+        _require_private_attachment_grants(host_db, actor_id, kept_pins, row["kept_label"])
+        _require_private_attachment_grants(host_db, actor_id, current_pins, row["label"])
     return True
 
 
-def _receipt_pins(db: sqlite3.Connection, op: Operation, receipt: Receipt) -> tuple[chat.Pin, ...]:
+def _receipt_pins(
+    db: sqlite3.Connection, op: Operation, receipt: Receipt, access: ComparisonAccess
+) -> tuple[chat.Pin, ...]:
     entries = cast(list[dict[str, object]], receipt["note"]["entries"])
     sources = {
         (cast(str, entry["source_session_id"]), cast(int, entry["source_message_id"]))
@@ -784,8 +860,13 @@ def _receipt_pins(db: sqlite3.Connection, op: Operation, receipt: Receipt) -> tu
         if entry["source_message_id"] is not None
     }
     pins: set[chat.Pin] = set()
+    withheld: dict[str, frozenset[int]] = {}
     for sid, mid in sources:
-        _owned_session(db, sid, op.actor_id)
+        if sid not in withheld:
+            _owned_session(db, sid, op.actor_id)
+            withheld[sid] = _keep_withheld_messages(db, sid, access)
+        if mid in withheld[sid]:
+            raise NotFound
         pins.update(_source_pins(db, sid, mid, _answer_row(db, sid, mid)["seq"]))
     for entry in entries:
         result = entry.get("typed_result")
@@ -812,11 +893,21 @@ def _authorize_replay(
     receipt: Receipt,
 ) -> None:
     note_id = cast(int, receipt["note"]["id"])
-    protected = authorize_note_attachments(iq_db, note_id, policy)
-    if policy.require_authority and not protected:
-        read_authority(outside=policy.authority_outside)
-    if pins := _receipt_pins(iq_db, op, receipt):
-        with write_transaction(host_db), _keep_authority(protected):
+    with write_transaction(host_db):
+        access = _read_comparison_access(policy)
+        snapshot = replace(policy, comparison_access=lambda: access)
+        protected = authorize_note_attachments(
+            iq_db, note_id, snapshot, host_db=host_db, actor_id=op.actor_id
+        )
+        if policy.require_authority and not protected:
+            read_authority(outside=policy.authority_outside)
+        pins = _receipt_pins(iq_db, op, receipt, access)
+        if protected and pins:
+            if not _pins_authorized([{"issuerKey": pin.key} for pin in pins], access):
+                raise NotFound
+            # The receipt retains historical run pins. Live issuer access governs replay.
+            policy = replace(policy, admitted_runs=None)
+        with _keep_authority(protected):
             _private_issuers(host_db, op, pins, policy)
 
 
@@ -873,7 +964,9 @@ def keep_answer(
             _authorize_replay(iq_db, host_db, op, policy, receipt)
             return True, receipt
         target = _edition(iq_db, request.note_id, op.actor_id) if request.note_id else None
-        protected = target is not None and authorize_note_attachments(iq_db, target.idea.id, policy)
+        protected = target is not None and authorize_note_attachments(
+            iq_db, target.idea.id, policy, host_db=host_db, actor_id=op.actor_id
+        )
         source = _source(iq_db, op, request, policy, protected)
         protected = protected or source.result is not None
         with _keep_authority(protected):
@@ -891,12 +984,14 @@ def keep_answer(
         edition = _edition(iq_db, note_id, op.actor_id)
         _record_entry(iq_db, op, request, edition, source)
         receipt = _record(iq_db, op, kind, digest, edition)
-        if source.pins:
+        if source.pins or protected:
             locks.enter_context(write_transaction(host_db))
             with _keep_authority(protected):
                 _private_issuers(host_db, op, source.pins, policy, note_id=note_id)
         if protected:
-            authorize_note_attachments(iq_db, note_id, policy)
+            authorize_note_attachments(
+                iq_db, note_id, policy, host_db=host_db, actor_id=op.actor_id
+            )
         return False, receipt
 
 

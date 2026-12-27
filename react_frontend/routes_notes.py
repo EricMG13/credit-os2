@@ -9,7 +9,7 @@ import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import asdict, replace
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
@@ -114,16 +114,18 @@ class NoteStores(NamedTuple):
     attachments: note_assembly.AccessPolicy = note_assembly.AccessPolicy()
 
 
-def _note_attachments_authorized(stores: NoteStores, note_id: int) -> bool:
+def _note_attachments_authorized(stores: NoteStores, note_id: int, actor_id: int) -> bool:
     try:
-        note_assembly.authorize_note_attachments(stores.iq, note_id, stores.attachments)
+        note_assembly.authorize_note_attachments(
+            stores.iq, note_id, stores.attachments, host_db=stores.host, actor_id=actor_id
+        )
     except note_assembly.NotFound:
         return False
     return True
 
 
-def _require_attachment_access(stores: NoteStores, note_id: int) -> None:
-    if not _note_attachments_authorized(stores, note_id):
+def _require_attachment_access(stores: NoteStores, note_id: int, actor_id: int) -> None:
+    if not _note_attachments_authorized(stores, note_id, actor_id):
         raise refuse(404, "not_found")
 
 
@@ -260,6 +262,9 @@ def handle_notes_list_get(
     actor = _actor(principal)
     issuer = _optional_text(issuer_id)
     issuer = _issuer_id(issuer) if issuer is not None else None
+    if (lookup := stores.attachments.comparison_access) is not None:
+        attachments = replace(stores.attachments, comparison_access=cache(lookup))
+        stores = stores._replace(attachments=attachments)
     visible = []
     for (note_id,) in stores.iq.execute("SELECT idea_id FROM research_notes ORDER BY idea_id DESC"):
         try:
@@ -267,7 +272,7 @@ def handle_notes_list_get(
             if issuer is not None and issuer not in map(_issuer_id, edition.version.issuers):
                 continue
             if _can_read(edition, stores.host, actor.id) and _note_attachments_authorized(
-                stores, note_id
+                stores, note_id, actor.id
             ):
                 visible.append(edition.dto(stores.iq, actor_id=actor.id))
         except (thesis.Forbidden, thesis.NoVersion, ValueError) as error:
@@ -280,7 +285,7 @@ def handle_note_get(principal: Account | None, note_id: int, *, stores: NoteStor
     edition = _read_edition(stores.iq, _id(note_id))
     if not _can_read(edition, stores.host, actor.id):
         raise refuse(404, "not_found")
-    _require_attachment_access(stores, note_id)
+    _require_attachment_access(stores, note_id, actor.id)
     return 200, edition.dto(stores.iq, actor_id=actor.id)
 
 
@@ -346,7 +351,7 @@ def _revision_predecessor(
     prior = _read_edition(stores.iq, _id(predecessor))
     if prior.note.owner_id != actor.id:
         raise refuse(404, "not_found")
-    _require_attachment_access(stores, prior.note.idea_id)
+    _require_attachment_access(stores, prior.note.idea_id, actor.id)
     return prior
 
 
@@ -410,7 +415,7 @@ def handle_note_patch(
         edition = _read_edition(stores.iq, _id(note_id))
         if edition.note.owner_id != actor.id:
             raise refuse(404, "not_found")
-        _require_attachment_access(stores, note_id)
+        _require_attachment_access(stores, note_id, actor.id)
         if _id(payload.get("rev")) != edition.idea.rev:
             raise _revision_conflict(edition.idea.rev, edition.version.text)
         if edition.note.status != "draft" or edition.idea.state != "draft":
@@ -482,7 +487,7 @@ def handle_note_publish_post(
             edition = _read_edition(stores.iq, _id(note_id))
             if edition.note.owner_id != actor.id:
                 raise refuse(404, "not_found")
-            _require_attachment_access(stores, note_id)
+            _require_attachment_access(stores, note_id, actor.id)
             status = edition.note.status
             # The original revision can retry a receipt after the IQ commit.
             expected = edition.idea.rev - 1 if status == "published" else edition.idea.rev
@@ -503,16 +508,16 @@ def handle_note_publish_post(
     except notes.PublishRefused as error:
         reason, _ = error.reasons[0]
         return 422, {"error": reason}
-    if not _project_publication(stores, published):
+    if not _project_publication(stores, published, actor.id):
         return 409, {"error": "revision_conflict"}
     return 200, published.dto(stores.iq, actor_id=actor.id)
 
 
-def _project_publication(stores: NoteStores, edition: _Edition) -> bool:
+def _project_publication(stores: NoteStores, edition: _Edition, actor_id: int) -> bool:
     note, idea, version = edition
     # Keep the committed edition current until the host receipt is durable.
     with write_transaction(stores.iq):
-        _require_attachment_access(stores, note.idea_id)
+        _require_attachment_access(stores, note.idea_id, actor_id)
         if notes._note(stores.iq, note.idea_id) != note:
             _LOG.info("Research Note changed before its publication projection.")
             return False
@@ -532,7 +537,7 @@ def handle_note_withdraw_post(
             edition, stores.host, actor.id
         ):
             raise refuse(404, "not_found")
-        _require_attachment_access(stores, note_id)
+        _require_attachment_access(stores, note_id, actor.id)
         if _id(payload.get("rev")) != edition.idea.rev or edition.note.status != "published":
             raise refuse(409, "revision_conflict")
         notes._set_status(stores.iq, note_id, "withdrawn", utc_text(iq_routes._now()))
