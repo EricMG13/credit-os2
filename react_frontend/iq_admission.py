@@ -10,7 +10,7 @@ from typing import Literal, NamedTuple, cast
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import store as accounts
-from deploy_workflow.iq import chat, forks, holds, queue, runner
+from deploy_workflow.iq import chains, chat, forks, holds, queue, runner
 from deploy_workflow.iq.runtime import RuntimeDied, Seat, SeatUnavailable
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.spend import LabelWouldRise, Refused
@@ -35,7 +35,9 @@ def _candidate(db: sqlite3.Connection, sid: str) -> _Candidate | None:
     running = db.execute(
         "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?)", (sid, *chat.RUNNING)
     ).fetchone()
-    return None if running else _Candidate(chat.session(db, sid), item, offered(db, sid))
+    if running or chains.auto_completion_pending(db, sid):
+        return None
+    return _Candidate(chat.session(db, sid), item, offered(db, sid))
 
 
 def _peek(deps: iq_chat.Deps, sid: str) -> _Candidate | None:
@@ -108,7 +110,7 @@ def _apply_once(deps: iq_chat.Deps, pending: _Candidate, args: _SendArgs | str) 
     with deps.runner.locks.hold(sid), deps.store.write() as db:
         if (candidate := _candidate(db, sid)) is None:
             return None
-        if candidate.item.id != pending.item.id:
+        if candidate.item != pending.item or candidate.session.label != pending.session.label:
             return "retry"
         owner = _eligible(deps, candidate)
         chosen = owner if isinstance(owner, str) else args
