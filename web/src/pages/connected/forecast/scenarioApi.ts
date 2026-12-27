@@ -314,6 +314,7 @@ export function clearPendingTransfer(runFolder: string) {
 
 type DeclinedTransfer = Pick<PendingTransfer, "checkpointId" | "operationId">;
 const declinedKey = (runFolder: string) => `credit-os:declined-scenario-transfer:${runFolder}`;
+const MAX_DECLINED_TRANSFERS = 32;
 
 function withDeclinedStorage<T>(action: () => T): T | null {
   try {
@@ -326,23 +327,44 @@ function withDeclinedStorage<T>(action: () => T): T | null {
 
 export function saveDeclinedTransfer(runFolder: string, declined: DeclinedTransfer) {
   withDeclinedStorage(() => {
-    localStorage.setItem(declinedKey(runFolder), JSON.stringify(declined));
+    const others = loadDeclinedTransfers(runFolder).filter(
+      ({ checkpointId, operationId }) =>
+        checkpointId !== declined.checkpointId || operationId !== declined.operationId,
+    );
+    const recent = [...others, declined].slice(-MAX_DECLINED_TRANSFERS);
+    localStorage.setItem(declinedKey(runFolder), JSON.stringify(recent));
   });
 }
 
-export function loadDeclinedTransfer(runFolder: string): DeclinedTransfer | null {
-  return withDeclinedStorage(() => {
-    const stored = localStorage.getItem(declinedKey(runFolder));
-    if (stored === null) return null;
-    const { checkpointId, operationId } = record(JSON.parse(stored));
-    return typeof checkpointId === "string" && typeof operationId === "string"
-      ? { checkpointId, operationId }
-      : null;
-  });
+function loadDeclinedTransfers(runFolder: string): DeclinedTransfer[] {
+  return (
+    withDeclinedStorage(() => {
+      const stored: unknown = JSON.parse(localStorage.getItem(declinedKey(runFolder)) ?? "[]");
+      const entries: unknown[] = Array.isArray(stored) ? stored : [stored];
+      return entries.flatMap((entry) => {
+        const { checkpointId, operationId } = record(entry);
+        return typeof checkpointId === "string" && typeof operationId === "string"
+          ? [{ checkpointId, operationId }]
+          : [];
+      });
+    }) ?? []
+  );
 }
 
-export function clearDeclinedTransfer(runFolder: string) {
+export function isDeclinedTransfer(runFolder: string, checkpointId: string, operationId: string) {
+  return loadDeclinedTransfers(runFolder).some(
+    (entry) => entry.checkpointId === checkpointId && entry.operationId === operationId,
+  );
+}
+
+export function clearDeclinedTransfer(runFolder: string, checkpointId?: string) {
   withDeclinedStorage(() => {
-    localStorage.removeItem(declinedKey(runFolder));
+    const remaining =
+      checkpointId === undefined
+        ? []
+        : loadDeclinedTransfers(runFolder).filter((entry) => entry.checkpointId !== checkpointId);
+    const key = declinedKey(runFolder);
+    if (remaining.length) localStorage.setItem(key, JSON.stringify(remaining));
+    else localStorage.removeItem(key);
   });
 }

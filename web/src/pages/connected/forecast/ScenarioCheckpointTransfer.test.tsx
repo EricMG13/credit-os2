@@ -16,7 +16,10 @@ import { Forecast } from "../report/Forecast";
 import { entry } from "../report/fixtures/chartEntry";
 import type { ReportView } from "../reportView";
 import {
+  clearDeclinedTransfer,
+  isDeclinedTransfer,
   loadPendingTransfer,
+  saveDeclinedTransfer,
   savePendingTransfer,
   type ScenarioCheckpoint,
   type ScenarioReceipt,
@@ -709,22 +712,25 @@ it("warns of mixed baselines in the default Published Baseline mode", async () =
   }
 });
 
-it("keeps a declined rebase idle after remount and allows a new checkpoint", async () => {
+it.each(["reload", "reopen"])("keeps CHK-1 dismissed after CHK-2 (%s)", async (navigation) => {
   let baseline = BL1;
   let saved: ScenarioCheckpoint | undefined;
   const transfers: NonNullable<ScenarioCheckpoint["transfers"]> = [];
   const next = { ...OLDER_CHECKPOINT, baseline: BL2 };
+  const path = `/report/${RUN}?view=annual&checkpoint=${CHECKPOINT_ID}#forecast`;
+  const historyState = { report: RUN };
+  window.history.replaceState(historyState, "", path);
   const { paths, saves, writes } = mockServer({
     context: () =>
       Response.json({
         baseline,
         datedLiquidityInput: SCHEDULE,
         writableSnapshot: SOURCE,
-        checkpoints: saved ? [{ ...saved, transfers }] : [],
+        checkpoints: [...(saved ? [saved] : []), { ...CHECKPOINT, transfers }],
       }),
     save: () => {
-      saved = saved ? next : CHECKPOINT;
-      return saved;
+      saved = next;
+      return next;
     },
     transfers,
     push: (body) => {
@@ -750,7 +756,6 @@ it("keeps a declined rebase idle after remount and allows a new checkpoint", asy
   });
   const forecast = mountForecast();
   await enterSandbox();
-  fireEvent.click(await screen.findByRole("button", { name: "Save checkpoint" }));
   fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
   const decline = await screen.findByRole("button", { name: "Decline rebase" });
   await waitFor(() => expect(decline).toBeEnabled());
@@ -758,7 +763,7 @@ it("keeps a declined rebase idle after remount and allows a new checkpoint", asy
   expect(loadPendingTransfer(RUN)).toBeNull();
   forecast.unmount();
 
-  mountForecast();
+  const reopened = mountForecast();
   await enterSandbox();
   await screen.findByText(`${CHECKPOINT.title} · revision 1`);
   const saveNew = await screen.findByRole("button", { name: "Save checkpoint" });
@@ -768,9 +773,77 @@ it("keeps a declined rebase idle after remount and allows a new checkpoint", asy
   expect(screen.queryByRole("button", { name: "Retry transfer" })).toBeNull();
   fireEvent.click(saveNew);
   expect(await screen.findByText(`${next.title} · revision 1`)).toBeVisible();
-  expect(saves).toHaveLength(2);
-  expect(saves[1]).toMatchObject({ edition: BL2.edition, run_digest: BL2.runDigest });
+  expect(saves).toHaveLength(1);
+  expect(saves[0]).toMatchObject({ edition: BL2.edition, run_digest: BL2.runDigest });
+  reopened.unmount();
+
+  if (navigation === "reopen") {
+    window.history.replaceState(historyState, "", path);
+  } else {
+    const { pathname, search, hash } = window.location;
+    expect(`${pathname}${search}${hash}`).toBe(path.replace(CHECKPOINT_ID, next.id));
+    expect(window.history.state).toEqual(historyState);
+  }
+  mountForecast();
+  await enterSandbox();
+  const selected = navigation === "reopen" ? CHECKPOINT : next;
+  expect(await screen.findByText(`${selected.title} · revision 1`)).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Transfer to Snapshot" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Save checkpoint" })).toBeEnabled();
+  expect(screen.queryByText("Only the checkpoint is saved.")).toBeNull();
   expect(writes).toHaveLength(1);
+});
+
+it("reads legacy declines and retains the 32 most recent distinct pairs", () => {
+  const legacy = { checkpointId: CHECKPOINT_ID, operationId: "legacy" };
+  localStorage.setItem(`credit-os:declined-scenario-transfer:${RUN}`, JSON.stringify(legacy));
+  expect(isDeclinedTransfer(RUN, CHECKPOINT_ID, "legacy")).toBe(true);
+
+  const otherId = OLDER_CHECKPOINT.id;
+  for (let i = 0; i < 32; i++) {
+    saveDeclinedTransfer(RUN, { checkpointId: otherId, operationId: String(i) });
+  }
+  expect(isDeclinedTransfer(RUN, CHECKPOINT_ID, "legacy")).toBe(false);
+  saveDeclinedTransfer(RUN, { checkpointId: otherId, operationId: "0" });
+  expect(isDeclinedTransfer(RUN, otherId, "1")).toBe(true);
+  saveDeclinedTransfer(RUN, { checkpointId: CHECKPOINT_ID, operationId: "0" });
+  expect(isDeclinedTransfer(RUN, otherId, "1")).toBe(false);
+  expect(isDeclinedTransfer(RUN, otherId, "0")).toBe(true);
+
+  clearDeclinedTransfer(RUN, otherId);
+  expect(isDeclinedTransfer(RUN, otherId, "0")).toBe(false);
+  expect(isDeclinedTransfer(RUN, CHECKPOINT_ID, "0")).toBe(true);
+});
+
+it("names same-issuer saves using their distinct capex and driver assumptions", async () => {
+  const issuer = "Northbridge";
+  const capex = { date: "2027-06-30", amount: "10", unit: "USD millions" };
+  const { saves } = mockServer();
+  const { result } = renderHook(() =>
+    useForecastSandbox(annualCashflow(false), undefined, "USD millions", RUN, issuer),
+  );
+  await waitFor(() => {
+    expect(result.current.canSaveCheckpoint).toBe(true);
+  });
+  act(() => {
+    result.current.setMode("sandbox");
+    result.current.putCapex(capex);
+  });
+  await act(async () => {
+    await result.current.save();
+  });
+  act(() => {
+    result.current.putCapex({ ...capex, amount: "12" }, 0);
+    result.current.setDelta("taxWcPp", 5, "pp");
+  });
+  await act(async () => {
+    await result.current.save();
+  });
+
+  expect(saves.map(({ title }) => title)).toEqual([
+    "Northbridge · Capex 2027-06-30 (10 USD millions)",
+    "Northbridge · Capex 2027-06-30 (12 USD millions) · Tax & working capital +5 pp",
+  ]);
 });
 
 async function trySavingAnnualDriver() {
@@ -995,7 +1068,9 @@ it("EX-R2-03..05 preserves the checkpoint and never retries a version conflict a
 });
 
 it("loads authorized checkpoint findings and destinations in Luna-only Model mode", async () => {
-  const server = mockServer({ initial: [CHECKPOINT, OLDER_CHECKPOINT] });
+  const laterRevision = { ...CHECKPOINT, id: OLDER_CHECKPOINT.id, revision: 2 };
+  const checkpoints = [CHECKPOINT, laterRevision];
+  const server = mockServer({ initial: checkpoints });
   render(<ModelMode workspace={WORKSPACE} />);
   const section = within(screen.getByRole("region", { name: "Saved scenario checkpoints" }));
   expect(await section.findAllByRole("heading", { name: "Northbridge Credit" })).toHaveLength(2);
@@ -1003,9 +1078,9 @@ it("loads authorized checkpoint findings and destinations in Luna-only Model mod
   const items = section.getAllByRole("listitem");
   expect(items).toHaveLength(2);
   for (const [index, element] of items.entries()) {
-    const { id, title } = index === 0 ? CHECKPOINT : OLDER_CHECKPOINT;
+    const { id, title, revision } = index === 0 ? CHECKPOINT : laterRevision;
     const item = within(element);
-    expect(item.getByText(`${title} · Edition 1`)).toBeVisible();
+    expect(item.getByText(`${title} · Revision ${String(revision)} · Edition 1`)).toBeVisible();
     expect(item.getByText("First shortfall · 2027-09-15")).toBeVisible();
     expect(item.getByRole("link", { name: "Open Forecast" })).toHaveAttribute(
       "href",

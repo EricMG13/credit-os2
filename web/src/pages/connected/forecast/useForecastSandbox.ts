@@ -14,7 +14,7 @@ import {
   getCheckpoint,
   getScenarioContext,
   getScenarioCsrf,
-  loadDeclinedTransfer,
+  isDeclinedTransfer,
   loadPendingTransfer,
   readBackSnapshot,
   saveCheckpoint,
@@ -56,7 +56,16 @@ const ZERO_DELTAS = {
 };
 export type SandboxDriver = keyof typeof ZERO_DELTAS;
 
+const DRIVER_LABELS = {
+  revenueGrowthPp: "Revenue growth",
+  ebitdaMarginPp: "EBITDA margin",
+  capexPctRevenuePp: "Capex share of sales",
+  taxWcPp: "Tax & working capital",
+  cashTaxPct: "Cash tax",
+  workingCapitalPct: "Working capital",
+} satisfies Record<SandboxDriver, string>;
 const DRIVER_UNIT = "pp";
+type SandboxDriverDelta = DriverDelta & { driver: SandboxDriver };
 type DriverEdit = { driver: SandboxDriver };
 type WorkingCopy = {
   deltas: typeof ZERO_DELTAS;
@@ -281,6 +290,34 @@ function sandboxModel(
   return { model, rows, available };
 }
 
+function truncateTitle(title: string, limit: number) {
+  if (title.length <= limit) return title;
+  const prefix = title.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "");
+  return `${prefix.trimEnd()}…`;
+}
+
+function checkpointTitle(
+  issuer: string | undefined,
+  driverDeltas: SandboxDriverDelta[],
+  datedCapex: DatedCapex[],
+) {
+  const edits = [
+    ...datedCapex.map(
+      ({ date, amount, unit }) => `Capex ${date ?? "date unavailable"} (${amount} ${unit})`,
+    ),
+    ...driverDeltas.map(
+      ({ driver, amount, unit }) =>
+        `${DRIVER_LABELS[driver]} ${amount.startsWith("-") ? "" : "+"}${amount} ${unit}`,
+    ),
+  ];
+  const name = issuer?.trim();
+  if (edits.length === 0) {
+    return name ? `${truncateTitle(name, 130)} scenario checkpoint` : "Scenario checkpoint";
+  }
+  const heading = name ? truncateTitle(name, 80) : "Scenario checkpoint";
+  return truncateTitle([heading, ...edits].join(" · "), 160);
+}
+
 export function useForecastSandbox(
   cashflow: unknown,
   input: Record<string, unknown> | undefined,
@@ -296,8 +333,11 @@ export function useForecastSandbox(
   const { deltas, datedCapex } = edits[edits.length - 1] ?? BASELINE;
   const dirty = Object.values(deltas).some((value) => value !== 0) || datedCapex.length > 0;
   const checkpoints = useScenarioCheckpoints(runFolder, reportDeliveryDigest);
-  const driverDeltas = Object.entries(deltas).flatMap(([driver, value]): DriverDelta[] =>
-    value === 0 ? [] : [{ driver, amount: String(value), unit: DRIVER_UNIT }],
+  const driverDeltas = (Object.keys(ZERO_DELTAS) as SandboxDriver[]).flatMap(
+    (driver): SandboxDriverDelta[] => {
+      const value = deltas[driver];
+      return value === 0 ? [] : [{ driver, amount: String(value), unit: DRIVER_UNIT }];
+    },
   );
   const schedule = checkpoints.context?.datedLiquidityInput;
   const liquidity = useMemo(() => {
@@ -447,7 +487,7 @@ export function useForecastSandbox(
     const combined = latestFirst?.find(({ label }) => label === COMBINED_TAX_WC_LABEL);
     const taxMode = tax || workingCapital ? "separate" : "combined";
     return checkpoints.save({
-      title: issuer ? `${issuer.slice(0, 130)} scenario checkpoint` : "Scenario checkpoint",
+      title: checkpointTitle(issuer, driverDeltas, datedCapex),
       taxMode,
       driverDeltas,
       datedCapex,
@@ -587,11 +627,8 @@ async function recoverTransfer(
     };
   }
   if (record.status !== "checkpoint_only") return { state: { status: record.status }, operation };
-  if (!operation) {
-    const declined = loadDeclinedTransfer(runFolder);
-    if (declined?.checkpointId === current.id && declined.operationId === record.operationId) {
-      return { state: { status: "idle" } as const, operation: undefined };
-    }
+  if (!operation && isDeclinedTransfer(runFolder, current.id, record.operationId)) {
+    return { state: { status: "idle" } as const, operation: undefined };
   }
   return {
     state: { status: operation?.versionConflict ? "version_conflict" : "checkpoint_only" } as const,
@@ -764,12 +801,16 @@ function useScenarioCheckpoints(runFolder?: string, reportDeliveryDigest?: strin
         csrf,
       );
       if (isAborted(signal)) return;
-      clearDeclinedTransfer(runFolder);
       setSavedCheckpoint(checkpoint);
       setTransfer({ status: "idle" });
       if (operation) {
         clearPendingTransfer(runFolder);
         setOperation(undefined);
+      }
+      if (typeof window !== "undefined") {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set("checkpoint", checkpoint.id);
+        window.history.replaceState(window.history.state, "", nextUrl);
       }
     });
   }
@@ -796,7 +837,7 @@ function useScenarioCheckpoints(runFolder?: string, reportDeliveryDigest?: strin
         expectedSnapshotVersion: writableSnapshot.version,
       };
       const pending = { ...start, ...(acceptedRebase ? { acceptedRebase } : {}) };
-      if (!operation) clearDeclinedTransfer(runFolder);
+      if (!operation) clearDeclinedTransfer(runFolder, checkpoint.id);
       savePendingTransfer(runFolder, pending);
       setOperation(pending);
       setTransfer({ status: "checking" });

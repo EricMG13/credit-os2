@@ -30,7 +30,7 @@ function SavedCheckpoints() {
       )}
       {value && value.length > 0 && (
         <ul className="grid gap-2">
-          {value.map(({ id, title, issuerName, baseline, datedLiquidity }) => (
+          {value.map(({ id, title, issuerName, baseline, datedLiquidity, revision }) => (
             <li
               key={id}
               className="grid min-w-0 gap-1 rounded-ds-sm border border-border-subtle bg-surface-subtle p-3 text-small wrap-anywhere"
@@ -38,7 +38,7 @@ function SavedCheckpoints() {
               <h3 className="font-semibold text-text-primary">{issuerName || title}</h3>
               <p className="text-text-small-strong">
                 {issuerName && title.trim() && title !== issuerName && `${title} · `}
-                Edition {baseline.edition}
+                Revision {revision} · Edition {baseline.edition}
               </p>
               <p className="text-text-small-strong">
                 {datedLiquidity?.firstBreachDate
