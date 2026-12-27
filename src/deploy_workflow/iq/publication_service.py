@@ -15,6 +15,7 @@ from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.iq import (
     claims,
     claims_policy,
+    cohort_compare,
     evidence_resolver,
     file_classifier,
     files,
@@ -189,13 +190,41 @@ def _answer_fields(value: object) -> Iterator[dict[str, Any]]:
             yield from _answer_fields(item)
 
 
-def _entry_operations(entry: dict[str, Any], *, eligible_only: bool) -> list[str]:
+def _linked_joint_operations(
+    db: sqlite3.Connection, note_id: int
+) -> dict[tuple[str, int], set[str]]:
+    result: dict[tuple[str, int], set[str]] = {}
+    for row in note_assembly._linked_results(db, note_id):
+        if (
+            row["kind"] != "comparison"
+            or row["session_id"] != row["kept_session"]
+            or row["message_id"] != row["kept_message"]
+            or row["step_id"] != cohort_compare.JOINT_STEP
+        ):
+            continue
+        payload = json.loads(row["payload_json"])
+        if not isinstance(payload, dict):
+            raise TypeError("Invalid linked comparison payload.")
+        if payload.get("state") == "pending":
+            continue
+        key = (row["session_id"], row["message_id"])
+        result.setdefault(key, set()).update(_present_operations(payload) | {"joint_synthesis"})
+    return result
+
+
+def _entry_operations(
+    entry: dict[str, Any],
+    *,
+    eligible_only: bool,
+    linked_joint: Mapping[tuple[str, int], set[str]],
+) -> list[str]:
     typed = entry.get("typed_result")
+    if typed is None:
+        key = (entry["source_session_id"], entry["source_message_id"])
+        return sorted(linked_joint.get(key, ()))
     operations = _present_operations(typed)
-    if (
-        typed is not None
-        and typed.get("variant") == "joint"
-        and (eligible_only or any(item["answer"] for item in _answer_fields(typed)))
+    if typed.get("variant") == "joint" and (
+        eligible_only or any(item["answer"] for item in _answer_fields(typed))
     ):
         operations.add("joint_synthesis")
     return sorted(operations)
@@ -230,6 +259,10 @@ def _omit_joint_answers(structured: dict[str, Any], binding: dict[str, Any]) -> 
 def _project_entry(entry: dict[str, Any], omitted: list[str]) -> dict[str, Any] | None:
     if not omitted:
         return entry
+    if "typed_result" not in entry:
+        if "fitted_line" in omitted or "scenario" in omitted:
+            return None
+        return entry | {"body": _OMIT_SYNTHESIS}
     original = entry["typed_result"]
     if _outside_policy(original) or _outside_policy(original["structured"]):
         return None
@@ -258,6 +291,26 @@ def _project_entry(entry: dict[str, Any], omitted: list[str]) -> dict[str, Any] 
     }
 
 
+def _replace_spans(text: str, replacements: Sequence[tuple[str, str]]) -> str:
+    """Match each kept passage against the original edition text."""
+    spans: list[tuple[int, int, str]] = []
+    for body, replacement in replacements:
+        start = text.find(body)
+        while start != -1:
+            end = start + len(body)
+            if not any(start < right and left < end for left, right, _ in spans):
+                spans.append((start, end, replacement))
+                break
+            start = text.find(body, start + 1)
+    parts: list[str] = []
+    cursor = 0
+    for start, end, replacement in sorted(spans):
+        parts.extend((text[cursor:start], replacement))
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
 @dataclass(frozen=True)
 class Candidate:
     saved: tuple[claims.Claim, ...]
@@ -271,16 +324,33 @@ def _candidate(db: sqlite3.Connection, edition: Edition, eligible_only: bool) ->
     saved = tuple(row.claim for row in theme_claims.read(db, edition.version.id))
     omitted = _derived_operations(saved)
     entries = _entry_rows(db, edition)
+    linked_joint = (
+        _linked_joint_operations(db, edition.note.idea_id)
+        if any("typed_result" not in entry for entry in entries)
+        else {}
+    )
     projected = []
-    text = edition.version.text
+    replacements: list[tuple[str, str]] = []
     removed = {item["id"] for item in omitted}
     for entry in entries:
-        names = _entry_operations(entry, eligible_only=eligible_only)
-        omitted.extend(_operation(str(entry["id"]), name, entry["body"]) for name in names)
-        if (kept := _project_entry(entry, names) if eligible_only else entry) is not None:
-            projected.append(kept)
-        else:
-            text = text.replace(entry["body"], "", 1)
+        names = _entry_operations(entry, eligible_only=eligible_only, linked_joint=linked_joint)
+        body = entry["body"]
+        label = (
+            "Kept joint cohort synthesis."
+            if "typed_result" not in entry and "joint_synthesis" in names
+            else body
+        )
+        omitted.extend(_operation(str(entry["id"]), name, label) for name in names)
+        if not eligible_only:
+            continue
+        kept = _project_entry(entry, names)
+        if kept is None:
+            replacements.append((body, ""))
+            continue
+        projected.append(kept)
+        if kept["body"] != body:
+            replacements.append((body, kept["body"]))
+    text = _replace_spans(edition.version.text, replacements)
     if eligible_only:
         saved = tuple(item for item in saved if item.id not in removed)
     projection: dict[str, object] = (

@@ -514,6 +514,18 @@ def _admission_params(
     }
 
 
+def has_unreadable_runs(db: sqlite3.Connection, exclude_unreadable_stems: Collection[str]) -> bool:
+    """Check whether an unreadable scheduler record belongs to an indexed run."""
+    if not exclude_unreadable_stems:
+        return False
+    cursor = db.execute(
+        "SELECT 1 FROM runs WHERE name_key(folder) IN "
+        "(SELECT value FROM json_each(:unreadable)) LIMIT 1",
+        _admission_params((), exclude_unreadable_stems),
+    )
+    return cursor.fetchone() is not None
+
+
 def list_runs(
     db: sqlite3.Connection,
     *,

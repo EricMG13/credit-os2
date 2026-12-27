@@ -1300,11 +1300,14 @@ class _IssuerEntitlements:
         )
 
 
-def _entitled_issuers(deps: Deps, actor_id: int) -> Container[str] | None:
+def _entitled_issuers(
+    deps: Deps, actor_id: int, *, library: iq.Library | None = None
+) -> Container[str] | None:
     if AUTHORITY_ENV not in os.environ:
         return None
     auth = _read_issuer_authority(deps.tools)
-    library = iq._library(deps.tools.layout)
+    if library is None:
+        library = iq._library(deps.tools.layout)
     if library.status != "ready":
         raise _error("library_unavailable")
     groups, _ = _strict_context(deps.tools, actor_id, library.runs, (), authority=auth)

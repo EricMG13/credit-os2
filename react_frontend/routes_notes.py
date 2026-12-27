@@ -1095,13 +1095,29 @@ def _audience_names(account_dir: Path, ids: Sequence[int]) -> list[dict[str, obj
 def _recovery_library(layout: Layout, outside: tuple[Path, ...]) -> iq_routes.Library:
     try:
         read_authority(outside=outside)
-        library = iq_routes._library(layout)
+        if not admission.has_library_db(layout):
+            raise publication_service.Refused(422, "resolver_unavailable")
+        admitted = admission.admitted_filter(layout)
+        if admitted.state_blocked:
+            raise publication_service.Refused(422, "resolver_unavailable")
+        db = admission.open_library_ro(layout)
+        with closing(db):
+            try:
+                library = iq_routes._begin_library(db, admitted)
+                if library.status != "ready":
+                    raise publication_service.Refused(422, "resolver_unavailable")
+                if library_store.has_unreadable_runs(db, admitted.unreadable_stems):
+                    raise publication_service.Refused(422, "resolver_unavailable")
+                return library
+            finally:
+                if db.in_transaction:
+                    try:
+                        db.execute("ROLLBACK")
+                    except sqlite3.Error as error:
+                        _LOG.warning("IQ library rollback failed (%s).", type(error).__name__)
     except _RECOVERY_READ_ERRORS as error:
         _LOG.warning("Publication recovery evidence unavailable (%s).", type(error).__name__)
         raise publication_service.Refused(422, "resolver_unavailable") from None
-    if library.status != "ready":
-        raise publication_service.Refused(422, "resolver_unavailable")
-    return library
 
 
 def _recovery_comparison_access(
@@ -1109,7 +1125,7 @@ def _recovery_comparison_access(
 ) -> note_assembly.ComparisonAccess:
     # Publication recovery needs the error that the ordinary read path turns into an empty set.
     try:
-        entitled = iq_chat._entitled_issuers(deps, actor_id)
+        entitled = iq_chat._entitled_issuers(deps, actor_id, library=library)
     except Reply as error:
         if (
             error.status != 409

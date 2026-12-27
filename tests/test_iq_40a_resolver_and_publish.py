@@ -1,6 +1,7 @@
 """Causal 40A evidence, projection, visibility, and cross-store recovery tests."""
 
 import json
+import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -16,6 +17,7 @@ from test_iq_40a_publication_authority import _ACTIVATION, _create, _host, confi
 from deploy_workflow.accounts import entitlements, sessions, store
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.handoff_contract import SignalAuthorityRevoked
+from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
     claims,
@@ -36,7 +38,7 @@ from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
 from proof import iq_seed
-from react_frontend import admission, iq_chat, library
+from react_frontend import admission, iq, iq_chat, library, routes_notes
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
 
@@ -49,6 +51,11 @@ _SEAL = {
 }
 _DELIVERY_RECEIPT = json.dumps(_SEAL | {"files": {}}, sort_keys=True).encode()
 _DELIVERY = sha256(_DELIVERY_RECEIPT).hexdigest()
+_SYNTHESIS = "The cohort median 4.35x is the benchmark."
+_SYNTHESIS_OMISSION = (
+    "Synthesis text omitted from eligible-rows-only publication "
+    "(cohort medians are outside v2 policy)."
+)
 
 
 def _library(wave, *, create=False):
@@ -475,6 +482,124 @@ def test_joint_answers_without_a_comparison_require_eligible_only(wave, monkeypa
     assert typed["claimBinding"]["omittedOperations"] == ["joint_synthesis"]
 
 
+def _migrate_message_keep(wave, note, saved, *passages, payload=None, text=None):
+    from test_iq_10d_http_and_10c_return import _answer
+
+    [entry] = note["entries"]
+    sid = entry["source_session_id"]
+    message = _answer(wave, sid=sid, body=" and ".join(passages))["source_message_id"]
+    with wave.deps.store.write() as db:
+        db.execute("UPDATE typed_results SET message_id=? WHERE id=?", (message, saved["resultId"]))
+        if payload is not None:
+            db.execute(
+                "UPDATE typed_results SET payload_json=? WHERE id=?",
+                (json.dumps(payload), saved["resultId"]),
+            )
+        db.execute(
+            "UPDATE note_entries SET source_message_id=?, body=? WHERE id=?",
+            (message, passages[0], entry["id"]),
+        )
+        db.execute("DELETE FROM note_entry_results WHERE entry_id=?", (entry["id"],))
+        db.executemany(
+            """INSERT INTO note_entries (note_id, version_id, author_id, source_session_id,
+               source_message_id, source_label, verification_state, body, created_at)
+               SELECT note_id, version_id, author_id, source_session_id, source_message_id,
+               source_label, verification_state, ?, created_at FROM note_entries WHERE id=?""",
+            [(body, entry["id"]) for body in passages[1:]],
+        )
+        db.execute(
+            "UPDATE thesis_versions SET text=? WHERE idea_id=? AND n=(SELECT MAX(n) "
+            "FROM thesis_versions WHERE idea_id=?)",
+            (text or "Review " + " and ".join(passages), note["id"], note["id"]),
+        )
+    return message
+
+
+@pytest.mark.parametrize("with_comparison", [False, True])
+def test_migrated_joint_message_keep_blocks_synthesis_and_redacts_eligible_only(
+    wave, monkeypatch, with_comparison
+):
+    variant = "joint" if with_comparison else "joint_without_comparison"
+    path, note, saved, _ = _comparison_note(wave, monkeypatch, variant=variant, public=True)
+    message = _migrate_message_keep(wave, note, saved, _SYNTHESIS)
+    [draft] = wave.call("GET", "/iq" + path)["entries"]
+    assert draft["source_message_id"] == message and "typed_result" not in draft
+    request = {"rev": note["rev"], "operation_id": "migrated-joint"}
+
+    blocked = wave.post(path + "/publish-preview", request)
+    assert not blocked["eligible"] and blocked["canPreviewEligibleRowsOnly"]
+    expected = ["joint_synthesis", "median"] if with_comparison else ["joint_synthesis"]
+    assert [item["operation"] for item in blocked["unsupportedOperations"]] == expected
+    refused = wave.post(path + "/publish", request, status=422)
+    assert refused["error"] == "unsupported_operation"
+    assert all(_SYNTHESIS not in json.dumps(body) for body in (blocked, refused))
+
+    request |= {"eligible_rows_only": True}
+    check = wave.post(path + "/publish-preview", request)
+    assert check["eligible"]
+    request |= {"preview_digest": check["previewDigest"]}
+    _interrupt(wave, monkeypatch, path, request, window="A")
+    pending = wave.call("GET", "/iq" + path)
+    published = wave.post(path + "/publish", request)
+    assert published["status"] == published["publicationStatus"] == "published"
+    assert published["replayed"]
+    assert published["entries"] == pending["entries"] == [draft | {"body": _SYNTHESIS_OMISSION}]
+    assert published["text"] == pending["text"] == "Review " + _SYNTHESIS_OMISSION
+    omitted = published["publicationReceipt"]["omittedOperations"]
+    assert omitted[0]["label"] == "Kept joint cohort synthesis."
+    [(projection, omissions)] = wave.rows(
+        "SELECT projection_json, omissions_json FROM pub_operations"
+    )
+    assert all(_SYNTHESIS not in body for body in (json.dumps(published), projection, omissions))
+    assert wave.rows("SELECT body FROM note_entries") == [(_SYNTHESIS,)]
+    successor = wave.post(
+        "/notes",
+        {"title": "Successor", "text": published["text"], "supersedes_id": note["id"]},
+        status=201,
+    )
+    [entry] = successor["entries"]
+    assert entry["body"] == _SYNTHESIS_OMISSION and entry["source_message_id"] == message
+    assert _SYNTHESIS not in json.dumps(successor)
+    layout = Layout(wave.root)
+    layout.state.mkdir(parents=True, exist_ok=True)
+    runs.save(layout, runs.Record("C1", "full", "C1", "running", _AT))
+    wave.call("GET", f"/iq/notes/{successor['id']}", status=404)
+
+
+@pytest.mark.parametrize("case", ["spans", "pending", "non_dict", "malformed_json"])
+def test_migrated_joint_message_keep_guards_spans_pending_and_corrupt_payload(
+    wave, monkeypatch, case
+):
+    path, note, saved, _ = _comparison_note(
+        wave, monkeypatch, variant="joint_without_comparison", public=True
+    )
+    request = {"rev": note["rev"], "operation_id": "migrated-joint-guard"}
+    pending = None if case == "spans" else {"state": "pending"}
+    _migrate_message_keep(
+        wave, note, saved, "cohort", "medians", payload=pending, text="Review cohort and medians."
+    )
+    check = wave.post(path + "/publish-preview", request)
+    if case == "spans":
+        assert not check["eligible"]
+        published = wave.post(path + "/publish", request | {"eligible_rows_only": True})
+        assert published["text"] == f"Review {_SYNTHESIS_OMISSION} and {_SYNTHESIS_OMISSION}."
+        assert [entry["body"] for entry in published["entries"]] == [_SYNTHESIS_OMISSION] * 2
+        return
+    assert check["eligible"] and not check["unsupportedOperations"]
+    if case == "pending":
+        return
+
+    _interrupt(wave, monkeypatch, path, request, window="A")
+    with wave.deps.store.write() as db:
+        db.execute("PRAGMA ignore_check_constraints=ON")
+        db.execute(
+            "UPDATE typed_results SET payload_json=? WHERE id=?",
+            ("[]" if case == "non_dict" else "{", saved["resultId"]),
+        )
+    assert wave.post(path + "/publish", request, status=422) == {"error": "provenance_mismatch"}
+    assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
+
+
 @pytest.mark.parametrize(
     ("basis", "eligible"),
     [
@@ -837,6 +962,87 @@ def test_window_a_message_only_keeps_retry_after_store_recovery(wave, monkeypatc
     assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
     assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
     assert wave.rows("SELECT status FROM pub_operations") == [("receipt_recorded",)]
+
+
+def _interrupt_message_only_comparison(wave, monkeypatch):
+    path, note, saved, _ = _comparison_note(wave, monkeypatch, public=True)
+    _migrate_message_keep(wave, note, saved, note["entries"][0]["body"])
+    with wave.deps.store.write() as db:
+        db.execute(
+            "UPDATE typed_results SET source_pins_json=? WHERE id=?",
+            (
+                json.dumps([{"issuerKey": pin["issuerKey"]} for pin in saved["sourcePins"]]),
+                saved["resultId"],
+            ),
+        )
+    layout = Layout(wave.root)
+    layout.state.mkdir(parents=True, exist_ok=True)
+    runs.save(layout, runs.Record("A1", "full", "A1", "finished", _AT))
+    request = {"rev": note["rev"], "operation_id": "message-only-admission"}
+    _interrupt(wave, monkeypatch, path, request, window="A")
+    return layout, path, request
+
+
+@pytest.mark.parametrize("fault", ["permission_error", "corrupt_json"])
+def test_window_a_message_only_unreadable_record_preserves_committed_iq(wave, monkeypatch, fault):
+    layout, path, request = _interrupt_message_only_comparison(wave, monkeypatch)
+    record = layout.state / "A1.json"
+    original, stamp = record.read_bytes(), record.stat()
+    regular_open = admission.regular_open
+
+    def deny_record(path, flags):
+        if path == record:
+            raise PermissionError("scheduler record temporarily unreadable")
+        return regular_open(path, flags)
+
+    admission.clear_admission_cache()
+    with monkeypatch.context() as patch:
+        if fault == "permission_error":
+            patch.setattr(admission, "regular_open", deny_record)
+        else:
+            record.write_text("{", encoding="utf-8")
+            os.utime(record, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 2_000_000_000))
+        admitted = admission.admitted_filter(layout)
+        assert not admitted.state_blocked and "a1" in admitted.unreadable_stems
+        snapshot = iq._library(layout)
+        assert snapshot.status == "ready" and all(run.folder != "A1" for run in snapshot.runs)
+        assert wave.post(path + "/publish", request, status=422) == {
+            "error": "resolver_unavailable"
+        }
+    assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
+    record.write_bytes(original)
+    admission.clear_admission_cache()
+    assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
+    assert wave.rows("SELECT status FROM pub_operations") == [("receipt_recorded",)]
+
+
+@pytest.mark.parametrize("case", ["snapshot", "running", "unindexed"])
+def test_window_a_recovery_reuses_library_snapshot_and_handles_controls(wave, monkeypatch, case):
+    layout, path, request = _interrupt_message_only_comparison(wave, monkeypatch)
+    if case == "running":
+        runs.save(layout, runs.Record("A1", "full", "A1", "running", _AT))
+        assert admission.admitted_filter(layout).unfinished == {"A1"}
+        expected = "publication_recorded_delivery_withheld"
+    else:
+        expected = "published"
+    if case == "unindexed":
+        (layout.state / "stray-unindexed.json").write_text("{", encoding="utf-8")
+        assert admission.admitted_filter(layout).unreadable_stems == {"stray-unindexed"}
+    if case == "snapshot":
+        recover = routes_notes._recovery_attachment_access
+
+        def duplicate_read(*args, **kwargs):
+            raise AssertionError("Recovery called the ordinary library reader.")
+
+        def guarded_recovery(*args, **kwargs):
+            with monkeypatch.context() as patch:
+                patch.setattr(iq, "_library", duplicate_read)
+                return recover(*args, **kwargs)
+
+        monkeypatch.setattr(routes_notes, "_recovery_attachment_access", guarded_recovery)
+    assert wave.post(path + "/publish", request)["publicationStatus"] == expected
+    status = "delivery_withheld" if case == "running" else "receipt_recorded"
+    assert wave.rows("SELECT status FROM pub_operations") == [(status,)]
 
 
 @pytest.mark.parametrize("failure", ["state", "release_io", "wrapped_io", "provenance"])
