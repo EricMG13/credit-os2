@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
@@ -49,6 +50,19 @@ class TurnTools(NamedTuple):
     web_enabled: bool = False
 
 
+class SelectionBinding(NamedTuple):
+    selection_ref: str | None = None
+    selection_version: int | None = None
+    starter_handle: str | None = None
+
+
+def turn_binding(db: sqlite3.Connection, mid: int) -> SelectionBinding:
+    row = db.execute(
+        "SELECT value FROM meta WHERE key = ?", (f"chat_turn_binding:{mid}",)
+    ).fetchone()
+    return SelectionBinding(*json.loads(row[0])) if row else SelectionBinding()
+
+
 def turn_tools(db: sqlite3.Connection, message_id: int) -> TurnTools:
     row = db.execute(
         "SELECT value FROM meta WHERE key = ?", (f"chat_turn_tools:{message_id}",)
@@ -82,6 +96,7 @@ class _PrepareOptions(TypedDict, total=False):
     current_system: str | None
     current_base_bytes: int | None
     include_memory: bool
+    memory_allowed: Callable[[str], bool] | None
 
 
 def prior_context(
@@ -115,13 +130,14 @@ def prepare_turn(
     current_system = options.pop("current_system", None)
     current_base_bytes = options.pop("current_base_bytes", None)
     include_memory = options.pop("include_memory", True)
+    memory_allowed = options.pop("memory_allowed", None)
     if options:
         raise TypeError("Unexpected turn preparation option.")
     if (current_system is None) != (current_base_bytes is None):
         raise ValueError("Supply both the current system and its base byte count.")
     has_workbench = workbench_schema.has_workbench_tables(db)
     selected = (
-        memory.select_in_tx(db, sess.owner_id, sess.id)
+        memory.select_in_tx(db, sess.owner_id, sess.id, session_allowed=memory_allowed)
         if has_workbench and include_memory
         else memory.EMPTY_SELECTION
     )
@@ -185,6 +201,72 @@ def commit_prepared_in_tx(
         db.execute(_UPSERT_STATE, (session_id, *prepared.baseline, at))
     if prepared.selected_memory.rows:
         memory.commit_provenance_in_tx(db, session_id, prepared.selected_memory, now=now)
+
+
+def loaded_memory(db: sqlite3.Connection, session_id: str) -> list[str]:
+    if not workbench_schema.has_workbench_tables(db):
+        return []
+    # Both continuations and forks link their originating session through source_id.
+    return [
+        row[0]
+        for row in db.execute(
+            """WITH RECURSIVE ancestry(id) AS (
+                   SELECT ? UNION SELECT s.source_id FROM sessions s JOIN ancestry a ON s.id=a.id
+                   WHERE s.source_id IS NOT NULL
+               ) SELECT DISTINCT t.memory_revs FROM turn_inputs t
+                 JOIN messages m ON m.id=t.message_id JOIN ancestry a ON m.session_id=a.id
+                 WHERE t.memory_revs <> '[]'""",
+            (session_id,),
+        )
+    ]
+
+
+def dispatch_prompt(db: sqlite3.Connection, mid: int, question: str, *, isolated: bool) -> str:
+    if not workbench_schema.has_workbench_tables(db):
+        return question
+    row = db.execute(
+        "SELECT model_prompt, memory_revs FROM turn_inputs WHERE message_id=?", (mid,)
+    ).fetchone()
+    if row is None:
+        return question
+    prompt, refs = str(row[0]), row[1]
+    if isolated and refs != "[]":
+        clean = memory.without_block(prompt)
+        prompt = clean if clean and clean != prompt else question
+        db.execute(
+            "UPDATE turn_inputs SET model_prompt=?, memory_revs='[]', input_bytes=? "
+            "WHERE message_id=?",
+            (prompt, len(prompt.encode("utf-8")), mid),
+        )
+    return prompt
+
+
+def _has_dispatch_basis(db: sqlite3.Connection) -> bool:
+    return (
+        db.execute(
+            "SELECT 1 FROM pragma_table_info('turn_inputs', 'main') WHERE name='inherited_history'"
+        ).fetchone()
+        is not None
+    )
+
+
+def record_dispatch_basis(db: sqlite3.Connection, message_id: int, inherited: bool) -> None:
+    """Record the live basis in the transaction that begins dispatch."""
+    if _has_dispatch_basis(db):
+        db.execute(
+            "UPDATE turn_inputs SET inherited_history=? WHERE message_id=?",
+            (int(inherited), message_id),
+        )
+
+
+def dispatch_inherited(db: sqlite3.Connection, message_id: int) -> bool | None:
+    """Return the dispatch basis, or None for legacy and unrecorded turns."""
+    if not _has_dispatch_basis(db):
+        return None
+    row = db.execute(
+        "SELECT inherited_history FROM turn_inputs WHERE message_id=?", (message_id,)
+    ).fetchone()
+    return bool(row[0]) if row is not None and row[0] is not None else None
 
 
 def preserve_chain_step(

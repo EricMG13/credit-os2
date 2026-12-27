@@ -8,6 +8,8 @@ from datetime import datetime
 from typing import NamedTuple
 
 from deploy_workflow.accounts.store import utc_text
+from deploy_workflow.iq.chat import REFUSAL_MESSAGE
+from deploy_workflow.iq.turn_prepare import SelectionBinding
 from deploy_workflow.iq.workbench_schema import has_table
 
 MAX_QUEUED = 20
@@ -21,6 +23,7 @@ class NewItem(NamedTuple):
     body: str
     topic_ids: tuple[str, ...]
     accept_private: bool
+    binding: SelectionBinding = SelectionBinding()
 
 
 class QueuedItem(NamedTuple):
@@ -30,6 +33,7 @@ class QueuedItem(NamedTuple):
     topic_ids: tuple[str, ...]
     accept_private: bool
     created_at: str
+    binding: SelectionBinding = SelectionBinding()
 
     def payload(self) -> dict[str, object]:
         return {
@@ -47,13 +51,16 @@ def available(db: sqlite3.Connection) -> bool:
 
 
 def _item(row: sqlite3.Row) -> QueuedItem:
-    return QueuedItem(row[0], row[1], row[2], tuple(json.loads(row[3])), bool(row[4]), row[5])
+    binding = SelectionBinding(*json.loads(row[6])) if row[6] else SelectionBinding()
+    return QueuedItem(
+        row[0], row[1], row[2], tuple(json.loads(row[3])), bool(row[4]), row[5], binding
+    )
 
 
 def enqueue(
     db: sqlite3.Connection, sid: str, owner_id: int, item: NewItem, *, now: datetime
 ) -> QueuedItem:
-    body, topics, accept = item
+    body, topics, accept, binding = item
     if not isinstance(body, str) or not isinstance(topics, tuple) or not isinstance(accept, bool):
         raise InvalidItem("Invalid queued message.")
     bad_topic = any(not isinstance(t, str) or not t.strip() or "\0" in t for t in topics)
@@ -70,11 +77,21 @@ def enqueue(
     row = db.execute(
         """INSERT INTO queued_messages
                (session_id, owner_id, position, body, topic_ids, accept_private, state,
-                created_at, updated_at)
-           SELECT ?, ?, COALESCE(MAX(position), 0) + 1, ?, ?, ?, 'queued', ?, ?
+                created_at, updated_at, binding)
+           SELECT ?, ?, COALESCE(MAX(position), 0) + 1, ?, ?, ?, 'queued', ?, ?, ?
            FROM queued_messages WHERE session_id = ?
-           RETURNING id, position, body, topic_ids, accept_private, created_at""",
-        (sid, owner_id, body, json.dumps(topics), int(accept), at, at, sid),
+           RETURNING id, position, body, topic_ids, accept_private, created_at, binding""",
+        (
+            sid,
+            owner_id,
+            body,
+            json.dumps(topics),
+            int(accept),
+            at,
+            at,
+            json.dumps(binding) if any(binding) else None,
+            sid,
+        ),
     ).fetchone()
     return _item(row)
 
@@ -83,7 +100,8 @@ def _queued(db: sqlite3.Connection, sid: str, limit: int = -1) -> tuple[QueuedIt
     if not has_table(db, "queued_messages"):
         return ()
     rows = db.execute(
-        """SELECT id, position, body, topic_ids, accept_private, created_at FROM queued_messages
+        """SELECT id, position, body, topic_ids, accept_private, created_at, binding
+           FROM queued_messages
            WHERE session_id = ? AND state = 'queued' ORDER BY position LIMIT ?""",
         (sid, limit),
     )
@@ -106,6 +124,14 @@ def list_payload(db: sqlite3.Connection, sid: str) -> dict[str, object]:
     pause = paused(db, sid)
     items = [r.payload() for r in _queued(db, sid)]
     return {"items": items, "paused": bool(pause), "pauseCause": pause[0] if pause else None}
+
+
+def refused_receipt(db: sqlite3.Connection, sid: str, qid: int) -> dict[str, object] | None:
+    row = db.execute(
+        "SELECT 1 FROM queued_messages WHERE session_id=? AND id=? AND state='refused'",
+        (sid, qid),
+    ).fetchone()
+    return {"id": qid, "state": "refused", "message": REFUSAL_MESSAGE} if row else None
 
 
 def set_paused(db: sqlite3.Connection, sid: str, cause: str | None, *, now: datetime) -> None:
@@ -139,9 +165,10 @@ def mark_dispatched(db: sqlite3.Connection, qid: int, message_id: int, *, now: d
 
 def mark_refused(db: sqlite3.Connection, qid: int, code: str, *, now: datetime) -> bool:
     cursor = db.execute(
-        """UPDATE queued_messages SET state = 'refused', error_code = ?, updated_at = ?
-           WHERE id = ? AND state = 'queued'""",
-        (code[:64], utc_text(now), qid),
+        """UPDATE queued_messages SET state = 'refused', error_code = ?2, updated_at = ?1,
+           body = '', topic_ids = '[]', binding = NULL, purged_at = ?1
+           WHERE id = ?3 AND state = 'queued'""",
+        (utc_text(now), code[:64], qid),
     )
     return cursor.rowcount == 1
 
@@ -151,8 +178,15 @@ def recover_all(db: sqlite3.Connection, *, now: datetime) -> set[str]:
     at = (utc_text(now),)
     if has_table(db, "queued_messages"):
         rows = db.execute(
-            """UPDATE queued_messages SET state = 'refused', error_code = 'start_up_interrupted',
-               updated_at = ? WHERE state = 'queued' RETURNING session_id""",
+            """WITH protected AS MATERIALIZED (
+               SELECT id FROM queued_messages WHERE state='queued' AND (binding IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM json_each(topic_ids)
+                              WHERE value GLOB 'watchlist:*' OR value GLOB 'id:*'))
+               ) UPDATE queued_messages SET state = 'refused', error_code = 'start_up_interrupted',
+               body = CASE WHEN id IN protected THEN '' ELSE body END,
+               topic_ids = CASE WHEN id IN protected THEN '[]' ELSE topic_ids END,
+               purged_at = CASE WHEN id IN protected THEN ?1 END, binding = NULL,
+               updated_at = ?1 WHERE state = 'queued' RETURNING session_id""",
             at,
         )
         touched.update(row[0] for row in rows)

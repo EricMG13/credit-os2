@@ -11,7 +11,7 @@ import {
   putSettings,
   settleHold,
   type AdminStopsReply,
-  type Failure,
+  type TranscriptFailure as Failure,
 } from "./api";
 import { AnalystsSection, SettingsSection, UnknownHoldsSection } from "./IqAdminPanels";
 import { McpServers } from "./McpServers";

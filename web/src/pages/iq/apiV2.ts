@@ -1,6 +1,37 @@
 import { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
-import { call, callStatus } from "./api";
+import { call, callStatus, json } from "./api";
 import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
+
+import { isFailure } from "./refusals";
+import type * as Wire from "./selectionTypes";
+
+const selectionApi = "/connected/iq/selections";
+export const getStarters = (signal?: AbortSignal) =>
+  call<Wire.StartersReply>("/connected/iq/starters", { signal });
+export const activateStarter = (body: Wire.StarterActivateRequest) =>
+  call<Wire.StarterActivateReply>("/connected/iq/starters/activate", json("POST", body));
+export const discardStarter = (body: Wire.StarterDiscardRequest) =>
+  call<Wire.StarterDiscardReply>("/connected/iq/starters/discard", json("POST", body));
+export const createSelection = (body: Wire.SelectionCreateRequest) =>
+  call<Wire.SelectionOutcomeReply>(`${selectionApi}/create`, json("POST", body));
+export async function resolveSelection(selectionRef: string | undefined, signal: AbortSignal) {
+  if (selectionRef === undefined) return;
+  try {
+    return await call<Wire.SelectionOutcomeReply>(`${selectionApi}/resolve`, {
+      ...json("POST", { selectionRef }),
+      signal,
+    });
+  } catch (error) {
+    if (isFailure(error) && error.status === 404) return null;
+    throw error;
+  }
+}
+export const refreshSelection = (body: Wire.SelectionRefreshRequest) =>
+  call<Wire.SelectionOutcomeReply>(`${selectionApi}/refresh`, json("POST", body));
+export const returnSelection = (body: Wire.SelectionReturnRequest) =>
+  call<Wire.SelectionReturnReply>(`${selectionApi}/return`, json("POST", body));
+export const chooseSelection = (body: Wire.SelectionChooserRequest, signal?: AbortSignal) =>
+  call<Wire.SelectionChooserReply>(`${selectionApi}/chooser`, { ...json("POST", body), signal });
 
 type EvidenceQuery = Parameters<typeof iqEvidenceApi.check>[0];
 type LegacyEvidenceReply = Awaited<ReturnType<typeof iqEvidenceApi.checkSession>>;

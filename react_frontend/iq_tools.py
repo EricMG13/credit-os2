@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import zipfile
 import zlib
@@ -24,8 +25,13 @@ from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat import Cite, Label, Labelled, Pin
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.inputs import RunRef
+from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
+    AuthorityUnavailableError,
+    read_authority,
+)
 
-from . import admission, coverage
+from . import admission, coverage, iq_topics
 
 NOT_PINNED = "That run is not pinned to this chat."
 NO_TEXT = "That file type cannot be read as text."
@@ -93,6 +99,17 @@ class ToolDeps:
     inputs: iq_store.Store
     chats: ChatStore
     files: Path
+    host_private_dir: Path | None = None
+    shared_catalog_dir: Path | None = None
+
+
+def authority_outside(deps: ToolDeps) -> tuple[Path, ...]:
+    """Return all configured store directories outside which the authority file must live."""
+    return tuple(
+        p
+        for p in (deps.accounts, deps.layout.root, deps.host_private_dir, deps.shared_catalog_dir)
+        if p is not None
+    )
 
 
 @dataclass(frozen=True)
@@ -614,31 +631,142 @@ def _active_watchlists(deps: ToolDeps, account_id: int) -> list[dict[str, Any]] 
         return None
 
 
-def _my_watchlists_run(
-    deps: ToolDeps, args: Mapping[str, Any], ctx: runner.ToolContext
-) -> Labelled:
-    if not isinstance(args, Mapping):
-        return Labelled("Invalid arguments.", "public")
-    raw_lists = _active_watchlists(deps, ctx.account_id)
+def neutral_lists(
+    deps: ToolDeps, account_id: int, refs: tuple[RunRef, ...]
+) -> list[dict[str, Any]]:
+    try:
+        account = _read_active_account(deps.accounts, account_id)
+        if account is None or account.disabled:
+            return []
+        auth = read_authority(outside=authority_outside(deps))
+        return iq_topics.neutral_watchlists(deps.watchlists, account, refs, auth)
+    except (*_WATCHLIST_ERRORS, account_store.StoreError) as error:
+        _LOG.warning("IQ watchlists unavailable (%s).", type(error).__name__)
+        raise AuthorityUnavailableError(_LIBRARY_UNAVAILABLE) from None
+
+
+def eligible_run_folders(deps: ToolDeps, actor: int) -> frozenset[str]:
+    refs = _read_snapshot(deps.layout, lambda _db, admitted: admitted)
+    if refs is None:
+        return frozenset()
+    if AUTHORITY_ENV not in os.environ:
+        return frozenset(r.folder for r in refs)
+    try:
+        auth = read_authority(outside=authority_outside(deps))
+    except AuthorityUnavailableError:
+        return frozenset()
+    issuers = iq_topics.entitled_issuers(refs, actor, auth)
+    return frozenset(run.folder for issuer in issuers.values() for run in issuer.runs)
+
+
+def eligible_pins(
+    deps: ToolDeps, actor: int, pins: tuple[Pin, ...], *, strict: bool = False
+) -> tuple[Pin, ...]:
+    if not pins:
+        return ()
+    if AUTHORITY_ENV not in os.environ and not any(p.sourceKind == "selection" for p in pins):
+        return pins
+    refs = _read_snapshot(deps.layout, lambda _db, admitted: admitted)
+    if refs is None:
+        if strict:
+            raise AuthorityUnavailableError(_LIBRARY_UNAVAILABLE)
+        return ()
+    try:
+        auth = read_authority(outside=authority_outside(deps))
+        lists = (
+            neutral_lists(deps, actor, refs)
+            if any(p.sourceKind == "watchlist" for p in pins)
+            else []
+        )
+    except AuthorityUnavailableError:
+        if strict:
+            raise
+        return ()
+    allowed = iq_topics.entitled_issuers(refs, actor, auth)
+    known = {(r.folder, r.digest) for r in refs}
+    neutral = {(w["id"], w.get("revisionToken")): w["issuerKeys"] for w in lists}
+    return tuple(
+        p
+        for p in pins
+        if p.key in allowed
+        and (p.run, p.digest) in known
+        and (
+            p.sourceKind in ("issuer", "selection")
+            or (
+                p.sourceKind == "watchlist"
+                and p.key in neutral.get((p.sourceId, p.sourceRevision), ())
+            )
+        )
+    )
+
+
+def _project_watchlist_items(
+    raw_items: Sequence[str],
+    pub_map: Mapping[str, list[tuple[inputs.Issuer, RunRef]]],
+    priv_map: Mapping[str, list[inputs.Issuer]],
+    *,
+    strict: bool,
+) -> tuple[list[dict[str, Any]] | None, int, bool]:
+    items: list[dict[str, Any]] = []
+    omitted = 0
+    is_private = False
+    for raw_item in raw_items:
+        entry, flag = _match_watchlist_item(raw_item, pub_map, priv_map)
+        if strict:
+            if entry is not None and entry["issuer"] is not None:
+                is_private = is_private or flag
+                items.append(entry)
+        elif entry is None:
+            omitted += 1
+        else:
+            is_private = is_private or flag
+            items.append(entry)
+    if strict and len(items) != len(raw_items):
+        return None, 0, False
+    return items, omitted, is_private
+
+
+def _load_watchlists(
+    deps: ToolDeps, account_id: int, *, strict: bool
+) -> tuple[list[dict[str, Any]], tuple[RunRef, ...]] | Labelled:
+    if strict:
+        refs = _read_snapshot(deps.layout, lambda _db, admitted: admitted)
+        if refs is None:
+            return Labelled(_LIBRARY_UNAVAILABLE, "public")
+        try:
+            return neutral_lists(deps, account_id, refs), refs
+        except AuthorityUnavailableError:
+            return Labelled(_LIBRARY_UNAVAILABLE, "public")
+    raw_lists = _active_watchlists(deps, account_id)
     if raw_lists is None:
         return Labelled(_WATCHLISTS_UNAVAILABLE, "public")
     refs = _read_snapshot(deps.layout, lambda _db, admitted: admitted)
     if refs is None:
         return Labelled(_LIBRARY_UNAVAILABLE, "public")
+    return raw_lists, refs
+
+
+def _my_watchlists_run(
+    deps: ToolDeps, args: Mapping[str, Any], ctx: runner.ToolContext
+) -> Labelled:
+    if not isinstance(args, Mapping):
+        return Labelled("Invalid arguments.", "public")
+    strict_authority = AUTHORITY_ENV in os.environ
+    loaded = _load_watchlists(deps, ctx.account_id, strict=strict_authority)
+    if isinstance(loaded, Labelled):
+        return loaded
+    raw_lists, refs = loaded
     pub_map, priv_map = _watchlist_index(refs, include_private=ctx.label == "private")
     result_label: Label = "public"
     total_omitted = 0
     projected: list[dict[str, Any]] = []
     for w in raw_lists:
-        items: list[dict[str, Any]] = []
-        omitted = 0
-        for raw_item in w["items"]:
-            entry, flag = _match_watchlist_item(raw_item, pub_map, priv_map)
-            if entry is None:
-                omitted += 1
-            else:
-                result_label = "private" if flag else result_label
-                items.append(entry)
+        items, omitted, is_private = _project_watchlist_items(
+            w["items"], pub_map, priv_map, strict=strict_authority
+        )
+        if items is None:
+            continue
+        result_label = "private" if is_private else result_label
         total_omitted += omitted
         row = {"id": w["id"], "name": w["name"], "kind": w["kind"], "shared": bool(w["shared"])}
         projected.append({**row, "items": items, "omittedPrivate": omitted})

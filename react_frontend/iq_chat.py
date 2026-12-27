@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -12,12 +14,14 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal, NamedTuple, cast
 from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_workflow import http_base
+from deploy_workflow.accounts import screens as screens_store
 from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.store import Account
@@ -64,9 +68,14 @@ from deploy_workflow.iq.spend import (
     SummaryRefused,
     month_of,
 )
+from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
+    AuthorityUnavailableError,
+    read_authority,
+)
 from deploy_workflow.storage_core.publications import ResearchNoteDto
 
-from . import admission, auth_gate, iq, iq_tools, iq_topics, market, sources
+from . import admission, auth_gate, iq, iq_selections, iq_tools, iq_topics, market, sources
 from .iq_tools import ToolDeps
 
 MAX_BODY = 64 * 1024
@@ -185,6 +194,10 @@ class Deps:
     desk: market.Desk | None = None
     signal_root: Path | None = None
     web_search_enabled: Callable[[], bool] | None = None
+    host_private_dir: Path | None = None
+    shared_catalog_dir: Path | None = None
+    screens: screens_store.Store | None = None
+    luna_only: bool = True
 
     def web_search_available(self) -> bool:
         return (
@@ -205,7 +218,9 @@ def _error(code: str) -> http_base.Reply:
 
 def is_chat_path(path: str) -> bool:
     """Whether ``path`` targets an IQ chat, budget, picker, or chat-admin endpoint."""
-    return any(path == segment or path.startswith(f"{segment}/") for segment in _CHAT_SEGMENTS)
+    return (
+        path.startswith(iq.PREFIX) and path.removeprefix(iq.PREFIX) in iq_selections.ROUTES
+    ) or any(path == segment or path.startswith(f"{segment}/") for segment in _CHAT_SEGMENTS)
 
 
 def may_open_iq(account: Account) -> bool:
@@ -274,6 +289,8 @@ def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
 def _message_reply(
     message: chat.Message, metadata: tuple[list[str], bool, str | None] | None = None
 ) -> dict[str, object]:
+    if message.cause == chat.REFUSED_CAUSE:
+        return {"id": message.id, "state": "refused", "message": chat.REFUSAL_MESSAGE}
     reply: dict[str, object] = {
         "id": message.id,
         "seq": message.seq,
@@ -366,10 +383,18 @@ def _session_reply(
     deps: Deps,
     now: datetime,
     *,
-    owner: bool,
+    reader: int | None = None,
 ) -> dict[str, object]:
+    owner = reader is None
     budget = deps.spend.state(db, s.owner_id, now=now)
     metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
+    pins = frozenset(deps.runner.readable_pins(db, s, actor=reader))
+    messages = chat.transcript(db, s.id)
+    folders = (
+        iq_tools.eligible_run_folders(deps.tools, s.owner_id if reader is None else reader)
+        if any(m.cites for m in messages)
+        else frozenset()
+    )
     payload: dict[str, object] = {
         "id": s.id,
         "label": s.label,
@@ -377,8 +402,16 @@ def _session_reply(
         "rev": s.rev,
         "lastSeq": chat.last_seq(db, s.id),
         "messages": [
-            _message_reply(m, metadata.get(m.id) or (([], False, None) if owner else None))
-            for m in chat.transcript(db, s.id)
+            _message_reply(
+                replace(
+                    m,
+                    pins=tuple(pin for pin in m.pins if pin in pins),
+                    cites=tuple(c for c in m.cites if c.run is None or c.run in folders),
+                ),
+                metadata.get(m.id) or (([], False, None) if owner else None),
+            )
+            for m in messages
+            if not (m.role == "analyst" and m.cause == chat.REFUSED_CAUSE)
         ],
         "files": [
             {"id": f.id, "name": f.name, "mark": f.mark, "state": f.state}
@@ -549,7 +582,7 @@ def _get_session(deps: Deps, account: Account, session_id: str) -> http_base.Rep
     now = deps.clock()
     with deps.store.read() as db:
         found = _access(db, account, session_id, "read")
-        payload = _session_reply(db, found, deps, now, owner=True)
+        payload = _session_reply(db, found, deps, now)
     return http_base.Reply(200, payload)
 
 
@@ -582,7 +615,7 @@ def _post_session_read(
     with deps.store.write() as db:
         found = _access(db, account, session_id, "admin_read")
         chat.log_admin_read(db, account.id, found.id, reason, now=now)
-        payload = _session_reply(db, found, deps, now, owner=False)
+        payload = _session_reply(db, found, deps, now, reader=account.id)
     return http_base.Reply(200, payload)
 
 
@@ -605,6 +638,8 @@ class _MessageBody(NamedTuple):
     skill_ids: tuple[str, ...]
     cos_enabled: bool = True
     web_enabled: bool = False
+    binding: turn_prepare.SelectionBinding = turn_prepare.SelectionBinding()
+    queued: bool = False
 
 
 def _direct_skills(raw: object, topic_count: int) -> tuple[str, ...]:
@@ -627,6 +662,22 @@ def _direct_skills(raw: object, topic_count: int) -> tuple[str, ...]:
 
 def _parse_message_body(raw: bytes | None) -> _MessageBody:
     body = _parse_json_object(raw)
+    if body.keys() - {
+        "rev",
+        "text",
+        "topicIds",
+        "acceptPrivate",
+        "acknowledgePrivateWarning",
+        "cosEnabled",
+        "webEnabled",
+        "skillIds",
+        "selectionRef",
+        "selectionVersion",
+        "starterHandle",
+        "model",
+    }:
+        raise iq_selections._error("invalid_request", "Check the selection")
+    _check_body_model(body)
     rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
     accept_private = body.get("acceptPrivate", False)
     ack_warn = body.get("acknowledgePrivateWarning", False)
@@ -646,7 +697,15 @@ def _parse_message_body(raw: bytes | None) -> _MessageBody:
         raise _error("invalid_request")
     skill_ids = _direct_skills(body.get("skillIds", []), len(raw_topics))
     return _MessageBody(
-        rev, text, tuple(raw_topics), accept_private, ack_warn, skill_ids, cos_enabled, web_enabled
+        rev,
+        text,
+        tuple(raw_topics),
+        accept_private,
+        ack_warn,
+        skill_ids,
+        cos_enabled,
+        web_enabled,
+        iq_selections.wire(body),
     )
 
 
@@ -678,14 +737,13 @@ def _bb_pick(tid: str, ctx: Any, cache: list[iq_topics.Membership]) -> tuple[str
     return mem.by_topic.get(tid, ())
 
 
-def _watchlist_pick(tid: str, tools: ToolDeps, acct_id: int, runs: Any) -> tuple[str, ...]:
-    wls = iq_tools._active_watchlists(tools, acct_id) or ()
+def _watchlist_pick(tid: str, wls: Sequence[dict[str, Any]]) -> dict[str, Any]:
     wl = next((w for w in wls if w.get("id") == tid.removeprefix("watchlist:")), None)
     if wl is None:
-        raise _error("unknown_topic")
-    pmap = iq_tools._watchlist_index(runs, include_private=True)[0]
-    hits = [h[0][0].key for i in wl["items"] if (h := pmap.get(i)) is not None and len(h) == 1]
-    return tuple(dict.fromkeys(hits))
+        raise http_base.Reply(
+            400, {"error": "unknown_topic", "message": "Choose an available issuer"}
+        )
+    return wl
 
 
 def _unlinked_name_pick(
@@ -698,16 +756,80 @@ def _unlinked_name_pick(
         raise _error("unknown_topic")
 
 
-def resolve_topic_picks(
-    tools: ToolDeps, acct: Account, desk: market.Desk | None, sr: Path | None, tids: Sequence[str]
+def _legacy_watchlist_pick(tid: str, tools: ToolDeps, acct_id: int, runs: Any) -> tuple[str, ...]:
+    wls = iq_tools._active_watchlists(tools, acct_id) or ()
+    wl = next((w for w in wls if w.get("id") == tid.removeprefix("watchlist:")), None)
+    if wl is None:
+        raise _error("unknown_topic")
+    pmap = iq_tools._watchlist_index(runs, include_private=True)[0]
+    hits = [h[0][0].key for i in wl["items"] if (h := pmap.get(i)) is not None and len(h) == 1]
+    return tuple(dict.fromkeys(hits))
+
+
+def _is_issuer_key(tid: str, groups: Mapping[str, inputs.Issuer]) -> bool:
+    return tid in groups and tid != "market" and not tid.startswith("market:")
+
+
+def _strict_context(
+    tools: ToolDeps, acct_id: int, runs: Any, tids: Sequence[str]
+) -> tuple[dict[str, inputs.Issuer], list[dict[str, Any]]]:
+    try:
+        auth = read_authority(outside=iq_tools.authority_outside(tools))
+        groups = iq_topics.entitled_issuers(runs, acct_id, auth)
+        has_watchlist = any(tid.startswith("watchlist:") for tid in tids)
+        lists = iq_tools.neutral_lists(tools, acct_id, runs) if has_watchlist else []
+    except AuthorityUnavailableError:
+        raise _error("library_unavailable") from None
+    return groups, lists
+
+
+def _resolve_strict_topics(
+    tools: ToolDeps, acct: Account, sr: Path | None, runs: Any, tids: Sequence[str]
 ) -> tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]:
-    """Expand issuer and non-issuer ``@`` picks into issuer keys, pins, and private taint."""
-    if not tids:
-        return (), (), False
-    if (lib := iq._library(tools.layout)).status != "ready":
-        raise _error("library_unavailable")
-    groups, latest = inputs.issuers(lib.runs), inputs.latest_runs(lib.runs)
-    bf = {r.folder: r for r in lib.runs}
+    groups, lists = _strict_context(tools, acct.id, runs, tids)
+    latest, bf = inputs.latest_runs(runs), {r.folder: r for r in runs}
+    labels: dict[str, topic_keys.Label] = {
+        r.key: r.label for r in iq_topics.resolve_names(tuple(groups), groups)
+    }
+    picks: list[topic_keys.Pick] = []
+    mmap: dict[str, tuple[str, ...]] = {}
+    provenance: dict[str, tuple[str, str, str | None]] = {}
+    unlinked_box: list[frozenset[str]] = []
+    unlinked_picks: list[str] = []
+    for tid in dict.fromkeys(tids):
+        if tid.startswith("watchlist:"):
+            wl = _watchlist_pick(tid, lists)
+            mmap[tid] = wl["issuerKeys"]
+            for key in mmap[tid]:
+                provenance.setdefault(key, ("watchlist", wl["id"], wl["revisionToken"]))
+            is_priv = any(labels[k] != "public" for k in mmap[tid])
+            picks.append(topic_keys.Pick("watchlist", tid, "private" if is_priv else "public"))
+        elif _is_issuer_key(tid, groups):
+            provenance[tid] = ("issuer", tid, None)
+            picks.append(topic_keys.Pick("issuer", tid, labels[tid]))
+        elif tid.startswith("name:"):
+            _unlinked_name_pick(tid, sr, inputs.issuers(runs), unlinked_box)
+            unlinked_picks.append(tid)
+        else:
+            raise _error("unknown_topic")
+    exp = topic_keys.expand(picks, mmap, labels)
+    pins = tuple(
+        chat.Pin(k, (r := bf[latest[k]]).folder, r.digest, r.label, *provenance[k])
+        for k in exp.issuers
+    )
+    return tuple(dict.fromkeys((*exp.issuers, *unlinked_picks))), pins, exp.label != "public"
+
+
+def _resolve_legacy_topics(
+    tools: ToolDeps,
+    acct: Account,
+    desk: market.Desk | None,
+    sr: Path | None,
+    tids_and_runs: tuple[Sequence[str], Any],
+) -> tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]:
+    tids, runs = tids_and_runs
+    groups, latest = inputs.issuers(runs), inputs.latest_runs(runs)
+    bf = {r.folder: r for r in runs}
     labels: dict[str, topic_keys.Label] = {
         r.key: r.label for r in iq_topics.resolve_names(tuple(groups), groups)
     }
@@ -718,7 +840,7 @@ def resolve_topic_picks(
     unlinked_picks: list[str] = []
     for tid in dict.fromkeys(tids):
         if tid.startswith("watchlist:"):
-            kind, mmap[tid] = "watchlist", _watchlist_pick(tid, tools, acct.id, lib.runs)
+            kind, mmap[tid] = "watchlist", _legacy_watchlist_pick(tid, tools, acct.id, runs)
         elif tid.startswith(("sector:", "industry:")):
             kind = "sector" if tid.startswith("sector:") else "industry"
             mmap[tid] = _bb_pick(tid, (tools.layout, groups, desk, sr), mem_box)
@@ -735,15 +857,27 @@ def resolve_topic_picks(
         picks.append(topic_keys.Pick(kind, tid, "private" if is_priv else "public"))
     exp = topic_keys.expand(picks, mmap, labels)
     pins = tuple(chat.Pin(k, (r := bf[latest[k]]).folder, r.digest, r.label) for k in exp.issuers)
-    issuers = tuple(dict.fromkeys((*exp.issuers, *unlinked_picks)))
-    return issuers, pins, exp.label != "public"
+    return tuple(dict.fromkeys((*exp.issuers, *unlinked_picks))), pins, exp.label != "public"
+
+
+def resolve_topic_picks(
+    tools: ToolDeps, acct: Account, desk: market.Desk | None, sr: Path | None, tids: Sequence[str]
+) -> tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]:
+    """Expand issuer and non-issuer ``@`` picks into issuer keys, pins, and private taint."""
+    if not tids:
+        return (), (), False
+    if (lib := iq._library(tools.layout)).status != "ready":
+        raise _error("library_unavailable")
+    if AUTHORITY_ENV in os.environ:
+        return _resolve_strict_topics(tools, acct, sr, lib.runs, tids)
+    return _resolve_legacy_topics(tools, acct, desk, sr, (tids, lib.runs))
 
 
 def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
+    _require_model(deps, config_id)
+    iq_selections.allow_send(deps, account_id)
     if deps.runtime.unusable(account_id):
         raise _error("runtime_unavailable")
-    if config_id not in holds.MODELS:
-        raise _error("model_unavailable")
     future: Future[Seat] | None = None
     try:
         future = deps.runtime.run(deps.runtime.seat(account_id, config_id))
@@ -760,11 +894,32 @@ def _check_seat(deps: Deps, account_id: int, config_id: str) -> int | None:
         raise _error("runtime_unavailable") from None
 
 
+def _check_body_model(body: dict[str, Any]) -> None:
+    if "model" in body:
+        model = body["model"]
+        if not isinstance(model, str):
+            raise _error("model_unavailable")
+        try:
+            holds.require_admitted_model(model)
+        except holds.ModelUnavailable:
+            raise _error("model_unavailable") from None
+
+
+def _require_model(deps: Deps, model: str) -> None:
+    try:
+        if deps.luna_only:
+            holds.require_admitted_model(model)
+        else:
+            holds._require_model(model)
+    except holds.ModelUnavailable:
+        raise _error("model_unavailable") from None
+
+
 def _conflict_reply(
     db: sqlite3.Connection, deps: Deps, account: Account, session_id: str, now: datetime
 ) -> http_base.Reply:
     current = _access(db, account, session_id, "write")
-    cur = _session_reply(db, current, deps, now, owner=True)
+    cur = _session_reply(db, current, deps, now)
     msg = CODES["revision_conflict"][1]
     return http_base.Reply(409, {"error": "revision_conflict", "message": msg, "current": cur})
 
@@ -802,7 +957,13 @@ def _send_in_tx(
     send_args: tuple[str, tuple[chat.Pin, ...], bool, int | None, tuple[str, ...]],
     body: _MessageBody,
 ) -> Sent | Refused:
+    if deps.luna_only:
+        holds.require_admitted_model(found.model)
+    else:
+        holds._require_model(found.model)
     text, pins, private_pick, seat_tokens, flags = send_args
+    bound = iq_selections.admit(db, deps, found, (body.binding, body.text), queued=body.queued)
+    pins = (*bound, *pins)
     now = deps.clock()
     display = body.text if _ATTACH_COMMAND.match(body.text) else text
     prompt = text
@@ -825,6 +986,8 @@ def _send_in_tx(
         ),
         current_system=deps.runner.system,
         current_base_bytes=deps.runner.base_bytes,
+        include_memory=not any(body.binding) and not deps.runner.unproven_history(db, found),
+        memory_allowed=partial(deps.runner.memory_allowed, db),
     )
     result = deps.spend.send(
         db,
@@ -841,6 +1004,13 @@ def _send_in_tx(
     )
     if isinstance(result, Sent):
         turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
+        if any(body.binding):
+            db.execute(
+                "INSERT INTO meta VALUES (?, ?)",
+                (f"chat_turn_binding:{result.answer.id}", json.dumps(body.binding)),
+            )
+        if body.binding.starter_handle and not body.queued:
+            db.execute("DELETE FROM meta WHERE key = ?", (f"chat_pending_starter:{found.id}",))
         _maybe_auto_title(db, found.id, result.analyst.id, body.text, now)
     return result
 
@@ -852,8 +1022,8 @@ def _maybe_auto_title(
         return
     row = db.execute(
         "SELECT id, body FROM messages WHERE session_id = ? AND kind = 'turn' AND role = 'analyst' "
-        "AND state <> 'refused' ORDER BY seq LIMIT 1",
-        (session_id,),
+        "AND state <> 'refused' AND NOT (state = 'failed' AND cause = ?) ORDER BY seq LIMIT 1",
+        (session_id, chat.REFUSED_CAUSE),
     ).fetchone()
     title = None
     if row is not None and int(row["id"]) != current_analyst_id:
@@ -1327,7 +1497,11 @@ def _reserve_continue(
     now = deps.clock()
     with deps.store.write() as db:
         found = _access(db, account, session_id, "write")
-        if not seat_checked and found.sdk_session_id and found.rev == rev:
+        _require_model(deps, found.model)
+        isolated = deps.runner.unproven_history(db, found)
+        if isolated:
+            db.execute("UPDATE sessions SET sdk_session_id = NULL WHERE id = ?", (found.id,))
+        if not isolated and not seat_checked and found.sdk_session_id and found.rev == rev:
             running = db.execute(
                 "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?)",
                 (found.id, *chat.RUNNING),
@@ -1364,6 +1538,7 @@ def _reserve_continue(
         if isinstance(result, NoSummary):
             budget = deps.spend.budget(db, found.owner_id, month_of(now))
             model = budget[1] if budget is not None else found.model
+            _require_model(deps, model)
             dest = chat.continue_into(
                 db,
                 found.id,
@@ -1676,6 +1851,15 @@ def _dispatch(
     if method == "POST" and (match := _SESSION_FILES_ROUTE.fullmatch(path)):
         return _post_session_files(handler, deps, account, match[1])
     raw = _read_write_body(handler)
+    if path in iq_selections.ROUTES and url.path.startswith(f"{iq.PREFIX}/"):
+        expected = "GET" if path in ("/workspace-flags", "/starters") else "POST"
+        if method != expected:
+            return http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": expected})
+        if url.query or url.fragment:
+            raise _error("not_found")
+        return iq_selections.reply(
+            handler, deps, account, path, _parse_json_object(raw) if raw else {}
+        )
     out: http_base.Reply | None = None
     if path == "/sessions" and method == "GET":
         out = _get_sessions(deps, account)

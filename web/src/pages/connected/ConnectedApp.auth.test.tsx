@@ -23,7 +23,13 @@ function serveAnalyst(capabilities?: unknown) {
         ? Response.json({
             account: { id: 7, display_name: "Ada", profile_type: "analyst", capabilities },
           })
-        : new Response(null, { status: 404 }),
+        : path === "/connected/iq/workspace-flags"
+          ? Response.json({
+              workspacePreview: false,
+              previewSendEnabled: false,
+              selectionWritesEnabled: false,
+            })
+          : new Response(null, { status: 404 }),
     ),
   );
   vi.stubGlobal("fetch", fetchMock);

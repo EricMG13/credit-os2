@@ -1,7 +1,9 @@
+import { AlertCircle } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import type { MessageReply } from "./api";
+import { isRefusedTurn, type MessageReply, type TranscriptEntry } from "./api";
 import type { ForkRequest } from "./iq1bApi";
+import { COULD_NOT_SEND } from "./selectionAdapter";
 import { CopyTextButton, StructuredBody } from "./StructuredBody";
 import { ToolTimeline } from "./ToolTimeline";
 import type { MessageListProps, ProvenancePill } from "./workbenchTypes";
@@ -25,7 +27,7 @@ const PROVENANCE = {
   Analyst: "bg-pastel-teal-fill text-pastel-teal-ink",
 };
 
-interface TranscriptProps extends MessageListProps {
+interface TranscriptProps extends MessageListProps<TranscriptEntry> {
   branchEventIdsByMessageId?: ReadonlyMap<number, string>;
   onPillClick?: (pill: ProvenancePill) => void;
   onCopyMessage?: (messageId: string, text: string) => void;
@@ -86,18 +88,19 @@ function forkActions(sourceMessageId: number, afterEventId?: string) {
   return actions;
 }
 
-function roleLabel(message: MessageReply) {
+function roleLabel(message: MessageReply, assistantLabel: string) {
   if (message.role === "analyst") return "You";
-  if (message.role === "assistant") return "Credit OS";
+  if (message.role === "assistant") return assistantLabel;
   if (message.kind === "opening") return "Summary";
   return "Note";
 }
 
-function priorAnalysts(messages: readonly MessageReply[]): Map<number, MessageReply> {
+function priorAnalysts(messages: readonly TranscriptEntry[]): Map<number, MessageReply> {
   const priors = new Map<number, MessageReply>();
   let prior: MessageReply | undefined;
   for (const message of messages) {
-    if (message.role === "analyst") prior = message;
+    if (isRefusedTurn(message)) prior = undefined;
+    else if (message.role === "analyst") prior = message;
     else if (message.role === "assistant" && prior) priors.set(message.id, prior);
   }
   return priors;
@@ -155,6 +158,7 @@ export function MessageList({
   messages,
   busy = false,
   viewMode = "admin-audit",
+  assistantLabel = "Credit OS",
   toolEventsByMessageId,
   evidenceBreakdowns,
   capabilities,
@@ -168,7 +172,9 @@ export function MessageList({
   provenanceByMessage,
   hasUncheckedProseByMessage,
 }: TranscriptProps) {
-  const visible = messages.filter((message) => message.kind !== "summary");
+  const visible = messages.filter(
+    (message) => isRefusedTurn(message) || message.kind !== "summary",
+  );
   if (visible.length === 0) return null;
   const owner = viewMode === "owner";
   const fork = owner && capabilities?.fork ? onFork : undefined;
@@ -176,6 +182,20 @@ export function MessageList({
   return (
     <ol aria-label="Messages" className="flex min-w-0 flex-col gap-6">
       {visible.map((message, index) => {
+        if (isRefusedTurn(message))
+          return (
+            <li key={message.id} className="min-w-0">
+              <p
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-2 rounded-lg border border-border-subtle
+                  bg-surface-subtle px-3 py-2 text-small text-text-small-strong"
+              >
+                <AlertCircle aria-hidden="true" className="size-4 shrink-0 text-pastel-amber-ink" />
+                {COULD_NOT_SEND}
+              </p>
+            </li>
+          );
         const messageId = String(message.id);
         const isAnalyst = message.role === "analyst";
         const isAssistant = message.role === "assistant";
@@ -195,7 +215,7 @@ export function MessageList({
             <article className={`${TURN} ${surface}${deferred ? ` ${DEFERRED_TURN}` : ""}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-caption font-medium text-text-small-strong">
-                  {roleLabel(message)}
+                  {roleLabel(message, assistantLabel)}
                 </span>
                 {message.draft && (
                   <Badge size="sm" color="sky">

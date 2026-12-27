@@ -182,7 +182,100 @@ BEGIN SELECT RAISE(ABORT, 'update refused'); END;""",
     """CREATE TRIGGER queue_pause_no_delete BEFORE DELETE ON queue_pause
 BEGIN SELECT RAISE(ABORT, 'delete refused'); END;""",
 )
-FAMILY: Final[install.Family] = install.Family(name="iq2workbench", version=1, ddl=DDL)
+_TURN_FIELDS = "purged_at TEXT"
+_TURN_GUARD = DDL[9].replace(
+    "\nBEGIN",
+    """
+WHEN NOT (
+    OLD.purged_at IS NULL AND NEW.purged_at IS NOT NULL
+    AND NEW.model_prompt = '[purged]' AND NEW.memory_revs = '[]'
+    AND OLD.message_id IS NEW.message_id AND OLD.skill_ids IS NEW.skill_ids
+    AND OLD.chain_step_ref IS NEW.chain_step_ref AND OLD.created_at IS NEW.created_at
+    AND OLD.input_bytes IS NEW.input_bytes
+    AND OLD.system_delta_bytes IS NEW.system_delta_bytes
+    AND EXISTS (SELECT 1 FROM messages WHERE id = OLD.message_id
+                AND role = 'assistant' AND state = 'refused')
+)
+BEGIN""",
+)
+_REFUSAL_GUARD = _TURN_GUARD.replace(
+    "AND state = 'refused'", "AND state = 'failed' AND cause = 'selection_refused'"
+)
+_TURN_TABLE = DDL[7].replace("\n);", f"\n, {_TURN_FIELDS});")
+_DISPATCH_GUARD = _REFUSAL_GUARD.replace(
+    "\nBEGIN",
+    """
+AND NOT (
+    OLD.purged_at IS NULL AND NEW.purged_at IS NULL
+    AND OLD.memory_revs <> '[]' AND NEW.memory_revs = '[]'
+    AND OLD.message_id IS NEW.message_id AND OLD.skill_ids IS NEW.skill_ids
+    AND OLD.chain_step_ref IS NEW.chain_step_ref AND OLD.created_at IS NEW.created_at
+    AND OLD.system_delta_bytes IS NEW.system_delta_bytes
+    AND NEW.input_bytes = length(CAST(NEW.model_prompt AS BLOB))
+    AND EXISTS (
+        SELECT 1 FROM messages m JOIN messages a
+          ON a.session_id = m.session_id AND a.seq = m.seq - 1 AND a.role = 'analyst'
+        WHERE m.id = OLD.message_id AND m.role = 'assistant' AND m.state = 'saved'
+          AND (NEW.model_prompt = a.body OR
+               substr(OLD.model_prompt, -length(NEW.model_prompt) - 2)
+                   = char(10, 10) || NEW.model_prompt)
+    )
+)
+BEGIN""",
+)
+_V4 = (*DDL[:7], _TURN_TABLE, DDL[8], _DISPATCH_GUARD, *DDL[10:])
+_HISTORY_FIELD = (
+    "inherited_history INTEGER CHECK (inherited_history IS NULL OR inherited_history IN (0, 1))"
+)
+_HISTORY_GUARD = _DISPATCH_GUARD.replace(
+    "    OLD.purged_at", "    OLD.inherited_history IS NEW.inherited_history\n    AND OLD.purged_at"
+).replace(
+    "\nBEGIN",
+    """
+AND NOT (
+    OLD.inherited_history IS NULL AND (NEW.inherited_history IS 0 OR NEW.inherited_history IS 1)
+    AND OLD.purged_at IS NULL AND NEW.purged_at IS NULL
+    AND OLD.message_id IS NEW.message_id AND OLD.skill_ids IS NEW.skill_ids
+    AND OLD.chain_step_ref IS NEW.chain_step_ref AND OLD.created_at IS NEW.created_at
+    AND OLD.system_delta_bytes IS NEW.system_delta_bytes AND OLD.input_bytes IS NEW.input_bytes
+    AND OLD.model_prompt IS NEW.model_prompt AND OLD.memory_revs IS NEW.memory_revs
+    AND EXISTS (SELECT 1 FROM messages WHERE id = OLD.message_id
+                AND role = 'assistant' AND state = 'sending')
+)
+BEGIN""",
+)
+_INSTALL_HISTORY = (
+    f"ALTER TABLE turn_inputs ADD COLUMN {_HISTORY_FIELD}",
+    "DROP TRIGGER turn_inputs_no_update",
+    _HISTORY_GUARD,
+)
+FAMILY: Final[install.Family] = install.Family(
+    name="iq2workbench",
+    version=5,
+    ddl=(
+        *DDL[:7],
+        _TURN_TABLE.removesuffix(");") + f", {_HISTORY_FIELD});",
+        DDL[8],
+        _HISTORY_GUARD,
+        *DDL[10:],
+    ),
+    migrations=(
+        install.Migration(
+            1, DDL, (f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}", *_INSTALL_HISTORY)
+        ),
+        install.Migration(
+            2,
+            (*DDL[:7], _TURN_TABLE, DDL[8], _TURN_GUARD, *DDL[10:]),
+            _INSTALL_HISTORY,
+        ),
+        install.Migration(
+            3,
+            (*DDL[:7], _TURN_TABLE, DDL[8], _REFUSAL_GUARD, *DDL[10:]),
+            _INSTALL_HISTORY,
+        ),
+        install.Migration(4, _V4, _INSTALL_HISTORY),
+    ),
+)
 
 
 def has_table(db: sqlite3.Connection, name: str) -> bool:

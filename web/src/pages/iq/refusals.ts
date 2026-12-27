@@ -1,4 +1,4 @@
-import type { Failure, SessionReply } from "./api";
+import type { TranscriptFailure as Failure, SessionReply } from "./api";
 
 type BudgetState = SessionReply["budget"];
 

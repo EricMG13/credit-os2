@@ -74,6 +74,7 @@ export type LibraryReply = Omit<LibraryIndex, "workspace"> & {
   portfolios?: LibraryPortfolio[];
   watchlists?: LibraryWatchlist[];
   signalState?: "ok" | "empty" | "unavailable";
+  saveAuthority?: boolean;
 };
 type ReplyRunExtra = { calendar?: CalendarPayload; securedLeverage?: SecuredLeverage };
 

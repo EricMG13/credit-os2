@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import sqlite3
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Any, Self
 
 import pytest
 
 import proof.iq_scripted_runtime as sr
-from deploy_workflow.iq import chains, chat, install, runner, runtime, skill_prompts, thesis
+from deploy_workflow.iq import (
+    chains,
+    chat,
+    install,
+    memory,
+    runner,
+    runtime,
+    schema_1b,
+    skill_prompts,
+    thesis,
+)
 from deploy_workflow.iq import turn_prepare as prepare
 from deploy_workflow.iq import view_first as vf
 from deploy_workflow.iq import workbench_schema as workbench
@@ -59,7 +70,9 @@ class _Rig(tr.Rig):
             kw = {"owner_id": 1, "text": "V", "session_id": sid, "chain_id": ch.id, "now": tr.NOW}
             for pt in pts:
                 vf.record(db, point=pt, **kw)
-            req = chains.AdvanceRequest(ch.id, 1, ch.rev)
+            req = chains.AdvanceRequest(
+                ch.id, 1, ch.rev, memory_allowed=partial(self.runner.memory_allowed, db)
+            )
             return ch, chains.advance_next_step(db, self.spend, req, now=tr.NOW).message_id or 0
 
     def adv(self, cid: str, rev: int | None = None) -> chains.AdvanceResult:
@@ -74,6 +87,50 @@ def _ok(t: str) -> sr.Script:
 
 def _boom(*_a: object, **_kw: object) -> None:
     raise sqlite3.OperationalError("corrupt chain")
+
+
+def test_recovery_closes_refused_chain_step(tmp_path: Path) -> None:
+    with _Rig(tmp_path, {}) as rig:
+        spec = chains.ChainSpec(
+            ("earnings-quality",), ("example-p",), "auto", Decimal(16), Decimal(100)
+        )
+        chain, mid = rig.start(spec, "direction")
+        rig.runner.valid_binding = lambda _db, _mid: False
+        rig.runner.recover()
+        got = rig.ch(chain.id)
+        assert (got.state, got.steps[0].state, rig.mst(mid)) == ("failed", "failed", "failed")
+
+
+def test_chain_preparation_excludes_memory_from_restricted_ancestor(tmp_path: Path) -> None:
+    with _Rig(tmp_path, {}) as rig:
+        install.ensure(tmp_path, schema_1b.FAMILY)
+        parent = rig.session
+        key = "id:restricted"
+        pin = chat.Pin(key, "restricted-run", "digest", "public", "watchlist", "old-list")
+        with rig.store.write() as db:
+            sent = rig.spend.send(
+                db, parent, rev=parent.rev, text="Basis", **(tr.SEND | {"pins": (pin,)})
+            )
+            rig.spend.finish(db, sent.answer.id, "stopped", now=tr.NOW)
+            rig.session = chat.continue_into(
+                db, parent.id, model=tr.MODEL, base_bytes=0, opening=None, now=tr.NOW
+            )
+        with rig.store._db() as db:
+            memory.add(
+                db, memory.SessionWriter(1, parent.id), "Dogwood Tiles named context", now=tr.NOW
+            )
+            memory.add(db, memory.PageWriter(1), "Independent memory", now=tr.NOW)
+        rig.runner.filter_pins = lambda _actor, pins: tuple(p for p in pins if p.key != key)
+        spec = chains.ChainSpec(
+            ("earnings-quality",), ("example-p",), "auto", Decimal(16), Decimal(100)
+        )
+        _, mid = rig.start(spec, "direction")
+        with rig.store.read() as db:
+            prompt = db.execute(
+                "SELECT model_prompt FROM turn_inputs WHERE message_id=?", (mid,)
+            ).fetchone()[0]
+        assert "Independent memory" in prompt
+        assert "Dogwood Tiles named context" not in prompt
 
 
 def test_runner_recovery_row_7_2d(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

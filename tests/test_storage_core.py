@@ -255,20 +255,20 @@ def test_host_private_uses_private_modes(tmp_path: Path) -> None:
         open_host_private(folder)
 
 
-def _assert_writer_pragmas(db: sqlite3.Connection) -> None:
+def _assert_writer_pragmas(db: sqlite3.Connection, *, version: int = 1) -> None:
     assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     assert db.execute("PRAGMA busy_timeout").fetchone() == (30000,)
     assert db.execute("PRAGMA foreign_keys").fetchone() == (1,)
     assert db.execute("PRAGMA synchronous").fetchone() == (1,)
-    assert db.execute("PRAGMA user_version").fetchone() == (1,)
-    assert db.execute("SELECT * FROM schema_meta").fetchall() == [("schema_version", "1")]
+    assert db.execute("PRAGMA user_version").fetchone() == (version,)
+    assert db.execute("SELECT * FROM schema_meta").fetchall() == [("schema_version", str(version))]
     assert db.execute("SELECT name FROM sqlite_schema WHERE type = 'view'").fetchall() == []
 
 
 def test_private_schema_constraints_and_reopen(tmp_path: Path) -> None:
     folder = tmp_path / "private"
     with closing(open_host_private(folder)) as db, db:
-        _assert_writer_pragmas(db)
+        _assert_writer_pragmas(db, version=host_private.HOST_PRIVATE_SCHEMA_VERSION)
         db.execute(
             "INSERT INTO adm_audit_log (action, target, reason, created_at) "
             "VALUES ('edit', 'lite', 'reviewed', 'now')"

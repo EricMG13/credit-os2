@@ -9,9 +9,12 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, NotRequired, ReadOnly, TypedDict
+from typing import Any, Literal, NotRequired, ReadOnly, TypedDict
 
 from deploy_workflow import rv_matching as rvm
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.accounts.watchlists import WatchlistStore, origin_cause
+from deploy_workflow.accounts.watchlists import _public as watchlist_payload
 from deploy_workflow.credit_os import store
 from deploy_workflow.iq import inputs, topic_keys
 from deploy_workflow.market_file import MarketIssuer
@@ -25,6 +28,7 @@ from deploy_workflow.sector_taxonomy import classify_row
 from deploy_workflow.signal import issuers as signal_issuers
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.store import StoreError
+from deploy_workflow.storage_core.external_authority import Authority
 
 from . import market
 
@@ -107,6 +111,40 @@ class NamesRefused(Exception):
         super().__init__("unknown_issuer")
         self.code = "unknown_issuer"
         self.keys = keys
+
+
+def entitled_issuers(
+    runs: Sequence[inputs.RunRef], actor: int, auth: Authority
+) -> dict[str, inputs.Issuer]:
+    return {
+        key: issuer
+        for key, issuer in inputs.issuers(runs).items()
+        if (actor, key.removeprefix("id:")) not in auth.revoked_grants
+    }
+
+
+def neutral_watchlists(
+    watches: WatchlistStore, account: Account, runs: Sequence[inputs.RunRef], auth: Authority
+) -> list[dict[str, Any]]:
+    """Resolve whole neutral lists on a single snapshot of the owning store."""
+    index: dict[str, set[str]] = {}
+    allowed = entitled_issuers(runs, account.id, auth)
+    for key, issuer in inputs.issuers(runs).items():
+        for token in {key, key.removeprefix("id:"), issuer.name}:
+            index.setdefault(token, set()).add(key)
+    result = []
+    with watches._db() as db:
+        for row in db.execute(
+            "SELECT * FROM watchlists WHERE owner = ? OR shared = 1 ORDER BY id", (account.id,)
+        ):
+            if origin_cause(row, desk=False) != "independent" or not row["revision_id"]:
+                continue
+            value = watchlist_payload(row, auth.generation)
+            hits = [index.get(item, set()) for item in value["items"]]
+            if all(len(hit) == 1 and hit <= allowed.keys() for hit in hits):
+                value["issuerKeys"] = tuple(next(iter(hit)) for hit in hits)
+                result.append(value)
+    return result
 
 
 _UNAVAILABLE = Membership(

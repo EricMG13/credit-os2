@@ -56,7 +56,7 @@ __all__ = [
     "thesis_status",
 ]
 
-_STEP_ENDS = frozenset({"ready", *chat._ANSWER_ENDS})
+_STEP_ENDS = frozenset({"ready", "refused", *chat._ANSWER_ENDS})
 _TERMINAL = frozenset({"ready", "failed"})
 _ACTIVE_STEP = frozenset({"queued", "running", "needs_you", "stopped"})
 _RUNNABLE = frozenset({"queued", "needs_you", "stopped"})
@@ -183,6 +183,7 @@ def _send_step(
         turn_prepare.TurnPrompt(display, prompt, (skill.id,), step_ref),
         current_system=req.system,
         current_base_bytes=req.base_bytes,
+        memory_allowed=req.memory_allowed,
     )
     sent = sp.send(
         db,

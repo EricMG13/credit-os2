@@ -34,6 +34,7 @@ from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import install
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.market_file import MarketIssuer
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.publications import DelivRevisionDto, MnpiLabel, can_read_private
 from deploy_workflow.valuation_engine import (
@@ -1142,17 +1143,14 @@ def library_index_reply(
         for key, meta in run_meta.items()
     }
     rv, extended = build_library_extension(layout, visible, run_meta, ctx)
-    return http_base.Reply(
-        200,
-        {
-            "catalogue": {
-                "real": [_listed_entry(run) for run in visible["catalogue"].get("real", [])]
-            },
-            "workspace": {"runs": cards},
-            "preview": visible.get("preview"),
-            "rv": rv,
-            **extended,
-            **_published_items(layout, ctx, records),
-        },
-        {"Cache-Control": "no-store"},
-    )
+    reply_body: dict[str, Any] = {
+        "catalogue": {"real": [_listed_entry(run) for run in visible["catalogue"].get("real", [])]},
+        "workspace": {"runs": cards},
+        "preview": visible.get("preview"),
+        "rv": rv,
+        **extended,
+        **_published_items(layout, ctx, records),
+    }
+    if AUTHORITY_ENV in os.environ:
+        reply_body["saveAuthority"] = True
+    return http_base.Reply(200, reply_body, {"Cache-Control": "no-store"})

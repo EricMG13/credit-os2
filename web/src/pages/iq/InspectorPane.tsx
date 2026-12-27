@@ -1,6 +1,6 @@
 import { useEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
-import type { SessionReply } from "./api";
+import { isRefusedTurn, type MessageReply, type SessionTranscriptReply } from "./api";
 import { DraftsList } from "./DraftsList";
 import { QueryNotices } from "./QueryNotices";
 import type { InspectorTab } from "./workbenchTypes";
@@ -17,7 +17,7 @@ const TABS = [
   ["sources", "Sources"],
 ] as const;
 
-function sourceGroups(messages: SessionReply["messages"]) {
+function sourceGroups(messages: readonly MessageReply[]) {
   const groups = new Map<string, { href: string; names: Set<string>; metadata: string[] }>();
   for (const message of messages) {
     if (message.role !== "assistant" || message.draft) continue;
@@ -37,9 +37,10 @@ function sourceGroups(messages: SessionReply["messages"]) {
 
 export function InspectorPane(p: {
   id?: string;
+  preview?: boolean;
   tab: InspectorTab | null;
   setTab: (tab: InspectorTab) => void;
-  session: SessionReply | null;
+  session: SessionTranscriptReply | null;
   workflow?: ReactNode;
   files?: ReactNode;
   onActivity: (activeId: string | null) => void;
@@ -73,23 +74,35 @@ export function InspectorPane(p: {
     p.onClose();
     p.returnFocusRef?.current?.focus();
   }
-  const sources = sourceGroups(session?.messages ?? []);
+  const sources = sourceGroups(
+    (session?.messages ?? []).filter((message): message is MessageReply => !isRefusedTurn(message)),
+  );
   const memory = session?.memoryNotice;
   const hasMemory = memory && (memory.activeCount > 0 || memory.privatePartExists);
   const reads = session?.adminReads ?? [];
   const reloadKey = (session?.rev ?? 0) + (session?.lastSeq ?? 0);
   return (
-    <aside id={p.id} aria-label="Chat inspector" hidden={tab === null} className={PANE}>
-      <button type="button" className="cs-util-btn mb-2" onClick={close}>
-        Close inspector
-      </button>
+    <aside
+      id={p.id}
+      aria-label={p.preview ? undefined : "Chat inspector"}
+      hidden={tab === null}
+      className={p.preview ? "p-3" : PANE}
+    >
+      {!p.preview && (
+        <button type="button" className="cs-util-btn mb-2" onClick={close}>
+          Close inspector
+        </button>
+      )}
       <Tabs
         selectedKey={tab ?? "activity"}
         onSelectionChange={(key) => {
           if (key === "activity" || key === "context" || key === "sources") p.setTab(key);
         }}
       >
-        <TabList aria-label="Inspector views" className="mb-3 flex gap-1 overflow-x-auto p-1">
+        <TabList
+          aria-label="Inspector views"
+          className={p.preview ? "hidden" : "mb-3 flex gap-1 overflow-x-auto p-1"}
+        >
           {TABS.map(([key, label]) => (
             <Tab key={key} id={key} className={TAB}>
               {label}
