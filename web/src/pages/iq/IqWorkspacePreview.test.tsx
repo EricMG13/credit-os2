@@ -654,8 +654,15 @@ test("hides Return for chooser-only selections and preserves workspace on Return
   expect(screen.getByText("North Credit")).toBeVisible();
 });
 
+const legacyEmpty: typeof fetch = (url) => {
+  const path = urlOf(url);
+  if (path.startsWith("/connected/iq/topics")) return jsonReply({ issuers: [] });
+  if (path === "/connected/watchlists") return jsonReply({ watchlists: [] });
+  return jsonReply(EMPTY);
+};
+
 test("does not fetch starters when workspacePreview is false", async () => {
-  mockFetch(() => jsonReply(EMPTY));
+  mockFetch(legacyEmpty);
   await mount(<IqChat flags={{ ...flags, workspacePreview: false }} />);
   await screen.findByRole("heading", { name: "What are you researching?" });
   const starterCalls = vi
@@ -666,7 +673,7 @@ test("does not fetch starters when workspacePreview is false", async () => {
 
 test("readOnly ResearchRoute renders without fetching workspace flags", async () => {
   await ResearchRoute.ask();
-  mockFetch(() => jsonReply(EMPTY));
+  mockFetch(legacyEmpty);
   await mount(<ResearchRoute readOnly />);
   await screen.findByRole("heading", { name: "What are you researching?" });
   const calls = vi.mocked(fetch).mock.calls.map(([url]) => urlOf(url));

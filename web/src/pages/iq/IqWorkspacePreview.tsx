@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 const LAYOUT =
-  "min-h-0 bg-zinc-100 tabular-nums [&_header_button]:min-h-9 " +
+  "min-h-0 bg-surface-subtle tabular-nums [&_header_button]:min-h-9 " +
   "[&>[data-iq-nav]_:is(a,button,input)]:min-h-9 " +
   "[&>[data-iq-nav]]:shrink-0 min-[1360px]:[&>[data-iq-nav]]:static " +
   "[&>[data-iq-nav][data-compact]]:static [&>[data-iq-nav][data-compact]]:w-14 " +

@@ -112,7 +112,7 @@ export function WatchlistManager({
       void capability.get();
     }
   };
-  const cancel = edit.bind(null, undefined);
+  const cancel = edit.bind(null, undefined, false);
   const write = (request: string, current?: Watchlist, done?: () => void) =>
     void run(async () => {
       if (tooLarge(request)) {
@@ -188,7 +188,7 @@ export function WatchlistManager({
                       ? viewBadge("Desk default", "brand")
                       : shared && viewBadge("Shared", "gray")}
                     {viewBadge(`${String(item.items.length)} ${kind}`, "gray")}
-                    {owner && rowAction("Edit", busy, edit.bind(null, item))}
+                    {owner && rowAction("Edit", busy, edit.bind(null, item, false))}
                     {saveAuthority &&
                       item.revisionToken &&
                       rowAction("Copy", busy, edit.bind(null, item, true))}

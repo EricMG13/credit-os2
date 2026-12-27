@@ -119,7 +119,7 @@ const NOTE_MODES = [
 const ASK_PANEL = "flex min-h-0 min-w-0 flex-1";
 const PANE_CONTROL = "cs-util-btn min-h-8 text-text-small-strong";
 const WORK_OBJECTS = [
-  ["context", "Note", "aria-pressed:bg-pastel-plum-fill"],
+  ["context", "Note", "aria-pressed:bg-pastel-violet-fill"],
   ["sources", "Evidence", "aria-pressed:bg-pastel-teal-fill"],
   ["activity", "Tasks", "aria-pressed:bg-pastel-amber-fill"],
 ] as const;
@@ -1785,6 +1785,12 @@ export function IqChat({
     }
   }
 
+  function selectLegacyStarter(prompt: string, topic?: PickedTopic) {
+    setComposerText(prompt);
+    setCursorPos(prompt.length);
+    if (topic) updatePickedTopics((prev) => [...prev.filter((p) => p.key !== topic.key), topic]);
+  }
+
   function submit(text: string) {
     const [skill] = pickedSkills;
     const single = pickedSkills.length === 1;
@@ -1900,6 +1906,7 @@ export function IqChat({
             <AskModeChunk.Loaded
               loadStarters={Boolean(workspace)}
               onSelectStarter={(item) => void setStartingPoint(item)}
+              onSelectLegacyStarter={workspace ? undefined : selectLegacyStarter}
               onAsk={workspace ? focusQuestion : undefined}
               onNote={
                 workspace

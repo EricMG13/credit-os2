@@ -328,7 +328,7 @@ export function SessionSidebar(p: SessionSidebarProps) {
     const target =
       "relative flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-surface-subtle " +
       "before:pointer-events-none before:absolute before:start-full before:z-30 before:ms-1 " +
-      "before:hidden before:w-max before:max-w-48 before:rounded before:bg-zinc-900 before:px-2 " +
+      "before:hidden before:w-max before:max-w-48 before:rounded before:bg-surface-inverse before:px-2 " +
       "before:py-1 before:text-caption before:text-white before:content-[attr(aria-label)] " +
       "hover:before:block focus-visible:before:block " +
       NOTE_FOCUS;
