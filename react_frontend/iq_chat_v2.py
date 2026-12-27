@@ -790,9 +790,11 @@ def _start_bound_chain(
 def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> http_base.Reply:
     if mode == "GET":
         with d.store.read() as db, _iq_errors():
-            entitled = iq_chat._entitled_issuers(d, a.id)
             q = "SELECT id FROM iq_chains WHERE session_id = ? ORDER BY created_at, id"
             chs = [chains._load_chain(db, str(r[0])) for r in db.execute(q, (sid,)).fetchall()]
+            if not chs:
+                return _r(200, {"chains": []})
+            entitled = iq_chat._read_entitled_issuers(d, a.id)
             visible = [c for c in chs if _chain_visible(db, c, entitled)]
             return _r(200, {"chains": [_ch_d(db, c, entitled) for c in visible]})
     b = _j(raw)
@@ -1213,7 +1215,7 @@ def _post_continue(
         res, ch_d = outcome
     except cp.ChainRevisionConflict:
         with d.store.read() as db:
-            ch_d = _ch_d(db, chains._load_chain(db, cid), iq_chat._entitled_issuers(d, a.id))
+            ch_d = _ch_d(db, chains._load_chain(db, cid), iq_chat._read_entitled_issuers(d, a.id))
         return _r(409, {"error": "revision_conflict", "message": "Chain changed.", "chain": ch_d})
     return _cont_reply(d, sid, res, ch_d)
 

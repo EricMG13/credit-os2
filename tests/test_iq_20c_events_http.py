@@ -3,15 +3,18 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from unittest.mock import Mock
 
 import pytest
 from test_iq_20a_readiness import _attach, _update_run
 from test_iq_chat_v2_http import NOW, P, _j, _new, _poll, _receipts
 
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.iq import chat, chat_store, typed_results, workbench_schema
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
+from react_frontend import iq
 
 pytest_plugins = ["test_iq_chat_v2_http"]
 A, B, C, D, E, F, OTHER = (f"id:iss-{key}" for key in ("a", "b", "c", "d", "e", "f", "other"))
@@ -307,6 +310,49 @@ def test_revocation_erases_whole_result_on_immediate_waited_and_saved_reads(
     _j(case, f"PATCH {path}", {"title": "Committee review"})
     manual_title = _j(case, f"GET {path}")
     assert (manual_title["title"], manual_title["titleSource"]) == ("Committee review", "user")
+
+
+def test_empty_reads_survive_missing_library(v2_service, tmp_path, monkeypatch):
+    case = v2_service()
+    path = _path(case)
+    library_store.db_path(case.layout.engine / "library").unlink()
+    monkeypatch.setenv(AUTHORITY_ENV, str(tmp_path / "missing-authority.json"))
+    lookup = Mock(wraps=iq._library)
+    monkeypatch.setattr(iq, "_library", lookup)
+    assert len(_j(case, "GET /sessions")["sessions"]) == 1
+    assert _j(case, f"GET {path}")["messages"] == []
+    assert _j(case, f"GET {path}/events?after=0")["events"] == []
+    assert _j(case, f"GET {path}/tool-events?after=0")["toolEvents"] == []
+    assert _j(case, f"GET {path}/chains") == {"chains": []}
+    lookup.assert_not_called()
+
+
+def test_results_and_chains_are_withheld_after_authority_loss(service, tmp_path, monkeypatch):
+    case = service
+    path, empty = (_path(case) for _ in range(2))
+    chain = _finish(case, path, _start(case, path, [D]), 1)
+    authority = tmp_path / "authority.json"
+    authority.write_text(
+        '{"authority_revision":"test","restore_generation":0,'
+        '"dated_at":"2020-01-01T00:00:00Z","revoked_grants":[]}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(AUTHORITY_ENV, str(authority))
+    before = _j(case, f"GET {path}")
+    result = before["messages"][-1]["typedResult"]
+    assert result["available"] is True
+    authority.unlink()
+
+    assert _j(case, f"GET {empty}")["messages"] == []
+    assert len(_j(case, "GET /sessions")["sessions"]) == 2
+    answer = _j(case, f"GET {path}")["messages"][-1]
+    assert answer["body"] == "Unavailable" and answer["typedResult"]["available"] is False
+    cursor = before["lastSeq"]
+    batch = _j(case, f"GET {path}/events?after={cursor}")
+    assert batch["refreshRequired"] is True and batch["withheldResultIds"] == [result["resultId"]]
+    assert (batch["events"], batch["lastSeq"]) == ([], cursor)
+    assert _j(case, f"GET {path}/chains") == {"chains": []}
+    assert _continue(case, path, chain | {"rev": 1}, status=409)["error"] == "issuer_access_revoked"
 
 
 def test_typed_results_share_live_and_saved_projection(v2_service):

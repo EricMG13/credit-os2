@@ -530,7 +530,9 @@ def _session_reply(
     view = event_serializer.session_entitlement_view(
         db,
         s.id,
-        entitled_issuers=_result_entitlements(db, deps, s.owner_id if reader is None else reader),
+        entitled_issuers=_result_entitlements(
+            db, deps, s.owner_id if reader is None else reader, session_id=s.id
+        ),
     )
     budget = deps.spend.state(db, s.owner_id, now=now)
     metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
@@ -701,7 +703,7 @@ def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
         raise _error("forbidden")
     with deps.store.read() as db:
         has_forks = workbench_schema.has_table(db, "forks")
-        entitled = _result_entitlements(db, deps, account.id)
+        entitled = _result_entitlements(db, deps, account.id, session_id=None)
         rows = db.execute(
             """SELECT s.id, s.label, s.state, s.rev, s.created_at,
                       COALESCE((SELECT MAX(created_at) FROM messages WHERE session_id = s.id),
@@ -1181,12 +1183,36 @@ def _entitled_issuers(deps: Deps, actor_id: int) -> frozenset[str] | None:
     return frozenset(groups)
 
 
+def _read_entitled_issuers(deps: Deps, actor_id: int) -> frozenset[str] | None:
+    """Withhold issuer-backed content when read-side authority is unavailable."""
+    try:
+        return _entitled_issuers(deps, actor_id)
+    except AuthorityUnavailableError:
+        return frozenset()
+    except http_base.Reply as reply:
+        if reply.status != 409 or not isinstance(reply.body, dict):
+            raise
+        if reply.body.get("error") != "library_unavailable":
+            raise
+        return frozenset()
+
+
 def _result_entitlements(
-    db: sqlite3.Connection, deps: Deps, actor_id: int
+    db: sqlite3.Connection, deps: Deps, actor_id: int, *, session_id: str | None = None
 ) -> frozenset[str] | None:
-    return (
-        _entitled_issuers(deps, actor_id) if workbench_schema.has_typed_result_tables(db) else None
-    )
+    if AUTHORITY_ENV not in os.environ or not workbench_schema.has_typed_result_tables(db):
+        return None
+    if session_id is None:
+        row = db.execute(
+            "SELECT 1 FROM typed_results r JOIN sessions s ON s.id = r.session_id "
+            "WHERE s.owner_id = ? LIMIT 1",
+            (actor_id,),
+        ).fetchone()
+    else:
+        row = db.execute(
+            "SELECT 1 FROM typed_results WHERE session_id = ? LIMIT 1", (session_id,)
+        ).fetchone()
+    return _read_entitled_issuers(deps, actor_id) if row is not None else None
 
 
 def _revoked_issuer() -> http_base.Reply:
@@ -1649,7 +1675,7 @@ def _parse_query_int(params: dict[str, list[str]], key: str, ceiling: int) -> in
 def _read_events(deps: Deps, account: Account, session_id: str, after: int) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
-        entitled = _result_entitlements(db, deps, account.id)
+        entitled = _result_entitlements(db, deps, account.id, session_id=session_id)
         view = event_serializer.session_entitlement_view(
             db, session_id, entitled_issuers=entitled, include_results=False
         )
@@ -1729,7 +1755,7 @@ def _get_tool_events(
         view = event_serializer.session_entitlement_view(
             db,
             session_id,
-            entitled_issuers=_result_entitlements(db, deps, account.id),
+            entitled_issuers=_result_entitlements(db, deps, account.id, session_id=session_id),
             include_results=False,
         )
         params = _parse_query(url.query)
