@@ -253,8 +253,13 @@ function useRouteAccount(
   const [verdict, setVerdict] = useState<{ revision: number; account: Account | null } | null>(
     null,
   );
+  const verdictRef = useRef<typeof verdict>(null);
   const pending = useRef<AbortController | null>(null);
   if (!signedIn && !local && verdict !== null) setVerdict(null);
+  const updateVerdict = useCallback((next: typeof verdict) => {
+    verdictRef.current = next;
+    setVerdict(next);
+  }, []);
   const refreshAccount = useCallback(
     (fresh = false) => {
       if ((!signedIn && !local) || (pending.current && !fresh)) return Promise.resolve(undefined);
@@ -271,18 +276,18 @@ function useRouteAccount(
         .then((result) => {
           if (controller.signal.aborted || (!wasEnded && sessionEndedStore.snapshot())) return;
           if (result.kind === "unavailable") {
-            if (signedIn) {
-              acceptActor(null);
-              setVerdict({ revision, account: null });
-            } else {
-              setVerdict((previous) => previous ?? { revision, account: null });
+            // Only a verdict for this revision can survive a signed-in refresh failure.
+            const previous = verdictRef.current;
+            if (previous === null || (signedIn && previous.revision !== revision)) {
+              if (signedIn) acceptActor(null);
+              updateVerdict({ revision, account: null });
             }
             return { kind: result.kind, account: null };
           }
           const found = result.kind === "authenticated" ? result.account : null;
           const account = signedIn || found?.local ? found : null;
           acceptActor(account?.id ?? null);
-          setVerdict({ revision, account });
+          updateVerdict({ revision, account });
           if (account) sessionEndedStore.reset();
           return { kind: result.kind, account };
         })
@@ -290,14 +295,15 @@ function useRouteAccount(
           if (pending.current === controller) pending.current = null;
         });
     },
-    [acceptActor, signedIn, local, revision],
+    [acceptActor, signedIn, local, revision, updateVerdict],
   );
   useLayoutEffect(() => {
+    if (!signedIn && !local) verdictRef.current = null;
     return () => {
       pending.current?.abort();
       pending.current = null;
     };
-  }, [refreshAccount]);
+  }, [signedIn, local, refreshAccount]);
   useEffect(() => {
     void refreshAccount();
   }, [refreshAccount]);
