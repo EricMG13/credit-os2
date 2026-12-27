@@ -1,3 +1,4 @@
+import type { CohortComparisonPayload, JointComparisonPayload } from "../../iq/apiV2";
 import { postJson, request, RequestError } from "../api";
 
 const NOTES = "/connected/iq/notes";
@@ -8,6 +9,17 @@ type DraftContent = {
   text: string;
   mnpi_label: "public" | "private";
 };
+export type TypedResultAttachmentWire = {
+  resultId: string;
+  resultVersion: number;
+  kind: string;
+  stepId: string | null;
+  variant: "direct" | "joint";
+  structured: CohortComparisonPayload | JointComparisonPayload;
+  sourcePins: readonly Record<string, unknown>[];
+  claimBinding: Record<string, unknown>;
+};
+
 type NoteEntryWire = {
   id: number;
   author_id: number;
@@ -17,6 +29,8 @@ type NoteEntryWire = {
   verification_state: "unchecked";
   body: string;
   created_at: string;
+  typed_result?: TypedResultAttachmentWire | null;
+  typedResult?: TypedResultAttachmentWire | null;
 };
 
 export type Note = DraftContent & {
@@ -31,7 +45,24 @@ export type Note = DraftContent & {
   snapshot_revision_id: number | null;
   snapshot_html_sha256: string | null;
 };
-type DraftInput = DraftContent & { issuer_id: string; supersedes_id?: number };
+type DraftInput = DraftContent &
+  (
+    | { issuer_id: string; supersedes_id?: number }
+    | { issuer_id?: string | null; supersedes_id: number }
+  );
+
+function normalizeNote(note: Note): Note {
+  if (!note.entries?.some((entry) => entry.typed_result !== undefined)) return note;
+  return {
+    ...note,
+    entries: note.entries.map((entry) =>
+      entry.typed_result === undefined ? entry : { ...entry, typedResult: entry.typed_result },
+    ),
+  };
+}
+
+const requestNote = (path: string, init?: RequestInit) =>
+  request<Note>(path, init).then(normalizeNote);
 
 function fromEntryWire(entry: NoteEntryWire) {
   return {
@@ -43,6 +74,9 @@ function fromEntryWire(entry: NoteEntryWire) {
     verificationState: entry.verification_state,
     body: entry.body,
     createdAt: entry.created_at,
+    ...(entry.typed_result === undefined
+      ? {}
+      : { typed_result: entry.typed_result, typedResult: entry.typed_result }),
   };
 }
 
@@ -59,7 +93,7 @@ export type NoteOperationReceipt = {
 
 function fromNoteWire(note: Note) {
   return {
-    note,
+    note: normalizeNote(note),
     authorId: note.author_id,
     sessionId: note.session_id,
     entries: note.entries?.map(fromEntryWire) ?? [],
@@ -100,8 +134,10 @@ export type StartBoundNoteInput = {
 type KeepSource = {
   operationId: string;
   sourceSessionId: string;
-  sourceMessageId: number;
-  text: string;
+  sourceMessageId: number | null;
+  sourceResultId?: string;
+  sourceResultVersion?: number;
+  text?: string;
 };
 export type KeepNewInput = KeepSource;
 export type KeepExistingInput = KeepSource & { expectedRev: number };
@@ -122,6 +158,8 @@ async function keep(input: KeepSource, fields: object, noteId?: number) {
     operation_id: input.operationId,
     source_session_id: input.sourceSessionId,
     source_message_id: input.sourceMessageId,
+    source_result_id: input.sourceResultId,
+    source_result_version: input.sourceResultVersion,
     text: input.text,
     ...fields,
   };
@@ -154,14 +192,22 @@ export const notesApi = {
     request<{ notes: readonly Note[] }>(
       issuerId === undefined ? NOTES : `${NOTES}?issuer_id=${encodeURIComponent(issuerId)}`,
       { signal },
-    ),
-  get: (id: number, signal?: AbortSignal) => request<Note>(notePath(id), { signal }),
-  createDraft: (draft: DraftInput) => request<Note>(NOTES, postJson(draft)),
+    ).then(({ notes }) => ({ notes: notes.map(normalizeNote) })),
+  listOptional: async (signal?: AbortSignal) => {
+    const wire = await request<{ available?: boolean; notes?: readonly Note[] }>(
+      `${NOTES}?optional=1`,
+      { signal },
+    );
+    if (wire.available === false) return { available: false, notes: [] };
+    if (!Array.isArray(wire.notes)) throw new Error("The service did not return a notes list.");
+    return { available: true, notes: wire.notes.map(normalizeNote) };
+  },
+  get: (id: number, signal?: AbortSignal) => requestNote(notePath(id), { signal }),
+  createDraft: (draft: DraftInput) => requestNote(NOTES, postJson(draft)),
   saveDraft: (id: number, draft: DraftContent & { rev: number }) =>
-    request<Note>(notePath(id), { ...postJson(draft), method: "PATCH" }),
-  publish: (id: number, rev: number) => request<Note>(`${notePath(id)}/publish`, postJson({ rev })),
-  withdraw: (id: number, rev: number) =>
-    request<Note>(`${notePath(id)}/withdraw`, postJson({ rev })),
+    requestNote(notePath(id), { ...postJson(draft), method: "PATCH" }),
+  publish: (id: number, rev: number) => requestNote(`${notePath(id)}/publish`, postJson({ rev })),
+  withdraw: (id: number, rev: number) => requestNote(`${notePath(id)}/withdraw`, postJson({ rev })),
   startBoundNote: (input: StartBoundNoteInput) =>
     request<NoteOperationReceiptWire>(
       `${NOTES}/bound`,

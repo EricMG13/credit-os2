@@ -23,7 +23,24 @@ let actorId: number | null = null;
 let epoch = 0;
 const lanes = new Map<number, Promise<KeepItem | undefined>>();
 const latestRevByNote = new Map<number, number>();
-const completed = new Set<string>();
+const completed = new Map<string, { noteId: number; resultIds: readonly string[] }>();
+let invalidationEpoch = 0;
+const resultEpochs = new Map<string, number>();
+const noteEpochs = new Map<number, number>();
+type Revocation = {
+  sessionId: string;
+  resultId?: string | null;
+  messageId?: number | null;
+  noteId?: number | null;
+};
+const revocationListeners = new Set<(event: Revocation) => void>();
+
+export function subscribeRevocations(listener: (event: Revocation) => void) {
+  revocationListeners.add(listener);
+  return () => {
+    revocationListeners.delete(listener);
+  };
+}
 const listeners = new Set<() => void>();
 
 export function subscribe(listener: () => void) {
@@ -47,11 +64,50 @@ export function setKeepQueueActor(next: number | null) {
   lanes.clear();
   latestRevByNote.clear();
   completed.clear();
+  resultEpochs.clear();
+  noteEpochs.clear();
   publish([]);
 }
 
-const answerKey = ({ sourceSessionId, sourceMessageId, targetNoteId }: KeepRequest) =>
-  JSON.stringify([sourceSessionId, sourceMessageId, targetNoteId]);
+const answerKey = (request: KeepRequest) =>
+  JSON.stringify([
+    request.sourceSessionId,
+    request.sourceMessageId,
+    request.sourceResultId ?? null,
+    request.sourceResultVersion ?? null,
+    request.targetNoteId,
+  ]);
+
+export function clearKeepForNote(noteId: number) {
+  noteEpochs.set(noteId, ++invalidationEpoch);
+  lanes.delete(noteId);
+  latestRevByNote.delete(noteId);
+  for (const [key, receipt] of completed) {
+    if (receipt.noteId === noteId) completed.delete(key);
+  }
+  publish(
+    items.filter(
+      (item) =>
+        item.status === "refused" ||
+        (item.targetNoteId !== noteId &&
+          (item.status !== "completed" || item.receipt.note.id !== noteId)),
+    ),
+  );
+}
+
+export function clearKeepForResult(resultId: string) {
+  resultEpochs.set(resultId, ++invalidationEpoch);
+  const affectedNotes = new Set<number>();
+  for (const receipt of completed.values()) {
+    if (receipt.resultIds.includes(resultId)) affectedNotes.add(receipt.noteId);
+  }
+  for (const item of items) {
+    if (item.status === "refused" || item.sourceResultId !== resultId) continue;
+    if (item.targetNoteId !== null) affectedNotes.add(item.targetNoteId);
+  }
+  for (const noteId of affectedNotes) clearKeepForNote(noteId);
+  publish(items.filter((item) => item.status === "refused" || item.sourceResultId !== resultId));
+}
 
 function settledFailure(item: PendingKeep, failure: unknown): KeepItem {
   if (failure instanceof NoteRevisionConflict) {
@@ -81,8 +137,14 @@ function settledFailure(item: PendingKeep, failure: unknown): KeepItem {
   return { ...item, status: "failed" };
 }
 
-async function dispatch(item: PendingKeep, generation: number, retry: boolean) {
-  if (generation !== epoch) return;
+async function dispatch(
+  item: PendingKeep,
+  generation: number,
+  scheduledAt: number,
+  retry: boolean,
+) {
+  const current = () => generation === epoch && items.includes(item);
+  if (!current()) return;
   const sent =
     item.targetNoteId !== null && !retry
       ? {
@@ -96,15 +158,39 @@ async function dispatch(item: PendingKeep, generation: number, retry: boolean) {
       sent.targetNoteId === null
         ? await notesApi.keepToNewNote(sent)
         : await notesApi.keepToExistingNote(sent.targetNoteId, sent);
-    if (generation !== epoch) return;
+    if (!current()) return;
+    const resultIds = receipt.entries.flatMap(({ typedResult }) =>
+      typedResult ? [typedResult.resultId] : [],
+    );
+    if (sent.sourceResultId) resultIds.push(sent.sourceResultId);
+    if (
+      (noteEpochs.get(receipt.note.id) ?? 0) > scheduledAt ||
+      resultIds.some((id) => (resultEpochs.get(id) ?? 0) > scheduledAt)
+    ) {
+      publish(items.filter((candidate) => candidate !== item));
+      return;
+    }
     if (sent.targetNoteId !== null) {
       const target = sent.targetNoteId;
       latestRevByNote.set(target, Math.max(latestRevByNote.get(target) ?? 0, receipt.note.rev));
     }
-    completed.add(answerKey(sent));
+    completed.set(answerKey(sent), { noteId: receipt.note.id, resultIds });
     result = { ...sent, status: "completed", receipt };
   } catch (failure) {
     if (generation !== epoch) return;
+    if (failure instanceof RequestError && failure.status === 404) {
+      const refusal = settledFailure(sent, failure);
+      if (current()) publish(items.map((candidate) => (candidate === item ? refusal : candidate)));
+      for (const listener of revocationListeners)
+        listener({
+          sessionId: sent.sourceSessionId,
+          resultId: sent.sourceResultId,
+          messageId: sent.sourceMessageId,
+          noteId: sent.targetNoteId,
+        });
+      return refusal;
+    }
+    if (!current()) return;
     result = settledFailure(sent, failure);
   }
   publish(items.map((current) => (current === item ? result : current)));
@@ -113,12 +199,13 @@ async function dispatch(item: PendingKeep, generation: number, retry: boolean) {
 
 function schedule(item: PendingKeep, retry = false) {
   const generation = epoch;
+  const scheduledAt = invalidationEpoch;
   const target = item.targetNoteId;
-  if (target === null) return dispatch(item, generation, retry);
+  if (target === null) return dispatch(item, generation, scheduledAt, retry);
   const previous = lanes.get(target);
   const next = previous
-    ? previous.then(() => dispatch(item, generation, retry))
-    : dispatch(item, generation, retry);
+    ? previous.then(() => dispatch(item, generation, scheduledAt, retry))
+    : dispatch(item, generation, scheduledAt, retry);
   lanes.set(target, next);
   void next.then(() => {
     if (lanes.get(target) === next) lanes.delete(target);
