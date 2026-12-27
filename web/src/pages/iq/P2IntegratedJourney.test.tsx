@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { expect, it, vi } from "vitest";
 import type { QueueStateReply, TypedResultEnvelope } from "./api";
 import type { ChainReply, SkillItem, VerifiedMethodItem } from "./apiV2";
+import { applySavedSession, EMPTY_RESULTS } from "./eventReducer";
 import { IqChat } from "./IqChat";
 import * as H from "./iqTestHelpers";
 import type { WorkspaceFlagsReply } from "./selectionTypes";
@@ -524,8 +525,8 @@ it.each([
 );
 
 function compactViewport() {
-  vi.stubGlobal("matchMedia", () => ({
-    matches: false,
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: 1024 >= Number(/min-width: (\d+)px/u.exec(query)?.[1] ?? Infinity),
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
@@ -611,12 +612,17 @@ it("FE-M1 shows each aggregate Grill scope and removes all of them after revocat
 
 it("FE-M2 keeps compact picks and attached files from opening the Inspector", async () => {
   compactViewport();
-  H.mockFetch((input) => {
+  const attached = { id: 1, name: "Terms.pdf", mark: "public", state: "ready" };
+  const upload = vi.fn<(init?: RequestInit) => Promise<Response>>(() =>
+    H.jsonReply({ ...attached, rev: 2 }, 201),
+  );
+  H.mockFetch((input, init) => {
     const path = H.urlOf(input);
     if (path === base)
       return H.jsonReply(
-        H.makeSession({ files: [{ id: 1, name: "Terms.pdf", mark: "public", state: "ready" }] }),
+        upload.mock.calls.length ? H.makeSession({ rev: 2, files: [attached] }) : H.makeSession(),
       );
+    if (path === base + "/files") return upload(init);
     if (path.startsWith("/connected/iq/skills?")) return H.jsonReply({ skills: [covenants] });
     if (path.startsWith("/connected/iq/topics?"))
       return H.jsonReply({
@@ -636,6 +642,21 @@ it("FE-M2 keeps compact picks and attached files from opening the Inspector", as
   fireEvent.click(await screen.findByRole("option", { name: /Alder Foods/ }));
   expect(button("Inspector")).toHaveAttribute("aria-expanded", "false");
   expect(field.closest("[inert]")).toBeNull();
+
+  await press("Attach file");
+  const file = new File(["Terms"], attached.name, { type: "application/pdf" });
+  fireEvent.change(screen.getByLabelText("Attach file"), { target: { files: [file] } });
+  fireEvent.click(screen.getByRole("radio", { name: "Public file" }));
+  await press("Attach");
+  expect(upload).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ method: "POST", body: file }),
+  );
+  await waitFor(() => {
+    expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
+  });
+  expect(button("Inspector")).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("textbox", { name: "Question" }).closest("[inert]")).toBeNull();
+  expect(button("Send")).toBeEnabled();
 });
 
 it("FE-M2 focuses an automatic compact warning and returns focus on Escape", async () => {
@@ -711,6 +732,84 @@ it("FE-M3 immediately gates withheld messages and sessions while events are pend
   expect((await row("Active chat")).queryByRole("button", { name: "Rename chat" })).toBeNull();
   expect((await row("Unavailable")).getByRole("button", { name: "Rename chat" })).toBeEnabled();
   expect(screen.getAllByRole("button", { name: "Rename chat" })).toHaveLength(1);
+});
+
+it("FE-M3 establishes an entitlement boundary from the session flag alone", () => {
+  const snapshot = H.makeSession({ withheld: true });
+  const guarded = applySavedSession(EMPTY_RESULTS, snapshot, {
+    requestEpoch: 0,
+    authoritative: false,
+  });
+  expect(guarded.entitlementEpoch).toBe(1);
+  expect(guarded.withheldSessionIds.has(snapshot.id)).toBe(true);
+  expect(
+    applySavedSession(guarded, H.makeSession(), { requestEpoch: 0, authoritative: true }),
+  ).toBe(guarded);
+});
+
+it("FE-M3 ignores an authorized GET started before an untyped conflict and restores literal text", async () => {
+  const poll = H.makeDeferred();
+  const conflict = H.makeDeferred();
+  const delayed = H.makeDeferred();
+  const fresh = H.makeDeferred();
+  const restricted = H.makeMessage({ body: "Restricted issuer answer." });
+  const literal = H.makeMessage({ id: 3, seq: 2, body: "Unavailable" });
+  const authorized = H.makeSession({ rev: 2, lastSeq: 2, messages: [restricted, literal] });
+  const redacted = H.makeSession({
+    ...authorized,
+    messages: authorized.messages.map((message) => ({
+      ...message,
+      body: "Unavailable",
+      withheld: true,
+    })),
+  });
+  const loads = [H.jsonReply({ ...authorized, rev: 1 }), delayed.promise, fresh.promise];
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === base) return loads.shift() ?? H.pendingResponse();
+    if (path === base + "/messages") return conflict.promise;
+    if (path.startsWith(base + "/events?after=2&")) return poll.promise;
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} />);
+  const transcript = within(await screen.findByRole("list", { name: "Messages" }));
+  const answer = await transcript.findByText(restricted.body);
+  expect(
+    within(requireElement(answer.closest("article"))).getByRole("button", { name: "Copy" }),
+  ).toBeEnabled();
+
+  H.sendChatPrompt("Check the next filing.");
+  await waitFor(() => {
+    expect(bodies(base + "/messages")).toHaveLength(1);
+  });
+  poll.resolve(
+    H.eventBatchReply([{ seq: 3, messageId: 3, kind: "state", body: '{"state":"complete"}' }], 3),
+  );
+  await waitFor(() => {
+    expect(loads).toHaveLength(1);
+  });
+  conflict.resolve(H.jsonReply({ error: "revision_conflict", current: redacted }, 409));
+  await waitFor(() => {
+    expect(transcript.queryByText(restricted.body)).toBeNull();
+    expect(transcript.queryByRole("button", { name: "Copy" })).toBeNull();
+  });
+
+  await act(async () => {
+    delayed.resolve(H.jsonReply(authorized));
+    await delayed.promise;
+  });
+  expect(transcript.queryByText(restricted.body)).toBeNull();
+  expect(transcript.queryByRole("button", { name: "Copy" })).toBeNull();
+
+  await waitFor(() => {
+    expect(loads).toHaveLength(0);
+  });
+  fresh.resolve(H.jsonReply(authorized));
+  const restored = within(
+    requireElement((await transcript.findByText(literal.body)).closest("article")),
+  );
+  expect(restored.getByRole("button", { name: "Copy" })).toBeEnabled();
+  expect(restored.queryByText("Access to an underlying source was removed.")).toBeNull();
 });
 
 it("FE-M4 removes clean-chat confirmation once the session gains desk history", async () => {

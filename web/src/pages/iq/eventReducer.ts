@@ -171,9 +171,15 @@ export function applySavedSession(
     ...(session.pendingResults ?? []).map((result) => canonicalResult(result)),
   ];
   const withheldResultIds = records.flatMap((r) => (r?.available === false ? [r.resultId] : []));
-  const guarded = withheldResultIds.length
-    ? applyWithholdingSignal(state, { sessionId: session.id, withheldResultIds })
-    : state;
+  const flaggedMessageIds = messages.flatMap((m) => (m.withheld === true ? [m.id] : []));
+  const guarded =
+    session.withheld || withheldResultIds.length || flaggedMessageIds.length
+      ? applyWithholdingSignal(state, {
+          sessionId: session.id,
+          withheldResultIds,
+          withheldMessageIds: flaggedMessageIds,
+        })
+      : state;
   const reconciled = authoritative && requestEpoch === guarded.entitlementEpoch;
   const next = records.reduce(
     (s, result) =>
@@ -185,7 +191,11 @@ export function applySavedSession(
   if (!reconciled) return next;
   const withheldMessageIds = new Set(next.withheldMessageIds);
   for (const m of messages)
-    if (m.body !== UNAVAILABLE && messageResults(m).every((r) => r.available))
+    if (
+      !m.withheld &&
+      m.typedResult?.available !== false &&
+      messageResults(m).every((r) => r.available)
+    )
       withheldMessageIds.delete(m.id);
   const unscopedWithholding = next.unscopedWithholding && !clearUnscoped;
   const withheld = next.withheldIds.size > 0 || withheldMessageIds.size > 0 || unscopedWithholding;
@@ -300,6 +310,8 @@ export function redactCachedSession(session: SessionTranscriptReply, state: Type
       return {
         ...m,
         body: UNAVAILABLE,
+        // Analyst prompts can also be hidden by association with the following step.
+        ...(m.role === "assistant" || state.withheldMessageIds.has(m.id) ? { withheld: true } : {}),
         cites: [],
         pins: [],
         skillTopicId: null,

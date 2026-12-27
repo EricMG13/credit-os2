@@ -3091,7 +3091,7 @@ export function IqChat({
         setJustCreatedId(id);
         navigate(`/iq/s/${encodeURIComponent(id)}`);
       }
-      selectInspector("context");
+      if (wideRail) selectInspector("context");
     },
     onClose: () => {
       ensured.current = null;
