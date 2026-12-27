@@ -3039,12 +3039,12 @@ def run_basis(folder: Path) -> dict[str, object]:
         sources = _workflow_sources(workflow)
         if isinstance(sources, str):
             _LOG.warning("credit snapshot: run basis unverified (%s)", sources)
-            return {"contextUnverified": True}
+            raise li.Refused(sources)
         if sources.get("context") is None and completion.get("workflow_sha256") is None:
             return {}  # An earlier run that pins no context is not a new issue.
         if completion.get("workflow_sha256") != li.sha256(raw):
             _LOG.warning("credit snapshot: run basis unverified (workflow hash mismatch)")
-            return {"contextUnverified": True}
+            raise li.Refused("workflow hash mismatch")
         context = _context(folder, sources, identity)
     except (OSError, li.Refused, ValueError, RecursionError) as error:
         _LOG.warning("credit snapshot: run basis unverified (%s)", type(error).__name__)
