@@ -7,6 +7,10 @@ export type Account = {
   local?: boolean;
   capabilities?: { iq_access?: boolean };
 };
+export type AccountReadResult =
+  | { kind: "authenticated"; account: Account }
+  | { kind: "unauthenticated" }
+  | { kind: "unavailable" };
 
 export function hasIqAccess(account: Account | null, mode: AdminAccess): boolean {
   return (
@@ -61,8 +65,19 @@ export function profileName(profile: ProfileType) {
   return "Admin";
 }
 
-export async function readAccount(signal?: AbortSignal): Promise<Account | null> {
+export async function readAccountState(signal?: AbortSignal): Promise<AccountReadResult> {
   const response = await fetch("/auth/me", { cache: "no-store", signal });
-  if (!response.ok) return null;
-  return accountFrom(await response.json());
+  if (response.status === 401 || response.status === 403) return { kind: "unauthenticated" };
+  if (!response.ok) return { kind: "unavailable" };
+  try {
+    const account = accountFrom(await response.json());
+    return account ? { kind: "authenticated", account } : { kind: "unauthenticated" };
+  } catch {
+    return { kind: "unavailable" };
+  }
+}
+
+export async function readAccount(signal?: AbortSignal): Promise<Account | null> {
+  const result = await readAccountState(signal);
+  return result.kind === "authenticated" ? result.account : null;
 }

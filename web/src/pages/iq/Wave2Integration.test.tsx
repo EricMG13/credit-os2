@@ -17,7 +17,7 @@ import {
   TEST_SID,
   urlOf,
 } from "./iqTestHelpers";
-import { resetKeepQueueForTests, setKeepQueueActor } from "./modes/keepQueue";
+import { getItems, resetKeepQueueForTests, setKeepQueueActor } from "./modes/keepQueue";
 import type { WorkspaceFlagsReply } from "./selectionTypes";
 
 installIqTestCleanup();
@@ -198,7 +198,53 @@ test("preserves unsaved draft edits through delayed and same-account profile che
   }
 });
 
-test.each(["focus", "draft jump"])(
+test.each([
+  { signIn: false, trigger: "focus" },
+  { signIn: true, trigger: "focus" },
+  { signIn: true, trigger: "draft jump" },
+])(
+  "preserves unsaved edits on a profile 503 ($trigger, sign-in $signIn)",
+  async ({ signIn, trigger }) => {
+    await ResearchRoute.ask();
+    setNoteUrl(5);
+    let status = 200;
+    mockFetch((url) => {
+      const path = urlOf(url);
+      if (path === "/auth/me")
+        return status === 200 ? accountReply(3, !signIn) : jsonReply({}, status);
+      if (path === "/connected/activity") return jsonReply({ runs: [] });
+      if (path === "/connected/reports") return jsonReply({ reports: [] });
+      if (path === "/connected/notifications") return jsonReply({ notifications: [] });
+      if (path.endsWith("/workspace-flags"))
+        return jsonReply({ ...flags, iqNoteWritesEnabled: true });
+      if (path === NOTES) return jsonReply({ notes: [draft(6)] });
+      if (path === `${NOTES}/5`) return jsonReply(draft(5));
+      return jsonReply(empty);
+    });
+    const read = vi.mocked(fetch);
+    const authCalls = () => read.mock.calls.filter(([url]) => urlOf(url) === "/auth/me").length;
+    await mount(<ConnectedApp path="/iq" mode="live" signIn={signIn} />);
+    const editor = await screen.findByRole("textbox", { name: "Note text" });
+    const unsaved = "Only unsaved working text";
+    await flush(() => fireEvent.change(editor, { target: { value: unsaved } }));
+    if (trigger === "draft jump") {
+      await click(button("Search, open command palette"));
+      const nextDraft = await screen.findByRole("option", { name: /Draft 6/ });
+      status = 503;
+      const before = authCalls();
+      await click(nextDraft);
+      expect(authCalls()).toBeGreaterThanOrEqual(before + 1);
+    } else {
+      const before = authCalls();
+      for (status of [503, 200]) await flush(() => window.dispatchEvent(new Event("focus")));
+      expect(authCalls()).toBeGreaterThanOrEqual(before + 2);
+    }
+    expect(`${location.pathname}${location.search}`).toBe(noteUrl(5));
+    expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue(unsaved);
+  },
+);
+
+test.each(["focus", "draft jump", "401 focus"])(
   "purges the previous account’s Keep recovery on %s",
   async (trigger) => {
     await ResearchRoute.ask();
@@ -208,6 +254,7 @@ test.each(["focus", "draft jump"])(
     let actor = 3;
     mockFetch((url) => {
       const path = urlOf(url);
+      if (path === "/auth/me" && actor === 0) return jsonReply({}, 401);
       if (path === "/auth/me")
         return actor === 4
           ? nextProfile.promise.then((reply) => reply.clone())
@@ -241,14 +288,16 @@ test.each(["focus", "draft jump"])(
       within(screen.getByRole("region", { name: "Keep to note" })).getByText(answer),
     ).toBeVisible();
 
-    actor = 4;
-    if (trigger === "focus") {
+    actor = trigger === "401 focus" ? 0 : 4;
+    if (trigger !== "draft jump") {
       await flush(() => {
         window.dispatchEvent(new Event("focus"));
         nextProfile.resolve(accountReply(4));
       });
       expect(screen.queryByText(answer)).toBeNull();
+      if (actor === 0) expect(getItems()).toEqual([]);
     }
+    if (actor === 0) return;
     await click(button("Search, open command palette"));
     await click(await screen.findByRole("option", { name: /Draft 6/ }));
     if (trigger === "draft jump") {

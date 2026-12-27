@@ -24,7 +24,7 @@ import { PageNotFound, SessionExpiredRecovery } from "../../clean-sheet/Recovery
 import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
-import { hasIqAccess, readAccount } from "./account";
+import { hasIqAccess, readAccountState } from "./account";
 import type { Account, AdminAccess } from "./account";
 import { useGlobalPaletteItems } from "./paletteBridge";
 import {
@@ -262,24 +262,26 @@ function useRouteAccount(
       const controller = new AbortController();
       pending.current = controller;
       const wasEnded = sessionEndedStore.snapshot();
-      return readAccount(controller.signal)
-        .then(
-          (found) => {
-            if (controller.signal.aborted || (!wasEnded && sessionEndedStore.snapshot())) return;
-            const account = signedIn || found?.local ? found : null;
-            acceptActor(account?.id ?? null);
-            setVerdict({ revision, account });
-            if (account) sessionEndedStore.reset();
-            return account;
-          },
-          (error: unknown) => {
-            if (controller.signal.aborted) return;
+      return readAccountState(controller.signal)
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted)
             console.warn("Could not verify the profile for protected navigation", error);
-            setVerdict((previous) =>
-              previous?.revision === revision ? previous : { revision, account: null },
-            );
-          },
-        )
+          return { kind: "unavailable" } as const;
+        })
+        .then((result) => {
+          if (controller.signal.aborted || (!wasEnded && sessionEndedStore.snapshot())) return;
+          if (result.kind === "unavailable") {
+            // Keep the previous revision so a cache restore still needs verification.
+            setVerdict((previous) => previous ?? { revision, account: null });
+            return { kind: result.kind, account: null };
+          }
+          const found = result.kind === "authenticated" ? result.account : null;
+          const account = signedIn || found?.local ? found : null;
+          acceptActor(account?.id ?? null);
+          setVerdict({ revision, account });
+          if (account) sessionEndedStore.reset();
+          return { kind: result.kind, account };
+        })
         .finally(() => {
           if (pending.current === controller) pending.current = null;
         });
@@ -403,8 +405,8 @@ export function ConnectedApp({
   const goToDraft = navigate === assign ? navigateInApp : navigate;
   const navigateVerifiedDraft = useCallback(
     (nextPath: string) => {
-      void refreshAccount(true).then((account) => {
-        if (account) goToDraft(nextPath);
+      void refreshAccount(true).then((result) => {
+        if (result?.kind === "authenticated" && result.account) goToDraft(nextPath);
       });
     },
     [goToDraft, refreshAccount],
