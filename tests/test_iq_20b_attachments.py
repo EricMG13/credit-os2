@@ -205,3 +205,97 @@ assert result.pages[1].status == 'unreadable'
 assert not any(name.split('.')[0] == 'pypdf' for name in sys.modules)
 """
     subprocess.run([sys.executable, "-c", script, str(path)], check=True, timeout=40)
+
+
+@pytest.mark.parametrize("title", ["Loans", "Loans (2)", "Desk Copy"])
+@pytest.mark.parametrize("complete_headers", [True, False])
+def test_strict_rv_checks_all_desk_headers_and_cross_sheet_caches(
+    tmp_path, title, complete_headers
+):
+    first = "Peer\t  3Y  DM" if complete_headers else "Peer Level"
+    build(
+        tmp_path,
+        titles=(title, "Summary"),
+        cells=(
+            {
+                "B5": "Borrower",
+                "B6": "Allowed Loan",
+                "C5": first,
+                "D5": "Peer Basis",
+                "E5": "DM vs Peer",
+                "F5": "RV Signal",
+                "C6": 402.61,
+            },
+            {
+                "A1": f"='{title}'!$C$6",
+                "A2": "=A1",
+                "A3": "Safe summary",
+                "A4": 10,
+                "A5": f"=SUM('{title}'!C6:B5)",
+            },
+        ),
+        comments=[("I", "A1", "Cached desk formula comment")],
+    )
+    path = tmp_path / "rv_v4_min.xlsx"
+    _patch(
+        path,
+        {
+            2: {
+                "A1": Formula(f"'{title}'!$C$6", 402.61),
+                "A2": Formula("A1", 402.61),
+                "A5": Formula(f"SUM('{title}'!C6:B5)", 402.61),
+            }
+        },
+    )
+    text = files.extract_workbook_text(path.read_bytes())
+    assert "402.61" not in text
+    if complete_headers:
+        assert "Allowed Loan" in text and "Safe summary" in text
+        assert "Cached desk formula comment" not in text and CACHE_NOTE not in text
+    else:
+        assert text == WITHHELD
+
+
+def test_iq_pdf_attachment_loads_parser_in_child(tmp_path, three_page_pdf):
+    path = tmp_path / "attachment.pdf"
+    path.write_bytes(three_page_pdf)
+    # deploy_vii/preparation.py:29 imports pypdf at module scope outside P2-W2.
+    # Check the actual IQ dispatch starts the isolated worker and adds no parent imports.
+    script = r"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+from react_frontend import iq_tools
+
+child = '''
+import os
+import sys
+from deploy_workflow.research import pdf_extract
+assert os.getpid() != int(sys.argv[1])
+assert 'pypdf' not in sys.modules
+status = pdf_extract._worker_main(sys.argv[2:])
+assert 'pypdf' in sys.modules
+raise SystemExit(status)
+'''
+run = subprocess.run
+launched = []
+
+def observe(argv, **kwargs):
+    assert argv[:3] == [sys.executable, '-m', 'deploy_workflow.research.pdf_extract']
+    assert '--preserve-pages' in argv
+    result = run([argv[0], '-c', child, str(os.getpid()), *argv[3:]], **kwargs)
+    launched.append(result.returncode)
+    return result
+
+def parser_modules():
+    return {name for name in sys.modules if name.partition('.')[0] == 'pypdf'}
+
+before = parser_modules()
+subprocess.run = observe
+text = iq_tools._extract_attached_text('.pdf', Path(sys.argv[1]).read_bytes())
+assert launched == [0]
+assert '[Page 1]\nLeverage 4.2x' in text and 'Page 2: unreadable' in text
+assert parser_modules() == before
+"""
+    subprocess.run([sys.executable, "-c", script, str(path)], check=True, timeout=40)

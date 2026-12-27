@@ -2,6 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from threading import Event
 from unittest.mock import Mock
 
@@ -10,7 +11,9 @@ from test_iq_20a_readiness import _attach, _update_run
 from test_iq_chat_v2_http import NOW, P, _j, _new, _poll, _receipts
 
 from deploy_workflow.credit_os import library_store
-from deploy_workflow.iq import chat, chat_store, typed_results, workbench_schema
+from deploy_workflow.iq import chains, chat, chat_store, typed_results, workbench_schema
+from deploy_workflow.signal import issuers as signal_issuers
+from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
@@ -71,14 +74,6 @@ def _results(case, path):
     return rows + detail.get("pendingResults", [])
 
 
-def _joint(case, path, chain):
-    rows = _results(case, path)
-    with chat_store.ChatStore(case.folder).write() as db:
-        return typed_results.record_pending_joint_dependency(
-            db, path.split("/")[-1], chain["id"], [row["resultId"] for row in rows[3:]], now=NOW
-        )
-
-
 def _notices(case, path, after):
     batch = _j(case, f"GET {path}/events?after={after}")
     return [
@@ -94,18 +89,19 @@ def test_shared_run_drift_commits_before_refusal_and_recovers_only_b(service):
     _update_run(case, "B1", digest, terms_version="DOC-X1")
     main, shared, outside = (_path(case) for _ in range(3))
     chain = _finish(case, main, _start(case, main, [A, B, C]), 6)
-    original = _results(case, main)
+    *original, pending = _results(case, main)
     assert [row["sourcePins"][0]["issuerKey"] for row in original] == [A, B, C, A, B, C]
     assert all(len(row["sourcePins"]) == 1 for row in original)
-    joint = _joint(case, main, chain)
-    pending = _results(case, main)[-1]
-    assert (pending["resultId"], pending["messageId"], pending["stepId"]) == (joint, None, "W-J")
+    assert (pending["messageId"], pending["stepId"], pending["payload"]) == (
+        None,
+        "W-J",
+        {"state": "pending"},
+    )
     assert _notices(case, main, 0)[-1][1] == pending
     _finish(case, shared, _start(case, shared, [B]), 1)
     _finish(case, outside, _start(case, outside, [OTHER]), 1)
     cursor = _j(case, f"GET {main}")["lastSeq"]
-    affected = {original[1]["resultId"], original[4]["resultId"], joint}
-    sid = main.split("/")[-1]
+    affected = {original[1]["resultId"], original[4]["resultId"], pending["resultId"]}
     for version, terms in ((2, "DOC-X2"), (3, "DOC-X3")):
         _update_run(case, "B1", digest, terms_version=terms)
         assert _continue(case, main, chain, status=409)["error"] == "readiness_stale"
@@ -134,7 +130,7 @@ def test_shared_run_drift_commits_before_refusal_and_recovers_only_b(service):
             "WHERE depends_on_key = ? AND review_state = 'needs_review'",
             ("run:id:iss-b:B1",),
         ).fetchone()[0]
-        key = f"fresh_decision:{sid}:{B}:{fp}"
+        key = f"fresh_decision:{main.rsplit('/', 1)[1]}:{B}:{fp}"
         assert len(fp) == 64
         assert db.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone() is None
     _j(
@@ -153,6 +149,11 @@ def test_shared_run_drift_commits_before_refusal_and_recovers_only_b(service):
     with store.read() as db:
         assert db.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone() is not None
     remaining = {row["resultId"]: row for row in _results(case, main)}
+    advanced = [row for _, row in _notices(case, main, cursor) if row["resultId"] in affected]
+    assert len(advanced) == 3
+    assert all(
+        row["resultVersion"] == 4 and row["reviewState"] == "needs_review" for row in advanced
+    )
     assert all(not remaining[rid]["requiresFreshDecision"] for rid in affected)
     assert all(
         remaining[row["resultId"]] == row for row in original if row["resultId"] not in affected
@@ -175,9 +176,9 @@ def test_session_file_drift_does_not_reach_another_session(service):
 def test_parent_only_source_reaches_second_step_and_pending_joint(service):
     case = service
     path = _path(case)
-    chain = _finish(case, path, _start(case, path, [A, B, C]), 6)
+    _finish(case, path, _start(case, path, [A, B, C]), 6)
     b1, b2 = (row["resultId"] for row in _results(case, path)[1:5:3])
-    joint = _joint(case, path, chain)
+    joint = _results(case, path)[-1]["resultId"]
     with chat_store.ChatStore(case.folder).write() as db:
         db.execute(
             "UPDATE result_source_edges SET depends_on_kind = 'document', depends_on_key = ? "
@@ -244,6 +245,14 @@ def test_revocation_erases_whole_result_on_immediate_waited_and_saved_reads(
     assistant = _results(case, path)[0]["messageId"]
     store = chat_store.ChatStore(case.folder)
     with store.write() as db:
+        sibling = typed_results.record_result(
+            db,
+            typed_results.ResultInput(
+                sid, "analysis", {"body": ANSWER}, [{"issuerKey": A}], assistant, chain["id"]
+            ),
+            edges=[],
+            now=NOW,
+        )
         rid = typed_results.record_result(
             db,
             typed_results.ResultInput(
@@ -265,9 +274,19 @@ def test_revocation_erases_whole_result_on_immediate_waited_and_saved_reads(
     events_url = f"GET {path}/events?after={cursor}"
     waited = _revoke_during_poll(case, path, events_url, tmp_path, monkeypatch)
     for batch in (waited, _j(case, events_url), _j(case, f"{events_url}&wait=5")):
-        assert batch["refreshRequired"] and rid in batch["withheldResultIds"]
+        assert batch["refreshRequired"] and {rid, sibling} <= set(batch["withheldResultIds"])
         assert (batch["events"], batch["lastSeq"]) == ([], cursor)
     history = _j(case, f"GET {path}/events?after=0")
+    sibling_records = [row for _, row in _notices(case, path, 0) if row["resultId"] == sibling]
+    assert sibling_records == [
+        {
+            "schemaVersion": 1,
+            "resultId": sibling,
+            "resultVersion": 1,
+            "available": False,
+            "status": "unavailable",
+        }
+    ]
     deltas = [ev["body"] for ev in history["events"] if ev["kind"] == "delta"]
     assert deltas and all(body == "" for body in deltas)
     entries = {item["id"]: item for item in _j(case, "GET /sessions")["sessions"]}
@@ -387,3 +406,184 @@ def test_typed_results_share_live_and_saved_projection(v2_service):
         event = next(event for event in events if event["kind"] == "typed_result")
         assert event["replayed"] is replayed
         assert json.loads(event["body"]) == saved
+
+
+def _set_authority(case, tmp_path, monkeypatch, *keys):
+    path = tmp_path / "authority.json"
+    path.write_text(
+        json.dumps(
+            {
+                "authority_revision": "test",
+                "restore_generation": 0,
+                "dated_at": "2020-01-01T00:00:00Z",
+                "revoked_grants": [
+                    {"actor_id": case.sessions["admin"][0].id, "issuer_id": key} for key in keys
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(AUTHORITY_ENV, str(path))
+
+
+def test_idle_replacement_marks_completed_step_before_dispatch(service):
+    case = service
+    path = _path(case)
+    digest = "b" * 64
+    _update_run(case, "B1", digest, terms_version="DOC-X1")
+    original = _finish(case, path, _start(case, path, [B]), 1)
+    before = _j(case, f"GET {path}")["lastSeq"]
+    _update_run(case, "B1", digest, terms_version="DOC-X2")
+    replacement = _start(case, path, [B])
+    assert original["id"] != replacement["id"]
+    result = _results(case, path)[0]
+    assert result["reviewState"] == "needs_review" and result["resultVersion"] == 2
+    assert _notices(case, path, before)[0][1] == result
+    assert _continue(case, path, replacement, status=409)["error"] == "view_first_required"
+
+
+def test_fresh_decision_is_required_for_unobserved_version_and_unbound_chain(service):
+    case = service
+    path = _path(case)
+    digest = "b" * 64
+    _update_run(case, "B1", digest, terms_version="DOC-X1")
+    old = _finish(case, path, _start(case, path, [B], ["earnings-quality"]), 1)
+    _update_run(case, "B1", digest, terms_version="DOC-X2")
+    assert _continue(case, path, old, status=409)["error"] == "readiness_stale"
+    _update_run(case, "B1", digest, terms_version="DOC-X3")
+    bound = _start(case, path, [B], ["earnings-quality"])
+    unbound = _j(
+        case,
+        f"POST {path}/chains",
+        {
+            "skills": ["set-up-issuer"],
+            "topics": [B],
+            "mode": "auto",
+        },
+        201,
+    )
+    for chain in (bound, unbound):
+        assert _continue(case, path, chain, status=409)["error"] == "view_first_required"
+    assert len(_j(case, f"GET {path}")["messages"]) == 2
+    recovery = _finish(case, path, bound, 1)
+    old_result, fresh_result = _results(case, path)
+    assert recovery["state"] == "ready"
+    assert old_result["reviewState"] == "needs_review" and not old_result["requiresFreshDecision"]
+    assert fresh_result["reviewState"] == "current" and not fresh_result["requiresFreshDecision"]
+
+
+def test_budget_refusal_keeps_fingerprint_decision_pending(service):
+    case = service
+    path = _path(case)
+    digest = "b" * 64
+    _update_run(case, "B1", digest, terms_version="DOC-X1")
+    old = _finish(case, path, _start(case, path, [B], ["earnings-quality"]), 1)
+    _update_run(case, "B1", digest, terms_version="DOC-X2")
+    assert _continue(case, path, old, status=409)["error"] == "readiness_stale"
+    recovery = _start(case, path, [B], ["earnings-quality"])
+    result = _results(case, path)[0]
+    aid = case.sessions["admin"][0].id
+    deps = case.server.RequestHandlerClass._routes.iq_chat
+    with deps.store.write() as db:
+        model = chat.session(db, path.rsplit("/", 1)[1]).model
+        limit = deps.spend.hold_amount(db, model)
+        deps.spend.set_budget(db, aid, limit, model, actor_id=aid, now=deps.clock())
+    response = _continue(case, path, recovery, body={"viewFirst": DECISION}, status=402)
+    assert _results(case, path) == [result]
+    assert result["requiresFreshDecision"]
+    assert _continue(case, path, response["chain"], status=409)["error"] == "view_first_required"
+
+
+@pytest.mark.parametrize("parent_only", [True, False])
+def test_finishing_step_records_transitions_after_dispatch(service, monkeypatch, parent_only):
+    case = service
+    path = _path(case)
+    original = _finish(case, path, _start(case, path, [B]), 1)
+    mid1 = original["steps"][0]["messageId"]
+    deps = case.server.RequestHandlerClass._routes.iq_chat
+    dispatch = Mock()
+    monkeypatch.setattr(deps.runner, "start", dispatch)
+    sent = _continue(case, path, original, body={"viewFirst": DECISION})
+    mid2 = sent["messageId"]
+    dispatch.assert_called_once_with(path.rsplit("/", 1)[1], mid2)
+    with deps.store.write() as db:
+        if parent_only:
+            source_key = "document:parent-evidence"
+            db.execute(
+                "UPDATE result_source_edges SET depends_on_kind='document', depends_on_key=? "
+                "WHERE depends_on_kind='run' AND result_id IN "
+                "(SELECT id FROM typed_results WHERE message_id=?)",
+                (source_key, mid1),
+            )
+        else:
+            source_key = "run:id:iss-b:B1"
+        typed_results.propagate_source_change(
+            db,
+            source_kind="document" if parent_only else "run",
+            source_key=source_key,
+            new_version="observed-version",
+            now=NOW,
+        )
+        db.execute("UPDATE messages SET body=?, state='complete' WHERE id=?", (ANSWER, mid2))
+        assert chains.on_step_finished(db, mid2, "complete", now=NOW).state == "ready"
+        state = db.execute(
+            "SELECT review_reason FROM typed_results WHERE message_id=?", (mid2,)
+        ).fetchone()
+        assert state["review_reason"] == "Source or upstream step changed during execution."
+        if parent_only:
+            parent = db.execute(
+                "SELECT pinned_version, observed_version FROM result_source_edges "
+                "WHERE depends_on_kind='result' AND result_id IN "
+                "(SELECT id FROM typed_results WHERE message_id=?)",
+                (mid2,),
+            ).fetchone()
+            assert tuple(parent) == ("1", "2")
+    late = _results(case, path)[-1]
+    assert late["reviewState"] == "needs_review" and late["requiresFreshDecision"]
+    assert late["resultVersion"] == 1 and late["payload"] == {"body": ANSWER}
+    assert _notices(case, path, 0)[-1][1] == late
+
+
+def test_revocation_withholds_partial_step_and_draft(service, tmp_path, monkeypatch):
+    case = service
+    path = _path(case)
+    chain = _start(case, path, [D], ["set-up-issuer"])
+    draft = _j(case, f"POST {path}/run-drafts", {"issuerKey": D, "purpose": "credit_snapshot"}, 201)
+    deps = case.server.RequestHandlerClass._routes.iq_chat
+    monkeypatch.setattr(deps.runner, "start", Mock())
+    sent = _continue(case, path, chain, body={"viewFirst": DECISION})
+    mid = sent["messageId"]
+    sid = path.rsplit("/", 1)[1]
+    with deps.store.write() as db:
+        db.execute("UPDATE messages SET body=? WHERE id=?", (ANSWER, mid))
+        chat._append_event(db, sid, (mid, "delta", ANSWER), "2026-12-20T12:00:00Z")
+        workbench_schema.set_title(db, sid, "Dogwood Tiles review", source="auto", now=NOW)
+        assert not db.execute("SELECT 1 FROM typed_results WHERE session_id=?", (sid,)).fetchone()
+    _set_authority(case, tmp_path, monkeypatch, "ISS-D")
+    detail = _j(case, f"GET {path}")
+    assert [msg["body"] for msg in detail["messages"]] == ["Unavailable"] * 2
+    assert detail["title"] == "Unavailable"
+    history = _j(case, f"GET {path}/events?after=0")
+    assert history["refreshRequired"] and history["withheldResultIds"] == []
+    assert [event["body"] for event in history["events"] if event["kind"] == "delta"] == [""]
+    assert _j(case, f"GET {path}/chains") == {"chains": []}
+    assert _j(case, f"GET {path}/run-drafts") == {"drafts": []}
+    assert _j(case, f"GET {path}/drafts") == {"drafts": []}
+    assert _j(case, f"GET /run-drafts/{draft['id']}", want=404)["error"] == "not_found"
+
+
+def test_authority_allows_unlinked_signal_issuer(service, tmp_path, monkeypatch):
+    case = service
+    path = _path(case)
+    topic = "name:Unlinked Example"
+    deps = case.server.RequestHandlerClass._routes.iq_chat
+    root = tmp_path / "signal-root"
+    with closing(signal_store.open_db(root)) as db, db:
+        signal_issuers.add_issuer(db, signal_issuers.Form("Unlinked Example"), "admin")
+    object.__setattr__(deps, "signal_root", root)
+    _set_authority(case, tmp_path, monkeypatch)
+    req = {"skills": ["set-up-issuer"], "topics": [topic], "mode": "auto"}
+    chain = _j(case, f"POST {path}/chains", req, 201)
+    assert _j(case, f"GET {path}/chains")["chains"] == [chain]
+    _set_authority(case, tmp_path, monkeypatch, topic)
+    assert _j(case, f"GET {path}/chains") == {"chains": []}

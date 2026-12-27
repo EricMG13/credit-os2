@@ -183,3 +183,32 @@ def test_ucoll_receives_only_unavailable_identity(db):
     )
     withheld = results.withheld_message_ids_for_session(db, session.id, entitled_issuers=revoked)
     assert withheld == {answer.id}
+
+
+@pytest.mark.parametrize("indices", [(), (0, 1), (0, 1, 1), (0, 1, 2, 2)])
+def test_pending_joint_requires_three_distinct_parents(db, indices):
+    sid = _session(db).id
+    parents = [_step(db, sid, f"W-{key}2", f"id:iss-{key.lower()}", []) for key in "ABC"]
+    with pytest.raises(ValueError, match="three distinct"):
+        results.record_pending_joint_dependency(
+            db, sid, CHAIN, [parents[index] for index in indices], now=NOW
+        )
+
+
+def test_pending_decision_survives_unobserved_version_and_clear_advances_notice(db):
+    sid = _session(db).id
+    rid = _step(db, sid, "W-B1", B, [("run", B_RUN, "fp1")])
+    _change(db, "run", B_RUN, "fp2")
+    assert results.needs_fresh_decision(db, sid, B, "fp3")
+    assert results.needs_fresh_decision(db, sid, B, "unbound")
+    assert not results.needs_fresh_decision(db, sid, "id:iss-a", "fp3")
+    before = _notices(db)
+    results.clear_fresh_decision_for_fingerprint(db, sid, B, "fp2", NOW)
+    assert _versions(db) == {rid: 3}
+    assert len(_notices(db)) == len(before) + 1
+    assert _notices(db)[-1][3]["resultVersion"] == 3
+    assert (
+        results.project_for_actor(db, rid, entitled_issuers=None)["reviewState"] == "needs_review"
+    )
+    results.clear_fresh_decision_for_fingerprint(db, sid, B, "fp2", NOW)
+    assert len(_notices(db)) == len(before) + 1

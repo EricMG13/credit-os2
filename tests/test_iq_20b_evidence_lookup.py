@@ -252,3 +252,89 @@ def test_ex_20b_07_crossed_rows_and_ex_08_combined_pages(projected):
     assert not json.loads(search(hits | {"issuer_key": "id:iss-b"}, ctx).text)["passages"]
     seal.write_text("{}", encoding="utf-8")
     assert facts(public_args, ctx).text == '{"facts": [], "truncated": false}'
+
+
+@pytest.mark.parametrize("fact_count", [1])
+def test_latest_pin_and_issuer_filter_before_passage_limit(projected):
+    root = projected.layout.runs
+    path = projected.layout.engine / "library"
+    with closing(library_store.open_db(path)) as db:
+        seed = library_store.get_run_row(db, "case")
+        assert seed is not None
+        original = {key: seed[key] for key in library_store.RunRow.__annotations__}
+        digest = original["manifest_sha256"]
+        writes = []
+        for key, folder, date in (("XP", "P1", _AS_OF), ("XP", "P2", None), ("XQ", "Q1", _AS_OF)):
+            target = root / folder
+            target.mkdir()
+            for source in (root / "case").glob("*.json"):
+                copyfile(source, target / source.name)
+            row = library_store.RunRow(
+                **(
+                    original
+                    | {
+                        "folder": folder,
+                        "run_key": folder,
+                        "issuer_id": key,
+                        "as_of": date,
+                    }
+                )
+            )
+            writes.append(library_store.RunWrite(row, {}))
+        library_store.upsert_runs_atomic(db, upserts=writes, remove_folders=[], meta_updates={})
+    shared = projected.shared_catalog_dir
+    _, facts, _, search = (tool.run for tool in build_registry(projected).tools())
+    pins = tuple(chat.Pin(P, folder, digest, "public") for folder in ("P1", "P2"))
+    ctx = runner.ToolContext(7, "1" * 32, "public", pins)
+    insert = "INSERT INTO fts_public_passages VALUES (?, ?, ?, ?, ?, ?, ?)"
+    with closing(open_shared_catalog(shared)) as db, db:
+        for key, folder in (("XP", "P1"), ("XP", "P2"), ("XQ", "Q1"), ("XP", "Q1")):
+            _insert(
+                db, "public_lib_facts", (key, folder, digest), [("revenue", "FY25", "1120", folder)]
+            )
+        db.executemany(
+            insert,
+            [(f"q-{i}", "XQ", "Q1", digest, "Unrelated", "5", "Debt Debt Debt") for i in range(105)]
+            + [
+                ("p1", "XP", "P1", digest, "Stale", "5", "Debt Debt"),
+                ("p2", "XP", "P2", digest, "Target", "6", "Debt"),
+                ("q-crossed", "XP", "Q1", digest, "Crossed", "5", "Debt"),
+            ],
+        )
+    query = {"query": "Debt", "issuer_key": P}
+    unpinned = search(query, replace(ctx, pinned=()))
+    assert {cite for cite in unpinned.cites} == {
+        chat.Cite("Stale", "P1", _AS_OF),
+        chat.Cite("Target", "P2", None),
+    }
+    for folder in ("P1", "P2", "Q1"):
+        rows = json.loads(facts({"run_folder": folder, "issuer_key": P}, ctx).text)["facts"]
+        assert [row["run_folder"] for row in rows] == (["P2"] if folder == "P2" else [])
+    hit = search(query, ctx)
+    assert [(row["run_folder"], row["as_of"]) for row in json.loads(hit.text)["passages"]] == [
+        ("P2", None)
+    ]
+    assert hit.cites == (chat.Cite("Target", "P2", None),)
+
+
+@pytest.mark.parametrize("missing", ["snapshot", "chain_binding"])
+def test_pre_wave_receipt_requires_fresh_issuance(v2_service, missing):
+    c = v2_service()
+    path = _pinned(c, "DOC-X1")
+    rid = _check(c, path, P)["readinessReceiptId"]
+    request = _request("earnings-refresh") | {"readinessReceiptId": rid}
+    chain = _j(c, f"POST {path}/chains", request, 201)
+    key = (
+        f"readiness_snapshot:{rid}"
+        if missing == "snapshot"
+        else f"chain_readiness_receipts:{chain['id']}"
+    )
+    with chat_store.ChatStore(c.folder).write() as db:
+        db.execute("DELETE FROM meta WHERE key = ?", (key,))
+    if missing == "snapshot":
+        for suffix in ("/plan", ""):
+            reply = _j(c, f"POST {path}/chains{suffix}", request, 409)
+            assert reply["error"] == "readiness_stale"
+    reply = _j(c, f"POST {path}/chains/{chain['id']}/continue", {"rev": chain["rev"]}, 409)
+    assert reply["error"] == "readiness_stale"
+    assert _j(c, f"GET {path}/chains")["chains"] == [chain]
