@@ -628,6 +628,7 @@ def _joint_pins(
 def joint_verified_comparison(
     parents: Sequence[JointParent], members: frozenset[str]
 ) -> dict[str, Any] | None:
+    """Use only verified parent observations. Checked dimensions may still lack a verified value."""
     return cohort_compare.compare_verified_parent_observations(
         [(parent.topic_key, parent.observation) for parent in parents], members
     )
