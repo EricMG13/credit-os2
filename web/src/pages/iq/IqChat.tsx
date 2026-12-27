@@ -90,6 +90,7 @@ import * as KeepQueue from "./modes/keepQueue";
 import type CompareMatrixMode from "./modes/CompareMatrixMode";
 import ModelMode from "./modes/ModelMode";
 import type { default as NoteEditorMode, EditorNote, Promotion } from "./modes/NoteEditorMode";
+import type PublishedMode from "./modes/PublishedMode";
 import type { ClaimCheck } from "./PrePublishInspector";
 import { QueueTray } from "./QueueTray";
 import { PrivateCard } from "./PrivateCard";
@@ -136,7 +137,9 @@ const NoteModeChunk = retryableLazy<NonNullable<ComponentProps<typeof NoteEditor
 const CompareModeChunk = retryableLazy<NonNullable<ComponentProps<typeof CompareMatrixMode>>>(
   () => import("./modes/CompareMatrixMode"),
 );
-const PublishedModeChunk = retryableLazy(() => import("./modes/PublishedMode"));
+const PublishedModeChunk = retryableLazy<NonNullable<ComponentProps<typeof PublishedMode>>>(
+  () => import("./modes/PublishedMode"),
+);
 const NOTE_MODES = [
   ["note", "Note", NoteModeChunk],
   ["compare", "Compare", CompareModeChunk],
@@ -1943,10 +1946,6 @@ export function IqChat({
     if (readOnly) return undefined;
     return notes?.map(({ id, title, status }) => ({ id, title, status }));
   }, [notes, readOnly]);
-  const publishedNotes = useMemo(
-    () => (readOnly ? undefined : notes?.filter((item) => item.status === "published")),
-    [notes, readOnly],
-  );
   useLayoutEffect(() => {
     if (!wideRail || !inspector?.focus) return;
     if (inspector.tab === null) {
@@ -4671,6 +4670,7 @@ export function IqChat({
                         key={noteId ?? activeId}
                         note={note}
                         noteWritesEnabled={noteWritesEnabled}
+                        publishPreviewEnabled={noteWritesEnabled}
                         policyHoldDisabled={Boolean(workspace)}
                         boundSessionId={activeId}
                         onBoundNoteCreated={openBoundNote}
@@ -4800,32 +4800,25 @@ export function IqChat({
                     />
                   </>
                 )}
-                {id === "published" &&
-                  (publishedNotes ? (
-                    <section aria-label="Published notes" className="grid gap-3 p-5">
-                      <h1 className="cs-heading font-display text-h4">Published notes</h1>
-                      {publishedNotes.length ? (
-                        <ul>
-                          {publishedNotes.map((item) => (
-                            <li key={item.id}>
-                              <details>
-                                <summary className="min-h-8 cursor-pointer py-1">
-                                  {item.title}
-                                </summary>
-                                <p className="max-w-[74ch] whitespace-pre-wrap wrap-anywhere">
-                                  {item.text}
-                                </p>
-                              </details>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="text-small text-text-small-strong">No published notes</p>
-                      )}
-                    </section>
-                  ) : (
-                    <PublishedModeChunk.Loaded />
-                  ))}
+                {id === "published" && (
+                  <PublishedModeChunk.Loaded
+                    listing={{
+                      notes,
+                      unavailable:
+                        readOnly ||
+                        notesList?.available === false ||
+                        notesResource.value?.list === null ||
+                        Boolean(notesError),
+                    }}
+                    onSelectNote={(id) => {
+                      setPromotion(null);
+                      setSelectedNoteId(id);
+                      selectMode("note");
+                      const path = activeId ? `/iq/s/${encodeURIComponent(activeId)}` : "/iq";
+                      navigate(`${path}?mode=note&noteId=${String(id)}`);
+                    }}
+                  />
+                )}
                 {id === "published" && notesError && (
                   <button type="button" className={PANE_CONTROL} onClick={retryNotes}>
                     Could not load published notes. Retry

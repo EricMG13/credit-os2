@@ -1,10 +1,119 @@
+import { useState } from "react";
+import { Button } from "@/components/base/buttons/button";
+import { notesApi, type Note, type PublicationStatus } from "../../connected/api/notesApi";
+import { useResource } from "../../connected/useResource";
 import NoteModeFrame from "./NoteModeFrame";
 
-export default function PublishedMode() {
+const STATUS_LABELS: Record<PublicationStatus, string> = {
+  published: "Published edition",
+  publication_recorded_delivery_pending: "Receipt pending",
+  publication_recorded_delivery_withheld: "Delivery withheld",
+};
+
+type Listing = { notes?: readonly Note[]; unavailable?: boolean };
+type Props = {
+  listing?: Listing;
+  onSelectNote?: (noteId: number) => void;
+};
+
+function EditionList({
+  listing,
+  onSelectNote,
+  allowLegacyDetails = false,
+}: Required<Pick<Props, "listing">> & Omit<Props, "listing"> & { allowLegacyDetails?: boolean }) {
+  const { notes, unavailable } = listing;
+  const editions = notes?.filter((note) => note.status === "published");
+  // Retain the original list behavior for servers returning pre-40A editions.
+  const [legacy, setLegacy] = useState(false);
+  if (allowLegacyDetails && editions?.length) {
+    const isLegacy = editions.every((note) => note.publicationStatus == null);
+    if (isLegacy !== legacy) setLegacy(isLegacy);
+  }
+  if (unavailable) return <p role="alert">Published editions are unavailable.</p>;
+  if (!editions) return <p role="status">Loading published editions…</p>;
   return (
-    <NoteModeFrame
-      title="Published notes"
-      description="Browsing published research notes is unavailable in this view."
+    <section
+      aria-label="Published notes"
+      className="grid min-w-0 gap-3 text-small text-text-primary"
+    >
+      {editions.length === 0 ? (
+        <p>{legacy ? "No published notes" : "No published editions."}</p>
+      ) : (
+        <ul className="grid gap-2">
+          {editions.map((note) => {
+            const publishedAt = note.publicationReceipt?.publishedAt;
+            return (
+              <li
+                key={note.id}
+                className="grid min-w-0 gap-2 rounded-lg border border-border-hairline bg-surface-card p-3"
+              >
+                <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+                  {allowLegacyDetails && note.publicationStatus == null ? (
+                    <details className="min-w-0 wrap-anywhere">
+                      <summary className="min-h-8 cursor-pointer font-medium">{note.title}</summary>
+                      <p className="max-w-[74ch] whitespace-pre-wrap wrap-anywhere">{note.text}</p>
+                    </details>
+                  ) : (
+                    <h2 className="min-w-0 font-medium wrap-anywhere">{note.title}</h2>
+                  )}
+                  {onSelectNote ? (
+                    <Button
+                      type="button"
+                      color="secondary"
+                      size="sm"
+                      onPress={() => {
+                        onSelectNote(note.id);
+                      }}
+                    >
+                      Open edition
+                    </Button>
+                  ) : (
+                    <Button
+                      color="secondary"
+                      size="sm"
+                      href={`?mode=note&noteId=${String(note.id)}`}
+                    >
+                      Open edition
+                    </Button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-text-secondary">
+                  <span className="rounded-md bg-surface-subtle px-2 py-1 font-medium">
+                    {STATUS_LABELS[note.publicationStatus ?? "published"]}
+                  </span>
+                  {publishedAt && (
+                    <time dateTime={publishedAt}>{new Date(publishedAt).toLocaleDateString()}</time>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+const loadNotes = (signal: AbortSignal) => notesApi.list(undefined, signal);
+
+function RequestedEditions({ onSelectNote }: Pick<Props, "onSelectNote">) {
+  const { value, error } = useResource(loadNotes);
+  return (
+    <EditionList
+      listing={{ notes: value?.notes, unavailable: Boolean(error) }}
+      onSelectNote={onSelectNote}
     />
+  );
+}
+
+export default function PublishedMode({ listing, onSelectNote }: Props = {}) {
+  return (
+    <NoteModeFrame title="Published notes" description="Published research notes you can access.">
+      {listing ? (
+        <EditionList listing={listing} onSelectNote={onSelectNote} allowLegacyDetails />
+      ) : (
+        <RequestedEditions onSelectNote={onSelectNote} />
+      )}
+    </NoteModeFrame>
   );
 }

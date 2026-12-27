@@ -1,9 +1,30 @@
 import { AlertTriangle, Edit03 } from "@untitledui/icons";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
 import { Button } from "@/components/base/buttons/button";
 import { RequestError } from "../../connected/api";
-import { notesApi, type NoteOperationReceipt } from "../../connected/api/notesApi";
-import PrePublishInspector, { UncheckedProseBadge } from "../PrePublishInspector";
+import {
+  clearPendingPublish,
+  loadPendingPublish,
+  notesApi,
+  savePendingPublish,
+  type NoteOperationReceipt,
+  type PendingPublishOperation,
+} from "../../connected/api/notesApi";
+import { useResource } from "../../connected/useResource";
+import PrePublishInspector, {
+  PUBLICATION_AUTHORITY_HOLD,
+  PublicationOmissions,
+  PublicationTrace,
+  UncheckedProseBadge,
+} from "../PrePublishInspector";
 import type { ClaimCheck } from "../PrePublishInspector";
 import { useBoundNote } from "./useBoundNote";
 import { KeptComparison } from "./CompareMatrixMode";
@@ -11,7 +32,17 @@ import NoteModeFrame from "./NoteModeFrame";
 
 export type EditorNote = Pick<
   Awaited<ReturnType<typeof notesApi.get>>,
-  "id" | "rev" | "status" | "title" | "text" | "mnpi_label" | "entries" | "session_id"
+  | "id"
+  | "rev"
+  | "status"
+  | "title"
+  | "text"
+  | "mnpi_label"
+  | "entries"
+  | "session_id"
+  | "publicationStatus"
+  | "publicationReceipt"
+  | "pendingOperationId"
 > & { supersedes_id?: number | null };
 
 type Note = EditorNote;
@@ -40,6 +71,7 @@ type Props = {
   mnpiDetail?: string;
   uncheckedProse?: boolean;
   noteWritesEnabled?: boolean;
+  publishPreviewEnabled?: boolean;
   policyHoldDisabled?: boolean;
   onNoteUpdated?: (note: Note) => void;
   onNoteRevised?: (note: Awaited<ReturnType<typeof notesApi.createDraft>>) => void;
@@ -57,6 +89,7 @@ type Props = {
 const ACTION_LABELS = {
   save: "Saving draft…",
   publish: "Publishing…",
+  receipt: "Completing receipt…",
   revise: "Creating draft…",
   withdraw: "Withdrawing…",
 };
@@ -269,6 +302,80 @@ function DraftRecovery({
   );
 }
 
+function matchesPendingPublication(note: Note, operation: PendingPublishOperation | null) {
+  if (!operation || operation.noteId !== note.id) return false;
+  if (note.status === "draft" || note.status === "in_review")
+    return operation.expectedRev === note.rev;
+  if (note.status !== "published") return false;
+  if (note.publicationStatus === "publication_recorded_delivery_pending")
+    return operation.operationId === note.pendingOperationId;
+  return (
+    note.publicationStatus === "published" &&
+    operation.operationId === note.publicationReceipt?.trace.operationId
+  );
+}
+
+function EditionPublication({
+  edition,
+  operation,
+  busy,
+  onReplay,
+}: {
+  edition: Note;
+  operation: PendingPublishOperation | null;
+  busy: boolean;
+  onReplay?: () => void;
+}) {
+  const { publicationReceipt: receipt, publicationStatus: status, pendingOperationId } = edition;
+  const recorded =
+    status === "publication_recorded_delivery_pending" || edition.status === "published";
+  const withheld = status === "publication_recorded_delivery_withheld";
+  return (
+    <section
+      aria-label="Edition publication"
+      className="grid min-w-0 gap-2 rounded-lg border border-border-hairline bg-surface-card p-3 text-small text-text-primary"
+    >
+      {withheld ? (
+        <p role="status">Publication recorded — delivery withheld due to changed access rights.</p>
+      ) : onReplay || status === "publication_recorded_delivery_pending" ? (
+        <>
+          <p role="status" className="font-medium">
+            {recorded
+              ? "Publication recorded — receipt pending"
+              : "Publication confirmation interrupted"}
+          </p>
+          {onReplay ? (
+            <Button
+              type="button"
+              size="sm"
+              color="secondary"
+              className="justify-self-start"
+              isDisabled={busy}
+              onPress={onReplay}
+            >
+              Complete receipt
+            </Button>
+          ) : (
+            <p>The original confirmation is unavailable in this tab.</p>
+          )}
+        </>
+      ) : (
+        <p className="font-medium">Published edition</p>
+      )}
+      {receipt?.publishedAt && (
+        <time dateTime={receipt.publishedAt} className="text-text-secondary">
+          {new Date(receipt.publishedAt).toLocaleString()}
+        </time>
+      )}
+      {receipt?.eligibleRowsOnly && <PublicationOmissions items={receipt.omittedOperations} />}
+      <PublicationTrace
+        trace={receipt?.trace}
+        operationId={pendingOperationId ?? operation?.operationId}
+      />
+    </section>
+  );
+}
+
 function NoteEdition({
   note,
   issuerId,
@@ -278,6 +385,7 @@ function NoteEdition({
   uncheckedProse,
   policyHoldDisabled,
   noteWritesEnabled,
+  publishPreviewEnabled,
   pendingPromotion,
   onPromotionApplied,
   onNoteUpdated,
@@ -297,6 +405,22 @@ function NoteEdition({
   const [error, setError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<PublishRefusal | null>(null);
   const [recovery, setRecovery] = useState<{ latest: Note | null } | null>(null);
+  const livePublishFlow = publishPreviewEnabled === true;
+  const [operation, setOperation] = useState(() =>
+    livePublishFlow ? loadPendingPublish(note.id) : null,
+  );
+  useEffect(() => {
+    if (
+      livePublishFlow &&
+      edition.publicationStatus === "publication_recorded_delivery_withheld" &&
+      edition.publicationReceipt &&
+      loadPendingPublish(edition.id)?.operationId === edition.publicationReceipt.trace.operationId
+    ) {
+      clearPendingPublish(edition.id);
+    }
+  }, [edition.id, edition.publicationReceipt, edition.publicationStatus, livePublishFlow]);
+  const [intendedAudience, setIntendedAudience] = useState<readonly number[]>();
+  const [eligibleRowsOnly, setEligibleRowsOnly] = useState(false);
   const inFlight = useRef(false);
   const revocationGeneration = useRef(0);
   useLayoutEffect(
@@ -310,7 +434,9 @@ function NoteEdition({
   const textId = useId();
   const returnHintId = useId();
   const writesAllowed = !policyHoldDisabled || noteWritesEnabled === true;
-  const editable = writesAllowed && edition.status === "draft";
+  const pendingPublication =
+    livePublishFlow && matchesPendingPublication(edition, operation) ? operation : null;
+  const editable = writesAllowed && edition.status === "draft" && !pendingPublication;
   const sessionId = edition.session_id;
   const canReturn = typeof sessionId === "string" && sessionId.length > 0 && onBackToSession;
   const canPublish = writesAllowed && (editable || edition.status === "in_review");
@@ -339,13 +465,33 @@ function NoteEdition({
   }
   const changed = isDirty || mnpiLabel !== edition.mnpi_label;
   const dirty = changed || Boolean(recovery);
+  const previewEnabled = livePublishFlow && canPublish && !dirty && !pendingPublication;
+  const { id: editionId, rev: editionRev } = edition;
+  const previewResource = useResource(
+    useCallback(
+      (signal: AbortSignal) =>
+        previewEnabled
+          ? notesApi.publishPreview(
+              editionId,
+              { rev: editionRev, intendedAudience, eligibleRowsOnly },
+              signal,
+            )
+          : Promise.resolve(null),
+      [editionId, editionRev, eligibleRowsOnly, intendedAudience, previewEnabled],
+    ),
+  );
+  const preview = previewResource.value ?? undefined;
   const backBlocked = dirty || pending !== null;
   useLayoutEffect(() => {
     onDirtyChange?.(backBlocked);
   }, [backBlocked, onDirtyChange]);
   useLayoutEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const hasProseFigures = uncheckedProse || /\p{Decimal_Number}/u.test(text);
-  const currentClaims = edition.id === note.id && edition.rev === note.rev ? claims : undefined;
+  const currentClaims = livePublishFlow
+    ? preview?.claims
+    : edition.id === note.id && edition.rev === note.rev
+      ? claims
+      : undefined;
   const hasAnalystOverride = currentClaims?.some((claim) => claim.kind === "Analyst") ?? false;
   const showUnchecked = hasProseFigures || hasAnalystOverride || edition.publishedAnalystOverride;
   const mismatches =
@@ -372,7 +518,11 @@ function NoteEdition({
     try {
       await run(generation);
     } catch (failure) {
-      if (failure instanceof RequestError && failure.status === 404) {
+      if (
+        failure instanceof RequestError &&
+        failure.status === 404 &&
+        failure.message !== "route_unavailable"
+      ) {
         if (generation === revocationGeneration.current) {
           revocationGeneration.current += 1;
           onLocalUnavailable();
@@ -381,7 +531,7 @@ function NoteEdition({
         return;
       }
       if (generation !== revocationGeneration.current) return;
-      const blocked = action === "publish" ? publishRefusal(failure) : null;
+      const blocked = action === "publish" || action === "receipt" ? publishRefusal(failure) : null;
       if (blocked !== null) {
         setRefusal(blocked);
       } else {
@@ -480,6 +630,70 @@ function NoteEdition({
     onNoteUpdated?.(published);
   }
 
+  function clearOperation(input: PendingPublishOperation) {
+    if (loadPendingPublish(input.noteId)?.operationId === input.operationId) {
+      clearPendingPublish(input.noteId);
+    }
+    setOperation(null);
+  }
+
+  async function submitPublication(generation: number, input: PendingPublishOperation) {
+    try {
+      const published = await notesApi.publish(input.noteId, input.expectedRev, input);
+      if (generation !== revocationGeneration.current) return;
+      const status = published.publicationStatus;
+      const receiptPending = status === "publication_recorded_delivery_pending";
+      const confirmedOperation = receiptPending
+        ? published.pendingOperationId
+        : published.publicationReceipt?.trace.operationId;
+      if (
+        !confirmsEdition(published, "published", edition.mnpi_label) ||
+        published.id !== input.noteId ||
+        published.rev <= input.expectedRev ||
+        (!receiptPending &&
+          status !== "published" &&
+          status !== "publication_recorded_delivery_withheld") ||
+        confirmedOperation !== input.operationId
+      ) {
+        throw new Error("The service did not confirm the expected publication.");
+      }
+      if (!receiptPending) clearOperation(input);
+      setEdition({
+        ...published,
+        publishedAnalystOverride: hasAnalystOverride || preview?.uncheckedProse || showUnchecked,
+      });
+      setText(published.text);
+      onNoteUpdated?.(published);
+    } catch (failure) {
+      if (
+        generation === revocationGeneration.current &&
+        failure instanceof RequestError &&
+        [403, 404, 409, 422].includes(failure.status)
+      ) {
+        clearOperation(input);
+      }
+      throw failure;
+    }
+  }
+
+  async function publishLive(generation: number) {
+    if (dirty || !preview?.eligible || preview.authorityState !== "d04a_controlled_proof") return;
+    const input: PendingPublishOperation = {
+      noteId: edition.id,
+      operationId: crypto.randomUUID(),
+      expectedRev: edition.rev,
+      intendedAudience: preview.intendedAudience,
+      eligibleRowsOnly,
+      previewDigest: preview.previewDigest,
+    };
+    if (!savePendingPublish(input)) {
+      setError("Publication needs session storage to recover a receipt. Enable it and try again.");
+      return;
+    }
+    setOperation(input);
+    await submitPublication(generation, input);
+  }
+
   async function withdraw(generation: number) {
     const withdrawn = await notesApi.withdraw(edition.id, edition.rev);
     if (generation !== revocationGeneration.current) return;
@@ -509,8 +723,16 @@ function NoteEdition({
     }
     setEdition(draft);
     setText(draft.text);
+    setIntendedAudience(undefined);
+    setEligibleRowsOnly(false);
     onNoteRevised?.(draft);
   }
+
+  const showPublication = edition.status === "published" || pendingPublication !== null;
+  const inReceiptRecovery =
+    pendingPublication !== null ||
+    edition.publicationStatus === "publication_recorded_delivery_pending" ||
+    edition.publicationStatus === "publication_recorded_delivery_withheld";
 
   return (
     <div className="grid min-w-0 gap-4">
@@ -567,13 +789,33 @@ function NoteEdition({
           </div>
         </section>
       )}
-      {edition.status !== "draft" && (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-small font-medium text-text-secondary">
-            {EDITION_LABELS[edition.status]}
-          </p>
+      {showPublication ? (
+        <>
+          <EditionPublication
+            edition={edition}
+            operation={pendingPublication}
+            busy={pending !== null}
+            onReplay={
+              pendingPublication && writesAllowed
+                ? () => {
+                    void act("receipt", (generation) =>
+                      submitPublication(generation, pendingPublication),
+                    );
+                  }
+                : undefined
+            }
+          />
           {!canPublish && showUnchecked && <UncheckedProseBadge />}
-        </div>
+        </>
+      ) : (
+        edition.status !== "draft" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-small font-medium text-text-secondary">
+              {EDITION_LABELS[edition.status]}
+            </p>
+            {!canPublish && showUnchecked && <UncheckedProseBadge />}
+          </div>
+        )
       )}
       {edition.status === "draft" && (editable || !edition.entries?.length) ? (
         <div className="grid gap-2">
@@ -586,7 +828,7 @@ function NoteEdition({
             name="text"
             rows={8}
             value={text}
-            readOnly={!editable || pending !== null}
+            readOnly={!editable || pending !== null || inReceiptRecovery}
             onChange={(event) => {
               if (editable) setText(event.currentTarget.value);
             }}
@@ -599,7 +841,7 @@ function NoteEdition({
                 size="sm"
                 color="secondary"
                 className="min-h-8 min-w-8"
-                isDisabled={!changed || text.trim() === "" || pending !== null}
+                isDisabled={!changed || text.trim() === "" || pending !== null || inReceiptRecovery}
                 onPress={() => {
                   void act("save", saveDraft);
                 }}
@@ -614,35 +856,38 @@ function NoteEdition({
           {edition.text}
         </p>
       )}
-      {edition.status === "published" && writesAllowed && (issuerId || noteWritesEnabled) && (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            size="sm"
-            color="secondary"
-            className="min-h-8 min-w-8"
-            isDisabled={pending !== null}
-            onPress={() => {
-              void act("revise", revise);
-            }}
-          >
-            Create new draft revision
-          </Button>
-          {noteWritesEnabled && (
+      {edition.status === "published" &&
+        !inReceiptRecovery &&
+        writesAllowed &&
+        (issuerId || noteWritesEnabled) && (
+          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               size="sm"
               color="secondary"
+              className="min-h-8 min-w-8"
               isDisabled={pending !== null}
               onPress={() => {
-                void act("withdraw", withdraw);
+                void act("revise", revise);
               }}
             >
-              Withdraw
+              Create new draft revision
             </Button>
-          )}
-        </div>
-      )}
+            {noteWritesEnabled && (
+              <Button
+                type="button"
+                size="sm"
+                color="secondary"
+                isDisabled={pending !== null}
+                onPress={() => {
+                  void act("withdraw", withdraw);
+                }}
+              >
+                Withdraw
+              </Button>
+            )}
+          </div>
+        )}
       {pending && (
         <p role="status" className="text-small text-text-secondary">
           {ACTION_LABELS[pending]}
@@ -689,25 +934,54 @@ function NoteEdition({
           {error}
         </p>
       )}
-      {canPublish && (
+      {canPublish && !inReceiptRecovery && (
         <PrePublishInspector
           noteId={edition.id}
           claims={currentClaims}
           mismatches={mismatches}
           mnpiBlocked={mnpiBlocked}
           mnpiDetail={mnpiDetail}
-          uncheckedProse={hasProseFigures}
+          uncheckedProse={preview?.uncheckedProse ?? hasProseFigures}
           serverBlock={
-            refusal === null || refusal === "owner_decisions_pending"
-              ? null
-              : PUBLISH_REFUSALS[refusal]
+            refusal === "owner_decisions_pending"
+              ? livePublishFlow
+                ? PUBLICATION_AUTHORITY_HOLD
+                : null
+              : refusal
+                ? PUBLISH_REFUSALS[refusal]
+                : preview?.blockingReasons
+                    .filter(
+                      ({ code }) =>
+                        code !== "owner_decisions_pending" && code !== "unsupported_operation",
+                    )
+                    .map(({ message }) => message)
+                    .join(" ") || null
           }
           announcePolicyHold={refusal === "owner_decisions_pending"}
           policyHoldDisabled={policyHoldDisabled}
           canPublish={text.trim() !== ""}
           busy={pending !== null || refusal === "owner_decisions_pending"}
+          live={
+            livePublishFlow
+              ? {
+                  reply: preview,
+                  changed: dirty,
+                  failed: Boolean(previewResource.error),
+                  eligibleRowsOnly,
+                  onAudienceChange: (audience) => {
+                    setIntendedAudience(audience);
+                    setRefusal(null);
+                  },
+                  onRowsOnlyChange: (rowsOnly) => {
+                    setEligibleRowsOnly(rowsOnly);
+                    setRefusal(null);
+                  },
+                  onRetry: previewResource.retry,
+                }
+              : undefined
+          }
           onPublish={() => {
-            void act("publish", publish);
+            void act("publish", livePublishFlow ? publishLive : publish);
           }}
         />
       )}
