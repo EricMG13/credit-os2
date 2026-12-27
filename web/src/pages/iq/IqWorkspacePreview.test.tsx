@@ -328,7 +328,13 @@ test("reloads a cause-free refusal receipt and can send a later turn", async () 
   expect(list.getByText("IQ")).toBeVisible();
   await typeQuestion("A separate question");
   await press("Send");
-  expect(postBodies(messagePath)).toEqual([{ rev: 1, text: "A separate question" }]);
+  expect(postBodies(messagePath)).toEqual([
+    {
+      rev: 1,
+      text: "A separate question",
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+    },
+  ]);
 });
 
 function withStarter(next: typeof fetch): typeof fetch {
@@ -393,6 +399,7 @@ test.each(["accepted", "warning", "transient"])(
       text: "Review liquidity and debt",
       ...binding,
       starterHandle: "starter",
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
     };
     expect(postBodies(messagePath)).toEqual([
       firstPost,
@@ -405,6 +412,9 @@ test.each(["accepted", "warning", "transient"])(
             },
           ]),
     ]);
+    const [initial, retried] = postBodies(messagePath) as { operationId: string }[];
+    if (first === "warning") expect(retried?.operationId).not.toBe(initial?.operationId);
+    if (first === "transient") expect(retried?.operationId).toBe(initial?.operationId);
     await typeQuestion("Follow-up");
     await press("Queue");
     expect(postBodies(`${sessionPath}/queue`)).toEqual([

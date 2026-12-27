@@ -76,8 +76,21 @@ describe("PrivateCard (1a-7)", () => {
     await waitFor(() => {
       expect(sent).toHaveLength(2);
     });
-    expect(sent[0]).toEqual({ rev: 2, text: "Check risk", topicIds: ["XQ"] });
-    expect(sent[1]).toEqual({ rev: 2, text: "Check risk", topicIds: ["XQ"], acceptPrivate: true });
+    expect(sent[0]).toEqual({
+      rev: 2,
+      text: "Check risk",
+      topicIds: ["XQ"],
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+    });
+    expect(sent[1]).toEqual({
+      rev: 2,
+      text: "Check risk",
+      topicIds: ["XQ"],
+      acceptPrivate: true,
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+    });
+    const [initial, confirmed] = sent as (IqMsgBody & { operationId: string })[];
+    expect(confirmed?.operationId).not.toBe(initial?.operationId);
     await waitFor(() => {
       expect(screen.queryByText(LABEL_WOULD_RISE_NOTICE)).toBeNull();
     });
@@ -107,7 +120,15 @@ describe("PrivateCard (1a-7)", () => {
     await waitFor(() => {
       expect(navigate).toHaveBeenCalledWith(`/iq/s/${TEST_SID}`);
     });
-    expect(sent[1]).toEqual({ rev: 1, text: "Summarize", topicIds: ["XQ"], acceptPrivate: true });
+    expect(sent[1]).toEqual({
+      rev: 1,
+      text: "Summarize",
+      topicIds: ["XQ"],
+      acceptPrivate: true,
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+    });
+    const [initial, confirmed] = sent as (IqMsgBody & { operationId: string })[];
+    expect(confirmed?.operationId).not.toBe(initial?.operationId);
     expect(screen.queryByText(LABEL_WOULD_RISE_NOTICE)).toBeNull();
     expect(screen.getByText("Private")).toBeVisible();
   });
@@ -146,7 +167,15 @@ describe("PrivateCard (1a-7)", () => {
     await waitFor(() => {
       expect(sent).toHaveLength(2);
     });
-    expect(sent[1]).toEqual({ rev: 2, text: "Check debt", topicIds: ["XQ"], acceptPrivate: true });
+    expect(sent[1]).toEqual({
+      rev: 2,
+      text: "Check debt",
+      topicIds: ["XQ"],
+      acceptPrivate: true,
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+    });
+    const [initial, confirmed] = sent as (IqMsgBody & { operationId: string })[];
+    expect(confirmed?.operationId).not.toBe(initial?.operationId);
   });
 
   it("closes PrivateCard and navigates to /iq when Start a separate chat is clicked", async () => {

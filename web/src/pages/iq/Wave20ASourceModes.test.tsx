@@ -79,7 +79,14 @@ it("sends in clean mode after reopening a session with no desk history", async (
   expect(screen.queryByRole("button", { name: "Start clean" })).toBeNull();
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   H.sendChatPrompt(prompt);
-  expect(sends()).toEqual([{ rev: 1, text: prompt, cosEnabled: false }]);
+  expect(sends()).toEqual([
+    {
+      rev: 1,
+      text: prompt,
+      cosEnabled: false,
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+    },
+  ]);
 });
 
 it("offers the history choice after a desk send in a previously clean session", async () => {
@@ -139,6 +146,7 @@ it.each([false, true])(
     expect(sends()).toHaveLength(serverChoice ? 1 : 0);
     await click("Send");
     expect(sends().at(-1)).toEqual({
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
       rev: 1,
       text: prompt,
       cosEnabled: false,
@@ -151,7 +159,15 @@ it.each([false, true])(
     expect(await screen.findByText(banner)).toBeVisible();
     fireEvent.change(await question(), { target: { value: prompt } });
     await click("Send");
-    expect(sends()).toEqual([{ rev: 1, text: prompt, cosEnabled: false, retainHistory: true }]);
+    expect(sends()).toEqual([
+      {
+        rev: 1,
+        text: prompt,
+        cosEnabled: false,
+        retainHistory: true,
+        operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+      },
+    ]);
   },
 );
 
@@ -194,11 +210,22 @@ it.each([
     expect((await screen.findByRole("alert")).textContent).toBe(message);
     expect(await question()).toHaveValue(prompt);
     expect(sends()).toEqual([
-      { rev: 1, text: prompt, webEnabled: true, ...(cos ? {} : { cosEnabled: false }) },
+      {
+        rev: 1,
+        text: prompt,
+        webEnabled: true,
+        ...(cos ? {} : { cosEnabled: false }),
+        operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+      },
     ]);
     if (allowInternalOnly) {
       await click(internalOnly);
-      expect(sends()[1]).toEqual({ rev: 1, text: prompt, webEnabled: false });
+      expect(sends()[1]).toEqual({
+        rev: 1,
+        text: prompt,
+        webEnabled: false,
+        operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+      });
     } else {
       expect(screen.queryByRole("button", { name: internalOnly })).toBeNull();
     }
@@ -220,7 +247,12 @@ it("EX-20A-FE-03a picks the named issuer and preserves the exact draft until Sen
   expect(await question()).toHaveValue(draft);
   expect(sends()).toHaveLength(1);
   await click("Send");
-  expect(sends()[1]).toEqual({ rev: 1, text: prompt, topicIds: [issuers[0]?.issuerKey] });
+  expect(sends()[1]).toEqual({
+    rev: 1,
+    text: prompt,
+    topicIds: [issuers[0]?.issuerKey],
+    operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+  });
 });
 
 const termsGap = "Requested terms version: DOC-X1. Run terms version: DOC-P1.";
@@ -741,7 +773,15 @@ it("preserves the web request when confirming a private turn", async () => {
   await click("Web search");
   H.sendChatPrompt(prompt);
   await click("Turn this chat private");
-  expect(sends()[1]).toEqual({ rev: 1, text: prompt, webEnabled: true, acceptPrivate: true });
+  expect(sends()[1]).toEqual({
+    rev: 1,
+    text: prompt,
+    webEnabled: true,
+    acceptPrivate: true,
+    operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+  });
+  const [initial, confirmed] = sends() as { operationId: string }[];
+  expect(confirmed?.operationId).not.toBe(initial?.operationId);
 });
 
 it("clears a source refusal when the analyst removes a skill", async () => {

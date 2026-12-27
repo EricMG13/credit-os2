@@ -65,6 +65,7 @@ it.each([
   expect(await screen.findByText(/Custom search settings can’t be queued/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
   expect(H.parseRequestBody(calls(messagePath)[0]?.[1])).toEqual({
+    operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
     rev: 1,
     text: "How much cash is available?",
     cosEnabled: false,

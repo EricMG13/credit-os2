@@ -160,11 +160,18 @@ function expectSend(cos: boolean, suffix = {}, count = 1, id = H.TEST_SID) {
   expect(sent).toHaveLength(count);
   for (const [input] of sent) expect(H.urlOf(input)).toBe(`${session(id)}/messages`);
   expect(H.parseRequestBody(sent.at(-1)?.[1])).toEqual({
+    operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
     rev: count === 2 && !("acknowledgePrivateWarning" in suffix) ? 2 : 1,
     text: q,
     ...(cos ? {} : { cosEnabled: false }),
     ...suffix,
   });
+  if ("acknowledgePrivateWarning" in suffix) {
+    const [initial, confirmed] = sent.map(
+      ([, init]) => H.parseRequestBody(init) as { operationId: string },
+    );
+    expect(confirmed?.operationId).not.toBe(initial?.operationId);
+  }
 }
 
 it.each([true, false])("blocks pointer and keys before Send with Credit OS %s", async (cos) => {

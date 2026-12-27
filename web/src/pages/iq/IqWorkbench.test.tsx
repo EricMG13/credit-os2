@@ -100,7 +100,9 @@ it.each(scenarios)("routes and preserves the correct prompt for %s", async (scen
       return;
     }
     if (scenario === direct) {
-      expect(posts(`${base}/messages`)).toEqual([sendBody]);
+      expect(posts(`${base}/messages`)).toEqual([
+        { ...sendBody, operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown },
+      ]);
       return;
     }
     await screen.findByRole("button", { name: /^Start$/ });
@@ -123,8 +125,16 @@ it.each(scenarios)("routes and preserves the correct prompt for %s", async (scen
   await click("Send anyway");
   const prompt = scenario === "plan" ? editedPrompt : scenario === "multi" ? stepPrompt : "";
   const continueBody = { rev: 1, ...(prompt && { stepPrompt: prompt }) };
-  const body = scenario === "retry" ? sendBody : continueBody;
-  expect(posts(path)).toEqual([body, { ...body, acknowledgePrivateWarning: true }]);
+  const body =
+    scenario === "retry"
+      ? { ...sendBody, operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown }
+      : continueBody;
+  const replies = posts(path);
+  expect(replies).toEqual([body, { ...body, acknowledgePrivateWarning: true }]);
+  if (scenario === "retry") {
+    const [initial, confirmed] = replies as { operationId: string }[];
+    expect(confirmed?.operationId).not.toBe(initial?.operationId);
+  }
 });
 
 it.each(["public", "private", "cancel"])("retains the pre-turn draft (%s)", async (mode) => {
