@@ -1,9 +1,10 @@
 """Offline IQ admission and refusal controls from Wave 1."""
 
 import inspect
+import json
 
 import pytest
-from test_iq_runner import NOW, Rig
+from test_iq_runner import MODEL, NOW, Rig
 
 from deploy_workflow.iq import chat, holds, install, queue_schema, workbench_schema
 from react_frontend import iq_chat
@@ -176,5 +177,82 @@ def test_maybe_auto_title_ignores_refused_analyst_row(tmp_path):
             assert isinstance(second, Sent)
             iq_chat._maybe_auto_title(db, sid, second.analyst.id, "Fresh credit question", NOW)
             assert workbench_schema.get_title(db, sid) == "Fresh credit question"
+    finally:
+        rig.host.close()
+
+
+def test_protect_history_controls_legacy_pin_buffering(tmp_path):
+    from deploy_workflow.iq.runner import _End
+    from deploy_workflow.iq.spend import Sent
+
+    def send_turn(rig, session, text, *, pins=()):
+        with rig.store.write() as db:
+            current = chat.session(db, session.id)
+            sent = rig.spend.send(
+                db,
+                current,
+                rev=current.rev,
+                text=text,
+                pins=pins,
+                private_pick=False,
+                accept_private=False,
+                seat_tokens=None,
+                now=NOW,
+            )
+        assert isinstance(sent, Sent)
+        return sent.answer
+
+    def new_session(rig):
+        with rig.store.write() as db:
+            return chat.new_session(db, 1, MODEL, context_bytes=0, now=NOW)
+
+    rig = Rig(tmp_path, {})
+    try:
+        assert rig.runner.protect_history is True
+        legacy_pin = chat.Pin(key="k1", run="r1", digest="d1", label="public")
+        selection_pin = chat.Pin(
+            key="k2", run="r1", digest="d2", label="public", sourceKind="selection"
+        )
+
+        # Default protect_history=True protects turns with an ancestor legacy pin.
+        s_default = new_session(rig)
+        first_default = send_turn(rig, s_default, QUESTION, pins=(legacy_pin,))
+        with rig.store.write() as db:
+            rig.spend.finish(db, first_default.id, "stopped", now=NOW)
+        follow_default = send_turn(rig, s_default, "Follow-up question")
+        live_default = rig.on_loop(lambda: rig.runner._acquire(follow_default.id))
+        assert live_default is not None and not isinstance(live_default, _End)
+        assert live_default.inherited_basis is True
+        assert live_default.protected is True
+
+        # With protect_history=False, ancestor legacy pins stream live, while
+        # selection-kind pins and turn bindings remain protected.
+        rig.runner.protect_history = False
+        s_legacy = new_session(rig)
+        first_legacy = send_turn(rig, s_legacy, QUESTION, pins=(legacy_pin,))
+        with rig.store.write() as db:
+            rig.spend.finish(db, first_legacy.id, "stopped", now=NOW)
+        follow_legacy = send_turn(rig, s_legacy, "Follow-up question")
+        live_legacy = rig.on_loop(lambda: rig.runner._acquire(follow_legacy.id))
+        assert live_legacy is not None and not isinstance(live_legacy, _End)
+        assert live_legacy.inherited_basis is True
+        assert live_legacy.protected is False
+
+        s_selection = new_session(rig)
+        sel_turn = send_turn(rig, s_selection, "Selection question", pins=(selection_pin,))
+        live_sel = rig.on_loop(lambda: rig.runner._acquire(sel_turn.id))
+        assert live_sel is not None and not isinstance(live_sel, _End)
+        assert live_sel.protected is True
+
+        s_binding = new_session(rig)
+        bind_turn = send_turn(rig, s_binding, "Bound question")
+        with rig.store.write() as db:
+            db.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                (f"chat_turn_binding:{bind_turn.id}", json.dumps(["sel-1", 1, None])),
+            )
+        live_bind = rig.on_loop(lambda: rig.runner._acquire(bind_turn.id))
+        assert live_bind is not None and not isinstance(live_bind, _End)
+        assert live_bind.protected is True
     finally:
         rig.host.close()

@@ -1577,6 +1577,7 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
         files=iq_deps.accounts,
         hook_policy_for=outbound_policy.policy_for,
         admit_model=iq_holds.require_admitted_model if luna_only else iq_holds._require_model,
+        protect_history=luna_only,
     )
     if runner.hook_policy_for is None:
         raise RuntimeError("IQ requires the outbound policy")

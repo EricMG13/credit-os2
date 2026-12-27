@@ -525,6 +525,7 @@ class Runner:
     valid_binding: Callable[[sqlite3.Connection, int], bool | None] | None = None
     check_pins: Callable[[int, tuple[Pin, ...]], tuple[Pin, ...]] | None = None
     admit_model: Callable[[str], None] = holds.require_admitted_model
+    protect_history: bool = True
     _connected: dict[str, _Connected] = field(init=False, default_factory=dict)
     _watched: WeakKeyDictionary[Any, set[_Live]] = field(
         init=False, default_factory=WeakKeyDictionary
@@ -696,6 +697,20 @@ class Runner:
         with self.store.read() as db:
             return _invalid_basis(self._live_basis(db, live))
 
+    def _is_protected(
+        self, db: sqlite3.Connection, message_id: int, *, isolated: bool, inherited: bool
+    ) -> bool:
+        if any(turn_binding(db, message_id)):
+            return True
+        pins = chat.turn_pins(db, message_id)
+        if any(pin.sourceKind == "selection" for pin in pins):
+            return True
+        return self.protect_history and (
+            isolated
+            or inherited
+            or any(pin.sourceKind in ("issuer", "watchlist") for pin in pins)
+        )
+
     def _acquire(self, message_id: int) -> _Live | _End | None:
         with self.store.write() as db:
             generation = chat.acquire_generation(db, message_id)
@@ -737,14 +752,8 @@ class Runner:
                 inherited = not isolated and bool(
                     chat.ancestor_pins(db, sess.id) or turn_prepare.loaded_memory(db, sess.id)
                 )
-                protected = (
-                    isolated
-                    or inherited
-                    or bool(any(turn_binding(db, message_id)))
-                    or any(
-                        p.sourceKind in ("issuer", "watchlist", "selection")
-                        for p in chat.turn_pins(db, message_id)
-                    )
+                protected = self._is_protected(
+                    db, message_id, isolated=isolated, inherited=inherited
                 )
                 live = _Live(
                     message_id=message_id,
