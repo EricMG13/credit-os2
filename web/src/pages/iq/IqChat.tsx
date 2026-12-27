@@ -604,7 +604,12 @@ function SessionPoller(p: {
   onRefused: (receipt: RefusedTurnReceipt) => void;
   onError: (failure: Failure) => void;
   onTypedResult: (id: string, event: EventReply) => void;
-  onWithholding: (id: string, resultIds: readonly string[], messageIds: readonly number[]) => void;
+  onWithholding: (
+    id: string,
+    resultIds: readonly string[],
+    messageIds: readonly number[],
+    renewed: boolean,
+  ) => void;
 }) {
   const { id, queued, toolEvents } = p.session;
   const handlers = {
@@ -619,8 +624,12 @@ function SessionPoller(p: {
       if (ev.kind === "state" && ev.body.includes('"state":"saved"')) p.onReload();
     },
     onReload: p.onReload,
-    onWithholding: (resultIds: readonly string[], messageIds: readonly number[]) => {
-      p.onWithholding(id, resultIds, messageIds);
+    onWithholding: (
+      resultIds: readonly string[],
+      messageIds: readonly number[],
+      renewed: boolean,
+    ) => {
+      p.onWithholding(id, resultIds, messageIds, renewed);
     },
     onIdle: p.retryReload || queued?.items.length || queued?.paused ? p.onReload : undefined,
     onError: p.onError,
@@ -1353,6 +1362,7 @@ export function IqChat({
     id: string,
     withheldResultIds: readonly string[],
     withheldMessageIds: readonly number[],
+    renewed: boolean,
   ) {
     if (id !== activeSessionRef.current) return;
     if (!withheldResultIds.length && !withheldMessageIds.length)
@@ -1362,6 +1372,7 @@ export function IqChat({
       sessionId: id,
       withheldResultIds,
       withheldMessageIds,
+      renewed,
     });
     publishResults(id, previous, next);
     if (
@@ -2764,9 +2775,15 @@ export function IqChat({
         />
       )}
       {pendingReview.map((r) => (
-        <Badge key={r.resultId} size="sm" color="warning">
-          {r.stepId ?? "Pending result"} — Needs review
-        </Badge>
+        <div
+          key={r.resultId}
+          className="flex flex-wrap items-center gap-2 text-small text-text-small-strong"
+        >
+          <Badge size="sm" color="warning">
+            {r.kind === "comparison" ? "Joint analysis" : "Pending result"} — Needs review
+          </Badge>
+          <span>A source behind this chat’s joint analysis changed.</span>
+        </div>
       ))}
       {Object.values(sessionResults.byId).some((r) => !r.available && r.messageId === null) && (
         <p>{UNAVAILABLE}</p>

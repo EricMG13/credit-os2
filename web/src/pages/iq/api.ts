@@ -464,13 +464,18 @@ type EventCallbacks = {
   onEvent?: (event: EventReply) => void;
   onToolEvents?: (events: readonly ToolEventReply[]) => void;
   onReload?: (legacyWithholdingEnded?: true) => void;
-  onWithholding?: (resultIds: readonly string[], messageIds: readonly number[]) => void;
+  onWithholding?: (
+    resultIds: readonly string[],
+    messageIds: readonly number[],
+    renewed: boolean,
+  ) => void;
   onIdle?: () => void;
   onError?: (failure: Failure<never>) => void;
 };
 type EventPoller = { stop: () => void };
 type ToolCursor = { sessionId: string; lastId: number; seen: Set<number> };
 
+const LEGACY_WITHHOLDING = "legacy";
 const TERMINAL_STATES = new Set([
   "complete",
   "stopped",
@@ -530,9 +535,9 @@ export function useEvents(
     let retryMs = 500;
     // An empty batch that returns before the server's wait is a rejected long-poll: back off.
     let idleMs = 0;
-    let previousResults = new Set<string>();
-    let previousMessages = new Set<number>();
-    let legacyWithholding = false;
+    let signalled = new Set<string | number>();
+    // IDs that left the signal. If one returns, any reload already in flight may predate it.
+    const released = new Set<string | number>();
     let startedAt = 0;
     let toolInFlight = false;
     let toolPending = false;
@@ -600,20 +605,23 @@ export function useEvents(
       if (!active()) return;
       retryMs = 500;
       const { withheldResultIds = [], withheldMessageIds = [] } = batch;
-      const resultIds = new Set(withheldResultIds);
-      const messageIds = new Set(withheldMessageIds);
-      const scoped = resultIds.size > 0 || messageIds.size > 0;
+      const scoped = withheldResultIds.length > 0 || withheldMessageIds.length > 0;
       const legacy = batch.refreshRequired === true && !scoped;
-      const legacyEnded = legacyWithholding && !legacy;
       const withheld = scoped || legacy;
-      let reload =
-        legacyEnded ||
-        [...previousResults].some((id) => !resultIds.has(id)) ||
-        [...previousMessages].some((id) => !messageIds.has(id));
-      previousResults = resultIds;
-      previousMessages = messageIds;
-      legacyWithholding = legacy;
-      if (withheld) callbacksRef.current.onWithholding?.(withheldResultIds, withheldMessageIds);
+      const signal = new Set<string | number>([
+        ...withheldResultIds,
+        ...withheldMessageIds,
+        ...(legacy ? [LEGACY_WITHHOLDING] : []),
+      ]);
+      const legacyEnded = signalled.has(LEGACY_WITHHOLDING) && !legacy;
+      const removed = [...signalled].filter((id) => !signal.has(id));
+      const renewed = [...signal].some((id) => released.has(id));
+      for (const id of removed) released.add(id);
+      for (const id of signal) released.delete(id);
+      signalled = signal;
+      let reload = removed.length > 0;
+      if (withheld)
+        callbacksRef.current.onWithholding?.(withheldResultIds, withheldMessageIds, renewed);
       let toolActivity = false;
       const beforeHighest = cursor.highest;
       for (const event of batch.events) {

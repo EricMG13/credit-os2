@@ -258,6 +258,38 @@ const refresh = (events: EventReply[] = [], ids = [cohortId], messageIds: number
     withheldMessageIds: messageIds,
   });
 
+it("advances the epoch for a renewed withholding but not for a repeated one", () => {
+  const signal = { sessionId: authorized.id, withheldResultIds: [cohortId] };
+  const held = applyWithholdingSignal(EMPTY_RESULTS, signal);
+  expect(applyWithholdingSignal(held, signal)).toBe(held);
+  const renewed = applyWithholdingSignal(held, { ...signal, renewed: true });
+  expect(renewed.entitlementEpoch).toBe(held.entitlementEpoch + 1);
+  const delayed = { ...current, requestEpoch: held.entitlementEpoch };
+  expect(applySavedSession(renewed, authorized, delayed)).toBe(renewed);
+});
+
+it.each([[[jointId]], [[]]])("flags only IDs that left the signal and returned", async (middle) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const onWithholding = vi.fn();
+    const both = [cohortId, jointId];
+    const signals = [both, both, middle, both, both];
+    H.mockFetch(() => {
+      const ids = signals.shift();
+      if (!ids) return H.pendingResponse();
+      return ids.length ? refresh([], ids) : H.eventBatchReply([], 12);
+    });
+    renderHook(() => useEvents(H.TEST_SID, 12, { onWithholding }));
+    await vi.advanceTimersByTimeAsync(12000);
+    const flags = onWithholding.mock.calls.map((call): unknown => call[2]);
+    expect(flags).toEqual(
+      middle.length ? [false, false, false, true, false] : [false, false, true, false],
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 const issuerA = { ...cohort, sourcePins: [{ issuerKey: "ISS-A" }], payload: { multiple: "3x" } };
 const issuerAMessage = { ...restricted, body: "Issuer A multiple 3x", typedResult: issuerA };
 const dogwoodPrompt = H.makeMessage({ id: 3, seq: 3, role: "analyst", body: "Review Dogwood" });
@@ -400,6 +432,61 @@ it("reloads when a withholding poll restores one result while another stays with
   expect(await screen.findByText(issuerAMessage.body)).toBeVisible();
   expect(screen.queryByText(safe.body)).toBeNull();
   expect(loads).toBe(3);
+});
+
+it("keeps a renewed withholding in force when the earlier restoration arrives late", async () => {
+  const first = H.makeDeferred();
+  const partial = H.makeDeferred();
+  const renewed = H.makeDeferred();
+  const delayed = H.makeDeferred();
+  const second = { ...safe, typedResult: { ...issuerA, resultId: jointId, messageId: 4 } };
+  const hide = (message: typeof second) => ({
+    ...message,
+    body: "Unavailable",
+    typedResult: { ...withheld, resultId: message.typedResult.resultId, resultVersion: 1 },
+  });
+  const before = { ...authorized, messages: [issuerAMessage, second] };
+  const denied = { ...redacted, messages: before.messages.map(hide) };
+  const restored = { ...before, rev: 3, messages: [issuerAMessage, hide(second)] };
+  let loads = 0;
+  let laterPolls = 0;
+  H.mockFetch((input) => {
+    const url = H.urlOf(input);
+    if (url === path) {
+      loads += 1;
+      if (loads === 3) return delayed.promise;
+      return H.jsonReply(loads === 1 ? before : denied);
+    }
+    if (url.startsWith(path + "/events?after=12&")) return first.promise;
+    if (url.startsWith(path + "/events?after=13&"))
+      return [partial, renewed][laterPolls++]?.promise ?? H.pendingResponse();
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} />);
+  await screen.findByText(issuerAMessage.body);
+  first.resolve(
+    refresh([{ seq: 13, kind: "notice", body: "updated", messageId: null }], [cohortId, jointId]),
+  );
+  await waitFor(() => {
+    expect(loads).toBe(2);
+  });
+  partial.resolve(refresh([], [jointId]));
+  await waitFor(() => {
+    expect(loads).toBe(3);
+  });
+  renewed.resolve(refresh([], [cohortId, jointId]));
+  await waitFor(
+    () => {
+      expect(loads).toBe(4);
+    },
+    { timeout: 2500 },
+  );
+  await act(async () => {
+    delayed.resolve(H.jsonReply(restored));
+    await delayed.promise;
+  });
+  expect(screen.queryByText(issuerAMessage.body)).toBeNull();
+  expect(loads).toBe(4);
 });
 
 it("blocks an older authorized reload after a withheld conflict", async () => {
@@ -738,7 +825,9 @@ it("delivers an intervening notice after send ack and labels affected results", 
     await within(message.closest("article") as HTMLElement).findByText("Needs review"),
   ).toBeVisible();
   expect(within(sibling.closest("article") as HTMLElement).queryByText("Needs review")).toBeNull();
-  expect(screen.getByText("W-J — Needs review")).toBeVisible();
+  expect(screen.getByText("Joint analysis — Needs review")).toBeVisible();
+  expect(screen.getByText("A source behind this chat’s joint analysis changed.")).toBeVisible();
+  expect(document.body).not.toHaveTextContent("W-J");
 });
 
 it("caps withholding backoff and reloads once per message removal or full restoration", async () => {

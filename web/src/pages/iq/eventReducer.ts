@@ -211,14 +211,17 @@ export function applyWithholdingSignal(
     sessionId,
     withheldResultIds,
     withheldMessageIds = [],
+    renewed = false,
   }: {
     sessionId?: string;
     withheldResultIds: readonly string[];
     withheldMessageIds?: readonly number[];
+    renewed?: boolean;
   },
 ): TypedResultState {
   const unscoped = !withheldResultIds.length && !withheldMessageIds.length;
   if (
+    !renewed &&
     !withheldResultIds.some((id) => !state.withheldIds.has(id)) &&
     !withheldMessageIds.some((id) => !state.withheldMessageIds.has(id)) &&
     (!unscoped || state.unscopedWithholding)
