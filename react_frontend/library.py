@@ -31,7 +31,7 @@ from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE, UNVERIFIED_DEAL
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import install
+from deploy_workflow.iq import install, notes
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
@@ -981,6 +981,10 @@ def _note_editions(
         issuers = tuple(keys)
         if not _may_read_edition(host, label, issuers, owner, actor):
             continue
+        if (operation := notes.publication_operation(iq, note_id)) is not None:
+            note = notes._note(iq, note_id)
+            if note is None or not notes.publication_listed(host, note, issuers, actor, operation):
+                continue
         receipt = host.execute(
             "SELECT published_at FROM note_publications WHERE note_id = ?", (note_id,)
         ).fetchone()

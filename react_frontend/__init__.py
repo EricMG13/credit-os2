@@ -53,6 +53,7 @@ from deploy_workflow.iq import (
     install,
     notes_schema,
     outbound_policy,
+    publications_schema,
     scenarios_schema,
     schema_1b,
     step_holds_schema,
@@ -66,6 +67,7 @@ from deploy_workflow.iq import spend as iq_spend
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq import thesis as iq_thesis
 from deploy_workflow.iq.chat_store import ChatStore
+from deploy_workflow.iq.publication_authority import PublicationConfig
 from deploy_workflow.platform_io import runtime_asset_path
 from deploy_workflow.run_start import (
     public_sources,
@@ -537,6 +539,7 @@ class _AppRoutes(NamedTuple):
     host_private_dir: Path | None = None
     shared_catalog_dir: Path | None = None
     session_hmac_key: bytes = b""
+    publication_config: PublicationConfig = PublicationConfig("", "unconfigured")
 
 
 _PAGE_HEADERS = {
@@ -1497,6 +1500,7 @@ def _open_iq(
         install.ensure(accounts, workbench_schema.FAMILY)
         install.ensure(accounts, step_holds_schema.FAMILY)
         install.ensure(accounts, notes_schema.FAMILY)
+        install.ensure(accounts, publications_schema.FAMILY)
         install.ensure(accounts, scenarios_schema.FAMILY)
         deps = iq_routes.Deps(store, layout, accounts, desk, host_private_dir=host_private_dir)
         return deps, chat_store
@@ -1620,6 +1624,17 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
     return chat_deps
 
 
+def _publication_config(dist: Path) -> PublicationConfig:
+    manifest = dist / "connected-assets" / "source-provenance.json"
+    try:
+        provenance = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        provenance = None
+    commit = provenance.get("git_commit") if isinstance(provenance, dict) else None
+    sha = commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit) else ""
+    return PublicationConfig(sha, "unconfigured")
+
+
 @contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
@@ -1637,6 +1652,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     shared_catalog_dir: Path | None = None,
     local_user: str | None = None,
     iq_client_factory: iq_runtime.ClientFactory = iq_runtime.real_client,
+    publication_config: PublicationConfig | None = None,
     _front_build: tuple[bytes, dict[str, Path]] | None = None,
 ) -> Iterator[Server]:
     """Hold the upstream scheduler for the lifetime of the React HTTP server.
@@ -1745,6 +1761,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                 host_private_dir=host_private_dir,
                 shared_catalog_dir=shared_catalog_dir,
                 session_hmac_key=secrets.token_bytes(32),
+                publication_config=publication_config or _publication_config(dist),
             ),
             read_only=read_only,
         )

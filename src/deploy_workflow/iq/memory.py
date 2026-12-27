@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from unicodedata import category
 
-from deploy_workflow.iq import signal_carry, workbench_schema
+from deploy_workflow.iq import notes, signal_carry, workbench_schema
 from deploy_workflow.iq.outbound import Label, is_session_id
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.signal_carry import Holder
@@ -561,6 +561,12 @@ def _can_recall(
     issuers = json.loads(encoded_issuers)
     if not isinstance(issuers, list) or issuer_id not in issuers:
         return False
+    if (operation := notes.publication_operation(iq_db, int(note_id))) is not None:
+        note = notes._note(iq_db, note_id)
+        if note is None or not notes.publication_listed(
+            host_db, note, tuple(issuers), actor_id, operation
+        ):
+            return False
     if can_read_private(
         mnpi_label=label,
         issuer_id=issuer_id,
