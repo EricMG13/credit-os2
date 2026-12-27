@@ -8,9 +8,19 @@ import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
+from typing import Any
 
 from deploy_workflow.accounts.store import utc_text
-from deploy_workflow.iq import chat, skill_prompts, skills_catalog, spend, turn_prepare, view_first
+from deploy_workflow.iq import (
+    chat,
+    readiness,
+    skill_prompts,
+    skills_catalog,
+    spend,
+    turn_prepare,
+    typed_results,
+    view_first,
+)
 from deploy_workflow.iq import workbench_schema as workbench
 from deploy_workflow.iq.chains_plan import (
     AdvanceRequest,
@@ -279,6 +289,107 @@ def _block_dependents(
                 changed = True
 
 
+def step_parent_results(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep
+) -> Iterator[sqlite3.Row]:
+    if not step.depends_on or not workbench.has_typed_result_tables(db):
+        return
+    yield from db.execute(
+        """SELECT r.id, r.step_id, r.result_version FROM typed_results r
+           JOIN iq_chain_steps s ON s.chain_id = r.chain_id AND s.message_id = r.message_id
+           WHERE s.chain_id = ? AND s.idx IN (SELECT value FROM json_each(?))
+             AND r.kind = 'step_output' ORDER BY s.idx, r.created_at, r.id""",
+        (chain.id, json.dumps(step.depends_on)),
+    )
+
+
+def _step_sources(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep, pins: tuple[chat.Pin, ...]
+) -> dict[str, dict[str, Any]]:
+    cid = chain.id
+    bindings = readiness._read_meta(db, f"chain_readiness_pins:{cid}") or {}
+    receipts = readiness._read_meta(db, f"chain_readiness_receipts:{cid}") or {}
+    members = readiness._read_meta(db, f"chain_topic_members:{cid}") or {}
+    topic = step.topic_key
+    if topic is None:
+        return {}
+    own_issuer = topic in bindings or topic.startswith(("id:", "name:"))
+    keys = members.get(topic, [topic] if own_issuer else [p.key for p in pins])
+    by_key = {p.key: p for p in pins}
+    return {
+        key: (readiness.load_snapshot(db, receipts[key]) if key in receipts else None)
+        or (dict(bindings[key]) if key in bindings else {})
+        | (
+            {"folder": pin.run, "digest": pin.digest, "label": pin.label}
+            if (pin := by_key.get(key)) is not None
+            else {}
+        )
+        for key in keys
+    }
+
+
+def _record_step_result(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep, mid: int, now: datetime
+) -> None:
+    answer = db.execute("SELECT body, pins FROM messages WHERE id = ?", (mid,)).fetchone()
+    label = chat.session(db, chain.session_id).label
+    step_id = f"step-{step.idx}"
+    pins, edges = [], []
+    for issuer, source in _step_sources(db, chain, step, chat._pins(answer["pins"])).items():
+        folder = source.get("folder")
+        pins.append(
+            {
+                "issuerKey": issuer,
+                "folder": folder,
+                "digest": source.get("digest"),
+                "label": source.get("label") or label,
+                "asOf": source.get("as_of"),
+                "termsVersion": source.get("terms_version"),
+            }
+        )
+        if folder is not None:
+            edges.append(
+                typed_results.SourceEdge(
+                    "step",
+                    step_id,
+                    "run",
+                    f"run:{issuer}:{folder}",
+                    typed_results.run_snapshot_fingerprint(source),
+                )
+            )
+        if "files" in source and not any(e.depends_on_kind == "file" for e in edges):
+            edges.append(
+                typed_results.SourceEdge(
+                    "step",
+                    step_id,
+                    "file",
+                    f"session_files:{chain.session_id}",
+                    typed_results.files_snapshot_fingerprint(source["files"]),
+                )
+            )
+    edges.extend(
+        typed_results.SourceEdge(
+            "step",
+            step_id,
+            "result",
+            f"{row['id']}:step:{row['step_id']}",
+            str(row["result_version"]),
+        )
+        for row in step_parent_results(db, chain, step)
+    )
+    result = typed_results.ResultInput(
+        chain.session_id,
+        "step_output",
+        {"body": answer["body"]},
+        pins,
+        message_id=mid,
+        chain_id=chain.id,
+        step_id=step_id,
+        label=label,
+    )
+    typed_results.record_result(db, result, edges=edges, now=now)
+
+
 def on_step_finished(
     db: sqlite3.Connection, message_id: int, end_state: str, *, now: datetime
 ) -> Chain | None:
@@ -312,6 +423,8 @@ def on_step_finished(
         if step_state == "failed":
             _block_dependents(db, cid, idx, ch.steps)
             ch = _load_chain(db, cid)
+        if step_state == "ready" and workbench.has_typed_result_tables(db):
+            _record_step_result(db, ch, ch.steps[idx], mid, now)
         db.execute(_UP_CH, (_aggregate_state(ch.mode, ch.steps), ch.rev + 1, ts, cid))
         return _load_chain(db, cid)
 
