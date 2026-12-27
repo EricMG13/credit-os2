@@ -18,6 +18,7 @@ class SessionEntitlementView:
     withheld_prompt_ids: frozenset[int] = frozenset()
     by_message_id: dict[int, dict[str, Any]] = field(default_factory=dict)
     pending_results: list[dict[str, Any]] = field(default_factory=list)
+    all_by_message_id: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
 
     @property
     def has_withholding(self) -> bool:
@@ -155,9 +156,11 @@ def session_entitlement_view(
             )
             if mid is None:
                 view.pending_results.append(projected)
-            elif (
-                view.by_message_id.get(mid, {}).get("available", True) or not projected["available"]
-            ):
+                continue
+            primary = view.by_message_id.get(mid)
+            if primary is not None:
+                view.all_by_message_id.setdefault(mid, [primary]).append(projected)
+            if primary is None or primary["available"] or not projected["available"]:
                 view.by_message_id[mid] = projected
     return view
 

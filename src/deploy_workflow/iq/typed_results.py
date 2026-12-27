@@ -68,7 +68,8 @@ class SourceTransition:
 class FreshDecision:
     issuer: str
     fingerprint: str
-    kinds: frozenset[str]
+    kinds: frozenset[str] = frozenset()
+    run_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -185,6 +186,10 @@ def _mark_pending(db: sqlite3.Connection, rid: str, change: SourceTransition) ->
     )
 
 
+def _observed_key(kind: str, key: str) -> str:
+    return f"source_observed:{kind}:{key}"
+
+
 def observed_source_changes(
     db: sqlite3.Connection, edges: Sequence[SourceEdge]
 ) -> list[SourceTransition]:
@@ -194,11 +199,8 @@ def observed_source_changes(
         if edge.depends_on_kind not in ("run", "file"):
             continue
         row = db.execute(
-            """SELECT observed_version FROM result_source_edges
-               WHERE depends_on_kind = ? AND depends_on_key = ?
-                 AND observed_version IS NOT NULL
-               ORDER BY updated_at DESC, id DESC LIMIT 1""",
-            (edge.depends_on_kind, edge.depends_on_key),
+            "SELECT value FROM meta WHERE key = ?",
+            (_observed_key(edge.depends_on_kind, edge.depends_on_key),),
         ).fetchone()
         if row is not None and row[0] != edge.pinned_version:
             changes.append(SourceTransition(edge.depends_on_kind, edge.depends_on_key, row[0]))
@@ -268,6 +270,11 @@ def propagate_source_change(
         return StaleReport()
     reason = "Source changed."
     change = SourceTransition(source_kind, source_key, new_version)
+    db.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (_observed_key(source_kind, source_key), new_version),
+    )
     # External source edges seed the traversal. Downstream edges can be reached by
     # several independent sources, so their observed version is not a traversal gate.
     rows = db.execute(
@@ -293,13 +300,15 @@ def propagate_source_change(
     for rid in results:
         row = db.execute(
             """UPDATE typed_results SET review_state = 'needs_review', review_reason = ?,
-                updated_at = ?, result_version = result_version + 1,
-                requires_fresh_decision = (kind IN ('step_output', 'comparison'))
+                updated_at = ?, result_version = result_version + 1
                 WHERE id = ?
-                RETURNING id, session_id, message_id, result_version, requires_fresh_decision""",
+                RETURNING id, session_id, message_id, result_version, kind, source_pins_json""",
             (reason, at, rid),
         ).fetchone()
-        if row["requires_fresh_decision"]:
+        if row["kind"] in ("step_output", "comparison") and not _accepted_transition(
+            db, row, change
+        ):
+            db.execute("UPDATE typed_results SET requires_fresh_decision = 1 WHERE id = ?", (rid,))
             _mark_pending(db, rid, change)
         _notice(db, row, at)
     return StaleReport(results, tuple(dict.fromkeys(row["node_key"] for row in rows)))
@@ -409,6 +418,15 @@ def withheld_message_ids_for_session(
     )
 
 
+def _run_issuer(source: str) -> str:
+    return source.removeprefix("run:").rpartition(":")[0]
+
+
+def _pending_source(row: sqlite3.Row) -> tuple[str, str]:
+    kind, _, source = (row["key"] or "").removeprefix(f"{_PENDING}{row['id']}:").partition(":")
+    return kind or "run", source
+
+
 def _pending_decisions(
     db: sqlite3.Connection, session_id: str, issuer_key: str
 ) -> Iterator[tuple[sqlite3.Row, str]]:
@@ -421,12 +439,9 @@ def _pending_decisions(
         (_PENDING, session_id),
     )
     for row in rows:
-        key = row["key"]
-        kind, _, source = (
-            key.removeprefix(f"{_PENDING}{row['id']}:").partition(":") if key else ("run", "", "")
-        )
+        kind, source = _pending_source(row)
         if kind == "run" and source:
-            if source.removeprefix("run:").rpartition(":")[0] == issuer_key:
+            if _run_issuer(source) == issuer_key:
                 yield row, kind
         elif any(pin.get("issuerKey") == issuer_key for pin in json.loads(row["source_pins_json"])):
             yield row, kind
@@ -439,12 +454,28 @@ def _decision_key(session_id: str, issuer_key: str, fingerprint: str) -> str:
 def _has_decision(
     db: sqlite3.Connection, session_id: str, issuer_key: str, fingerprint: str
 ) -> bool:
-    return (
+    return fingerprint != "unbound" and (
         db.execute(
             "SELECT 1 FROM meta WHERE key = ?",
             (_decision_key(session_id, issuer_key, fingerprint),),
         ).fetchone()
         is not None
+    )
+
+
+def _accepted_transition(
+    db: sqlite3.Connection, row: sqlite3.Row, change: SourceTransition
+) -> bool:
+    if change.kind == "run":
+        issuers = {_run_issuer(change.key)}
+    elif change.kind == "file":
+        issuers = {
+            pin["issuerKey"] for pin in json.loads(row["source_pins_json"]) if "issuerKey" in pin
+        }
+    else:
+        return False
+    return bool(issuers) and all(
+        _has_decision(db, row["session_id"], issuer, change.version) for issuer in issuers
     )
 
 
@@ -458,14 +489,19 @@ def needs_fresh_decision(
 
 
 def fresh_decisions(
-    db: sqlite3.Connection, session_id: str, issuer: str, *, fingerprints: Mapping[str, str]
+    db: sqlite3.Connection,
+    session_id: str,
+    issuer: str,
+    *,
+    fingerprints: Mapping[str, str],
+    run_key: str | None = None,
 ) -> tuple[FreshDecision, ...]:
     by_fingerprint: dict[str, set[str]] = {}
     for _, kind in _pending_decisions(db, session_id, issuer):
         fp = fingerprints.get(kind, fingerprints["run"])
         by_fingerprint.setdefault(fp, set()).add(kind)
     return tuple(
-        FreshDecision(issuer, fp, frozenset(kinds))
+        FreshDecision(issuer, fp, frozenset(kinds), run_key)
         for fp, kinds in by_fingerprint.items()
         if not _has_decision(db, session_id, issuer, fp)
     )
@@ -474,18 +510,20 @@ def fresh_decisions(
 def _clear_pending(
     db: sqlite3.Connection,
     session_id: str,
-    issuer: str,
-    fingerprint: str,
-    accepted: tuple[list[sqlite3.Row], str],
+    decision: FreshDecision,
+    rows: list[sqlite3.Row],
+    now: datetime,
 ) -> None:
-    rows, at = accepted
-    if not rows:
+    fingerprint = decision.fingerprint
+    if not rows or fingerprint == "unbound":
         return
+    at = utc_text(now)
     db.execute(
         "INSERT INTO meta (key, value) VALUES (?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (_decision_key(session_id, issuer, fingerprint), at),
+        (_decision_key(session_id, decision.issuer, fingerprint), at),
     )
+    _reconcile_observations(db, rows, fingerprint, at, run_key=decision.run_key)
     db.executemany("DELETE FROM meta WHERE key = ?", ((row["key"],) for row in rows))
     for rid in dict.fromkeys(row["id"] for row in rows):
         row = db.execute(
@@ -500,6 +538,32 @@ def _clear_pending(
             _notice(db, row, at)
 
 
+def _reconcile_observations(
+    db: sqlite3.Connection,
+    rows: Sequence[sqlite3.Row],
+    fingerprint: str,
+    at: str,
+    *,
+    run_key: str | None,
+) -> None:
+    for row in rows:
+        kind, source = _pending_source(row)
+        if kind not in ("run", "file") or not source:
+            continue
+        if kind == "run" and row["value"] != fingerprint and source != run_key:
+            continue
+        db.execute(
+            """UPDATE result_source_edges SET observed_version = ?, updated_at = ?
+               WHERE result_id = ? AND depends_on_kind = ? AND depends_on_key = ?""",
+            (fingerprint, at, row["id"], kind, source),
+        )
+        db.execute(
+            """INSERT INTO meta (key, value) VALUES (?, ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE meta.value = ?""",
+            (_observed_key(kind, source), fingerprint, row["value"]),
+        )
+
+
 def clear_fresh_decision_for_fingerprint(
     db: sqlite3.Connection, session_id: str, issuer_key: str, fingerprint: str, now: datetime
 ) -> None:
@@ -509,7 +573,7 @@ def clear_fresh_decision_for_fingerprint(
         for row, _ in _pending_decisions(db, session_id, issuer_key)
         if row["value"] == fingerprint
     ]
-    _clear_pending(db, session_id, issuer_key, fingerprint, (rows, utc_text(now)))
+    _clear_pending(db, session_id, FreshDecision(issuer_key, fingerprint), rows, now)
 
 
 def accept_dispatched_decision(
@@ -521,4 +585,4 @@ def accept_dispatched_decision(
         for row, kind in _pending_decisions(db, session_id, decision.issuer)
         if kind in decision.kinds
     ]
-    _clear_pending(db, session_id, decision.issuer, decision.fingerprint, (rows, utc_text(now)))
+    _clear_pending(db, session_id, decision, rows, now)

@@ -448,6 +448,8 @@ def _message_reply(
             reply.update(body="Unavailable", cites=[], pins=[], flags=[], skillTopicId=None)
         if (projected := view.by_message_id.get(message.id)) is not None:
             reply["typedResult"] = projected
+            if (siblings := view.all_by_message_id.get(message.id)) is not None:
+                reply["typedResults"] = siblings
     return reply
 
 
@@ -1191,13 +1193,17 @@ class _IssuerEntitlements:
     library: frozenset[str]
     entitled: frozenset[str]
     revoked: frozenset[str]
+    names: Mapping[str, set[str]]
 
     def __contains__(self, key: object) -> bool:
         if not isinstance(key, str):
             return False
         normalized = issuer_grant_key(key)
-        return normalized not in self.revoked and (
-            normalized in self.entitled or normalized not in self.library
+        aliases = self.names.get(key[5:].casefold(), ()) if key.startswith("name:") else ()
+        return all(
+            candidate not in self.revoked
+            and (candidate in self.entitled or candidate not in self.library)
+            for candidate in (normalized, *aliases)
         )
 
 
@@ -1209,10 +1215,17 @@ def _entitled_issuers(deps: Deps, actor_id: int) -> Container[str] | None:
     if library.status != "ready":
         raise _error("library_unavailable")
     groups, _ = _strict_context(deps.tools, actor_id, library.runs, (), authority=auth)
+    issuers = inputs.issuers(library.runs)
+    names: dict[str, set[str]] = defaultdict(set)
+    for key, group in issuers.items():
+        for run in group.runs:
+            if run.name:
+                names[run.name.casefold()].add(issuer_grant_key(key))
     return _IssuerEntitlements(
-        frozenset(map(issuer_grant_key, inputs.issuers(library.runs))),
+        frozenset(map(issuer_grant_key, issuers)),
         frozenset(map(issuer_grant_key, groups)),
         frozenset(auth.revoked_issuers(actor_id)),
+        names,
     )
 
 
@@ -1736,7 +1749,11 @@ def _read_events(deps: Deps, account: Account, session_id: str, after: int) -> h
             "more": batch.more,
         }
         if view.has_withholding:
-            payload.update(refreshRequired=True, withheldResultIds=list(view.withheld_result_ids))
+            payload.update(
+                refreshRequired=True,
+                withheldResultIds=list(view.withheld_result_ids),
+                withheldMessageIds=sorted(view.withheld_message_ids),
+            )
         return http_base.Reply(200, payload)
 
 

@@ -7,7 +7,7 @@ from threading import Event
 from unittest.mock import Mock
 
 import pytest
-from test_iq_20a_readiness import _attach, _update_run
+from test_iq_20a_readiness import _attach, _check, _update_run
 from test_iq_chat_v2_http import NOW, P, _j, _new, _poll, _receipts
 
 from deploy_workflow.credit_os import library_store
@@ -24,6 +24,7 @@ A, B, C, D, E, F, OTHER = (f"id:iss-{key}" for key in ("a", "b", "c", "d", "e", 
 SKILLS = ["earnings-quality", "liquidity"]
 ANSWER = "4.35x, 4.5x, 5.1x"
 DECISION = {"direction": "Review the downside."}
+UNLINKED = "name:Unlinked Example"
 
 
 @pytest.fixture
@@ -275,6 +276,7 @@ def test_revocation_erases_whole_result_on_immediate_waited_and_saved_reads(
     waited = _revoke_during_poll(case, path, events_url, tmp_path, monkeypatch)
     for batch in (waited, _j(case, events_url), _j(case, f"{events_url}&wait=5")):
         assert batch["refreshRequired"] and {rid, sibling} <= set(batch["withheldResultIds"])
+        assert batch["withheldMessageIds"] == sorted(msg["id"] for msg in before["messages"])
         assert (batch["events"], batch["lastSeq"]) == ([], cursor)
     history = _j(case, f"GET {path}/events?after=0")
     sibling_records = [row for _, row in _notices(case, path, 0) if row["resultId"] == sibling]
@@ -374,7 +376,7 @@ def test_results_and_chains_are_withheld_after_authority_loss(service, tmp_path,
     assert _continue(case, path, chain | {"rev": 1}, status=409)["error"] == "issuer_access_revoked"
 
 
-def test_typed_results_share_live_and_saved_projection(v2_service):
+def test_typed_results_share_live_and_saved_projection(v2_service, tmp_path, monkeypatch):
     case = v2_service()
     sid, _ = _new(case)
     path = f"/sessions/{sid}"
@@ -400,12 +402,27 @@ def test_typed_results_share_live_and_saved_projection(v2_service):
     assert "typedResult" not in detail["messages"][0]
     assert "pendingResults" not in detail
     saved = detail["messages"][1]["typedResult"]
+    assert "typedResults" not in detail["messages"][1]
     assert (saved["resultId"], saved["payload"]) == (rid, {"value": "4.35x"})
     for after, replayed in ((0, True), (cursor, False)):
         events = _j(case, f"GET {path}/events?after={after}")["events"]
         event = next(event for event in events if event["kind"] == "typed_result")
         assert event["replayed"] is replayed
         assert json.loads(event["body"]) == saved
+    with chat_store.ChatStore(case.folder).write() as db:
+        sibling = typed_results.record_result(
+            db,
+            typed_results.ResultInput(sid, "analysis", {"sibling": True}, message_id=answer.id),
+            edges=[],
+            now=NOW,
+        )
+    for revoked in (("XP",), ()):
+        _set_authority(case, tmp_path, monkeypatch, *revoked)
+        message = _j(case, f"GET {path}")["messages"][1]
+        assert {row["resultId"]: row["available"] for row in message["typedResults"]} == {
+            rid: not revoked,
+            sibling: not revoked,
+        }
 
 
 def _set_authority(case, tmp_path, monkeypatch, *keys):
@@ -430,16 +447,57 @@ def test_idle_replacement_marks_completed_step_before_dispatch(service):
     case = service
     path = _path(case)
     digest = "b" * 64
+    skills = ["set-up-issuer", "frame-question"]
     _update_run(case, "B1", digest, terms_version="DOC-X1")
-    original = _finish(case, path, _start(case, path, [B]), 1)
+    original = _finish(case, path, _start(case, path, [B], skills), 1)
+    unbound = {"skills": skills, "topics": [B], "mode": "auto"}
+    assert _j(case, f"POST {path}/chains", unbound, 409)["error"] == "readiness_stale"
     before = _j(case, f"GET {path}")["lastSeq"]
     _update_run(case, "B1", digest, terms_version="DOC-X2")
-    replacement = _start(case, path, [B])
+    replacement = _start(case, path, [B], skills)
     assert original["id"] != replacement["id"]
     result = _results(case, path)[0]
     assert result["reviewState"] == "needs_review" and result["resultVersion"] == 2
     assert _notices(case, path, before)[0][1] == result
     assert _continue(case, path, replacement, status=409)["error"] == "view_first_required"
+
+
+@pytest.mark.parametrize("has_run", [False, True])
+def test_idle_outcome_variant_drift(service, tmp_path, monkeypatch, has_run):
+    case = service
+    path = _path(case)
+    topic = B if has_run else _add_unlinked(case, tmp_path)
+    query = {"period": "FY2025"} if has_run else {}
+    req = {"skills": SKILLS, "topics": [topic], "mode": "auto"}
+    if has_run:
+        _update_run(case, "B1", "b" * 64, period="FY2025")
+    first = _check(case, path, topic, **query)
+    assert first["outcome"] == ("use_run" if has_run else "draft_run")
+    original = _j(
+        case, f"POST {path}/chains", req | {"readinessReceiptId": first["readinessReceiptId"]}, 201
+    )
+    original = _finish(case, path, original, 1)
+    if has_run:
+        gap = _check(case, path, topic, period="FY2023")
+        _j(
+            case,
+            f"POST {path}/chains",
+            req | {"readinessReceiptId": gap["readinessReceiptId"]},
+            201,
+        )
+        assert len(_j(case, f"GET {path}/chains")["chains"]) == 2
+        _update_run(case, "B1", "b" * 64, period="FY2024")
+    else:
+        _attach(case, path.split("/")[-1], _j(case, f"GET {path}")["rev"], "public")
+    fresh = _check(case, path, topic, **query)
+    assert fresh["outcome"] == ("use_run_with_gap" if has_run else "use_files")
+    replacement = _j(
+        case, f"POST {path}/chains", req | {"readinessReceiptId": fresh["readinessReceiptId"]}, 201
+    )
+    assert _results(case, path)[0]["reviewState"] == "needs_review"
+    assert _continue(case, path, replacement, status=409)["error"] == "view_first_required"
+    variants = {row["id"]: row["state"] for row in _j(case, f"GET {path}/chains")["chains"]}
+    assert variants[original["id"]] == "failed"
 
 
 def test_fresh_decision_is_required_for_unobserved_version_and_unbound_chain(service):
@@ -450,26 +508,32 @@ def test_fresh_decision_is_required_for_unobserved_version_and_unbound_chain(ser
     old = _finish(case, path, _start(case, path, [B], ["earnings-quality"]), 1)
     _update_run(case, "B1", digest, terms_version="DOC-X2")
     assert _continue(case, path, old, status=409)["error"] == "readiness_stale"
+    req = {"skills": ["set-up-issuer"], "topics": [B], "mode": "auto"}
+    unbound = _j(case, f"POST {path}/chains", req, 201)
+    assert _continue(case, path, unbound, status=409)["error"] == "view_first_required"
+    _finish(case, path, unbound, 1)
     _update_run(case, "B1", digest, terms_version="DOC-X3")
+    another = _j(case, f"POST {path}/chains", req, 201)
+    assert _continue(case, path, another, status=409)["error"] == "view_first_required"
     bound = _start(case, path, [B], ["earnings-quality"])
-    unbound = _j(
+    _j(
         case,
-        f"POST {path}/chains",
-        {
-            "skills": ["set-up-issuer"],
-            "topics": [B],
-            "mode": "auto",
-        },
+        f"POST {path}/view-first",
+        {"chainId": bound["id"], "point": "direction", "text": "Previous view."},
         201,
     )
-    for chain in (bound, unbound):
-        assert _continue(case, path, chain, status=409)["error"] == "view_first_required"
-    assert len(_j(case, f"GET {path}")["messages"]) == 2
+    assert _continue(case, path, bound, status=409)["error"] == "view_first_required"
     recovery = _finish(case, path, bound, 1)
-    old_result, fresh_result = _results(case, path)
+    assert _continue(case, path, old, status=409)["error"] == "readiness_stale"
+    old_result, _, fresh_result = _results(case, path)
     assert recovery["state"] == "ready"
     assert old_result["reviewState"] == "needs_review" and not old_result["requiresFreshDecision"]
     assert fresh_result["reviewState"] == "current" and not fresh_result["requiresFreshDecision"]
+    with chat_store.ChatStore(case.folder).read() as db:
+        assert (
+            db.execute("SELECT 1 FROM meta WHERE key LIKE 'fresh_decision:%:unbound'").fetchone()
+            is None
+        )
 
 
 def test_budget_refusal_keeps_fingerprint_decision_pending(service):
@@ -544,9 +608,38 @@ def test_finishing_step_records_transitions_after_dispatch(service, monkeypatch,
     assert _notices(case, path, 0)[-1][1] == late
 
 
+def test_first_step_settles_after_source_observation(service, monkeypatch):
+    case = service
+    path = _path(case)
+    chain = _start(case, path, [B])
+    deps = case.server.RequestHandlerClass._routes.iq_chat
+    monkeypatch.setattr(deps.runner, "start", Mock())
+    sent = _continue(case, path, chain, body={"viewFirst": DECISION})
+    mid = sent["messageId"]
+    _update_run(case, "B1", "b" * 64, terms_version="DOC-X2")
+    assert _continue(case, path, sent["chain"], status=409)["error"] == "readiness_stale"
+    with deps.store.write() as db:
+        assert db.execute("SELECT COUNT(*) FROM typed_results").fetchone()[0] == 0
+        observed = db.execute(
+            "SELECT value FROM meta WHERE key='source_observed:run:run:id:iss-b:B1'"
+        ).fetchone()[0]
+        db.execute("UPDATE messages SET body=?, state='complete' WHERE id=?", (ANSWER, mid))
+        chains.on_step_finished(db, mid, "complete", now=NOW)
+        assert (
+            db.execute(
+                "SELECT observed_version FROM result_source_edges WHERE depends_on_kind='run'"
+            ).fetchone()[0]
+            == observed
+        )
+    (result,) = _results(case, path)
+    assert result["reviewState"] == "needs_review" and result["requiresFreshDecision"]
+    assert _notices(case, path, 0)[-1][1] == result
+
+
 def test_revocation_withholds_partial_step_and_draft(service, tmp_path, monkeypatch):
     case = service
     path = _path(case)
+    _finish(case, path, _start(case, path, [A], ["set-up-issuer"]), 1)
     chain = _start(case, path, [D], ["set-up-issuer"])
     draft = _j(case, f"POST {path}/run-drafts", {"issuerKey": D, "purpose": "credit_snapshot"}, 201)
     deps = case.server.RequestHandlerClass._routes.iq_chat
@@ -558,32 +651,60 @@ def test_revocation_withholds_partial_step_and_draft(service, tmp_path, monkeypa
         db.execute("UPDATE messages SET body=? WHERE id=?", (ANSWER, mid))
         chat._append_event(db, sid, (mid, "delta", ANSWER), "2026-12-20T12:00:00Z")
         workbench_schema.set_title(db, sid, "Dogwood Tiles review", source="auto", now=NOW)
-        assert not db.execute("SELECT 1 FROM typed_results WHERE session_id=?", (sid,)).fetchone()
+        assert not db.execute("SELECT 1 FROM typed_results WHERE message_id=?", (mid,)).fetchone()
     _set_authority(case, tmp_path, monkeypatch, "ISS-D")
     detail = _j(case, f"GET {path}")
-    assert [msg["body"] for msg in detail["messages"]] == ["Unavailable"] * 2
+    pair = detail["messages"][-2:]
+    assert [msg["body"] for msg in pair] == ["Unavailable"] * 2
     assert detail["title"] == "Unavailable"
     history = _j(case, f"GET {path}/events?after=0")
     assert history["refreshRequired"] and history["withheldResultIds"] == []
-    assert [event["body"] for event in history["events"] if event["kind"] == "delta"] == [""]
-    assert _j(case, f"GET {path}/chains") == {"chains": []}
+    assert history["withheldMessageIds"] == sorted(msg["id"] for msg in pair)
+    tail = _j(case, f"GET {path}/events?after={history['lastSeq']}")
+    assert tail == history | {"events": []}
+    assert [
+        e["body"] for e in history["events"] if e["kind"] == "delta" and e["messageId"] == mid
+    ] == [""]
+    assert all(row["id"] != chain["id"] for row in _j(case, f"GET {path}/chains")["chains"])
     assert _j(case, f"GET {path}/run-drafts") == {"drafts": []}
     assert _j(case, f"GET {path}/drafts") == {"drafts": []}
     assert _j(case, f"GET /run-drafts/{draft['id']}", want=404)["error"] == "not_found"
 
 
-def test_authority_allows_unlinked_signal_issuer(service, tmp_path, monkeypatch):
-    case = service
-    path = _path(case)
-    topic = "name:Unlinked Example"
+def _add_unlinked(case, tmp_path):
     deps = case.server.RequestHandlerClass._routes.iq_chat
     root = tmp_path / "signal-root"
     with closing(signal_store.open_db(root)) as db, db:
         signal_issuers.add_issuer(db, signal_issuers.Form("Unlinked Example"), "admin")
     object.__setattr__(deps, "signal_root", root)
+    return UNLINKED
+
+
+def test_authority_allows_unlinked_signal_issuer(service, tmp_path, monkeypatch):
+    case = service
+    path = _path(case)
+    topic = _add_unlinked(case, tmp_path)
     _set_authority(case, tmp_path, monkeypatch)
     req = {"skills": ["set-up-issuer"], "topics": [topic], "mode": "auto"}
     chain = _j(case, f"POST {path}/chains", req, 201)
     assert _j(case, f"GET {path}/chains")["chains"] == [chain]
     _set_authority(case, tmp_path, monkeypatch, topic)
     assert _j(case, f"GET {path}/chains") == {"chains": []}
+
+
+def test_revocation_covers_name_linked_after_settlement(service, tmp_path, monkeypatch):
+    case = service
+    path = _path(case)
+    topic = _add_unlinked(case, tmp_path)
+    _set_authority(case, tmp_path, monkeypatch)
+    _finish(case, path, _start(case, path, [topic], ["set-up-issuer"]), 1)
+    _j(case, f"POST {path}/run-drafts", {"issuerKey": topic, "purpose": "credit_snapshot"}, 201)
+    monkeypatch.setitem(
+        iq_seed._SCENARIOS, "linked", (iq_seed._Run("U1", "ISS-U", "unlinked example"),)
+    )
+    iq_seed.publish(case.layout, "linked")
+    assert _j(case, f"GET {path}")["messages"][-1]["body"] == ANSWER
+    _set_authority(case, tmp_path, monkeypatch, "ISS-U")
+    assert [msg["body"] for msg in _j(case, f"GET {path}")["messages"]] == ["Unavailable"] * 2
+    assert _j(case, f"GET {path}/chains") == {"chains": []}
+    assert _j(case, f"GET {path}/run-drafts") == {"drafts": []}

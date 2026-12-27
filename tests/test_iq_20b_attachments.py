@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -254,6 +255,54 @@ def test_strict_rv_checks_all_desk_headers_and_cross_sheet_caches(
         assert "Cached desk formula comment" not in text and CACHE_NOTE not in text
     else:
         assert text == WITHHELD
+
+
+@pytest.mark.parametrize("formula_type", ["array", "dataTable"])
+def test_rv_formula_caches_and_spilled_desk_values(tmp_path, formula_type):
+    secrets = {f"C{i}": 402.61 for i in range(6, 9)}
+    loans = dict(zip(("C5", "D5", "E5", "F5"), DESK_HEADERS, strict=True)) | secrets
+    summary = {
+        "A1": "=Loans!C6:C8",
+        "A2": 402.61,
+        "A3": 402.61,
+        "B2": "=A2",
+        "A4": 777.5,
+        "B4": "=SUM(A4:A4)",
+        "B5": "=SUM(A4:A4)",
+    }
+    build(
+        tmp_path,
+        titles=("Loans", "Summary"),
+        cells=(loans, summary),
+        comments=[("I", "A3", "Spilled desk value")],
+    )
+    path = tmp_path / "rv_v4_min.xlsx"
+    _patch(
+        path,
+        {
+            2: {
+                "A1": Formula("Loans!C6:C8", 402.61),
+                "B2": Formula("A2", 402.61),
+                "B4": Formula("SUM(A4:A4)", 777.5),
+            }
+        },
+    )
+    part = "xl/worksheets/sheet2.xml"
+    with zipfile.ZipFile(path) as source:
+        parts = {name: source.read(name) for name in source.namelist()}
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as target:
+        for name, raw in parts.items():
+            if name == part:
+                expr = "Loans!C6:C8" if formula_type == "array" else ""
+                raw = raw.replace(
+                    b"<f>Loans!C6:C8</f>", f'<f t="{formula_type}" ref="A1:A3">{expr}</f>'.encode()
+                )
+            target.writestr(name, raw)
+    text = files.extract_workbook_text(path.read_bytes())
+    assert "402.61" not in text and "Spilled desk value" not in text
+    assert "B4 cache=777.5" in text and "B5 cache=[cached value unavailable]" in text
+    assert CACHE_NOTE in text
+    assert "Not shown here:" in text.split("Sheet Summary", 1)[1]
 
 
 def test_iq_pdf_attachment_loads_parser_in_child(tmp_path, three_page_pdf):

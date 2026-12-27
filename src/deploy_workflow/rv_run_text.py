@@ -27,6 +27,7 @@ from dataclasses import dataclass, replace
 from importlib import import_module
 from itertools import product
 from urllib.parse import unquote
+from xml.etree import ElementTree
 
 from deploy_vii.contracts import Coverage, Span
 from deploy_workflow.sector_rv_refresh import HEADER_SEARCH_ROWS, LOANS_SHEET
@@ -39,6 +40,9 @@ UNVERIFIED_DESK_HEADERS = (
     "Not shown here: this workbook extract is withheld because desk headers could not be verified."
 )
 _ADDRESS = re.compile(r"([A-Za-z]{1,3})(0{0,6}[1-9][0-9]{0,6})")
+_FORMULA_NOTICE = "Not shown here: formula cells whose sources could not be verified."
+type CellRange = tuple[int, int, int, int]
+type Cell = tuple[str, str]
 
 
 @dataclass(frozen=True)
@@ -51,20 +55,31 @@ class Omission:
     columns: int = 0
     rows_after: int | None = None
     addresses: frozenset[str] = frozenset()
+    ranges: tuple[CellRange, ...] = ()
 
     def leaves_out(self, address: str) -> bool:
         """Whether the cell at `address` is left out; an address that is not one cell is."""
         if address.upper() in self.addresses:
             return True
         cell = _ADDRESS.fullmatch(address)
-        if not (self.everything or self.rows_from is not None or self.rows_after is not None):
+        if not (
+            self.everything
+            or self.rows_from is not None
+            or self.rows_after is not None
+            or self.ranges
+        ):
             return False
         if cell is None or self.everything:
             return True
         column, row = _column(cell[1]), int(cell[2])
         if self.rows_after is not None and row > self.rows_after:
             return True
-        return self.rows_from is not None and row >= self.rows_from and column >= self.columns
+        if self.rows_from is not None and row >= self.rows_from and column >= self.columns:
+            return True
+        return any(
+            left <= column <= right and top <= row <= bottom
+            for left, top, right, bottom in self.ranges
+        )
 
 
 def _column(letters: str) -> int:
@@ -223,22 +238,56 @@ def _formula_inputs(formula: str, sheet: str, titles: Mapping[str, str]) -> set[
     return refs
 
 
-def _omit_formula_dependents(
-    omissions: dict[str, Omission], sheets: Sequence[str], spans: Sequence[Span]
-) -> dict[str, Omission]:
-    titles = {_title(sheet): sheet for sheet in sheets}
+def _formula_xml(raw: str) -> tuple[str, CellRange | None]:
+    try:
+        formula = ElementTree.fromstring(raw)
+    except ElementTree.ParseError:
+        return "", None
+    ref = formula.attrib.get("ref")
+    if ref and formula.attrib.get("t") in ("array", "dataTable"):
+        try:
+            left, top, right, bottom = import_module("openpyxl.utils.cell").range_boundaries(ref)
+            if None not in (left, top, right, bottom):
+                return formula.text or "", (
+                    min(left, right),
+                    min(top, bottom),
+                    max(left, right),
+                    max(top, bottom),
+                )
+        except ValueError:
+            pass
+        # An invalid spill range cannot safely identify which cached cells to retain.
+        return "", (1, 1, 16384, 1048576)
+    return (formula.text or "").strip(), None
+
+
+def _sheet_formulas(
+    sheets: Sequence[str], spans: Sequence[Span]
+) -> dict[Cell, tuple[str, CellRange | None]]:
     covered = frozenset(sheets)
-    dependents: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
-    withheld: set[tuple[str, str]] = set()
-    formulas = []
+    formulas = {}
     for span in spans:
         sheet, _, address = span.locator.partition("!")
         if sheet in covered and span.formula is not None:
-            formulas.append(((sheet, address.upper()), span.formula))
-    formula_cells = {cell for cell, _ in formulas}
-    for cell, formula in formulas:
+            formulas[sheet, address.upper()] = _formula_xml(span.formula)
+    return formulas
+
+
+def _formula_graph(
+    omissions: Mapping[str, Omission], titles: Mapping[str, str], spans: Sequence[Span]
+) -> tuple[dict[str, dict[str, list[Cell]]], dict[Cell, CellRange], set[Cell]]:
+    formulas = _sheet_formulas(tuple(titles.values()), spans)
+    spills = {cell: spill for cell, (_, spill) in formulas.items() if spill is not None}
+    spill_sheets = {sheet for sheet, _ in spills}
+    dependents: dict[str, dict[str, list[Cell]]] = defaultdict(lambda: defaultdict(list))
+    withheld: set[Cell] = set()
+    for cell, (formula, _) in formulas.items():
+        sheet, address = cell
+        if sheet in omissions and omissions[sheet].leaves_out(address):
+            withheld.add(cell)
+            continue
         try:
-            refs = _formula_inputs(formula, cell[0], titles)
+            refs = _formula_inputs(formula.strip(), sheet, titles)
         except (ValueError, KeyError):
             # An unresolvable reference might read desk cells. Its cache cannot be released.
             withheld.add(cell)
@@ -246,21 +295,44 @@ def _omit_formula_dependents(
         for target, ref in refs:
             if target in omissions and omissions[target].leaves_out(ref):
                 withheld.add(cell)
-            elif (target, ref) in formula_cells:
-                dependents[target, ref].append(cell)
+            elif target in spill_sheets or (target, ref) in formulas:
+                dependents[target][ref].append(cell)
+    return dependents, spills, withheld
+
+
+def _omit_formula_dependents(
+    omissions: dict[str, Omission], sheets: Sequence[str], spans: Sequence[Span]
+) -> dict[str, Omission]:
+    titles = {_title(sheet): sheet for sheet in sheets}
+    dependents, spills, withheld = _formula_graph(omissions, titles, spans)
     pending = deque(withheld)
     while pending:
-        for dependent in dependents.get(pending.popleft(), ()):
-            if dependent not in withheld:
-                withheld.add(dependent)
-                pending.append(dependent)
+        sheet, address = pending.popleft()
+        refs = dependents[sheet]
+        if (spill := spills.get((sheet, address))) is not None:
+            # Trace existing references; a spill may cover the entire Excel grid.
+            area = Omission(ranges=(spill,))
+            links = [ref for ref in refs if ref == address or area.leaves_out(ref)]
+        else:
+            links = [address]
+        for ref in links:
+            for dependent in refs.pop(ref, ()):
+                if dependent not in withheld:
+                    withheld.add(dependent)
+                    pending.append(dependent)
     by_sheet: dict[str, set[str]] = defaultdict(set)
-    for sheet, address in withheld:
+    ranges: dict[str, list[CellRange]] = defaultdict(list)
+    for sheet, address in sorted(withheld):
         by_sheet[sheet].add(address)
-    return omissions | {
-        sheet: replace(omissions.get(sheet, Omission()), addresses=frozenset(addresses))
-        for sheet, addresses in by_sheet.items()
-    }
+        if (spill := spills.get((sheet, address))) is not None:
+            ranges[sheet].append(spill)
+    for sheet, addresses in by_sheet.items():
+        prior = omissions.get(sheet, Omission())
+        line = f"{prior.line}\n{_FORMULA_NOTICE}" if prior.line else _FORMULA_NOTICE
+        omissions[sheet] = replace(
+            prior, line=line, addresses=frozenset(addresses), ranges=tuple(ranges[sheet])
+        )
+    return omissions
 
 
 def _strict_omissions(sheets: Sequence[str], spans: Sequence[Span]) -> dict[str, Omission]:

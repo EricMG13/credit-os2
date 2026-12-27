@@ -756,14 +756,27 @@ def _binding_snapshots(
     return {key: readiness.load_snapshot(db, rid) for key, rid in (ids or {}).items()}
 
 
-def _variant_running(db: sqlite3.Connection, sid: str, plan: cp.PlannedChain) -> bool:
-    """Check for a running step under any evidence outcome for this plan."""
+def _active_variants(db: sqlite3.Connection, sid: str, plan: cp.PlannedChain) -> Iterator[cp.Chain]:
     for outcome in readiness._OUTCOMES:
         key = cp._plan_key(plan.steps, plan.mode, plan.thesis_version_id, outcome)
-        active = chains._find_active(db, sid, key)
-        if active is not None and any(step.state == "running" for step in active.steps):
-            return True
-    return False
+        if (active := chains._find_active(db, sid, key)) is not None:
+            yield active
+
+
+def _retire_drifted_variants(
+    db: sqlite3.Connection, sid: str, plan: cp.PlannedChain, bound: ChainBinding, now: datetime
+) -> set[str]:
+    current = _binding_sources(db, bound)
+    affected: set[str] = set()
+    for active in _active_variants(db, sid, plan):
+        existing = _load_chain_binding(db, active.id)
+        if _binding_sources(db, existing) == current:
+            continue
+        if any(step.state == "running" for step in active.steps):
+            raise _readiness_stale()
+        affected.update(_replacement_drift(db, sid, existing, bound).propagate(db, now))
+        db.execute(chains._UP_CH, ("failed", active.rev + 1, utc_text(now), active.id))
+    return affected
 
 
 def _start_bound_chain(
@@ -773,22 +786,24 @@ def _start_bound_chain(
     bound: ChainBinding | None,
     now: datetime,
 ) -> tuple[chains.StartResult, set[str]]:
+    affected = (
+        _retire_drifted_variants(db, session.id, plan, bound, now) if bound is not None else set()
+    )
     result = chains.start_chain(
         db, session_id=session.id, owner_id=session.owner_id, plan=plan, now=now
     )
-    active = result.chain
-    existing = _load_chain_binding(db, active.id) if not result.created else bound
-    affected: set[str] = set()
-    if not result.created and _binding_sources(db, existing) != _binding_sources(db, bound):
-        if bound is None or any(step.state == "running" for step in active.steps):
-            raise _readiness_stale()
-        affected = _replacement_drift(db, session.id, existing, bound).propagate(db, now)
-        db.execute(chains._UP_CH, ("failed", active.rev + 1, utc_text(now), active.id))
-        result = chains.start_chain(
-            db, session_id=session.id, owner_id=session.owner_id, plan=plan, now=now
-        )
+    if (
+        bound is None
+        and not result.created
+        and _load_chain_binding(db, result.chain.id) is not None
+    ):
+        raise _readiness_stale()
     if result.created and bound is not None:
-        if _variant_running(db, session.id, plan):
+        if any(
+            step.state == "running"
+            for active in _active_variants(db, session.id, plan)
+            for step in active.steps
+        ):
             raise _readiness_stale()
         for kind, value in zip(_BINDING_KEYS, bound, strict=True):
             row = (f"{kind}:{result.chain.id}", json.dumps(value))
@@ -1064,6 +1079,7 @@ def _fresh_decisions(
     pending: list[typed_results.FreshDecision] = []
     for issuer in issuers:
         snapshot = snapshots.get(issuer)
+        folder = snapshot.get("folder") if snapshot is not None else None
         fingerprints = (
             {"run": "unbound"}
             if snapshot is None
@@ -1073,7 +1089,13 @@ def _fresh_decisions(
             }
         )
         pending.extend(
-            typed_results.fresh_decisions(db, ch.session_id, issuer, fingerprints=fingerprints)
+            typed_results.fresh_decisions(
+                db,
+                ch.session_id,
+                issuer,
+                fingerprints=fingerprints,
+                run_key=f"run:{issuer}:{folder}" if folder is not None else None,
+            )
         )
     return tuple(pending)
 
