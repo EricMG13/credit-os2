@@ -88,6 +88,11 @@ const CHECKPOINT: ScenarioCheckpoint = {
     datedMinimum: TROUGH,
   },
 };
+const OLDER_CHECKPOINT = {
+  ...CHECKPOINT,
+  id: "b".repeat(32),
+  title: "Northbridge downside checkpoint",
+};
 const RUN_VIEW: ReportView = {
   folder: RUN,
   entries: [],
@@ -166,6 +171,8 @@ function mockServer({
   transfers = [],
   writableSnapshot = SOURCE,
   context,
+  save,
+  readCheckpoint,
   push,
   read,
 }: {
@@ -177,6 +184,8 @@ function mockServer({
   transfers?: NonNullable<ScenarioCheckpoint["transfers"]>;
   writableSnapshot?: typeof SOURCE | null;
   context?: () => Response;
+  save?: () => ScenarioCheckpoint;
+  readCheckpoint?: (id: string) => Response;
   push?: (body: Record<string, unknown>) => Response | Promise<Response>;
   read?: () => Promise<Response>;
 } = {}) {
@@ -206,9 +215,13 @@ function mockServer({
     }
     if (path === COLLECTION && method === "POST") {
       saves.push(body);
-      return Promise.resolve(Response.json(CHECKPOINT, { status: 201 }));
+      return Promise.resolve(Response.json(save?.() ?? CHECKPOINT, { status: 201 }));
     }
     if (path === COLLECTION) return Promise.resolve(Response.json({ checkpoints: initial }));
+    if (method === "GET" && readCheckpoint && path.startsWith(`${COLLECTION}/`)) {
+      const id = decodeURIComponent(path.slice(COLLECTION.length + 1));
+      return Promise.resolve(readCheckpoint(id));
+    }
     if (path === `${COLLECTION}/${CHECKPOINT_ID}`) {
       return Promise.resolve(Response.json({ ...CHECKPOINT, transfers }));
     }
@@ -243,6 +256,8 @@ function snapshotReply(marker: ScenarioReceipt, state = "draft") {
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  localStorage.clear();
+  window.history.replaceState({}, "", "/");
   vi.unstubAllGlobals();
 });
 
@@ -671,6 +686,93 @@ it.each([true, false])(
 
 const ANNUAL_OMISSION = /Annual figures are omitted from new checkpoints/;
 
+it("warns of mixed baselines in the default Published Baseline mode", async () => {
+  mockServer({
+    context: () =>
+      Response.json({
+        baseline: BL2,
+        datedLiquidityInput: SCHEDULE,
+        writableSnapshot: SOURCE,
+        checkpoints: [],
+      }),
+  });
+  mountForecast(annualForecastView(), BL1.runDigest);
+  const dated = within(await screen.findByRole("region", { name: "Dated liquidity" }));
+  expect(dated.getByRole("columnheader", { name: "Published baseline" })).toBeVisible();
+  const notice = dated.getByRole("status");
+  expect(notice).toHaveTextContent(/latest admitted baseline.*earlier annual baseline.*reload/i);
+  for (const metric of [
+    dated.getByText("Dated trough · 2027-09-15"),
+    dated.getByRole("table", { name: "Quarter-end cash" }),
+  ]) {
+    expect(notice.compareDocumentPosition(metric) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+});
+
+it("keeps a declined rebase idle after remount and allows a new checkpoint", async () => {
+  let baseline = BL1;
+  let saved: ScenarioCheckpoint | undefined;
+  const transfers: NonNullable<ScenarioCheckpoint["transfers"]> = [];
+  const next = { ...OLDER_CHECKPOINT, baseline: BL2 };
+  const { paths, saves, writes } = mockServer({
+    context: () =>
+      Response.json({
+        baseline,
+        datedLiquidityInput: SCHEDULE,
+        writableSnapshot: SOURCE,
+        checkpoints: saved ? [{ ...saved, transfers }] : [],
+      }),
+    save: () => {
+      saved = saved ? next : CHECKPOINT;
+      return saved;
+    },
+    transfers,
+    push: (body) => {
+      transfers.push({
+        ...OPERATION,
+        operationId: String(body.operation_id),
+        status: "checkpoint_only",
+      });
+      baseline = BL2;
+      return Response.json(
+        {
+          error: "baseline_changed",
+          checkpointBaseline: BL1,
+          currentBaseline: BL2,
+          rebasedComparison: {
+            datedLiquidity: CHECKPOINT.datedLiquidity,
+            outputs: { datedCashComparison: [] },
+          },
+        },
+        { status: 409 },
+      );
+    },
+  });
+  const forecast = mountForecast();
+  await enterSandbox();
+  fireEvent.click(await screen.findByRole("button", { name: "Save checkpoint" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
+  const decline = await screen.findByRole("button", { name: "Decline rebase" });
+  await waitFor(() => expect(decline).toBeEnabled());
+  fireEvent.click(decline);
+  expect(loadPendingTransfer(RUN)).toBeNull();
+  forecast.unmount();
+
+  mountForecast();
+  await enterSandbox();
+  await screen.findByText(`${CHECKPOINT.title} · revision 1`);
+  const saveNew = await screen.findByRole("button", { name: "Save checkpoint" });
+  expect(saveNew).toBeEnabled();
+  expect(paths).toContain(`${COLLECTION}/${CHECKPOINT_ID}`);
+  expect(screen.queryByText("Only the checkpoint is saved.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry transfer" })).toBeNull();
+  fireEvent.click(saveNew);
+  expect(await screen.findByText(`${next.title} · revision 1`)).toBeVisible();
+  expect(saves).toHaveLength(2);
+  expect(saves[1]).toMatchObject({ edition: BL2.edition, run_digest: BL2.runDigest });
+  expect(writes).toHaveLength(1);
+});
+
 async function trySavingAnnualDriver() {
   await enterSandbox();
   const driver = screen.getByRole("spinbutton", { name: "Tax & working capital (pp)" });
@@ -893,23 +995,50 @@ it("EX-R2-03..05 preserves the checkpoint and never retries a version conflict a
 });
 
 it("loads authorized checkpoint findings and destinations in Luna-only Model mode", async () => {
-  const server = mockServer({ initial: [CHECKPOINT] });
+  const server = mockServer({ initial: [CHECKPOINT, OLDER_CHECKPOINT] });
   render(<ModelMode workspace={WORKSPACE} />);
   const section = within(screen.getByRole("region", { name: "Saved scenario checkpoints" }));
-  expect(await section.findByText("Northbridge Credit")).toBeVisible();
-  expect(section.getByText("Edition 1")).toBeVisible();
+  expect(await section.findAllByRole("heading", { name: "Northbridge Credit" })).toHaveLength(2);
   expect(section.queryByText(new RegExp(`${CHECKPOINT.issuerId}|${RUN}`))).toBeNull();
-  expect(section.getByText("First shortfall · 2027-09-15")).toBeVisible();
-  expect(section.getByRole("link", { name: "Open Forecast" })).toHaveAttribute(
-    "href",
-    "/report/synthetic-ae7#forecast",
-  );
-  expect(section.getByRole("link", { name: "Open Snapshot" })).toHaveAttribute(
-    "href",
-    "/connected/deliverables/synthetic-ae7/credit-snapshot.html",
-  );
-  expect(section.queryByText(new RegExp(CHECKPOINT_ID))).toBeNull();
+  const items = section.getAllByRole("listitem");
+  expect(items).toHaveLength(2);
+  for (const [index, element] of items.entries()) {
+    const { id, title } = index === 0 ? CHECKPOINT : OLDER_CHECKPOINT;
+    const item = within(element);
+    expect(item.getByText(`${title} · Edition 1`)).toBeVisible();
+    expect(item.getByText("First shortfall · 2027-09-15")).toBeVisible();
+    expect(item.getByRole("link", { name: "Open Forecast" })).toHaveAttribute(
+      "href",
+      `/report/${RUN}?checkpoint=${id}#forecast`,
+    );
+    expect(item.getByRole("link", { name: "Open Snapshot" })).toHaveAttribute(
+      "href",
+      "/connected/deliverables/synthetic-ae7/credit-snapshot.html",
+    );
+    expect(item.queryByText(new RegExp(id))).toBeNull();
+  }
   expect(screen.getByRole("heading", { name: "GPT-6 Luna" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Alternative" })).toBeDisabled();
   expect(server.paths).toEqual([COLLECTION]);
 });
+
+it.each(["listed", "fetched", "different run", "not found"])(
+  "opens the requested Forecast checkpoint when authorized for this run (%s)",
+  async (source) => {
+    const initial = source === "listed" ? [CHECKPOINT, OLDER_CHECKPOINT] : [CHECKPOINT];
+    const readCheckpoint = vi.fn((id: string) => {
+      expect(id).toBe(OLDER_CHECKPOINT.id);
+      if (source === "not found") return Response.json({ error: "Not found" }, { status: 404 });
+      const baseline = source === "different run" ? { ...BL1, runFolder: "other-run" } : BL1;
+      return Response.json({ ...OLDER_CHECKPOINT, baseline });
+    });
+    mockServer({ initial, readCheckpoint });
+    const path = `/report/${RUN}?checkpoint=${OLDER_CHECKPOINT.id}#forecast`;
+    window.history.replaceState({}, "", path);
+    mountForecast();
+    await enterSandbox();
+    const selected = source === "listed" || source === "fetched" ? OLDER_CHECKPOINT : CHECKPOINT;
+    expect(await screen.findByText(`${selected.title} · revision 1`)).toBeVisible();
+    expect(readCheckpoint).toHaveBeenCalledTimes(source === "listed" ? 0 : 1);
+  },
+);

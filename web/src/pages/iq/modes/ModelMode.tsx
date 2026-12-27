@@ -36,7 +36,10 @@ function SavedCheckpoints() {
               className="grid min-w-0 gap-1 rounded-ds-sm border border-border-subtle bg-surface-subtle p-3 text-small wrap-anywhere"
             >
               <h3 className="font-semibold text-text-primary">{issuerName || title}</h3>
-              <p className="text-text-small-strong">Edition {baseline.edition}</p>
+              <p className="text-text-small-strong">
+                {issuerName && title.trim() && title !== issuerName && `${title} · `}
+                Edition {baseline.edition}
+              </p>
               <p className="text-text-small-strong">
                 {datedLiquidity?.firstBreachDate
                   ? `First shortfall · ${datedLiquidity.firstBreachDate}`
@@ -47,7 +50,7 @@ function SavedCheckpoints() {
               </p>
               <div className="flex flex-wrap gap-x-4 gap-y-1">
                 <a
-                  href={`${reportPath(baseline.runFolder)}#forecast`}
+                  href={`${reportPath(baseline.runFolder)}?checkpoint=${encodeURIComponent(id)}#forecast`}
                   className="text-text-link underline"
                 >
                   Open Forecast

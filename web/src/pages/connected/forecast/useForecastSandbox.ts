@@ -9,13 +9,16 @@ import {
 import { RequestError } from "../api";
 import { errorText } from "../useResource";
 import {
+  clearDeclinedTransfer,
   clearPendingTransfer,
   getCheckpoint,
   getScenarioContext,
   getScenarioCsrf,
+  loadDeclinedTransfer,
   loadPendingTransfer,
   readBackSnapshot,
   saveCheckpoint,
+  saveDeclinedTransfer,
   savePendingTransfer,
   transferCheckpoint,
   type CheckpointEdits,
@@ -563,6 +566,7 @@ async function recoverTransfer(
   checkpoint: ScenarioCheckpoint,
   operation: PendingTransfer | undefined,
   signal: AbortSignal,
+  runFolder: string,
 ) {
   const current = await getCheckpoint(checkpoint.id, signal);
   const record = operation
@@ -583,6 +587,12 @@ async function recoverTransfer(
     };
   }
   if (record.status !== "checkpoint_only") return { state: { status: record.status }, operation };
+  if (!operation) {
+    const declined = loadDeclinedTransfer(runFolder);
+    if (declined?.checkpointId === current.id && declined.operationId === record.operationId) {
+      return { state: { status: "idle" } as const, operation: undefined };
+    }
+  }
   return {
     state: { status: operation?.versionConflict ? "version_conflict" : "checkpoint_only" } as const,
     operation: operation ?? {
@@ -664,14 +674,24 @@ function useScenarioCheckpoints(runFolder?: string, reportDeliveryDigest?: strin
       if (!live || isAborted(signal)) return;
       let pending = loadPendingTransfer(folder) ?? undefined;
       let checkpoint = live.checkpoints[0];
-      if (pending) {
+      const requestedId =
+        pending || typeof window === "undefined"
+          ? null
+          : new URLSearchParams(window.location.search).get("checkpoint");
+      const selectedId = pending?.checkpointId ?? requestedId;
+      if (selectedId) {
+        let selected: ScenarioCheckpoint | undefined;
         try {
-          checkpoint =
-            live.checkpoints.find(({ id }) => id === pending?.checkpointId) ??
-            (await getCheckpoint(pending.checkpointId, signal));
+          selected =
+            live.checkpoints.find(({ id }) => id === selectedId) ??
+            (await getCheckpoint(selectedId, signal));
         } catch (failure) {
           if (!(failure instanceof RequestError) || failure.status !== 404) throw failure;
-          if (isAborted(signal)) return;
+        }
+        if (isAborted(signal)) return;
+        if (selected?.baseline.runFolder === folder) {
+          checkpoint = selected;
+        } else if (pending) {
           clearPendingTransfer(folder);
           pending = undefined;
         }
@@ -682,7 +702,7 @@ function useScenarioCheckpoints(runFolder?: string, reportDeliveryDigest?: strin
         setOperation(pending);
         setTransfer({ status: "checking" });
         try {
-          const recovered = await recoverTransfer(checkpoint, pending, signal);
+          const recovered = await recoverTransfer(checkpoint, pending, signal, folder);
           if (isAborted(signal)) return;
           if (recovered.state.status === "transferred") {
             const { snapshot } = recovered.state;
@@ -744,6 +764,7 @@ function useScenarioCheckpoints(runFolder?: string, reportDeliveryDigest?: strin
         csrf,
       );
       if (isAborted(signal)) return;
+      clearDeclinedTransfer(runFolder);
       setSavedCheckpoint(checkpoint);
       setTransfer({ status: "idle" });
       if (operation) {
@@ -755,6 +776,10 @@ function useScenarioCheckpoints(runFolder?: string, reportDeliveryDigest?: strin
 
   function declineRebase() {
     if (!runFolder || lock.current || transfer.status !== "baseline_changed") return;
+    if (operation) {
+      const { checkpointId, operationId } = operation;
+      saveDeclinedTransfer(runFolder, { checkpointId, operationId });
+    }
     clearPendingTransfer(runFolder);
     setOperation(undefined);
     setTransfer({ status: "idle" });
@@ -771,6 +796,7 @@ function useScenarioCheckpoints(runFolder?: string, reportDeliveryDigest?: strin
         expectedSnapshotVersion: writableSnapshot.version,
       };
       const pending = { ...start, ...(acceptedRebase ? { acceptedRebase } : {}) };
+      if (!operation) clearDeclinedTransfer(runFolder);
       savePendingTransfer(runFolder, pending);
       setOperation(pending);
       setTransfer({ status: "checking" });
@@ -824,7 +850,7 @@ function useScenarioCheckpoints(runFolder?: string, reportDeliveryDigest?: strin
     if (!runFolder || !savedCheckpoint) return;
     const checkpoint = savedCheckpoint;
     return perform(async (signal) => {
-      const recovered = await recoverTransfer(checkpoint, operation, signal);
+      const recovered = await recoverTransfer(checkpoint, operation, signal, runFolder);
       if (isAborted(signal)) return;
       if (recovered.state.status === "transferred") {
         const { snapshot } = recovered.state;

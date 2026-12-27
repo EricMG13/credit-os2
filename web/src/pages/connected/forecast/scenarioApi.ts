@@ -311,3 +311,38 @@ export function loadPendingTransfer(runFolder: string): PendingTransfer | null {
 export function clearPendingTransfer(runFolder: string) {
   sessionStorage.removeItem(pendingKey(runFolder));
 }
+
+type DeclinedTransfer = Pick<PendingTransfer, "checkpointId" | "operationId">;
+const declinedKey = (runFolder: string) => `credit-os:declined-scenario-transfer:${runFolder}`;
+
+function withDeclinedStorage<T>(action: () => T): T | null {
+  try {
+    return action();
+  } catch (error) {
+    if (!(error instanceof DOMException) && !(error instanceof SyntaxError)) throw error;
+    return null;
+  }
+}
+
+export function saveDeclinedTransfer(runFolder: string, declined: DeclinedTransfer) {
+  withDeclinedStorage(() => {
+    localStorage.setItem(declinedKey(runFolder), JSON.stringify(declined));
+  });
+}
+
+export function loadDeclinedTransfer(runFolder: string): DeclinedTransfer | null {
+  return withDeclinedStorage(() => {
+    const stored = localStorage.getItem(declinedKey(runFolder));
+    if (stored === null) return null;
+    const { checkpointId, operationId } = record(JSON.parse(stored));
+    return typeof checkpointId === "string" && typeof operationId === "string"
+      ? { checkpointId, operationId }
+      : null;
+  });
+}
+
+export function clearDeclinedTransfer(runFolder: string) {
+  withDeclinedStorage(() => {
+    localStorage.removeItem(declinedKey(runFolder));
+  });
+}

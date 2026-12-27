@@ -13,6 +13,8 @@ const EMPTY_EDIT = { date: "", amount: "", unit: "" };
 const NONE = "Not available";
 const STALE_ANNUAL_OMISSION_NOTICE =
   "Annual figures are omitted from new checkpoints because the open report still shows the prior baseline. Reload the report to use the latest annual figures.";
+const STALE_BASELINE_DISCLOSURE =
+  "Dated liquidity reflects the latest admitted baseline while this open Forecast page still shows an earlier annual baseline. Reload the report to align both comparisons.";
 const REBASE_BLOCKERS = new Map([
   ["dated_liquidity_unavailable", "The new baseline has no dated liquidity inputs."],
   ["invalid_unit", "A dated capex unit does not match the new baseline’s reporting unit."],
@@ -227,8 +229,10 @@ export function DatedLiquidityCard({ sandbox }: { sandbox: Sandbox }) {
     : `${schedule.currency} ${schedule.unit}`;
   return (
     <Tile span={12} label="Dated liquidity" title="Dated liquidity" kicker={unit}>
-      {mode === "sandbox" && sandbox.reportBaselineStale && (
-        <p role="status">{STALE_ANNUAL_OMISSION_NOTICE}</p>
+      {sandbox.reportBaselineStale && (
+        <p role="status">
+          {mode === "sandbox" ? STALE_ANNUAL_OMISSION_NOTICE : STALE_BASELINE_DISCLOSURE}
+        </p>
       )}
       {projection.disclosures.map((message) => (
         <p key={message}>{message}</p>
@@ -264,8 +268,7 @@ export function ScenarioCheckpointPanel({ sandbox }: { sandbox: Sandbox }) {
     <Tile span={12} label="Scenario checkpoint" title="Scenario checkpoint">
       {sandbox.unitError && <p role="alert">{sandbox.unitError}</p>}
       {error && <p role="alert">{error}</p>}
-      {sandbox.mode === "sandbox" &&
-        sandbox.reportBaselineStale &&
+      {sandbox.reportBaselineStale &&
         (!sandbox.liquidity || !sandbox.schedule || "error" in sandbox.liquidity) && (
           <p role="status">{STALE_ANNUAL_OMISSION_NOTICE}</p>
         )}
