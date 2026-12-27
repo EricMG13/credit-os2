@@ -211,6 +211,22 @@ function keptSources(note: ResearchNote): ComparisonRevocation[] {
   );
 }
 
+function isComparisonLink(
+  link: ComparisonRevocation,
+  results: ReadonlyMap<string, TypedResultState>,
+  comparisons: ReadonlyMap<string, readonly V2.TypedComparisonItem[]>,
+) {
+  if (link.resultIds.length) return true;
+  const matchesMessage = (item: { messageId: number | null }) =>
+    item.messageId !== null && link.messageIds.includes(item.messageId);
+  return (
+    comparisons.get(link.sessionId)?.some(matchesMessage) ||
+    Object.values(results.get(link.sessionId)?.byId ?? {}).some(
+      (item) => item.available && item.kind === "comparison" && matchesMessage(item),
+    )
+  );
+}
+
 function hasDeniedNoteSource(
   note: ResearchNote,
   live: ReadonlyMap<string, TypedResultState>,
@@ -232,9 +248,17 @@ function linkedRevocations(
   initialNotes: readonly number[],
   noteLinks: ReadonlyMap<number, readonly ComparisonRevocation[]>,
   revisions: ReadonlyMap<number, number>,
+  isComparison: (link: ComparisonRevocation) => boolean,
 ) {
   const sources = new Set(initialSources);
   const notes = new Set(initialNotes);
+  const comparisonMessages = new Set<string>();
+  for (const links of noteLinks.values()) {
+    for (const link of links) {
+      if (!isComparison(link)) continue;
+      for (const id of link.messageIds) comparisonMessages.add(`${link.sessionId}:${String(id)}`);
+    }
+  }
   let previousSize: number;
   do {
     previousSize = sources.size + notes.size;
@@ -259,7 +283,13 @@ function linkedRevocations(
       for (const [successor, predecessor] of revisions) {
         if (predecessor === id) notes.add(successor);
       }
-      for (const link of noteLinks.get(id) ?? []) sources.add(link);
+      for (const link of noteLinks.get(id) ?? []) {
+        if (
+          link.resultIds.length ||
+          link.messageIds.some((id) => comparisonMessages.has(`${link.sessionId}:${String(id)}`))
+        )
+          sources.add(link);
+      }
     }
   } while (previousSize !== sources.size + notes.size);
   return { sources, notes };
@@ -379,8 +409,21 @@ const upsert = <T extends { id: string }>(
 type ReloadRequest = { id: string; nonce: number };
 const workflowEpochReconciled = (state: TypedResultState) =>
   state.reconciledEpoch === state.entitlementEpoch;
+const scopedTranscriptState = (state: TypedResultState) =>
+  state.unscopedWithholding ? state : { ...state, reconciledEpoch: state.entitlementEpoch };
+
+function snapshotWithholdsSession(snapshot: SessionReply) {
+  if (!snapshot.withheld) return false;
+  // Read the server's scope before local redaction can add result or message markers.
+  return applySavedSession(EMPTY_RESULTS, snapshot, {
+    requestEpoch: 0,
+    authoritative: false,
+  }).unscopedWithholding;
+}
+
 type SessionLoad = ReloadRequest & { requestEpoch: number } & (
-    { ok: true; session: SessionReply } | { ok: false; failure: Failure }
+    | { ok: true; session: SessionReply; unscopedWithholding: boolean }
+    | { ok: false; failure: Failure }
   );
 
 const EMPTY_BUDGET: SessionReply["budget"] = {
@@ -929,6 +972,9 @@ export function IqChat({
   const revisedFrom = useRef(new Map<number, number>());
   const processedWithholding = useRef(new Map<string, number>());
   const deniedComparisons = useRef(new Map<string, TypedResultState>());
+  const [stickyWithholding, setStickyWithholding] = useState(
+    () => new Map<string, TypedResultState>(),
+  );
   const comparisonIndex = useRef(new Map<string, readonly V2.TypedComparisonItem[]>());
   const [comparisonCache, setComparisonCache] = useState(
     () => new Map<string, readonly V2.TypedComparisonItem[]>(),
@@ -949,17 +995,27 @@ export function IqChat({
   const sessionWithheld =
     !!cachedSession &&
     (Boolean(cachedSession.withheld) || withheldSessionIds.has(cachedSession.id));
+  const transcriptResults = useMemo(() => {
+    const denied = cachedSession && stickyWithholding.get(cachedSession.id);
+    // Explicit local denials can hide their named results while the workflow awaits a fresh GET.
+    return denied &&
+      [...sessionResults.withheldIds].every(
+        (id) => denied.withheldIds.has(id) || sessionResults.byId[id],
+      )
+      ? scopedTranscriptState(sessionResults)
+      : sessionResults;
+  }, [cachedSession, sessionResults, stickyWithholding]);
   const session = useMemo(
-    () => cachedSession && redactCachedSession(cachedSession, sessionResults),
-    [cachedSession, sessionResults],
+    () => cachedSession && redactCachedSession(cachedSession, transcriptResults),
+    [cachedSession, transcriptResults],
   );
   const withheldMessageIds = useMemo(() => {
     if (!cachedSession) return EMPTY_RESULTS.withheldMessageIds;
-    const hidden = hiddenMessageIds(cachedSession, sessionResults, true);
+    const hidden = hiddenMessageIds(cachedSession, transcriptResults, true);
     for (const message of cachedSession.messages)
       if (!isRefusedTurn(message) && message.withheld) hidden.add(message.id);
     return hidden;
-  }, [cachedSession, sessionResults]);
+  }, [cachedSession, transcriptResults]);
   const [cosChoice, setCosChoice] = useState<boolean>();
   const [historyChoice, setHistoryChoice] = useState(false);
   const [keepHistory, setKeepHistory] = useState(false);
@@ -1092,11 +1148,15 @@ export function IqChat({
       };
       try {
         const snapshot = await getSession(reloadReq.id, signal);
-        const denied = deniedComparisons.current.get(reloadReq.id);
+        const unscopedWithholding = snapshotWithholdsSession(snapshot);
+        const denied = unscopedWithholding
+          ? applyWithholdingSignal(EMPTY_RESULTS, { sessionId: snapshot.id, withheldResultIds: [] })
+          : deniedComparisons.current.get(reloadReq.id);
         return {
           ...request,
           ok: true,
-          session: denied ? redactCachedSession(snapshot, denied) : snapshot,
+          unscopedWithholding,
+          session: denied ? redactCachedSession(snapshot, scopedTranscriptState(denied)) : snapshot,
         };
       } catch (error: unknown) {
         if (signal.aborted) return null;
@@ -1122,11 +1182,13 @@ export function IqChat({
     if (loaded.ok) {
       const incoming = loaded.session;
       const accept = session === null || session.id !== incoming.id || incoming.rev >= session.rev;
-      const next = applySavedSession(previous, incoming, {
-        requestEpoch: loaded.requestEpoch,
-        authoritative: accept,
-        clearUnscoped: legacyWithholdingEndedFor.current === incoming.id,
-      });
+      const next = loaded.unscopedWithholding
+        ? applyWithholdingSignal(previous, { sessionId: incoming.id, withheldResultIds: [] })
+        : applySavedSession(previous, incoming, {
+            requestEpoch: loaded.requestEpoch,
+            authoritative: accept,
+            clearUnscoped: legacyWithholdingEndedFor.current === incoming.id,
+          });
       if (next !== previous) setResults(new Map(results).set(incoming.id, next));
       applyEntitlementBoundary(loaded.id, previous, next, accept ? incoming : cachedSession);
       if (accept) {
@@ -1334,11 +1396,11 @@ export function IqChat({
       },
       [requestedNoteId],
     ),
-    { keepPreviousValue: true },
   );
   const [updatedNote, setUpdatedNote] = useState<ResearchNote>();
-  if (updatedNote && updatedNote.id !== noteId) setUpdatedNote(undefined);
+  if (updatedNote && updatedNote.id !== requestedNoteId) setUpdatedNote(undefined);
   const [authorizedNote, setAuthorizedNote] = useState<ResearchNote>();
+  if (authorizedNote && authorizedNote.id !== requestedNoteId) setAuthorizedNote(undefined);
   const fetchedNote = authorizedNote?.id === requestedNoteId ? authorizedNote : undefined;
   const note = noteUnavailable
     ? undefined
@@ -1406,24 +1468,28 @@ export function IqChat({
   }, [webAvailable]);
   const loadNotes =
     !readOnly && (sidebarOpen || visitedModes.has("published") || note !== undefined);
-  const notesListPhase = useRef<"idle" | "initial" | "refresh">("idle");
   const listedNoteIds = useRef<readonly number[]>([]);
-  const displayedNoteId = useRef<number | undefined>(undefined);
+  const displayedNote = useRef<ResearchNote | undefined>(undefined);
   useLayoutEffect(() => {
-    displayedNoteId.current = note?.id;
-  }, [note?.id]);
+    displayedNote.current = note;
+  }, [note]);
   const notesResource = useResource(
     useCallback(
       async (signal: AbortSignal) => {
         if (!loadNotes) return null;
         const epoch = revocationEpoch.current;
-        const refreshed = notesListPhase.current === "refresh";
-        const knownIds = [...listedNoteIds.current];
-        if (refreshed && displayedNoteId.current !== undefined) {
-          knownIds.push(displayedNoteId.current);
+        const knownIds = new Set(listedNoteIds.current);
+        const displayed = displayedNote.current;
+        if (
+          displayed &&
+          (displayed.status === "published" ||
+            keptSources(displayed).some((link) =>
+              isComparisonLink(link, resultsRef.current, comparisonIndex.current),
+            ))
+        ) {
+          knownIds.add(displayed.id);
         }
         const request = { epoch, knownIds };
-        if (!refreshed) notesListPhase.current = "initial";
         try {
           return { ...request, list: await notesApi.listOptional(signal) };
         } catch (error) {
@@ -1435,11 +1501,7 @@ export function IqChat({
       [loadNotes],
     ),
   );
-  const retryNotesResource = notesResource.retry;
-  const retryNotes = useCallback(() => {
-    if (notesListPhase.current !== "idle") notesListPhase.current = "refresh";
-    retryNotesResource();
-  }, [retryNotesResource]);
+  const retryNotes = notesResource.retry;
   const [notesList, setNotesList] = useState<Awaited<ReturnType<typeof notesApi.listOptional>>>();
 
   function invalidateRevocation({ sources = [], noteIds = [], sticky = false }: Revocation) {
@@ -1477,6 +1539,7 @@ export function IqChat({
       noteIds,
       knownSources,
       revisions,
+      (link) => isComparisonLink(link, resultsRef.current, comparisonIndex.current),
     );
 
     revocationEpoch.current += 1;
@@ -1565,6 +1628,7 @@ export function IqChat({
       processedWithholding.current.set(sid, next.entitlementEpoch);
       publishResults(sid, previous, next);
     }
+    if (sticky && bySession.size) setStickyWithholding(new Map(deniedComparisons.current));
     if (closeTrace) {
       setInspector(undefined);
       setPromotion(null);
@@ -1591,8 +1655,8 @@ export function IqChat({
       sources: [
         {
           sessionId: sid,
-          resultIds: [...state.withheldIds],
-          messageIds: [...state.withheldMessageIds],
+          resultIds: state.unscopedWithholding ? [] : [...state.withheldIds],
+          messageIds: state.unscopedWithholding ? [] : [...state.withheldMessageIds],
         },
       ],
     });
@@ -1704,24 +1768,20 @@ export function IqChat({
   });
   const acceptNotes = useEffectEvent((reply: NonNullable<typeof notesResource.value>) => {
     const stale = reply.epoch !== revocationEpoch.current;
-    if (stale) retryNotesResource();
+    if (stale) retryNotes();
     const { list } = reply;
     if (list?.available === false) {
-      if (!stale) {
-        notesListPhase.current = "refresh";
-        setNotesList(list);
-      }
+      if (!stale) setNotesList(list);
       return;
     }
     const returnedIds = new Set(list?.notes.map((item) => item.id));
     // Only omissions for identities known when this request started can revoke a note.
     const missingIds = new Set(
-      reply.knownIds.filter((id) => !revokedNotes.current.has(id) && !returnedIds.has(id)),
+      [...reply.knownIds].filter((id) => !revokedNotes.current.has(id) && !returnedIds.has(id)),
     );
     if (list === null && note && !revokedNotes.current.has(note.id)) missingIds.add(note.id);
     if (missingIds.size) invalidateRevocation({ noteIds: [...missingIds], sticky: true });
     if (stale) return;
-    notesListPhase.current = "refresh";
     const authorized =
       list?.notes.filter(
         (item) =>
@@ -4592,14 +4652,15 @@ export function IqChat({
                       workspace={Boolean(workspace)}
                       typedResult={activeComparison}
                       unavailable={comparisonUnavailable}
-                      sessionResults={comparisonList.value != null}
+                      hasSession={comparisonSessionId !== undefined}
                       issuerNames={issuerNames}
                       loading={
-                        comparisonSessionId !== undefined &&
                         !comparison &&
-                        comparisonResults === undefined &&
-                        comparisonList.value !== null &&
-                        comparisonList.error === ""
+                        (sessionPending ||
+                          (comparisonSessionId !== undefined &&
+                            comparisonResults === undefined &&
+                            comparisonList.value !== null &&
+                            comparisonList.error === ""))
                       }
                       error={Boolean(comparisonList.error || comparisonDetail.error)}
                       onRetry={

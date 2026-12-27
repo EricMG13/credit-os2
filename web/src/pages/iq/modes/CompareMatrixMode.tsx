@@ -28,7 +28,7 @@ type CompareMatrix = {
 
 type CompareMatrixModeProps = {
   workspace?: boolean;
-  sessionResults?: boolean;
+  hasSession?: boolean;
   typedResult?: TypedComparisonItem;
   issuerNames?: Readonly<Record<string, string>>;
   unavailable?: boolean;
@@ -485,7 +485,7 @@ export function KeptComparison({
 export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
   const {
     workspace,
-    sessionResults,
+    hasSession,
     matrix,
     metric = "Figure",
     onSelectCell,
@@ -506,7 +506,7 @@ export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
         This comparison is unavailable.
       </p>
     );
-  if (typedResult && !error) {
+  if (typedResult && !loading && !error) {
     const keep = noteWritesEnabled === true && onKeepComparison;
     return (
       <div className="min-w-0 px-5 py-6">
@@ -531,28 +531,21 @@ export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
                 Keep to note
               </Button>
             </div>
-          ) : noteWritesEnabled === false ? (
+          ) : (
             <p className="text-small text-text-small-strong">
               Keeping to Research Notes is disabled in this workspace.
             </p>
-          ) : null}
+          )}
         </TypedComparisonCard>
       </div>
     );
   }
   if (!matrix && !loading && !error) {
-    if (sessionResults)
+    if (hasSession)
       return <NoteModeFrame title={TITLE} description="No comparisons in this session yet." />;
-    if (workspace) {
+    if (workspace || hasSession === false) {
       return (
-        <NoteModeFrame
-          title={TITLE}
-          description="Side-by-side cross-issuer Compare matrices are held for a later wave."
-        >
-          <p className="rounded-ds-md border border-border-hairline bg-surface-subtle p-4 text-small text-text-small-strong">
-            No IQ cohort statistics are calculated or shown here.
-          </p>
-        </NoteModeFrame>
+        <NoteModeFrame title={TITLE} description="Select a session to view cohort comparisons." />
       );
     }
     return <NoteModeFrame title={TITLE} description={UNAVAILABLE} />;
