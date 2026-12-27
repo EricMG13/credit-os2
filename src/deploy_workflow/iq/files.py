@@ -443,8 +443,9 @@ def extract_workbook_text(raw: bytes) -> str:
 def extract_pdf_text(raw: bytes) -> str:
     """Read an attached PDF in the isolated worker, retaining page-level limitations."""
     result = pdf_extract.extract_pdf_pages(raw)
-    if isinstance(result, pdf_extract.PdfExtractRefused):
-        raise ValueError("PDF text is unreadable.")
+    match result:
+        case pdf_extract.PdfExtractRefused():
+            raise ValueError("PDF text is unreadable.")
     pages = [
         f"[Page {page.page_number}]\n{page.text}"
         if page.status == "ok"

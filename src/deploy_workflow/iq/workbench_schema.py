@@ -319,7 +319,8 @@ _TYPED_RESULT_TABLES = (
         node_kind TEXT NOT NULL CHECK (node_kind IN ('step', 'cell', 'claim', 'scenario', 'note')),
         node_id TEXT NOT NULL,
         depends_on_kind TEXT NOT NULL
-            CHECK (depends_on_kind IN ('run', 'document', 'file', 'step', 'cell', 'claim', 'result')),
+            CHECK (depends_on_kind IN
+                ('run', 'document', 'file', 'step', 'cell', 'claim', 'result')),
         depends_on_key TEXT NOT NULL,
         pinned_version TEXT,
         observed_version TEXT,
@@ -330,7 +331,10 @@ _TYPED_RESULT_TABLES = (
     )""",
     "CREATE INDEX typed_results_by_session ON typed_results(session_id, message_id)",
     "CREATE INDEX typed_results_by_chain ON typed_results(chain_id, step_id)",
-    "CREATE INDEX result_source_edges_by_dep ON result_source_edges(depends_on_kind, depends_on_key)",
+    (
+        "CREATE INDEX result_source_edges_by_dep "
+        "ON result_source_edges(depends_on_kind, depends_on_key)"
+    ),
     "CREATE INDEX result_source_edges_by_result ON result_source_edges(result_id, node_key)",
 )
 _V6 = (*_V5, *_NOTE_TABLES)

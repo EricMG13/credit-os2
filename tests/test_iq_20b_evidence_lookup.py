@@ -7,11 +7,10 @@ from decimal import Decimal
 from shutil import copyfile
 
 import pytest
-from test_iq_20a_readiness import _attach, _check, _pinned, _request, _update_run
-from test_iq_20a_readiness import no_external_calls as no_external_calls
+from test_iq_20a_readiness import _attach, _check, _pinned, _request, _update_run, no_external_calls
 from test_iq_chat_v2_http import NOW, P, Q, _j, _new
 from test_iq_cr1_http_hardening import _tool_deps
-from test_p2_13_evidence_tools import projected as projected
+from test_p2_13_evidence_tools import projected
 
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.iq import chat, chat_store, runner
@@ -22,6 +21,7 @@ from proof import iq_scripted_runtime as scripted
 from react_frontend import admission, iq_tools, iq_tools_s2
 from react_frontend.iq_evidence_tools import EvidenceToolDeps, build_registry
 
+__all__ = ["no_external_calls", "projected"]
 pytest_plugins = ["test_iq_chat_v2_http"]
 _AS_OF = "2026-09-30"
 _DIMS = {
@@ -75,7 +75,10 @@ def test_ex_20b_06_filing_boundary_and_ex_09_cite_reload(v2_service, projected):
     for key, expected in (("outcome", "use_run"), ("runFolder", "P1")):
         assert tool[key] == http[key] == expected
     assert set(tool["dimensions"].values()) == set(http["dimensions"].values()) == {"verified"}
-    body = _request() | dict(readinessReceiptId=tool["readiness_receipt_id"], termsVersion="DOC-X1")
+    body = _request() | {
+        "readinessReceiptId": tool["readiness_receipt_id"],
+        "termsVersion": "DOC-X1",
+    }
     assert _j(c, f"POST {s}/chains/plan", body)["evidenceOutcome"] == "use_run"
     assert _j(c, f"POST {s}/chains", body, 201)["evidenceOutcome"] == "use_run"
     shared = c.layout.root / "catalog"

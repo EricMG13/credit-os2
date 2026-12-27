@@ -6,9 +6,10 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime
-from typing import AbstractSet, Any, Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text
@@ -19,8 +20,17 @@ NodeKind = Literal["step", "cell", "claim", "scenario", "note"]
 SourceKind = Literal["run", "document", "file", "step", "cell", "claim", "result"]
 ResultKind = Literal["step_output", "comparison", "analysis", "legacy_text"]
 _RUN_FIELDS = (
-    "folder digest as_of period scope event_id event_date instruments terms_version label"
-).split()
+    "folder",
+    "digest",
+    "as_of",
+    "period",
+    "scope",
+    "event_id",
+    "event_date",
+    "instruments",
+    "terms_version",
+    "label",
+)
 _FILE_FIELDS = ("id", "mark", "state", "sha256")
 _PENDING = "typed_result_pending:"
 
@@ -231,9 +241,12 @@ def assert_inputs_current(db: sqlite3.Connection, result_ids: Sequence[str]) -> 
     if result_ids and not has_typed_result_tables(db):
         raise StaleInputError("An upstream result is unavailable.")
     for rid in result_ids:
-        if db.execute(
-            "SELECT 1 FROM typed_results WHERE id = ? AND review_state = 'current'", (rid,)
-        ).fetchone() is None:
+        if (
+            db.execute(
+                "SELECT 1 FROM typed_results WHERE id = ? AND review_state = 'current'", (rid,)
+            ).fetchone()
+            is None
+        ):
             raise StaleInputError("An upstream result is unavailable or needs review.")
 
 

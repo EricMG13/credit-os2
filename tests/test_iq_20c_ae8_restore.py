@@ -5,9 +5,16 @@ from shutil import copyfile
 
 from iq_install_fixtures import make_slice_0
 
-from deploy_workflow.iq import chat, chat_backup, install, note_assembly, notes_schema, thesis
+from deploy_workflow.iq import (
+    chat,
+    chat_backup,
+    install,
+    note_assembly,
+    notes_schema,
+    thesis,
+    workbench_schema,
+)
 from deploy_workflow.iq import typed_results as results
-from deploy_workflow.iq import workbench_schema
 from deploy_workflow.iq.chat_store import ChatStore
 
 NOW = datetime(2026, 12, 27, tzinfo=UTC)

@@ -143,7 +143,9 @@ def test_pdf_page_decode_error_keeps_later_pages(three_page_pdf: bytes) -> None:
     result = pdf_extract.extract_pdf_pages(raw)
     assert isinstance(result, pdf_extract.PdfPagesResult)
     assert [(page.page_number, page.status) for page in result.pages] == [
-        (1, "ok"), (2, "error"), (3, "ok")
+        (1, "ok"),
+        (2, "error"),
+        (3, "ok"),
     ]
     assert f"{UNREADABLE_PAGE}\n\n[Page 3]\nMaturity 2029" in files.extract_pdf_text(raw)
 
