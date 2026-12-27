@@ -705,11 +705,11 @@ class Runner:
         pins = chat.turn_pins(db, message_id)
         if any(pin.sourceKind == "selection" for pin in pins):
             return True
-        return self.protect_history and (
-            isolated
-            or inherited
-            or any(pin.sourceKind in ("issuer", "watchlist") for pin in pins)
-        )
+        if not self.protect_history:
+            return False
+        if isolated or inherited:
+            return True
+        return any(pin.sourceKind in ("issuer", "watchlist") for pin in pins)
 
     def _acquire(self, message_id: int) -> _Live | _End | None:
         with self.store.write() as db:
