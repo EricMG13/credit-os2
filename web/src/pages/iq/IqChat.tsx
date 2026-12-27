@@ -4671,6 +4671,7 @@ export function IqChat({
                         note={note}
                         noteWritesEnabled={noteWritesEnabled}
                         publishPreviewEnabled={noteWritesEnabled}
+                        allowPublish={flags === undefined || noteWritesEnabled}
                         policyHoldDisabled={Boolean(workspace)}
                         boundSessionId={activeId}
                         onBoundNoteCreated={openBoundNote}
@@ -4712,7 +4713,7 @@ export function IqChat({
                       />
                     )}
                     {!note && noteId !== null && !noteResource.error && (
-                      <p role="status">{noteStatus}</p>
+                      <p role={noteUnavailable ? "alert" : "status"}>{noteStatus}</p>
                     )}
                     {noteResource.error && (
                       <button type="button" className={PANE_CONTROL} onClick={noteResource.retry}>

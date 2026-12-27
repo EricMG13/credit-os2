@@ -1,24 +1,32 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  clearPendingPublish,
+  loadPendingPublish,
   notesApi,
   savePendingPublish,
   type Note,
+  type PendingPublishOperation,
   type PublicationReceipt,
   type PublishPreviewReply,
   type TypedResultAttachmentWire,
 } from "../connected/api/notesApi";
 import type { CohortComparisonPayload, JointComparisonPayload } from "./apiV2";
+import { IqChat } from "./IqChat";
 import {
   installIqTestCleanup,
   jsonReply,
   makeDeferred,
+  makeSession,
   mockFetch,
   parseRequestBody,
+  pendingResponse,
+  TEST_SID,
   urlOf,
 } from "./iqTestHelpers";
 import NoteEditorMode from "./modes/NoteEditorMode";
 import PublishedMode from "./modes/PublishedMode";
+import type { WorkspaceFlagsReply } from "./selectionTypes";
 
 installIqTestCleanup();
 
@@ -76,8 +84,31 @@ const omitted = [
   { id: "line-a", operation: "fitted_line", label: "Trend line" },
 ];
 const omissionBanner = "Eligible source rows only — omitted unsupported operations:";
+const savedOperation: PendingPublishOperation = {
+  noteId: draft.id,
+  operationId: "interrupted-publication",
+  expectedRev: draft.rev,
+  intendedAudience: [7, 9],
+  eligibleRowsOnly: true,
+  previewDigest: PREVIEW_DIGEST,
+};
+const flags: WorkspaceFlagsReply = {
+  workspacePreview: true,
+  previewSendEnabled: false,
+  selectionWritesEnabled: false,
+  activeModel: {
+    id: "copilot-luna-xhigh",
+    label: "Luna · Extra high",
+    vendor: "OpenAI",
+    family: "GPT-6 Luna",
+    route: "via Copilot",
+    thinking: "Extra high",
+  },
+  catalogAlternatives: [],
+};
 
 afterEach(() => {
+  vi.restoreAllMocks();
   sessionStorage.removeItem(STORAGE_KEY);
 });
 
@@ -112,6 +143,77 @@ const publish = () => screen.getByRole("button", { name: "Publish" });
 const edit = (note = draft) =>
   render(<NoteEditorMode note={note} noteWritesEnabled publishPreviewEnabled />);
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+it.each([
+  [true, true, true],
+  [true, false, false],
+  [false, false, false],
+] as const)(
+  "requires live publication in IqChat (workspace preview %s, note writes %s)",
+  async (workspacePreview, iqNoteWritesEnabled, canPublish) => {
+    mockFetch((input) => {
+      switch (urlOf(input)) {
+        case "/connected/iq/sessions/" + TEST_SID:
+          return jsonReply(makeSession({ ideaId: draft.id }));
+        case DETAIL:
+          return jsonReply(draft);
+        case FULL_PREVIEW:
+          return jsonReply(proof);
+        default:
+          return pendingResponse();
+      }
+    });
+    render(
+      <IqChat
+        sessionId={TEST_SID}
+        search=""
+        flags={{ ...flags, workspacePreview }}
+        iqNoteWritesEnabled={iqNoteWritesEnabled}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "Note" }));
+    const editor = within(await screen.findByRole("tabpanel", { name: "Note" }));
+    expect(await editor.findByText(draft.title)).toBeVisible();
+    if (canPublish) {
+      expect(await screen.findByText("Controlled proof (D04a)")).toBeVisible();
+      expect(fetch).toHaveBeenCalledWith(FULL_PREVIEW, expect.objectContaining({ method: "GET" }));
+      expect(publish()).toBeEnabled();
+    } else {
+      expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+      expect(fetch).not.toHaveBeenCalledWith(FULL_PREVIEW, expect.anything());
+    }
+  },
+);
+
+it.each([
+  { intendedAudience: [7, 12] },
+  {
+    blockingReasons: [
+      { code: "unresolved_recipient", subject: "audience", message: "Recipient unavailable" },
+    ],
+  },
+] satisfies Partial<PublishPreviewReply>[])(
+  "blocks confirmation when the intended audience cannot be identified (%j)",
+  async (changes) => {
+    mockFetch(() => jsonReply({ ...proof, ...changes }));
+    edit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Every intended recipient must resolve to an identifiable account before publication.",
+    );
+    expect(publish()).toBeDisabled();
+    fireEvent.submit(screen.getByRole("form", { name: "Pre-publish checks" }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("requires a preview digest before live confirmation", async () => {
+  mockFetch(() => jsonReply({ ...proof, previewDigest: "" }));
+  edit();
+  expect(await screen.findByText("Controlled proof (D04a)")).toBeVisible();
+  expect(publish()).toBeDisabled();
+  fireEvent.submit(screen.getByRole("form", { name: "Pre-publish checks" }));
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
 
 it("explains Held in the live preview before offering publication", async () => {
   mockFetch((input, init) => {
@@ -185,11 +287,12 @@ it("requires a saved revision and a fresh preview digest after editing", async (
 });
 
 it("confirms the selected proof audience and keeps publication trace behind its disclosure", async () => {
+  const refreshed = makeDeferred();
   mockFetch((input, init) => {
     const path = urlOf(input);
     if (path === FULL_PREVIEW) return jsonReply(proof);
     if (path === FULL_PREVIEW + "&intended_audience=7") {
-      return jsonReply({ ...proof, intendedAudience: [7], previewDigest: NEXT_DIGEST });
+      return refreshed.promise;
     }
     expect(path).toBe(PUBLISH);
     const body = parseRequestBody(init) as { operation_id: string };
@@ -217,8 +320,22 @@ it("confirms the selected proof audience and keeps publication trace behind its 
   expect(audience.getByRole("checkbox", { name: "Mina Patel" })).toBeChecked();
   const owen = audience.getByRole("checkbox", { name: "Owen Cole" });
   expect(owen).toBeChecked();
+  act(() => {
+    owen.focus();
+  });
   fireEvent.click(owen);
-  expect(await screen.findByRole("checkbox", { name: "Mina Patel" })).toBeDisabled();
+  expect(owen).toHaveFocus();
+  expect(owen).toHaveAttribute("aria-disabled", "true");
+  expect(publish()).toBeDisabled();
+  fireEvent.submit(screen.getByRole("form", { name: "Pre-publish checks" }));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  act(() => {
+    refreshed.resolve(
+      Response.json({ ...proof, intendedAudience: [7], previewDigest: NEXT_DIGEST }),
+    );
+  });
+  await waitFor(() => expect(publish()).toBeEnabled());
+  expect(screen.getByRole("checkbox", { name: "Mina Patel" })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: "Owen Cole" })).not.toBeChecked();
   fireEvent.click(publish());
 
@@ -235,9 +352,13 @@ it("confirms the selected proof audience and keeps publication trace behind its 
 });
 
 it("requires an explicit eligible-rows-only preview and keeps the draft untouched", async () => {
+  const full = makeDeferred();
+  let fullChecks = 0;
   mockFetch((input, init) => {
     const path = urlOf(input);
     if (path === FULL_PREVIEW) {
+      fullChecks += 1;
+      if (fullChecks > 1) return full.promise;
       return jsonReply({
         ...proof,
         eligible: false,
@@ -279,7 +400,24 @@ it("requires an explicit eligible-rows-only preview and keeps the draft untouche
   click(rowsOnly);
   expect(await screen.findByText(omissionBanner)).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Note text" })).toHaveValue(draft.text);
-  click("Return to full draft preview");
+  const returnToFull = screen.getByRole("button", { name: "Return to full draft preview" });
+  act(() => {
+    returnToFull.focus();
+  });
+  fireEvent.click(returnToFull);
+  expect(returnToFull).toHaveFocus();
+  expect(returnToFull).toHaveAttribute("aria-disabled", "true");
+  expect(publish()).toBeDisabled();
+  act(() => {
+    full.resolve(
+      Response.json({
+        ...proof,
+        eligible: false,
+        canPreviewEligibleRowsOnly: true,
+        unsupportedOperations: omitted.map((item) => ({ ...item, reason: "Outside v2 policy" })),
+      }),
+    );
+  });
   await screen.findByRole("button", { name: rowsOnly });
   expect(publish()).toBeDisabled();
   click(rowsOnly);
@@ -454,6 +592,129 @@ it("clears a refused confirmation and refreshes the now-held draft", async () =>
   expect(publish()).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Complete receipt" })).toBeNull();
   expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+});
+
+it.each([
+  [422, "resolver_unavailable"],
+  [409, "iq_unavailable"],
+  [503, "notes_unavailable"],
+  [null, "network_error"],
+] as const)("can complete a receipt after a retryable %s %s error", async (status, code) => {
+  const operation = savedOperation;
+  const published = delivered(draft, operation.operationId, {
+    eligibleRowsOnly: operation.eligibleRowsOnly,
+    intendedAudience: operation.intendedAudience,
+  });
+  expect(savePendingPublish(operation)).toBe(true);
+  let attempts = 0;
+  mockFetch((input, init) => {
+    expect(urlOf(input)).toBe(PUBLISH);
+    expect(parseRequestBody(init)).toEqual({
+      rev: operation.expectedRev,
+      operation_id: operation.operationId,
+      intended_audience: operation.intendedAudience,
+      eligible_rows_only: operation.eligibleRowsOnly,
+      preview_digest: operation.previewDigest,
+    });
+    attempts += 1;
+    if (attempts > 1) return jsonReply(published);
+    return status === null
+      ? Promise.reject(new TypeError("Connection closed"))
+      : jsonReply({ error: code }, status);
+  });
+  edit({
+    ...published,
+    publicationStatus: "publication_recorded_delivery_pending",
+    pendingOperationId: operation.operationId,
+    publicationReceipt: null,
+  });
+  click("Complete receipt");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/complete the publication receipt/i);
+  expect(loadPendingPublish(draft.id)).toEqual(operation);
+  expect(screen.getByRole("button", { name: "Complete receipt" })).toBeEnabled();
+  click("Complete receipt");
+  expect(await screen.findByText("Published edition")).toBeVisible();
+  expect(attempts).toBe(2);
+  expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+});
+
+it.each([
+  [409, "revision_conflict"],
+  [409, "operation_conflict"],
+  [404, "not_found"],
+] as const)(
+  "clears receipt recovery after terminal %s %s with a visible alert",
+  async (status, code) => {
+    const operation = savedOperation;
+    expect(savePendingPublish(operation)).toBe(true);
+    mockFetch(() => jsonReply({ error: code }, status));
+    edit({
+      ...delivered(draft, operation.operationId),
+      publicationStatus: "publication_recorded_delivery_pending",
+      pendingOperationId: operation.operationId,
+      publicationReceipt: null,
+    });
+    click("Complete receipt");
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Complete receipt" })).toBeNull();
+    expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+  },
+);
+
+it("retries resolver downtime during preview and confirmation", async () => {
+  const confirmation = makeDeferred();
+  const refreshed = makeDeferred();
+  let checks = 0;
+  mockFetch((input) => {
+    if (urlOf(input) === PUBLISH) return confirmation.promise;
+    expect(urlOf(input)).toBe(FULL_PREVIEW);
+    checks += 1;
+    if (checks === 1) {
+      return jsonReply({ ...proof, resolverStatus: "unavailable", eligible: false });
+    }
+    return checks === 2 ? jsonReply(proof) : refreshed.promise;
+  });
+  edit();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Source evidence is unavailable");
+  expect(publish()).toBeDisabled();
+  click("Retry pre-publish checks");
+  await waitFor(() => expect(publish()).toBeEnabled());
+  fireEvent.click(publish());
+  expect(screen.getByText("Publishing…")).toBeVisible();
+  expect(screen.queryByText("Publication confirmation interrupted")).toBeNull();
+  act(() => {
+    confirmation.resolve(Response.json({ error: "resolver_unavailable" }, { status: 422 }));
+  });
+  const retry = await screen.findByRole("button", { name: "Retry pre-publish checks" });
+  expect(publish()).toBeDisabled();
+  fireEvent.click(retry);
+  expect(await screen.findByText("Checking publication readiness…")).toBeVisible();
+  expect(publish()).toBeDisabled();
+  act(() => {
+    refreshed.resolve(Response.json({ ...proof, previewDigest: NEXT_DIGEST }));
+  });
+  await waitFor(() => expect(publish()).toBeEnabled());
+  expect(checks).toBe(3);
+});
+
+it("logs blocked replay storage without logging payloads or absent state", () => {
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  expect(loadPendingPublish(draft.id)).toBeNull();
+  expect(warning).not.toHaveBeenCalled();
+  const blocked = () => {
+    throw new Error("Private note text " + savedOperation.operationId);
+  };
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(blocked);
+  expect(loadPendingPublish(draft.id)).toBeNull();
+  expect(savePendingPublish(savedOperation)).toBe(false);
+  clearPendingPublish(draft.id);
+  expect(warning.mock.calls).toEqual([
+    ["Publication recovery could not read session storage."],
+    ["Publication recovery could not write session storage."],
+    ["Publication recovery could not clear session storage."],
+  ]);
 });
 
 it("clears a stored attempt when the reloaded edition has terminally withheld delivery", () => {

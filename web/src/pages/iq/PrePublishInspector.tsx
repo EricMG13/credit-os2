@@ -21,7 +21,9 @@ export const PUBLICATION_AUTHORITY_HOLD =
 type LivePreview = {
   reply?: PublishPreviewReply;
   changed: boolean;
+  checking: boolean;
   failed: boolean;
+  retryable: boolean;
   eligibleRowsOnly: boolean;
   onAudienceChange: (audience: readonly number[]) => void;
   onRowsOnlyChange: (rowsOnly: boolean) => void;
@@ -61,27 +63,30 @@ export function PublicationOmissions({ items }: { items: readonly OmittedOperati
   );
 }
 
-function PreviewDetails({ live, busy }: { live: LivePreview; busy: boolean }) {
-  const { reply, changed, failed, eligibleRowsOnly, onAudienceChange, onRowsOnlyChange, onRetry } =
+function PreviewDetails({
+  live,
+  busy,
+  audienceLabels,
+}: {
+  live: LivePreview;
+  busy: boolean;
+  audienceLabels: readonly string[];
+}) {
+  const { reply, changed, checking, failed, eligibleRowsOnly, onAudienceChange, onRowsOnlyChange } =
     live;
   if (changed)
     return <p role="status">Save draft to refresh pre-publish checks before publishing.</p>;
-  if (failed)
-    return (
-      <div className="grid justify-items-start gap-2">
-        <p role="alert">Pre-publish checks are unavailable.</p>
-        <Button type="button" color="secondary" size="sm" onPress={onRetry}>
-          Retry pre-publish checks
-        </Button>
-      </div>
-    );
-  if (!reply) return <p role="status">Checking publication readiness…</p>;
+  if (!reply && !checking && !failed) return null;
+  const status = checking ? (
+    <p role="status">Checking publication readiness…</p>
+  ) : failed ? (
+    <p role="alert">Pre-publish checks are unavailable.</p>
+  ) : null;
+  if (!reply) return status;
   const { availableAudience, intendedAudience, unsupportedOperations } = reply;
-  const audienceLabels = intendedAudience.map(
-    (id) => availableAudience.find((option) => option.id === id)?.label,
-  );
   return (
     <div className="grid min-w-0 justify-items-start gap-3 text-small text-text-primary">
+      {status}
       {reply.authorityState === "held" ? (
         <p role="status">{PUBLICATION_AUTHORITY_HOLD}</p>
       ) : (
@@ -92,7 +97,7 @@ function PreviewDetails({ live, busy }: { live: LivePreview; busy: boolean }) {
       {(availableAudience.length <= 1 || audienceLabels.some((label) => !label)) && (
         <p className="wrap-anywhere">
           <span className="font-medium">Intended audience</span> ·{" "}
-          {audienceLabels.map((label) => label ?? "Name unavailable").join(", ")}
+          {audienceLabels.map((label) => label || "Name unavailable").join(", ")}
         </p>
       )}
       {availableAudience.length > 1 && (
@@ -106,7 +111,9 @@ function PreviewDetails({ live, busy }: { live: LivePreview; busy: boolean }) {
                   type="checkbox"
                   checked={selected}
                   disabled={selected && intendedAudience.length === 1}
+                  aria-disabled={checking || undefined}
                   onChange={() => {
+                    if (checking) return;
                     onAudienceChange(
                       selected
                         ? intendedAudience.filter((value) => value !== id)
@@ -147,7 +154,9 @@ function PreviewDetails({ live, busy }: { live: LivePreview; busy: boolean }) {
           color="secondary"
           size="sm"
           isDisabled={busy}
+          aria-disabled={checking || undefined}
           onPress={() => {
+            if (checking) return;
             onRowsOnlyChange(!eligibleRowsOnly);
           }}
         >
@@ -218,13 +227,27 @@ export default function PrePublishInspector({
   const policyHoldId = useId();
   const checked = claims?.filter(({ kind, status }) => kind !== "Analyst" && status !== "mismatch");
   const overrides = claims?.filter((claim) => claim.kind === "Analyst");
-  const blocked = Boolean(mnpiBlocked || mismatches.length || serverBlock);
+  const reply = live?.reply;
+  const audienceLabels =
+    reply?.intendedAudience.map((id) => {
+      const name = reply.availableAudience.find((option) => option.id === id)?.label;
+      return typeof name === "string" ? name.trim() : "";
+    }) ?? [];
+  const unresolvedRecipient =
+    reply !== undefined &&
+    (audienceLabels.length === 0 ||
+      audienceLabels.some((label) => !label) ||
+      reply.blockingReasons.some(({ code }) => code === "unresolved_recipient"));
+  const blocked = Boolean(mnpiBlocked || mismatches.length || serverBlock || unresolvedRecipient);
   const showPolicyHold = !live && canPublish && !blocked;
   const liveBlocked =
     live &&
     (live.changed ||
+      live.checking ||
       live.failed ||
+      live.retryable ||
       !live.reply?.eligible ||
+      !live.reply.previewDigest ||
       live.reply.authorityState === "held" ||
       live.reply.resolverStatus === "unavailable" ||
       (!live.eligibleRowsOnly && live.reply.unsupportedOperations.length > 0));
@@ -251,7 +274,22 @@ export default function PrePublishInspector({
       <h2 id={headingId} className="text-body font-medium text-text-primary">
         Pre-publish checks
       </h2>
-      {live && <PreviewDetails live={live} busy={busy} />}
+      {live && <PreviewDetails live={live} busy={busy} audienceLabels={audienceLabels} />}
+      {live &&
+        !live.changed &&
+        !live.checking &&
+        (live.failed || live.retryable || reply?.resolverStatus === "unavailable") && (
+          <Button
+            type="button"
+            color="secondary"
+            size="sm"
+            className="justify-self-start"
+            isDisabled={busy}
+            onPress={live.onRetry}
+          >
+            Retry pre-publish checks
+          </Button>
+        )}
       {blocked && (
         <div
           id={alertId}
@@ -276,6 +314,11 @@ export default function PrePublishInspector({
             </>
           )}
           {serverBlock && <p className="max-w-[74ch]">{serverBlock}</p>}
+          {unresolvedRecipient && (
+            <p className="max-w-[74ch]">
+              Every intended recipient must resolve to an identifiable account before publication.
+            </p>
+          )}
         </div>
       )}
       {showPolicyHold && (

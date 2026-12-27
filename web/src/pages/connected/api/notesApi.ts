@@ -117,14 +117,21 @@ export function savePendingPublish(operation: PendingPublishOperation): boolean 
     sessionStorage.setItem(pendingPublishKey(operation.noteId), JSON.stringify(operation));
     return true;
   } catch {
+    console.warn("Publication recovery could not write session storage.");
     return false;
   }
 }
 
 export function loadPendingPublish(noteId: number): PendingPublishOperation | null {
+  let raw: string | null;
   try {
-    const raw = sessionStorage.getItem(pendingPublishKey(noteId));
-    if (raw === null) return null;
+    raw = sessionStorage.getItem(pendingPublishKey(noteId));
+  } catch {
+    console.warn("Publication recovery could not read session storage.");
+    return null;
+  }
+  if (raw === null) return null;
+  try {
     const value = JSON.parse(raw) as Partial<PendingPublishOperation> | null;
     if (
       value?.noteId !== noteId ||
@@ -158,7 +165,7 @@ export function clearPendingPublish(noteId: number): void {
   try {
     sessionStorage.removeItem(pendingPublishKey(noteId));
   } catch {
-    // Storage may be blocked after the request. The confirmed server state still applies.
+    console.warn("Publication recovery could not clear session storage.");
   }
 }
 type DraftInput = DraftContent &

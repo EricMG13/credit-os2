@@ -4,6 +4,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type SubmitEvent,
@@ -72,6 +73,7 @@ type Props = {
   uncheckedProse?: boolean;
   noteWritesEnabled?: boolean;
   publishPreviewEnabled?: boolean;
+  allowPublish?: boolean;
   policyHoldDisabled?: boolean;
   onNoteUpdated?: (note: Note) => void;
   onNoteRevised?: (note: Awaited<ReturnType<typeof notesApi.createDraft>>) => void;
@@ -100,6 +102,7 @@ const EDITION_LABELS = {
   superseded: "Superseded edition",
   withdrawn: "Withdrawn edition",
 };
+const NOTE_UNAVAILABLE = "This note is unavailable.";
 const PUBLISH_REFUSALS = {
   provenance_mismatch:
     "The server found a cited or derived claim that disagrees with its evidence.",
@@ -107,11 +110,28 @@ const PUBLISH_REFUSALS = {
     "The server found material non-public information the intended audience cannot read.",
   forbidden: "You do not have permission to publish this note.",
   rejected: "The server refused this revision because it did not pass the publication checks.",
+  retry_preview: "Pre-publish checks could not be confirmed. Retry the checks before publishing.",
 };
 type PublishRefusal = keyof typeof PUBLISH_REFUSALS | "owner_decisions_pending";
 
-function publishRefusal(error: unknown): PublishRefusal | null {
+function isTerminalReceiptFailure(error: RequestError) {
+  return (
+    (error.status === 404 && error.message === "not_found") ||
+    (error.status === 409 &&
+      (error.message === "revision_conflict" || error.message === "operation_conflict"))
+  );
+}
+
+function publishRefusal(error: unknown, live: boolean): PublishRefusal | null {
   if (!(error instanceof RequestError)) return null;
+  if (
+    live &&
+    ((error.status === 422 && error.message === "resolver_unavailable") ||
+      (error.status === 409 &&
+        (error.message === "iq_unavailable" || error.message === "preview_conflict")))
+  ) {
+    return "retry_preview";
+  }
   if (error.status === 403) return "forbidden";
   if (error.status !== 422) return null;
   if (error.message === "owner_decisions_pending") return error.message;
@@ -386,6 +406,7 @@ function NoteEdition({
   policyHoldDisabled,
   noteWritesEnabled,
   publishPreviewEnabled,
+  allowPublish,
   pendingPromotion,
   onPromotionApplied,
   onNoteUpdated,
@@ -397,7 +418,7 @@ function NoteEdition({
   onBackToSession,
   staleness,
   onAssessImpact,
-}: Props & { note: Note; onLocalUnavailable: () => void }) {
+}: Props & { note: Note; onLocalUnavailable: (receiptError?: string) => void }) {
   const [edition, setEdition] = useState<Note & { publishedAnalystOverride?: boolean }>(note);
   const [text, setText] = useState(note.text);
   const [handledPromotion, setHandledPromotion] = useState<Promotion | null>(null);
@@ -405,7 +426,7 @@ function NoteEdition({
   const [error, setError] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<PublishRefusal | null>(null);
   const [recovery, setRecovery] = useState<{ latest: Note | null } | null>(null);
-  const livePublishFlow = publishPreviewEnabled === true;
+  const livePublishFlow = allowPublish !== false && publishPreviewEnabled === true;
   const [operation, setOperation] = useState(() =>
     livePublishFlow ? loadPendingPublish(note.id) : null,
   );
@@ -439,7 +460,8 @@ function NoteEdition({
   const editable = writesAllowed && edition.status === "draft" && !pendingPublication;
   const sessionId = edition.session_id;
   const canReturn = typeof sessionId === "string" && sessionId.length > 0 && onBackToSession;
-  const canPublish = writesAllowed && (editable || edition.status === "in_review");
+  const canPublish =
+    allowPublish !== false && writesAllowed && (editable || edition.status === "in_review");
   const mnpiLabel = note.mnpi_label === "private" ? "private" : edition.mnpi_label;
   const promotionAllowed =
     editable && !(pendingPromotion?.label === "private" && mnpiLabel !== "private");
@@ -465,22 +487,41 @@ function NoteEdition({
   }
   const changed = isDirty || mnpiLabel !== edition.mnpi_label;
   const dirty = changed || Boolean(recovery);
-  const previewEnabled = livePublishFlow && canPublish && !dirty && !pendingPublication;
+  const canCheckPublication =
+    livePublishFlow && canPublish && !dirty && !pendingPublication && refusal !== "retry_preview";
   const { id: editionId, rev: editionRev } = edition;
+  const previewInput = useMemo(
+    () => (canCheckPublication ? { rev: editionRev, intendedAudience, eligibleRowsOnly } : null),
+    [canCheckPublication, editionRev, intendedAudience, eligibleRowsOnly],
+  );
   const previewResource = useResource(
     useCallback(
-      (signal: AbortSignal) =>
-        previewEnabled
-          ? notesApi.publishPreview(
-              editionId,
-              { rev: editionRev, intendedAudience, eligibleRowsOnly },
-              signal,
-            )
-          : Promise.resolve(null),
-      [editionId, editionRev, eligibleRowsOnly, intendedAudience, previewEnabled],
+      async (signal: AbortSignal) => {
+        if (!previewInput) return null;
+        const reply = await notesApi.publishPreview(editionId, previewInput, signal);
+        return { input: previewInput, reply };
+      },
+      [editionId, previewInput],
     ),
+    { keepPreviousValue: true },
   );
-  const preview = previewResource.value ?? undefined;
+  const [previewBeforeRetry, setPreviewBeforeRetry] = useState<typeof previewResource.value>();
+  const lastPreview = previewResource.value;
+  // Keep the controls visible while only the current request can supply a publish digest.
+  const preview =
+    lastPreview && lastPreview.input === previewInput && lastPreview !== previewBeforeRetry
+      ? lastPreview.reply
+      : undefined;
+  const displayedPreview = lastPreview?.input.rev === editionRev ? lastPreview : undefined;
+  const checkingPreview = canCheckPublication && !preview && !previewResource.error;
+  const evidenceUnavailable = preview?.resolverStatus === "unavailable";
+
+  function retryPreview() {
+    setRefusal(null);
+    setPreviewBeforeRetry(lastPreview);
+    previewResource.retry();
+  }
+
   const backBlocked = dirty || pending !== null;
   useLayoutEffect(() => {
     onDirtyChange?.(backBlocked);
@@ -518,20 +559,31 @@ function NoteEdition({
     try {
       await run(generation);
     } catch (failure) {
-      if (
+      const current = generation === revocationGeneration.current;
+      const missing =
         failure instanceof RequestError &&
         failure.status === 404 &&
-        failure.message !== "route_unavailable"
-      ) {
-        if (generation === revocationGeneration.current) {
+        failure.message !== "route_unavailable" &&
+        (action !== "receipt" || failure.message === "not_found");
+      if (missing) {
+        if (current) {
           revocationGeneration.current += 1;
-          onLocalUnavailable();
+          if (action === "receipt") setError(NOTE_UNAVAILABLE);
+          onLocalUnavailable(action === "receipt" ? NOTE_UNAVAILABLE : undefined);
         }
         onNoteUnavailable?.(edition.id);
         return;
       }
-      if (generation !== revocationGeneration.current) return;
-      const blocked = action === "publish" || action === "receipt" ? publishRefusal(failure) : null;
+      if (!current) return;
+      if (action === "receipt") {
+        setError(
+          failure instanceof RequestError && isTerminalReceiptFailure(failure)
+            ? "The publication receipt could not be completed. Reopen the note to check its current edition."
+            : "Could not complete the publication receipt. Try again.",
+        );
+        return;
+      }
+      const blocked = action === "publish" ? publishRefusal(failure, livePublishFlow) : null;
       if (blocked !== null) {
         setRefusal(blocked);
       } else {
@@ -637,7 +689,11 @@ function NoteEdition({
     setOperation(null);
   }
 
-  async function submitPublication(generation: number, input: PendingPublishOperation) {
+  async function submitPublication(
+    generation: number,
+    input: PendingPublishOperation,
+    isRecovery = false,
+  ) {
     try {
       const published = await notesApi.publish(input.noteId, input.expectedRev, input);
       if (generation !== revocationGeneration.current) return;
@@ -668,7 +724,9 @@ function NoteEdition({
       if (
         generation === revocationGeneration.current &&
         failure instanceof RequestError &&
-        [403, 404, 409, 422].includes(failure.status)
+        (isRecovery
+          ? isTerminalReceiptFailure(failure)
+          : [403, 404, 409, 422].includes(failure.status))
       ) {
         clearOperation(input);
       }
@@ -677,7 +735,13 @@ function NoteEdition({
   }
 
   async function publishLive(generation: number) {
-    if (dirty || !preview?.eligible || preview.authorityState !== "d04a_controlled_proof") return;
+    if (
+      dirty ||
+      !preview?.eligible ||
+      !preview.previewDigest ||
+      preview.authorityState !== "d04a_controlled_proof"
+    )
+      return;
     const input: PendingPublishOperation = {
       noteId: edition.id,
       operationId: crypto.randomUUID(),
@@ -728,7 +792,8 @@ function NoteEdition({
     onNoteRevised?.(draft);
   }
 
-  const showPublication = edition.status === "published" || pendingPublication !== null;
+  const showPublication =
+    edition.status === "published" || (pending !== "publish" && pendingPublication !== null);
   const inReceiptRecovery =
     pendingPublication !== null ||
     edition.publicationStatus === "publication_recorded_delivery_pending" ||
@@ -799,7 +864,7 @@ function NoteEdition({
               pendingPublication && writesAllowed
                 ? () => {
                     void act("receipt", (generation) =>
-                      submitPublication(generation, pendingPublication),
+                      submitPublication(generation, pendingPublication, true),
                     );
                   }
                 : undefined
@@ -952,7 +1017,10 @@ function NoteEdition({
                 : preview?.blockingReasons
                     .filter(
                       ({ code }) =>
-                        code !== "owner_decisions_pending" && code !== "unsupported_operation",
+                        code !== "owner_decisions_pending" &&
+                        code !== "unsupported_operation" &&
+                        code !== "unresolved_recipient" &&
+                        !(code === "resolver_unavailable" && evidenceUnavailable),
                     )
                     .map(({ message }) => message)
                     .join(" ") || null
@@ -960,14 +1028,16 @@ function NoteEdition({
           announcePolicyHold={refusal === "owner_decisions_pending"}
           policyHoldDisabled={policyHoldDisabled}
           canPublish={text.trim() !== ""}
-          busy={pending !== null || refusal === "owner_decisions_pending"}
+          busy={pending !== null || (!livePublishFlow && refusal === "owner_decisions_pending")}
           live={
             livePublishFlow
               ? {
-                  reply: preview,
+                  reply: displayedPreview?.reply,
                   changed: dirty,
+                  checking: checkingPreview,
                   failed: Boolean(previewResource.error),
-                  eligibleRowsOnly,
+                  retryable: refusal === "retry_preview",
+                  eligibleRowsOnly: displayedPreview?.input.eligibleRowsOnly ?? eligibleRowsOnly,
                   onAudienceChange: (audience) => {
                     setIntendedAudience(audience);
                     setRefusal(null);
@@ -976,7 +1046,7 @@ function NoteEdition({
                     setEligibleRowsOnly(rowsOnly);
                     setRefusal(null);
                   },
-                  onRetry: previewResource.retry,
+                  onRetry: retryPreview,
                 }
               : undefined
           }
@@ -991,11 +1061,14 @@ function NoteEdition({
 
 export default function NoteEditorMode(props: Props = {}) {
   const { note, noteWritesEnabled } = props;
-  const [unavailableEdition, setUnavailableEdition] = useState<number>();
-  if (note && unavailableEdition === note.id) {
+  const [unavailableEdition, setUnavailableEdition] = useState<{
+    id: number;
+    receiptError?: string;
+  }>();
+  if (note && unavailableEdition?.id === note.id) {
     return (
-      <p role="status" className="p-5">
-        This note is unavailable.
+      <p role={unavailableEdition.receiptError ? "alert" : "status"} className="p-5">
+        {unavailableEdition.receiptError ?? NOTE_UNAVAILABLE}
       </p>
     );
   }
@@ -1011,8 +1084,8 @@ export default function NoteEditorMode(props: Props = {}) {
           key={note.id}
           {...props}
           note={note}
-          onLocalUnavailable={() => {
-            setUnavailableEdition(note.id);
+          onLocalUnavailable={(receiptError) => {
+            setUnavailableEdition({ id: note.id, receiptError });
           }}
         />
       )}
