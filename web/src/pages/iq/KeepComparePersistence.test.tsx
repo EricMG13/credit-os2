@@ -880,6 +880,55 @@ it.each(["result list", "note list", "Keep", "detail"] as const)(
   },
 );
 
+it("revokes a draft and its comparison after an unrelated prose Keep 404", async () => {
+  const draft = noteWire(NOTE, direct);
+  const keep = H.makeDeferred();
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(H.makeSession({ messages: [proseMessage] }));
+      case RESULTS:
+        return H.jsonReply({ results: [direct] });
+      case `${RESULTS}/${DIRECT}`:
+        return H.jsonReply(direct);
+      case NOTES_LIST:
+        return H.jsonReply({ notes: [draft] });
+      case notePath(NOTE):
+        return H.jsonReply(draft);
+      case keepPath(NOTE):
+        return keep.promise;
+      default:
+        return H.pendingResponse();
+    }
+  });
+  render(page(SID, NOTE));
+  expect(await screen.findByRole("region", { name: "Kept comparison" })).toBeVisible();
+  changeTab("Ask");
+  fireEvent.click(await screen.findByRole("button", { name: "Keep to note" }));
+  await waitFor(() => {
+    expect(toPath(keepPath(NOTE))).toHaveLength(1);
+  });
+  expect(H.parseRequestBody(toPath(keepPath(NOTE))[0]?.[1])).toEqual({
+    operation_id: expect.any(String) as unknown,
+    source_session_id: SID,
+    source_message_id: proseMessage.id,
+    text: proseAnswer,
+    expected_rev: draft.rev,
+  });
+  changeTab("Compare");
+  const compare = within(await screen.findByRole("region", { name: "Issuer comparison" }));
+  expect(compare.getByText("4.35")).toBeVisible();
+  expect(compare.getByText("Alder Foods")).toBeVisible();
+  await flush(() => {
+    keep.resolve(notFound());
+  });
+  expect(await screen.findByText("This comparison is unavailable.")).toBeVisible();
+  expect(screen.queryByText("4.35")).toBeNull();
+  expect(screen.queryByText("Alder Foods")).toBeNull();
+  changeTab("Note");
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+});
+
 it("retains session A withholding when its first Keep refusal arrives in session B", async () => {
   const result = joint();
   const keep = H.makeDeferred();

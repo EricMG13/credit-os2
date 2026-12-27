@@ -173,6 +173,7 @@ type ComparisonRevocation = {
 type Revocation = {
   sources?: readonly ComparisonRevocation[];
   noteIds?: readonly number[];
+  expandInitialNotes?: boolean;
   sticky?: boolean;
 };
 
@@ -263,10 +264,11 @@ function linkedRevocations(
   noteLinks: ReadonlyMap<number, readonly ComparisonRevocation[]>,
   revisions: ReadonlyMap<number, number>,
   isComparison: (link: ComparisonRevocation) => boolean,
+  expandInitialNotes = !initialSources.length,
 ) {
   const sources = new Set(initialSources);
   const notes = new Set(initialNotes);
-  const expandNotes = new Set(initialSources.length ? [] : initialNotes);
+  const expandNotes = new Set(expandInitialNotes ? initialNotes : []);
   const comparisonMessages = new Set<string>();
   for (const links of noteLinks.values()) {
     for (const link of links) {
@@ -1520,7 +1522,12 @@ export function IqChat({
   const retryNotes = notesResource.retry;
   const [notesList, setNotesList] = useState<Awaited<ReturnType<typeof notesApi.listOptional>>>();
 
-  function invalidateRevocation({ sources = [], noteIds = [], sticky = false }: Revocation) {
+  function invalidateRevocation({
+    sources = [],
+    noteIds = [],
+    expandInitialNotes,
+    sticky = false,
+  }: Revocation) {
     const queuedKeeps = KeepQueue.getItems();
     const candidates = [
       ...(notesList?.notes ?? []),
@@ -1556,6 +1563,7 @@ export function IqChat({
       knownSources,
       revisions,
       (link) => isComparisonLink(link, resultsRef.current, comparisonIndex.current),
+      expandInitialNotes,
     );
 
     revocationEpoch.current += 1;
@@ -1814,6 +1822,7 @@ export function IqChat({
       invalidateRevocation({
         sources: [comparisonSource(event.sessionId, event.resultId, event.messageId)],
         noteIds: event.noteId == null ? [] : [event.noteId],
+        expandInitialNotes: event.noteId != null,
         sticky: true,
       });
     },
