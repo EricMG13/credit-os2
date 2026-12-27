@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-26 — Coverage holds scores and calls for new-issue runs (D1687)
+
+- **Scope.** With the release decision off, a new-issue or unverifiable run yields no Credit Score, valuation score, recommendation or typed CP-2 level on Coverage and IQ run facts; other run types are unchanged.
+- **Evidence** at `12c04928b`: [fast tests](https://github.com/EricMG13/credit-os2/actions/runs/52020255718) pass; [checks](https://github.com/EricMG13/credit-os2/actions/runs/52020258179) pass after one re-run of a motion-timing browser proof. The test-only commit `e3fdb45ba` [fails](https://github.com/EricMG13/credit-os2/actions/runs/51969493505).
+- **Reviews.** Task reviews blocked twice, then approved after the root-cause round. PR-manager Gemini reviews (Combined Pass 2, `confidence-review`, `rewrite-tournament`) and an owner-authorized PR-manager repair pass (round 3 under D610) closed M1 (`SnapshotKey`), M2 (`run_basis`/`_workflow_sources`), M3 (`iq_tools._run_facts_tool`), M5 test gaps (D1691), and in-diff Lows.
+- `task=D1687 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=3 gates-first-pass=n`
+- **Not verified:** browser rendering of the hold note, a real new-issue run, module-written CP-2 text and CP-6 posture on held runs, sweep, `/code-review`, `/security-review`, Codex Combined Pass 1, Claude `mx-architect` whole-branch pre-merge seat, and remote CI on the repair commit.
+
 ## 2026-12-26 — Connected Research P1 Wave 1: IQ preview workspace and selection controls (PR #1410, 10A + 10B, transfer `cr-v4-p1-w1-a2b32d1f2accaa9f`)
 
 - **Scope.** Combined integration PR #1410 on `iq/all` (`de02ed9b9`) from verified Wave 1 composed candidate `03ff1a9eb` (12 stacked slices: `10B-1`..`10B-6` + `10A-1`..`10A-4`; 70 files, +6,825/-557 lines; run `connected-research-v4-p1-w1-rev5`, 86/86 attempts settled), followed by an owner-authorized PR-manager root-cause repair pass closing H1–H3, M1–M10, L1–L10, bandit, knip, `classes.test.mjs`, legacy IQ/watchlist/screen/S12a compatibility, and `iq-proof-workbench.mjs` live streaming. Adds host-private v2, external authority sync, workbench v5 durable `inherited_history` provenance, opaque selection store and routes, Luna-only admission/execution guards, durable refusal purge, and IQ preview workspace (`BlankPicker`, `SelectionUnavailable`, collapsed rail, right panel, starter alignment, D33 polish). All three flags (`iq_workspace_preview`, `iq_preview_send_enabled`, `iq_selection_writes_enabled`) remain default OFF; frozen `chat_schema.py` and `chat_store.py` are untouched.

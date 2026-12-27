@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from deploy_workflow import docx_text, html_text, pptx_text
+from deploy_workflow import analysis_projection, docx_text, html_text, pptx_text
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.watchlists import Forbidden, WatchlistStore
 from deploy_workflow.credit_os import library_store
@@ -381,9 +381,21 @@ def _fact_entry(field: Mapping[str, Any], fact: Mapping[str, Any]) -> tuple[dict
 
 
 def _run_result(
-    matched: RunRef, key: str, items: Sequence[Mapping[str, Any]], cites: Sequence[Cite]
+    matched: RunRef,
+    key: str,
+    items: Sequence[Mapping[str, Any]],
+    cites: Sequence[Cite],
+    *,
+    hold: str | None = None,
 ) -> Labelled:
-    body = {"folder": matched.folder, "asOf": matched.as_of, "digest": matched.digest, key: items}
+    body: dict[str, Any] = {
+        "folder": matched.folder,
+        "asOf": matched.as_of,
+        "digest": matched.digest,
+        key: items,
+    }
+    if hold is not None:
+        body["dealHold"] = hold
     return Labelled(json.dumps(body, ensure_ascii=True), matched.label, tuple(cites))
 
 
@@ -417,14 +429,16 @@ def _run_facts_tool(
         payload = library_store.get_run_payload(db, matched.folder)
         if row is None or payload is None:
             return Labelled(NOT_PINNED, "public")
+        extracted = _extract_run_facts(row, payload)
+        hold = analysis_projection.published_run_hold(payload["run"])
         selected = [
             _fact_entry(field, fact)
-            for field, fact in _extract_run_facts(row, payload)
+            for field, fact in extracted
             if (field.get("kind") == "number") == figures
         ]
         cites = [Cite(source=src, run=matched.folder, as_of=matched.as_of) for _, src in selected]
         items = [entry for entry, _ in selected]
-        return _run_result(matched, "figures" if figures else "findings", items, cites)
+        return _run_result(matched, "figures" if figures else "findings", items, cites, hold=hold)
 
     return _with_pinned_run(layout, args, ctx, read_facts)
 
