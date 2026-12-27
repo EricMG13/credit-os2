@@ -8,6 +8,7 @@ import {
   type SessionTranscriptReply,
   type SessionSummary,
 } from "./api";
+import { redactSidebarSessions } from "./eventReducer";
 
 const DAYS = ["Today", "Yesterday", "Previous 7 days", "Older"] as const;
 const OPEN = "flex w-[260px] shrink-0 flex-col gap-3 border-r border-border-subtle p-3";
@@ -190,6 +191,7 @@ type SessionSidebarProps = {
   onNavigate: (path: string) => void;
   onRenamed: Rename;
   refreshKey?: number;
+  withheldSessionIds?: ReadonlySet<string>;
   notes?: readonly SidebarNote[];
   onSelectNote?: (noteId: number) => void;
   activeNoteId?: number | null;
@@ -311,9 +313,14 @@ export function SessionSidebar(p: SessionSidebarProps) {
     new Date(today.getFullYear(), today.getMonth(), today.getDate() - days).getTime(),
   );
   const groups = new Map(DAYS.map((day) => [day, [] as (SessionSummary & { title: string })[]]));
-  for (const row of value?.sessions ?? []) {
-    const activeTitle = session && row.id === session.id ? session.title : null;
-    const title = activeTitle ?? row.title ?? row.preview ?? "Untitled chat";
+  const sessions = redactSidebarSessions(value?.sessions ?? [], p.withheldSessionIds);
+  const activeTitle =
+    activeId && p.withheldSessionIds?.has(activeId) && session?.titleSource !== "user"
+      ? null
+      : session?.title;
+  for (const row of sessions) {
+    const title =
+      (row.id === session?.id ? activeTitle : null) ?? row.title ?? row.preview ?? "Untitled chat";
     if (![title, row.preview ?? ""].some((text) => text.toLowerCase().includes(query))) continue;
     const at = Date.parse(row.updatedAt ?? row.createdAt);
     const day = DAYS[cutoffs.findIndex((cutoff) => at >= cutoff)] ?? "Older";
@@ -323,8 +330,8 @@ export function SessionSidebar(p: SessionSidebarProps) {
   const pinned = p.workspace && p.notes?.find((note) => note.id === session?.ideaId);
   const notes = pinned ? p.notes?.filter((note) => note.id !== pinned.id) : p.notes;
   if (p.compact) {
-    const active = value?.sessions.find(({ id }) => id === activeId);
-    const title = session?.title ?? active?.title ?? active?.preview ?? "Current research";
+    const active = sessions.find(({ id }) => id === activeId);
+    const title = activeTitle ?? active?.title ?? active?.preview ?? "Current research";
     const target =
       "relative flex size-10 shrink-0 items-center justify-center rounded-md hover:bg-surface-subtle " +
       "before:pointer-events-none before:absolute before:start-full before:z-30 before:ms-1 " +
@@ -464,6 +471,7 @@ export function SessionSidebar(p: SessionSidebarProps) {
                   </div>
                   <SessionTitle
                     {...{ id, title, searchInputRef }}
+                    key={p.withheldSessionIds?.has(id) ? "withheld" : "available"}
                     inline
                     revealRename={p.workspace}
                     onRename={renamed}

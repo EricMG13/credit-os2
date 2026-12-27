@@ -43,6 +43,15 @@ import {
   type SessionTranscriptReply as SessionReply,
 } from "./api";
 import type { EventReply, ToolEventReply } from "./api";
+import {
+  applyLiveEvent,
+  applySavedSession,
+  applyWithholdingSignal,
+  EMPTY_RESULTS,
+  redactCachedSession,
+  UNAVAILABLE,
+  type TypedResultState,
+} from "./eventReducer";
 import * as V2 from "./apiV2";
 import { IqWorkspacePreview } from "./IqWorkspacePreview";
 import { SelectionUnavailable } from "./SelectionUnavailable";
@@ -232,8 +241,9 @@ const upsert = <T extends { id: string }>(
   v: T,
 ) => ({ id, items: p?.id === id ? [...p.items.filter((x) => x.id !== v.id), v] : [v] });
 type ReloadRequest = { id: string; nonce: number };
-type SessionLoad = ReloadRequest &
-  ({ ok: true; session: SessionReply } | { ok: false; failure: Failure });
+type SessionLoad = ReloadRequest & { requestEpoch: number } & (
+    { ok: true; session: SessionReply } | { ok: false; failure: Failure }
+  );
 
 const EMPTY_BUDGET: SessionReply["budget"] = {
   percent: null,
@@ -572,12 +582,15 @@ function SessionPoller(p: {
   onReload: () => void;
   onRefused: (receipt: RefusedTurnReceipt) => void;
   onError: (failure: Failure) => void;
+  onTypedResult: (id: string, event: EventReply) => void;
+  onWithholding: (id: string, ids: readonly string[]) => void;
 }) {
   const { id, lastSeq, queued, toolEvents } = p.session;
   const handlers = {
     onEvent: (ev: EventReply) => {
       if (ev.kind === "delta" && ev.messageId !== null) p.onDelta(ev.seq, ev.messageId, ev.body);
       if (ev.kind === "notice") p.onNotice(ev.body);
+      if (ev.kind === "typed_result") p.onTypedResult(id, ev);
       if (ev.kind === "state") {
         const refused = refusedPoll(ev.body, ev.messageId);
         if (refused) p.onRefused(refused);
@@ -585,6 +598,9 @@ function SessionPoller(p: {
       if (ev.kind === "state" && ev.body.includes('"state":"saved"')) p.onReload();
     },
     onReload: p.onReload,
+    onWithholding: (ids: readonly string[]) => {
+      p.onWithholding(id, ids);
+    },
     onIdle: p.retryReload || queued?.items.length || queued?.paused ? p.onReload : undefined,
     onError: p.onError,
     onToolEvents: p.onToolEvents,
@@ -785,7 +801,18 @@ export function IqChat({
       document.removeEventListener("keydown", shortcut);
     };
   }, [workspace, noteMode, searchResearch]);
-  const [session, setSession] = useState<SessionReply | null>(null);
+  const [cachedSession, setSession] = useState<SessionReply | null>(null);
+  const [results, setResults] = useState(() => new Map<string, TypedResultState>());
+  const entitlementEpochRef = useRef(new Map<string, number>());
+  const sessionResults = (cachedSession && results.get(cachedSession.id)) || EMPTY_RESULTS;
+  const withheldSessionIds = new Set<string>();
+  for (const [id, r] of results)
+    if (r.withheldSessionIds.size || r.withheldIds.size) withheldSessionIds.add(id);
+  const sessionWithheld = !!cachedSession && withheldSessionIds.has(cachedSession.id);
+  const session = useMemo(
+    () => cachedSession && redactCachedSession(cachedSession, sessionResults),
+    [cachedSession, sessionResults],
+  );
   const [cosChoice, setCosChoice] = useState<boolean>();
   const [historyChoice, setHistoryChoice] = useState(false);
   const [keepHistory, setKeepHistory] = useState(false);
@@ -908,14 +935,18 @@ export function IqChat({
   const loadSession = useCallback(
     async (signal: AbortSignal): Promise<SessionLoad | null> => {
       if (!reloadReq) return null;
+      const request = {
+        ...reloadReq,
+        requestEpoch: entitlementEpochRef.current.get(reloadReq.id) ?? 0,
+      };
       try {
-        return { ...reloadReq, ok: true, session: await getSession(reloadReq.id, signal) };
+        return { ...request, ok: true, session: await getSession(reloadReq.id, signal) };
       } catch (error: unknown) {
         if (signal.aborted) return null;
-        if (isFailure(error)) return { ...reloadReq, ok: false, failure: error };
+        if (isFailure(error)) return { ...request, ok: false, failure: error };
         console.warn("IQ session reload failed", error);
         const fallback = { status: 0, error: "network", message: "Could not refresh this chat." };
-        return { ...reloadReq, ok: false, failure: fallback };
+        return { ...request, ok: false, failure: fallback };
       }
     },
     [reloadReq],
@@ -926,12 +957,19 @@ export function IqChat({
     reloadReq !== null &&
     loaded?.id === reloadReq.id &&
     loaded.nonce === reloadReq.nonce &&
+    loaded.requestEpoch >= (results.get(loaded.id)?.entitlementEpoch ?? 0) &&
     loaded !== syncedValue
   ) {
     setSyncedValue(loaded);
+    const previous = results.get(loaded.id) ?? EMPTY_RESULTS;
     if (loaded.ok) {
       const incoming = loaded.session;
       if (session === null || session.id !== incoming.id || incoming.rev >= session.rev) {
+        const next = applySavedSession(previous, incoming, {
+          requestEpoch: loaded.requestEpoch,
+          authoritative: true,
+        });
+        if (next !== previous) setResults(new Map(results).set(incoming.id, next));
         setSession(incoming);
         setDeltas((prev) => prev.filter((item) => item.seq > incoming.lastSeq));
         const lastToolId = incoming.toolEvents?.at(-1)?.id ?? 0;
@@ -1072,11 +1110,14 @@ export function IqChat({
   }, [inspector, workspace]);
 
   const savedTools = session?.toolEvents;
+  const visibleLiveTools = sessionWithheld ? null : liveTools;
   const { toolEventsByMessageId, evidenceBreakdowns, latestComparison } = useMemo(() => {
     const toolEventsByMessageId = new Map<number, ToolEventReply[]>();
     const breakdowns = new Map<string, EvidenceBreakdown>();
     let latestComparison: ToolEventReply | undefined;
-    const events = new Map([...(savedTools ?? []), ...liveTools].map((event) => [event.id, event]));
+    const events = new Map(
+      [...(savedTools ?? []), ...(visibleLiveTools ?? [])].map((event) => [event.id, event]),
+    );
     for (const event of events.values()) {
       const group = toolEventsByMessageId.get(event.messageId);
       if (group) group.push(event);
@@ -1091,12 +1132,12 @@ export function IqChat({
       evidenceBreakdowns: Object.fromEntries(breakdowns),
       latestComparison,
     };
-  }, [savedTools, liveTools]);
+  }, [savedTools, visibleLiveTools]);
   const comparison = latestComparison?.comparison;
   const skillsKey = selectionKey(pickedSkills.map((s) => s.id));
   const activePlan =
     wf.plan && (wf.plan.topicsKey === null || wf.plan.skillsKey === skillsKey) ? wf.plan : null;
-  const chains = session && wf.chains?.id === session.id ? wf.chains.items : [];
+  const chains = !sessionWithheld && session && wf.chains?.id === session.id ? wf.chains.items : [];
   const runDrafts = session && wf.drafts?.id === session.id ? wf.drafts.items : [];
   const wfSid = session?.id ?? null;
   const wfKey = session ? session.rev + session.lastSeq : 0;
@@ -1115,7 +1156,7 @@ export function IqChat({
       }
     };
     void get("chains", cv, V2.listChains(wfSid, ac.signal), (r) => {
-      setWf((w) => ({ ...w, chains: { id: wfSid, items: r.chains } }));
+      if (!sessionWithheld) setWf((w) => ({ ...w, chains: { id: wfSid, items: r.chains } }));
     });
     void get("drafts", dv, V2.listRunDrafts(wfSid, ac.signal), (r) => {
       setWf((w) => ({ ...w, drafts: { id: wfSid, items: r.drafts } }));
@@ -1123,7 +1164,7 @@ export function IqChat({
     return () => {
       ac.abort();
     };
-  }, [wfSid, wfKey]);
+  }, [wfSid, wfKey, sessionWithheld]);
   const hasOpeningMessage =
     session?.messages.some((msg) => !isRefusedTurn(msg) && msg.kind === "opening") ?? false;
   const effectiveOpening: OpeningKind | null = hasOpeningMessage ? "summary" : openingNotice;
@@ -1167,6 +1208,7 @@ export function IqChat({
     () =>
       (session?.messages ?? []).map((message) => {
         if (isRefusedTurn(message)) return message;
+        if (sessionWithheld && message.body === UNAVAILABLE) return message;
         const extra = deltas
           .filter((d) => d.messageId === message.id && d.seq > (session?.lastSeq ?? 0))
           .slice()
@@ -1175,7 +1217,7 @@ export function IqChat({
           .join("");
         return extra ? { ...message, body: `${message.body}${extra}` } : message;
       }),
-    [session, deltas],
+    [session, deltas, sessionWithheld],
   );
   const lastTurnRefused = useMemo(
     () =>
@@ -1229,6 +1271,30 @@ export function IqChat({
   const handleReload = useCallback(() => {
     if (activeId) setReloadReq((prev) => ({ id: activeId, nonce: (prev?.nonce ?? 0) + 1 }));
   }, [activeId, setReloadReq]);
+  function handleTypedResult(id: string, event: EventReply) {
+    setResults((states) => {
+      const previous = states.get(id) ?? EMPTY_RESULTS;
+      const next = applyLiveEvent(previous, event);
+      return next === previous ? states : new Map(states).set(id, next);
+    });
+  }
+  function handleWithholding(id: string, withheldResultIds: readonly string[]) {
+    entitlementEpochRef.current.set(id, (entitlementEpochRef.current.get(id) ?? 0) + 1);
+    setResults((states) =>
+      new Map(states).set(
+        id,
+        applyWithholdingSignal(states.get(id) ?? EMPTY_RESULTS, {
+          sessionId: id,
+          withheldResultIds,
+        }),
+      ),
+    );
+    wfVerRef.current.chains += 1;
+    stepPrompts.current.clear();
+    setWf((w) => ({ ...INIT_WF, busy: w.busy, drafts: w.drafts }));
+    setDeltas([]);
+    setLiveTools([]);
+  }
   const handleEventError = useCallback((failure: Failure) => {
     if (failure.error === "iq_unavailable") {
       setIqOff({ reason: failure.reason });
@@ -1327,9 +1393,22 @@ export function IqChat({
       return false;
     }
     if (error.error === "revision_conflict") {
-      const current = error.current;
+      // A conflict response cannot re-authorize any session that signaled withholding.
+      const current =
+        error.current && !entitlementEpochRef.current.has(error.current.id)
+          ? error.current
+          : undefined;
       if (current) {
         setSession(current);
+        setResults((states) =>
+          new Map(states).set(
+            current.id,
+            applySavedSession(states.get(current.id) ?? EMPTY_RESULTS, current, {
+              requestEpoch: 0,
+              authoritative: false,
+            }),
+          ),
+        );
         setDeltas((prev) => prev.filter((item) => item.seq > current.lastSeq));
         if (!current.messages.some(isDraftTurn)) setStopping(false);
         if (!current.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary")) {
@@ -1738,12 +1817,13 @@ export function IqChat({
     )
       return;
     const tok = epochRef.current;
+    const chainVersion = wfVerRef.current.chains;
+    const workflowCurrent = () =>
+      epochRef.current === tok && wfVerRef.current.chains === chainVersion;
     if (a.kind === "start" && activePlan?.reply !== a.plan) return;
     const filesVer = wfVerRef.current.files;
     const canProceed = () =>
-      epochRef.current === tok &&
-      !deskActionsBlockedRef.current &&
-      wfVerRef.current.files === filesVer;
+      workflowCurrent() && !deskActionsBlockedRef.current && wfVerRef.current.files === filesVer;
     const loadCatalog = async (refresh: boolean) => {
       if (!refresh && readinessCatalog.current) return readinessCatalog.current;
       const catalog = await V2.listTopics("");
@@ -1768,7 +1848,7 @@ export function IqChat({
       if (epochRef.current === tok) setWf((w) => (typeof u === "function" ? u(w) : { ...w, ...u }));
     };
     const upCh = (ch: V2.ChainReply, clr = false) => {
-      if (epochRef.current !== tok) return;
+      if (!workflowCurrent() || sessionWithheld) return;
       wfVerRef.current.chains += 1;
       put((w) => ({
         ...w,
@@ -1983,7 +2063,7 @@ export function IqChat({
       }
       shouldNav = true;
     } catch (e: unknown) {
-      if (epochRef.current !== tok) return;
+      if (!workflowCurrent()) return;
       if (!isFailure(e)) {
         console.warn("IQ workflow request failed", e);
         put({ err: "The workflow request could not be completed." });
@@ -2240,7 +2320,9 @@ export function IqChat({
       });
   }
   function renameChat(id: string, title: string) {
-    setSession((previous) => (previous?.id === id ? { ...previous, title } : previous));
+    setSession((previous) =>
+      previous?.id === id ? { ...previous, title, titleSource: "user" } : previous,
+    );
   }
   if (notFound || resource.error) return <PageNotFound readOnly={readOnly} />;
   if (iqOff !== null) {
@@ -2466,7 +2548,12 @@ export function IqChat({
         {session && (
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
             {session.title && (
-              <SessionTitle id={session.id} title={session.title} onRename={renameChat} />
+              <SessionTitle
+                key={sessionWithheld ? "withheld" : "available"}
+                id={session.id}
+                title={session.title}
+                onRename={renameChat}
+              />
             )}
             <Badge size="sm" color={session.label === "private" ? "warning" : "gray"}>
               {session.label === "private" ? "Private" : "Public"}
@@ -2554,6 +2641,16 @@ export function IqChat({
             sendBlocked ? undefined : (prompt, meta) => void sendTurn(prompt, meta ?? {}, false)
           }
         />
+      )}
+      {Object.values(sessionResults.byId).some(
+        (r) => r.available && r.reviewState === "needs_review",
+      ) && (
+        <Badge size="sm" color="warning">
+          Needs review
+        </Badge>
+      )}
+      {Object.values(sessionResults.byId).some((r) => !r.available && r.messageId === null) && (
+        <p>{UNAVAILABLE}</p>
       )}
       {summarising && (
         <div role="status" className="cs-ops-card flex flex-col gap-1 shadow-none">
@@ -3006,6 +3103,7 @@ export function IqChat({
           workspaceSearchRef={workspace ? researchSearch : undefined}
           activeId={activeId}
           session={session}
+          withheldSessionIds={withheldSessionIds}
           notes={sidebarNotes}
           activeNoteId={note?.id ?? noteId}
           onSelectNote={(id) => {
@@ -3143,6 +3241,7 @@ export function IqChat({
       </div>
       {session && (
         <SessionPoller
+          key={session.id}
           session={session}
           retryReload={syncedValue?.id === session.id && !syncedValue.ok}
           onToolEvents={(events) => {
@@ -3153,6 +3252,8 @@ export function IqChat({
           onReload={handleReload}
           onRefused={handleRefused}
           onError={handleEventError}
+          onTypedResult={handleTypedResult}
+          onWithholding={handleWithholding}
         />
       )}
     </Frame>

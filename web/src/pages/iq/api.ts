@@ -39,6 +39,7 @@ export type SessionSummary = {
   rev: number;
   createdAt: string;
   title?: string | null;
+  titleSource?: "auto" | "user";
   preview?: string | null;
   updatedAt?: string;
   messageCount?: number;
@@ -75,6 +76,8 @@ export type SessionReply<Entry extends TranscriptEntry = MessageReply> = {
   budget: BudgetReply;
   adminReads: { name: string; at: string; reason: string }[];
   title?: string | null;
+  titleSource?: "auto" | "user";
+  pendingResults?: readonly TypedResultEnvelope[];
   toolEvents?: ToolEventReply[];
   queued?: QueueStateReply;
   capabilities?: SessionCapabilitiesReply;
@@ -114,7 +117,26 @@ export type MessageReply = {
   provenance?: readonly ProvenancePill[];
   hasUncheckedProse?: boolean;
   retainedHistoryScope?: boolean;
+  typedResult?: TypedResultEnvelope;
 };
+export type TypedResultEnvelope = {
+  schemaVersion: 1;
+  resultId: string;
+  resultVersion: number;
+} & (
+  | {
+      messageId: number | null;
+      chainId?: string | null;
+      stepId?: string | null;
+      kind: "step_output" | "comparison" | "analysis" | "legacy_text";
+      reviewState: "current" | "needs_review";
+      requiresFreshDecision?: boolean;
+      available: true;
+      sourcePins: readonly Record<string, unknown>[];
+      payload: Record<string, unknown>;
+    }
+  | { messageId?: number | null; available: false; status: "unavailable" }
+);
 export type BudgetReply = {
   percent: number | null;
   state: "OK" | "Warning" | "Stopped";
@@ -122,8 +144,20 @@ export type BudgetReply = {
   since: string | null;
   remedy: "clear" | "raise" | null;
 };
-export type EventReply = { seq: number; messageId: number | null; kind: string; body: string };
-export type EventBatch = { events: EventReply[]; lastSeq: number; more: boolean };
+export type EventReply = {
+  seq: number;
+  messageId: number | null;
+  kind: string;
+  body: string;
+  replayed?: boolean;
+};
+export type EventBatch = {
+  events: EventReply[];
+  lastSeq: number;
+  more: boolean;
+  refreshRequired?: boolean;
+  withheldResultIds?: readonly string[];
+};
 type AuditReply = Pick<
   SessionTranscriptReply,
   "id" | "label" | "state" | "rev" | "lastSeq" | "messages" | "files" | "budget"
@@ -428,6 +462,7 @@ type EventCallbacks = {
   onEvent?: (event: EventReply) => void;
   onToolEvents?: (events: readonly ToolEventReply[]) => void;
   onReload?: () => void;
+  onWithholding?: (resultIds: readonly string[]) => void;
   onIdle?: () => void;
   onError?: (failure: Failure<never>) => void;
 };
@@ -558,7 +593,8 @@ export function useEvents(
 
     function deliver(batch: EventBatch) {
       retryMs = 500;
-      let reload = false;
+      let reload = batch.refreshRequired === true || Boolean(batch.withheldResultIds?.length);
+      if (reload) callbacksRef.current.onWithholding?.(batch.withheldResultIds ?? []);
       let toolActivity = false;
       const beforeHighest = cursor.highest;
       for (const event of batch.events) {
