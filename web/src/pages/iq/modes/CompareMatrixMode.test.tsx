@@ -275,5 +275,7 @@ it("identifies the result in the claim badge while write policy is unknown", () 
   const badge = screen.getByRole("button", { name: new RegExp(result.resultId) });
   expect(badge).toHaveTextContent(result.resultId.slice(0, 8));
   expect(badge).toHaveTextContent("v1 · Claim trace");
-  expect(screen.queryByText("Keeping to Research Notes is disabled in this workspace.")).toBeNull();
+  expect(
+    screen.getByText("Keeping to Research Notes is disabled in this workspace."),
+  ).toBeVisible();
 });

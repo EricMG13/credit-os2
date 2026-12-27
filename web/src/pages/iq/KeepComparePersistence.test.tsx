@@ -4,6 +4,7 @@ import { notesApi, type Note, type TypedResultAttachmentWire } from "../connecte
 import { IqChat } from "./IqChat";
 import * as V2 from "./apiV2";
 import * as H from "./iqTestHelpers";
+import CompareMatrixMode from "./modes/CompareMatrixMode";
 import * as Queue from "./modes/keepQueue";
 import NoteEditorMode from "./modes/NoteEditorMode";
 import type { WorkspaceFlagsReply } from "./selectionTypes";
@@ -300,6 +301,190 @@ function receipt(init: RequestInit | undefined, note: Note) {
 }
 
 const notFound = () => H.jsonReply({ error: "not_found" }, 404);
+
+it("waits for fresh authorization when returning to a previously opened note", async () => {
+  const first = noteWire(NOTE, direct);
+  const second = noteWire(SUCCESSOR, joint(), { text: "The other edition." });
+  const reauthorize = H.makeDeferred();
+  let revoked = false;
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case NOTES_LIST:
+        return H.jsonReply({ notes: [first, second] });
+      case notePath(NOTE):
+        return revoked ? reauthorize.promise : H.jsonReply(first);
+      default:
+        return H.pendingResponse();
+    }
+  });
+  const { rerender } = render(page(SID, NOTE));
+  expect(await screen.findByText("4.35")).toBeVisible();
+  rerender(page(SID, SUCCESSOR));
+  await waitFor(() => {
+    expect(toPath(notePath(SUCCESSOR))).toHaveLength(1);
+    expect(screen.queryByText("4.35")).toBeNull();
+  });
+  revoked = true;
+  rerender(page(SID, NOTE));
+  await waitFor(() => {
+    expect(toPath(notePath(NOTE))).toHaveLength(2);
+  });
+  expect(screen.queryByText("4.35")).toBeNull();
+  expect(screen.queryByDisplayValue(first.text)).toBeNull();
+  await flush(() => {
+    reauthorize.resolve(notFound());
+  });
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  expect(screen.queryByText("4.35")).toBeNull();
+});
+
+const proseAnswer = "The unrelated borrowing base remains adequate.";
+const proseMessage = H.makeMessage({ id: MID + 1, seq: 2, body: proseAnswer });
+
+function proseNote(id: number): Note {
+  return noteWire(id, direct, {
+    text: proseAnswer,
+    entries: [
+      {
+        id: 3,
+        author_id: 3,
+        source_session_id: SID,
+        source_message_id: proseMessage.id,
+        source_label: "public",
+        verification_state: "unchecked",
+        body: proseAnswer,
+        created_at: "2026-12-27T10:00:00Z",
+      },
+    ],
+  });
+}
+
+it("retains an independent note sharing only prose with a revoked comparison note", async () => {
+  const independent = proseNote(SUCCESSOR);
+  const result = joint(matrix);
+  const comparison = noteWire(NOTE, result);
+  const mixed = {
+    ...comparison,
+    text: `${comparison.text}\n\n${independent.text}`,
+    entries: [...(comparison.entries ?? []), ...(independent.entries ?? [])],
+  };
+  let revoked = false;
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(
+          H.makeSession({ messages: [...transcript(result).messages, proseMessage] }),
+        );
+      case RESULTS:
+        return H.jsonReply({ results: revoked ? [] : [result] });
+      case DETAIL:
+        return H.jsonReply(result);
+      case NOTES_LIST:
+        return H.jsonReply({ notes: revoked ? [independent] : [mixed, independent] });
+      case notePath(NOTE):
+        return H.jsonReply(mixed);
+      case notePath(SUCCESSOR):
+        return H.jsonReply(independent);
+      default:
+        return H.pendingResponse();
+    }
+  });
+  const { rerender } = render(page(SID, NOTE));
+  expect(await screen.findByText("4.35")).toBeVisible();
+  changeTab("Ask");
+  const sidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+  expect(sidebar.getByText(independent.title)).toBeVisible();
+  changeTab("Compare");
+  expect(await screen.findByRole("region", { name: "Issuer comparison" })).toBeVisible();
+  revoked = true;
+  await flush(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(await screen.findByText("This comparison is unavailable.")).toBeVisible();
+  changeTab("Note");
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  changeTab("Ask");
+  expect(sidebar.getByText(independent.title)).toBeVisible();
+  rerender(page(SID, SUCCESSOR));
+  expect(await screen.findByDisplayValue(independent.text)).toBeVisible();
+});
+
+it.each([direct, joint(matrix)])(
+  "keeps the scope of a $variant denial unless a subsequent snapshot withholds the whole session",
+  async (result) => {
+    const edition = proseNote(NOTE);
+    const messages = [
+      ...(result.variant === "joint" ? transcript(result).messages : []),
+      proseMessage,
+    ];
+    const reload = H.makeDeferred();
+    let revoked = false;
+    H.mockFetch((input) => {
+      switch (H.urlOf(input)) {
+        case SESSION:
+          return revoked ? reload.promise : H.jsonReply(H.makeSession({ messages }));
+        case RESULTS:
+          return H.jsonReply({ results: revoked ? [] : [result] });
+        case `${RESULTS}/${result.resultId}`:
+          return H.jsonReply(result);
+        case NOTES_LIST:
+          return H.jsonReply({ notes: [edition] });
+        case notePath(NOTE):
+          return H.jsonReply(edition);
+        default:
+          return H.pendingResponse();
+      }
+    });
+    render(page(SID, NOTE));
+    expect(await screen.findByDisplayValue(edition.text)).toBeVisible();
+    changeTab("Compare");
+    expect(await screen.findByRole("region", { name: "Issuer comparison" })).toBeVisible();
+    revoked = true;
+    await flush(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(await screen.findByText("This comparison is unavailable.")).toBeVisible();
+    await waitFor(() => {
+      expect(toPath(SESSION).length).toBeGreaterThan(1);
+    });
+    await flush(() => {
+      reload.resolve(
+        Response.json(H.makeSession({ messages, withheld: result.variant === "joint" })),
+      );
+    });
+    changeTab("Ask");
+    const chat = within(await screen.findByRole("list", { name: "Messages" }));
+    if (result.variant === "direct") {
+      expect(await chat.findByText(proseAnswer)).toBeVisible();
+      changeTab("Note");
+      expect(await screen.findByDisplayValue(edition.text)).toBeVisible();
+    } else {
+      expect(await chat.findAllByText("Unavailable")).toHaveLength(2);
+      expect(chat.queryByText(proseAnswer)).toBeNull();
+      changeTab("Note");
+      expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+    }
+  },
+);
+
+it("describes a read-only comparison when its Keep action is unavailable", () => {
+  const { rerender } = render(<CompareMatrixMode typedResult={direct} noteWritesEnabled />);
+  const notice = "Keeping to Research Notes is disabled in this workspace.";
+  expect(screen.getByText(notice)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Keep to note" })).toBeNull();
+  rerender(<CompareMatrixMode typedResult={direct} onKeepComparison={vi.fn()} />);
+  expect(screen.getByText(notice)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Keep to note" })).toBeNull();
+  rerender(<CompareMatrixMode typedResult={direct} noteWritesEnabled loading />);
+  expect(screen.getByRole("status")).toHaveTextContent("Loading issuer comparison");
+  expect(screen.queryByText(notice)).toBeNull();
+});
+
+it("prompts the analyst to select a session when Compare has no active chat", () => {
+  render(<CompareMatrixMode workspace />);
+  expect(screen.getByText("Select a session to view cohort comparisons.")).toBeVisible();
+});
 
 it.each([direct, joint(matrix), joint()])(
   "decodes the separate $variant result and note wire envelopes and reloads the kept comparison",
@@ -1103,6 +1288,56 @@ function withheldTranscript() {
     ],
   });
 }
+
+it.each(["draft", "published"] as const)(
+  "revokes an accepted %s omitted by the retry of an overtaken initial list",
+  async (status) => {
+    const firstList = H.makeDeferred();
+    const detail = H.makeDeferred();
+    const session = H.makeDeferred();
+    const wire = noteWire(NOTE, direct, {
+      status,
+      ...(status === "published" && { entries: [] }),
+    });
+    let listStarted = false;
+    vi.stubGlobal("matchMedia", undefined);
+    H.mockFetch((input) => {
+      switch (H.urlOf(input)) {
+        case SESSION:
+          return session.promise;
+        case NOTES_LIST:
+          if (listStarted) return H.jsonReply({ notes: [] });
+          listStarted = true;
+          return firstList.promise;
+        case notePath(NOTE):
+          return detail.promise;
+        default:
+          return H.pendingResponse();
+      }
+    });
+    render(page(SID, NOTE));
+    await waitFor(() => {
+      expect(toPath(NOTES_LIST)).toHaveLength(1);
+    });
+    await flush(() => {
+      detail.resolve(Response.json(wire));
+    });
+    if (status === "published") expect(await screen.findByText(wire.text)).toBeVisible();
+    else expect(await screen.findByRole("region", { name: "Kept comparison" })).toBeVisible();
+    await flush(() => {
+      session.resolve(Response.json(withheldTranscript()));
+    });
+    await waitFor(() => {
+      expect(toPath(SESSION).length).toBeGreaterThan(1);
+    });
+    await flush(() => {
+      firstList.resolve(Response.json({ notes: [wire] }));
+    });
+    expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+    expect(toPath(NOTES_LIST)).toHaveLength(2);
+    expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
+  },
+);
 
 it("reloads an initial notes list overtaken by session withholding", async () => {
   const initialNotes = H.makeDeferred();
