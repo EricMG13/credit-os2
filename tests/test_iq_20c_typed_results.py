@@ -212,3 +212,67 @@ def test_pending_decision_survives_unobserved_version_and_clear_advances_notice(
     )
     results.clear_fresh_decision_for_fingerprint(db, sid, B, "fp2", NOW)
     assert len(_notices(db)) == len(before) + 1
+
+
+@pytest.mark.parametrize("both", [True, False])
+def test_recovery_clears_only_its_verified_run_folder(db, both):
+    sid, other = _session(db).id, "run:id:iss-b:B2"
+    first = _step(db, sid, "W-B1", B, [("run", B_RUN, "old")])
+    second = _step(db, sid, "W-B2", B, [("run", other, "old")])
+    _change(db, "run", B_RUN, "b1-new")
+    if both:
+        _change(db, "run", other, "b2-new")
+    lookup = {"fingerprints": {"run": "b2-new"}, "run_key": other}
+    (decision,) = results.fresh_decisions(db, sid, B, **lookup)
+    results.accept_dispatched_decision(db, sid, decision, NOW)
+    required = [
+        results.project_for_actor(db, rid, entitled_issuers=None)["requiresFreshDecision"]
+        for rid in (first, second)
+    ]
+    assert required == [True, False]
+    assert results.needs_fresh_decision(db, sid, B, "b1-new")
+    assert results.fresh_decisions(db, sid, B, **lookup) == ()
+
+
+def test_joint_recovery_checks_the_stale_parent_folder(db):
+    sid = _session(db).id
+    parent = results.record_result(
+        db,
+        results.ResultInput(
+            sid,
+            "step_output",
+            {},
+            [{"issuerKey": B, "folder": "B1"}],
+            chain_id=CHAIN,
+            step_id="W-B2",
+        ),
+        edges=[results.SourceEdge("step", "W-B2", "run", B_RUN, "old")],
+        now=NOW,
+    )
+    a = _step(db, sid, "W-A2", "id:iss-a", [])
+    c = _step(db, sid, "W-C2", "id:iss-c", [])
+    _change(db, "run", B_RUN, "b1-new")
+    joint = results.record_pending_joint_dependency(db, sid, CHAIN, (a, parent, c), now=NOW)
+    for folder, required in [("B2", True), ("B1", False)]:
+        (decision,) = results.fresh_decisions(
+            db, sid, B, fingerprints={"run": f"{folder.lower()}-new"}, run_key=f"run:{B}:{folder}"
+        )
+        results.accept_dispatched_decision(db, sid, decision, NOW)
+        assert (
+            results.project_for_actor(db, joint, entitled_issuers=None)["requiresFreshDecision"]
+            is required
+        )
+
+
+def test_source_generations_detect_reversions_and_accept_legacy_baselines(db):
+    edge = results.SourceEdge("step", "W-B1", "run", B_RUN, "fp3")
+    assert not results.observation_moved(db, "run", B_RUN, "fp3")
+    baseline = results.source_generations(db, [edge])
+    _change(db, "run", B_RUN, "fp3")
+    assert results.observed_source_changes(db, [edge], baseline) == []
+    assert results.observed_source_changes(db, [edge], {B_RUN: "fp3"}) == []
+    _change(db, "run", B_RUN, "fp2")
+    _change(db, "run", B_RUN, "fp3")
+    assert results.observed_source_changes(db, [edge], baseline) == [
+        results.SourceTransition("run", B_RUN, "fp3")
+    ]

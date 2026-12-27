@@ -988,6 +988,27 @@ def _replacement_drift(
     return drift
 
 
+def _verified_drift(db: sqlite3.Connection, ch: cp.Chain) -> _SourceDrift:
+    """Collect sources whose preflight-verified version replaces the last one observed."""
+    drift = _SourceDrift()
+    for issuer, snapshot in _binding_snapshots(db, _load_chain_binding(db, ch.id)).items():
+        if snapshot is None:
+            continue
+        versions: dict[tuple[typed_results.SourceKind, str], str] = {
+            ("file", f"session_files:{ch.session_id}"): typed_results.files_snapshot_fingerprint(
+                snapshot["files"]
+            )
+        }
+        if (folder := snapshot["folder"]) is not None:
+            versions["run", f"run:{issuer}:{folder}"] = typed_results.run_snapshot_fingerprint(
+                snapshot
+            )
+        for (kind, key), version in versions.items():
+            if typed_results.observation_moved(db, kind, key, version):
+                drift.versions[kind, key] = version
+    return drift
+
+
 def _chain_current_runs(
     db: sqlite3.Connection,
     d: Deps,
@@ -1171,7 +1192,7 @@ def _dispatch_chain_step(
     a: Account,
     ch: cp.Chain,
     request: tuple[ContinueInput, PreparedStep, int | None, datetime],
-) -> tuple[cp.AdvanceResult, dict[str, Any]]:
+) -> tuple[cp.AdvanceResult, dict[str, Any], set[str]]:
     meta, prepared, seat, now = request
     vfm, ap, ci, sp, _ = meta
     pins, priv_pick, flags, pending = prepared
@@ -1186,11 +1207,12 @@ def _dispatch_chain_step(
         topic_label=_topic_label(d, a, ch),
         memory_allowed=lambda source: d.runner.memory_allowed(db, source),
     )
+    affected = _verified_drift(db, ch).propagate(db, now)
     res = chains.advance_next_step(db, d.spend, req, now=now)
     if res.status == "running":
         for decision in pending:
             typed_results.accept_dispatched_decision(db, sid, decision, now)
-    return res, _ch_d(db, res.chain, iq_chat._read_entitled_issuers(d, a.id))
+    return res, _ch_d(db, res.chain, iq_chat._read_entitled_issuers(d, a.id)), affected
 
 
 def _lock_continue(
@@ -1199,7 +1221,7 @@ def _lock_continue(
     ch: cp.Chain,
     meta: ContinueInput,
     preflight: tuple[PreparedStep | _SourceDrift, int | None],
-) -> tuple[cp.AdvanceResult, dict[str, Any]] | set[str]:
+) -> tuple[cp.AdvanceResult, dict[str, Any], set[str]] | set[str]:
     initial, seat = preflight
     sid = ch.session_id
     with d.runner.locks.hold(sid), d.store.write() as db, _iq_errors():
@@ -1254,7 +1276,9 @@ def _post_continue(
             for affected_sid in outcome:
                 d.waiters.bump(affected_sid)
             raise _readiness_stale()
-        res, ch_d = outcome
+        res, ch_d, affected = outcome
+        for affected_sid in affected:
+            d.waiters.bump(affected_sid)
     except cp.ChainRevisionConflict:
         with d.store.read() as db:
             ch_d = _ch_d(db, chains._load_chain(db, cid), iq_chat._read_entitled_issuers(d, a.id))

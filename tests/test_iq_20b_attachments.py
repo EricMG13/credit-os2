@@ -16,9 +16,11 @@ from test_iq_10b_e2e_controls import Wave, complete
 from test_pdf_fast_detect import _make_pdf, _text_stream
 from test_rv_run_text_answer_key import build
 
+from deploy_vii.contracts import Coverage, Span
 from deploy_workflow.iq import chat, files
 from deploy_workflow.iq.chat import Cite, Labelled
 from deploy_workflow.research import pdf_extract
+from deploy_workflow.rv_run_text import omitted_cells
 from proof import iq_scripted_runtime as sdk
 from react_frontend import iq_tools
 from tests.test_iq_tools import _add_account, _attach, _ctx, _make_deps, _session, _tool
@@ -303,6 +305,52 @@ def test_rv_formula_caches_and_spilled_desk_values(tmp_path, formula_type):
     assert "B4 cache=777.5" in text and "B5 cache=[cached value unavailable]" in text
     assert CACHE_NOTE in text
     assert "Not shown here:" in text.split("Sheet Summary", 1)[1]
+
+
+def test_rv_sheets_whose_names_differ_by_a_space_keep_every_formula(tmp_path):
+    path = write_sheets(
+        tmp_path / "rv.xlsx",
+        {
+            "Loans": [
+                ["Borrower", *DESK_HEADERS],
+                ["Allowed Loan", 402.61, "Sector", 130, "CHEAP"],
+            ],
+            "Summary": [[402.61, 402.61, 777.5]],
+            "Summary ": [[402.61, 777.5, 402.61]],
+        },
+    )
+    _patch(
+        path,
+        {
+            2: {
+                "A1": Formula("Loans!B2", 402.61),
+                "B1": Formula("'Summary '!A1", 402.61),
+                "C1": Formula("'Summary '!B1", 777.5),
+            },
+            3: {"A1": Formula("Loans!B2", 402.61), "C1": Formula("Summary!A1", 402.61)},
+        },
+    )
+    text = files.extract_workbook_text(path.read_bytes())
+    assert "402.61" not in text
+    assert "Allowed Loan" in text and "C1 cache=777.5" in text
+
+
+def test_rv_formula_caches_with_case_colliding_sheet_names_are_withheld():
+    coverage = [
+        Coverage(locator=f"sheet:{name}", status="retained")
+        for name in ("Loans", "Summary", "SUMMARY", "Reader")
+    ]
+    spans = [
+        Span(locator=f"sheet:Loans!{column}1", text=header)
+        for column, header in zip("BCDE", DESK_HEADERS, strict=True)
+    ] + [
+        Span(locator="sheet:Summary!B1", text="402.61", formula="<f>Loans!B2</f>"),
+        Span(locator="sheet:SUMMARY!B1", text="777.5"),
+        Span(locator="sheet:Reader!A1", text="402.61", formula="<f>SUMMARY!B1</f>"),
+    ]
+    omissions = omitted_cells(coverage, spans, strict_iq=True)
+    assert omissions["sheet:Summary"].leaves_out("B1")
+    assert omissions["sheet:Reader"].leaves_out("A1")
 
 
 def test_iq_pdf_attachment_loads_parser_in_child(tmp_path, three_page_pdf):

@@ -21,7 +21,7 @@ with no line is a sheet whose page has nothing to say, though it may still leave
 from __future__ import annotations
 
 import re
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from importlib import import_module
@@ -274,9 +274,10 @@ def _sheet_formulas(
 
 
 def _formula_graph(
-    omissions: Mapping[str, Omission], titles: Mapping[str, str], spans: Sequence[Span]
+    omissions: Mapping[str, Omission],
+    titles: Mapping[str, str],
+    formulas: Mapping[Cell, tuple[str, CellRange | None]],
 ) -> tuple[dict[str, dict[str, list[Cell]]], dict[Cell, CellRange], set[Cell]]:
-    formulas = _sheet_formulas(tuple(titles.values()), spans)
     spills = {cell: spill for cell, (_, spill) in formulas.items() if spill is not None}
     spill_sheets = {sheet for sheet, _ in spills}
     dependents: dict[str, dict[str, list[Cell]]] = defaultdict(lambda: defaultdict(list))
@@ -303,8 +304,11 @@ def _formula_graph(
 def _omit_formula_dependents(
     omissions: dict[str, Omission], sheets: Sequence[str], spans: Sequence[Span]
 ) -> dict[str, Omission]:
-    titles = {_title(sheet): sheet for sheet in sheets}
-    dependents, spills, withheld = _formula_graph(omissions, titles, spans)
+    names = [unquote(sheet.removeprefix("sheet:")).casefold() for sheet in sheets]
+    counts = Counter(names)
+    # Leave ambiguous names unresolved so references to them are withheld.
+    titles = {name: sheet for name, sheet in zip(names, sheets, strict=True) if counts[name] == 1}
+    dependents, spills, withheld = _formula_graph(omissions, titles, _sheet_formulas(sheets, spans))
     pending = deque(withheld)
     while pending:
         sheet, address = pending.popleft()

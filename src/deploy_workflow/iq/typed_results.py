@@ -190,20 +190,67 @@ def _observed_key(kind: str, key: str) -> str:
     return f"source_observed:{kind}:{key}"
 
 
+def _generation_key(kind: str, key: str) -> str:
+    return f"source_generation:{kind}:{key}"
+
+
+def _observe(db: sqlite3.Connection, kind: str, key: str, version: str) -> None:
+    """Store the latest source version and count each transition."""
+    changed = db.execute(
+        """INSERT INTO meta (key, value) VALUES (?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value
+           WHERE meta.value IS NOT excluded.value RETURNING 1""",
+        (_observed_key(kind, key), version),
+    ).fetchone()
+    if changed is not None:
+        db.execute(
+            """INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE
+               SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)""",
+            (_generation_key(kind, key),),
+        )
+
+
+def observation_moved(db: sqlite3.Connection, kind: str, key: str, version: str) -> bool:
+    """Record a first verified version, or report a replacement for the last one observed."""
+    if not has_typed_result_tables(db):
+        return False
+    row = db.execute("SELECT value FROM meta WHERE key = ?", (_observed_key(kind, key),)).fetchone()
+    if row is None:
+        _observe(db, kind, key, version)
+        return False
+    return bool(row[0] != version)
+
+
+def source_generations(db: sqlite3.Connection, edges: Sequence[SourceEdge]) -> dict[str, int]:
+    """Read the observation generation for each external source."""
+    rows = {
+        edge.depends_on_key: db.execute(
+            "SELECT value FROM meta WHERE key = ?",
+            (_generation_key(edge.depends_on_kind, edge.depends_on_key),),
+        ).fetchone()
+        for edge in edges
+        if edge.depends_on_kind in ("run", "file")
+    }
+    return {key: int(row[0]) for key, row in rows.items() if row is not None}
+
+
 def observed_source_changes(
-    db: sqlite3.Connection, edges: Sequence[SourceEdge]
+    db: sqlite3.Connection, edges: Sequence[SourceEdge], since: Mapping[str, int | str]
 ) -> list[SourceTransition]:
-    """Read the latest observed source version for each external edge in a finishing step."""
+    """Read each external source that changed version after the step's dispatch."""
+    latest = source_generations(db, edges)
     changes = []
     for edge in edges:
-        if edge.depends_on_kind not in ("run", "file"):
+        kind, key = edge.depends_on_kind, edge.depends_on_key
+        baseline = since.get(key)
+        if latest.get(key) == baseline:
             continue
         row = db.execute(
-            "SELECT value FROM meta WHERE key = ?",
-            (_observed_key(edge.depends_on_kind, edge.depends_on_key),),
+            "SELECT value FROM meta WHERE key = ?", (_observed_key(kind, key),)
         ).fetchone()
-        if row is not None and row[0] != edge.pinned_version:
-            changes.append(SourceTransition(edge.depends_on_kind, edge.depends_on_key, row[0]))
+        # Steps already in flight may have stored a fingerprint instead of a generation.
+        if row is not None and row[0] != baseline:
+            changes.append(SourceTransition(kind, key, row[0]))
     return changes
 
 
@@ -270,11 +317,7 @@ def propagate_source_change(
         return StaleReport()
     reason = "Source changed."
     change = SourceTransition(source_kind, source_key, new_version)
-    db.execute(
-        "INSERT INTO meta (key, value) VALUES (?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (_observed_key(source_kind, source_key), new_version),
-    )
+    _observe(db, source_kind, source_key, new_version)
     # External source edges seed the traversal. Downstream edges can be reached by
     # several independent sources, so their observed version is not a traversal gate.
     rows = db.execute(
@@ -515,7 +558,7 @@ def _clear_pending(
     now: datetime,
 ) -> None:
     fingerprint = decision.fingerprint
-    if not rows or fingerprint == "unbound":
+    if fingerprint == "unbound":
         return
     at = utc_text(now)
     db.execute(
@@ -523,7 +566,6 @@ def _clear_pending(
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (_decision_key(session_id, decision.issuer, fingerprint), at),
     )
-    _reconcile_observations(db, rows, fingerprint, at, run_key=decision.run_key)
     db.executemany("DELETE FROM meta WHERE key = ?", ((row["key"],) for row in rows))
     for rid in dict.fromkeys(row["id"] for row in rows):
         row = db.execute(
@@ -538,32 +580,6 @@ def _clear_pending(
             _notice(db, row, at)
 
 
-def _reconcile_observations(
-    db: sqlite3.Connection,
-    rows: Sequence[sqlite3.Row],
-    fingerprint: str,
-    at: str,
-    *,
-    run_key: str | None,
-) -> None:
-    for row in rows:
-        kind, source = _pending_source(row)
-        if kind not in ("run", "file") or not source:
-            continue
-        if kind == "run" and row["value"] != fingerprint and source != run_key:
-            continue
-        db.execute(
-            """UPDATE result_source_edges SET observed_version = ?, updated_at = ?
-               WHERE result_id = ? AND depends_on_kind = ? AND depends_on_key = ?""",
-            (fingerprint, at, row["id"], kind, source),
-        )
-        db.execute(
-            """INSERT INTO meta (key, value) VALUES (?, ?)
-               ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE meta.value = ?""",
-            (_observed_key(kind, source), fingerprint, row["value"]),
-        )
-
-
 def clear_fresh_decision_for_fingerprint(
     db: sqlite3.Connection, session_id: str, issuer_key: str, fingerprint: str, now: datetime
 ) -> None:
@@ -573,7 +589,30 @@ def clear_fresh_decision_for_fingerprint(
         for row, _ in _pending_decisions(db, session_id, issuer_key)
         if row["value"] == fingerprint
     ]
-    _clear_pending(db, session_id, FreshDecision(issuer_key, fingerprint), rows, now)
+    if rows:
+        _clear_pending(db, session_id, FreshDecision(issuer_key, fingerprint), rows, now)
+
+
+def _covered(db: sqlite3.Connection, decision: FreshDecision, row: sqlite3.Row, kind: str) -> bool:
+    """Limit clearance to the files or run folder that the decision verified."""
+    source = _pending_source(row)[1]
+    if kind not in decision.kinds:
+        return False
+    if kind == "file" or not source:
+        return True
+    if kind == "run":
+        return source == decision.run_key
+    pins = row["source_pins_json"]
+    if kind == "result":
+        parent = db.execute(
+            "SELECT source_pins_json FROM typed_results WHERE id = ?", (source.partition(":")[0],)
+        ).fetchone()
+        pins = parent[0] if parent is not None else "[]"
+    folders = [p.get("folder") for p in json.loads(pins) if p.get("issuerKey") == decision.issuer]
+    return any(
+        decision.run_key == (None if folder is None else f"run:{decision.issuer}:{folder}")
+        for folder in folders
+    )
 
 
 def accept_dispatched_decision(
@@ -583,6 +622,6 @@ def accept_dispatched_decision(
     rows = [
         row
         for row, kind in _pending_decisions(db, session_id, decision.issuer)
-        if kind in decision.kinds
+        if _covered(db, decision, row, kind)
     ]
     _clear_pending(db, session_id, decision, rows, now)

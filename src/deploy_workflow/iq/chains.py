@@ -370,9 +370,7 @@ def _remember_step_sources(
 ) -> None:
     sources = _step_sources(db, chain, step, answer.pins)
     edges = _source_edges(chain.session_id, f"step-{step.idx}", sources)
-    observed = {
-        change.key: change.version for change in typed_results.observed_source_changes(db, edges)
-    }
+    observed = typed_results.source_generations(db, edges)
     parents = {
         row["id"]: str(row["result_version"]) for row in step_parent_results(db, chain, step)
     }
@@ -403,12 +401,7 @@ def _record_step_result(
     ]
     edges = _source_edges(chain.session_id, step_id, sources)
     at_start = readiness._read_meta(db, _step_source_key(mid)) or {}
-    observed = at_start.get("observed", {})
-    changes = [
-        change
-        for change in typed_results.observed_source_changes(db, edges)
-        if change.version != observed.get(change.key)
-    ]
+    changes = typed_results.observed_source_changes(db, edges, at_start.get("observed", {}))
     parents = at_start.get("parents", {})
     for row in step_parent_results(db, chain, step):
         edge = typed_results.parent_result_edge(step_id, row)

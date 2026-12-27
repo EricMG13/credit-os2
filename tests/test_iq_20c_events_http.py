@@ -636,6 +636,45 @@ def test_first_step_settles_after_source_observation(service, monkeypatch):
     assert _notices(case, path, 0)[-1][1] == result
 
 
+@pytest.mark.parametrize("round_trip", [False, True])
+def test_recovery_reaches_other_sessions_and_keeps_later_reversions(
+    service, monkeypatch, round_trip
+):
+    case, digest = service, "b" * 64
+    main, shared = (_path(case) for _ in range(2))
+    _update_run(case, "B1", digest, terms_version="DOC-X1")
+    old = _finish(case, main, _start(case, main, [B], ["earnings-quality"]), 1)
+    _update_run(case, "B1", digest, terms_version="DOC-X2")
+    assert _continue(case, main, old, status=409)["error"] == "readiness_stale"
+    other = _finish(case, shared, _start(case, shared, [B], ["earnings-quality"]), 1)
+    assert _results(case, shared)[0]["reviewState"] == "current"
+    _update_run(case, "B1", digest, terms_version="DOC-X3")
+    recovery = _start(case, main, [B])
+    deps = case.server.RequestHandlerClass._routes.iq_chat
+    monkeypatch.setattr(deps.runner, "start", Mock())
+    bumped, bump = [], chat.Waiters.bump
+    monkeypatch.setattr(
+        chat.Waiters, "bump", lambda self, sid: (bumped.append(sid), bump(self, sid))[1]
+    )
+    sent = _continue(case, main, recovery, body={"viewFirst": DECISION})
+    if not round_trip:
+        (stale,) = _results(case, shared)
+        assert stale["reviewState"] == "needs_review" and stale["requiresFreshDecision"]
+        assert shared.rsplit("/", 1)[1] in bumped
+        assert not _results(case, main)[0]["requiresFreshDecision"]
+    _update_run(case, "B1", digest, terms_version="DOC-X2")
+    assert _continue(case, main, sent["chain"], status=409)["error"] == "readiness_stale"
+    if round_trip:
+        _update_run(case, "B1", digest, terms_version="DOC-X3")
+        assert _continue(case, shared, other, status=409)["error"] == "readiness_stale"
+    mid = sent["messageId"]
+    with deps.store.write() as db:
+        db.execute("UPDATE messages SET body=?, state='complete' WHERE id=?", (ANSWER, mid))
+        chains.on_step_finished(db, mid, "complete", now=NOW)
+    late = _results(case, main)[-1]
+    assert late["reviewState"] == "needs_review" and late["requiresFreshDecision"]
+
+
 def test_revocation_withholds_partial_step_and_draft(service, tmp_path, monkeypatch):
     case = service
     path = _path(case)
