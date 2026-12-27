@@ -33,6 +33,11 @@ _LEGACY_SYSTEM = (
 )
 MODEL = "copilot-luna-xhigh"
 AUDIT_KEYS = {"id", "label", "state", "rev", "lastSeq", "messages", "files", "budget"}
+_TURN_INPUT_INSERT = (
+    "INSERT INTO turn_inputs (message_id, skill_ids, chain_step_ref, memory_revs,"
+    " model_prompt, input_bytes, system_delta_bytes, created_at)"
+    " VALUES (?, '[]', NULL, '[]', 'Question', 8, 0, ?)"
+)
 
 
 def test_workbench_is_additive_and_install_is_idempotent(tmp_path: Path) -> None:
@@ -46,7 +51,8 @@ def test_workbench_is_additive_and_install_is_idempotent(tmp_path: Path) -> None
         assert workbench_schema.get_title(db, sid) is None
 
     install.ensure(folder, workbench_schema.FAMILY)
-    backup = folder / "iq.db.before-iq2workbench-1"
+    assert workbench_schema.FAMILY.backup == "iq.db.before-iq2workbench-5"
+    backup = folder / "iq.db.before-iq2workbench-5"
     with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as old:
         assert not workbench_schema.has_workbench_tables(old)
         assert old.execute("SELECT id FROM sessions").fetchone() == (sid,)
@@ -71,7 +77,7 @@ def test_workbench_history_is_append_only(session_service: Callable[..., Case]) 
         analyst, answer = chat.add_turn(
             db, chat.session(db, sid), text="Question", pins=(), raise_private=False, now=NOW
         )
-        prepared = "INSERT INTO turn_inputs VALUES (?, '[]', NULL, '[]', 'Question', 8, 0, ?)"
+        prepared = _TURN_INPUT_INSERT
         db.execute(prepared, (answer.id, at))
         with pytest.raises(sqlite3.IntegrityError, match="row already exists"):
             db.execute(prepared.replace("INSERT", "INSERT OR REPLACE"), (answer.id, at))
@@ -119,10 +125,7 @@ def _assert_workbench_guards(
         with pytest.raises(sqlite3.IntegrityError):
             db.execute(insert, (*event, at))
     with pytest.raises(sqlite3.IntegrityError, match="assistant message required"):
-        db.execute(
-            "INSERT INTO turn_inputs VALUES (?, '[]', NULL, '[]', 'Question', 8, 0, ?)",
-            (analyst, at),
-        )
+        db.execute(_TURN_INPUT_INSERT, (analyst, at))
     workbench_schema.set_title(db, sid, "Manual", source="user", now=NOW)
     for statement, params in (
         ("UPDATE session_titles SET source='auto' WHERE session_id=?", (sid,)),
