@@ -6,12 +6,13 @@ import { notesApi, type NoteOperationReceipt } from "../../connected/api/notesAp
 import PrePublishInspector, { UncheckedProseBadge } from "../PrePublishInspector";
 import type { ClaimCheck } from "../PrePublishInspector";
 import { useBoundNote } from "./useBoundNote";
+import { KeptComparison } from "./CompareMatrixMode";
 import NoteModeFrame from "./NoteModeFrame";
 
 export type EditorNote = Pick<
   Awaited<ReturnType<typeof notesApi.get>>,
   "id" | "rev" | "status" | "title" | "text" | "mnpi_label" | "entries" | "session_id"
->;
+> & { supersedes_id?: number | null };
 
 type Note = EditorNote;
 
@@ -40,6 +41,8 @@ type Props = {
   noteWritesEnabled?: boolean;
   policyHoldDisabled?: boolean;
   onNoteUpdated?: (note: Note) => void;
+  onNoteRevised?: (note: Awaited<ReturnType<typeof notesApi.createDraft>>) => void;
+  onNoteUnavailable?: (noteId: number) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onBoundNoteCreated?: (receipt: NoteOperationReceipt) => void;
   onBackToSession?: (sessionId: string, noteId: number) => void;
@@ -54,6 +57,7 @@ const ACTION_LABELS = {
   save: "Saving draft…",
   publish: "Publishing…",
   revise: "Creating draft…",
+  withdraw: "Withdrawing…",
 };
 type Action = keyof typeof ACTION_LABELS;
 const EDITION_LABELS = {
@@ -272,9 +276,12 @@ function NoteEdition({
   mnpiDetail,
   uncheckedProse,
   policyHoldDisabled,
+  noteWritesEnabled,
   pendingPromotion,
   onPromotionApplied,
   onNoteUpdated,
+  onNoteRevised,
+  onNoteUnavailable,
   onDirtyChange,
   onBackToSession,
   staleness,
@@ -288,14 +295,22 @@ function NoteEdition({
   const [refusal, setRefusal] = useState<PublishRefusal | null>(null);
   const [recovery, setRecovery] = useState<{ latest: Note | null } | null>(null);
   const inFlight = useRef(false);
+  const revocationGeneration = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      revocationGeneration.current += 1;
+    },
+    [],
+  );
   const publishLabel = useRef<Note["mnpi_label"] | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const textId = useId();
   const returnHintId = useId();
-  const editable = edition.status === "draft";
+  const writesAllowed = !policyHoldDisabled || noteWritesEnabled === true;
+  const editable = writesAllowed && edition.status === "draft";
   const sessionId = edition.session_id;
   const canReturn = typeof sessionId === "string" && sessionId.length > 0 && onBackToSession;
-  const canPublish = editable || edition.status === "in_review";
+  const canPublish = writesAllowed && (editable || edition.status === "in_review");
   const mnpiLabel = note.mnpi_label === "private" ? "private" : edition.mnpi_label;
   const promotionAllowed =
     editable && !(pendingPromotion?.label === "private" && mnpiLabel !== "private");
@@ -345,14 +360,21 @@ function NoteEdition({
     };
   }, [clientAllowsPublish, mnpiLabel]);
 
-  async function act(action: Action, run: () => Promise<unknown>) {
-    if (inFlight.current) return;
+  async function act(action: Action, run: (generation: number) => Promise<unknown>) {
+    if (inFlight.current || !writesAllowed) return;
+    const generation = revocationGeneration.current;
     inFlight.current = true;
     setError(null);
     setPending(action);
     try {
-      await run();
+      await run(generation);
     } catch (failure) {
+      if (generation !== revocationGeneration.current) return;
+      if (failure instanceof RequestError && failure.status === 404) {
+        revocationGeneration.current += 1;
+        onNoteUnavailable?.(edition.id);
+        return;
+      }
       const blocked = action === "publish" ? publishRefusal(failure) : null;
       if (blocked !== null) {
         setRefusal(blocked);
@@ -361,12 +383,14 @@ function NoteEdition({
         setError(actionError(failure));
       }
     } finally {
-      inFlight.current = false;
-      setPending(null);
+      if (generation === revocationGeneration.current) {
+        inFlight.current = false;
+        setPending(null);
+      }
     }
   }
 
-  async function saveDraft() {
+  async function saveDraft(generation: number) {
     setRecovery(null);
     const saved = await notesApi
       .saveDraft(edition.id, {
@@ -376,6 +400,7 @@ function NoteEdition({
         mnpi_label: mnpiLabel,
       })
       .catch(async (failure: unknown) => {
+        if (generation !== revocationGeneration.current) return null;
         if (
           !(failure instanceof RequestError) ||
           failure.status !== 409 ||
@@ -385,6 +410,7 @@ function NoteEdition({
         }
         try {
           const latest = await notesApi.get(edition.id);
+          if (generation !== revocationGeneration.current) return null;
           if (
             latest.id !== edition.id ||
             !Number.isSafeInteger(latest.rev) ||
@@ -394,6 +420,8 @@ function NoteEdition({
           }
           setRecovery({ latest });
         } catch (readFailure) {
+          if (generation !== revocationGeneration.current) return null;
+          if (readFailure instanceof RequestError && readFailure.status === 404) throw readFailure;
           console.warn(
             "Could not read latest research note revision",
             readFailure instanceof RequestError ? readFailure.status : undefined,
@@ -402,7 +430,7 @@ function NoteEdition({
         }
         return null;
       });
-    if (saved === null) return null;
+    if (saved === null || generation !== revocationGeneration.current) return null;
     if (
       !confirmsEdition(saved, "draft", mnpiLabel) ||
       saved.id !== edition.id ||
@@ -418,8 +446,8 @@ function NoteEdition({
     return saved;
   }
 
-  async function publish() {
-    const current = editable && changed ? await saveDraft() : edition;
+  async function publish(generation: number) {
+    const current = editable && changed ? await saveDraft(generation) : edition;
     const requiredLabel = publishLabel.current;
     if (current === null || requiredLabel === null) return;
     if (requiredLabel === "private" && current.mnpi_label !== "private") {
@@ -427,6 +455,7 @@ function NoteEdition({
       return;
     }
     const published = await notesApi.publish(current.id, current.rev);
+    if (generation !== revocationGeneration.current) return;
     if (
       !confirmsEdition(published, "published", current.mnpi_label) ||
       published.id !== current.id ||
@@ -441,16 +470,29 @@ function NoteEdition({
         hasAnalystOverride && current === edition && published.text === current.text,
     });
     setText(published.text);
+    onNoteUpdated?.(published);
   }
 
-  async function revise(issuer: string) {
+  async function withdraw(generation: number) {
+    const withdrawn = await notesApi.withdraw(edition.id, edition.rev);
+    if (generation !== revocationGeneration.current) return;
+    if (!confirmsEdition(withdrawn, "withdrawn", mnpiLabel) || withdrawn.id !== edition.id) {
+      throw new Error("The service did not confirm withdrawal.");
+    }
+    setEdition(withdrawn);
+    setText(withdrawn.text);
+    onNoteUpdated?.(withdrawn);
+  }
+
+  async function revise(generation: number) {
     const draft = await notesApi.createDraft({
-      issuer_id: issuer,
+      issuer_id: issuerId,
       title: edition.title,
       text: edition.text,
       mnpi_label: mnpiLabel,
       supersedes_id: edition.id,
     });
+    if (generation !== revocationGeneration.current) return;
     if (
       !confirmsEdition(draft, "draft", mnpiLabel) ||
       draft.id === edition.id ||
@@ -460,16 +502,19 @@ function NoteEdition({
     }
     setEdition(draft);
     setText(draft.text);
+    onNoteRevised?.(draft);
   }
 
   return (
     <div className="grid min-w-0 gap-4">
-      {editable && (policyHoldDisabled || canReturn) && (
+      {edition.status === "draft" && ((editable && policyHoldDisabled) || canReturn) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-small text-text-secondary">
-            <Edit03 aria-hidden="true" className="size-4" />
-            Editing draft
-          </span>
+          {editable && (
+            <span className="inline-flex items-center gap-1.5 text-small text-text-secondary">
+              <Edit03 aria-hidden="true" className="size-4" />
+              Editing draft
+            </span>
+          )}
           {canReturn && (
             <div className="grid justify-items-end gap-1">
               <Button
@@ -523,7 +568,7 @@ function NoteEdition({
           {!canPublish && showUnchecked && <UncheckedProseBadge />}
         </div>
       )}
-      {editable ? (
+      {edition.status === "draft" && (editable || !edition.entries?.length) ? (
         <div className="grid gap-2">
           <label htmlFor={textId} className="text-small font-medium text-text-primary">
             Note text
@@ -534,46 +579,61 @@ function NoteEdition({
             name="text"
             rows={8}
             value={text}
-            readOnly={pending !== null}
+            readOnly={!editable || pending !== null}
             onChange={(event) => {
-              setText(event.currentTarget.value);
+              if (editable) setText(event.currentTarget.value);
             }}
             className="min-h-8 min-w-8 resize-y rounded-lg border border-border-control bg-surface-card p-3 text-body text-text-primary focus-visible:outline-2 focus-visible:outline-focus"
           />
-          <div>
-            <Button
-              type="button"
-              size="sm"
-              color="secondary"
-              className="min-h-8 min-w-8"
-              isDisabled={!changed || text.trim() === "" || pending !== null}
-              onPress={() => {
-                void act("save", saveDraft);
-              }}
-            >
-              Save draft
-            </Button>
-          </div>
+          {editable && (
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                color="secondary"
+                className="min-h-8 min-w-8"
+                isDisabled={!changed || text.trim() === "" || pending !== null}
+                onPress={() => {
+                  void act("save", saveDraft);
+                }}
+              >
+                Save draft
+              </Button>
+            </div>
+          )}
         </div>
       ) : (
         <p className="max-w-[74ch] whitespace-pre-wrap wrap-break-word text-body text-text-primary">
           {edition.text}
         </p>
       )}
-      {edition.status === "published" && (
-        <div>
+      {edition.status === "published" && writesAllowed && (issuerId || noteWritesEnabled) && (
+        <div className="flex flex-wrap gap-2">
           <Button
             type="button"
             size="sm"
             color="secondary"
             className="min-h-8 min-w-8"
-            isDisabled={!issuerId || pending !== null}
+            isDisabled={pending !== null}
             onPress={() => {
-              if (issuerId) void act("revise", () => revise(issuerId));
+              void act("revise", revise);
             }}
           >
             Create new draft revision
           </Button>
+          {noteWritesEnabled && (
+            <Button
+              type="button"
+              size="sm"
+              color="secondary"
+              isDisabled={pending !== null}
+              onPress={() => {
+                void act("withdraw", withdraw);
+              }}
+            >
+              Withdraw
+            </Button>
+          )}
         </div>
       )}
       {pending && (
@@ -599,12 +659,21 @@ function NoteEdition({
         <section className="grid min-w-0 gap-2 rounded-lg border border-border-hairline p-3">
           <h3 className="text-small font-medium text-text-primary">Kept passages</h3>
           <ul aria-label="Kept passages" className="grid gap-2">
-            {edition.entries.map((entry) => (
-              <li key={entry.id} className="grid min-w-0 justify-items-start gap-1">
-                <UncheckedProseBadge />
-                <p className="min-w-0 whitespace-pre-wrap wrap-break-word">{entry.body}</p>
-              </li>
-            ))}
+            {edition.entries.map((entry) => {
+              const attachment = entry.typedResult ?? entry.typed_result;
+              return (
+                <li key={entry.id} className="grid min-w-0 justify-items-start gap-1">
+                  {attachment ? (
+                    <KeptComparison attachment={attachment} />
+                  ) : (
+                    <>
+                      <UncheckedProseBadge />
+                      <p className="min-w-0 whitespace-pre-wrap wrap-break-word">{entry.body}</p>
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -640,7 +709,15 @@ function NoteEdition({
 }
 
 export default function NoteEditorMode(props: Props = {}) {
-  const { note, noteWritesEnabled } = props;
+  const { note, noteWritesEnabled, onNoteUnavailable } = props;
+  const [unavailableEdition, setUnavailableEdition] = useState<number>();
+  if (note && unavailableEdition === note.id) {
+    return (
+      <p role="status" className="p-5">
+        This note is unavailable.
+      </p>
+    );
+  }
   const description =
     note?.title ??
     (noteWritesEnabled === true
@@ -648,7 +725,17 @@ export default function NoteEditorMode(props: Props = {}) {
       : "Drafting and editing research notes are unavailable in this view.");
   return (
     <NoteModeFrame title="Note editor" description={description}>
-      {note && <NoteEdition key={note.id} {...props} note={note} />}
+      {note && (
+        <NoteEdition
+          key={note.id}
+          {...props}
+          note={note}
+          onNoteUnavailable={(affectedEditionId) => {
+            setUnavailableEdition(note.id);
+            onNoteUnavailable?.(affectedEditionId);
+          }}
+        />
+      )}
       {!note && noteWritesEnabled === true && <BoundNoteForm {...props} />}
     </NoteModeFrame>
   );
