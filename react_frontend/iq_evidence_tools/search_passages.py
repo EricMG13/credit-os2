@@ -16,17 +16,34 @@ from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
 
 from ..admission import run_owner_lookup
 from . import list_runs
-from .get_facts import live_projection_run, matches_issuer
+from .get_facts import latest_pin_folders, live_projection_run, matches_issuer
 from .registry import EvidenceToolDeps
 
 _LOG = logging.getLogger(__name__)
 _EMPTY = '{"passages": []}'
-_PUBLIC_SQL = """SELECT passage_id, issuer_id, run_folder, run_digest, source_name, page_ref,
-    substr(body, 1, 1500) AS body FROM fts_public_passages
-    WHERE fts_public_passages MATCH ? ORDER BY rank, rowid LIMIT 100"""
-_PRIVATE_SQL = """SELECT passage_id, issuer_id, run_folder, run_digest, source_name, page_ref,
-    substr(body, 1, 1500) AS body FROM fts_private_passages
-    WHERE fts_private_passages MATCH ? ORDER BY rank, rowid LIMIT 100"""
+_SQL = """SELECT passage_id, issuer_id, run_folder, run_digest, source_name, page_ref,
+    substr(body, 1, 1500) AS body FROM {table}
+    WHERE {table} MATCH ? AND (run_folder, issuer_id, run_digest) IN (
+        SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?)
+    ) ORDER BY rank, rowid LIMIT 100"""
+
+
+def _eligible_runs(
+    library: sqlite3.Connection, issuer_key: str | None, ctx: runner.ToolContext
+) -> str:
+    pins = latest_pin_folders(ctx)
+    library.row_factory = sqlite3.Row
+    rows = library.execute(
+        "SELECT folder, issuer_id, issuer_key, manifest_sha256 "
+        "FROM runs WHERE publication_verified = 1"
+    )
+    return json.dumps(
+        [
+            (row["folder"], list_runs.issuer_key(row), row["manifest_sha256"])
+            for row in map(dict, rows)
+            if matches_issuer(row, issuer_key, pins)
+        ]
+    )
 
 
 def _passages(
@@ -38,7 +55,10 @@ def _passages(
 ) -> list[dict[str, Any]]:
     query, issuer_key, private = lookup
     projection.row_factory = sqlite3.Row
-    candidates = projection.execute(_PRIVATE_SQL if private else _PUBLIC_SQL, (query,))
+    table = "fts_private_passages" if private else "fts_public_passages"
+    candidates = projection.execute(
+        _SQL.format(table=table), (query, _eligible_runs(library, issuer_key, ctx))
+    )
     meta = library_store.read_meta(library)
     owner_of = run_owner_lookup(deps.layout) if private else None
     checked: dict[str, dict[str, Any] | None] = {}
@@ -55,7 +75,6 @@ def _passages(
             or row["forecast_withheld"]
             or (hit["run_digest"], hit["issuer_id"])
             != (row["manifest_sha256"], list_runs.issuer_key(row))
-            or not matches_issuer(row, issuer_key, ctx)
         ):
             continue
         if owner_of is None:
@@ -87,7 +106,7 @@ def _search(
                 if private_hits:
                     hits.extend(private_hits)
                     label = "private"
-    cites = tuple(Cite(h["source_name"], h["run_folder"], h["as_of"]) for h in hits if h["as_of"])
+    cites = tuple(Cite(h["source_name"], h["run_folder"], h["as_of"]) for h in hits)
     return Labelled(json.dumps({"passages": hits}), label, cites)
 
 

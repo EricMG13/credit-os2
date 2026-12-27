@@ -21,15 +21,18 @@ with no line is a sheet whose page has nothing to say, though it may still leave
 from __future__ import annotations
 
 import re
+from collections import defaultdict, deque
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from importlib import import_module
+from itertools import product
 from urllib.parse import unquote
 
 from deploy_vii.contracts import Coverage, Span
 from deploy_workflow.sector_rv_refresh import HEADER_SEARCH_ROWS, LOANS_SHEET
 
 INDEX_SHEET = "index & sector rv"
-_DESK_FIELDS = r"(?:peer 3y dm|peer basis|dm vs peer|rv signal)"
+_DESK_FIELDS = r"(peer\s+3y\s+dm|peer\s+basis|dm\s+vs\s+peer|rv\s+signal)"
 DESK_HEADER = re.compile(_DESK_FIELDS + r"(?: ?\(bps?\)| bps?)?")
 DESK_FIELD_REFERENCE = re.compile(_DESK_FIELDS, re.IGNORECASE)
 UNVERIFIED_DESK_HEADERS = (
@@ -47,9 +50,12 @@ class Omission:
     rows_from: int | None = None
     columns: int = 0
     rows_after: int | None = None
+    addresses: frozenset[str] = frozenset()
 
     def leaves_out(self, address: str) -> bool:
         """Whether the cell at `address` is left out; an address that is not one cell is."""
+        if address.upper() in self.addresses:
+            return True
         cell = _ADDRESS.fullmatch(address)
         if not (self.everything or self.rows_from is not None or self.rows_after is not None):
             return False
@@ -103,7 +109,7 @@ def _header_rows(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> list[int]:
     return [row for row in rows if row <= HEADER_SEARCH_ROWS]
 
 
-def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]], *, strict_iq: bool) -> Omission:
+def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
     found = {
         row: [
             (column, " ".join(str(_heading(span)).split()))
@@ -114,13 +120,7 @@ def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]], *, strict_iq: bool) ->
     }
     most = max(map(len, found.values()), default=0)
     if not most:
-        return Omission(UNVERIFIED_DESK_HEADERS, everything=True) if strict_iq else Omission()
-    if strict_iq:
-        return Omission(
-            "Not shown here: desk-only relative-value columns and every column to their right.",
-            rows_from=1,
-            columns=min(column for headers in found.values() for column, _ in headers),
-        )
+        return Omission()
     fullest = [row for row, heads in found.items() if len(heads) == most]
     heads = list(dict.fromkeys(head for row in fullest for _, head in found[row]))
     return Omission(
@@ -166,11 +166,128 @@ def _index(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
     )
 
 
+def _strict_desk(title: str, rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission | None:
+    headers = [
+        [
+            (column, match[1])
+            for column, span in cells
+            if (match := DESK_HEADER.fullmatch(_fold(_heading(span))))
+        ]
+        for cells in rows.values()
+    ]
+    columns = [column for heads in headers for column, _ in heads]
+    if not columns and not title.startswith(LOANS_SHEET):
+        return None
+    if not any(len({name for _, name in heads}) == 4 for heads in headers):
+        return Omission(UNVERIFIED_DESK_HEADERS, everything=True)
+    return Omission(
+        "Not shown here: desk-only relative-value columns and every column to their right.",
+        rows_from=1,
+        columns=min(columns),
+    )
+
+
+def _reference_cells(
+    operand: str, sheet: str, titles: Mapping[str, str]
+) -> Iterable[tuple[str, str]]:
+    qualifier, separator, address = operand.rpartition("!")
+    if separator:
+        title = qualifier.removeprefix("'").removesuffix("'").replace("''", "'")
+        sheet = titles[title.casefold()]
+    cells = import_module("openpyxl.utils.cell")
+    left, top, right, bottom = cells.range_boundaries(address)
+    if None in (left, top, right, bottom):
+        raise ValueError("A full column or row is not a bounded cell reference.")
+    left, right = sorted((left, right))
+    top, bottom = sorted((top, bottom))
+    if (right - left + 1) * (bottom - top + 1) > 256:
+        raise ValueError("Formula reference exceeds the retained dependency scope.")
+    for column, row in product(range(left, right + 1), range(top, bottom + 1)):
+        yield sheet, f"{cells.get_column_letter(column)}{row}"
+
+
+def _formula_inputs(formula: str, sheet: str, titles: Mapping[str, str]) -> set[tuple[str, str]]:
+    refs: set[tuple[str, str]] = set()
+    if not formula:
+        raise ValueError("Missing formula body.")
+    tokenizer = import_module("openpyxl.formula.tokenizer")
+    try:
+        tokens = tokenizer.Tokenizer("=" + formula.removeprefix("=")).items
+    except tokenizer.TokenizerError as error:
+        raise ValueError("Formula references could not be read.") from error
+    for token in tokens:
+        if token.type == "FUNC" and token.value.upper().endswith(("INDIRECT(", "OFFSET(")):
+            raise ValueError("Formula reference cannot be resolved without calculation.")
+        if token.type == "OPERAND" and token.subtype == "RANGE":
+            refs.update(_reference_cells(token.value, sheet, titles))
+    return refs
+
+
+def _omit_formula_dependents(
+    omissions: dict[str, Omission], sheets: Sequence[str], spans: Sequence[Span]
+) -> dict[str, Omission]:
+    titles = {_title(sheet): sheet for sheet in sheets}
+    covered = frozenset(sheets)
+    dependents: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+    withheld: set[tuple[str, str]] = set()
+    formulas = []
+    for span in spans:
+        sheet, _, address = span.locator.partition("!")
+        if sheet in covered and span.formula is not None:
+            formulas.append(((sheet, address.upper()), span.formula))
+    formula_cells = {cell for cell, _ in formulas}
+    for cell, formula in formulas:
+        try:
+            refs = _formula_inputs(formula, cell[0], titles)
+        except (ValueError, KeyError):
+            # An unresolvable reference might read desk cells. Its cache cannot be released.
+            withheld.add(cell)
+            continue
+        for target, ref in refs:
+            if target in omissions and omissions[target].leaves_out(ref):
+                withheld.add(cell)
+            elif (target, ref) in formula_cells:
+                dependents[target, ref].append(cell)
+    pending = deque(withheld)
+    while pending:
+        for dependent in dependents.get(pending.popleft(), ()):
+            if dependent not in withheld:
+                withheld.add(dependent)
+                pending.append(dependent)
+    by_sheet: dict[str, set[str]] = defaultdict(set)
+    for sheet, address in withheld:
+        by_sheet[sheet].add(address)
+    return omissions | {
+        sheet: replace(omissions.get(sheet, Omission()), addresses=frozenset(addresses))
+        for sheet, addresses in by_sheet.items()
+    }
+
+
+def _strict_omissions(sheets: Sequence[str], spans: Sequence[Span]) -> dict[str, Omission]:
+    by_sheet: dict[str, list[Span]] = defaultdict(list)
+    for span in spans:
+        by_sheet[span.locator.partition("!")[0]].append(span)
+    found = {}
+    for sheet in sheets:
+        if (omission := _strict_desk(_title(sheet), _rows(by_sheet[sheet]))) is not None:
+            if omission.everything:
+                return dict.fromkeys(sheets, omission)
+            found[sheet] = omission
+    if not found:
+        return {}
+    for sheet in sheets:
+        if _title(sheet) == INDEX_SHEET and sheet not in found:
+            found[sheet] = _index(_rows(by_sheet[sheet]))
+    return _omit_formula_dependents(found, sheets, spans)
+
+
 def omitted_cells(
     coverage: Iterable[Coverage], spans: Sequence[Span], *, strict_iq: bool = False
 ) -> dict[str, Omission]:
     """Per sheet locator of a `Loans` book, what its page leaves out; empty for any other book."""
     sheets = [item.locator for item in coverage]
+    if strict_iq:
+        return _strict_omissions(sheets, spans)
     if not any(_title(sheet) == LOANS_SHEET for sheet in sheets):
         return {}
     found: dict[str, Omission] = {}
@@ -179,8 +296,5 @@ def omitted_cells(
         if title not in {LOANS_SHEET, INDEX_SHEET}:
             continue
         rows = _rows(span for span in spans if span.locator.partition("!")[0] == sheet)
-        omission = _desk(rows, strict_iq=strict_iq) if title == LOANS_SHEET else _index(rows)
-        if title == LOANS_SHEET and omission.everything:
-            return dict.fromkeys(sheets, omission)
-        found[sheet] = omission
+        found[sheet] = _desk(rows) if title == LOANS_SHEET else _index(rows)
     return found

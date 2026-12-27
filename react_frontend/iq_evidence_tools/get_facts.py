@@ -30,13 +30,15 @@ _PRIVATE_SQL = """SELECT issuer_id, run_folder, run_digest, module, metric_key, 
       AND (NOT ? OR module NOT IN ('CP-2G', 'CP-MODEL')) ORDER BY id"""
 
 
-def matches_issuer(row: Mapping[str, Any], issuer_key: str | None, ctx: runner.ToolContext) -> bool:
+def latest_pin_folders(ctx: runner.ToolContext) -> dict[str, str]:
+    return {issuer_grant_key(pin.key): pin.run for pin in ctx.pinned}
+
+
+def matches_issuer(row: Mapping[str, Any], issuer_key: str | None, pins: Mapping[str, str]) -> bool:
     issuer = issuer_grant_key(list_runs.issuer_key(row))
     if issuer_key is not None and issuer_grant_key(issuer_key) != issuer:
         return False
-    return all(
-        (issuer_grant_key(pin.key) == issuer) == (pin.run == row["folder"]) for pin in ctx.pinned
-    )
+    return all((key == issuer) == (folder == row["folder"]) for key, folder in pins.items())
 
 
 def live_projection_run(
@@ -98,7 +100,7 @@ def _get_facts(
     with closing(deps.open_library_ro(deps.layout)) as db:
         db.execute("BEGIN")
         row = live_projection_run(deps, db, folder)
-        if row is None or not matches_issuer(row, issuer_key, ctx):
+        if row is None or not matches_issuer(row, issuer_key, latest_pin_folders(ctx)):
             return Labelled(_EMPTY, "public")
         is_public = list_runs.run_label(row, library_store.read_meta(db)) == "public"
         if deps.shared_catalog_dir is not None and is_public:

@@ -147,7 +147,8 @@ def evidence_snapshot[T](
 
     try:
         return iq_tools._read_snapshot(deps.layout, entitled)
-    except AuthorityUnavailableError:
+    except AuthorityUnavailableError as error:
+        _LOG.warning("IQ evidence authority unavailable (%s).", type(error).__name__)
         return None
 
 

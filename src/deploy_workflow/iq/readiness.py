@@ -159,10 +159,11 @@ def _load(db: sqlite3.Connection, session: Session, rid: object) -> dict[str, An
             session.owner_id,
             issuer,
         ) and outcome in _OUTCOMES:
-            if (snapshot := load_snapshot(db, rid)) is not None:
-                _check_issuance(receipt, snapshot)
-                receipt["snapshot"] = snapshot
-            return receipt
+            snapshot = load_snapshot(db, rid)
+            if snapshot is None:
+                raise stale()
+            _check_issuance(receipt, snapshot)
+            return receipt | {"snapshot": snapshot}
     raise _invalid()
 
 
@@ -278,15 +279,8 @@ def verify_source(
     run: evidence.EvidenceRun | None,
     attached: Sequence[evidence.EvidenceFile],
 ) -> None:
-    if (snapshot := receipt.get("snapshot")) is not None:
-        if snapshot != _snapshot(run, attached):
-            raise stale()
-        return
-    if (receipt["runFolder"], receipt["runDigest"]) != (
-        (run.folder, run.digest) if run else (None, None)
-    ):
+    if receipt.get("snapshot") != _snapshot(run, attached):
         raise stale()
-    _check_decision(receipt, run, attached)
 
 
 def verify(
