@@ -18,7 +18,7 @@ from datetime import datetime
 from decimal import ROUND_DOWN, Context, Decimal
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any, Final, Literal
 from weakref import WeakKeyDictionary
 
 from deploy_workflow.accounts.store import utc_text
@@ -31,6 +31,7 @@ from deploy_workflow.iq import (
     labels,
     memory,
     outbound,
+    outbound_policy,
     queue,
     runtime,
     sdk_config,
@@ -59,6 +60,19 @@ NOT_SENT = "not sent"
 CONTINUE = "continue in a new chat"
 LAST_STEP = "last step: answer now"
 TOOL_FAILED = "That tool failed."
+MAX_TURN_TOOL_CALLS: Final = 12
+MAX_CONSECUTIVE_NO_PROGRESS: Final = 2
+MAX_TURN_SECONDS: Final = 180.0
+_CAPABILITY_UNAVAILABLE = "capability_unavailable:"
+_HOST_END_CAUSES = frozenset(
+    {
+        "tool_call_limit",
+        "no_progress_limit",
+        "turn_timeout",
+        "outbound_tool_locked",
+        "outbound_policy_unreadable",
+    }
+)
 _FLUSH_CHARS = 512
 _FLUSH_S = 0.2
 _RESUME_S = 30.0
@@ -266,6 +280,19 @@ def _tool_outcome(last_step: bool, text: str, reply: str | None, early: _End | N
     return "failed" if text == TOOL_FAILED else "ok"
 
 
+def _no_progress_result(text: str) -> str | None:
+    text = text.strip()
+    if not text or text == TOOL_FAILED:
+        return text
+    if not text.startswith("{") or '"error"' not in text:
+        return None
+    try:
+        result = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    return text if isinstance(result, dict) and result.get("error") else None
+
+
 def _invalid_basis(valid: bool | None) -> _End | None:
     return None if valid is True else _End("refused", REFUSED_CAUSE, dead=True)
 
@@ -313,6 +340,9 @@ class _Live:
     breach_stop_requested: bool = False
     needs_idle_abort: bool = False
     requests: int = 1
+    tool_calls: int = 0
+    consecutive_no_progress: int = 0
+    last_no_progress: str | None = field(default=None, repr=False)
     step_holds: bool = False
     turn_starts: int = 0
     send_id: str | None = None
@@ -526,6 +556,7 @@ class Runner:
     check_pins: Callable[[int, tuple[Pin, ...]], tuple[Pin, ...]] | None = None
     admit_model: Callable[[str], None] = holds.require_admitted_model
     protect_history: bool = True
+    turn_timeout_seconds: float = field(kw_only=True, default=MAX_TURN_SECONDS)
     _connected: dict[str, _Connected] = field(init=False, default_factory=dict)
     _watched: WeakKeyDictionary[Any, set[_Live]] = field(
         init=False, default_factory=WeakKeyDictionary
@@ -788,7 +819,7 @@ class Runner:
         the last act, which gives death unless an end was latched first; so does a cancel."""
         try:
             try:
-                await self._attempt(live)
+                await self._attempt_with_timeout(live)
             finally:
                 with live.intake_lock:
                     live.closed = True
@@ -835,6 +866,16 @@ class Runner:
             if task is not None and not task.done()
         }:
             await asyncio.wait(pending)  # a termination started meanwhile is awaited too
+
+    async def _attempt_with_timeout(self, live: _Live) -> None:
+        try:
+            await asyncio.wait_for(
+                self._attempt(live), timeout=min(MAX_TURN_SECONDS, self.turn_timeout_seconds)
+            )
+        except TimeoutError:
+            self._early(live, _End("stopped", "turn_timeout"))
+            # Abort and drain usage before teardown and settlement, as with an analyst Stop.
+            await asyncio.shield(live.end)
 
     async def _attempt(self, live: _Live) -> None:
         while True:
@@ -1299,6 +1340,42 @@ class Runner:
             return 0, "", _End("capped")
         return host_requests, call_id, None
 
+    def _tool_dispatch_refusal(self, live: _Live, tool: Tool) -> _End | None:
+        if not _tool_allowed(tool, live.tool_settings) or tool not in self.tools:
+            return _End("stopped", f"{_CAPABILITY_UNAVAILABLE}{tool.name}")
+        if live.tool_calls >= min(live.cap, MAX_TURN_TOOL_CALLS):
+            return _End("capped", "tool_call_limit")
+        if tool.inbound:
+            return None
+        try:
+            with self.store.read() as db:
+                policy_for = self.hook_policy_for or outbound_policy.policy_for
+                reason = policy_for(db, live.session_id).deny_reason
+        except Exception as error:  # noqa: BLE001 -- a host policy failure must deny dispatch
+            _LOG.warning("IQ outbound tool policy read failed (%s).", type(error).__name__)
+            reason = "policy_unreadable"
+        if reason == "policy_unreadable":
+            return _End("stopped", "outbound_policy_unreadable")
+        if reason is not None:
+            return _End("stopped", "outbound_tool_locked")
+        return None
+
+    @staticmethod
+    def _tool_execution_end(live: _Live, labelled: Labelled) -> _End | None:
+        if live.tool_calls >= min(live.cap, MAX_TURN_TOOL_CALLS):
+            return _End("capped", "tool_call_limit")
+        failure = _no_progress_result(labelled.text)
+        if failure is None:
+            live.consecutive_no_progress = 0
+        elif failure == live.last_no_progress:
+            live.consecutive_no_progress += 1
+        else:
+            live.consecutive_no_progress = 1
+        live.last_no_progress = failure
+        if live.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS:
+            return _End("stopped", "no_progress_limit")
+        return None
+
     async def _run_tool(
         self, live: _Live, tool: Tool, invocation: Any
     ) -> tuple[str | None, _End | None]:
@@ -1311,10 +1388,8 @@ class Runner:
             )
             if early is not None:
                 return None, early
-            if not _tool_allowed(tool, live.tool_settings) or tool.name not in {
-                registered.name for registered in self.tools
-            }:
-                return None, _End("stopped", UNPROVEN)
+            if (refusal := self._tool_dispatch_refusal(live, tool)) is not None:
+                return None, refusal
             live.used_calls.add(call_id)
             activity = self._start_tool_activity(live, tool.name)
             if activity is False:
@@ -1330,7 +1405,8 @@ class Runner:
                 )
                 if live.closed or live.early is not None:
                     return None, live.early
-                reply, early = self._release_tool(live, labelled)
+                stop = None if last_step else self._tool_execution_end(live, labelled)
+                reply, early = (None, stop) if stop else self._release_tool(live, labelled)
                 released = reply is not None
                 outcome = _tool_outcome(last_step, labelled.text, reply, early)
                 return reply, early
@@ -1392,6 +1468,7 @@ class Runner:
             _LOG.warning("IQ tool arguments invalid (%s).", type(raw_args).__name__)
             return Labelled(TOOL_FAILED, "public")
         args: Mapping[str, Any] = MappingProxyType(dict(raw_args) if raw_args is not None else {})
+        live.tool_calls += 1
         try:
             result = await asyncio.to_thread(tool.run, args, ctx)
         except Exception as error:  # noqa: BLE001 -- PD-1a-42: tool errors become TOOL_FAILED
@@ -1953,9 +2030,27 @@ class Runner:
             return
         if staged:
             chat.append_text(db, mid, staged, now=now)
-        self.spend.finish(
-            db, mid, end.state, cause=end.cause, forced_unknown=end.forced_unknown, now=now
+        cause = end.cause
+        event_only = cause is not None and (
+            cause in _HOST_END_CAUSES or cause.startswith(_CAPABILITY_UNAVAILABLE)
         )
+        self.spend.finish(
+            db,
+            mid,
+            end.state,
+            cause=None if event_only else cause,
+            forced_unknown=end.forced_unknown,
+            now=now,
+        )
+        if event_only:
+            # The frozen messages table only admits legacy causes for stopped and capped ends.
+            db.execute(
+                """UPDATE events SET body = json_set(body, '$.cause', :cause)
+                   WHERE session_id = (SELECT session_id FROM messages WHERE id = :mid)
+                     AND message_id = :mid AND kind = 'state'
+                     AND json_extract(body, '$.state') = :state""",
+                {"cause": cause, "mid": mid, "state": end.state},
+            )
 
     def stop(self, session_id: str) -> bool:
         """The analyst's Stop, from a request thread: write the request, then wake the runner.
