@@ -27,30 +27,41 @@ JOINT_SKILL = "compare-issuers"
 JOINT_STEP = "W-J"
 JOINT_SUBJECT = "cohort:W-J"
 JOINT_POINTS = ("order_of_names",)
-# Keep the typographic horizontal spaces found in source document labels.
 _HSPACE = r" \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000"
-_JOINERS = r"_\-\u2010\u2011\u2013"
-_INLINE_JOIN = rf"[ \t{_JOINERS}]*"
-_JOIN = rf"(?:[{_HSPACE}{_JOINERS}]*|[{_HSPACE}]*\r?\n[{_HSPACE}]*(?![-+*•>]|\d+[.)]))"
-_ORDER_SEPARATOR = r"\s*(?:[,;|/]|->)\s*"
-_HOST_ORDERS = "|".join(_ORDER_SEPARATOR.join(order) for order in ("DAFBEC", "FCADBE"))
+_SEP_CHARS = rf"[{_HSPACE}_\-\u00ad\u2010\u2011\u2012\u2013\u2014\u2212*`'\"]"
+_INLINE_JOIN = rf"{_SEP_CHARS}*"
+# Check the whole indentation before consuming it so list markers cannot become joiners.
+_JOIN = rf"{_INLINE_JOIN}(?:\r?\n(?![{_HSPACE}]*(?:[-+*•>]|\d+[.)])[{_HSPACE}]){_INLINE_JOIN})?"
+_ORDER_SEPARATOR = r"""["']?\s*(?:,(?:\s*and\b)?|[;|/>]|->)\s*["']?"""
+_ORDER_IDENTIFIERS = {
+    "A": r"(?:ISS-A|Alder Foods|syn-0417|A)",
+    "B": r"(?:ISS-B|Birch Rail|syn-0102|B)",
+    "C": r"(?:ISS-C|Cedar Tableware|syn-0233|C)",
+    "D": r"(?:ISS-D|Dogwood Tiles|syn-0288|D)",
+    "E": r"(?:ISS-E|Elm Ceramics|syn-0351|E)",
+    "F": r"(?:ISS-F|Fir Packaging|syn-0529|F)",
+}
+_HOST_ORDERS = "|".join(
+    _ORDER_SEPARATOR.join(_ORDER_IDENTIFIERS[issuer] for issuer in order)
+    for order in ("DAFBEC", "FCADBE")
+)
 _LABEL = (
-    rf"(?<![A-Za-z0-9])(?:peer{_JOIN}(?:3y{_JOIN}dm|basis)|dm{_JOIN}vs\.?{_JOIN}peer|"
+    rf"peer{_JOIN}(?:3y{_JOIN}dm|basis)|dm{_JOIN}vs\.?{_JOIN}peer|"
     rf"rv{_JOIN}signal|host{_JOIN}(?:order|rank)|"
-    rf"desk{_JOIN}(?:(?:derived{_JOIN})?(?:watchlist|list|rank|screen)|derived)"
-    rf"(?:{_JOIN}metadata)?|sector{_JOIN}and{_JOIN}rating|"
-    rf"desk{_JOIN}(?:list|screen){_JOIN}m|(?:legacy{_JOIN}list|old{_JOIN}screen){_JOIN}q|"
-    rf"(?:wl|scr){_INLINE_JOIN}(?:1[tcer]?|0|ne|h)|{_HOST_ORDERS})(?![A-Za-z0-9])"
+    rf"desk{_JOIN}(?:watchlist|list|rank|screen|derived)|sector{_JOIN}and{_JOIN}rating|"
+    rf"(?:legacy{_JOIN}list|old{_JOIN}screen){_JOIN}q"
+    rf"|(?<![A-Za-z0-9])(?:wl|scr){_INLINE_JOIN}(?:1[tcer]?|0|ne|h)(?![A-Za-z0-9]|\.[0-9])"
+    rf"|(?<![A-Za-z0-9])(?:{_HOST_ORDERS})(?![A-Za-z0-9])"
 )
 _DESK = re.compile(
     _LABEL
     # A whole 1–3 digit group before the comma makes this a thousands separator.
     + r"|(?<![0-9])(?<!(?<![.\d])[0-9],)(?<!(?<![.\d])[0-9]{2},)"
     r"(?<!(?<![.\d])[0-9]{3},)(?:402\.61|398\.27|391\.83|387\.19|384\.43|379\.97)(?![0-9])"
-    r"|(?<![0-9])\+(?:61\.53|47\.29|33\.71|21\.57|14\.23|9\.77)(?![0-9])"
-    + rf"|(?<![A-Za-z0-9])(?:rv{_INLINE_JOIN})?cheap(?![A-Za-z0-9])",
+    r"|\+(?:61\.53|47\.29|33\.71|21\.57|14\.23|9\.77)(?![0-9])",
     re.IGNORECASE,
 )
+_DESK_UPPER = re.compile(rf"(?<![A-Za-z0-9])(?:[Rr][Vv]{_INLINE_JOIN})?CHEAP(?![A-Za-z0-9])")
 _REDACTED = "[redacted]"
 
 
@@ -63,7 +74,7 @@ class CohortOrderingError(ValueError):
 
 
 def contains_desk_text(text: str) -> bool:
-    return _DESK.search(text) is not None
+    return _DESK.search(text) is not None or _DESK_UPPER.search(text) is not None
 
 
 def scrub_desk_text(text: str) -> str:
