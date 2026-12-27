@@ -35,6 +35,7 @@ from deploy_workflow.iq import (
     holds,
     inputs,
     install,
+    note_assembly,
     outbound,
     outbound_policy,
     plugins,
@@ -55,7 +56,7 @@ from deploy_workflow.iq import run_handoff as rh
 from deploy_workflow.iq import skills_catalog as sc
 from deploy_workflow.iq.method_skills import Verification
 from deploy_workflow.iq.safelog import error_frames
-from deploy_workflow.iq.workbench_schema import has_table
+from deploy_workflow.iq.workbench_schema import has_table, has_typed_result_tables
 from deploy_workflow.research import weblookup
 from deploy_workflow.run_start import public_sources
 from deploy_workflow.storage_core import host_private
@@ -74,7 +75,7 @@ _SID_RX, _CAMEL_RX = re.compile(r"[0-9a-f]{32}"), re.compile(r"_([a-z])")
 _LEAF_RX = re.compile(
     r"/sessions/([^/]+)/(evidence-check|view-first|chains(?:/plan)?|run-drafts|compare)"
 )
-_RESULT_RX = re.compile(r"/sessions/([^/]+)/results/([^/]+)")
+_RESULT_RX = re.compile(r"/sessions/([^/]+)/results(?:/([^/]+)(/export)?)?")
 _CONT_RX = re.compile(r"/sessions/([^/]+)/chains/([^/]+)/continue")
 _ATTACH_RX = re.compile(r"/sessions/([^/]+)/run-drafts/([^/]+)/attach")
 _DRAFT_GET_RX = re.compile(r"/run-drafts/([^/]+)")
@@ -2152,31 +2153,54 @@ def _post_compare(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_base
     return _r(201, {"resultId": rid, "resultVersion": 1, "comparison": payload})
 
 
-def _get_result(d: Deps, a: Account, sid: str, rid: str) -> http_base.Reply:
-    entitled = iq_chat._read_entitled_issuers(d, a.id)
-    admitted = iq_chat._admitted_issuers(d)
-    with d.store.read() as db:
-        view = event_serializer.session_entitlement_view(
-            db, sid, entitled_issuers=entitled, admitted_issuers=admitted, include_results=False
-        )
-        result = typed_results.project_for_actor(
-            db,
-            rid,
-            entitled_issuers=entitled,
-            admitted_issuers=admitted,
-            expected_session_id=sid,
-            force_withheld=rid in view.withheld_result_ids,
-        )
-    if not result.get("available"):
-        return _cohort_unavailable()
-    return _r(
-        200, result | ({"comparison": result["payload"]} if result["kind"] == "comparison" else {})
+def comparison_access(d: Deps, actor_id: int) -> note_assembly.ComparisonAccess:
+    return note_assembly.ComparisonAccess(
+        iq_chat._read_entitled_issuers(d, actor_id), iq_chat._admitted_issuers(d)
     )
+
+
+def _result_rows(db: sqlite3.Connection, sid: str, rid: str | None) -> list[sqlite3.Row]:
+    if not has_typed_result_tables(db):
+        return []
+    if rid is not None:
+        return db.execute(
+            "SELECT * FROM typed_results WHERE session_id=? AND id=?", (sid, rid)
+        ).fetchall()
+    return db.execute(
+        "SELECT * FROM typed_results WHERE session_id=? AND kind='comparison' "
+        "ORDER BY created_at, id",
+        (sid,),
+    ).fetchall()
+
+
+def _get_results(
+    d: Deps, a: Account, sid: str, rid: str | None, *, export: bool = False
+) -> http_base.Reply:
+    completed_only = export or rid is None
+    access = comparison_access(d, a.id)
+    results = []
+    with d.store.read() as db:
+        rows = _result_rows(db, sid, rid)
+        if rows and (access.entitled is not None or not completed_only):
+            view = access.view(db, sid)
+            for row in rows:
+                result = access.project(db, row, view)
+                completed = note_assembly.is_completed_comparison(result)
+                if completed and cohort_compare.contains_desk_fields(
+                    (result["payload"], result["sourcePins"])
+                ):
+                    continue
+                if result and (completed or not completed_only):
+                    results.append(result)
+    if rid is None:
+        return _r(200, {"results": results})
+    return _r(200, results[0]) if results else _cohort_unavailable()
 
 
 def _route(method: str, sub: str) -> tuple[str, Any]:
     if method == "GET" and (m := _RESULT_RX.fullmatch(sub)):
-        return m[1], lambda _h, d, a, s, _r, rid=m[2]: _get_result(d, a, s, rid)
+        rid, export = m[2], bool(m[3])
+        return m[1], lambda _h, d, a, s, _r: _get_results(d, a, s, rid, export=export)
     if method == "POST" and (m := _CONT_RX.fullmatch(sub)):
         return m[1], lambda h, d, a, s, r, cid=m[2]: _post_continue(h, d, a, (s, cid), r)
     if method == "POST" and (m := _ATTACH_RX.fullmatch(sub)):

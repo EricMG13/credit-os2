@@ -8,7 +8,7 @@ import re
 import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 from types import MappingProxyType
@@ -111,6 +111,20 @@ def _iq_request(
 class NoteStores(NamedTuple):
     iq: sqlite3.Connection
     host: sqlite3.Connection
+    attachments: note_assembly.AccessPolicy = note_assembly.AccessPolicy()
+
+
+def _note_attachments_authorized(stores: NoteStores, note_id: int) -> bool:
+    try:
+        note_assembly.authorize_note_attachments(stores.iq, note_id, stores.attachments)
+    except note_assembly.NotFound:
+        return False
+    return True
+
+
+def _require_attachment_access(stores: NoteStores, note_id: int) -> None:
+    if not _note_attachments_authorized(stores, note_id):
+        raise refuse(404, "not_found")
 
 
 class _Edition(NamedTuple):
@@ -252,7 +266,9 @@ def handle_notes_list_get(
             edition = _read_edition(stores.iq, note_id)
             if issuer is not None and issuer not in map(_issuer_id, edition.version.issuers):
                 continue
-            if _can_read(edition, stores.host, actor.id):
+            if _can_read(edition, stores.host, actor.id) and _note_attachments_authorized(
+                stores, note_id
+            ):
                 visible.append(edition.dto(stores.iq, actor_id=actor.id))
         except (thesis.Forbidden, thesis.NoVersion, ValueError) as error:
             _LOG.warning("Skipping invalid Research Note (%s).", type(error).__name__)
@@ -264,6 +280,7 @@ def handle_note_get(principal: Account | None, note_id: int, *, stores: NoteStor
     edition = _read_edition(stores.iq, _id(note_id))
     if not _can_read(edition, stores.host, actor.id):
         raise refuse(404, "not_found")
+    _require_attachment_access(stores, note_id)
     return 200, edition.dto(stores.iq, actor_id=actor.id)
 
 
@@ -283,13 +300,10 @@ def _snapshot_link(
 
 
 def _scope(
-    prior: _Edition | None, issuer: str | None, link: DelivRevisionDto | None, actor: int
+    prior: _Edition | None, issuer: str | None, link: DelivRevisionDto | None
 ) -> tuple[str, ...]:
-    if prior is not None:
-        if prior.note.owner_id != actor:
-            raise refuse(404, "not_found")
-        if prior.note.status not in ("published", "withdrawn"):
-            raise refuse(409, "revision_conflict")
+    if prior is not None and prior.note.status not in ("published", "withdrawn"):
+        raise refuse(409, "revision_conflict")
     issuers = prior.version.issuers if prior else ()
     if issuer is not None and issuers and _issuer_id(issuer) not in map(_issuer_id, issuers):
         raise refuse(422, "provenance_mismatch")
@@ -310,7 +324,7 @@ def _topic_ids(db: sqlite3.Connection, issuers: tuple[str, ...]) -> tuple[int, .
 
 def _append_version(
     db: sqlite3.Connection, idea: thesis.Idea, text: str, issuers: tuple[str, ...]
-) -> None:
+) -> int:
     row = db.execute(
         "INSERT INTO thesis_versions (idea_id, n, text, issuers, created_at) "
         "SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ? FROM thesis_versions WHERE idea_id = ? "
@@ -321,6 +335,19 @@ def _append_version(
         "INSERT INTO thesis_version_topics (version_id, topic_ids) VALUES (?, ?)",
         (row[0], json.dumps(idea.topic_ids)),
     )
+    return int(row[0])
+
+
+def _revision_predecessor(
+    stores: NoteStores, predecessor: object, actor: Account
+) -> _Edition | None:
+    if predecessor is None:
+        return None
+    prior = _read_edition(stores.iq, _id(predecessor))
+    if prior.note.owner_id != actor.id:
+        raise refuse(404, "not_found")
+    _require_attachment_access(stores, prior.note.idea_id)
+    return prior
 
 
 def handle_notes_create_post(
@@ -332,17 +359,17 @@ def handle_notes_create_post(
     title, text = _draft_text(payload, "title", 200), _draft_text(payload, "text", 20_000)
     issuer = _optional_text(payload.get("issuer_id"))
     snapshot = payload.get("snapshot_revision_id")
-    link = _snapshot_link(
-        stores.host,
-        _id(snapshot) if snapshot is not None else None,
-        payload.get("snapshot_html_sha256"),
-        actor.id,
-    )
     stamp = utc_text(iq_routes._now())
     with write_transaction(stores.iq):
         predecessor = payload.get("supersedes_id")
-        prior = _read_edition(stores.iq, _id(predecessor)) if predecessor is not None else None
-        issuers = _scope(prior, issuer, link, actor.id)
+        prior = _revision_predecessor(stores, predecessor, actor)
+        link = _snapshot_link(
+            stores.host,
+            _id(snapshot) if snapshot is not None else None,
+            payload.get("snapshot_html_sha256"),
+            actor.id,
+        )
+        issuers = _scope(prior, issuer, link)
         inherited_private = prior is not None and prior.note.mnpi_label == "private"
         if inherited_private or (link and link.mnpi_label == "private"):
             label = "private"
@@ -361,7 +388,11 @@ def handle_notes_create_post(
             "FROM ideas WHERE id = ?",
             (label, predecessor, link_id, digest, note_id),
         )
-        _append_version(stores.iq, thesis.idea(stores.iq, note_id), text, issuers)
+        version_id = _append_version(stores.iq, thesis.idea(stores.iq, note_id), text, issuers)
+        if prior is not None:
+            note_assembly.copy_retained_entries(
+                stores.iq, prior.note.idea_id, prior.version.text, note_id, version_id
+            )
         return 201, _read_edition(stores.iq, note_id).dto(stores.iq, actor_id=actor.id)
 
 
@@ -379,6 +410,7 @@ def handle_note_patch(
         edition = _read_edition(stores.iq, _id(note_id))
         if edition.note.owner_id != actor.id:
             raise refuse(404, "not_found")
+        _require_attachment_access(stores, note_id)
         if _id(payload.get("rev")) != edition.idea.rev:
             raise _revision_conflict(edition.idea.rev, edition.version.text)
         if edition.note.status != "draft" or edition.idea.state != "draft":
@@ -450,6 +482,7 @@ def handle_note_publish_post(
             edition = _read_edition(stores.iq, _id(note_id))
             if edition.note.owner_id != actor.id:
                 raise refuse(404, "not_found")
+            _require_attachment_access(stores, note_id)
             status = edition.note.status
             # The original revision can retry a receipt after the IQ commit.
             expected = edition.idea.rev - 1 if status == "published" else edition.idea.rev
@@ -479,6 +512,7 @@ def _project_publication(stores: NoteStores, edition: _Edition) -> bool:
     note, idea, version = edition
     # Keep the committed edition current until the host receipt is durable.
     with write_transaction(stores.iq):
+        _require_attachment_access(stores, note.idea_id)
         if notes._note(stores.iq, note.idea_id) != note:
             _LOG.info("Research Note changed before its publication projection.")
             return False
@@ -498,6 +532,7 @@ def handle_note_withdraw_post(
             edition, stores.host, actor.id
         ):
             raise refuse(404, "not_found")
+        _require_attachment_access(stores, note_id)
         if _id(payload.get("rev")) != edition.idea.rev or edition.note.status != "published":
             raise refuse(409, "revision_conflict")
         notes._set_status(stores.iq, note_id, "withdrawn", utc_text(iq_routes._now()))
@@ -644,6 +679,29 @@ def _keep_readers(
 _KEEP_DRAFT_FIELDS = {"title", "issuer_id", "mnpi_label"}
 
 
+def _keep_arguments(
+    payload: Mapping[str, object], target_note_id: int | None
+) -> note_assembly.KeepAnswer:
+    expected, body = payload.get("expected_rev"), payload.get("body", payload.get("text"))
+    mid, rid, version = (
+        payload.get("source_message_id"),
+        payload.get("source_result_id"),
+        payload.get("source_result_version"),
+    )
+    return note_assembly.KeepAnswer(
+        _assembly_text(payload.get("source_session_id")),
+        _id(mid) if mid is not None else None,
+        target_note_id,
+        _id(expected) if expected is not None else None,
+        _assembly_text(body) if body is not None else None,
+        title=_assembly_text(payload.get("title", "Research note")),
+        issuer_id=_optional_text(payload.get("issuer_id")),
+        mnpi_label=_assembly_label(payload),
+        source_result_id=_assembly_text(rid) if rid is not None else None,
+        source_result_version=_id(version) if version is not None else None,
+    )
+
+
 def handle_notes_keep_post(
     actor: Account,
     stores: NoteStores,
@@ -655,6 +713,8 @@ def handle_notes_keep_post(
         "operation_id",
         "source_session_id",
         "source_message_id",
+        "source_result_id",
+        "source_result_version",
         "target_note_id",
         "expected_rev",
         "body",
@@ -668,30 +728,17 @@ def handle_notes_keep_post(
         if target_note_id is not None and target_note_id != supplied_id:
             raise note_assembly.InvalidRequest
         target_note_id = supplied_id
-    if target_note_id is not None:
-        target = notes._note(stores.iq, target_note_id)
-        if target is None or target.owner_id != actor.id:
-            raise note_assembly.NotFound
-        if payload.keys() & _KEEP_DRAFT_FIELDS:
-            raise note_assembly.InvalidRequest
+    if target_note_id is not None and payload.keys() & _KEEP_DRAFT_FIELDS:
+        raise note_assembly.InvalidRequest
     if "body" in payload and "text" in payload:
         raise note_assembly.InvalidRequest
-    expected, body = payload.get("expected_rev"), payload.get("body", payload.get("text"))
-    request = note_assembly.KeepAnswer(
-        _assembly_text(payload.get("source_session_id")),
-        _id(payload.get("source_message_id")),
-        target_note_id,
-        _id(expected) if expected is not None else None,
-        _assembly_text(body) if body is not None else None,
-        title=_assembly_text(payload.get("title", "Research note")),
-        issuer_id=_optional_text(payload.get("issuer_id")),
-        mnpi_label=_assembly_label(payload),
-    )
-    outside = (deps.accounts, deps.layout.root)
-    policy = note_assembly.AccessPolicy(
+    request = _keep_arguments(payload, target_note_id)
+    policy = replace(
+        stores.attachments,
         admitted_runs=lambda: iq_routes._library(deps.layout).runs,
-        authority_outside=outside,
+        authority_outside=(deps.accounts, deps.layout.root),
         target_readers_can_read=partial(_keep_readers, stores),
+        require_authority=True,
     )
     replayed, receipt = note_assembly.keep_answer(
         stores.iq, stores.host, _assembly_operation(actor, payload), request, policy=policy
@@ -715,8 +762,9 @@ def _assembly_route(
     if not isinstance(routes.iq, iq_routes.Deps):
         raise refuse(409, "iq_unavailable")
     try:
-        read_authority(outside=(routes.iq.accounts, routes.iq.layout.root))
         payload = _payload(handler)
+        if path == _BOUND or not payload:
+            read_authority(outside=(routes.iq.accounts, routes.iq.layout.root))
         if path == _BOUND:
             if not isinstance(routes.iq_chat, iq_chat.Deps):
                 raise refuse(409, "iq_unavailable")
@@ -783,6 +831,18 @@ def _unconfigured_notes_reply(
     return refuse(503, "notes_unavailable")
 
 
+def _note_stores(
+    iq: sqlite3.Connection, host: sqlite3.Connection, routes: _AppRoutes, actor_id: int
+) -> NoteStores:
+    deps = routes.iq_chat
+    access = (
+        partial(iq_chat_v2.comparison_access, deps, actor_id)
+        if isinstance(deps, iq_chat.Deps)
+        else None
+    )
+    return NoteStores(iq, host, note_assembly.AccessPolicy(comparison_access=access))
+
+
 def _note_request(
     handler: _SignalReplies,
     url: SplitResult,
@@ -822,7 +882,7 @@ def _note_request(
         ):
             if ro:
                 iq.execute("BEGIN")
-            stores = NoteStores(iq, db)
+            stores = _note_stores(iq, db, routes, actor.id)
             if assembly:
                 raise Reply(*_assembly_route(handler, url.path, stores, routes, note_path))
             raise Reply(*_notes_route(handler, url, stores, note_path, policy=policy))
