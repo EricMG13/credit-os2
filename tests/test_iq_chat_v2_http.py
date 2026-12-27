@@ -91,7 +91,13 @@ def _chk_catalog(c: Case, wl_id: str, sa: str, mp: pytest.MonkeyPatch) -> None:
     i0, i1 = tp["issuers"][0], tp["issuers"][-1]
     assert (i0["hasRun"], i0["asOf"], i1["asOf"]) == (True, "2025-09-30", None)
     assert (i1["name"], i1["badge"], i1["hasRun"]) == ("Example NR", "No run", False)
-    wl_e = {"key": f"watchlist:{wl_id}", "name": "Core", "kind": "issuers", "count": 1}
+    wl_e = {
+        "key": f"watchlist:{wl_id}",
+        "name": "Core",
+        "kind": "issuers",
+        "count": 1,
+        "memberKeys": [P],
+    }
     assert tp["watchlists"][0] == wl_e
     assert next(x for x in tp["issuers"] if x["key"] == Q)["ticker"] == "EXQ"
     assert tp["sectors"] == {"status": "unavailable", "items": []} == tp["industries"]
@@ -105,8 +111,8 @@ def _chk_catalog(c: Case, wl_id: str, sa: str, mp: pytest.MonkeyPatch) -> None:
     with mp.context() as m:
         m.setattr(iq_topics, "members", lambda *_a: mem_r)
         tp2 = _j(c, "GET /topics")
-        s_it = [{"key": "sector:Software", "name": "Software", "count": 1}]
-        i_it = [{"key": "industry:Tech", "name": "Tech", "count": 2}]
+        s_it = [{"key": "sector:Software", "name": "Software", "count": 1, "memberKeys": [P]}]
+        i_it = [{"key": "industry:Tech", "name": "Tech", "count": 2, "memberKeys": [P, Q]}]
         assert tp2["sectors"] == {"status": "ready", "items": s_it}
         assert tp2["industries"] == {"status": "ready", "items": i_it}
         pl = {"skills": ["earnings-refresh"], "topics": [*by_t], "mode": "auto"}

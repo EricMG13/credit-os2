@@ -156,7 +156,15 @@ function failureFor(status: number, body: unknown): IqApiError {
   };
   if (status === 402 && typeof reply.cause === "string") failure.cause = reply.cause;
   if (status === 409) {
-    if (typeof reply.reason === "string") failure.reason = reply.reason;
+    if (
+      (error === "iq_unavailable" ||
+        error === "web_search_locked" ||
+        error === "web_search_unavailable" ||
+        error === "settings_unreadable") &&
+      typeof reply.reason === "string"
+    ) {
+      failure.reason = reply.reason;
+    }
     if (typeof reply.allowInternalOnly === "boolean")
       failure.allowInternalOnly = reply.allowInternalOnly;
     if (typeof reply.defaultAction === "string") failure.defaultAction = reply.defaultAction;
