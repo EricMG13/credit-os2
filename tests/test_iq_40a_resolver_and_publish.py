@@ -15,6 +15,7 @@ from test_iq_40a_publication_authority import _ACTIVATION, _create, _host, confi
 
 from deploy_workflow.accounts import entitlements, sessions, store
 from deploy_workflow.credit_os import library_store
+from deploy_workflow.handoff_contract import SignalAuthorityRevoked
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
     claims,
@@ -23,15 +24,19 @@ from deploy_workflow.iq import (
     notes,
     publication_authority,
     publication_service,
+    release,
     theme_claims,
     theme_evidence,
     typed_results,
 )
 from deploy_workflow.iq import store as iq_store
+from deploy_workflow.owners import cpos_history
+from deploy_workflow.storage_core import fact_publisher
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
 from proof import iq_seed
-from react_frontend import library
+from react_frontend import admission, library
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
 
@@ -42,22 +47,29 @@ _SEAL = {
     "signal_authority_schema": "signal_authority/1",
     "signal_authority": {"schema": "signal_authority/1", "signal_store_id": None, "items": []},
 }
+_DELIVERY_RECEIPT = json.dumps(_SEAL | {"files": {}}, sort_keys=True).encode()
+_DELIVERY = sha256(_DELIVERY_RECEIPT).hexdigest()
 
 
 def _library(wave, *, create=False):
     return closing(library_store.open_db(Layout(wave.root).engine / "library", create=create))
 
 
-def _seal(wave, folder, *, released=True):
+def _seal(wave, folder, *, released=True, delivery=_DELIVERY):
     run = Layout(wave.root).runs / folder
     run.mkdir(parents=True, exist_ok=True)
     manifest = json.dumps(_SEAL if released else {}, sort_keys=True).encode()
     digest = sha256(manifest).hexdigest()
     (run / f"delivery-{digest}.json").write_bytes(manifest)
+    delivery_dir = run / "deliveries" / "fixture"
+    delivery_dir.mkdir(parents=True, exist_ok=True)
+    (delivery_dir / "delivery.json").write_bytes(_DELIVERY_RECEIPT)
     receipt = json.dumps(
         {
             "kind": "cpos-markdown-delivery/1",
             "delivery_manifest_sha256": digest,
+            "delivery_sha256": delivery,
+            "delivery_id": delivery_dir.name,
         }
     ).encode()
     stamp = sha256(receipt).hexdigest()
@@ -68,8 +80,8 @@ def _seal(wave, folder, *, released=True):
 def seal_indexed_runs(wave):
     """Attach valid run seals to the synthetic comparison library's existing delivery identities."""
     with _library(wave) as db, db:
-        for (folder,) in db.execute("SELECT folder FROM runs").fetchall():
-            digest, stamp = _seal(wave, folder)
+        for folder, delivery in db.execute("SELECT folder, delivery_sha256 FROM runs"):
+            digest, stamp = _seal(wave, folder, delivery=delivery)
             db.execute(
                 "UPDATE runs SET manifest_sha256=?, completion_sha256=? WHERE folder=?",
                 (digest, stamp, folder),
@@ -88,7 +100,7 @@ def _indexed_run(wave, *, private=False, withheld=False, released=True):
         case_kind="private" if private else "public",
         publication_verified=1,
         latest=1,
-        delivery_sha256="d" * 64,
+        delivery_sha256=_DELIVERY,
         workflow_sha256=digest,
         completion_sha256=stamp,
         manifest_sha256=digest,
@@ -233,6 +245,7 @@ def test_ex_40a_05_verified_facts_and_availability(wave, tmp_path, monkeypatch, 
     if failure is None:
         assert preview["eligible"] and preview["resolverStatus"] == "ready"
         assert [row["status"] for row in preview["claims"]] == ["verified"] * 3
+        assert [row["label"] for row in preview["claims"]] == ["4.2x", "3.8x", "1.1053x"]
         published = wave.post(
             path + "/publish", request | {"preview_digest": preview["previewDigest"]}
         )
@@ -290,11 +303,15 @@ def test_ex_40a_06_private_facts_use_intended_audience(wave, monkeypatch, failur
 
 
 @pytest.mark.parametrize(
-    "state", ["published", "draft", "withdrawn", "superseded", "hash", "run", "mnpi"]
+    "state", ["published", "draft", "withdrawn", "superseded", "hash", "run", "manifest", "mnpi"]
 )
 def test_ex_40a_07_checks_linked_snapshot(wave, monkeypatch, state):
     _activate(wave, monkeypatch)
     pin = _indexed_run(wave)
+    assert pin.digest != _DELIVERY
+    if state == "manifest":
+        with _library(wave) as db, db:
+            db.execute("UPDATE runs SET manifest_sha256=?", ("e" * 64,))
     path, request = _create(wave, **_NOTE)
     html = "f" * 64
     lifecycle = state if state in ("draft", "withdrawn", "superseded") else "published"
@@ -305,7 +322,7 @@ def test_ex_40a_07_checks_linked_snapshot(wave, monkeypatch, state):
             (
                 _ISSUER,
                 pin.run_id,
-                "e" * 64 if state == "run" else pin.digest,
+                pin.digest if state == "run" else _DELIVERY,
                 wave.owner.id,
                 "private" if state == "mnpi" else "public",
                 lifecycle,
@@ -328,19 +345,19 @@ def test_ex_40a_07_checks_linked_snapshot(wave, monkeypatch, state):
         assert wave.post(path + "/publish", request, status=422) == {"error": expected}
 
 
-@pytest.mark.parametrize("variant", ["direct", "joint"])
-def test_ex_40a_08_09_immutable_renderer_projection(wave, monkeypatch, variant):
-    from test_iq_30b_keep_compare import _direct, _kept
+def _comparison_note(wave, monkeypatch, *, variant="direct", public=False):
+    from test_iq_30b_keep_compare import _direct, _kept, seal_comparison_facts
 
+    catalog = wave.root.parent / "catalog"
     runs = tuple(iq_seed._Run(f"{letter}1", f"ISS-{letter}", letter) for letter in "ABCDEF")
     monkeypatch.setitem(iq_seed._SCENARIOS, "40a-comparison", runs)
-    key = configure(wave, monkeypatch, scenario="40a-comparison")
+    key = configure(wave, monkeypatch, scenario="40a-comparison", catalog=catalog)
     with _host(wave) as db, db:
         db.execute(
             "INSERT INTO adm_settings VALUES ('iq_note_writes_enabled', 'true', NULL, ?)", (_AT,)
         )
     wave.post(_ACTIVATION, key.envelope([wave.owner.id], [wave.owner.id]))
-    seal_indexed_runs(wave)
+    seal_comparison_facts(wave, catalog)
     sid = wave.session()
     created, keep = _direct(wave, sid)
     if variant == "joint":
@@ -354,15 +371,28 @@ def test_ex_40a_08_09_immutable_renderer_projection(wave, monkeypatch, variant):
             payload = {
                 "cohortMembers": matrix["cohortMembers"],
                 "comparison": matrix,
-                "parentResults": [],
+                "answer": "The cohort median 4.35x is the benchmark.",
+                "parentResults": [
+                    {
+                        "topicKey": "id:iss-a",
+                        "stepId": "W-A",
+                        "resultId": created["resultId"],
+                        "answer": "The cohort median 4.35x was reported.",
+                    }
+                ],
                 "orderOfNames": {"entryId": 1, "text": "A, B, C, D, E, F"},
             }
             result = typed_results.ResultInput(sid, "comparison", payload, direct, step_id="W-J")
             joint = typed_results.record_result(db, result, edges=(), now=datetime.now(UTC))
         keep |= {"source_result_id": joint}
-    kept, saved = _kept(wave, keep)
+    kept, saved = _kept(wave, keep | {"mnpi_label": "public"} if public else keep)
     note = kept["note"]
-    path = f"/notes/{note['id']}"
+    return f"/notes/{note['id']}", note, saved, catalog
+
+
+@pytest.mark.parametrize("variant", ["direct", "joint"])
+def test_ex_40a_08_09_immutable_renderer_projection(wave, monkeypatch, variant):
+    path, note, saved, _ = _comparison_note(wave, monkeypatch, variant=variant)
     assert saved["variant"] == variant
     params = {"rev": note["rev"], "operation_id": "kept-comparison"}
     blocked = wave.post(path + "/publish-preview", params)
@@ -378,6 +408,14 @@ def test_ex_40a_08_09_immutable_renderer_projection(wave, monkeypatch, variant):
     expected = deepcopy(saved)
     matrix = expected["structured"]
     if variant == "joint":
+        omission = (
+            "Synthesis text omitted from eligible-rows-only publication "
+            "(cohort medians are outside v2 policy)."
+        )
+        matrix["answer"] = omission
+        matrix["parentResults"][0]["answer"] = omission
+        expected["claimBinding"]["parentResults"][0]["answer"] = omission
+        assert "cohort median 4.35x" not in json.dumps(edition)
         matrix = matrix["comparison"]
     for group in ("subjectIncluded", "peersOnly"):
         matrix[group] |= {
@@ -402,6 +440,76 @@ def test_ex_40a_08_09_immutable_renderer_projection(wave, monkeypatch, variant):
         status=201,
     )
     assert successor["entries"][0]["typed_result"] == expected
+
+
+@pytest.mark.parametrize("variant", ["direct", "joint"])
+@pytest.mark.parametrize("failure", ["value", "basis", "missing", "forecast", "private"])
+def test_kept_comparison_requires_sealed_facts(wave, monkeypatch, variant, failure):
+    path, note, saved, catalog = _comparison_note(
+        wave, monkeypatch, variant=variant, public=failure == "private"
+    )
+    request = {"rev": note["rev"], "operation_id": "comparison-check", "eligible_rows_only": True}
+    check_path = path + "/publish-preview"
+    assert wave.post(check_path, request)["eligible"]
+    if failure in ("value", "basis"):
+        payload = saved["structured"]
+        matrix = payload["comparison"] if variant == "joint" else payload
+        binding = saved["claimBinding"]
+        if failure == "value":
+            changed = {"value": "999", "display": "999x"}
+            matrix["rows"][0].update(changed)
+            binding["claims"][0].update(changed)
+        else:
+            matrix["basis"]["unit"] = "USD"
+            binding["basis"]["unit"] = "USD"
+        with wave.deps.store.write() as db:
+            db.execute(
+                "UPDATE note_entry_results SET structured_json=?, claim_binding_json=?",
+                (json.dumps(payload), json.dumps(binding)),
+            )
+    elif failure == "missing":
+        with closing(open_shared_catalog(catalog)) as db, db:
+            db.execute("DELETE FROM public_lib_facts WHERE run_folder='A1'")
+    elif failure == "forecast":
+        with _library(wave) as db, db:
+            db.execute(
+                "UPDATE runs SET run_summary_json=? WHERE folder='A1'",
+                (json.dumps({"forecastWithheld": True}),),
+            )
+    else:
+        with _library(wave) as db:
+            digest = db.execute("SELECT manifest_sha256 FROM runs WHERE folder='A1'").fetchone()[0]
+        with _host(wave) as db, db:
+            db.execute(
+                """INSERT INTO private_lib_facts (issuer_id, run_folder, run_digest, module,
+                   metric_key, period, value_exact, unit, currency, lifecycle, source_locator,
+                   updated_at) VALUES ('ISS-A', 'A1', ?, 'CP-1', 'net_leverage',
+                   'LTM 2026-09-30', '4.2', 'x', 'USD', 'published', 'A1#net_leverage', ?)""",
+                (digest, _AT),
+            )
+    reason = "mnpi_breach" if failure == "private" else "provenance_mismatch"
+    preview = wave.post(check_path, request)
+    assert not preview["eligible"]
+    assert reason in {item["code"] for item in preview["blockingReasons"]}
+    assert wave.post(path + "/publish", request, status=422) == {"error": reason}
+    assert wave.rows("SELECT status FROM pub_operations") == []
+
+
+def test_prose_patch_preserves_blocked_claims(wave, monkeypatch):
+    _activate(wave, monkeypatch)
+    path, request = _create(wave, **_NOTE)
+    claim = claims.Derived(
+        "held-median", "median", ("source",), _ISSUER, "leverage", ("FY26",), "x", "4.2"
+    )
+    _save(wave, path, (claim,))
+    preview = wave.post(path + "/publish-preview", request)
+    assert not preview["eligible"]
+    edited = wave.call("PATCH", "/iq" + path, {"rev": request["rev"], "text": "Revised prose."})
+    request |= {"rev": edited["rev"]}
+    edited_preview = wave.post(path + "/publish-preview", request)
+    assert not edited_preview["eligible"]
+    assert edited_preview["unsupportedOperations"] == preview["unsupportedOperations"]
+    assert wave.post(path + "/publish", request, status=422)["error"] == "unsupported_operation"
 
 
 @pytest.mark.parametrize("operation", ["median", "fitted_line", "scenario"])
@@ -453,6 +561,40 @@ def test_ex_40a_10_exact_replay_and_visibility(wave, monkeypatch):
     assert len(_lookup_search(wave, wave.owner.id)) == 1
     with _host(wave) as db:
         assert db.execute("SELECT COUNT(*) FROM note_publications").fetchone()[0] == 1
+
+
+def test_actorless_fact_search_returns_legacy_editions_only(wave, monkeypatch):
+    _activate(wave, monkeypatch, include_other=False)
+    path, request = _create(wave, **_NOTE)
+    edition = wave.post(path + "/publish", request)
+    files = {
+        "iq.db": wave.accounts / iq_store.FILE,
+        "host_private.db": wave.host / "host_private.db",
+        SHARED_CATALOG_FILE: wave.root / SHARED_CATALOG_FILE,
+    }
+    assert len(_lookup_search(wave, wave.owner.id)) == 1
+    assert fact_publisher.read_notes(files, "refinancing") == []
+    with wave.deps.store.write() as db:
+        db.execute("DELETE FROM pub_operations WHERE note_id=?", (edition["id"],))
+    assert [row["note_id"] for row in fact_publisher.read_notes(files, "refinancing")] == [
+        str(edition["id"])
+    ]
+
+
+def test_private_edition_reads_reject_authority_inside_account_store(wave, monkeypatch):
+    _activate(wave, monkeypatch)
+    other = _other_id(wave)
+    _deal(wave, other)
+    path, request = _create(wave, **_NOTE, mnpi_label="private")
+    wave.post(path + "/publish", request | {"intended_audience": [wave.owner.id, other]})
+    assert wave.call("GET", "/iq" + path, token=wave.other)["status"] == "published"
+    assert len(_lookup_search(wave, other)) == 1
+    inside = wave.accounts / "rights.json"
+    wave.authority.rename(inside)
+    monkeypatch.setenv(AUTHORITY_ENV, str(inside))
+    assert wave.call("GET", "/iq" + path, token=wave.other, status=404) == {"error": "not_found"}
+    with install.connect(wave.accounts / iq_store.FILE, "ro") as iq, _host(wave) as host:
+        assert notes.search(iq, host, "refinancing", actor_id=other, outside=(wave.accounts,)) == ()
 
 
 def _interrupt(wave, monkeypatch, path, request, *, window):
@@ -521,11 +663,81 @@ def test_ex_40a_12_delivery_is_withheld_after_intervention(wave, monkeypatch, ch
             == 0
         )
     assert wave.rows(
-        "SELECT status FROM pub_operations WHERE operation_id=?", request["operation_id"]
+        "SELECT status FROM pub_operations WHERE note_id=?", int(path.rsplit("/", 1)[1])
     ) == [("delivery_withheld",)]
     if change != "supersession":
         _deny_other(wave, path)
         _check_publication_readers(wave, wave.owner.id, 0)
+
+
+def test_window_a_attachment_revocation_withholds_receipt_without_content(wave, monkeypatch):
+    path, note, _, _ = _comparison_note(wave, monkeypatch)
+    request = {"rev": note["rev"], "operation_id": "window-a", "eligible_rows_only": True}
+    _interrupt(wave, monkeypatch, path, request, window="A")
+    wave.grants("ISS-D")
+    assert wave.post(path + "/publish", request | {"operation_id": "other"}, status=404) == {
+        "error": "not_found"
+    }
+    held = wave.post(path + "/publish", request)
+    assert held["publicationStatus"] == "publication_recorded_delivery_withheld"
+    assert held["replayed"]
+    assert {"title", "text", "entries", "publicationReceipt"}.isdisjoint(held)
+    assert wave.rows("SELECT status FROM pub_operations") == [("delivery_withheld",)]
+    with _host(wave) as db:
+        assert db.execute("SELECT COUNT(*) FROM note_publications").fetchone()[0] == 0
+    wave.grants()
+    assert wave.post(path + "/publish", request) == held
+
+
+@pytest.mark.parametrize("failure", ["state", "release_io", "wrapped_io", "provenance"])
+def test_window_a_operational_failures_leave_receipt_retryable(wave, monkeypatch, failure):
+    path, note, _, catalog = _comparison_note(wave, monkeypatch)
+    request = {"rev": note["rev"], "operation_id": "retryable", "eligible_rows_only": True}
+    _interrupt(wave, monkeypatch, path, request, window="A")
+
+    def unavailable(*args, **kwargs):
+        raise OSError("simulated release read interruption")
+
+    def unreadable_seal(*args, **kwargs):
+        raise SignalAuthorityRevoked("simulated unreadable seal") from OSError("unreadable")
+
+    with monkeypatch.context() as patch, closing(open_shared_catalog(catalog)) as db:
+        error = "resolver_unavailable"
+        if failure == "state":
+            patch.setattr(admission, "admitted_filter", lambda _: admission._BLOCKED_ADMISSION)
+        elif failure == "release_io":
+            patch.setattr(release, "run_sources", unavailable)
+        elif failure == "wrapped_io":
+            patch.setattr(cpos_history, "run_signal_authority", unreadable_seal)
+        else:
+            error = "provenance_mismatch"
+            with db:
+                db.execute("UPDATE public_lib_facts SET value_exact='999' WHERE run_folder='A1'")
+        assert wave.post(path + "/publish", request, status=422) == {"error": error}
+        if failure == "provenance":
+            with db:
+                db.execute("UPDATE public_lib_facts SET value_exact='4.2' WHERE run_folder='A1'")
+    assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
+    assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
+
+
+@pytest.mark.parametrize("state", ["pending", "delivered", "named"])
+def test_admin_withdrawal_requires_a_delivered_edition_and_audience(wave, monkeypatch, state):
+    _activate(wave, monkeypatch, include_other=state != "delivered")
+    path, request = _create(wave, **_NOTE)
+    if state == "pending":
+        _interrupt(wave, monkeypatch, path, request, window="A")
+    else:
+        wave.post(path + "/publish", request)
+    if state == "named":
+        withdrawn = wave.post(path + "/withdraw", {"rev": request["rev"] + 1}, token=wave.other)
+        assert withdrawn["status"] == "withdrawn"
+        return
+    for rev in (request["rev"], request["rev"] + 1):
+        assert wave.post(path + "/withdraw", {"rev": rev}, token=wave.other, status=404) == {
+            "error": "not_found"
+        }
+    assert wave.call("GET", "/iq" + path)["status"] == "published"
 
 
 def test_ex_40a_12_revocation_is_serialized_through_iq_commit(wave, monkeypatch):

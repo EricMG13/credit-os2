@@ -221,6 +221,62 @@ def _ordinary_author(wave):
     return account.id, token
 
 
+@pytest.mark.parametrize("explicit", [False, True])
+def test_unknown_intended_recipient_blocks_preview_and_commit(wave, monkeypatch, explicit):
+    key = configure(wave, monkeypatch)
+    unknown = 987654
+    audience = [wave.owner.id, unknown]
+    wave.post(_ACTIVATION, key.envelope([wave.owner.id], audience))
+    path, request = _create(wave)
+    if explicit:
+        request |= {"intended_audience": audience}
+    preview = wave.post(path + "/publish-preview", request)
+    assert preview["intendedAudience"] == audience
+    assert [row["id"] for row in preview["availableAudience"]] == [wave.owner.id]
+    assert not preview["eligible"]
+    assert preview["blockingReasons"] == [
+        {
+            "code": "unresolved_recipient",
+            "subject": "audience",
+            "message": "Every intended recipient must resolve to an identifiable account "
+            "before publication.",
+        }
+    ]
+    assert wave.post(path + "/publish", request, status=422) == {"error": "unresolved_recipient"}
+    assert not wave.rows("SELECT status FROM pub_operations")
+    selected = request | {"intended_audience": [wave.owner.id]}
+    assert wave.post(path + "/publish", selected)["publicationStatus"] == "published"
+
+
+def test_operation_ids_are_author_scoped_and_legacy_prefix_is_reserved(wave, monkeypatch):
+    key = configure(wave, monkeypatch)
+    other, token = _ordinary_author(wave)
+    wave.post(_ACTIVATION, key.envelope([wave.owner.id, other], [wave.owner.id, other]))
+    path, request = _create(wave)
+    reserved = request | {"operation_id": "legacy:reserved"}
+    for action in ("/publish-preview", "/publish"):
+        assert wave.post(path + action, reserved, status=400) == {"error": "invalid_request"}
+    draft = wave.post(
+        "/notes", {"title": "Other", "text": "Different draft."}, token=token, status=201
+    )
+    publications = (
+        wave.post(path + "/publish", request),
+        wave.post(f"/notes/{draft['id']}/publish", request | {"rev": draft["rev"]}, token=token),
+    )
+    assert [row["replayed"] for row in publications] == [False, False]
+    assert [row["publicationReceipt"]["trace"]["operationId"] for row in publications] == [
+        request["operation_id"]
+    ] * 2
+    assert len(wave.rows("SELECT DISTINCT operation_id FROM pub_operations")) == 2
+    # An edition recorded before namespacing still accepts the same request.
+    with wave.deps.store.write() as db:
+        db.execute(
+            "UPDATE pub_operations SET operation_id=? WHERE actor_id=?",
+            (request["operation_id"], wave.owner.id),
+        )
+    assert wave.post(path + "/publish", request) == publications[0] | {"replayed": True}
+
+
 @pytest.mark.parametrize(
     "changes",
     [

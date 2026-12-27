@@ -10,16 +10,25 @@ import pytest
 import test_iq_chat_http_wiring
 from test_iq_10d_http_and_10c_return import _answer, _enable, _grant, _host
 from test_iq_20c_events_http import _continue, _set_authority
-from test_iq_30a_cohort_compare import FX6_FORBIDDEN_TOKENS, MEMBERS, UNAVAILABLE, _body, _cohort
+from test_iq_30a_cohort_compare import (
+    FX6_FORBIDDEN_TOKENS,
+    MEMBERS,
+    PERIOD,
+    UNAVAILABLE,
+    VALUES,
+    _body,
+    _cohort,
+)
 from test_iq_30a_k14_cohort_step import ORDER, _deps, _order, _parent_requests, _started
-from test_iq_40a_publication_authority import activate_wave
-from test_iq_40a_resolver_and_publish import seal_indexed_runs
+from test_iq_40a_publication_authority import _ACTIVATION, configure
+from test_iq_40a_resolver_and_publish import _AT, _library, seal_indexed_runs
 from test_iq_chat_v2_http import _j, _poll
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, typed_results
 from deploy_workflow.storage_core.host_private import open_host_private
+from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
 from proof import iq_seed
 from react_frontend import iq, iq_chat_v2
 
@@ -35,8 +44,17 @@ def compare_wave(wave, monkeypatch):
     return wave
 
 
+def _sealed_comparison_body():
+    body = _body()
+    for observation in body["observations"]:
+        observation["source_ref"] = f"{observation['issuer_name']}1#net_leverage"
+    return body
+
+
 def _direct(wave, sid, *, body=None):
-    created = wave.post(f"/sessions/{sid}/compare", _body() if body is None else body, status=201)
+    created = wave.post(
+        f"/sessions/{sid}/compare", _sealed_comparison_body() if body is None else body, status=201
+    )
     return created, {
         "source_session_id": sid,
         "source_result_id": created["resultId"],
@@ -116,9 +134,37 @@ def test_direct_keep_prose_omits_result_audit_pins(compare_wave, metric, label):
     assert saved["claimBinding"]["resultVersion"] == version == 1
 
 
-def _activate_comparison_publication(wave, monkeypatch):
-    activate_wave(wave, monkeypatch)
+def seal_comparison_facts(wave, catalog, *, subject_basis=("net_leverage", PERIOD)):
     seal_indexed_runs(wave)
+    with _library(wave) as library, closing(open_shared_catalog(catalog)) as db, db:
+        digests = dict(library.execute("SELECT folder, manifest_sha256 FROM runs"))
+        db.executemany(
+            """INSERT INTO public_lib_facts (issuer_id, run_folder, run_digest, module,
+               metric_key, period, value_exact, unit, currency, lifecycle, source_locator,
+               updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'x', ?, 'published', ?, ?)""",
+            (
+                (
+                    f"ISS-{letter}",
+                    f"{letter}1",
+                    digests[f"{letter}1"],
+                    "CP-2G" if letter == "A" else "CP-1",
+                    *(subject_basis if letter == "A" else ("net_leverage", PERIOD)),
+                    value,
+                    "EUR" if letter == "C" else "USD",
+                    f"{letter}1#net_leverage",
+                    _AT,
+                )
+                for letter, value in zip("ABCDEF", VALUES, strict=True)
+                if value is not None
+            ),
+        )
+
+
+def _activate_comparison_publication(wave, monkeypatch, *, subject_basis=("net_leverage", PERIOD)):
+    catalog = wave.root.parent / "catalog"
+    key = configure(wave, monkeypatch, catalog=catalog)
+    wave.post(_ACTIVATION, key.envelope([wave.owner.id], [wave.owner.id]))
+    seal_comparison_facts(wave, catalog, subject_basis=subject_basis)
 
 
 def _publish_eligible(wave, path, rev, *, expect_median=True):
@@ -147,8 +193,10 @@ def _eligible_attachment(saved):
     }
 
 
-def _publish_and_revise(wave, note, monkeypatch, *, expect_median=True):
-    _activate_comparison_publication(wave, monkeypatch)
+def _publish_and_revise(
+    wave, note, monkeypatch, *, expect_median=True, subject_basis=("net_leverage", PERIOD)
+):
+    _activate_comparison_publication(wave, monkeypatch, subject_basis=subject_basis)
     path = f"/iq/notes/{note['id']}"
     published = _publish_eligible(wave, path, note["rev"], expect_median=expect_median)
     successor = wave.post(
@@ -160,7 +208,7 @@ def _publish_and_revise(wave, note, monkeypatch, *, expect_median=True):
 
 
 def _without_subject():
-    body = _body()
+    body = _sealed_comparison_body()
     body["target"]["subject_issuer_id"] = MEMBERS[1]
     del body["target"]["expected_instruments"][MEMBERS[0]]
     body["observations"] = [row for row in body["observations"] if row["issuer_id"] != MEMBERS[0]]
@@ -261,8 +309,11 @@ def test_generated_comparison_text_can_be_saved_and_revised(
     compare_wave, monkeypatch, metric, period, summary
 ):
     wave = compare_wave
-    body = _body()
+    body = _sealed_comparison_body()
     body["target"].update(metric=metric, period=period)
+    for observation in body["observations"]:
+        if observation["issuer_id"] == body["target"]["subject_issuer_id"]:
+            observation.update(metric=metric, period=period)
     created, request = _direct(wave, wave.session(), body=body)
     receipt, saved = _kept(wave, request)
     note = receipt["note"]
@@ -271,7 +322,9 @@ def test_generated_comparison_text_can_be_saved_and_revised(
     assert created["resultId"] not in note["text"] and "\t" not in note["text"]
     text = summary + "\n\nAnalyst context."
     edited = wave.call("PATCH", f"/iq/notes/{note['id']}", {"rev": note["rev"], "text": text})
-    published, successor = _publish_and_revise(wave, edited, monkeypatch, expect_median=False)
+    published, successor = _publish_and_revise(
+        wave, edited, monkeypatch, expect_median=False, subject_basis=(metric, period)
+    )
     assert published["text"] == successor["text"] == text
     assert successor["entries"][0]["typed_result"] == saved
 
