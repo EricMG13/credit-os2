@@ -151,6 +151,7 @@ const WORK_OBJECTS = [
   ["activity", "Tasks", "aria-pressed:bg-pastel-amber-fill"],
 ] as const;
 const NOTES_URL = "/connected/iq/notes?optional=1";
+const TRANSCRIPT_BOTTOM_TOLERANCE = 4;
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type CreatedSession = Awaited<ReturnType<typeof createSession>>;
 type SearchOptions = { cosEnabled: boolean; webEnabled?: boolean; retainHistory?: boolean };
@@ -1458,7 +1459,7 @@ export function IqChat({
       hasUncheckedProseByMessage: Object.fromEntries(unchecked),
     };
   }, [renderedMessages]);
-  const scrollTarget = useMemo(
+  const scrollContent = useMemo(
     () => ({
       transcriptSessionId,
       messageCount,
@@ -1469,22 +1470,41 @@ export function IqChat({
     }),
     [transcriptSessionId, messageCount, notice, pendingPrivate, wf.priv, canContinue],
   );
-  const lastScroll = useRef<typeof scrollTarget | null>(null);
+  const grillAnswerCount = grillAnswers.size;
+  const grillCatalogReady = issuerNames !== undefined;
+  const scrollTarget = useMemo(
+    () => ({ scrollContent, grillAnswerCount, grillCatalogReady }),
+    [scrollContent, grillAnswerCount, grillCatalogReady],
+  );
+  const lastScroll = useRef<{
+    target: typeof scrollTarget;
+    bottom: number;
+    awayFromBottom: boolean;
+  } | null>(null);
   useLayoutEffect(() => {
     const el = transcriptRef.current;
+    const { scrollContent } = scrollTarget;
     const hasContent =
-      scrollTarget.messageCount ||
-      scrollTarget.notice ||
-      scrollTarget.pendingPrivate ||
-      scrollTarget.privateAction ||
-      scrollTarget.canContinue;
-    if (!el || !hasContent || !transcriptVisible || lastScroll.current === scrollTarget) return;
+      scrollContent.messageCount ||
+      scrollContent.notice ||
+      scrollContent.pendingPrivate ||
+      scrollContent.privateAction ||
+      scrollContent.canContinue;
+    const previous = lastScroll.current;
+    if (!el || !hasContent || !transcriptVisible || previous?.target === scrollTarget) return;
     const firstScroll =
-      lastScroll.current?.transcriptSessionId !== scrollTarget.transcriptSessionId;
-    lastScroll.current = scrollTarget;
-    if (firstScroll || prefersReduced || typeof el.scrollTo !== "function")
-      el.scrollTop = el.scrollHeight;
-    else el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      previous?.target.scrollContent.transcriptSessionId !== scrollContent.transcriptSessionId;
+    const metadataOnly = previous?.target.scrollContent === scrollContent;
+    const height = el.scrollHeight;
+    // The new details already contribute to scrollHeight, so compare with the prior bottom.
+    const awayFromBottom =
+      metadataOnly &&
+      (previous.awayFromBottom || el.scrollTop < previous.bottom - TRANSCRIPT_BOTTOM_TOLERANCE);
+    lastScroll.current = { target: scrollTarget, bottom: height - el.clientHeight, awayFromBottom };
+    if (awayFromBottom) return;
+    if (firstScroll || metadataOnly || prefersReduced || typeof el.scrollTo !== "function")
+      el.scrollTop = height;
+    else el.scrollTo({ top: height, behavior: "smooth" });
   }, [scrollTarget, transcriptVisible, prefersReduced]);
 
   const handleDelta = useCallback((seq: number, messageId: number, body: string) => {
@@ -3528,7 +3548,17 @@ export function IqChat({
         inert={inspectorDrawerOpen || Boolean(workspace && !wideRail && sidebarOpen)}
       >
         {header}
-        <div ref={transcriptRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
+        <div
+          ref={transcriptRef}
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4"
+          onScroll={({ currentTarget: el }) => {
+            const previous = lastScroll.current;
+            if (!previous || !transcriptVisible) return;
+            // Native scroll anchoring can move scrollTop when Grill details are inserted.
+            previous.bottom = el.scrollHeight - el.clientHeight;
+            previous.awayFromBottom = el.scrollTop < previous.bottom - TRANSCRIPT_BOTTOM_TOLERANCE;
+          }}
+        >
           {transcript}
           {privateActions}
         </div>

@@ -953,3 +953,81 @@ it("Opus #6 scrolls a newly loaded transcript and preserves position on return f
   await screen.findByText(nextId);
   expect((await scrollPort()).scrollTop).toBe(900);
 });
+
+it.each([
+  { position: "at the bottom", before: 400, after: 720, anchored: false },
+  { position: "scrolled up", before: 120, after: 120, anchored: false },
+  {
+    position: "scrolled up with browser scroll anchoring",
+    before: 120,
+    after: 440,
+    anchored: true,
+  },
+])(
+  "P2-W4-EVAL-M1 preserves the transcript position $position when Grill details arrive",
+  async ({ before, after, anchored }) => {
+    compactViewport();
+    const answer = "Alder Foods FY2025 cash conversion improved.";
+    const chain = chainAt(1, "stopped", 2);
+    const chainReply = H.makeDeferred();
+    const session = H.makeSession({
+      messages: [
+        H.makeMessage({
+          body: answer,
+          isChainStep: true,
+          typedResult: {
+            ...stale,
+            kind: "step_output",
+            reviewState: "current",
+            chainId: chain.id,
+            stepId: "step-0",
+            payload: { dimensions: { period: "FY2025" } },
+          },
+        }),
+      ],
+    });
+    H.mockFetch((input) => {
+      const path = H.urlOf(input);
+      if (path === base) return H.jsonReply(session);
+      if (path === chainsPath) return chainReply.promise;
+      return H.pendingResponse();
+    });
+    const scrollHeight = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(400);
+    render(<IqChat sessionId={H.TEST_SID} />);
+    const messages = await screen.findByRole("list", { name: "Messages" });
+    const transcript = requireElement(messages.closest(".overflow-y-auto"));
+    const scrollTo = vi.fn();
+    Object.defineProperty(transcript, "scrollTo", { value: scrollTo });
+    expect(within(messages).getByText(answer)).toBeVisible();
+    expect(within(messages).queryByText("Grill step answer")).toBeNull();
+    expect(transcript.scrollTop).toBe(400);
+    if (before !== 400) {
+      transcript.scrollTop = before;
+      fireEvent.scroll(transcript);
+    }
+
+    let adjustScrollAnchor = anchored;
+    scrollHeight.mockImplementation(function (this: Element) {
+      if (this !== transcript || !this.textContent.includes("Grill step answer")) return 400;
+      if (adjustScrollAnchor) {
+        adjustScrollAnchor = false;
+        this.scrollTop += 320;
+      }
+      return 720;
+    });
+    chainReply.resolve(H.jsonReply({ chains: [chain] }));
+    expect(await within(messages).findByText("Grill step answer")).toBeVisible();
+    expect(transcript.scrollHeight).toBe(720);
+    expect(transcript.scrollTop).toBe(after);
+
+    transcript.scrollTop = 120;
+    fireEvent.scroll(transcript);
+    fireEvent.click(screen.getByRole("tab", { name: "Note" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Ask" }));
+    expect(
+      within(await screen.findByRole("list", { name: "Messages" })).getByText(answer),
+    ).toBeVisible();
+    expect(transcript.scrollTop).toBe(120);
+    expect(scrollTo).not.toHaveBeenCalled();
+  },
+);
