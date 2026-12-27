@@ -79,9 +79,13 @@ def _op(operation_id):
     return Operation(AUTHOR, operation_id, NOW)
 
 
-def _answer(db, *, issuer=None, run=None):
+def _answer(db, *, issuer=None, run=None, session_id=None):
     with write_transaction(db):
-        session = chat.new_session(db, AUTHOR, holds.DEFAULT_MODEL, context_bytes=0, now=NOW)
+        session = (
+            chat.session(db, session_id)
+            if session_id is not None
+            else chat.new_session(db, AUTHOR, holds.DEFAULT_MODEL, context_bytes=0, now=NOW)
+        )
         pins = (chat.Pin("id:" + issuer, run, "a" * 64, "private"),) if issuer else ()
         _, answer = chat.add_turn(
             db, session, text="Assess liquidity", pins=pins, raise_private=bool(pins), now=NOW
@@ -211,6 +215,29 @@ def test_append_sticks_to_target_then_refuses_a_stale_revision(stores):
     with pytest.raises(RevisionConflict) as exc:
         keep_answer(db, host, _op("stale"), request)
     assert (exc.value.current_rev, exc.value.current_text) == (2, BODY)
+    assert install.table_digests(db) == before
+
+
+def test_unpinned_private_keep_checks_bound_draft_scope_without_partial_writes(stores):
+    db, host, _ = stores
+    unscoped = _slot(db, "Unscoped-bound-draft", issuer=None)
+    scoped = _slot(db, "Issuer-scoped-bound-draft", issuer="a")
+
+    own_answer = _answer(db, session_id=unscoped["session_id"])
+    own_keep = replace(own_answer, note_id=unscoped["id"], expected_rev=1)
+    _, receipt = keep_answer(db, host, _op("OP-UNSCOPED-BOUND"), own_keep)
+    [entry] = read_entries(db, unscoped["id"])
+    assert receipt["note"]["rev"] == 2
+    assert (entry["source_label"], entry["source_message_id"]) == (
+        "private",
+        own_answer.source_message_id,
+    )
+
+    scoped_answer = _answer(db, session_id=scoped["session_id"])
+    scoped_keep = replace(scoped_answer, note_id=scoped["id"], expected_rev=1)
+    before = install.table_digests(db)
+    with pytest.raises(AudienceRestriction):
+        keep_answer(db, host, _op("OP-SCOPED-BOUND"), scoped_keep)
     assert install.table_digests(db) == before
 
 

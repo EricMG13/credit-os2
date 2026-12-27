@@ -323,6 +323,7 @@ def _grant(wave, issuer, actor=None):
 
 
 def _answer(wave, run=None, *, actor_id=None, sid=None, body=_BODY):
+    before = wave.rows("SELECT COUNT(*) FROM research_notes")
     pins = ()
     if run:
         ref = next(ref for ref in iq._library(Layout(wave.root)).runs if ref.folder == run)
@@ -349,7 +350,7 @@ def _answer(wave, run=None, *, actor_id=None, sid=None, body=_BODY):
         )
         # Retained answer fixture. The HTTP server, stores and access checks are real.
         db.execute("UPDATE messages SET state='complete', body=? WHERE id=?", (body, answer.id))
-    assert wave.rows("SELECT COUNT(*) FROM research_notes") == [(0,)]
+    assert wave.rows("SELECT COUNT(*) FROM research_notes") == before
     return {"source_session_id": session.id, "source_message_id": answer.id}
 
 
@@ -459,6 +460,72 @@ def test_append_targets_original_draft_and_rejects_stale_revision(wave):
     assert wave.call("GET", "/iq" + path)["text"] == "Live revision 5"
     assert wave.call("GET", f"/iq/notes/{other['id']}") == other
     assert wave.rows("SELECT operation_id FROM note_operations") == [("OP-APPEND",)]
+
+
+def test_public_answer_keeps_into_an_issuer_scoped_private_draft(wave):
+    _start_notes(wave)
+    _enable(wave)
+    source = _answer(wave)
+    draft = wave.post("/notes", _DRAFT | {"mnpi_label": "private"}, status=201)
+    path = f"/notes/{draft['id']}"
+    keep = source | {"operation_id": "OP-PUBLIC-APPEND", "expected_rev": 1}
+
+    kept = wave.post(path + "/keep", keep, status=200)["note"]
+    assert (kept["id"], kept["rev"]) == (draft["id"], 2)
+    assert (kept["issuer_id"], kept["mnpi_label"]) == ("a", "private")
+    assert kept["text"] == f"Original\n\n{_BODY}"
+    [entry] = kept["entries"]
+    assert (entry["source_label"], entry["body"]) == ("public", _BODY)
+    assert {key: entry[key] for key in source} == source
+    assert wave.call("GET", "/iq" + path) == kept
+
+
+def test_unpinned_bound_answer_keeps_only_into_its_own_unscoped_draft(wave):
+    _start_notes(wave)
+    _enable(wave)
+    bound = wave.post("/notes/bound", {"operation_id": "OP-BOUND"}, status=201)["note"]
+    assert (bound["issuer_id"], bound["mnpi_label"]) == (None, "private")
+    source = _answer(wave, sid=bound["session_id"])
+    scoped = wave.post("/notes", _DRAFT | {"mnpi_label": "private"}, status=201)
+    keep = source | {"operation_id": "OP-OWN-BOUND", "expected_rev": 1}
+
+    kept = wave.post(f"/notes/{bound['id']}/keep", keep, status=200)["note"]
+    assert (kept["id"], kept["rev"], kept["session_id"]) == (bound["id"], 2, bound["session_id"])
+    assert (kept["issuer_id"], kept["mnpi_label"]) == (None, "private")
+    [entry] = kept["entries"]
+    assert (entry["source_label"], entry["body"]) == ("private", _BODY)
+    assert {key: entry[key] for key in source} == source
+
+    path = f"/notes/{scoped['id']}"
+    refused = keep | {"operation_id": "OP-OTHER-BOUND"}
+    assert wave.post(path + "/keep", refused, status=422) == {"error": "audience_restriction"}
+    assert wave.call("GET", "/iq" + path) == scoped
+    assert wave.rows("SELECT note_id FROM note_entries") == [(bound["id"],)]
+    assert wave.rows("SELECT note_id FROM note_operations WHERE kind='keep_append'") == [
+        (bound["id"],)
+    ]
+
+
+def test_unpinned_bound_answer_cannot_keep_into_its_own_issuer_scoped_draft(wave):
+    _start_notes(wave)
+    _enable(wave)
+    bound = wave.post(
+        "/notes/bound",
+        {"operation_id": "OP-BOUND", "issuer_id": "a"},
+        status=201,
+    )["note"]
+    assert (bound["issuer_id"], bound["mnpi_label"]) == ("a", "private")
+    sid = bound["session_id"]
+    source = _answer(wave, sid=sid)
+    assert wave.rows("SELECT label FROM sessions WHERE id=?", sid) == [("private",)]
+    assert wave.rows("SELECT DISTINCT pins FROM messages WHERE session_id=?", sid) == [("[]",)]
+    path = f"/notes/{bound['id']}"
+    keep = source | {"operation_id": "OP-SCOPED-BOUND", "expected_rev": 1}
+
+    assert wave.post(path + "/keep", keep, status=422) == {"error": "audience_restriction"}
+    assert wave.call("GET", "/iq" + path) == bound
+    assert wave.rows("SELECT note_id FROM note_entries") == []
+    assert wave.rows("SELECT operation_id FROM note_operations") == [("OP-BOUND",)]
 
 
 @pytest.mark.parametrize("label", ["public", "private"])
@@ -581,21 +648,60 @@ def test_keep_legacy_private_pin_still_uses_issuer_entitlement(private_note_wave
     assert result["note"]["issuer_id"] == "a"
 
 
-def test_private_append_checks_destination_readers_against_authority(private_note_wave):
+@pytest.fixture
+def revoked_private_note_reader(private_note_wave):
     wave = private_note_wave
-    reader, _ = _actor(wave, "reader")
+    reader, token = _actor(wave, "reader")
     _grant(wave, "a", reader.id)
     _grant(wave, "a")
+    original = wave.authority.read_text()
+    revoked = json.loads(original) | {"revoked_grants": [{"actor_id": reader.id, "issuer_id": "a"}]}
+    wave.authority.write_text(json.dumps(revoked))
+    with _host(wave) as db:
+        assert entitlements.get_entitlement_for_issuer(db, "a", reader.id) is not None
+        assert entitlements.get_entitlement_for_issuer(db, "a", wave.owner.id) is not None
+    return wave, token, original
+
+
+def test_private_keep_new_checks_destination_readers_against_authority(revoked_private_note_reader):
+    wave, token, original = revoked_private_note_reader
+    keep = _answer(wave, "RUN-AP") | {"operation_id": "OP-NEW-READERS"}
+    denied = wave.post("/notes/keep", keep, status=422)
+    assert denied == {"error": "audience_restriction"}
+    assert wave.rows("SELECT idea_id FROM research_notes") == []
+    assert wave.rows("SELECT note_id FROM note_operations") == []
+    assert wave.rows("SELECT note_id FROM note_entries") == []
+    assert wave.call("GET", "/iq/notes") == {"notes": []}
+
+    wave.authority.write_text(original)
+    note = wave.post("/notes/keep", keep, status=201)["note"]
+    assert (note["status"], note["issuer_id"], note["mnpi_label"]) == ("draft", "a", "private")
+    [entry] = note["entries"]
+    assert (entry["source_label"], entry["body"]) == ("private", _BODY)
+    path = f"/iq/notes/{note['id']}"
+    assert wave.call("GET", path) == note
+    assert wave.call("GET", path, status=404, token=token) == _MISSING
+    assert wave.call("GET", "/iq/notes", token=token) == {"notes": []}
+
+
+def test_private_append_checks_destination_readers_against_authority(revoked_private_note_reader):
+    wave, token, original = revoked_private_note_reader
     source = _answer(wave, "RUN-AP")
-    authority = json.loads(wave.authority.read_text())
-    authority["revoked_grants"] = [{"actor_id": reader.id, "issuer_id": "a"}]
-    wave.authority.write_text(json.dumps(authority))
     draft = wave.post("/notes", _DRAFT | {"mnpi_label": "private"}, status=201)
     path = f"/iq/notes/{draft['id']}"
     keep = source | {"operation_id": "OP-READERS", "expected_rev": 1}
     assert wave.call("POST", path + "/keep", keep, status=422) == {"error": "audience_restriction"}
     assert wave.call("GET", path) == draft
     assert wave.rows("SELECT COUNT(*) FROM note_operations") == [(0,)]
+    assert wave.rows("SELECT note_id FROM note_entries") == []
+
+    wave.authority.write_text(original)
+    kept = wave.call("POST", path + "/keep", keep, status=200)["note"]
+    assert (kept["id"], kept["rev"], kept["mnpi_label"]) == (draft["id"], 2, "private")
+    [entry] = kept["entries"]
+    assert (entry["source_label"], entry["body"]) == ("private", _BODY)
+    assert wave.call("GET", path) == kept
+    assert wave.call("GET", path, status=404, token=token) == _MISSING
 
 
 def test_m1_replay_after_revocation(private_note_wave):
