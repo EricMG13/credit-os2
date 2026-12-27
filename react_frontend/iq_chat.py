@@ -30,6 +30,7 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
     chat,
+    event_serializer,
     file_classifier,
     files,
     forks,
@@ -414,7 +415,10 @@ def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
 
 
 def _message_reply(
-    message: chat.Message, metadata: tuple[list[str], bool, str | None] | None = None
+    message: chat.Message,
+    metadata: tuple[list[str], bool, str | None] | None = None,
+    *,
+    view: event_serializer.SessionEntitlementView | None = None,
 ) -> dict[str, object]:
     if message.cause == chat.REFUSED_CAUSE:
         return {"id": message.id, "state": "refused", "message": chat.REFUSAL_MESSAGE}
@@ -438,6 +442,11 @@ def _message_reply(
     }
     if metadata is not None and message.role == "assistant":
         reply["skillIds"], reply["isChainStep"], reply["skillTopicId"] = metadata
+    if view is not None:
+        if message.id in view.withheld_message_ids:
+            reply.update(body="Unavailable", cites=[], pins=[], flags=[], skillTopicId=None)
+        if (projected := view.by_message_id.get(message.id)) is not None:
+            reply["typedResult"] = projected
     return reply
 
 
@@ -518,6 +527,11 @@ def _session_reply(
     reader: int | None = None,
 ) -> dict[str, object]:
     owner = reader is None
+    view = event_serializer.session_entitlement_view(
+        db,
+        s.id,
+        entitled_issuers=_result_entitlements(db, deps, s.owner_id if reader is None else reader),
+    )
     budget = deps.spend.state(db, s.owner_id, now=now)
     metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
     pins = frozenset(deps.runner.readable_pins(db, s, actor=reader))
@@ -542,6 +556,7 @@ def _session_reply(
                     cites=tuple(c for c in m.cites if c.run is None or c.run in folders),
                 ),
                 metadata.get(m.id) or (([], False, None) if owner else None),
+                view=view,
             )
             | ({"retainedHistoryScope": True} if m.id in retained else {})
             for m in messages
@@ -555,6 +570,19 @@ def _session_reply(
     }
     if retained:
         payload["retainedHistoryScope"] = True
+    if view.pending_results:
+        payload["pendingResults"] = view.pending_results
+    if owner or view.withheld_result_ids:
+        payload["title"] = event_serializer.redact_title_if_withheld(
+            db,
+            s.id,
+            workbench_schema.get_title(db, s.id),
+            has_withheld_results=bool(view.withheld_result_ids),
+        )
+        if (view.by_message_id or view.pending_results) and (
+            source := event_serializer.title_source(db, s.id)
+        ) is not None:
+            payload["titleSource"] = source
     if owner:
         desk_history = _has_desk_history(db, s.id)
         if desk_history != _has_non_refused_messages(messages):
@@ -565,8 +593,11 @@ def _session_reply(
             {"ideaId": idea_id, "cosDefault": note.cos_default if note is not None else True}
         )
         payload.update(_web_lock_payload(db, s.id))
-        payload["title"] = workbench_schema.get_title(db, s.id)
-        payload["toolEvents"] = _session_tool_events(db, s.id)
+        payload["toolEvents"] = [
+            item
+            for item in _session_tool_events(db, s.id)
+            if item["messageId"] not in view.withheld_message_ids
+        ]
         payload["memoryNotice"] = memory.notice_ro(db, s.owner_id, s.label)
         payload["queued"] = queue.list_payload(db, s.id)
         payload["capabilities"] = {
@@ -670,41 +701,48 @@ def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
         raise _error("forbidden")
     with deps.store.read() as db:
         has_forks = workbench_schema.has_table(db, "forks")
-        has_titles = workbench_schema.has_workbench_tables(db)
-        titles: dict[str, str] = {}
-        if has_titles:
-            titles = dict(
-                db.execute(
-                    "SELECT t.session_id, t.title FROM session_titles AS t "
-                    "JOIN sessions AS s ON s.id = t.session_id WHERE s.owner_id = ?",
-                    (account.id,),
-                )
-            )
+        entitled = _result_entitlements(db, deps, account.id)
         rows = db.execute(
             """SELECT s.id, s.label, s.state, s.rev, s.created_at,
                       COALESCE((SELECT MAX(created_at) FROM messages WHERE session_id = s.id),
                                s.created_at) AS updated_at,
-                      (SELECT body FROM messages WHERE session_id = s.id AND kind = 'turn'
-                       AND role IN ('analyst', 'assistant') AND state <> 'refused'
-                       AND length(trim(body, ?)) > 0 ORDER BY seq DESC LIMIT 1) AS preview,
+                      m.id AS preview_id, m.body AS preview,
                       (SELECT COUNT(*) FROM messages WHERE session_id = s.id AND kind = 'turn')
                           AS message_count
-               FROM sessions AS s WHERE s.owner_id = ?
+               FROM sessions AS s LEFT JOIN messages m ON m.id = (
+                       SELECT id FROM messages WHERE session_id = s.id AND kind = 'turn'
+                       AND role IN ('analyst', 'assistant') AND state <> 'refused'
+                       AND length(trim(body, ?)) > 0 ORDER BY seq DESC LIMIT 1)
+               WHERE s.owner_id = ?
                ORDER BY updated_at DESC, s.created_at DESC, s.id""",
             (_PREVIEW_WHITESPACE, account.id),
         )
         items = [
-            _session_list_item(row, titles.get(row["id"]))
+            _session_list_item(db, row, entitled)
             for row in rows
             if not has_forks or forks.is_offered(db, row["id"])
         ]
     return http_base.Reply(200, {"sessions": items})
 
 
-def _session_list_item(row: sqlite3.Row, title: str | None) -> dict[str, object]:
+def _session_list_item(
+    db: sqlite3.Connection, row: sqlite3.Row, entitled: frozenset[str] | None
+) -> dict[str, object]:
+    sid = row["id"]
+    view = event_serializer.session_entitlement_view(
+        db, sid, entitled_issuers=entitled, include_results=False
+    )
+    title = event_serializer.redact_title_if_withheld(
+        db,
+        sid,
+        workbench_schema.get_title(db, sid),
+        has_withheld_results=bool(view.withheld_result_ids),
+    )
     body: str | None = row["preview"]
+    if row["preview_id"] in view.withheld_message_ids:
+        body = "Unavailable"
     preview = " ".join((body or "").split())[:_SESSION_PREVIEW_LEN].rstrip() or None
-    return {
+    item = {
         "id": row["id"],
         "label": row["label"],
         "state": row["state"],
@@ -715,6 +753,17 @@ def _session_list_item(row: sqlite3.Row, title: str | None) -> dict[str, object]
         "preview": preview,
         "messageCount": row["message_count"],
     }
+    if (
+        title is not None
+        and workbench_schema.has_typed_result_tables(db)
+        and db.execute(
+            "SELECT 1 FROM typed_results WHERE session_id = ? LIMIT 1", (sid,)
+        ).fetchone()
+        is not None
+        and (source := event_serializer.title_source(db, sid)) is not None
+    ):
+        item["titleSource"] = source
+    return item
 
 
 def _get_session(deps: Deps, account: Account, session_id: str) -> http_base.Reply:
@@ -1120,6 +1169,24 @@ def _revoked_issuers(deps: Deps, owner_id: int) -> set[str]:
     except AuthorityUnavailableError:
         raise _error("library_unavailable") from None
     return auth.revoked_issuers(owner_id)
+
+
+def _entitled_issuers(deps: Deps, actor_id: int) -> frozenset[str] | None:
+    if AUTHORITY_ENV not in os.environ:
+        return None
+    library = iq._library(deps.tools.layout)
+    if library.status != "ready":
+        raise _error("library_unavailable")
+    groups, _ = _strict_context(deps.tools, actor_id, library.runs, ())
+    return frozenset(groups)
+
+
+def _result_entitlements(
+    db: sqlite3.Connection, deps: Deps, actor_id: int
+) -> frozenset[str] | None:
+    return (
+        _entitled_issuers(deps, actor_id) if workbench_schema.has_typed_result_tables(db) else None
+    )
 
 
 def _revoked_issuer() -> http_base.Reply:
@@ -1579,28 +1646,31 @@ def _parse_query_int(params: dict[str, list[str]], key: str, ceiling: int) -> in
     return value
 
 
-def _read_events(deps: Deps, session_id: str, after: int) -> chat.Batch:
+def _read_events(deps: Deps, account: Account, session_id: str, after: int) -> http_base.Reply:
     with deps.store.read() as db:
-        return chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
-
-
-def _events_reply(batch: chat.Batch) -> http_base.Reply:
-    return http_base.Reply(
-        200,
-        {
+        _access(db, account, session_id, "write")
+        entitled = _result_entitlements(db, deps, account.id)
+        view = event_serializer.session_entitlement_view(
+            db, session_id, entitled_issuers=entitled, include_results=False
+        )
+        batch = chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
+        payload = {
             "events": [
-                {
-                    "seq": event.seq,
-                    "messageId": event.message_id,
-                    "kind": event.kind,
-                    "body": event.body,
-                }
+                event_serializer.project_event(
+                    db,
+                    event,
+                    entitled_issuers=entitled,
+                    replayed=after == 0,
+                    withheld_message_ids=view.withheld_message_ids,
+                )
                 for event in batch.events
             ],
             "lastSeq": batch.last_seq,
             "more": batch.more,
-        },
-    )
+        }
+        if view.withheld_result_ids:
+            payload.update(refreshRequired=True, withheldResultIds=list(view.withheld_result_ids))
+        return http_base.Reply(200, payload)
 
 
 def _live_account(handler: http_base.Handler, deps: Deps, account: Account) -> Account:
@@ -1635,18 +1705,20 @@ def _get_session_events(
     after = _parse_query_int(params, "after", _MAX_EVENT_AFTER)
     wait = _parse_query_int(params, "wait", _MAX_EVENT_WAIT_S)
     seen = deps.waiters.generation(session_id)
-    batch = _read_events(deps, session_id, after)
-    if batch.events or wait == 0 or not deps.waiters.enter(account.id):
-        return _events_reply(batch)
+    reply = _read_events(deps, account, session_id, after)
+    if (
+        reply.body["events"]
+        or reply.body.get("refreshRequired")
+        or wait == 0
+        or not deps.waiters.enter(account.id)
+    ):
+        return reply
     try:
         deps.waiters.wait(session_id, seen, wait)
     finally:
         deps.waiters.leave(account.id)
     fresh = _live_account(handler, deps, account)
-    with deps.store.read() as db:
-        _access(db, fresh, session_id, "write")
-        batch = chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
-    return _events_reply(batch)
+    return _read_events(deps, fresh, session_id, after)
 
 
 def _get_tool_events(
@@ -1654,6 +1726,12 @@ def _get_tool_events(
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
+        view = event_serializer.session_entitlement_view(
+            db,
+            session_id,
+            entitled_issuers=_result_entitlements(db, deps, account.id),
+            include_results=False,
+        )
         params = _parse_query(url.query)
         if set(params) - {"after", "limit"}:
             raise _error("invalid_request")
@@ -1676,7 +1754,11 @@ def _get_tool_events(
     return http_base.Reply(
         200,
         {
-            "toolEvents": _tool_event_items(page),
+            "toolEvents": [
+                item
+                for item in _tool_event_items(page)
+                if item["messageId"] not in view.withheld_message_ids
+            ],
             "lastId": int(page[-1]["id"]) if page else after,
             "more": len(rows) > limit,
         },
