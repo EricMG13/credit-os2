@@ -574,7 +574,7 @@ async function retry(page) {
   assert.equal(last.state, "interrupted");
   assert.equal(last.isChainStep, true);
   assert.equal(await btn(page, "Retry").count(), 0);
-  await btn(chain, "Continue").click();
+  await btn(chain, "Resume step").click();
   await done(page, "Example P prior-period changes reviewed.");
 }
 async function audit(page, chatUrl) {

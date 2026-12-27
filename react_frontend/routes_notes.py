@@ -39,6 +39,7 @@ from deploy_workflow.iq.inputs import RunRef
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     AuthorityUnavailableError,
+    issuer_grant_key,
     read_authority,
 )
 from deploy_workflow.storage_core.protocols import StoreError
@@ -633,9 +634,10 @@ def _keep_readers(
     edition = _read_edition(stores.iq, note_id)
     # The scope-subset check already implies grants for eligible readers. A
     # revocation outside host.db can still narrow their source access.
+    normalized = {issuer_grant_key(issuer) for issuer in issuers}
     return not any(
         reader != edition.note.owner_id
-        and issuer in issuers
+        and issuer_grant_key(issuer) in normalized
         and _has_scope_grants(stores.host, reader, edition.version.issuers)
         for reader, issuer in authority.revoked_grants
     )

@@ -80,9 +80,13 @@ jobs:
           exit 1
 
   iq-tests:
-    name: IQ targeted pytest (${{ github.event_name == 'pull_request' && 'PR' || 'dispatch' }})
+    name: IQ targeted pytest (${{ github.event_name == 'pull_request' && 'PR' || 'dispatch' }} shard ${{ matrix.shard }})
     needs: preflight
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.preflight.result == 'success') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -277,7 +281,9 @@ jobs:
           LC_ALL: C
           CI: "true"
           FILES: ${{ steps.select.outputs.files }}
+          SHARD_INDEX: ${{ matrix.shard }}
         run: |
+          [[ "$SHARD_INDEX" =~ ^[0-3]$ ]] || { echo "invalid shard index: $SHARD_INDEX" >&2; exit 1; }
           [[ ! -L tests && -d tests ]] || { echo "missing or symlinked tests directory" >&2; exit 1; }
           WORKSPACE_REAL=$(realpath -e -- "$GITHUB_WORKSPACE")
           [[ "$(realpath -e -- tests)" == "$WORKSPACE_REAL/tests" ]] || { echo "tests escapes workspace" >&2; exit 1; }
@@ -290,4 +296,14 @@ jobs:
             [[ "$(realpath -e -- "$f")" == "$WORKSPACE_REAL/$f" ]] || { echo "test file escapes workspace: $f" >&2; exit 1; }
             validated+=("$f")
           done
-          uv run --no-sync pytest -ra --strict-markers -p no:cacheprovider -m "not live and not browser and not slow" -- "${validated[@]}"
+          shard_files=()
+          for i in "${!validated[@]}"; do
+            if (( i % 4 == SHARD_INDEX )); then
+              shard_files+=("${validated[$i]}")
+            fi
+          done
+          if (( ${#shard_files[@]} == 0 )); then
+            echo "No files assigned to shard $SHARD_INDEX; skipping."
+            exit 0
+          fi
+          uv run --no-sync pytest -ra --strict-markers -p no:cacheprovider -m "not live and not browser and not slow" -- "${shard_files[@]}"

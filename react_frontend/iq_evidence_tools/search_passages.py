@@ -11,6 +11,7 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.iq import runner, signal_carry
 from deploy_workflow.iq.chat import Cite, Label, Labelled
 from deploy_workflow.signal import ai_ledger
+from deploy_workflow.storage_core.external_authority import issuer_grant_key
 from deploy_workflow.storage_core.fts import sanitize_fts5_query
 from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
 
@@ -29,7 +30,10 @@ _SQL = """SELECT passage_id, issuer_id, run_folder, run_digest, source_name, pag
 
 
 def _eligible_runs(
-    library: sqlite3.Connection, issuer_key: str | None, ctx: runner.ToolContext
+    library: sqlite3.Connection,
+    issuer_key: str | None,
+    ctx: runner.ToolContext,
+    revoked: frozenset[str],
 ) -> str:
     pins = latest_pin_folders(ctx)
     library.row_factory = sqlite3.Row
@@ -41,8 +45,33 @@ def _eligible_runs(
         [
             (row["folder"], list_runs.issuer_key(row), row["manifest_sha256"])
             for row in map(dict, rows)
-            if matches_issuer(row, issuer_key, pins)
+            if issuer_grant_key(list_runs.issuer_key(row)) not in revoked
+            and matches_issuer(row, issuer_key, pins)
         ]
+    )
+
+
+def _invalid_passage(hit: sqlite3.Row, row: dict[str, Any], revoked: frozenset[str]) -> bool:
+    return (
+        bool(row["forecast_withheld"])
+        or issuer_grant_key(list_runs.issuer_key(row)) in revoked
+        or (hit["run_digest"], hit["issuer_id"])
+        != (row["manifest_sha256"], list_runs.issuer_key(row))
+    )
+
+
+def _passage_allowed(
+    projection: sqlite3.Connection,
+    row: dict[str, Any],
+    meta: Mapping[str, str],
+    owner: tuple[Any, int],
+) -> bool:
+    owner_of, account_id = owner
+    if owner_of is None:
+        return list_runs.run_label(row, meta) == "public"
+    return bool(
+        owner_of(row["folder"]) == account_id
+        or list_runs.private_allowed(projection, account_id, list_runs.issuer_key(row))
     )
 
 
@@ -50,17 +79,17 @@ def _passages(
     deps: EvidenceToolDeps,
     library: sqlite3.Connection,
     projection: sqlite3.Connection,
-    lookup: tuple[str, str | None, bool],
+    lookup: tuple[str, str | None, bool, frozenset[str]],
     ctx: runner.ToolContext,
 ) -> list[dict[str, Any]]:
-    query, issuer_key, private = lookup
+    query, issuer_key, private, revoked = lookup
     projection.row_factory = sqlite3.Row
     table = "fts_private_passages" if private else "fts_public_passages"
     candidates = projection.execute(
-        _SQL.format(table=table), (query, _eligible_runs(library, issuer_key, ctx))
+        _SQL.format(table=table), (query, _eligible_runs(library, issuer_key, ctx, revoked))
     )
     meta = library_store.read_meta(library)
-    owner_of = run_owner_lookup(deps.layout) if private else None
+    owner = (run_owner_lookup(deps.layout) if private else None, ctx.account_id)
     checked: dict[str, dict[str, Any] | None] = {}
     passages = []
     for hit in candidates:
@@ -70,20 +99,9 @@ def _passages(
         if folder not in checked:
             checked[folder] = live_projection_run(deps, library, folder)
         row = checked[folder]
-        if (
-            row is None
-            or row["forecast_withheld"]
-            or (hit["run_digest"], hit["issuer_id"])
-            != (row["manifest_sha256"], list_runs.issuer_key(row))
-        ):
+        if row is None or _invalid_passage(hit, row, revoked):
             continue
-        if owner_of is None:
-            allowed = list_runs.run_label(row, meta) == "public"
-        else:
-            allowed = owner_of(folder) == ctx.account_id or (
-                list_runs.private_allowed(projection, ctx.account_id, list_runs.issuer_key(row))
-            )
-        if allowed:
+        if _passage_allowed(projection, row, meta, owner):
             passages.append(dict(hit, as_of=row["as_of"]))
         if len(passages) == 10:
             break
@@ -93,16 +111,19 @@ def _passages(
 def _search(
     deps: EvidenceToolDeps, query: str, ctx: runner.ToolContext, issuer_key: str | None
 ) -> Labelled:
+    revoked = list_runs.revoked_issuers(deps, ctx)
     hits: list[dict[str, Any]] = []
     label: Label = "public"
     with closing(deps.open_library_ro(deps.layout)) as library:
         library.execute("BEGIN")
         if deps.shared_catalog_dir is not None:
             with closing(open_shared_catalog(deps.shared_catalog_dir, read_only=True)) as catalog:
-                hits = _passages(deps, library, catalog, (query, issuer_key, False), ctx)
+                hits = _passages(deps, library, catalog, (query, issuer_key, False, revoked), ctx)
         with list_runs.private_reader(deps, ctx) as private:
             if private is not None:
-                private_hits = _passages(deps, library, private, (query, issuer_key, True), ctx)
+                private_hits = _passages(
+                    deps, library, private, (query, issuer_key, True, revoked), ctx
+                )
                 if private_hits:
                     hits.extend(private_hits)
                     label = "private"

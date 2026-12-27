@@ -13,8 +13,21 @@ from typing import Literal, NamedTuple, TypedDict, cast
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import utc_text, write_transaction
-from deploy_workflow.iq import chat, holds, inputs, notes, store, thesis, workbench_schema
-from deploy_workflow.storage_core.external_authority import Authority, read_authority
+from deploy_workflow.iq import (
+    chat,
+    event_serializer,
+    holds,
+    inputs,
+    notes,
+    store,
+    thesis,
+    workbench_schema,
+)
+from deploy_workflow.storage_core.external_authority import (
+    Authority,
+    issuer_grant_key,
+    read_authority,
+)
 from deploy_workflow.storage_core.publications import MnpiLabel, ResearchNoteDto
 
 type Kind = Literal["start_bound", "keep_new", "keep_append"]
@@ -117,6 +130,7 @@ class _Source(NamedTuple):
     body: str
     label: MnpiLabel
     pins: tuple[chat.Pin, ...]
+    all_pins: tuple[chat.Pin, ...]
 
 
 def read_binding(iq_db: sqlite3.Connection, note_id: int) -> str | None:
@@ -362,12 +376,13 @@ def _private_issuers(
         }
     clock = None if policy.authority_outside else lambda: op.now
     authority = read_authority(clock=clock, outside=policy.authority_outside)
+    revoked = authority.revoked_issuers(op.actor_id)
     issuers: set[str] = set()
     for pin in pins:
         issuer = entitlements.canonical_issuer_id(pin.key)
         if (
             issuer is None
-            or (op.actor_id, issuer) in authority.revoked_grants
+            or issuer_grant_key(pin.key) in revoked
             or entitlements.get_entitlement_for_issuer(host_db, issuer, op.actor_id) is None
         ):
             raise NotFound
@@ -399,7 +414,7 @@ def _answer_row(db: sqlite3.Connection, sid: str, mid: int) -> sqlite3.Row:
     return row
 
 
-def _source_pins(db: sqlite3.Connection, sid: str, mid: int, seq: int) -> tuple[chat.Pin, ...]:
+def _context_pins(db: sqlite3.Connection, sid: str, mid: int, seq: int) -> tuple[chat.Pin, ...]:
     # A fork inherits up to its exclusive SDK event. A continuation carries
     # parent context only when it has an opening summary.
     rows = db.execute(
@@ -423,20 +438,101 @@ def _source_pins(db: sqlite3.Connection, sid: str, mid: int, seq: int) -> tuple[
         (sid, seq, mid),
     )
     return tuple(
-        chat.Pin(**({"run": "", "digest": ""} | pin))
-        for row in rows
-        for pin in json.loads(row[0])
-        if pin["label"] != "public"
+        chat.Pin(**({"run": "", "digest": ""} | pin)) for row in rows for pin in json.loads(row[0])
     )
+
+
+def _message_chain_issuers(db: sqlite3.Connection, sid: str, mid: int) -> set[str]:
+    if not workbench_schema.has_table(db, "iq_chain_steps"):
+        return set()
+    rows = list(
+        db.execute(
+            """SELECT s.chain_id, s.topic_key FROM iq_chain_steps s
+               JOIN iq_chains c ON c.id = s.chain_id
+               WHERE c.session_id = ? AND s.message_id = ?""",
+            (sid, mid),
+        )
+    )
+    if workbench_schema.has_workbench_tables(db):
+        rows.extend(
+            db.execute(
+                """SELECT s.chain_id, s.topic_key FROM turn_inputs t
+                   JOIN messages m ON m.id = t.message_id
+                   JOIN iq_chain_steps s ON t.chain_step_ref = s.chain_id || ':' || s.idx
+                   JOIN iq_chains c ON c.id = s.chain_id AND c.session_id = m.session_id
+                   WHERE c.session_id = ? AND t.message_id = ?""",
+                (sid, mid),
+            )
+        )
+    keys: set[str] = set()
+    for chain_id, topic in rows:
+        if topic and topic.startswith(("id:", "name:")):
+            keys.add(topic)
+        bound = event_serializer.chain_binding_issuers(db, chain_id)
+        if bound is None:
+            raise NotFound("source answer not found")
+        keys.update(bound)
+    return keys
+
+
+def _typed_pin_issuers(raw_pins: str) -> set[str]:
+    try:
+        pins = json.loads(raw_pins)
+    except (ValueError, TypeError, RecursionError):
+        raise NotFound("source answer not found") from None
+    if not isinstance(pins, list):
+        raise NotFound("source answer not found")
+    keys: set[str] = set()
+    for pin in pins:
+        if not isinstance(pin, dict):
+            raise NotFound("source answer not found")
+        if "issuerKey" not in pin:
+            continue
+        key = pin["issuerKey"]
+        if not isinstance(key, str):
+            raise NotFound("source answer not found")
+        keys.add(key)
+    return keys
+
+
+def _message_result_issuers(db: sqlite3.Connection, mid: int) -> set[str]:
+    if not workbench_schema.has_table(db, "typed_results"):
+        return set()
+    keys: set[str] = set()
+    for (raw_pins,) in db.execute(
+        "SELECT source_pins_json FROM typed_results WHERE message_id = ?", (mid,)
+    ):
+        keys.update(_typed_pin_issuers(raw_pins))
+    return keys
+
+
+def _assert_source_not_withheld(
+    iq_db: sqlite3.Connection,
+    op: Operation,
+    source_row: tuple[str, int, tuple[chat.Pin, ...]],
+    policy: AccessPolicy,
+) -> None:
+    sid, mid, pins = source_row
+    issuers = {pin.key for pin in pins}
+    issuers.update(_message_chain_issuers(iq_db, sid, mid))
+    issuers.update(_message_result_issuers(iq_db, mid))
+    if not issuers:
+        return
+    clock = None if policy.authority_outside else lambda: op.now
+    authority = read_authority(clock=clock, outside=policy.authority_outside)
+    revoked = authority.revoked_issuers(op.actor_id)
+    if any(issuer_grant_key(issuer) in revoked for issuer in issuers):
+        raise NotFound("source answer not found")
 
 
 def _source(db: sqlite3.Connection, op: Operation, request: KeepAnswer) -> _Source:
     sid, mid = request.source_session_id, request.source_message_id
     session = _owned_session(db, sid, op.actor_id)
     row = _answer_row(db, sid, mid)
-    pins = _source_pins(db, sid, mid, row["seq"])
+    all_pins = _context_pins(db, sid, mid, row["seq"])
+    pins = tuple(pin for pin in all_pins if pin.label != "public")
     label: MnpiLabel = "private" if session.label == "private" or pins else "public"
-    return _Source(str(row["body"]), label, pins)
+    return _Source(str(row["body"]), label, pins, all_pins)
 
 
 def _passage(answer: str, requested: str | None) -> str:
@@ -447,16 +543,32 @@ def _passage(answer: str, requested: str | None) -> str:
     return body
 
 
-def _receipt_pins(db: sqlite3.Connection, op: Operation, receipt: Receipt) -> tuple[chat.Pin, ...]:
+def _receipt_sources(
+    db: sqlite3.Connection, op: Operation, receipt: Receipt
+) -> list[tuple[str, int, tuple[chat.Pin, ...]]]:
     entries = cast(list[dict[str, object]], receipt["note"]["entries"])
     sources = {
         (cast(str, entry["source_session_id"]), cast(int, entry["source_message_id"]))
         for entry in entries
     }
-    pins: set[chat.Pin] = set()
+    result: list[tuple[str, int, tuple[chat.Pin, ...]]] = []
     for sid, mid in sources:
         _owned_session(db, sid, op.actor_id)
-        pins.update(_source_pins(db, sid, mid, _answer_row(db, sid, mid)["seq"]))
+        result.append((sid, mid, _context_pins(db, sid, mid, _answer_row(db, sid, mid)["seq"])))
+    return result
+
+
+def _verify_replay(
+    iq_db: sqlite3.Connection,
+    op: Operation,
+    receipt: Receipt,
+    policy: AccessPolicy,
+) -> tuple[chat.Pin, ...]:
+    sources = _receipt_sources(iq_db, op, receipt)
+    pins: list[chat.Pin] = []
+    for source_row in sources:
+        _assert_source_not_withheld(iq_db, op, source_row, policy)
+        pins.extend(pin for pin in source_row[2] if pin.label != "public")
     return tuple(pins)
 
 
@@ -514,12 +626,17 @@ def keep_answer(
     # and retain it until the IQ commit has made the draft and receipt durable.
     with ExitStack() as locks, write_transaction(iq_db):
         if (receipt := _replay(iq_db, op, digest)) is not None:
-            pins = _receipt_pins(iq_db, op, receipt)
-            if pins:
+            if pins := _verify_replay(iq_db, op, receipt, policy):
                 locks.enter_context(write_transaction(host_db))
                 _private_issuers(host_db, op, pins, policy)
             return True, receipt
         source = _source(iq_db, op, request)
+        _assert_source_not_withheld(
+            iq_db,
+            op,
+            (request.source_session_id, request.source_message_id, source.all_pins),
+            policy,
+        )
         issuers = _private_issuers(host_db, op, source.pins, policy)
         source = source._replace(body=_passage(source.body, request.body))
         if request.note_id is None:

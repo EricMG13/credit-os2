@@ -267,6 +267,8 @@ def _check_issuance(receipt: dict[str, Any], snapshot: dict[str, Any]) -> None:
         raise _invalid()
     try:
         run_fields = {k: v for k, v in snapshot.items() if k != "files"}
+        if isinstance(run_fields.get("instruments"), list):
+            run_fields["instruments"] = tuple(run_fields["instruments"])
         run = evidence.EvidenceRun(**run_fields) if snapshot["folder"] is not None else None
         attached = [evidence.EvidenceFile(name="", **f) for f in snapshot["files"]]
         _check_decision(receipt, run, attached)

@@ -116,12 +116,18 @@ function schedule(item: PendingKeep, retry = false) {
   const target = item.targetNoteId;
   if (target === null) return dispatch(item, generation, retry);
   const previous = lanes.get(target);
+  // A failed prior keep must not stall or leak the lane for later keeps on the same note.
   const next = previous
-    ? previous.then(() => dispatch(item, generation, retry))
+    ? previous.catch(() => undefined).then(() => dispatch(item, generation, retry))
     : dispatch(item, generation, retry);
   lanes.set(target, next);
-  void next.then(() => {
+  const clearLane = () => {
     if (lanes.get(target) === next) lanes.delete(target);
+  };
+  void next.then(clearLane, (failure: unknown) => {
+    const name = failure instanceof Error ? failure.name : undefined;
+    console.warn("Keep queue lane task failed", name);
+    clearLane();
   });
   return next;
 }

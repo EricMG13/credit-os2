@@ -34,6 +34,7 @@ class EvidenceToolDeps:
     admitted_filter: _ReadAdmission
     shared_catalog_dir: Path | None = None
     host_private_dir: Path | None = None
+    authority_outside: tuple[Path, ...] | None = None
 
 
 @dataclass(frozen=True)

@@ -73,11 +73,38 @@ def project_event(
     return {"seq": event.seq, "messageId": event.message_id, "kind": event.kind, "body": body}
 
 
+def _decode_meta_dict(db: sqlite3.Connection, key: str) -> tuple[bool, dict[str, object]]:
+    if not workbench_schema.has_table(db, "meta"):
+        return True, {}
+    row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return True, {}
+    try:
+        decoded = json.loads(row[0])
+    except (ValueError, TypeError, RecursionError):
+        return False, {}
+    return (True, decoded) if isinstance(decoded, dict) else (False, {})
+
+
+def chain_binding_issuers(db: sqlite3.Connection, chain_id: str) -> frozenset[str] | None:
+    """Return issuer keys bound to a chain, or None when binding metadata is unreadable."""
+    ok_pins, pins = _decode_meta_dict(db, f"chain_readiness_pins:{chain_id}")
+    ok_members, members = _decode_meta_dict(db, f"chain_topic_members:{chain_id}")
+    if not ok_pins or not ok_members:
+        return None
+    keys = {key for key in pins if isinstance(key, str)}
+    for refs in members.values():
+        if not isinstance(refs, list) or any(not isinstance(key, str) for key in refs):
+            return None
+        keys.update(refs)
+    return frozenset(keys)
+
+
 def _chain_message_topics(db: sqlite3.Connection, session_id: str) -> Iterator[sqlite3.Row]:
     if not workbench_schema.has_table(db, "iq_chain_steps"):
         return
     yield from db.execute(
-        """SELECT s.message_id, s.topic_key FROM iq_chain_steps s
+        """SELECT s.message_id, s.topic_key, s.chain_id FROM iq_chain_steps s
            JOIN iq_chains c ON c.id = s.chain_id
            WHERE c.session_id = ? AND s.message_id IS NOT NULL""",
         (session_id,),
@@ -85,7 +112,7 @@ def _chain_message_topics(db: sqlite3.Connection, session_id: str) -> Iterator[s
     if workbench_schema.has_workbench_tables(db):
         # A retry may replace the step's message ID. Retained prompts still bind to that step.
         yield from db.execute(
-            """SELECT t.message_id, s.topic_key FROM turn_inputs t
+            """SELECT t.message_id, s.topic_key, s.chain_id FROM turn_inputs t
                JOIN messages m ON m.id = t.message_id
                JOIN iq_chain_steps s ON t.chain_step_ref = s.chain_id || ':' || s.idx
                JOIN iq_chains c ON c.id = s.chain_id AND c.session_id = m.session_id
@@ -105,11 +132,17 @@ def _withheld_pinned_messages(
         )
         if any(pin.key not in entitled for pin in chat._pins(pins))
     }
-    messages.update(
-        mid
-        for mid, topic in _chain_message_topics(db, session_id)
-        if topic and topic.startswith(("id:", "name:")) and topic not in entitled
-    )
+    cache: dict[str, frozenset[str] | None] = {}
+    for mid, topic, chain_id in _chain_message_topics(db, session_id):
+        if chain_id not in cache:
+            cache[chain_id] = chain_binding_issuers(db, chain_id)
+        bound = cache[chain_id]
+        if (
+            (topic and topic.startswith(("id:", "name:")) and topic not in entitled)
+            or bound is None
+            or any(key not in entitled for key in bound)
+        ):
+            messages.add(mid)
     return frozenset(messages)
 
 

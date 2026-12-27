@@ -1700,7 +1700,7 @@ export function IqChat({
           : undefined;
       if (current && next) publishResults(current.id, previous, next);
       // After an entitlement boundary, only a successful GET can replace the transcript.
-      if (current && next && previous.entitlementEpoch === 0) {
+      if (current && next && next.entitlementEpoch === 0) {
         setSession(current);
         const hidden = hiddenMessageIds(current, next);
         setDeltas((prev) =>
@@ -3068,6 +3068,7 @@ export function IqChat({
       {workspace && pendingPrivate?.warn && (
         <WorkflowCards
           busy={sendBlocked || sending}
+          deskActionsBlocked={deskActionsBlocked}
           privateWarning={pendingPrivate.warn}
           onAction={handleWfAction}
         />

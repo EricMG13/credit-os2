@@ -183,7 +183,7 @@ export function applySavedSession(
   const reconciled = authoritative && requestEpoch === guarded.entitlementEpoch;
   const next = records.reduce(
     (s, result) =>
-      result && (!result.available || authoritative || state.entitlementEpoch === 0)
+      result && (!result.available || authoritative || guarded.entitlementEpoch === 0)
         ? reconcile(s, result, reconciled)
         : s,
     guarded,
@@ -297,10 +297,12 @@ export function redactCachedSession(session: SessionTranscriptReply, state: Type
   if (
     !state.withheldSessionIds.has(session.id) &&
     !state.withheldIds.size &&
-    !state.withheldMessageIds.size
+    !state.withheldMessageIds.size &&
+    !state.unscopedWithholding
   )
     return session;
   const hidden = hiddenMessageIds(session, state, true);
+  const unresolved = state.unscopedWithholding && state.reconciledEpoch !== state.entitlementEpoch;
   return {
     ...session,
     title: session.titleSource === "user" ? session.title : UNAVAILABLE,
@@ -325,7 +327,9 @@ export function redactCachedSession(session: SessionTranscriptReply, state: Type
     }),
     toolEvents: session.toolEvents?.filter(({ messageId }) => !hidden.has(messageId)),
     pendingResults: session.pendingResults?.map((r) =>
-      state.withheldIds.has(r.resultId) ? unavailable({ ...r, messageId: null }) : r,
+      state.withheldIds.has(r.resultId) || (unresolved && r.available !== false)
+        ? unavailable({ ...r, messageId: null })
+        : r,
     ),
   };
 }
