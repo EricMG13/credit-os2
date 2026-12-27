@@ -472,7 +472,7 @@ export function WorkflowCards(p: Props) {
                 </label>
               ))}
             </div>
-            <div className="sticky bottom-0 flex justify-end bg-surface-card pt-2">
+            <div className="sticky bottom-0 z-10 flex justify-end border-t border-border-subtle bg-[var(--cs-surface)] py-2">
               <Button type="submit" size="sm" isDisabled={wfDis}>
                 Save view-first
               </Button>

@@ -3547,7 +3547,8 @@ export function IqChat({
       {inspectorDrawerOpen && (
         <div
           aria-hidden="true"
-          className="absolute inset-0 z-20 bg-black/25"
+          data-iq-scrim=""
+          className="absolute inset-0 z-20 bg-[rgba(15,23,42,0.38)] backdrop-blur-[1px]"
           onClick={() => {
             selectInspector();
           }}

@@ -497,10 +497,11 @@ it.each([
       "min-[1280px]:w-[min(340px,36%)]",
     );
     expect(frame?.previousElementSibling?.contains(composer) ?? false).toBe(width >= 1280);
-    const findScrim = () => container.querySelector('[aria-hidden="true"][class~="bg-black/25"]');
+    const findScrim = () => container.querySelector('[aria-hidden="true"][data-iq-scrim]');
     const scrim = findScrim();
     if (width < 1280) {
       expect(scrim).toBeVisible();
+      expect(scrim).toHaveClass("bg-[rgba(15,23,42,0.38)]");
       expect(composer.closest("[inert]")).not.toBeNull();
       fireEvent.keyDown(button(workspace ? "Close panel" : "Close inspector"), { key: "Escape" });
       expect(trigger).toHaveFocus();
