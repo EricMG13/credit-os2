@@ -739,13 +739,13 @@ def _chain_visible(db: sqlite3.Connection, ch: cp.Chain, entitled: Container[str
     if entitled is None:
         return True
     keys = {
-        s.topic_key for s in ch.steps if s.topic_key and s.topic_key.startswith(("id:", "name:"))
+        s.topic_key
+        for s in ch.steps
+        if s.topic_key
+        and (s.topic_key[:3].casefold() == "id:" or s.topic_key[:5].casefold() == "name:")
     }
-    if (bound := _load_chain_binding(db, ch.id)) is not None:
-        pins, members, _ = bound
-        keys.update(pins)
-        keys.update(key for refs in (members or {}).values() for key in refs)
-    if any(key not in entitled for key in keys):
+    bound = event_serializer.chain_binding_issuers(db, ch.id)
+    if bound is None or any(key not in entitled for key in keys | bound):
         return False
     view = event_serializer.session_entitlement_view(
         db, ch.session_id, entitled_issuers=entitled, include_results=False

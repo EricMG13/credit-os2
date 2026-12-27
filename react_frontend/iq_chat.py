@@ -1246,19 +1246,33 @@ def _check_message(db: sqlite3.Connection, sess: Session, rev: int) -> None:
         raise chat.RevConflict(sess.rev)
 
 
+def _bare_issuer_key(key: str) -> str:
+    if key[:3].casefold() == "id:":
+        return key[3:]
+    if key[:5].casefold() == "name:":
+        return key[5:]
+    return key
+
+
 def _mentions_revoked_issuer(deps: Deps, keys: set[str], text: str) -> bool:
     folded = text.casefold()
 
     def mentioned(term: str) -> bool:
-        return re.search(rf"(?<!\w){re.escape(term.casefold())}(?!\w)", folded) is not None
+        return bool(term) and (
+            re.search(rf"(?<!\w){re.escape(term.casefold())}(?!\w)", folded) is not None
+        )
 
-    if any(mentioned(key) or mentioned(key.removeprefix("id:")) for key in keys):
+    if any(mentioned(key) or mentioned(_bare_issuer_key(key)) for key in keys):
         return True
     lib = iq._library(deps.tools.layout)
     if lib.status != "ready":
         raise _error("library_unavailable")
-    issuers = inputs.issuers(lib.runs)
-    return any(mentioned(issuers[key].name) for key in keys if key in issuers)
+    normalized = {issuer_grant_key(key) for key in keys}
+    return any(
+        mentioned(issuer.name)
+        for key, issuer in inputs.issuers(lib.runs).items()
+        if issuer_grant_key(key) in normalized
+    )
 
 
 def _revoked_issuers(deps: Deps, owner_id: int) -> set[str]:
@@ -1286,7 +1300,7 @@ class _IssuerEntitlements:
         if not isinstance(key, str):
             return False
         normalized = issuer_grant_key(key)
-        aliases = self.names.get(key[5:].casefold(), ()) if key.startswith("name:") else ()
+        aliases = self.names.get(key[5:].casefold(), ()) if key[:5].casefold() == "name:" else ()
         return all(
             candidate not in self.revoked
             and (candidate in self.entitled or candidate not in self.library)

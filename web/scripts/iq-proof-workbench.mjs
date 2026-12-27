@@ -442,6 +442,8 @@ async function draftPrefill(page) {
   await openIq(page);
   await pick(page, "/3 earn", /Earnings Refresh/u);
   await pick(page, "@ExP", /Example P/u);
+  await btn(page, "Check evidence").click();
+  await region(page, "Evidence check").waitFor();
   await question(page).fill("Compare the reported margin");
   await question(page).press("Enter");
   await has(region(page, "Workflow plan"), "Earnings Refresh · Example P");
@@ -558,6 +560,8 @@ async function retry(page) {
   await openIq(page);
   await pick(page, "/1 whats", /Whats Changed/u);
   await pick(page, "@ExP", /Example P/u);
+  await btn(page, "Check evidence").click();
+  await region(page, "Evidence check").waitFor();
   const intent = "Compare leverage on a consistent basis";
   await question(page).fill(intent);
   await question(page).press("Enter");

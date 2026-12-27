@@ -646,6 +646,13 @@ def _keep_readers(
 _KEEP_DRAFT_FIELDS = {"title", "issuer_id", "mnpi_label"}
 
 
+def _admitted_runs(layout: Layout) -> tuple[RunRef, ...]:
+    library = iq_routes._library(layout)
+    if library.status != "ready":
+        raise AuthorityUnavailableError("The library cannot be read right now.")
+    return library.runs
+
+
 def handle_notes_keep_post(
     actor: Account,
     stores: NoteStores,
@@ -691,7 +698,7 @@ def handle_notes_keep_post(
     )
     outside = (deps.accounts, deps.layout.root)
     policy = note_assembly.AccessPolicy(
-        admitted_runs=lambda: iq_routes._library(deps.layout).runs,
+        admitted_runs=partial(_admitted_runs, deps.layout),
         authority_outside=outside,
         target_readers_can_read=partial(_keep_readers, stores),
     )

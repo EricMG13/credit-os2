@@ -16,10 +16,13 @@ from typing import Any
 import pytest
 from test_p2_13_evidence_tools import projected
 
+from deploy_workflow import http_base
 from deploy_workflow.accounts import entitlements
-from deploy_workflow.accounts.store import utc_text, write_transaction
+from deploy_workflow.accounts.store import Account, utc_text, write_transaction
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
+    chains,
     chat,
     event_serializer,
     evidence,
@@ -30,12 +33,14 @@ from deploy_workflow.iq import (
     readiness,
     typed_results,
 )
+from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.runner import ToolContext
 from deploy_workflow.storage_core import external_authority
 from deploy_workflow.storage_core.external_authority import Authority, issuer_grant_key
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
-from react_frontend import _open_iq, iq_chat_v2, iq_selections, iq_tools_s2, routes_notes
+from react_frontend import _open_iq, iq_chat, iq_chat_v2, iq_selections, iq_tools_s2, routes_notes
+from react_frontend import iq as iq_routes
 from react_frontend.iq_evidence_tools import EvidenceToolDeps, build_registry, list_runs
 
 __all__ = ["projected"]
@@ -386,7 +391,7 @@ def test_m2_auto_advance_catches_fallback_sqlite_error(
 def test_event_serializer_withholds_chain_binding_and_corrupt_meta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with _open_stores(tmp_path, monkeypatch) as (iq_db, host_db, _):
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, _host_db, _):
         sid, mid = _seed_answer(iq_db)
         _attach_chain_step(
             iq_db,
@@ -520,3 +525,206 @@ def test_evidence_ref_resolves_public_run_without_pins(tmp_path: Path) -> None:
     assert callable(routes_notes.handle_evidence_check_post)
     assert routes_notes._evidence_ref((run,), "id:acme", AUTHOR, Layout(tmp_path), None) == run
     assert iq_tools_s2._resolve_ref((run,), "id:acme", include_private=False) == run
+
+
+class _JsonHandler:
+    command = "POST"
+
+    def __init__(self, account: Account, body: bytes) -> None:
+        self.account = account
+        self._body = body
+
+    def sized_body(self, limit: int) -> bytes:
+        assert len(self._body) <= limit
+        return self._body
+
+
+def _seed_ready_library(layout: Layout, specs: tuple[tuple[str, str, str], ...]) -> None:
+    library_dir = layout.engine / "library"
+    library_dir.mkdir(parents=True, exist_ok=True)
+    writes = [
+        library_store.RunWrite(
+            row=library_store.RunRow(
+                folder=folder,
+                run_key=f"{issuer_id}:{folder}",
+                issuer_key=f"id:{issuer_id}",
+                issuer_id=issuer_id,
+                issuer_name=issuer_name,
+                recorded_name=issuer_name,
+                as_of="2026-09-30",
+                case_kind="public",
+                published_at=NOW.isoformat(),
+                publication_verified=1,
+                latest=1,
+                delivery_sha256=_DIGEST,
+                workflow_sha256=_DIGEST,
+                completion_sha256=_DIGEST,
+                run_fingerprint_sha256=_DIGEST,
+                catalogue_json="{}",
+                run_summary_json="{}",
+                not_assessable_json="[]",
+                delivered_with_gaps_json="[]",
+                updated_at=NOW.isoformat(),
+            ),
+            payload={"run": {"folder": folder, "issuerName": issuer_name}},
+        )
+        for folder, issuer_id, issuer_name in specs
+    ]
+    with closing(library_store.open_db(library_dir, create=True)) as db:
+        library_store.rebuild_atomic(db, runs=writes, meta_updates={})
+
+
+@pytest.mark.parametrize("state", ["absent", "unreadable", "blocked"])
+def test_h1_keep_route_fails_closed_when_library_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, host_db, authority):
+        layout = Layout(tmp_path / "shared")
+        if state == "unreadable":
+            lib_dir = layout.engine / "library"
+            lib_dir.mkdir(parents=True, exist_ok=True)
+            library_store.db_path(lib_dir).write_bytes(b"not-sqlite")
+        elif state == "blocked":
+            library_store.open_db(layout.engine / "library", create=True).close()
+            layout.state.write_text("not-a-dir", encoding="utf-8")
+        assert iq_routes._library(layout).status == state
+
+        _write_authority(authority, [{"actor_id": AUTHOR, "issuer_id": "id:acme"}])
+        with host_db:
+            host_db.execute(
+                "INSERT INTO adm_settings VALUES ('iq_note_writes_enabled', 'true', NULL, ?)",
+                (NOW.isoformat(),),
+            )
+        actor = Account(
+            id=AUTHOR,
+            identity_key="local:author",
+            display_name="Author",
+            email="author@example.com",
+            given_name=None,
+            family_name=None,
+            profile_type="admin",
+            created_at=NOW,
+            disabled=False,
+        )
+        stores = routes_notes.NoteStores(iq_db, host_db)
+        accounts = tmp_path / "accounts"
+        deps = iq_routes.Deps(iq_store.Store(accounts), layout, accounts, None)
+        routes: Any = SimpleNamespace(iq=deps, iq_chat=None)
+
+        for idx, issuer_key in enumerate(("name:Acme Corp", "NAME:Acme Corp"), start=1):
+            pin = chat.Pin(issuer_key, "RUN-1", _DIGEST, "public")
+            sid, mid = _seed_answer(iq_db, pins=(pin,), label="public")
+            payload: dict[str, object] = {
+                "operation_id": f"OP-LIB-{idx}",
+                "source_session_id": sid,
+                "source_message_id": mid,
+                "mnpi_label": "public",
+            }
+            with pytest.raises(external_authority.AuthorityUnavailableError):
+                routes_notes.handle_notes_keep_post(actor, stores, deps, payload)
+
+            handler: Any = _JsonHandler(actor, json.dumps(payload).encode("utf-8"))
+            with pytest.raises(http_base.Reply) as exc_info:
+                routes_notes._assembly_route(handler, routes_notes._KEEP, stores, routes, None)
+            assert exc_info.value.status == 409
+            assert exc_info.value.body == {"error": "library_unavailable"}
+
+        assert iq_db.execute("SELECT COUNT(*) FROM research_notes").fetchone() == (0,)
+        assert iq_db.execute("SELECT COUNT(*) FROM note_operations").fetchone() == (0,)
+
+
+def test_h2_issuer_entitlements_blocks_uppercase_name_alias_and_mentions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entitled = iq_chat._IssuerEntitlements(
+        frozenset({"acme", "other"}),
+        frozenset({"other"}),
+        frozenset({"acme"}),
+        {"acme corp": {"acme"}, "other corp": {"other"}},
+    )
+    assert "name:Acme Corp" not in entitled
+    assert "NAME:Acme Corp" not in entitled
+    assert "Name:Acme Corp" not in entitled
+    assert "ID:ACME" not in entitled
+    assert "name:Other Corp" in entitled
+
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, _host_db, _):
+        pin = chat.Pin("NAME:Acme Corp", "RUN-1", _DIGEST, "public")
+        sid, mid = _seed_answer(iq_db, pins=(pin,), label="public")
+        with write_transaction(iq_db):
+            rid = typed_results.record_result(
+                iq_db,
+                typed_results.ResultInput(
+                    sid,
+                    "analysis",
+                    {"body": "x"},
+                    [{"issuerKey": "NAME:Acme Corp"}],
+                    message_id=None,
+                ),
+                edges=[],
+                now=NOW,
+            )
+        view = event_serializer.session_entitlement_view(iq_db, sid, entitled_issuers=entitled)
+        assert mid in view.withheld_assistant_ids
+        assert rid in view.withheld_result_ids
+
+    layout = Layout(tmp_path / "shared")
+    _seed_ready_library(
+        layout,
+        (("RUN-A", "acme", "Acme Corp"), ("RUN-O", "other", "Other Corp")),
+    )
+    assert iq_routes._library(layout).status == "ready"
+    deps: Any = SimpleNamespace(tools=SimpleNamespace(layout=layout))
+    assert iq_chat._mentions_revoked_issuer(deps, {"ID:ACME"}, "Check ACME")
+    assert iq_chat._mentions_revoked_issuer(deps, {"ID:ACME"}, "Check Acme Corp")
+    assert iq_chat._mentions_revoked_issuer(deps, {"NAME:Acme Corp"}, "Check Acme Corp")
+    assert not iq_chat._mentions_revoked_issuer(deps, {"ID:ACME"}, "Check Other Corp")
+
+
+def test_m3_chain_visible_and_step_sources_case_insensitive_prefixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entitled = iq_chat._IssuerEntitlements(
+        frozenset({"acme", "other"}),
+        frozenset({"other"}),
+        frozenset({"acme"}),
+        {"acme corp": {"acme"}, "other corp": {"other"}},
+    )
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, _host_db, _):
+        with write_transaction(iq_db):
+            session = chat.new_session(iq_db, AUTHOR, holds.DEFAULT_MODEL, context_bytes=0, now=NOW)
+        stamp = utc_text(NOW)
+        cases = (
+            ("3" * 32, "ID:acme", None, False),
+            ("4" * 32, "NAME:Acme Corp", None, False),
+            ("5" * 32, "id:other", None, True),
+            ("6" * 32, "watchlist:w1", json.dumps({"watchlist:w1": ["id:acme"]}), False),
+            ("7" * 32, "watchlist:w1", "{bad", False),
+        )
+        with write_transaction(iq_db):
+            for idx, (cid, topic_key, raw_members, _) in enumerate(cases):
+                iq_db.execute(
+                    "INSERT INTO iq_chains (id, session_id, owner_id, plan_key, mode, "
+                    "thesis_version_id, evidence_outcome, state, rev, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, 'auto', NULL, 'use_run', 'queued', 1, ?, ?)",
+                    (cid, session.id, AUTHOR, f"{idx:064x}", stamp, stamp),
+                )
+                iq_db.execute(
+                    "INSERT INTO iq_chain_steps (chain_id, idx, skill_id, topic_key, "
+                    "depends_on, required_points, state, message_id, hold_id, cause) "
+                    "VALUES (?, 0, 'earnings-refresh', ?, '[]', '[]', 'queued', NULL, "
+                    "NULL, NULL)",
+                    (cid, topic_key),
+                )
+                if raw_members is not None:
+                    iq_db.execute(
+                        "INSERT INTO meta (key, value) VALUES (?, ?)",
+                        (f"chain_topic_members:{cid}", raw_members),
+                    )
+
+        for cid, topic_key, _, expected_visible in cases:
+            ch = chains._load_chain(iq_db, cid)
+            assert iq_chat_v2._chain_visible(iq_db, ch, entitled) is expected_visible
+            if topic_key in ("NAME:Acme Corp", "ID:acme"):
+                sources = chains._step_sources(iq_db, ch, ch.steps[0], ())
+                assert topic_key in sources

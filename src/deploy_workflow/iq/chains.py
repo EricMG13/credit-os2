@@ -362,7 +362,9 @@ def _step_sources(
     topic = step.topic_key
     if topic is None:
         return {}
-    own_issuer = topic in bindings or topic.startswith(("id:", "name:"))
+    own_issuer = (
+        topic in bindings or topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"
+    )
     keys = members.get(topic, [topic] if own_issuer else [p.key for p in pins])
     by_key = {p.key: p for p in pins}
     return {
