@@ -8,13 +8,13 @@ import os
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from urllib.parse import SplitResult, parse_qs, quote
 from uuid import uuid4
 
@@ -35,6 +35,7 @@ from deploy_workflow.iq import (
     install,
     outbound,
     outbound_policy,
+    readiness,
     runner,
     sec_fetch,
     spend,
@@ -119,24 +120,34 @@ def _cos_tool(tool: runner.Tool, iq_db_path: Path | None) -> runner.Tool:
     return _CosTool(tool.name, tool.description, tool.parameters, tool.inbound, run)
 
 
+def capability_status(
+    part: str, layout: Layout, folder: Path | None
+) -> Literal["enabled", "disabled", "unreadable"]:
+    """Check settings readability before applying the capability gate."""
+    toggle = False
+    if folder is not None:
+        try:
+            with closing(
+                host_private.open_host_private(folder, shared_root=layout.root, read_only=True)
+            ) as db:
+                row = db.execute(
+                    "SELECT value_json FROM adm_settings WHERE key = ?", (f"iq.capability.{part}",)
+                ).fetchone()
+            toggle = row is not None and json.loads(row[0]) is True
+        except (StoreError, OSError, sqlite3.Error, ValueError, TypeError, RecursionError) as error:
+            _LOG.warning(
+                "IQ capability setting unreadable for %s (%s).", part, type(error).__name__
+            )
+            return "unreadable"
+    return "enabled" if gates.enabled(part) and toggle else "disabled"
+
+
 def _capability_enabled(part: str, layout: Layout, folder: Path | None) -> bool:
-    if not gates.enabled(part) or folder is None:
-        return False
-    try:
-        with closing(
-            host_private.open_host_private(folder, shared_root=layout.root, read_only=True)
-        ) as db:
-            row = db.execute(
-                "SELECT value_json FROM adm_settings WHERE key = ?", (f"iq.capability.{part}",)
-            ).fetchone()
-        return row is not None and json.loads(row[0]) is True
-    except (StoreError, OSError, sqlite3.Error, ValueError, TypeError, RecursionError) as error:
-        _LOG.warning("IQ capability setting unreadable for %s (%s).", part, type(error).__name__)
-        return False
+    return capability_status(part, layout, folder) == "enabled"
 
 
 def web_search_enabled(layout: Layout, settings: Path | None) -> bool:
-    return _capability_enabled(_WEB_PART, layout, settings)
+    return capability_status(_WEB_PART, layout, settings) == "enabled"
 
 
 def _calculation_tool(layout: Layout, settings: Path | None) -> runner.Tool:
@@ -456,26 +467,101 @@ def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
     return _r(200, {"issuers": iss, "watchlists": wl, "markets": mk, **_taxonomy_sections(q, mem)})
 
 
+def _query_value(b: Mapping[str, Any], key: str) -> str | None:
+    alias = readiness.QUERY_FIELDS[key]
+    source = key if b.get(key) is not None else alias
+    raw = b.get(source)
+    if key == "termsVersion" and isinstance(raw, str) and not raw.strip():
+        return None
+    return _str(b, source, req=False)
+
+
+def _evidence_run(
+    db: sqlite3.Connection,
+    refs: tuple[inputs.RunRef, ...],
+    key: str,
+    pin: chat.Pin | None,
+    private: bool,
+) -> evidence.EvidenceRun | None:
+    if pin is None:
+        run = iq_tools_s2._latest_run(db, refs, key, include_private=private)
+        if run is None:
+            return None
+    else:
+        ref = next((ref for ref in refs if ref.folder == pin.run), None)
+        if ref is None or (ref.label != "public" and not private):
+            raise _r(409, {"error": "readiness_stale", "message": "The pinned run is unavailable."})
+        run = evidence.EvidenceRun(
+            ref.folder, ref.digest, ref.as_of or "", None, None, None, ref.label
+        )
+    payload = library_store.get_run_payload(db, run.folder)
+    rec = payload.get("run") if payload else None
+    if not isinstance(rec, Mapping):
+        raise library_store.LibraryStoreError("The retained run payload is unavailable.")
+    txt = iq_tools_s2._txt
+    instruments = rec.get("instruments")
+    return replace(
+        run,
+        period=txt(rec.get("period")),
+        instruments=tuple(x for x in instruments if txt(x)) or None
+        if isinstance(instruments, (list, tuple))
+        else None,
+        terms_version=txt(rec.get("terms_version")) or txt(rec.get("termsVersion")),
+        scope=txt(rec.get("scope")) or txt(rec.get("assessmentScope")),
+        event_id=txt(rec.get("event_id")) or txt(rec.get("eventId")),
+        event_date=txt(rec.get("event_date")) or txt(rec.get("eventDate")),
+    )
+
+
+def _evidence_runs(
+    d: Deps, session: chat.Session, pins: Sequence[chat.Pin], issuers: Sequence[str]
+) -> dict[str, evidence.EvidenceRun | None]:
+    pinned = {pin.key: pin for pin in pins}
+
+    def read(
+        db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]
+    ) -> dict[str, evidence.EvidenceRun | None]:
+        if AUTHORITY_ENV in os.environ:
+            try:
+                auth = read_authority(outside=iq_tools.authority_outside(d.tools))
+            except AuthorityUnavailableError:
+                raise _e("library_unavailable") from None
+            allowed = iq_topics.entitled_issuers(refs, session.owner_id, auth)
+            folders = {r.folder for issuer in allowed.values() for r in issuer.runs}
+            refs = tuple(r for r in refs if r.folder in folders)
+        return {
+            key: _evidence_run(db, refs, key, pinned.get(key), session.label == "private")
+            for key in issuers
+        }
+
+    if (runs := iq_tools._read_snapshot(d.tools.layout, read)) is None:
+        raise _e("library_unavailable")
+    return runs
+
+
 def _post_ev(d: Deps, sid: str, raw: bytes | None) -> http_base.Reply:
     b = _j(raw)
-    ks = ("event", "period", "instrument", "termsVersion", "eventDate")
-    ikey, opts = cast("str", _str(b, "issuerKey")), [_str(b, k, req=False) for k in ks]
-    q = evidence.EvidenceQuery(opts[0] or "", *opts[1:])
-    with d.store.read() as db:
-        sess = chat.session(db, sid)
-        ef = evidence.EvidenceFile
-        sfs = [ef(f.id, f.name, f.mark, f.state, f.sha256) for f in files.files_of(db, sid)]
-    inc_priv = sess.label == "private"
-    run = iq_tools._read_snapshot_admitted(
-        d.tools.layout,
-        lambda db, refs, _a: (
-            True,
-            iq_tools_s2._latest_run(db, refs, ikey, include_private=inc_priv),
-        ),
+    key = cast("str", _str(b, "issuerKey"))
+    query = {"issuerKey": key} | {k: _query_value(b, k) for k in readiness.QUERY_FIELDS}
+    ev = evidence.EvidenceQuery(
+        query["event"] or "",
+        query["period"],
+        query["instrument"],
+        query["termsVersion"],
+        query["eventDate"],
+        query["scope"],
+        query["eventId"],
     )
-    if run is None:
-        raise _e("library_unavailable")
-    return _r(200, _camel(asdict(evidence.check_evidence(q, run[1], sfs))))
+    with d.store.write() as db, _iq_errors():
+        sess = chat.session(db, sid)
+        run = _evidence_runs(d, sess, chat.pins(db, sid), (key,))[key]
+        sfs = [
+            evidence.EvidenceFile(f.id, f.name, f.mark, f.state, f.sha256)
+            for f in files.files_of(db, sid)
+        ]
+        result = evidence.check_evidence(ev, run, sfs)
+        rid = readiness.issue(db, sess, query, result, d.clock())
+    return _r(200, _camel(asdict(result)) | {"readinessReceiptId": rid, "query": query})
 
 
 def _save_vf(db: sqlite3.Connection, meta: tuple[int, str, datetime], vfm: Any, **kw: Any) -> int:
@@ -500,17 +586,60 @@ def _post_view_first(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_b
     return _r(201, {"id": rid, "point": pt})
 
 
-def _spec(db: sqlite3.Connection, d: Deps, aid: int, mod: str, b: dict[str, Any]) -> cp.ChainSpec:
+def _chain_outcome(
+    db: sqlite3.Connection,
+    d: Deps,
+    session: chat.Session,
+    b: dict[str, Any],
+    issuers: Sequence[str],
+) -> evidence.EvidenceOutcome | None:
+    skills = _slist(b, "skills")
+    watch = (
+        *readiness.CHAIN_FIELDS,
+        "terms_version",
+        "event_date",
+        "readinessReceiptId",
+        "readinessReceiptIds",
+        "requireReadiness",
+    )
+    if not (
+        any(cp._require_skill(s).requires_evidence_check for s in skills)
+        or any(b.get(k) is not None for k in watch)
+    ):
+        return None
+    query = {k: _query_value(b, k) for k in readiness.CHAIN_FIELDS}
+    terms = "covenants" in skills or any(
+        b.get(k) is not None for k in ("termsVersion", "terms_version")
+    )
+    try:
+        receipts = readiness.bound_receipts(db, session, issuers, b)
+        runs = _evidence_runs(d, session, chat.pins(db, session.id), tuple(receipts))
+        return readiness.verify(receipts, runs, query, terms_required=terms)
+    except readiness.Refused as err:
+        raise _r(409, {"error": err.code, "message": str(err)}) from None
+
+
+def _spec(
+    db: sqlite3.Connection,
+    d: Deps,
+    session: chat.Session,
+    b: dict[str, Any],
+    issuers: Sequence[str],
+) -> cp.ChainSpec:
+    mod, aid = session.model, session.owner_id
     iq_chat._require_model(d, mod)
     if (md := _str(b, "mode", lim=20)) not in {"auto", "guided", "grill"}:
         raise _e("invalid_request")
     m, sp = spend.month_of(d.clock()), d.spend
     step, brow = Decimal(str(sp.hold_amount(db, mod))), sp.budget(db, aid, m)
     rem = max(Decimal("0.00"), brow[0] - sp.month_total(db, aid, m)) if brow else None
-    ev_k = "evidence" if b.get("evidence") is not None else "evidenceOutcome"
-    tv, oc = _int(b, "thesisVersionId", req=False), _str(b, ev_k, req=False, lim=40) or "use_run"
+    oc = _chain_outcome(db, d, session, b, issuers)
+    if oc is None:
+        ev_k = "evidence" if b.get("evidence") is not None else "evidenceOutcome"
+        oc = cast("evidence.EvidenceOutcome", _str(b, ev_k, req=False, lim=40) or "use_run")
+    tv = _int(b, "thesisVersionId", req=False)
     args = (_slist(b, "skills"), _slist(b, "topics"), cast("Any", md), step, rem, tv)
-    return cp.ChainSpec(*args, cast("Any", oc))
+    return cp.ChainSpec(*args, oc)
 
 
 def _ch_d(db: sqlite3.Connection, ch: Any) -> dict[str, Any]:
@@ -525,20 +654,19 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
             return _r(200, {"chains": [_ch_d(db, c) for c in chs]})
     b = _j(raw)
     topics = _slist(b, "topics")
-    if mode == "PLAN":
-        iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, topics)
-        with d.store.read() as db, _iq_errors():
-            plan = cp.plan_chain(_spec(db, d, a.id, chat.session(db, sid).model, b))
-            return _r(200, cp.plan_to_dict(plan))
-    if not isinstance((ap := b.get("acceptPrivate", False)), bool):
+    planning = mode == "PLAN"
+    ap = b.get("acceptPrivate", False)
+    if not planning and not isinstance(ap, bool):
         raise _e("invalid_request")
-    _, ps, pp = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, topics)
+    issuers, ps, pp = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, topics)
     priv = pp or any(p.label != "public" for p in ps)
-    with d.store.write() as db, _iq_errors():
+    with d.store.read() if planning else d.store.write() as db, _iq_errors():
         found = chat.session(db, sid)
-        if priv and found.label == "public" and not ap:
+        if not planning and priv and found.label == "public" and not ap:
             raise _e("label_would_rise")
-        plan = cp.plan_chain(_spec(db, d, a.id, found.model, b))
+        plan = cp.plan_chain(_spec(db, d, found, b, issuers))
+        if planning:
+            return _r(200, cp.plan_to_dict(plan))
         res = chains.start_chain(db, session_id=sid, owner_id=a.id, plan=plan, now=d.clock())
         return _r(201 if res.created else 200, _ch_d(db, res.chain))
 

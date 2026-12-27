@@ -14,6 +14,7 @@ from test_iq_chat_http_wiring import Case
 
 from deploy_workflow.accounts import sessions as acct_sessions
 from deploy_workflow.accounts import store as acct_store
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.iq import chains, chat, chat_store, files, holds, labels, skill_prompts, spend
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import store as iq_store
@@ -45,6 +46,11 @@ def _new(c: Case, who: str = "admin") -> tuple[str, int]:
     return str(res["id"]), int(res["rev"])
 
 
+def _receipt(c: Case, sid: str, query: dict[str, str], who: str = "admin") -> dict[str, str]:
+    reply = _j(c, f"POST /sessions/{sid}/evidence-check", query, who=who)
+    return {"readinessReceiptId": reply["readinessReceiptId"]}
+
+
 @pytest.fixture
 def v2_case(iq_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch) -> Any:
     def start(listen: bool = True, limit: str = "150.00", scripts: Any = None) -> Case:
@@ -63,18 +69,41 @@ def v2_case(iq_service: Callable[..., Case], monkeypatch: pytest.MonkeyPatch) ->
     return start
 
 
-def test_pm1_continue_rev_conflict_and_validation_before_seat(
-    v2_case: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    c = v2_case(scripts={"/earnings-refresh id:xq": _ok_script()})
-    monkeypatch.setattr(iq_runner.Runner, "start", lambda *_a: None)
-    sid, _ = _new(c)
+def _private_covenants_request(c: Case) -> tuple[str, dict[str, Any]]:
+    with chat_store.ChatStore(c.folder).write() as db:
+        sid = chat.new_session(
+            db,
+            c.sessions["admin"][0].id,
+            holds.DEFAULT_MODEL,
+            context_bytes=0,
+            label="private",
+            now=NOW,
+        ).id
+    with closing(library_store.open_db(c.layout.engine / "library")) as db, db:
+        payload = library_store.get_run_payload(db, "Q1")
+        assert payload is not None
+        payload["run"]["termsVersion"] = "DOC-Q1"
+        db.execute(
+            "UPDATE run_payloads SET payload_zlib=? WHERE folder='Q1'",
+            (library_store._pack(payload),),
+        )
+    query = {"issuerKey": Q, "termsVersion": "DOC-Q1"}
     req = {
         "skills": ["earnings-refresh", "covenants"],
         "topics": [Q],
         "mode": "auto",
         "acceptPrivate": True,
+        "termsVersion": query["termsVersion"],
     }
+    return sid, req | _receipt(c, sid, query)
+
+
+def test_pm1_continue_rev_conflict_and_validation_before_seat(
+    v2_case: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c = v2_case(scripts={"/earnings-refresh id:xq": _ok_script()})
+    monkeypatch.setattr(iq_runner.Runner, "start", lambda *_a: None)
+    sid, req = _private_covenants_request(c)
     ch = _j(c, f"POST /sessions/{sid}/chains", req, 201)
     cid = ch["id"]
     vf = {"direction": "OW", "what_would_change": "L"}
@@ -141,6 +170,7 @@ def test_pm2_concurrent_view_first_toctou(v2_case: Any, monkeypatch: pytest.Monk
     kw = {"replaces": None, "accept_private": True, "now": NOW}
     files.attach(cs, c.folder, sa, rev=ra, name="secret-m.txt", data=b"42.75", mark="private", **kw)
     req = {"skills": ["earnings-refresh"], "topics": [P], "mode": "auto"}
+    req.update(_receipt(c, spub, {"issuerKey": P}))
     ch = _j(c, f"POST /sessions/{spub}/chains", req, 201)
     cid = ch["id"]
     ct = f"/sessions/{spub}/chains/{cid}/continue"
@@ -189,6 +219,7 @@ def test_pm2_continue_step_prompt_private_warning(
     kw = {"replaces": None, "accept_private": True, "now": NOW}
     files.attach(cs, c.folder, sa, rev=ra, name="secret-m.txt", data=b"42.75", mark="private", **kw)
     req = {"skills": ["earnings-refresh"], "topics": [P], "mode": "grill"}
+    req.update(_receipt(c, spub, {"issuerKey": P}))
     ch = _j(c, f"POST /sessions/{spub}/chains", req, 201)
     ct = f"/sessions/{spub}/chains/{ch['id']}/continue"
     seats: list[int] = []
@@ -227,6 +258,7 @@ def test_pm3_live_account_recheck_after_check_seat(
     c.serve()
     (s1, r1), (s2, _) = _new(c, who="admin"), _new(c, who="admin2")
     req = {"skills": ["earnings-refresh"], "topics": [P], "mode": "auto"}
+    req.update(_receipt(c, s2, {"issuerKey": P}, who="admin2"))
     ch2 = _j(c, f"POST /sessions/{s2}/chains", req, 201, who="admin2")
     started: list[str] = []
     monkeypatch.setattr(iq_runner.Runner, "start", lambda _s, sid, _m: started.append(sid))
@@ -286,6 +318,7 @@ def test_pm5_unlinked_signal_issuer_and_plan_topic_validation(v2_case: Any) -> N
         sig_iss.add_issuer(sdb, sig_iss.Form("Example Z", ("XZ Alias",)), "Admin")
     tp = _j(c, "GET /topics")["issuers"]
     assert any(x["key"] == "name:Example Z" and not x["hasRun"] for x in tp)
+    pl.update(_receipt(c, sid, {"issuerKey": "name:Example Z"}))
     planned = _j(c, f"POST /sessions/{sid}/chains/plan", pl)
     assert planned["steps"][0]["topicKey"] == "name:Example Z"
     created = _j(c, f"POST /sessions/{sid}/chains", pl, 201)
@@ -303,6 +336,7 @@ def test_l4_continue_will_not_fit_returns_chain(
     c = v2_case()
     sid, _ = _new(c)
     req = {"skills": ["earnings-refresh"], "topics": [P], "mode": "auto"}
+    req.update(_receipt(c, sid, {"issuerKey": P}))
     ch = _j(c, f"POST /sessions/{sid}/chains", req, 201)
     vf = {"direction": "OW", "what_would_change": "L"}
     monkeypatch.setattr(holds, "fits", lambda *_a: False)

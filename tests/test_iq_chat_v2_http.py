@@ -60,6 +60,15 @@ def _new(c: Case) -> tuple[str, int]:
     return str((b := _j(c, "POST /sessions", {}, 201))["id"]), int(b["rev"])
 
 
+def _receipts(c: Case, s: str, *keys: str) -> dict[str, Any]:
+    return {
+        "readinessReceiptIds": {
+            key: _j(c, f"POST {s}/evidence-check", {"issuerKey": key})["readinessReceiptId"]
+            for key in keys
+        }
+    }
+
+
 def _poll(c: Case, ep: str, n: int = 0) -> dict[str, Any]:
     for _ in range(250):
         b = _j(c, f"GET {ep}")
@@ -101,7 +110,20 @@ def _chk_catalog(c: Case, wl_id: str, sa: str, mp: pytest.MonkeyPatch) -> None:
         assert tp2["sectors"] == {"status": "ready", "items": s_it}
         assert tp2["industries"] == {"status": "ready", "items": i_it}
         pl = {"skills": ["earnings-refresh"], "topics": [*by_t], "mode": "auto"}
-        pr = _j(c, f"POST /sessions/{sa}/chains/plan", pl | {"evidence": "use_files"})
+        s = f"/sessions/{sa}"
+        files.attach(
+            chat_store.ChatStore(c.folder),
+            c.folder,
+            sa,
+            rev=1,
+            name="public-source.txt",
+            data=b"Published earnings materials.",
+            mark="public",
+            replaces=None,
+            accept_private=False,
+            now=NOW,
+        )
+        pr = _j(c, f"POST {s}/chains/plan", pl | _receipts(c, s, P, Q))
         assert pr["evidenceOutcome"] == "use_files"
     for ep, st in ("/skills?stage=9", 400), ("/skills?stage=%C2%B2", 400), ("/picker", 200):
         _j(c, f"GET {ep}", want=st)
@@ -151,7 +173,7 @@ def test_catalog_authz_and_drafts(v2_service: Any, monkeypatch: Any, tmp_path: A
         _j(c, f"POST {aa}", {"runId": "P2", "deliveryDigest": bad_d}, 400)
     assert len(_j(c, f"GET {s_ep}")["drafts"]) == 1
     cs, kw = chat_store.ChatStore(c.folder), {"replaces": None, "accept_private": True, "now": NOW}
-    pf = files.attach(cs, c.folder, sa, rev=ra, name="s.txt", data=b"9.1", mark="private", **kw)
+    pf = files.attach(cs, c.folder, sa, rev=ra + 1, name="s.txt", data=b"9.1", mark="private", **kw)
     up = _j(c, f"POST {s_ep}", {"issuerKey": P, "purpose": CS, "fileIds": [pf.id]}, 201)
     assert (up["label"], up["fileMarks"]) == ("private", {str(pf.id): "private"})
     with closing(acct_store.open_db(c.folder)) as adb:
@@ -191,11 +213,16 @@ def test_chains_warning_and_stop(v2_service: Any, monkeypatch: Any) -> None:
 
     c.serve(iq_client_factory=scripted.factory(select))
     sa, (spub, rpub) = _new(c)[0], _new(c)
-    s, req = f"/sessions/{sa}", {"skills": ["earnings-refresh"], "topics": [P, "id:xn"]}
+    s = f"/sessions/{sa}"
+    req = {"skills": ["earnings-refresh"], "topics": [P, "id:xn"]} | _receipts(c, s, P, "id:xn")
     pb = _no_usd(_j(c, f"POST {s}/chains/plan", req | {"mode": "grill"}))
     assert (pb["holdPercent"], pb["fitsBudget"], len(pb["steps"])) == ("21.4%", True, 2)
     _j(c, f"POST {s}/chains/plan", {"skills": ["compare-issuers"], "topics": [P]}, 400)
-    tnt = {"skills": ["earnings-refresh"], "topics": [f"watchlist:{wl_q}"], "mode": "auto"}
+    tnt = {
+        "skills": ["earnings-refresh"],
+        "topics": [f"watchlist:{wl_q}"],
+        "mode": "auto",
+    } | _receipts(c, s, Q)
     assert _j(c, f"POST {s}/chains", tnt, 409)["error"] == "label_would_rise"
     assert _j(c, f"GET {s}/chains")["chains"] == []
     c1 = _j(c, f"POST {s}/chains", req | {"mode": "grill"}, 201)

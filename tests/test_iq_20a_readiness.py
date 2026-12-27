@@ -1,0 +1,264 @@
+"""Frozen EX-20A-13 through EX-20A-15 receipts and capability checks."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+from test_iq_chat_http_wiring import Case
+from test_iq_chat_v2_http import NOW, P, Q, _j, _new
+
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.inbox.scheduler import Scheduler
+from deploy_workflow.iq import chat, chat_store, files, gates, topic_keys, web_search
+from deploy_workflow.storage_core import host_private
+from react_frontend import iq_chat_v2, iq_topics
+
+pytest_plugins = ["test_iq_chat_v2_http"]
+
+
+@pytest.fixture(autouse=True)
+def no_external_calls(monkeypatch: pytest.MonkeyPatch) -> Any:
+    submit = Mock(side_effect=AssertionError("Unexpected CP-OS submission"))
+    search = Mock(side_effect=AssertionError("Unexpected external web search"))
+    monkeypatch.setattr(Scheduler, "submit", submit)
+    monkeypatch.setattr(web_search, "engine", search)
+    yield
+    cp_os_submissions, external_web_searches = submit.call_count, search.call_count
+    assert cp_os_submissions == 0 and external_web_searches == 0
+
+
+def _check(c: Case, s: str, key: str, *, who: str = "admin", **query: str) -> dict[str, Any]:
+    return _j(c, f"POST {s}/evidence-check", {"issuerKey": key, **query}, who=who)
+
+
+def _request(skill: str = "covenants", *topics: str) -> dict[str, Any]:
+    return {"skills": [skill], "topics": list(topics) or [P], "mode": "guided"}
+
+
+def _attach(c: Case, sid: str, rev: int, mark: chat.Label) -> None:
+    options = {
+        "rev": rev,
+        "name": "earnings.txt",
+        "data": b"Earnings materials.",
+        "mark": mark,
+        "replaces": None,
+        "accept_private": True,
+        "now": NOW,
+    }
+    files.attach(chat_store.ChatStore(c.folder), c.folder, sid, **options)
+
+
+def _update_run(c: Case, folder: str, digest: str, **metadata: Any) -> None:
+    with closing(library_store.open_db(c.layout.engine / "library")) as db, db:
+        payload = library_store.get_run_payload(db, folder)
+        assert payload is not None
+        payload["run"].update(metadata)
+        db.execute(
+            "UPDATE run_payloads SET payload_zlib=? WHERE folder=?",
+            (library_store._pack(payload), folder),
+        )
+        db.execute("UPDATE runs SET delivery_sha256=? WHERE folder=?", (digest, folder))
+
+
+def _pinned(c: Case, terms: str) -> str:
+    terms_doc = {"terms_version": terms, "period": "2026Q3", "instruments": ["TL-B"]}
+    event = {"scope": "instrument", "event_id": "FY26Q3", "event_date": "2025-06-30"}
+    _update_run(c, "P1", "1" * 64, **terms_doc, **event)
+    _update_run(c, "P2", "0" * 64, terms_version="DOC-LATEST")
+    sid, _ = _new(c)
+    with chat_store.ChatStore(c.folder).write() as db:
+        pins = [chat.Pin(P, "P1", "1" * 64, "public")]
+        chat.add_turn(
+            db, chat.session(db, sid), text="Pin P1.", pins=pins, raise_private=False, now=NOW
+        )
+    return f"/sessions/{sid}"
+
+
+@pytest.mark.parametrize("leaf", ["chains", "chains/plan"])
+def test_ex_20a_13_only_host_receipts(v2_service: Any, leaf: str) -> None:
+    c = v2_service()
+    s, other = (f"/sessions/{_new(c)[0]}" for _ in range(2))
+    second_owner = _j(c, "POST /sessions", {}, 201, who="admin2")["id"]
+    req, endpoint = _request(), f"POST {s}/{leaf}"
+    for extra in ({}, {"evidenceOutcome": "use_run"}):
+        assert _j(c, endpoint, req | extra, 409)["error"] == "readiness_required"
+    for rid in (
+        "f" * 32,
+        _check(c, other, P)["readinessReceiptId"],
+        _check(c, f"/sessions/{second_owner}", P, who="admin2")["readinessReceiptId"],
+        _check(c, s, Q)["readinessReceiptId"],
+    ):
+        invalid = _j(c, endpoint, req | {"readinessReceiptId": rid}, 409)
+        assert invalid["error"] == "readiness_invalid"
+    assert _j(c, f"GET {s}/chains")["chains"] == []
+
+
+@pytest.mark.parametrize(
+    ("checked", "asked", "changed", "error"),
+    [
+        ({"termsVersion": "DOC-X1"}, {"termsVersion": "DOC-X1"}, False, "readiness_terms_gap"),
+        ({}, {}, False, "readiness_terms_gap"),
+        ({"period": "2026Q3"}, {"period": "2026Q4"}, False, "readiness_dimension_mismatch"),
+        ({"termsVersion": "DOC-P1"}, {"termsVersion": "DOC-P1"}, True, "readiness_stale"),
+    ],
+    ids=["wrong-terms", "missing-terms", "wrong-period", "stale-digest"],
+)
+def test_ex_20a_14_pinned_gaps_and_staleness(
+    v2_service: Any, checked: dict[str, str], asked: dict[str, str], changed: bool, error: str
+) -> None:
+    c = v2_service()
+    s = _pinned(c, "DOC-P1")
+    receipt = _check(c, s, P, **checked)
+    assert (receipt["runFolder"], receipt["runDigest"]) == ("P1", "1" * 64)
+    if changed:
+        _update_run(c, "P1", "2" * 64)
+    skill = "earnings-refresh" if "period" in asked else "covenants"
+    body = (
+        _request(skill)
+        | asked
+        | {"readinessReceiptId": receipt["readinessReceiptId"], "evidenceOutcome": "use_run"}
+    )
+    refused = _j(c, f"POST {s}/chains", body, 409)
+    assert refused["error"] == error
+    if checked.get("termsVersion") == "DOC-X1":
+        assert "DOC-P1" in refused["message"] and "DOC-X1" in refused["message"]
+    assert _j(c, f"GET {s}/chains")["chains"] == []
+
+
+def test_ex_20a_15a_verified_terms_and_canonical_query(v2_service: Any) -> None:
+    c = v2_service()
+    s = _pinned(c, "DOC-X1")
+    terms = {
+        "terms_version": "DOC-X1",
+        "scope": "instrument",
+        "instrument": "TL-B",
+        "period": "2026Q3",
+    }
+    event = {"event": "Earnings", "event_id": "FY26Q3", "event_date": "2025-06-30"}
+    ev = _check(c, s, P, **terms, **event)
+    assert set(ev["dimensions"].values()) == {"verified"}
+    canonical = {
+        "issuerKey": P,
+        "termsVersion": "DOC-X1",
+        "eventId": "FY26Q3",
+        "eventDate": "2025-06-30",
+    }
+    assert ev["query"] == dict(
+        canonical, scope="instrument", instrument="TL-B", period="2026Q3", event="Earnings"
+    )
+    rid = ev["readinessReceiptId"]
+    with chat_store.ChatStore(c.folder).read() as db:
+        stored = db.execute("SELECT value FROM meta WHERE key=?", ("readiness_receipt:" + rid,))
+        persisted = json.loads(stored.fetchone()[0])
+    assert datetime.fromisoformat(persisted.pop("issuedAt")).tzinfo
+    basis = {"runFolder": "P1", "runDigest": "1" * 64, "outcome": "use_run", "gaps": []}
+    identity = {
+        "receiptId": rid,
+        "sessionId": s.rsplit("/", 1)[-1],
+        "ownerId": c.sessions["admin"][0].id,
+    }
+    assert persisted == dict(
+        basis, **identity, issuerKey=P, query=ev["query"], dimensions=ev["dimensions"]
+    )
+    req = _request() | {
+        "termsVersion": "DOC-X1",
+        "event": "Earnings",
+        "readinessReceiptId": rid,
+        "evidenceOutcome": "draft_run",
+    }
+    assert _j(c, f"POST {s}/chains/plan", req)["evidenceOutcome"] == "use_run"
+    assert _j(c, f"POST {s}/chains", req, 201)["evidenceOutcome"] == "use_run"
+
+
+def test_ex_20a_15b_multi_issuer_uses_worst_receipt(v2_service: Any) -> None:
+    c = v2_service()
+    sid, rev = _new(c)
+    s = f"/sessions/{sid}"
+    _attach(c, sid, rev, "private")
+    first, second = _check(c, s, P), _check(c, s, Q, period="2026Q4")
+    assert (first["outcome"], second["outcome"]) == ("use_run", "use_run_with_gap")
+    receipts = {P: first["readinessReceiptId"], Q: second["readinessReceiptId"]}
+    req = _request("earnings-refresh", P, Q) | {"evidence": "use_run"}
+    for leaf, want in (("chains/plan", 200), ("chains", 201)):
+        endpoint = f"POST {s}/{leaf}"
+        partial = _j(c, endpoint, req | {"readinessReceiptIds": {P: receipts[P]}}, 409)
+        assert partial["error"] == "readiness_required"
+        assert (
+            _j(c, endpoint, req | {"readinessReceiptIds": receipts}, want)["evidenceOutcome"]
+            == "use_run_with_gap"
+        )
+
+
+@pytest.mark.parametrize(("attached", "outcome"), [(True, "use_files"), (False, "draft_run")])
+def test_ex_20a_15c_aggregate_receipts_cover_unique_issuers(
+    v2_service: Any, monkeypatch: pytest.MonkeyPatch, attached: bool, outcome: str
+) -> None:
+    c = v2_service()
+    sid, rev = _new(c)
+    s = f"/sessions/{sid}"
+    if attached:
+        _attach(c, sid, rev, "public")
+    members = {"sector:Software": (P,), "industry:Tech": (P, Q)}
+    catalogue = topic_keys.Catalogue(("Tech",), ("Software",))
+    monkeypatch.setattr(
+        iq_topics,
+        "members",
+        lambda *_: iq_topics.Membership(members, (), catalogue, "ready", False),
+    )
+    first, second = _check(c, s, P, period="2026Q4"), _check(c, s, Q)
+    assert (first["outcome"], second["outcome"]) == ("use_run_with_gap", outcome)
+    ids = [first["readinessReceiptId"], second["readinessReceiptId"]]
+    req = _request("earnings-refresh", *members) | {
+        "acceptPrivate": True,
+        "evidenceOutcome": "use_run",
+    }
+    for leaf, want in (("chains/plan", 200), ("chains", 201)):
+        endpoint = f"POST {s}/{leaf}"
+        missing = _j(c, endpoint, req | {"readinessReceiptIds": ids[:1]}, 409)
+        duplicate = _j(c, endpoint, req | {"readinessReceiptIds": [*ids, ids[0]]}, 409)
+        accepted = _j(c, endpoint, req | {"readinessReceiptIds": ids[::-1]}, want)
+        assert (missing["error"], duplicate["error"], accepted["evidenceOutcome"]) == (
+            "readiness_required",
+            "readiness_invalid",
+            outcome,
+        )
+
+
+def test_ex_20a_15d_legacy_skill_without_receipt(v2_service: Any) -> None:
+    c = v2_service()
+    sid, _ = _new(c)
+    created = _j(c, f"POST /sessions/{sid}/chains", _request("set-up-issuer"), 201)
+    assert created["evidenceOutcome"] == "use_run"
+
+
+def test_capability_reads_setting_before_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    layout = Layout(tmp_path / "shared")
+    dbpath = tmp_path / "settings.db"
+    with closing(sqlite3.connect(dbpath)) as db, db:
+        db.execute("CREATE TABLE adm_settings (key TEXT, value_json TEXT)")
+        db.execute("INSERT INTO adm_settings VALUES ('iq.capability.web_search', 'true')")
+        db.execute("INSERT INTO adm_settings VALUES ('iq.capability.sandbox', 'true')")
+    monkeypatch.setattr(
+        host_private, "open_host_private", lambda *_a, **_kw: sqlite3.connect(dbpath)
+    )
+    assert not gates.enabled("web_search")
+    assert iq_chat_v2.capability_status("web_search", layout, tmp_path) == "disabled"
+    assert not iq_chat_v2.web_search_enabled(layout, tmp_path)
+    monkeypatch.setattr(gates, "ON", frozenset({"sandbox"}))
+    assert iq_chat_v2.capability_status("sandbox", layout, tmp_path) == "enabled"
+    assert iq_chat_v2.capability_status("sandbox", layout, None) == "disabled"
+    with closing(sqlite3.connect(dbpath)) as db, db:
+        db.execute("UPDATE adm_settings SET value_json='invalid'")
+    assert iq_chat_v2.capability_status("web_search", layout, tmp_path) == "unreadable"
+    assert not iq_chat_v2.web_search_enabled(layout, tmp_path)
+    assert "IQ capability setting unreadable for web_search" in caplog.text
