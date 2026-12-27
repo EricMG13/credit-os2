@@ -29,6 +29,7 @@ from deploy_workflow.iq.chat import Label
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.spend import LabelWouldRise
 from deploy_workflow.model.handoff import _workbook_pages
+from deploy_workflow.research import pdf_extract
 from deploy_workflow.storage_core.publications import NoteFileScanDto, is_note_web_locked
 
 MAX_BYTES = 10 * 1024 * 1024
@@ -431,11 +432,27 @@ def extract_workbook_text(raw: bytes) -> str:
     """Render stored cell text and formula caches with Desk RV omissions applied."""
     try:
         with file_classifier.checked_ooxml_archive(raw):
-            pages = _workbook_pages(raw)
+            pages = _workbook_pages(raw, strict_iq=True)
     except file_classifier.DOCUMENT_PARSE_ERRORS as error:
         raise ValueError(f"Workbook text is unreadable ({type(error).__name__}).") from None
     if not pages:
         raise ValueError("Workbook has no readable sheets.")
+    return "\n\n".join(pages)
+
+
+def extract_pdf_text(raw: bytes) -> str:
+    """Read an attached PDF in the isolated worker, retaining page-level limitations."""
+    result = pdf_extract.extract_pdf_pages(raw)
+    if isinstance(result, pdf_extract.PdfExtractRefused):
+        raise ValueError("PDF text is unreadable.")
+    pages = [
+        f"[Page {page.page_number}]\n{page.text}"
+        if page.status == "ok"
+        else f"[Page {page.page_number}: unreadable — no extractable text; not treated as absent]"
+        for page in result.pages
+    ]
+    if result.truncated:
+        pages.append("PDF extract truncated.")
     return "\n\n".join(pages)
 
 

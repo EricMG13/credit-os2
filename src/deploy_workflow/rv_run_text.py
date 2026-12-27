@@ -8,6 +8,9 @@ sheet below its Index Statistics table, and any cell comment on a cell left out.
 cannot find where to cut: a `Loans` sheet with no desk header row has nothing left out, and an
 index sheet with no index table header is left out whole.
 
+IQ attachments apply the desk column cut to every row and withhold the entire extract when the
+desk columns cannot be identified.
+
 Pure: the input is what `xlsx_content` returned; nothing is read, logged or written. A workbook
 with no `Loans` sheet gets an empty mapping and its text is unchanged. In a `Loans` book every
 `Loans` and index sheet has an entry, so the mapping itself says the book is one; an entry
@@ -26,7 +29,12 @@ from deploy_vii.contracts import Coverage, Span
 from deploy_workflow.sector_rv_refresh import HEADER_SEARCH_ROWS, LOANS_SHEET
 
 INDEX_SHEET = "index & sector rv"
-DESK_HEADER = re.compile(r"(?:peer 3y dm|peer basis|dm vs peer|rv signal)(?: ?\(bps?\)| bps?)?")
+_DESK_FIELDS = r"(?:peer 3y dm|peer basis|dm vs peer|rv signal)"
+DESK_HEADER = re.compile(_DESK_FIELDS + r"(?: ?\(bps?\)| bps?)?")
+DESK_FIELD_REFERENCE = re.compile(_DESK_FIELDS, re.IGNORECASE)
+UNVERIFIED_DESK_HEADERS = (
+    "Not shown here: this workbook extract is withheld because desk headers could not be verified."
+)
 _ADDRESS = re.compile(r"([A-Za-z]{1,3})(0{0,6}[1-9][0-9]{0,6})")
 
 
@@ -95,7 +103,7 @@ def _header_rows(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> list[int]:
     return [row for row in rows if row <= HEADER_SEARCH_ROWS]
 
 
-def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
+def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]], *, strict_iq: bool) -> Omission:
     found = {
         row: [
             (column, " ".join(str(_heading(span)).split()))
@@ -106,7 +114,13 @@ def _desk(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
     }
     most = max(map(len, found.values()), default=0)
     if not most:
-        return Omission()
+        return Omission(UNVERIFIED_DESK_HEADERS, everything=True) if strict_iq else Omission()
+    if strict_iq:
+        return Omission(
+            "Not shown here: desk-only relative-value columns and every column to their right.",
+            rows_from=1,
+            columns=min(column for headers in found.values() for column, _ in headers),
+        )
     fullest = [row for row, heads in found.items() if len(heads) == most]
     heads = list(dict.fromkeys(head for row in fullest for _, head in found[row]))
     return Omission(
@@ -152,7 +166,9 @@ def _index(rows: Mapping[int, Sequence[tuple[int, Span]]]) -> Omission:
     )
 
 
-def omitted_cells(coverage: Iterable[Coverage], spans: Sequence[Span]) -> dict[str, Omission]:
+def omitted_cells(
+    coverage: Iterable[Coverage], spans: Sequence[Span], *, strict_iq: bool = False
+) -> dict[str, Omission]:
     """Per sheet locator of a `Loans` book, what its page leaves out; empty for any other book."""
     sheets = [item.locator for item in coverage]
     if not any(_title(sheet) == LOANS_SHEET for sheet in sheets):
@@ -163,5 +179,8 @@ def omitted_cells(coverage: Iterable[Coverage], spans: Sequence[Span]) -> dict[s
         if title not in {LOANS_SHEET, INDEX_SHEET}:
             continue
         rows = _rows(span for span in spans if span.locator.partition("!")[0] == sheet)
-        found[sheet] = _desk(rows) if title == LOANS_SHEET else _index(rows)
+        omission = _desk(rows, strict_iq=strict_iq) if title == LOANS_SHEET else _index(rows)
+        if title == LOANS_SHEET and omission.everything:
+            return dict.fromkeys(sheets, omission)
+        found[sheet] = omission
     return found
