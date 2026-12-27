@@ -154,6 +154,12 @@ const VIEWS = [
 ] as const;
 const AMBER = `${PILL} bg-pastel-amber-fill text-pastel-amber-ink`;
 const TRACE_BUTTON = `${CONTROL} px-2 text-text-link underline underline-offset-4`;
+const COHORT_CELL = `${CELL} group-last/cohort-row:border-b-0`;
+const SOURCE_PIN_COLUMNS = [
+  ["Issuer", "issuerKey"],
+  ["Run", "folder"],
+  ["Digest", "digest"],
+] as const;
 
 type ComparisonContent = {
   resultId: string;
@@ -162,6 +168,17 @@ type ComparisonContent = {
   joint?: JointComparisonPayload;
   sourcePins: TypedComparisonItem["sourcePins"];
 };
+
+function formatMetricLabel(metric: string) {
+  if (!/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(metric)) return metric;
+  return metric.charAt(0).toUpperCase() + metric.slice(1).replaceAll("_", " ");
+}
+
+function formatMedian(median: string | null, unit: string) {
+  if (median === null) return "Not available";
+  if (!unit || median.endsWith(unit)) return median;
+  return unit === "x" ? `${median}x` : `${median} ${unit}`;
+}
 
 function CohortTable({
   matrix,
@@ -172,14 +189,19 @@ function CohortTable({
 }) {
   const [focused, setFocused] = useState<(typeof VIEWS)[number][0]>("subjectIncluded");
   const { basis } = matrix;
+  const metric = formatMetricLabel(basis.metric);
+  const unitDetails =
+    basis.quantityFamily === "ratio" || basis.unit === "x"
+      ? basis.unit
+      : [basis.unit, basis.currency, basis.scale].filter(Boolean).join(" · ");
   return (
     <div className="grid min-w-0 gap-3 tabular-nums">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h3 className="text-body font-semibold">{basis.metric}</h3>
+        <h3 className="text-body font-semibold">{metric}</h3>
         <span className="text-small text-text-small-strong">{basis.period}</span>
-        <span className={`${PILL} bg-pastel-grey-fill text-pastel-grey-ink`}>
-          {[basis.unit, basis.currency, basis.scale, basis.definition].filter(Boolean).join(" · ")}
-        </span>
+        {unitDetails && (
+          <span className={`${PILL} bg-pastel-grey-fill text-pastel-grey-ink`}>{unitDetails}</span>
+        )}
       </div>
       <div role="group" aria-label="Cohort view" className="grid min-w-0 grid-cols-2 gap-2">
         {VIEWS.map(([key, label]) => {
@@ -194,13 +216,15 @@ function CohortTable({
                 setFocused(key);
               }}
             >
-              <span className="text-small font-medium">{label}</span>
+              <span className="text-small font-medium">Median · {label}</span>
               {view.withheld ? (
                 <span className={`${AMBER} w-fit`}>{view.withheldReason}</span>
               ) : (
                 <span className="flex flex-wrap items-baseline gap-x-2">
-                  <strong className="text-body wrap-anywhere">{view.median}</strong>
-                  <span className="text-caption">{view.includedCount} eligible</span>
+                  <strong className="text-body wrap-anywhere">
+                    {formatMedian(view.median, basis.unit)}
+                  </strong>
+                  <span className="text-caption">computed · {view.includedCount} eligible</span>
                 </span>
               )}
             </button>
@@ -217,10 +241,10 @@ function CohortTable({
               <th scope="col" className={`${CELL} ${STICKY_ISSUER} bg-surface-subtle`}>
                 Issuer
               </th>
-              <th scope="col" className={`${CELL} text-right`}>
-                {basis.metric}
+              <th scope="col" className={`${CELL} pr-6 text-right`}>
+                {metric}
               </th>
-              <th scope="col" className={`${CELL} text-start`}>
+              <th scope="col" className={`${CELL} pl-6 text-start`}>
                 Cohort eligibility
               </th>
               <th scope="col" className={CELL}>
@@ -232,10 +256,10 @@ function CohortTable({
             {matrix.rows.map((row) => {
               const subject = row.issuerId === basis.subjectIssuerId;
               return (
-                <tr key={row.issuerId}>
+                <tr key={row.issuerId} className="group/cohort-row">
                   <th
                     scope="row"
-                    className={`${CELL} ${STICKY_ISSUER} bg-surface-card font-medium`}
+                    className={`${COHORT_CELL} ${STICKY_ISSUER} bg-surface-card font-medium`}
                   >
                     <span className="flex flex-wrap items-center gap-1">
                       {row.issuerName}
@@ -246,7 +270,7 @@ function CohortTable({
                       )}
                     </span>
                   </th>
-                  <td className={`${CELL} text-right`}>
+                  <td className={`${COHORT_CELL} pr-6 text-right`}>
                     {row.value === null ? (
                       <span className={`${PILL} bg-pastel-grey-fill text-pastel-grey-ink`}>
                         Not recorded
@@ -255,7 +279,7 @@ function CohortTable({
                       row.display
                     )}
                   </td>
-                  <td className={CELL}>
+                  <td className={`${COHORT_CELL} pl-6`}>
                     <div className="flex flex-wrap items-center gap-1">
                       {row.flag && <span className={AMBER}>{row.flag}</span>}
                       {row.exclusionReason &&
@@ -265,13 +289,16 @@ function CohortTable({
                         )}
                       {row.eligible &&
                         (subject && focused === "peersOnly" ? "Outside peer view" : "Included")}
+                      {!row.eligible && !row.flag && row.value === null && (
+                        <span className="text-text-small-strong">Excluded</span>
+                      )}
                     </div>
                   </td>
-                  <td className={`${CELL} text-right`}>
+                  <td className={`${COHORT_CELL} text-right`}>
                     <button
                       type="button"
                       className={TRACE_BUTTON}
-                      aria-label={`View evidence for ${row.issuerName}, ${basis.metric}`}
+                      aria-label={`View evidence for ${row.issuerName}, ${metric}`}
                       onClick={() => {
                         onTrace(row);
                       }}
@@ -342,6 +369,14 @@ function ComparisonTrace({
     ? content.sourcePins.filter((pin) => pin.issuerKey === row.issuerId)
     : content.sourcePins;
   const order = content.joint?.orderOfNames;
+  const basis = content.matrix?.basis;
+  const basisDetails = basis && [
+    ["Unit", basis.unit],
+    ["Currency", basis.currency],
+    ["Scale", basis.scale],
+    ["Definition", basis.definition],
+    ["Instrument scope", basis.instrumentScope],
+  ];
   return (
     <ModalOverlay
       isOpen
@@ -362,6 +397,16 @@ function ComparisonTrace({
             {content.resultId} · v{content.resultVersion}
           </p>
           {row?.sourceRef && <p className="text-small wrap-anywhere">{row.sourceRef}</p>}
+          {basisDetails && (
+            <dl aria-label="Comparison basis" className="grid gap-1 text-small">
+              {basisDetails.map(([label, value]) => (
+                <div key={label} className="grid grid-cols-2 gap-2">
+                  <dt className="text-text-small-strong">{label}</dt>
+                  <dd className="wrap-anywhere">{value || "—"}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           {!row && content.joint && (
             <>
               <p className="text-small tabular-nums">
@@ -379,21 +424,39 @@ function ComparisonTrace({
             </>
           )}
           {pins.length > 0 && (
-            <ul aria-label="Source pins" className="grid gap-2 text-small">
-              {pins.map((pin, index) => (
-                <li key={index} className="grid gap-1 border-t border-border-hairline pt-2">
-                  {Object.entries(pin).flatMap(([key, value]) =>
-                    typeof value === "string" || typeof value === "number" ? (
-                      <span key={key} className="wrap-anywhere">
-                        {value}
-                      </span>
-                    ) : (
-                      []
-                    ),
-                  )}
-                </li>
-              ))}
-            </ul>
+            <div
+              {...scrollRegion(true, "Source pin details")}
+              className={`max-h-[60dvh] min-w-0 overflow-auto rounded-ds-sm border border-border-hairline ${FOCUS}`}
+            >
+              <table aria-label="Source pins" className="w-full table-fixed text-small">
+                <thead className="sticky top-0 bg-surface-subtle text-text-small-strong">
+                  <tr>
+                    {SOURCE_PIN_COLUMNS.map(([label, field]) => (
+                      <th key={field} scope="col" className="px-3 py-2 text-start font-medium">
+                        {label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {pins.map((pin, index) => (
+                    <tr key={index} className="border-t border-border-hairline">
+                      {SOURCE_PIN_COLUMNS.map(([, field]) => {
+                        const value = pin[field];
+                        return (
+                          <td
+                            key={field}
+                            className="px-3 py-2 align-top tabular-nums wrap-anywhere"
+                          >
+                            {typeof value === "string" && value ? value : "—"}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </Dialog>
       </Modal>
@@ -425,13 +488,13 @@ function TypedComparisonCard({
         <span className={`${PILL} bg-pastel-grey-fill text-pastel-grey-ink`}>Neutral order</span>
         <button
           type="button"
-          aria-label={`${content.resultId} · v${String(content.resultVersion)} · Claim trace`}
-          className={`${TRACE_BUTTON} bg-pastel-blue-fill text-pastel-blue-ink tabular-nums`}
+          aria-label="Claim trace"
+          className={`${TRACE_BUTTON} text-small font-medium`}
           onClick={() => {
             setTrace("result");
           }}
         >
-          {content.resultId.slice(0, 8)}… · v{content.resultVersion} · Claim trace
+          Claim trace
         </button>
       </header>
       {content.matrix ? (

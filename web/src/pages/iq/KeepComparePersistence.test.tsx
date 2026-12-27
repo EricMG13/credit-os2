@@ -318,24 +318,24 @@ it("waits for fresh authorization when returning to a previously opened note", a
     }
   });
   const { rerender } = render(page(SID, NOTE));
-  expect(await screen.findByText("4.35")).toBeVisible();
+  expect(await screen.findByText("4.35x")).toBeVisible();
   rerender(page(SID, SUCCESSOR));
   await waitFor(() => {
     expect(toPath(notePath(SUCCESSOR))).toHaveLength(1);
-    expect(screen.queryByText("4.35")).toBeNull();
+    expect(screen.queryByText("4.35x")).toBeNull();
   });
   revoked = true;
   rerender(page(SID, NOTE));
   await waitFor(() => {
     expect(toPath(notePath(NOTE))).toHaveLength(2);
   });
-  expect(screen.queryByText("4.35")).toBeNull();
+  expect(screen.queryByText("4.35x")).toBeNull();
   expect(screen.queryByDisplayValue(first.text)).toBeNull();
   await flush(() => {
     reauthorize.resolve(notFound());
   });
   expect(await screen.findByText("This note is unavailable.")).toBeVisible();
-  expect(screen.queryByText("4.35")).toBeNull();
+  expect(screen.queryByText("4.35x")).toBeNull();
 });
 
 const proseAnswer = "The unrelated borrowing base remains adequate.";
@@ -391,7 +391,7 @@ it("retains an independent note sharing only prose with a revoked comparison not
     }
   });
   const { rerender } = render(page(SID, NOTE));
-  expect(await screen.findByText("4.35")).toBeVisible();
+  expect(await screen.findByText("4.35x")).toBeVisible();
   changeTab("Ask");
   const sidebar = within(await screen.findByRole("list", { name: "Research notes" }));
   expect(sidebar.getByText(independent.title)).toBeVisible();
@@ -539,10 +539,11 @@ it.each([direct, joint(matrix), joint()])(
       expect(
         card.getAllByRole("rowheader").map((entry) => entry.textContent.replace("Subject", "")),
       ).toEqual(issuerNames);
-      expect(card.getByText("4.35")).toBeVisible();
-      expect(card.getByText("4.5")).toBeVisible();
-      expect(card.getByText("4 eligible")).toBeVisible();
-      expect(card.getByText("3 eligible")).toBeVisible();
+      const summaries = within(card.getByRole("group", { name: "Cohort view" }));
+      expect(summaries.getByText("4.35x")).toBeVisible();
+      expect(summaries.getByText("4.5x")).toBeVisible();
+      expect(summaries.getByText("computed · 4 eligible")).toBeVisible();
+      expect(summaries.getByText("computed · 3 eligible")).toBeVisible();
       expect(card.getByText("Definition mismatch")).toBeVisible();
     } else {
       expect(card.getByText(answer)).toBeVisible();
@@ -550,7 +551,7 @@ it.each([direct, joint(matrix), joint()])(
       fireEvent.click(card.getByText("Parent analyses"));
       expect(card.getByText("Retained evidence for Alder Foods.")).toBeVisible();
     }
-    fireEvent.click(card.getByRole("button", { name: /v1 · Claim trace/ }));
+    fireEvent.click(card.getByRole("button", { name: "Claim trace" }));
     const trace = within(await screen.findByRole("dialog", { name: "Comparison evidence" }));
     expect(trace.getByText(`${result.resultId} · v1`)).toBeVisible();
     expect(trace.getByText("authorised-run-3")).toBeVisible();
@@ -835,7 +836,7 @@ it.each(["result list", "note list", "Keep", "detail"] as const)(
     changeTab("Compare");
     const compare = within(await screen.findByRole("region", { name: "Issuer comparison" }));
     const summary = within(compare.getByRole("group", { name: "Cohort view" }));
-    expect(summary.getByText("4.35")).toBeVisible();
+    expect(summary.getByText("4.35x")).toBeVisible();
     fireEvent.click(compare.getByRole("button", { name: "Keep to note" }));
     fireEvent.click(compare.getByRole("button", { name: /Claim trace/ }));
     expect(await screen.findByRole("dialog")).toBeVisible();
@@ -855,7 +856,7 @@ it.each(["result list", "note list", "Keep", "detail"] as const)(
     }
     expect(await screen.findByText("This comparison is unavailable.")).toBeVisible();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByText("4.35")).toBeNull();
+    expect(screen.queryByText("4.35x")).toBeNull();
     await flush(() => {
       detail.resolve(Response.json(result));
       lateList.resolve(
@@ -917,13 +918,13 @@ it("revokes a draft and its comparison after an unrelated prose Keep 404", async
   });
   changeTab("Compare");
   const compare = within(await screen.findByRole("region", { name: "Issuer comparison" }));
-  expect(compare.getByText("4.35")).toBeVisible();
+  expect(compare.getByText("4.35x")).toBeVisible();
   expect(compare.getByText("Alder Foods")).toBeVisible();
   await flush(() => {
     keep.resolve(notFound());
   });
   expect(await screen.findByText("This comparison is unavailable.")).toBeVisible();
-  expect(screen.queryByText("4.35")).toBeNull();
+  expect(screen.queryByText("4.35x")).toBeNull();
   expect(screen.queryByText("Alder Foods")).toBeNull();
   changeTab("Note");
   expect(await screen.findByText("This note is unavailable.")).toBeVisible();
@@ -1001,7 +1002,7 @@ it("preserves an independent comparison and note when its queued Keep target is 
   expect(screen.queryByRole("combobox", { name: "Comparison" })).toBeNull();
   rerender(page(SID, SUCCESSOR));
   const surviving = within(await screen.findByRole("region", { name: "Kept comparison" }));
-  expect(surviving.getByText("4.35")).toBeVisible();
+  expect(surviving.getByText("4.35x")).toBeVisible();
 });
 
 it("retains session A withholding when its first Keep refusal arrives in session B", async () => {
@@ -1907,11 +1908,23 @@ it.each([
     expect(expected?.sourcePins).toEqual(result.sourcePins);
 
     render(<NoteEditorMode note={reloaded} issuerNames={{ "id:iss-a": "Alder Foods" }} />);
-    const card = within(screen.getByRole("region", { name: "Kept comparison" }));
+    const keptComparison = screen.getByRole("region", { name: "Kept comparison" });
+    const card = within(keptComparison);
+    expect(keptComparison).not.toHaveTextContent(
+      new RegExp(`${result.resultId.slice(0, 8)}|\\bv1\\b`),
+    );
     if (result.matrix) {
       expect(card.getAllByRole("rowheader")).toHaveLength(6);
-      expect(card.getByText("4.35")).toBeVisible();
-      expect(card.getByText("4.5")).toBeVisible();
+      const summaries = within(card.getByRole("group", { name: "Cohort view" }));
+      expect(summaries.getByText("4.35x")).toBeVisible();
+      expect(summaries.getByText("4.5x")).toBeVisible();
+      expect(summaries.getByText("computed · 4 eligible")).toBeVisible();
+      expect(summaries.getByText("computed · 3 eligible")).toBeVisible();
+      expect(card.getByRole("heading", { name: "Net Leverage" })).toBeVisible();
+      expect(card.queryByText(/USD/)).toBeNull();
+      const missing = within(card.getByRole("row", { name: /^E / }));
+      expect(missing.getByRole("cell", { name: "Not recorded" })).toBeVisible();
+      expect(missing.getByRole("cell", { name: "Excluded" })).toBeVisible();
     } else {
       expect(card.getByText(result.payload.answer)).toBeVisible();
       expect(card.getByText(/Alder Foods · Issuer B/u)).toBeVisible();
@@ -1919,9 +1932,15 @@ it.each([
       expect(card.getByText("Headroom intact")).toBeVisible();
       expect(card.queryByText(/id:iss-|W-1/u)).toBeNull();
     }
-    fireEvent.click(card.getByRole("button", { name: /Claim trace/ }));
+    fireEvent.click(card.getByRole("button", { name: "Claim trace" }));
     const trace = within(await screen.findByRole("dialog", { name: "Comparison evidence" }));
     expect(trace.getByText(`${result.resultId} · v1`)).toBeVisible();
+    const pins = within(trace.getByRole("table", { name: "Source pins" }));
+    expect(pins.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+      "Issuer",
+      "Run",
+      "Digest",
+    ]);
     if (result.variant === "joint")
       expect(trace.getByRole("list", { name: "Parent result references" })).toHaveTextContent(
         "W-1",

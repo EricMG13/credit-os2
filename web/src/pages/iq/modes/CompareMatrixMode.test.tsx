@@ -108,13 +108,13 @@ it("distinguishes an empty result from a result with no comparable median", () =
 });
 
 const dimensions = {
-  metric: "Net leverage",
+  metric: "net_leverage",
   period: "FY2025",
   unit: "x",
   definition: "net",
-  currency: null,
-  scale: null,
-  instrumentScope: null,
+  currency: "USD",
+  scale: "millions",
+  instrumentScope: "first_lien_term_loan",
 } as const;
 
 const typedMatrix = {
@@ -168,7 +168,9 @@ const direct = (matrix: CohortComparisonPayload = typedMatrix): TypedComparisonI
   reviewState: "current",
   reviewReason: null,
   requiresFreshDecision: false,
-  sourcePins: [{ issuerKey: "id:F", folder: "source-run-F" }],
+  sourcePins: [
+    { issuerKey: "id:F", folder: "source-run-F", digest: "source-digest-F", label: "public" },
+  ],
   payload: matrix,
   comparison: matrix,
   matrix,
@@ -192,13 +194,17 @@ it("shows both exact medians in neutral order and keeps row evidence in the trac
       .getAllByRole("rowheader")
       .map((header) => header.textContent.replace(/\s*Subject$/, "")),
   ).toEqual(["A", "B", "C", "D", "E", "F"]);
-  expect(screen.getByText("4.35")).toBeVisible();
-  expect(screen.getByText("4 eligible")).toBeVisible();
-  expect(screen.getByText("4.5")).toBeVisible();
-  expect(screen.getByText("3 eligible")).toBeVisible();
+  const subject = screen.getByRole("button", { name: /^Median · Subject included/ });
+  const peers = screen.getByRole("button", { name: /^Median · Peers only/ });
+  expect(within(subject).getByText("4.35x")).toBeVisible();
+  expect(within(subject).getByText("computed · 4 eligible")).toBeVisible();
+  expect(within(peers).getByText("4.5x")).toBeVisible();
+  expect(within(peers).getByText("computed · 3 eligible")).toBeVisible();
+  const missing = within(table).getByRole("row", { name: /^E / });
+  expect(within(missing).getByRole("cell", { name: "Not recorded" })).toBeVisible();
+  expect(within(missing).getByRole("cell", { name: "Excluded" })).toBeVisible();
   expect(within(table).getByRole("row", { name: /^F/ })).toHaveTextContent("Definition mismatch");
   expect(screen.queryByText("source-run-F")).toBeNull();
-  const peers = screen.getByRole("button", { name: /Peers only/ });
   fireEvent.click(peers);
   expect(peers).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("Outside peer view")).toBeVisible();
@@ -269,13 +275,59 @@ it("closes the trace on revocation and replaces all findings with the neutral st
   expect(screen.queryByText(/4\.35|mismatch|eligible|source-run-F/)).toBeNull();
 });
 
-it("identifies the result in the claim badge while write policy is unknown", () => {
+it("keeps claim identity, detailed ratio basis, and labelled source pins inside the trace", async () => {
   const result = direct();
   render(<CompareMatrixMode typedResult={result} />);
-  const badge = screen.getByRole("button", { name: new RegExp(result.resultId) });
-  expect(badge).toHaveTextContent(result.resultId.slice(0, 8));
-  expect(badge).toHaveTextContent("v1 · Claim trace");
+  const card = screen.getByRole("region", { name: "Issuer comparison" });
+  const findings = within(card);
+  const traceButton = findings.getByRole("button", { name: "Claim trace" });
+  expect(traceButton).toHaveTextContent(/^Claim trace$/);
+  expect(card).not.toHaveTextContent(new RegExp(`${result.resultId.slice(0, 8)}|\\bv1\\b`));
+  expect(findings.getByRole("heading", { name: "Net leverage" })).toBeVisible();
+  expect(findings.getByRole("columnheader", { name: "Net leverage" })).toBeVisible();
+  expect(findings.getByText("x")).toBeVisible();
+  expect(card).not.toHaveTextContent(/USD|millions|first_lien_term_loan/);
   expect(
     screen.getByText("Keeping to Research Notes is disabled in this workspace."),
   ).toBeVisible();
+  fireEvent.click(traceButton);
+  const trace = within(await screen.findByRole("dialog", { name: "Comparison evidence" }));
+  expect(trace.getByText(`${result.resultId} · v1`)).toBeVisible();
+  expect(trace.getByText("USD")).toBeVisible();
+  expect(trace.getByText("millions")).toBeVisible();
+  expect(trace.getByText("net")).toBeVisible();
+  expect(trace.getByText("first_lien_term_loan")).toBeVisible();
+  const pins = within(trace.getByRole("table", { name: "Source pins" }));
+  expect(pins.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
+    "Issuer",
+    "Run",
+    "Digest",
+  ]);
+  expect(pins.getByRole("cell", { name: "id:F" })).toBeVisible();
+  expect(pins.getByRole("cell", { name: "source-run-F" })).toBeVisible();
+  expect(pins.getByRole("cell", { name: "source-digest-F" })).toBeVisible();
+});
+
+it("keeps monetary basis visible and appends the median unit only when needed", () => {
+  const precise = "4.150000000000000000000000000000000001";
+  render(
+    <CompareMatrixMode
+      typedResult={direct({
+        ...typedMatrix,
+        basis: {
+          ...typedMatrix.basis,
+          metric: "Reported EBITDA",
+          unit: "USD",
+          quantityFamily: "monetary",
+          currency: null,
+        },
+        subjectIncluded: { ...typedMatrix.subjectIncluded, median: precise },
+        peersOnly: { ...typedMatrix.peersOnly, median: "4.5 USD" },
+      })}
+    />,
+  );
+  expect(screen.getByRole("heading", { name: "Reported EBITDA" })).toBeVisible();
+  expect(screen.getByText("USD · millions")).toBeVisible();
+  expect(screen.getByText(`${precise} USD`)).toBeVisible();
+  expect(screen.getByText("4.5 USD")).toBeVisible();
 });
