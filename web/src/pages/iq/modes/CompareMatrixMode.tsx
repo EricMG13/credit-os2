@@ -1,5 +1,15 @@
+import { useState, type ReactNode } from "react";
+import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Button } from "@/components/base/buttons/button";
 import { scrollRegion } from "../../connected/report/overview/useFrameWidth";
+import type { TypedResultAttachmentWire } from "../../connected/api/notesApi";
+import type {
+  CohortComparisonPayload,
+  CohortComparisonRow,
+  JointComparisonPayload,
+  TypedComparisonItem,
+} from "../apiV2";
+import { StructuredBody } from "../StructuredBody";
 import NoteModeFrame from "./NoteModeFrame";
 
 // The evidence tool serializes Decimal values as strings. The metric is supplied to the tool
@@ -18,6 +28,11 @@ type CompareMatrix = {
 
 type CompareMatrixModeProps = {
   workspace?: boolean;
+  typedResult?: TypedComparisonItem;
+  unavailable?: boolean;
+  noteWritesEnabled?: boolean;
+  onKeepComparison?: (result: TypedComparisonItem) => void;
+  onSelectRowTrace?: (row: CohortComparisonRow) => void;
   matrix?: CompareMatrix;
   metric?: string;
   onSelectCell?: (cell: CompareCell) => void;
@@ -131,6 +146,315 @@ function MatrixTable({
   );
 }
 
+const VIEWS = [
+  ["subjectIncluded", "Subject included"],
+  ["peersOnly", "Peers only"],
+] as const;
+const AMBER = `${PILL} bg-pastel-amber-fill text-pastel-amber-ink`;
+const TRACE_BUTTON = `${CONTROL} px-2 text-text-link underline underline-offset-4`;
+
+type ComparisonContent = {
+  resultId: string;
+  resultVersion: number;
+  matrix: CohortComparisonPayload | null;
+  joint?: JointComparisonPayload;
+  sourcePins: TypedComparisonItem["sourcePins"];
+};
+
+function CohortTable({
+  matrix,
+  onTrace,
+}: {
+  matrix: CohortComparisonPayload;
+  onTrace: (row: CohortComparisonRow) => void;
+}) {
+  const [focused, setFocused] = useState<(typeof VIEWS)[number][0]>("subjectIncluded");
+  const { basis } = matrix;
+  return (
+    <div className="grid min-w-0 gap-3 tabular-nums">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 className="text-body font-semibold">{basis.metric}</h3>
+        <span className="text-small text-text-small-strong">{basis.period}</span>
+        <span className={`${PILL} bg-pastel-grey-fill text-pastel-grey-ink`}>
+          {[basis.unit, basis.currency, basis.scale, basis.definition].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+      <div role="group" aria-label="Cohort view" className="grid min-w-0 grid-cols-2 gap-2">
+        {VIEWS.map(([key, label]) => {
+          const view = matrix[key];
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={focused === key}
+              className={`${CONTROL} grid min-w-0 gap-1 rounded-ds-md border border-border-hairline bg-surface-subtle p-3 text-start aria-pressed:bg-pastel-blue-fill aria-pressed:text-pastel-blue-ink`}
+              onClick={() => {
+                setFocused(key);
+              }}
+            >
+              <span className="text-small font-medium">{label}</span>
+              {view.withheld ? (
+                <span className={`${AMBER} w-fit`}>{view.withheldReason}</span>
+              ) : (
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <strong className="text-body wrap-anywhere">{view.median}</strong>
+                  <span className="text-caption">{view.includedCount} eligible</span>
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <div
+        {...scrollRegion(true, "Issuer comparison matrix")}
+        className={`min-w-0 overflow-auto rounded-ds-md border border-border-hairline bg-surface-card ${FOCUS}`}
+      >
+        <table className="w-full min-w-80 border-separate border-spacing-0 text-small">
+          <thead className="bg-surface-subtle text-text-small-strong">
+            <tr>
+              <th scope="col" className={`${CELL} ${STICKY_ISSUER} bg-surface-subtle`}>
+                Issuer
+              </th>
+              <th scope="col" className={`${CELL} text-right`}>
+                {basis.metric}
+              </th>
+              <th scope="col" className={`${CELL} text-start`}>
+                Cohort eligibility
+              </th>
+              <th scope="col" className={CELL}>
+                <span className="sr-only">Evidence</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {matrix.rows.map((row) => {
+              const subject = row.issuerId === basis.subjectIssuerId;
+              return (
+                <tr key={row.issuerId}>
+                  <th
+                    scope="row"
+                    className={`${CELL} ${STICKY_ISSUER} bg-surface-card font-medium`}
+                  >
+                    <span className="flex flex-wrap items-center gap-1">
+                      {row.issuerName}
+                      {subject && (
+                        <span className={`${PILL} bg-pastel-blue-fill text-pastel-blue-ink`}>
+                          Subject
+                        </span>
+                      )}
+                    </span>
+                  </th>
+                  <td className={`${CELL} text-right`}>
+                    {row.value === null ? (
+                      <span className={`${PILL} bg-pastel-grey-fill text-pastel-grey-ink`}>
+                        Not recorded
+                      </span>
+                    ) : (
+                      row.display
+                    )}
+                  </td>
+                  <td className={CELL}>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {row.flag && <span className={AMBER}>{row.flag}</span>}
+                      {row.exclusionReason &&
+                        row.exclusionReason !== row.flag &&
+                        !(row.value === null && row.exclusionReason === "Not recorded") && (
+                          <span className={AMBER}>{row.exclusionReason}</span>
+                        )}
+                      {row.eligible &&
+                        (subject && focused === "peersOnly" ? "Outside peer view" : "Included")}
+                    </div>
+                  </td>
+                  <td className={`${CELL} text-right`}>
+                    <button
+                      type="button"
+                      className={TRACE_BUTTON}
+                      aria-label={`View evidence for ${row.issuerName}, ${basis.metric}`}
+                      onClick={() => {
+                        onTrace(row);
+                      }}
+                    >
+                      Trace
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function JointSynthesis({ joint }: { joint: JointComparisonPayload }) {
+  return (
+    <div className="grid min-w-0 gap-3">
+      <p className="text-small text-text-small-strong">{joint.cohortMembers.join(" · ")}</p>
+      <div>
+        <h3 className="text-small font-semibold">Pinned order of names</h3>
+        <StructuredBody viewMode="owner" body={joint.orderOfNames.text} />
+      </div>
+      <StructuredBody viewMode="owner" body={joint.answer} />
+      <details className="rounded-ds-md border border-border-hairline bg-surface-subtle px-3 py-2">
+        <summary className="cursor-pointer text-small font-medium">Parent analyses</summary>
+        <ul className="grid gap-3 pt-3">
+          {joint.parentResults.map((parent) => (
+            <li key={parent.resultId} className="grid gap-1">
+              <h3 className="text-small font-semibold tabular-nums">
+                {parent.topicKey} · {parent.stepId} · v{parent.resultVersion}
+              </h3>
+              <StructuredBody viewMode="owner" body={parent.answer} />
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+function ComparisonTrace({
+  content,
+  trace,
+  onClose,
+}: {
+  content: ComparisonContent;
+  trace: CohortComparisonRow | "result";
+  onClose: () => void;
+}) {
+  const row = trace === "result" ? null : trace;
+  const pins = row
+    ? content.sourcePins.filter((pin) => pin.issuerKey === row.issuerId)
+    : content.sourcePins;
+  return (
+    <ModalOverlay
+      isOpen
+      isDismissable
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Modal className="max-w-lg">
+        <Dialog aria-label="Comparison evidence" className="grid gap-3 bg-surface-card p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-body font-semibold">{row ? row.issuerName : "Claim binding"}</h3>
+            <Button size="sm" color="secondary" onPress={onClose}>
+              Close
+            </Button>
+          </div>
+          <p className="text-small tabular-nums wrap-anywhere">
+            {content.resultId} · v{content.resultVersion}
+          </p>
+          {row?.sourceRef && <p className="text-small wrap-anywhere">{row.sourceRef}</p>}
+          {!row && content.joint && (
+            <>
+              <p className="text-small tabular-nums">
+                Order of names · entry {content.joint.orderOfNames.entryId}
+              </p>
+              <ul aria-label="Parent result references" className="grid gap-1 text-small">
+                {content.joint.parentResults.map((parent) => (
+                  <li key={parent.resultId} className="wrap-anywhere">
+                    {parent.topicKey} · {parent.stepId} · {parent.resultId} · v
+                    {parent.resultVersion}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {pins.length > 0 && (
+            <ul aria-label="Source pins" className="grid gap-2 text-small">
+              {pins.map((pin, index) => (
+                <li key={index} className="grid gap-1 border-t border-border-hairline pt-2">
+                  {Object.entries(pin).flatMap(([key, value]) =>
+                    typeof value === "string" || typeof value === "number" ? (
+                      <span key={key} className="wrap-anywhere">
+                        {value}
+                      </span>
+                    ) : (
+                      []
+                    ),
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
+function TypedComparisonCard({
+  title,
+  content,
+  onSelectRowTrace,
+  children,
+}: {
+  title: string;
+  content: ComparisonContent;
+  onSelectRowTrace?: CompareMatrixModeProps["onSelectRowTrace"];
+  children?: ReactNode;
+}) {
+  const [trace, setTrace] = useState<CohortComparisonRow | "result" | null>(null);
+  return (
+    <section
+      aria-label={title}
+      className="grid w-full min-w-0 gap-3 rounded-ds-md border border-border-hairline bg-surface-card p-4 text-text-primary"
+    >
+      <header className="flex flex-wrap items-center gap-2">
+        <h2 className="me-auto text-body font-semibold">{title}</h2>
+        <span className={`${PILL} bg-pastel-grey-fill text-pastel-grey-ink`}>Neutral order</span>
+        <button
+          type="button"
+          className={`${TRACE_BUTTON} bg-pastel-blue-fill text-pastel-blue-ink tabular-nums`}
+          onClick={() => {
+            setTrace("result");
+          }}
+        >
+          v{content.resultVersion} · Claim trace
+        </button>
+      </header>
+      {content.matrix ? (
+        <CohortTable
+          matrix={content.matrix}
+          onTrace={(row) => {
+            setTrace(row);
+            onSelectRowTrace?.(row);
+          }}
+        />
+      ) : (
+        content.joint && <JointSynthesis joint={content.joint} />
+      )}
+      {children}
+      {trace !== null && (
+        <ComparisonTrace
+          content={content}
+          trace={trace}
+          onClose={() => {
+            setTrace(null);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+export function KeptComparison({ attachment }: { attachment: TypedResultAttachmentWire }) {
+  const structured = attachment.structured;
+  const joint = "parentResults" in structured ? structured : undefined;
+  return (
+    <TypedComparisonCard
+      key={`${attachment.resultId}:${String(attachment.resultVersion)}`}
+      title="Kept comparison"
+      content={{
+        ...attachment,
+        joint,
+        matrix: "rows" in structured ? structured : structured.comparison,
+      }}
+    />
+  );
+}
+
 export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
   const {
     workspace,
@@ -141,7 +465,51 @@ export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
     loading,
     error,
     onRetry,
+    unavailable,
+    typedResult,
+    noteWritesEnabled,
+    onKeepComparison,
+    onSelectRowTrace,
   } = props ?? {};
+  if (unavailable)
+    return (
+      <p role="status" className="p-5">
+        This comparison is unavailable.
+      </p>
+    );
+  if (typedResult) {
+    const keep = noteWritesEnabled === true && onKeepComparison;
+    return (
+      <div className="min-w-0 px-5 py-6">
+        <TypedComparisonCard
+          key={`${typedResult.resultId}:${String(typedResult.resultVersion)}`}
+          title={typedResult.matrix ? TITLE : "Joint Cohort Synthesis"}
+          content={{
+            ...typedResult,
+            joint: typedResult.variant === "joint" ? typedResult.payload : undefined,
+          }}
+          onSelectRowTrace={onSelectRowTrace}
+        >
+          {keep ? (
+            <div>
+              <Button
+                size="sm"
+                onPress={() => {
+                  keep(typedResult);
+                }}
+              >
+                Keep to note
+              </Button>
+            </div>
+          ) : (
+            <p className="text-small text-text-small-strong">
+              Keeping to Research Notes is disabled in this workspace.
+            </p>
+          )}
+        </TypedComparisonCard>
+      </div>
+    );
+  }
   if (!matrix && !loading && !error) {
     if (workspace) {
       return (

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { CohortComparisonPayload, TypedComparisonItem } from "../apiV2";
 import CompareMatrixMode from "./CompareMatrixMode";
 
 afterEach(cleanup);
@@ -104,4 +105,166 @@ it("distinguishes an empty result from a result with no comparable median", () =
   rerender(<CompareMatrixMode matrix={{ rows: [matrix.rows[4]], median: null }} />);
   expect(screen.getByRole("cell", { name: "Not recorded" })).toBeVisible();
   expect(screen.getByRole("cell", { name: "Not available" })).toBeVisible();
+});
+
+const dimensions = {
+  metric: "Net leverage",
+  period: "FY2025",
+  unit: "x",
+  definition: "net",
+  currency: null,
+  scale: null,
+  instrumentScope: null,
+} as const;
+
+const typedMatrix = {
+  order: "neutral",
+  basis: {
+    ...dimensions,
+    quantityFamily: "ratio",
+    subjectIssuerId: "id:A",
+    expectedInstruments: {},
+  },
+  cohortMembers: ["id:A", "id:B", "id:C", "id:D", "id:E", "id:F"],
+  rows: [
+    { issuerName: "A", value: "4.2", display: "4.2x", flag: null, exclusionReason: null },
+    { issuerName: "B", value: "3.8", display: "3.8x", flag: null, exclusionReason: null },
+    { issuerName: "C", value: "4.5", display: "4.5x", flag: null, exclusionReason: null },
+    { issuerName: "D", value: "5.1", display: "5.1x", flag: null, exclusionReason: null },
+    {
+      issuerName: "E",
+      value: null,
+      display: "Not recorded",
+      flag: null,
+      exclusionReason: "Not recorded",
+    },
+    {
+      issuerName: "F",
+      value: "3.6",
+      display: "3.6x",
+      flag: "Definition mismatch",
+      exclusionReason: "Definition mismatch",
+      definition: "gross",
+    },
+  ].map((row) => ({
+    ...dimensions,
+    instrumentId: null,
+    issuerId: `id:${row.issuerName}`,
+    eligible: row.exclusionReason === null,
+    sourceRef: `Evidence for ${row.issuerName}`,
+    ...row,
+  })),
+  subjectIncluded: { median: "4.35", includedCount: 4, withheld: false, withheldReason: null },
+  peersOnly: { median: "4.5", includedCount: 3, withheld: false, withheldReason: null },
+} as const;
+
+const direct = (matrix: CohortComparisonPayload = typedMatrix): TypedComparisonItem => ({
+  resultId: "00001111222233334444555566667777",
+  resultVersion: 1,
+  messageId: null,
+  kind: "comparison",
+  stepId: null,
+  variant: "direct",
+  reviewState: "current",
+  reviewReason: null,
+  requiresFreshDecision: false,
+  sourcePins: [{ issuerKey: "id:F", folder: "source-run-F" }],
+  payload: matrix,
+  comparison: matrix,
+  matrix,
+});
+
+it("shows both exact medians in neutral order and keeps row evidence in the trace", async () => {
+  const typedResult = direct();
+  const select = vi.fn();
+  const keep = vi.fn();
+  render(
+    <CompareMatrixMode
+      typedResult={typedResult}
+      noteWritesEnabled
+      onKeepComparison={keep}
+      onSelectRowTrace={select}
+    />,
+  );
+  const table = screen.getByRole("table");
+  expect(
+    within(table)
+      .getAllByRole("rowheader")
+      .map((header) => header.textContent.replace(/\s*Subject$/, "")),
+  ).toEqual(["A", "B", "C", "D", "E", "F"]);
+  expect(screen.getByText("4.35")).toBeVisible();
+  expect(screen.getByText("4 eligible")).toBeVisible();
+  expect(screen.getByText("4.5")).toBeVisible();
+  expect(screen.getByText("3 eligible")).toBeVisible();
+  expect(within(table).getByRole("row", { name: /^F/ })).toHaveTextContent("Definition mismatch");
+  expect(screen.queryByText("source-run-F")).toBeNull();
+  const peers = screen.getByRole("button", { name: /Peers only/ });
+  fireEvent.click(peers);
+  expect(peers).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Outside peer view")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Keep to note" }));
+  expect(keep).toHaveBeenCalledExactlyOnceWith(typedResult);
+  fireEvent.click(screen.getByRole("button", { name: "View evidence for F, Net leverage" }));
+  const trace = within(await screen.findByRole("dialog", { name: "Comparison evidence" }));
+  expect(trace.getByText("Evidence for F")).toBeVisible();
+  expect(trace.getByText("source-run-F")).toBeVisible();
+  expect(select).toHaveBeenCalledExactlyOnceWith(typedResult.matrix?.rows[5]);
+});
+
+it("keeps six rows when both views are withheld and preserves zero and exact exclusions", () => {
+  const withheld = {
+    median: null,
+    includedCount: 2,
+    withheld: true,
+    withheldReason: "Withheld: fewer than three eligible rows (2 eligible).",
+  } as const;
+  const reasons = [
+    "instrument ID mismatch",
+    "Conflicting issuer observations",
+    "period mismatch, instrument scope mismatch",
+  ];
+  const altered = {
+    ...typedMatrix,
+    rows: typedMatrix.rows.map((row, index) => {
+      const reason = reasons[index - 1];
+      if (index === 0) return { ...row, value: "0", display: "0" };
+      return reason ? { ...row, eligible: false, exclusionReason: reason } : row;
+    }),
+    subjectIncluded: withheld,
+    peersOnly: {
+      ...withheld,
+      includedCount: 1,
+      withheldReason: "Withheld: fewer than three eligible rows (1 eligible).",
+    },
+  } satisfies CohortComparisonPayload;
+  render(<CompareMatrixMode typedResult={direct(altered)} />);
+  expect(screen.getAllByRole("rowheader")).toHaveLength(6);
+  expect(screen.getByRole("cell", { name: "0" })).toBeVisible();
+  expect(
+    screen
+      .getAllByText("Not recorded")
+      .some((item) => item.classList.contains("bg-pastel-grey-fill")),
+  ).toBe(true);
+  for (const reason of reasons)
+    expect(screen.getByText(reason)).toHaveClass("bg-pastel-amber-fill");
+  expect(screen.getByText(withheld.withheldReason)).toBeVisible();
+  expect(screen.getByText("Withheld: fewer than three eligible rows (1 eligible).")).toBeVisible();
+});
+
+it("closes the trace on revocation and replaces all findings with the neutral state", async () => {
+  const keep = vi.fn();
+  const { rerender } = render(
+    <CompareMatrixMode typedResult={direct()} noteWritesEnabled={false} onKeepComparison={keep} />,
+  );
+  expect(
+    screen.getByText("Keeping to Research Notes is disabled in this workspace."),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Keep to note" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Claim trace/ }));
+  expect(await screen.findByRole("dialog")).toBeVisible();
+  rerender(<CompareMatrixMode typedResult={direct()} unavailable />);
+  expect(screen.getByRole("status")).toHaveTextContent("This comparison is unavailable.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByText(/4\.35|mismatch|eligible|source-run-F/)).toBeNull();
 });
