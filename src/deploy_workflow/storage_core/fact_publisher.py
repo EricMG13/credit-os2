@@ -358,6 +358,15 @@ def _signal_is_current(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
 
 
 def _note_is_current(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    operations = db.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pub_operations'"
+    ).fetchone()
+    if operations:
+        match = db.execute(
+            "SELECT 1 FROM pub_operations WHERE note_id = ?", (row["note_id"],)
+        ).fetchone()
+        if match:
+            return False
     live = db.execute(
         """SELECT idea_id, mnpi_label, owner_id FROM research_notes
         WHERE idea_id = ? AND status = 'published'""",
@@ -400,7 +409,7 @@ def read_signal(files: Mapping[str, Path], query: str) -> list[dict[str, object]
 
 
 def read_notes(files: Mapping[str, Path], query: str) -> list[dict[str, object]]:
-    """Search published public Notes and check their live status and label."""
+    """Search legacy public Notes that have no recorded publication audience."""
     return _read_search(files, "host_private", query)
 
 

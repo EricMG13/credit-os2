@@ -120,6 +120,7 @@ class NoteStores(NamedTuple):
     host: sqlite3.Connection
     attachments: note_assembly.AccessPolicy = note_assembly.AccessPolicy()
     publication: publication_service.Venue | None = None
+    outside: tuple[Path, ...] = ()
 
 
 def _note_attachments_authorized(stores: NoteStores, note_id: int, actor_id: int) -> bool:
@@ -284,7 +285,11 @@ def _can_read(edition: _Edition, db: sqlite3.Connection, actor: int) -> bool:
 def _can_read_edition(edition: _Edition, stores: NoteStores, actor: int) -> bool:
     operation = notes.publication_operation(stores.iq, edition.note.idea_id)
     return _can_read(edition, stores.host, actor) and notes.publication_visible(
-        stores.host, edition.note, edition.version.issuers, actor, operation
+        stores.host,
+        edition.note,
+        edition.version.issuers,
+        notes.PublicationReader(actor, stores.outside),
+        operation,
     )
 
 
@@ -519,7 +524,13 @@ def handle_note_patch(
         )
         # Keep the same version (and its provenance) if only title or access changed.
         if text != edition.version.text:
-            _append_version(stores.iq, idea, text, edition.version.issuers)
+            try:
+                saved = theme_claims.read(stores.iq, edition.version.id)
+            except ValueError:
+                raise refuse(422, "provenance_mismatch") from None
+            version_id = _append_version(stores.iq, idea, text, edition.version.issuers)
+            if saved:
+                theme_claims.save(stores.iq, version_id, saved)
             note_assembly.prune_unretained_entries(stores.iq, note_id, text)
         if label == "private" and edition.note.mnpi_label == "public":
             sql = "SELECT id FROM sessions WHERE idea_id = ? LIMIT 1"
@@ -685,15 +696,25 @@ def _publication_action(
         raise refuse(503, "notes_unavailable")
     load = partial(_publication_load, stores, note_id, actor)
     edition = load()
-    _require_attachment_access(stores, note_id, actor.id)
+    if preview_only:
+        _require_attachment_access(stores, note_id, actor.id)
     if isinstance(payload, str):
         payload = _preview_query_payload(payload)
     try:
         request = publication_service.Request.parse(payload, _id(payload.get("rev")))
         if preview_only:
             check = publication_service.preview(stores.iq, stores.host, edition, request, venue)
-            return 200, check.body | {"availableAudience": venue.label_accounts(check.available)}
+            return 200, check.body
         replayed = publication_service.publish(stores.iq, stores.host, request, venue, load)
+        operation = notes.publication_operation(stores.iq, note_id)
+        if operation is not None and operation["status"] == "delivery_withheld":
+            return 200, {
+                "id": note_id,
+                "status": edition.note.status,
+                "publicationStatus": "publication_recorded_delivery_withheld",
+                "replayed": replayed,
+            }
+        _require_attachment_access(stores, note_id, actor.id)
         published = _read_edition(stores.iq, note_id).dto(stores, actor_id=actor.id)
         return 200, published | {"replayed": replayed}
     except publication_service.Refused as error:
@@ -737,8 +758,8 @@ def handle_note_withdraw_post(
     _require_grant(actor, stores.host)
     with write_transaction(stores.iq), write_transaction(stores.host):
         edition = _read_edition(stores.iq, _id(note_id))
-        if (edition.note.owner_id != actor.id and actor.profile_type != "admin") or not _can_read(
-            edition, stores.host, actor.id
+        if edition.note.owner_id != actor.id and (
+            actor.profile_type != "admin" or not _can_read_edition(edition, stores, actor.id)
         ):
             raise refuse(404, "not_found")
         _require_attachment_access(stores, note_id, actor.id)
@@ -1065,7 +1086,7 @@ def _audience_names(account_dir: Path, ids: Sequence[int]) -> list[dict[str, obj
     return [
         {"id": account_id, "label": name if "@" not in name else "Named reader"}
         for account_id in sorted(ids)
-        if (name := names.get(account_id)) is not None
+        if (name := names.get(account_id)) is not None and name.strip()
     ]
 
 
@@ -1075,14 +1096,11 @@ def _publication_venue(
     stores: NoteStores,
     actor_id: int,
 ) -> publication_service.Venue:
-    outside: tuple[Path, ...] = (deps.accounts, deps.layout.root)
-    if deps.host_private_dir is not None:
-        outside += (deps.host_private_dir,)
     config = evidence_resolver.EvidenceConfig(
         deps.layout,
         routes.shared_catalog_dir,
-        outside,
-        lambda folder: admission.admitted_filter(deps.layout).is_hidden(folder),
+        stores.outside,
+        partial(_publication_run_hidden, deps.layout),
         lambda folder: admission.run_owner_lookup(deps.layout)(folder),
     )
     return publication_service.Venue(
@@ -1092,6 +1110,13 @@ def _publication_venue(
         iq_routes._now,
         lambda note_id: _note_attachments_authorized(stores, note_id, actor_id),
     )
+
+
+def _publication_run_hidden(layout: Layout, folder: str) -> bool:
+    state = admission.admitted_filter(layout)
+    if state.state_blocked:
+        raise StoreError("Publication run admission is unavailable.")
+    return state.is_hidden(folder)
 
 
 def _evidence_reply(handler: _SignalReplies, actor: Account, configured: Path | None) -> Reply:
@@ -1138,7 +1163,9 @@ def _note_request(
         ):
             if ro and action != "publish-preview":
                 iq.execute("BEGIN")
-            stores = _note_stores(iq, db, routes, actor.id)
+            stores = _note_stores(iq, db, routes, actor.id)._replace(
+                outside=(routes.iq.accounts, root, configured)
+            )
             if action in ("publish", "publish-preview"):
                 stores = stores._replace(
                     publication=_publication_venue(routes, routes.iq, stores, actor.id)

@@ -564,7 +564,7 @@ def _can_recall(
     if (operation := notes.publication_operation(iq_db, int(note_id))) is not None:
         note = notes._note(iq_db, note_id)
         if note is None or not notes.publication_listed(
-            host_db, note, tuple(issuers), actor_id, operation
+            host_db, note, tuple(issuers), notes.PublicationReader(actor_id), operation
         ):
             return False
     if can_read_private(

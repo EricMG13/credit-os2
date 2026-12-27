@@ -983,7 +983,9 @@ def _note_editions(
             continue
         if (operation := notes.publication_operation(iq, note_id)) is not None:
             note = notes._note(iq, note_id)
-            if note is None or not notes.publication_listed(host, note, issuers, actor, operation):
+            if note is None or not notes.publication_listed(
+                host, note, issuers, notes.PublicationReader(actor), operation
+            ):
                 continue
         receipt = host.execute(
             "SELECT published_at FROM note_publications WHERE note_id = ?", (note_id,)

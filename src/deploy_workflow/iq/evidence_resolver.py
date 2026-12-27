@@ -4,7 +4,7 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,8 +13,10 @@ from typing import cast
 from deploy_workflow import library_index
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.credit_os import library_store
+from deploy_workflow.handoff_contract import SignalAuthorityRevoked
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import claims, inputs, release
+from deploy_workflow.iq import claims, cohort_compare, inputs, release
+from deploy_workflow.owners import cpos_history
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     issuer_grant_key,
@@ -52,6 +54,7 @@ class Run:
     private: bool
     forecast_withheld: bool
     owner_id: int | None
+    delivery_digest: str | None
 
 
 def period_kind(period: str) -> claims.PeriodKind | None:
@@ -82,6 +85,22 @@ def private_readers(
     )
 
 
+def _is_released(path: Path, digest: str) -> bool:
+    try:
+        return not release.run_sources(path, digest)
+    except release.RunWithheld:
+        # The release funnel maps both rejected seals and read failures to RunWithheld.
+        try:
+            cpos_history.run_signal_authority(path, digest)
+        except SignalAuthorityRevoked as error:
+            cause = error.__cause__
+            while cause is not None:
+                if isinstance(cause, OSError):
+                    raise cause from None
+                cause = cause.__cause__
+    return False
+
+
 def _live_run(config: EvidenceConfig, db: sqlite3.Connection, pin: claims.PinnedRun) -> Run | None:
     folder = pin.run_id
     path = config.layout.runs / folder
@@ -100,12 +119,17 @@ def _live_run(config: EvidenceConfig, db: sqlite3.Connection, pin: claims.Pinned
     if not record or record["publication_verified"] != 1 or record["manifest_sha256"] != pin.digest:
         return None
     try:
-        if library_index.report_completion(path).get(
-            "delivery_manifest_sha256"
-        ) != pin.digest or release.run_sources(path, pin.digest):
-            return None
-        summary = json.loads(record["run_summary_json"])
-    except (ValueError, release.RunWithheld, FileNotFoundError):
+        completion = library_index.report_completion(path)
+    except (ValueError, FileNotFoundError):
+        return None
+    try:
+        summary = (
+            json.loads(record["run_summary_json"])
+            if completion.get("delivery_manifest_sha256") == pin.digest
+            and _is_released(path, pin.digest)
+            else None
+        )
+    except ValueError:
         return None
     if not isinstance(summary, dict):
         return None
@@ -118,6 +142,42 @@ def _live_run(config: EvidenceConfig, db: sqlite3.Connection, pin: claims.Pinned
         inputs.label_for(record["case_kind"], checked=checked) == "private",
         bool(summary.get("forecastWithheld")),
         config.owner_of(folder),
+        completion.get("delivery_sha256"),
+    )
+
+
+def _comparison_metric(name: str) -> str:
+    return "_".join(name.casefold().split())
+
+
+def _matches_comparison_row(
+    fact: claims.SourceRow, row: Mapping[str, object], basis: Mapping[str, object]
+) -> bool:
+    metric, value = row.get("metric"), row.get("value")
+    if not isinstance(metric, str) or not isinstance(value, str):
+        return False
+    if row.get("display") != f"{value}{fact.unit}":
+        return False
+    try:
+        exact = cohort_compare._exact(fact.value)
+        observed = cohort_compare._exact(value)
+    except ValueError:
+        return False
+    if (
+        observed != exact
+        or (fact.period, fact.unit) != (row.get("period"), row.get("unit"))
+        or _comparison_metric(fact.metric) != _comparison_metric(metric)
+    ):
+        return False
+    dims: tuple[str, ...] = ("period", "unit")
+    if basis.get("quantityFamily") == "monetary":
+        if fact.currency != row.get("currency"):
+            return False
+        dims += ("currency",)
+    return row.get("eligible") is not True or (
+        isinstance(basis_metric := basis.get("metric"), str)
+        and _comparison_metric(basis_metric) == _comparison_metric(metric)
+        and all(basis.get(key) == row.get(key) for key in dims)
     )
 
 
@@ -139,6 +199,7 @@ class Resolver:
         self.runs: dict[claims.PinnedRun, Run | None] = {}
         self.issues: dict[str, str] = {}
         self.unavailable = False
+        self.snapshot_access_lost = False
 
     def _library(self) -> sqlite3.Connection:
         if self.library is None:
@@ -247,6 +308,30 @@ class Resolver:
             self._fault(error)
             return None
 
+    def comparison_row(
+        self,
+        pin: claims.PinnedRun | None,
+        row: Mapping[str, object],
+        basis: Mapping[str, object],
+    ) -> None:
+        address = row.get("sourceRef")
+        if pin is None or not isinstance(address, str) or not address:
+            self.issues.setdefault("attachment", "provenance_mismatch")
+            return
+        fact = self.row(pin, address)
+        if fact is None or not _matches_comparison_row(fact, row, basis):
+            self.issues.setdefault(address, "provenance_mismatch")
+
+    def _manifest_pin(
+        self, folder: str, *, delivery_digest: str | None = None
+    ) -> claims.PinnedRun | None:
+        record = library_store.get_run_row(self._library(), folder)
+        if record and (delivery_digest is None or record["delivery_sha256"] == delivery_digest):
+            digest = record["manifest_sha256"]
+            if isinstance(digest, str):
+                return claims.PinnedRun(folder, digest)
+        return None
+
     def attachment(
         self,
         folder: str,
@@ -258,13 +343,16 @@ class Resolver:
         try:
             # Kept comparisons store the delivery digest. Check that identity before
             # resolving the manifest pin, and preserve the original attachment bytes.
-            record = library_store.get_run_row(self._library(), folder)
-            if record and digest == record["delivery_sha256"]:
-                digest = record["manifest_sha256"]
-            pin = claims.PinnedRun(folder, digest) if isinstance(digest, str) else None
-            run = self._run(pin) if pin is not None else None
-            if run is None or issuer_grant_key(run.issuer) != issuer_grant_key(issuer):
-                self.issues["attachment"] = "provenance_mismatch"
+            pin = self._manifest_pin(folder, delivery_digest=digest) or claims.PinnedRun(
+                folder, digest
+            )
+            run = self._run(pin)
+            if (
+                run is None
+                or digest not in (pin.digest, run.delivery_digest)
+                or issuer_grant_key(run.issuer) != issuer_grant_key(issuer)
+            ):
+                self.issues.setdefault("attachment", "provenance_mismatch")
                 return None
             if not self.attachment_scope(issuer, run.owner_id, private=run.private or private):
                 return None
@@ -303,9 +391,13 @@ class Resolver:
         if revision.mnpi_label == "private" and self.note.mnpi_label == "public":
             self.issues["snapshot"] = "mnpi_breach"
             return None
-        pin = claims.PinnedRun(revision.run_folder, revision.run_digest)
-        run = self._run(pin)
-        if run is None or issuer_grant_key(run.issuer) != issuer_grant_key(revision.issuer_id):
+        pin = self._manifest_pin(revision.run_folder)
+        run = self._run(pin) if pin is not None else None
+        if (
+            run is None
+            or run.delivery_digest != revision.run_digest
+            or issuer_grant_key(run.issuer) != issuer_grant_key(revision.issuer_id)
+        ):
             self.issues["snapshot"] = "unverified_snapshot"
             return None
         if run.private and self.note.mnpi_label == "public":
@@ -314,6 +406,7 @@ class Resolver:
         if (run.private or revision.mnpi_label == "private") and not self._allowed(
             revision.issuer_id, revision.owner_id
         ):
+            self.snapshot_access_lost = True
             self.issues["snapshot"] = "unverified_snapshot"
             return None
         return pin

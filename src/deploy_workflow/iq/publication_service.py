@@ -29,6 +29,10 @@ from deploy_workflow.storage_core.external_authority import issuer_grant_key
 from deploy_workflow.storage_core.publications import ResearchNoteDto
 
 _OMIT = "Omitted from eligible-rows-only publication (median is outside v2 policy)"
+_OMIT_SYNTHESIS = (
+    "Synthesis text omitted from eligible-rows-only publication "
+    "(cohort medians are outside v2 policy)."
+)
 _OPERATIONS = claims_policy.SHIPPED_V2.operations
 _GROUPS = ("subjectIncluded", "peersOnly")
 _OUTSIDE_POLICY = {
@@ -38,6 +42,8 @@ _OUTSIDE_POLICY = {
 }
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _OPERATION_ID = re.compile(r"[!-~]{1,160}")
+_LEGACY_PREFIX = "legacy:"
+_KEY_SEPARATOR = "\x1f"  # Outside the client token alphabet, including on older operation rows.
 
 
 class Refused(ValueError):
@@ -76,6 +82,8 @@ class Request:
         operation, digest = payload.get("operation_id"), payload.get("preview_digest")
         if not isinstance(eligible, bool) or not _valid_token(operation, _OPERATION_ID):
             raise Refused(400, "invalid_request")
+        if isinstance(operation, str) and operation.startswith(_LEGACY_PREFIX):
+            raise Refused(400, "invalid_request")
         if not _valid_token(digest, _DIGEST):
             raise Refused(400, "invalid_request")
         try:
@@ -88,9 +96,14 @@ class Request:
             raise Refused(422, "audience_not_in_grant") from None
         return cls(rev, intended, eligible, cast(str | None, operation), cast(str | None, digest))
 
-    def key(self, edition: Edition) -> str:
+    def client_id(self, edition: Edition) -> str:
+        if self.operation_id is not None:
+            return self.operation_id
         implicit = _digest([edition.note.idea_id, edition.note.owner_id, self.rev])
-        return self.operation_id or f"legacy:{implicit}"
+        return _LEGACY_PREFIX + implicit
+
+    def key(self, edition: Edition) -> str:
+        return f"{edition.note.owner_id}{_KEY_SEPARATOR}{self.client_id(edition)}"
 
 
 def _valid_token(value: object, pattern: re.Pattern[str]) -> bool:
@@ -186,6 +199,13 @@ def _without_calculated_blocks(value: object) -> object:
     return value
 
 
+def _omit_joint_answers(payload: dict[str, Any]) -> None:
+    if "answer" in payload:
+        payload["answer"] = _OMIT_SYNTHESIS
+    for parent in payload.get("parentResults", ()):
+        parent["answer"] = _OMIT_SYNTHESIS
+
+
 def _project_entry(entry: dict[str, Any], omitted: list[str]) -> dict[str, Any] | None:
     if not omitted:
         return entry
@@ -201,11 +221,15 @@ def _project_entry(entry: dict[str, Any], omitted: list[str]) -> dict[str, Any] 
             for group in _GROUPS
             if isinstance(matrix.get(group), dict)
         }
-        structured = typed["structured"]
-        typed["structured"] = (
-            structured | {"comparison": projected} if typed["variant"] == "joint" else projected
-        )
-    binding = cast(dict[str, object], _without_medians(typed["claimBinding"]))
+        if typed["variant"] == "joint":
+            if matrix:
+                typed["structured"]["comparison"] = projected
+            _omit_joint_answers(typed["structured"])
+        else:
+            typed["structured"] = projected
+    binding = cast(dict[str, Any], _without_medians(typed["claimBinding"]))
+    if "median" in omitted and typed["variant"] == "joint":
+        _omit_joint_answers(binding)
     return entry | {
         "typed_result": typed
         | {
@@ -255,23 +279,68 @@ def _attachment_pins(
     entries: list[dict[str, Any]],
     resolver: evidence_resolver.Resolver,
 ) -> list[claims.PinnedRun]:
-    resolved = []
+    resolved: list[claims.PinnedRun] = []
     for entry in entries:
         if (typed := entry.get("typed_result")) is None:
             continue
-        for pin in typed["sourcePins"]:
-            issuer, folder, digest = pin.get("issuerKey"), pin.get("folder"), pin.get("digest")
-            private = entry["source_label"] == "private" or pin.get("label") == "private"
-            if not isinstance(issuer, str):
-                resolver.issues["attachment"] = "provenance_mismatch"
-            elif isinstance(folder, str) and isinstance(digest, str) and folder and digest:
-                if verified := resolver.attachment(folder, digest, issuer, private=private):
-                    resolved.append(verified)
-            elif folder or digest:
-                resolver.issues["attachment"] = "provenance_mismatch"
-            else:
-                resolver.attachment_scope(issuer, None, private=private)
+        pins = _comparison_pins(typed["sourcePins"], entry["source_label"], resolver)
+        if typed["kind"] == "comparison":
+            _check_comparison(_matrix(typed), typed["claimBinding"], pins, resolver)
+        resolved.extend(pins.values())
     return resolved
+
+
+def _comparison_pins(
+    source_pins: list[dict[str, Any]],
+    label: str,
+    resolver: evidence_resolver.Resolver,
+) -> dict[str, claims.PinnedRun]:
+    resolved: dict[str, claims.PinnedRun] = {}
+    for pin in source_pins:
+        issuer, folder, digest = pin.get("issuerKey"), pin.get("folder"), pin.get("digest")
+        private = label == "private" or pin.get("label") == "private"
+        if not isinstance(issuer, str):
+            resolver.issues.setdefault("attachment", "provenance_mismatch")
+        elif isinstance(folder, str) and isinstance(digest, str) and folder and digest:
+            if verified := resolver.attachment(folder, digest, issuer, private=private):
+                key = issuer_grant_key(issuer)
+                if key in resolved:
+                    resolver.issues.setdefault("attachment", "provenance_mismatch")
+                resolved[key] = verified
+        elif folder or digest:
+            resolver.issues.setdefault("attachment", "provenance_mismatch")
+        else:
+            resolver.attachment_scope(issuer, None, private=private)
+    return resolved
+
+
+def _check_comparison(
+    matrix: Mapping[str, Any],
+    binding: Mapping[str, Any],
+    pins: Mapping[str, claims.PinnedRun],
+    resolver: evidence_resolver.Resolver,
+) -> None:
+    if not matrix:  # A joint synthesis may have no numerical comparison.
+        return
+    rows, basis, bound = matrix.get("rows"), matrix.get("basis"), binding.get("claims")
+    if (
+        not isinstance(rows, list)
+        or not isinstance(basis, dict)
+        or not isinstance(bound, list)
+        or any(not isinstance(row, dict) for row in rows + bound)
+    ):
+        resolver.issues.setdefault("attachment", "provenance_mismatch")
+        return
+    fields = ("issuerId", "sourceRef", "value", "display", "eligible")
+    if binding.get("basis") != basis or [tuple(row.get(key) for key in fields) for row in rows] != [
+        tuple(row.get(key) for key in fields) for row in bound
+    ]:
+        resolver.issues.setdefault("attachment", "provenance_mismatch")
+    for row in rows:
+        if row.get("value") is not None:
+            issuer = row.get("issuerId")
+            pin = pins.get(issuer_grant_key(issuer)) if isinstance(issuer, str) else None
+            resolver.comparison_row(pin, row, basis)
 
 
 def _check_evidence(
@@ -338,6 +407,9 @@ def _issue(code: str, subject: str = "") -> dict[str, str]:
         "unverified_snapshot": "The linked Snapshot could not be verified.",
         "ambiguous_source": "More than one published fact matches the source.",
         "provenance_mismatch": "The claim does not match the sealed evidence.",
+        "unresolved_recipient": (
+            "Every intended recipient must resolve to an identifiable account before publication."
+        ),
     }
     return {
         "code": code,
@@ -348,16 +420,17 @@ def _issue(code: str, subject: str = "") -> dict[str, str]:
 
 def _claim_display(item: claims.Evaluated) -> dict[str, object]:
     claim = item.claim
-    kind = (
-        "Cited"
-        if isinstance(claim, claims.Sourced)
-        else ("Derived" if isinstance(claim, claims.Derived) else "Analyst")
-    )
+    if isinstance(claim, claims.Sourced):
+        kind, label = "Cited", claim.display_text or f"{claim.metric}: {claim.value}"
+    elif isinstance(claim, claims.Derived):
+        kind, label = "Derived", claim.display_text or f"{claim.metric}: {claim.result}"
+    else:
+        kind, label = "Analyst", claim.statement
     status = "mismatch" if item.reason else "unchecked" if kind == "Analyst" else "verified"
     return {
         "id": claim.id,
         "kind": kind,
-        "label": claim.id,
+        "label": label,
         "status": status,
         "detail": _issue(claims.PROVENANCE_MISMATCH)["message"] if item.reason else "",
     }
@@ -368,7 +441,6 @@ class Preview:
     body: dict[str, Any]
     candidate: Candidate
     audience: tuple[int, ...]
-    available: tuple[int, ...]
     expires_at: datetime | None
 
 
@@ -441,9 +513,7 @@ def preview(
     if active and grant is not None:
         with evidence_resolver.resolve(venue.evidence, host, edition.note, intended) as resolver:
             result = _evaluate(iq, edition, candidate, grant.policy, resolver)
-    return _preview_body(
-        result, (edition, request), candidate, venue.config, (grant, intended, active)
-    )
+    return _preview_body(result, (edition, request), candidate, venue, (grant, intended, active))
 
 
 def _bound_digest(
@@ -472,12 +542,21 @@ def _preview_body(
     result: Evaluation,
     draft: tuple[Edition, Request],
     candidate: Candidate,
-    config: authority.PublicationConfig,
+    venue: Venue,
     scope: tuple[authority.Grant | None, tuple[int, ...], bool],
 ) -> Preview:
     edition, request = draft
     grant, intended, active = scope
+    config = venue.config
     blockers = result.blockers.copy()
+    available = (
+        grant.allowed_audience
+        if grant is not None and edition.note.owner_id in grant.allowed_authors
+        else (edition.note.owner_id,)
+    )
+    names = venue.label_accounts(tuple(sorted(set(available) | set(intended))))
+    if set(intended).difference(account["id"] for account in names):
+        blockers.insert(0, _issue("unresolved_recipient", "audience"))
     if candidate.omissions and not request.eligible_only:
         index = next(
             (i for i, item in enumerate(blockers) if item["code"] == "provenance_mismatch"),
@@ -491,11 +570,6 @@ def _preview_body(
         else _bound_digest(edition, candidate, result, intended)
     )
     policy = claims_policy.SHIPPED_V2.policy_digest
-    available = (
-        grant.allowed_audience
-        if grant is not None and edition.note.owner_id in grant.allowed_authors
-        else (edition.note.owner_id,)
-    )
     body = {
         "authorityState": authority.CONTROLLED_PROOF if active else "held",
         "authorityReasons": [] if active else [authority.HELD],
@@ -511,6 +585,7 @@ def _preview_body(
         "advisories": result.advisories,
         "uncheckedProse": bool(result.advisories),
         "intendedAudience": list(intended),
+        "availableAudience": [account for account in names if account["id"] in available],
         "previewDigest": _digest(
             [
                 edition.note.idea_id,
@@ -531,7 +606,7 @@ def _preview_body(
             "pins": result.pins,
         },
     }
-    return Preview(body, candidate, intended, available, grant.expires_at if grant else None)
+    return Preview(body, candidate, intended, grant.expires_at if grant else None)
 
 
 def _set_operation_status(db: sqlite3.Connection, key: str, status: str, stamp: str) -> None:
@@ -605,18 +680,27 @@ def _recoverable(
     venue: Venue,
 ) -> bool:
     audience = json.loads(operation["audience_json"])
-    candidate = _candidate(iq, edition, bool(operation["eligible_rows_only"]))
+    try:
+        candidate = _candidate(iq, edition, bool(operation["eligible_rows_only"]))
+    except (ValueError, TypeError, KeyError):
+        raise Refused(422, "provenance_mismatch") from None
     with evidence_resolver.resolve(venue.evidence, host, edition.note, audience) as resolver:
         evaluated = _evaluate(iq, edition, candidate, claims_policy.SHIPPED_V2, resolver)
     # The recorded grant authorised the committed edition. Live source and reader
     # rights control whether its still-missing receipt may be delivered.
     if evaluated.resolver_status == "unavailable":
         raise Refused(422, "resolver_unavailable")
-    return (
-        not evaluated.blockers
-        and venue.attachment_access(edition.note.idea_id)
-        and _bound_digest(edition, candidate, evaluated, audience) == operation["content_digest"]
-    )
+    if resolver.snapshot_access_lost or any(
+        item["code"] == "mnpi_breach" for item in evaluated.blockers
+    ):
+        return False
+    if evaluated.blockers:
+        raise Refused(422, evaluated.blockers[0]["code"])
+    if not venue.attachment_access(edition.note.idea_id):
+        return False
+    if _bound_digest(edition, candidate, evaluated, audience) != operation["content_digest"]:
+        raise Refused(422, "provenance_mismatch")
+    return True
 
 
 def _recover(
@@ -644,6 +728,34 @@ def _recover(
     return False
 
 
+def _existing_operation(
+    iq: sqlite3.Connection, edition: Edition, request: Request
+) -> sqlite3.Row | None:
+    current = notes.publication_operation(iq, operation_id=request.key(edition))
+    if current is None:
+        # Before namespacing, clients' printable tokens were stored verbatim.
+        current = notes.publication_operation(iq, operation_id=request.client_id(edition))
+    if current is not None and current["actor_id"] == edition.note.owner_id:
+        return current
+    return None
+
+
+def _commit_new(
+    iq: sqlite3.Connection,
+    host: sqlite3.Connection,
+    edition: Edition,
+    request: Request,
+    venue: Venue,
+) -> tuple[str, thesis.ThesisVersion]:
+    check = preview(iq, host, edition, request, venue)
+    now = venue.clock()
+    if check.body["eligible"] and check.expires_at is not None and now >= check.expires_at:
+        raise Refused(422, authority.HELD)
+    stamp = utc_text(now)
+    _write_edition(iq, edition, request, check, stamp)
+    return stamp, _project_text(edition, check.candidate.projection)
+
+
 def publish(
     iq: sqlite3.Connection,
     host: sqlite3.Connection,
@@ -655,32 +767,24 @@ def publish(
     with ExitStack() as host_lock:
         with write_transaction(iq):
             edition = load()
-            key = request.key(edition)
-            existing = notes.publication_operation(iq, operation_id=key)
-            if existing is not None and (
-                existing["note_id"] != edition.note.idea_id
-                or existing["payload_digest"] != _digest(asdict(request))
-            ):
-                raise Refused(409, "operation_conflict")
+            existing = _existing_operation(iq, edition, request)
+            matches = existing is not None and (
+                existing["note_id"] == edition.note.idea_id
+                and existing["payload_digest"] == _digest(asdict(request))
+            )
             host_lock.enter_context(write_transaction(host))
-            stamp = utc_text(venue.clock())
-            version = edition.version
+            if not matches and not venue.attachment_access(edition.note.idea_id):
+                raise Refused(404, "not_found")
+            if existing is not None and not matches:
+                raise Refused(409, "operation_conflict")
             if existing is None:
-                if not venue.attachment_access(edition.note.idea_id):
-                    raise Refused(404, "not_found")
-                check = preview(iq, host, edition, request, venue)
-                now = venue.clock()
-                if (
-                    check.body["eligible"]
-                    and check.expires_at is not None
-                    and now >= check.expires_at
-                ):
-                    raise Refused(422, authority.HELD)
-                stamp = utc_text(now)
-                _write_edition(iq, edition, request, check, stamp)
-                version = _project_text(edition, check.candidate.projection)
+                key = request.key(edition)
+                stamp, version = _commit_new(iq, host, edition, request, venue)
                 conflict = False
             else:
+                key = existing["operation_id"]
+                stamp = utc_text(venue.clock())
+                version = edition.version
                 conflict = _recover((iq, host), edition, existing, venue, stamp)
         if existing is None:
             notes._record_publication(host, edition.note, edition.idea, version, stamp)
@@ -699,9 +803,10 @@ def progress(
 ) -> dict[str, object]:
     status = notes.publication_delivery(host, edition.note.idea_id, operation)
     pending = status == "publication_recorded_delivery_pending"
+    _, _, client_id = operation["operation_id"].rpartition(_KEY_SEPARATOR)
     return {
         "publicationStatus": status,
-        "pendingOperationId": operation["operation_id"] if pending else None,
+        "pendingOperationId": client_id if pending else None,
         "publicationReceipt": None
         if pending
         else {
@@ -711,7 +816,7 @@ def progress(
             "omittedOperations": json.loads(operation["omissions_json"]),
             "intendedAudience": json.loads(operation["audience_json"]),
             "trace": {
-                "operationId": operation["operation_id"],
+                "operationId": client_id,
                 "policyDigest": operation["policy_digest"],
                 "contentDigest": operation["content_digest"],
                 "pins": json.loads(operation["pins_json"]),

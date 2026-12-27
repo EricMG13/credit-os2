@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import TypedDict, Unpack
 
 from deploy_workflow.accounts import entitlements
@@ -48,6 +49,12 @@ class _DraftOptions(TypedDict, total=False):
 class _PublishAction(TypedDict):
     actor_id: int
     now: datetime
+
+
+@dataclass(frozen=True)
+class PublicationReader:
+    actor_id: int | None
+    outside: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -307,9 +314,10 @@ def publication_visible(
     host: sqlite3.Connection,
     note: ResearchNoteDto,
     issuers: tuple[str, ...],
-    actor_id: int | None,
+    reader: PublicationReader,
     operation: sqlite3.Row | None,
 ) -> bool:
+    actor_id = reader.actor_id
     if operation is None or actor_id is None:
         return operation is None
     delivery = publication_delivery(host, note.idea_id, operation)
@@ -320,7 +328,7 @@ def publication_visible(
     if note.mnpi_label == "public":
         return True
     try:
-        authority = read_authority()
+        authority = read_authority(outside=reader.outside)
     except AuthorityUnavailableError:
         return False
     if actor_id == note.owner_id:
@@ -357,16 +365,21 @@ def publication_listed(
     host: sqlite3.Connection,
     note: ResearchNoteDto,
     issuers: tuple[str, ...],
-    actor_id: int | None,
+    reader: PublicationReader,
     operation: sqlite3.Row,
 ) -> bool:
     return publication_delivery(host, note.idea_id, operation) == "published" and (
-        publication_visible(host, note, issuers, actor_id, operation)
+        publication_visible(host, note, issuers, reader, operation)
     )
 
 
 def _live_hit(
-    iq_db: sqlite3.Connection, host_db: sqlite3.Connection, indexed_id: str, actor_id: int
+    iq_db: sqlite3.Connection,
+    host_db: sqlite3.Connection,
+    indexed_id: str,
+    actor_id: int,
+    *,
+    outside: tuple[Path, ...],
 ) -> NoteHit | None:
     note = _note(iq_db, indexed_id)
     if note is None or note.status != "published" or str(note.idea_id) != indexed_id:
@@ -379,7 +392,7 @@ def _live_hit(
         return None
     operation = publication_operation(iq_db, note.idea_id)
     if operation is not None and not publication_listed(
-        host_db, note, version.issuers, actor_id, operation
+        host_db, note, version.issuers, PublicationReader(actor_id, outside), operation
     ):
         return None
     projection = json.loads(operation["projection_json"]) if operation is not None else {}
@@ -402,7 +415,12 @@ def _read_snapshot(db: sqlite3.Connection) -> Iterator[None]:
 
 
 def search(
-    iq_db: sqlite3.Connection, host_db: sqlite3.Connection, query: str, *, actor_id: int
+    iq_db: sqlite3.Connection,
+    host_db: sqlite3.Connection,
+    query: str,
+    *,
+    actor_id: int,
+    outside: tuple[Path, ...] = (),
 ) -> tuple[NoteHit, ...]:
     """Use FTS for candidate IDs and retrieve content only from authorized live editions."""
     if type(actor_id) is not int or not 1 <= actor_id < 2**63:
@@ -423,7 +441,7 @@ def search(
                 if not isinstance(indexed_id, str):
                     continue
                 try:
-                    hit = _live_hit(iq_db, host_db, indexed_id, actor_id)
+                    hit = _live_hit(iq_db, host_db, indexed_id, actor_id, outside=outside)
                 except (ValueError, LookupError) as error:
                     _LOG.warning("Skipping malformed research note (%s).", type(error).__name__)
                     continue
