@@ -119,8 +119,13 @@ const WORKSPACE: WorkspaceFlagsReply = {
   ],
 };
 
-function mountForecast(view = RUN_VIEW) {
-  const run = { folder: RUN, issuer: "Northbridge", publicationVerified: true } as PublishedRun;
+function mountForecast(view = RUN_VIEW, deliveryDigest?: string | null) {
+  const run = {
+    folder: RUN,
+    issuer: "Northbridge",
+    publicationVerified: true,
+    ...(deliveryDigest === undefined ? {} : { deliveryDigest }),
+  } as PublishedRun;
   return render(<Forecast view={view} run={run} />);
 }
 
@@ -663,6 +668,102 @@ it.each([true, false])(
     });
   },
 );
+
+const ANNUAL_OMISSION = /Annual figures are omitted from new checkpoints/;
+
+async function trySavingAnnualDriver() {
+  await enterSandbox();
+  const driver = screen.getByRole("spinbutton", { name: "Tax & working capital (pp)" });
+  fireEvent.change(driver, { target: { value: "5" } });
+  expect(driver).toHaveValue(5);
+  fireEvent.click(await screen.findByRole("button", { name: "Save checkpoint" }));
+}
+
+it("refuses stale annual drivers after remounting Forecast on the same report", async () => {
+  let baseline = BL1;
+  const { saves } = mockServer({
+    context: () =>
+      Response.json({
+        baseline,
+        datedLiquidityInput: SCHEDULE,
+        writableSnapshot: SOURCE,
+        checkpoints: [],
+      }),
+  });
+  const view = annualForecastView();
+  const { unmount } = mountForecast(view, BL1.runDigest);
+  await enterSandbox();
+  await screen.findByRole("button", { name: "Save checkpoint" });
+  expect(screen.queryByText(ANNUAL_OMISSION)).toBeNull();
+  unmount();
+
+  baseline = BL2;
+  mountForecast(view, BL1.runDigest);
+  await trySavingAnnualDriver();
+  expect(saves).toEqual([]);
+  expect(screen.getByText(/Reload the report to recalculate annual drivers/)).toBeVisible();
+  const dated = within(screen.getByRole("region", { name: "Dated liquidity" }));
+  expect(dated.getByText(ANNUAL_OMISSION)).toBeVisible();
+  expect(screen.getAllByText(ANNUAL_OMISSION)).toHaveLength(1);
+
+  click("Undo");
+  fireEvent.change(dated.getByLabelText("Capex date"), { target: { value: "2027-06-30" } });
+  fireEvent.change(dated.getByLabelText("Capex amount"), { target: { value: "10" } });
+  fireEvent.change(dated.getByRole("combobox", { name: "Capex unit" }), {
+    target: { value: "USD millions" },
+  });
+  click("Add dated capex");
+  click("Save checkpoint");
+  expect(saves).toHaveLength(1);
+  expect(saves[0]).toMatchObject({
+    edition: BL2.edition,
+    run_digest: BL2.runDigest,
+    dated_capex: CAPEX.slice(0, 1),
+    driver_deltas: [],
+    outputs: { tax_wc: null, annualComparison: [], annualComparisonUnavailable: true },
+  });
+  expect(await screen.findByText("Northbridge scenario checkpoint · revision 1")).toBeVisible();
+});
+
+it("discloses omitted annual figures when first opening a stale Forecast without a schedule", async () => {
+  const { saves } = mockServer({
+    context: () =>
+      Response.json({
+        baseline: BL2,
+        datedLiquidityInput: null,
+        writableSnapshot: SOURCE,
+        checkpoints: [],
+      }),
+  });
+  mountForecast(annualForecastView(), BL1.runDigest);
+  await trySavingAnnualDriver();
+  expect(saves).toEqual([]);
+  expect(screen.getByText(/Reload the report to recalculate annual drivers/)).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Dated liquidity" })).toBeNull();
+  const panel = within(screen.getByRole("region", { name: "Scenario checkpoint" }));
+  expect(panel.getByText(ANNUAL_OMISSION)).toBeVisible();
+  expect(screen.getAllByText(ANNUAL_OMISSION)).toHaveLength(1);
+
+  click("Undo");
+  click("Save checkpoint");
+  expect(saves).toHaveLength(1);
+  expect(saves[0]).toMatchObject({
+    edition: BL2.edition,
+    run_digest: BL2.runDigest,
+    dated_capex: [],
+    driver_deltas: [],
+    outputs: { tax_wc: null, annualComparison: [], annualComparisonUnavailable: true },
+  });
+  expect(await panel.findByText("Northbridge scenario checkpoint · revision 1")).toBeVisible();
+});
+
+it("refuses annual driver saves when the report delivery digest is explicitly null", async () => {
+  const { saves } = mockServer();
+  mountForecast(annualForecastView(), null);
+  await trySavingAnnualDriver();
+  expect(saves).toEqual([]);
+  expect(screen.getByText(/Reload the report to recalculate annual drivers/)).toBeVisible();
+});
 
 it("allows a new checkpoint when a pending transfer has no writable Snapshot draft", async () => {
   savePendingTransfer(RUN, OPERATION);

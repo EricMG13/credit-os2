@@ -284,6 +284,7 @@ export function useForecastSandbox(
   units: string,
   runFolder?: string,
   issuer?: string,
+  reportDeliveryDigest?: string | null,
 ) {
   const [mode, setMode] = useState<SandboxControlsProps["mode"]>("baseline");
   const [edits, setEdits] = useState<WorkingCopy[]>([BASELINE]);
@@ -291,7 +292,7 @@ export function useForecastSandbox(
   const [unitError, setUnitError] = useState("");
   const { deltas, datedCapex } = edits[edits.length - 1] ?? BASELINE;
   const dirty = Object.values(deltas).some((value) => value !== 0) || datedCapex.length > 0;
-  const checkpoints = useScenarioCheckpoints(runFolder);
+  const checkpoints = useScenarioCheckpoints(runFolder, reportDeliveryDigest);
   const driverDeltas = Object.entries(deltas).flatMap(([driver, value]): DriverDelta[] =>
     value === 0 ? [] : [{ driver, amount: String(value), unit: DRIVER_UNIT }],
   );
@@ -605,7 +606,7 @@ function updateWritableSnapshot(context: Context | undefined, snapshot: Confirme
   };
 }
 
-function useScenarioCheckpoints(runFolder?: string) {
+function useScenarioCheckpoints(runFolder?: string, reportDeliveryDigest?: string | null) {
   const [loadedContext, setContext] = useState<Context>();
   const [loadedBaseline, setLoadedBaseline] = useState<BaselineRef>();
   const [scenarioContextError, setScenarioContextError] = useState<string | null>(null);
@@ -620,10 +621,11 @@ function useScenarioCheckpoints(runFolder?: string) {
   const saveIntent = useRef<{ key: string; operationId: string } | null>(null);
   const context = loadedContext?.baseline.runFolder === runFolder ? loadedContext : undefined;
   const reportBaselineStale = Boolean(
-    loadedBaseline &&
     context &&
-    (context.baseline.runDigest !== loadedBaseline.runDigest ||
-      context.baseline.edition !== loadedBaseline.edition),
+    ((reportDeliveryDigest !== undefined && context.baseline.runDigest !== reportDeliveryDigest) ||
+      (loadedBaseline?.runFolder === context.baseline.runFolder &&
+        (context.baseline.runDigest !== loadedBaseline.runDigest ||
+          context.baseline.edition !== loadedBaseline.edition))),
   );
   const writableSnapshot = context?.writableSnapshot ?? null;
   const canSaveCheckpoint = Boolean(

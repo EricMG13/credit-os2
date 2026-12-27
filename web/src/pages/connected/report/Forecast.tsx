@@ -1249,6 +1249,7 @@ function ForecastForRun({ view, run, preview = false }: ForecastProps) {
     units,
     preview ? undefined : run.folder,
     run.issuer,
+    preview ? undefined : run.deliveryDigest,
   );
   const snapshotHref =
     !preview && run.publicationVerified && view.folder === run.folder
