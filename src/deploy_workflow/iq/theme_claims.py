@@ -6,12 +6,15 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal
+from typing import Literal, TypedDict, cast
 
 from deploy_workflow.iq import claims, theme_evidence, theme_sheet
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SOURCED_KEYS = frozenset({"run", "address", "issuer", "metric", "period", "unit", "value"})
+_V2_KEYS = frozenset({"currency", "period_kind", "run_folder", "display_text"})
+_ROLES = ("value", "numerator", "denominator", "minuend", "subtrahend")
+_PERIOD_KINDS = ("FY", "LTM", "Q", "YTD", "MRQ")
 _RUN_KEYS = frozenset({"run_id", "digest"})
 _DERIVED_KEYS = frozenset(
     {"operation", "operands", "issuer", "metric", "periods", "unit", "result"}
@@ -74,6 +77,33 @@ def _require_strs(values: Sequence[object]) -> bool:
     return all(_exact_str(item) is not None for item in values)
 
 
+class _ClaimMetadata(TypedDict, total=False):
+    currency: str
+    period_kind: claims.PeriodKind
+    run_folder: str
+    display_text: str
+
+
+def _metadata(payload: dict[str, object]) -> _ClaimMetadata:
+    fields = {key: payload[key] for key in _V2_KEYS.intersection(payload)}
+    if not all(_exact_str(value) for value in fields.values()):
+        raise ValueError("Invalid v2 claim metadata.")
+    if "period_kind" in fields and fields["period_kind"] not in _PERIOD_KINDS:
+        raise ValueError("Invalid v2 claim period kind.")
+    return cast(_ClaimMetadata, fields)
+
+
+def _roles(raw: object) -> tuple[claims.OperandRole, ...]:
+    values = _str_tuple(raw, list_only=False)
+    if values is None or any(value not in _ROLES for value in values):
+        raise ValueError("Invalid v2 claim operand roles.")
+    return cast(tuple[claims.OperandRole, ...], values)
+
+
+def _write_metadata(claim: claims.Sourced | claims.Derived) -> _ClaimMetadata:
+    return _metadata({key: value for key in _V2_KEYS if (value := getattr(claim, key)) is not None})
+
+
 def _serialize_sourced(claim: claims.Sourced) -> tuple[str, str, str]:
     if type(claim.run) is not claims.PinnedRun:
         raise ValueError("Invalid sourced claim.")
@@ -89,6 +119,7 @@ def _serialize_sourced(claim: claims.Sourced) -> tuple[str, str, str]:
     hdr = (claim.id, claim.run.run_id, claim.run.digest)
     if not _require_strs(hdr) or not _require_strs([v for k, v in body.items() if k != "run"]):
         raise ValueError("Invalid sourced claim.")
+    body.update(_write_metadata(claim))
     return claim.id, "sourced", _canonical_json(body)
 
 
@@ -107,6 +138,11 @@ def _serialize_derived(claim: claims.Derived) -> tuple[str, str, str]:
         "unit": claim.unit,
         "result": claim.result,
     }
+    if not isinstance(claim.operand_roles, tuple):
+        raise TypeError("Invalid v2 claim operand roles.")
+    if claim.operand_roles:
+        body["operand_roles"] = _roles(claim.operand_roles)
+    body.update(_write_metadata(claim))
     return claim.id, "derived", _canonical_json(body)
 
 
@@ -270,25 +306,49 @@ def _parse_iso_date(raw: object) -> date | None:
 
 def _deserialize_sourced(claim_id: str, payload: dict[str, object]) -> claims.Sourced | None:
     run_raw = payload.get("run")
-    if set(payload) != _SOURCED_KEYS or not isinstance(run_raw, dict):
+    if set(payload) - _V2_KEYS != _SOURCED_KEYS or not isinstance(run_raw, dict):
         return None
     run_id, digest = _exact_str(run_raw.get("run_id")), _exact_str(run_raw.get("digest"))
     vals = _extract_strs(payload, ("address", "issuer", "metric", "period", "unit", "value"))
     if set(run_raw) != _RUN_KEYS or run_id is None or digest is None or vals is None:
         return None
     run = claims.PinnedRun(run_id, digest)
-    return claims.Sourced(claim_id, run, vals[0], vals[1], vals[2], vals[3], vals[4], vals[5])
+    try:
+        metadata = _metadata(payload)
+    except ValueError:
+        return None
+    address, issuer, metric, period, unit, value = vals
+    return claims.Sourced(claim_id, run, address, issuer, metric, period, unit, value, **metadata)
 
 
 def _deserialize_derived(claim_id: str, payload: dict[str, object]) -> claims.Derived | None:
-    if set(payload) != _DERIVED_KEYS:
+    if set(payload) - _V2_KEYS - {"operand_roles"} != _DERIVED_KEYS:
         return None
     vals = _extract_strs(payload, ("operation", "issuer", "metric", "unit", "result"))
     operands = _str_tuple(payload["operands"], list_only=True)
     periods = _str_tuple(payload["periods"], list_only=True)
     if vals is None or operands is None or periods is None:
         return None
-    return claims.Derived(claim_id, vals[0], operands, vals[1], vals[2], periods, vals[3], vals[4])
+    try:
+        metadata = _metadata(payload)
+        raw_roles = payload.get("operand_roles", [])
+        if not isinstance(raw_roles, list):
+            return None
+        roles = _roles(raw_roles)
+    except ValueError:
+        return None
+    return claims.Derived(
+        claim_id,
+        vals[0],
+        operands,
+        vals[1],
+        vals[2],
+        periods,
+        vals[3],
+        vals[4],
+        operand_roles=roles,
+        **metadata,
+    )
 
 
 def _deserialize_accepted(claim_id: str, payload: dict[str, object]) -> claims.Accepted | None:
