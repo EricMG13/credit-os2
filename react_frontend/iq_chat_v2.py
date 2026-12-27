@@ -798,16 +798,18 @@ def _start_bound_chain(
         and _load_chain_binding(db, result.chain.id) is not None
     ):
         raise _readiness_stale()
-    if result.created and bound is not None:
-        if any(
+    if bound is not None:
+        if not any(step.state == "running" for step in result.chain.steps) and any(
             step.state == "running"
             for active in _active_variants(db, session.id, plan)
+            if active.id != result.chain.id
             for step in active.steps
         ):
             raise _readiness_stale()
-        for kind, value in zip(_BINDING_KEYS, bound, strict=True):
-            row = (f"{kind}:{result.chain.id}", json.dumps(value))
-            db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", row)
+        if result.created:
+            for kind, value in zip(_BINDING_KEYS, bound, strict=True):
+                row = (f"{kind}:{result.chain.id}", json.dumps(value))
+                db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", row)
     return result, affected
 
 
@@ -1085,9 +1087,20 @@ def _continuation_picks(
 
 
 type ContinueInput = tuple[Any, bool, int | None, str | None, bool]
-type PreparedStep = tuple[
-    tuple[chat.Pin, ...], bool, tuple[str, ...], tuple[typed_results.FreshDecision, ...]
-]
+
+
+@dataclass(frozen=True)
+class _PreparedStep:
+    pins: tuple[chat.Pin, ...]
+    private: bool
+    flags: tuple[str, ...]
+    decision_keys: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _DeferredRefusal:
+    reply: http_base.Reply
+    affected: set[str]
 
 
 def _fresh_decisions(
@@ -1141,9 +1154,17 @@ def _require_fresh_decision(
         )
 
 
+def _require_current_parents(db: sqlite3.Connection, ch: cp.Chain, step: cp.ChainStep) -> None:
+    parents = [row["id"] for row in chains.step_parent_results(db, ch, step)]
+    try:
+        typed_results.assert_inputs_current(db, parents)
+    except typed_results.StaleInputError:
+        raise _readiness_stale() from None
+
+
 def _preflight_continue(
     db: sqlite3.Connection, d: Deps, a: Account, ch: cp.Chain, meta: ContinueInput
-) -> PreparedStep | _SourceDrift:
+) -> _PreparedStep | _SourceDrift:
     vfm, ap, ci, sp, ack_warn = meta
     entitled = iq_chat._read_entitled_issuers(d, a.id)
     if not _chain_visible(db, ch, entitled):
@@ -1158,16 +1179,15 @@ def _preflight_continue(
     if isinstance(verified, _SourceDrift):
         return verified
     if (n := _runnable_step(ch)) is None:
-        return (), False, (), ()
+        return _PreparedStep((), False, (), ())
     tkeys = (n.topic_key,) if n.topic_key else ()
-    parents = [row["id"] for row in chains.step_parent_results(db, ch, n)]
-    try:
-        typed_results.assert_inputs_current(db, parents)
-    except typed_results.StaleInputError:
-        raise _readiness_stale() from None
+    _require_current_parents(db, ch, n)
     issuers, pins, priv_pick = _continuation_picks(d, a, ch, tkeys, bound)
-    pending = _fresh_decisions(db, ch, issuers or tkeys, bound)
-    _require_fresh_decision(db, ch, n, pending, (vfm, entitled))
+    decision_keys = issuers or tkeys
+    # Receipt-bound decisions depend on source changes applied by the write phase.
+    if bound is None:
+        pending = _fresh_decisions(db, ch, decision_keys, None)
+        _require_fresh_decision(db, ch, n, pending, (vfm, entitled))
     if verified is not None:
         pins = tuple(
             replace(pin, run=ref.folder, digest=ref.digest, label=ref.label)
@@ -1183,7 +1203,7 @@ def _preflight_continue(
         if public and not rise and sp
         else ()
     )
-    return pins, priv_pick, flags, pending
+    return _PreparedStep(pins, priv_pick, flags, decision_keys)
 
 
 def _dispatch_chain_step(
@@ -1191,15 +1211,18 @@ def _dispatch_chain_step(
     d: Deps,
     a: Account,
     ch: cp.Chain,
-    request: tuple[ContinueInput, PreparedStep, int | None, datetime],
-) -> tuple[cp.AdvanceResult, dict[str, Any], set[str]]:
-    meta, prepared, seat, now = request
+    request: tuple[
+        ContinueInput, _PreparedStep, int | None, datetime, tuple[typed_results.FreshDecision, ...]
+    ],
+) -> tuple[cp.AdvanceResult, dict[str, Any]]:
+    meta, prepared, seat, now, pending = request
     vfm, ap, ci, sp, _ = meta
-    pins, priv_pick, flags, pending = prepared
     sid, cid = ch.session_id, ch.id
     if vfm:
         _save_vf(db, (a.id, sid, now), vfm, chain_id=cid, thesis_version_id=ch.thesis_version_id)
-    req = cp.AdvanceRequest(cid, a.id, ch.rev, pins, priv_pick, ap, seat, ci, sp, flags)
+    req = cp.AdvanceRequest(
+        cid, a.id, ch.rev, prepared.pins, prepared.private, ap, seat, ci, sp, prepared.flags
+    )
     req = replace(
         req,
         system=d.runner.system,
@@ -1207,12 +1230,11 @@ def _dispatch_chain_step(
         topic_label=_topic_label(d, a, ch),
         memory_allowed=lambda source: d.runner.memory_allowed(db, source),
     )
-    affected = _verified_drift(db, ch).propagate(db, now)
     res = chains.advance_next_step(db, d.spend, req, now=now)
     if res.status == "running":
         for decision in pending:
             typed_results.accept_dispatched_decision(db, sid, decision, now)
-    return res, _ch_d(db, res.chain, iq_chat._read_entitled_issuers(d, a.id)), affected
+    return res, _ch_d(db, res.chain, iq_chat._read_entitled_issuers(d, a.id))
 
 
 def _lock_continue(
@@ -1220,8 +1242,8 @@ def _lock_continue(
     a: Account,
     ch: cp.Chain,
     meta: ContinueInput,
-    preflight: tuple[PreparedStep | _SourceDrift, int | None],
-) -> tuple[cp.AdvanceResult, dict[str, Any], set[str]] | set[str]:
+    preflight: tuple[_PreparedStep | _SourceDrift, int | None],
+) -> tuple[cp.AdvanceResult, dict[str, Any], set[str]] | _DeferredRefusal:
     initial, seat = preflight
     sid = ch.session_id
     with d.runner.locks.hold(sid), d.store.write() as db, _iq_errors():
@@ -1233,11 +1255,23 @@ def _lock_continue(
         prepared = _preflight_continue(db, d, a, cur, meta)
         now = d.clock()
         if isinstance(prepared, _SourceDrift):
-            return prepared.propagate(db, now)
+            return _DeferredRefusal(_readiness_stale(), prepared.propagate(db, now))
         if isinstance(initial, _SourceDrift):
-            return set()
+            return _DeferredRefusal(_readiness_stale(), set())
+        affected = _verified_drift(db, cur).propagate(db, now)
+        bound = _load_chain_binding(db, cur.id)
+        pending = _fresh_decisions(db, cur, prepared.decision_keys, bound)
+        if bound is not None and (step := _runnable_step(cur)) is not None:
+            entitled = iq_chat._read_entitled_issuers(d, a.id)
+            try:
+                _require_fresh_decision(db, cur, step, pending, (meta[0], entitled))
+                _require_current_parents(db, cur, step)
+            except http_base.Reply as reply:
+                # Returning lets the write transaction commit source changes before the refusal.
+                return _DeferredRefusal(reply, affected)
         iq_chat._require_model(d, chat.session(db, sid).model)
-        return _dispatch_chain_step(db, d, a, cur, (meta, prepared, seat, now))
+        res, ch_d = _dispatch_chain_step(db, d, a, cur, (meta, prepared, seat, now, pending))
+        return res, ch_d, affected
 
 
 def _post_continue(
@@ -1272,10 +1306,10 @@ def _post_continue(
         if not iq_chat.may_open_iq(a):
             raise _e("forbidden")
         outcome = _lock_continue(d, a, ch, meta, (initial, seat))
-        if isinstance(outcome, set):
-            for affected_sid in outcome:
+        if isinstance(outcome, _DeferredRefusal):
+            for affected_sid in outcome.affected:
                 d.waiters.bump(affected_sid)
-            raise _readiness_stale()
+            return outcome.reply
         res, ch_d, affected = outcome
         for affected_sid in affected:
             d.waiters.bump(affected_sid)

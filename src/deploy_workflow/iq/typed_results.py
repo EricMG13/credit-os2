@@ -211,14 +211,21 @@ def _observe(db: sqlite3.Connection, kind: str, key: str, version: str) -> None:
 
 
 def observation_moved(db: sqlite3.Connection, kind: str, key: str, version: str) -> bool:
-    """Record a first verified version, or report a replacement for the last one observed."""
+    """Report drift from the last observation or from pins predating observation metadata."""
     if not has_typed_result_tables(db):
         return False
     row = db.execute("SELECT value FROM meta WHERE key = ?", (_observed_key(kind, key),)).fetchone()
-    if row is None:
-        _observe(db, kind, key, version)
-        return False
-    return bool(row[0] != version)
+    if row is not None:
+        return bool(row[0] != version)
+    differs = db.execute(
+        "SELECT 1 FROM result_source_edges WHERE depends_on_kind = ? AND depends_on_key = ? "
+        "AND COALESCE(observed_version, pinned_version) IS NOT ? LIMIT 1",
+        (kind, key, version),
+    ).fetchone()
+    if differs is not None:
+        return True
+    _observe(db, kind, key, version)
+    return False
 
 
 def source_generations(db: sqlite3.Connection, edges: Sequence[SourceEdge]) -> dict[str, int]:
