@@ -325,7 +325,15 @@ export function IssuerDraftLinks({ issuerId }: { issuerId?: string | null }) {
     value.map((note) =>
       createElement(
         "li",
-        { key: note.id },
+        { key: note.id, className: "flex flex-wrap items-center gap-x-2 gap-y-1" },
+        createElement(
+          "span",
+          {
+            className:
+              "rounded-full border border-border-hairline bg-surface-subtle px-2 text-caption text-text-secondary",
+          },
+          "Draft",
+        ),
         createElement(DraftLink, { id: note.id, children: note.title }),
       ),
     ),

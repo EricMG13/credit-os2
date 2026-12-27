@@ -1,5 +1,5 @@
 import { DraftLink } from "../../clean-sheet/CleanShell";
-import { LayoutLeft, XClose } from "@untitledui/icons";
+import { ArrowLeft, LayoutLeft, XClose } from "@untitledui/icons";
 import {
   Suspense,
   useCallback,
@@ -294,9 +294,11 @@ function keepAnswer(
 function KeepNotices({
   items,
   enabled,
+  openNoteId,
 }: {
   items: readonly KeepQueue.KeepItem[];
   enabled: boolean;
+  openNoteId: number | null;
 }) {
   const region = useRef<HTMLElement>(null);
   function dismiss(operationId: string) {
@@ -313,11 +315,17 @@ function KeepNotices({
       {items.map((item) => {
         const { targetNoteId } = item;
         return (
-          <div key={item.operationId} className="flex flex-wrap items-start gap-2 py-1 text-small">
+          <div key={item.operationId} className="flex flex-wrap items-center gap-2 py-1 text-small">
             {item.status === "pending" && <p role="status">Keeping answer…</p>}
             {item.status === "completed" && (
               <p role="status">
-                Answer kept. <DraftLink id={item.receipt.note.id}>Open draft</DraftLink>
+                Answer kept.
+                {openNoteId !== item.receipt.note.id && (
+                  <>
+                    {" "}
+                    <DraftLink id={item.receipt.note.id}>Open draft</DraftLink>
+                  </>
+                )}
               </p>
             )}
             {item.status === "refused" && <p role="alert">{item.message}</p>}
@@ -455,7 +463,13 @@ function activeTrigger() {
 }
 
 function SelectionButton(props: ComponentProps<"button">) {
-  return <button type="button" className="cs-util-btn min-h-9" {...props} />;
+  return (
+    <button
+      type="button"
+      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border-control bg-surface-card px-3 py-1.5 text-small font-medium text-text-primary shadow-xs enabled:cursor-pointer enabled:hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:border-[var(--cs-accent)] aria-pressed:bg-[var(--cs-accent-soft)] aria-pressed:text-[var(--cs-accent)]"
+      {...props}
+    />
+  );
 }
 
 function SessionPoller(p: {
@@ -2317,6 +2331,7 @@ export function IqChat({
                 </>
               )}
               <SelectionButton onClick={() => void returnSelection(selection.selectionRef)}>
+                <ArrowLeft aria-hidden="true" className="size-4" />
                 Return
               </SelectionButton>
             </fieldset>
@@ -2649,7 +2664,13 @@ export function IqChat({
           </Tab>
         ))}
       </TabList>
-      {workspace && <KeepNotices items={keepItems} enabled={noteWritesEnabled} />}
+      {workspace && (
+        <KeepNotices
+          items={keepItems}
+          enabled={noteWritesEnabled}
+          openNoteId={noteMode === "note" ? noteId : null}
+        />
+      )}
       <div
         className={
           split

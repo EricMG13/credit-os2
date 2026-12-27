@@ -472,7 +472,16 @@ test.each(["committed", "stale", "revoked", "editing", "clean", "refreshing"] as
           }),
         );
       });
-      expect(screen.getByRole("link", { name: "Open draft" })).toHaveAttribute("href", noteUrl(5));
+      const notice = within(screen.getByRole("region", { name: "Keep to note" }));
+      expect(notice.getByRole("status")).toHaveTextContent("Answer kept.");
+      if (outcome === "editing") {
+        expect(notice.queryByRole("link", { name: "Open draft" })).toBeNull();
+      } else {
+        expect(notice.getByRole("link", { name: "Open draft" })).toHaveAttribute(
+          "href",
+          noteUrl(5),
+        );
+      }
       if (outcome === "refreshing") {
         expect(requests).toEqual([...requestsBefore, `${NOTES}/5`]);
         await click(screen.getAllByRole("button", { name: "Keep to note" })[1]);
