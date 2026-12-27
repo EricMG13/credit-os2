@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -427,6 +427,24 @@ def _remember_step_sources(
         )
 
 
+def _readiness_dimensions(
+    db: sqlite3.Connection, receipt_ids: Mapping[str, str]
+) -> dict[str, dict[str, str]]:
+    by_issuer: dict[str, dict[str, str]] = {}
+    for issuer, rid in receipt_ids.items():
+        if (receipt := readiness._read_meta(db, readiness._PREFIX + rid)) is None:
+            continue
+        query = receipt["query"]
+        dimensions = {
+            field: value
+            for field in ("period", "event", "eventDate", "termsVersion", "instrument")
+            if (value := query.get(field)) is not None
+        }
+        if dimensions:
+            by_issuer[issuer] = dimensions
+    return by_issuer
+
+
 def _record_step_result(
     db: sqlite3.Connection, chain: Chain, step: ChainStep, mid: int, now: datetime
 ) -> None:
@@ -454,10 +472,18 @@ def _record_step_result(
         edges.append(replace(edge, pinned_version=parents.get(row["id"], edge.pinned_version)))
         if (change := typed_results.stale_parent_change(edge, row)) is not None:
             changes.append(change)
+    payload = {"body": answer["body"]}
+    receipts = readiness._read_meta(db, f"chain_readiness_receipts:{chain.id}") or {}
+    by_issuer = _readiness_dimensions(
+        db, {key: receipts[key] for key in sources if key in receipts}
+    )
+    if by_issuer:
+        # Aggregate steps can have different checked dimensions for each issuer.
+        payload["dimensions"] = next(iter(by_issuer.values())) if len(sources) == 1 else by_issuer
     result = typed_results.ResultInput(
         chain.session_id,
         "step_output",
-        {"body": answer["body"]},
+        payload,
         pins,
         message_id=mid,
         chain_id=chain.id,

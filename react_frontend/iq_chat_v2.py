@@ -36,10 +36,13 @@ from deploy_workflow.iq import (
     install,
     outbound,
     outbound_policy,
+    plugins,
     queue,
     readiness,
     runner,
     sec_fetch,
+    skill_gate,
+    skill_verifications,
     spend,
     topic_keys,
     typed_results,
@@ -49,6 +52,7 @@ from deploy_workflow.iq import (
 from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import run_handoff as rh
 from deploy_workflow.iq import skills_catalog as sc
+from deploy_workflow.iq.method_skills import Verification
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.research import weblookup
@@ -384,13 +388,38 @@ def _slist(b: Mapping[str, Any], k: str) -> list[str]:
     return [x.strip() for x in cast("list[str]", v)]
 
 
-def _get_skills(url: SplitResult) -> http_base.Reply:
+def _method_item(
+    plugin: plugins.Plugin, skill: plugins.MethodSkill, records: Sequence[Verification]
+) -> dict[str, Any]:
+    skill_id = f"{plugin.id}/{skill.name}"
+    activation = skill_gate.activation_for(skill_id, records)
+    return {
+        "id": skill_id,
+        "pluginId": plugin.id,
+        "pluginName": plugin.name,
+        "name": skill.name,
+        "method": skill.method,
+        "callable": activation.allowed,
+        "verificationStatus": "withheld" if activation.withheld is not None else activation.status,
+        "label": activation.label,
+        "withheldReason": activation.withheld,
+    }
+
+
+def _get_skills(url: SplitResult, deps: Deps) -> http_base.Reply:
     qs = parse_qs(url.query, keep_blank_values=True)
     rs = qs.get("stage", [""])[0].strip()
     if rs and (not rs.isascii() or not rs.isdigit() or not 0 <= int(rs) <= 6):
         raise _e("invalid_request")
     items = sc.filter_skills(stage=int(rs) if rs else None, query=qs.get("q", [""])[0].strip())
-    return _r(200, {"skills": [_camel(s._asdict()) for s in items]})
+    with deps.store.read() as db:
+        records = skill_verifications.records(db) if has_table(db, "skill_verifications") else ()
+    methods = [_method_item(p, s, records) for p in plugins.PLUGINS for s in p.skills]
+    skills = [
+        _camel(s._asdict()) | {"catalogKind": "callable" if s.available else "catalog_only"}
+        for s in items
+    ]
+    return _r(200, {"skills": skills, "verifiedMethods": methods})
 
 
 def _irow(k: str, nm: str, r: Any | None, sig: Any, fb: str | None = None) -> dict[str, Any]:
@@ -729,10 +758,37 @@ def _chain_visible(db: sqlite3.Connection, ch: cp.Chain, entitled: Container[str
     )
 
 
-def _ch_d(db: sqlite3.Connection, ch: cp.Chain, entitled: Container[str] | None) -> dict[str, Any]:
-    if not _chain_visible(db, ch, entitled):
+@dataclass(frozen=True)
+class _ChainTopics:
+    entitled: Container[str] | None
+    names: dict[str, str]
+
+
+def _chain_topics(d: Deps, a: Account) -> _ChainTopics:
+    entitled = iq_chat._read_entitled_issuers(d, a.id)
+    library = iq._library(d.tools.layout)
+    if library.status != "ready":
+        return _ChainTopics(entitled, {})
+    groups = inputs.issuers(library.runs)
+    _, unlinked = iq_topics.read_signal_issuers(d.signal_root, groups)
+    names = {key: issuer.name for key, issuer in groups.items()}
+    names.update((f"name:{issuer.name}", issuer.name) for issuer in unlinked)
+    return _ChainTopics(
+        entitled, {key: name for key, name in names.items() if entitled is None or key in entitled}
+    )
+
+
+def _label_chain_steps(payload: dict[str, Any], topics: _ChainTopics) -> dict[str, Any]:
+    for step in payload["steps"]:
+        if name := topics.names.get(step["topicKey"]):
+            step["topicLabel"] = name
+    return payload
+
+
+def _ch_d(db: sqlite3.Connection, ch: cp.Chain, topics: _ChainTopics) -> dict[str, Any]:
+    if not _chain_visible(db, ch, topics.entitled):
         raise iq_chat._revoked_issuer()
-    return cp.chain_to_dict(ch, drift=chains.thesis_status(db, ch))
+    return _label_chain_steps(cp.chain_to_dict(ch, drift=chains.thesis_status(db, ch)), topics)
 
 
 def _load_chain_binding(db: sqlite3.Connection, cid: str) -> ChainBinding | None:
@@ -750,7 +806,12 @@ def _load_chain_binding(db: sqlite3.Connection, cid: str) -> ChainBinding | None
 def _binding_sources(db: sqlite3.Connection, bound: ChainBinding | None) -> tuple[object, ...]:
     if bound is None:
         return ()
-    return bound[0], bound[1], _binding_snapshots(db, bound)
+    return (
+        bound[0],
+        bound[1],
+        _binding_snapshots(db, bound),
+        chains._readiness_dimensions(db, bound[2] or {}),
+    )
 
 
 def _binding_snapshots(
@@ -822,13 +883,15 @@ def _start_bound_chain(
 def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> http_base.Reply:
     if mode == "GET":
         with d.store.read() as db, _iq_errors():
+            if not has_table(db, "iq_chains"):
+                return _r(200, {"chains": []})
             q = "SELECT id FROM iq_chains WHERE session_id = ? ORDER BY created_at, id"
             chs = [chains._load_chain(db, str(r[0])) for r in db.execute(q, (sid,)).fetchall()]
             if not chs:
                 return _r(200, {"chains": []})
-            entitled = iq_chat._read_entitled_issuers(d, a.id)
-            visible = [c for c in chs if _chain_visible(db, c, entitled)]
-            return _r(200, {"chains": [_ch_d(db, c, entitled) for c in visible]})
+            catalogue = _chain_topics(d, a)
+            visible = [c for c in chs if _chain_visible(db, c, catalogue.entitled)]
+            return _r(200, {"chains": [_ch_d(db, c, catalogue) for c in visible]})
     b = _j(raw)
     topics = _slist(b, "topics")
     planning = mode == "PLAN"
@@ -845,13 +908,10 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
         outcome, pins, receipts = _chain_outcome(db, d, found, b, issuers)
         plan = cp.plan_chain(_spec(db, d, found, b, outcome))
         if planning:
-            return _r(200, cp.plan_to_dict(plan))
+            return _r(200, _label_chain_steps(cp.plan_to_dict(plan), _chain_topics(d, a)))
         bound = None if pins is None else (pins, _members(picks), receipts)
         res, affected = _start_bound_chain(db, found, plan, bound, d.clock())
-        reply = _r(
-            201 if res.created else 200,
-            _ch_d(db, res.chain, iq_chat._read_entitled_issuers(d, a.id)),
-        )
+        reply = _r(201 if res.created else 200, _ch_d(db, res.chain, _chain_topics(d, a)))
     for affected_sid in affected:
         d.waiters.bump(affected_sid)
     return reply
@@ -1172,7 +1232,7 @@ def _fresh_decision_reply(
             "error": "view_first_required",
             "message": "Fresh human decision required after source change.",
             "missingPoints": list(step.required_points),
-            "chain": _ch_d(db, ch, iq_chat._read_entitled_issuers(d, a.id)),
+            "chain": _ch_d(db, ch, _chain_topics(d, a)),
         }
         | _vf_topic(d, a, ch),
     )
@@ -1369,7 +1429,7 @@ def _dispatch_chain_step(
         memory_allowed=lambda source: d.runner.memory_allowed(db, source),
     )
     res = chains.advance_next_step(db, d.spend, req, now=now)
-    return res, _ch_d(db, res.chain, iq_chat._read_entitled_issuers(d, a.id))
+    return res, _ch_d(db, res.chain, _chain_topics(d, a))
 
 
 type _ContinueOutcome = tuple[cp.AdvanceResult, dict[str, Any], set[str]] | _DeferredRefusal
@@ -1476,7 +1536,7 @@ def _post_continue(
             d.waiters.bump(affected_sid)
     except cp.ChainRevisionConflict:
         with d.store.read() as db:
-            ch_d = _ch_d(db, chains._load_chain(db, cid), iq_chat._read_entitled_issuers(d, a.id))
+            ch_d = _ch_d(db, chains._load_chain(db, cid), _chain_topics(d, a))
         return _r(409, {"error": "revision_conflict", "message": "Chain changed.", "chain": ch_d})
     return _cont_reply(d, a, res, ch_d)
 
@@ -1830,7 +1890,7 @@ def reply(
     if (method, sub) in {("GET", "/skills"), ("GET", "/topics")}:
         if not iq_chat.may_open_iq(acct):
             raise _e("forbidden")
-        return _get_skills(url) if sub == "/skills" else _get_topics(url, deps, acct)
+        return _get_skills(url, deps) if sub == "/skills" else _get_topics(url, deps, acct)
     sid, fn = _route(method, sub)
     _require_owned_session(deps, acct, sid)
     return cast("http_base.Reply", fn(h, deps, acct, sid, iq_chat._read_write_body(h)))
