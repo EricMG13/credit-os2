@@ -248,14 +248,159 @@ const redacted = H.makeSession({
   title: "Unavailable",
   messages: [{ ...restricted, body: "Unavailable", typedResult: withheld }, safe],
 });
-const refresh = (events: EventReply[] = [], ids = [cohortId]) =>
+const refresh = (events: EventReply[] = [], ids = [cohortId], messageIds: number[] = []) =>
   H.jsonReply({
     events,
     lastSeq: events.at(-1)?.seq ?? 12,
     more: false,
     refreshRequired: true,
     withheldResultIds: ids,
+    withheldMessageIds: messageIds,
   });
+
+const issuerA = { ...cohort, sourcePins: [{ issuerKey: "ISS-A" }], payload: { multiple: "3x" } };
+const issuerAMessage = { ...restricted, body: "Issuer A multiple 3x", typedResult: issuerA };
+const dogwoodPrompt = H.makeMessage({ id: 3, seq: 3, role: "analyst", body: "Review Dogwood" });
+const unfinished = { ...safe, body: "Dogwood working figures", isChainStep: true, draft: true };
+const mixed = { ...authorized, messages: [issuerAMessage, dogwoodPrompt, unfinished] };
+
+it("deduplicates message-only and legacy withholding after reconciliation", () => {
+  const initial = applySavedSession(EMPTY_RESULTS, mixed, current);
+  const signal = { sessionId: mixed.id, withheldResultIds: [], withheldMessageIds: [4] };
+  const next = applyWithholdingSignal(initial, signal);
+  expect(next.withheldIds.size).toBe(0);
+  expect(redactCachedSession(mixed, next).messages).toMatchObject([
+    { body: issuerAMessage.body },
+    { body: "Unavailable" },
+    { body: "Unavailable" },
+  ]);
+  const projected = redactCachedSession(mixed, next);
+  const reconciled = applySavedSession(next, projected, { ...current, requestEpoch: 1 });
+  expect(applyWithholdingSignal(reconciled, signal)).toBe(reconciled);
+  const restored = applySavedSession(reconciled, mixed, { ...current, requestEpoch: 1 });
+  expect(redactCachedSession(mixed, restored)).toBe(mixed);
+  const legacy = { ...signal, withheldMessageIds: [] };
+  const unscoped = applyWithholdingSignal(initial, legacy);
+  expect(redactCachedSession(mixed, unscoped).messages).toEqual(projected.messages);
+  const liveOnly = { ...mixed, messages: [{ ...issuerAMessage, typedResult: undefined }] };
+  expect(redactCachedSession(liveOnly, unscoped).messages).toEqual(liveOnly.messages);
+  const loaded = applySavedSession(unscoped, projected, { ...current, requestEpoch: 1 });
+  expect(applyWithholdingSignal(loaded, legacy)).toBe(loaded);
+});
+
+it("conceals unfinished messages through a failed reload and processes newly withheld messages", async () => {
+  const revoke = H.makeDeferred();
+  const revokeAnother = H.makeDeferred();
+  const messages = [...mixed.messages, H.makeMessage({ id: 5, seq: 5, body: safe.body })];
+  let loads = 0;
+  H.mockFetch((input) => {
+    const url = H.urlOf(input);
+    if (url === path)
+      return ++loads === 1
+        ? H.jsonReply({ ...mixed, messages })
+        : H.jsonReply({ error: "offline", message: "Reload unavailable." }, 503);
+    if (url.startsWith(path + "/events?after=12&")) return revoke.promise;
+    if (url.startsWith(path + "/events?after=13&")) return revokeAnother.promise;
+    return H.pendingResponse();
+  });
+  const { container } = render(<IqChat sessionId={H.TEST_SID} />);
+  await screen.findByText(unfinished.body);
+  revoke.resolve(refresh([{ seq: 13, kind: "delta", messageId: 4, body: " restricted" }], [], [4]));
+  expect(await screen.findByText("Reload unavailable.")).toBeVisible();
+  expect(container).not.toHaveTextContent(/Review Dogwood|Dogwood working|restricted/);
+  expect(screen.getByText(issuerAMessage.body)).toBeVisible();
+  expect(screen.getByText(safe.body)).toBeVisible();
+  revokeAnother.resolve(refresh([], [], [4, 5]));
+  await waitFor(() => {
+    expect(loads).toBe(3);
+  });
+  expect(screen.queryByText(safe.body)).toBeNull();
+  expect(screen.getByText(issuerAMessage.body)).toBeVisible();
+});
+
+it("opens an already-withheld chat at the saved cursor without replaying continuation", async () => {
+  const navigate = vi.fn();
+  const polls: string[] = [];
+  H.mockFetch((input) => {
+    const url = H.urlOf(input);
+    if (url === path) return H.jsonReply(redacted);
+    if (url.startsWith(path + "/events?")) {
+      const after = new URLSearchParams(url.split("?")[1]).get("after") ?? "";
+      polls.push(after);
+      if (after === "0")
+        return H.eventBatchReply(
+          [{ seq: 12, messageId: 2, kind: "notice", body: "continued:next" }],
+          12,
+        );
+    }
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} navigate={navigate} />);
+  await waitFor(() => {
+    expect(polls).toEqual(["12"]);
+  });
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+it("restores both saved siblings to the same records and transcript as a fresh client", () => {
+  const sibling = { ...stale, resultId: jointId };
+  const live = applyLiveEvent(applyLiveEvent(EMPTY_RESULTS, event(stale, 13)), event(sibling, 14));
+  const revoked = applyWithholdingSignal(live, {
+    sessionId: authorized.id,
+    withheldResultIds: [cohortId, jointId],
+  });
+  const denied = {
+    ...restricted,
+    body: "Unavailable",
+    typedResult: withheld,
+    typedResults: [withheld, { ...withheld, resultId: jointId }],
+  };
+  const epoch = { ...current, requestEpoch: revoked.entitlementEpoch };
+  const reconciled = applySavedSession(revoked, { ...redacted, messages: [denied] }, epoch);
+  const saved = {
+    ...authorized,
+    messages: [{ ...restricted, typedResult: stale, typedResults: [stale, sibling] }],
+  };
+  const restored = applySavedSession(reconciled, saved, epoch);
+  expect([...restored.withheldIds]).toEqual([]);
+  expect(restored.byId).toEqual(applySavedSession(EMPTY_RESULTS, saved, current).byId);
+  expect(redactCachedSession(saved, restored)).toEqual(saved);
+});
+
+it("reloads when a withholding poll restores one result while another stays withheld", async () => {
+  const first = H.makeDeferred();
+  const partial = H.makeDeferred();
+  const second = { ...safe, typedResult: { ...issuerA, resultId: jointId, messageId: 4 } };
+  const hide = (message: typeof second) => ({
+    ...message,
+    body: "Unavailable",
+    typedResult: { ...withheld, resultId: message.typedResult.resultId, resultVersion: 1 },
+  });
+  const before = { ...authorized, messages: [issuerAMessage, second] };
+  const denied = { ...redacted, messages: before.messages.map(hide) };
+  const restored = { ...before, rev: 3, messages: [issuerAMessage, hide(second)] };
+  let loads = 0;
+  H.mockFetch((input) => {
+    const url = H.urlOf(input);
+    if (url === path) return H.jsonReply([before, denied, restored][loads++] ?? restored);
+    if (url.startsWith(path + "/events?after=12&")) return first.promise;
+    if (url.startsWith(path + "/events?after=13&")) return partial.promise;
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} />);
+  await screen.findByText(safe.body);
+  first.resolve(
+    refresh([{ seq: 13, kind: "notice", body: "updated", messageId: null }], [cohortId, jointId]),
+  );
+  await waitFor(() => {
+    expect(loads).toBe(2);
+  });
+  expect(screen.queryByText(issuerAMessage.body)).toBeNull();
+  partial.resolve(refresh([], [jointId]));
+  expect(await screen.findByText(issuerAMessage.body)).toBeVisible();
+  expect(screen.queryByText(safe.body)).toBeNull();
+  expect(loads).toBe(3);
+});
 
 it("blocks an older authorized reload after a withheld conflict", async () => {
   const delayed = H.makeDeferred();
@@ -489,21 +634,26 @@ it("evicts issuer caches once and admits filtered workflow data after reconcilia
   });
 });
 
-it("forwards new view-first answers on the scoped continuation", async () => {
+it.each([
+  ["private_figure_warning", "Send anyway", "acknowledgePrivateWarning"],
+  ["label_would_rise", "Turn this chat private", "acceptPrivate"],
+])("retries scoped view-first after %s with the same decision", async (error, button, flag) => {
   const bodies: unknown[] = [];
+  const record = vi.fn(() => H.jsonReply({ id: 1, point: "direction" }));
   H.mockFetch((input, init) => {
     const url = H.urlOf(input);
     if (url === path) return H.jsonReply(authorized);
     if (url === path + "/chains") return H.jsonReply({ chains: [safeChain] });
-    if (url === path + "/view-first") return H.jsonReply({ id: 1, point: "direction" });
+    if (url === path + "/view-first") return record();
     if (url === path + "/chains/" + safeChain.id + "/continue") {
       bodies.push(H.parseRequestBody(init));
-      return bodies.length === 1
-        ? H.jsonReply(
-            { error: "view_first_required", missingPoints: ["direction"], chain: safeChain },
-            409,
-          )
-        : H.jsonReply({ status: "confirmed", chain: safeChain });
+      if (bodies.length === 1)
+        return H.jsonReply(
+          { error: "view_first_required", missingPoints: ["direction"], chain: safeChain },
+          409,
+        );
+      if (bodies.length === 2) return H.jsonReply({ error, matchedCount: 1 }, 409);
+      return H.jsonReply({ status: "confirmed", chain: safeChain });
     }
     return H.pendingResponse();
   });
@@ -511,9 +661,12 @@ it("forwards new view-first answers on the scoped continuation", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
   fireEvent.change(await screen.findByLabelText("Direction"), { target: { value: "Positive" } });
   fireEvent.click(screen.getByRole("button", { name: "Save view-first" }));
+  fireEvent.click(await screen.findByRole("button", { name: button }));
+  const decision = { rev: 1, viewFirst: { direction: "Positive" } };
   await waitFor(() => {
-    expect(bodies[1]).toEqual({ rev: 1, viewFirst: { direction: "Positive" } });
+    expect(bodies.slice(1)).toEqual([decision, { ...decision, [flag]: true }]);
   });
+  expect(record).not.toHaveBeenCalled();
 });
 
 it("ignores a withholding poll that resolves after changing sessions", async () => {
@@ -588,20 +741,25 @@ it("delivers an intervening notice after send ack and labels affected results", 
   expect(screen.getByText("W-J — Needs review")).toBeVisible();
 });
 
-it("caps withholding backoff and reloads once when a poll confirms restoration", async () => {
+it("caps withholding backoff and reloads once per message removal or full restoration", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const onReload = vi.fn();
     const onWithholding = vi.fn();
     let calls = 0;
-    H.mockFetch(() => (++calls < 4 ? refresh() : H.eventBatchReply([], 12)));
+    H.mockFetch(() => {
+      calls += 1;
+      return calls < 4
+        ? refresh([], [cohortId], calls === 1 ? [4, 5] : [5])
+        : H.eventBatchReply([], 12);
+    });
     renderHook(() => useEvents(H.TEST_SID, 12, { onReload, onWithholding }));
     await vi.advanceTimersByTimeAsync(5000);
     expect(onWithholding).toHaveBeenCalledTimes(3);
-    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(onReload).toHaveBeenCalledTimes(2);
     expect(calls).toBe(4);
     await vi.advanceTimersByTimeAsync(8000);
-    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(onReload).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
   }

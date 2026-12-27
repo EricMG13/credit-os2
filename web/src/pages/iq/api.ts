@@ -118,6 +118,7 @@ export type MessageReply = {
   hasUncheckedProse?: boolean;
   retainedHistoryScope?: boolean;
   typedResult?: TypedResultEnvelope;
+  typedResults?: TypedResultEnvelope[];
 };
 export type TypedResultEnvelope = {
   schemaVersion: 1;
@@ -157,6 +158,7 @@ export type EventBatch = {
   more: boolean;
   refreshRequired?: boolean;
   withheldResultIds?: readonly string[];
+  withheldMessageIds?: number[];
 };
 type AuditReply = Pick<
   SessionTranscriptReply,
@@ -461,8 +463,8 @@ export function continueChat(id: string, rev: number): Promise<ContinueReply> {
 type EventCallbacks = {
   onEvent?: (event: EventReply) => void;
   onToolEvents?: (events: readonly ToolEventReply[]) => void;
-  onReload?: () => void;
-  onWithholding?: (resultIds: readonly string[]) => void;
+  onReload?: (legacyWithholdingEnded?: true) => void;
+  onWithholding?: (resultIds: readonly string[], messageIds: readonly number[]) => void;
   onIdle?: () => void;
   onError?: (failure: Failure<never>) => void;
 };
@@ -528,7 +530,9 @@ export function useEvents(
     let retryMs = 500;
     // An empty batch that returns before the server's wait is a rejected long-poll: back off.
     let idleMs = 0;
-    let withholding = false;
+    let previousResults = new Set<string>();
+    let previousMessages = new Set<number>();
+    let legacyWithholding = false;
     let startedAt = 0;
     let toolInFlight = false;
     let toolPending = false;
@@ -595,10 +599,21 @@ export function useEvents(
     function deliver(batch: EventBatch) {
       if (!active()) return;
       retryMs = 500;
-      const withheld = batch.refreshRequired === true || Boolean(batch.withheldResultIds?.length);
-      let reload = withholding && !withheld;
-      withholding = withheld;
-      if (withheld) callbacksRef.current.onWithholding?.(batch.withheldResultIds ?? []);
+      const { withheldResultIds = [], withheldMessageIds = [] } = batch;
+      const resultIds = new Set(withheldResultIds);
+      const messageIds = new Set(withheldMessageIds);
+      const scoped = resultIds.size > 0 || messageIds.size > 0;
+      const legacy = batch.refreshRequired === true && !scoped;
+      const legacyEnded = legacyWithholding && !legacy;
+      const withheld = scoped || legacy;
+      let reload =
+        legacyEnded ||
+        [...previousResults].some((id) => !resultIds.has(id)) ||
+        [...previousMessages].some((id) => !messageIds.has(id));
+      previousResults = resultIds;
+      previousMessages = messageIds;
+      legacyWithholding = legacy;
+      if (withheld) callbacksRef.current.onWithholding?.(withheldResultIds, withheldMessageIds);
       let toolActivity = false;
       const beforeHighest = cursor.highest;
       for (const event of batch.events) {
@@ -612,7 +627,7 @@ export function useEvents(
         toolActivity ||= event.kind === "notice" && event.body === "tool_activity";
       }
       const progressed = cursor.highest > beforeHighest;
-      if (active() && reload) callbacksRef.current.onReload?.();
+      if (active() && reload) callbacksRef.current.onReload?.(legacyEnded || undefined);
       if (active() && !withheld && !reload && batch.events.length === 0)
         callbacksRef.current.onIdle?.();
       if (active() && toolActivity && callbacksRef.current.onToolEvents) void scheduleToolFetch();

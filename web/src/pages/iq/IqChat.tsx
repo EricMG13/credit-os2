@@ -222,6 +222,17 @@ function chainPrompt(
   }
   return undefined;
 }
+type ContinuationConfirmation = {
+  viewFirst?: Record<string, string>;
+  accept?: boolean;
+  acknowledge?: boolean;
+};
+const nextWorkflowStep = (chain: V2.ChainReply) =>
+  chain.steps.find(
+    (step) =>
+      ["queued", "needs_you", "stopped"].includes(step.state) &&
+      step.dependsOn.every((idx) => chain.steps[idx]?.state === "ready"),
+  )?.idx;
 const INIT_WF = {
   chains: null as { id: string; items: readonly V2.ChainReply[] } | null,
   drafts: null as { id: string; items: readonly V2.RunDraftReply[] } | null,
@@ -233,8 +244,13 @@ const INIT_WF = {
   vf: null as { chainId: string; missingPoints: readonly V2.ViewFirstPoint[] } | null,
   busy: false,
   err: null as string | null,
-  priv: null as WorkflowAction | null,
-  warning: null as (NonNullable<PendingPrivate["warn"]> & { chain: V2.ChainReply }) | null,
+  priv: null as { action: WorkflowAction; decision: ContinuationConfirmation } | null,
+  warning: null as
+    | (NonNullable<PendingPrivate["warn"]> & {
+        chain: V2.ChainReply;
+        decision: ContinuationConfirmation;
+      })
+    | null,
 };
 type WfState = typeof INIT_WF;
 const upsert = <T extends { id: string }>(
@@ -584,11 +600,11 @@ function SessionPoller(p: {
   onToolEvents: (events: readonly ToolEventReply[]) => void;
   onDelta: (seq: number, messageId: number, body: string) => void;
   onNotice: (body: string) => void;
-  onReload: () => void;
+  onReload: (legacyWithholdingEnded?: true) => void;
   onRefused: (receipt: RefusedTurnReceipt) => void;
   onError: (failure: Failure) => void;
   onTypedResult: (id: string, event: EventReply) => void;
-  onWithholding: (id: string, ids: readonly string[]) => void;
+  onWithholding: (id: string, resultIds: readonly string[], messageIds: readonly number[]) => void;
 }) {
   const { id, queued, toolEvents } = p.session;
   const handlers = {
@@ -603,8 +619,8 @@ function SessionPoller(p: {
       if (ev.kind === "state" && ev.body.includes('"state":"saved"')) p.onReload();
     },
     onReload: p.onReload,
-    onWithholding: (ids: readonly string[]) => {
-      p.onWithholding(id, ids);
+    onWithholding: (resultIds: readonly string[], messageIds: readonly number[]) => {
+      p.onWithholding(id, resultIds, messageIds);
     },
     onIdle: p.retryReload || queued?.items.length || queued?.paused ? p.onReload : undefined,
     onError: p.onError,
@@ -809,6 +825,7 @@ export function IqChat({
   const [cachedSession, setSession] = useState<SessionReply | null>(null);
   const [results, setResults] = useState(() => new Map<string, TypedResultState>());
   const resultsRef = useRef(results);
+  const legacyWithholdingEndedFor = useRef<string | null>(null);
   const activeSessionRef = useRef(sessionId);
   useLayoutEffect(() => {
     resultsRef.current = results;
@@ -979,13 +996,17 @@ export function IqChat({
       const next = applySavedSession(previous, incoming, {
         requestEpoch: loaded.requestEpoch,
         authoritative: accept,
+        clearUnscoped: legacyWithholdingEndedFor.current === incoming.id,
       });
       if (next !== previous) setResults(new Map(results).set(incoming.id, next));
       applyEntitlementBoundary(loaded.id, previous, next, accept ? incoming : cachedSession);
       if (accept) {
         setSession(incoming);
-        if (workflowEpochReconciled(next))
-          setPollCheckpoint({ id: incoming.id, seq: incoming.lastSeq });
+        setPollCheckpoint((prev) =>
+          workflowEpochReconciled(next) || prev?.id !== incoming.id
+            ? { id: incoming.id, seq: incoming.lastSeq }
+            : prev,
+        );
         const hidden = hiddenMessageIds(incoming, next);
         setDeltas((prev) =>
           prev.filter((item) => item.seq > incoming.lastSeq && !hidden.has(item.messageId)),
@@ -1315,18 +1336,33 @@ export function IqChat({
     },
     [navigate],
   );
-  const handleReload = useCallback(() => {
-    if (activeId) setReloadReq((prev) => ({ id: activeId, nonce: (prev?.nonce ?? 0) + 1 }));
-  }, [activeId, setReloadReq]);
+  const handleReload = useCallback(
+    (legacyWithholdingEnded?: true) => {
+      if (!activeId) return;
+      if (legacyWithholdingEnded) legacyWithholdingEndedFor.current = activeId;
+      setReloadReq((prev) => ({ id: activeId, nonce: (prev?.nonce ?? 0) + 1 }));
+    },
+    [activeId, setReloadReq],
+  );
   function handleTypedResult(id: string, event: EventReply) {
     if (id !== activeSessionRef.current) return;
     const previous = resultsRef.current.get(id) ?? EMPTY_RESULTS;
     publishResults(id, previous, applyLiveEvent(previous, event, id));
   }
-  function handleWithholding(id: string, withheldResultIds: readonly string[]) {
+  function handleWithholding(
+    id: string,
+    withheldResultIds: readonly string[],
+    withheldMessageIds: readonly number[],
+  ) {
     if (id !== activeSessionRef.current) return;
+    if (!withheldResultIds.length && !withheldMessageIds.length)
+      legacyWithholdingEndedFor.current = null;
     const previous = resultsRef.current.get(id) ?? EMPTY_RESULTS;
-    const next = applyWithholdingSignal(previous, { sessionId: id, withheldResultIds });
+    const next = applyWithholdingSignal(previous, {
+      sessionId: id,
+      withheldResultIds,
+      withheldMessageIds,
+    });
     publishResults(id, previous, next);
     if (
       next === previous &&
@@ -1875,7 +1911,10 @@ export function IqChat({
     navigate("/iq");
   }
 
-  async function runWfAct(a: WorkflowAction, accept: boolean, acknowledge = false) {
+  async function runWfAct(
+    a: WorkflowAction,
+    { accept = false, acknowledge = false, viewFirst }: ContinuationConfirmation = {},
+  ) {
     if (
       deskActionsBlockedRef.current ||
       sendBlocked ||
@@ -1930,16 +1969,11 @@ export function IqChat({
         chains: upsert(w.chains, ch.sessionId, ch),
       }));
     };
-    const cont = async (c: V2.ChainReply, viewFirst?: Record<string, string>) => {
-      const idx = c.steps.find(
-        (s) =>
-          ["queued", "needs_you", "stopped"].includes(s.state) &&
-          s.dependsOn.every((d) => c.steps[d]?.state === "ready"),
-      )?.idx;
+    const cont = async (c: V2.ChainReply) => {
       const r = await V2.continueChain(c.sessionId, c.id, {
         rev: c.rev,
         viewFirst,
-        confirmStepIdx: c.mode === "grill" ? idx : undefined,
+        confirmStepIdx: c.mode === "grill" ? nextWorkflowStep(c) : undefined,
         acceptPrivate: accept || undefined,
         stepPrompt: chainPrompt(cache, c.sessionId, c.id),
         acknowledgePrivateWarning: acknowledge || undefined,
@@ -2019,13 +2053,17 @@ export function IqChat({
         wfVerRef.current.drafts += 1;
         put((w) => ({ ...w, drafts: upsert(w.drafts, d.sessionId, d) }));
       } else if (a.kind === "vf") {
-        const tv = vfCh?.thesisVersionId ?? undefined;
-        for (const [point, text] of Object.entries(a.values) as [V2.ViewFirstPoint, string][]) {
-          await V2.recordViewFirst(sid, { point, text, chainId: a.chainId, thesisVersionId: tv });
-          if (!canProceed()) return;
+        if (vfCh && nextWorkflowStep(vfCh) !== undefined) viewFirst = a.values;
+        else {
+          // A chain without a runnable step can still save a standalone analyst view.
+          const tv = vfCh?.thesisVersionId ?? undefined;
+          for (const [point, text] of Object.entries(a.values) as [V2.ViewFirstPoint, string][]) {
+            await V2.recordViewFirst(sid, { point, text, chainId: a.chainId, thesisVersionId: tv });
+            if (!canProceed()) return;
+          }
         }
         put({ vf: null });
-        if (vfCh) upCh(await cont(vfCh, a.values));
+        if (vfCh) upCh(await cont(vfCh));
       } else {
         if (a.kind !== "start" && a.kind !== "rerun" && topicVerRef.current !== selVer) {
           shouldNav = true;
@@ -2143,14 +2181,21 @@ export function IqChat({
       } else {
         if (e.chain) upCh(e.chain as V2.ChainReply);
         const er = e.error;
-        const chain = a.kind === "continue" ? a.chain : vfCh;
+        const chain =
+          (e.chain as V2.ChainReply | undefined) ?? (a.kind === "continue" ? a.chain : vfCh);
+        const decision = { viewFirst, accept, acknowledge };
         if (er === "private_figure_warning" && chain) {
           setInspector(undefined);
           const { matchedCount = 0, scanIncomplete = false } = e;
-          const warnedChain = (e.chain as V2.ChainReply | undefined) ?? chain;
-          put({ priv: null, warning: { chain: warnedChain, matchedCount, scanIncomplete } });
-        } else if (er === "label_would_rise" && priv) put({ priv });
-        else if (er === "view_first_required" && cid) {
+          put({ priv: null, warning: { chain, matchedCount, scanIncomplete, decision } });
+        } else if (er === "label_would_rise" && priv) {
+          put({
+            priv: {
+              action: priv.kind === "continue" && chain ? { ...priv, chain } : priv,
+              decision,
+            },
+          });
+        } else if (er === "view_first_required" && cid) {
           const missingPoints = (e.missingPoints ?? []) as V2.ViewFirstPoint[];
           put({ vf: { chainId: cid, missingPoints } });
         } else if (
@@ -2190,16 +2235,20 @@ export function IqChat({
   function changeMode(mode: V2.ChainMode) {
     setWf((w) => ({ ...w, mode }));
   }
-  function handleWfAction(a: WorkflowAction, accept = false) {
+  function handleWfAction(a: WorkflowAction) {
     if (a.kind === "warn_send") {
-      const chain = wf.warning?.chain;
+      const warning = wf.warning;
       if (pendingPrivate?.warn) void confirmPrivate();
-      else if (chain) void runWfAct({ kind: "continue", chain }, false, true);
+      else if (warning)
+        void runWfAct(
+          { kind: "continue", chain: warning.chain },
+          { ...warning.decision, acknowledge: true },
+        );
     } else if (a.kind === "warn_cancel") {
       setPendingPrivate(null);
       setWf((w) => ({ ...w, warning: null }));
     } else if (a.kind === "mode") changeMode(a.mode);
-    else if (!wf.busy && !sending && (accept || pendingPrivate === null)) void runWfAct(a, accept);
+    else if (!wf.busy && !sending && pendingPrivate === null) void runWfAct(a);
   }
 
   function handlePick(item: PickedTopic | PickedSkill, a: number, b: number) {
@@ -2548,7 +2597,7 @@ export function IqChat({
       return;
     }
     selectInspector("activity");
-    void runWfAct({ kind: single && skill.mode === "draft_run" ? "draft" : "plan" }, false);
+    void runWfAct({ kind: single && skill.mode === "draft_run" ? "draft" : "plan" });
   }
   function closeNavigation() {
     if (workspace) returnNavigationFocus.current = true;
@@ -2763,7 +2812,8 @@ export function IqChat({
           busy={sending || wf.busy || (deskActionsBlocked && pendingPrivate === null)}
           onAcceptPrivate={() => {
             if (pendingPrivate !== null && !pendingPrivate.warn) void confirmPrivate();
-            else if (wf.priv !== null) handleWfAction(wf.priv, true);
+            else if (wf.priv !== null)
+              void runWfAct(wf.priv.action, { ...wf.priv.decision, accept: true });
           }}
           onStartSeparate={startSeparateChat}
         />

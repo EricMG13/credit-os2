@@ -14,6 +14,8 @@ export type TypedResultState = {
   entitlementEpoch: number;
   reconciledEpoch: number;
   withheldIds: ReadonlySet<string>;
+  withheldMessageIds: ReadonlySet<number>;
+  unscopedWithholding: boolean;
   withheldSessionIds: ReadonlySet<string>;
 };
 export const EMPTY_RESULTS: TypedResultState = {
@@ -23,6 +25,8 @@ export const EMPTY_RESULTS: TypedResultState = {
   entitlementEpoch: 0,
   reconciledEpoch: 0,
   withheldIds: new Set(),
+  withheldMessageIds: new Set(),
+  unscopedWithholding: false,
   withheldSessionIds: new Set(),
 };
 export const UNAVAILABLE = "Unavailable";
@@ -143,16 +147,27 @@ export function applyLiveEvent(
   };
 }
 
+function messageResults(message: MessageReply): TypedResultEnvelope[] {
+  return message.typedResults ?? (message.typedResult ? [message.typedResult] : []);
+}
+
 export function applySavedSession(
   state: TypedResultState,
   session: SessionTranscriptReply,
-  { requestEpoch, authoritative }: { requestEpoch: number; authoritative: boolean },
+  {
+    requestEpoch,
+    authoritative,
+    clearUnscoped,
+  }: {
+    requestEpoch: number;
+    authoritative: boolean;
+    clearUnscoped?: boolean;
+  },
 ): TypedResultState {
   if (requestEpoch < state.entitlementEpoch) return state;
+  const messages = session.messages.filter((m): m is MessageReply => !isRefusedTurn(m));
   const records = [
-    ...session.messages.flatMap((m) =>
-      isRefusedTurn(m) ? [] : [canonicalResult(m.typedResult, m.id)],
-    ),
+    ...messages.flatMap((m) => messageResults(m).map((result) => canonicalResult(result, m.id))),
     ...(session.pendingResults ?? []).map((result) => canonicalResult(result)),
   ];
   const withheldResultIds = records.flatMap((r) => (r?.available === false ? [r.resultId] : []));
@@ -167,35 +182,50 @@ export function applySavedSession(
         : s,
     guarded,
   );
-  const withheld =
-    next.withheldIds.size > 0 ||
-    (next.withheldSessionIds.has(session.id) &&
-      (!reconciled || !records.some((r) => r?.available)));
-  const reconciledEpoch = reconciled ? requestEpoch : next.reconciledEpoch;
+  if (!reconciled) return next;
+  const withheldMessageIds = new Set(next.withheldMessageIds);
+  for (const m of messages)
+    if (m.body !== UNAVAILABLE && messageResults(m).every((r) => r.available))
+      withheldMessageIds.delete(m.id);
+  const unscopedWithholding = next.unscopedWithholding && !clearUnscoped;
+  const withheld = next.withheldIds.size > 0 || withheldMessageIds.size > 0 || unscopedWithholding;
   if (
     withheld === next.withheldSessionIds.has(session.id) &&
-    reconciledEpoch === next.reconciledEpoch
+    requestEpoch === next.reconciledEpoch &&
+    withheldMessageIds.size === next.withheldMessageIds.size &&
+    unscopedWithholding === next.unscopedWithholding
   )
     return next;
   return {
     ...next,
-    reconciledEpoch,
+    reconciledEpoch: requestEpoch,
+    withheldMessageIds,
+    unscopedWithholding,
     withheldSessionIds: withheld ? new Set([session.id]) : new Set(),
   };
 }
 
 export function applyWithholdingSignal(
   state: TypedResultState,
-  { sessionId, withheldResultIds }: { sessionId?: string; withheldResultIds: readonly string[] },
+  {
+    sessionId,
+    withheldResultIds,
+    withheldMessageIds = [],
+  }: {
+    sessionId?: string;
+    withheldResultIds: readonly string[];
+    withheldMessageIds?: readonly number[];
+  },
 ): TypedResultState {
-  const ids = withheldResultIds.length ? withheldResultIds : Object.keys(state.byId);
+  const unscoped = !withheldResultIds.length && !withheldMessageIds.length;
   if (
-    !ids.some((id) => !state.withheldIds.has(id)) &&
-    (ids.length || !sessionId || state.withheldSessionIds.has(sessionId))
+    !withheldResultIds.some((id) => !state.withheldIds.has(id)) &&
+    !withheldMessageIds.some((id) => !state.withheldMessageIds.has(id)) &&
+    (!unscoped || state.unscopedWithholding)
   )
     return state;
   const byId = { ...state.byId };
-  for (const id of ids) {
+  for (const id of withheldResultIds) {
     const record = byId[id];
     if (record) byId[id] = unavailable(record);
   }
@@ -203,7 +233,9 @@ export function applyWithholdingSignal(
     ...state,
     byId,
     entitlementEpoch: state.entitlementEpoch + 1,
-    withheldIds: new Set([...state.withheldIds, ...ids]),
+    withheldIds: new Set([...state.withheldIds, ...withheldResultIds]),
+    withheldMessageIds: new Set([...state.withheldMessageIds, ...withheldMessageIds]),
+    unscopedWithholding: state.unscopedWithholding || unscoped,
     withheldSessionIds: sessionId ? new Set([sessionId]) : state.withheldSessionIds,
   };
 }
@@ -222,22 +254,25 @@ export function hiddenMessageIds(
   hideUnresolved = false,
 ) {
   const messages = session.messages.filter((entry): entry is MessageReply => !isRefusedTurn(entry));
-  const hidden = new Set(
-    Object.values(state.byId).flatMap((r) =>
-      !r.available && r.messageId !== null ? [r.messageId] : [],
-    ),
-  );
+  const hidden = new Set(state.withheldMessageIds);
+  const availableMessages = new Set<number>();
+  for (const result of Object.values(state.byId)) {
+    if (result.messageId === null) continue;
+    (result.available ? availableMessages : hidden).add(result.messageId);
+  }
   const unresolved =
     hideUnresolved &&
     state.reconciledEpoch !== state.entitlementEpoch &&
-    (!state.withheldIds.size || [...state.withheldIds].some((id) => !state.byId[id]));
-  for (const m of messages)
+    (state.unscopedWithholding ||
+      (!state.withheldMessageIds.size && [...state.withheldIds].some((id) => !state.byId[id])));
+  for (const m of messages) {
+    const records = messageResults(m);
     if (
-      unresolved ||
-      m.typedResult?.available === false ||
-      (m.typedResult && state.withheldIds.has(m.typedResult.resultId))
+      (unresolved && !availableMessages.has(m.id)) ||
+      records.some((r) => !r.available || state.withheldIds.has(r.resultId))
     )
       hidden.add(m.id);
+  }
   const prompts = new Set(
     messages.filter((m) => hidden.has(m.id) && m.isChainStep).map((m) => m.seq - 1),
   );
@@ -246,7 +281,12 @@ export function hiddenMessageIds(
 }
 
 export function redactCachedSession(session: SessionTranscriptReply, state: TypedResultState) {
-  if (!state.withheldSessionIds.has(session.id) && !state.withheldIds.size) return session;
+  if (
+    !state.withheldSessionIds.has(session.id) &&
+    !state.withheldIds.size &&
+    !state.withheldMessageIds.size
+  )
+    return session;
   const hidden = hiddenMessageIds(session, state, true);
   return {
     ...session,
@@ -262,6 +302,10 @@ export function redactCachedSession(session: SessionTranscriptReply, state: Type
         skillTopicId: null,
         provenance: [],
         typedResult: result && unavailable(result),
+        typedResults: m.typedResults?.flatMap((entry) => {
+          const sibling = canonicalResult(entry, m.id);
+          return sibling ? [unavailable(sibling)] : [];
+        }),
       };
     }),
     toolEvents: session.toolEvents?.filter(({ messageId }) => !hidden.has(messageId)),
