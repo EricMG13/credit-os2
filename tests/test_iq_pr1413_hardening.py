@@ -629,8 +629,8 @@ def test_h1_keep_route_fails_closed_when_library_unavailable(
             assert exc_info.value.status == 409
             assert exc_info.value.body == {"error": "library_unavailable"}
 
-        assert iq_db.execute("SELECT COUNT(*) FROM research_notes").fetchone() == (0,)
-        assert iq_db.execute("SELECT COUNT(*) FROM note_operations").fetchone() == (0,)
+        assert iq_db.execute("SELECT COUNT(*) FROM research_notes").fetchone()[0] == 0
+        assert iq_db.execute("SELECT COUNT(*) FROM note_operations").fetchone()[0] == 0
 
 
 def test_h2_issuer_entitlements_blocks_uppercase_name_alias_and_mentions(
@@ -671,14 +671,15 @@ def test_h2_issuer_entitlements_blocks_uppercase_name_alias_and_mentions(
     layout = Layout(tmp_path / "shared")
     _seed_ready_library(
         layout,
-        (("RUN-A", "acme", "Acme Corp"), ("RUN-O", "other", "Other Corp")),
+        (("RUN-A", "iss-1", "Acme Corp"), ("RUN-O", "other", "Other Corp")),
     )
     assert iq_routes._library(layout).status == "ready"
     deps: Any = SimpleNamespace(tools=SimpleNamespace(layout=layout))
-    assert iq_chat._mentions_revoked_issuer(deps, {"ID:ACME"}, "Check ACME")
-    assert iq_chat._mentions_revoked_issuer(deps, {"ID:ACME"}, "Check Acme Corp")
+    assert iq_chat._mentions_revoked_issuer(deps, {"ID:ISS-1"}, "Check ISS-1")
+    assert iq_chat._mentions_revoked_issuer(deps, {"ID:ISS-1"}, "Check Acme Corp")
     assert iq_chat._mentions_revoked_issuer(deps, {"NAME:Acme Corp"}, "Check Acme Corp")
-    assert not iq_chat._mentions_revoked_issuer(deps, {"ID:ACME"}, "Check Other Corp")
+    assert not iq_chat._mentions_revoked_issuer(deps, {"ID:ISS-1"}, "Check Other Corp")
+    assert not iq_chat._mentions_revoked_issuer(deps, {"id:"}, "Check Other Corp.")
 
 
 def test_m3_chain_visible_and_step_sources_case_insensitive_prefixes(
