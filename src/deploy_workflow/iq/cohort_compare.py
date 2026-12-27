@@ -9,7 +9,7 @@ from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Context, Decimal, InvalidOperation, localcontext
 from fractions import Fraction
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from deploy_workflow import recommendation
 from deploy_workflow.valuation_engine import engine
@@ -28,38 +28,77 @@ JOINT_STEP = "W-J"
 JOINT_SUBJECT = "cohort:W-J"
 JOINT_POINTS = ("order_of_names",)
 _JOIN = r"[\s_-]*"
-_LIST_LABELS = rf"host{_JOIN}order|desk{_JOIN}(?:derived{_JOIN})?watchlist(?:{_JOIN}metadata)?"
+_LIST_LABELS = (
+    rf"host{_JOIN}order"
+    rf"|desk{_JOIN}(?:(?:derived{_JOIN})?watchlist|list)(?:{_JOIN}metadata)?"
+)
 _VALUE_LABELS = (
     rf"peer{_JOIN}(?:3y{_JOIN}dm|basis)|dm{_JOIN}vs\.?{_JOIN}peer|rv{_JOIN}signal|"
-    rf"host{_JOIN}rank|desk{_JOIN}(?:derived|list|rank)(?:{_JOIN}metadata)?"
+    rf"host{_JOIN}rank|desk{_JOIN}(?:derived|rank)(?:{_JOIN}metadata)?"
 )
 _LABEL = rf"(?<![A-Za-z0-9])(?:{_LIST_LABELS}|{_VALUE_LABELS})(?![A-Za-z0-9])"
 _HSPACE = r"[^\S\r\n]"
-_QUALIFIERS = rf"(?:{_HSPACE}*\([^()\r\n]*\)|_[A-Za-z0-9_]++)*+"
+_UNIT_QUAL = rf"{_HSPACE}+bps?(?![A-Za-z0-9])"
+# Single underscore before alnum only so Markdown __label__ stays a wrapper.
+_QUALIFIERS = rf"(?:{_HSPACE}*\([^()\r\n]*\)|_[A-Za-z0-9]++|{_UNIT_QUAL})*+"
 _KEY_MARKUP = rf"""(?:{_HSPACE}|[*_'"\x60])*+"""
+_OPEN_WRAP = r"(?P<wrap>\*\*\*|\*\*|__|\*|_|`)?"
+_CLOSE_WRAP = r"(?(wrap)(?P=wrap))"
 _DESK = re.compile(
     rf"{_LABEL}{_QUALIFIERS}"
-    r"|(?<![0-9])(?:402\.61|398\.27|\+61\.53)(?![0-9])"
+    r"|(?<![0-9])(?<![0-9],)(?:402\.61|398\.27|\+61\.53)(?![0-9])"
     r"|(?<![A-Za-z0-9])(?:rv[_ -]*)?cheap(?![A-Za-z0-9])|wl-1",
     re.IGNORECASE,
 )
 _DESK_KEY = re.compile(rf"{_LABEL}{_QUALIFIERS}", re.IGNORECASE)
-_DESK_HEADER = re.compile(rf"{_LABEL}{_QUALIFIERS}{_KEY_MARKUP}[:=]{_KEY_MARKUP}$", re.IGNORECASE)
-# Keep clause punctuation and decimal points distinct. A thousands separator stays with its value.
-_CLAUSE_VALUE = r"(?:[^\r\n,;|!?.]|\.(?![\s,;|!?]|$)|(?<=[0-9]),(?=[0-9]{3}(?![0-9])))*+"
-_CLAUSE_SEPARATOR = rf"(?:{_KEY_MARKUP}[:=|]{_KEY_MARKUP}|{_HSPACE}+(?:is|are|at){_HSPACE}+)"
-# Canonical issuer keys can contain a colon inside a name list.
-_NEXT_CLAUSE = rf"{_HSPACE}*+(?!(?:id|name):)[^,;|!?:=\r\n]+[:=]"
+_INLINE_KV_IN_CELL = re.compile(r"[:=]\s*[^\s*_\x60'\"]")
+_CLAUSE_SEP = (
+    rf"(?:{_HSPACE}*[:=|]{_KEY_MARKUP}"
+    rf"|{_HSPACE}+(?:is|are|at|of){_HSPACE}+"
+    rf"|{_HSPACE}+(?=[+\-]?\d))"
+)
+_AFTER_LABEL = (
+    rf"(?:{_QUALIFIERS}{_CLOSE_WRAP}{_QUALIFIERS}{_CLAUSE_SEP}"
+    rf"|{_QUALIFIERS}{_HSPACE}*[:=|]{_CLOSE_WRAP}{_KEY_MARKUP})"
+)
+_AND_CLAUSE = (
+    rf"and{_HSPACE}+[^,;|!?.:\r\n]+?"
+    rf"(?:[:=]|{_HSPACE}+(?:is|are|was|were|at|of){_HSPACE}+)"
+)
+_VALUE_CHAR = (
+    rf"(?:[^\s,;|!?.]|\.(?![\s,;|!?]|$)"
+    rf"|(?<=[0-9]),(?=[0-9]{{3}}(?![0-9]))"
+    rf"|{_HSPACE}++(?!{_AND_CLAUSE}|\|))"
+)
+_CLAUSE_VALUE = rf"{_VALUE_CHAR}*+"
+_NEXT_CLAUSE = (
+    rf"{_HSPACE}*+(?:with(?={_HSPACE})"
+    rf"|{_AND_CLAUSE}"
+    rf"|(?!(?:id|name|[0-9]+):)[^,;|!?:=\r\n]+[:=])"
+)
 _DESK_CLAUSE = re.compile(
-    rf"(?<![A-Za-z0-9])(?:(?P<name_list>{_LIST_LABELS})|{_VALUE_LABELS})(?![A-Za-z0-9])"
-    rf"{_QUALIFIERS}{_CLAUSE_SEPARATOR}{_CLAUSE_VALUE}"
+    rf"(?<![A-Za-z0-9]){_OPEN_WRAP}"
+    rf"(?:(?P<name_list>{_LIST_LABELS})|{_VALUE_LABELS})(?![A-Za-z0-9])"
+    rf"{_AFTER_LABEL}{_CLAUSE_VALUE}"
     rf"(?(name_list)(?:,(?!{_NEXT_CLAUSE}){_CLAUSE_VALUE})*)",
     re.IGNORECASE,
 )
+_HEADER_WITH_SEP = re.compile(
+    rf"(?<![A-Za-z0-9]){_OPEN_WRAP}{_LABEL}"
+    rf"(?:{_QUALIFIERS}{_CLOSE_WRAP}{_QUALIFIERS}{_HSPACE}*[:=]{_KEY_MARKUP}"
+    rf"|{_QUALIFIERS}{_HSPACE}*[:=]{_CLOSE_WRAP}{_KEY_MARKUP})$",
+    re.IGNORECASE,
+)
+_HEADER_BARE = re.compile(
+    rf"^(?P<prefix>{_HSPACE}*(?:#+{_HSPACE}+|(?:[-+*]|[0-9]+[.)]){_HSPACE}+)?)"
+    rf"{_OPEN_WRAP}{_LABEL}{_QUALIFIERS}{_CLOSE_WRAP}{_QUALIFIERS}{_HSPACE}*$",
+    re.IGNORECASE,
+)
+_LIST_ITEM = re.compile(r"^[ \t]*(?:[-+*>][ \t]|[0-9]+[.)][ \t])")
+_ITEM_PREFIX = re.compile(r"^([ \t]*)(?:[-+*]|[0-9]+[.)])[ \t]+$")
 _PIPE = re.compile(r"(?<!\\)\|")
 _TABLE_DIVIDER = re.compile(r":?-+:?")
 _CELL_VALUE = re.compile(r"\S(?:[^\r\n]*\S)?")
-_CONTINUATION = re.compile(r"^(?:[ \t]|[-+*>][ \t]|[0-9]+[.)][ \t])")
 _REDACTED = "[redacted]"
 
 
@@ -75,8 +114,19 @@ def contains_desk_text(text: str) -> bool:
     return _DESK.search(text) is not None
 
 
+class _Header(NamedTuple):
+    start: int
+    has_sep: bool
+    is_item: bool
+    indent: int
+
+
+def _indent(text: str) -> int:
+    return len(text[: len(text) - len(text.lstrip(" \t"))].expandtabs(4))
+
+
 def _desk_key(cell: str) -> bool:
-    return _DESK_KEY.fullmatch(cell.strip().strip("*_'\"\x60").strip()) is not None
+    return _DESK_KEY.search(cell) is not None
 
 
 def _cell_indices(cells: list[str]) -> range:
@@ -105,15 +155,56 @@ def _scrub_table_row(line: str, columns: tuple[int, ...]) -> str:
     return "|".join(cells)
 
 
-def _continuation_end(lines: list[str], start: int) -> int:
-    if start == len(lines) or not lines[start].strip():
+def _match_header(line: str) -> _Header | None:
+    stripped = line.rstrip("\r\n")
+    if match := _HEADER_WITH_SEP.search(stripped):
+        start, has_sep = match.start(), True
+    elif match := _HEADER_BARE.fullmatch(stripped):
+        start, has_sep = len(match.group("prefix")), False
+    else:
+        return None
+    is_item = _ITEM_PREFIX.fullmatch(stripped[:start]) is not None
+    return _Header(start, has_sep, is_item, _indent(stripped))
+
+
+def _is_child_line(line: str, header: _Header) -> bool:
+    if not line.strip():
+        return False
+    indent = _indent(line)
+    if header.is_item:
+        return indent > header.indent
+    return indent > header.indent or (
+        indent >= header.indent and _LIST_ITEM.match(line) is not None
+    )
+
+
+def _continuation_end(lines: list[str], start: int, header: _Header) -> int:
+    cursor = start
+    while cursor < len(lines) and not lines[cursor].strip():
+        cursor += 1
+    if cursor == len(lines):
         return start
-    if not _CONTINUATION.match(lines[start]):
-        return start + 1
-    end = start + 1
-    while end < len(lines) and lines[end].strip() and _CONTINUATION.match(lines[end]):
+    if not _is_child_line(lines[cursor], header):
+        sibling_item = header.is_item and _LIST_ITEM.match(lines[cursor]) is not None
+        return start + 1 if header.has_sep and cursor == start and not sibling_item else start
+    end = cursor + 1
+    while end < len(lines) and _is_child_line(lines[end], header):
         end += 1
     return end
+
+
+def _metric_row_columns(line: str) -> tuple[int, ...] | None:
+    if "|" not in line:
+        return None
+    cells = _PIPE.split(line)
+    indices = _cell_indices(cells)
+    if not indices or not _desk_key(cells[indices[0]]):
+        return None
+    if line.lstrip().startswith("|") or (
+        len(indices) >= 3 and not _INLINE_KV_IN_CELL.search(cells[indices[0]])
+    ):
+        return tuple(range(len(indices)))
+    return None
 
 
 def _line_ending(line: str) -> str:
@@ -131,17 +222,16 @@ def _scrub_layouts(text: str) -> str:
             output.extend((_scrub_table_row(line, columns), divider))
             index += 2
             while index < len(lines) and _PIPE.search(lines[index]):
-                output.append(_scrub_table_row(lines[index], columns))
+                row = lines[index]
+                output.append(_scrub_table_row(row, _metric_row_columns(row) or columns))
                 index += 1
-        elif header := _DESK_HEADER.search(line.rstrip("\r\n")):
-            end = _continuation_end(lines, index + 1)
-            output.append(line[: header.start()] + _REDACTED + _line_ending(lines[end - 1]))
+        elif header := _match_header(line):
+            end = _continuation_end(lines, index + 1, header)
+            output.append(line[: header.start] + _REDACTED + _line_ending(lines[end - 1]))
             index = end
         else:
-            cells = _PIPE.split(line)
-            indices = _cell_indices(cells)
-            if len(indices) == 2 and _desk_key(cells[indices[0]]):
-                line = _REDACTED + _line_ending(line)
+            if row_cols := _metric_row_columns(line):
+                line = _scrub_table_row(line, row_cols)
             output.append(line)
             index += 1
     return "".join(output)
@@ -408,21 +498,16 @@ def _representative(rows: Sequence[CohortRow]) -> CohortRow:
     return row
 
 
-def _validate_basis(target: CohortTarget, observations: Sequence[CohortObservation]) -> None:
-    if target.quantity_family == "monetary" and (
-        not (target.currency or "").strip() or not (target.scale or "").strip()
-    ):
-        raise ValueError("Monetary comparison requires explicit currency and scale.")
+def _validate_basis(
+    target: CohortTarget, eligible_observations: Sequence[CohortObservation]
+) -> None:
     if target.definition is None:
-        definitions = {o.definition for o in observations if o.value is not None}
+        definitions = {o.definition for o in eligible_observations}
         if len(definitions) > 1:
             raise ValueError("Ambiguous metric definitions require an explicit target definition.")
     if target.instrument_scope is None:
-        scopes = {
-            o.instrument_scope
-            for o in observations
-            if o.value is not None and (o.instrument_scope or "").strip()
-        }
+        scopes = {(o.instrument_scope or "").strip() for o in eligible_observations}
+        scopes.discard("")
         if len(scopes) > 1:
             raise ValueError("Ambiguous instrument scopes require an explicit target scope.")
 
@@ -442,14 +527,21 @@ def build_cohort_comparison(
         raise ValueError("Invalid comparison target.")
     if contains_desk_fields(target.to_payload()) or contains_desk_fields(raw_fields):
         raise ValueError("Desk fields are unavailable for comparison.")
-    _validate_basis(target, observations)
+    if target.quantity_family == "monetary" and (
+        not (target.currency or "").strip() or not (target.scale or "").strip()
+    ):
+        raise ValueError("Monetary comparison requires explicit currency and scale.")
     by_key: dict[str, list[CohortRow]] = defaultdict(list)
+    eligible_observations: list[CohortObservation] = []
     for obs in observations:
         value = _exact(obs.value)
         row = CohortRow(obs, value, _exclusion(target, obs, value))
         if contains_desk_fields(row.to_payload()):
             raise ValueError("Desk fields are unavailable for comparison.")
         by_key[obs.issuer_id].append(row)
+        if row.eligible:
+            eligible_observations.append(obs)
+    _validate_basis(target, eligible_observations)
     ordered = sorted(keys, key=lambda key: (key != target.subject_issuer_id, key))
     rows = tuple(_representative(by_key[key]) for key in ordered)
     peers = tuple(row for row in rows if row.issuer_id != target.subject_issuer_id)

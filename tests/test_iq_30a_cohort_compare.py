@@ -81,6 +81,49 @@ DESK_REDACTION_CASES = (
     ("_CHEAP_ RV_CHEAP CHEAP_1", "_[redacted]_ [redacted] [redacted]_1"),
     ("A is cheaper than B. Cheapest at 1402.61.", "A is cheaper than B. Cheapest at 1402.61."),
     ("1398.27 +61.530", "1398.27 +61.530"),
+    ("DM vs Peer bps: +83.19", "[redacted]"),
+    ("**Peer Basis** (bps): 137.46", "[redacted]"),
+    ("*Peer Basis* (bps): 137.46", "[redacted]"),
+    ("__Peer Basis__ (bps): 137.46", "[redacted]"),
+    ("`Peer Basis` (bps): 137.46", "[redacted]"),
+    ("DM vs Peer +72.84", "[redacted]"),
+    ("Peer Basis of 120 bps", "[redacted]"),
+    ("Peer Basis bps: 120", "[redacted]"),
+    ("| Peer Basis | 120 | 135 |", "| [redacted] | [redacted] | [redacted] |"),
+    (
+        "| Issuer | Peer Basis bps | Net Leverage |\n|---|---|---|\n| A | 120 | 4.2x |",
+        "| Issuer | [redacted] | Net Leverage |\n|---|---|---|\n| A | [redacted] | 4.2x |",
+    ),
+    ("Peer 3Y DM | 463.19, net leverage: 5.6x.", "[redacted], net leverage: 5.6x."),
+    ("Desk watchlist:\n\n- ISS-A\n- ISS-B", "[redacted]"),
+    ("Desk watchlist:\n\n- ISS-Z", "[redacted]"),
+    ("**Host order**\n1. D\n2. A", "[redacted]"),
+    (
+        "- Peer Basis:\n  - 120 bps\n- Net leverage: 4.2x\n- Liquidity: USD 120m",
+        "- [redacted]\n- Net leverage: 4.2x\n- Liquidity: USD 120m",
+    ),
+    ("Desk list: ISS-D, ISS-A, ISS-F", "[redacted]"),
+    ("host order: 1: D, 2: A, 3: F", "[redacted]"),
+    ("1,402.61", "1,402.61"),
+    ("Peer Basis is 120 bps and net leverage is 4.2x.", "[redacted] and net leverage is 4.2x."),
+    ("host order: D, A, F, with net leverage of 4.2x.", "[redacted], with net leverage of 4.2x."),
+    ("**Peer Basis:** 137.46", "[redacted]"),
+    ("Peer Basis is 120 bps and 135 bps.", "[redacted]."),
+    ("host order: D, A, and F", "[redacted]"),
+    (
+        "Peer Basis: 120 | net leverage: 4.2x | liquidity: 100",
+        "[redacted] | net leverage: 4.2x | liquidity: 100",
+    ),
+    (
+        "Desk watchlist:\n\nUnrelated evidence remains.",
+        "[redacted]\n\nUnrelated evidence remains.",
+    ),
+    ("12,398.27 A,402.61", "12,398.27 A,[redacted]"),
+    (
+        "| Metric | Value | Desk Rank |\n|---|---|---|\n| Peer Basis | 120 | 1 |",
+        "| Metric | Value | [redacted] |\n|---|---|---|\n| [redacted] | [redacted] | [redacted] |",
+    ),
+    ("**Peer Basis**\nNet leverage is 4.2x.", "[redacted]\nNet leverage is 4.2x."),
 )
 
 
@@ -90,6 +133,11 @@ def test_desk_redaction_preserves_adjacent_financial_evidence(raw, expected):
     assert cc.scrub_desk_text(raw) == expected
     assert not cc.contains_desk_text(expected)
     assert cc.scrub_desk_text(expected) == expected
+
+
+def test_desk_item_without_children_preserves_the_next_sibling():
+    raw = "- Peer Basis:\n- Net leverage: 4.2x"
+    assert cc.scrub_desk_text(raw) == "- [redacted]\n- Net leverage: 4.2x"
 
 
 def test_desk_table_preserves_other_columns_across_rows():
@@ -461,6 +509,42 @@ def test_k1_requires_target_scope_for_mixed_recorded_instruments():
     result = cc.build_cohort_comparison(target, rows)
     assert next(row for row in result.rows if row.observation.issuer_id == IDS[2]).eligible
     assert result.subject_included.included_count == 4
+
+
+def test_k1_scope_check_ignores_definition_mismatch():
+    target, rows = _cohort()
+    rows[-1] = replace(rows[-1], instrument_scope="second_lien_loan")
+    result = _compare(replace(target, instrument_scope=None), rows)
+    assert [row.observation.issuer_name for row in result.rows] == list("ABCDEF")
+    assert result.rows[-1].exclusion_reason == "Definition mismatch"
+    _assert_views(result, ("4.35", 4), ("4.5", 3))
+
+
+@pytest.mark.parametrize(
+    "field,value,reason",
+    [
+        ("period", "LTM 2026-06-30", "period mismatch"),
+        ("unit", "%", "unit mismatch"),
+        ("instrument_id", "syn-0529-2l", "instrument ID mismatch"),
+        ("currency", "EUR", "currency mismatch"),
+        ("scale", "thousands", "scale mismatch"),
+    ],
+)
+def test_k1_basis_ignores_observations_excluded_on_other_dimensions(field, value, reason):
+    target, rows = _cohort()
+    if field in {"currency", "scale"}:
+        target = replace(
+            target, metric="Debt", quantity_family="monetary", unit="amount", scale="millions"
+        )
+        rows = [
+            replace(row, metric="Debt", unit="amount", currency="USD", scale="millions")
+            for row in rows
+        ]
+    rows[-1] = replace(rows[-1], instrument_scope="second_lien_loan", **{field: value})
+    result = _compare(replace(target, definition=None, instrument_scope=None), rows)
+    assert [row.observation.issuer_name for row in result.rows] == list("ABCDEF")
+    assert result.rows[-1].exclusion_reason == reason
+    _assert_views(result, ("4.35", 4), ("4.5", 3))
 
 
 def test_compare_http_shares_readiness_run_fingerprint_and_tracks_real_drift(service):
