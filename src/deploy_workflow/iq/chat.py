@@ -829,12 +829,17 @@ def authorise(db: sqlite3.Connection, message_id: int, cap: int) -> int | None:
         return _record_authorisation(db, row)
 
 
-def request_stop(db: sqlite3.Connection, session_id: str) -> Message | None:
-    """Record Stop on the running message so the runner can finish it."""
+def request_stop(
+    db: sqlite3.Connection, session_id: str, *, message_id: int | None = None
+) -> Message | None:
+    """Record Stop on the running message if it matches the optional target."""
+    if message_id is not None and message_id.bit_length() > 63:
+        return None
     row = db.execute(
         """UPDATE messages SET stop_requested = 1
-            WHERE session_id = ? AND state IN (?, ?, ?) RETURNING *""",
-        (session_id, *RUNNING),
+            WHERE session_id = ? AND state IN (?, ?, ?)
+              AND id = COALESCE(?, id) RETURNING *""",
+        (session_id, *RUNNING, message_id),
     ).fetchone()
     return None if row is None else _message(row)
 

@@ -2,10 +2,11 @@ import { AlertCircle } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { isRefusedTurn, type MessageReply, type TranscriptEntry } from "./api";
+import { UNAVAILABLE } from "./eventReducer";
 import type { ForkRequest } from "./iq1bApi";
 import { COULD_NOT_SEND } from "./selectionAdapter";
 import { CopyTextButton, StructuredBody } from "./StructuredBody";
-import { ToolTimeline } from "./ToolTimeline";
+import { GrillStepDetails, ToolTimeline, type GrillAnswerBinding } from "./ToolTimeline";
 import type { MessageListProps, ProvenancePill } from "./workbenchTypes";
 
 const REPLACED_FLAG = "file replaced";
@@ -32,8 +33,13 @@ interface TranscriptProps extends MessageListProps<TranscriptEntry> {
   onPillClick?: (pill: ProvenancePill) => void;
   onCopyMessage?: (messageId: string, text: string) => void;
   onPromoteToNote?: (messageId: string, text: string) => void;
+  onKeepToNote?: (messageId: number) => void;
   provenanceByMessage?: Readonly<Record<string, readonly ProvenancePill[]>>;
   hasUncheckedProseByMessage?: Readonly<Record<string, boolean>>;
+  needsReview?: ReadonlySet<number>;
+  withheldMessageIds?: ReadonlySet<number>;
+  grillAnswers?: ReadonlyMap<number, GrillAnswerBinding>;
+  issuerNames?: Readonly<Record<string, string>>;
 }
 
 function MessageProvenance({
@@ -169,8 +175,13 @@ export function MessageList({
   onPillClick,
   onCopyMessage,
   onPromoteToNote,
+  onKeepToNote,
   provenanceByMessage,
   hasUncheckedProseByMessage,
+  needsReview,
+  withheldMessageIds,
+  grillAnswers,
+  issuerNames,
 }: TranscriptProps) {
   const visible = messages.filter(
     (message) => isRefusedTurn(message) || message.kind !== "summary",
@@ -199,6 +210,19 @@ export function MessageList({
         const messageId = String(message.id);
         const isAnalyst = message.role === "analyst";
         const isAssistant = message.role === "assistant";
+        const withheld =
+          Boolean(message.withheld) ||
+          message.typedResult?.available === false ||
+          message.typedResults?.some((result) => !result.available) ||
+          withheldMessageIds?.has(message.id);
+        const grill =
+          !withheld &&
+          isAssistant &&
+          message.isChainStep &&
+          !message.draft &&
+          message.state === "complete"
+            ? grillAnswers?.get(message.id)
+            : undefined;
         const surface = isAnalyst ? USER_TURN : isAssistant ? MODEL_TURN : "w-full py-2";
         // Keep the opening exchange and the latest exchange eager for both transcript entry points.
         const deferred = isAssistant && index >= 2 && index < visible.length - 2;
@@ -206,10 +230,15 @@ export function MessageList({
         const interrupted = message.state === "interrupted";
         const retry = owner && isAssistant && interrupted && !message.isChainStep && onRetry;
         const prompt = retry ? prior?.body.trim() : undefined;
-        const tools = owner && isAssistant ? toolEventsByMessageId?.get(message.id) : undefined;
+        const tools =
+          owner && isAssistant && !withheld ? toolEventsByMessageId?.get(message.id) : undefined;
         const branchEventId = fork ? branchEventIdsByMessageId?.get(message.id) : undefined;
         const showActions =
-          owner && isAssistant && !message.draft && (message.body || prompt || (fork && prior));
+          owner &&
+          isAssistant &&
+          !withheld &&
+          !message.draft &&
+          (message.body || prompt || (fork && prior));
         return (
           <li key={message.id} className="min-w-0">
             <article className={`${TURN} ${surface}${deferred ? ` ${DEFERRED_TURN}` : ""}`}>
@@ -227,14 +256,29 @@ export function MessageList({
                     Interrupted
                   </Badge>
                 )}
+                {!withheld && needsReview?.has(message.id) && (
+                  <span title="A source changed since this answer">
+                    <Badge size="sm" color="warning">
+                      Needs review
+                    </Badge>
+                  </span>
+                )}
               </div>
+              {grill && <GrillStepDetails {...grill} issuerNames={issuerNames} />}
               {tools && <ToolTimeline events={tools} evidenceBreakdowns={evidenceBreakdowns} />}
-              {isAssistant ? (
+              {withheld ? (
+                <div className="grid gap-1">
+                  <p className="text-body">{UNAVAILABLE}</p>
+                  <p className="text-small text-text-small-strong">
+                    Access to an underlying source was removed.
+                  </p>
+                </div>
+              ) : isAssistant ? (
                 <StructuredBody body={message.body} viewMode={viewMode} />
               ) : (
                 <p className="whitespace-pre-wrap wrap-anywhere text-body">{message.body}</p>
               )}
-              {isAssistant && (
+              {isAssistant && !withheld && (
                 <MessageProvenance
                   pills={provenanceByMessage?.[messageId]}
                   unchecked={hasUncheckedProseByMessage?.[messageId]}
@@ -242,12 +286,12 @@ export function MessageList({
                   onPillClick={onPillClick}
                 />
               )}
-              {message.flags.includes(REPLACED_FLAG) && (
+              {!withheld && message.flags.includes(REPLACED_FLAG) && (
                 <p role="note" className="text-small font-medium text-warning-text">
                   A file this answer used was replaced
                 </p>
               )}
-              {!message.draft && (
+              {!withheld && !message.draft && (
                 <MessageSources cites={message.cites} owner={owner} onNavigate={onNavigate} />
               )}
               {showActions ? (
@@ -279,6 +323,21 @@ export function MessageList({
                       Add to note
                     </Button>
                   )}
+                  {onKeepToNote &&
+                    message.kind === "turn" &&
+                    message.state === "complete" &&
+                    message.body.trim() && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        color="tertiary"
+                        onPress={() => {
+                          onKeepToNote(message.id);
+                        }}
+                      >
+                        Keep to note
+                      </Button>
+                    )}
                   {retry && prompt && (
                     <Button
                       size="sm"

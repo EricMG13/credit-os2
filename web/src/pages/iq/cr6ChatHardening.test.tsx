@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type * as V2 from "./apiV2";
 import { IqChat } from "./IqChat";
@@ -177,10 +177,13 @@ describe("CR6 IQ chat hardening", () => {
       expect(sentBodies).toHaveLength(2);
     });
     expect(sentBodies[1]).toEqual({
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
       rev: 1,
       text: "Secret 42.5",
       acknowledgePrivateWarning: true,
     });
+    const [initial, confirmed] = sentBodies as { operationId: string }[];
+    expect(confirmed?.operationId).not.toBe(initial?.operationId);
     await waitFor(() => {
       expect(box).toBeEnabled();
     });
@@ -296,33 +299,34 @@ describe("CR6 IQ chat hardening", () => {
     });
   });
 
-  it("CR6-06: clears stopping on stopped=false and ignores stale rev=1 reload", async () => {
+  it("CR6-06: scopes Stop to acknowledged turns and ignores a stale rev=1 reload", async () => {
     const sendGates = [H.makeDeferred(), H.makeDeferred()];
-    const reloadGates = [H.makeDeferred(), H.makeDeferred()];
+    const stopGate = H.makeDeferred();
+    const reloadGate = H.makeDeferred();
+    const stopBodies: unknown[] = [];
     let [gets, sends] = [0, 0];
-    H.mockFetch((input) => {
+    H.mockFetch((input, init) => {
       const u = H.urlOf(input);
       if (u === BASE) {
         gets += 1;
         if (gets === 1) return H.jsonReply(H.makeSession({ rev: 1 }));
-        return (reloadGates[gets - 2] ?? reloadGates[1])?.promise ?? H.pendingResponse();
+        return reloadGate.promise;
       }
       if (u === `${BASE}/messages`) {
         sends += 1;
         return (sendGates[sends - 1] ?? sendGates[1])?.promise ?? H.pendingResponse();
       }
-      if (u === `${BASE}/stop`) return H.jsonReply({ stopped: false });
+      if (u === `${BASE}/stop`) {
+        stopBodies.push(H.parseRequestBody(init));
+        return stopGate.promise;
+      }
       return baseRoutes(u) ?? H.pendingResponse();
     });
     render(<IqChat sessionId={H.TEST_SID} />);
     await screen.findByRole("textbox");
     H.sendChatPrompt("Will fail");
-    click("Stop");
-    await waitFor(() => {
-      expect(gets).toBe(2);
-      expect(btn("Stop")).toBeEnabled();
-    });
-    reloadGates[0]?.resolve(Response.json(H.makeSession({ rev: 1 })));
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(stopBodies).toEqual([]);
     sendGates[0]?.resolve(
       Response.json({ error: "runtime_unavailable", message: "Runtime off." }, { status: 409 }),
     );
@@ -331,15 +335,22 @@ describe("CR6 IQ chat hardening", () => {
     expect(btn("Send")).toBeEnabled();
 
     H.sendChatPrompt("Accepted turn");
-    click("Stop");
-    await waitFor(() => {
-      expect(gets).toBe(3);
-    });
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     sendGates[1]?.resolve(Response.json({ rev: 2, messageId: 10, lastSeq: 2 }, { status: 202 }));
     expect(await screen.findByText("Accepted turn")).toBeVisible();
     expect(screen.getByText("Draft")).toBeVisible();
-    reloadGates[1]?.resolve(Response.json(H.makeSession({ rev: 1, messages: [] })));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    click("Stop");
+    expect(stopBodies).toEqual([{ messageId: 10 }]);
+    expect(btn("Stop")).toBeDisabled();
+    stopGate.resolve(Response.json({ stopped: false }));
+    await waitFor(() => {
+      expect(gets).toBe(2);
+      expect(btn("Stop")).toBeEnabled();
+    });
+    await act(async () => {
+      reloadGate.resolve(Response.json(H.makeSession({ rev: 1, messages: [] })));
+      await reloadGate.promise;
+    });
     expect(screen.getByText("Accepted turn")).toBeVisible();
     expect(screen.getByText("Draft")).toBeVisible();
   });

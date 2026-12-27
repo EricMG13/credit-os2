@@ -1,12 +1,15 @@
 import { useEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
+import { Badge } from "@/components/base/badges/badges";
+import { useResource } from "../connected/useResource";
 import { isRefusedTurn, type MessageReply, type SessionTranscriptReply } from "./api";
+import { listSkills } from "./apiV2";
 import { DraftsList } from "./DraftsList";
 import { QueryNotices } from "./QueryNotices";
 import type { InspectorTab } from "./workbenchTypes";
 
 const PANE =
-  "w-[min(340px,40%)] shrink-0 overflow-y-auto border-l border-border-subtle bg-surface-card p-3";
+  "w-[min(340px,40%)] min-w-0 shrink-0 overflow-x-hidden overflow-y-auto border-l border-border-subtle bg-surface-card p-3";
 const TAB =
   "cursor-pointer rounded-md px-2 py-1.5 text-xs whitespace-nowrap " +
   "outline-focus focus-visible:outline-2 " +
@@ -16,6 +19,67 @@ const TABS = [
   ["context", "Context & Files"],
   ["sources", "Sources"],
 ] as const;
+
+const loadSkills = (signal: AbortSignal) => listSkills({ signal });
+
+function MethodCatalogue() {
+  const { value, error, retry } = useResource(loadSkills);
+  if (error)
+    return (
+      <p className="text-small">
+        Could not load skills.{" "}
+        <button type="button" className="cs-quiet-link" onClick={retry}>
+          Retry
+        </button>
+      </p>
+    );
+  if (!value?.verifiedMethods) return null;
+  return (
+    <section aria-label="Methods and skills" className="cs-ops-card grid gap-3 text-small">
+      <h3 className="font-semibold">Methods and skills</h3>
+      {value.verifiedMethods.length > 0 && (
+        <ul className="grid gap-2">
+          {value.verifiedMethods.map((method) => {
+            const withheld = !method.callable || method.verificationStatus === "withheld";
+            const verified =
+              method.label === "verified" && method.verificationStatus === "verified";
+            return (
+              <li key={method.id} className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 wrap-anywhere">
+                  <p className="font-medium capitalize">{method.name.replace(/[-_]/gu, " ")}</p>
+                  <p className="text-caption text-text-small-strong">{method.pluginName}</p>
+                </div>
+                <Badge size="sm" color={withheld ? "gray" : verified ? "success" : "warning"}>
+                  {withheld ? "Withheld" : verified ? "Verified method" : "Unverified"}
+                </Badge>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {value.skills.length > 0 && (
+        <details className="border-t border-border-subtle pt-2" open>
+          <summary className="cursor-pointer font-medium">Stage skills</summary>
+          <ul className="mt-2 grid max-h-64 gap-2 overflow-y-auto">
+            {value.skills.map((skill) => {
+              const callable = skill.catalogKind
+                ? skill.catalogKind === "callable"
+                : skill.available;
+              return (
+                <li key={skill.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 wrap-anywhere">{skill.name}</span>
+                  <Badge size="sm" color={callable ? "sky" : "gray"}>
+                    {callable ? "Callable" : "Catalogue"}
+                  </Badge>
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
 
 function sourceGroups(messages: readonly MessageReply[]) {
   const groups = new Map<string, { href: string; names: Set<string>; metadata: string[] }>();
@@ -120,6 +184,7 @@ export function InspectorPane(p: {
             {sid && <DraftsList sessionId={sid} reloadKey={reloadKey} />}
           </div>
           <p className="hidden text-small peer-empty:block">No activity yet.</p>
+          {tab === "activity" && <MethodCatalogue />}
         </TabPanel>
         <TabPanel id="context" className="grid gap-3 text-small wrap-anywhere">
           <div className="peer empty:hidden flex flex-col gap-3">

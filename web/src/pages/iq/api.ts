@@ -21,10 +21,15 @@ export type Failure<Current = SessionReply> = {
   message: string;
   cause?: string;
   reason?: string;
+  allowInternalOnly?: boolean;
+  defaultAction?: string;
+  candidates?: readonly { issuerKey: string; name: string }[];
   current?: Current;
   matchedCount?: number;
   scanIncomplete?: boolean;
   missingPoints?: readonly string[];
+  topicKey?: string | null;
+  topicLabel?: string | null;
   chain?: unknown;
 };
 
@@ -36,9 +41,11 @@ export type SessionSummary = {
   rev: number;
   createdAt: string;
   title?: string | null;
+  titleSource?: "auto" | "user";
   preview?: string | null;
   updatedAt?: string;
   messageCount?: number;
+  withheld?: boolean;
 };
 export type QueuedItemReply = {
   id: number;
@@ -72,15 +79,20 @@ export type SessionReply<Entry extends TranscriptEntry = MessageReply> = {
   budget: BudgetReply;
   adminReads: { name: string; at: string; reason: string }[];
   title?: string | null;
+  titleSource?: "auto" | "user";
+  pendingResults?: readonly TypedResultEnvelope[];
   toolEvents?: ToolEventReply[];
   queued?: QueueStateReply;
   capabilities?: SessionCapabilitiesReply;
   memoryNotice?: MemoryNoticeReply;
   ideaId?: number | null;
   cosDefault?: boolean;
+  deskHistory?: boolean;
+  retainedHistoryScope?: boolean;
   webLocked?: boolean;
   webLockReason?: string | null;
   staleness?: Staleness | null;
+  withheld?: boolean;
 };
 export type RefusedTurnReceipt = TerminalRefusalPoll;
 export type TranscriptEntry = MessageReply | RefusedTurnReceipt;
@@ -108,7 +120,29 @@ export type MessageReply = {
   skillTopicId?: string | null;
   provenance?: readonly ProvenancePill[];
   hasUncheckedProse?: boolean;
+  retainedHistoryScope?: boolean;
+  withheld?: boolean;
+  typedResult?: TypedResultEnvelope;
+  typedResults?: TypedResultEnvelope[];
 };
+export type TypedResultEnvelope = {
+  schemaVersion: 1;
+  resultId: string;
+  resultVersion: number;
+} & (
+  | {
+      messageId: number | null;
+      chainId?: string | null;
+      stepId?: string | null;
+      kind: "step_output" | "comparison" | "analysis" | "legacy_text";
+      reviewState: "current" | "needs_review";
+      requiresFreshDecision?: boolean;
+      available: true;
+      sourcePins: readonly Record<string, unknown>[];
+      payload: Record<string, unknown>;
+    }
+  | { messageId?: number | null; available: false; status: "unavailable" }
+);
 export type BudgetReply = {
   percent: number | null;
   state: "OK" | "Warning" | "Stopped";
@@ -116,8 +150,21 @@ export type BudgetReply = {
   since: string | null;
   remedy: "clear" | "raise" | null;
 };
-export type EventReply = { seq: number; messageId: number | null; kind: string; body: string };
-export type EventBatch = { events: EventReply[]; lastSeq: number; more: boolean };
+export type EventReply = {
+  seq: number;
+  messageId: number | null;
+  kind: string;
+  body: string;
+  replayed?: boolean;
+};
+export type EventBatch = {
+  events: EventReply[];
+  lastSeq: number;
+  more: boolean;
+  refreshRequired?: boolean;
+  withheldResultIds?: readonly string[];
+  withheldMessageIds?: number[];
+};
 type AuditReply = Pick<
   SessionTranscriptReply,
   "id" | "label" | "state" | "rev" | "lastSeq" | "messages" | "files" | "budget"
@@ -150,8 +197,30 @@ function failureFor(status: number, body: unknown): IqApiError {
     message: typeof reply.message === "string" ? reply.message : REQUEST_FAILED,
   };
   if (status === 402 && typeof reply.cause === "string") failure.cause = reply.cause;
-  if (status === 409 && error === "iq_unavailable" && typeof reply.reason === "string") {
-    failure.reason = reply.reason;
+  if (status === 409) {
+    if (
+      (error === "iq_unavailable" ||
+        error === "web_search_locked" ||
+        error === "web_search_unavailable" ||
+        error === "settings_unreadable") &&
+      typeof reply.reason === "string"
+    ) {
+      failure.reason = reply.reason;
+    }
+    if (typeof reply.allowInternalOnly === "boolean")
+      failure.allowInternalOnly = reply.allowInternalOnly;
+    if (typeof reply.defaultAction === "string") failure.defaultAction = reply.defaultAction;
+    if (error === "ambiguous_issuer" && Array.isArray(reply.candidates)) {
+      failure.candidates = reply.candidates.filter(
+        (candidate: unknown): candidate is NonNullable<Failure["candidates"]>[number] =>
+          candidate !== null &&
+          typeof candidate === "object" &&
+          "issuerKey" in candidate &&
+          typeof candidate.issuerKey === "string" &&
+          "name" in candidate &&
+          typeof candidate.name === "string",
+      );
+    }
   }
   if (status === 409 && error === "revision_conflict" && reply.current !== undefined) {
     failure.current = reply.current as SessionTranscriptReply;
@@ -160,8 +229,12 @@ function failureFor(status: number, body: unknown): IqApiError {
     if (typeof reply.matchedCount === "number") failure.matchedCount = reply.matchedCount;
     if (typeof reply.scanIncomplete === "boolean") failure.scanIncomplete = reply.scanIncomplete;
   }
-  if (status === 409 && error === "view_first_required" && Array.isArray(reply.missingPoints)) {
-    failure.missingPoints = reply.missingPoints.filter((x): x is string => typeof x === "string");
+  if (status === 409 && error === "view_first_required") {
+    if (Array.isArray(reply.missingPoints))
+      failure.missingPoints = reply.missingPoints.filter((x): x is string => typeof x === "string");
+    for (const key of ["topicKey", "topicLabel"] as const) {
+      if (typeof reply[key] === "string" || reply[key] === null) failure[key] = reply[key];
+    }
   }
   if (
     ((status === 409 && (error === "view_first_required" || error === "revision_conflict")) ||
@@ -237,6 +310,13 @@ export function readSession(id: string, reason: string): Promise<AuditReply> {
 export function renameSession(id: string, title: string): Promise<{ id: string; title: string }> {
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}`, json("PATCH", { title }));
 }
+export type SentMessage = {
+  rev: number;
+  messageId: number;
+  lastSeq: number;
+  retainedHistoryScope?: boolean;
+};
+
 export async function sendMessage(
   id: string,
   {
@@ -252,24 +332,27 @@ export async function sendMessage(
     acknowledgePrivateWarning?: boolean;
     cosEnabled?: boolean;
     webEnabled?: boolean;
+    retainHistory?: boolean;
+    operationId?: string;
   } & TurnBinding,
-): Promise<{ rev: number; messageId: number; lastSeq: number } | SelectionNeedsIndependentReply> {
+): Promise<SentMessage | SelectionNeedsIndependentReply> {
   return (
-    await callStatus<
-      { rev: number; messageId: number; lastSeq: number } | SelectionNeedsIndependentReply
-    >(
+    await callStatus<SentMessage | SelectionNeedsIndependentReply>(
       `/connected/iq/sessions/${encodeURIComponent(id)}/messages`,
       json("POST", {
         ...message,
         ...((cosEnabled ?? true) ? {} : { cosEnabled: false }),
-        ...(webEnabled ? { webEnabled } : {}),
+        webEnabled,
       }),
       isNeedsIndependentReply,
     )
   ).body;
 }
-export function stopAnswer(id: string): Promise<{ stopped: boolean }> {
-  return call(`/connected/iq/sessions/${encodeURIComponent(id)}/stop`, json("POST"));
+export function stopAnswer(id: string, messageId?: number): Promise<{ stopped: boolean }> {
+  return call(
+    `/connected/iq/sessions/${encodeURIComponent(id)}/stop`,
+    json("POST", messageId === undefined ? undefined : { messageId }),
+  );
 }
 export async function attachFile(
   id: string,
@@ -393,13 +476,19 @@ export function continueChat(id: string, rev: number): Promise<ContinueReply> {
 type EventCallbacks = {
   onEvent?: (event: EventReply) => void;
   onToolEvents?: (events: readonly ToolEventReply[]) => void;
-  onReload?: () => void;
+  onReload?: (legacyWithholdingEnded?: true) => void;
+  onWithholding?: (
+    resultIds: readonly string[],
+    messageIds: readonly number[],
+    renewed: boolean,
+  ) => void;
   onIdle?: () => void;
   onError?: (failure: Failure<never>) => void;
 };
 type EventPoller = { stop: () => void };
 type ToolCursor = { sessionId: string; lastId: number; seen: Set<number> };
 
+const LEGACY_WITHHOLDING = "legacy";
 const TERMINAL_STATES = new Set([
   "complete",
   "stopped",
@@ -459,6 +548,9 @@ export function useEvents(
     let retryMs = 500;
     // An empty batch that returns before the server's wait is a rejected long-poll: back off.
     let idleMs = 0;
+    let signalled = new Set<string | number>();
+    // IDs that left the signal. If one returns, any reload already in flight may predate it.
+    const released = new Set<string | number>();
     let startedAt = 0;
     let toolInFlight = false;
     let toolPending = false;
@@ -523,8 +615,26 @@ export function useEvents(
     }
 
     function deliver(batch: EventBatch) {
+      if (!active()) return;
       retryMs = 500;
-      let reload = false;
+      const { withheldResultIds = [], withheldMessageIds = [] } = batch;
+      const scoped = withheldResultIds.length > 0 || withheldMessageIds.length > 0;
+      const legacy = batch.refreshRequired === true && !scoped;
+      const withheld = scoped || legacy;
+      const signal = new Set<string | number>([
+        ...withheldResultIds,
+        ...withheldMessageIds,
+        ...(legacy ? [LEGACY_WITHHOLDING] : []),
+      ]);
+      const legacyEnded = signalled.has(LEGACY_WITHHOLDING) && !legacy;
+      const removed = [...signalled].filter((id) => !signal.has(id));
+      const renewed = [...signal].some((id) => released.has(id));
+      for (const id of removed) released.add(id);
+      for (const id of signal) released.delete(id);
+      signalled = signal;
+      let reload = removed.length > 0;
+      if (withheld)
+        callbacksRef.current.onWithholding?.(withheldResultIds, withheldMessageIds, renewed);
       let toolActivity = false;
       const beforeHighest = cursor.highest;
       for (const event of batch.events) {
@@ -538,8 +648,9 @@ export function useEvents(
         toolActivity ||= event.kind === "notice" && event.body === "tool_activity";
       }
       const progressed = cursor.highest > beforeHighest;
-      if (active() && reload) callbacksRef.current.onReload?.();
-      if (active() && batch.events.length === 0) callbacksRef.current.onIdle?.();
+      if (active() && reload) callbacksRef.current.onReload?.(legacyEnded || undefined);
+      if (active() && !withheld && !reload && batch.events.length === 0)
+        callbacksRef.current.onIdle?.();
       if (active() && toolActivity && callbacksRef.current.onToolEvents) void scheduleToolFetch();
       if (!active()) return;
       if (batch.more) {
@@ -558,7 +669,7 @@ export function useEvents(
         timer = setTimeout(poll, 0);
         return;
       }
-      idleMs = Math.min(Math.max(idleMs * 2, 1000), 30000);
+      idleMs = Math.min(Math.max(idleMs * 2, 1000), withheld ? 2000 : 30000);
       timer = setTimeout(poll, idleMs);
     }
 

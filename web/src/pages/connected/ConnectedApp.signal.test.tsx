@@ -12,7 +12,9 @@ function serve() {
       Response.json(
         address === "/signal/api/snapshot?format=2"
           ? sample
-          : { catalogue: { real: [] }, workspace: { runs: {} } },
+          : address === "/connected/signal-linked"
+            ? { linked: [] }
+            : { catalogue: { real: [] }, workspace: { runs: {} } },
       ),
     ),
   );

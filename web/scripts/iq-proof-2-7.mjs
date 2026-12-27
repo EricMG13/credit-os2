@@ -178,8 +178,11 @@ async function verifyEvidenceAndDraft(page, endpoint, outDir) {
   await pickMenu(page, "@ExZ", "Matching topics", /Example Z/u);
   await btn(page, "Check evidence").click();
   const evCard = page.getByRole("region", { name: "Evidence check", exact: true });
-  await has(evCard, "no run", "No retained run. Work from files or draft a run.");
-  await btn(evCard, "Work from files (no run)").waitFor();
+  await has(evCard, "Run needed", "No retained run. Draft a run.");
+  assert.equal(
+    await evCard.getByRole("button", { name: "Work from files (no run)", exact: true }).count(),
+    0,
+  );
   await btn(evCard, "Draft a new run").click();
   const rdCard = page.getByRole("region", { name: "Run drafts", exact: true });
   await has(rdCard, "Example Z", "Earnings update", "Draft");
@@ -191,13 +194,20 @@ async function verifyEvidenceAndDraft(page, endpoint, outDir) {
   await finishRoute(page, "/iq#2-7-evidence", outDir, "2-7-evidence-draft.png");
 }
 
+async function planWithEvidence(page) {
+  await btn(page, "Check evidence").click();
+  await page.getByRole("region", { name: "Evidence check", exact: true }).waitFor();
+  await btn(page, "Plan workflow").click();
+}
+
 async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
+  const pView = { name: /^(?:View-first notes|Your view first — Example P)$/u };
   await openIq(page, endpoint);
   await pickMenu(page, "/5 tear", "Stage skills", /Tear Sheet/u);
   await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
   const modeSelect = page.getByRole("combobox", { name: "Chain mode", exact: true });
   assert.equal(await modeSelect.inputValue(), "auto");
-  await btn(page, "Plan workflow").click();
+  await planWithEvidence(page);
   const planCard = page.getByRole("region", { name: "Workflow plan", exact: true });
   await has(planCard, "Auto", "Hold: 16.0%");
   await checkNoSpendDollars(page);
@@ -205,7 +215,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   const chCard = page.getByRole("region", { name: "Chain", exact: true });
   await has(chCard, "Auto", "Queued");
   await btn(chCard, "Continue").click();
-  const vfCard = page.getByRole("region", { name: "View-first notes", exact: true });
+  const vfCard = page.getByRole("region", pView);
   await vfCard.waitFor();
 
   await goto(page, new URL(`/iq/s/${seededId}`, endpoint).href);
@@ -214,7 +224,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   await btn(seededCh, "Re-run").waitFor();
   await btn(seededCh, "Continue").click();
 
-  const seededVf = page.getByRole("region", { name: "View-first notes", exact: true });
+  const seededVf = page.getByRole("region", pView);
   await seededVf.getByLabel("Direction", { exact: true }).fill("Constructive");
   await seededVf.getByLabel("The call", { exact: true }).fill("Hold 1L");
   await seededVf.getByLabel("Order of names", { exact: true }).fill("Example P over Example Q");
@@ -224,7 +234,7 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   await has(seededCh, "Ready", "written against version 1");
   await pickMenu(page, "/1 whats", "Stage skills", /Whats Changed/u);
   await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
-  await btn(page, "Plan workflow").click();
+  await planWithEvidence(page);
   await has(page.getByRole("region", { name: "Workflow plan", exact: true }), "Hold: 19.1%");
   await finishRoute(page, "/iq#2-7-plan-vf", outDir, "2-7-plan-view-first.png", [
     "$1,250m term loan",
@@ -234,9 +244,11 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   await pickMenu(page, "/1 whats", "Stage skills", /Whats Changed/u);
   await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
   await page.getByRole("combobox", { name: "Chain mode", exact: true }).selectOption("grill");
-  await btn(page, "Plan workflow").click();
+  await planWithEvidence(page);
   await btn(page, "Start").click();
-  await btn(page.getByRole("region", { name: "Chain", exact: true }), "Continue").click();
+  const grillChain = page.getByRole("region", { name: "Chain", exact: true });
+  await btn(grillChain, "Continue").click();
+  await btn(grillChain, "Confirm step").click();
   await has(page, "Example P prior-period changes reviewed.");
 
   await openIq(page, endpoint);
@@ -244,10 +256,10 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   await pickMenu(page, "/4 doubt", "Stage skills", /Doubt Check/u);
   await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
   await page.getByRole("combobox", { name: "Chain mode", exact: true }).selectOption("guided");
-  await btn(page, "Plan workflow").click();
+  await planWithEvidence(page);
   await btn(page, "Start").click();
   await btn(page.getByRole("region", { name: "Chain", exact: true }), "Continue").click();
-  const gVf = page.getByRole("region", { name: "View-first notes", exact: true });
+  const gVf = page.getByRole("region", pView);
   await gVf.getByLabel("Direction", { exact: true }).fill("Stable");
   await gVf.getByLabel("What would change the view", { exact: true }).fill("Margin drop");
   await btn(gVf, "Save view-first").click();
@@ -255,20 +267,33 @@ async function verifyChainsAndViewFirst(page, endpoint, outDir, seededId) {
   await has(page.getByRole("region", { name: "Chain", exact: true }), "Needs you");
 
   await openIq(page, endpoint);
+  // Example Q's retained run is private, so the receipt must be issued in a private chat.
+  await pickMenu(page, "@xq", "Matching topics", /Example Q/u);
+  await questionBox(page).fill("Summarize Example Q");
+  await btn(page, "Send").click();
+  await btn(page, "Turn this chat private").click();
+  await has(page.locator("main header"), "Private");
+  await has(page, "Example Q findings reviewed.");
+  await page
+    .getByText("An answer is running. Stop it to send another.", { exact: true })
+    .waitFor({ state: "detached" });
   await pickMenu(page, "/3 liq", "Stage skills", /Liquidity/u);
   await pickMenu(page, "@ExP", "Matching topics", /Example P/u);
   await pickMenu(page, "@xq", "Matching topics", /Example Q/u);
-  await btn(page, "Plan workflow").click();
+  await planWithEvidence(page);
   await btn(page, "Start").click();
-  await btn(page, "Turn this chat private").click();
   const fCh = page.getByRole("region", { name: "Chain", exact: true });
   await btn(fCh, "Continue").click();
-  const fVf = page.getByRole("region", { name: "View-first notes", exact: true });
+  const fVf = page.getByRole("region", { name: "Your view first — Example P", exact: true });
   await fVf.getByLabel("Direction", { exact: true }).fill("Adequate");
   await btn(fVf, "Save view-first").click();
   await has(fCh, "Failed", "Queued");
   await btn(fCh, "Continue").click();
-  await btn(page, "Turn this chat private").click();
+  const qVf = page.getByRole("region", { name: "Your view first — Example Q", exact: true });
+  const qDirection = qVf.getByLabel("Direction", { exact: true });
+  assert.equal(await qDirection.inputValue(), "");
+  await qDirection.fill("Adequate");
+  await btn(qVf, "Save view-first").click();
   await has(page, "Example Q liquidity reviewed.");
   await has(fCh, "Ready", "Failed");
 }

@@ -8,13 +8,15 @@ import os
 import re
 import sqlite3
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Container, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal, NamedTuple, cast
@@ -29,6 +31,7 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
     chat,
+    event_serializer,
     file_classifier,
     files,
     forks,
@@ -57,6 +60,7 @@ from deploy_workflow.iq.runtime import (
     Seat,
     SeatUnavailable,
 )
+from deploy_workflow.iq.selections import SelectionError
 from deploy_workflow.iq.spend import (
     BudgetState,
     BudgetTooLow,
@@ -70,7 +74,9 @@ from deploy_workflow.iq.spend import (
 )
 from deploy_workflow.storage_core.external_authority import (
     AUTHORITY_ENV,
+    Authority,
     AuthorityUnavailableError,
+    issuer_grant_key,
     read_authority,
 )
 from deploy_workflow.storage_core.publications import ResearchNoteDto
@@ -95,6 +101,131 @@ _PICKER_LIMIT = 20
 _SESSION_PREVIEW_LEN = 120
 _UNLINKED_ISSUER_MARKER = "\n\nSelected issuer (no retained run): "
 _ATTACH_COMMAND = re.compile(r"/attach(?= |\n|$)")
+_OPERATION_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+_ISSUER_WORD = re.compile(r"[^\W_]+")
+_GENERIC_ISSUER_WORDS = frozenset(
+    {
+        "affect",
+        "all",
+        "american",
+        "and",
+        "are",
+        "asset",
+        "bank",
+        "bond",
+        "can",
+        "capital",
+        "check",
+        "co",
+        "communications",
+        "company",
+        "compare",
+        "consumer",
+        "corp",
+        "corporation",
+        "covenant",
+        "covenants",
+        "credit",
+        "debt",
+        "energy",
+        "estate",
+        "example",
+        "financial",
+        "first",
+        "foods",
+        "for",
+        "from",
+        "fund",
+        "global",
+        "group",
+        "health",
+        "healthcare",
+        "holdings",
+        "inc",
+        "industrial",
+        "industries",
+        "international",
+        "is",
+        "leverage",
+        "llc",
+        "loan",
+        "ltd",
+        "management",
+        "materials",
+        "media",
+        "new",
+        "of",
+        "packaging",
+        "partners",
+        "plc",
+        "power",
+        "prices",
+        "rating",
+        "ratings",
+        "real",
+        "resources",
+        "retail",
+        "services",
+        "solutions",
+        "spreads",
+        "systems",
+        "technologies",
+        "the",
+        "their",
+        "this",
+        "trust",
+        "united",
+        "us",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "will",
+        "with",
+        "yield",
+    }
+)
+_QUESTION_WORDS = frozenset(
+    {
+        "an",
+        "as",
+        "at",
+        "be",
+        "by",
+        "do",
+        "go",
+        "how",
+        "if",
+        "in",
+        "is",
+        "it",
+        "me",
+        "my",
+        "no",
+        "of",
+        "on",
+        "or",
+        "per",
+        "so",
+        "to",
+        "up",
+        "us",
+        "was",
+        "we",
+    }
+)
+_FILE_WEB_LOCKS: Final = MappingProxyType(
+    {
+        "mnpi_marker_hit": "Web search is locked because an attachment contains an MNPI marker.",
+        "file_scan_incomplete": "Web search is locked because a file scan was incomplete.",
+        "file_scan_unreadable": "Web search is locked because a file scan could not be read.",
+        "attachment_scan_not_recorded": "Web search is locked because an attachment has no scan.",
+        "policy_unreadable": (
+            "Web search is locked because the attachment policy could not be verified."
+        ),
+    }
+)
 # SQLite's default trim only removes spaces. Match Python's preview splitting.
 _PREVIEW_WHITESPACE = (
     "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004"
@@ -287,7 +418,10 @@ def _account_names_ro(accounts_dir: Path) -> dict[int, str]:
 
 
 def _message_reply(
-    message: chat.Message, metadata: tuple[list[str], bool, str | None] | None = None
+    message: chat.Message,
+    metadata: tuple[list[str], bool, str | None] | None = None,
+    *,
+    view: event_serializer.SessionEntitlementView | None = None,
 ) -> dict[str, object]:
     if message.cause == chat.REFUSED_CAUSE:
         return {"id": message.id, "state": "refused", "message": chat.REFUSAL_MESSAGE}
@@ -311,6 +445,15 @@ def _message_reply(
     }
     if metadata is not None and message.role == "assistant":
         reply["skillIds"], reply["isChainStep"], reply["skillTopicId"] = metadata
+    if view is not None:
+        if message.id in view.withheld_message_ids:
+            reply.update(
+                body="Unavailable", cites=[], pins=[], flags=[], skillTopicId=None, withheld=True
+            )
+        if (projected := view.by_message_id.get(message.id)) is not None:
+            reply["typedResult"] = projected
+            if (siblings := view.all_by_message_id.get(message.id)) is not None:
+                reply["typedResults"] = siblings
     return reply
 
 
@@ -358,23 +501,28 @@ def _session_idea_id(db: sqlite3.Connection, session_id: str) -> int | None:
 
 
 def web_lock_reason(db: sqlite3.Connection, session_id: str) -> str | None:
-    """Use the live Note policy and withhold untracked legacy attachments from the web."""
-    reason = outbound_policy.policy_for(db, session_id).deny_reason
-    if (
-        reason is None
-        and _session_idea_id(db, session_id) is None
-        and db.execute(
-            "SELECT 1 FROM files WHERE session_id = ? AND state = 'attached' LIMIT 1",
-            (session_id,),
-        ).fetchone()
-    ):
-        return "attachment_scan_not_recorded"
-    return reason
+    """Use the host outbound policy for the current session and its attachments."""
+    return outbound_policy.policy_for(db, session_id).deny_reason
 
 
 def _web_lock_payload(db: sqlite3.Connection, session_id: str) -> dict[str, object]:
     reason = web_lock_reason(db, session_id)
+    # Keep the established private-chat indicator for legacy standalone attachments.
+    if reason == "attachment_scan_not_recorded" and chat.session(db, session_id).label == "private":
+        reason = "private_session"
     return {"webLocked": reason is not None, "webLockReason": reason}
+
+
+def _retained_scope(db: sqlite3.Connection, session_id: str) -> set[int]:
+    return {
+        row[0]
+        for row in db.execute(
+            "SELECT m.id FROM messages m JOIN meta "
+            "ON meta.key = 'chat_turn_retained_scope:' || m.id "
+            "WHERE m.session_id = ? AND meta.value = 'true' AND m.cause IS NOT ?",
+            (session_id, chat.REFUSED_CAUSE),
+        )
+    }
 
 
 def _session_reply(
@@ -386,10 +534,18 @@ def _session_reply(
     reader: int | None = None,
 ) -> dict[str, object]:
     owner = reader is None
+    view = event_serializer.session_entitlement_view(
+        db,
+        s.id,
+        entitled_issuers=_result_entitlements(
+            db, deps, s.owner_id if reader is None else reader, session_id=s.id
+        ),
+    )
     budget = deps.spend.state(db, s.owner_id, now=now)
     metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
     pins = frozenset(deps.runner.readable_pins(db, s, actor=reader))
     messages = chat.transcript(db, s.id)
+    retained = _retained_scope(db, s.id)
     folders = (
         iq_tools.eligible_run_folders(deps.tools, s.owner_id if reader is None else reader)
         if any(m.cites for m in messages)
@@ -409,7 +565,9 @@ def _session_reply(
                     cites=tuple(c for c in m.cites if c.run is None or c.run in folders),
                 ),
                 metadata.get(m.id) or (([], False, None) if owner else None),
+                view=view,
             )
+            | ({"retainedHistoryScope": True} if m.id in retained else {})
             for m in messages
             if not (m.role == "analyst" and m.cause == chat.REFUSED_CAUSE)
         ],
@@ -419,15 +577,38 @@ def _session_reply(
         ],
         "budget": _budget_payload(budget),
     }
+    if retained:
+        payload["retainedHistoryScope"] = True
+    if view.pending_results:
+        payload["pendingResults"] = view.pending_results
+    if view.has_withholding:
+        payload["withheld"] = True
+    if owner or view.has_withholding:
+        payload["title"] = event_serializer.redact_title_if_withheld(
+            db,
+            s.id,
+            workbench_schema.get_title(db, s.id),
+            has_withheld_results=view.has_withholding,
+        )
+        if (view.by_message_id or view.pending_results or view.has_withholding) and (
+            source := event_serializer.title_source(db, s.id)
+        ) is not None:
+            payload["titleSource"] = source
     if owner:
+        desk_history = _has_desk_history(db, s.id)
+        if desk_history != _has_non_refused_messages(messages):
+            payload["deskHistory"] = desk_history
         idea_id = _session_idea_id(db, s.id)
         note = notes._note(db, idea_id) if idea_id is not None and _has_notes(db) else None
         payload.update(
             {"ideaId": idea_id, "cosDefault": note.cos_default if note is not None else True}
         )
         payload.update(_web_lock_payload(db, s.id))
-        payload["title"] = workbench_schema.get_title(db, s.id)
-        payload["toolEvents"] = _session_tool_events(db, s.id)
+        payload["toolEvents"] = [
+            item
+            for item in _session_tool_events(db, s.id)
+            if item["messageId"] not in view.withheld_message_ids
+        ]
         payload["memoryNotice"] = memory.notice_ro(db, s.owner_id, s.label)
         payload["queued"] = queue.list_payload(db, s.id)
         payload["capabilities"] = {
@@ -531,41 +712,48 @@ def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
         raise _error("forbidden")
     with deps.store.read() as db:
         has_forks = workbench_schema.has_table(db, "forks")
-        has_titles = workbench_schema.has_workbench_tables(db)
-        titles: dict[str, str] = {}
-        if has_titles:
-            titles = dict(
-                db.execute(
-                    "SELECT t.session_id, t.title FROM session_titles AS t "
-                    "JOIN sessions AS s ON s.id = t.session_id WHERE s.owner_id = ?",
-                    (account.id,),
-                )
-            )
+        entitled = _result_entitlements(db, deps, account.id, session_id=None)
         rows = db.execute(
             """SELECT s.id, s.label, s.state, s.rev, s.created_at,
                       COALESCE((SELECT MAX(created_at) FROM messages WHERE session_id = s.id),
                                s.created_at) AS updated_at,
-                      (SELECT body FROM messages WHERE session_id = s.id AND kind = 'turn'
-                       AND role IN ('analyst', 'assistant') AND state <> 'refused'
-                       AND length(trim(body, ?)) > 0 ORDER BY seq DESC LIMIT 1) AS preview,
+                      m.id AS preview_id, m.body AS preview,
                       (SELECT COUNT(*) FROM messages WHERE session_id = s.id AND kind = 'turn')
                           AS message_count
-               FROM sessions AS s WHERE s.owner_id = ?
+               FROM sessions AS s LEFT JOIN messages m ON m.id = (
+                       SELECT id FROM messages WHERE session_id = s.id AND kind = 'turn'
+                       AND role IN ('analyst', 'assistant') AND state <> 'refused'
+                       AND length(trim(body, ?)) > 0 ORDER BY seq DESC LIMIT 1)
+               WHERE s.owner_id = ?
                ORDER BY updated_at DESC, s.created_at DESC, s.id""",
             (_PREVIEW_WHITESPACE, account.id),
         )
         items = [
-            _session_list_item(row, titles.get(row["id"]))
+            _session_list_item(db, row, entitled)
             for row in rows
             if not has_forks or forks.is_offered(db, row["id"])
         ]
     return http_base.Reply(200, {"sessions": items})
 
 
-def _session_list_item(row: sqlite3.Row, title: str | None) -> dict[str, object]:
+def _session_list_item(
+    db: sqlite3.Connection, row: sqlite3.Row, entitled: Container[str] | None
+) -> dict[str, object]:
+    sid = row["id"]
+    view = event_serializer.session_entitlement_view(
+        db, sid, entitled_issuers=entitled, include_results=False
+    )
+    title = event_serializer.redact_title_if_withheld(
+        db,
+        sid,
+        workbench_schema.get_title(db, sid),
+        has_withheld_results=view.has_withholding,
+    )
     body: str | None = row["preview"]
+    if row["preview_id"] in view.withheld_message_ids:
+        body = "Unavailable"
     preview = " ".join((body or "").split())[:_SESSION_PREVIEW_LEN].rstrip() or None
-    return {
+    item = {
         "id": row["id"],
         "label": row["label"],
         "state": row["state"],
@@ -576,6 +764,19 @@ def _session_list_item(row: sqlite3.Row, title: str | None) -> dict[str, object]
         "preview": preview,
         "messageCount": row["message_count"],
     }
+    if view.has_withholding:
+        item["withheld"] = True
+    if (
+        title is not None
+        and workbench_schema.has_typed_result_tables(db)
+        and db.execute(
+            "SELECT 1 FROM typed_results WHERE session_id = ? LIMIT 1", (sid,)
+        ).fetchone()
+        is not None
+        and (source := event_serializer.title_source(db, sid)) is not None
+    ):
+        item["titleSource"] = source
+    return item
 
 
 def _get_session(deps: Deps, account: Account, session_id: str) -> http_base.Reply:
@@ -640,6 +841,17 @@ class _MessageBody(NamedTuple):
     web_enabled: bool = False
     binding: turn_prepare.SelectionBinding = turn_prepare.SelectionBinding()
     queued: bool = False
+    retain_history: bool = False
+    operation_id: str | None = None
+
+
+def _parse_operation_id(body: dict[str, object]) -> str | None:
+    if "operationId" not in body:
+        return None
+    value = body["operationId"]
+    if not isinstance(value, str) or not _OPERATION_ID.fullmatch(value):
+        raise _error("invalid_request")
+    return value
 
 
 def _direct_skills(raw: object, topic_count: int) -> tuple[str, ...]:
@@ -670,18 +882,22 @@ def _parse_message_body(raw: bytes | None) -> _MessageBody:
         "acknowledgePrivateWarning",
         "cosEnabled",
         "webEnabled",
+        "retainHistory",
         "skillIds",
         "selectionRef",
         "selectionVersion",
         "starterHandle",
+        "operationId",
         "model",
     }:
         raise iq_selections._error("invalid_request", "Check the selection")
+    operation_id = _parse_operation_id(body)
     _check_body_model(body)
     rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
     accept_private = body.get("acceptPrivate", False)
     ack_warn = body.get("acknowledgePrivateWarning", False)
     cos_enabled, web_enabled = body.get("cosEnabled", True), body.get("webEnabled", False)
+    retain_history = body.get("retainHistory", False)
     if (
         isinstance(rev, bool)
         or not isinstance(rev, int)
@@ -693,7 +909,11 @@ def _parse_message_body(raw: bytes | None) -> _MessageBody:
     raw_topics = body.get("topicIds", [])
     if not isinstance(raw_topics, list) or not all(isinstance(t, str) for t in raw_topics):
         raise _error("invalid_request")
-    if not isinstance(cos_enabled, bool) or not isinstance(web_enabled, bool):
+    if not (
+        isinstance(cos_enabled, bool)
+        and isinstance(web_enabled, bool)
+        and isinstance(retain_history, bool)
+    ):
         raise _error("invalid_request")
     skill_ids = _direct_skills(body.get("skillIds", []), len(raw_topics))
     return _MessageBody(
@@ -706,6 +926,8 @@ def _parse_message_body(raw: bytes | None) -> _MessageBody:
         cos_enabled,
         web_enabled,
         iq_selections.wire(body),
+        retain_history=retain_history,
+        operation_id=operation_id,
     )
 
 
@@ -771,14 +993,20 @@ def _is_issuer_key(tid: str, groups: Mapping[str, inputs.Issuer]) -> bool:
 
 
 def _strict_context(
-    tools: ToolDeps, acct_id: int, runs: Any, tids: Sequence[str]
+    tools: ToolDeps,
+    acct_id: int,
+    runs: Any,
+    tids: Sequence[str],
+    *,
+    authority: Authority | None = None,
 ) -> tuple[dict[str, inputs.Issuer], list[dict[str, Any]]]:
+    auth = authority or _read_issuer_authority(tools)
     try:
-        auth = read_authority(outside=iq_tools.authority_outside(tools))
         groups = iq_topics.entitled_issuers(runs, acct_id, auth)
         has_watchlist = any(tid.startswith("watchlist:") for tid in tids)
         lists = iq_tools.neutral_lists(tools, acct_id, runs) if has_watchlist else []
-    except AuthorityUnavailableError:
+    except AuthorityUnavailableError as error:
+        _LOG.warning("IQ issuer authority unavailable (%s).", type(error).__name__)
         raise _error("library_unavailable") from None
     return groups, lists
 
@@ -786,7 +1014,9 @@ def _strict_context(
 def _resolve_strict_topics(
     tools: ToolDeps, acct: Account, sr: Path | None, runs: Any, tids: Sequence[str]
 ) -> tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]:
-    groups, lists = _strict_context(tools, acct.id, runs, tids)
+    authority = _read_issuer_authority(tools)
+    groups, lists = _strict_context(tools, acct.id, runs, tids, authority=authority)
+    revoked = authority.revoked_issuers(acct.id)
     latest, bf = inputs.latest_runs(runs), {r.folder: r for r in runs}
     labels: dict[str, topic_keys.Label] = {
         r.key: r.label for r in iq_topics.resolve_names(tuple(groups), groups)
@@ -807,7 +1037,7 @@ def _resolve_strict_topics(
         elif _is_issuer_key(tid, groups):
             provenance[tid] = ("issuer", tid, None)
             picks.append(topic_keys.Pick("issuer", tid, labels[tid]))
-        elif tid.startswith("name:"):
+        elif tid.startswith("name:") and issuer_grant_key(tid) not in revoked:
             _unlinked_name_pick(tid, sr, inputs.issuers(runs), unlinked_box)
             unlinked_picks.append(tid)
         else:
@@ -924,15 +1154,74 @@ def _conflict_reply(
     return http_base.Reply(409, {"error": "revision_conflict", "message": msg, "current": cur})
 
 
+def _send_fingerprint(body: _MessageBody) -> str:
+    payload = {
+        "text": body.text,
+        "topicIds": body.topic_ids,
+        "acceptPrivate": body.accept_private,
+        "acknowledgePrivateWarning": body.ack_warn,
+        "skillIds": body.skill_ids,
+        "cosEnabled": body.cos_enabled,
+        "webEnabled": body.web_enabled,
+        "selectionRef": body.binding.selection_ref,
+        "selectionVersion": body.binding.selection_version,
+        "starterHandle": body.binding.starter_handle,
+        "retainHistory": body.retain_history,
+        "queued": body.queued,
+    }
+    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _send_replay(db: sqlite3.Connection, sid: str, body: _MessageBody) -> http_base.Reply | None:
+    if body.operation_id is None:
+        return None
+    row = db.execute(
+        "SELECT value FROM meta WHERE key = ?", (f"send_op:{sid}:{body.operation_id}",)
+    ).fetchone()
+    if row is None:
+        return None
+    stored = json.loads(row[0])
+    if stored["hash"] != _send_fingerprint(body):
+        return http_base.Reply(
+            409,
+            {
+                "error": "operation_conflict",
+                "message": "That operation ID was already used for a different request.",
+            },
+        )
+    return http_base.Reply(stored["status"], stored["body"])
+
+
+def _send_reply(
+    db: sqlite3.Connection, sid: str, body: _MessageBody, result: Sent | Refused
+) -> http_base.Reply:
+    if isinstance(result, Refused):
+        if result.status == 413:
+            return _error("will_not_fit")
+        return http_base.Reply(
+            402, {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
+        )
+    out: dict[str, object] = {
+        "rev": chat.session(db, sid).rev,
+        "messageId": result.answer.id,
+        "lastSeq": chat.last_seq(db, sid),
+    }
+    if not body.cos_enabled and body.retain_history:
+        out["retainedHistoryScope"] = True
+    return http_base.Reply(202, out)
+
+
 def _reserve_message(
     deps: Deps,
     account: Account,
     session_id: str,
     send_args: tuple[str, tuple[chat.Pin, ...], bool, int | None, tuple[str, ...]],
     body: _MessageBody,
-) -> tuple[Sent | Refused, int, int]:
+) -> tuple[http_base.Reply, int | None]:
     with deps.runner.locks.hold(session_id), deps.store.write() as db:
         found = _access(db, account, session_id, "write")
+        if replay := _send_replay(db, session_id, body):
+            raise replay
         try:
             _check_message(db, found, body.rev)
             result = _send_in_tx(db, deps, found, send_args, body)
@@ -940,7 +1229,14 @@ def _reserve_message(
             raise _conflict_reply(db, deps, account, found.id, deps.clock()) from None
         except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
-        return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
+        reply = _send_reply(db, session_id, body, result)
+        if body.operation_id is not None:
+            stored = {"hash": _send_fingerprint(body), "status": reply.status, "body": reply.body}
+            db.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                (f"send_op:{session_id}:{body.operation_id}", json.dumps(stored)),
+            )
+        return reply, result.answer.id if isinstance(result, Sent) else None
 
 
 def _check_message(db: sqlite3.Connection, sess: Session, rev: int) -> None:
@@ -948,6 +1244,268 @@ def _check_message(db: sqlite3.Connection, sess: Session, rev: int) -> None:
     chat.check_turn(db, sess, rev=sess.rev)
     if rev != sess.rev:
         raise chat.RevConflict(sess.rev)
+
+
+def _bare_issuer_key(key: str) -> str:
+    if key[:3].casefold() == "id:":
+        return key[3:]
+    if key[:5].casefold() == "name:":
+        return key[5:]
+    return key
+
+
+def _mentions_revoked_issuer(deps: Deps, keys: set[str], text: str) -> bool:
+    folded = text.casefold()
+
+    def mentioned(term: str) -> bool:
+        return bool(term) and (
+            re.search(rf"(?<!\w){re.escape(term.casefold())}(?!\w)", folded) is not None
+        )
+
+    if any(mentioned(key) or mentioned(_bare_issuer_key(key)) for key in keys):
+        return True
+    lib = iq._library(deps.tools.layout)
+    if lib.status != "ready":
+        raise _error("library_unavailable")
+    normalized = {issuer_grant_key(key) for key in keys}
+    return any(
+        mentioned(issuer.name)
+        for key, issuer in inputs.issuers(lib.runs).items()
+        if issuer_grant_key(key) in normalized
+    )
+
+
+def _revoked_issuers(deps: Deps, owner_id: int) -> set[str]:
+    if AUTHORITY_ENV not in os.environ:
+        return set()
+    return _read_issuer_authority(deps.tools).revoked_issuers(owner_id)
+
+
+def _read_issuer_authority(tools: ToolDeps) -> Authority:
+    try:
+        return read_authority(outside=iq_tools.authority_outside(tools))
+    except AuthorityUnavailableError as error:
+        _LOG.warning("IQ issuer authority unavailable (%s).", type(error).__name__)
+        raise _error("library_unavailable") from None
+
+
+@dataclass(frozen=True)
+class _IssuerEntitlements:
+    library: frozenset[str]
+    entitled: frozenset[str]
+    revoked: frozenset[str]
+    names: Mapping[str, set[str]]
+
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, str):
+            return False
+        normalized = issuer_grant_key(key)
+        aliases = self.names.get(key[5:].casefold(), ()) if key[:5].casefold() == "name:" else ()
+        return all(
+            candidate not in self.revoked
+            and (candidate in self.entitled or candidate not in self.library)
+            for candidate in (normalized, *aliases)
+        )
+
+
+def _entitled_issuers(deps: Deps, actor_id: int) -> Container[str] | None:
+    if AUTHORITY_ENV not in os.environ:
+        return None
+    auth = _read_issuer_authority(deps.tools)
+    library = iq._library(deps.tools.layout)
+    if library.status != "ready":
+        raise _error("library_unavailable")
+    groups, _ = _strict_context(deps.tools, actor_id, library.runs, (), authority=auth)
+    issuers = inputs.issuers(library.runs)
+    names: dict[str, set[str]] = defaultdict(set)
+    for key, group in issuers.items():
+        for run in group.runs:
+            if run.name:
+                names[run.name.casefold()].add(issuer_grant_key(key))
+    return _IssuerEntitlements(
+        frozenset(map(issuer_grant_key, issuers)),
+        frozenset(map(issuer_grant_key, groups)),
+        frozenset(auth.revoked_issuers(actor_id)),
+        names,
+    )
+
+
+def _read_entitled_issuers(deps: Deps, actor_id: int) -> Container[str] | None:
+    """Withhold issuer-backed content when read-side authority is unavailable."""
+    try:
+        return _entitled_issuers(deps, actor_id)
+    except http_base.Reply as reply:
+        if reply.status != 409 or not isinstance(reply.body, dict):
+            raise
+        if reply.body.get("error") != "library_unavailable":
+            raise
+        return frozenset()
+
+
+def _has_issuer_references(db: sqlite3.Connection, actor_id: int, session_id: str | None) -> bool:
+    field, value = ("s.owner_id", actor_id) if session_id is None else ("s.id", session_id)
+    queries = [
+        "SELECT 1 FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.pins <> '[]'"
+    ]
+    if workbench_schema.has_typed_result_tables(db):
+        queries.append(
+            "SELECT 1 FROM typed_results r JOIN sessions s ON s.id = r.session_id WHERE 1"
+        )
+    if workbench_schema.has_table(db, "iq_chain_steps"):
+        queries.append(
+            """SELECT 1 FROM iq_chain_steps st JOIN iq_chains c ON c.id = st.chain_id
+               JOIN sessions s ON s.id = c.session_id WHERE st.message_id IS NOT NULL"""
+        )
+    return any(
+        db.execute(f"{query} AND {field} = ? LIMIT 1", (value,)).fetchone() is not None
+        for query in queries
+    )
+
+
+def _result_entitlements(
+    db: sqlite3.Connection, deps: Deps, actor_id: int, *, session_id: str | None = None
+) -> Container[str] | None:
+    if AUTHORITY_ENV not in os.environ or not _has_issuer_references(db, actor_id, session_id):
+        return None
+    return _read_entitled_issuers(deps, actor_id)
+
+
+def _revoked_issuer() -> http_base.Reply:
+    return http_base.Reply(
+        409,
+        {
+            "error": "issuer_access_revoked",
+            "message": "Access to a referenced issuer is no longer available.",
+        },
+    )
+
+
+def _check_topic_grants(
+    db: sqlite3.Connection, deps: Deps, found: Session, topics: tuple[str, ...]
+) -> None:
+    requested = set(map(issuer_grant_key, topics)) & _revoked_issuers(deps, found.owner_id)
+    if not requested:
+        return
+    lib = iq._library(deps.tools.layout)
+    if lib.status != "ready":
+        raise _error("library_unavailable")
+    known = set(inputs.issuers(lib.runs)) | {pin.key for pin in chat.pins(db, found.id)}
+    if requested & set(map(issuer_grant_key, known)):
+        raise _revoked_issuer()
+
+
+def _check_selection_grants(
+    deps: Deps, found: Session, binding: turn_prepare.SelectionBinding
+) -> None:
+    if binding.selection_ref is None or not (revoked := _revoked_issuers(deps, found.owner_id)):
+        return
+    owner = iq_tools._read_active_account(deps.tools.accounts, found.owner_id)
+    if owner is None or not may_open_iq(owner):
+        return
+    try:
+        with iq_selections._host(deps) as host:
+            projection = iq_selections.Projection(host, deps, owner)
+            value, _ = projection.store._read(owner.id, iq_selections._ref(binding.selection_ref))
+    except SelectionError:
+        # The ordinary admission path returns the selection's existing error.
+        return
+    except (AuthorityUnavailableError, *iq_selections._UNAVAILABLE):
+        raise _error("library_unavailable") from None
+    if any(issuer_grant_key(member["issuerId"]) in revoked for member in value["members"]):
+        raise _revoked_issuer()
+
+
+def _check_current_grants(
+    deps: Deps, owner_id: int, pins: tuple[chat.Pin, ...], history: tuple[chat.Pin, ...], text: str
+) -> None:
+    if not (pins or history):
+        return
+    revoked = _revoked_issuers(deps, owner_id)
+    historical = {pin.key for pin in history if issuer_grant_key(pin.key) in revoked}
+    # A protected runner opens a fresh SDK session when historical pins lose access.
+    if any(issuer_grant_key(pin.key) in revoked for pin in pins) or (
+        historical
+        and (
+            not getattr(deps.runner, "protect_history", False)
+            or _mentions_revoked_issuer(deps, historical, text)
+        )
+    ):
+        raise _revoked_issuer()
+
+
+def _has_non_refused_messages(messages: Sequence[chat.Message]) -> bool:
+    return any(m.state != "refused" and m.cause != chat.REFUSED_CAUSE for m in messages)
+
+
+def _has_desk_history(db: sqlite3.Connection, sid: str) -> bool:
+    if db.execute(
+        "SELECT 1 FROM messages WHERE session_id = ? AND (pins <> '[]' OR kind = 'opening')",
+        (sid,),
+    ).fetchone():
+        return True
+    turns = db.execute(
+        """SELECT CASE WHEN json_valid(options.value)
+                       THEN json_type(options.value, '$[0]') = 'false' END, retained.value
+           FROM messages AS analyst
+           LEFT JOIN messages AS answer ON answer.session_id = analyst.session_id
+               AND answer.seq = analyst.seq + 1 AND answer.role = 'assistant'
+               AND answer.kind = 'turn'
+           LEFT JOIN meta AS options ON options.key = 'chat_turn_tools:' || answer.id
+           LEFT JOIN meta AS retained ON retained.key = 'chat_turn_retained_scope:' || answer.id
+           WHERE analyst.session_id = ? AND analyst.role = 'analyst' AND analyst.kind = 'turn'
+               AND analyst.state <> 'refused' AND analyst.cause IS NOT ?""",
+        (sid, chat.REFUSED_CAUSE),
+    ).fetchall()
+    # The SDK session can also come from a continuation without locally recorded turns.
+    if not turns:
+        return chat.session(db, sid).sdk_session_id is not None
+    return any(not clean or retained is not None for clean, retained in turns)
+
+
+def _check_clean_request(db: sqlite3.Connection, sid: str, body: _MessageBody) -> None:
+    if body.topic_ids:
+        raise http_base.Reply(
+            400,
+            {
+                "error": "clean_mode_topics_disallowed",
+                "message": "Topics cannot be used when Credit OS is off.",
+            },
+        )
+    if body.retain_history:
+        return
+    if _has_desk_history(db, sid):
+        raise http_base.Reply(
+            409,
+            {
+                "error": "clean_mode_choice_required",
+                "defaultAction": "start_clean",
+                "message": "This conversation contains Credit OS history. "
+                "Start a clean chat or confirm keeping prior history.",
+            },
+        )
+
+
+def _message_pins(
+    db: sqlite3.Connection,
+    deps: Deps,
+    found: Session,
+    body: _MessageBody,
+    picks: tuple[chat.Pin, ...],
+) -> tuple[chat.Pin, ...]:
+    if not body.cos_enabled:
+        _check_clean_request(db, found.id, body)
+        iq_selections.allow_send(deps, found.owner_id)
+        if iq_selections._DESK.search(body.text):
+            raise iq_selections._error("invalid_request", "Desk measures stay in Coverage")
+        return ()
+    if not body.queued:
+        _check_selection_grants(deps, found, body.binding)
+    bound = iq_selections.admit(db, deps, found, (body.binding, body.text), queued=body.queued)
+    if not body.queued:
+        _check_current_grants(
+            deps, found.owner_id, (*bound, *picks), chat.pins(db, found.id), body.text
+        )
+    return (*bound, *picks)
 
 
 def _send_in_tx(
@@ -962,31 +1520,30 @@ def _send_in_tx(
     else:
         holds._require_model(found.model)
     text, pins, private_pick, seat_tokens, flags = send_args
-    bound = iq_selections.admit(db, deps, found, (body.binding, body.text), queued=body.queued)
-    pins = (*bound, *pins)
+    pins = _message_pins(db, deps, found, body, pins)
     now = deps.clock()
     display = body.text if _ATTACH_COMMAND.match(body.text) else text
     prompt = text
-    if body.skill_ids:
+    skills = body.skill_ids if body.cos_enabled else ()
+    if skills:
         if not workbench_schema.has_workbench_tables(db):
             raise _error("iq_unavailable")
         display = body.text
         topic = body.topic_ids[0] if body.topic_ids else None
-        prompt = skill_prompts.prompt_for(body.skill_ids[0], topic, user_text=text)
-    has_private = private_pick or any(pin.label != "public" for pin in pins)
-    will_be_private = found.label != "public" or (has_private and body.accept_private)
-    effective_web = (
-        body.web_enabled and not will_be_private and web_lock_reason(db, found.id) is None
-    )
+        prompt = skill_prompts.prompt_for(skills[0], topic, user_text=text)
     prepared = turn_prepare.prepare_turn(
         db,
         found,
         turn_prepare.TurnPrompt(
-            display, prompt, body.skill_ids, cos_enabled=body.cos_enabled, web_enabled=effective_web
+            display, prompt, skills, cos_enabled=body.cos_enabled, web_enabled=body.web_enabled
         ),
         current_system=deps.runner.system,
         current_base_bytes=deps.runner.base_bytes,
-        include_memory=not any(body.binding) and not deps.runner.unproven_history(db, found),
+        include_memory=(
+            body.cos_enabled
+            and not any(body.binding)
+            and not deps.runner.unproven_history(db, found)
+        ),
         memory_allowed=partial(deps.runner.memory_allowed, db),
     )
     result = deps.spend.send(
@@ -1004,12 +1561,17 @@ def _send_in_tx(
     )
     if isinstance(result, Sent):
         turn_prepare.commit_prepared_in_tx(db, found.id, result.answer.id, prepared, now=now)
-        if any(body.binding):
+        if not body.cos_enabled and body.retain_history:
+            db.execute(
+                "INSERT INTO meta VALUES (?, 'true')",
+                (f"chat_turn_retained_scope:{result.answer.id}",),
+            )
+        if body.cos_enabled and any(body.binding):
             db.execute(
                 "INSERT INTO meta VALUES (?, ?)",
                 (f"chat_turn_binding:{result.answer.id}", json.dumps(body.binding)),
             )
-        if body.binding.starter_handle and not body.queued:
+        if body.cos_enabled and body.binding.starter_handle and not body.queued:
             db.execute("DELETE FROM meta WHERE key = ?", (f"chat_pending_starter:{found.id}",))
         _maybe_auto_title(db, found.id, result.analyst.id, body.text, now)
     return result
@@ -1068,24 +1630,142 @@ def _attach_prompt(db: sqlite3.Connection, session_id: str, text: str) -> str:
     return f"Use read_attached_file with these selected file IDs: {selected}.\n\n{question}"
 
 
+def _web_locked(reason: str, *, cos_enabled: bool) -> http_base.Reply:
+    return http_base.Reply(
+        409,
+        {
+            "error": "web_search_locked",
+            "reason": reason,
+            "message": _FILE_WEB_LOCKS.get(reason, "Web search is locked in private chats"),
+            "allowInternalOnly": cos_enabled and reason not in _FILE_WEB_LOCKS,
+        },
+    )
+
+
+def _web_status(deps: Deps) -> Literal["enabled", "disabled"]:
+    from .iq_chat_v2 import capability_status
+
+    status = capability_status("web_search", deps.tools.layout, deps.host_private_dir)
+    if status == "unreadable":
+        raise http_base.Reply(
+            409,
+            {
+                "error": "settings_unreadable",
+                "reason": "settings_unreadable",
+                "message": (
+                    "Web search is unavailable because workspace settings could not be verified."
+                ),
+                "allowInternalOnly": False,
+            },
+        )
+    return status
+
+
+def _check_web_send(
+    db: sqlite3.Connection, deps: Deps, found: Session, body: _MessageBody, *, private_pick: bool
+) -> None:
+    reason = web_lock_reason(db, found.id)
+    if reason == "file_scan_partial_ocr":
+        reason = "file_scan_incomplete"
+    if reason is not None and reason in _FILE_WEB_LOCKS:
+        raise _web_locked(reason, cos_enabled=body.cos_enabled)
+    if private_warning.scan(db, deps.files, found.owner_id, body.text).scan_incomplete:
+        raise _web_locked("file_scan_incomplete", cos_enabled=body.cos_enabled)
+    if reason is not None or found.label == "private" or (private_pick and body.accept_private):
+        raise _web_locked(reason or "private_session", cos_enabled=body.cos_enabled)
+    if not body.cos_enabled or not body.accept_private or not any(body.binding):
+        return
+    pins = iq_selections.admit(db, deps, found, (body.binding, body.text), queued=False)
+    if any(pin.label != "public" for pin in pins):
+        raise _web_locked("private_session", cos_enabled=True)
+
+
+def _check_ambiguous_issuer(deps: Deps, account: Account, text: str) -> None:
+    lib = iq._library(deps.tools.layout)
+    if lib.status != "ready":
+        return
+    groups = (
+        _strict_context(deps.tools, account.id, lib.runs, ())[0]
+        if AUTHORITY_ENV in os.environ
+        else inputs.issuers(lib.runs)
+    )
+    names: dict[str, list[inputs.Issuer]] = defaultdict(list)
+    for issuer in groups.values():
+        if name := " ".join(_ISSUER_WORD.findall(issuer.name.casefold())):
+            names[name].append(issuer)
+    unmatched = " ".join(_ISSUER_WORD.findall(text.casefold()))
+    ambiguous: dict[str, inputs.Issuer] = {}
+    for name in sorted(names, key=lambda name: (-len(name), name)):
+        unmatched, matches = re.subn(rf"(?<!\w){re.escape(name)}(?!\w)", " ", unmatched)
+        if matches and len(names[name]) > 1:
+            ambiguous.update((issuer.key, issuer) for issuer in names[name])
+    words = set(unmatched.split()) - _GENERIC_ISSUER_WORDS - _QUESTION_WORDS
+    shorthand = {word for word in words if len(word) >= 2}
+    by_mention: dict[str, list[inputs.Issuer]] = defaultdict(list)
+    for name, issuers in names.items():
+        lead = next((word for word in name.split() if word not in _GENERIC_ISSUER_WORDS), "")
+        for word in shorthand:
+            if lead == word or (len(word) > 2 and lead.startswith(word)):
+                by_mention[word].extend(issuers)
+    ambiguous.update(
+        (issuer.key, issuer) for hits in by_mention.values() if len(hits) > 1 for issuer in hits
+    )
+    if ambiguous:
+        candidates = sorted(
+            ambiguous.values(), key=lambda issuer: (issuer.name.casefold(), issuer.key)
+        )
+        raise http_base.Reply(
+            409,
+            {
+                "error": "ambiguous_issuer",
+                "message": (
+                    "Multiple issuers match that name. Choose the specific issuer to continue."
+                ),
+                "candidates": [{"issuerKey": i.key, "name": i.name} for i in candidates],
+            },
+        )
+
+
 def _preflight_message(
-    deps: Deps, account: Account, session_id: str, pre: tuple[int, str, bool, bool]
+    deps: Deps,
+    account: Account,
+    session_id: str,
+    pre: tuple[_MessageBody, bool, Literal["enabled", "disabled"] | None],
 ) -> tuple[Session, tuple[str, ...], str]:
-    rev, text, label_rise, ack_warn = pre
+    body, private_pick, web = pre
     with deps.store.read() as db:
         found = _access(db, account, session_id, "write")
+        if replay := _send_replay(db, session_id, body):
+            raise replay
         try:
-            _check_message(db, found, rev)
+            _check_message(db, found, body.rev)
         except chat.RevConflict:
             raise _conflict_reply(db, deps, account, found.id, deps.clock()) from None
         except (chat.Closed, chat.Running) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
-        prompt = _attach_prompt(db, found.id, text)
-        if label_rise and found.label == "public":
+        if web is not None:
+            _check_web_send(db, deps, found, body, private_pick=private_pick)
+        if web == "disabled":
+            raise http_base.Reply(
+                409,
+                {
+                    "error": "web_search_unavailable",
+                    "reason": "web_search_disabled",
+                    "message": "Web search is not enabled in this workbench.",
+                    "allowInternalOnly": body.cos_enabled,
+                },
+            )
+        if body.cos_enabled:
+            if not (body.topic_ids or any(body.binding) or chat.pins(db, found.id)):
+                _check_ambiguous_issuer(deps, account, body.text)
+        else:
+            _check_clean_request(db, found.id, body)
+        prompt = _attach_prompt(db, found.id, body.text)
+        if private_pick and not body.accept_private and found.label == "public":
             raise _error("label_would_rise")
         if found.label != "public":
             return found, (), prompt
-        return found, _scan_private_warning(db, deps, account.id, text, ack_warn), prompt
+        return found, _scan_private_warning(db, deps, account.id, body.text, body.ack_warn), prompt
 
 
 def _with_unlinked_issuers(text: str, issuers: Sequence[str], pins: Sequence[chat.Pin]) -> str:
@@ -1101,29 +1781,27 @@ def _post_session_messages(
     handler: http_base.Handler, deps: Deps, account: Account, session_id: str, raw: bytes | None
 ) -> http_base.Reply:
     with deps.store.read() as db:
-        _access(db, account, session_id, "write")
-    body = _parse_message_body(raw)
+        found = _access(db, account, session_id, "write")
+        body = _parse_message_body(raw)
+        if replay := _send_replay(db, session_id, body):
+            return replay
+        web = _web_status(deps) if body.web_enabled else None
+        if body.cos_enabled and body.topic_ids:
+            _check_topic_grants(db, deps, found, body.topic_ids)
     issuers, ps, pp = resolve_topic_picks(
-        deps.tools, account, deps.desk, deps.signal_root, body.topic_ids
+        deps.tools, account, deps.desk, deps.signal_root, body.topic_ids if body.cos_enabled else ()
     )
-    rise = (pp or any(p.label != "public" for p in ps)) and not body.accept_private
-    pre = (body.rev, body.text, rise, body.ack_warn)
+    pre = (body, pp or any(p.label != "public" for p in ps), web)
     found, flags, prompt = _preflight_message(deps, account, session_id, pre)
     seat_tokens = _check_seat(deps, account.id, found.model)
     account = _live_account(handler, deps, account)
     prompt_text = _with_unlinked_issuers(prompt, issuers, ps)
     args = (prompt_text, ps, pp, seat_tokens, flags)
-    result, new_rev, last_seq = _reserve_message(deps, account, session_id, args, body)
+    reply, message_id = _reserve_message(deps, account, session_id, args, body)
     deps.waiters.bump(session_id)
-    if isinstance(result, Refused):
-        if result.status == 413:
-            raise _error("will_not_fit")
-        return http_base.Reply(
-            402, {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
-        )
-    deps.runner.start(session_id, result.answer.id)
-    out = {"rev": new_rev, "messageId": result.answer.id, "lastSeq": last_seq}
-    return http_base.Reply(202, out)
+    if message_id is not None:
+        deps.runner.start(session_id, message_id)
+    return reply
 
 
 def _parse_query(query: str) -> dict[str, list[str]]:
@@ -1145,28 +1823,35 @@ def _parse_query_int(params: dict[str, list[str]], key: str, ceiling: int) -> in
     return value
 
 
-def _read_events(deps: Deps, session_id: str, after: int) -> chat.Batch:
+def _read_events(deps: Deps, account: Account, session_id: str, after: int) -> http_base.Reply:
     with deps.store.read() as db:
-        return chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
-
-
-def _events_reply(batch: chat.Batch) -> http_base.Reply:
-    return http_base.Reply(
-        200,
-        {
+        _access(db, account, session_id, "write")
+        entitled = _result_entitlements(db, deps, account.id, session_id=session_id)
+        view = event_serializer.session_entitlement_view(
+            db, session_id, entitled_issuers=entitled, include_results=False
+        )
+        batch = chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
+        payload = {
             "events": [
-                {
-                    "seq": event.seq,
-                    "messageId": event.message_id,
-                    "kind": event.kind,
-                    "body": event.body,
-                }
+                event_serializer.project_event(
+                    db,
+                    event,
+                    entitled_issuers=entitled,
+                    replayed=after == 0,
+                    withheld_message_ids=view.withheld_message_ids,
+                )
                 for event in batch.events
             ],
             "lastSeq": batch.last_seq,
             "more": batch.more,
-        },
-    )
+        }
+        if view.has_withholding:
+            payload.update(
+                refreshRequired=True,
+                withheldResultIds=list(view.withheld_result_ids),
+                withheldMessageIds=sorted(view.withheld_message_ids),
+            )
+        return http_base.Reply(200, payload)
 
 
 def _live_account(handler: http_base.Handler, deps: Deps, account: Account) -> Account:
@@ -1201,18 +1886,20 @@ def _get_session_events(
     after = _parse_query_int(params, "after", _MAX_EVENT_AFTER)
     wait = _parse_query_int(params, "wait", _MAX_EVENT_WAIT_S)
     seen = deps.waiters.generation(session_id)
-    batch = _read_events(deps, session_id, after)
-    if batch.events or wait == 0 or not deps.waiters.enter(account.id):
-        return _events_reply(batch)
+    reply = _read_events(deps, account, session_id, after)
+    if (
+        reply.body["events"]
+        or reply.body.get("refreshRequired")
+        or wait == 0
+        or not deps.waiters.enter(account.id)
+    ):
+        return reply
     try:
         deps.waiters.wait(session_id, seen, wait)
     finally:
         deps.waiters.leave(account.id)
     fresh = _live_account(handler, deps, account)
-    with deps.store.read() as db:
-        _access(db, fresh, session_id, "write")
-        batch = chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
-    return _events_reply(batch)
+    return _read_events(deps, fresh, session_id, after)
 
 
 def _get_tool_events(
@@ -1220,6 +1907,12 @@ def _get_tool_events(
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
+        view = event_serializer.session_entitlement_view(
+            db,
+            session_id,
+            entitled_issuers=_result_entitlements(db, deps, account.id, session_id=session_id),
+            include_results=False,
+        )
         params = _parse_query(url.query)
         if set(params) - {"after", "limit"}:
             raise _error("invalid_request")
@@ -1242,7 +1935,11 @@ def _get_tool_events(
     return http_base.Reply(
         200,
         {
-            "toolEvents": _tool_event_items(page),
+            "toolEvents": [
+                item
+                for item in _tool_event_items(page)
+                if item["messageId"] not in view.withheld_message_ids
+            ],
             "lastId": int(page[-1]["id"]) if page else after,
             "more": len(rows) > limit,
         },
@@ -1440,9 +2137,13 @@ def _post_session_stop(
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
-    if raw:
-        _parse_json_object(raw)
-    return http_base.Reply(200, {"stopped": deps.runner.stop(session_id)})
+    body = _parse_strict_json(raw, frozenset({"messageId"})) if raw else {}
+    if "messageId" not in body:
+        return http_base.Reply(200, {"stopped": deps.runner.stop(session_id)})
+    message_id = body["messageId"]
+    if not isinstance(message_id, int) or isinstance(message_id, bool) or message_id <= 0:
+        raise _error("invalid_request")
+    return http_base.Reply(200, {"stopped": deps.runner.stop(session_id, message_id=message_id)})
 
 
 def _get_picker(url: SplitResult, deps: Deps, account: Account) -> http_base.Reply:

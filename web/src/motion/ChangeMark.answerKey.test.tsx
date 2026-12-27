@@ -25,7 +25,12 @@ function Host(props: MarkProps) {
   return (
     <div className="relative">
       <span>42</span>
-      <ChangeMark signal={props.signal} appear={props.appear} variant={props.variant} />
+      <ChangeMark
+        signal={props.signal}
+        appear={props.appear}
+        variant={props.variant}
+        className={props.className}
+      />
     </div>
   );
 }

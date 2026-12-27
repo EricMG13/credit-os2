@@ -145,7 +145,7 @@ describe("WorkflowCards (2-7e)", () => {
     expect(onAction.mock.calls.map(([a]) => (a as { kind: string }).kind)).toEqual(kinds);
     expect(onAction).toHaveBeenLastCalledWith({ kind: "vf", chainId: CID, values: VFV });
     rerender(<WorkflowCards evidence={GEV} onAction={onAction} />);
-    expect(screen.getByText(/terms_version.*not_recorded_in_run/)).toBeVisible();
+    expect(screen.getByText("Terms version is not recorded in this run.")).toBeVisible();
     click("Proceed with gap");
     expect(btn("Draft a new run")).toBeEnabled();
   });
@@ -227,7 +227,14 @@ describe("WorkflowCards (2-7e)", () => {
     expect(await reg("Chain")).toBeVisible();
     expect(sess).toHaveBeenCalledTimes(2);
     expect(bodies).toHaveLength(3);
-    expect(bodies[2]).toEqual({ rev: 1, text: msg, acknowledgePrivateWarning: true });
+    expect(bodies[2]).toEqual({
+      rev: 1,
+      text: msg,
+      acknowledgePrivateWarning: true,
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+    });
+    const [, initial, confirmed] = bodies as { operationId: string }[];
+    expect(confirmed?.operationId).not.toBe(initial?.operationId);
   });
 
   it("PM-6 & grammar: locks non-warning actions and renders singular 1 figure copy", () => {

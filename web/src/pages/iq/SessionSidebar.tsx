@@ -1,5 +1,5 @@
 import { Edit03, LayoutLeft, MessageSquare01, Plus, SearchLg } from "@untitledui/icons";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, RefObject, SyntheticEvent } from "react";
 import { useResource } from "../connected/useResource";
 import {
@@ -8,6 +8,7 @@ import {
   type SessionTranscriptReply,
   type SessionSummary,
 } from "./api";
+import { redactSidebarSessions } from "./eventReducer";
 
 const DAYS = ["Today", "Yesterday", "Previous 7 days", "Older"] as const;
 const OPEN = "flex w-[260px] shrink-0 flex-col gap-3 border-r border-border-subtle p-3";
@@ -160,7 +161,7 @@ function TitleEditor({ id, title, onRename, inline, revealRename, searchInputRef
       className={
         revealRename
           ? `absolute end-0 top-0 grid size-9 place-items-center rounded-md text-text-small-strong opacity-0 hover:bg-surface-subtle group-hover:opacity-100 group-focus-within:opacity-100 motion-safe:transition-opacity pointer-coarse:opacity-100 ${NOTE_FOCUS}`
-          : "cs-util-btn"
+          : "cs-util-btn max-w-full"
       }
       aria-label={inline ? "Rename chat" : undefined}
       title="Rename chat"
@@ -190,6 +191,8 @@ type SessionSidebarProps = {
   onNavigate: (path: string) => void;
   onRenamed: Rename;
   refreshKey?: number;
+  entitlementKey?: number;
+  withheldSessionIds?: ReadonlySet<string>;
   notes?: readonly SidebarNote[];
   onSelectNote?: (noteId: number) => void;
   activeNoteId?: number | null;
@@ -281,17 +284,20 @@ function SidebarNotes({
 }
 
 export function SessionSidebar(p: SessionSidebarProps) {
-  const { activeId, refreshKey, session, onNavigate } = p;
+  const { activeId, refreshKey, entitlementKey, session, onNavigate } = p;
   const [search, setSearch] = useState("");
   const localSearchRef = useRef<HTMLInputElement>(null);
   const searchInputRef = p.workspaceSearchRef ?? localSearchRef;
-  const { value, error, retry } = useResource(listSessions, { keepPreviousValue: true });
-  const last = useRef({ activeId, refreshKey });
-  useEffect(() => {
-    if (last.current.activeId === activeId && last.current.refreshKey === refreshKey) return;
-    last.current = { activeId, refreshKey };
-    retry();
-  }, [activeId, refreshKey, retry]);
+  const load = useCallback(
+    async () => ({
+      ...(await listSessions()),
+      activeId,
+      refreshKey,
+      entitlementKey,
+    }),
+    [activeId, refreshKey, entitlementKey],
+  );
+  const { value, error, retry } = useResource(load, { keepPreviousValue: true });
   useEffect(() => {
     if (error) console.warn("Failed to load IQ sessions", error);
   }, [error]);
@@ -311,9 +317,21 @@ export function SessionSidebar(p: SessionSidebarProps) {
     new Date(today.getFullYear(), today.getMonth(), today.getDate() - days).getTime(),
   );
   const groups = new Map(DAYS.map((day) => [day, [] as (SessionSummary & { title: string })[]]));
-  for (const row of value?.sessions ?? []) {
-    const activeTitle = session && row.id === session.id ? session.title : null;
-    const title = activeTitle ?? row.title ?? row.preview ?? "Untitled chat";
+  const withheldIds = new Set(p.withheldSessionIds);
+  if (
+    activeId &&
+    entitlementKey &&
+    (value?.activeId !== activeId || value.entitlementKey !== entitlementKey)
+  )
+    withheldIds.add(activeId);
+  const sessions = redactSidebarSessions(value?.sessions ?? [], withheldIds);
+  const activeTitle =
+    activeId && p.withheldSessionIds?.has(activeId) && session?.titleSource !== "user"
+      ? null
+      : session?.title;
+  for (const row of sessions) {
+    const title =
+      (row.id === session?.id ? activeTitle : null) ?? row.title ?? row.preview ?? "Untitled chat";
     if (![title, row.preview ?? ""].some((text) => text.toLowerCase().includes(query))) continue;
     const at = Date.parse(row.updatedAt ?? row.createdAt);
     const day = DAYS[cutoffs.findIndex((cutoff) => at >= cutoff)] ?? "Older";
@@ -323,10 +341,10 @@ export function SessionSidebar(p: SessionSidebarProps) {
   const pinned = p.workspace && p.notes?.find((note) => note.id === session?.ideaId);
   const notes = pinned ? p.notes?.filter((note) => note.id !== pinned.id) : p.notes;
   if (p.compact) {
-    const active = value?.sessions.find(({ id }) => id === activeId);
-    const title = session?.title ?? active?.title ?? active?.preview ?? "Current research";
+    const active = sessions.find(({ id }) => id === activeId);
+    const title = activeTitle ?? active?.title ?? active?.preview ?? "Current research";
     const target =
-      "relative flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-surface-subtle " +
+      "relative flex size-10 shrink-0 items-center justify-center rounded-md hover:bg-surface-subtle " +
       "before:pointer-events-none before:absolute before:start-full before:z-30 before:ms-1 " +
       "before:hidden before:w-max before:max-w-48 before:rounded before:bg-surface-inverse before:px-2 " +
       "before:py-1 before:text-caption before:text-white before:content-[attr(aria-label)] " +
@@ -347,13 +365,20 @@ export function SessionSidebar(p: SessionSidebarProps) {
         >
           <LayoutLeft aria-hidden="true" className="size-4" />
         </button>
-        <a href="/iq" className={target} aria-label="New research" onClick={openChat}>
+        <a
+          href="/iq"
+          className={target}
+          aria-label="New research"
+          title="New research"
+          onClick={openChat}
+        >
           <Plus aria-hidden="true" className="size-4" />
         </a>
         <button
           type="button"
           className={target}
           aria-label="Search research"
+          title="Search research"
           aria-keyshortcuts="Control+K Meta+K /"
           onClick={p.onSearch}
         >
@@ -364,6 +389,7 @@ export function SessionSidebar(p: SessionSidebarProps) {
             href={`/iq/s/${encodeURIComponent(activeId)}`}
             aria-current="page"
             aria-label={title}
+            title={title}
             className={`${target} ${ACTIVE_ROW}`}
             onClick={openChat}
           >
@@ -432,36 +458,45 @@ export function SessionSidebar(p: SessionSidebarProps) {
           <section key={day}>
             <h2 className="px-2 text-caption font-semibold text-text-small-strong">{day}</h2>
             <ul>
-              {items.map(({ id, title, label }) => (
-                <li
-                  key={id}
-                  className={`flex flex-wrap items-center gap-1.5 ${p.workspace ? "group relative" : ""}`}
-                >
-                  <div
-                    className={
-                      p.workspace
-                        ? "flex min-w-0 flex-1 items-center gap-1.5 group-hover:pe-10 group-focus-within:pe-10 pointer-coarse:pe-10"
-                        : "contents"
-                    }
+              {items.map(({ id, title, label, withheld }) => {
+                const canRename =
+                  !withheld && !withheldIds.has(id) && !(id === session?.id && session.withheld);
+                return (
+                  <li
+                    key={id}
+                    className={`flex flex-wrap items-center gap-1.5 ${p.workspace ? "group relative" : ""}`}
                   >
-                    <a
-                      href={`/iq/s/${encodeURIComponent(id)}`}
-                      aria-current={id === activeId ? "page" : undefined}
-                      className={`min-w-0 flex-1 truncate rounded-lg p-2 text-small ${ACTIVE_ROW}`}
-                      onClick={openChat}
+                    <div
+                      className={
+                        p.workspace
+                          ? `flex min-w-0 flex-1 items-center gap-1.5${canRename ? " pe-10" : ""}`
+                          : "contents"
+                      }
                     >
-                      {title}
-                    </a>
-                    {label === "private" && <span className="shrink-0 text-caption">Private</span>}
-                  </div>
-                  <SessionTitle
-                    {...{ id, title, searchInputRef }}
-                    inline
-                    revealRename={p.workspace}
-                    onRename={renamed}
-                  />
-                </li>
-              ))}
+                      <a
+                        href={`/iq/s/${encodeURIComponent(id)}`}
+                        title={title}
+                        aria-current={id === activeId ? "page" : undefined}
+                        className={`min-w-0 flex-1 truncate rounded-lg p-2 text-small ${ACTIVE_ROW}`}
+                        onClick={openChat}
+                      >
+                        {title}
+                      </a>
+                      {label === "private" && (
+                        <span className="shrink-0 text-caption">Private</span>
+                      )}
+                    </div>
+                    {canRename && (
+                      <SessionTitle
+                        {...{ id, title, searchInputRef }}
+                        inline
+                        revealRename={p.workspace}
+                        onRename={renamed}
+                      />
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ))}

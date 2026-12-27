@@ -231,10 +231,41 @@ def _write_queue_change(
     return None
 
 
+def _edit_queue(
+    handler: http_base.Handler, deps: Deps, account: Account, sid: str, qid: int
+) -> http_base.Reply:
+    body = _read_json(handler)
+    raw = body.get("text")
+    text = iq._text(raw, iq_chat.MAX_TEXT)
+    if (
+        body.keys() != {"text"}
+        or text is None
+        or (isinstance(raw, str) and len(raw) > iq_chat.MAX_TEXT)
+    ):
+        raise _error("invalid_request")
+    with deps.locks.hold(sid), deps.chats.write() as db:
+        _queue_session(db, account, sid)
+        try:
+            item = queue.update_body(db, (sid, account.id, qid), text, now=deps.clock())
+        except queue.InvalidItem:
+            raise _error("invalid_request") from None
+        if item is None:
+            found = db.execute(
+                "SELECT 1 FROM queued_messages WHERE session_id = ? AND owner_id = ? AND id = ?",
+                (sid, account.id, qid),
+            ).fetchone()
+            raise _error("revision_conflict" if found else "not_found")
+        payload = queue.list_payload(db, sid)
+    deps.chat_deps.waiters.bump(sid)
+    return http_base.Reply(200, {"item": item.payload(), "queued": payload})
+
+
 def _mutate_queue(
     handler: http_base.Handler, deps: Deps, account: Account, sid: str, leaf: str | None
 ) -> http_base.Reply:
-    method = "POST" if leaf == "resume" else "DELETE" if leaf else "GET, POST"
+    if handler.command == "PATCH" and leaf is not None and leaf != "resume":
+        return _edit_queue(handler, deps, account, sid, _positive_id(leaf))
+    method = "POST" if leaf == "resume" else "GET, PATCH, DELETE" if leaf else "GET, POST"
     if handler.command not in method.split(", "):
         raise _method_not_allowed(method)
     item = _queue_item(handler) if leaf is None else None

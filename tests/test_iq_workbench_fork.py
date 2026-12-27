@@ -372,8 +372,9 @@ def test_pending_and_failed_forks_are_hidden_across_route_families(enabled_case:
     audit = _j(case, f"POST {ready}/read", {"reason": "Desk review"}, who="admin2")
     assert set(audit) == {"id", "label", "state", "rev", "lastSeq", "messages", "files", "budget"}
     plan = {"skills": ["earnings-refresh"], "topics": ["id:xp"], "mode": "auto"}
+    evidence = _j(case, f"POST {ready}/evidence-check", {"issuerKey": "id:xp"})
+    plan["readinessReceiptId"] = evidence["readinessReceiptId"]
     _j(case, f"POST {ready}/chains/plan", plan)
-    _j(case, f"POST {ready}/evidence-check", {"issuerKey": "id:xp"})
     assert _j(case, f"POST {ready}/stop", {}) == {"stopped": False}
     rev = _j(case, f"GET {ready}")["rev"]
     headers = _std_headers({"X-IQ-Rev": str(rev)})

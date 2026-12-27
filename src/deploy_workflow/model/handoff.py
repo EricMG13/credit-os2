@@ -154,7 +154,13 @@ from deploy_workflow.research.weblookup import (
 )
 from deploy_workflow.research.websearch import WebSearchClient, format_search_frame
 from deploy_workflow.run_events import ModuleNotAccepted, append_event, listed_reason, reason_field
-from deploy_workflow.rv_run_text import Omission, omitted_cells, shown
+from deploy_workflow.rv_run_text import (
+    DESK_FIELD_REFERENCE,
+    UNVERIFIED_DESK_HEADERS,
+    Omission,
+    omitted_cells,
+    shown,
+)
 from deploy_workflow.workflow import _put
 
 log = logging.getLogger(__name__)
@@ -646,17 +652,20 @@ def _is_workbook(raw: bytes) -> bool:
         return False
 
 
-def _cell_label(span: Span) -> str:
+def _cell_label(span: Span, *, strict_iq: bool = False) -> str:
     """One stored cell as the model reads it, tagged `` hidden`` when it lies in a hidden sheet,
     row or column."""
-    return _cell_value(span) + (" hidden" if span.hidden else "")
+    return _cell_value(span, strict_iq=strict_iq) + (" hidden" if span.hidden else "")
 
 
-def _cell_value(span: Span) -> str:
+def _cell_value(span: Span, *, strict_iq: bool = False) -> str:
     """One stored cell's value: numbers as their exact stored lexeme, text quoted, a formula
     with its stored cache (``[absent]``, never zero) and a non-General number format."""
     address = span.locator.partition("!")[2]
     if span.formula is not None:
+        if strict_iq:
+            cache = "[cached value unavailable]" if span.cached_value is None else span.cached_value
+            return f"{address} cache={cache}"
         formula = span.text.partition("\n")[0].removeprefix("Formula: ")
         cache = "[absent]" if span.cached_value is None else span.cached_value
         return f"{address}='={formula}' cache={cache}"
@@ -760,14 +769,17 @@ def _comment_lines(
     return lines
 
 
-def _workbook_pages(raw: bytes) -> list[str]:
+def _workbook_pages(raw: bytes, *, strict_iq: bool = False) -> list[str]:
     """One page per sheet from the preparation reader's stored cells: exact lexemes, no
     recalculation, and work bounded by the cells actually stored, not the sheet's dimension."""
     budget = WorkbookBudget()
     extraction = xlsx_content(raw, budget)
     sheets = [item.locator for item in extraction.coverage]
-    omissions = omitted_cells(extraction.coverage, extraction.spans)
+    omissions = omitted_cells(extraction.coverage, extraction.spans, strict_iq=strict_iq)
+    if any(omission.line == UNVERIFIED_DESK_HEADERS for omission in omissions.values()):
+        return [UNVERIFIED_DESK_HEADERS]
     rows: dict[str, dict[str, list[str]]] = {sheet: {} for sheet in sheets}
+    has_formula = False
     for span in extraction.spans:
         sheet, _, address = span.locator.partition("!")
         if sheet not in rows or not shown(span):
@@ -775,7 +787,8 @@ def _workbook_pages(raw: bytes) -> list[str]:
         if sheet in omissions and omissions[sheet].leaves_out(address):
             continue
         row = address.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
-        rows[sheet].setdefault(row, []).append(_cell_label(span))
+        has_formula |= span.formula is not None
+        rows[sheet].setdefault(row, []).append(_cell_label(span, strict_iq=strict_iq))
     notes = "\n".join(extraction.limitations)
     pages = [
         f"Sheet {unquote(sheet.removeprefix('sheet:'))}\n{notes}\n"
@@ -783,8 +796,17 @@ def _workbook_pages(raw: bytes) -> list[str]:
         + "\n".join(" | ".join(cells) for cells in rows[sheet].values())
         for sheet in sheets
     ]
+    if strict_iq and has_formula:
+        pages[0] = (
+            "Note: spreadsheet formula cells show stored cached values only; "
+            "formulas are not recalculated.\n" + pages[0]
+        )
     comments = _comment_lines(raw, extraction.spans, budget, omissions)
-    return [*pages, "Cell comments\n" + "\n".join(comments)] if comments else pages
+    if comments:
+        pages.append("Cell comments\n" + "\n".join(comments))
+    if strict_iq and omissions:
+        return [DESK_FIELD_REFERENCE.sub("[desk field withheld]", page) for page in pages]
+    return pages
 
 
 # The page text of sources already read in this process, by the sha256 of their bytes and whether

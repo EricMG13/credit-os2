@@ -98,6 +98,8 @@ def test_cr1_01_reverse_mixed_issuer_requires_private_consent(cr1_case: Any) -> 
     r_msg = _j(c, f"POST /sessions/{sa}/messages", msg_req, 409)
     assert r_msg["error"] == "label_would_rise"
     chain_req = {"skills": ["earnings-refresh"], "topics": ["id:secret42"], "mode": "auto"}
+    ev = _j(c, f"POST /sessions/{sa}/evidence-check", {"issuerKey": "id:secret42"})
+    chain_req["readinessReceiptId"] = ev["readinessReceiptId"]
     r_ch = _j(c, f"POST /sessions/{sa}/chains", chain_req, 409)
     assert r_ch["error"] == "label_would_rise"
     _j(c, f"POST /sessions/{sa}/messages", msg_req | {"acceptPrivate": True}, 202)

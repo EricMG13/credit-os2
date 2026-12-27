@@ -37,7 +37,12 @@ const openMenu = async (b: HTMLElement, v: string, name?: string) => {
 };
 const waitSent = (s: H.IqMsgBody[], b: H.IqMsgBody[]) =>
   waitFor(() => {
-    expect(s).toEqual(b);
+    expect(s).toEqual(
+      b.map((body) => ({
+        ...body,
+        operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+      })),
+    );
   });
 type MenuFn = (u: string) => Promise<Response>;
 async function openChat(onMenu: MenuFn, sent: H.IqMsgBody[], s = H.makeSession()) {

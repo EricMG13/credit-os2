@@ -543,13 +543,13 @@ async function verifyPublished(page, { endpoint, pubNoteId }) {
 }
 
 async function verifyEntitlement(other, { endpoint, pubNoteId, privateNoteId }) {
-  // Use the other context's cookies without logging the expected 403 to the page console.
+  // Use the other context's cookies without logging the expected 404 to the page console.
   const read = (id) =>
     other.request.get(new URL(`${notesPath}/${id}`, endpoint).href, { maxRedirects: 0 });
   assert.equal((await read(pubNoteId)).status(), 200);
   const denied = await read(privateNoteId);
-  assert.equal(denied.status(), 403);
-  assert.deepEqual(await denied.json(), { error: "forbidden" });
+  assert.equal(denied.status(), 404);
+  assert.deepEqual(await denied.json(), { error: "not_found" });
 }
 
 async function verifyEvidence(page) {

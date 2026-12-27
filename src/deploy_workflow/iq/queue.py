@@ -33,6 +33,7 @@ class QueuedItem(NamedTuple):
     topic_ids: tuple[str, ...]
     accept_private: bool
     created_at: str
+    updated_at: str
     binding: SelectionBinding = SelectionBinding()
 
     def payload(self) -> dict[str, object]:
@@ -51,23 +52,38 @@ def available(db: sqlite3.Connection) -> bool:
 
 
 def _item(row: sqlite3.Row) -> QueuedItem:
-    binding = SelectionBinding(*json.loads(row[6])) if row[6] else SelectionBinding()
+    binding = SelectionBinding(*json.loads(row[7])) if row[7] else SelectionBinding()
     return QueuedItem(
-        row[0], row[1], row[2], tuple(json.loads(row[3])), bool(row[4]), row[5], binding
+        row[0], row[1], row[2], tuple(json.loads(row[3])), bool(row[4]), row[5], row[6], binding
     )
+
+
+def _validate_body(body: object) -> str:
+    if (
+        not isinstance(body, str)
+        or not 1 <= len(body) <= 32_000
+        or not body.strip()
+        or "\0" in body
+    ):
+        raise InvalidItem("Invalid queued message.")
+    try:
+        body.encode("utf-8")
+    except UnicodeEncodeError:
+        raise InvalidItem("Invalid queued message.") from None
+    return body
 
 
 def enqueue(
     db: sqlite3.Connection, sid: str, owner_id: int, item: NewItem, *, now: datetime
 ) -> QueuedItem:
     body, topics, accept, binding = item
-    if not isinstance(body, str) or not isinstance(topics, tuple) or not isinstance(accept, bool):
+    _validate_body(body)
+    if not isinstance(topics, tuple) or not isinstance(accept, bool):
         raise InvalidItem("Invalid queued message.")
-    bad_topic = any(not isinstance(t, str) or not t.strip() or "\0" in t for t in topics)
-    if not 1 <= len(body) <= 32_000 or not body.strip() or "\0" in body or bad_topic:
+    if any(not isinstance(t, str) or not t.strip() or "\0" in t for t in topics):
         raise InvalidItem("Invalid queued message.")
     try:
-        for value in (body, *topics):
+        for value in topics:
             value.encode("utf-8")
     except UnicodeEncodeError:
         raise InvalidItem("Invalid queued message.") from None
@@ -80,7 +96,8 @@ def enqueue(
                 created_at, updated_at, binding)
            SELECT ?, ?, COALESCE(MAX(position), 0) + 1, ?, ?, ?, 'queued', ?, ?, ?
            FROM queued_messages WHERE session_id = ?
-           RETURNING id, position, body, topic_ids, accept_private, created_at, binding""",
+           RETURNING id, position, body, topic_ids, accept_private,
+                     created_at, updated_at, binding""",
         (
             sid,
             owner_id,
@@ -96,11 +113,26 @@ def enqueue(
     return _item(row)
 
 
+def update_body(
+    db: sqlite3.Connection, target: tuple[str, int, int], body: str, *, now: datetime
+) -> QueuedItem | None:
+    sid, owner_id, qid = target
+    text = _validate_body(body)
+    row = db.execute(
+        """UPDATE queued_messages SET body = ?, updated_at = ?
+           WHERE id = ? AND session_id = ? AND owner_id = ? AND state = 'queued'
+           RETURNING id, position, body, topic_ids, accept_private,
+                     created_at, updated_at, binding""",
+        (text, utc_text(now), qid, sid, owner_id),
+    ).fetchone()
+    return _item(row) if row is not None else None
+
+
 def _queued(db: sqlite3.Connection, sid: str, limit: int = -1) -> tuple[QueuedItem, ...]:
     if not has_table(db, "queued_messages"):
         return ()
     rows = db.execute(
-        """SELECT id, position, body, topic_ids, accept_private, created_at, binding
+        """SELECT id, position, body, topic_ids, accept_private, created_at, updated_at, binding
            FROM queued_messages
            WHERE session_id = ? AND state = 'queued' ORDER BY position LIMIT ?""",
         (sid, limit),

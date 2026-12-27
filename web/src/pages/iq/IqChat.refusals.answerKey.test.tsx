@@ -216,7 +216,11 @@ describe("IqChat refusals (1a-2, Q-17, T-8, 1a-10, R-24, D1474)", () => {
     expect(await screen.findByText("Interrupted")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => {
-      expect(sentBody).toEqual({ rev: 5, text: "What is leverage?" });
+      expect(sentBody).toEqual({
+        rev: 5,
+        text: "What is leverage?",
+        operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+      });
     });
   });
 

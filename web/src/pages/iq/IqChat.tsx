@@ -1,4 +1,5 @@
-import { LayoutLeft, XClose } from "@untitledui/icons";
+import { DraftLink } from "../../clean-sheet/CleanShell";
+import { ArrowLeft, ClockRewind, LayoutLeft, XClose } from "@untitledui/icons";
 import {
   Suspense,
   useCallback,
@@ -8,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
 } from "react";
 import { useReducedMotionConfig } from "motion/react";
@@ -18,8 +20,9 @@ import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
 import { request as apiRequest } from "../connected/api";
-import { notesApi } from "../connected/api/notesApi";
+import { notesApi, type NoteOperationReceipt } from "../connected/api/notesApi";
 import { retryableLazy, TabLoadBoundary } from "../connected/retryableLazy";
+import { selectionReturnDestination } from "../connected/selectionReturn";
 import { useWide } from "../signal/parts/useWide";
 import { useResource } from "../connected/useResource";
 import {
@@ -30,6 +33,7 @@ import {
   getSession,
   isRefusedTurn,
   sendMessage,
+  type SentMessage,
   stopAnswer,
   useEvents,
   type TranscriptFailure as Failure,
@@ -39,6 +43,17 @@ import {
   type SessionTranscriptReply as SessionReply,
 } from "./api";
 import type { EventReply, ToolEventReply } from "./api";
+import {
+  applyLiveEvent,
+  applySavedSession,
+  applyWithholdingSignal,
+  EMPTY_RESULTS,
+  hiddenMessageIds,
+  normalizeLegacyMessage,
+  redactCachedSession,
+  UNAVAILABLE,
+  type TypedResultState,
+} from "./eventReducer";
 import * as V2 from "./apiV2";
 import { IqWorkspacePreview } from "./IqWorkspacePreview";
 import { SelectionUnavailable } from "./SelectionUnavailable";
@@ -49,7 +64,6 @@ import {
   createFromSavedView,
   refreshChangedSelection,
   refusedPoll,
-  selectionReturnPath,
   selectionMessage,
   selectionDetails,
   turnBinding,
@@ -63,19 +77,24 @@ import type {
 import { AdminRead } from "./AdminRead";
 import { AttachFile } from "./AttachFile";
 import { BudgetMeter } from "./BudgetMeter";
-import { CommandMenus, type PickedSkill, type PickedTopic } from "./CommandMenus";
+import { CommandMenus, type PickedSkill, type PickedTopic as MenuTopic } from "./CommandMenus";
 import { Composer, type MenuAction } from "./Composer";
 import { EvidenceBreakdownCard, type EvidenceBreakdown } from "./EvidenceBreakdownCard";
 import { InspectorPane } from "./InspectorPane";
-import { cancelQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
+import { cancelQueued, editQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
 import type { ForkRequest } from "./iq1bApi";
 import { MessageList } from "./MessageList";
+import { useBoundNote } from "./modes/useBoundNote";
+import * as KeepQueue from "./modes/keepQueue";
 import type CompareMatrixMode from "./modes/CompareMatrixMode";
-import type { default as NoteEditorMode, Promotion } from "./modes/NoteEditorMode";
+import ModelMode from "./modes/ModelMode";
+import type { default as NoteEditorMode, EditorNote, Promotion } from "./modes/NoteEditorMode";
 import type { ClaimCheck } from "./PrePublishInspector";
 import { QueueTray } from "./QueueTray";
 import { PrivateCard } from "./PrivateCard";
 import { SessionSidebar, SessionTitle } from "./SessionSidebar";
+import { CopyTextButton } from "./StructuredBody";
+import { hasIssuerDimensions, type GrillAnswerBinding } from "./ToolTimeline";
 import type {
   CompareResult,
   InspectorTab,
@@ -85,6 +104,8 @@ import type {
 } from "./workbenchTypes";
 import { WorkflowCards, type WorkflowAction } from "./WorkflowCards";
 import {
+  AMBIGUOUS_ISSUER,
+  CLEAN_MODE_CHOICE,
   IQ_OFF_TITLE,
   OPENING_EMPTY_NOTICE,
   OPENING_SUMMARY_NOTICE,
@@ -92,6 +113,8 @@ import {
   SUMMARISING_NOTICE,
   T8_HEADLINE,
   T8_REMEDY,
+  WEB_LOCK_MESSAGES,
+  WEB_UNAVAILABLE,
   continuedSessionId,
   immediateNotice,
   iqOffReason,
@@ -99,6 +122,8 @@ import {
   isPageMissingFailure,
   openingKindFromNotice,
   stoppedNotice,
+  webRefusal,
+  workflowRefusal,
   type Notice,
   type OpeningKind,
 } from "./refusals";
@@ -118,25 +143,22 @@ const NOTE_MODES = [
 ] as const;
 const ASK_PANEL = "flex min-h-0 min-w-0 flex-1";
 const PANE_CONTROL = "cs-util-btn min-h-8 text-text-small-strong";
+const HISTORY_PILL =
+  "inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-subtle px-2 py-1 text-small text-text-small-strong";
 const WORK_OBJECTS = [
   ["context", "Note", "aria-pressed:bg-pastel-violet-fill"],
   ["sources", "Evidence", "aria-pressed:bg-pastel-teal-fill"],
   ["activity", "Tasks", "aria-pressed:bg-pastel-amber-fill"],
 ] as const;
 const NOTES_URL = "/connected/iq/notes?optional=1";
-const WEB_LOCK_MESSAGES = new Map([
-  ["private_session", "Web search is locked in private chats"],
-  ["mnpi_marker_hit", "An attachment was flagged as confidential"],
-  ["file_scan_partial_ocr", "An attachment could only be scanned in part"],
-  ["file_scan_unreadable", "An attachment could not be scanned"],
-  ["attachment_scan_not_recorded", "No scan is recorded for an attachment"],
-  ["policy_unreadable", "Could not check web search permissions"],
-]);
-
+const TRANSCRIPT_BOTTOM_TOLERANCE = 4;
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type CreatedSession = Awaited<ReturnType<typeof createSession>>;
-type SearchOptions = { cosEnabled: boolean; webEnabled: boolean };
-type ResearchNote = Awaited<ReturnType<typeof notesApi.get>> & {
+type SearchOptions = { cosEnabled: boolean; webEnabled?: boolean; retainHistory?: boolean };
+type UnsentTurn = { text: string; picks: MessageRetryPayload; clearComposer: boolean };
+type SourceRefusal = { text: string; retry?: UnsentTurn; candidates?: Failure["candidates"] };
+type ResearchNote = EditorNote & {
+  issuer_id?: string | null;
   claims?: readonly ClaimCheck[];
   hasUncheckedProse?: boolean;
   mnpiBlocked?: boolean;
@@ -144,20 +166,36 @@ type ResearchNote = Awaited<ReturnType<typeof notesApi.get>> & {
 };
 type NotesList = Awaited<ReturnType<typeof notesApi.list>>;
 type NotesListReply = { available?: boolean; notes?: NotesList["notes"] };
-type PendingPrivate = {
+type PendingPrivate = UnsentTurn & {
   sessionId: string;
   rev: number;
-  text: string;
-  picks: MessageRetryPayload;
-  clearComposer: boolean;
   created: boolean;
   search: SearchOptions;
   warn?: { matchedCount: number; scanIncomplete: boolean };
 };
-type InspectorChoice = { basis: InspectorTab | null; tab: InspectorTab | null; focus?: boolean };
-type BoundEv = { topicsKey: string; reply: V2.EvidenceReply };
+type InspectorChoice = {
+  basis: InspectorTab | null;
+  tab: InspectorTab | null;
+  attention?: string | object | null;
+  focus?: boolean;
+};
+type PickedTopic = MenuTopic & { memberKeys?: readonly string[] };
+type ReadinessTopic = Omit<PickedTopic, "name"> & { name?: string };
+const READINESS_DIMENSION_KEYS = [
+  "termsVersion",
+  "instrument",
+  "period",
+  "event",
+  "eventDate",
+] as const;
+type ReadinessDimensions = Pick<V2.ChainReq, (typeof READINESS_DIMENSION_KEYS)[number]>;
+type BoundEv = NonNullable<Awaited<ReturnType<typeof checkTopicEvidence>>>;
 type PlanContext = { skillsKey: string; rerunPrompt?: string };
-type BoundPlan = { topicsKey: string | null; reply: V2.ChainPlanReply } & PlanContext;
+type BoundPlan = {
+  topicsKey: string | null;
+  reply: V2.ChainPlanReply;
+  request: V2.ChainReq;
+} & PlanContext;
 const UNPRINTABLE_NON_NEWLINE = /(?!\n)[\p{Cc}\p{Cf}\p{Cs}]/u;
 const PURPOSE_BY_SKILL = new Map([
   ["earnings-refresh", "earnings_update"],
@@ -175,8 +213,14 @@ function sendPicks({ topicIds, skillIds, skillTopicId }: MessageRetryPayload) {
   const t = skillIds?.length && skillTopicId ? [skillTopicId] : topicIds;
   return { topicIds: t?.length ? t : undefined, skillIds: skillIds?.length ? skillIds : undefined };
 }
-function chainPrompt(cache: Map<string, string>, sid: string, cid: string, prompt?: string) {
-  const key = `iq-step-prompt:${sid}:${cid}`;
+function chainPrompt(
+  cache: Map<string, string>,
+  sid: string,
+  cid: string,
+  prompt?: string,
+  field = "step-prompt",
+) {
+  const key = `iq-${field}:${sid}:${cid}`;
   try {
     if (prompt === undefined) return (cache.get(key) ?? sessionStorage.getItem(key)) || undefined;
     cache.set(key, prompt);
@@ -187,17 +231,40 @@ function chainPrompt(cache: Map<string, string>, sid: string, cid: string, promp
   }
   return undefined;
 }
+type ContinuationConfirmation = {
+  viewFirst?: Record<string, string>;
+  viewFirstTarget?: Pick<V2.ViewFirstRequired, "chainId" | "stepIdx" | "rev" | "topicKey">;
+  confirmStepIdx?: number;
+  accept?: boolean;
+  acknowledge?: boolean;
+};
+type SendAttempt = { key: string; id: string };
+function newSendOperationId() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+const unconfirmedSend = (error: unknown) =>
+  isFailure(error) && (error.status === 0 || error.status >= 500 || error.status < 300);
 const INIT_WF = {
   chains: null as { id: string; items: readonly V2.ChainReply[] } | null,
   drafts: null as { id: string; items: readonly V2.RunDraftReply[] } | null,
   ev: null as BoundEv | null,
+  termsVersion: "",
+  requests: new Map<string, V2.ChainReq>(),
   plan: null as BoundPlan | null,
   mode: "auto" as V2.ChainMode,
-  vf: null as { chainId: string; missingPoints: readonly V2.ViewFirstPoint[] } | null,
+  vf: null as V2.ViewFirstRequired | null,
   busy: false,
   err: null as string | null,
-  priv: null as WorkflowAction | null,
-  warning: null as (NonNullable<PendingPrivate["warn"]> & { chain: V2.ChainReply }) | null,
+  priv: null as { action: WorkflowAction; decision: ContinuationConfirmation } | null,
+  warning: null as
+    | (NonNullable<PendingPrivate["warn"]> & {
+        chain: V2.ChainReply;
+        decision: ContinuationConfirmation;
+      })
+    | null,
 };
 type WfState = typeof INIT_WF;
 const upsert = <T extends { id: string }>(
@@ -206,8 +273,11 @@ const upsert = <T extends { id: string }>(
   v: T,
 ) => ({ id, items: p?.id === id ? [...p.items.filter((x) => x.id !== v.id), v] : [v] });
 type ReloadRequest = { id: string; nonce: number };
-type SessionLoad = ReloadRequest &
-  ({ ok: true; session: SessionReply } | { ok: false; failure: Failure });
+const workflowEpochReconciled = (state: TypedResultState) =>
+  state.reconciledEpoch === state.entitlementEpoch;
+type SessionLoad = ReloadRequest & { requestEpoch: number } & (
+    { ok: true; session: SessionReply } | { ok: false; failure: Failure }
+  );
 
 const EMPTY_BUDGET: SessionReply["budget"] = {
   percent: null,
@@ -225,6 +295,72 @@ const stripToken = (t: string, a: number, b: number) =>
 
 const selectionKey = (keys: readonly string[]) =>
   [...new Set(keys.filter(Boolean))].sort().join("\0");
+
+const READINESS_ORDER = ["use_run", "use_run_with_gap", "use_files", "draft_run"];
+const NO_READINESS_ISSUERS = "Select an issuer or a group with members to check evidence.";
+const isAggregateTopic = (key: string) => /^(watchlist|sector|industry|market):/u.test(key);
+
+function readinessTopics(
+  topics: readonly ReadinessTopic[],
+  catalog: V2.TopicsReply,
+): readonly ReadinessTopic[] {
+  const groups = [...catalog.watchlists, ...catalog.sectors.items, ...catalog.industries.items];
+  const byKey = new Map<string, ReadinessTopic>(
+    [...topics, ...groups, ...catalog.issuers].map((topic) => [topic.key, topic]),
+  );
+  return topics.flatMap((picked) => {
+    const topic = byKey.get(picked.key) ?? picked;
+    return Array.isArray(topic.memberKeys)
+      ? topic.memberKeys.map((key: string) => byKey.get(key) ?? { key })
+      : [topic];
+  });
+}
+
+async function checkTopicEvidence(
+  sessionId: string,
+  topics: readonly ReadinessTopic[],
+  privateSession: boolean,
+  dimensions: ReadinessDimensions,
+  canProceed: () => boolean,
+  loadCatalog: (refresh: boolean) => Promise<V2.TopicsReply>,
+  reload = false,
+) {
+  const refresh = reload || topics.some(({ key }) => isAggregateTopic(key));
+  const needsAlias = !privateSession && topics.some(({ publicKey }) => publicKey === undefined);
+  const members =
+    refresh || needsAlias ? readinessTopics(topics, await loadCatalog(refresh)) : topics;
+  if (!canProceed() || !members.length || members.some(({ key }) => isAggregateTopic(key)))
+    return null;
+  const unique = [...new Map(members.map((member) => [member.key, member])).values()];
+  const checked = await Promise.all(
+    unique.map(async ({ key, name, publicKey }) => {
+      const issuerKey = privateSession ? key : (publicKey ?? key);
+      const reply = await V2.checkEvidence(sessionId, { issuerKey, ...dimensions });
+      return { key, name, reply };
+    }),
+  );
+  const receipts = Object.fromEntries(
+    checked.flatMap(({ key, reply }) =>
+      reply.readinessReceiptId ? [[key, reply.readinessReceiptId]] : [],
+    ),
+  );
+  const { name: issuerName, reply } = checked.reduce((worst, next) =>
+    READINESS_ORDER.indexOf(next.reply.outcome) > READINESS_ORDER.indexOf(worst.reply.outcome)
+      ? next
+      : worst,
+  );
+  return {
+    sessionId,
+    topicsKey: selectionKey(topics.map(({ key }) => key)),
+    dimensions,
+    issuerName,
+    reply,
+    receipts:
+      unique.length === 1 && !topics.some(({ key }) => isAggregateTopic(key))
+        ? { readinessReceiptId: reply.readinessReceiptId }
+        : { readinessReceiptIds: Object.keys(receipts).length ? receipts : undefined },
+  };
+}
 
 function isDraftTurn(message: TranscriptEntry): message is MessageReply & { draft: true } {
   return !isRefusedTurn(message) && message.draft;
@@ -255,15 +391,149 @@ function sessionFromCreated(created: CreatedSession): SessionReply {
   };
 }
 
+function sessionHasDeskHistory(session: SessionReply | null): boolean {
+  return (
+    session?.deskHistory ?? session?.messages.some((message) => !isRefusedTurn(message)) ?? false
+  );
+}
+
 function initialQuestion() {
   const query = new URLSearchParams(window.location.search);
   return query.get("prompt") ?? "";
 }
 
-function initialNoteId() {
-  const value = new URLSearchParams(window.location.search).get("note");
+function initialNoteId(query: URLSearchParams, resumeDraft: boolean) {
+  const value =
+    query.get("mode") === "note" || resumeDraft ? query.get("noteId") : query.get("note");
   const id = value && /^\d+$/.test(value) ? Number(value) : 0;
   return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function keepAnswer(
+  {
+    sourceSessionId,
+    sourceMessageId,
+    text,
+  }: Pick<KeepQueue.KeepRequest, "sourceSessionId" | "sourceMessageId" | "text">,
+  enabled: boolean,
+  target?: { id: number; rev: number },
+) {
+  const source = { operationId: crypto.randomUUID(), sourceSessionId, sourceMessageId, text };
+  return KeepQueue.enqueueKeep(
+    target
+      ? { ...source, targetNoteId: target.id, expectedRev: target.rev }
+      : { ...source, targetNoteId: null },
+    enabled,
+  );
+}
+
+function KeepNotices({
+  items,
+  enabled,
+  openNoteId,
+}: {
+  items: readonly KeepQueue.KeepItem[];
+  enabled: boolean;
+  openNoteId: number | null;
+}) {
+  const region = useRef<HTMLElement>(null);
+  function dismiss(operationId: string) {
+    region.current?.focus();
+    KeepQueue.dismissItem(operationId);
+  }
+  return (
+    <section
+      ref={region}
+      tabIndex={-1}
+      aria-label="Keep to note"
+      className="max-h-[30dvh] shrink-0 overflow-auto px-4"
+    >
+      {items.map((item) => {
+        const { targetNoteId } = item;
+        return (
+          <div key={item.operationId} className="flex flex-wrap items-center gap-2 py-1 text-small">
+            {item.status === "pending" && <p role="status">Keeping answer…</p>}
+            {item.status === "completed" && (
+              <p role="status">
+                Answer kept.
+                {openNoteId !== item.receipt.note.id && (
+                  <>
+                    {" "}
+                    <DraftLink id={item.receipt.note.id}>Open draft</DraftLink>
+                  </>
+                )}
+              </p>
+            )}
+            {item.status === "refused" && <p role="alert">{item.message}</p>}
+            {item.status === "failed" && (
+              <>
+                <p role="alert">Couldn’t confirm the Keep.</p>
+                <Button
+                  size="sm"
+                  color="secondary"
+                  isDisabled={!enabled}
+                  onPress={() => {
+                    region.current?.focus();
+                    void KeepQueue.retryKeep(item.operationId, enabled);
+                  }}
+                >
+                  Retry Keep
+                </Button>
+              </>
+            )}
+            {item.status === "stale" && (
+              <div className="grid gap-2">
+                <p role="alert">The draft changed. Your answer is still here.</p>
+                <p className="whitespace-pre-wrap wrap-anywhere">{item.text}</p>
+                <details>
+                  <summary>Compare with latest</summary>
+                  <p className="whitespace-pre-wrap wrap-anywhere">{item.currentText}</p>
+                </details>
+                <div className="flex flex-wrap gap-2">
+                  <CopyTextButton text={item.text} />
+                  {targetNoteId !== null && (
+                    <Button
+                      size="sm"
+                      color="secondary"
+                      isDisabled={!enabled}
+                      onPress={() => {
+                        void keepAnswer(item, enabled, { id: targetNoteId, rev: item.currentRev });
+                        dismiss(item.operationId);
+                      }}
+                    >
+                      Keep to latest revision
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    color="secondary"
+                    isDisabled={!enabled}
+                    onPress={() => {
+                      void keepAnswer(item, enabled);
+                      dismiss(item.operationId);
+                    }}
+                  >
+                    Keep to a new note
+                  </Button>
+                </div>
+              </div>
+            )}
+            {item.status !== "pending" && (
+              <Button
+                size="sm"
+                color="tertiary"
+                onPress={() => {
+                  dismiss(item.operationId);
+                }}
+              >
+                Dismiss
+              </Button>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
 }
 
 function compareText({ rows, median, metric }: CompareResult) {
@@ -329,24 +599,39 @@ function activeTrigger() {
 }
 
 function SelectionButton(props: ComponentProps<"button">) {
-  return <button type="button" className="cs-util-btn min-h-9" {...props} />;
+  return (
+    <button
+      type="button"
+      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border-control bg-surface-card px-3 py-1.5 text-small font-medium text-text-primary shadow-xs enabled:cursor-pointer enabled:hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:border-[var(--cs-accent)] aria-pressed:bg-[var(--cs-accent-soft)] aria-pressed:text-[var(--cs-accent)]"
+      {...props}
+    />
+  );
 }
 
 function SessionPoller(p: {
   session: SessionReply;
+  pollSeq: number;
   retryReload: boolean;
   onToolEvents: (events: readonly ToolEventReply[]) => void;
   onDelta: (seq: number, messageId: number, body: string) => void;
   onNotice: (body: string) => void;
-  onReload: () => void;
+  onReload: (legacyWithholdingEnded?: true) => void;
   onRefused: (receipt: RefusedTurnReceipt) => void;
   onError: (failure: Failure) => void;
+  onTypedResult: (id: string, event: EventReply) => void;
+  onWithholding: (
+    id: string,
+    resultIds: readonly string[],
+    messageIds: readonly number[],
+    renewed: boolean,
+  ) => void;
 }) {
-  const { id, lastSeq, queued, toolEvents } = p.session;
+  const { id, queued, toolEvents } = p.session;
   const handlers = {
     onEvent: (ev: EventReply) => {
       if (ev.kind === "delta" && ev.messageId !== null) p.onDelta(ev.seq, ev.messageId, ev.body);
       if (ev.kind === "notice") p.onNotice(ev.body);
+      if (ev.kind === "typed_result") p.onTypedResult(id, ev);
       if (ev.kind === "state") {
         const refused = refusedPoll(ev.body, ev.messageId);
         if (refused) p.onRefused(refused);
@@ -354,11 +639,18 @@ function SessionPoller(p: {
       if (ev.kind === "state" && ev.body.includes('"state":"saved"')) p.onReload();
     },
     onReload: p.onReload,
+    onWithholding: (
+      resultIds: readonly string[],
+      messageIds: readonly number[],
+      renewed: boolean,
+    ) => {
+      p.onWithholding(id, resultIds, messageIds, renewed);
+    },
     onIdle: p.retryReload || queued?.items.length || queued?.paused ? p.onReload : undefined,
     onError: p.onError,
     onToolEvents: p.onToolEvents,
   };
-  useEvents(id, lastSeq, handlers, toolEvents?.at(-1)?.id ?? 0);
+  useEvents(id, p.pollSeq, handlers, toolEvents?.at(-1)?.id ?? 0);
   return null;
 }
 
@@ -366,20 +658,28 @@ export function IqChat({
   sessionId,
   readOnly = false,
   selectionRef,
+  search,
+  navigationNonce = 0,
   savedView,
   flags,
+  iqNoteWritesEnabled = false,
   navigate = defaultNavigate,
 }: {
   sessionId?: string;
   selectionRef?: string;
+  search?: string;
+  navigationNonce?: number;
   savedView?: { request: SelectionCreateRequest; savedRevision?: string };
   flags?: WorkspaceFlagsReply;
+  iqNoteWritesEnabled?: boolean;
   readOnly?: boolean;
   navigate?: (path: string) => void;
 }) {
   const workspace = !readOnly && flags?.workspacePreview === true ? flags : undefined;
   const sendBlocked = Boolean(workspace) && flags?.previewSendEnabled !== true;
   const selectionWritesEnabled = workspace?.selectionWritesEnabled === true;
+  const noteWritesEnabled = Boolean(workspace) && iqNoteWritesEnabled;
+  const keepItems = useSyncExternalStore(KeepQueue.subscribe, KeepQueue.getItems);
   const [replacement, setReplacement] = useState<{
     route?: string;
     reply: SelectionOutcomeReply | null;
@@ -434,91 +734,106 @@ export function IqChat({
   const inspectorId = useId();
   const sidebarId = useId();
   const navigationTrigger = useRef<HTMLButtonElement>(null);
+  const navigationRail = useRef<HTMLDivElement>(null);
   const inspectorTrigger = useRef<HTMLButtonElement>(null);
   const workTrigger = useRef<HTMLElement | null>(null);
   const researchSearch = useRef<HTMLInputElement>(null);
   const returnNavigationFocus = useRef(false);
   const inspectorFrame = useRef<HTMLDivElement>(null);
-  const scrollEndRef = useRef<HTMLDivElement>(null);
+  const drawerWasVisible = useRef(false);
+  const drawerReturnFocus = useRef<HTMLElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
   const prefersReduced = useReducedMotionConfig();
   const [attachment, setAttachment] = useState<File | true | null>(null);
   const ensured = useRef<Promise<CreatedSession> | null>(null);
   const [cursorPos, setCursorPos] = useState<number>();
   const [liveTools, setLiveTools] = useState<readonly ToolEventReply[]>([]);
   const [queueBusy, setQueueBusy] = useState(false);
+  const [queueDrafts, setQueueDrafts] = useState<ReadonlyMap<number, string>>(() => new Map());
   const stepPrompts = useRef(new Map<string, string>());
   const forkBusy = useRef(false);
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   const epochRef = useRef(0);
   const topicVerRef = useRef(0);
+  const readinessCatalog = useRef<V2.TopicsReply | undefined>(undefined);
   const inflightRef = useRef<"send" | "wf" | null>(null);
+  const sendAttempt = useRef<SendAttempt | null>(null);
   useEffect(() => {
     return () => {
       epochRef.current += 1;
       inflightRef.current = null;
       topicVerRef.current += 1;
+      readinessCatalog.current = undefined;
       ensured.current = null;
       forkBusy.current = false;
     };
   }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
   const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
-  const [queryNoteId, setQueryNoteId] = useState(() =>
-    sessionId === undefined ? initialNoteId() : null,
+  const [boundNoteDirty, setBoundNoteDirty] = useState(false);
+  const boundNoteDirtyRef = useRef(false);
+  const handleBoundNoteDirtyChange = useCallback((dirty: boolean) => {
+    boundNoteDirtyRef.current = dirty;
+    setBoundNoteDirty(dirty);
+  }, []);
+  const routeQuery = new URLSearchParams(search ?? window.location.search);
+  const resumeDraft = Boolean(
+    workspace && sessionId && routeQuery.get("mode") === "ask" && routeQuery.has("noteId"),
   );
-  const initialMode = queryNoteId === null ? "ask" : "note";
-  const [noteMode, setNoteMode] = useState<Key>(initialMode);
-  const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([initialMode]));
+  const routeNoteId = initialNoteId(routeQuery, resumeDraft);
+  const routeMode = routeNoteId === null || resumeDraft ? "ask" : "note";
+  const [queryNoteId, setQueryNoteId] = useState(routeNoteId);
+  const [prevNavigationNonce, setPrevNavigationNonce] = useState(navigationNonce);
+  const [noteMode, setNoteMode] = useState<Key>(routeMode);
+  const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([routeMode]));
+  const askPanelRef = useRef<HTMLDivElement>(null);
+  const returnFocusSession = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (!sessionId || returnFocusSession.current !== sessionId || noteMode !== "ask") return;
+    returnFocusSession.current = undefined;
+    const panel = askPanelRef.current;
+    const question = panel?.querySelector<HTMLElement>(
+      'section[aria-label="Composer"] textarea:enabled',
+    );
+    (question ?? panel)?.focus();
+  }, [noteMode, sessionId]);
+  if (!workspace && noteMode === "model") {
+    setNoteMode("ask");
+    if (!visitedModes.has("ask")) setVisitedModes(new Set([...visitedModes, "ask"]));
+  }
   const [splitEnabled, setSplitEnabled] = useState(false);
   const split = !workspace && wideCanvas && splitEnabled && noteMode === "note";
-  const sidebarOpen =
-    (sidebar ?? (workspace ? wideCanvas : wideRail && !split)) &&
-    (!workspace || wideCanvas || !inspector?.tab || lastPane === "nav");
-  const compactNav = Boolean(workspace && wideRail && !sidebarOpen);
-  const workVisible = !!workspace && !!inspector?.tab && (wideCanvas || !sidebarOpen);
-  const searchResearch = useCallback(() => {
-    setLastPane("nav");
-    if (sidebarOpen) researchSearch.current?.focus();
-    else setSidebar(true);
-  }, [sidebarOpen]);
+  const [cachedSession, setSession] = useState<SessionReply | null>(null);
+  const [results, setResults] = useState(() => new Map<string, TypedResultState>());
+  const resultsRef = useRef(results);
+  const legacyWithholdingEndedFor = useRef<string | null>(null);
+  const activeSessionRef = useRef(sessionId);
   useLayoutEffect(() => {
-    if (workspace && sidebarOpen && sidebar === true) researchSearch.current?.focus();
-  }, [sidebarOpen, sidebar, workspace]);
-  useLayoutEffect(() => {
-    if (!sidebarOpen && returnNavigationFocus.current) {
-      if (workVisible && !wideRail) inspectorFrame.current?.querySelector("h2")?.focus();
-      else navigationTrigger.current?.focus();
-    }
-    returnNavigationFocus.current = false;
-  }, [sidebarOpen, sidebar, wideRail, workVisible]);
-  useEffect(() => {
-    if (!workspace || noteMode !== "ask") return;
-    function shortcut(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.altKey) return;
-      const slash = event.key === "/" && !event.ctrlKey && !event.metaKey;
-      const command = event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey);
-      if (
-        slash &&
-        event.target instanceof Element &&
-        event.target.closest('input,textarea,select,[contenteditable],[role="dialog"]')
-      )
-        return;
-      if (
-        (!slash && !command) ||
-        document.querySelector('[role="dialog"]:not([hidden]), dialog[open]')
-      )
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-      searchResearch();
-    }
-    document.addEventListener("keydown", shortcut);
-    return () => {
-      document.removeEventListener("keydown", shortcut);
-    };
-  }, [workspace, noteMode, searchResearch]);
-  const [session, setSession] = useState<SessionReply | null>(null);
+    resultsRef.current = results;
+  }, [results]);
+  const sessionResults = (cachedSession && results.get(cachedSession.id)) || EMPTY_RESULTS;
+  const withheldSessionIds = new Set<string>();
+  for (const [id, r] of results)
+    if (r.withheldSessionIds.size || r.withheldIds.size) withheldSessionIds.add(id);
+  const sessionWithheld =
+    !!cachedSession &&
+    (Boolean(cachedSession.withheld) || withheldSessionIds.has(cachedSession.id));
+  const session = useMemo(
+    () => cachedSession && redactCachedSession(cachedSession, sessionResults),
+    [cachedSession, sessionResults],
+  );
+  const withheldMessageIds = useMemo(() => {
+    if (!cachedSession) return EMPTY_RESULTS.withheldMessageIds;
+    const hidden = hiddenMessageIds(cachedSession, sessionResults, true);
+    for (const message of cachedSession.messages)
+      if (!isRefusedTurn(message) && message.withheld) hidden.add(message.id);
+    return hidden;
+  }, [cachedSession, sessionResults]);
   const [cosChoice, setCosChoice] = useState<boolean>();
+  const [historyChoice, setHistoryChoice] = useState(false);
+  const [keepHistory, setKeepHistory] = useState(false);
+  const [cleanChatId, setCleanChatId] = useState<string | null>(null);
+  const [sourceRefusal, setSourceRefusal] = useState<SourceRefusal | null>(null);
   const [webChoice, setWebChoice] = useState(false);
   const webAvailabilityVersion = useRef(0);
   const [attachmentRefresh, setAttachmentRefresh] = useState(false);
@@ -530,9 +845,10 @@ export function IqChat({
     [setPromotion],
   );
   const [syncedValue, setSyncedValue] = useState<SessionLoad | null>(null);
+  const [pollCheckpoint, setPollCheckpoint] = useState<{ id: string; seq: number }>();
   const [deltas, setDeltas] = useState<readonly DeltaChunk[]>([]);
   const [sending, setSending] = useState(false);
-  const [stopping, setStopping] = useState(false);
+  const [stoppingMessageId, setStoppingMessageId] = useState<number | null>(null);
   const [continuing, setContinuing] = useState(false);
   const [summarisingState, setSummarisingState] = useState(false);
   const [continueRefused, setContinueRefused] = useState(false);
@@ -562,7 +878,7 @@ export function IqChat({
   const menuListId = useId();
   const [pendingPrivate, setPendingPrivate] = useState<PendingPrivate | null>(null);
   const [wf, setWf] = useState<WfState>(INIT_WF);
-  const wfVerRef = useRef({ chains: 0, drafts: 0 });
+  const wfVerRef = useRef({ chains: 0, drafts: 0, files: 0 });
   const [notFound, setNotFound] = useState(false);
   const [adminReadNeeded, setAdminReadNeeded] = useState(false);
   const [iqOff, setIqOff] = useState<{ reason?: string } | null>(null);
@@ -572,27 +888,41 @@ export function IqChat({
   );
   const sessionPending = !session && (sessionId !== undefined || reloadReq !== null);
 
+  const navigated = navigationNonce !== prevNavigationNonce;
+  if (navigated) setPrevNavigationNonce(navigationNonce);
+  if (queryNoteId !== routeNoteId || (routeNoteId !== null && navigated)) {
+    setQueryNoteId(routeNoteId);
+    if (routeNoteId === null && justCreatedId && (!sessionId || sessionId === justCreatedId)) {
+      setSelectedNoteId(selectedNoteId ?? queryNoteId);
+    } else {
+      setSelectedNoteId(null);
+      setNoteMode(routeMode);
+      setVisitedModes(new Set([routeMode]));
+      setPromotion(null);
+    }
+  }
   if (prevSessionId !== sessionId) {
     setPrevSessionId(sessionId);
     if (!sessionId || sessionId !== justCreatedId) {
-      const nextNoteId = sessionId === undefined ? initialNoteId() : null;
-      const nextMode = nextNoteId === null ? "ask" : "note";
       setStarter(undefined);
       setReplacement(undefined);
       setLookup(undefined);
       setUsePinned(undefined);
       setPickerOpen(false);
       setSelectedNoteId(null);
-      setQueryNoteId(nextNoteId);
-      setNoteMode(nextMode);
-      setVisitedModes(new Set([nextMode]));
+      setNoteMode(routeMode);
+      setVisitedModes(new Set([routeMode]));
       setPromotion(null);
       setCosChoice(undefined);
+      setHistoryChoice(false);
+      setKeepHistory(false);
+      setSourceRefusal(null);
       setWebChoice(false);
       setAttachmentRefresh(false);
       setJustCreatedId(null);
       setSession(null);
       setSyncedValue(null);
+      setPollCheckpoint(undefined);
       setDeltas([]);
       setLiveTools([]);
       setAttachment(null);
@@ -600,8 +930,9 @@ export function IqChat({
       setActivity(null);
       setCursorPos(undefined);
       setQueueBusy(false);
+      setQueueDrafts(new Map());
       setSending(false);
-      setStopping(false);
+      setStoppingMessageId(null);
       setContinuing(false);
       setSummarisingState(false);
       setContinueRefused(false);
@@ -624,14 +955,18 @@ export function IqChat({
   const loadSession = useCallback(
     async (signal: AbortSignal): Promise<SessionLoad | null> => {
       if (!reloadReq) return null;
+      const request = {
+        ...reloadReq,
+        requestEpoch: resultsRef.current.get(reloadReq.id)?.entitlementEpoch ?? 0,
+      };
       try {
-        return { ...reloadReq, ok: true, session: await getSession(reloadReq.id, signal) };
+        return { ...request, ok: true, session: await getSession(reloadReq.id, signal) };
       } catch (error: unknown) {
         if (signal.aborted) return null;
-        if (isFailure(error)) return { ...reloadReq, ok: false, failure: error };
+        if (isFailure(error)) return { ...request, ok: false, failure: error };
         console.warn("IQ session reload failed", error);
         const fallback = { status: 0, error: "network", message: "Could not refresh this chat." };
-        return { ...reloadReq, ok: false, failure: fallback };
+        return { ...request, ok: false, failure: fallback };
       }
     },
     [reloadReq],
@@ -642,18 +977,36 @@ export function IqChat({
     reloadReq !== null &&
     loaded?.id === reloadReq.id &&
     loaded.nonce === reloadReq.nonce &&
+    loaded.requestEpoch >= (results.get(loaded.id)?.entitlementEpoch ?? 0) &&
     loaded !== syncedValue
   ) {
     setSyncedValue(loaded);
+    const previous = results.get(loaded.id) ?? EMPTY_RESULTS;
     if (loaded.ok) {
       const incoming = loaded.session;
-      if (session === null || session.id !== incoming.id || incoming.rev >= session.rev) {
+      const accept = session === null || session.id !== incoming.id || incoming.rev >= session.rev;
+      const next = applySavedSession(previous, incoming, {
+        requestEpoch: loaded.requestEpoch,
+        authoritative: accept,
+        clearUnscoped: legacyWithholdingEndedFor.current === incoming.id,
+      });
+      if (next !== previous) setResults(new Map(results).set(incoming.id, next));
+      applyEntitlementBoundary(loaded.id, previous, next, accept ? incoming : cachedSession);
+      if (accept) {
         setSession(incoming);
-        setDeltas((prev) => prev.filter((item) => item.seq > incoming.lastSeq));
+        setPollCheckpoint((prev) =>
+          workflowEpochReconciled(next) || prev?.id !== incoming.id
+            ? { id: incoming.id, seq: incoming.lastSeq }
+            : prev,
+        );
+        const hidden = hiddenMessageIds(incoming, next);
+        setDeltas((prev) =>
+          prev.filter((item) => item.seq > incoming.lastSeq && !hidden.has(item.messageId)),
+        );
         const lastToolId = incoming.toolEvents?.at(-1)?.id ?? 0;
         setLiveTools((prev) => prev.filter(({ id }) => id > lastToolId));
         setAttachmentRefresh(false);
-        if (!incoming.messages.some(isDraftTurn)) setStopping(false);
+        if (!incoming.messages.some(isDraftTurn)) setStoppingMessageId(null);
         if (!incoming.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary")) {
           setSummarisingState(false);
         }
@@ -672,9 +1025,102 @@ export function IqChat({
   }
 
   const activeId = session?.id ?? sessionId;
-  const noteId = selectedNoteId ?? session?.ideaId ?? queryNoteId;
+  useLayoutEffect(() => {
+    activeSessionRef.current = activeId;
+  }, [activeId]);
+  const entitlementEpoch = sessionResults.entitlementEpoch;
+  const workflowReady = workflowEpochReconciled(sessionResults);
+  useLayoutEffect(() => {
+    if (!activeId || workflowReady) return;
+    topicVerRef.current += 1;
+    readinessCatalog.current = undefined;
+    for (const key of stepPrompts.current.keys())
+      if (
+        key.startsWith(`iq-step-prompt:${activeId}:`) ||
+        key.startsWith(`iq-terms-version:${activeId}:`)
+      )
+        stepPrompts.current.delete(key);
+  }, [activeId, entitlementEpoch, workflowReady]);
+  const summarising =
+    summarisingState ||
+    (session?.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary") ?? false);
+  const locked = continuing || summarising || Boolean(pendingPrivate || wf.priv || wf.warning);
+  const ready =
+    pickedSkills.length && pickedTopics.length && !locked
+      ? { mode: wf.mode, skills: pickedSkills }
+      : null;
+  const warning = pendingPrivate?.warn ?? wf.warning;
+  // A compact drawer blocks the composer. Open it automatically for feedback shown only there.
+  const attention = wideRail ? null : (wf.err ?? (workspace ? wf.warning : warning));
+  const needsAttention = !!attention && inspector?.attention !== attention;
+  const autoTab: InspectorTab | null =
+    ready || wf.err || warning || (session && activity === session.id)
+      ? "activity"
+      : session?.files.length || session?.adminReads.length
+        ? "context"
+        : null;
+  const chosenTab = inspector && (workspace || !wideRail || inspector.basis === autoTab);
+  const tab = needsAttention
+    ? "activity"
+    : chosenTab
+      ? inspector.tab
+      : wideRail && !workspace
+        ? autoTab
+        : null;
+  const sidebarOpen =
+    (sidebar ?? (workspace ? wideCanvas : wideRail && !split)) &&
+    (!workspace || wideCanvas || (!needsAttention && (!tab || lastPane === "nav")));
+  const compactNav = Boolean(workspace && wideRail && !sidebarOpen);
+  const workVisible = !!workspace && tab !== null && (wideCanvas || !sidebarOpen);
+  const inspectorOpen = workspace ? workVisible : tab !== null;
+  const inspectorDrawerOpen = inspectorOpen && !wideRail;
+  const transcriptVisible = split || noteMode === "ask";
+  const searchResearch = useCallback(() => {
+    setLastPane("nav");
+    if (sidebarOpen) researchSearch.current?.focus();
+    else setSidebar(true);
+  }, [sidebarOpen]);
+  useLayoutEffect(() => {
+    if (workspace && sidebarOpen && sidebar === true) researchSearch.current?.focus();
+  }, [sidebarOpen, sidebar, workspace]);
+  useLayoutEffect(() => {
+    if (!sidebarOpen && returnNavigationFocus.current) {
+      if (workVisible && !wideRail) inspectorFrame.current?.querySelector("h2")?.focus();
+      else if (compactNav) navigationRail.current?.querySelector("button")?.focus();
+      else navigationTrigger.current?.focus();
+    }
+    returnNavigationFocus.current = false;
+  }, [sidebarOpen, sidebar, wideRail, workVisible, compactNav]);
+  useEffect(() => {
+    if (!workspace || noteMode !== "ask") return;
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey) return;
+      const slash = event.key === "/" && !event.ctrlKey && !event.metaKey;
+      const command = event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey);
+      if (
+        slash &&
+        event.target instanceof Element &&
+        event.target.closest('input,textarea,select,[contenteditable],[role="dialog"]')
+      )
+        return;
+      if (
+        (!slash && !command) ||
+        document.querySelector('[role="dialog"]:not([hidden]), dialog[open]')
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      searchResearch();
+    }
+    document.addEventListener("keydown", shortcut);
+    return () => {
+      document.removeEventListener("keydown", shortcut);
+    };
+  }, [workspace, noteMode, searchResearch]);
+  const noteId = selectedNoteId ?? queryNoteId ?? session?.ideaId ?? null;
   const requestedNoteId =
-    !readOnly && (visitedModes.has("note") || (workVisible && inspector.tab === "context"))
+    !readOnly &&
+    (noteWritesEnabled || visitedModes.has("note") || (workVisible && tab === "context"))
       ? noteId
       : null;
   const noteResource = useResource(
@@ -683,8 +1129,28 @@ export function IqChat({
         requestedNoteId === null ? Promise.resolve(null) : notesApi.get(requestedNoteId, signal),
       [requestedNoteId],
     ),
+    { keepPreviousValue: true },
   );
-  const note = noteResource.value ?? undefined;
+  const [updatedNote, setUpdatedNote] = useState<ResearchNote>();
+  if (updatedNote && updatedNote.id !== noteId) setUpdatedNote(undefined);
+  const fetchedNote = noteResource.value?.id === requestedNoteId ? noteResource.value : undefined;
+  const note =
+    updatedNote?.id === requestedNoteId && updatedNote.rev >= (fetchedNote?.rev ?? 0)
+      ? updatedNote
+      : (fetchedNote ?? undefined);
+  const keptRevision = keepItems.reduce(
+    (rev, item) =>
+      item.status === "completed" && item.receipt.note.id === requestedNoteId
+        ? Math.max(rev, item.receipt.note.rev)
+        : rev,
+    0,
+  );
+  const noteRev = note?.rev;
+  const retryNote = noteResource.retry;
+  useEffect(() => {
+    if (noteRev !== undefined && keptRevision > noteRev) retryNote();
+  }, [keptRevision, noteRev, retryNote]);
+  const welcomeNote = useBoundNote(noteWritesEnabled, openBoundNote);
   const isLinkedToSession = session?.ideaId != null && noteId === session.ideaId;
   const noteStaleness = (isLinkedToSession ? session.staleness : undefined) ?? note?.staleness;
   const isPrivate = session?.label === "private" || note?.mnpi_label === "private";
@@ -696,17 +1162,35 @@ export function IqChat({
   const scanLockReason = attachmentRefresh ? "Checking attachment scans" : null;
   const publicNoteWebLocked =
     isLinkedToSession && note?.mnpi_label === "public" && confirmedWebLock;
-  const cosEnabled = cosChoice ?? session?.cosDefault ?? true;
+  const persistedRetainedScope =
+    session?.retainedHistoryScope === true ||
+    (session?.messages.some((message) => !isRefusedTurn(message) && message.retainedHistoryScope) ??
+      false);
+  const retainedScope = keepHistory || persistedRetainedScope;
+  const hasDeskHistory = sessionHasDeskHistory(session);
+  const cosEnabled = cosChoice ?? (!retainedScope && (session?.cosDefault ?? true));
+  const deskActionsBlocked = !cosEnabled || historyChoice;
+  const deskActionsBlockedRef = useRef(deskActionsBlocked);
+  const fileKey = JSON.stringify(session?.files.map(({ id, state }) => [id, state]) ?? []);
+  const invalidateReadiness = useCallback(() => {
+    wfVerRef.current.files += 1;
+    setWf((current) =>
+      current.ev || current.plan ? { ...current, ev: null, plan: null } : current,
+    );
+  }, []);
+  useLayoutEffect(() => {
+    deskActionsBlockedRef.current = deskActionsBlocked;
+  }, [deskActionsBlocked]);
+  useLayoutEffect(invalidateReadiness, [fileKey, invalidateReadiness]);
   const webAvailable = session?.capabilities?.webSearch === true;
-  const composerWebReason =
-    scanLockReason ?? (webAvailable ? null : "Web search is not enabled in this workbench.");
+  const composerWebReason = scanLockReason ?? (webAvailable ? null : WEB_UNAVAILABLE);
   const webEnabled = webChoice && webAvailable && !webLocked;
   const customSearch = !cosEnabled || webEnabled;
   if ((!webAvailable || confirmedWebLock) && webChoice) setWebChoice(false);
-  if (!webAvailable && pendingPrivate?.search.webEnabled) {
+  if (!webAvailable && pendingPrivate?.warn && pendingPrivate.search.webEnabled) {
     setPendingPrivate({
       ...pendingPrivate,
-      search: { ...pendingPrivate.search, webEnabled: false },
+      search: { ...pendingPrivate.search, webEnabled: undefined },
     });
   }
   useLayoutEffect(() => {
@@ -736,9 +1220,9 @@ export function IqChat({
     [notes, readOnly],
   );
   useLayoutEffect(() => {
-    if (!inspector?.focus) return;
-    if (workspace && inspector.tab === null) {
-      const trigger = workTrigger.current;
+    if (!wideRail || !inspector?.focus) return;
+    if (inspector.tab === null) {
+      const trigger = workspace ? workTrigger.current : inspectorTrigger.current;
       if (trigger?.isConnected && !trigger.closest("[hidden], [inert]")) trigger.focus();
       else (researchSearch.current ?? navigationTrigger.current)?.focus();
     } else {
@@ -746,15 +1230,52 @@ export function IqChat({
         ?.querySelector<HTMLElement>(workspace ? "h2" : '[role="tab"][aria-selected="true"]')
         ?.focus();
     }
-  }, [inspector, workspace]);
+  }, [inspector, wideRail, workspace]);
+  useLayoutEffect(() => {
+    const visible = inspectorDrawerOpen && transcriptVisible;
+    if (visible === drawerWasVisible.current) return;
+    drawerWasVisible.current = visible;
+    const frame = inspectorFrame.current;
+    if (visible) {
+      const active = activeTrigger();
+      const trigger = needsAttention ? active : (workTrigger.current ?? active);
+      drawerReturnFocus.current = frame?.contains(trigger ?? null) ? null : (trigger ?? null);
+      frame?.querySelector<HTMLElement>(workspace ? "h2" : "button")?.focus();
+    } else {
+      const trigger = drawerReturnFocus.current;
+      drawerReturnFocus.current = null;
+      if (!transcriptVisible || inspectorOpen) return;
+      if (
+        trigger?.isConnected &&
+        !trigger.matches(':disabled, [aria-disabled="true"]') &&
+        !trigger.closest("[hidden], [inert]")
+      )
+        trigger.focus();
+      else {
+        const navigation = sidebarOpen ? researchSearch.current : null;
+        (navigation ?? inspectorTrigger.current ?? navigationTrigger.current)?.focus();
+      }
+    }
+  }, [
+    inspectorDrawerOpen,
+    inspectorOpen,
+    needsAttention,
+    sidebarOpen,
+    transcriptVisible,
+    workspace,
+  ]);
 
   const savedTools = session?.toolEvents;
+  const visibleLiveTools = sessionWithheld ? null : liveTools;
   const { toolEventsByMessageId, evidenceBreakdowns, latestComparison } = useMemo(() => {
     const toolEventsByMessageId = new Map<number, ToolEventReply[]>();
     const breakdowns = new Map<string, EvidenceBreakdown>();
     let latestComparison: ToolEventReply | undefined;
-    const events = new Map([...(savedTools ?? []), ...liveTools].map((event) => [event.id, event]));
+    const events = new Map(
+      [...(savedTools ?? []), ...(visibleLiveTools ?? [])].map((event) => [event.id, event]),
+    );
     for (const event of events.values()) {
+      if (withheldMessageIds.has(event.messageId)) continue;
       const group = toolEventsByMessageId.get(event.messageId);
       if (group) group.push(event);
       else toolEventsByMessageId.set(event.messageId, [event]);
@@ -768,25 +1289,30 @@ export function IqChat({
       evidenceBreakdowns: Object.fromEntries(breakdowns),
       latestComparison,
     };
-  }, [savedTools, liveTools]);
+  }, [savedTools, visibleLiveTools, withheldMessageIds]);
   const comparison = latestComparison?.comparison;
   const skillsKey = selectionKey(pickedSkills.map((s) => s.id));
   const activePlan =
     wf.plan && (wf.plan.topicsKey === null || wf.plan.skillsKey === skillsKey) ? wf.plan : null;
-  const chains = session && wf.chains?.id === session.id ? wf.chains.items : [];
-  const runDrafts = session && wf.drafts?.id === session.id ? wf.drafts.items : [];
+  const chains = workflowReady && session && wf.chains?.id === session.id ? wf.chains.items : [];
+  const runDrafts = workflowReady && session && wf.drafts?.id === session.id ? wf.drafts.items : [];
   const wfSid = session?.id ?? null;
   const wfKey = session ? session.rev + session.lastSeq : 0;
   useEffect(() => {
-    if (!wfSid) return;
+    if (!wfSid || !workflowReady) return;
     const ac = new AbortController();
     const { chains: cv, drafts: dv } = wfVerRef.current;
+    const current = (key: "chains" | "drafts", version: number) =>
+      !ac.signal.aborted &&
+      activeSessionRef.current === wfSid &&
+      (resultsRef.current.get(wfSid)?.entitlementEpoch ?? 0) === entitlementEpoch &&
+      wfVerRef.current[key] === version;
     const get = async <T,>(k: "chains" | "drafts", v: number, p: Promise<T>, f: (r: T) => void) => {
       try {
         const r = await p;
-        if (!ac.signal.aborted && wfVerRef.current[k] === v) f(r);
+        if (current(k, v)) f(r);
       } catch (e: unknown) {
-        if (ac.signal.aborted || wfVerRef.current[k] !== v) return;
+        if (!current(k, v)) return;
         if (!isFailure(e) || (e.status !== 404 && e.error !== "iq_unavailable")) console.warn(k, e);
         setWf((w) => ({ ...w, [k]: { id: wfSid, items: [] } }));
       }
@@ -800,16 +1326,18 @@ export function IqChat({
     return () => {
       ac.abort();
     };
-  }, [wfSid, wfKey]);
+  }, [wfSid, wfKey, entitlementEpoch, workflowReady]);
   const hasOpeningMessage =
     session?.messages.some((msg) => !isRefusedTurn(msg) && msg.kind === "opening") ?? false;
   const effectiveOpening: OpeningKind | null = hasOpeningMessage ? "summary" : openingNotice;
-  const summarising =
-    summarisingState ||
-    (session?.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary") ?? false);
   const running =
     sending ||
     (session?.messages.some((msg) => isDraftTurn(msg) && msg.kind !== "summary") ?? false);
+  const runningMessageId =
+    session?.messages.find(
+      (msg) => isDraftTurn(msg) && msg.role === "assistant" && msg.kind !== "summary" && msg.id > 0,
+    )?.id ?? null;
+  const stopping = runningMessageId !== null && stoppingMessageId === runningMessageId;
   const canContinue =
     session !== null &&
     (session.state === "archived" || session.state === "closed" || continueRefused);
@@ -844,17 +1372,80 @@ export function IqChat({
     () =>
       (session?.messages ?? []).map((message) => {
         if (isRefusedTurn(message)) return message;
+        if (withheldMessageIds.has(message.id)) return message;
         const extra = deltas
           .filter((d) => d.messageId === message.id && d.seq > (session?.lastSeq ?? 0))
           .slice()
           .sort((a, b) => a.seq - b.seq)
           .map((d) => d.body)
           .join("");
-        return extra ? { ...message, body: `${message.body}${extra}` } : message;
+        const body = message.typedResult ? message.body : normalizeLegacyMessage(message).body;
+        return extra ? { ...message, body: body + extra } : message;
       }),
-    [session, deltas],
+    [session, deltas, withheldMessageIds],
+  );
+  const needsReviewMessages = new Set<number>();
+  const grillChains = new Map(
+    chains.filter((chain) => chain.mode === "grill").map((chain) => [chain.id, chain]),
+  );
+  const grillAnswers = new Map<number, GrillAnswerBinding>();
+  const pendingReview = Object.values(sessionResults.byId).flatMap((result) => {
+    if (
+      !result.available ||
+      (result.messageId !== null && withheldMessageIds.has(result.messageId))
+    )
+      return [];
+    if (result.kind === "step_output" && result.messageId !== null && result.chainId) {
+      const step = grillChains
+        .get(result.chainId)
+        ?.steps.find(
+          (candidate) =>
+            candidate.state === "ready" && `step-${String(candidate.idx)}` === result.stepId,
+        );
+      if (step)
+        grillAnswers.set(result.messageId, {
+          stepNumber: step.idx + 1,
+          topicLabel: step.topicLabel,
+          dimensions: result.payload.dimensions,
+        });
+    }
+    if (result.reviewState !== "needs_review") return [];
+    if (result.messageId === null) return [result];
+    needsReviewMessages.add(result.messageId);
+    return [];
+  });
+  const lastTurnRefused = useMemo(
+    () =>
+      renderedMessages.reduce((refused, entry) => {
+        if (isRefusedTurn(entry)) return true;
+        return entry.role === "assistant" && entry.kind === "turn" && entry.state === "complete"
+          ? false
+          : refused;
+      }, false),
+    [renderedMessages],
   );
   const messageCount = renderedMessages.length;
+  const transcriptSessionId = session?.id ?? null;
+  const grillCatalogScope = [...grillAnswers.values()].some(({ dimensions }) =>
+    hasIssuerDimensions(dimensions),
+  )
+    ? `${transcriptSessionId ?? ""}:${String(entitlementEpoch)}`
+    : null;
+  const { value: grillCatalog } = useResource(
+    useCallback(
+      (signal: AbortSignal) =>
+        grillCatalogScope ? V2.listTopics("", signal) : Promise.resolve(undefined),
+      [grillCatalogScope],
+    ),
+  );
+  const issuerNames = useMemo(() => {
+    const issuers = grillCatalog?.issuers;
+    if (!issuers) return undefined;
+    const names = new Map(issuers.map(({ key, name }) => [key, name]));
+    for (const { publicKey, name } of issuers)
+      if (publicKey && !names.has(publicKey)) names.set(publicKey, name);
+    return Object.fromEntries(names);
+  }, [grillCatalog]);
   const { provenanceByMessage, hasUncheckedProseByMessage } = useMemo(() => {
     const provenance = new Map<string, readonly ProvenancePill[]>();
     const unchecked = new Map<string, boolean>();
@@ -868,13 +1459,53 @@ export function IqChat({
       hasUncheckedProseByMessage: Object.fromEntries(unchecked),
     };
   }, [renderedMessages]);
-  useEffect(() => {
-    const el = scrollEndRef.current;
-    const hasContent = messageCount || notice || pendingPrivate || wf.priv || canContinue;
-    if (hasContent && typeof el?.scrollIntoView === "function") {
-      el.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "end" });
-    }
-  }, [activeId, messageCount, notice, pendingPrivate, wf.priv, canContinue, prefersReduced]);
+  const scrollContent = useMemo(
+    () => ({
+      transcriptSessionId,
+      messageCount,
+      notice,
+      pendingPrivate,
+      privateAction: wf.priv,
+      canContinue,
+    }),
+    [transcriptSessionId, messageCount, notice, pendingPrivate, wf.priv, canContinue],
+  );
+  const grillAnswerCount = grillAnswers.size;
+  const grillCatalogReady = issuerNames !== undefined;
+  const scrollTarget = useMemo(
+    () => ({ scrollContent, grillAnswerCount, grillCatalogReady }),
+    [scrollContent, grillAnswerCount, grillCatalogReady],
+  );
+  const lastScroll = useRef<{
+    target: typeof scrollTarget;
+    bottom: number;
+    awayFromBottom: boolean;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const el = transcriptRef.current;
+    const { scrollContent } = scrollTarget;
+    const hasContent =
+      scrollContent.messageCount ||
+      scrollContent.notice ||
+      scrollContent.pendingPrivate ||
+      scrollContent.privateAction ||
+      scrollContent.canContinue;
+    const previous = lastScroll.current;
+    if (!el || !hasContent || !transcriptVisible || previous?.target === scrollTarget) return;
+    const firstScroll =
+      previous?.target.scrollContent.transcriptSessionId !== scrollContent.transcriptSessionId;
+    const metadataOnly = previous?.target.scrollContent === scrollContent;
+    const height = el.scrollHeight;
+    // The new details already contribute to scrollHeight, so compare with the prior bottom.
+    const awayFromBottom =
+      metadataOnly &&
+      (previous.awayFromBottom || el.scrollTop < previous.bottom - TRANSCRIPT_BOTTOM_TOLERANCE);
+    lastScroll.current = { target: scrollTarget, bottom: height - el.clientHeight, awayFromBottom };
+    if (awayFromBottom) return;
+    if (firstScroll || metadataOnly || prefersReduced || typeof el.scrollTo !== "function")
+      el.scrollTop = height;
+    else el.scrollTo({ top: height, behavior: "smooth" });
+  }, [scrollTarget, transcriptVisible, prefersReduced]);
 
   const handleDelta = useCallback((seq: number, messageId: number, body: string) => {
     setDeltas((prev) =>
@@ -893,9 +1524,70 @@ export function IqChat({
     },
     [navigate],
   );
-  const handleReload = useCallback(() => {
-    if (activeId) setReloadReq((prev) => ({ id: activeId, nonce: (prev?.nonce ?? 0) + 1 }));
-  }, [activeId, setReloadReq]);
+  const handleReload = useCallback(
+    (legacyWithholdingEnded?: true) => {
+      if (!activeId) return;
+      if (legacyWithholdingEnded) legacyWithholdingEndedFor.current = activeId;
+      setReloadReq((prev) => ({ id: activeId, nonce: (prev?.nonce ?? 0) + 1 }));
+    },
+    [activeId, setReloadReq],
+  );
+  function handleTypedResult(id: string, event: EventReply) {
+    if (id !== activeSessionRef.current) return;
+    const previous = resultsRef.current.get(id) ?? EMPTY_RESULTS;
+    publishResults(id, previous, applyLiveEvent(previous, event, id));
+  }
+  function handleWithholding(
+    id: string,
+    withheldResultIds: readonly string[],
+    withheldMessageIds: readonly number[],
+    renewed: boolean,
+  ) {
+    if (id !== activeSessionRef.current) return;
+    if (!withheldResultIds.length && !withheldMessageIds.length)
+      legacyWithholdingEndedFor.current = null;
+    const previous = resultsRef.current.get(id) ?? EMPTY_RESULTS;
+    const next = applyWithholdingSignal(previous, {
+      sessionId: id,
+      withheldResultIds,
+      withheldMessageIds,
+      renewed,
+    });
+    publishResults(id, previous, next);
+    if (
+      next === previous &&
+      !workflowEpochReconciled(next) &&
+      syncedValue?.id === id &&
+      syncedValue.nonce === reloadReq?.nonce
+    ) {
+      handleReload();
+    }
+  }
+  function publishResults(id: string, previous: TypedResultState, next: TypedResultState) {
+    if (next === previous) return;
+    const states = new Map(resultsRef.current).set(id, next);
+    resultsRef.current = states;
+    setResults(states);
+    applyEntitlementBoundary(id, previous, next, cachedSession);
+  }
+  function applyEntitlementBoundary(
+    id: string,
+    previous: TypedResultState,
+    next: TypedResultState,
+    snapshot: SessionReply | null,
+  ) {
+    if (next.entitlementEpoch === previous.entitlementEpoch) return;
+    setReloadReq((prev) => ({ id, nonce: prev?.id === id ? prev.nonce + 1 : 0 }));
+    setWf((w) => ({ ...INIT_WF, busy: w.busy }));
+    setPickedTopics([]);
+    setMenuState({ open: false });
+    setPendingPrivate(null);
+    setSourceRefusal(null);
+    if (!snapshot) return;
+    const hidden = hiddenMessageIds(snapshot, next);
+    setDeltas((items) => items.filter((item) => !hidden.has(item.messageId)));
+    setLiveTools((items) => items.filter((item) => !hidden.has(item.messageId)));
+  }
   const handleEventError = useCallback((failure: Failure) => {
     if (failure.error === "iq_unavailable") {
       setIqOff({ reason: failure.reason });
@@ -939,7 +1631,7 @@ export function IqChat({
 
   async function actOnSelection(
     action: () => Promise<SelectionOutcomeReply | string>,
-    keepOnMissing = false,
+    returning = false,
   ) {
     if (selectionRequest.current) return;
     selectionRequest.current = selectionScope;
@@ -952,7 +1644,13 @@ export function IqChat({
       else applySelection(reply);
     } catch (error: unknown) {
       if (selectionRequest.current !== selectionScope) return;
-      if (isFailure(error) && error.status === 404 && !keepOnMissing) {
+      if (
+        isFailure(error) &&
+        ((error.status === 404 && !(returning && selection?.outcome === "ready")) ||
+          (returning && error.status === 409 && error.error === "library_unavailable"))
+      ) {
+        setPendingPrivate(null);
+        setUsePinned(undefined);
         setReplacement({ route: selectionRef, reply: null });
       } else {
         setSelectionAction({
@@ -963,6 +1661,10 @@ export function IqChat({
     } finally {
       if (selectionRequest.current === selectionScope) selectionRequest.current = null;
     }
+  }
+
+  function returnSelection(ref: string) {
+    return actOnSelection(() => selectionReturnDestination(ref), true);
   }
 
   async function applySendFailure(
@@ -985,17 +1687,32 @@ export function IqChat({
     }
     if (error.error === "revision_conflict") {
       const current = error.current;
-      if (current) {
+      const reloadId = activeSessionRef.current ?? fallbackSession?.id;
+      const previous = (reloadId && resultsRef.current.get(reloadId)) || EMPTY_RESULTS;
+      const next =
+        current &&
+        current.id === reloadId &&
+        sessionResults.entitlementEpoch === previous.entitlementEpoch
+          ? applySavedSession(previous, current, {
+              requestEpoch: sessionResults.entitlementEpoch,
+              authoritative: false,
+            })
+          : undefined;
+      if (current && next) publishResults(current.id, previous, next);
+      // After an entitlement boundary, only a successful GET can replace the transcript.
+      if (current && next && next.entitlementEpoch === 0) {
         setSession(current);
-        setDeltas((prev) => prev.filter((item) => item.seq > current.lastSeq));
-        if (!current.messages.some(isDraftTurn)) setStopping(false);
+        const hidden = hiddenMessageIds(current, next);
+        setDeltas((prev) =>
+          prev.filter((item) => item.seq > current.lastSeq && !hidden.has(item.messageId)),
+        );
+        if (!current.messages.some(isDraftTurn)) setStoppingMessageId(null);
         if (!current.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary")) {
           setSummarisingState(false);
         }
       } else {
         if (fallbackSession) setSession((prev) => prev ?? fallbackSession);
-        const reloadId = activeId ?? fallbackSession?.id;
-        if (reloadId) {
+        if (reloadId && (!next || next.entitlementEpoch === previous.entitlementEpoch)) {
           setReloadReq((prev) => ({
             id: reloadId,
             nonce: prev?.id === reloadId ? prev.nonce + 1 : 0,
@@ -1046,6 +1763,7 @@ export function IqChat({
   function updatePickedTopics(derive: (prev: readonly PickedTopic[]) => readonly PickedTopic[]) {
     const next = derive(pickedTopicsRef.current);
     if (next === pickedTopicsRef.current) return;
+    setSourceRefusal(null);
     pickedTopicsRef.current = next;
     topicVerRef.current += 1;
     const nextTopicsKey = selectionKey(next.map((t) => t.key));
@@ -1067,12 +1785,101 @@ export function IqChat({
     navigate(`/iq/s/${encodeURIComponent(id)}`);
   }
 
+  function changeCreditOs(enabled: boolean) {
+    setCosChoice(enabled);
+    if (enabled && !persistedRetainedScope) setKeepHistory(false);
+    setSourceRefusal(null);
+    setHistoryChoice(!enabled && !retainedScope && hasDeskHistory);
+  }
+
+  async function startCleanChat() {
+    if (inflightRef.current || sendBlocked || queueBusy) return;
+    function blockDirtyNote(renderedDirty = false) {
+      if (!boundNoteDirtyRef.current && !renderedDirty) return false;
+      setNotice({
+        kind: "message",
+        text: "Save or discard your note edits before starting a clean chat.",
+      });
+      return true;
+    }
+    if (blockDirtyNote(boundNoteDirty)) return;
+    const token = epochRef.current;
+    inflightRef.current = "send";
+    setSending(true);
+    setNotice(null);
+    try {
+      const created = await createSession();
+      if (epochRef.current !== token) return;
+      if (blockDirtyNote()) return;
+      ensured.current = null;
+      setCosChoice(false);
+      setWebChoice(false);
+      setHistoryChoice(false);
+      setKeepHistory(false);
+      setCleanChatId(created.id);
+      setQueueDrafts(new Map());
+      setSourceRefusal(null);
+      setSession(sessionFromCreated(created));
+      setReloadReq({ id: created.id, nonce: 0 });
+      setDeltas([]);
+      setLiveTools([]);
+      setAttachment(null);
+      setAttachmentRefresh(false);
+      setPendingPrivate(null);
+      setContinueRefused(false);
+      setOpeningNotice(null);
+      setStarter(undefined);
+      setReplacement(undefined);
+      setLookup(undefined);
+      setUsePinned(undefined);
+      setPickerOpen(false);
+      setSelectedNoteId(null);
+      setQueryNoteId(null);
+      setNoteMode("ask");
+      setVisitedModes(new Set(["ask"]));
+      setPromotion(null);
+      setInspector(undefined);
+      updatePickedTopics((prev) => (prev.length ? [] : prev));
+      setPickedSkills([]);
+      setWf(INIT_WF);
+      setJustCreatedId(created.id);
+      returnFocusSession.current = created.id;
+      navigate(`/iq/s/${encodeURIComponent(created.id)}`);
+    } catch (error: unknown) {
+      if (epochRef.current === token) await applySendFailure(error, token);
+    } finally {
+      if (epochRef.current === token) {
+        inflightRef.current = null;
+        setSending(false);
+      }
+    }
+  }
+
+  function takeSourceRefusal(error: unknown, turn: UnsentTurn): boolean {
+    if (!isFailure(error) || error.status !== 409) return false;
+    if (error.error === "clean_mode_choice_required") {
+      setHistoryChoice(true);
+      return true;
+    }
+    const text = webRefusal(error);
+    if (text) {
+      setSourceRefusal({ text, retry: error.allowInternalOnly === true ? turn : undefined });
+      return true;
+    }
+    if (error.error === "ambiguous_issuer") {
+      setSourceRefusal({ text: AMBIGUOUS_ISSUER, candidates: error.candidates });
+      return true;
+    }
+    return false;
+  }
+
   function applySentTurn(
     nextId: string,
     text: string,
-    sent: { rev: number; messageId: number; lastSeq: number },
+    sent: SentMessage,
     opts: {
       clearComposer: boolean;
+      cosEnabled: boolean;
       createdLabel?: SessionReply["label"];
       forcePrivate?: boolean;
       navigateToCreated?: boolean;
@@ -1100,9 +1907,11 @@ export function IqChat({
         ...same,
         id: nextId,
         label,
+        deskHistory: opts.cosEnabled || sessionHasDeskHistory(same),
+        retainedHistoryScope: same?.retainedHistoryScope || sent.retainedHistoryScope,
         state: found ? found.state : "open",
         rev: same ? Math.max(same.rev, sent.rev) : sent.rev,
-        lastSeq: Math.max(same?.lastSeq ?? 0, sent.lastSeq),
+        lastSeq: same?.lastSeq ?? 0,
         messages: found
           ? msgs
           : [
@@ -1119,7 +1928,30 @@ export function IqChat({
     if (opts.navigateToCreated) openCreatedSession(nextId);
   }
 
-  async function sendTurn(text: string, picks: MessageRetryPayload, clearComposer = true) {
+  async function sendWithOperation(id: string, body: Parameters<typeof sendMessage>[1]) {
+    const key = JSON.stringify([id, { ...body, rev: undefined }]);
+    const previous = sendAttempt.current;
+    const attempt = previous?.key === key ? previous : { key, id: newSendOperationId() };
+    sendAttempt.current = attempt;
+    try {
+      const reply = await sendMessage(id, { ...body, operationId: attempt.id });
+      if (sendAttempt.current === attempt) sendAttempt.current = null;
+      return reply;
+    } catch (error) {
+      if (!unconfirmedSend(error) && sendAttempt.current === attempt) sendAttempt.current = null;
+      throw error;
+    }
+  }
+
+  async function sendTurn(
+    text: string,
+    picks: MessageRetryPayload,
+    {
+      clearComposer = true,
+      internalOnly = false,
+      freshOperation = false,
+    }: { clearComposer?: boolean; internalOnly?: boolean; freshOperation?: boolean } = {},
+  ) {
     if (
       sendBlocked ||
       selectionPending ||
@@ -1127,14 +1959,18 @@ export function IqChat({
       sending ||
       queueBusy ||
       wf.busy ||
-      sessionPending
+      sessionPending ||
+      historyChoice
     )
       return;
     const token = epochRef.current;
     const webVersion = webAvailabilityVersion.current;
+    const requestedWeb = internalOnly ? false : webEnabled || undefined;
     inflightRef.current = "send";
     setSending(true);
     setNotice(null);
+    setSourceRefusal(null);
+    const retainHistory = !cosEnabled && retainedScope ? true : undefined;
     let created: CreatedSession | null = null;
     let sentRev: number | undefined;
     try {
@@ -1144,19 +1980,22 @@ export function IqChat({
       const rev = created?.rev ?? session?.rev;
       if (!nextId || rev === undefined) return;
       sentRev = rev;
-      const sent = await sendMessage(nextId, {
+      if (freshOperation) sendAttempt.current = null;
+      const sent = await sendWithOperation(nextId, {
         rev,
         text,
         ...sendPicks(picks),
-        ...turnBinding(selection ?? undefined, starter),
+        ...(cosEnabled ? turnBinding(selection ?? undefined, starter) : {}),
         cosEnabled,
-        webEnabled,
+        webEnabled: requestedWeb,
+        retainHistory,
       });
       if (epochRef.current !== token) return;
       if ("outcome" in sent) applySelection(sent);
       else
         applySentTurn(nextId, text, sent, {
           clearComposer,
+          cosEnabled,
           createdLabel: created?.label,
           navigateToCreated: created !== null,
         });
@@ -1183,7 +2022,9 @@ export function IqChat({
             created: created !== null,
             search: {
               cosEnabled,
-              webEnabled: webEnabled && webVersion === webAvailabilityVersion.current,
+              webEnabled:
+                isWarn && webVersion !== webAvailabilityVersion.current ? undefined : requestedWeb,
+              retainHistory,
             },
             warn: isWarn ? { matchedCount, scanIncomplete } : undefined,
           });
@@ -1191,6 +2032,13 @@ export function IqChat({
           if (fallbackSession && isWarn) openCreatedSession(targetId);
           return;
         }
+      }
+      if (sentRev !== undefined && takeSourceRefusal(error, { text, picks, clearComposer })) {
+        if (created && fallbackSession) {
+          setSession((prev) => prev ?? fallbackSession);
+          openCreatedSession(created.id);
+        }
+        return;
       }
       const kept = await applySendFailure(error, token, fallbackSession);
       if (created && kept && epochRef.current === token) openCreatedSession(created.id);
@@ -1224,13 +2072,14 @@ export function IqChat({
     setSending(true);
     setNotice(null);
     try {
-      const sent = await sendMessage(current.sessionId, {
+      const sent = await sendWithOperation(current.sessionId, {
         rev: current.rev,
         text: current.text,
         ...sendPicks(current.picks),
-        ...turnBinding(selection ?? undefined, starter),
+        ...(current.search.cosEnabled ? turnBinding(selection ?? undefined, starter) : {}),
         cosEnabled: current.search.cosEnabled,
-        webEnabled: isWarn && current.search.webEnabled && webAvailable && !webLocked,
+        webEnabled: isWarn && (!webAvailable || webLocked) ? undefined : current.search.webEnabled,
+        retainHistory: current.search.retainHistory,
         ...(isWarn ? { acknowledgePrivateWarning: true } : { acceptPrivate: true }),
       });
       if (epochRef.current !== token) return;
@@ -1238,14 +2087,21 @@ export function IqChat({
       else
         applySentTurn(current.sessionId, current.text, sent, {
           clearComposer: current.clearComposer,
+          cosEnabled: current.search.cosEnabled,
           ...(!isWarn ? { forcePrivate: true } : {}),
           navigateToCreated: !isWarn && current.created,
         });
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
-      setPendingPrivate(null);
-      const kept = await applySendFailure(error, token);
-      if (!isWarn && current.created && kept && epochRef.current === token)
+      if (!unconfirmedSend(error)) setPendingPrivate(null);
+      const kept = takeSourceRefusal(error, current) || (await applySendFailure(error, token));
+      if (
+        !unconfirmedSend(error) &&
+        !isWarn &&
+        current.created &&
+        kept &&
+        epochRef.current === token
+      )
         openCreatedSession(current.sessionId);
     } finally {
       if (epochRef.current === token) {
@@ -1272,15 +2128,50 @@ export function IqChat({
     navigate("/iq");
   }
 
-  async function runWfAct(a: WorkflowAction, accept: boolean, acknowledge = false) {
-    if (sendBlocked || selectionPending || inflightRef.current !== null || wf.busy || sending)
+  async function runWfAct(
+    a: WorkflowAction,
+    {
+      accept = false,
+      acknowledge = false,
+      viewFirst,
+      viewFirstTarget = a.kind === "vf" && a.stepIdx !== undefined ? a : undefined,
+      confirmStepIdx = a.kind === "continue" ? a.confirmStepIdx : undefined,
+    }: ContinuationConfirmation = {},
+  ) {
+    if (
+      deskActionsBlockedRef.current ||
+      sendBlocked ||
+      !workflowReady ||
+      selectionPending ||
+      inflightRef.current !== null ||
+      wf.busy ||
+      sending
+    )
       return;
     const tok = epochRef.current;
+    const chainVersion = wfVerRef.current.chains;
+    const workflowCurrent = () =>
+      epochRef.current === tok &&
+      wfVerRef.current.chains === chainVersion &&
+      (!sid0 || (resultsRef.current.get(sid0)?.entitlementEpoch ?? 0) === entitlementEpoch);
+    if (a.kind === "start" && activePlan?.reply !== a.plan) return;
+    const filesVer = wfVerRef.current.files;
+    const canProceed = () =>
+      workflowCurrent() && !deskActionsBlockedRef.current && wfVerRef.current.files === filesVer;
+    const loadCatalog = async (refresh: boolean) => {
+      if (!refresh && readinessCatalog.current) return readinessCatalog.current;
+      const catalog = await V2.listTopics("");
+      if (workflowCurrent()) readinessCatalog.current = catalog;
+      return catalog;
+    };
     const selVer = topicVerRef.current;
     const selTopics = pickedTopicsRef.current;
     const selSkills = pickedSkills;
     const selTopicsKey = selectionKey(selTopics.map((t) => t.key));
     const planning = a.kind === "plan" || a.kind === "files" || a.kind === "gap";
+    const termsVersion = selSkills.some(({ id }) => id === "covenants")
+      ? wf.termsVersion.trim() || undefined
+      : undefined;
     const cache = stepPrompts.current;
     const draftPrompt = composerText.trim();
     let stepPrompt = planning ? draftPrompt : undefined;
@@ -1291,7 +2182,7 @@ export function IqChat({
       if (epochRef.current === tok) setWf((w) => (typeof u === "function" ? u(w) : { ...w, ...u }));
     };
     const upCh = (ch: V2.ChainReply, clr = false) => {
-      if (epochRef.current !== tok) return;
+      if (!workflowCurrent()) return;
       wfVerRef.current.chains += 1;
       put((w) => ({
         ...w,
@@ -1302,19 +2193,18 @@ export function IqChat({
       }));
     };
     const cont = async (c: V2.ChainReply) => {
-      const idx = c.steps.find(
-        (s) =>
-          ["queued", "needs_you", "stopped"].includes(s.state) &&
-          s.dependsOn.every((d) => c.steps[d]?.state === "ready"),
-      )?.idx;
       const r = await V2.continueChain(c.sessionId, c.id, {
         rev: c.rev,
-        confirmStepIdx: c.mode === "grill" ? idx : undefined,
+        viewFirst,
+        confirmStepIdx:
+          c.mode === "grill" && confirmStepIdx === V2.nextWorkflowStep(c)?.idx
+            ? confirmStepIdx
+            : undefined,
         acceptPrivate: accept || undefined,
         stepPrompt: chainPrompt(cache, c.sessionId, c.id),
         acknowledgePrivateWarning: acknowledge || undefined,
       });
-      if (epochRef.current === tok && (r.status === "running" || r.messageId != null)) {
+      if (workflowCurrent() && (r.status === "running" || r.messageId != null)) {
         if (accept) setSession((p) => (p ? { ...p, label: "private" } : p));
         setReloadReq((prev) => ({
           id: c.sessionId,
@@ -1323,13 +2213,32 @@ export function IqChat({
       }
       return r.chain;
     };
-    const vfCh = a.kind === "vf" ? chains.find((x) => x.id === a.chainId) : undefined;
+    const vfChainId = viewFirstTarget?.chainId ?? (a.kind === "vf" ? a.chainId : undefined);
+    const vfCh = vfChainId ? chains.find((x) => x.id === vfChainId) : undefined;
+    const vfStep = vfCh && V2.nextWorkflowStep(vfCh);
+    if (
+      viewFirstTarget
+        ? !vfCh ||
+          vfCh.rev !== viewFirstTarget.rev ||
+          !vfStep ||
+          vfStep.idx !== viewFirstTarget.stepIdx ||
+          (vfStep.topicKey ?? null) !== (viewFirstTarget.topicKey ?? null)
+        : a.kind === "vf" && vfStep
+    ) {
+      put({
+        vf: null,
+        priv: null,
+        warning: null,
+        err: "The workflow step changed. Continue the current step to enter your view.",
+      });
+      return;
+    }
     const t0 = selTopics[0];
     const dk = t0?.key;
     const sid0 = "chain" in a ? a.chain.sessionId : (vfCh?.sessionId ?? session?.id);
     if (!sid0 && (sessionPending || a.kind === "vf")) return;
-    if (a.kind === "check" && selTopics.length !== 1) {
-      put({ err: "Select one topic to check evidence." });
+    if (a.kind === "check" && !t0) {
+      put({ err: "Select an issuer or group to check evidence." });
       return;
     }
     if (a.kind === "draft" && (!dk || selTopics.length > 1)) {
@@ -1356,21 +2265,26 @@ export function IqChat({
       let sid = sid0;
       if (!sid) {
         created = await ensureProvisionalSession();
-        if (epochRef.current !== tok) return;
+        if (!canProceed()) return;
         sid = created.id;
       }
-      if (a.kind === "continue") upCh(await cont(a.chain));
-      else if (a.kind === "check" && t0) {
+      if (a.kind === "continue") upCh(await cont(vfCh ?? a.chain));
+      else if (a.kind === "check") {
         if (topicVerRef.current !== selVer) {
           shouldNav = true;
           return;
         }
-        const issuerKey = session?.label === "private" ? t0.key : (t0.publicKey ?? t0.key);
-        const ev = await V2.checkEvidence(sid, { issuerKey });
-        if (epochRef.current !== tok) return;
-        if (topicVerRef.current === selVer) {
-          put({ ev: { topicsKey: selTopicsKey, reply: ev }, plan: null });
-        }
+        const ev = await checkTopicEvidence(
+          sid,
+          selTopics,
+          session?.label === "private",
+          { termsVersion },
+          canProceed,
+          loadCatalog,
+        );
+        if (!canProceed()) return;
+        if (topicVerRef.current === selVer)
+          put({ ev, plan: null, err: ev ? null : NO_READINESS_ISSUERS });
       } else if (a.kind === "draft" && dk) {
         if (topicVerRef.current !== selVer) {
           shouldNav = true;
@@ -1380,14 +2294,18 @@ export function IqChat({
           selSkills.map(({ id }) => PURPOSE_BY_SKILL.get(id)).find(Boolean) ??
           "lite_credit_assessment";
         const d = await V2.createRunDraft(sid, { issuerKey: dk, purpose });
-        if (epochRef.current !== tok) return;
+        if (!workflowCurrent()) return;
         wfVerRef.current.drafts += 1;
         put((w) => ({ ...w, drafts: upsert(w.drafts, d.sessionId, d) }));
       } else if (a.kind === "vf") {
-        const tv = vfCh?.thesisVersionId ?? undefined;
-        for (const [point, text] of Object.entries(a.values) as [V2.ViewFirstPoint, string][]) {
-          await V2.recordViewFirst(sid, { point, text, chainId: a.chainId, thesisVersionId: tv });
-          if (epochRef.current !== tok) return;
+        if (vfStep) viewFirst = a.values;
+        else {
+          // A chain without a runnable step can still save a standalone analyst view.
+          const tv = vfCh?.thesisVersionId ?? undefined;
+          for (const [point, text] of Object.entries(a.values) as [V2.ViewFirstPoint, string][]) {
+            await V2.recordViewFirst(sid, { point, text, chainId: a.chainId, thesisVersionId: tv });
+            if (!canProceed()) return;
+          }
         }
         put({ vf: null });
         if (vfCh) upCh(await cont(vfCh));
@@ -1397,28 +2315,95 @@ export function IqChat({
           return;
         }
         const src = a.kind === "start" ? a.plan : a.kind === "rerun" ? a.chain : null;
+        const prior = a.kind === "rerun" ? wf.requests.get(a.chain.id) : undefined;
         const ev = a.kind === "files" ? "use_files" : a.kind === "gap" ? "use_run_with_gap" : null;
         const st = src?.steps;
         const tp = st ? st.map((s) => s.topicKey ?? "") : selTopics.map((t) => t.key);
-        const topics = [...new Set(tp.filter(Boolean))];
+        const topics = prior?.topics ?? [...new Set(tp.filter(Boolean))];
+        const skills = [...new Set(st ? st.map((s) => s.skillId) : selSkills.map((s) => s.id))];
         const planTopicsKey = selectionKey(topics);
-        const evForTopic = wf.ev && wf.ev.topicsKey === planTopicsKey ? wf.ev.reply : null;
-        const b = {
-          skills: [...new Set(st ? st.map((s) => s.skillId) : selSkills.map((s) => s.id))],
-          topics,
-          mode: src?.mode ?? wf.mode,
-          evidenceOutcome: ev ?? src?.evidenceOutcome ?? evForTopic?.outcome,
+        const rerunning = a.kind === "rerun";
+        const covenantRerun = rerunning && skills.includes("covenants");
+        let targetTermsVersion = rerunning ? prior?.termsVersion : termsVersion;
+        if (covenantRerun)
+          targetTermsVersion =
+            wf.termsVersion.trim() ||
+            targetTermsVersion ||
+            chainPrompt(cache, sid, a.chain.id, undefined, "terms-version");
+        const { instrument, period, event, eventDate } = prior ?? {};
+        const dimensions = {
+          termsVersion: targetTermsVersion,
+          instrument,
+          period,
+          event,
+          eventDate,
         };
+        const evidence = wf.ev;
+        let evForTopic =
+          evidence?.sessionId === sid &&
+          evidence.topicsKey === planTopicsKey &&
+          READINESS_DIMENSION_KEYS.every((key) => evidence.dimensions[key] === dimensions[key])
+            ? evidence
+            : null;
+        if (rerunning && (!covenantRerun || !evForTopic)) {
+          const needsEvidence =
+            covenantRerun ||
+            READINESS_DIMENSION_KEYS.some((key) => dimensions[key] !== undefined) ||
+            prior?.readinessReceiptId ||
+            prior?.readinessReceiptIds ||
+            (await V2.listSkills({})).skills.some(
+              (skill) => skill.requiresEvidenceCheck && skills.includes(skill.id),
+            );
+          if (!canProceed()) return;
+          if (!needsEvidence) {
+            evForTopic = null;
+          } else if (!evForTopic) {
+            evForTopic = await checkTopicEvidence(
+              sid,
+              topics.map((key) => ({ key })),
+              session?.label === "private",
+              dimensions,
+              canProceed,
+              loadCatalog,
+              true,
+            );
+            if (!canProceed()) return;
+            if (!evForTopic) {
+              put({ err: NO_READINESS_ISSUERS });
+              return;
+            }
+            if (planTopicsKey === selTopicsKey && topicVerRef.current === selVer)
+              put({ ev: evForTopic });
+          }
+        }
+        const receipts = evForTopic?.receipts;
+        const b: V2.ChainReq =
+          a.kind === "start" && activePlan?.reply === a.plan
+            ? activePlan.request
+            : {
+                skills,
+                topics,
+                mode: src?.mode ?? wf.mode,
+                ...dimensions,
+                readinessReceiptId: receipts?.readinessReceiptId,
+                readinessReceiptIds: receipts?.readinessReceiptIds,
+                evidenceOutcome:
+                  receipts?.readinessReceiptId || receipts?.readinessReceiptIds
+                    ? undefined
+                    : (ev ?? src?.evidenceOutcome ?? evForTopic?.reply.outcome),
+              };
         if (a.kind === "start") {
           const tv = a.plan.thesisVersionId ?? undefined;
           const ap = accept || undefined;
           const res = await V2.startChain(sid, { ...b, thesisVersionId: tv, acceptPrivate: ap });
+          if (!workflowCurrent()) return;
           if (res.status === 201) chainPrompt(cache, sid, res.body.id, stepPrompt ?? "");
-          if (epochRef.current !== tok) return;
+          if (b.termsVersion) chainPrompt(cache, sid, res.body.id, b.termsVersion, "terms-version");
+          put((w) => ({ ...w, requests: new Map(w.requests).set(res.body.id, b) }));
           upCh(res.body, true);
         } else {
           const plan = await V2.planChain(sid, b);
-          if (epochRef.current !== tok) return;
+          if (!canProceed()) return;
           if (a.kind === "rerun" || topicVerRef.current === selVer) {
             put({
               plan: {
@@ -1426,6 +2411,7 @@ export function IqChat({
                 skillsKey,
                 rerunPrompt: a.kind === "rerun" ? stepPrompt : undefined,
                 reply: plan,
+                request: b,
               },
             });
           }
@@ -1433,23 +2419,42 @@ export function IqChat({
       }
       shouldNav = true;
     } catch (e: unknown) {
-      if (epochRef.current !== tok) return;
+      if (!workflowCurrent()) return;
       if (!isFailure(e)) {
         console.warn("IQ workflow request failed", e);
         put({ err: "The workflow request could not be completed." });
       } else {
         if (e.chain) upCh(e.chain as V2.ChainReply);
         const er = e.error;
-        const chain = a.kind === "continue" ? a.chain : vfCh;
+        const chain =
+          (e.chain as V2.ChainReply | undefined) ??
+          vfCh ??
+          (a.kind === "continue" ? a.chain : null);
+        const decision = { viewFirst, viewFirstTarget, confirmStepIdx, accept, acknowledge };
         if (er === "private_figure_warning" && chain) {
           setInspector(undefined);
           const { matchedCount = 0, scanIncomplete = false } = e;
-          const warnedChain = (e.chain as V2.ChainReply | undefined) ?? chain;
-          put({ priv: null, warning: { chain: warnedChain, matchedCount, scanIncomplete } });
-        } else if (er === "label_would_rise" && priv) put({ priv });
-        else if (er === "view_first_required" && cid) {
+          put({ priv: null, warning: { chain, matchedCount, scanIncomplete, decision } });
+        } else if (er === "label_would_rise" && priv) {
+          put({
+            priv: {
+              action: priv.kind === "continue" && chain ? { ...priv, chain } : priv,
+              decision,
+            },
+          });
+        } else if (er === "view_first_required" && cid) {
           const missingPoints = (e.missingPoints ?? []) as V2.ViewFirstPoint[];
-          put({ vf: { chainId: cid, missingPoints } });
+          const step = chain && V2.nextWorkflowStep(chain);
+          put({
+            vf: {
+              chainId: cid,
+              missingPoints,
+              topicLabel: e.topicLabel ?? step?.topicLabel,
+              ...(step
+                ? { stepIdx: step.idx, rev: chain.rev, topicKey: e.topicKey ?? step.topicKey }
+                : {}),
+            },
+          });
         } else if (
           er === "iq_unavailable" ||
           er === "stopped" ||
@@ -1459,6 +2464,14 @@ export function IqChat({
           const fb = created ? sessionFromCreated(created) : undefined;
           shouldNav = await applySendFailure(e, tok, fb);
           return;
+        } else if (er.startsWith("readiness_")) {
+          put((w) => ({
+            ...w,
+            err: workflowRefusal(e),
+            plan: null,
+            priv: null,
+            ev: er === "readiness_stale" ? null : w.ev,
+          }));
         } else put({ err: e.message });
       }
       shouldNav = true;
@@ -1479,16 +2492,20 @@ export function IqChat({
   function changeMode(mode: V2.ChainMode) {
     setWf((w) => ({ ...w, mode }));
   }
-  function handleWfAction(a: WorkflowAction, accept = false) {
+  function handleWfAction(a: WorkflowAction) {
     if (a.kind === "warn_send") {
-      const chain = wf.warning?.chain;
+      const warning = wf.warning;
       if (pendingPrivate?.warn) void confirmPrivate();
-      else if (chain) void runWfAct({ kind: "continue", chain }, false, true);
+      else if (warning)
+        void runWfAct(
+          { kind: "continue", chain: warning.chain },
+          { ...warning.decision, acknowledge: true },
+        );
     } else if (a.kind === "warn_cancel") {
       setPendingPrivate(null);
       setWf((w) => ({ ...w, warning: null }));
     } else if (a.kind === "mode") changeMode(a.mode);
-    else if (!wf.busy && !sending && (accept || pendingPrivate === null)) void runWfAct(a, accept);
+    else if (!wf.busy && !sending && pendingPrivate === null) void runWfAct(a);
   }
 
   function handlePick(item: PickedTopic | PickedSkill, a: number, b: number) {
@@ -1502,14 +2519,17 @@ export function IqChat({
   }
 
   async function stopTurn() {
-    if (!activeId || stopping) return;
+    if (!activeId || runningMessageId === null || stopping) return;
     const token = epochRef.current;
-    setStopping(true);
+    const clear = () => {
+      setStoppingMessageId((current) => (current === runningMessageId ? null : current));
+    };
+    setStoppingMessageId(runningMessageId);
     try {
-      const res = await stopAnswer(activeId);
+      const res = await stopAnswer(activeId, runningMessageId);
       if (epochRef.current !== token) return;
       if (!res.stopped) {
-        setStopping(false);
+        clear();
         setReloadReq((prev) => ({
           id: activeId,
           nonce: prev?.id === activeId ? prev.nonce + 1 : 0,
@@ -1517,7 +2537,7 @@ export function IqChat({
       }
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
-      setStopping(false);
+      clear();
       if (isFailure(error) && error.error === "iq_unavailable") {
         setIqOff({ reason: error.reason });
         return;
@@ -1549,9 +2569,7 @@ export function IqChat({
         return;
       }
       setSummarisingState(true);
-      setSession((prev) =>
-        prev ? { ...prev, rev: reply.rev, lastSeq: Math.max(prev.lastSeq, reply.lastSeq) } : prev,
-      );
+      setSession((prev) => (prev ? { ...prev, rev: reply.rev } : prev));
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
       await applySendFailure(error, token);
@@ -1563,6 +2581,7 @@ export function IqChat({
   function handleFileUploaded(
     r: SessionReply["files"][number] & { rev: number; replaces?: number },
   ) {
+    invalidateReadiness();
     setAttachmentRefresh(true);
     setSession((prev) => {
       if (!prev) return prev;
@@ -1610,22 +2629,32 @@ export function IqChat({
     handleReload();
   }
   async function runQueue(request: (sid: string) => Promise<SessionReply["queued"]>) {
-    if (!session || queueBusy) return;
+    if (!session || queueBusy) return false;
     const token = epochRef.current;
     setQueueBusy(true);
     try {
       const queued = await request(session.id);
-      if (epochRef.current !== token || !queued) return;
+      if (epochRef.current !== token || !queued) return false;
       setSession((prev) => prev && { ...prev, queued });
       handleReload();
+      return true;
     } catch (error: unknown) {
       handleWorkbenchError(error, token);
+      return false;
     } finally {
       if (epochRef.current === token) setQueueBusy(false);
     }
   }
   function queueMessage(text: string) {
-    if (sendBlocked || selectionPending || !text || !running || stopping || pickedSkills.length)
+    if (
+      deskActionsBlockedRef.current ||
+      sendBlocked ||
+      selectionPending ||
+      !text ||
+      !running ||
+      stopping ||
+      pickedSkills.length
+    )
       return;
     const token = epochRef.current;
     const topicVer = topicVerRef.current;
@@ -1653,8 +2682,11 @@ export function IqChat({
   function onCancel(id: number) {
     void runQueue((sid) => cancelQueued(sid, id));
   }
+  function onEdit(id: number, text: string) {
+    return runQueue(async (sid) => (await editQueued(sid, id, text)).queued);
+  }
   function onResume() {
-    if (sendBlocked) return;
+    if (deskActionsBlockedRef.current || sendBlocked) return;
     void runQueue(async (sid) => (await resumeQueue(sid)).queue);
   }
   function forkFrom(request: ForkRequest) {
@@ -1673,7 +2705,9 @@ export function IqChat({
       });
   }
   function renameChat(id: string, title: string) {
-    setSession((previous) => (previous?.id === id ? { ...previous, title } : previous));
+    setSession((previous) =>
+      previous?.id === id ? { ...previous, title, titleSource: "user" } : previous,
+    );
   }
   if (notFound || resource.error) return <PageNotFound readOnly={readOnly} />;
   if (iqOff !== null) {
@@ -1702,30 +2736,14 @@ export function IqChat({
   if (adminReadNeeded && sessionId) {
     return <AdminRead key={sessionId} sessionId={sessionId} readOnly={readOnly} />;
   }
-  const locked = continuing || summarising || Boolean(pendingPrivate || wf.priv || wf.warning);
-  const ready =
-    pickedSkills.length && pickedTopics.length && !locked
-      ? { mode: wf.mode, skills: pickedSkills }
-      : null;
-  const warning = pendingPrivate?.warn ?? wf.warning;
-  const autoTab =
-    ready || wf.err || warning || activity === session?.id
-      ? "activity"
-      : session?.files.length || session?.adminReads.length
-        ? "context"
-        : null;
-  const tab = workspace
-    ? (inspector?.tab ?? null)
-    : inspector && inspector.basis === autoTab
-      ? inspector.tab
-      : autoTab;
   function selectInspector(tab: InspectorTab | null = null, trigger?: HTMLElement) {
-    if (trigger) workTrigger.current = trigger;
+    if (trigger || (tab !== null && !inspectorOpen)) workTrigger.current = trigger ?? null;
     if (tab !== null) setLastPane("work");
     setInspector({
       basis: autoTab,
       tab,
-      focus: Boolean(workspace && (trigger || tab === null || workVisible)),
+      attention,
+      focus: Boolean(trigger || tab === null || tab === "sources" || workVisible),
     });
   }
   function selectMode(mode: Key) {
@@ -1734,11 +2752,37 @@ export function IqChat({
     setNoteMode(mode);
     setVisitedModes((previous) => (previous.has(mode) ? previous : new Set([...previous, mode])));
   }
+  function openBoundNote({ note, sessionId: boundId }: NoteOperationReceipt) {
+    if (!boundId) return;
+    setSelectedNoteId(note.id);
+    selectMode("note");
+    setReloadReq((previous) => ({ id: boundId, nonce: (previous?.nonce ?? 0) + 1 }));
+    navigate(`/iq/s/${encodeURIComponent(boundId)}?mode=note&noteId=${String(note.id)}`);
+  }
+  function backToSession(boundSessionId: string, targetNoteId: number) {
+    returnFocusSession.current = boundSessionId;
+    setSelectedNoteId(targetNoteId);
+    selectMode("ask");
+    navigate(`/iq/s/${encodeURIComponent(boundSessionId)}?mode=ask&noteId=${String(targetNoteId)}`);
+  }
+  const canKeep = noteWritesEnabled && session !== null && (noteId === null || note !== undefined);
+  function keepMessage(messageId: number) {
+    if (!canKeep) return;
+    const message = session.messages.find(
+      (entry) => !isRefusedTurn(entry) && entry.id === messageId,
+    );
+    if (!message || isRefusedTurn(message) || !message.body.trim()) return;
+    const target =
+      note?.status === "draft" ? { id: note.id, rev: Math.max(note.rev, keptRevision) } : undefined;
+    void keepAnswer(
+      { sourceSessionId: session.id, sourceMessageId: message.id, text: message.body },
+      noteWritesEnabled,
+      target,
+    );
+  }
   function focusSources() {
     if (noteMode !== "ask" && !split) selectMode("ask");
-    if (workspace) {
-      selectInspector("sources", activeTrigger());
-    } else setInspector({ basis: autoTab, tab: "sources", focus: true });
+    selectInspector("sources", activeTrigger());
   }
   const canPromote = !readOnly && noteId !== null;
   function promoteToNote(text: string) {
@@ -1795,12 +2839,12 @@ export function IqChat({
     const [skill] = pickedSkills;
     const single = pickedSkills.length === 1;
     const topicIds = pickedTopics.map(({ key }) => key);
-    if (!skill || (single && topicIds.length <= 1 && isDirect(skill))) {
-      void sendTurn(text, { topicIds, skillIds: skill ? [skill.id] : [] });
+    if (!cosEnabled || !skill || (single && topicIds.length <= 1 && isDirect(skill))) {
+      void sendTurn(text, { topicIds, skillIds: cosEnabled && skill ? [skill.id] : [] });
       return;
     }
     selectInspector("activity");
-    void runWfAct({ kind: single && skill.mode === "draft_run" ? "draft" : "plan" }, false);
+    void runWfAct({ kind: single && skill.mode === "draft_run" ? "draft" : "plan" });
   }
   function closeNavigation() {
     if (workspace) returnNavigationFocus.current = true;
@@ -1819,12 +2863,12 @@ export function IqChat({
         }
         aria-controls={chats ? sidebarId : inspectorId}
         aria-expanded={chats ? sidebarOpen : tab !== null}
-        onClick={() => {
+        onClick={(event) => {
           if (chats) {
             setLastPane("nav");
             setSidebar(!sidebarOpen);
           } else
-            setInspector({ basis: autoTab, tab: tab === null ? (autoTab ?? "activity") : null });
+            selectInspector(tab === null ? (autoTab ?? "activity") : null, event.currentTarget);
         }}
       >
         {workspace && chats ? (
@@ -1842,7 +2886,7 @@ export function IqChat({
     <div
       role="group"
       aria-label="Work area objects"
-      className="ml-auto flex shrink-0 flex-wrap gap-1"
+      className="ml-auto flex min-w-0 flex-wrap gap-1"
     >
       {WORK_OBJECTS.map(([object, label, accent]) => (
         <button
@@ -1865,18 +2909,27 @@ export function IqChat({
   );
   const header = (
     <div className="shrink-0 border-b border-border-subtle">
-      <header className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2">
-        {paneToggle("Chats")}
-        <h1 className="cs-heading font-display text-h4 text-[var(--cs-ink)]">IQ</h1>
+      <header className="flex min-w-0 flex-wrap items-start gap-2 px-4 py-2">
+        {(!workspace || !wideRail) && paneToggle("Chats")}
+        <h1 className="cs-heading flex min-h-8 items-center font-display text-h4 text-[var(--cs-ink)]">
+          IQ
+        </h1>
         {session && (
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            {session.title && (
-              <SessionTitle id={session.id} title={session.title} onRename={renameChat} />
+          <div className="flex min-h-8 min-w-0 flex-[1_1_auto] flex-wrap items-center gap-2">
+            {session.title &&
+              (sessionWithheld ? (
+                <span className="min-w-0 text-small wrap-anywhere">{session.title}</span>
+              ) : (
+                <SessionTitle id={session.id} title={session.title} onRename={renameChat} />
+              ))}
+            {(!sessionWithheld || session.label === "private") && (
+              <Badge size="sm" color={session.label === "private" ? "warning" : "gray"}>
+                {session.label === "private" ? "Private" : "Public"}
+              </Badge>
             )}
-            <Badge size="sm" color={session.label === "private" ? "warning" : "gray"}>
-              {session.label === "private" ? "Private" : "Public"}
-            </Badge>
-            <BudgetMeter budget={session.budget} showLabel={Boolean(workspace)} />
+            {!(workspace && session.budget.state === "OK" && lastTurnRefused) && (
+              <BudgetMeter budget={session.budget} showLabel={Boolean(workspace)} />
+            )}
           </div>
         )}
         {workspace ? workControls : paneToggle("Inspector")}
@@ -1911,12 +2964,24 @@ export function IqChat({
               onNote={
                 workspace
                   ? () => {
-                      if (noteId === null) selectMode("note");
-                      else selectInspector("context", activeTrigger());
+                      if (noteWritesEnabled) void welcomeNote.start();
+                      else selectMode("note");
                     }
                   : undefined
               }
             />
+            {welcomeNote.state === "pending" && <p role="status">Starting note…</p>}
+            {(welcomeNote.state === "failed" || welcomeNote.state === "rejected") && (
+              <p role="alert">
+                Couldn’t {welcomeNote.state === "failed" ? "confirm" : "start"} the draft.{" "}
+                <SelectionButton
+                  disabled={!noteWritesEnabled}
+                  onClick={() => void welcomeNote.start()}
+                >
+                  Retry starting note
+                </SelectionButton>
+              </p>
+            )}
           </Suspense>
         </TabLoadBoundary>
       ) : (
@@ -1929,21 +2994,44 @@ export function IqChat({
           evidenceBreakdowns={evidenceBreakdowns}
           provenanceByMessage={provenanceByMessage}
           hasUncheckedProseByMessage={hasUncheckedProseByMessage}
+          needsReview={needsReviewMessages}
+          withheldMessageIds={withheldMessageIds}
+          grillAnswers={grillAnswers}
+          issuerNames={issuerNames}
           capabilities={session.capabilities}
           onNavigate={navigate}
           onFork={forkFrom}
           onPillClick={focusSources}
+          onKeepToNote={canKeep ? keepMessage : undefined}
           onPromoteToNote={
-            canPromote
+            canPromote && !noteWritesEnabled
               ? (_id, text) => {
                   promoteToNote(text);
                 }
               : undefined
           }
           onRetry={
-            sendBlocked ? undefined : (prompt, meta) => void sendTurn(prompt, meta ?? {}, false)
+            sendBlocked
+              ? undefined
+              : (prompt, meta) => {
+                  void sendTurn(prompt, meta ?? {}, { clearComposer: false, freshOperation: true });
+                }
           }
         />
+      )}
+      {pendingReview.map((r) => (
+        <div
+          key={r.resultId}
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface-subtle px-3 py-2 text-small text-text-small-strong"
+        >
+          <Badge size="sm" color="warning">
+            {r.kind === "comparison" ? "Joint analysis" : "Pending result"} — Needs review
+          </Badge>
+          <span>A source behind this chat’s joint analysis changed.</span>
+        </div>
+      ))}
+      {Object.values(sessionResults.byId).some((r) => !r.available && r.messageId === null) && (
+        <p>{UNAVAILABLE}</p>
       )}
       {summarising && (
         <div role="status" className="cs-ops-card flex flex-col gap-1 shadow-none">
@@ -1957,8 +3045,12 @@ export function IqChat({
     return (
       <WorkflowCards
         busy={sendBlocked || sending || wf.busy}
-        locked={locked || attachment !== null || sessionPending}
+        locked={locked || attachment !== null || sessionPending || !workflowReady}
+        deskActionsBlocked={deskActionsBlocked}
         evidence={wf.ev?.reply}
+        evidenceScope={
+          wf.ev ? { issuer: wf.ev.issuerName, period: wf.ev.dimensions.period } : undefined
+        }
         plan={activePlan?.reply}
         chains={chains}
         runDrafts={runDrafts}
@@ -1976,16 +3068,18 @@ export function IqChat({
       {workspace && pendingPrivate?.warn && (
         <WorkflowCards
           busy={sendBlocked || sending}
+          deskActionsBlocked={deskActionsBlocked}
           privateWarning={pendingPrivate.warn}
           onAction={handleWfAction}
         />
       )}
       {((pendingPrivate !== null && !pendingPrivate.warn) || wf.priv !== null) && (
         <PrivateCard
-          busy={sending || wf.busy}
+          busy={sending || wf.busy || (deskActionsBlocked && pendingPrivate === null)}
           onAcceptPrivate={() => {
             if (pendingPrivate !== null && !pendingPrivate.warn) void confirmPrivate();
-            else if (wf.priv !== null) handleWfAction(wf.priv, true);
+            else if (wf.priv !== null)
+              void runWfAct(wf.priv.action, { ...wf.priv.decision, accept: true });
           }}
           onStartSeparate={startSeparateChat}
         />
@@ -2011,13 +3105,14 @@ export function IqChat({
     droppedFile: typeof attachment === "boolean" ? null : attachment,
     onEnsureSession: ensureProvisionalSession,
     onAttached: (id: string) => {
+      invalidateReadiness();
       setAttachmentRefresh(true);
       setReloadReq((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
       if (id !== session?.id) {
         setJustCreatedId(id);
         navigate(`/iq/s/${encodeURIComponent(id)}`);
       }
-      selectInspector("context");
+      if (wideRail) selectInspector("context");
     },
     onClose: () => {
       ensured.current = null;
@@ -2029,12 +3124,46 @@ export function IqChat({
   const composerDisabled = locked || sending;
   const attachBlocked = (!session && wf.busy) || sessionPending;
   const queue = session?.queued;
+  const queueInTasks = workspace && workVisible && tab === "activity";
+  const resumeBlocked = deskActionsBlocked && queue?.paused;
+  const queuePausedNotice = resumeBlocked && (
+    <div className="flex flex-wrap items-center gap-2">
+      <p role="status" className="text-small text-text-small-strong">
+        Queue paused. Turn Credit OS on to resume.
+      </p>
+      <Button size="sm" color="secondary" isDisabled>
+        Resume queue
+      </Button>
+    </div>
+  );
+  const queueProps = queue
+    ? {
+        queue: resumeBlocked ? { ...queue, paused: false } : queue,
+        disabled: queueBusy || sendBlocked,
+        onCancel,
+        onEdit,
+        onResume,
+        editor: workspace
+          ? {
+              drafts: queueDrafts,
+              onDraftChange: (id: number, text: string | null) => {
+                setQueueDrafts((current) => {
+                  const next = new Map(current);
+                  if (text === null) next.delete(id);
+                  else next.set(id, text);
+                  return next;
+                });
+              },
+            }
+          : undefined,
+      }
+    : undefined;
   const canQueue = session?.capabilities?.queue && !customSearch;
   const needsPicker = selection?.outcome === "needsIndependentSelection";
   const dock = (
     <section
       aria-label="Composer"
-      className="relative mx-auto grid w-full max-w-3xl shrink-0 gap-2 px-4 py-3"
+      className="relative mx-auto grid w-full max-w-3xl shrink-0 gap-1 px-4 pt-2 pb-3"
     >
       <div className="grid gap-2">
         {running && session?.capabilities?.queue && customSearch && (
@@ -2104,11 +3233,8 @@ export function IqChat({
                   </>
                 )}
                 {selection.canReturn !== false && (
-                  <SelectionButton
-                    onClick={() => {
-                      void actOnSelection(() => selectionReturnPath(selection.selectionRef), true);
-                    }}
-                  >
+                  <SelectionButton onClick={() => void returnSelection(selection.selectionRef)}>
+                    <ArrowLeft aria-hidden="true" className="size-4" />
                     Return
                   </SelectionButton>
                 )}
@@ -2127,6 +3253,11 @@ export function IqChat({
           >
             Discard starting point
           </Button>
+        )}
+        {needsPicker && !resolution.error && (
+          <p className="text-small text-text-small-strong">
+            Returned from a linked view. Choose the issuers to work with in IQ.
+          </p>
         )}
         {(needsPicker || resolution.error) && (
           <Button
@@ -2148,17 +3279,22 @@ export function IqChat({
             queueBusy ||
             wf.busy ||
             attachment !== null ||
-            sessionPending
+            sessionPending ||
+            historyChoice ||
+            sourceRefusal !== null
           }
           value={composerText}
-          onChange={setComposerText}
+          onChange={(value) => {
+            setComposerText(value);
+            setSourceRefusal(null);
+          }}
           menuOpen={attachment === null && menuState.open}
           menuListId={menuListId}
           activeOptionId={menuState.activeOptionId}
           onMenuAction={(action) => !attachment && (menuActionRef.current?.(action) ?? false)}
           onSend={submit}
           onStop={
-            session
+            runningMessageId !== null
               ? () => {
                   void stopTurn();
                 }
@@ -2169,9 +3305,101 @@ export function IqChat({
           mode={tab === "activity" && ready ? undefined : wf.mode}
           onModeChange={changeMode}
           cosEnabled={cosEnabled}
-          onCosToggle={setCosChoice}
+          onCosToggle={changeCreditOs}
           webEnabled={webEnabled}
-          onWebToggle={setWebChoice}
+          onWebToggle={(enabled) => {
+            setWebChoice(enabled);
+            setSourceRefusal(null);
+          }}
+          sourceNotice={
+            <>
+              {retainedScope && (
+                <p role="status" className={HISTORY_PILL}>
+                  <ClockRewind aria-hidden="true" className="size-4 shrink-0" />
+                  Retained desk history in scope — not a clean chat
+                </p>
+              )}
+              {!retainedScope &&
+                !cosEnabled &&
+                !historyChoice &&
+                !hasDeskHistory &&
+                cleanChatId !== null &&
+                cleanChatId === activeId && (
+                  <p role="status" className={HISTORY_PILL}>
+                    Clean chat — prior history excluded
+                  </p>
+                )}
+              {!queueInTasks && queuePausedNotice}
+              {!cosEnabled && historyChoice && (
+                <div className="grid gap-2 rounded-lg bg-surface-subtle p-2 text-small">
+                  <p role="status">{CLEAN_MODE_CHOICE}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      isDisabled={composerDisabled || sendBlocked || wf.busy}
+                      onPress={() => void startCleanChat()}
+                    >
+                      Start clean
+                    </Button>
+                    <Button
+                      size="sm"
+                      color="secondary"
+                      isDisabled={composerDisabled || sendBlocked}
+                      onPress={() => {
+                        setKeepHistory(true);
+                        setHistoryChoice(false);
+                        focusQuestion();
+                      }}
+                    >
+                      Keep history
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {sourceRefusal && (
+                <div className="grid gap-2 rounded-lg bg-surface-subtle p-2 text-small">
+                  <p role="alert">{sourceRefusal.text}</p>
+                  <div className="flex flex-wrap gap-2 empty:hidden">
+                    {cosEnabled && sourceRefusal.retry && (
+                      <Button
+                        size="sm"
+                        color="secondary"
+                        isDisabled={composerDisabled || sendBlocked || wf.busy || !!attachment}
+                        onPress={() => {
+                          const turn = sourceRefusal.retry;
+                          if (!turn) return;
+                          setWebChoice(false);
+                          void sendTurn(turn.text, turn.picks, {
+                            clearComposer: turn.clearComposer,
+                            internalOnly: true,
+                          });
+                        }}
+                      >
+                        Send using Credit OS only
+                      </Button>
+                    )}
+                    {sourceRefusal.candidates?.map(({ issuerKey, name }) => (
+                      <Button
+                        key={issuerKey}
+                        size="sm"
+                        color="secondary"
+                        isDisabled={composerDisabled}
+                        onPress={() => {
+                          const publicKey = readinessCatalog.current?.issuers.find(
+                            ({ key }) => key === issuerKey,
+                          )?.publicKey;
+                          updatePickedTopics(() => [{ key: issuerKey, name, publicKey }]);
+                          focusQuestion();
+                        }}
+                      >
+                        {name}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          }
           webLocked={webLocked || !webAvailable}
           webLockReason={confirmedWebLock ? webLockReason : composerWebReason}
           queuedCount={queue?.items.length ?? 0}
@@ -2183,13 +3411,10 @@ export function IqChat({
           }}
           attachment={attachment ? attachProps : undefined}
           onQueue={canQueue && !sendBlocked && !selectionPending ? queueMessage : undefined}
-          queueTray={
-            !workspace && queue
-              ? { queue, disabled: queueBusy || sendBlocked, onCancel, onResume }
-              : undefined
-          }
+          queueTray={queueInTasks ? undefined : queueProps}
         />
         <CommandMenus
+          key={entitlementEpoch}
           listId={menuListId}
           text={composerText}
           cursorPos={cursorPos}
@@ -2197,6 +3422,7 @@ export function IqChat({
           pickedSkills={pickedSkills}
           disabled={
             !!attachment ||
+            !workflowReady ||
             stopping ||
             composerDisabled ||
             (running && !canQueue) ||
@@ -2206,8 +3432,10 @@ export function IqChat({
           onMenuStateChange={setMenuState}
           onPick={handlePick}
           onRemove={(kind, k) => {
-            if (kind === "skill") setPickedSkills((p) => p.filter((x) => x.id !== k));
-            else {
+            if (kind === "skill") {
+              setSourceRefusal(null);
+              setPickedSkills((p) => p.filter((x) => x.id !== k));
+            } else {
               updatePickedTopics((prev) =>
                 prev.some((x) => x.key === k) ? prev.filter((x) => x.key !== k) : prev,
               );
@@ -2265,18 +3493,18 @@ export function IqChat({
     <p>{noteResource.error ? "Could not load note." : noteStatus}</p>
   );
   const railLayout = split || workspace ? "" : "min-[1280px]:static";
-  const dockInspector =
-    split || workspace ? "" : "min-[1360px]:static min-[1360px]:w-[min(340px,40%)]";
   const workflowEvidence = wf.ev?.reply;
   const Frame = workspace ? IqWorkspacePreview : "div";
   const ask = (
     <Frame className="relative flex min-w-0 flex-1">
       <div
         data-iq-nav=""
+        ref={navigationRail}
         role="presentation"
         className={`absolute inset-y-0 start-0 z-20 bg-surface-card [&>nav]:h-full ${railLayout}`}
         data-compact={compactNav || undefined}
         hidden={!sidebarOpen && !compactNav}
+        inert={inspectorDrawerOpen}
         onKeyDown={(event) => {
           if (workspace && sidebarOpen && event.key === "Escape" && !event.defaultPrevented)
             closeNavigation();
@@ -2291,6 +3519,8 @@ export function IqChat({
           workspaceSearchRef={workspace ? researchSearch : undefined}
           activeId={activeId}
           session={session}
+          withheldSessionIds={withheldSessionIds}
+          entitlementKey={entitlementEpoch * 2 + Number(sessionWithheld)}
           notes={sidebarNotes}
           activeNoteId={note?.id ?? noteId}
           onSelectNote={(id) => {
@@ -2302,6 +3532,13 @@ export function IqChat({
           onRenamed={renameChat}
           onNavigate={(path) => {
             if (workspace && !wideCanvas) closeNavigation();
+            if (path === "/iq") {
+              setQueryNoteId(null);
+              setSelectedNoteId(null);
+              setUpdatedNote(undefined);
+              setPromotion(null);
+              selectMode("ask");
+            }
             navigate(path);
           }}
           onClose={closeNavigation}
@@ -2309,13 +3546,22 @@ export function IqChat({
       </div>
       <div
         className="flex min-w-0 flex-1 flex-col bg-[var(--cs-surface)]"
-        inert={Boolean(workspace && !wideRail && (sidebarOpen || workVisible))}
+        inert={inspectorDrawerOpen || Boolean(workspace && !wideRail && sidebarOpen)}
       >
         {header}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
+        <div
+          ref={transcriptRef}
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4"
+          onScroll={({ currentTarget: el }) => {
+            const previous = lastScroll.current;
+            if (!previous || !transcriptVisible) return;
+            // Native scroll anchoring can move scrollTop when Grill details are inserted.
+            previous.bottom = el.scrollHeight - el.clientHeight;
+            previous.awayFromBottom = el.scrollTop < previous.bottom - TRANSCRIPT_BOTTOM_TOLERANCE;
+          }}
+        >
           {transcript}
           {privateActions}
-          <div ref={scrollEndRef} />
         </div>
         {(!sessionPending || sessionId === justCreatedId) && dock}
         {workspace && pickerOpen && selection?.outcome === "needsIndependentSelection" && (
@@ -2324,22 +3570,35 @@ export function IqChat({
             writesEnabled={selectionWritesEnabled}
             onClose={setPickerOpen.bind(null, false)}
             onPick={applySelection}
+            onReturn={() => void returnSelection(selection.selectionRef)}
+            returning={selectionBusy}
           />
         )}
       </div>
+      {inspectorDrawerOpen && (
+        <div
+          aria-hidden="true"
+          data-iq-scrim=""
+          className="absolute inset-0 z-20 bg-overlay/40 backdrop-blur-[1px]"
+          onClick={() => {
+            selectInspector();
+          }}
+        />
+      )}
       <div
         data-iq-work={workspace ? "" : undefined}
         ref={inspectorFrame}
         role={workspace ? "region" : "presentation"}
         aria-label={workspace ? "Work area" : undefined}
-        hidden={workspace ? !workVisible : tab === null}
-        className={`absolute inset-y-0 end-0 z-20 w-[min(340px,100%)] shrink-0 bg-surface-card
-          [&>aside]:w-full ${workspace ? "self-stretch overflow-y-auto border-l border-border-subtle" : "[&>aside]:h-full"} ${dockInspector}`}
+        hidden={!inspectorOpen}
+        className={`absolute inset-y-0 end-0 z-20 w-[min(340px,calc(100%_-_2rem))] min-w-0 shrink-0
+          bg-surface-card shadow-xl min-[1280px]:static min-[1280px]:w-[min(340px,36%)]
+          min-[1280px]:shadow-none [&>aside]:w-full
+          ${workspace ? "self-stretch overflow-x-hidden overflow-y-auto border-l border-border-subtle" : "[&>aside]:h-full"}`}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.defaultPrevented) return;
           event.stopPropagation();
           selectInspector();
-          if (!workspace) inspectorTrigger.current?.focus();
         }}
       >
         {workspace && (
@@ -2366,18 +3625,42 @@ export function IqChat({
           preview={Boolean(workspace)}
           tab={tab}
           setTab={selectInspector}
-          session={session?.adminReads.length ? { ...session, adminReads: [] } : session}
+          session={
+            session && (session.adminReads.length || withheldMessageIds.size)
+              ? {
+                  ...session,
+                  adminReads: [],
+                  messages: session.messages.filter(({ id }) => !withheldMessageIds.has(id)),
+                }
+              : session
+          }
           onActivity={setActivity}
           workflow={
             <>
               {workspace && running && <p role="status">IQ is working on this question.</p>}
-              {workspace && queue && (
-                <QueueTray
-                  queue={queue}
-                  disabled={queueBusy || sendBlocked}
-                  onCancel={onCancel}
-                  onResume={onResume}
-                />
+              {workspace && queueProps && (
+                <>
+                  {queuePausedNotice}
+                  <QueueTray {...queueProps} />
+                </>
+              )}
+              {((ready && pickedSkills.some(({ id }) => id === "covenants")) ||
+                chains.some(
+                  (chain) =>
+                    chain.thesisDrift?.stale && chain.steps.some((s) => s.skillId === "covenants"),
+                )) && (
+                <label className="mb-3 grid gap-1 text-small text-text-small-strong">
+                  Terms version
+                  <input
+                    className="min-w-0 rounded-lg border border-border-control bg-surface-card px-2 py-1"
+                    value={wf.termsVersion}
+                    disabled={sendBlocked || sending || wf.busy || deskActionsBlocked}
+                    onChange={(event) => {
+                      const termsVersion = event.currentTarget.value;
+                      setWf((w) => ({ ...w, termsVersion, ev: null, plan: null }));
+                    }}
+                  />
+                </label>
               )}
               {renderWorkflow()}
               {workflowEvidence?.dimensions && (
@@ -2398,12 +3681,14 @@ export function IqChat({
           }
           onNavigate={navigate}
           onClose={selectInspector}
-          returnFocusRef={inspectorTrigger}
+          returnFocusRef={wideRail ? inspectorTrigger : undefined}
         />
       </div>
       {session && (
         <SessionPoller
+          key={session.id}
           session={session}
+          pollSeq={pollCheckpoint?.id === session.id ? pollCheckpoint.seq : 0}
           retryReload={syncedValue?.id === session.id && !syncedValue.ok}
           onToolEvents={(events) => {
             setLiveTools((previous) => [...previous, ...events]);
@@ -2413,6 +3698,8 @@ export function IqChat({
           onReload={handleReload}
           onRefused={handleRefused}
           onError={handleEventError}
+          onTypedResult={handleTypedResult}
+          onWithholding={handleWithholding}
         />
       )}
     </Frame>
@@ -2427,12 +3714,28 @@ export function IqChat({
         <Tab id="ask" className="min-h-8 px-3">
           Ask
         </Tab>
-        {NOTE_MODES.map(([id, label]) => (
-          <Tab key={id} id={id} className="min-h-8 px-3">
-            {label}
+        <Tab id="note" className="min-h-8 px-3">
+          Note
+        </Tab>
+        <Tab id="compare" className="min-h-8 px-3">
+          Compare
+        </Tab>
+        {workspace && (
+          <Tab id="model" className="min-h-8 px-3">
+            Model
           </Tab>
-        ))}
+        )}
+        <Tab id="published" className="min-h-8 px-3">
+          Published
+        </Tab>
       </TabList>
+      {workspace && (
+        <KeepNotices
+          items={keepItems}
+          enabled={noteWritesEnabled}
+          openNoteId={noteMode === "note" ? noteId : null}
+        />
+      )}
       <div
         className={
           split
@@ -2442,6 +3745,7 @@ export function IqChat({
       >
         <TabPanel
           id="ask"
+          ref={askPanelRef}
           shouldForceMount={split || visitedModes.has("ask")}
           hidden={!split && noteMode !== "ask"}
           className={({ isInert }) => (isInert ? "hidden" : ASK_PANEL)}
@@ -2457,7 +3761,7 @@ export function IqChat({
                 aria-label="Ask alongside note"
               />
             ) : (
-              <div {...props} />
+              <div {...props} tabIndex={props.tabIndex ?? -1} />
             )
           }
         >
@@ -2501,23 +3805,35 @@ export function IqChat({
               >
                 {id === "note" && (
                   <>
-                    <NoteModeChunk.Loaded
-                      key={note?.id}
-                      note={note}
-                      issuerId={note?.issuer_id ?? undefined}
-                      claims={note?.claims}
-                      mnpiBlocked={(note?.mnpiBlocked ?? false) || publicNoteWebLocked}
-                      mnpiDetail={publicNoteWebLocked ? webLockReason : undefined}
-                      uncheckedProse={note?.hasUncheckedProse}
-                      pendingPromotion={promotion}
-                      onPromotionApplied={clearPromotion}
-                      staleness={noteStaleness ?? undefined}
-                      onAssessImpact={
-                        isLinkedToSession || note?.mnpi_label === "public"
-                          ? assessImpact
-                          : undefined
-                      }
-                    />
+                    {(note || noteId === null) && (
+                      <NoteModeChunk.Loaded
+                        key={noteId ?? activeId}
+                        note={note}
+                        noteWritesEnabled={noteWritesEnabled}
+                        policyHoldDisabled={Boolean(workspace)}
+                        boundSessionId={activeId}
+                        onBoundNoteCreated={openBoundNote}
+                        onBackToSession={workspace ? backToSession : undefined}
+                        onNoteUpdated={setUpdatedNote}
+                        onDirtyChange={handleBoundNoteDirtyChange}
+                        issuerId={note?.issuer_id ?? undefined}
+                        claims={note?.claims}
+                        mnpiBlocked={(note?.mnpiBlocked ?? false) || publicNoteWebLocked}
+                        mnpiDetail={publicNoteWebLocked ? webLockReason : undefined}
+                        uncheckedProse={note?.hasUncheckedProse}
+                        pendingPromotion={promotion}
+                        onPromotionApplied={clearPromotion}
+                        staleness={noteStaleness ?? undefined}
+                        onAssessImpact={
+                          isLinkedToSession || note?.mnpi_label === "public"
+                            ? assessImpact
+                            : undefined
+                        }
+                      />
+                    )}
+                    {!note && noteId !== null && !noteResource.error && (
+                      <p role="status">Loading note…</p>
+                    )}
                     {noteResource.error && (
                       <button type="button" className={PANE_CONTROL} onClick={noteResource.retry}>
                         Could not load note. Retry
@@ -2527,6 +3843,7 @@ export function IqChat({
                 )}
                 {id === "compare" && (
                   <CompareModeChunk.Loaded
+                    workspace={Boolean(workspace)}
                     matrix={comparison}
                     metric={comparison?.metric}
                     onSelectCell={
@@ -2583,6 +3900,11 @@ export function IqChat({
             </TabLoadBoundary>
           </TabPanel>
         ))}
+        {workspace && (
+          <TabPanel id="model" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+            <ModelMode workspace={workspace} />
+          </TabPanel>
+        )}
       </div>
     </Tabs>
   );

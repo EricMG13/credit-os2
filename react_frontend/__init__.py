@@ -1554,7 +1554,9 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
         host_private_dir=host_private_dir,
         shared_catalog_dir=shared_catalog_dir,
     )
-    s2_tool_deps = iq_tools_s2.Slice2ToolDeps(iq_deps.layout, chat_store, iq_chat._now)
+    s2_tool_deps = iq_tools_s2.Slice2ToolDeps(
+        iq_deps.layout, chat_store, iq_chat._now, iq_tools.authority_outside(tool_deps)
+    )
     runner = iq_runner.Runner(
         chat_store,
         rt,
@@ -1572,6 +1574,7 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
                 shared_catalog_dir=shared_catalog_dir,
                 host_private_dir=host_private_dir,
                 iq_db_path=iq_deps.accounts / iq_store.FILE,
+                authority_outside=iq_tools.authority_outside(tool_deps),
             ),
         ),
         files=iq_deps.accounts,
@@ -1605,6 +1608,7 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
     runner.recover()
     iq_forks.fail_pending(chat_store, now=iq_chat._now())
     runner.on_complete = partial(iq_admission.drain_next, chat_deps)
+    runner.on_auto_advance = partial(iq_chat_v2.auto_advance_after_step, chat_deps)
     return chat_deps
 
 

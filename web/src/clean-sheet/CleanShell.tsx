@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react";
 import { SearchLg } from "@untitledui/icons";
+import { notesApi } from "../pages/connected/api/notesApi";
+import { useResource } from "../pages/connected/useResource";
 import { readPreference, useTheme, writePreference } from "../shell/theme";
 import { NavigationRail, railLinks } from "../shell/NavigationRail";
 import type { Shell } from "../shell/Shell";
@@ -36,10 +38,43 @@ export function useHasSignal(): boolean {
 }
 
 const HasIqContext = createContext(false);
+const LiveIqContext = createContext(true);
+const NavigateDraft = createContext<((path: string) => void) | undefined>(undefined);
+const draftHref = (id: number) => `/iq?mode=note&noteId=${String(id)}`;
+
+export function DraftLink({ id, children }: { id: number; children: ReactNode }) {
+  const navigate = useContext(NavigateDraft);
+  return (
+    <a
+      href={draftHref(id)}
+      className="text-small text-text-link hover:underline"
+      onClick={(event) => {
+        if (
+          !navigate ||
+          event.button ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          event.altKey
+        )
+          return;
+        event.preventDefault();
+        navigate(draftHref(id));
+      }}
+    >
+      {children}
+    </a>
+  );
+}
 
 /** Whether the hosting shell offers Research Notes. */
 export function useHasIq(): boolean {
   return useContext(HasIqContext);
+}
+
+/** Whether the shell can contact the Research Notes service. */
+export function useLiveIq(): boolean {
+  return useContext(LiveIqContext);
 }
 
 export function AskInResearchNotes({ issuer, prompt }: { issuer?: string; prompt: string }) {
@@ -83,6 +118,8 @@ const isPaletteShortcut = (event: globalThis.KeyboardEvent) => {
 
 type Props = ComponentProps<typeof Shell> & {
   iq?: boolean;
+  liveIq?: boolean;
+  navigateDraft?: (path: string) => void;
   quickItems?: readonly PaletteDestination[];
   paletteNotice?: string;
   headerExtra?: ReactNode;
@@ -99,11 +136,21 @@ export function CleanShell(props: Props) {
   const [pinned, setPinned] = useState(() => readPreference(PIN_KEY) === "true");
   const [registeredItems, setRegisteredItems] = useState<readonly PaletteDestination[]>([]);
 
-  const { sections, action, quickItems, onPaletteOpenChange } = props;
+  const { sections, action, quickItems, onPaletteOpenChange, navigateDraft, liveIq = true } = props;
   const links = useMemo(() => railLinks(sections), [sections]);
   const hasSignal = Boolean(sections?.some((entry) => entry.area === "signal"));
   // ConnectedApp publishes IQ access through its navigation sections.
   const iq = props.iq ?? sections?.some((entry) => entry.area === "iq");
+  const drafts = useResource(
+    useCallback(
+      async (signal: AbortSignal) => {
+        if (!iq || !liveIq || !paletteOpen) return [];
+        const { notes } = await notesApi.list(undefined, signal);
+        return notes.filter(({ status }) => status === "draft");
+      },
+      [iq, liveIq, paletteOpen],
+    ),
+  );
   const paletteItems = useMemo<PaletteDestination[]>(
     () => [
       ...[...links.primary, ...links.utilities, ...links.admin].map((navItem) => ({
@@ -126,8 +173,20 @@ export function CleanShell(props: Props) {
         : []),
       ...(quickItems ?? []),
       ...registeredItems,
+      ...(drafts.value ?? []).map(({ id, title }) => ({
+        id: `draft-note-${String(id)}`,
+        label: title,
+        href: draftHref(id),
+        onSelect:
+          navigateDraft &&
+          (() => {
+            navigateDraft(draftHref(id));
+          }),
+        group: "Destinations" as const,
+        detail: "Research note draft",
+      })),
     ],
-    [links, action, quickItems, registeredItems],
+    [links, action, quickItems, registeredItems, drafts.value, navigateDraft],
   );
 
   useEffect(() => {
@@ -223,9 +282,13 @@ export function CleanShell(props: Props) {
         >
           <HasSignalContext.Provider value={hasSignal}>
             <HasIqContext.Provider value={Boolean(iq)}>
-              <QuickItemsContext.Provider value={setRegisteredItems}>
-                {props.children}
-              </QuickItemsContext.Provider>
+              <LiveIqContext.Provider value={liveIq}>
+                <QuickItemsContext.Provider value={setRegisteredItems}>
+                  <NavigateDraft.Provider value={navigateDraft}>
+                    {props.children}
+                  </NavigateDraft.Provider>
+                </QuickItemsContext.Provider>
+              </LiveIqContext.Provider>
             </HasIqContext.Provider>
           </HasSignalContext.Provider>
         </main>
@@ -234,7 +297,9 @@ export function CleanShell(props: Props) {
         open={paletteOpen}
         onClose={closePalette}
         items={paletteItems}
-        notice={props.paletteNotice}
+        notice={
+          props.paletteNotice ?? (drafts.error ? "Draft notes could not be loaded." : undefined)
+        }
         triggerRef={triggerRef}
       />
     </div>

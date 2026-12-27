@@ -5,12 +5,23 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
+from typing import Any
 
 from deploy_workflow.accounts.store import utc_text
-from deploy_workflow.iq import chat, skill_prompts, skills_catalog, spend, turn_prepare, view_first
+from deploy_workflow.iq import (
+    chat,
+    readiness,
+    skill_prompts,
+    skills_catalog,
+    spend,
+    turn_prepare,
+    typed_results,
+    view_first,
+)
 from deploy_workflow.iq import workbench_schema as workbench
 from deploy_workflow.iq.chains_plan import (
     AdvanceRequest,
@@ -144,6 +155,50 @@ def _next_runnable(steps: tuple[ChainStep, ...]) -> ChainStep | None:
     return None
 
 
+AUTO_CONSUMED = "auto_adv_consumed:"
+
+
+def auto_completion_pending(db: sqlite3.Connection, sid: str) -> bool:
+    """Keep queue admission behind the latest Auto step's completion callback."""
+    if not workbench.has_table(db, "iq_chain_steps"):
+        return False
+    return (
+        db.execute(
+            """SELECT 1 FROM iq_chains AS c
+           JOIN iq_chain_steps AS s ON s.chain_id = c.id
+           JOIN messages AS m ON m.id = s.message_id
+           WHERE c.session_id = ?1 AND c.mode = 'auto' AND c.state = 'queued'
+             AND s.state = 'ready' AND m.state = 'complete'
+             AND m.id = (SELECT max(id) FROM messages WHERE session_id = ?1 AND role = 'assistant')
+             AND NOT EXISTS (SELECT 1 FROM meta WHERE key = ?2 || c.id || ':' || m.id)
+             AND NOT EXISTS (SELECT 1 FROM iq_chain_steps AS later
+                             WHERE later.chain_id = c.id AND later.idx > s.idx
+                               AND later.message_id IS NOT NULL)""",
+            (sid, AUTO_CONSUMED),
+        ).fetchone()
+        is not None
+    )
+
+
+def reconcile_auto_completions(db: sqlite3.Connection, *, now: datetime) -> None:
+    """Consume completions whose callbacks cannot survive a restart."""
+    db.execute(
+        """INSERT OR IGNORE INTO meta (key, value)
+           SELECT ? || c.id || ':' || s.message_id, ?
+           FROM iq_chains AS c JOIN iq_chain_steps AS s ON s.chain_id = c.id
+           WHERE c.mode = 'auto' AND s.state = 'ready' AND s.message_id IS NOT NULL""",
+        (AUTO_CONSUMED, utc_text(now)),
+    )
+
+
+def _step_subject_key(ch: Chain, step: ChainStep) -> str | None:
+    return step.topic_key if len({s.topic_key for s in ch.steps if s.topic_key}) > 1 else None
+
+
+def _clear_step_prompt(db: sqlite3.Connection, chain_id: str) -> None:
+    db.execute("DELETE FROM meta WHERE key = ?", (f"chain_step_prompt:{chain_id}",))
+
+
 def _pause_result(
     db: sqlite3.Connection, ch: Chain, step: ChainStep, missing: tuple[str, ...], ts: str
 ) -> AdvanceResult:
@@ -199,6 +254,7 @@ def _send_step(
         prepared_bytes=prepared.prepared_bytes,
     )
     if isinstance(sent, spend.Refused):
+        _clear_step_prompt(db, ch.id)
         can_refresh = (
             step.cause != "interrupted" and sent.cause != "interrupted" and step.cause != sent.cause
         )
@@ -207,6 +263,8 @@ def _send_step(
         ch_st, res_st, cause, a_id, h_id = "stopped", "refused", sent.cause, None, None
     else:
         turn_prepare.commit_prepared_in_tx(db, ch.session_id, sent.answer.id, prepared, now=now)
+        if workbench.has_typed_result_tables(db):
+            _remember_step_sources(db, ch, step, sent.answer)
         if step.message_id is not None and step.message_id != sent.answer.id:
             turn_prepare.preserve_chain_step(db, step.message_id, skill.id, step_ref, now=now)
         db.execute(
@@ -248,6 +306,7 @@ def advance_next_step(
             session_id=ch.session_id,
             chain_id=ch.id,
             thesis_version_id=ch.thesis_version_id,
+            subject_key=_step_subject_key(ch, step),
         )
         if missing or (ch.mode == "grill" and req.confirm_step_idx != step.idx):
             return _pause_result(db, ch, step, missing, ts)
@@ -277,6 +336,203 @@ def _block_dependents(
                 blocked.add(s.idx)
                 db.execute(_UP_ST, ("blocked", chain_id, s.idx))
                 changed = True
+
+
+def step_parent_results(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep
+) -> Iterator[sqlite3.Row]:
+    if not step.depends_on or not workbench.has_typed_result_tables(db):
+        return
+    yield from db.execute(
+        """SELECT r.id, r.step_id, r.result_version, r.review_state FROM typed_results r
+           JOIN iq_chain_steps s ON s.chain_id = r.chain_id AND s.message_id = r.message_id
+           WHERE s.chain_id = ? AND s.idx IN (SELECT value FROM json_each(?))
+             AND r.kind = 'step_output' ORDER BY s.idx, r.created_at, r.id""",
+        (chain.id, json.dumps(step.depends_on)),
+    )
+
+
+def _step_sources(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep, pins: tuple[chat.Pin, ...]
+) -> dict[str, dict[str, Any]]:
+    cid = chain.id
+    bindings = readiness._read_meta(db, f"chain_readiness_pins:{cid}") or {}
+    receipts = readiness._read_meta(db, f"chain_readiness_receipts:{cid}") or {}
+    members = readiness._read_meta(db, f"chain_topic_members:{cid}") or {}
+    topic = step.topic_key
+    if topic is None:
+        return {}
+    own_issuer = (
+        topic in bindings or topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"
+    )
+    keys = members.get(topic, [topic] if own_issuer else [p.key for p in pins])
+    by_key = {p.key: p for p in pins}
+    return {
+        key: (readiness.load_snapshot(db, receipts[key]) if key in receipts else None)
+        or (dict(bindings[key]) if key in bindings else {})
+        | (
+            {"folder": pin.run, "digest": pin.digest, "label": pin.label}
+            if (pin := by_key.get(key)) is not None
+            else {}
+        )
+        for key in keys
+    }
+
+
+def _source_edges(
+    sid: str, step_id: str, sources: dict[str, dict[str, Any]]
+) -> list[typed_results.SourceEdge]:
+    edges = []
+    files_bound = False
+    for issuer, source in sources.items():
+        if (folder := source.get("folder")) is not None:
+            edges.append(
+                typed_results.SourceEdge(
+                    "step",
+                    step_id,
+                    "run",
+                    f"run:{issuer}:{folder}",
+                    typed_results.run_snapshot_fingerprint(source),
+                )
+            )
+        if not files_bound and "files" in source:
+            edges.append(
+                typed_results.SourceEdge(
+                    "step",
+                    step_id,
+                    "file",
+                    f"session_files:{sid}",
+                    typed_results.files_snapshot_fingerprint(source["files"]),
+                )
+            )
+            files_bound = True
+    return edges
+
+
+def _step_source_key(mid: int) -> str:
+    return f"typed_result_step_start:{mid}"
+
+
+def _remember_step_sources(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep, answer: chat.Message
+) -> None:
+    sources = _step_sources(db, chain, step, answer.pins)
+    edges = _source_edges(chain.session_id, f"step-{step.idx}", sources)
+    observed = typed_results.source_generations(db, edges)
+    parents = {
+        row["id"]: str(row["result_version"]) for row in step_parent_results(db, chain, step)
+    }
+    if observed or parents:
+        db.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            (_step_source_key(answer.id), json.dumps({"observed": observed, "parents": parents})),
+        )
+
+
+def _readiness_dimensions(
+    db: sqlite3.Connection, receipt_ids: Mapping[str, str]
+) -> dict[str, dict[str, str]]:
+    by_issuer: dict[str, dict[str, str]] = {}
+    for issuer, rid in receipt_ids.items():
+        if (receipt := readiness._read_meta(db, readiness._PREFIX + rid)) is None:
+            continue
+        query = receipt["query"]
+        dimensions = {
+            field: value
+            for field in ("period", "event", "eventDate", "termsVersion", "instrument")
+            if (value := query.get(field)) is not None
+        }
+        if dimensions:
+            by_issuer[issuer] = dimensions
+    return by_issuer
+
+
+def _record_step_result(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep, mid: int, now: datetime
+) -> None:
+    answer = db.execute("SELECT body, pins FROM messages WHERE id = ?", (mid,)).fetchone()
+    label = chat.session(db, chain.session_id).label
+    step_id = f"step-{step.idx}"
+    sources = _step_sources(db, chain, step, chat._pins(answer["pins"]))
+    pins = [
+        {
+            "issuerKey": issuer,
+            "folder": source.get("folder"),
+            "digest": source.get("digest"),
+            "label": source.get("label") or label,
+            "asOf": source.get("as_of"),
+            "termsVersion": source.get("terms_version"),
+        }
+        for issuer, source in sources.items()
+    ]
+    edges = _source_edges(chain.session_id, step_id, sources)
+    at_start = readiness._read_meta(db, _step_source_key(mid)) or {}
+    changes = typed_results.observed_source_changes(db, edges, at_start.get("observed", {}))
+    parents = at_start.get("parents", {})
+    for row in step_parent_results(db, chain, step):
+        edge = typed_results.parent_result_edge(step_id, row)
+        edges.append(replace(edge, pinned_version=parents.get(row["id"], edge.pinned_version)))
+        if (change := typed_results.stale_parent_change(edge, row)) is not None:
+            changes.append(change)
+    payload = {"body": answer["body"]}
+    receipts = readiness._read_meta(db, f"chain_readiness_receipts:{chain.id}") or {}
+    by_issuer = _readiness_dimensions(
+        db, {key: receipts[key] for key in sources if key in receipts}
+    )
+    if by_issuer:
+        # Aggregate steps can have different checked dimensions for each issuer.
+        payload["dimensions"] = next(iter(by_issuer.values())) if len(sources) == 1 else by_issuer
+    result = typed_results.ResultInput(
+        chain.session_id,
+        "step_output",
+        payload,
+        pins,
+        message_id=mid,
+        chain_id=chain.id,
+        step_id=step_id,
+        label=label,
+    )
+    typed_results.record_result(db, result, edges=edges, now=now, changes=changes)
+
+
+def _joint_second_stage(steps: tuple[ChainStep, ...]) -> tuple[ChainStep, ...]:
+    first = {step.topic_key: step.idx for step in steps if not step.depends_on}
+    second = tuple(step for step in steps if step.depends_on)
+    if (
+        len(steps) == 6
+        and len(first) == 3
+        and None not in first
+        and {step.topic_key for step in second} == first.keys()
+        and all(step.depends_on == (first[step.topic_key],) for step in second)
+    ):
+        return second
+    return ()
+
+
+def _record_chain_joint(db: sqlite3.Connection, chain: Chain, now: datetime) -> None:
+    second = _joint_second_stage(chain.steps)
+    if not second:
+        return
+    if (
+        db.execute(
+            "SELECT 1 FROM typed_results WHERE chain_id = ? AND step_id = 'W-J'", (chain.id,)
+        ).fetchone()
+        is not None
+    ):
+        return
+    rows = db.execute(
+        """SELECT message_id, id FROM typed_results
+           WHERE chain_id = ? AND kind = 'step_output'
+             AND message_id IN (SELECT value FROM json_each(?))
+           ORDER BY created_at, id""",
+        (chain.id, json.dumps([step.message_id for step in second])),
+    )
+    results = dict(rows)
+    if len(results) == 3:
+        parents = [results[step.message_id] for step in second]
+        typed_results.record_pending_joint_dependency(
+            db, chain.session_id, chain.id, parents, now=now
+        )
 
 
 def on_step_finished(
@@ -310,9 +566,18 @@ def on_step_finished(
         db.execute(_UP_ST_C, (step_state, cause, cid, idx))
         ch = _load_chain(db, cid)
         if step_state == "failed":
+            _clear_step_prompt(db, cid)
             _block_dependents(db, cid, idx, ch.steps)
             ch = _load_chain(db, cid)
-        db.execute(_UP_CH, (_aggregate_state(ch.mode, ch.steps), ch.rev + 1, ts, cid))
+        state = _aggregate_state(ch.mode, ch.steps)
+        if step_state == "ready" and workbench.has_typed_result_tables(db):
+            _record_step_result(db, ch, ch.steps[idx], mid, now)
+            if state == "ready":
+                _record_chain_joint(db, ch, now)
+        if state == "ready":
+            _clear_step_prompt(db, cid)
+        db.execute("DELETE FROM meta WHERE key = ?", (_step_source_key(mid),))
+        db.execute(_UP_CH, (state, ch.rev + 1, ts, cid))
         return _load_chain(db, cid)
 
 
@@ -334,6 +599,7 @@ def recover_interrupted(
             if row is not None:
                 cid, idx = str(row[0]), int(row[1])
                 db.execute(_UP_ST_C, ("stopped", "interrupted", cid, idx))
+                db.execute("DELETE FROM meta WHERE key = ?", (_step_source_key(mid),))
                 touched[cid] = None
         for cid in touched:
             ch = _load_chain(db, cid)

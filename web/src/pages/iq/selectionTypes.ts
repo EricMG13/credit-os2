@@ -51,7 +51,7 @@ interface SelectionSummary {
   currency?: string;
   termsDescription?: string;
 }
-interface ReturnContextInput {
+export interface ReturnContextInput {
   originatingRoute: string;
   focusColumn?: string;
   focusTarget?: { role: string; rowId: string };
@@ -111,7 +111,7 @@ export interface SelectionRefreshRequest {
 export interface SelectionReturnRequest {
   selectionRef: string;
 }
-interface ReturnViewProjection {
+export interface ReturnViewProjection {
   originatingRoute: string;
   screenId?: string;
   listId?: string;

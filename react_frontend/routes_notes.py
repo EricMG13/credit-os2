@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple
@@ -27,16 +28,24 @@ from deploy_workflow.iq import (
     file_classifier,
     files,
     install,
+    note_assembly,
     notes,
     theme_claims,
     thesis,
+    workbench_schema,
 )
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.inputs import RunRef
+from deploy_workflow.storage_core.external_authority import (
+    Authority,
+    AuthorityUnavailableError,
+    issuer_grant_key,
+    read_authority,
+)
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.publications import DelivRevisionDto, MnpiLabel, ResearchNoteDto
 
-from . import admission, iq_1b, iq_chat, iq_chat_v2, iq_tools_s2
+from . import admission, iq_1b, iq_chat, iq_chat_v2, iq_selections, iq_tools_s2
 from . import iq as iq_routes
 
 if TYPE_CHECKING:
@@ -44,9 +53,16 @@ if TYPE_CHECKING:
 
 _NOTES = iq_routes.PREFIX + "/notes"
 _EVIDENCE = iq_routes.PREFIX + "/evidence"
-_NOTE_PATH = re.compile(rf"{_NOTES}/([1-9][0-9]{{0,15}})(?:/(publish|withdraw))?")
+_BOUND, _KEEP = _NOTES + "/bound", _NOTES + "/keep"
+_NOTE_PATH = re.compile(rf"{_NOTES}/([1-9][0-9]{{0,15}})(?:/(publish|withdraw|keep))?")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _LOG = logging.getLogger(__name__)
+_ASSEMBLY_ERRORS = {
+    note_assembly.OperationConflict: (409, "operation_conflict"),
+    note_assembly.AudienceRestriction: (422, "audience_restriction"),
+    note_assembly.NotFound: (404, "not_found"),
+    note_assembly.InvalidRequest: (400, "invalid_request"),
+}
 
 type Result = tuple[int, dict[str, object]]
 
@@ -85,7 +101,7 @@ def _iq_request(
     policy: PublicationPolicy | None = None,
 ) -> None:
     note_path = _NOTE_PATH.fullmatch(url.path)
-    if note_path is not None or url.path in (_NOTES, _EVIDENCE):
+    if note_path is not None or url.path in (_NOTES, _EVIDENCE, _BOUND, _KEEP):
         _note_request(handler, url, routes, note_path, policy=policy)
     if url.path.startswith(iq_routes.PREFIX + "/"):
         reply = iq_routes.reply(handler, url, routes.iq, handler.account)
@@ -103,12 +119,15 @@ class _Edition(NamedTuple):
     idea: thesis.Idea
     version: thesis.ThesisVersion
 
-    def dto(self) -> dict[str, object]:
+    def dto(self, iq_db: sqlite3.Connection, *, actor_id: int) -> dict[str, object]:
         note, issuers = self.note, self.version.issuers
         key = note.snapshot_revision_id
+        owner = note.owner_id == actor_id
         return {
             "id": note.idea_id,
             "issuer_id": _issuer_id(issuers[0]) if len(issuers) == 1 else None,
+            "author_id": note.owner_id,
+            "session_id": note_assembly.read_binding(iq_db, note.idea_id) if owner else None,
             "rev": self.idea.rev,
             "status": note.status,
             "title": self.idea.title,
@@ -117,6 +136,15 @@ class _Edition(NamedTuple):
             "supersedes_id": note.supersedes_id,
             "snapshot_revision_id": _path_id(key) if key is not None else None,
             "snapshot_html_sha256": note.snapshot_html_sha256,
+            "entries": (
+                note_assembly.read_entries(
+                    iq_db,
+                    note.idea_id,
+                    retained_text=None if note.status == "draft" else self.version.text,
+                )
+                if owner and workbench_schema.has_table(iq_db, "note_entries")
+                else []
+            ),
         }
 
 
@@ -199,7 +227,10 @@ def _can_read(edition: _Edition, db: sqlite3.Connection, actor: int) -> bool:
         return False
     if edition.note.mnpi_label == "public":
         return True
-    issuers = edition.version.issuers
+    return _has_scope_grants(db, actor, edition.version.issuers)
+
+
+def _has_scope_grants(db: sqlite3.Connection, actor: int, issuers: tuple[str, ...]) -> bool:
     for key in issuers:
         canonical = entitlements.canonical_issuer_id(key)
         if canonical is None:
@@ -223,7 +254,7 @@ def handle_notes_list_get(
             if issuer is not None and issuer not in map(_issuer_id, edition.version.issuers):
                 continue
             if _can_read(edition, stores.host, actor.id):
-                visible.append(edition.dto())
+                visible.append(edition.dto(stores.iq, actor_id=actor.id))
         except (thesis.Forbidden, thesis.NoVersion, ValueError) as error:
             _LOG.warning("Skipping invalid Research Note (%s).", type(error).__name__)
     return 200, {"notes": visible}
@@ -233,8 +264,8 @@ def handle_note_get(principal: Account | None, note_id: int, *, stores: NoteStor
     actor = _actor(principal)
     edition = _read_edition(stores.iq, _id(note_id))
     if not _can_read(edition, stores.host, actor.id):
-        raise refuse(403, "forbidden")
-    return 200, edition.dto()
+        raise refuse(404, "not_found")
+    return 200, edition.dto(stores.iq, actor_id=actor.id)
 
 
 def _snapshot_link(
@@ -257,7 +288,7 @@ def _scope(
 ) -> tuple[str, ...]:
     if prior is not None:
         if prior.note.owner_id != actor:
-            raise refuse(403, "forbidden")
+            raise refuse(404, "not_found")
         if prior.note.status not in ("published", "withdrawn"):
             raise refuse(409, "revision_conflict")
     issuers = prior.version.issuers if prior else ()
@@ -332,12 +363,11 @@ def handle_notes_create_post(
             (label, predecessor, link_id, digest, note_id),
         )
         _append_version(stores.iq, thesis.idea(stores.iq, note_id), text, issuers)
-        return 201, _read_edition(stores.iq, note_id).dto()
+        return 201, _read_edition(stores.iq, note_id).dto(stores.iq, actor_id=actor.id)
 
 
-def _require_revision(edition: _Edition, payload: Mapping[str, object]) -> None:
-    if edition.idea.rev != _id(payload.get("rev")):
-        raise refuse(409, "revision_conflict")
+def _revision_conflict(rev: int, text: str) -> Reply:
+    return Reply(409, {"error": "revision_conflict", "current_rev": rev, "current_text": text})
 
 
 def handle_note_patch(
@@ -349,8 +379,9 @@ def handle_note_patch(
     with write_transaction(stores.iq):
         edition = _read_edition(stores.iq, _id(note_id))
         if edition.note.owner_id != actor.id:
-            raise refuse(403, "forbidden")
-        _require_revision(edition, payload)
+            raise refuse(404, "not_found")
+        if _id(payload.get("rev")) != edition.idea.rev:
+            raise _revision_conflict(edition.idea.rev, edition.version.text)
         if edition.note.status != "draft" or edition.idea.state != "draft":
             raise refuse(409, "revision_conflict")
         title = _draft_text(payload, "title", 200) if "title" in payload else edition.idea.title
@@ -374,7 +405,7 @@ def handle_note_patch(
         stores.iq.execute(
             "UPDATE research_notes SET updated_at = ? WHERE idea_id = ?", (idea.updated_at, note_id)
         )
-        return 200, _read_edition(stores.iq, note_id).dto()
+        return 200, _read_edition(stores.iq, note_id).dto(stores.iq, actor_id=actor.id)
 
 
 class PublicationPolicy(NamedTuple):
@@ -419,7 +450,7 @@ def handle_note_publish_post(
         with write_transaction(stores.iq):
             edition = _read_edition(stores.iq, _id(note_id))
             if edition.note.owner_id != actor.id:
-                raise refuse(403, "forbidden")
+                raise refuse(404, "not_found")
             status = edition.note.status
             # The original revision can retry a receipt after the IQ commit.
             expected = edition.idea.rev - 1 if status == "published" else edition.idea.rev
@@ -442,7 +473,7 @@ def handle_note_publish_post(
         return 422, {"error": reason}
     if not _project_publication(stores, published):
         return 409, {"error": "revision_conflict"}
-    return 200, published.dto()
+    return 200, published.dto(stores.iq, actor_id=actor.id)
 
 
 def _project_publication(stores: NoteStores, edition: _Edition) -> bool:
@@ -461,17 +492,17 @@ def handle_note_withdraw_post(
     principal: Account | None, note_id: int, *, stores: NoteStores, payload: Mapping[str, object]
 ) -> Result:
     actor = _actor(principal)
+    _require_grant(actor, stores.host)
     with write_transaction(stores.iq):
         edition = _read_edition(stores.iq, _id(note_id))
         if (edition.note.owner_id != actor.id and actor.profile_type != "admin") or not _can_read(
             edition, stores.host, actor.id
         ):
-            raise refuse(403, "forbidden")
-        _require_revision(edition, payload)
-        if edition.note.status != "published":
+            raise refuse(404, "not_found")
+        if _id(payload.get("rev")) != edition.idea.rev or edition.note.status != "published":
             raise refuse(409, "revision_conflict")
         notes._set_status(stores.iq, note_id, "withdrawn", utc_text(iq_routes._now()))
-        return 200, _read_edition(stores.iq, note_id).dto()
+        return 200, _read_edition(stores.iq, note_id).dto(stores.iq, actor_id=actor.id)
 
 
 def _evidence_run(db: sqlite3.Connection, ref: RunRef | None) -> evidence.EvidenceRun | None:
@@ -502,7 +533,7 @@ def _evidence_run(db: sqlite3.Connection, ref: RunRef | None) -> evidence.Eviden
 def _evidence_ref(
     refs: tuple[RunRef, ...], key: str, actor: int, layout: Layout, host: Path | None
 ) -> RunRef | None:
-    private = iq_tools_s2._resolve_ref(refs, key, include_private=True)
+    private = iq_tools_s2._resolve_ref(refs, key, include_private=True, pins=())
     if private is not None and private.label == "private":
         if admission.run_owner_lookup(layout)(private.folder) == actor:
             return private
@@ -516,7 +547,7 @@ def _evidence_ref(
                         return private
             except (StoreError, sqlite3.DatabaseError, OSError) as error:
                 _LOG.warning("Evidence entitlement unavailable (%s).", type(error).__name__)
-    return iq_tools_s2._resolve_ref(refs, key, include_private=False)
+    return iq_tools_s2._resolve_ref(refs, key, include_private=False, pins=())
 
 
 def handle_evidence_check_post(
@@ -558,6 +589,157 @@ def handle_evidence_check_post(
 
 def _payload(handler: _SignalReplies) -> dict[str, object]:
     return iq_chat._parse_json_object(handler.sized_body(256 * 1024))
+
+
+def _assembly_text(value: object) -> str:
+    if not isinstance(value, str):
+        raise note_assembly.InvalidRequest
+    return value
+
+
+def _assembly_operation(actor: Account, payload: Mapping[str, object]) -> note_assembly.Operation:
+    return note_assembly.Operation(
+        actor.id, _assembly_text(payload.get("operation_id")), iq_routes._now()
+    )
+
+
+def _assembly_label(payload: Mapping[str, object]) -> MnpiLabel:
+    label = payload.get("mnpi_label")
+    return "private" if label is None else _label(label)
+
+
+def handle_notes_bound_post(
+    actor: Account, stores: NoteStores, deps: iq_chat.Deps, payload: Mapping[str, object]
+) -> Result:
+    if payload.keys() - {"operation_id", "title", "issuer_id", "session_id", "text", "mnpi_label"}:
+        raise note_assembly.InvalidRequest
+    session_id = payload.get("session_id")
+    request = note_assembly.BoundNote(
+        deps.runner.base_bytes,
+        title=_assembly_text(payload.get("title", "Untitled note")),
+        issuer_id=_optional_text(payload.get("issuer_id")),
+        session_id=_assembly_text(session_id) if session_id is not None else None,
+        text=_assembly_text(payload.get("text", "")),
+        mnpi_label=_assembly_label(payload),
+    )
+    replayed, receipt = note_assembly.start_bound_note(
+        stores.iq, _assembly_operation(actor, payload), request
+    )
+    return (200 if replayed else 201), dict(receipt)
+
+
+def _keep_readers(
+    stores: NoteStores, note_id: int, issuers: frozenset[str], authority: Authority
+) -> bool:
+    edition = _read_edition(stores.iq, note_id)
+    # The scope-subset check already implies grants for eligible readers. A
+    # revocation outside host.db can still narrow their source access.
+    normalized = {issuer_grant_key(issuer) for issuer in issuers}
+    return not any(
+        reader != edition.note.owner_id
+        and issuer_grant_key(issuer) in normalized
+        and _has_scope_grants(stores.host, reader, edition.version.issuers)
+        for reader, issuer in authority.revoked_grants
+    )
+
+
+_KEEP_DRAFT_FIELDS = {"title", "issuer_id", "mnpi_label"}
+
+
+def _admitted_runs(layout: Layout) -> tuple[RunRef, ...]:
+    library = iq_routes._library(layout)
+    if library.status != "ready":
+        raise AuthorityUnavailableError("The library cannot be read right now.")
+    return library.runs
+
+
+def handle_notes_keep_post(
+    actor: Account,
+    stores: NoteStores,
+    deps: iq_routes.Deps,
+    payload: Mapping[str, object],
+    target_note_id: int | None = None,
+) -> Result:
+    fields = {
+        "operation_id",
+        "source_session_id",
+        "source_message_id",
+        "target_note_id",
+        "expected_rev",
+        "body",
+        "text",
+    }
+    if payload.keys() - (fields | _KEEP_DRAFT_FIELDS):
+        raise note_assembly.InvalidRequest
+    supplied = payload.get("target_note_id")
+    if supplied is not None:
+        supplied_id = _id(supplied)
+        if target_note_id is not None and target_note_id != supplied_id:
+            raise note_assembly.InvalidRequest
+        target_note_id = supplied_id
+    if target_note_id is not None:
+        target = notes._note(stores.iq, target_note_id)
+        if target is None or target.owner_id != actor.id:
+            raise note_assembly.NotFound
+        if payload.keys() & _KEEP_DRAFT_FIELDS:
+            raise note_assembly.InvalidRequest
+    if "body" in payload and "text" in payload:
+        raise note_assembly.InvalidRequest
+    expected, body = payload.get("expected_rev"), payload.get("body", payload.get("text"))
+    request = note_assembly.KeepAnswer(
+        _assembly_text(payload.get("source_session_id")),
+        _id(payload.get("source_message_id")),
+        target_note_id,
+        _id(expected) if expected is not None else None,
+        _assembly_text(body) if body is not None else None,
+        title=_assembly_text(payload.get("title", "Research note")),
+        issuer_id=_optional_text(payload.get("issuer_id")),
+        mnpi_label=_assembly_label(payload),
+    )
+    outside = (deps.accounts, deps.layout.root)
+    policy = note_assembly.AccessPolicy(
+        admitted_runs=partial(_admitted_runs, deps.layout),
+        authority_outside=outside,
+        target_readers_can_read=partial(_keep_readers, stores),
+    )
+    replayed, receipt = note_assembly.keep_answer(
+        stores.iq, stores.host, _assembly_operation(actor, payload), request, policy=policy
+    )
+    return (200 if replayed or target_note_id is not None else 201), dict(receipt)
+
+
+def _assembly_route(
+    handler: _SignalReplies,
+    path: str,
+    stores: NoteStores,
+    routes: _AppRoutes,
+    note_path: re.Match[str] | None,
+) -> Result:
+    if handler.command != "POST":
+        raise iq_routes._method_not_allowed("POST")
+    actor = _actor(handler.account)
+    _require_grant(actor, stores.host)
+    if not iq_selections.note_writes_enabled(stores.host):
+        raise refuse(409, "library_unavailable")
+    if not isinstance(routes.iq, iq_routes.Deps):
+        raise refuse(409, "iq_unavailable")
+    try:
+        read_authority(outside=(routes.iq.accounts, routes.iq.layout.root))
+        payload = _payload(handler)
+        if path == _BOUND:
+            if not isinstance(routes.iq_chat, iq_chat.Deps):
+                raise refuse(409, "iq_unavailable")
+            return handle_notes_bound_post(actor, stores, routes.iq_chat, payload)
+        note_id = _path_id(note_path[1]) if note_path is not None else None
+        if note_path is not None and note_id is None:
+            raise refuse(404, "not_found")
+        return handle_notes_keep_post(actor, stores, routes.iq, payload, note_id)
+    except AuthorityUnavailableError:
+        raise refuse(409, "library_unavailable") from None
+    except note_assembly.RevisionConflict as error:
+        raise _revision_conflict(error.current_rev, error.current_text) from None
+    except tuple(_ASSEMBLY_ERRORS) as error:
+        raise refuse(*_ASSEMBLY_ERRORS[type(error)]) from None
 
 
 def _notes_route(
@@ -620,6 +802,7 @@ def _note_request(
     authenticated = handler.auth_routes is not None or handler.local_user_id is not None
     actor = _actor(handler.account if authenticated else None)
     configured = routes.host_private_dir or handler._service.scheduler.settings.host_private_dir
+    assembly = url.path in (_BOUND, _KEEP) or note_path is not None and note_path[2] == "keep"
     if url.path == _EVIDENCE:
         if handler.command != "POST":
             raise iq_routes._method_not_allowed("POST")
@@ -634,6 +817,8 @@ def _note_request(
     if not isinstance(routes.iq, iq_routes.Deps):
         raise refuse(409, "iq_unavailable")
     if configured is None:
+        if assembly:
+            raise refuse(409, "library_unavailable")
         raise _unconfigured_notes_reply(handler, url, note_path)
     ro = handler.command == "GET"
     root = handler._layout.root
@@ -646,7 +831,10 @@ def _note_request(
         ):
             if ro:
                 iq.execute("BEGIN")
-            raise Reply(*_notes_route(handler, url, NoteStores(iq, db), note_path, policy=policy))
+            stores = NoteStores(iq, db)
+            if assembly:
+                raise Reply(*_assembly_route(handler, url.path, stores, routes, note_path))
+            raise Reply(*_notes_route(handler, url, stores, note_path, policy=policy))
     except (thesis.InvalidTransition, thesis.RevisionConflict, thesis.NoVersion):
         raise refuse(409, "revision_conflict") from None
     except thesis.InvalidValue:

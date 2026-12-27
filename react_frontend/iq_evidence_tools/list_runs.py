@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
@@ -10,6 +11,11 @@ from typing import Any
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.iq import inputs, runner
 from deploy_workflow.iq.chat import Label, Labelled
+from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
+    issuer_grant_key,
+    read_authority,
+)
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
 
@@ -23,6 +29,14 @@ UNAVAILABLE = "Evidence is unavailable."
 
 def issuer_key(row: Mapping[str, Any]) -> str:
     return str(row["issuer_id"] or row["issuer_key"])
+
+
+def revoked_issuers(deps: EvidenceToolDeps, ctx: runner.ToolContext) -> frozenset[str]:
+    """Return normalized issuer keys revoked for the caller under external authority."""
+    if AUTHORITY_ENV not in os.environ:
+        return frozenset()
+    auth = read_authority(outside=deps.authority_outside or (deps.layout.root,))
+    return frozenset(auth.revoked_issuers(ctx.account_id))
 
 
 def run_label(row: Mapping[str, Any], meta: Mapping[str, str]) -> Label:
@@ -61,6 +75,7 @@ def private_allowed(db: sqlite3.Connection, actor_id: int, issuer: str) -> bool:
 
 
 def _list_runs(deps: EvidenceToolDeps, ctx: runner.ToolContext) -> Labelled:
+    revoked = revoked_issuers(deps, ctx)
     admitted = deps.admitted_filter(deps.layout)
     if admitted.state_blocked:
         return Labelled(UNAVAILABLE, "public")
@@ -77,6 +92,8 @@ def _list_runs(deps: EvidenceToolDeps, ctx: runner.ToolContext) -> Labelled:
         label: Label = "public"
         for row in rows:
             key = issuer_key(row)
+            if issuer_grant_key(key) in revoked:
+                continue
             if run_label(row, meta) == "private":
                 if private is None or not (
                     (owner_of is not None and owner_of(row["folder"]) == ctx.account_id)

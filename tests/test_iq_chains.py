@@ -193,7 +193,19 @@ def test_blocking_guided_auto_and_thesis_drift(tmp_path: Path) -> None:
         sc = chains.start_chain
         sks, tp = ("earnings-quality", "covenants", "doubt-check"), ("example-p", "example-q")
         spec = _SC(sks, tp, "guided", _D(12), _D(100))
-        ch = _go(db, sid, spec, "direction", "what_would_change")
+        ch = _go(db, sid, spec)
+        for subject in tp:
+            for point in ("direction", "what_would_change"):
+                view_first.record(
+                    db,
+                    owner_id=oid,
+                    session_id=sid,
+                    chain_id=ch.id,
+                    subject_key=subject,
+                    point=point,
+                    text="T",
+                    now=NOW,
+                )
         _, cur = _step((db, sp), ch, "failed", "not sent")
         cs_s = cur.steps
         assert (cur.state, cs_s[2].state, cs_s[4].state) == ("needs_you", "blocked", "blocked")

@@ -1,4 +1,5 @@
-import { useId, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
+import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { EvidenceBreakdownCard } from "./EvidenceBreakdownCard";
 import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
@@ -20,6 +21,99 @@ const STATUS = {
 };
 const TOOL_SEPARATOR = /_+/g;
 const LIST = "mx-3 mb-2 space-y-2 border-s border-border-subtle ps-3 text-caption";
+const DIMENSION_LABELS = [
+  ["period", "Period"],
+  ["event", "Event"],
+  ["eventDate", "Event date"],
+  ["termsVersion", "Terms version"],
+  ["instrument", "Instrument"],
+] as const;
+
+export type GrillAnswerBinding = {
+  stepNumber: number;
+  topicLabel?: string | null;
+  dimensions?: unknown;
+};
+
+function isDimensionRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function checkedDimensions(dimensions: unknown) {
+  if (!isDimensionRecord(dimensions)) return [];
+  return DIMENSION_LABELS.flatMap(([key, label]) => {
+    const value = Object.hasOwn(dimensions, key) ? dimensions[key] : undefined;
+    return typeof value === "string" && value.trim() ? [{ label, value }] : [];
+  });
+}
+
+export function hasIssuerDimensions(dimensions: unknown): boolean {
+  return isDimensionRecord(dimensions) && Object.values(dimensions).some(isDimensionRecord);
+}
+
+function CheckedEvidence({
+  values,
+  issuer,
+}: {
+  values: ReturnType<typeof checkedDimensions>;
+  issuer?: string;
+}) {
+  return (
+    <div className="grid gap-1">
+      {issuer && <p className="wrap-anywhere font-medium">{issuer}</p>}
+      <dl
+        aria-label={issuer ? `Checked evidence · ${issuer}` : "Checked evidence"}
+        className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1"
+      >
+        {values.map(({ label, value }) => (
+          <Fragment key={label}>
+            <dt className="text-text-small-strong">{label}</dt>
+            <dd className="wrap-anywhere">{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+export function GrillStepDetails({
+  stepNumber,
+  topicLabel,
+  dimensions,
+  issuerNames,
+}: GrillAnswerBinding & { issuerNames?: Readonly<Record<string, string>> }) {
+  const checked = checkedDimensions(dimensions);
+  const groups =
+    !checked.length && isDimensionRecord(dimensions)
+      ? Object.entries(dimensions).flatMap(([key, scope]) => {
+          const values = checkedDimensions(scope);
+          return values.length ? [{ key, values }] : [];
+        })
+      : [];
+  return (
+    <div className="grid gap-2 rounded-lg border border-border-subtle bg-surface-subtle p-2 text-caption">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge size="sm" color="sky">
+          Grill step answer
+        </Badge>
+        <span className="wrap-anywhere">
+          {[`Step ${String(stepNumber)}`, topicLabel].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+      {checked.length > 0 && <CheckedEvidence values={checked} />}
+      {groups.map(({ key, values }, index) => (
+        <CheckedEvidence
+          key={key}
+          values={values}
+          issuer={
+            (issuerNames && Object.hasOwn(issuerNames, key) ? issuerNames[key] : undefined) ??
+            `Issuer ${String(index + 1)}`
+          }
+        />
+      ))}
+    </div>
+  );
+}
 
 function groupTools(events: ToolTimelineProps["events"]): ToolEventGroup[] {
   const groups = new Map<string, ToolEventGroup>();

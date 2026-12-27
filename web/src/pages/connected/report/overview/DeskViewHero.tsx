@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import type { LeadingBlock } from "../../iq/api";
+import { getSnapshot, publishedRunForFolder } from "../../publishedReport";
 import { asOfDate } from "../../runFigures";
+import { IssuerDraftLinks, SurfaceAsk, useSurfaceReturn } from "../../selectionReturn";
 
 type Leader = NonNullable<LeadingBlock["leader"]> & { coverageOwner?: boolean };
 export type DeskLeading = Omit<LeadingBlock, "leader"> & { leader: Leader | null };
@@ -20,14 +22,50 @@ export function analystRunLine({
   return runAsOf === null ? null : `written on the run of ${asOfDate(runAsOf)}`;
 }
 
+function OpenDeskResearch({ issuer, issuerKey }: { issuer: string; issuerKey?: string | null }) {
+  const { pathname } = window.location;
+  const segment = /^\/report\/([^/]+)\/?$/u.exec(pathname)?.[1];
+  const { view } = useSurfaceReturn("report", Boolean(segment));
+  const issuerId = async () => {
+    if (issuerKey || !segment) return issuerKey ?? undefined;
+    // The desk card receives the display name. Resolve the stable ID from its exact run.
+    const folder = decodeURIComponent(segment);
+    const snapshot = await getSnapshot(new AbortController().signal, folder);
+    return snapshot
+      ? (publishedRunForFolder(snapshot.workspace.runs, folder)?.[1].issuerKey ?? undefined)
+      : undefined;
+  };
+  return (
+    <SurfaceAsk
+      view={view}
+      rowId="overview"
+      issuerId={issuerId}
+      defaultHash="#overview"
+      available={Boolean(segment)}
+    >
+      <Button
+        href={"/iq?issuer=" + encodeURIComponent(issuer)}
+        color="link-gray"
+        size="sm"
+        className="min-h-8 w-fit text-text-small-strong"
+        iconTrailing={ArrowRight}
+      >
+        Open in Research Notes
+      </Button>
+    </SurfaceAsk>
+  );
+}
+
 export function DeskViewHero({
   leading,
   researchIssuer,
+  researchIssuerKey,
   as: Heading = "h3",
   children,
 }: {
   leading: DeskLeading;
   researchIssuer?: string;
+  researchIssuerKey?: string | null;
   as?: "h3" | "h4";
   children?: ReactNode;
 }) {
@@ -60,17 +98,8 @@ export function DeskViewHero({
         {runLine === null ? null : <span>{runLine}</span>}
       </div>
       {children}
-      {researchIssuer ? (
-        <Button
-          href={`/iq?issuer=${encodeURIComponent(researchIssuer)}`}
-          color="link-gray"
-          size="sm"
-          className="min-h-8 w-fit text-text-small-strong"
-          iconTrailing={ArrowRight}
-        >
-          Open in Research Notes
-        </Button>
-      ) : null}
+      {researchIssuer && <OpenDeskResearch issuer={researchIssuer} issuerKey={researchIssuerKey} />}
+      {researchIssuer && <IssuerDraftLinks issuerId={researchIssuerKey} />}
     </section>
   );
 }

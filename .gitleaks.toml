@@ -1,6 +1,5 @@
-# Default gitleaks rules plus two allowlist entries. The first excludes two
-# directories of generated digest maps. The second suppresses only
-# generic-api-key matches for reviewer fixture cohort digests (D549).
+# Default gitleaks rules with exceptions for generated digest maps,
+# reviewer fixture cohort digests (D549), and one Python boolean keyword.
 [extend]
 useDefault = true
 
@@ -20,3 +19,15 @@ condition = "AND"
 regexTarget = "match"
 paths = ['''^tests/fixtures/dev_route/''']
 regexes = ['''^cohort_key(?:_builder|_reviewer)?"\s*:\s*"[0-9a-f]{64}"''']
+
+[[allowlists]]
+description = "IQ chain evidence lookup: passes a boolean to the include_private keyword"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^react_frontend/iq_chat_v2\.py$''']
+regexes = [
+  '''^include_private=allow_private$''',
+  # In PR history the same keyword followed the argument named lookup_key.
+  '''^lookup_key, include_private=allow_private$''',
+]

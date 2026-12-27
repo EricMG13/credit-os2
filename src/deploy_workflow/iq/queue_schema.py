@@ -140,6 +140,17 @@ _REFUSAL_GUARD = _GUARD.replace(
     "id = OLD.message_id AND state = 'refused'",
     "id = OLD.message_id AND state = 'failed' AND cause = 'selection_refused'",
 )
+_V3 = (_QUEUE, *DDL[1:5], _REFUSAL_GUARD, DDL[6])
+_V4_GUARD = _REFUSAL_GUARD.replace(
+    "        OR (OLD.state IN",
+    """        OR (OLD.state = 'queued' AND NEW.state = 'queued'
+            AND OLD.message_id IS NULL AND NEW.message_id IS NULL
+            AND OLD.error_code IS NULL AND NEW.error_code IS NULL
+            AND OLD.topic_ids IS NEW.topic_ids AND OLD.binding IS NEW.binding
+            AND OLD.purged_at IS NULL AND NEW.purged_at IS NULL AND NEW.body <> '')
+        OR (OLD.state IN""",
+)
+_REPLACE_GUARD = ("DROP TRIGGER queued_messages_guard_update", _V4_GUARD)
 _V1_REWRITE_SQL: Final = (
     "UPDATE sqlite_schema SET sql = 'CREATE TABLE queued_messages (\n"
     "    id INTEGER PRIMARY KEY NOT NULL,\n"
@@ -187,8 +198,8 @@ _V1_REWRITE_SQL: Final = (
 FAMILY: Final[install.Family] = install.Family(name="iq1bqueue", version=1, ddl=DDL)
 ACTIVE_FAMILY: Final[install.Family] = install.Family(
     name="iq1bqueue",
-    version=3,
-    ddl=(_QUEUE, *DDL[1:5], _REFUSAL_GUARD, DDL[6]),
+    version=4,
+    ddl=(_QUEUE, *DDL[1:5], _V4_GUARD, DDL[6]),
     migrations=(
         install.Migration(
             1,
@@ -197,10 +208,10 @@ ACTIVE_FAMILY: Final[install.Family] = install.Family(
                 "PRAGMA writable_schema = ON",
                 _V1_REWRITE_SQL,
                 "PRAGMA writable_schema = RESET",
-                "DROP TRIGGER queued_messages_guard_update",
-                _REFUSAL_GUARD,
+                *_REPLACE_GUARD,
             ),
         ),
-        install.Migration(2, _V2, ("DROP TRIGGER queued_messages_guard_update", _REFUSAL_GUARD)),
+        install.Migration(2, _V2, _REPLACE_GUARD),
+        install.Migration(3, _V3, _REPLACE_GUARD),
     ),
 )

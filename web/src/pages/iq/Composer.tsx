@@ -1,18 +1,22 @@
 import { Check, File05, Lock01 } from "@untitledui/icons";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent, SyntheticEvent } from "react";
+import type { ComponentProps, KeyboardEvent, ReactNode, SyntheticEvent } from "react";
 import { Dialog, DialogTrigger, Label, Popover, TextArea, TextField } from "react-aria-components";
 import { Button } from "@/components/base/buttons/button";
 import { AttachPopover } from "./AttachPopover";
 import { activeTrigger } from "./CommandMenus";
 import { QueueTray } from "./QueueTray";
-import type { ComposerProps as WorkbenchComposerProps, QueueTrayProps } from "./workbenchTypes";
+import { WEB_UNAVAILABLE } from "./refusals";
+import type { ComposerProps as WorkbenchComposerProps } from "./workbenchTypes";
 
 export type { MenuAction } from "./workbenchTypes";
 
 import type { WorkspaceFlagsReply } from "./selectionTypes";
 
-type DockProps = { attachment?: Parameters<typeof AttachPopover>[0]; queueTray?: QueueTrayProps };
+type DockProps = {
+  attachment?: Parameters<typeof AttachPopover>[0];
+  queueTray?: ComponentProps<typeof QueueTray>;
+};
 type ExtendedComposerProps = WorkbenchComposerProps & {
   cosEnabled?: boolean;
   onCosToggle?: (enabled: boolean) => void;
@@ -22,6 +26,7 @@ type ExtendedComposerProps = WorkbenchComposerProps & {
   webLockReason?: string | null;
   queuedCount?: number;
   workspace?: WorkspaceFlagsReply;
+  sourceNotice?: ReactNode;
 };
 
 const SPACE = /\s/;
@@ -34,6 +39,7 @@ const BOX_CLS =
   "max-h-48 min-h-12 w-full resize-none overflow-y-auto [field-sizing:content] px-1 py-2 " +
   "text-body text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)] focus:outline-none";
 const STATUS_CLS = "rounded-full bg-surface-subtle px-2 py-1 text-small text-text-small-strong";
+const SEARCH_TOGGLE = "min-h-8 min-w-8 border border-border-control";
 
 function lockMessage(reason?: string | null) {
   const message = reason?.trim();
@@ -128,6 +134,7 @@ export function Composer({
   webLockReason,
   queuedCount = 0,
   workspace,
+  sourceNotice,
 }: ExtendedComposerProps & DockProps) {
   const [draft, setDraft] = useState("");
   const composingRef = useRef(false);
@@ -235,9 +242,9 @@ export function Composer({
   const form = (
     <form
       className="flex flex-col gap-2 rounded-2xl border border-border-control
-        bg-surface-raised p-3 focus-within:border-[var(--cs-accent)]
-        focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--cs-accent)]
-        forced-colors:focus-within:outline-[Highlight]"
+        bg-surface-raised p-3 has-[textarea:focus-visible]:outline-2
+        has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-focus
+        forced-colors:has-[textarea:focus-visible]:outline-[Highlight]"
       onSubmit={(e) => {
         e.preventDefault();
         submit();
@@ -264,6 +271,7 @@ export function Composer({
           Sending is disabled in this preview.
         </p>
       )}
+      {sourceNotice}
       <TextField
         value={text}
         onChange={update}
@@ -310,7 +318,7 @@ export function Composer({
                 type="button"
                 size="sm"
                 color={creditOsOn ? "action-subtle" : "tertiary"}
-                className="min-h-8 min-w-8"
+                className={SEARCH_TOGGLE}
                 aria-pressed={creditOsOn}
                 isDisabled={disabled || !onCosToggle}
                 iconTrailing={creditOsOn ? Check : undefined}
@@ -324,7 +332,7 @@ export function Composer({
                 type="button"
                 size="sm"
                 color={effectiveWeb ? "action-subtle" : "tertiary"}
-                className="min-h-8 min-w-8"
+                className={`${SEARCH_TOGGLE}${webLocked ? " border-dashed opacity-70" : ""}`}
                 aria-pressed={effectiveWeb}
                 aria-describedby={webLocked ? webLockId : undefined}
                 isDisabled={disabled || webLocked || !onWebToggle}
@@ -338,15 +346,20 @@ export function Composer({
             </div>
           )}
           {lockReason && (
-            <span
-              id={webLockId}
-              role="status"
-              title={lockReason}
-              className="inline-flex items-center gap-1 text-small text-text-small-strong"
-            >
-              <Lock01 aria-hidden="true" className="size-4 shrink-0" />
-              {lockReason}
-            </span>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-1 text-text-small-strong">
+              <span
+                id={webLockId}
+                role="status"
+                title={lockReason}
+                className="inline-flex min-w-0 items-center gap-1 text-small"
+              >
+                <Lock01 aria-hidden="true" className="size-4 shrink-0" />
+                {lockReason}
+              </span>
+              {lockReason === WEB_UNAVAILABLE && (
+                <span className="text-caption">An Admin can enable it.</span>
+              )}
+            </div>
           )}
           {!creditOsOn && effectiveWeb && <span className={STATUS_CLS}>General chat mode</span>}
           {hasQueued && (

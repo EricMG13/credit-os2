@@ -110,8 +110,6 @@ def _denial_reason(db: sqlite3.Connection, session_id: str) -> str | None:
             raise TypeError("Research Note link must be an integer")
         if (note_reason := _note_denial(db, idea_id)) is not None:
             return note_reason
-    if label == "private":
-        return "private_session"
     if idea_id is None:
         files_obj = db.execute(
             "SELECT type FROM main.sqlite_schema WHERE lower(name) = 'files'"
@@ -127,7 +125,7 @@ def _denial_reason(db: sqlite3.Connection, session_id: str) -> str | None:
             is not None
         ):
             return "attachment_scan_not_recorded"
-    return None
+    return "private_session" if label == "private" else None
 
 
 def policy_for(

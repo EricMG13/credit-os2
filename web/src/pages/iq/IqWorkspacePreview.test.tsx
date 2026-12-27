@@ -186,8 +186,9 @@ test("returns focus to the work area when closing navigation on a narrow screen"
 });
 
 test("IF-44 requires an explicit choice and sends the exact refresh capability", async () => {
+  const selectionRef = "a".repeat(43);
   const changed: SelectionChangedReply = {
-    selectionRef: "opaque",
+    selectionRef,
     selectionVersion: 2,
     outcome: "changed",
     summary: {
@@ -215,7 +216,7 @@ test("IF-44 requires an explicit choice and sends the exact refresh capability",
     return jsonReply(EMPTY);
   });
   const writable = { ...flags, selectionWritesEnabled: true };
-  await mount(<IqChat flags={writable} selectionRef="opaque" navigate={navigate} />);
+  await mount(<IqChat flags={writable} selectionRef={selectionRef} navigate={navigate} />);
   expect(screen.getByText("North Credit · Bond 2029")).toBeVisible();
   expect(action("Use pinned")).toHaveAttribute("aria-pressed", "false");
   for (const name of ["Refresh", "Return"]) expect(action(name)).toBeEnabled();
@@ -224,13 +225,13 @@ test("IF-44 requires an explicit choice and sends the exact refresh capability",
   expect(refresh).not.toHaveBeenCalled();
   await press("Refresh");
   expect(refresh).toHaveBeenCalledWith({
-    selectionRef: "opaque",
+    selectionRef,
     operationId: "refresh-3",
     expectedSelectionVersion: 2,
     expectedViewRevision: "view-3",
   });
   await press("Return");
-  expect(navigate).toHaveBeenCalledWith("/coverage");
+  expect(navigate).toHaveBeenCalledWith(`/coverage?returnSelectionRef=${selectionRef}`);
 });
 
 test("O-10 renders the unsaved-view message without creating a selection", async () => {
@@ -322,11 +323,18 @@ test("reloads a cause-free refusal receipt and can send a later turn", async () 
   const status = list.getByText(/^Couldn’t send$/);
   expect(status).toHaveAttribute("role", "status");
   expect(status).toHaveAttribute("aria-live", "polite");
+  expect(screen.queryByText("OK")).toBeNull();
   expect(list.queryByText(unexpectedMessage)).toBeNull();
   expect(list.getByText("IQ")).toBeVisible();
   await typeQuestion("A separate question");
   await press("Send");
-  expect(postBodies(messagePath)).toEqual([{ rev: 1, text: "A separate question" }]);
+  expect(postBodies(messagePath)).toEqual([
+    {
+      rev: 1,
+      text: "A separate question",
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
+    },
+  ]);
 });
 
 function withStarter(next: typeof fetch): typeof fetch {
@@ -391,6 +399,7 @@ test.each(["accepted", "warning", "transient"])(
       text: "Review liquidity and debt",
       ...binding,
       starterHandle: "starter",
+      operationId: expect.stringMatching(/^[A-Za-z0-9._:-]{1,128}$/) as unknown,
     };
     expect(postBodies(messagePath)).toEqual([
       firstPost,
@@ -403,6 +412,9 @@ test.each(["accepted", "warning", "transient"])(
             },
           ]),
     ]);
+    const [initial, retried] = postBodies(messagePath) as { operationId: string }[];
+    if (first === "warning") expect(retried?.operationId).not.toBe(initial?.operationId);
+    if (first === "transient") expect(retried?.operationId).toBe(initial?.operationId);
     await typeQuestion("Follow-up");
     await press("Queue");
     expect(postBodies(`${sessionPath}/queue`)).toEqual([
@@ -514,12 +526,13 @@ test("stacks expanded rail actions and returns focus on collapse", async () => {
   }));
   mockFetch(() => jsonReply(EMPTY));
   await mount(<IqChat flags={flags} />);
-  expect(action("Research navigation")).toHaveAttribute("aria-expanded", "true");
+  expect(screen.queryByRole("button", { name: "Research navigation" })).toBeNull();
   const close = action("Collapse research navigation");
   expect(close.parentElement).toHaveClass("flex-col");
   expect(close.parentElement).toContainElement(screen.getByRole("link", { name: "New research" }));
   await press("Collapse research navigation");
-  expect(action("Research navigation")).toHaveFocus();
+  expect(action("Expand research navigation")).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "Research navigation" })).toBeNull();
   expect(screen.queryByRole("searchbox", { name: "Search research" })).toBeNull();
 });
 

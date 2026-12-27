@@ -1,4 +1,4 @@
-import { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
+import type { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
 import { call, callStatus, json } from "./api";
 import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
 
@@ -33,9 +33,21 @@ export const returnSelection = (body: Wire.SelectionReturnRequest) =>
 export const chooseSelection = (body: Wire.SelectionChooserRequest, signal?: AbortSignal) =>
   call<Wire.SelectionChooserReply>(`${selectionApi}/chooser`, { ...json("POST", body), signal });
 
-type EvidenceQuery = Parameters<typeof iqEvidenceApi.check>[0];
+type ReadinessDimensions = {
+  termsVersion?: string;
+  instrument?: string;
+  period?: string;
+  event?: string;
+  eventDate?: string;
+};
+type EvidenceQuery = Parameters<typeof iqEvidenceApi.check>[0] &
+  ReadinessDimensions & { eventId?: string };
 type LegacyEvidenceReply = Awaited<ReturnType<typeof iqEvidenceApi.checkSession>>;
-export type EvidenceReply = LegacyEvidenceReply & { dimensions?: EvidenceBreakdown["dimensions"] };
+export type EvidenceReply = LegacyEvidenceReply & {
+  dimensions?: EvidenceBreakdown["dimensions"];
+  readinessReceiptId?: string;
+  query?: Record<string, string | null | undefined>;
+};
 
 export type SkillItem = {
   id: string;
@@ -49,9 +61,29 @@ export type SkillItem = {
   available: boolean;
   slice: number;
   unavailableReason: string | null;
+  catalogKind?: "callable" | "catalog_only";
 };
 
-type TopicItem = { key: string; name: string; count?: number; label?: "public" | "private" };
+export type VerifiedMethodItem = {
+  id: string;
+  pluginId: string;
+  pluginName: string;
+  name: string;
+  method: string | null;
+  callable: boolean;
+  verificationStatus:
+    "verified" | "not_verified" | "changed_since_verified" | "method_changed" | "withheld";
+  label: "verified" | "unverified" | null;
+  withheldReason: string | null;
+};
+
+type TopicItem = {
+  key: string;
+  name: string;
+  count?: number;
+  label?: "public" | "private";
+  memberKeys?: readonly string[];
+};
 type TopicGroup = { status: "ready" | "unavailable"; items: readonly TopicItem[] };
 
 export type TopicsReply = {
@@ -76,7 +108,7 @@ export function listSkills(o: {
   stage?: number;
   query?: string;
   signal?: AbortSignal;
-}): Promise<{ skills: readonly SkillItem[] }> {
+}): Promise<{ skills: readonly SkillItem[]; verifiedMethods?: readonly VerifiedMethodItem[] }> {
   const q = new URLSearchParams();
   if (o.stage !== undefined) q.set("stage", String(o.stage));
   q.set("q", o.query ?? "");
@@ -88,6 +120,14 @@ export function listTopics(query: string, signal?: AbortSignal): Promise<TopicsR
 }
 
 export type ViewFirstPoint = "direction" | "call" | "order_of_names" | "what_would_change";
+export type ViewFirstRequired = {
+  chainId: string;
+  missingPoints: readonly ViewFirstPoint[];
+  topicKey?: string | null;
+  topicLabel?: string | null;
+  stepIdx?: number | null;
+  rev?: number | null;
+};
 type EvidenceOutcome = EvidenceReply["outcome"];
 export type ChainMode = "auto" | "guided" | "grill";
 export type ChainStepState =
@@ -98,7 +138,12 @@ type ChainHead = {
   thesisVersionId: number | null;
   evidenceOutcome: EvidenceOutcome;
 };
-type StepBase = { idx: number; skillId: string; dependsOn: readonly number[]; topicLabel?: string };
+type StepBase = {
+  idx: number;
+  skillId: string;
+  dependsOn: readonly number[];
+  topicLabel?: string | null;
+};
 export type ChainPlanReply = ChainHead & {
   holdPercent: string | null;
   fitsBudget: boolean;
@@ -112,6 +157,12 @@ export type ChainReply = ChainHead & {
   steps: readonly (StepBase & { topicKey: string | null; state: ChainStepState })[];
   thesisDrift?: { pinnedN: number; latestN: number; stale: boolean; label: string | null };
 };
+export const nextWorkflowStep = (chain: ChainReply) =>
+  chain.steps.find(
+    (step) =>
+      ["queued", "needs_you", "stopped"].includes(step.state) &&
+      step.dependsOn.every((idx) => chain.steps[idx]?.state === "ready"),
+  );
 export type RunDraftReply = {
   id: string;
   sessionId: string;
@@ -127,22 +178,27 @@ export type AuthorizedRunDraft = Pick<RunDraftReply, "id" | "issuerName" | "purp
   label: "public" | "private";
   state: "draft" | "queued";
 };
-type ChainReq = {
+export type ChainReq = ReadinessDimensions & {
   skills: readonly string[];
   topics: readonly string[];
   mode: ChainMode;
   thesisVersionId?: number;
   evidenceOutcome?: EvidenceOutcome;
+  readinessReceiptId?: string;
+  readinessReceiptIds?: Record<string, string>;
 };
 const u = (id: string, sub: string) => `/connected/iq/sessions/${encodeURIComponent(id)}/${sub}`;
 const hdr = { "Content-Type": "application/json" };
 const post = <T>(p: string, b: unknown): Promise<T> =>
   call(p, { method: "POST", headers: hdr, body: JSON.stringify(b) });
 export function checkEvidence(s: string, query: EvidenceQuery): Promise<EvidenceReply> {
-  const { issuerKey, ...dimensions } = query;
-  return Object.values<string | undefined>(dimensions).some((value) => value !== undefined)
-    ? iqEvidenceApi.check(query)
-    : post<EvidenceReply>(u(s, "evidence-check"), { issuerKey });
+  const { terms_version, event_date, event_id, ...canonical } = query;
+  return post<EvidenceReply>(u(s, "evidence-check"), {
+    ...canonical,
+    termsVersion: canonical.termsVersion ?? terms_version,
+    eventDate: canonical.eventDate ?? event_date,
+    eventId: canonical.eventId ?? event_id,
+  });
 }
 type VfReq = { point: ViewFirstPoint; text: string; chainId?: string; thesisVersionId?: number };
 export const recordViewFirst = (s: string, b: VfReq) =>
@@ -154,6 +210,7 @@ export const listChains = (s: string, signal?: AbortSignal) =>
   call<{ chains: ChainReply[] }>(u(s, "chains"), { signal });
 type ContReq = {
   rev: number;
+  viewFirst?: Record<string, string>;
   confirmStepIdx?: number;
   acceptPrivate?: boolean;
   stepPrompt?: string;

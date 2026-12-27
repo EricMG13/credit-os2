@@ -3,23 +3,28 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
 import unicodedata
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import timedelta
 from functools import cached_property
 from hashlib import sha256
+from pathlib import Path
 from typing import Literal, NamedTuple
+from urllib.parse import unquote
 
 from deploy_workflow import http_base
-from deploy_workflow.accounts import screens
+from deploy_workflow.accounts import entitlements, screens
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.store import StoreError as AccountsError
 from deploy_workflow.accounts.watchlists import desk_fields, origin_cause, revision_token
+from deploy_workflow.credit_os.library_store import LibraryStoreError
 from deploy_workflow.iq import chat, holds, turn_prepare
 from deploy_workflow.iq.selections import (
     _OPTIONAL_CONTEXT,
@@ -30,11 +35,15 @@ from deploy_workflow.iq.selections import (
     SelectionError,
     SelectionSource,
     SelectionStore,
+    _parse_choice,
     new_selection_ref,
 )
+from deploy_workflow.signal import issuers as signal_issuers
+from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.external_authority import (
     AUTHORITY_ENV,
     AuthorityUnavailableError,
+    issuer_grant_key,
     read_authority,
 )
 from deploy_workflow.storage_core.host_private import (
@@ -50,6 +59,7 @@ from .coverage_engine.authz import AuthzDenied, Principal
 from .coverage_engine.query_engine import MAX_PAGE_LIMIT, QueryError, _field
 from .coverage_engine.service import CoverageService
 from .coverage_engine.snapshot_store import SnapshotExpired
+from .routes_coverage import _library_issuers
 
 ROUTES = (
     "/workspace-flags",
@@ -73,6 +83,20 @@ _DESK = re.compile(
     r"\b(?:peer[ _]+3y[ _]+dm|peer[ _]+basis|dm[ _]+vs[ _]+peer|rv[ _]+signal)\b", re.IGNORECASE
 )
 _UNAVAILABLE = (StoreError, OSError, sqlite3.Error, AccountsError)
+_LOG = logging.getLogger(__name__)
+_COVERAGE_RETURN = ("/coverage", "/coverage/")
+_SIGNAL_RETURN = re.compile(
+    r"/signal/?(?:#/signal/[A-Za-z0-9._-]+/(?:for-you|latest|saved|"
+    r"(?:issuer|topic|digest)/[A-Za-z0-9._%-]+|"
+    r"group/[A-Za-z0-9._%-]+(?:/thread/[A-Za-z0-9._%-]+)?))?"
+)
+_SIGNAL_ISSUER_RETURN = re.compile(r"/signal/?#/signal/[^/]+/issuer/([^/]+)")
+_REPORT_RETURN = re.compile(
+    r"/report/([A-Za-z0-9_.%+-]+)/?(?:#(?:overview|changes|forecast|evidence|deliverables|"
+    r"modules(?:/([A-Za-z0-9._%-]+))?))?"
+)
+_BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
+_RETURN_FIELDS = ("originatingRoute", "focusTarget", "focusColumn", "scrollPosition")
 
 
 def _error(code: str, message: str | None = None) -> http_base.Reply:
@@ -105,11 +129,23 @@ def _host(deps: iq_chat.Deps) -> Iterator[sqlite3.Connection]:
         yield db
 
 
-def _flags_payload(preview: bool, send: bool, writes: bool) -> Payload:
+def note_writes_enabled(host_db: sqlite3.Connection) -> bool:
+    try:
+        row = host_db.execute(
+            "SELECT value_json FROM adm_settings WHERE key = 'iq_note_writes_enabled'"
+        ).fetchone()
+    except sqlite3.Error as error:
+        _LOG.warning("IQ note write setting unavailable (%s).", type(error).__name__)
+        return False
+    return row is not None and row[0] == "true"
+
+
+def _flags_payload(preview: bool, send: bool, writes: bool, note_writes: bool = False) -> Payload:
     return {
         "workspacePreview": preview,
         "previewSendEnabled": send,
         "selectionWritesEnabled": writes,
+        "iqNoteWritesEnabled": note_writes,
         "activeModel": {
             "id": holds.DEFAULT_MODEL,
             "label": "Luna · Extra high",
@@ -133,13 +169,14 @@ def _flags_payload(preview: bool, send: bool, writes: bool) -> Payload:
 
 
 def _flags(db: sqlite3.Connection, actor: int) -> Payload:
-    return _flags_payload(*iq_workspace_flags(db, actor))
+    return _flags_payload(*iq_workspace_flags(db, actor), note_writes_enabled(db))
 
 
 class Projection:
     def __init__(self, db: sqlite3.Connection, deps: iq_chat.Deps, account: Account) -> None:
         self.deps, self.account = deps, account
         self.actor = account.id
+        self.signal_root = deps.signal_root
         self.auth = read_authority(outside=iq_tools.authority_outside(deps.tools))
         lib = iq._library(deps.tools.layout)
         if lib.status != "ready":
@@ -329,10 +366,11 @@ def _project_view(
         view.update(listId=list_id, listRevision=own_list)
         if list_origin != "independent":
             origin = list_origin
+    revoked = p.auth.revoked_issuers(p.actor)
     revisions = {}
     for row in _view_rows(service, principal, spec):
         key = row.get("issuerKey") or row["key"]
-        if (p.actor, key.removeprefix("id:")) not in p.auth.revoked_grants:
+        if issuer_grant_key(key) not in revoked:
             instrument = row.get("figi") if spec.get("mode") == "instruments" else None
             cells = [_field(row, field, spec.get("periodKey")) for field in screen["columns"]]
             revisions[row["key"]] = [key, instrument, _view_revision([row.get("runFolder"), cells])]
@@ -377,13 +415,80 @@ def _member_available(
     return key.removeprefix("id:"), instruments
 
 
+def _can_return_to_issuer(p: Projection, issuer_id: str) -> bool:
+    issuer = p.issuers.get(p.key(issuer_id))
+    return issuer is not None and (
+        any(run.label == "public" for run in issuer.runs) or _has_private_grant(p, issuer.key)
+    )
+
+
+def _has_private_grant(p: Projection, key: str) -> bool:
+    return key.startswith("id:") and (
+        entitlements.get_entitlement_for_issuer(p.store.db, key, p.actor) is not None
+    )
+
+
+def _signal_room_destination(p: Projection, root: Path, raw: str) -> dict[str, str]:
+    try:
+        room_id = int(raw)
+    except ValueError:
+        raise SelectionError("not_found") from None
+    try:
+        with closing(signal_store.open_db(root, read_only=True)) as db:
+            room = signal_issuers.get(db, room_id)
+        # Match against the same admitted identities as /connected/signal-linked. Filtering
+        # candidates by actor before matching could turn an ambiguous link into a different one.
+        held = _library_issuers(p.deps.tools.layout)
+        linked_key = signal_issuers.link_key(room, held)
+    except (signal_store.Missing, OverflowError):
+        raise SelectionError("not_found") from None
+    except (signal_store.StoreError, LibraryStoreError, sqlite3.Error, OSError) as error:
+        _LOG.warning("IQ Signal destination unavailable (%s).", type(error).__name__)
+        raise SelectionError("not_found") from None
+    if linked_key is None or not _can_return_to_issuer(p, linked_key):
+        raise SelectionError("not_found")
+    return {"issuerKey": p.key(linked_key), "signalRoomId": str(room.id)}
+
+
+def _destination_check(p: Projection, route: str) -> dict[str, str] | None:
+    if signal := _SIGNAL_ISSUER_RETURN.fullmatch(route):
+        raw = unquote(signal[1])
+        root = p.signal_root
+        if raw.isdigit() and root is not None and (root / "signal" / "signal.db").is_file():
+            return _signal_room_destination(p, root, raw)
+        key = p.key(raw)
+        if not _can_return_to_issuer(p, key):
+            raise SelectionError("not_found")
+        return {"issuerKey": key}
+    if report := _REPORT_RETURN.fullmatch(route):
+        folder = unquote(report[1])
+        for key, issuer in p.issuers.items():
+            for run in issuer.runs:
+                if run.folder == folder and (run.label == "public" or _has_private_grant(p, key)):
+                    return {"issuerKey": key, "folder": folder, "label": run.label}
+        raise SelectionError("not_found")
+    return None
+
+
 def _current_view(p: Projection, views: CoverageViews, saved: Payload) -> RefreshedView:
     original = saved["returnView"]
     if original is None:
         return RefreshedView(saved["view"], None)
+    if original.get("kind") == "surface":
+        allowed = all(_can_return_to_issuer(p, issuer) for issuer in original["issuerIds"])
+        if not allowed:
+            return RefreshedView(saved["view"], None)
+        try:
+            destination = _destination_check(p, original["originatingRoute"])
+        except SelectionError:
+            return RefreshedView(saved["view"], None)
+        return RefreshedView(
+            saved["view"], original if original.get("destinationCheck") == destination else None
+        )
     if "listId" in original:
         _view_list(p, original["listId"])
     current, cause = _saved_view(p, views, original["screenId"])
+    current["originatingRoute"] = original["originatingRoute"]
     origin_state: Literal["neutral", "derived"] = "neutral" if cause == "independent" else "derived"
     available = _available_instruments(current)
     members_present = all(
@@ -391,10 +496,11 @@ def _current_view(p: Projection, views: CoverageViews, saved: Payload) -> Refres
         is not None
         for member in saved["members"]
     )
+    revoked = p.auth.revoked_issuers(p.actor)
     prior = {
         key: row
         for key, row in original["rowRevisions"].items()
-        if (p.actor, row[0].removeprefix("id:")) not in p.auth.revoked_grants
+        if issuer_grant_key(row[0]) not in revoked
     }
     old_rows = [row for row in original["rowOrder"] if row in prior]
     fields = ("screenRevision", "listRevision")
@@ -422,15 +528,37 @@ def _current_view(p: Projection, views: CoverageViews, saved: Payload) -> Refres
     )
 
 
-def _return_context(body: Payload) -> Payload:
-    context = body.get("returnContext")
-    routes = ("/coverage", "/coverage/")
-    fields = {"originatingRoute", "focusColumn", "focusTarget", "scrollPosition"}
-    if (
-        not isinstance(context, dict)
-        or context.keys() - fields
-        or context.get("originatingRoute") not in routes
+def _safe_segment(raw: str, *, folder: bool = False) -> bool:
+    if _BAD_ESCAPE.search(raw):
+        return False
+    try:
+        value = unquote(raw, errors="strict")
+    except UnicodeDecodeError:
+        return False
+    punctuation = "_. -+" if folder else "_.-"
+    return value not in (".", "..") and all(char.isalnum() or char in punctuation for char in value)
+
+
+def _valid_surface_route(route: str) -> bool:
+    if _SIGNAL_RETURN.fullmatch(route) and all(
+        _safe_segment(part) for part in route.partition("#")[2].split("/") if part
     ):
+        return True
+    match = _REPORT_RETURN.fullmatch(route)
+    return bool(
+        match
+        and _safe_segment(match[1], folder=True)
+        and (match[2] is None or _safe_segment(match[2]))
+    )
+
+
+def _return_context(body: Payload, *, surface: bool = False) -> Payload:
+    context = body.get("returnContext")
+    if not isinstance(context, dict) or context.keys() - set(_RETURN_FIELDS):
+        raise SelectionError("invalid_request")
+    route = _string(context, "originatingRoute")
+    allowed = _valid_surface_route(route) if surface else route in _COVERAGE_RETURN
+    if not allowed:
         raise SelectionError("invalid_request")
     scroll = context.get("scrollPosition", {"anchorRowKey": None, "anchorOffsetPx": 0})
     if not isinstance(scroll, dict) or set(scroll) != {"anchorRowKey", "anchorOffsetPx"}:
@@ -447,12 +575,17 @@ def _return_context(body: Payload) -> Payload:
             raise SelectionError("invalid_request")
         clean_focus = {key: _string(focus, key) for key in ("role", "rowId")}
     position: Payload = {
+        "originatingRoute": route,
         "focusTarget": clean_focus,
         "scrollPosition": {"anchorRowKey": row, "anchorOffsetPx": offset},
     }
     if "focusColumn" in context:
         position["focusColumn"] = _string(context, "focusColumn")
     return position
+
+
+def _surface_return_projection(view: Payload) -> Payload:
+    return {field: view.get(field) for field in _RETURN_FIELDS}
 
 
 def _next_row(order: list[str], kept: set[str], row: str | None) -> str | None:
@@ -488,7 +621,7 @@ def _return_projection(view: Payload, rows: list[str]) -> Payload:
 def _chooser_source(
     p: Projection, views: CoverageViews, body: Payload, context: dict[str, str], source: str
 ) -> SelectionSource:
-    if not body.get("memberChoices") or {"returnContext", "expectedSourceRevision"} & body.keys():
+    if not body.get("memberChoices") or "expectedSourceRevision" in body:
         raise SelectionError("invalid_request")
     offered = p.handle(source, "chooser")[0]["offered"]
     original, pinned, view = None, None, source
@@ -497,6 +630,22 @@ def _chooser_source(
         p.store._display(p.actor, saved["members"], "not_found")
         original, pinned = saved["returnView"], saved["view"]
         view = _current_view(p, views, saved).revision
+    if "returnContext" in body:
+        position = _return_context(body, surface=True)
+        route = position["originatingRoute"]
+        issuers = list(
+            dict.fromkeys(
+                p.key(choice["issuerId"]).removeprefix("id:") for choice in body["memberChoices"]
+            )
+        )
+        if not all(_can_return_to_issuer(p, issuer) for issuer in issuers):
+            raise SelectionError("not_found")
+        original = _surface_return_projection(position) | {
+            "kind": "surface",
+            "issuerIds": issuers,
+            "destinationCheck": _destination_check(p, route),
+            "viewLabel": "Signal" if route.startswith("/signal") else "Report",
+        }
 
     def identify(issuer: str, instruments: tuple[str, ...]) -> Choice | None:
         key = p.key(issuer)
@@ -569,9 +718,35 @@ def _create(p: Projection, views: CoverageViews, body: Payload) -> Payload:
             return _screen_source(p, views, body, {} if desk else context, source)
         return _chooser_source(p, views, body, context, source)
 
-    return p.store.create(
-        p.actor, body, _LIMIT, read_source, revalidate=lambda saved: _current_view(p, views, saved)
-    )
+    def revalidate(saved: Payload) -> RefreshedView:
+        return _current_view(p, views, saved)
+
+    if "returnContext" in body and body.get("memberChoices") and not context:
+        return _create_navigation_selection(p, body, read_source, revalidate)
+    return p.store.create(p.actor, body, _LIMIT, read_source, revalidate=revalidate)
+
+
+def _create_navigation_selection(
+    p: Projection,
+    body: Payload,
+    source: Callable[[], SelectionSource],
+    revalidate: Callable[[Payload], object],
+) -> Payload:
+    raw = body["memberChoices"]
+    if not isinstance(raw, list) or len(raw) > _LIMIT:
+        raise SelectionError("invalid_request")
+    choices = [_parse_choice(item) for item in raw]
+    subject = _string(body, "subjectIssuerId")
+    if not any(key == subject for key, _ in choices):
+        raise SelectionError("invalid_request")
+    choices.sort(key=lambda choice: choice[0] != subject)
+
+    def create(_target: str) -> tuple[Payload, str]:
+        # A navigation selection preserves the return view but has no analytical context.
+        origin = replace(source(), confirmed_origin=None)
+        return p.store._create(p.actor, origin, choices)
+
+    return p.store._operate(p.actor, "create", body, create, revalidate)
 
 
 def _selection(p: Projection, views: CoverageViews, action: str, body: Payload) -> Payload:
@@ -600,10 +775,17 @@ def _selection(p: Projection, views: CoverageViews, action: str, body: Payload) 
         return p.store.resolve(p.actor, ref, revision)
     if view is None:
         raise SelectionError("not_found")
+    if view.get("kind") == "surface":
+        return {
+            "returnView": _surface_return_projection(view),
+            "viewLabel": view["viewLabel"],
+            "viewChanged": False,
+        }
+    revoked = p.auth.revoked_issuers(p.actor)
     rows = [
         key
         for key in view["rowOrder"]
-        if (p.actor, view["rowRevisions"][key][0].removeprefix("id:")) not in p.auth.revoked_grants
+        if issuer_grant_key(view["rowRevisions"][key][0]) not in revoked
     ]
     return {
         "returnView": _return_projection(view, rows),

@@ -10,6 +10,12 @@ import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitatio
 import { PageHeader } from "../../../shell/PageHeader";
 import { serviceText } from "../api";
 import { scrollRegion } from "../report/overview/useFrameWidth";
+import {
+  HandoffUnavailable,
+  finishSurfaceReturn,
+  useSurfaceReturn,
+  useSurfaceSelection,
+} from "../selectionReturn";
 import { useCanStart } from "../startAction";
 import { useResource } from "../useResource";
 import { ChartsCompareLens } from "./ChartsCompareLens";
@@ -89,18 +95,99 @@ function Pending({
 }
 
 type CheckedIssuers = [Set<string>, React.Dispatch<React.SetStateAction<Set<string>>>];
-function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
+type CoverageReturn = NonNullable<ReturnType<typeof useSurfaceReturn>["view"]>;
+type ScreenSource = { id: string; revision: string };
+
+const issuerIdOf = (row: QueryRow) => (row.issuerKey ?? row.key).replace(/^id:/u, "");
+
+function tablePosition(table: HTMLTableElement) {
+  const wrapper = table.parentElement;
+  const scrolls = wrapper && wrapper.scrollHeight > wrapper.clientHeight;
+  const host = scrolls ? wrapper : window;
+  const top = scrolls ? wrapper.getBoundingClientRect().top + (table.tHead?.offsetHeight ?? 0) : 0;
+  return { host, top, rows: Array.from(table.querySelectorAll<HTMLElement>("[data-return-row]")) };
+}
+
+function MonitorSummary(
+  p: SummaryProps & {
+    checked: CheckedIssuers;
+    screen?: ScreenSource;
+    saveFirst?: boolean;
+    returning?: CoverageReturn;
+  },
+) {
   const { data, issuer, periodKey, showRec, onIssuer, onTrace, onOpenScreener } = p;
   const hasIq = useHasIq();
   const [selected, setSelected] = p.checked;
   const [collapsed, setCollapsed] = useState(false);
-  const rows = data.rows.slice(0, 15);
+  const order = p.returning?.rowOrder;
+  const byKey = order && new Map(data.rows.map((row) => [row.key, row]));
+  const rows = (order && byKey ? order.flatMap((key) => byKey.get(key) ?? []) : data.rows).slice(
+    0,
+    15,
+  );
+  const handoff = useSurfaceSelection(hasIq);
+  const table = useRef<HTMLTableElement>(null);
+  const lastFocus = useRef<string>(undefined);
+  useEffect(() => {
+    const node = table.current;
+    const view = p.returning;
+    if (!node || !view || !finishSurfaceReturn(node, view, true)) return;
+    const { rows, host, top } = tablePosition(node);
+    const scroll = view.scrollPosition;
+    const anchor = rows.find((row) => row.dataset.returnRow === scroll?.anchorRowKey);
+    if (anchor && scroll) {
+      const delta = anchor.getBoundingClientRect().top - top - scroll.anchorOffsetPx;
+      if (delta) host.scrollBy(0, delta);
+    }
+  }, [p.returning, data.rows]);
   const selectedKey = issuer ?? (selected.size === 1 ? selected.values().next().value : undefined);
   const selectedName = data.rows.find(({ key }) => key === selectedKey)?.name?.trim();
   const { cohortStats: stats, cohortTraceId: traceId, excludedCounts: ex } = data;
   const cols = showRec ? [...SUMMARY_COLS, "Proposed"] : SUMMARY_COLS;
   const toggleRow = (k: string) => {
     setSelected((s) => toggleKey(s, k));
+  };
+  const ask = () => {
+    const node = table.current;
+    const source = p.screen;
+    const members = data.rows.filter(
+      (row) => selected.has(row.key) || (!selected.size && row.key === issuer),
+    );
+    const first = members[0];
+    if (!node || !source || !first) return;
+    const { rows: visibleRows, top } = tablePosition(node);
+    const anchor = visibleRows.find((row) => row.getBoundingClientRect().bottom > top);
+    const scrollPosition = {
+      anchorRowKey: anchor?.dataset.returnRow ?? null,
+      anchorOffsetPx: anchor ? anchor.getBoundingClientRect().top - top : 0,
+    };
+    const rowId = lastFocus.current ?? first.key;
+    const subject = members.find((row) => row.key === rowId) ?? first;
+    void handoff.ask(async () => {
+      const screen = (await listViews())?.find(
+        ({ id, revisionToken }) => id === source.id && revisionToken === source.revision,
+      );
+      if (!screen?.selectionCreateOperationId) return;
+      return {
+        kind: "coverage",
+        request: {
+          sourceRef: screen.id,
+          operationId: screen.selectionCreateOperationId,
+          expectedSourceRevision: screen.revisionToken,
+          memberChoices: members.map((row) => ({
+            issuerId: issuerIdOf(row),
+            instrumentIds: [],
+          })),
+          subjectIssuerId: issuerIdOf(subject),
+          returnContext: {
+            originatingRoute: window.location.pathname,
+            focusTarget: { role: "row", rowId },
+            scrollPosition,
+          },
+        },
+      };
+    });
   };
   return (
     <section className="cs-cov-card min-w-0" aria-label="Scope summary">
@@ -121,16 +208,32 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
           </span>
         )}
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {hasIq ? (
-            <AskInResearchNotes
-              issuer={selectedName}
-              prompt={
-                selectedName
-                  ? `What risks should I review in Coverage for ${selectedName}?`
-                  : "What credit risks should I look for when reviewing Coverage?"
-              }
-            />
+          {handoff.mode === "enabled" ? (
+            <Button
+              size="sm"
+              color="secondary"
+              onPress={ask}
+              isDisabled={handoff.busy || !p.screen || (!selected.size && !issuer)}
+            >
+              Ask in IQ
+            </Button>
+          ) : handoff.mode === "rollback" || handoff.mode === "loading" ? (
+            <div className={handoff.mode === "loading" ? "invisible" : undefined}>
+              <AskInResearchNotes
+                issuer={selectedName}
+                prompt={
+                  selectedName
+                    ? `What risks should I review in Coverage for ${selectedName}?`
+                    : "What credit risks should I look for when reviewing Coverage?"
+                }
+              />
+            </div>
+          ) : handoff.mode === "unavailable" ? (
+            <HandoffUnavailable retry={handoff.retry} />
           ) : null}
+          {handoff.mode === "enabled" && p.saveFirst && (
+            <p role="status">Load a saved view before asking IQ.</p>
+          )}
           {onOpenScreener && <LinkBtn onPress={onOpenScreener}>Open full screener →</LinkBtn>}
           <Button
             size="sm"
@@ -147,6 +250,7 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
           )}
         </div>
       </div>
+      {handoff.error && <Alert tone="warning" title={handoff.error} />}
       {!collapsed && stats && stats.count >= 3 && (
         <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-text-small-strong">
           <span>Net leverage vs cohort median</span>
@@ -163,6 +267,11 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
         hidden={collapsed}
       >
         <table
+          ref={table}
+          onFocusCapture={({ target }) => {
+            const row = target.closest<HTMLElement>("[data-return-row]");
+            if (row) lastFocus.current = row.dataset.returnRow;
+          }}
           className="cs-cov-table cs-cov-summary tabular-nums"
           aria-label="Monitor Summary Table"
         >
@@ -187,6 +296,8 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
             {rows.map((row) => (
               <tr
                 key={row.key}
+                data-return-row={row.key}
+                tabIndex={-1}
                 className={row.key === issuer ? "bg-surface-selected" : undefined}
                 aria-current={row.key === issuer || undefined}
               >
@@ -373,8 +484,9 @@ function useMonitorQuery({
     initialView,
   );
   const { selection, lens, screenerMode, unsupported } = view;
+  const screen = view.dirty ? undefined : view.activeScreen;
   const queryMode = lens === "screener" ? screenerMode : "issuers";
-  const rawSort = lens === "screener" ? view.screener.sort : undefined;
+  const rawSort = lens === "screener" || view.activeScreen ? view.screener.sort : undefined;
   const [activeSort, setActiveSort] = useState(rawSort);
   const effectiveSort = sameSort(activeSort, rawSort) ? activeSort : rawSort;
   if (effectiveSort !== activeSort) setActiveSort(effectiveSort);
@@ -457,6 +569,7 @@ function useMonitorQuery({
     meta,
     preview,
     view,
+    screen,
     queryMode,
     activeSort: effectiveSort,
     baseKey,
@@ -827,6 +940,7 @@ function MonitorLensContent({
   canStart,
   showRec,
   checked,
+  returning,
   toggleHeatmap,
   onIssuer,
   onTrace,
@@ -838,6 +952,7 @@ function MonitorLensContent({
   canStart: boolean;
   showRec: boolean;
   checked: CheckedIssuers;
+  returning?: CoverageReturn;
   toggleHeatmap: (cell: HeatmapCell) => void;
   onIssuer: (key: string) => void;
   onTrace: (id: string) => void;
@@ -916,6 +1031,9 @@ function MonitorLensContent({
       {data.rows.length > 0 && (
         <MonitorSummary
           checked={checked}
+          screen={state.updating ? undefined : q.screen}
+          saveFirst={!q.screen}
+          returning={returning}
           data={data}
           issuer={linked}
           periodKey={periodKey}
@@ -935,11 +1053,16 @@ function Monitor({
   initialIssuerKey,
   initialSearch,
   initialView,
-}: WorkbenchEntry & { initialMeta: CoverageEnvelope<MetaPayload>; initialView?: SavedViewV2 }) {
+  returning,
+}: WorkbenchEntry & {
+  initialMeta: CoverageEnvelope<MetaPayload>;
+  initialView?: SavedViewV2;
+  returning?: CoverageReturn;
+}) {
   const linkedIssuer = initialView
     ? undefined
     : (initialIssuerKey ?? initialSearch?.get("issuer"))?.trim();
-  const checked = useState(() => new Set<string>());
+  const checked = useState(() => new Set(returning?.selectedRows));
   const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>("off");
   const q = useMonitorQuery({
     initialMeta,
@@ -950,6 +1073,7 @@ function Monitor({
   });
   const { view, meta, queryMode, activeSort, baseKey, issuer, periodKey } = q;
   const { selection, setSelection, lens } = view;
+  const [initialSelection] = useState(selection);
   const canStart = useCanStart(readOnly, q.preview);
   const state = deriveMonitorState({
     value: q.value,
@@ -1026,6 +1150,7 @@ function Monitor({
         canStart={canStart}
         showRec={showRec}
         checked={checked}
+        returning={initialSelection === selection && view.seq === undefined ? returning : undefined}
         toggleHeatmap={toggleHeatmap}
         onIssuer={(key) => {
           ins.setInspector(key);
@@ -1042,9 +1167,11 @@ function Monitor({
 }
 
 export function CoverageWorkbench(props: WorkbenchEntry) {
+  const hasIq = useHasIq();
+  const arrival = useSurfaceReturn("coverage", hasIq && !props.readOnly);
   const { value, error, retry } = useResource(loadMeta);
   const meta = value instanceof CoverageHttpError ? undefined : value;
-  const viewId = props.initialSearch?.get("view");
+  const viewId = arrival.view?.screenId ?? props.initialSearch?.get("view");
   const canLoadView = Boolean(
     viewId && !props.readOnly && meta && !meta.data.runStates.includes("Test preview"),
   );
@@ -1054,14 +1181,21 @@ export function CoverageWorkbench(props: WorkbenchEntry) {
     [canLoadView, viewId],
   );
   const saved = useResource(loadView);
+  const returning =
+    saved.value && saved.value.id === arrival.view?.screenId ? arrival.view : undefined;
   return (
     <>
       <PageHeader title="Coverage" />
       <section className="mt-6 grid min-w-0 gap-4" aria-label="Coverage workbench">
-        {meta && (!canLoadView || saved.value !== undefined || saved.error) ? (
+        {meta && !arrival.pending && (!canLoadView || saved.value !== undefined || saved.error) ? (
           <>
             {viewId && !saved.value && <Alert tone="warning" title="Saved view unavailable" />}
-            <Monitor {...props} initialMeta={meta} initialView={saved.value ?? undefined} />
+            <Monitor
+              {...props}
+              initialMeta={meta}
+              initialView={saved.value ?? undefined}
+              returning={returning}
+            />
           </>
         ) : (
           <Pending
