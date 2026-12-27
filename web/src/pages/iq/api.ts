@@ -21,6 +21,9 @@ export type Failure<Current = SessionReply> = {
   message: string;
   cause?: string;
   reason?: string;
+  allowInternalOnly?: boolean;
+  defaultAction?: string;
+  candidates?: readonly { issuerKey: string; name: string }[];
   current?: Current;
   matchedCount?: number;
   scanIncomplete?: boolean;
@@ -78,6 +81,7 @@ export type SessionReply<Entry extends TranscriptEntry = MessageReply> = {
   memoryNotice?: MemoryNoticeReply;
   ideaId?: number | null;
   cosDefault?: boolean;
+  retainedHistoryScope?: boolean;
   webLocked?: boolean;
   webLockReason?: string | null;
   staleness?: Staleness | null;
@@ -108,6 +112,7 @@ export type MessageReply = {
   skillTopicId?: string | null;
   provenance?: readonly ProvenancePill[];
   hasUncheckedProse?: boolean;
+  retainedHistoryScope?: boolean;
 };
 export type BudgetReply = {
   percent: number | null;
@@ -150,8 +155,22 @@ function failureFor(status: number, body: unknown): IqApiError {
     message: typeof reply.message === "string" ? reply.message : REQUEST_FAILED,
   };
   if (status === 402 && typeof reply.cause === "string") failure.cause = reply.cause;
-  if (status === 409 && error === "iq_unavailable" && typeof reply.reason === "string") {
-    failure.reason = reply.reason;
+  if (status === 409) {
+    if (typeof reply.reason === "string") failure.reason = reply.reason;
+    if (typeof reply.allowInternalOnly === "boolean")
+      failure.allowInternalOnly = reply.allowInternalOnly;
+    if (typeof reply.defaultAction === "string") failure.defaultAction = reply.defaultAction;
+    if (error === "ambiguous_issuer" && Array.isArray(reply.candidates)) {
+      failure.candidates = reply.candidates.filter(
+        (candidate: unknown): candidate is NonNullable<Failure["candidates"]>[number] =>
+          candidate !== null &&
+          typeof candidate === "object" &&
+          "issuerKey" in candidate &&
+          typeof candidate.issuerKey === "string" &&
+          "name" in candidate &&
+          typeof candidate.name === "string",
+      );
+    }
   }
   if (status === 409 && error === "revision_conflict" && reply.current !== undefined) {
     failure.current = reply.current as SessionTranscriptReply;
@@ -237,6 +256,13 @@ export function readSession(id: string, reason: string): Promise<AuditReply> {
 export function renameSession(id: string, title: string): Promise<{ id: string; title: string }> {
   return call(`/connected/iq/sessions/${encodeURIComponent(id)}`, json("PATCH", { title }));
 }
+export type SentMessage = {
+  rev: number;
+  messageId: number;
+  lastSeq: number;
+  retainedHistoryScope?: boolean;
+};
+
 export async function sendMessage(
   id: string,
   {
@@ -252,17 +278,16 @@ export async function sendMessage(
     acknowledgePrivateWarning?: boolean;
     cosEnabled?: boolean;
     webEnabled?: boolean;
+    retainHistory?: boolean;
   } & TurnBinding,
-): Promise<{ rev: number; messageId: number; lastSeq: number } | SelectionNeedsIndependentReply> {
+): Promise<SentMessage | SelectionNeedsIndependentReply> {
   return (
-    await callStatus<
-      { rev: number; messageId: number; lastSeq: number } | SelectionNeedsIndependentReply
-    >(
+    await callStatus<SentMessage | SelectionNeedsIndependentReply>(
       `/connected/iq/sessions/${encodeURIComponent(id)}/messages`,
       json("POST", {
         ...message,
         ...((cosEnabled ?? true) ? {} : { cosEnabled: false }),
-        ...(webEnabled ? { webEnabled } : {}),
+        webEnabled,
       }),
       isNeedsIndependentReply,
     )

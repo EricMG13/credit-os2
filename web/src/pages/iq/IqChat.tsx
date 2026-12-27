@@ -33,6 +33,7 @@ import {
   getSession,
   isRefusedTurn,
   sendMessage,
+  type SentMessage,
   stopAnswer,
   useEvents,
   type TranscriptFailure as Failure,
@@ -91,6 +92,8 @@ import type {
 } from "./workbenchTypes";
 import { WorkflowCards, type WorkflowAction } from "./WorkflowCards";
 import {
+  AMBIGUOUS_ISSUER,
+  CLEAN_MODE_CHOICE,
   IQ_OFF_TITLE,
   OPENING_EMPTY_NOTICE,
   OPENING_SUMMARY_NOTICE,
@@ -98,6 +101,8 @@ import {
   SUMMARISING_NOTICE,
   T8_HEADLINE,
   T8_REMEDY,
+  WEB_LOCK_MESSAGES,
+  WEB_UNAVAILABLE,
   continuedSessionId,
   immediateNotice,
   iqOffReason,
@@ -105,6 +110,8 @@ import {
   isPageMissingFailure,
   openingKindFromNotice,
   stoppedNotice,
+  webRefusal,
+  workflowRefusal,
   type Notice,
   type OpeningKind,
 } from "./refusals";
@@ -130,18 +137,11 @@ const WORK_OBJECTS = [
   ["activity", "Tasks", "aria-pressed:bg-pastel-amber-fill"],
 ] as const;
 const NOTES_URL = "/connected/iq/notes?optional=1";
-const WEB_LOCK_MESSAGES = new Map([
-  ["private_session", "Web search is locked in private chats"],
-  ["mnpi_marker_hit", "An attachment was flagged as confidential"],
-  ["file_scan_partial_ocr", "An attachment could only be scanned in part"],
-  ["file_scan_unreadable", "An attachment could not be scanned"],
-  ["attachment_scan_not_recorded", "No scan is recorded for an attachment"],
-  ["policy_unreadable", "Could not check web search permissions"],
-]);
-
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type CreatedSession = Awaited<ReturnType<typeof createSession>>;
-type SearchOptions = { cosEnabled: boolean; webEnabled: boolean };
+type SearchOptions = { cosEnabled: boolean; webEnabled: boolean; retainHistory?: boolean };
+type UnsentTurn = { text: string; picks: MessageRetryPayload; clearComposer: boolean };
+type SourceRefusal = { text: string; retry?: UnsentTurn; candidates?: Failure["candidates"] };
 type ResearchNote = EditorNote & {
   issuer_id?: string | null;
   claims?: readonly ClaimCheck[];
@@ -151,20 +151,21 @@ type ResearchNote = EditorNote & {
 };
 type NotesList = Awaited<ReturnType<typeof notesApi.list>>;
 type NotesListReply = { available?: boolean; notes?: NotesList["notes"] };
-type PendingPrivate = {
+type PendingPrivate = UnsentTurn & {
   sessionId: string;
   rev: number;
-  text: string;
-  picks: MessageRetryPayload;
-  clearComposer: boolean;
   created: boolean;
   search: SearchOptions;
   warn?: { matchedCount: number; scanIncomplete: boolean };
 };
 type InspectorChoice = { basis: InspectorTab | null; tab: InspectorTab | null; focus?: boolean };
-type BoundEv = { topicsKey: string; reply: V2.EvidenceReply };
+type BoundEv = Awaited<ReturnType<typeof checkTopicEvidence>>;
 type PlanContext = { skillsKey: string; rerunPrompt?: string };
-type BoundPlan = { topicsKey: string | null; reply: V2.ChainPlanReply } & PlanContext;
+type BoundPlan = {
+  topicsKey: string | null;
+  reply: V2.ChainPlanReply;
+  request: V2.ChainReq;
+} & PlanContext;
 const UNPRINTABLE_NON_NEWLINE = /(?!\n)[\p{Cc}\p{Cf}\p{Cs}]/u;
 const PURPOSE_BY_SKILL = new Map([
   ["earnings-refresh", "earnings_update"],
@@ -198,6 +199,8 @@ const INIT_WF = {
   chains: null as { id: string; items: readonly V2.ChainReply[] } | null,
   drafts: null as { id: string; items: readonly V2.RunDraftReply[] } | null,
   ev: null as BoundEv | null,
+  termsVersion: "",
+  requests: new Map<string, V2.ChainReq>(),
   plan: null as BoundPlan | null,
   mode: "auto" as V2.ChainMode,
   vf: null as { chainId: string; missingPoints: readonly V2.ViewFirstPoint[] } | null,
@@ -232,6 +235,50 @@ const stripToken = (t: string, a: number, b: number) =>
 
 const selectionKey = (keys: readonly string[]) =>
   [...new Set(keys.filter(Boolean))].sort().join("\0");
+
+const READINESS_ORDER = ["use_run", "use_run_with_gap", "use_files", "draft_run"];
+
+async function checkTopicEvidence(
+  sessionId: string,
+  topics: readonly PickedTopic[],
+  topicsKey: string,
+  privateSession: boolean,
+  termsVersion?: string,
+) {
+  const checked = await Promise.all(
+    topics.map(async ({ key, publicKey }) => {
+      const issuerKey = privateSession ? key : (publicKey ?? key);
+      const visible = await V2.checkEvidence(sessionId, { issuerKey, termsVersion });
+      // The workflow resolves the original topic key, even when the display check uses an alias.
+      const reply =
+        issuerKey !== key && visible.readinessReceiptId
+          ? await V2.checkEvidence(sessionId, { issuerKey: key, termsVersion })
+          : visible;
+      return { issuerKey: key, reply };
+    }),
+  );
+  const receipts = Object.fromEntries(
+    checked.flatMap(({ issuerKey, reply }) =>
+      reply.readinessReceiptId
+        ? [[reply.query?.issuerKey ?? issuerKey, reply.readinessReceiptId]]
+        : [],
+    ),
+  );
+  const { reply } = checked.reduce((worst, next) =>
+    READINESS_ORDER.indexOf(next.reply.outcome) > READINESS_ORDER.indexOf(worst.reply.outcome)
+      ? next
+      : worst,
+  );
+  return {
+    sessionId,
+    topicsKey,
+    reply,
+    receipts:
+      topics.length === 1
+        ? { readinessReceiptId: reply.readinessReceiptId }
+        : { readinessReceiptIds: Object.keys(receipts).length ? receipts : undefined },
+  };
+}
 
 function isDraftTurn(message: TranscriptEntry): message is MessageReply & { draft: true } {
   return !isRefusedTurn(message) && message.draft;
@@ -689,6 +736,9 @@ export function IqChat({
   }, [workspace, noteMode, searchResearch]);
   const [session, setSession] = useState<SessionReply | null>(null);
   const [cosChoice, setCosChoice] = useState<boolean>();
+  const [historyChoice, setHistoryChoice] = useState(false);
+  const [keepHistory, setKeepHistory] = useState(false);
+  const [sourceRefusal, setSourceRefusal] = useState<SourceRefusal | null>(null);
   const [webChoice, setWebChoice] = useState(false);
   const webAvailabilityVersion = useRef(0);
   const [attachmentRefresh, setAttachmentRefresh] = useState(false);
@@ -764,6 +814,9 @@ export function IqChat({
       setVisitedModes(new Set([routeMode]));
       setPromotion(null);
       setCosChoice(undefined);
+      setHistoryChoice(false);
+      setKeepHistory(false);
+      setSourceRefusal(null);
       setWebChoice(false);
       setAttachmentRefresh(false);
       setJustCreatedId(null);
@@ -893,10 +946,14 @@ export function IqChat({
   const scanLockReason = attachmentRefresh ? "Checking attachment scans" : null;
   const publicNoteWebLocked =
     isLinkedToSession && note?.mnpi_label === "public" && confirmedWebLock;
-  const cosEnabled = cosChoice ?? session?.cosDefault ?? true;
+  const retainedScope =
+    keepHistory ||
+    session?.retainedHistoryScope === true ||
+    (session?.messages.some((message) => !isRefusedTurn(message) && message.retainedHistoryScope) ??
+      false);
+  const cosEnabled = cosChoice ?? (!retainedScope && (session?.cosDefault ?? true));
   const webAvailable = session?.capabilities?.webSearch === true;
-  const composerWebReason =
-    scanLockReason ?? (webAvailable ? null : "Web search is not enabled in this workbench.");
+  const composerWebReason = scanLockReason ?? (webAvailable ? null : WEB_UNAVAILABLE);
   const webEnabled = webChoice && webAvailable && !webLocked;
   const customSearch = !cosEnabled || webEnabled;
   if ((!webAvailable || confirmedWebLock) && webChoice) setWebChoice(false);
@@ -1263,6 +1320,7 @@ export function IqChat({
   function updatePickedTopics(derive: (prev: readonly PickedTopic[]) => readonly PickedTopic[]) {
     const next = derive(pickedTopicsRef.current);
     if (next === pickedTopicsRef.current) return;
+    setSourceRefusal(null);
     pickedTopicsRef.current = next;
     topicVerRef.current += 1;
     const nextTopicsKey = selectionKey(next.map((t) => t.key));
@@ -1284,10 +1342,86 @@ export function IqChat({
     navigate(`/iq/s/${encodeURIComponent(id)}`);
   }
 
+  function changeCreditOs(enabled: boolean) {
+    setCosChoice(enabled);
+    setSourceRefusal(null);
+    setHistoryChoice(
+      !enabled &&
+        !retainedScope &&
+        (session?.messages.some((message) => !isRefusedTurn(message)) ?? false),
+    );
+  }
+
+  async function startCleanChat() {
+    if (inflightRef.current || sendBlocked || queueBusy) return;
+    const token = epochRef.current;
+    inflightRef.current = "send";
+    setSending(true);
+    setNotice(null);
+    try {
+      const created = await createSession();
+      if (epochRef.current !== token) return;
+      ensured.current = null;
+      setCosChoice(false);
+      setWebChoice(false);
+      setHistoryChoice(false);
+      setKeepHistory(false);
+      setSourceRefusal(null);
+      setSession(sessionFromCreated(created));
+      setReloadReq({ id: created.id, nonce: 0 });
+      setDeltas([]);
+      setLiveTools([]);
+      setAttachment(null);
+      setAttachmentRefresh(false);
+      setPendingPrivate(null);
+      setContinueRefused(false);
+      setOpeningNotice(null);
+      setStarter(undefined);
+      setReplacement(undefined);
+      setLookup(undefined);
+      setUsePinned(undefined);
+      setPickerOpen(false);
+      setSelectedNoteId(null);
+      setPromotion(null);
+      setInspector(undefined);
+      updatePickedTopics((prev) => (prev.length ? [] : prev));
+      setPickedSkills([]);
+      setWf(INIT_WF);
+      setJustCreatedId(created.id);
+      returnFocusSession.current = created.id;
+      navigate(`/iq/s/${encodeURIComponent(created.id)}`);
+    } catch (error: unknown) {
+      if (epochRef.current === token) await applySendFailure(error, token);
+    } finally {
+      if (epochRef.current === token) {
+        inflightRef.current = null;
+        setSending(false);
+      }
+    }
+  }
+
+  function takeSourceRefusal(error: unknown, turn: UnsentTurn): boolean {
+    if (!isFailure(error) || error.status !== 409) return false;
+    if (error.error === "clean_mode_choice_required") {
+      setHistoryChoice(true);
+      return true;
+    }
+    const text = webRefusal(error);
+    if (text) {
+      setSourceRefusal({ text, retry: error.allowInternalOnly === true ? turn : undefined });
+      return true;
+    }
+    if (error.error === "ambiguous_issuer") {
+      setSourceRefusal({ text: AMBIGUOUS_ISSUER, candidates: error.candidates });
+      return true;
+    }
+    return false;
+  }
+
   function applySentTurn(
     nextId: string,
     text: string,
-    sent: { rev: number; messageId: number; lastSeq: number },
+    sent: SentMessage,
     opts: {
       clearComposer: boolean;
       createdLabel?: SessionReply["label"];
@@ -1317,6 +1451,7 @@ export function IqChat({
         ...same,
         id: nextId,
         label,
+        retainedHistoryScope: same?.retainedHistoryScope || sent.retainedHistoryScope,
         state: found ? found.state : "open",
         rev: same ? Math.max(same.rev, sent.rev) : sent.rev,
         lastSeq: Math.max(same?.lastSeq ?? 0, sent.lastSeq),
@@ -1336,7 +1471,12 @@ export function IqChat({
     if (opts.navigateToCreated) openCreatedSession(nextId);
   }
 
-  async function sendTurn(text: string, picks: MessageRetryPayload, clearComposer = true) {
+  async function sendTurn(
+    text: string,
+    picks: MessageRetryPayload,
+    clearComposer = true,
+    internalOnly = false,
+  ) {
     if (
       sendBlocked ||
       selectionPending ||
@@ -1344,7 +1484,8 @@ export function IqChat({
       sending ||
       queueBusy ||
       wf.busy ||
-      sessionPending
+      sessionPending ||
+      historyChoice
     )
       return;
     const token = epochRef.current;
@@ -1352,6 +1493,8 @@ export function IqChat({
     inflightRef.current = "send";
     setSending(true);
     setNotice(null);
+    setSourceRefusal(null);
+    const retainHistory = !cosEnabled && retainedScope ? true : undefined;
     let created: CreatedSession | null = null;
     let sentRev: number | undefined;
     try {
@@ -1365,9 +1508,10 @@ export function IqChat({
         rev,
         text,
         ...sendPicks(picks),
-        ...turnBinding(selection ?? undefined, starter),
+        ...(cosEnabled ? turnBinding(selection ?? undefined, starter) : {}),
         cosEnabled,
-        webEnabled,
+        webEnabled: internalOnly ? false : webEnabled || undefined,
+        retainHistory,
       });
       if (epochRef.current !== token) return;
       if ("outcome" in sent) applySelection(sent);
@@ -1400,7 +1544,9 @@ export function IqChat({
             created: created !== null,
             search: {
               cosEnabled,
-              webEnabled: webEnabled && webVersion === webAvailabilityVersion.current,
+              webEnabled:
+                !internalOnly && webEnabled && webVersion === webAvailabilityVersion.current,
+              retainHistory,
             },
             warn: isWarn ? { matchedCount, scanIncomplete } : undefined,
           });
@@ -1408,6 +1554,13 @@ export function IqChat({
           if (fallbackSession && isWarn) openCreatedSession(targetId);
           return;
         }
+      }
+      if (sentRev !== undefined && takeSourceRefusal(error, { text, picks, clearComposer })) {
+        if (created && fallbackSession) {
+          setSession((prev) => prev ?? fallbackSession);
+          openCreatedSession(created.id);
+        }
+        return;
       }
       const kept = await applySendFailure(error, token, fallbackSession);
       if (created && kept && epochRef.current === token) openCreatedSession(created.id);
@@ -1445,9 +1598,11 @@ export function IqChat({
         rev: current.rev,
         text: current.text,
         ...sendPicks(current.picks),
-        ...turnBinding(selection ?? undefined, starter),
+        ...(current.search.cosEnabled ? turnBinding(selection ?? undefined, starter) : {}),
         cosEnabled: current.search.cosEnabled,
-        webEnabled: isWarn && current.search.webEnabled && webAvailable && !webLocked,
+        webEnabled:
+          (isWarn && current.search.webEnabled && webAvailable && !webLocked) || undefined,
+        retainHistory: current.search.retainHistory,
         ...(isWarn ? { acknowledgePrivateWarning: true } : { acceptPrivate: true }),
       });
       if (epochRef.current !== token) return;
@@ -1461,7 +1616,7 @@ export function IqChat({
     } catch (error: unknown) {
       if (epochRef.current !== token) return;
       setPendingPrivate(null);
-      const kept = await applySendFailure(error, token);
+      const kept = takeSourceRefusal(error, current) || (await applySendFailure(error, token));
       if (!isWarn && current.created && kept && epochRef.current === token)
         openCreatedSession(current.sessionId);
     } finally {
@@ -1498,6 +1653,9 @@ export function IqChat({
     const selSkills = pickedSkills;
     const selTopicsKey = selectionKey(selTopics.map((t) => t.key));
     const planning = a.kind === "plan" || a.kind === "files" || a.kind === "gap";
+    const termsVersion = selSkills.some(({ id }) => id === "covenants")
+      ? wf.termsVersion.trim() || undefined
+      : undefined;
     const cache = stepPrompts.current;
     const draftPrompt = composerText.trim();
     let stepPrompt = planning ? draftPrompt : undefined;
@@ -1545,8 +1703,11 @@ export function IqChat({
     const dk = t0?.key;
     const sid0 = "chain" in a ? a.chain.sessionId : (vfCh?.sessionId ?? session?.id);
     if (!sid0 && (sessionPending || a.kind === "vf")) return;
-    if (a.kind === "check" && selTopics.length !== 1) {
-      put({ err: "Select one topic to check evidence." });
+    if (
+      a.kind === "check" &&
+      (!t0 || selTopics.some(({ key }) => /^(watchlist|sector|industry|market):/.test(key)))
+    ) {
+      put({ err: "Select the individual issuers to check evidence." });
       return;
     }
     if (a.kind === "draft" && (!dk || selTopics.length > 1)) {
@@ -1577,16 +1738,21 @@ export function IqChat({
         sid = created.id;
       }
       if (a.kind === "continue") upCh(await cont(a.chain));
-      else if (a.kind === "check" && t0) {
+      else if (a.kind === "check") {
         if (topicVerRef.current !== selVer) {
           shouldNav = true;
           return;
         }
-        const issuerKey = session?.label === "private" ? t0.key : (t0.publicKey ?? t0.key);
-        const ev = await V2.checkEvidence(sid, { issuerKey });
+        const ev = await checkTopicEvidence(
+          sid,
+          selTopics,
+          selTopicsKey,
+          session?.label === "private",
+          termsVersion,
+        );
         if (epochRef.current !== tok) return;
         if (topicVerRef.current === selVer) {
-          put({ ev: { topicsKey: selTopicsKey, reply: ev }, plan: null });
+          put({ ev, plan: null });
         }
       } else if (a.kind === "draft" && dk) {
         if (topicVerRef.current !== selVer) {
@@ -1614,24 +1780,39 @@ export function IqChat({
           return;
         }
         const src = a.kind === "start" ? a.plan : a.kind === "rerun" ? a.chain : null;
+        const prior = a.kind === "rerun" ? wf.requests.get(a.chain.id) : undefined;
         const ev = a.kind === "files" ? "use_files" : a.kind === "gap" ? "use_run_with_gap" : null;
         const st = src?.steps;
         const tp = st ? st.map((s) => s.topicKey ?? "") : selTopics.map((t) => t.key);
-        const topics = [...new Set(tp.filter(Boolean))];
+        const topics = prior?.topics ?? [...new Set(tp.filter(Boolean))];
         const planTopicsKey = selectionKey(topics);
-        const evForTopic = wf.ev && wf.ev.topicsKey === planTopicsKey ? wf.ev.reply : null;
-        const b = {
-          skills: [...new Set(st ? st.map((s) => s.skillId) : selSkills.map((s) => s.id))],
-          topics,
-          mode: src?.mode ?? wf.mode,
-          evidenceOutcome: ev ?? src?.evidenceOutcome ?? evForTopic?.outcome,
-        };
+        const evForTopic =
+          wf.ev?.sessionId === sid && wf.ev.topicsKey === planTopicsKey ? wf.ev : null;
+        const receipts = evForTopic?.receipts ?? prior;
+        const b: V2.ChainReq =
+          a.kind === "start" && activePlan?.reply === a.plan
+            ? activePlan.request
+            : {
+                skills: [...new Set(st ? st.map((s) => s.skillId) : selSkills.map((s) => s.id))],
+                topics,
+                mode: src?.mode ?? wf.mode,
+                termsVersion:
+                  prior?.termsVersion ??
+                  (planning ? termsVersion : (evForTopic?.reply.query?.termsVersion ?? undefined)),
+                readinessReceiptId: receipts?.readinessReceiptId,
+                readinessReceiptIds: receipts?.readinessReceiptIds,
+                evidenceOutcome:
+                  receipts?.readinessReceiptId || receipts?.readinessReceiptIds
+                    ? undefined
+                    : (ev ?? src?.evidenceOutcome ?? evForTopic?.reply.outcome),
+              };
         if (a.kind === "start") {
           const tv = a.plan.thesisVersionId ?? undefined;
           const ap = accept || undefined;
           const res = await V2.startChain(sid, { ...b, thesisVersionId: tv, acceptPrivate: ap });
           if (res.status === 201) chainPrompt(cache, sid, res.body.id, stepPrompt ?? "");
           if (epochRef.current !== tok) return;
+          put((w) => ({ ...w, requests: new Map(w.requests).set(res.body.id, b) }));
           upCh(res.body, true);
         } else {
           const plan = await V2.planChain(sid, b);
@@ -1643,6 +1824,7 @@ export function IqChat({
                 skillsKey,
                 rerunPrompt: a.kind === "rerun" ? stepPrompt : undefined,
                 reply: plan,
+                request: b,
               },
             });
           }
@@ -1676,6 +1858,8 @@ export function IqChat({
           const fb = created ? sessionFromCreated(created) : undefined;
           shouldNav = await applySendFailure(e, tok, fb);
           return;
+        } else if (er.startsWith("readiness_")) {
+          put({ err: workflowRefusal(e), plan: null, priv: null });
         } else put({ err: e.message });
       }
       shouldNav = true;
@@ -2040,8 +2224,8 @@ export function IqChat({
     const [skill] = pickedSkills;
     const single = pickedSkills.length === 1;
     const topicIds = pickedTopics.map(({ key }) => key);
-    if (!skill || (single && topicIds.length <= 1 && isDirect(skill))) {
-      void sendTurn(text, { topicIds, skillIds: skill ? [skill.id] : [] });
+    if (!cosEnabled || !skill || (single && topicIds.length <= 1 && isDirect(skill))) {
+      void sendTurn(text, { topicIds, skillIds: cosEnabled && skill ? [skill.id] : [] });
       return;
     }
     selectInspector("activity");
@@ -2410,10 +2594,15 @@ export function IqChat({
             queueBusy ||
             wf.busy ||
             attachment !== null ||
-            sessionPending
+            sessionPending ||
+            historyChoice ||
+            sourceRefusal !== null
           }
           value={composerText}
-          onChange={setComposerText}
+          onChange={(value) => {
+            setComposerText(value);
+            setSourceRefusal(null);
+          }}
           menuOpen={attachment === null && menuState.open}
           menuListId={menuListId}
           activeOptionId={menuState.activeOptionId}
@@ -2431,9 +2620,83 @@ export function IqChat({
           mode={tab === "activity" && ready ? undefined : wf.mode}
           onModeChange={changeMode}
           cosEnabled={cosEnabled}
-          onCosToggle={setCosChoice}
+          onCosToggle={changeCreditOs}
           webEnabled={webEnabled}
-          onWebToggle={setWebChoice}
+          onWebToggle={(enabled) => {
+            setWebChoice(enabled);
+            setSourceRefusal(null);
+          }}
+          sourceNotice={
+            <>
+              {retainedScope && (
+                <p role="status" className="text-small font-medium text-text-small-strong">
+                  Retained desk history in scope — not a clean chat
+                </p>
+              )}
+              {!cosEnabled && historyChoice && (
+                <div className="grid gap-2 rounded-lg bg-surface-subtle p-2 text-small">
+                  <p role="status">{CLEAN_MODE_CHOICE}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      isDisabled={composerDisabled || sendBlocked || wf.busy}
+                      onPress={() => void startCleanChat()}
+                    >
+                      Start clean
+                    </Button>
+                    <Button
+                      size="sm"
+                      color="secondary"
+                      isDisabled={composerDisabled || sendBlocked}
+                      onPress={() => {
+                        setKeepHistory(true);
+                        setHistoryChoice(false);
+                        focusQuestion();
+                      }}
+                    >
+                      Keep history
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {sourceRefusal && (
+                <div className="grid gap-2 rounded-lg bg-surface-subtle p-2 text-small">
+                  <p role="alert">{sourceRefusal.text}</p>
+                  <div className="flex flex-wrap gap-2 empty:hidden">
+                    {cosEnabled && sourceRefusal.retry && (
+                      <Button
+                        size="sm"
+                        color="secondary"
+                        isDisabled={composerDisabled || sendBlocked || wf.busy || !!attachment}
+                        onPress={() => {
+                          const turn = sourceRefusal.retry;
+                          if (!turn) return;
+                          setWebChoice(false);
+                          void sendTurn(turn.text, turn.picks, turn.clearComposer, true);
+                        }}
+                      >
+                        Send using Credit OS only
+                      </Button>
+                    )}
+                    {sourceRefusal.candidates?.map(({ issuerKey, name }) => (
+                      <Button
+                        key={issuerKey}
+                        size="sm"
+                        color="secondary"
+                        isDisabled={composerDisabled}
+                        onPress={() => {
+                          updatePickedTopics(() => [{ key: issuerKey, name }]);
+                          focusQuestion();
+                        }}
+                      >
+                        {name}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          }
           webLocked={webLocked || !webAvailable}
           webLockReason={confirmedWebLock ? webLockReason : composerWebReason}
           queuedCount={queue?.items.length ?? 0}
@@ -2650,6 +2913,20 @@ export function IqChat({
                   onCancel={onCancel}
                   onResume={onResume}
                 />
+              )}
+              {ready && pickedSkills.some(({ id }) => id === "covenants") && (
+                <label className="mb-3 grid gap-1 text-small text-text-small-strong">
+                  Terms version
+                  <input
+                    className="min-w-0 rounded-lg border border-border-control bg-surface-card px-2 py-1"
+                    value={wf.termsVersion}
+                    disabled={sendBlocked || sending || wf.busy}
+                    onChange={(event) => {
+                      const termsVersion = event.currentTarget.value;
+                      setWf((w) => ({ ...w, termsVersion, ev: null, plan: null }));
+                    }}
+                  />
+                </label>
               )}
               {renderWorkflow()}
               {workflowEvidence?.dimensions && (

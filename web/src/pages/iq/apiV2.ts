@@ -1,4 +1,4 @@
-import { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
+import type { iqEvidenceApi } from "../connected/api/iqEvidenceApi";
 import { call, callStatus, json } from "./api";
 import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
 
@@ -33,9 +33,21 @@ export const returnSelection = (body: Wire.SelectionReturnRequest) =>
 export const chooseSelection = (body: Wire.SelectionChooserRequest, signal?: AbortSignal) =>
   call<Wire.SelectionChooserReply>(`${selectionApi}/chooser`, { ...json("POST", body), signal });
 
-type EvidenceQuery = Parameters<typeof iqEvidenceApi.check>[0];
+type ReadinessDimensions = {
+  termsVersion?: string;
+  instrument?: string;
+  period?: string;
+  event?: string;
+  eventDate?: string;
+};
+type EvidenceQuery = Parameters<typeof iqEvidenceApi.check>[0] &
+  ReadinessDimensions & { eventId?: string };
 type LegacyEvidenceReply = Awaited<ReturnType<typeof iqEvidenceApi.checkSession>>;
-export type EvidenceReply = LegacyEvidenceReply & { dimensions?: EvidenceBreakdown["dimensions"] };
+export type EvidenceReply = LegacyEvidenceReply & {
+  dimensions?: EvidenceBreakdown["dimensions"];
+  readinessReceiptId?: string;
+  query?: Record<string, string | null | undefined>;
+};
 
 export type SkillItem = {
   id: string;
@@ -127,22 +139,27 @@ export type AuthorizedRunDraft = Pick<RunDraftReply, "id" | "issuerName" | "purp
   label: "public" | "private";
   state: "draft" | "queued";
 };
-type ChainReq = {
+export type ChainReq = ReadinessDimensions & {
   skills: readonly string[];
   topics: readonly string[];
   mode: ChainMode;
   thesisVersionId?: number;
   evidenceOutcome?: EvidenceOutcome;
+  readinessReceiptId?: string;
+  readinessReceiptIds?: Record<string, string>;
 };
 const u = (id: string, sub: string) => `/connected/iq/sessions/${encodeURIComponent(id)}/${sub}`;
 const hdr = { "Content-Type": "application/json" };
 const post = <T>(p: string, b: unknown): Promise<T> =>
   call(p, { method: "POST", headers: hdr, body: JSON.stringify(b) });
 export function checkEvidence(s: string, query: EvidenceQuery): Promise<EvidenceReply> {
-  const { issuerKey, ...dimensions } = query;
-  return Object.values<string | undefined>(dimensions).some((value) => value !== undefined)
-    ? iqEvidenceApi.check(query)
-    : post<EvidenceReply>(u(s, "evidence-check"), { issuerKey });
+  const { terms_version, event_date, event_id, ...canonical } = query;
+  return post<EvidenceReply>(u(s, "evidence-check"), {
+    ...canonical,
+    termsVersion: canonical.termsVersion ?? terms_version,
+    eventDate: canonical.eventDate ?? event_date,
+    eventId: canonical.eventId ?? event_id,
+  });
 }
 type VfReq = { point: ViewFirstPoint; text: string; chainId?: string; thesisVersionId?: number };
 export const recordViewFirst = (s: string, b: VfReq) =>

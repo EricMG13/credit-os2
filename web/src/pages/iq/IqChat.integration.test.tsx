@@ -226,8 +226,12 @@ it("uses the structured evidence endpoint when a dimension is supplied", async (
   H.mockFetch(() => H.jsonReply({ dimensions }));
   const query = { issuerKey: "id:cafe", period: "FY 2026", terms_version: "1" };
   expect(await checkEvidence(H.TEST_SID, query)).toEqual({ dimensions });
-  const [post] = calls("/connected/iq/evidence");
-  expect(H.parseRequestBody(post?.[1])).toEqual(query);
+  const [post] = calls(`${sessionPath}/evidence-check`);
+  expect(H.parseRequestBody(post?.[1])).toEqual({
+    issuerKey: "id:cafe",
+    period: "FY 2026",
+    termsVersion: "1",
+  });
 });
 
 it("hides sidebar notes when Research Notes are unconfigured", async () => {

@@ -31,6 +31,57 @@ export const OPENING_EMPTY_NOTICE =
 export const LABEL_WOULD_RISE_NOTICE =
   "Reading this will turn the chat private, and it cannot be made public again. " +
   "You can start a separate chat instead.";
+export const CLEAN_MODE_CHOICE =
+  "This conversation contains Credit OS history. Start a clean chat or confirm keeping prior history.";
+export const WEB_UNAVAILABLE = "Web search is not enabled in this workbench.";
+export const WEB_LOCK_MESSAGES = new Map([
+  ["private_session", "Web search is locked in private chats"],
+  ["mnpi_marker_hit", "An attachment was flagged as confidential"],
+  ["file_scan_incomplete", "Web search is locked because an attachment scan is incomplete."],
+  ["file_scan_partial_ocr", "An attachment could only be scanned in part"],
+  ["file_scan_unreadable", "An attachment could not be scanned"],
+  ["attachment_scan_not_recorded", "No scan is recorded for an attachment"],
+  ["policy_unreadable", "Could not check web search permissions"],
+]);
+
+export function webRefusal(failure: Failure) {
+  if (failure.status !== 409) return;
+  switch (failure.error) {
+    case "web_search_unavailable":
+      return WEB_UNAVAILABLE;
+    case "settings_unreadable":
+      return "Web search is unavailable because workspace settings could not be verified.";
+    case "web_search_locked":
+      return WEB_LOCK_MESSAGES.get(failure.reason ?? "") ?? failure.message;
+  }
+}
+
+const WORKFLOW_REFUSALS = new Map([
+  ["readiness_required", "Check evidence for each selected issuer before planning the workflow."],
+  ["readiness_invalid", "The evidence check does not match this workflow. Check evidence again."],
+  [
+    "readiness_terms_gap",
+    "The requested terms version could not be verified. Check the terms and run the evidence check again.",
+  ],
+  [
+    "readiness_dimension_mismatch",
+    "The workflow asks for details the evidence check did not verify. Check evidence again.",
+  ],
+  ["readiness_stale", "The underlying run changed. Check evidence again before continuing."],
+]);
+
+export function workflowRefusal(failure: Failure) {
+  if (
+    failure.error === "readiness_terms_gap" &&
+    failure.message.startsWith("Requested terms version:")
+  ) {
+    return failure.message;
+  }
+  return WORKFLOW_REFUSALS.get(failure.error) ?? failure.message;
+}
+
+export const AMBIGUOUS_ISSUER =
+  "Multiple issuers match that name. Choose the specific issuer to continue.";
 
 export function openingKindFromNotice(body: string): OpeningKind | null {
   if (body === "opening:summary") return "summary";

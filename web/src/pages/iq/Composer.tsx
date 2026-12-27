@@ -1,6 +1,6 @@
 import { Check, File05, Lock01 } from "@untitledui/icons";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import type { KeyboardEvent, SyntheticEvent } from "react";
+import type { KeyboardEvent, ReactNode, SyntheticEvent } from "react";
 import { Dialog, DialogTrigger, Label, Popover, TextArea, TextField } from "react-aria-components";
 import { Button } from "@/components/base/buttons/button";
 import { AttachPopover } from "./AttachPopover";
@@ -22,6 +22,7 @@ type ExtendedComposerProps = WorkbenchComposerProps & {
   webLockReason?: string | null;
   queuedCount?: number;
   workspace?: WorkspaceFlagsReply;
+  sourceNotice?: ReactNode;
 };
 
 const SPACE = /\s/;
@@ -128,6 +129,7 @@ export function Composer({
   webLockReason,
   queuedCount = 0,
   workspace,
+  sourceNotice,
 }: ExtendedComposerProps & DockProps) {
   const [draft, setDraft] = useState("");
   const composingRef = useRef(false);
@@ -264,6 +266,7 @@ export function Composer({
           Sending is disabled in this preview.
         </p>
       )}
+      {sourceNotice}
       <TextField
         value={text}
         onChange={update}
