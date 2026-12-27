@@ -431,6 +431,7 @@ def handle_note_patch(
         # Keep the same version (and its provenance) if only title or access changed.
         if text != edition.version.text:
             _append_version(stores.iq, idea, text, edition.version.issuers)
+            note_assembly.prune_unretained_entries(stores.iq, note_id, text)
         if label == "private" and edition.note.mnpi_label == "public":
             sql = "SELECT id FROM sessions WHERE idea_id = ? LIMIT 1"
             if (row := stores.iq.execute(sql, (note_id,)).fetchone()) is not None:

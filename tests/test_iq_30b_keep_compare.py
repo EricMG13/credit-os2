@@ -34,8 +34,8 @@ def compare_wave(wave, monkeypatch):
     return wave
 
 
-def _direct(wave, sid):
-    created = wave.post(f"/sessions/{sid}/compare", _body(), status=201)
+def _direct(wave, sid, *, body=None):
+    created = wave.post(f"/sessions/{sid}/compare", _body() if body is None else body, status=201)
     return created, {
         "source_session_id": sid,
         "source_result_id": created["resultId"],
@@ -52,7 +52,7 @@ def _kept(wave, req):
     return receipt, entry["typed_result"]
 
 
-def _assert_binding(saved, matrix, rid):
+def _assert_binding(saved, matrix, rid, *, members=MEMBERS):
     assert saved["claimBinding"] == {
         "resultId": rid,
         "resultVersion": 1,
@@ -60,11 +60,11 @@ def _assert_binding(saved, matrix, rid):
         "stepId": None,
         "variant": "direct",
         "order": "neutral",
-        "cohortMembers": sorted(MEMBERS),
+        "cohortMembers": sorted(members),
         "basis": matrix["basis"],
         "subjectIncluded": matrix["subjectIncluded"],
         "peersOnly": matrix["peersOnly"],
-        "rowCount": 6,
+        "rowCount": len(members),
         "sourcePins": saved["sourcePins"],
         "claims": [
             {
@@ -113,6 +113,133 @@ def test_direct_keep_prose_omits_result_audit_pins(compare_wave, metric, label):
         assert prose == f"Kept cohort comparison: {label} (LTM 2026-09-30)."
     assert saved["claimBinding"]["resultId"] == rid
     assert saved["claimBinding"]["resultVersion"] == version == 1
+
+
+def _publish_and_revise(wave, note, monkeypatch):
+    monkeypatch.setattr(routes_notes, "PublicationPolicy", lambda: _POLICY)
+    path = f"/iq/notes/{note['id']}"
+    published = wave.call("POST", path + "/publish", {"rev": note["rev"]})
+    successor = wave.post(
+        "/notes",
+        {"title": "Revised cohort", "text": note["text"], "supersedes_id": note["id"]},
+        status=201,
+    )
+    return published, successor
+
+
+def _without_subject():
+    body = _body()
+    body["target"]["subject_issuer_id"] = MEMBERS[1]
+    del body["target"]["expected_instruments"][MEMBERS[0]]
+    body["observations"] = [row for row in body["observations"] if row["issuer_id"] != MEMBERS[0]]
+    return body
+
+
+@pytest.mark.parametrize("remove_before_append", [True, False], ids=["replace", "simultaneous"])
+def test_removing_comparison_preserves_same_basis_replacement(
+    compare_wave, monkeypatch, remove_before_append
+):
+    wave = compare_wave
+    first, first_request = _direct(wave, wave.session())
+    original, _ = _kept(wave, first_request)
+    note = original["note"]
+    original_entry_id = note["entries"][0]["id"]
+    path = f"/iq/notes/{note['id']}"
+    if remove_before_append:
+        note = wave.call("PATCH", path, {"rev": note["rev"], "text": "Analyst context."})
+        assert note["entries"] == []
+        assert wave.rows("SELECT id, body FROM note_entries") == [(original_entry_id, "")]
+        assert wave.rows("SELECT entry_id FROM note_entry_results") == []
+    second_sid = wave.session()
+    second, second_request = _direct(wave, second_sid, body=_without_subject())
+    rid = second["resultId"]
+    assert rid != first["resultId"]
+    appended = wave.call("POST", path + "/keep", second_request | {"expected_rev": note["rev"]})[
+        "note"
+    ]
+    replacement = appended["entries"][-1]
+    assert replacement["id"] > original_entry_id
+    base = "Kept cohort comparison: Net Leverage (LTM 2026-09-30)."
+    if remove_before_append:
+        assert replacement["body"] == base
+    else:
+        assert [entry["body"] for entry in appended["entries"]] == [
+            base,
+            "Kept cohort comparison (2): Net Leverage (LTM 2026-09-30).",
+        ]
+        appended = wave.call("PATCH", path, {"rev": appended["rev"], "text": replacement["body"]})
+    result = wave.call("GET", f"/iq/sessions/{second_sid}/results/{rid}")
+    successor_id = _assert_only_replacement(wave, appended, replacement, result, monkeypatch)
+    assert wave.post("/notes/keep", first_request) == original | {"replayed": True}
+    wave.grants("ISS-A")
+    assert wave.call("GET", path)["entries"] == [replacement]
+    assert wave.post("/notes/keep", first_request, status=404) == {"error": "not_found"}
+    wave.grants("ISS-A", "ISS-F")
+    assert wave.call("GET", path, status=404) == {"error": "not_found"}
+    assert wave.call("GET", f"/iq/notes/{successor_id}", status=404) == {"error": "not_found"}
+
+
+def _assert_only_replacement(wave, note, entry, result, monkeypatch):
+    rid = result["resultId"]
+    attachment = entry["typed_result"]
+    assert attachment["resultId"] == rid
+    assert attachment["structured"] == result["comparison"]
+    assert attachment["sourcePins"] == result["sourcePins"]
+    members = MEMBERS[1:]
+    assert [pin["issuerKey"] for pin in attachment["sourcePins"]] == list(members)
+    _assert_binding(attachment, result["comparison"], rid, members=members)
+    assert wave.rows("SELECT result_id FROM note_entry_results") == [(rid,)]
+    assert wave.call("GET", f"/iq/notes/{note['id']}")["entries"] == [entry]
+    published, successor = _publish_and_revise(wave, note, monkeypatch)
+    assert published["entries"] == [entry]
+    [copy] = wave.call("GET", f"/iq/notes/{successor['id']}")["entries"]
+    assert copy == entry | {"id": copy["id"]}
+    return successor["id"]
+
+
+def test_comparison_summary_skips_ordinal_already_in_draft_text(compare_wave):
+    wave = compare_wave
+    sid = wave.session()
+    _, first_request = _direct(wave, sid)
+    receipt, _ = _kept(wave, first_request)
+    note = receipt["note"]
+    path = f"/iq/notes/{note['id']}"
+    existing = "Kept cohort comparison (2): Net Leverage (LTM 2026-09-30)."
+    text = note["text"] + "\n\n" + existing
+    edited = wave.call("PATCH", path, {"rev": note["rev"], "text": text})
+    _, second_request = _direct(wave, sid)
+    saved = wave.call("POST", path + "/keep", second_request | {"expected_rev": edited["rev"]})
+    summary = "Kept cohort comparison (3): Net Leverage (LTM 2026-09-30)."
+    assert saved["note"]["entries"][-1]["body"] == summary
+    assert saved["note"]["text"] == text + "\n\n" + summary
+
+
+@pytest.mark.parametrize(
+    ("metric", "period", "summary"),
+    [
+        ("Net\t\x1b leverage", "FY\x1b2025", "Kept cohort comparison: Net leverage (FY2025)."),
+        ("\x1b", "FY2025", "Kept cohort comparison."),
+        ("Net leverage", "FY" + "X" * 20_000, "Kept cohort comparison."),
+    ],
+    ids=["control-characters", "empty-label", "overlong-summary"],
+)
+def test_generated_comparison_text_can_be_saved_and_revised(
+    compare_wave, monkeypatch, metric, period, summary
+):
+    wave = compare_wave
+    body = _body()
+    body["target"].update(metric=metric, period=period)
+    created, request = _direct(wave, wave.session(), body=body)
+    receipt, saved = _kept(wave, request)
+    note = receipt["note"]
+    assert note["text"] == summary == note["entries"][0]["body"]
+    assert saved["structured"] == created["comparison"]
+    assert created["resultId"] not in note["text"] and "\t" not in note["text"]
+    text = summary + "\n\nAnalyst context."
+    edited = wave.call("PATCH", f"/iq/notes/{note['id']}", {"rev": note["rev"], "text": text})
+    published, successor = _publish_and_revise(wave, edited, monkeypatch)
+    assert published["text"] == successor["text"] == text
+    assert successor["entries"][0]["typed_result"] == saved
 
 
 def test_direct_claim_binding_and_replay_after_version_drift(compare_wave):

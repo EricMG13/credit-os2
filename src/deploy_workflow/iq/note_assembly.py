@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable, Container, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict, cast
 
 from deploy_workflow.accounts import entitlements
-from deploy_workflow.accounts.store import utc_text, write_transaction
+from deploy_workflow.accounts.store import _UNPRINTABLE, utc_text, write_transaction
 from deploy_workflow.iq import (
     chat,
     cohort_compare,
@@ -233,7 +234,8 @@ def read_entries(
     cursor.row_factory = sqlite3.Row
     rows = cursor.execute(
         "SELECT id, author_id, source_session_id, source_message_id, source_label, "
-        "verification_state, body, created_at FROM note_entries WHERE note_id=? ORDER BY id",
+        "verification_state, body, created_at FROM note_entries "
+        "WHERE note_id=? AND body != '' ORDER BY id",
         (note_id,),
     )
     entries = [dict(row) for row in rows if retained_text is None or row["body"] in retained_text]
@@ -243,7 +245,7 @@ def read_entries(
         row["entry_id"]: _entry_result(row)
         for row in cursor.execute(
             "SELECT r.* FROM note_entry_results r JOIN note_entries e ON e.id=r.entry_id "
-            "WHERE e.note_id=?",
+            "WHERE e.note_id=? AND e.body != ''",
             (note_id,),
         )
     }
@@ -279,6 +281,27 @@ def _entry_result(row: sqlite3.Row) -> dict[str, object]:
     }
 
 
+def prune_unretained_entries(db: sqlite3.Connection, note_id: int, retained_text: str) -> None:
+    """Drop attachments and clear passage bodies while preserving their entry IDs."""
+    if not workbench_schema.has_table(db, "note_entries"):
+        return
+    retained = read_entries(db, note_id, retained_text=retained_text)
+    params = (note_id, json.dumps([entry["id"] for entry in retained]))
+    if workbench_schema.has_note_entry_result_table(db):
+        db.execute(
+            """DELETE FROM note_entry_results WHERE entry_id IN (
+                   SELECT id FROM note_entries
+                   WHERE note_id=? AND body != '' AND id NOT IN (SELECT value FROM json_each(?))
+               )""",
+            params,
+        )
+    db.execute(
+        "UPDATE note_entries SET body='' "
+        "WHERE note_id=? AND body != '' AND id NOT IN (SELECT value FROM json_each(?))",
+        params,
+    )
+
+
 def copy_retained_entries(
     db: sqlite3.Connection, prior_id: int, prior_text: str, note_id: int, version_id: int
 ) -> None:
@@ -292,7 +315,7 @@ def copy_retained_entries(
                    source_label, verification_state, body, created_at
                ) SELECT ?, ?, author_id, source_session_id, source_message_id, source_label,
                         verification_state, body, created_at
-                 FROM note_entries WHERE id=? RETURNING id""",
+                 FROM note_entries WHERE id=? AND body != '' RETURNING id""",
             (note_id, version_id, entry["id"]),
         ).fetchone()
         if "typed_result" in entry:
@@ -666,16 +689,34 @@ def _keep_result(db: sqlite3.Connection, request: KeepAnswer) -> sqlite3.Row | N
     return row
 
 
+def _comparison_basis_label(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    clean = "".join(
+        ch for ch in value if ch.isspace() or unicodedata.category(ch) not in _UNPRINTABLE
+    )
+    return " ".join(clean.split())
+
+
 def _comparison_body(result: Mapping[str, Any]) -> str:
     if result["variant"] == "joint":
         return "Kept joint cohort synthesis."
     basis = result["matrix"].get("basis") or {}
-    metric, period = basis.get("metric"), basis.get("period")
-    if isinstance(metric, str) and metric.strip() and isinstance(period, str) and period.strip():
-        if "_" in metric and " " not in metric:
-            metric = metric.replace("_", " ").capitalize()
-        return f"Kept cohort comparison: {metric} ({period})."
-    return "Kept cohort comparison."
+    metric = _comparison_basis_label(basis.get("metric"))
+    period = _comparison_basis_label(basis.get("period"))
+    fallback = "Kept cohort comparison."
+    if "_" in metric and " " not in metric:
+        metric = " ".join(metric.replace("_", " ").split()).capitalize()
+    if not metric or not period:
+        return fallback
+    body = f"Kept cohort comparison: {metric} ({period})."
+    if cohort_compare.contains_desk_text(body):
+        return fallback
+    try:
+        _valid_text(body, field="text")
+    except InvalidRequest:
+        return fallback
+    return body
 
 
 def _comparison_source(
@@ -790,7 +831,7 @@ def _linked_results(db: sqlite3.Connection, note_id: int) -> list[sqlite3.Row]:
                   e.source_session_id AS kept_session, e.source_message_id AS kept_message
            FROM note_entries e JOIN typed_results r
              ON r.session_id=e.source_session_id AND r.message_id=e.source_message_id
-           WHERE e.note_id=? AND r.kind='comparison'""",
+           WHERE e.note_id=? AND e.body != '' AND r.kind='comparison'""",
         (note_id,),
     ).fetchall()
     if not workbench_schema.has_note_entry_result_table(db):
@@ -803,7 +844,7 @@ def _linked_results(db: sqlite3.Connection, note_id: int) -> list[sqlite3.Row]:
                   e.source_message_id AS kept_message
            FROM note_entries e JOIN note_entry_results kept ON kept.entry_id=e.id
            LEFT JOIN typed_results r ON r.id=kept.result_id
-           WHERE e.note_id=?""",
+           WHERE e.note_id=? AND e.body != ''""",
             (note_id,),
         ).fetchall()
     )
@@ -843,7 +884,19 @@ def authorize_note_attachments(
     actor_id: int,
 ) -> bool:
     """Require live access to every linked comparison, including pre-v8 message keeps."""
-    rows = _linked_results(db, note_id)
+    return _authorize_comparisons(
+        db, _linked_results(db, note_id), policy, host_db=host_db, actor_id=actor_id
+    )
+
+
+def _authorize_comparisons(
+    db: sqlite3.Connection,
+    rows: list[sqlite3.Row],
+    policy: AccessPolicy,
+    *,
+    host_db: sqlite3.Connection,
+    actor_id: int,
+) -> bool:
     if not rows:
         return False
     access = _read_comparison_access(policy)
@@ -870,6 +923,31 @@ def authorize_note_attachments(
         _require_private_attachment_grants(host_db, actor_id, kept_pins, row["kept_label"])
         _require_private_attachment_grants(host_db, actor_id, current_pins, row["label"])
     return True
+
+
+def _receipt_comparisons(db: sqlite3.Connection, receipt: Receipt) -> list[sqlite3.Row]:
+    # A committed receipt can still contain entries that were removed from the draft.
+    if not workbench_schema.has_typed_result_tables(db):
+        return []
+    return db.execute(
+        """WITH kept AS (
+               SELECT json_extract(value, '$.typed_result.resultId') AS rid,
+                      json_extract(value, '$.typed_result.sourcePins') AS pins,
+                      json_extract(value, '$.source_label') AS label,
+                      json_extract(value, '$.source_session_id') AS sid,
+                      json_extract(value, '$.source_message_id') AS mid
+               FROM json_each(?)
+           )
+           SELECT DISTINCT r.*,
+                  CASE WHEN kept.rid IS NULL THEN r.source_pins_json
+                       ELSE COALESCE(kept.pins, '[]') END AS kept_pins,
+                  kept.label AS kept_label, kept.sid AS kept_session, kept.mid AS kept_message
+           FROM kept LEFT JOIN typed_results r ON r.id=kept.rid OR (
+               kept.rid IS NULL AND r.session_id=kept.sid AND r.message_id=kept.mid
+               AND r.kind='comparison'
+           ) WHERE kept.rid IS NOT NULL OR r.id IS NOT NULL""",
+        (json.dumps(receipt["note"]["entries"]),),
+    ).fetchall()
 
 
 def _receipt_pins(
@@ -918,8 +996,9 @@ def _authorize_replay(
     with write_transaction(host_db):
         access = _read_comparison_access(policy)
         snapshot = replace(policy, comparison_access=lambda: access)
-        protected = authorize_note_attachments(
-            iq_db, note_id, snapshot, host_db=host_db, actor_id=op.actor_id
+        rows = _linked_results(iq_db, note_id) + _receipt_comparisons(iq_db, receipt)
+        protected = _authorize_comparisons(
+            iq_db, rows, snapshot, host_db=host_db, actor_id=op.actor_id
         )
         if policy.require_authority and not protected:
             read_authority(outside=policy.authority_outside)
@@ -957,7 +1036,24 @@ def _require_draft(edition: _Edition, expected_rev: int | None) -> None:
         raise RevisionConflict(edition.idea.rev, edition.text)
 
 
-def _append(db: sqlite3.Connection, op: Operation, edition: _Edition, body: str) -> None:
+def _unique_comparison_body(body: str, text: str, bodies: set[str]) -> str:
+    heading, separator, detail = body.removesuffix(".").partition(": ")
+    candidate, ordinal = body, 2
+    while candidate in text or candidate in bodies:
+        candidate = f"{heading} ({ordinal}){separator}{detail}."
+        ordinal += 1
+    return candidate
+
+
+def _append(db: sqlite3.Connection, op: Operation, edition: _Edition, source: _Source) -> _Source:
+    prune_unretained_entries(db, edition.idea.id, edition.text)
+    body = source.body
+    if source.result is not None:
+        rows = db.execute(
+            "SELECT body FROM note_entries WHERE note_id=? AND body != ''", (edition.idea.id,)
+        )
+        bodies = {str(row[0]) for row in rows}
+        body = _unique_comparison_body(body, edition.text, bodies)
     text = edition.text + "\n\n" + body if edition.text else body
     _valid_text(text, field="text")
     updated = thesis._update(db, edition.idea, op.now)
@@ -965,6 +1061,7 @@ def _append(db: sqlite3.Connection, op: Operation, edition: _Edition, body: str)
     db.execute(
         "UPDATE research_notes SET updated_at=? WHERE idea_id=?", (updated.updated_at, updated.id)
     )
+    return source._replace(body=body)
 
 
 def keep_answer(
@@ -1002,7 +1099,7 @@ def keep_answer(
             _require_draft(target, request.expected_rev)
             if source.label == "private":
                 _check_append_scope(iq_db, target, request.source_session_id, issuers)
-            _append(iq_db, op, target, source.body)
+            source = _append(iq_db, op, target, source)
         edition = _edition(iq_db, note_id, op.actor_id)
         _record_entry(iq_db, op, request, edition, source)
         receipt = _record(iq_db, op, kind, digest, edition)
