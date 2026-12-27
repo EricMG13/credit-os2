@@ -27,6 +27,7 @@ def test_snapshot_revision_changes_for_each_input() -> None:
         market_history_state=(True, 1, "b", "b"),
         market_book_version=1,
         credit_bands_revision="b",
+        release_primary_deals=True,
     )
     for field, value in vars(other).items():
         assert _key(**{field: value}).revision_id() != key.revision_id()

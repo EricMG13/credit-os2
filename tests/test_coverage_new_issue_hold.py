@@ -510,7 +510,7 @@ def _check_none_ref(row: dict[str, Any], released: bool) -> None:
 def _check_multi_portfolio_recs(universe: list[dict[str, Any]], released: bool) -> None:
     (raw_acme,) = [r for r in universe if r["key"] == "acme"]
     recs = raw_acme["recommendations"]
-    assert set(recs) == {("standing", "", "clo"), ("standing", "", "bond_fund")}
+    assert set(recs) == {("standing", "", "clo"), ("standing", "", "lvln")}
     for rec in recs.values():
         if released:
             assert rec["status"] == "proposed" and rec["finalRecommendation"] == "Modest OW"
@@ -527,8 +527,8 @@ def test_warm_service_follows_the_release_flag(
 ) -> None:
     layout, store, portfolio = standing_case
     _mark(layout, run_type="primary", case_kind="synthetic")
-    second_ref = {"kind": "standing", "key": "bond_fund"}
-    store.save(replace(portfolio, key="bond_fund", name="Bond fund"))
+    second_ref = {"kind": "standing", "key": "lvln"}
+    store.save(replace(portfolio, key="lvln", name="Loan index fund (LVLN)", kind="loan_index"))
     desk = _standing_desk(layout)
     deps = live.LiveDeps(layout, desk, signal_root=layout.root, clock=lambda: NOW)
     svc, reader = live.make_coverage_service(deps)
