@@ -31,12 +31,12 @@ from deploy_workflow.iq import (
 )
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.owners import cpos_history
-from deploy_workflow.storage_core import fact_publisher
+from deploy_workflow.storage_core import fact_publisher, reconciler
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
 from proof import iq_seed
-from react_frontend import admission, library
+from react_frontend import admission, iq_chat, library
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
 
@@ -346,6 +346,7 @@ def test_ex_40a_07_checks_linked_snapshot(wave, monkeypatch, state):
 
 
 def _comparison_note(wave, monkeypatch, *, variant="direct", public=False):
+    from test_iq_30a_cohort_compare import _body
     from test_iq_30b_keep_compare import _direct, _kept, seal_comparison_facts
 
     catalog = wave.root.parent / "catalog"
@@ -358,9 +359,14 @@ def _comparison_note(wave, monkeypatch, *, variant="direct", public=False):
         )
     wave.post(_ACTIVATION, key.envelope([wave.owner.id], [wave.owner.id]))
     seal_comparison_facts(wave, catalog)
+    with closing(open_shared_catalog(catalog)) as db, db:
+        db.execute("UPDATE public_lib_facts SET currency='USD' WHERE run_folder='C1'")
+    body = _body()
+    for row in body["observations"]:
+        row.update(currency="USD", source_ref=f"{row['issuer_name']}1#net_leverage")
     sid = wave.session()
-    created, keep = _direct(wave, sid)
-    if variant == "joint":
+    created, keep = _direct(wave, sid, body=body)
+    if variant != "direct":
         matrix = created["comparison"]
         with wave.deps.store.write() as db:
             direct = json.loads(
@@ -370,7 +376,6 @@ def _comparison_note(wave, monkeypatch, *, variant="direct", public=False):
             )
             payload = {
                 "cohortMembers": matrix["cohortMembers"],
-                "comparison": matrix,
                 "answer": "The cohort median 4.35x is the benchmark.",
                 "parentResults": [
                     {
@@ -382,6 +387,8 @@ def _comparison_note(wave, monkeypatch, *, variant="direct", public=False):
                 ],
                 "orderOfNames": {"entryId": 1, "text": "A, B, C, D, E, F"},
             }
+            if variant == "joint":
+                payload["comparison"] = matrix
             result = typed_results.ResultInput(sid, "comparison", payload, direct, step_id="W-J")
             joint = typed_results.record_result(db, result, edges=(), now=datetime.now(UTC))
         keep |= {"source_result_id": joint}
@@ -397,7 +404,8 @@ def test_ex_40a_08_09_immutable_renderer_projection(wave, monkeypatch, variant):
     params = {"rev": note["rev"], "operation_id": "kept-comparison"}
     blocked = wave.post(path + "/publish-preview", params)
     assert not blocked["eligible"] and blocked["canPreviewEligibleRowsOnly"]
-    assert [item["operation"] for item in blocked["unsupportedOperations"]] == ["median"]
+    operations = ["joint_synthesis", "median"] if variant == "joint" else ["median"]
+    assert [item["operation"] for item in blocked["unsupportedOperations"]] == operations
     assert wave.post(path + "/publish", params, status=422)["error"] == "unsupported_operation"
     original = wave.rows("SELECT structured_json, claim_binding_json FROM note_entry_results")
     params |= {"eligible_rows_only": True}
@@ -426,7 +434,7 @@ def test_ex_40a_08_09_immutable_renderer_projection(wave, monkeypatch, variant):
             ),
         }
         del expected["claimBinding"][group]["median"]
-    expected["claimBinding"]["omittedOperations"] = ["median"]
+    expected["claimBinding"]["omittedOperations"] = operations
     assert edition["entries"][0]["typed_result"] == expected
     assert wave.call("GET", "/iq" + path)["entries"] == edition["entries"]
     assert (
@@ -440,6 +448,63 @@ def test_ex_40a_08_09_immutable_renderer_projection(wave, monkeypatch, variant):
         status=201,
     )
     assert successor["entries"][0]["typed_result"] == expected
+
+
+def test_joint_answers_without_a_comparison_require_eligible_only(wave, monkeypatch):
+    path, note, saved, _ = _comparison_note(wave, monkeypatch, variant="joint_without_comparison")
+    assert saved["variant"] == "joint" and saved["structured"]["comparison"] is None
+    binding = saved["claimBinding"] | {"audit": {"copy": {"answer": "median 4.35x"}}}
+    with wave.deps.store.write() as db:
+        db.execute("UPDATE note_entry_results SET claim_binding_json=?", (json.dumps(binding),))
+    request = {"rev": note["rev"], "operation_id": "joint-synthesis"}
+    refused = wave.post(path + "/publish", request, status=422)
+    assert refused["error"] == "unsupported_operation"
+    assert refused["canPreviewEligibleRowsOnly"]
+    assert [item["operation"] for item in refused["unsupportedOperations"]] == ["joint_synthesis"]
+    published = wave.post(path + "/publish", request | {"eligible_rows_only": True})
+    [entry] = published["entries"]
+    typed = entry["typed_result"]
+    omitted = (
+        "Synthesis text omitted from eligible-rows-only publication "
+        "(cohort medians are outside v2 policy)."
+    )
+    assert typed["structured"]["answer"] == omitted
+    assert typed["structured"]["parentResults"][0]["answer"] == omitted
+    assert typed["claimBinding"]["parentResults"][0]["answer"] == omitted
+    assert typed["claimBinding"]["audit"]["copy"]["answer"] == omitted
+    assert typed["claimBinding"]["omittedOperations"] == ["joint_synthesis"]
+
+
+@pytest.mark.parametrize(
+    ("basis", "eligible"),
+    [
+        ({"currency": "USD", "scale": "thousands"}, False),
+        ({"currency": "EUR", "scale": "millions"}, False),
+        ({"currency": None, "scale": "millions"}, False),
+        ({"currency": " usd ", "scale": "millions"}, True),
+    ],
+)
+def test_kept_figures_check_currency_and_scale_even_for_ratios(wave, monkeypatch, basis, eligible):
+    path, note, saved, catalog = _comparison_note(wave, monkeypatch)
+    matrix, binding = saved["structured"], saved["claimBinding"]
+    matrix["basis"].update(basis, unit="USD millions")
+    binding["basis"] = matrix["basis"]
+    for row, claim in zip(matrix["rows"], binding["claims"], strict=True):
+        if row["value"] is not None:
+            row.update(unit="USD millions", value="120", display="120USD millions")
+            claim.update(value=row["value"], display=row["display"])
+    with closing(open_shared_catalog(catalog)) as db, db:
+        db.execute("UPDATE public_lib_facts SET unit='USD millions', value_exact='120'")
+    with wave.deps.store.write() as db:
+        db.execute(
+            "UPDATE note_entry_results SET structured_json=?, claim_binding_json=?",
+            (json.dumps(matrix), json.dumps(binding)),
+        )
+    request = {"rev": note["rev"], "operation_id": "money-dimensions", "eligible_rows_only": True}
+    if eligible:
+        assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
+    else:
+        assert wave.post(path + "/publish", request, status=422) == {"error": "provenance_mismatch"}
 
 
 @pytest.mark.parametrize("variant", ["direct", "joint"])
@@ -512,6 +577,31 @@ def test_prose_patch_preserves_blocked_claims(wave, monkeypatch):
     assert wave.post(path + "/publish", request, status=422)["error"] == "unsupported_operation"
 
 
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_keep_append_preserves_blocked_claims(wave, monkeypatch, corrupt):
+    from test_iq_10d_http_and_10c_return import _answer, _enable
+
+    _activate(wave, monkeypatch)
+    _enable(wave)
+    path, request = _create(wave, **_NOTE)
+    claim = claims.Derived("median", "median", (), _ISSUER, "leverage", ("FY26",), "x", "4.2")
+    _save(wave, path, (claim,))
+    blockers = wave.post(path + "/publish-preview", request)["unsupportedOperations"]
+    assert [item["id"] for item in blockers] == ["median"]
+    keep = _answer(wave) | {"operation_id": "append-passage", "expected_rev": request["rev"]}
+    if corrupt:
+        with wave.deps.store.write() as db:
+            db.execute("UPDATE theme_claims SET body='{}' WHERE claim_id='median'")
+        assert wave.post(path + "/keep", keep, status=422) == {"error": "provenance_mismatch"}
+        assert wave.call("GET", "/iq" + path)["rev"] == request["rev"]
+        assert wave.rows("SELECT COUNT(*) FROM note_entries") == [(0,)]
+        return
+    kept = wave.post(path + "/keep", keep)["note"]
+    preview = wave.post(path + "/publish-preview", request | {"rev": kept["rev"]})
+    assert not preview["eligible"]
+    assert preview["unsupportedOperations"] == blockers
+
+
 @pytest.mark.parametrize("operation", ["median", "fitted_line", "scenario"])
 def test_ex_40a_08_derived_claim_is_neither_converted_nor_published(wave, monkeypatch, operation):
     _activate(wave, monkeypatch)
@@ -574,6 +664,12 @@ def test_actorless_fact_search_returns_legacy_editions_only(wave, monkeypatch):
     }
     assert len(_lookup_search(wave, wave.owner.id)) == 1
     assert fact_publisher.read_notes(files, "refinancing") == []
+    with _host(wave) as db, db:
+        db.row_factory = sqlite3.Row
+        reconciler._purge_search(db, files, "host_private")
+        assert db.execute("SELECT note_id FROM fts_notes").fetchone()[0] == str(edition["id"])
+    assert len(_lookup_search(wave, wave.owner.id)) == 1
+    assert fact_publisher.read_notes(files, "refinancing") == []
     with wave.deps.store.write() as db:
         db.execute("DELETE FROM pub_operations WHERE note_id=?", (edition["id"],))
     assert [row["note_id"] for row in fact_publisher.read_notes(files, "refinancing")] == [
@@ -581,7 +677,8 @@ def test_actorless_fact_search_returns_legacy_editions_only(wave, monkeypatch):
     ]
 
 
-def test_private_edition_reads_reject_authority_inside_account_store(wave, monkeypatch):
+@pytest.mark.parametrize("directory", ["accounts", "host", "root"])
+def test_private_edition_reads_reject_authority_inside_store(wave, monkeypatch, directory):
     _activate(wave, monkeypatch)
     other = _other_id(wave)
     _deal(wave, other)
@@ -589,12 +686,26 @@ def test_private_edition_reads_reject_authority_inside_account_store(wave, monke
     wave.post(path + "/publish", request | {"intended_audience": [wave.owner.id, other]})
     assert wave.call("GET", "/iq" + path, token=wave.other)["status"] == "published"
     assert len(_lookup_search(wave, other)) == 1
-    inside = wave.accounts / "rights.json"
+    context = library.LibraryContext(
+        host_private_dir=wave.host,
+        iq_db_path=wave.accounts / iq_store.FILE,
+        accounts_dir=wave.accounts,
+        viewer_user_id=other,
+    )
+    with _host(wave) as host:
+        assert len(library._iq_editions(context, host, {}, wave.root)) == 1
+    _check_publication_readers(wave, other, 1)
+    inside = getattr(wave, directory) / "rights.json"
     wave.authority.rename(inside)
     monkeypatch.setenv(AUTHORITY_ENV, str(inside))
     assert wave.call("GET", "/iq" + path, token=wave.other, status=404) == {"error": "not_found"}
     with install.connect(wave.accounts / iq_store.FILE, "ro") as iq, _host(wave) as host:
-        assert notes.search(iq, host, "refinancing", actor_id=other, outside=(wave.accounts,)) == ()
+        outside = (wave.accounts, wave.host, wave.root)
+        assert notes.search(iq, host, "refinancing", actor_id=other, outside=outside) == ()
+        assert library._iq_editions(context, host, {}, wave.root) == []
+        extra = (wave.root,) if directory == "root" else ()
+        recall = memory.institutional_recall(iq, host, "refinancing", actor_id=other, outside=extra)
+        assert recall == ()
 
 
 def _interrupt(wave, monkeypatch, path, request, *, window):
@@ -687,6 +798,45 @@ def test_window_a_attachment_revocation_withholds_receipt_without_content(wave, 
         assert db.execute("SELECT COUNT(*) FROM note_publications").fetchone()[0] == 0
     wave.grants()
     assert wave.post(path + "/publish", request) == held
+
+
+@pytest.mark.parametrize("failure", ["authority", "state", "library", "attachment_read"])
+def test_window_a_message_only_keeps_retry_after_store_recovery(wave, monkeypatch, failure):
+    from test_iq_10d_http_and_10c_return import _answer
+
+    path, note, saved, _ = _comparison_note(wave, monkeypatch, public=True)
+    [entry] = note["entries"]
+    message = _answer(wave, sid=entry["source_session_id"])["source_message_id"]
+    # Older keeps retain only the message link to the comparison.
+    with wave.deps.store.write() as db:
+        db.execute("UPDATE typed_results SET message_id=? WHERE id=?", (message, saved["resultId"]))
+        db.execute("UPDATE note_entries SET source_message_id=? WHERE id=?", (message, entry["id"]))
+        db.execute("DELETE FROM note_entry_results WHERE entry_id=?", (entry["id"],))
+    [legacy] = wave.call("GET", "/iq" + path)["entries"]
+    assert legacy["source_message_id"] == message and "typed_result" not in legacy
+    request = {"rev": note["rev"], "operation_id": "legacy-message-keep"}
+    _interrupt(wave, monkeypatch, path, request, window="A")
+
+    def unreadable(*args, **kwargs):
+        raise library_store.LibraryStoreError("simulated library outage")
+
+    def entitlement_outage(*args, **kwargs):
+        raise iq_chat._error("library_unavailable")
+
+    with monkeypatch.context() as patch:
+        if failure == "authority":
+            patch.setenv(AUTHORITY_ENV, str(wave.authority.with_name("absent.json")))
+        elif failure == "state":
+            patch.setattr(admission, "admitted_filter", lambda _: admission._BLOCKED_ADMISSION)
+        elif failure == "library":
+            patch.setattr(admission, "open_library_ro", unreadable)
+        else:
+            patch.setattr(iq_chat, "_entitled_issuers", entitlement_outage)
+        response = wave.post(path + "/publish", request, status=422)
+        assert response == {"error": "resolver_unavailable"}
+    assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
+    assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
+    assert wave.rows("SELECT status FROM pub_operations") == [("receipt_recorded",)]
 
 
 @pytest.mark.parametrize("failure", ["state", "release_io", "wrapped_io", "provenance"])

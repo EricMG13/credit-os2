@@ -17,6 +17,7 @@ from deploy_workflow.handoff_contract import SignalAuthorityRevoked
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import claims, cohort_compare, inputs, release
 from deploy_workflow.owners import cpos_history
+from deploy_workflow.research import peer_basis
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     issuer_grant_key,
@@ -150,13 +151,76 @@ def _comparison_metric(name: str) -> str:
     return "_".join(name.casefold().split())
 
 
+def _currency_matches(value: object, currency: str | None) -> bool:
+    expected = (currency or "").strip().casefold()
+    if value is None:
+        return not expected
+    return isinstance(value, str) and value.strip().casefold() == expected
+
+
+def _scale_matches(value: object, unit: str, expected_unit: object) -> bool:
+    if value is None or isinstance(value, str) and not value.strip():
+        return True
+    if not isinstance(value, str):
+        return False
+    scale = peer_basis.scales(value)
+    return unit == expected_unit and len(scale) == 1 and peer_basis.scales(unit) == scale
+
+
+def _exclusion_codes(row: Mapping[str, object]) -> set[str]:
+    reason = row.get("exclusionReason")
+    codes = row.get("exclusionCodes")
+    labels = reason.split(",") if isinstance(reason, str) else []
+    if isinstance(codes, str):
+        labels.extend(codes.split(","))
+    elif isinstance(codes, list | tuple):
+        labels.extend(code for code in codes if isinstance(code, str))
+    return {
+        label.strip().casefold().replace("_", " ").removesuffix(" mismatch") for label in labels
+    }
+
+
+def _matches_excluded_dimensions(
+    fact: claims.SourceRow, row: Mapping[str, object], basis: Mapping[str, object]
+) -> bool:
+    row_currency, row_unit = row.get("currency"), row.get("unit")
+    if (
+        (row_currency is not None and not _currency_matches(row_currency, fact.currency))
+        or (row_unit is not None and row_unit != fact.unit)
+        or not _scale_matches(row.get("scale"), fact.unit, fact.unit)
+    ):
+        return False
+
+    reasons = _exclusion_codes(row)
+    currency, scale, unit = basis.get("currency"), basis.get("scale"), basis.get("unit")
+    basis_scale = peer_basis.scales(scale) if isinstance(scale, str) else frozenset()
+    sealed_scale = peer_basis.scales(fact.unit)
+    if "scale" in reasons and (len(basis_scale) > 1 or len(sealed_scale) > 1):
+        return False
+    dimensions = {
+        "currency": (
+            currency.strip().casefold() if isinstance(currency, str) else "",
+            (fact.currency or "").strip().casefold(),
+        ),
+        "scale": (basis_scale, sealed_scale),
+        "unit": (unit, fact.unit),
+    }
+    return all(
+        not expected or not sealed or expected != sealed
+        for name, (expected, sealed) in dimensions.items()
+        if name in reasons
+    )
+
+
 def _matches_comparison_row(
     fact: claims.SourceRow, row: Mapping[str, object], basis: Mapping[str, object]
 ) -> bool:
     metric, value = row.get("metric"), row.get("value")
-    if not isinstance(metric, str) or not isinstance(value, str):
-        return False
-    if row.get("display") != f"{value}{fact.unit}":
+    if (
+        not isinstance(metric, str)
+        or not isinstance(value, str)
+        or row.get("display") != f"{value}{fact.unit}"
+    ):
         return False
     try:
         exact = cohort_compare._exact(fact.value)
@@ -165,19 +229,28 @@ def _matches_comparison_row(
         return False
     if (
         observed != exact
-        or (fact.period, fact.unit) != (row.get("period"), row.get("unit"))
+        or fact.period != row.get("period")
         or _comparison_metric(fact.metric) != _comparison_metric(metric)
     ):
         return False
-    dims: tuple[str, ...] = ("period", "unit")
-    if basis.get("quantityFamily") == "monetary":
-        if fact.currency != row.get("currency"):
-            return False
-        dims += ("currency",)
-    return row.get("eligible") is not True or (
+    included = row.get("eligible") is True or row.get("status") == "included"
+    if not included and (row.get("eligible") is False or row.get("status") == "excluded"):
+        return _matches_excluded_dimensions(fact, row, basis)
+    ratio_units = {"x", "%", "bps", "pp", "multiple"}
+    normalized_unit = fact.unit.strip().casefold()
+    dimensionless_ratio = basis.get("quantityFamily") == "ratio" and normalized_unit in ratio_units
+    if (
+        fact.unit != row.get("unit")
+        or not _currency_matches(row.get("currency"), fact.currency)
+        or (not dimensionless_ratio and not _currency_matches(basis.get("currency"), fact.currency))
+        or not _scale_matches(basis.get("scale"), fact.unit, basis.get("unit"))
+        or not _scale_matches(row.get("scale"), fact.unit, row.get("unit"))
+    ):
+        return False
+    return not included or (
         isinstance(basis_metric := basis.get("metric"), str)
         and _comparison_metric(basis_metric) == _comparison_metric(metric)
-        and all(basis.get(key) == row.get(key) for key in dims)
+        and all(basis.get(key) == row.get(key) for key in ("period", "unit"))
     )
 
 

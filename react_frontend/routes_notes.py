@@ -38,7 +38,7 @@ from deploy_workflow.iq import (
     workbench_schema,
 )
 from deploy_workflow.iq import store as iq_store
-from deploy_workflow.iq.inputs import RunRef
+from deploy_workflow.iq.inputs import RunRef, issuers
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     AuthorityUnavailableError,
@@ -63,11 +63,13 @@ _ACTIVATION = iq_routes.PREFIX + "/admin/publication-activation"
 _REVOKE = _ACTIVATION + "/revoke"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _LOG = logging.getLogger(__name__)
+_RECOVERY_READ_ERRORS = (StoreError, OSError, library_store.LibraryStoreError, sqlite3.Error)
 _ASSEMBLY_ERRORS = {
     note_assembly.OperationConflict: (409, "operation_conflict"),
     note_assembly.AudienceRestriction: (422, "audience_restriction"),
     note_assembly.NotFound: (404, "not_found"),
     note_assembly.InvalidRequest: (400, "invalid_request"),
+    note_assembly.ProvenanceMismatch: (422, "provenance_mismatch"),
 }
 
 type Result = tuple[int, dict[str, object]]
@@ -1090,6 +1092,56 @@ def _audience_names(account_dir: Path, ids: Sequence[int]) -> list[dict[str, obj
     ]
 
 
+def _recovery_library(layout: Layout, outside: tuple[Path, ...]) -> iq_routes.Library:
+    try:
+        read_authority(outside=outside)
+        library = iq_routes._library(layout)
+    except _RECOVERY_READ_ERRORS as error:
+        _LOG.warning("Publication recovery evidence unavailable (%s).", type(error).__name__)
+        raise publication_service.Refused(422, "resolver_unavailable") from None
+    if library.status != "ready":
+        raise publication_service.Refused(422, "resolver_unavailable")
+    return library
+
+
+def _recovery_comparison_access(
+    deps: iq_chat.Deps, actor_id: int, library: iq_routes.Library
+) -> note_assembly.ComparisonAccess:
+    # Publication recovery needs the error that the ordinary read path turns into an empty set.
+    try:
+        entitled = iq_chat._entitled_issuers(deps, actor_id)
+    except Reply as error:
+        if (
+            error.status != 409
+            or not isinstance(error.body, dict)
+            or error.body.get("error") != "library_unavailable"
+        ):
+            raise
+        raise publication_service.Refused(422, "resolver_unavailable") from None
+    except _RECOVERY_READ_ERRORS as error:
+        _LOG.warning("Publication recovery entitlements unavailable (%s).", type(error).__name__)
+        raise publication_service.Refused(422, "resolver_unavailable") from None
+    if entitled is None:
+        raise publication_service.Refused(422, "resolver_unavailable")
+    admitted = frozenset(key for key in issuers(library.runs) if key.startswith("id:"))
+    return note_assembly.ComparisonAccess(entitled, admitted)
+
+
+def _recovery_attachment_access(
+    stores: NoteStores, routes: _AppRoutes, layout: Layout, actor_id: int, note_id: int
+) -> bool:
+    library = _recovery_library(layout, stores.outside)
+    deps = routes.iq_chat
+    if isinstance(deps, iq_chat.Deps):
+        stores = stores._replace(
+            attachments=replace(
+                stores.attachments,
+                comparison_access=partial(_recovery_comparison_access, deps, actor_id, library),
+            )
+        )
+    return _note_attachments_authorized(stores, note_id, actor_id)
+
+
 def _publication_venue(
     routes: _AppRoutes,
     deps: iq_routes.Deps,
@@ -1109,6 +1161,7 @@ def _publication_venue(
         partial(_audience_names, deps.accounts),
         iq_routes._now,
         lambda note_id: _note_attachments_authorized(stores, note_id, actor_id),
+        partial(_recovery_attachment_access, stores, routes, deps.layout, actor_id),
     )
 
 

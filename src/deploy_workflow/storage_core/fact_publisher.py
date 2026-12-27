@@ -358,15 +358,6 @@ def _signal_is_current(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
 
 
 def _note_is_current(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
-    operations = db.execute(
-        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pub_operations'"
-    ).fetchone()
-    if operations:
-        match = db.execute(
-            "SELECT 1 FROM pub_operations WHERE note_id = ?", (row["note_id"],)
-        ).fetchone()
-        if match:
-            return False
     live = db.execute(
         """SELECT idea_id, mnpi_label, owner_id FROM research_notes
         WHERE idea_id = ? AND status = 'published'""",
@@ -379,12 +370,26 @@ def _note_is_current(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
     )
 
 
+def _legacy_note_is_current(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    if not _note_is_current(db, row):
+        return False
+    operations = db.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pub_operations'"
+    ).fetchone()
+    if operations is None:
+        return True
+    match = db.execute(
+        "SELECT 1 FROM pub_operations WHERE note_id = ?", (row["note_id"],)
+    ).fetchone()
+    return match is None
+
+
 def _read_search(files: Mapping[str, Path], zone: TrustZone, query: str) -> list[dict[str, object]]:
     match = sanitize_fts5_query(query)
     if not match:
         return []
     if zone == "host_private":
-        authority, current = "iq.db", _note_is_current
+        authority, current = "iq.db", _legacy_note_is_current
         select = """SELECT * FROM fts_notes WHERE fts_notes MATCH ? AND mnpi_label = 'public'
             ORDER BY rank, rowid"""
     else:

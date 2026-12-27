@@ -23,6 +23,7 @@ from deploy_workflow.iq import (
     inputs,
     notes,
     store,
+    theme_claims,
     thesis,
     typed_results,
     workbench_schema,
@@ -60,6 +61,10 @@ class NotFound(LookupError):
 
 class InvalidRequest(ValueError):
     """The request cannot be used to assemble a note."""
+
+
+class ProvenanceMismatch(ValueError):
+    """The previous thesis version has unreadable claims."""
 
 
 @dataclass(frozen=True)
@@ -421,8 +426,8 @@ def _draft_issuer(issuer_id: str | None) -> str | None:
 
 def _append_version(
     db: sqlite3.Connection, idea: thesis.Idea, text: str, issuers: tuple[str, ...]
-) -> None:
-    row = db.execute(
+) -> int:
+    (version_id,) = db.execute(
         "INSERT INTO thesis_versions (idea_id, n, text, issuers, created_at) "
         "SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ? FROM thesis_versions WHERE idea_id=? "
         "RETURNING id",
@@ -430,8 +435,9 @@ def _append_version(
     ).fetchone()
     db.execute(
         "INSERT INTO thesis_version_topics (version_id, topic_ids) VALUES (?, ?)",
-        (row[0], json.dumps(idea.topic_ids)),
+        (version_id, json.dumps(idea.topic_ids)),
     )
+    return int(version_id)
 
 
 def _create_draft(db: sqlite3.Connection, op: Operation, draft: _Draft) -> int:
@@ -1046,6 +1052,10 @@ def _unique_comparison_body(body: str, text: str, bodies: set[str]) -> str:
 
 
 def _append(db: sqlite3.Connection, op: Operation, edition: _Edition, source: _Source) -> _Source:
+    try:
+        saved = theme_claims.read(db, edition.version_id)
+    except ValueError:
+        raise ProvenanceMismatch from None
     prune_unretained_entries(db, edition.idea.id, edition.text)
     body = source.body
     if source.result is not None:
@@ -1057,7 +1067,9 @@ def _append(db: sqlite3.Connection, op: Operation, edition: _Edition, source: _S
     text = edition.text + "\n\n" + body if edition.text else body
     _valid_text(text, field="text")
     updated = thesis._update(db, edition.idea, op.now)
-    _append_version(db, updated, text, edition.issuers)
+    version_id = _append_version(db, updated, text, edition.issuers)
+    if saved:
+        theme_claims.save(db, version_id, saved)
     db.execute(
         "UPDATE research_notes SET updated_at=? WHERE idea_id=?", (updated.updated_at, updated.id)
     )

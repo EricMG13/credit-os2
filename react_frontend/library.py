@@ -951,7 +951,11 @@ def _may_read_edition(
 
 
 def _note_editions(
-    iq: sqlite3.Connection, host: sqlite3.Connection, actor: int | None
+    iq: sqlite3.Connection,
+    host: sqlite3.Connection,
+    actor: int | None,
+    *,
+    outside: tuple[Path, ...] = (),
 ) -> Iterator[_PublishedEdition]:
     if not has_table(iq, "research_notes"):
         return
@@ -984,7 +988,7 @@ def _note_editions(
         if (operation := notes.publication_operation(iq, note_id)) is not None:
             note = notes._note(iq, note_id)
             if note is None or not notes.publication_listed(
-                host, note, issuers, notes.PublicationReader(actor), operation
+                host, note, issuers, notes.PublicationReader(actor, outside), operation
             ):
                 continue
         receipt = host.execute(
@@ -1033,10 +1037,15 @@ def _iq_editions(
         return []
     if path.resolve().is_relative_to(shared_root.resolve()):
         raise StoreError("IQ publication store is inside the shared root")
+    outside = tuple(
+        root
+        for root in (ctx.accounts_dir, path.parent, shared_root, ctx.host_private_dir)
+        if root is not None
+    )
     with install.connect(path, mode="ro", preserve_wal=True) as iq, iq:
         iq.execute("BEGIN")
         return [
-            *_note_editions(iq, host, ctx.viewer_user_id),
+            *_note_editions(iq, host, ctx.viewer_user_id, outside=outside),
             *_desk_editions(iq, host, ctx.viewer_user_id, folders),
         ]
 

@@ -5,7 +5,7 @@ import hmac
 import json
 import re
 import sqlite3
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
@@ -66,6 +66,7 @@ class Venue:
     label_accounts: Callable[[Sequence[int]], list[dict[str, object]]]
     clock: Callable[[], datetime]
     attachment_access: Callable[[int], bool]
+    recovery_attachment_access: Callable[[int], bool]
 
 
 @dataclass(frozen=True)
@@ -177,8 +178,27 @@ def _present_operations(value: object) -> set[str]:
     return found
 
 
-def _entry_operations(entry: dict[str, Any]) -> list[str]:
-    return sorted(_present_operations(entry.get("typed_result")))
+def _answer_fields(value: object) -> Iterator[dict[str, Any]]:
+    if isinstance(value, dict):
+        if "answer" in value:
+            yield value
+        for item in value.values():
+            yield from _answer_fields(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _answer_fields(item)
+
+
+def _entry_operations(entry: dict[str, Any], *, eligible_only: bool) -> list[str]:
+    typed = entry.get("typed_result")
+    operations = _present_operations(typed)
+    if (
+        typed is not None
+        and typed.get("variant") == "joint"
+        and (eligible_only or any(item["answer"] for item in _answer_fields(typed)))
+    ):
+        operations.add("joint_synthesis")
+    return sorted(operations)
 
 
 def _outside_policy(value: object) -> bool:
@@ -199,11 +219,12 @@ def _without_calculated_blocks(value: object) -> object:
     return value
 
 
-def _omit_joint_answers(payload: dict[str, Any]) -> None:
-    if "answer" in payload:
-        payload["answer"] = _OMIT_SYNTHESIS
-    for parent in payload.get("parentResults", ()):
+def _omit_joint_answers(structured: dict[str, Any], binding: dict[str, Any]) -> None:
+    structured["answer"] = _OMIT_SYNTHESIS
+    for parent in structured.get("parentResults", ()):
         parent["answer"] = _OMIT_SYNTHESIS
+    for container in _answer_fields([structured, binding]):
+        container["answer"] = _OMIT_SYNTHESIS
 
 
 def _project_entry(entry: dict[str, Any], omitted: list[str]) -> dict[str, Any] | None:
@@ -224,12 +245,11 @@ def _project_entry(entry: dict[str, Any], omitted: list[str]) -> dict[str, Any] 
         if typed["variant"] == "joint":
             if matrix:
                 typed["structured"]["comparison"] = projected
-            _omit_joint_answers(typed["structured"])
         else:
             typed["structured"] = projected
     binding = cast(dict[str, Any], _without_medians(typed["claimBinding"]))
-    if "median" in omitted and typed["variant"] == "joint":
-        _omit_joint_answers(binding)
+    if "joint_synthesis" in omitted:
+        _omit_joint_answers(typed["structured"], binding)
     return entry | {
         "typed_result": typed
         | {
@@ -255,7 +275,7 @@ def _candidate(db: sqlite3.Connection, edition: Edition, eligible_only: bool) ->
     text = edition.version.text
     removed = {item["id"] for item in omitted}
     for entry in entries:
-        names = _entry_operations(entry)
+        names = _entry_operations(entry, eligible_only=eligible_only)
         omitted.extend(_operation(str(entry["id"]), name, entry["body"]) for name in names)
         if (kept := _project_entry(entry, names) if eligible_only else entry) is not None:
             projected.append(kept)
@@ -696,7 +716,9 @@ def _recoverable(
         return False
     if evaluated.blockers:
         raise Refused(422, evaluated.blockers[0]["code"])
-    if not venue.attachment_access(edition.note.idea_id):
+    # Message-only keeps can still resolve to legacy comparisons at the attachment gate.
+    access = venue.recovery_attachment_access if candidate.entries else venue.attachment_access
+    if not access(edition.note.idea_id):
         return False
     if _bound_digest(edition, candidate, evaluated, audience) != operation["content_digest"]:
         raise Refused(422, "provenance_mismatch")
