@@ -806,12 +806,7 @@ def _load_chain_binding(db: sqlite3.Connection, cid: str) -> ChainBinding | None
 def _binding_sources(db: sqlite3.Connection, bound: ChainBinding | None) -> tuple[object, ...]:
     if bound is None:
         return ()
-    return (
-        bound[0],
-        bound[1],
-        _binding_snapshots(db, bound),
-        chains._readiness_dimensions(db, bound[2] or {}),
-    )
+    return bound[0], bound[1], _binding_snapshots(db, bound)
 
 
 def _binding_snapshots(
@@ -832,10 +827,18 @@ def _retire_drifted_variants(
     db: sqlite3.Connection, sid: str, plan: cp.PlannedChain, bound: ChainBinding, now: datetime
 ) -> set[str]:
     current = _binding_sources(db, bound)
+    current_dims = chains._readiness_dimensions(db, bound[2] or {})
     affected: set[str] = set()
     for active in _active_variants(db, sid, plan):
         existing = _load_chain_binding(db, active.id)
-        if _binding_sources(db, existing) == current:
+        if (
+            existing is not None
+            and _binding_sources(db, existing) == current
+            and (
+                active.plan_key != plan.plan_key
+                or chains._readiness_dimensions(db, existing[2] or {}) == current_dims
+            )
+        ):
             continue
         if any(step.state == "running" for step in active.steps):
             raise _readiness_stale()
