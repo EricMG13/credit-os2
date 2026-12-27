@@ -1,0 +1,625 @@
+"""Causal 40A evidence, projection, visibility, and cross-store recovery tests."""
+
+import json
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from copy import deepcopy
+from dataclasses import replace
+from datetime import UTC, datetime
+from hashlib import sha256
+from threading import Barrier, Event
+
+import pytest
+from test_iq_40a_publication_authority import _ACTIVATION, _create, _host, configure
+
+from deploy_workflow.accounts import entitlements, sessions, store
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq import (
+    claims,
+    install,
+    memory,
+    notes,
+    publication_authority,
+    publication_service,
+    theme_claims,
+    theme_evidence,
+    typed_results,
+)
+from deploy_workflow.iq import store as iq_store
+from deploy_workflow.storage_core.publications import DealEntitlementDto
+from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
+from proof import iq_seed
+from react_frontend import library
+
+pytest_plugins = ["test_iq_10b_e2e_controls"]
+
+_ISSUER = "acme"
+_AT = "2026-12-22T00:00:00+00:00"
+_NOTE = {"issuer_id": _ISSUER, "text": "Acme refinancing outlook."}
+_SEAL = {
+    "signal_authority_schema": "signal_authority/1",
+    "signal_authority": {"schema": "signal_authority/1", "signal_store_id": None, "items": []},
+}
+
+
+def _library(wave, *, create=False):
+    return closing(library_store.open_db(Layout(wave.root).engine / "library", create=create))
+
+
+def _seal(wave, folder, *, released=True):
+    run = Layout(wave.root).runs / folder
+    run.mkdir(parents=True, exist_ok=True)
+    manifest = json.dumps(_SEAL if released else {}, sort_keys=True).encode()
+    digest = sha256(manifest).hexdigest()
+    (run / f"delivery-{digest}.json").write_bytes(manifest)
+    receipt = json.dumps(
+        {
+            "kind": "cpos-markdown-delivery/1",
+            "delivery_manifest_sha256": digest,
+        }
+    ).encode()
+    stamp = sha256(receipt).hexdigest()
+    (run / f"completed-{stamp}.json").write_bytes(receipt)
+    return digest, stamp
+
+
+def seal_indexed_runs(wave):
+    """Attach valid run seals to the synthetic comparison library's existing delivery identities."""
+    with _library(wave) as db, db:
+        for (folder,) in db.execute("SELECT folder FROM runs").fetchall():
+            digest, stamp = _seal(wave, folder)
+            db.execute(
+                "UPDATE runs SET manifest_sha256=?, completion_sha256=? WHERE folder=?",
+                (digest, stamp, folder),
+            )
+
+
+def _indexed_run(wave, *, private=False, withheld=False, released=True):
+    folder = "P40A"
+    digest, stamp = _seal(wave, folder, released=released)
+    row = library_store.RunRow(
+        folder=folder,
+        run_key=folder,
+        issuer_key="id:acme",
+        issuer_id="acme",
+        issuer_name="Acme",
+        case_kind="private" if private else "public",
+        publication_verified=1,
+        latest=1,
+        delivery_sha256="d" * 64,
+        workflow_sha256=digest,
+        completion_sha256=stamp,
+        manifest_sha256=digest,
+        run_fingerprint_sha256=digest,
+        catalogue_json="{}",
+        run_summary_json=json.dumps({"forecastWithheld": withheld}),
+        not_assessable_json="[]",
+        delivered_with_gaps_json="[]",
+        updated_at=_AT,
+    )
+    with _library(wave, create=True) as db:
+        library_store.upsert_runs_atomic(
+            db,
+            upserts=[library_store.RunWrite(row, {})],
+            remove_folders=[],
+            meta_updates={},
+        )
+    return claims.PinnedRun(folder, digest)
+
+
+def _facts(db, pin, *, private=False, module="CP-1"):
+    table = "private_lib_facts" if private else "public_lib_facts"
+    db.executemany(
+        f"""INSERT INTO {table} (issuer_id, run_folder, run_digest, module, metric_key,
+            period, value_exact, unit, currency, lifecycle, source_locator, updated_at)
+            VALUES (?, ?, ?, ?, 'leverage', 'FY26', ?, 'x', 'USD', 'published', ?, ?)""",
+        (
+            (_ISSUER, pin.run_id, pin.digest, module, value, address, _AT)
+            for address, value in (("row-1", "4.2"), ("row-2", "3.8"))
+        ),
+    )
+
+
+def _claims(pin):
+    metadata = {"currency": "USD", "period_kind": "FY", "run_folder": pin.run_id}
+    return (
+        claims.Sourced(
+            "a",
+            pin,
+            "row-1",
+            _ISSUER,
+            "leverage",
+            "FY26",
+            "x",
+            "4.2",
+            display_text="4.2x",
+            **metadata,
+        ),
+        claims.Sourced(
+            "b",
+            pin,
+            "row-2",
+            _ISSUER,
+            "leverage",
+            "FY26",
+            "x",
+            "3.8",
+            display_text="3.8x",
+            **metadata,
+        ),
+        claims.Derived(
+            "multiple",
+            "ratio",
+            ("a", "b"),
+            _ISSUER,
+            "leverage",
+            ("FY26",),
+            claims.RATIO_UNIT,
+            "1.1053",
+            display_text="1.1053x",
+            operand_roles=("numerator", "denominator"),
+            **metadata,
+        ),
+    )
+
+
+def _save(wave, path, saved):
+    with wave.deps.store.write() as db:
+        version_id = db.execute(
+            "SELECT id FROM thesis_versions WHERE idea_id=?", (int(path.rsplit("/", 1)[1]),)
+        ).fetchone()[0]
+        rows = tuple(
+            theme_evidence.ThemeClaim(claim, "id:acme", None, None, None) for claim in saved
+        )
+        theme_claims.save(db, version_id, rows)
+        assert theme_claims.read(db, version_id) == rows
+
+
+def _other_id(wave):
+    with closing(store.open_db(wave.accounts)) as db:
+        account = sessions.session_account(db, wave.other, now=datetime.now(UTC))
+        assert account is not None
+        return account.id
+
+
+def _activate(wave, monkeypatch, *, catalog=None, include_other=True):
+    key = configure(wave, monkeypatch, catalog=catalog)
+    readers = [wave.owner.id]
+    if include_other:
+        readers.append(_other_id(wave))
+    wave.post(_ACTIVATION, key.envelope([wave.owner.id], readers))
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "value",
+        "ratio",
+        "forecast",
+        "ambiguous",
+        "unreleased",
+        "library",
+        "catalog",
+        "authority",
+    ],
+)
+def test_ex_40a_05_verified_facts_and_availability(wave, tmp_path, monkeypatch, failure):
+    catalog = tmp_path / "catalog"
+    _activate(wave, monkeypatch, catalog=catalog)
+    pin = _indexed_run(wave, withheld=failure == "forecast", released=failure != "unreleased")
+    with closing(open_shared_catalog(catalog)) as db, db:
+        _facts(db, pin, module="CP-2G" if failure == "forecast" else "CP-1")
+        if failure == "ambiguous":
+            _facts(db, pin)
+    path, request = _create(wave, **_NOTE)
+    saved = list(_claims(pin))
+    if failure == "value":
+        saved[0] = replace(saved[0], value="3.1", display_text="3.1x")
+    if failure == "ratio":
+        saved[2] = replace(saved[2], result="1.2053", display_text="1.2053x")
+    _save(wave, path, saved)
+    unavailable = {
+        "library": library_store.db_path(Layout(wave.root).engine / "library"),
+        "catalog": catalog / SHARED_CATALOG_FILE,
+        "authority": wave.authority,
+    }
+    if failure in unavailable:
+        file = unavailable[failure]
+        file.rename(file.with_suffix(".unavailable"))
+    preview = wave.post(path + "/publish-preview", request)
+    if failure is None:
+        assert preview["eligible"] and preview["resolverStatus"] == "ready"
+        assert [row["status"] for row in preview["claims"]] == ["verified"] * 3
+        published = wave.post(
+            path + "/publish", request | {"preview_digest": preview["previewDigest"]}
+        )
+        assert (
+            published["publicationReceipt"]["trace"]["contentDigest"]
+            == preview["trace"]["contentDigest"]
+        )
+    else:
+        expected = (
+            "resolver_unavailable"
+            if failure in unavailable
+            else "ambiguous_source"
+            if failure == "ambiguous"
+            else "provenance_mismatch"
+        )
+        assert not preview["eligible"]
+        if failure in unavailable:
+            assert preview["resolverStatus"] == "unavailable"
+        assert wave.post(path + "/publish", request, status=422) == {"error": expected}
+        assert wave.rows("SELECT COUNT(*) FROM pub_operations") == [(0,)]
+
+
+def _deal(wave, reader):
+    with _host(wave) as db, db:
+        entitlements.grant_entitlement(
+            db,
+            DealEntitlementDto(_ISSUER, reader, "private_read", wave.owner.id, _AT),
+        )
+
+
+@pytest.mark.parametrize("failure", [None, "public", "grant", "revoked"])
+def test_ex_40a_06_private_facts_use_intended_audience(wave, monkeypatch, failure):
+    _activate(wave, monkeypatch)
+    pin = _indexed_run(wave, private=True)
+    with _host(wave) as db, db:
+        _facts(db, pin, private=True)
+    path, request = _create(
+        wave, **_NOTE, mnpi_label="public" if failure == "public" else "private"
+    )
+    _save(wave, path, _claims(pin))
+    _deal(wave, wave.owner.id)
+    other = _other_id(wave)
+    if failure != "grant":
+        _deal(wave, other)
+    if failure == "revoked":
+        raw = json.loads(wave.authority.read_text())
+        raw["revoked_grants"] = [{"actor_id": other, "issuer_id": _ISSUER}]
+        wave.authority.write_text(json.dumps(raw))
+    request |= {"intended_audience": [wave.owner.id, other]}
+    if failure is None:
+        assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
+        assert wave.call("GET", "/iq" + path, token=wave.other)["status"] == "published"
+    else:
+        assert wave.post(path + "/publish", request, status=422) == {"error": "mnpi_breach"}
+
+
+@pytest.mark.parametrize(
+    "state", ["published", "draft", "withdrawn", "superseded", "hash", "run", "mnpi"]
+)
+def test_ex_40a_07_checks_linked_snapshot(wave, monkeypatch, state):
+    _activate(wave, monkeypatch)
+    pin = _indexed_run(wave)
+    path, request = _create(wave, **_NOTE)
+    html = "f" * 64
+    lifecycle = state if state in ("draft", "withdrawn", "superseded") else "published"
+    with _host(wave) as db, db:
+        db.execute(
+            """INSERT INTO deliv_revisions VALUES
+               ('1', ?, ?, ?, ?, ?, 'issuer', ?, 0, 1, NULL, '{}', ?, ?)""",
+            (
+                _ISSUER,
+                pin.run_id,
+                "e" * 64 if state == "run" else pin.digest,
+                wave.owner.id,
+                "private" if state == "mnpi" else "public",
+                lifecycle,
+                html,
+                _AT,
+            ),
+        )
+    note_id = int(path.rsplit("/", 1)[1])
+    with wave.deps.store.write() as db:
+        db.execute(
+            """UPDATE research_notes SET snapshot_revision_id='1', snapshot_html_sha256=?
+                      WHERE idea_id=?""",
+            ("c" * 64 if state == "hash" else html, note_id),
+        )
+    if state == "published":
+        receipt = wave.post(path + "/publish", request)["publicationReceipt"]
+        assert receipt["trace"]["pins"] == [{"run_id": pin.run_id, "digest": pin.digest}]
+    else:
+        expected = "mnpi_breach" if state == "mnpi" else "unverified_snapshot"
+        assert wave.post(path + "/publish", request, status=422) == {"error": expected}
+
+
+@pytest.mark.parametrize("variant", ["direct", "joint"])
+def test_ex_40a_08_09_immutable_renderer_projection(wave, monkeypatch, variant):
+    from test_iq_30b_keep_compare import _direct, _kept
+
+    runs = tuple(iq_seed._Run(f"{letter}1", f"ISS-{letter}", letter) for letter in "ABCDEF")
+    monkeypatch.setitem(iq_seed._SCENARIOS, "40a-comparison", runs)
+    key = configure(wave, monkeypatch, scenario="40a-comparison")
+    with _host(wave) as db, db:
+        db.execute(
+            "INSERT INTO adm_settings VALUES ('iq_note_writes_enabled', 'true', NULL, ?)", (_AT,)
+        )
+    wave.post(_ACTIVATION, key.envelope([wave.owner.id], [wave.owner.id]))
+    seal_indexed_runs(wave)
+    sid = wave.session()
+    created, keep = _direct(wave, sid)
+    if variant == "joint":
+        matrix = created["comparison"]
+        with wave.deps.store.write() as db:
+            direct = json.loads(
+                db.execute(
+                    "SELECT source_pins_json FROM typed_results WHERE id=?", (created["resultId"],)
+                ).fetchone()[0]
+            )
+            payload = {
+                "cohortMembers": matrix["cohortMembers"],
+                "comparison": matrix,
+                "parentResults": [],
+                "orderOfNames": {"entryId": 1, "text": "A, B, C, D, E, F"},
+            }
+            result = typed_results.ResultInput(sid, "comparison", payload, direct, step_id="W-J")
+            joint = typed_results.record_result(db, result, edges=(), now=datetime.now(UTC))
+        keep |= {"source_result_id": joint}
+    kept, saved = _kept(wave, keep)
+    note = kept["note"]
+    path = f"/notes/{note['id']}"
+    assert saved["variant"] == variant
+    params = {"rev": note["rev"], "operation_id": "kept-comparison"}
+    blocked = wave.post(path + "/publish-preview", params)
+    assert not blocked["eligible"] and blocked["canPreviewEligibleRowsOnly"]
+    assert [item["operation"] for item in blocked["unsupportedOperations"]] == ["median"]
+    assert wave.post(path + "/publish", params, status=422)["error"] == "unsupported_operation"
+    original = wave.rows("SELECT structured_json, claim_binding_json FROM note_entry_results")
+    params |= {"eligible_rows_only": True}
+    preview = wave.post(path + "/publish-preview", params)
+    assert preview["eligible"] and preview["omittedOperations"]
+    assert wave.call("GET", "/iq" + path)["entries"][0]["typed_result"] == saved
+    edition = wave.post(path + "/publish", params | {"preview_digest": preview["previewDigest"]})
+    expected = deepcopy(saved)
+    matrix = expected["structured"]
+    if variant == "joint":
+        matrix = matrix["comparison"]
+    for group in ("subjectIncluded", "peersOnly"):
+        matrix[group] |= {
+            "median": None,
+            "withheld": True,
+            "withheldReason": (
+                "Omitted from eligible-rows-only publication (median is outside v2 policy)"
+            ),
+        }
+        del expected["claimBinding"][group]["median"]
+    expected["claimBinding"]["omittedOperations"] = ["median"]
+    assert edition["entries"][0]["typed_result"] == expected
+    assert wave.call("GET", "/iq" + path)["entries"] == edition["entries"]
+    assert (
+        wave.rows("SELECT structured_json, claim_binding_json FROM note_entry_results") == original
+    )
+    [(projection,)] = wave.rows("SELECT projection_json FROM pub_operations")
+    assert json.loads(projection)["entries"][0]["typed_result"] == expected
+    successor = wave.post(
+        "/notes",
+        {"title": "Successor", "text": note["text"], "supersedes_id": note["id"]},
+        status=201,
+    )
+    assert successor["entries"][0]["typed_result"] == expected
+
+
+@pytest.mark.parametrize("operation", ["median", "fitted_line", "scenario"])
+def test_ex_40a_08_derived_claim_is_neither_converted_nor_published(wave, monkeypatch, operation):
+    _activate(wave, monkeypatch)
+    path, request = _create(wave, **_NOTE)
+    claim = claims.Derived("calculation", operation, (), _ISSUER, "leverage", ("FY26",), "x", "4.2")
+    _save(wave, path, (claim,))
+    assert wave.post(path + "/publish", request, status=422)["error"] == "unsupported_operation"
+    assert (
+        wave.post(path + "/publish", request | {"eligible_rows_only": True})["status"]
+        == "published"
+    )
+    [(projection,)] = wave.rows("SELECT projection_json FROM pub_operations")
+    assert json.loads(projection)["claims"] == []
+    assert wave.rows("SELECT claim_id FROM theme_claims") == [("calculation",)]
+
+
+def _lookup_search(wave, actor):
+    with install.connect(wave.accounts / iq_store.FILE, "ro") as iq, _host(wave) as host:
+        return notes.search(iq, host, "refinancing", actor_id=actor)
+
+
+def _check_publication_readers(wave, actor, count):
+    with install.connect(wave.accounts / iq_store.FILE, "ro") as iq, _host(wave) as host:
+        assert len(tuple(library._note_editions(iq, host, actor))) == count
+        assert len(memory.institutional_recall(iq, host, "refinancing", actor_id=actor)) == count
+
+
+def _deny_other(wave, path):
+    assert wave.call("GET", "/iq" + path, token=wave.other, status=404) == {"error": "not_found"}
+    assert wave.call("GET", "/iq/notes", token=wave.other) == {"notes": []}
+    assert _lookup_search(wave, _other_id(wave)) == ()
+
+
+def test_ex_40a_10_exact_replay_and_visibility(wave, monkeypatch):
+    _activate(wave, monkeypatch, include_other=False)
+    path, request = _create(wave, **_NOTE)
+    edition = wave.post(path + "/publish", request)
+    assert not edition["replayed"]
+    assert wave.post(path + "/publish", request) == edition | {"replayed": True}
+    for options in ({"eligible_rows_only": True}, {"intended_audience": [_other_id(wave)]}):
+        assert wave.post(path + "/publish", request | options, status=409) == {
+            "error": "operation_conflict"
+        }
+    _deny_other(wave, path)
+    _check_publication_readers(wave, _other_id(wave), 0)
+    _check_publication_readers(wave, wave.owner.id, 1)
+    assert len(_lookup_search(wave, wave.owner.id)) == 1
+    with _host(wave) as db:
+        assert db.execute("SELECT COUNT(*) FROM note_publications").fetchone()[0] == 1
+
+
+def _interrupt(wave, monkeypatch, path, request, *, window):
+    def stop(*args, **kwargs):
+        raise OSError("simulated publication interruption")
+
+    with monkeypatch.context() as patch:
+        if window == "A":
+            patch.setattr(notes, "_record_publication", stop)
+        else:
+            patch.setattr(publication_service, "_set_operation_status", stop)
+        assert wave.post(path + "/publish", request, status=503) == {"error": "notes_unavailable"}
+    assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
+
+
+@pytest.mark.parametrize("window", ["A", "B"])
+def test_ex_40a_11_crash_boundary_recovery(wave, monkeypatch, window):
+    _activate(wave, monkeypatch)
+    path, request = _create(wave, **_NOTE)
+    _interrupt(wave, monkeypatch, path, request, window=window)
+    [(stamp,)] = wave.rows("SELECT published_at FROM pub_operations")
+    edition = wave.call("GET", "/iq" + path)
+    if window == "A":
+        assert edition["publicationStatus"] == "publication_recorded_delivery_pending"
+        assert edition["pendingOperationId"] == request["operation_id"]
+        _deny_other(wave, path)
+        _check_publication_readers(wave, wave.owner.id, 0)
+    else:
+        assert edition["publicationStatus"] == "published"
+        assert len(_lookup_search(wave, _other_id(wave))) == 1
+        _check_publication_readers(wave, _other_id(wave), 1)
+    replay = wave.post(path + "/publish", request)
+    assert replay["replayed"] and replay["publicationStatus"] == "published"
+    assert replay["publicationReceipt"]["publishedAt"] == stamp
+    assert wave.rows("SELECT status FROM pub_operations") == [("receipt_recorded",)]
+    with _host(wave) as db:
+        assert db.execute("SELECT COUNT(*) FROM fts_notes").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("change", ["rights", "withdrawal", "supersession"])
+def test_ex_40a_12_delivery_is_withheld_after_intervention(wave, monkeypatch, change):
+    _activate(wave, monkeypatch)
+    other = _other_id(wave)
+    _deal(wave, other)
+    path, request = _create(wave, **_NOTE, mnpi_label="private")
+    request |= {"intended_audience": [wave.owner.id, other]}
+    _interrupt(wave, monkeypatch, path, request, window="A")
+    if change == "rights":
+        with _host(wave) as db, db:
+            entitlements.revoke_entitlement(db, _ISSUER, other)
+        held = wave.post(path + "/publish", request)
+        assert held["publicationStatus"] == "publication_recorded_delivery_withheld"
+        assert wave.post(path + "/publish", request) == held
+    elif change == "withdrawal":
+        wave.post(path + "/withdraw", {"rev": request["rev"] + 1})
+    else:
+        successor, next_request = _create(wave, **_NOTE, supersedes_id=int(path.rsplit("/", 1)[1]))
+        wave.post(successor + "/publish", next_request)
+    if change != "rights":
+        assert wave.post(path + "/publish", request, status=409) == {"error": "revision_conflict"}
+    with _host(wave) as db:
+        assert (
+            db.execute(
+                "SELECT COUNT(*) FROM fts_notes WHERE note_id=?", (path.rsplit("/", 1)[1],)
+            ).fetchone()[0]
+            == 0
+        )
+    assert wave.rows(
+        "SELECT status FROM pub_operations WHERE operation_id=?", request["operation_id"]
+    ) == [("delivery_withheld",)]
+    if change != "supersession":
+        _deny_other(wave, path)
+        _check_publication_readers(wave, wave.owner.id, 0)
+
+
+def test_ex_40a_12_revocation_is_serialized_through_iq_commit(wave, monkeypatch):
+    _activate(wave, monkeypatch)
+    before, request = _create(wave, **_NOTE)
+    wave.post(_ACTIVATION + "/revoke", {})
+    assert wave.post(before + "/publish", request, status=422) == {
+        "error": "owner_decisions_pending"
+    }
+    assert not wave.rows("SELECT * FROM pub_operations")
+
+    _activate(wave, monkeypatch)
+    _prior_write = publication_service._write_edition
+    verified, resume, revoking = Event(), Event(), Event()
+
+    def pause(*args):
+        _prior_write(*args)
+        verified.set()
+        assert resume.wait(5)
+
+    def stop(*args):
+        raise OSError("simulated Window A")
+
+    def revoke_during_commit():
+        with _host(wave) as db:
+            db.set_trace_callback(lambda sql: revoking.set() if sql == "BEGIN IMMEDIATE" else None)
+            publication_authority.revoke_activation(
+                db, actor_id=wave.owner.id, now=datetime.now(UTC)
+            )
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as workers:
+        patch.setattr(publication_service, "_write_edition", pause)
+        patch.setattr(notes, "_record_publication", stop)
+        publish = workers.submit(wave.post, before + "/publish", request, status=503)
+        try:
+            assert verified.wait(5)
+            with _host(wave) as db:
+                db.execute("PRAGMA busy_timeout=0")
+                with pytest.raises(sqlite3.OperationalError, match="locked"):
+                    publication_authority.revoke_activation(
+                        db, actor_id=wave.owner.id, now=datetime.now(UTC)
+                    )
+            assert not wave.rows("SELECT * FROM pub_operations")
+            revoke = workers.submit(revoke_during_commit)
+            assert revoking.wait(5)
+            assert not revoke.done()
+        finally:
+            resume.set()
+        assert publish.result(5) == {"error": "notes_unavailable"}
+        revoke.result(5)
+
+    assert wave.post(before + "/publish", request)["publicationStatus"] == "published"
+    after, new_request = _create(wave, **_NOTE)
+    assert (
+        wave.post(after + "/publish", new_request, status=422)["error"] == "owner_decisions_pending"
+    )
+
+
+@pytest.mark.parametrize("same_id", [True, False])
+def test_ex_40a_13_concurrent_dedup_and_immutable_edition(wave, monkeypatch, same_id):
+    _activate(wave, monkeypatch)
+    path, request = _create(wave, **_NOTE)
+    barrier = Barrier(2)
+    acquire = publication_service.publish
+
+    def simultaneous(*args):
+        barrier.wait(5)
+        return acquire(*args)
+
+    monkeypatch.setattr(publication_service, "publish", simultaneous)
+    if same_id:
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            pending = [workers.submit(wave.post, path + "/publish", request) for _ in range(2)]
+            assert sorted(result.result(10)["replayed"] for result in pending) == [False, True]
+    else:
+
+        def attempt(identifier):
+            return wave.post(
+                path + "/publish", request | {"operation_id": identifier}, status=(200, 409)
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(attempt, ("op-a", "op-b")))
+        assert [item.get("error") for item in results].count("revision_conflict") == 1
+        assert [item.get("status") for item in results].count("published") == 1
+    with _host(wave) as db:
+        assert db.execute("SELECT COUNT(*) FROM note_publications").fetchone()[0] == 1
+    assert len(wave.rows("SELECT operation_id FROM pub_operations")) == 1
+    current_rev = request["rev"] + 1
+    for token, status in [(wave.token, 409), (wave.other, 404)]:
+        assert wave.call(
+            "PATCH",
+            "/iq" + path,
+            {"rev": current_rev, "text": "Overwrite"},
+            token=token,
+            status=status,
+        )["error"] in ("revision_conflict", "not_found")
