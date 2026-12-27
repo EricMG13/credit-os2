@@ -1360,20 +1360,377 @@ export function IqChat({
     // In-flight sends cannot restore a Web choice after availability drops.
     if (!webAvailable) webAvailabilityVersion.current += 1;
   }, [webAvailable]);
-  const loadNotes = !readOnly && (sidebarOpen || visitedModes.has("published"));
+  const selectedComparisonNote = note?.entries?.some(
+    (entry) => entry.typedResult ?? entry.typed_result,
+  );
+  const loadNotes =
+    !readOnly && (sidebarOpen || visitedModes.has("published") || selectedComparisonNote === true);
+  const notesListPhase = useRef<"idle" | "initial" | "refresh">("idle");
+  const listedNoteIds = useRef<readonly number[]>([]);
   const notesResource = useResource(
     useCallback(
-      (signal: AbortSignal): Promise<NotesListReply | null> =>
-        loadNotes ? apiRequest<NotesListReply>(NOTES_URL, { signal }) : Promise.resolve(null),
+      async (signal: AbortSignal) => {
+        if (!loadNotes) return null;
+        const epoch = revocationEpoch.current;
+        const refreshed = notesListPhase.current === "refresh";
+        if (!refreshed) notesListPhase.current = "initial";
+        try {
+          return { epoch, refreshed, list: await notesApi.listOptional(signal) };
+        } catch (error) {
+          if (error instanceof RequestError && error.status === 404)
+            return { epoch, refreshed, list: null };
+          throw error;
+        }
+      },
       [loadNotes],
     ),
   );
-  const notesList = notesResource.value;
+  const retryNotesResource = notesResource.retry;
+  const retryNotes = useCallback(() => {
+    if (notesListPhase.current !== "idle") notesListPhase.current = "refresh";
+    retryNotesResource();
+  }, [retryNotesResource]);
+  const [notesList, setNotesList] = useState<Awaited<ReturnType<typeof notesApi.listOptional>>>();
+
+  function invalidateRevocation({ sources = [], noteIds = [], sticky = false }: Revocation) {
+    const affectedNotes = new Set(noteIds);
+    const queuedKeeps = KeepQueue.getItems();
+    const candidates = [
+      ...(notesList?.notes ?? []),
+      noteResource.value?.value,
+      updatedNote,
+      ...queuedKeeps.flatMap((item) => (item.status === "completed" ? [item.receipt.note] : [])),
+    ];
+    const knownSources = new Map(noteSources.current);
+    for (const candidate of candidates) {
+      if (candidate?.entries) knownSources.set(candidate.id, keptSources(candidate));
+    }
+    for (const [id, links] of knownSources) {
+      if (
+        links.some((link) =>
+          sources.some(
+            (source) =>
+              source.sessionId === link.sessionId &&
+              matchesRevocation(source, link.resultIds[0], link.messageIds[0] ?? null),
+          ),
+        )
+      ) {
+        affectedNotes.add(id);
+      }
+    }
+    // A note refusal also withholds its retained and in-flight comparison sources.
+    const noteLinks = noteIds.flatMap((id) => knownSources.get(id) ?? []);
+    for (const item of queuedKeeps) {
+      if (item.status === "refused" || item.targetNoteId === null) continue;
+      const { sourceSessionId, sourceResultId, sourceMessageId, targetNoteId } = item;
+      if (
+        sources.some(
+          (source) =>
+            source.sessionId === sourceSessionId &&
+            matchesRevocation(source, sourceResultId, sourceMessageId),
+        )
+      ) {
+        affectedNotes.add(targetNoteId);
+      }
+      if (sourceResultId !== undefined && noteIds.includes(targetNoteId))
+        noteLinks.push(comparisonSource(sourceSessionId, sourceResultId, sourceMessageId));
+    }
+    for (const id of affectedNotes) {
+      const predecessor = revisedFrom.current.get(id);
+      if (predecessor !== undefined) affectedNotes.add(predecessor);
+      for (const [successor, prior] of revisedFrom.current) {
+        if (prior === id) affectedNotes.add(successor);
+      }
+    }
+
+    revocationEpoch.current += 1;
+    for (const id of affectedNotes) {
+      revokedNotes.current.add(id);
+      noteSources.current.delete(id);
+      KeepQueue.clearKeepForNote(id);
+    }
+    if (affectedNotes.size) {
+      setRevokedNoteIds(new Set(revokedNotes.current));
+      setNotesList(
+        (list) =>
+          list && { ...list, notes: list.notes.filter((item) => !affectedNotes.has(item.id)) },
+      );
+      setUpdatedNote((current) => (current && affectedNotes.has(current.id) ? undefined : current));
+    }
+
+    const bySession = new Map<
+      string,
+      { results: Set<string>; messages: Set<number>; unscoped: boolean; renewed: boolean }
+    >();
+    for (const source of [...sources, ...noteLinks]) {
+      const denied = bySession.get(source.sessionId) ?? {
+        results: new Set<string>(),
+        messages: new Set<number>(),
+        unscoped: false,
+        renewed: false,
+      };
+      denied.renewed ||= source.renewed === true;
+      denied.unscoped ||= !source.resultIds.length && !source.messageIds.length;
+      source.resultIds.forEach((id) => denied.results.add(id));
+      source.messageIds.forEach((id) => denied.messages.add(id));
+      bySession.set(source.sessionId, denied);
+    }
+    const active = activeSessionRef.current;
+    let closeTrace = noteId !== null && affectedNotes.has(noteId);
+    for (const [sid, denied] of bySession) {
+      const previous = resultsRef.current.get(sid) ?? EMPTY_RESULTS;
+      const known = comparisonIndex.current.get(sid) ?? [];
+      const matching = known.filter(
+        (item) =>
+          denied.unscoped ||
+          denied.results.has(item.resultId) ||
+          (item.messageId !== null && denied.messages.has(item.messageId)),
+      );
+      for (const item of matching) {
+        denied.results.add(item.resultId);
+        if (item.messageId !== null) denied.messages.add(item.messageId);
+      }
+      for (const item of Object.values(previous.byId)) {
+        if (
+          item.available &&
+          item.kind === "comparison" &&
+          item.messageId !== null &&
+          denied.messages.has(item.messageId)
+        ) {
+          denied.results.add(item.resultId);
+        }
+      }
+      for (const id of denied.results) KeepQueue.clearKeepForResult(id);
+      if (matching.length || (sticky && denied.results.size > 0)) {
+        replaceComparisons(
+          sid,
+          known.filter((item) => !denied.results.has(item.resultId)),
+        );
+        setUnavailableComparisons((current) => new Set(current).add(sid));
+        closeTrace ||= sid === active;
+      }
+      const signal = {
+        sessionId: sid,
+        renewed: denied.renewed,
+        withheldResultIds: denied.unscoped ? [] : [...denied.results],
+        withheldMessageIds: denied.unscoped ? [] : [...denied.messages],
+      };
+      if (sticky) {
+        deniedComparisons.current.set(
+          sid,
+          applyWithholdingSignal(deniedComparisons.current.get(sid) ?? EMPTY_RESULTS, signal),
+        );
+      }
+      const next = applyWithholdingSignal(previous, signal);
+      processedWithholding.current.set(sid, next.entitlementEpoch);
+      publishResults(sid, previous, next);
+    }
+    if (closeTrace) {
+      setInspector(undefined);
+      setPromotion(null);
+    }
+  }
+
+  const acceptSessionDenial = useEffectEvent((sid: string) => {
+    if (sid !== activeSessionRef.current || deniedComparisons.current.get(sid)?.unscopedWithholding)
+      return;
+    invalidateRevocation({ sources: [comparisonSource(sid)], sticky: true });
+  });
+  const acceptSessionWithholding = useEffectEvent((sid: string, state: TypedResultState) => {
+    if (state.entitlementEpoch <= (processedWithholding.current.get(sid) ?? 0)) return;
+    processedWithholding.current.set(sid, state.entitlementEpoch);
+    invalidateRevocation({
+      sources: [
+        {
+          sessionId: sid,
+          resultIds: [...state.withheldIds],
+          messageIds: [...state.withheldMessageIds],
+        },
+      ],
+    });
+  });
+
+  function replaceComparisons(sid: string, items: readonly V2.TypedComparisonItem[]) {
+    comparisonIndex.current.set(sid, items);
+    setComparisonCache(new Map(comparisonIndex.current));
+  }
+
+  const acceptComparisonList = useEffectEvent((reply: NonNullable<typeof comparisonList.value>) => {
+    if (reply.epoch !== revocationEpoch.current || reply.sid !== activeSessionRef.current) return;
+    const previous = comparisonIndex.current.get(reply.sid) ?? [];
+    const next = reply.items ?? [];
+    const missing = previous.filter(
+      (item) => !next.some((candidate) => candidate.resultId === item.resultId),
+    );
+    if (missing.length) {
+      invalidateRevocation({
+        sources: missing.map((item) => comparisonSource(reply.sid, item.resultId, item.messageId)),
+        sticky: true,
+      });
+      return;
+    }
+    const denied = resultsRef.current.get(reply.sid);
+    if (reply.items === null) {
+      setUnavailableComparisons((current) => new Set(current).add(reply.sid));
+      const linked = Object.values(denied?.byId ?? {}).filter(
+        (item) => item.available && item.kind === "comparison",
+      );
+      if (linked.length) {
+        invalidateRevocation({
+          sources: [
+            {
+              sessionId: reply.sid,
+              resultIds: linked.map((item) => item.resultId),
+              messageIds: linked.flatMap((item) =>
+                item.messageId === null ? [] : [item.messageId],
+              ),
+            },
+          ],
+          sticky: true,
+        });
+      }
+      return;
+    }
+    if (
+      deniedComparisons.current.get(reply.sid)?.unscopedWithholding ||
+      (denied?.unscopedWithholding && !workflowEpochReconciled(denied))
+    )
+      return;
+    const permitted = next.filter(
+      (item) =>
+        !denied?.withheldIds.has(item.resultId) &&
+        (item.messageId === null || !denied?.withheldMessageIds.has(item.messageId)),
+    );
+    replaceComparisons(
+      reply.sid,
+      permitted.map(
+        (item) =>
+          previous.find(
+            (old) => old.resultId === item.resultId && old.resultVersion > item.resultVersion,
+          ) ?? item,
+      ),
+    );
+    if (permitted.length) {
+      setUnavailableComparisons((current) => {
+        const next = new Set(current);
+        next.delete(reply.sid);
+        return next;
+      });
+    }
+  });
+  const acceptComparisonDetail = useEffectEvent(
+    (reply: NonNullable<typeof comparisonDetail.value>) => {
+      if (reply.epoch !== revocationEpoch.current || reply.sid !== activeSessionRef.current) return;
+      const previous = comparisonIndex.current.get(reply.sid) ?? [];
+      const existing = previous.find((item) => item.resultId === reply.rid);
+      if (!existing) return;
+      const { detail } = reply;
+      if (detail === null || !V2.isCompletedComparison(detail)) {
+        invalidateRevocation({
+          sources: [comparisonSource(reply.sid, reply.rid, existing.messageId)],
+          sticky: true,
+        });
+        return;
+      }
+      if (detail.resultId === reply.rid && detail.resultVersion >= existing.resultVersion) {
+        replaceComparisons(
+          reply.sid,
+          previous.map((item) => (item === existing ? detail : item)),
+        );
+      }
+    },
+  );
+  const acceptNote = useEffectEvent((reply: NonNullable<typeof noteResource.value>) => {
+    if (reply.epoch !== revocationEpoch.current || reply.id !== requestedNoteId) return;
+    if (reply.value) {
+      noteSources.current.set(reply.id, keptSources(reply.value));
+    } else {
+      invalidateRevocation({ noteIds: [reply.id], sticky: true });
+    }
+  });
+  const acceptNotes = useEffectEvent((reply: NonNullable<typeof notesResource.value>) => {
+    if (reply.epoch !== revocationEpoch.current) return;
+    const { list, refreshed } = reply;
+    notesListPhase.current = "refresh";
+    if (list?.available === false) {
+      setNotesList(list);
+      return;
+    }
+    const returnedIds = new Set(list?.notes.map((item) => item.id));
+    const missingIds = new Set(listedNoteIds.current.filter((id) => !returnedIds.has(id)));
+    // The initial sidebar list can race with a direct note read.
+    if (note && !returnedIds.has(note.id)) {
+      const protectedNote =
+        selectedComparisonNote ||
+        keptSources(note).some((link) =>
+          comparisonIndex.current
+            .get(link.sessionId)
+            ?.some((item) => item.messageId !== null && link.messageIds.includes(item.messageId)),
+        );
+      if (list === null || (refreshed && protectedNote)) missingIds.add(note.id);
+    }
+    if (missingIds.size) invalidateRevocation({ noteIds: [...missingIds], sticky: true });
+    const authorized =
+      list?.notes.filter(
+        (item) =>
+          !revokedNotes.current.has(item.id) &&
+          !hasDeniedNoteSource(item, deniedComparisons.current),
+      ) ?? [];
+    for (const item of authorized) noteSources.current.set(item.id, keptSources(item));
+    listedNoteIds.current = authorized.map((item) => item.id);
+    setNotesList(list === null ? undefined : { ...list, notes: authorized });
+  });
+  const revokeKeep = useEffectEvent(
+    (event: Parameters<Parameters<typeof KeepQueue.subscribeRevocations>[0]>[0]) => {
+      invalidateRevocation({
+        sources: [comparisonSource(event.sessionId, event.resultId, event.messageId)],
+        noteIds: event.noteId == null ? [] : [event.noteId],
+        sticky: true,
+      });
+    },
+  );
+  useLayoutEffect(
+    () =>
+      KeepQueue.subscribeRevocations((event) => {
+        revokeKeep(event);
+      }),
+    [],
+  );
+  useLayoutEffect(() => {
+    if (loaded?.ok === false && loaded.failure.status === 404 && loaded === syncedValue)
+      acceptSessionDenial(loaded.id);
+  }, [loaded, syncedValue]);
+  useLayoutEffect(() => {
+    if (activeId) acceptSessionWithholding(activeId, sessionResults);
+  }, [activeId, sessionResults]);
+  useLayoutEffect(() => {
+    if (comparisonList.value) acceptComparisonList(comparisonList.value);
+  }, [comparisonList.value]);
+  useLayoutEffect(() => {
+    if (comparisonDetail.value) acceptComparisonDetail(comparisonDetail.value);
+  }, [comparisonDetail.value]);
+  useLayoutEffect(() => {
+    if (noteResource.value) acceptNote(noteResource.value);
+  }, [noteResource.value]);
+  useLayoutEffect(() => {
+    if (notesResource.value) acceptNotes(notesResource.value);
+  }, [notesResource.value]);
+  useEffect(() => {
+    const refresh = () => {
+      if (comparisonSessionId) retryComparisons();
+      if (loadNotes) retryNotes();
+    };
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+    };
+  }, [comparisonSessionId, retryComparisons, loadNotes, retryNotes]);
+
   const notesError = notesResource.error;
   useEffect(() => {
     if (notesError) console.warn("Failed to load Research Notes", notesError);
   }, [notesError]);
-  const notes = notesList && notesList.available !== false ? notesList.notes : undefined;
+  const notes = notesList?.available === true ? notesList.notes : undefined;
   const sidebarNotes = useMemo(() => {
     if (readOnly) return undefined;
     return notes?.map(({ id, title, status }) => ({ id, title, status }));
@@ -1691,14 +2048,31 @@ export function IqChat({
     (legacyWithholdingEnded?: true) => {
       if (!activeId) return;
       if (legacyWithholdingEnded) legacyWithholdingEndedFor.current = activeId;
+      if (comparisonSessionId) retryComparisons();
       setReloadReq((prev) => ({ id: activeId, nonce: (prev?.nonce ?? 0) + 1 }));
     },
-    [activeId, setReloadReq],
+    [activeId, retryComparisons, comparisonSessionId],
   );
   function handleTypedResult(id: string, event: EventReply) {
     if (id !== activeSessionRef.current) return;
     const previous = resultsRef.current.get(id) ?? EMPTY_RESULTS;
-    publishResults(id, previous, applyLiveEvent(previous, event, id));
+    const next = applyLiveEvent(previous, event, id);
+    if (next === previous) return;
+    if (next.entitlementEpoch !== previous.entitlementEpoch) {
+      invalidateRevocation({
+        sources: [
+          {
+            sessionId: id,
+            resultIds: [...next.withheldIds].filter((rid) => !previous.withheldIds.has(rid)),
+            messageIds: event.messageId === null ? [] : [event.messageId],
+          },
+        ],
+      });
+    } else if (comparisonSessionId === id) {
+      comparisonList.retry();
+    }
+    const current = resultsRef.current.get(id) ?? EMPTY_RESULTS;
+    publishResults(id, current, current === previous ? next : applyLiveEvent(current, event, id));
   }
   function handleWithholding(
     id: string,
@@ -1716,9 +2090,13 @@ export function IqChat({
       withheldMessageIds,
       renewed,
     });
-    publishResults(id, previous, next);
-    if (
-      next === previous &&
+    if (next !== previous) {
+      invalidateRevocation({
+        sources: [
+          { sessionId: id, resultIds: withheldResultIds, messageIds: withheldMessageIds, renewed },
+        ],
+      });
+    } else if (
       !workflowEpochReconciled(next) &&
       syncedValue?.id === id &&
       syncedValue.nonce === reloadReq?.nonce
@@ -1731,7 +2109,8 @@ export function IqChat({
     const states = new Map(resultsRef.current).set(id, next);
     resultsRef.current = states;
     setResults(states);
-    applyEntitlementBoundary(id, previous, next, cachedSession);
+    if (id === activeSessionRef.current)
+      applyEntitlementBoundary(id, previous, next, cachedSession);
   }
   function applyEntitlementBoundary(
     id: string,
@@ -1751,17 +2130,21 @@ export function IqChat({
     setDeltas((items) => items.filter((item) => !hidden.has(item.messageId)));
     setLiveTools((items) => items.filter((item) => !hidden.has(item.messageId)));
   }
-  const handleEventError = useCallback((failure: Failure) => {
+  function handleEventError(failure: Failure) {
     if (failure.error === "iq_unavailable") {
       setIqOff({ reason: failure.reason });
       return;
     }
     if (isPageMissingFailure(failure)) {
+      const sid = activeSessionRef.current;
+      if (sid && failure.status === 404) {
+        invalidateRevocation({ sources: [comparisonSource(sid)], sticky: true });
+      }
       setNotFound(true);
       return;
     }
     setNotice(immediateNotice(failure));
-  }, []);
+  }
 
   function reloadSelection() {
     setLookup({ route: selectionRef, ref: selection?.selectionRef });
@@ -2910,8 +3293,12 @@ export function IqChat({
     });
   }
   function selectMode(mode: Key) {
-    const canRefreshNotes = noteMode === "note" && mode !== "note" && !readOnly;
-    if (canRefreshNotes && notesList?.available !== false) notesResource.retry();
+    const refreshNotes =
+      !readOnly &&
+      ((noteMode === "note" && mode !== "note") ||
+        (mode === "published" && loadNotes && notesList?.available === true));
+    if (refreshNotes && notesList?.available !== false) retryNotes();
+    if (mode === "compare" && comparisonSessionId) retryComparisons();
     setNoteMode(mode);
     setVisitedModes((previous) => (previous.has(mode) ? previous : new Set([...previous, mode])));
   }
@@ -2929,25 +3316,103 @@ export function IqChat({
     navigate(`/iq/s/${encodeURIComponent(boundSessionId)}?mode=ask&noteId=${String(targetNoteId)}`);
   }
   const canKeep = noteWritesEnabled && session !== null && (noteId === null || note !== undefined);
-  function keepMessage(messageId: number) {
+  const keepTarget =
+    note?.status === "draft" ? { id: note.id, rev: Math.max(note.rev, keptRevision) } : undefined;
+  function keepComparison(result: V2.TypedComparisonItem, sid = comparisonSessionId) {
+    if (!canKeep || !sid || sid !== activeSessionRef.current) return;
+    const denied = resultsRef.current.get(sid);
+    if (
+      denied?.withheldIds.has(result.resultId) ||
+      (result.messageId !== null && denied?.withheldMessageIds.has(result.messageId))
+    )
+      return;
+    return keepAnswer(
+      {
+        sourceSessionId: sid,
+        sourceMessageId: result.messageId,
+        sourceResultId: result.resultId,
+        sourceResultVersion: result.resultVersion,
+      },
+      noteWritesEnabled,
+      keepTarget,
+    );
+  }
+  async function keepMessage(messageId: number) {
     if (!canKeep) return;
+    const sid = session.id;
     const message = session.messages.find(
       (entry) => !isRefusedTurn(entry) && entry.id === messageId,
     );
-    if (!message || isRefusedTurn(message) || !message.body.trim()) return;
-    const target =
-      note?.status === "draft" ? { id: note.id, rev: Math.max(note.rev, keptRevision) } : undefined;
-    void keepAnswer(
-      { sourceSessionId: session.id, sourceMessageId: message.id, text: message.body },
-      noteWritesEnabled,
-      target,
-    );
+    if (!message || isRefusedTurn(message) || withheldMessageIds.has(messageId)) return;
+    const comparison = comparisonResults?.find((item) => item.messageId === messageId);
+    if (comparison) {
+      await keepComparison(comparison, sid);
+      return;
+    }
+    const transcriptResult = comparisonMessageResult(message);
+    if (transcriptResult) {
+      const epoch = revocationEpoch.current;
+      try {
+        const detail = await V2.getSessionResult(sid, transcriptResult.resultId);
+        if (
+          epoch === revocationEpoch.current &&
+          activeSessionRef.current === sid &&
+          detail.resultId === transcriptResult.resultId &&
+          detail.messageId === messageId &&
+          V2.isCompletedComparison(detail)
+        ) {
+          await keepComparison(detail, sid);
+        }
+      } catch (error) {
+        if (isFailure(error) && error.status === 404) {
+          invalidateRevocation({
+            sources: [comparisonSource(sid, transcriptResult.resultId, messageId)],
+            sticky: true,
+          });
+        } else {
+          console.warn("Could not confirm the comparison for Keep.");
+        }
+      }
+      return;
+    }
+    if (message.body.trim()) {
+      await keepAnswer(
+        { sourceSessionId: sid, sourceMessageId: message.id, text: message.body },
+        noteWritesEnabled,
+        keepTarget,
+      );
+    }
+  }
+
+  function adoptNoteRevision(successor: Awaited<ReturnType<typeof notesApi.createDraft>>) {
+    if (
+      successor.supersedes_id === null ||
+      revokedNotes.current.has(successor.supersedes_id) ||
+      revokedNotes.current.has(successor.id)
+    )
+      return;
+    revisedFrom.current.set(successor.id, successor.supersedes_id);
+    noteSources.current.set(successor.id, keptSources(successor));
+    if (hasDeniedNoteSource(successor, deniedComparisons.current)) {
+      invalidateRevocation({ noteIds: [successor.id], sticky: true });
+      return;
+    }
+    // Discard list snapshots taken before the new edition existed.
+    revocationEpoch.current += 1;
+    setSelectedNoteId(successor.id);
+    setUpdatedNote(successor);
+    setNotesList((list) => ({
+      available: true,
+      notes: [successor, ...(list?.notes ?? []).filter((item) => item.id !== successor.id)],
+    }));
+    if (loadNotes) retryNotes();
   }
   function focusSources() {
     if (noteMode !== "ask" && !split) selectMode("ask");
     selectInspector("sources", activeTrigger());
   }
-  const canPromote = !readOnly && noteId !== null;
+  const canPromote =
+    !readOnly && noteId !== null && !noteUnavailable && (!workspace || noteWritesEnabled);
   function promoteToNote(text: string) {
     if (!canPromote || !session) return;
     setPromotion({ text, label: session.label });
@@ -3165,7 +3630,13 @@ export function IqChat({
           onNavigate={navigate}
           onFork={forkFrom}
           onPillClick={focusSources}
-          onKeepToNote={canKeep ? keepMessage : undefined}
+          onKeepToNote={
+            canKeep
+              ? (messageId) => {
+                  void keepMessage(messageId);
+                }
+              : undefined
+          }
           onPromoteToNote={
             canPromote && !noteWritesEnabled
               ? (_id, text) => {
@@ -3645,7 +4116,12 @@ export function IqChat({
       )}
     </>
   );
-  const noteStatus = noteId === null ? "No note selected." : "Loading note…";
+  const noteStatus =
+    noteId === null
+      ? "No note selected."
+      : noteUnavailable
+        ? "This note is unavailable."
+        : "Loading note…";
   const notePreview = note ? (
     <article>
       <h3 className="font-semibold">{note.title}</h3>
@@ -3976,7 +4452,18 @@ export function IqChat({
                         boundSessionId={activeId}
                         onBoundNoteCreated={openBoundNote}
                         onBackToSession={workspace ? backToSession : undefined}
-                        onNoteUpdated={setUpdatedNote}
+                        onNoteUpdated={(edition) => {
+                          if (revokedNotes.current.has(edition.id)) return;
+                          if (hasDeniedNoteSource(edition, deniedComparisons.current)) {
+                            invalidateRevocation({ noteIds: [edition.id], sticky: true });
+                          } else {
+                            setUpdatedNote(edition);
+                          }
+                        }}
+                        onNoteRevised={adoptNoteRevision}
+                        onNoteUnavailable={(id) => {
+                          invalidateRevocation({ noteIds: [id], sticky: true });
+                        }}
                         onDirtyChange={handleBoundNoteDirtyChange}
                         issuerId={note?.issuer_id ?? undefined}
                         claims={note?.claims}
@@ -3994,7 +4481,7 @@ export function IqChat({
                       />
                     )}
                     {!note && noteId !== null && !noteResource.error && (
-                      <p role="status">Loading note…</p>
+                      <p role="status">{noteStatus}</p>
                     )}
                     {noteResource.error && (
                       <button type="button" className={PANE_CONTROL} onClick={noteResource.retry}>
@@ -4004,28 +4491,67 @@ export function IqChat({
                   </>
                 )}
                 {id === "compare" && (
-                  <CompareModeChunk.Loaded
-                    workspace={Boolean(workspace)}
-                    matrix={comparison}
-                    metric={comparison?.metric}
-                    onSelectCell={
-                      session?.messages.some(
-                        (message) =>
-                          !isRefusedTurn(message) &&
-                          message.id === latestComparison?.messageId &&
-                          message.cites.length,
-                      )
-                        ? focusSources
-                        : undefined
-                    }
-                    onPromoteMatrix={
-                      comparison && canPromote
-                        ? () => {
-                            promoteToNote(compareText(comparison));
-                          }
-                        : undefined
-                    }
-                  />
+                  <>
+                    {!comparisonUnavailable &&
+                      comparisonResults &&
+                      comparisonResults.length > 1 && (
+                        <label className="flex flex-wrap items-center gap-2 px-5 pt-5 text-small">
+                          Comparison
+                          <select
+                            className="min-h-8 max-w-full rounded-ds-sm border border-border-control bg-surface-card px-2"
+                            value={activeComparison?.resultId ?? ""}
+                            onChange={(event) => {
+                              if (comparisonSessionId !== undefined)
+                                setComparisonSelection({
+                                  sid: comparisonSessionId,
+                                  rid: event.currentTarget.value,
+                                });
+                            }}
+                          >
+                            {comparisonResults.map((item) => (
+                              <option key={item.resultId} value={item.resultId}>
+                                {item.matrix
+                                  ? `${item.matrix.basis.metric} · ${item.matrix.basis.period}`
+                                  : "Joint Cohort Synthesis"}{" "}
+                                · v{item.resultVersion}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    <CompareModeChunk.Loaded
+                      workspace={Boolean(workspace)}
+                      typedResult={activeComparison}
+                      unavailable={comparisonUnavailable}
+                      noteWritesEnabled={noteWritesEnabled}
+                      onKeepComparison={
+                        canKeep
+                          ? (result) => {
+                              void keepComparison(result);
+                            }
+                          : undefined
+                      }
+                      matrix={comparison}
+                      metric={comparison?.metric}
+                      onSelectCell={
+                        session?.messages.some(
+                          (message) =>
+                            !isRefusedTurn(message) &&
+                            message.id === latestComparison?.messageId &&
+                            message.cites.length,
+                        )
+                          ? focusSources
+                          : undefined
+                      }
+                      onPromoteMatrix={
+                        comparison && canPromote
+                          ? () => {
+                              promoteToNote(compareText(comparison));
+                            }
+                          : undefined
+                      }
+                    />
+                  </>
                 )}
                 {id === "published" &&
                   (publishedNotes ? (
@@ -4054,7 +4580,7 @@ export function IqChat({
                     <PublishedModeChunk.Loaded />
                   ))}
                 {id === "published" && notesError && (
-                  <button type="button" className={PANE_CONTROL} onClick={notesResource.retry}>
+                  <button type="button" className={PANE_CONTROL} onClick={retryNotes}>
                     Could not load published notes. Retry
                   </button>
                 )}
