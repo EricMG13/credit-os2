@@ -319,6 +319,44 @@ def test_ex_20a_16_ambiguous_issuer_is_entitlement_filtered(wave, monkeypatch):
         assert wave.arrivals[-1] == question
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("What is GE's leverage?", ["GE Aerospace", "GE Vernova"]),
+        ("what is ge leverage", ["GE Aerospace", "GE Vernova"]),
+        ("What is GE Aerospace leverage?", []),
+        ("How was leverage per covenant on the bond?", []),
+        ("Is HO a risk?", []),
+    ],
+)
+def test_two_letter_issuer_shorthand(wave, monkeypatch, text, expected):
+    names = (
+        "GE Aerospace",
+        "GE Vernova",
+        "Howden",
+        "Howmet",
+        "Perrigo",
+        "Performance Food",
+        "Waste Connections",
+        "Washington Gas",
+        "ON Semiconductor",
+        "ON Running",
+    )
+    runs = tuple(iq_seed._Run(f"R{i}", f"X{i}", name) for i, name in enumerate(names))
+    monkeypatch.setitem(iq_seed._SCENARIOS, "short-leads", runs)
+    wave.start("short-leads")
+    sid = wave.session()
+    if expected:
+        denied = wave.send(sid, text, status=409)
+        assert denied["error"] == "ambiguous_issuer"
+        assert [item["name"] for item in denied["candidates"]] == expected
+        _no_turn(wave, sid)
+    else:
+        wave.send(sid, text)
+        complete(wave, sid)
+        assert wave.arrivals == [text]
+
+
 def test_clean_continuation_summary_requires_choice(wave):
     wave.start("base")
     source = wave.session()

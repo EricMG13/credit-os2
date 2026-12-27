@@ -182,6 +182,35 @@ _GENERIC_ISSUER_WORDS = frozenset(
         "yield",
     }
 )
+_QUESTION_WORDS = frozenset(
+    {
+        "an",
+        "as",
+        "at",
+        "be",
+        "by",
+        "do",
+        "go",
+        "how",
+        "if",
+        "in",
+        "is",
+        "it",
+        "me",
+        "my",
+        "no",
+        "of",
+        "on",
+        "or",
+        "per",
+        "so",
+        "to",
+        "up",
+        "us",
+        "was",
+        "we",
+    }
+)
 _FILE_WEB_LOCKS: Final = MappingProxyType(
     {
         "mnpi_marker_hit": "Web search is locked because an attachment contains an MNPI marker.",
@@ -1422,12 +1451,13 @@ def _check_ambiguous_issuer(deps: Deps, account: Account, text: str) -> None:
         unmatched, matches = re.subn(rf"(?<!\w){re.escape(name)}(?!\w)", " ", unmatched)
         if matches and len(names[name]) > 1:
             ambiguous.update((issuer.key, issuer) for issuer in names[name])
-    shorthand = {word for word in set(unmatched.split()) - _GENERIC_ISSUER_WORDS if len(word) >= 3}
+    words = set(unmatched.split()) - _GENERIC_ISSUER_WORDS - _QUESTION_WORDS
+    shorthand = {word for word in words if len(word) >= 2}
     by_mention: dict[str, list[inputs.Issuer]] = defaultdict(list)
     for name, issuers in names.items():
         lead = next((word for word in name.split() if word not in _GENERIC_ISSUER_WORDS), "")
         for word in shorthand:
-            if lead.startswith(word):
+            if lead == word or (len(word) > 2 and lead.startswith(word)):
                 by_mention[word].extend(issuers)
     ambiguous.update(
         (issuer.key, issuer) for hits in by_mention.values() if len(hits) > 1 for issuer in hits

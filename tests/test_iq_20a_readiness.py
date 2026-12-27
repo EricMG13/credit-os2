@@ -500,3 +500,68 @@ def test_restart_stale_chain_with_fresh_receipt(v2_service, running):
             "SELECT pins FROM messages WHERE id=?", (accepted["messageId"],)
         ).fetchone()
     assert [(pin["run"], pin["digest"]) for pin in json.loads(pins[0])] == [("P1", "2" * 64)]
+
+
+def test_issuer_moving_between_overlapping_topics_is_stale(v2_service, monkeypatch):
+    c = v2_service(False)
+    z = "id:xz"
+    runs = (*iq_seed._BASE, iq_seed._Run("Z1", "XZ", "Example Z"))
+    monkeypatch.setitem(iq_seed._SCENARIOS, "overlap", runs)
+    iq_seed.publish(c.layout, "overlap")
+    script = scripted.Script([scripted.TurnStart("t"), scripted.Idle()])
+    c.serve(iq_client_factory=scripted.factory(lambda _: script))
+    s = f"/sessions/{_new(c)[0]}"
+    sector, industry = "sector:Software", "industry:Tech"
+    members = {sector: (P,), industry: (P, z)}
+    catalogue = topic_keys.Catalogue(("Tech",), ("Software",))
+    found = iq_topics.Membership(members, (), catalogue, "ready", False)
+    monkeypatch.setattr(iq_topics, "members", lambda *_: found)
+    ids = {key: _check(c, s, key)["readinessReceiptId"] for key in (P, z)}
+    req = _request("earnings-refresh", *members) | {"mode": "auto", "readinessReceiptIds": ids}
+    old = _j(c, f"POST {s}/chains", req, 201)
+    members[sector] = (z,)  # The union is still {P, Z}.
+    body = {
+        "rev": old["rev"],
+        "viewFirst": {"direction": "Hold", "what_would_change": "New earnings"},
+    }
+    stale = _j(c, f"POST {s}/chains/{old['id']}/continue", body, 409)
+    assert stale["error"] == "readiness_stale"
+    assert _j(c, f"GET {s}")["messages"] == []
+    ids[z] = _check(c, s, z)["readinessReceiptId"]
+    new = _j(c, f"POST {s}/chains", req, 201)
+    states = {x["id"]: x["state"] for x in _j(c, f"GET {s}/chains")["chains"]}
+    assert states == {old["id"]: "failed", new["id"]: "queued"}
+    members[industry] = (z, P)  # Reordering members preserves the binding.
+    go = _j(c, f"POST {s}/chains/{new['id']}/continue", body | {"rev": new["rev"]})
+    assert go["status"] == "running"
+    with chat_store.ChatStore(c.folder).read() as db:
+        row = db.execute("SELECT pins FROM messages WHERE id=?", (go["messageId"],)).fetchone()
+    assert [pin["run"] for pin in json.loads(row[0])] == ["Z1"]
+
+
+def test_changed_outcome_cannot_start_beside_a_running_step(v2_service):
+    c = v2_service(False)
+    script = scripted.Script([scripted.TurnStart("t"), scripted.Barrier("held-step")])
+    c.serve(iq_client_factory=scripted.factory(lambda _: script))
+    s = _pinned(c, "DOC-X1")
+    full, gap = _check(c, s, P), _check(c, s, P, period="2026Q4")
+    assert (full["outcome"], gap["outcome"]) == ("use_run", "use_run_with_gap")
+
+    def start(mode, receipt, status):
+        req = _request("earnings-refresh") | {
+            "mode": mode,
+            "readinessReceiptId": receipt["readinessReceiptId"],
+        }
+        return _j(c, f"POST {s}/chains", req, status)
+
+    start("guided", full, 201)
+    start("guided", gap, 201)
+    chain = start("auto", full, 201)
+    body = {
+        "rev": chain["rev"],
+        "viewFirst": {"direction": "Hold", "what_would_change": "New earnings"},
+    }
+    assert _j(c, f"POST {s}/chains/{chain['id']}/continue", body)["status"] == "running"
+    assert start("auto", gap, 409)["error"] == "readiness_stale"
+    assert start("auto", full, 200)["id"] == chain["id"]
+    assert len(_j(c, f"GET {s}/chains")["chains"]) == 3

@@ -650,6 +650,20 @@ class _RunBinding(TypedDict):
 
 
 type ReadinessPins = dict[str, _RunBinding]
+type TopicMembers = dict[str, list[str]]
+type ChainBinding = tuple[ReadinessPins, TopicMembers | None]
+type TopicPick = tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]
+_BINDING_KEYS = ("chain_readiness_pins", "chain_topic_members")
+
+
+def _topic_picks(d: Deps, a: Account, topics: Sequence[str]) -> dict[str, TopicPick]:
+    """Resolve topics individually so overlapping membership changes stay visible."""
+    ctx = (d.tools, a, d.desk, d.signal_root)
+    return {topic: iq_chat.resolve_topic_picks(*ctx, (topic,)) for topic in dict.fromkeys(topics)}
+
+
+def _members(picks: Mapping[str, TopicPick]) -> TopicMembers:
+    return {topic: sorted(pick[0]) for topic, pick in picks.items()}
 
 
 def _chain_evidence(
@@ -750,34 +764,51 @@ def _ch_d(db: sqlite3.Connection, ch: Any) -> dict[str, Any]:
     return cp.chain_to_dict(ch, drift=chains.thesis_status(db, ch))
 
 
-def _load_chain_pins(db: sqlite3.Connection, cid: str) -> ReadinessPins | None:
-    row = db.execute(
-        "SELECT value FROM meta WHERE key = ?", (f"chain_readiness_pins:{cid}",)
-    ).fetchone()
-    return cast("ReadinessPins", json.loads(row[0])) if row is not None else None
+def _load_chain_binding(db: sqlite3.Connection, cid: str) -> ChainBinding | None:
+    pins, members = (
+        db.execute("SELECT value FROM meta WHERE key = ?", (f"{kind}:{cid}",)).fetchone()
+        for kind in _BINDING_KEYS
+    )
+    if pins is None:
+        return None
+    decoded = cast("TopicMembers", json.loads(members[0])) if members is not None else None
+    return cast("ReadinessPins", json.loads(pins[0])), decoded
+
+
+def _variant_running(db: sqlite3.Connection, sid: str, plan: cp.PlannedChain) -> bool:
+    """Check for a running step under any evidence outcome for this plan."""
+    for outcome in readiness._OUTCOMES:
+        key = cp._plan_key(plan.steps, plan.mode, plan.thesis_version_id, outcome)
+        active = chains._find_active(db, sid, key)
+        if active is not None and any(step.state == "running" for step in active.steps):
+            return True
+    return False
 
 
 def _start_bound_chain(
     db: sqlite3.Connection,
     session: chat.Session,
     plan: cp.PlannedChain,
-    pins: ReadinessPins | None,
+    bound: ChainBinding | None,
     now: datetime,
 ) -> chains.StartResult:
     result = chains.start_chain(
         db, session_id=session.id, owner_id=session.owner_id, plan=plan, now=now
     )
     active = result.chain
-    if not result.created and _load_chain_pins(db, active.id) != pins:
-        if pins is None or any(step.state == "running" for step in active.steps):
+    if not result.created and _load_chain_binding(db, active.id) != bound:
+        if bound is None or any(step.state == "running" for step in active.steps):
             raise _readiness_stale()
         db.execute(chains._UP_CH, ("failed", active.rev + 1, utc_text(now), active.id))
         result = chains.start_chain(
             db, session_id=session.id, owner_id=session.owner_id, plan=plan, now=now
         )
-    if result.created and pins is not None:
-        key = f"chain_readiness_pins:{result.chain.id}"
-        db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (key, json.dumps(pins)))
+    if result.created and bound is not None:
+        if _variant_running(db, session.id, plan):
+            raise _readiness_stale()
+        for kind, value in zip(_BINDING_KEYS, bound, strict=True):
+            row = (f"{kind}:{result.chain.id}", json.dumps(value))
+            db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", row)
     return result
 
 
@@ -793,8 +824,9 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
     ap = b.get("acceptPrivate", False)
     if not planning and not isinstance(ap, bool):
         raise _e("invalid_request")
-    issuers, ps, pp = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, topics)
-    priv = pp or any(p.label != "public" for p in ps)
+    picks = _topic_picks(d, a, topics)
+    issuers = tuple(dict.fromkeys(key for pick in picks.values() for key in pick[0]))
+    priv = any(pp or any(p.label != "public" for p in ps) for _, ps, pp in picks.values())
     with d.store.read() if planning else d.store.write() as db, _iq_errors():
         found = chat.session(db, sid)
         if not planning and priv and found.label == "public" and not ap:
@@ -803,7 +835,8 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
         plan = cp.plan_chain(_spec(db, d, found, b, outcome))
         if planning:
             return _r(200, cp.plan_to_dict(plan))
-        res = _start_bound_chain(db, found, plan, pins, d.clock())
+        bound = None if pins is None else (pins, _members(picks))
+        res = _start_bound_chain(db, found, plan, bound, d.clock())
         return _r(201 if res.created else 200, _ch_d(db, res.chain))
 
 
@@ -897,29 +930,18 @@ def _chain_current_runs(
 
 
 def _continuation_picks(
-    d: Deps, a: Account, ch: cp.Chain, tkeys: tuple[str, ...], bindings: ReadinessPins | None
+    d: Deps, a: Account, ch: cp.Chain, tkeys: tuple[str, ...], bound: ChainBinding | None
 ) -> tuple[tuple[chat.Pin, ...], bool]:
+    others = () if bound is None else tuple(s.topic_key for s in ch.steps if s.topic_key)
     try:
-        ctx = (d.tools, a, d.desk, d.signal_root)
-        issuers, pins, priv_pick = iq_chat.resolve_topic_picks(*ctx, tkeys)
-        if bindings is not None:
-            other = tuple(
-                dict.fromkeys(
-                    s.topic_key for s in ch.steps if s.topic_key and s.topic_key not in tkeys
-                )
-            )
-            other_issuers, _, _ = iq_chat.resolve_topic_picks(*ctx, other)
-            if set(issuers).union(other_issuers) != bindings.keys():
-                raise _readiness_stale()
+        picks = _topic_picks(d, a, (*tkeys, *others))
     except http_base.Reply as error:
-        if (
-            bindings is not None
-            and error.status == 400
-            and error.body.get("error") == "unknown_topic"
-        ):
+        if bound is not None and error.status == 400 and error.body.get("error") == "unknown_topic":
             raise _readiness_stale() from None
         raise
-    return pins, priv_pick
+    if bound is not None and _members(picks) != bound[1]:
+        raise _readiness_stale()
+    return picks[tkeys[0]][1:] if tkeys else ((), False)
 
 
 def _preflight_continue(
@@ -933,11 +955,11 @@ def _preflight_continue(
         if (cur := chains._load_chain(db, ch.id)).rev != ch.rev:
             raise cp.ChainRevisionConflict(cur.rev)
         found = chat.session(db, ch.session_id)
-        bindings = _load_chain_pins(db, ch.id)
-        pins, priv_pick = _continuation_picks(d, a, ch, tkeys, bindings)
-        if bindings is not None:
+        bound = _load_chain_binding(db, ch.id)
+        pins, priv_pick = _continuation_picks(d, a, ch, tkeys, bound)
+        if bound is not None:
             allow_private = found.label == "private" or (priv_pick and ap)
-            verified = _chain_current_runs(d, found, bindings, allow_private=allow_private)
+            verified = _chain_current_runs(d, found, bound[0], allow_private=allow_private)
             pins = tuple(
                 replace(pin, run=ref.folder, digest=ref.digest, label=ref.label)
                 for pin in pins
