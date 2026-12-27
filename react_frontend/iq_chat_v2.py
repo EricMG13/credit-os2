@@ -13,7 +13,7 @@ from collections.abc import Callable, Container, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, DecimalException
 from pathlib import Path
 from typing import Any, Literal, TypedDict, cast
 from urllib.parse import SplitResult, parse_qs, quote
@@ -27,6 +27,7 @@ from deploy_workflow.iq import (
     calc_table,
     chains,
     chat,
+    cohort_compare,
     event_serializer,
     evidence,
     forks,
@@ -66,10 +67,14 @@ from deploy_workflow.storage_core.external_authority import (
 from deploy_workflow.storage_core.protocols import StoreError
 
 from . import admission, iq, iq_chat, iq_evidence_tools, iq_tools, iq_tools_s2, iq_topics
+from .iq_evidence_tools.compare_figures import compare_cohort_observations
 
 _STATIC = frozenset({"/skills", "/topics"})
 _SID_RX, _CAMEL_RX = re.compile(r"[0-9a-f]{32}"), re.compile(r"_([a-z])")
-_LEAF_RX = re.compile(r"/sessions/([^/]+)/(evidence-check|view-first|chains(?:/plan)?|run-drafts)")
+_LEAF_RX = re.compile(
+    r"/sessions/([^/]+)/(evidence-check|view-first|chains(?:/plan)?|run-drafts|compare)"
+)
+_RESULT_RX = re.compile(r"/sessions/([^/]+)/results/([^/]+)")
 _CONT_RX = re.compile(r"/sessions/([^/]+)/chains/([^/]+)/continue")
 _ATTACH_RX = re.compile(r"/sessions/([^/]+)/run-drafts/([^/]+)/attach")
 _DRAFT_GET_RX = re.compile(r"/run-drafts/([^/]+)")
@@ -325,6 +330,7 @@ def is_v2_path(path: str) -> bool:
         s in _STATIC
         or _LEAF_RX.fullmatch(s)
         or _CONT_RX.fullmatch(s)
+        or _RESULT_RX.fullmatch(s)
         or _ATTACH_RX.fullmatch(s)
         or _is_draft_path(s)
     )
@@ -628,10 +634,95 @@ type TopicPick = tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]
 _BINDING_KEYS = ("chain_readiness_pins", "chain_topic_members", "chain_readiness_receipts")
 
 
+def _cohort_unavailable() -> http_base.Reply:
+    return _r(404, {"error": "unavailable", "message": "Unavailable."})
+
+
+def _issuer_aliases(
+    groups: Mapping[str, inputs.Issuer], name: str, signal_root: Path | None
+) -> list[str]:
+    normalized = name.casefold()
+    identities, _ = iq_topics.read_signal_issuers(signal_root, groups)
+    return [
+        key
+        for key, group in groups.items()
+        if key.startswith("id:")
+        and (
+            group.name.casefold() == normalized
+            or any(run.name and run.name.casefold() == normalized for run in group.runs)
+            or any(alias.casefold() == normalized for alias in identities.get(key, (None, ()))[1])
+        )
+    ]
+
+
+def _cohort_topic(
+    topic: str,
+    groups: Mapping[str, inputs.Issuer],
+    entitled: Container[str] | None,
+    signal_root: Path | None,
+) -> str:
+    kind, sep, value = topic.partition(":")
+    if kind in {"watchlist", "sector", "industry", "market", "run"} and sep:
+        raise _e("invalid_request")
+    if kind == "name" and sep:
+        matches = _issuer_aliases(groups, value, signal_root)
+        if len(matches) != 1:
+            raise _cohort_unavailable()
+        key = matches[0]
+    else:
+        key = topic if sep else f"id:{topic}"
+    if (
+        not key.startswith("id:")
+        or key not in groups
+        or (entitled is not None and key not in entitled)
+    ):
+        raise _cohort_unavailable()
+    if cohort_compare.contains_desk_text(key):
+        raise _e("invalid_request")
+    return key
+
+
+def _cohort_groups(d: Deps) -> dict[str, inputs.Issuer]:
+    library = iq._library(d.tools.layout)
+    if library.status != "ready":
+        raise _cohort_unavailable()
+    return inputs.issuers(library.runs)
+
+
+def _chain_has_cohort(ch: cp.Chain) -> bool:
+    return bool(ch.steps) and ch.steps[-1].skill_id == cohort_compare.JOINT_SKILL
+
+
+def _cohort_chain_visible(
+    db: sqlite3.Connection,
+    ch: cp.Chain,
+    entitled: Container[str] | None,
+    admitted: Container[str] | None,
+) -> bool:
+    members = typed_results.chain_cohort_members(db, ch.id)
+    return typed_results.cohort_members_visible(members, entitled, admitted)
+
+
+def _require_live_cohort(db: sqlite3.Connection, d: Deps, a: Account, ch: cp.Chain) -> None:
+    if _chain_has_cohort(ch) and not _cohort_chain_visible(
+        db, ch, iq_chat._read_entitled_issuers(d, a.id), iq_chat._admitted_issuers(d)
+    ):
+        raise _cohort_unavailable()
+
+
 def _topic_picks(d: Deps, a: Account, topics: Sequence[str]) -> dict[str, TopicPick]:
     """Resolve topics individually so overlapping membership changes stay visible."""
     ctx = (d.tools, a, d.desk, d.signal_root)
     return {topic: iq_chat.resolve_topic_picks(*ctx, (topic,)) for topic in dict.fromkeys(topics)}
+
+
+def _cohort_picks(d: Deps, a: Account, topics: Sequence[str]) -> dict[str, TopicPick]:
+    try:
+        return _topic_picks(d, a, topics)
+    except http_base.Reply as error:
+        if error.body.get("error") in {"unknown_topic", "library_unavailable"}:
+            raise _cohort_unavailable() from None
+        raise
 
 
 def _members(picks: Mapping[str, TopicPick]) -> TopicMembers:
@@ -677,11 +768,14 @@ def _chain_outcome(
     b: dict[str, Any],
     issuers: Sequence[str],
 ) -> tuple[evidence.EvidenceOutcome | None, ReadinessPins | None, ReceiptIds | None]:
-    skills = _slist(b, "skills")
+    skills, cohort = cp.cohort_skills(
+        tuple(_slist(b, "skills")), _slist(b, "topics"), b.get("includeCohortStep", False)
+    )
     watch = (*readiness.QUERY_FIELDS.values(), "readinessReceiptId", "readinessReceiptIds")
     watch += (*readiness.CHAIN_FIELDS, "requireReadiness")
     if not (
-        any(cp._require_skill(s).requires_evidence_check for s in skills)
+        cohort
+        or any(cp._require_skill(s).requires_evidence_check for s in skills)
         or any(b.get(k) is not None for k in watch)
     ):
         return None, None, None
@@ -726,10 +820,28 @@ def _spec(
         oc = cast("evidence.EvidenceOutcome", _str(b, ev_k, req=False, lim=40) or "use_run")
     tv = _int(b, "thesisVersionId", req=False)
     args = (_slist(b, "skills"), _slist(b, "topics"), cast("Any", md), step, rem, tv)
-    return cp.ChainSpec(*args, oc)
+    return cp.ChainSpec(*args, oc, include_cohort_step=b.get("includeCohortStep", False))
 
 
-def _chain_visible(db: sqlite3.Connection, ch: cp.Chain, entitled: Container[str] | None) -> bool:
+def _chain_visible(
+    db: sqlite3.Connection,
+    ch: cp.Chain,
+    entitled: Container[str] | None,
+    admitted: Container[str] | None = None,
+) -> bool:
+    if _chain_has_cohort(ch):
+        if not _cohort_chain_visible(db, ch, entitled, admitted):
+            return False
+    elif entitled is None:
+        return True
+    return _chain_sources_visible(db, ch, entitled) and _chain_results_visible(
+        db, ch, entitled, admitted
+    )
+
+
+def _chain_sources_visible(
+    db: sqlite3.Connection, ch: cp.Chain, entitled: Container[str] | None
+) -> bool:
     if entitled is None:
         return True
     keys = {
@@ -739,10 +851,21 @@ def _chain_visible(db: sqlite3.Connection, ch: cp.Chain, entitled: Container[str
         pins, members, _ = bound
         keys.update(pins)
         keys.update(key for refs in (members or {}).values() for key in refs)
-    if any(key not in entitled for key in keys):
-        return False
+    return all(key in entitled for key in keys)
+
+
+def _chain_results_visible(
+    db: sqlite3.Connection,
+    ch: cp.Chain,
+    entitled: Container[str] | None,
+    admitted: Container[str] | None,
+) -> bool:
     view = event_serializer.session_entitlement_view(
-        db, ch.session_id, entitled_issuers=entitled, include_results=False
+        db,
+        ch.session_id,
+        entitled_issuers=entitled,
+        include_results=False,
+        admitted_issuers=admitted,
     )
     if any(step.message_id in view.withheld_message_ids for step in ch.steps):
         return False
@@ -762,6 +885,7 @@ def _chain_visible(db: sqlite3.Connection, ch: cp.Chain, entitled: Container[str
 class _ChainTopics:
     entitled: Container[str] | None
     names: dict[str, str]
+    admitted: frozenset[str] = frozenset()
 
 
 def _chain_topics(d: Deps, a: Account) -> _ChainTopics:
@@ -774,7 +898,9 @@ def _chain_topics(d: Deps, a: Account) -> _ChainTopics:
     names = {key: issuer.name for key, issuer in groups.items()}
     names.update((f"name:{issuer.name}", issuer.name) for issuer in unlinked)
     return _ChainTopics(
-        entitled, {key: name for key, name in names.items() if entitled is None or key in entitled}
+        entitled,
+        {key: name for key, name in names.items() if entitled is None or key in entitled},
+        frozenset(key for key in groups if key.startswith("id:")),
     )
 
 
@@ -786,8 +912,8 @@ def _label_chain_steps(payload: dict[str, Any], topics: _ChainTopics) -> dict[st
 
 
 def _ch_d(db: sqlite3.Connection, ch: cp.Chain, topics: _ChainTopics) -> dict[str, Any]:
-    if not _chain_visible(db, ch, topics.entitled):
-        raise iq_chat._revoked_issuer()
+    if not _chain_visible(db, ch, topics.entitled, topics.admitted):
+        raise _cohort_unavailable() if _chain_has_cohort(ch) else iq_chat._revoked_issuer()
     return _label_chain_steps(cp.chain_to_dict(ch, drift=chains.thesis_status(db, ch)), topics)
 
 
@@ -860,7 +986,11 @@ def _start_bound_chain(
         _retire_drifted_variants(db, session.id, plan, bound, now) if bound is not None else set()
     )
     result = chains.start_chain(
-        db, session_id=session.id, owner_id=session.owner_id, plan=plan, now=now
+        db,
+        session_id=session.id,
+        owner_id=session.owner_id,
+        plan=plan,
+        now=now,
     )
     if (
         bound is None
@@ -883,25 +1013,55 @@ def _start_bound_chain(
     return result, affected
 
 
+def _list_chains(d: Deps, a: Account, sid: str) -> http_base.Reply:
+    with d.store.read() as db, _iq_errors():
+        if not has_table(db, "iq_chains"):
+            return _r(200, {"chains": []})
+        query = "SELECT id FROM iq_chains WHERE session_id = ? ORDER BY created_at, id"
+        chs = [chains._load_chain(db, str(row[0])) for row in db.execute(query, (sid,))]
+        if not chs:
+            return _r(200, {"chains": []})
+        topics = _chain_topics(d, a)
+        return _r(
+            200,
+            {
+                "chains": [
+                    _label_chain_steps(
+                        cp.chain_to_dict(ch, drift=chains.thesis_status(db, ch)), topics
+                    )
+                    for ch in chs
+                    if _chain_visible(db, ch, topics.entitled, topics.admitted)
+                ]
+            },
+        )
+
+
+def _chain_picks(d: Deps, a: Account, b: dict[str, Any]) -> dict[str, TopicPick]:
+    topics = _slist(b, "topics")
+    _, cohort = cp.cohort_skills(
+        tuple(_slist(b, "skills")), topics, b.get("includeCohortStep", False)
+    )
+    if not cohort:
+        return _topic_picks(d, a, topics)
+    groups = _cohort_groups(d)
+    entitled = iq_chat._read_entitled_issuers(d, a.id)
+    canonical = tuple(_cohort_topic(topic, groups, entitled, d.signal_root) for topic in topics)
+    if len(set(canonical)) != len(canonical):
+        raise _e("invalid_request")
+    b["topics"] = list(canonical)
+    return _cohort_picks(d, a, canonical)
+
+
 def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> http_base.Reply:
     if mode == "GET":
-        with d.store.read() as db, _iq_errors():
-            if not has_table(db, "iq_chains"):
-                return _r(200, {"chains": []})
-            q = "SELECT id FROM iq_chains WHERE session_id = ? ORDER BY created_at, id"
-            chs = [chains._load_chain(db, str(r[0])) for r in db.execute(q, (sid,)).fetchall()]
-            if not chs:
-                return _r(200, {"chains": []})
-            catalogue = _chain_topics(d, a)
-            visible = [c for c in chs if _chain_visible(db, c, catalogue.entitled)]
-            return _r(200, {"chains": [_ch_d(db, c, catalogue) for c in visible]})
+        return _list_chains(d, a, sid)
     b = _j(raw)
-    topics = _slist(b, "topics")
     planning = mode == "PLAN"
     ap = b.get("acceptPrivate", False)
     if not planning and not isinstance(ap, bool):
         raise _e("invalid_request")
-    picks = _topic_picks(d, a, topics)
+    with _iq_errors():
+        picks = _chain_picks(d, a, b)
     issuers = tuple(dict.fromkeys(key for pick in picks.values() for key in pick[0]))
     priv = any(pp or any(p.label != "public" for p in ps) for _, ps, pp in picks.values())
     with d.store.read() if planning else d.store.write() as db, _iq_errors():
@@ -1165,17 +1325,23 @@ def _continuation_picks(
 ) -> TopicPick:
     others = () if bound is None else tuple(s.topic_key for s in ch.steps if s.topic_key)
     try:
-        picks = _topic_picks(d, a, (*tkeys, *others))
+        resolve = _cohort_picks if _chain_has_cohort(ch) else _topic_picks
+        picks = resolve(d, a, (*tkeys, *others))
     except http_base.Reply as error:
         if bound is not None and error.status == 400 and error.body.get("error") == "unknown_topic":
             raise _readiness_stale() from None
         raise
     if bound is not None and _members(picks) != bound[1]:
         raise _readiness_stale()
-    return picks[tkeys[0]] if tkeys else ((), (), False)
+    return (
+        tuple(dict.fromkeys(key for topic in tkeys for key in picks[topic][0])),
+        tuple(dict.fromkeys(pin for topic in tkeys for pin in picks[topic][1])),
+        any(picks[topic][2] for topic in tkeys),
+    )
 
 
-type ContinueInput = tuple[Any, bool, int | None, str | None, bool]
+type ParentVersions = tuple[tuple[str, int], ...]
+type ContinueInput = tuple[Any, bool, int | None, str | None, bool, ParentVersions | None]
 
 
 @dataclass(frozen=True)
@@ -1295,7 +1461,7 @@ def _require_fresh_decision(
     pending: tuple[typed_results.FreshDecision, ...],
     meta: ContinueInput,
 ) -> bool:
-    vfm, _, confirm, _, _ = meta
+    vfm, _, confirm, _, _, _ = meta
     if _vfm_keys(vfm):
         return True
     if ch.mode == "grill" and confirm is not None:
@@ -1326,10 +1492,11 @@ def _require_current_parents(db: sqlite3.Connection, ch: cp.Chain, step: cp.Chai
 def _prepare_continue(
     db: sqlite3.Connection, d: Deps, a: Account, ch: cp.Chain, meta: ContinueInput
 ) -> _PreparedStep | _SourceDrift:
-    _, ap, _, _, _ = meta
+    _, ap, _, _, _, _ = meta
     entitled = iq_chat._read_entitled_issuers(d, a.id)
-    if not _chain_visible(db, ch, entitled):
-        raise iq_chat._revoked_issuer()
+    admitted = iq_chat._admitted_issuers(d) if _chain_has_cohort(ch) else None
+    if not _chain_visible(db, ch, entitled, admitted):
+        raise _cohort_unavailable() if _chain_has_cohort(ch) else iq_chat._revoked_issuer()
     found = chat.session(db, ch.session_id)
     bound = _load_chain_binding(db, ch.id)
     verified = (
@@ -1341,14 +1508,21 @@ def _prepare_continue(
         return verified
     if (n := _runnable_step(ch)) is None:
         return _PreparedStep((), False, ())
-    tkeys = (n.topic_key,) if n.topic_key else ()
+    tkeys = (
+        (n.topic_key,)
+        if n.topic_key is not None
+        else tuple(sorted(typed_results.chain_cohort_members(db, ch.id)))
+    )
     issuers, pins, priv_pick = _continuation_picks(d, a, ch, tkeys, bound)
     decision_keys = issuers or tkeys
     if verified is not None:
         pins = tuple(
             replace(pin, run=ref.folder, digest=ref.digest, label=ref.label)
+            if ref is not None
+            else pin
             for pin in pins
             if (ref := verified.get(pin.key)) is not None
+            or n.skill_id == cohort_compare.JOINT_SKILL
         )
     return _PreparedStep(pins, priv_pick, decision_keys)
 
@@ -1371,7 +1545,7 @@ def _step_warning(
     request: tuple[_PreparedStep, ContinueInput],
 ) -> tuple[bool, tuple[str, ...]]:
     prepared, meta = request
-    vfm, ap, ci, sp, ack_warn = meta
+    vfm, ap, ci, sp, ack_warn, _ = meta
     if chat.session(db, ch.session_id).label != "public":
         return False, ()
     if _is_paused(db, ch, step, vfm, ci):
@@ -1391,7 +1565,7 @@ def _save_step_decision(
     now: datetime,
 ) -> None:
     ch, step = res.chain, res.step
-    vfm, _, ci, sp, _ = meta
+    vfm, _, ci, sp, _, _ = meta
     if res.status == "running" and res.message_id is not None:
         for decision in pending:
             typed_results.accept_dispatched_decision(db, ch.session_id, decision, now)
@@ -1423,7 +1597,7 @@ def _dispatch_chain_step(
     request: tuple[ContinueInput, _PreparedStep, int | None, datetime, tuple[str, ...]],
 ) -> tuple[cp.AdvanceResult, dict[str, Any]]:
     meta, prepared, seat, now, flags = request
-    vfm, ap, ci, sp, _ = meta
+    vfm, ap, ci, sp, _, parents = meta
     sid, cid = ch.session_id, ch.id
     if vfm and (step := _runnable_step(ch)) is not None:
         _save_vf(
@@ -1443,6 +1617,7 @@ def _dispatch_chain_step(
         base_bytes=d.runner.base_bytes,
         topic_label=_topic_label(d, a, ch),
         memory_allowed=lambda source: d.runner.memory_allowed(db, source),
+        expected_parents=parents,
     )
     res = chains.advance_next_step(db, d.spend, req, now=now)
     return res, _ch_d(db, res.chain, _chain_topics(d, a))
@@ -1470,7 +1645,7 @@ def _advance_locked(
             affected.add(ch.session_id)
         return _DeferredRefusal(_readiness_stale(), affected)
     step = _runnable_step(ch)
-    vfm, _, ci, sp, _ = meta
+    vfm, _, ci, sp, _, _ = meta
     if (
         initial is not None
         and initial.paused
@@ -1497,9 +1672,15 @@ def _advance_locked(
         with chat._savepoint(db):
             res, ch_d = _dispatch_chain_step(db, d, a, ch, (meta, prepared, seat, now, flags))
             _save_step_decision(db, res, meta, pending, now)
-    except http_base.Reply as reply:
-        return _DeferredRefusal(reply, affected)
-    return res, ch_d, affected
+    except typed_results.StaleInputError:
+        refusal = _readiness_stale()
+    except cohort_compare.CohortOrderingError:
+        refusal = _e("invalid_request")
+    except http_base.Reply as error:
+        refusal = error
+    else:
+        return res, ch_d, affected
+    return _DeferredRefusal(refusal, affected)
 
 
 def _lock_continue(
@@ -1515,9 +1696,26 @@ def _lock_continue(
         cur = chains._load_chain(db, ch.id)
         if (cur.owner_id, cur.session_id) != (a.id, sid):
             raise LookupError("Not found.")
+        _require_live_cohort(db, d, a, cur)
         if cur.rev != ch.rev:
             raise cp.ChainRevisionConflict(cur.rev)
         return _advance_locked(db, d, a, cur, (meta, seat, initial))
+
+
+def _expected_parents(value: object) -> ParentVersions | None:
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise _e("invalid_request")
+    pairs = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            raise _e("invalid_request")
+        rid, version = _str(entry, "resultId"), _int(entry, "resultVersion")
+        if rid is None or version is None:
+            raise _e("invalid_request")
+        pairs.append((rid, version))
+    return tuple(pairs)
 
 
 def _post_continue(
@@ -1540,9 +1738,10 @@ def _post_continue(
         with _iq_errors():
             view_first._vtext(sp, field="step_prompt")
     try:
-        meta = (vfm, ap, ci, sp, ack_warn)
+        meta = (vfm, ap, ci, sp, ack_warn, _expected_parents(b.get("expectedParents")))
         with d.store.read() as db:
             ch = chains._load_chain(db, cid)
+            _require_live_cohort(db, d, a, ch)
             if ch.rev != rev:
                 raise cp.ChainRevisionConflict(ch.rev)
             initial = _preflight_continue(db, d, a, ch, meta)
@@ -1622,7 +1821,7 @@ def _auto_in_tx(
     prompt = db.execute(
         "SELECT value FROM meta WHERE key = ?", (f"chain_step_prompt:{ch.id}",)
     ).fetchone()
-    meta: ContinueInput = (None, False, None, prompt[0] if prompt else None, False)
+    meta: ContinueInput = (None, False, None, prompt[0] if prompt else None, False, None)
     return _advance_locked(db, d, owner, ch, (meta, seat, None))
 
 
@@ -1832,13 +2031,120 @@ def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) 
     return _r(201 if out.created else 200, _draft_dict(out.draft))
 
 
+def _comparison_request(
+    raw: bytes | None,
+) -> tuple[cohort_compare.CohortTarget, tuple[cohort_compare.CohortObservation, ...]]:
+    if raw is None:
+        raise _e("invalid_request")
+    try:
+        data = json.loads(raw, parse_float=Decimal, parse_constant=Decimal)
+        if not isinstance(data, dict):
+            raise TypeError
+        target, observations = data.get("target"), data.get("observations")
+        if (
+            not isinstance(target, dict)
+            or not isinstance(observations, list)
+            or not all(isinstance(row, dict) for row in observations)
+        ):
+            raise TypeError
+        return cohort_compare.target_from_mapping(target), tuple(
+            cohort_compare.observation_from_mapping(row) for row in observations
+        )
+    except (ValueError, TypeError, RecursionError, DecimalException) as error:
+        raise _e("invalid_request") from error
+
+
+def _canonical_comparison(
+    d: Deps, a: Account, raw: bytes | None
+) -> tuple[dict[str, Any], dict[str, TopicPick]]:
+    target, observations = _comparison_request(raw)
+    groups = _cohort_groups(d)
+    entitled = iq_chat._read_entitled_issuers(d, a.id)
+    topics = tuple(dict.fromkeys(row.issuer_id for row in observations))
+    keys = {topic: _cohort_topic(topic, groups, entitled, d.signal_root) for topic in topics}
+    members = frozenset(keys.values())
+    if len(members) != len(keys) or len(members) < 2:
+        raise _e("invalid_request")
+    instruments = {
+        _cohort_topic(key, groups, entitled, d.signal_root): value
+        for key, value in target.expected_instruments.items()
+    }
+    if not instruments.keys() <= members or len(instruments) != len(target.expected_instruments):
+        raise _e("invalid_request")
+    target = replace(
+        target,
+        subject_issuer_id=_cohort_topic(target.subject_issuer_id, groups, entitled, d.signal_root),
+        expected_instruments=instruments,
+    )
+    rows = tuple(replace(row, issuer_id=keys[row.issuer_id]) for row in observations)
+    comparison = compare_cohort_observations(target, rows, entitled_issuers=members)
+    return comparison.to_payload() | {"cohortMembers": sorted(members)}, _cohort_picks(
+        d, a, sorted(members)
+    )
+
+
+def _post_compare(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_base.Reply:
+    with d.store.write() as db, _iq_errors():
+        session = chat.session(db, sid)
+        payload, picks = _canonical_comparison(d, a, raw)
+        refs = {pin.key: pin for _, pins, _ in picks.values() for pin in pins}
+        sources = {
+            key: {"folder": pin.run, "digest": pin.digest, "label": pin.label}
+            for key, pin in refs.items()
+        }
+        source_pins = [
+            {"issuerKey": key, **sources.get(key, {})} for key in payload["cohortMembers"]
+        ]
+        label: chat.Label = session.label
+        if label == "public" and any(
+            private or any(pin.label != "public" for pin in pins)
+            for _, pins, private in picks.values()
+        ):
+            raise _e("label_would_rise")
+        if cohort_compare.contains_desk_fields(source_pins):
+            raise _e("invalid_request")
+        rid = typed_results.record_result(
+            db,
+            typed_results.ResultInput(sid, "comparison", payload, source_pins, label=label),
+            edges=chains._source_edges(sid, "comparison", sources),
+            now=d.clock(),
+        )
+    d.waiters.bump(sid)
+    return _r(201, {"resultId": rid, "resultVersion": 1, "comparison": payload})
+
+
+def _get_result(d: Deps, a: Account, sid: str, rid: str) -> http_base.Reply:
+    entitled = iq_chat._read_entitled_issuers(d, a.id)
+    admitted = iq_chat._admitted_issuers(d)
+    with d.store.read() as db:
+        view = event_serializer.session_entitlement_view(
+            db, sid, entitled_issuers=entitled, admitted_issuers=admitted, include_results=False
+        )
+        result = typed_results.project_for_actor(
+            db,
+            rid,
+            entitled_issuers=entitled,
+            admitted_issuers=admitted,
+            expected_session_id=sid,
+            force_withheld=rid in view.withheld_result_ids,
+        )
+    if not result.get("available"):
+        return _cohort_unavailable()
+    return _r(
+        200, result | ({"comparison": result["payload"]} if result["kind"] == "comparison" else {})
+    )
+
+
 def _route(method: str, sub: str) -> tuple[str, Any]:
+    if method == "GET" and (m := _RESULT_RX.fullmatch(sub)):
+        return m[1], lambda _h, d, a, s, _r, rid=m[2]: _get_result(d, a, s, rid)
     if method == "POST" and (m := _CONT_RX.fullmatch(sub)):
         return m[1], lambda h, d, a, s, r, cid=m[2]: _post_continue(h, d, a, (s, cid), r)
     if method == "POST" and (m := _ATTACH_RX.fullmatch(sub)):
         return m[1], lambda _h, d, a, s, r, did=m[2]: _drafts_ep(d, a, s, r, did)
     if m := _LEAF_RX.fullmatch(sub):
         table: dict[tuple[str, str], Any] = {
+            ("POST", "compare"): lambda _h, d, a, s, r: _post_compare(d, a, s, r),
             ("POST", "evidence-check"): lambda _h, d, _a, s, r: _post_ev(d, s, r),
             ("POST", "view-first"): lambda _h, d, a, s, r: _post_view_first(d, a, s, r),
             ("POST", "chains/plan"): lambda _h, d, a, s, r: _chains_ep(d, a, s, r, "PLAN"),
@@ -1918,5 +2224,10 @@ def reply(
             raise _e("forbidden")
         return _get_skills(url, deps) if sub == "/skills" else _get_topics(url, deps, acct)
     sid, fn = _route(method, sub)
-    _require_owned_session(deps, acct, sid)
+    try:
+        _require_owned_session(deps, acct, sid)
+    except http_base.Reply as error:
+        if error.status == 404 and (_RESULT_RX.fullmatch(sub) or sub.endswith("/compare")):
+            raise _cohort_unavailable() from None
+        raise
     return cast("http_base.Reply", fn(h, deps, acct, sid, iq_chat._read_write_body(h)))
