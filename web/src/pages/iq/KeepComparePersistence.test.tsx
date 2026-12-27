@@ -929,6 +929,81 @@ it("revokes a draft and its comparison after an unrelated prose Keep 404", async
   expect(await screen.findByText("This note is unavailable.")).toBeVisible();
 });
 
+it("preserves an independent comparison and note when its queued Keep target is revoked", async () => {
+  const retained = joint();
+  const draft = noteWire(NOTE, retained);
+  const independent = noteWire(SUCCESSOR, direct);
+  const proseKeep = H.makeDeferred();
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(
+          H.makeSession({ messages: [...transcript(retained).messages, proseMessage] }),
+        );
+      case RESULTS:
+        return H.jsonReply({ results: [retained, direct] });
+      case `${RESULTS}/${DIRECT}`:
+        return H.jsonReply(direct);
+      case NOTES_LIST:
+        return H.jsonReply({ notes: [draft, independent] });
+      case notePath(NOTE):
+        return H.jsonReply(draft);
+      case notePath(SUCCESSOR):
+        return H.jsonReply(independent);
+      case keepPath(NOTE):
+        return proseKeep.promise;
+      default:
+        return H.pendingResponse();
+    }
+  });
+  const { rerender } = render(page(SID, NOTE));
+  const kept = within(await screen.findByRole("region", { name: "Kept comparison" }));
+  expect(kept.getByText(answer)).toBeVisible();
+  changeTab("Ask");
+  const sidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+  expect(sidebar.getByText(independent.title)).toBeVisible();
+  const proseTurn = (await screen.findByText(proseAnswer)).closest("article");
+  if (!proseTurn) throw new Error("Missing prose turn");
+  fireEvent.click(within(proseTurn).getByRole("button", { name: "Keep to note" }));
+  await waitFor(() => {
+    expect(toPath(keepPath(NOTE))).toHaveLength(1);
+  });
+  expect(H.parseRequestBody(toPath(keepPath(NOTE))[0]?.[1])).toMatchObject({
+    source_message_id: proseMessage.id,
+    text: proseAnswer,
+  });
+
+  changeTab("Compare");
+  const compare = within(await screen.findByRole("region", { name: "Issuer comparison" }));
+  fireEvent.click(compare.getByRole("button", { name: "Keep to note" }));
+  const queued = Queue.getItems().find(
+    (item) => item.status === "pending" && item.sourceResultId === DIRECT,
+  );
+  expect(queued).toMatchObject({ targetNoteId: NOTE });
+  expect(toPath(keepPath(NOTE))).toHaveLength(1);
+
+  await flush(() => {
+    proseKeep.resolve(notFound());
+  });
+  expect(Queue.getItems().some((item) => item.operationId === queued?.operationId)).toBe(false);
+  expect(toPath(keepPath(NOTE))).toHaveLength(1);
+  changeTab("Note");
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  changeTab("Ask");
+  const messages = within(await screen.findByRole("list", { name: "Messages" }));
+  expect(messages.getAllByText("Unavailable")).toHaveLength(2);
+  expect(messages.queryByText(answer)).toBeNull();
+  const remountedSidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+  expect(remountedSidebar.queryByText(draft.title)).toBeNull();
+  changeTab("Compare");
+  expect(await screen.findByRole("region", { name: "Issuer comparison" })).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "Comparison" })).toBeNull();
+  rerender(page(SID, SUCCESSOR));
+  const surviving = within(await screen.findByRole("region", { name: "Kept comparison" }));
+  expect(surviving.getByText("4.35")).toBeVisible();
+});
+
 it("retains session A withholding when its first Keep refusal arrives in session B", async () => {
   const result = joint();
   const keep = H.makeDeferred();

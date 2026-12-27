@@ -1548,10 +1548,9 @@ export function IqChat({
       }
     }
     for (const item of queuedKeeps) {
-      if (item.status === "refused") continue;
+      if (item.status !== "completed") continue;
       const { sourceSessionId, sourceResultId, sourceMessageId } = item;
-      const id = item.status === "completed" ? item.receipt.note.id : item.targetNoteId;
-      if (id === null) continue;
+      const id = item.receipt.note.id;
       knownSources.set(id, [
         ...(knownSources.get(id) ?? []),
         comparisonSource(sourceSessionId, sourceResultId, sourceMessageId),
