@@ -293,10 +293,7 @@ export function WorkflowCards(p: Props) {
           c.steps.find((step) => step.state !== "ready");
         const confirm = c.mode === "grill" && c.state === "needs_you" ? next?.idx : undefined;
         const awaitsView =
-          confirm !== undefined &&
-          vf?.chainId === c.id &&
-          vf.rev === c.rev &&
-          vf.stepIdx === confirm;
+          next !== undefined && vf?.chainId === c.id && vf.rev === c.rev && vf.stepIdx === next.idx;
         const label =
           confirm !== undefined
             ? "Confirm step"

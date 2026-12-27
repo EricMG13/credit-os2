@@ -20,13 +20,18 @@ function requests(path: string, method: string) {
 }
 const continueBodies = () =>
   requests(continuePath, "POST").map(([, init]) => H.parseRequestBody(init));
+const turnEvent = (rev: number, state = "complete") =>
+  H.eventBatchReply(
+    [{ seq: 2, messageId: 31, kind: "state", body: JSON.stringify({ state, rev }) }],
+    2,
+  );
 
+const names = ["ISS-A", "ISS-B", "ISS-C"];
 function chainAt(
   idx: number,
   mode: ChainMode = "guided",
   state: ChainReply["state"] = "needs_you",
 ): ChainReply {
-  const names = ["ISS-A", "ISS-B", "ISS-C"];
   return {
     id: "chain",
     sessionId: H.TEST_SID,
@@ -37,13 +42,11 @@ function chainAt(
     thesisVersionId: null,
     evidenceOutcome: "use_run",
     steps: Array.from({ length: 6 }, (_, step) => {
-      const topicLabel = names[Math.floor(step / 2)] ?? "";
       return {
         idx: step,
         skillId: step % 2 === 0 ? "covenants" : "liquidity",
         dependsOn: step === 0 ? [] : [step - 1],
-        topicKey: `id:${topicLabel.toLowerCase()}`,
-        topicLabel,
+        topicKey: `id:${names[Math.floor(step / 2)]?.toLowerCase() ?? ""}`,
         state: step < idx ? "ready" : step === idx ? state : "queued",
       };
     }),
@@ -57,7 +60,7 @@ function viewFirstRequired(chain: ChainReply, idx: number) {
       error: "view_first_required",
       missingPoints: points,
       topicKey: chain.steps[idx]?.topicKey,
-      topicLabel: chain.steps[idx]?.topicLabel,
+      topicLabel: names[Math.floor(idx / 2)],
       chain,
     },
     409,
@@ -119,6 +122,7 @@ it("EX-20D-04 reuses an unconfirmed operation only for an identical send", async
   expect(await screen.findByText("The connection to the server failed.")).toBeVisible();
   click("Send");
   expect(await screen.findByText("The connection to the server failed.")).toBeVisible();
+  vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
   click("Web search");
   click("Send");
   expect(await screen.findByRole("button", { name: "Stop" })).toBeEnabled();
@@ -132,6 +136,61 @@ it("EX-20D-04 reuses an unconfirmed operation only for an identical send", async
   ]);
   expect(bodies[2]?.operationId).not.toBe(bodies[0]?.operationId);
 });
+
+it.each(["complete", "interrupted"] as const)(
+  "handles an unconfirmed send after polling reveals a %s turn",
+  async (state) => {
+    const poll = H.makeDeferred();
+    const prompt = "Check maturity headroom";
+    let session = H.makeSession();
+    H.mockFetch((input) => {
+      const path = H.urlOf(input);
+      if (path === base) return H.jsonReply(session);
+      if (path === `${base}/messages`) {
+        if (session.rev === 1) return Promise.reject(new TypeError("Connection interrupted"));
+        return H.jsonReply(
+          state === "complete"
+            ? { messageId: 31, rev: 2, lastSeq: 2 }
+            : { messageId: 32, rev: 4, lastSeq: 4 },
+          202,
+        );
+      }
+      if (path.startsWith(`${base}/events?after=1&`)) return poll.promise;
+      return H.pendingResponse();
+    });
+    render(<IqChat sessionId={H.TEST_SID} />);
+    const composer = await screen.findByRole("textbox", { name: "Question" });
+    H.sendChatPrompt(prompt);
+    expect(await screen.findByText("The connection to the server failed.")).toBeVisible();
+    session = H.makeSession({
+      rev: 3,
+      lastSeq: 2,
+      messages: [
+        H.makeMessage({ id: 30, role: "analyst", body: prompt }),
+        H.makeMessage({ id: 31, seq: 2, body: "Retained answer", state }),
+      ],
+    });
+    poll.resolve(turnEvent(3, state));
+    expect(await screen.findByText("Retained answer")).toBeVisible();
+    expect(composer).toHaveValue(prompt);
+    if (state === "complete") {
+      click("Send");
+      await waitFor(() => {
+        expect(composer).toHaveValue("");
+      });
+    } else {
+      click("Retry");
+      expect(await screen.findByRole("button", { name: "Stop" })).toBeEnabled();
+    }
+    const [first, second] = requests(`${base}/messages`, "POST").map(
+      ([, init]) => H.parseRequestBody(init) as { operationId: string },
+    );
+    expect(first).toEqual({ rev: 1, text: prompt, operationId });
+    expect(second).toEqual({ rev: 3, text: prompt, operationId });
+    if (state === "complete") expect(second?.operationId).toBe(first?.operationId);
+    else expect(second?.operationId).not.toBe(first?.operationId);
+  },
+);
 
 it("EX-20D-06 remounts view-first inputs when the issuer changes with identical required points", () => {
   const onAction = vi.fn();
@@ -166,16 +225,24 @@ it("EX-20D-06 remounts view-first inputs when the issuer changes with identical 
   });
 });
 
-it("EX-20D-06 rejects a view-first submission if polling has advanced the chain", async () => {
+it.each([
+  [null, "Save view-first"],
+  ["private_figure_warning", "Send anyway"],
+  ["label_would_rise", "Turn this chat private"],
+])("EX-20D-06 rejects stale view-first after %s", async (refusal, confirmation) => {
   const poll = H.makeDeferred();
   const next = chainAt(2);
   let chain = chainAt(1);
+  let attempts = 0;
   H.mockFetch((input) => {
     const path = H.urlOf(input);
     if (path === base)
       return H.jsonReply(H.makeSession({ rev: chain.rev, lastSeq: chain === next ? 2 : 1 }));
     if (path === `${base}/chains`) return H.jsonReply({ chains: [chain] });
-    if (path === continuePath) return viewFirstRequired(chain, chain === next ? 2 : 1);
+    if (path === continuePath) {
+      if (++attempts === 2 && refusal) return H.jsonReply({ error: refusal, matchedCount: 1 }, 409);
+      return viewFirstRequired(chain, chain === next ? 2 : 1);
+    }
     if (path.startsWith(`${base}/events?`) && path.includes("after=1")) return poll.promise;
     return H.pendingResponse();
   });
@@ -184,29 +251,47 @@ it("EX-20D-06 rejects a view-first submission if polling has advanced the chain"
   expect(await screen.findByRole("heading", { name: "Your view first — ISS-A" })).toBeVisible();
   change(screen.getByLabelText("Direction"), "Constructive");
   change(screen.getByLabelText("What would change the view"), "Weaker coverage");
+  if (refusal) {
+    click("Save view-first");
+    expect(await screen.findByRole("button", { name: confirmation })).toBeEnabled();
+  }
+  expect(continueBodies()).toEqual([
+    { rev: 3 },
+    ...(refusal
+      ? [{ rev: 3, viewFirst: { direction: "Constructive", what_would_change: "Weaker coverage" } }]
+      : []),
+  ]);
   chain = next;
-  poll.resolve(
-    await H.eventBatchReply(
-      [
-        {
-          seq: 2,
-          messageId: 31,
-          kind: "state",
-          body: JSON.stringify({ state: "complete", rev: 4 }),
-        },
-      ],
-      2,
-    ),
-  );
+  poll.resolve(turnEvent(4));
   expect(await screen.findByText("Step 3 of 6")).toBeVisible();
-  expect(screen.getByLabelText("Direction")).toHaveValue("Constructive");
-  click("Save view-first");
+  if (!refusal) expect(screen.getByLabelText("Direction")).toHaveValue("Constructive");
+  click(confirmation);
   expect(await screen.findByRole("alert")).toHaveTextContent("The workflow step changed.");
-  expect(continueBodies()).toEqual([{ rev: 3 }]);
+  expect(continueBodies()).toHaveLength(refusal ? 2 : 1);
   expect(requests(`${base}/view-first`, "POST")).toHaveLength(0);
   click("Continue");
   expect(await screen.findByRole("heading", { name: "Your view first — ISS-B" })).toBeVisible();
   expect(screen.getByLabelText("Direction")).toHaveValue("");
+});
+
+it.each(["guided", "auto"] as const)("protects an open %s view-first draft", async (mode) => {
+  const chain = chainAt(1, mode);
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === base) return H.jsonReply(H.makeSession());
+    if (path === `${base}/chains`) return H.jsonReply({ chains: [chain] });
+    if (path === continuePath) return viewFirstRequired(chain, 1);
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+  const direction = await screen.findByLabelText("Direction");
+  change(direction, "Constructive");
+  expect(button("Continue")).toBeDisabled();
+  click("Continue");
+  expect(direction).toHaveValue("Constructive");
+  expect(continueBodies()).toEqual([{ rev: 3 }]);
+  expect(requests(`${base}/view-first`, "POST")).toHaveLength(0);
 });
 
 it("EX-20D-06 submits Grill view-first before sending explicit step confirmation", async () => {
@@ -308,12 +393,27 @@ it("EX-20D-08 edits the queued body via PATCH and still cancels another follow-u
   render(<IqChat sessionId={H.TEST_SID} />);
   const tray = within(await screen.findByRole("region", { name: "Queued follow-ups" }));
   expect(tray.getByText("Queue paused")).toBeVisible();
-  fireEvent.click(tray.getByRole("button", { name: "Edit follow-up 1" }));
-  const editor = tray.getByRole("textbox", { name: "Edit follow-up 1" });
+  const edit = () => {
+    fireEvent.click(tray.getByRole("button", { name: "Edit follow-up 1" }));
+    return tray.getByRole("textbox", { name: "Edit follow-up 1" });
+  };
+  const discarded = edit();
+  expect(discarded).toHaveFocus();
+  change(discarded, "Discard this edit");
+  fireEvent.click(tray.getByRole("button", { name: "Cancel" }));
+  expect(tray.getByText("Original Q1")).toBeVisible();
+  expect(tray.getByRole("button", { name: "Edit follow-up 1" })).toHaveFocus();
+  expect(
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => init?.method === "PATCH" || init?.method === "DELETE"),
+  ).toHaveLength(0);
+  const editor = edit();
   expect(editor).toHaveValue("Original Q1");
   change(editor, "Edited Q1");
   fireEvent.click(tray.getByRole("button", { name: "Save" }));
   expect(await tray.findByText("Edited Q1", { selector: "span" })).toBeVisible();
+  expect(tray.getByRole("button", { name: "Edit follow-up 1" })).toHaveFocus();
   expect(tray.queryByText("Original Q1")).toBeNull();
   expect(requests(`${base}/queue/31`, "PATCH").map(([, init]) => H.parseRequestBody(init))).toEqual(
     [{ text: "Edited Q1" }],

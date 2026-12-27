@@ -224,11 +224,18 @@ function chainPrompt(
 }
 type ContinuationConfirmation = {
   viewFirst?: Record<string, string>;
+  viewFirstTarget?: Pick<V2.ViewFirstRequired, "chainId" | "stepIdx" | "rev" | "topicKey">;
   confirmStepIdx?: number;
   accept?: boolean;
   acknowledge?: boolean;
 };
 type SendAttempt = { key: string; id: string };
+function newSendOperationId() {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
 const unconfirmedSend = (error: unknown) =>
   isFailure(error) && (error.status === 0 || error.status >= 500 || error.status < 300);
 const INIT_WF = {
@@ -1752,9 +1759,9 @@ export function IqChat({
   }
 
   async function sendWithOperation(id: string, body: Parameters<typeof sendMessage>[1]) {
-    const key = JSON.stringify([id, body]);
+    const key = JSON.stringify([id, { ...body, rev: undefined }]);
     const previous = sendAttempt.current;
-    const attempt = previous?.key === key ? previous : { key, id: crypto.randomUUID() };
+    const attempt = previous?.key === key ? previous : { key, id: newSendOperationId() };
     sendAttempt.current = attempt;
     try {
       const reply = await sendMessage(id, { ...body, operationId: attempt.id });
@@ -1953,6 +1960,7 @@ export function IqChat({
       accept = false,
       acknowledge = false,
       viewFirst,
+      viewFirstTarget = a.kind === "vf" && a.stepIdx !== undefined ? a : undefined,
       confirmStepIdx = a.kind === "continue" ? a.confirmStepIdx : undefined,
     }: ContinuationConfirmation = {},
   ) {
@@ -2031,18 +2039,22 @@ export function IqChat({
       }
       return r.chain;
     };
-    const vfCh = a.kind === "vf" ? chains.find((x) => x.id === a.chainId) : undefined;
+    const vfChainId = viewFirstTarget?.chainId ?? (a.kind === "vf" ? a.chainId : undefined);
+    const vfCh = vfChainId ? chains.find((x) => x.id === vfChainId) : undefined;
     const vfStep = vfCh && V2.nextWorkflowStep(vfCh);
     if (
-      a.kind === "vf" &&
-      a.stepIdx !== undefined &&
-      (!vfCh ||
-        vfCh.rev !== a.rev ||
-        vfStep?.idx !== a.stepIdx ||
-        (vfStep.topicKey ?? null) !== (a.topicKey ?? null))
+      viewFirstTarget
+        ? !vfCh ||
+          vfCh.rev !== viewFirstTarget.rev ||
+          !vfStep ||
+          vfStep.idx !== viewFirstTarget.stepIdx ||
+          (vfStep.topicKey ?? null) !== (viewFirstTarget.topicKey ?? null)
+        : a.kind === "vf" && vfStep
     ) {
       put({
         vf: null,
+        priv: null,
+        warning: null,
         err: "The workflow step changed. Continue the current step to enter your view.",
       });
       return;
@@ -2082,7 +2094,7 @@ export function IqChat({
         if (!canProceed()) return;
         sid = created.id;
       }
-      if (a.kind === "continue") upCh(await cont(a.chain));
+      if (a.kind === "continue") upCh(await cont(vfCh ?? a.chain));
       else if (a.kind === "check") {
         if (topicVerRef.current !== selVer) {
           shouldNav = true;
@@ -2241,8 +2253,10 @@ export function IqChat({
         if (e.chain) upCh(e.chain as V2.ChainReply);
         const er = e.error;
         const chain =
-          (e.chain as V2.ChainReply | undefined) ?? (a.kind === "continue" ? a.chain : vfCh);
-        const decision = { viewFirst, confirmStepIdx, accept, acknowledge };
+          (e.chain as V2.ChainReply | undefined) ??
+          vfCh ??
+          (a.kind === "continue" ? a.chain : null);
+        const decision = { viewFirst, viewFirstTarget, confirmStepIdx, accept, acknowledge };
         if (er === "private_figure_warning" && chain) {
           setInspector(undefined);
           const { matchedCount = 0, scanIncomplete = false } = e;
@@ -2836,7 +2850,12 @@ export function IqChat({
               : undefined
           }
           onRetry={
-            sendBlocked ? undefined : (prompt, meta) => void sendTurn(prompt, meta ?? {}, false)
+            sendBlocked
+              ? undefined
+              : (prompt, meta) => {
+                  sendAttempt.current = null;
+                  void sendTurn(prompt, meta ?? {}, false);
+                }
           }
         />
       )}

@@ -1,6 +1,6 @@
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { QueueTrayProps } from "./workbenchTypes";
 
 const PAUSE_REASONS = new Map([
@@ -19,6 +19,19 @@ function QueueRow({
   item: QueueTrayProps["queue"]["items"][number];
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const row = useRef<HTMLLIElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  const editing = draft !== null && onEdit !== undefined;
+  useLayoutEffect(() => {
+    if (editing) editor.current?.focus();
+    else if (restoreFocus.current) {
+      restoreFocus.current = false;
+      const button = editButton.current;
+      (button && !button.disabled ? button : row.current)?.focus();
+    }
+  }, [editing]);
   const position = String(item.position);
   if (draft !== null && onEdit) {
     const valid = draft.trim() && !draft.includes("\0") && Array.from(draft).length <= 32_000;
@@ -35,6 +48,7 @@ function QueueRow({
           }}
         >
           <textarea
+            ref={editor}
             aria-label={`Edit follow-up ${position}`}
             className="min-w-0 flex-1 rounded-md border border-border-control bg-surface-card px-2 py-1 text-small focus-visible:outline-2 focus-visible:outline-focus"
             disabled={disabled}
@@ -62,17 +76,19 @@ function QueueRow({
     );
   }
   return (
-    <li className="flex items-center justify-between gap-2">
+    <li ref={row} tabIndex={-1} className="flex items-center justify-between gap-2">
       <span className="min-w-0 flex-1 truncate text-small" title={item.body}>
         {item.body}
       </span>
       {onEdit && (
         <Button
+          ref={editButton}
           size="sm"
           color="tertiary"
           isDisabled={disabled}
           aria-label={`Edit follow-up ${position}`}
           onPress={() => {
+            restoreFocus.current = true;
             setDraft(item.body);
           }}
         >
