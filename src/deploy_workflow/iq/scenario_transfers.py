@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from collections.abc import Mapping
@@ -26,10 +27,10 @@ if TYPE_CHECKING:
         LiquiditySchedule,
         ScenarioStores,
         TransferRequest,
-        _Assumptions,
     )
 
 INPUT_FILE = "dated_liquidity_inputs.json"
+_LOG = logging.getLogger(__name__)
 FOLDER = re.compile(r"[\w. -]+")
 _SHA = r"^[0-9a-f]{64}$"
 _MAX_VERSION = 2**63 - 2
@@ -37,6 +38,9 @@ _Text = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min
 _Operation = Annotated[_Text, Field(max_length=128)]
 _Edition = Annotated[int, Field(strict=True, ge=1, le=_MAX_VERSION)]
 _Digest = Annotated[str, StringConstraints(strict=True, pattern=_SHA)]
+_TRANSFER_BY_OPERATION = (
+    "SELECT * FROM scenario_transfers WHERE checkpoint_id = ? AND operation_id = ?"
+)
 
 
 class ScenarioError(Exception):
@@ -133,8 +137,16 @@ def _for_run(revision: DelivRevisionDto, folder: str, issuer: str) -> bool:
 
 
 def writable_snapshot(stores: ScenarioStores, baseline: LiveBaseline) -> dict[str, object] | None:
-    if not stores.writable:
+    if not stores.writable or stores.host_db is None:
         return None
+    try:
+        return _writable_head(stores, baseline)
+    except sqlite3.DatabaseError as error:
+        _log_host_read_failure(error)
+        return None
+
+
+def _writable_head(stores: ScenarioStores, baseline: LiveBaseline) -> dict[str, object] | None:
     row = stores.host.execute(
         """SELECT * FROM deliv_revisions WHERE issuer_id = ? AND run_folder = ?
            ORDER BY version DESC LIMIT 1""",
@@ -152,7 +164,11 @@ def writable_snapshot(stores: ScenarioStores, baseline: LiveBaseline) -> dict[st
 
 def _destination(stores: ScenarioStores, row: sqlite3.Row, revision_id: str) -> DelivRevisionDto:
     revision = entitlements.get_revision(stores.host, revision_id)
-    if revision is None or not _for_run(revision, row["baseline_run_folder"], row["issuer_id"]):
+    if (
+        revision is None
+        or revision.state == "withdrawn"
+        or not _for_run(revision, row["baseline_run_folder"], row["issuer_id"])
+    ):
         raise ScenarioError(404, "not_found")
     if not entitlements.can_write_private(stores.host, revision, stores.actor):
         raise ScenarioError(403, "forbidden")
@@ -163,6 +179,23 @@ def _begin_transfer(
     stores: ScenarioStores, checkpoint: sqlite3.Row, request: TransferRequest
 ) -> sqlite3.Row:
     operation = (checkpoint["id"], request.operation_id)
+    with stores.iq.read() as db:
+        row: sqlite3.Row | None = db.execute(_TRANSFER_BY_OPERATION, operation).fetchone()
+    if row is None:
+        _destination(stores, checkpoint, request.source_snapshot_revision_id)
+        row = _insert_transfer(stores, request, operation)
+    if (
+        row["actor_id"] != stores.actor
+        or row["source_snapshot_revision_id"] != request.source_snapshot_revision_id
+        or row["expected_snapshot_version"] != request.expected_snapshot_version
+    ):
+        raise ScenarioError(409, "operation_conflict")
+    return row
+
+
+def _insert_transfer(
+    stores: ScenarioStores, request: TransferRequest, operation: tuple[str, str]
+) -> sqlite3.Row:
     now = _stamp()
     with stores.iq.write() as db:
         db.execute(
@@ -173,52 +206,116 @@ def _begin_transfer(
                ON CONFLICT(checkpoint_id, operation_id) DO NOTHING""",
             (
                 uuid4().hex,
-                checkpoint["id"],
+                operation[0],
                 stores.actor,
-                request.operation_id,
+                operation[1],
                 request.source_snapshot_revision_id,
                 request.expected_snapshot_version,
                 now,
                 now,
             ),
         )
-        row: sqlite3.Row | None = db.execute(
-            "SELECT * FROM scenario_transfers WHERE checkpoint_id = ? AND operation_id = ?",
-            operation,
-        ).fetchone()
+        row: sqlite3.Row | None = db.execute(_TRANSFER_BY_OPERATION, operation).fetchone()
     if row is None:
         raise RuntimeError("The scenario transfer could not be read back.")
-    if (
-        row["actor_id"] != stores.actor
-        or row["source_snapshot_revision_id"] != request.source_snapshot_revision_id
-        or row["expected_snapshot_version"] != request.expected_snapshot_version
-    ):
-        raise ScenarioError(409, "operation_conflict")
     return row
 
 
-def _readable_destination(
-    stores: ScenarioStores, transfer: sqlite3.Row, revision_id: str
+def _readable_revision(
+    stores: ScenarioStores, checkpoint: sqlite3.Row, revision_id: str
 ) -> DelivRevisionDto | None:
     revision = entitlements.get_revision(stores.host, revision_id)
     if revision is None or revision.state == "withdrawn":
         return None
-    if (
-        revision.supersedes_id != transfer["source_snapshot_revision_id"]
-        or revision.version != transfer["expected_snapshot_version"] + 1
-        or not entitlements.can_read_private(stores.host, revision, stores.actor)
-    ):
+    if not _for_run(
+        revision, checkpoint["baseline_run_folder"], checkpoint["issuer_id"]
+    ) or not entitlements.can_read_private(stores.host, revision, stores.actor):
         return None
     return revision
 
 
-def _confirmed_revision(
-    stores: ScenarioStores, checkpoint: sqlite3.Row, transfer: sqlite3.Row
-) -> DelivRevisionDto | None:
-    if transfer["receipt_json"] is None:
+def _stored_marker(revision: DelivRevisionDto) -> dict[str, Any] | None:
+    state = json.loads(revision.analyst_state_json)
+    marker = state.get("scenarioTransfer") if isinstance(state, dict) else None
+    if not isinstance(marker, dict):
         return None
-    # A committed operation is the exact successor of the source. It remains recoverable
-    # if a different edit advanced the head before this request could record confirmation.
+    baseline = marker.get("baseline")
+    if not isinstance(baseline, dict) or baseline.get("runDigest") != revision.run_digest:
+        return None
+    return marker
+
+
+def _matches_transfer(
+    revision: DelivRevisionDto, checkpoint: sqlite3.Row, transfer: sqlite3.Row
+) -> bool:
+    marker = _stored_marker(revision)
+    if (
+        marker is None
+        or revision.supersedes_id != transfer["source_snapshot_revision_id"]
+        or revision.version != transfer["expected_snapshot_version"] + 1
+    ):
+        return False
+    recorded = transfer["receipt_json"]
+    if recorded is not None and marker == json.loads(recorded):
+        return True
+    # The transfer row ID is allocated before the host transaction and first exposed by its receipt.
+    return bool(
+        transfer["status"] == "checkpoint_only"
+        and marker.get("transferId") == transfer["id"]
+        and marker.get("operationId") == transfer["operation_id"]
+        and marker.get("checkpointId") == checkpoint["id"]
+        and marker.get("checkpointRevision") == checkpoint["revision"]
+        and marker.get("assumptions") == json.loads(checkpoint["assumptions_json"])
+    )
+
+
+def _transfer_payload(
+    row: sqlite3.Row, status: str, revision: DelivRevisionDto | None = None
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "operationId": row["operation_id"],
+        "checkpointId": row["checkpoint_id"],
+        "status": status,
+    }
+    if status in {"checkpoint_only", "transferred"}:
+        payload.update(
+            sourceSnapshotRevisionId=row["source_snapshot_revision_id"],
+            expectedSnapshotVersion=row["expected_snapshot_version"],
+        )
+    if revision is not None:
+        payload.update(
+            committedSnapshotRevisionId=revision.id,
+            committedSnapshotVersion=revision.version,
+            receipt=_stored_marker(revision),
+        )
+    return payload
+
+
+def _record_confirmation(
+    stores: ScenarioStores, transfer: sqlite3.Row, verified: DelivRevisionDto
+) -> dict[str, Any]:
+    receipt = _json(_stored_marker(verified))
+    with stores.iq.write() as db:
+        db.execute(
+            """UPDATE scenario_transfers
+               SET status = 'transferred', committed_snapshot_revision_id = ?,
+                   committed_snapshot_version = ?, receipt_json = ?, updated_at = ?
+               WHERE id = ? AND status = 'checkpoint_only'""",
+            (verified.id, verified.version, receipt, _stamp(), transfer["id"]),
+        )
+    return _transfer_payload(transfer, "transferred", verified)
+
+
+def _log_host_read_failure(error: sqlite3.DatabaseError) -> None:
+    if isinstance(error, sqlite3.ProgrammingError):
+        raise error
+    _LOG.warning("Snapshot store unavailable during scenario read (%s)", type(error).__name__)
+
+
+def _successor_id(
+    stores: ScenarioStores, checkpoint: sqlite3.Row, transfer: sqlite3.Row
+) -> str | None:
+    # Recover the exact successor even if another edit has advanced the head.
     row = stores.host.execute(
         """SELECT id FROM deliv_revisions
            WHERE issuer_id = ? AND run_folder = ? AND version = ?""",
@@ -228,52 +325,33 @@ def _confirmed_revision(
             transfer["expected_snapshot_version"] + 1,
         ),
     ).fetchone()
-    if row is None:
-        return None
-    revision = _readable_destination(stores, transfer, row[0])
-    marker = json.loads(transfer["receipt_json"])
-    return revision if revision is not None and _matches_marker(revision, marker) else None
+    return None if row is None else str(row[0])
 
 
-def _matches_marker(revision: DelivRevisionDto, marker: dict[str, Any]) -> bool:
-    state = json.loads(revision.analyst_state_json)
-    return (
-        isinstance(state, dict)
-        and marker == state.get("scenarioTransfer")
-        and revision.run_digest == marker["baseline"]["runDigest"]
-    )
-
-
-def _transfer_payload(row: sqlite3.Row, revision: DelivRevisionDto | None = None) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "operationId": row["operation_id"],
-        "checkpointId": row["checkpoint_id"],
-        "sourceSnapshotRevisionId": row["source_snapshot_revision_id"],
-        "expectedSnapshotVersion": row["expected_snapshot_version"],
-        "status": "checkpoint_only",
-    }
-    if revision is not None:
-        payload.update(
-            status="transferred",
-            committedSnapshotRevisionId=revision.id,
-            committedSnapshotVersion=revision.version,
-            receipt=json.loads(revision.analyst_state_json)["scenarioTransfer"],
-        )
-    return payload
-
-
-def _record_confirmation(
-    stores: ScenarioStores, transfer: sqlite3.Row, verified: DelivRevisionDto
-) -> dict[str, Any]:
-    with stores.iq.write() as db:
-        db.execute(
-            """UPDATE scenario_transfers
-               SET status = 'transferred', committed_snapshot_revision_id = ?,
-                   committed_snapshot_version = ?, updated_at = ?
-               WHERE id = ? AND status = 'checkpoint_only'""",
-            (verified.id, verified.version, _stamp(), transfer["id"]),
-        )
-    return _transfer_payload(transfer, verified)
+def _inspect_transfer(
+    stores: ScenarioStores, checkpoint: sqlite3.Row, transfer: sqlite3.Row
+) -> tuple[str, DelivRevisionDto | None]:
+    recorded = transfer["status"] == "transferred"
+    inaccessible = "unavailable" if recorded else "unconfirmed"
+    if stores.host_db is None:
+        return inaccessible, None
+    try:
+        if recorded:
+            revision_id = transfer["committed_snapshot_revision_id"]
+        else:
+            source = _readable_revision(stores, checkpoint, transfer["source_snapshot_revision_id"])
+            if source is None:
+                return inaccessible, None
+            revision_id = _successor_id(stores, checkpoint, transfer)
+            if revision_id is None:
+                return "checkpoint_only", None
+        revision = _readable_revision(stores, checkpoint, revision_id)
+    except sqlite3.DatabaseError as error:
+        _log_host_read_failure(error)
+        return inaccessible, None
+    if revision is not None and _matches_transfer(revision, checkpoint, transfer):
+        return "transferred", revision
+    return (inaccessible if recorded or revision is None else "checkpoint_only"), None
 
 
 def reconcile_pending_transfers(
@@ -287,80 +365,103 @@ def reconcile_pending_transfers(
             (checkpoint["id"], stores.actor, operation_id, operation_id),
         ).fetchall()
     result = []
-    if stores.host_db is None and transfers:
-        raise ScenarioError(503, "snapshot_store_unavailable")
     for transfer in transfers:
-        if transfer["status"] == "transferred":
-            revision = _readable_destination(
-                stores, transfer, transfer["committed_snapshot_revision_id"]
-            )
-            if revision is not None:
-                result.append(_transfer_payload(transfer, revision))
-        elif (revision := _confirmed_revision(stores, checkpoint, transfer)) is not None:
+        status, revision = _inspect_transfer(stores, checkpoint, transfer)
+        if revision is not None and transfer["status"] != "transferred":
             result.append(_record_confirmation(stores, transfer, revision))
         else:
-            result.append(_transfer_payload(transfer))
+            result.append(_transfer_payload(transfer, status, revision))
     return result
 
 
 def _transfer_marker(
-    checkpoint: sqlite3.Row, live: LiveBaseline, request: TransferRequest
+    checkpoint: sqlite3.Row,
+    live: LiveBaseline,
+    source: DelivRevisionDto,
+    request: TransferRequest,
+    transfer_id: str,
 ) -> dict[str, Any]:
-    from deploy_workflow.iq.scenario_checkpoints import _Assumptions
-
     previous = _baseline_of(checkpoint)
-    assumptions = json.loads(checkpoint["assumptions_json"])
-    dated = json.loads(checkpoint["dated_liquidity_json"])
-    outputs = json.loads(checkpoint["outputs_json"])
+    comparison = {
+        "datedLiquidity": json.loads(checkpoint["dated_liquidity_json"]),
+        "outputs": json.loads(checkpoint["outputs_json"]),
+        "blocked": None,
+    }
     if live.ref != previous:
-        edits = _Assumptions.model_validate(assumptions)
-        dated, outputs = _rebase(checkpoint, live, request, edits)
+        comparison = _rebase(checkpoint, live, comparison["outputs"])
+    _require_acceptance(previous, live.ref, source, request, comparison)
+    dated = comparison["datedLiquidity"]
     minimum = None if dated is None else dated["datedMinimum"]
-    return {
+    marker = {
+        "transferId": transfer_id,
         "operationId": request.operation_id,
         "checkpointId": checkpoint["id"],
         "checkpointRevision": checkpoint["revision"],
-        "assumptions": assumptions,
+        "assumptions": json.loads(checkpoint["assumptions_json"]),
         "baseline": live.ref.wire(),
         "taxWcMode": checkpoint["tax_wc_mode"],
         "datedMinimum": _receipt_minimum(minimum),
         "datedLiquidity": dated,
-        "outputs": outputs,
+        "outputs": comparison["outputs"],
     }
+    if comparison.get("annualComparisonUnavailable"):
+        marker["annualComparisonUnavailable"] = True
+    return marker
+
+
+def _require_acceptance(
+    previous: _BaselineRef,
+    current: _BaselineRef,
+    source: DelivRevisionDto,
+    request: TransferRequest,
+    comparison: dict[str, Any],
+) -> None:
+    supplied = {"accepted_rebase_edition", "accepted_rebase_digest"} & request.model_fields_set
+    must_accept = bool(supplied) or previous != current or source.run_digest != current.run_digest
+    accepted = (request.accepted_rebase_edition, request.accepted_rebase_digest)
+    if comparison["blocked"] or (must_accept and accepted != (current.edition, current.run_digest)):
+        raise ScenarioError(
+            409,
+            "baseline_changed",
+            checkpointBaseline=previous.wire(),
+            currentBaseline=current.wire(),
+            rebasedComparison=comparison,
+        )
 
 
 def _rebase(
-    checkpoint: sqlite3.Row,
-    live: LiveBaseline,
-    request: TransferRequest,
-    assumptions: _Assumptions,
-) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    from deploy_workflow.iq.scenario_checkpoints import _checkpoint_outputs, _comparison
+    checkpoint: sqlite3.Row, live: LiveBaseline, prior_outputs: dict[str, Any]
+) -> dict[str, Any]:
+    from deploy_workflow.iq.scenario_checkpoints import (
+        _Assumptions,
+        _checkpoint_outputs,
+        _comparison,
+    )
 
-    blocked: str | None
+    assumptions = _Assumptions.model_validate_json(checkpoint["assumptions_json"])
+    blocked = None
     try:
         dated, rows = _comparison(live, assumptions)
     except ScenarioError as error:
         dated, rows = None, []
-        blocked = str(error)
-    else:
-        blocked = None
+        blocked = str(
+            error.payload.get("message", "The admitted dated liquidity inputs are missing.")
+        )
     mode = checkpoint["tax_wc_mode"]
     tax = {"tax_wc": None} if mode == "combined" else {"cash_tax": None, "working_capital": None}
-    outputs = _checkpoint_outputs(mode, tax) | {
-        "datedCashComparison": rows,
-        "annualComparisonUnavailable": "The admitted dated schedule supplies no annual inputs.",
+    # The admitted schedule carries dated inputs only. Old annual values belong to the checkpoint.
+    if any(delta.amount for delta in assumptions.driver_deltas):
+        blocked = "Annual scenario outputs cannot be recalculated against the new baseline."
+    comparison: dict[str, Any] = {
+        "datedLiquidity": dated,
+        "outputs": _checkpoint_outputs(mode, tax) | {"datedCashComparison": rows},
+        "blocked": blocked,
     }
-    accepted = (request.accepted_rebase_edition, request.accepted_rebase_digest)
-    if blocked or accepted != (live.ref.edition, live.ref.run_digest):
-        raise ScenarioError(
-            409,
-            "baseline_changed",
-            checkpointBaseline=_baseline_of(checkpoint).wire(),
-            currentBaseline=live.ref.wire(),
-            rebasedComparison={"datedLiquidity": dated, "outputs": outputs, "blocked": blocked},
-        )
-    return dated, outputs
+    if assumptions.driver_deltas or any(
+        prior_outputs.get(key) is not None for key in (*tax, "annualComparison")
+    ):
+        comparison["annualComparisonUnavailable"] = True
+    return comparison
 
 
 def _receipt_minimum(minimum: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -372,37 +473,22 @@ def _receipt_minimum(minimum: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-def _lock_transfer(
+def _save_snapshot(
     stores: ScenarioStores, checkpoint: sqlite3.Row, request: TransferRequest, transfer: sqlite3.Row
-) -> DelivRevisionDto:
+) -> tuple[DelivRevisionDto, dict[str, Any]]:
     with store.write_transaction(stores.host):
         source = _destination(stores, checkpoint, request.source_snapshot_revision_id)
-        with stores.iq.read() as db:
-            transfer = db.execute(
-                "SELECT * FROM scenario_transfers WHERE id = ?", (transfer["id"],)
-            ).fetchone()
-        # The prior request may have finished after our first reconciliation.
-        recovered = _confirmed_revision(stores, checkpoint, transfer)
-        if recovered is not None:
-            return recovered
         folder = checkpoint["baseline_run_folder"]
         live = resolve_live_baseline(stores.layout, folder)
         stores.check_run(folder, live.issuer_id)
         if not _for_run(source, folder, live.issuer_id):
             raise ScenarioError(404, "not_found")
-        marker = _transfer_marker(checkpoint, live, request)
-        entitlements.current_draft(stores.host, source, request.expected_snapshot_version)
+        marker = _transfer_marker(checkpoint, live, source, request, transfer["id"])
         state = payload_document(source.analyst_state_json, exact=True)
         if state is None:
             raise ScenarioError(409, "invalid_analyst_state")
         state["scenarioTransfer"] = marker
         state_json = exact_json(state).translate(credit_snapshot_html._SCRIPT_ESCAPES)
-        with stores.iq.write() as db:
-            db.execute(
-                """UPDATE scenario_transfers SET receipt_json = ?, updated_at = ?
-                   WHERE id = ? AND status = 'checkpoint_only'""",
-                (_json(marker), _stamp(), transfer["id"]),
-            )
         saved = entitlements.save_draft(
             stores.host,
             source,
@@ -411,7 +497,7 @@ def _lock_transfer(
             run_digest=live.ref.run_digest,
         )
         _require_live_seal(stores.layout, live)
-        return saved
+        return saved, marker
 
 
 def _require_live_seal(layout: Layout, baseline: LiveBaseline) -> None:
@@ -435,23 +521,26 @@ def transfer_checkpoint(
     if not stores.writable:
         raise ScenarioError(405, "read-only retained preview")
     checkpoint = _owned_checkpoint(stores, checkpoint_id)
-    _destination(stores, checkpoint, request.source_snapshot_revision_id)
     transfer = _begin_transfer(stores, checkpoint, request)
-    recovered = reconcile_pending_transfers(stores, checkpoint, operation_id=request.operation_id)
-    if recovered and recovered[0]["status"] == "transferred":
-        return recovered[0]
+    operation_id = request.operation_id
+    (recovered,) = reconcile_pending_transfers(stores, checkpoint, operation_id=operation_id)
+    if recovered["status"] != "checkpoint_only":
+        return recovered
     try:
-        saved = _lock_transfer(stores, checkpoint, request, transfer)
-    except entitlements.VersionConflict as error:
+        saved, marker = _save_snapshot(stores, checkpoint, request, transfer)
+    except (entitlements.VersionConflict, ScenarioError) as error:
+        # A simultaneous retry can commit after our first read, before we acquire the host lock.
+        (recovered,) = reconcile_pending_transfers(stores, checkpoint, operation_id=operation_id)
+        if recovered["status"] != "checkpoint_only":
+            return recovered
+        if isinstance(error, ScenarioError):
+            raise
         raise ScenarioError(409, "version_conflict", manualReconciliationRequired=True) from error
     if saved.id is None:
         raise RuntimeError("The saved Snapshot has no revision ID.")
-    verified = _readable_destination(stores, transfer, saved.id)
-    with stores.iq.read() as db:
-        row = db.execute(
-            "SELECT receipt_json FROM scenario_transfers WHERE id = ?", (transfer["id"],)
-        ).fetchone()
-        marker = json.loads(row[0])
-    if verified is None or not _matches_marker(verified, marker):
+    verified = _readable_revision(stores, checkpoint, saved.id)
+    if verified is None:
+        return _transfer_payload(transfer, "unconfirmed")
+    if _stored_marker(verified) != marker or not _matches_transfer(verified, checkpoint, transfer):
         raise RuntimeError("The saved scenario could not be verified in the Snapshot store.")
     return _record_confirmation(stores, transfer, verified)

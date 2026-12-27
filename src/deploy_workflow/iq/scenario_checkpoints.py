@@ -327,6 +327,12 @@ def _checkpoint_outputs(mode: _TaxMode, outputs: dict[str, Any]) -> dict[str, An
     return result
 
 
+def _request_outputs(request: CheckpointRequest) -> dict[str, Any]:
+    if {"datedCashComparison", "taxWcDisclosure"} & request.outputs.keys():
+        raise ScenarioError(400, "invalid_outputs")
+    return _checkpoint_outputs(request.tax_wc_mode, request.outputs)
+
+
 @dataclass(frozen=True)
 class ScenarioStores:
     iq: ChatStore
@@ -378,7 +384,7 @@ def save_checkpoint(
     if baseline.ref != request.baseline:
         raise ScenarioError(409, "baseline_changed", currentBaseline=baseline.ref.wire())
     dated, rows = _comparison(baseline, request.assumptions)
-    outputs = _checkpoint_outputs(request.tax_wc_mode, request.outputs)
+    outputs = _request_outputs(request)
     packed = (
         _json(request.assumptions.model_dump(mode="json")),
         _json(dated),
@@ -433,9 +439,24 @@ def _replay_checkpoint(
     stores: ScenarioStores, request: CheckpointRequest, row: sqlite3.Row
 ) -> dict[str, Any]:
     stores.check_run(row["baseline_run_folder"], row["issuer_id"])
-    if request.baseline != _baseline_of(row):
+    saved = _checkpoint_payload(stores, row)
+    try:
+        outputs = _request_outputs(request)
+    except ScenarioError as error:
+        raise ScenarioError(409, "operation_conflict") from error
+    saved_outputs = {
+        key: value for key, value in saved["outputs"].items() if key != "datedCashComparison"
+    }
+    if (
+        request.baseline.wire() != saved["baseline"]
+        or request.title != saved["title"]
+        or request.session_id != saved["sessionId"]
+        or request.tax_wc_mode != saved["taxWcMode"]
+        or _json(request.assumptions.model_dump(mode="json")) != row["assumptions_json"]
+        or _json(outputs) != _json(saved_outputs)
+    ):
         raise ScenarioError(409, "operation_conflict")
-    return _checkpoint_payload(stores, row)
+    return saved
 
 
 def _owned_checkpoint(stores: ScenarioStores, checkpoint_id: str) -> sqlite3.Row:

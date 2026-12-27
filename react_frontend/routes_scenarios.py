@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from typing import TYPE_CHECKING, Any
 from urllib.parse import SplitResult, parse_qs
 
@@ -59,19 +59,21 @@ def _stores(
     settings = handler._service.scheduler.settings
     host = routes.host_private_dir or settings.host_private_dir or handler.accounts
     args = (deps.store, actor, handler._layout, allowed)
-    if host is None or not os.path.lexists(host / HOST_PRIVATE_FILE):
-        if transfer:
-            raise http_base.refuse(503, "snapshot_store_unavailable")
-        yield (
-            scenarios.ScenarioStores(*args, host_db=None, writable=False, issuer_names=names),
-            runs,
+    with ExitStack() as connections:
+        db = None
+        if host is not None and os.path.lexists(host / HOST_PRIVATE_FILE):
+            try:
+                _, db = connections.enter_context(
+                    _snapshot_db(handler, routes, read_only=not transfer)
+                )
+            except http_base.Reply as error:
+                if error.status != 503 or error.body != {"error": "snapshot_store_unavailable"}:
+                    raise
+                # _snapshot_db logged the failed open. Checkpoint history can still be read.
+        resources = scenarios.ScenarioStores(
+            *args, host_db=db, writable=not routes.preview, issuer_names=names
         )
-    else:
-        with _snapshot_db(handler, routes, read_only=not transfer) as (_, db):
-            resources = scenarios.ScenarioStores(
-                *args, host_db=db, writable=not routes.preview, issuer_names=names
-            )
-            yield resources, runs
+        yield resources, runs
 
 
 def _query(url: SplitResult, name: str) -> str | None:
