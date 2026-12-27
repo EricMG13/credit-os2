@@ -623,6 +623,17 @@ export function IqChat({
   const [prevNavigationNonce, setPrevNavigationNonce] = useState(navigationNonce);
   const [noteMode, setNoteMode] = useState<Key>(routeMode);
   const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([routeMode]));
+  const askPanelRef = useRef<HTMLDivElement>(null);
+  const returnFocusSession = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (!sessionId || returnFocusSession.current !== sessionId || noteMode !== "ask") return;
+    returnFocusSession.current = undefined;
+    const panel = askPanelRef.current;
+    const question = panel?.querySelector<HTMLElement>(
+      'section[aria-label="Composer"] textarea:enabled',
+    );
+    (question ?? panel)?.focus();
+  }, [noteMode, sessionId]);
   if (!workspace && noteMode === "model") {
     setNoteMode("ask");
     if (!visitedModes.has("ask")) setVisitedModes(new Set([...visitedModes, "ask"]));
@@ -1948,11 +1959,10 @@ export function IqChat({
     navigate(`/iq/s/${encodeURIComponent(boundId)}?mode=note&noteId=${String(note.id)}`);
   }
   function backToSession(boundSessionId: string, targetNoteId: number) {
+    returnFocusSession.current = boundSessionId;
     setSelectedNoteId(targetNoteId);
     selectMode("ask");
-    navigate(
-      `/iq/s/${encodeURIComponent(boundSessionId)}?mode=ask&noteId=${String(targetNoteId)}`,
-    );
+    navigate(`/iq/s/${encodeURIComponent(boundSessionId)}?mode=ask&noteId=${String(targetNoteId)}`);
   }
   const canKeep = noteWritesEnabled && session !== null && (noteId === null || note !== undefined);
   function keepMessage(messageId: number) {
@@ -2708,6 +2718,7 @@ export function IqChat({
       >
         <TabPanel
           id="ask"
+          ref={askPanelRef}
           shouldForceMount={split || visitedModes.has("ask")}
           hidden={!split && noteMode !== "ask"}
           className={({ isInert }) => (isInert ? "hidden" : ASK_PANEL)}
@@ -2723,7 +2734,7 @@ export function IqChat({
                 aria-label="Ask alongside note"
               />
             ) : (
-              <div {...props} />
+              <div {...props} tabIndex={props.tabIndex ?? -1} />
             )
           }
         >

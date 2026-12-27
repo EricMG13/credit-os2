@@ -132,45 +132,52 @@ test("preview Compare explains the hold and does not show a cohort or matrix", a
   expect(compare.queryByText(/cohort median/i)).not.toBeInTheDocument();
 });
 
-test("Enter opens the prefix match before an earlier substring match", async () => {
-  const select = vi.fn<(href: string) => void>();
-  await mount(
-    <CommandPalette
-      open
-      onClose={vi.fn()}
-      onSelect={(item) => {
-        select(item.href);
-      }}
-      items={[
-        {
-          id: "q",
-          label: "Example Q Covenant Watch",
-          group: "Actions",
-          href: "/iq?mode=note&noteId=2",
-          detail: "Draft research note",
-        },
-        {
-          id: "p",
-          label: "Example P Credit Note",
-          group: "Actions",
-          href: "/iq?mode=note&noteId=1",
-        },
-      ]}
-    />,
-  );
-  const input = screen.getByRole("combobox");
-  await flush(() => fireEvent.change(input, { target: { value: "Example P" } }));
-  const first = screen.getByRole("option", { name: /Example P Credit Note/ });
-  expect(screen.getAllByRole("option")).toEqual([
-    first,
-    screen.getByRole("option", { name: /Example Q Covenant Watch/ }),
-  ]);
-  expect(first).toHaveAttribute("aria-selected", "true");
-  await keyPress(input, "Enter");
-  expect(select).toHaveBeenCalledExactlyOnceWith("/iq?mode=note&noteId=1");
-});
+const covenant = {
+  id: "q",
+  label: "Example Q Covenant Watch",
+  group: "Actions",
+  href: "/iq?mode=note&noteId=2",
+} as const;
+const credit = {
+  id: "p",
+  label: "Example P Credit Note",
+  group: "Actions",
+  href: "/iq?mode=note&noteId=1",
+} as const;
+const school = {
+  id: "school",
+  label: "Accredited School",
+  group: "Destinations",
+  href: "/school",
+} as const;
+const scorecard = {
+  id: "scorecard",
+  label: "Credit Scorecard",
+  group: "Coverage",
+  href: "/coverage?view=scorecard",
+} as const;
 
-test("palette tiers preserve group order, equal-rank order, and substring recall", async () => {
+test.each([
+  { query: "Example P", items: [covenant], match: undefined },
+  { query: "Example P", items: [covenant, credit], match: credit },
+  { query: "Cred Sc", items: [school, scorecard], match: scorecard },
+])(
+  "multi-token query $query requires word prefixes ($items.length candidates)",
+  async ({ query, items, match }) => {
+    const select = vi.fn();
+    await mount(<CommandPalette open onClose={vi.fn()} onSelect={select} items={items} />);
+    const input = screen.getByRole("combobox");
+    await flush(() => fireEvent.change(input, { target: { value: query } }));
+    expect(screen.queryAllByRole("option")).toEqual(
+      match ? [screen.getByRole("option", { name: new RegExp(match.label, "u") })] : [],
+    );
+    await keyPress(input, "Enter");
+    if (match) expect(select).toHaveBeenCalledExactlyOnceWith(match);
+    else expect(select).not.toHaveBeenCalled();
+  },
+);
+
+test("palette tiers preserve group order, equal-rank order, and single-token substring recall", async () => {
   await mount(
     <CommandPalette
       open
@@ -183,7 +190,7 @@ test("palette tiers preserve group order, equal-rank order, and substring recall
         { label: "Éxample-deck · Pledge" },
         { label: "Éxample P first" },
         { label: "Éxample P" },
-        { label: "Another group", group: "Destinations" as const, detail: "Éxample, Repay" },
+        { label: "Another group", group: "Destinations" as const, detail: "Éxample, Pledge" },
         { label: "Unrelated watch" },
       ].map((item) => ({ id: item.label, href: "/iq", group: "Actions" as const, ...item }))}
     />,
@@ -200,9 +207,12 @@ test("palette tiers preserve group order, equal-rank order, and substring recall
       /^Watch Éxample P/,
       /^Éxample-deck · Pledge/,
       /^Borrowing terms/,
-      /^NonéxampleX/,
     ].map((name) => screen.getByRole("option", { name })),
   );
+  await flush(() =>
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "éxamplex" } }),
+  );
+  expect(screen.getByRole("option", { name: /^NonéxampleX/ })).toBeVisible();
 });
 
 test("the compact rail gives all four actions tooltips and 40px targets", async () => {

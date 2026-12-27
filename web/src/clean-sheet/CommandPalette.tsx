@@ -88,17 +88,25 @@ function hasWordPrefixes(text: string, tokens: readonly string[]) {
   return tokens.every((token) => words.some((word) => word.startsWith(token)));
 }
 
-function rankMatch(item: PaletteDestination, query: string, tokens: readonly string[]) {
+function rankMatch(
+  item: PaletteDestination,
+  query: string,
+  tokens: readonly string[],
+  wordStartPhrase?: RegExp,
+) {
   const label = item.label.trim().toLowerCase();
   if (!query || label === query) return 0;
-  if (label.startsWith(query)) return 1;
-  if (label.includes(query)) return 2;
-  if (hasWordPrefixes(label, tokens)) return 3;
+  const labelPrefixes = hasWordPrefixes(label, tokens);
+  if (!wordStartPhrase || labelPrefixes) {
+    if (label.startsWith(query)) return 1;
+    if (wordStartPhrase ? wordStartPhrase.test(label) : label.includes(query)) return 2;
+  }
+  if (labelPrefixes) return 3;
 
   const haystack =
     `${label} ${item.group} ${item.detail ?? ""} ${item.keywords ?? ""}`.toLowerCase();
   if (hasWordPrefixes(haystack, tokens)) return 4;
-  return tokens.every((token) => haystack.includes(token)) ? 5 : undefined;
+  return !wordStartPhrase && haystack.includes(query) ? 5 : undefined;
 }
 
 const closeDialog = (
@@ -150,8 +158,18 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     const tokens = normalized.split(/\s+/);
+    const wordStartPhrase =
+      tokens.length > 1
+        ? new RegExp(
+            "(?:^|" +
+              WORD_BOUNDARY.source +
+              ")" +
+              normalized.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"),
+            "u",
+          )
+        : undefined;
     const found = items.flatMap((item) => {
-      const rank = rankMatch(item, normalized, tokens);
+      const rank = rankMatch(item, normalized, tokens, wordStartPhrase);
       return rank === undefined ? [] : [{ item, rank }];
     });
     return PALETTE_GROUPS.flatMap((group) =>

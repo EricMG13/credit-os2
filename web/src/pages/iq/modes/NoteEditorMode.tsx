@@ -143,8 +143,8 @@ function unmatchedLines(lines: readonly string[], otherLines: readonly string[])
 }
 
 function LineDifferences({ text, latest }: { text: string; latest: string }) {
-  const draftLines = text.split("\n");
-  const savedLines = latest.split("\n");
+  const draftLines = text.split(/\r?\n/u);
+  const savedLines = latest.split(/\r?\n/u);
   const unsaved = unmatchedLines(draftLines, savedLines);
   const serverOnly = unmatchedLines(savedLines, draftLines);
   return (
@@ -289,6 +289,7 @@ function NoteEdition({
   const publishLabel = useRef<Note["mnpi_label"] | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const textId = useId();
+  const returnHintId = useId();
   const editable = edition.status === "draft";
   const sessionId = edition.session_id;
   const canReturn = typeof sessionId === "string" && sessionId.length > 0 && onBackToSession;
@@ -317,6 +318,8 @@ function NoteEdition({
     }
   }
   const changed = isDirty || mnpiLabel !== edition.mnpi_label;
+  const dirty = changed || Boolean(recovery);
+  const backBlocked = dirty || pending !== null;
   const hasProseFigures = uncheckedProse || /\p{Decimal_Number}/u.test(text);
   const currentClaims = edition.id === note.id && edition.rev === note.rev ? claims : undefined;
   const hasAnalystOverride = currentClaims?.some((claim) => claim.kind === "Analyst") ?? false;
@@ -462,16 +465,25 @@ function NoteEdition({
             Editing draft
           </span>
           {canReturn && (
-            <Button
-              type="button"
-              size="sm"
-              color="secondary"
-              onPress={() => {
-                onBackToSession(sessionId, edition.id);
-              }}
-            >
-              Back to session
-            </Button>
+            <div className="grid justify-items-end gap-1">
+              <Button
+                type="button"
+                size="sm"
+                color="secondary"
+                isDisabled={backBlocked}
+                aria-describedby={dirty ? returnHintId : undefined}
+                onPress={() => {
+                  onBackToSession(sessionId, edition.id);
+                }}
+              >
+                Back to session
+              </Button>
+              {dirty && (
+                <span id={returnHintId} className="text-caption text-text-secondary">
+                  Save or copy your edits before returning.
+                </span>
+              )}
+            </div>
           )}
         </div>
       )}
