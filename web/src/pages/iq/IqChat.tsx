@@ -227,20 +227,34 @@ function isComparisonLink(
   );
 }
 
+function deniedNoteSources(
+  note: ResearchNote,
+  live: ReadonlyMap<string, TypedResultState>,
+  sticky: ReadonlyMap<string, TypedResultState>,
+): ComparisonRevocation[] {
+  return keptSources(note).flatMap((link) => {
+    const states = [live.get(link.sessionId), sticky.get(link.sessionId)];
+    if (states.some((state) => state?.unscopedWithholding)) {
+      return [comparisonSource(link.sessionId)];
+    }
+    const resultIds = link.resultIds.filter((id) =>
+      states.some((state) => state?.withheldIds.has(id)),
+    );
+    const messageIds = link.messageIds.filter((id) =>
+      states.some((state) => state?.withheldMessageIds.has(id)),
+    );
+    return resultIds.length || messageIds.length
+      ? [{ sessionId: link.sessionId, resultIds, messageIds }]
+      : [];
+  });
+}
+
 function hasDeniedNoteSource(
   note: ResearchNote,
   live: ReadonlyMap<string, TypedResultState>,
   sticky: ReadonlyMap<string, TypedResultState>,
 ) {
-  return keptSources(note).some((link) => {
-    return [live.get(link.sessionId), sticky.get(link.sessionId)].some(
-      (state) =>
-        state &&
-        (state.unscopedWithholding ||
-          link.resultIds.some((id) => state.withheldIds.has(id)) ||
-          link.messageIds.some((id) => state.withheldMessageIds.has(id))),
-    );
-  });
+  return deniedNoteSources(note, live, sticky).length > 0;
 }
 
 function linkedRevocations(
@@ -252,6 +266,7 @@ function linkedRevocations(
 ) {
   const sources = new Set(initialSources);
   const notes = new Set(initialNotes);
+  const expandNotes = new Set(initialSources.length ? [] : initialNotes);
   const comparisonMessages = new Set<string>();
   for (const links of noteLinks.values()) {
     for (const link of links) {
@@ -261,7 +276,7 @@ function linkedRevocations(
   }
   let previousSize: number;
   do {
-    previousSize = sources.size + notes.size;
+    previousSize = sources.size + notes.size + expandNotes.size;
     const currentSources = [...sources];
     for (const [id, links] of noteLinks) {
       if (
@@ -278,20 +293,27 @@ function linkedRevocations(
       }
     }
     for (const id of notes) {
+      const expand = expandNotes.has(id);
       const prior = revisions.get(id);
-      if (prior !== undefined) notes.add(prior);
-      for (const [successor, predecessor] of revisions) {
-        if (predecessor === id) notes.add(successor);
+      if (prior !== undefined) {
+        notes.add(prior);
+        if (expand) expandNotes.add(prior);
       }
+      for (const [successor, predecessor] of revisions) {
+        if (predecessor !== id) continue;
+        notes.add(successor);
+        if (expand) expandNotes.add(successor);
+      }
+      if (!expand) continue;
       for (const link of noteLinks.get(id) ?? []) {
         if (
           link.resultIds.length ||
-          link.messageIds.some((id) => comparisonMessages.has(`${link.sessionId}:${String(id)}`))
+          link.messageIds.some((mid) => comparisonMessages.has(`${link.sessionId}:${String(mid)}`))
         )
           sources.add(link);
       }
     }
-  } while (previousSize !== sources.size + notes.size);
+  } while (previousSize !== sources.size + notes.size + expandNotes.size);
   return { sources, notes };
 }
 
@@ -1236,11 +1258,11 @@ export function IqChat({
     comparisonResults?.at(-1);
   const comparisonUnavailable =
     comparisonSessionId !== undefined &&
+    !comparisonCandidate &&
     (unavailableComparisons.has(comparisonSessionId) ||
-      (!comparisonCandidate &&
-        (sessionResults.unscopedWithholding ||
-          sessionResults.withheldIds.size > 0 ||
-          sessionResults.withheldMessageIds.size > 0)));
+      sessionResults.unscopedWithholding ||
+      sessionResults.withheldIds.size > 0 ||
+      sessionResults.withheldMessageIds.size > 0);
   const activeComparison = comparisonUnavailable ? undefined : comparisonCandidate;
   const comparisonList = useResource(
     useCallback(
@@ -1480,13 +1502,7 @@ export function IqChat({
         const epoch = revocationEpoch.current;
         const knownIds = new Set(listedNoteIds.current);
         const displayed = displayedNote.current;
-        if (
-          displayed &&
-          (displayed.status === "published" ||
-            keptSources(displayed).some((link) =>
-              isComparisonLink(link, resultsRef.current, comparisonIndex.current),
-            ))
-        ) {
+        if (displayed && (displayed.status === "published" || keptSources(displayed).length > 0)) {
           knownIds.add(displayed.id);
         }
         const request = { epoch, knownIds };
@@ -1754,9 +1770,10 @@ export function IqChat({
       return;
     }
     const { value } = reply;
-    if (hasDeniedNoteSource(value, resultsRef.current, deniedComparisons.current)) {
+    const deniedSources = deniedNoteSources(value, resultsRef.current, deniedComparisons.current);
+    if (deniedSources.length) {
       noteSources.current.set(reply.id, keptSources(value));
-      invalidateRevocation({ noteIds: [reply.id], sticky: true });
+      invalidateRevocation({ sources: deniedSources, noteIds: [reply.id], sticky: true });
       return;
     }
     if (reply.epoch !== revocationEpoch.current) {
