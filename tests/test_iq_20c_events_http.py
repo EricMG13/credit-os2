@@ -1,0 +1,343 @@
+"""Live and saved IQ results through the real SQLite store and HTTP routes."""
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
+import pytest
+from test_iq_20a_readiness import _attach, _update_run
+from test_iq_chat_v2_http import NOW, P, _j, _new, _poll, _receipts
+
+from deploy_workflow.iq import chat, chat_store, typed_results, workbench_schema
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
+from proof import iq_scripted_runtime as scripted
+from proof import iq_seed
+
+pytest_plugins = ["test_iq_chat_v2_http"]
+A, B, C, D, E, F, OTHER = (f"id:iss-{key}" for key in ("a", "b", "c", "d", "e", "f", "other"))
+SKILLS = ["earnings-quality", "liquidity"]
+ANSWER = "4.35x, 4.5x, 5.1x"
+DECISION = {"direction": "Review the downside."}
+
+
+@pytest.fixture
+def service(v2_service, monkeypatch):
+    case = v2_service(False)
+    names = ("Ash", "Birch", "Cedar", "Dogwood Tiles", "Elm", "Fir", "Other")
+    seed = tuple(
+        iq_seed._Run(f"{letter}1", "ISS-OTHER" if letter == "O" else f"ISS-{letter}", name)
+        for letter, name in zip("ABCDEFO", names, strict=True)
+    )
+    monkeypatch.setitem(iq_seed._SCENARIOS, "20c", seed)
+    iq_seed.publish(case.layout, "20c")
+    answer = [scripted.Delta(ANSWER), scripted.Charge("result", 10**11), scripted.Idle()]
+    return case.serve(iq_client_factory=scripted.factory(lambda _: scripted.Script(answer)))
+
+
+def _path(case):
+    return f"/sessions/{_new(case)[0]}"
+
+
+def _start(case, path, topics, skills=SKILLS):
+    req = {"skills": skills, "topics": topics, "mode": "auto"} | _receipts(case, path, *topics)
+    return _j(case, f"POST {path}/chains", req, 201)
+
+
+def _continue(case, path, chain, *, body=None, status=200):
+    return _j(
+        case,
+        f"POST {path}/chains/{chain['id']}/continue",
+        {"rev": chain["rev"]} | (body or {}),
+        status,
+    )
+
+
+def _finish(case, path, chain, count):
+    for _ in range(count):
+        sent = _continue(case, path, chain, body={"viewFirst": DECISION})
+        assert sent["status"] == "running"
+        chain_id = chain["id"]
+        _poll(case, path, (sent["stepIdx"] + 1) * 2)
+        chain = next(ch for ch in _j(case, f"GET {path}/chains")["chains"] if ch["id"] == chain_id)
+    return chain
+
+
+def _results(case, path):
+    detail = _j(case, f"GET {path}")
+    rows = [message["typedResult"] for message in detail["messages"] if "typedResult" in message]
+    return rows + detail.get("pendingResults", [])
+
+
+def _joint(case, path, chain):
+    rows = _results(case, path)
+    with chat_store.ChatStore(case.folder).write() as db:
+        return typed_results.record_pending_joint_dependency(
+            db, path.split("/")[-1], chain["id"], [row["resultId"] for row in rows[3:]], now=NOW
+        )
+
+
+def _notices(case, path, after):
+    batch = _j(case, f"GET {path}/events?after={after}")
+    return [
+        (event["seq"], json.loads(event["body"]))
+        for event in batch["events"]
+        if event["kind"] == "typed_result"
+    ]
+
+
+def test_shared_run_drift_commits_before_refusal_and_recovers_only_b(service):
+    case = service
+    digest = "b" * 64
+    _update_run(case, "B1", digest, terms_version="DOC-X1")
+    main, shared, outside = (_path(case) for _ in range(3))
+    chain = _finish(case, main, _start(case, main, [A, B, C]), 6)
+    original = _results(case, main)
+    assert [row["sourcePins"][0]["issuerKey"] for row in original] == [A, B, C, A, B, C]
+    assert all(len(row["sourcePins"]) == 1 for row in original)
+    joint = _joint(case, main, chain)
+    pending = _results(case, main)[-1]
+    assert (pending["resultId"], pending["messageId"], pending["stepId"]) == (joint, None, "W-J")
+    assert _notices(case, main, 0)[-1][1] == pending
+    _finish(case, shared, _start(case, shared, [B]), 1)
+    _finish(case, outside, _start(case, outside, [OTHER]), 1)
+    cursor = _j(case, f"GET {main}")["lastSeq"]
+    affected = {original[1]["resultId"], original[4]["resultId"], joint}
+    sid = main.split("/")[-1]
+    for version, terms in ((2, "DOC-X2"), (3, "DOC-X3")):
+        _update_run(case, "B1", digest, terms_version=terms)
+        assert _continue(case, main, chain, status=409)["error"] == "readiness_stale"
+        notices = _notices(case, main, cursor)
+        assert {row["resultId"] for _, row in notices} == affected
+        assert len(notices) == 3
+        assert all(
+            row["resultVersion"] == version
+            and row["requiresFreshDecision"]
+            and row["reviewState"] == "needs_review"
+            for _, row in notices
+        )
+        assert _results(case, shared)[0]["resultVersion"] == version
+        assert _results(case, outside)[0]["reviewState"] == "current"
+        cursor = notices[-1][0]
+        assert _continue(case, main, chain, status=409)["error"] == "readiness_stale"
+        assert _notices(case, main, cursor) == []
+    assert {
+        row["resultId"] for row in _results(case, main) if row["reviewState"] == "needs_review"
+    } == affected
+    recovery = _start(case, main, [B])
+    store = chat_store.ChatStore(case.folder)
+    with store.read() as db:
+        fp = db.execute(
+            "SELECT DISTINCT observed_version FROM result_source_edges "
+            "WHERE depends_on_key = ? AND review_state = 'needs_review'",
+            ("run:id:iss-b:B1",),
+        ).fetchone()[0]
+        key = f"fresh_decision:{sid}:{B}:{fp}"
+        assert len(fp) == 64
+        assert db.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone() is None
+    _j(
+        case,
+        f"POST {main}/view-first",
+        {"chainId": recovery["id"], "point": "direction", "text": "Previous view."},
+        201,
+    )
+    refused = _continue(case, main, recovery, status=409)
+    assert refused["error"] == "view_first_required"
+    assert refused["message"] == "Fresh human decision required after source change."
+    assert len(_j(case, f"GET {main}")["messages"]) == 12
+    sent = _continue(case, main, recovery, body={"viewFirst": DECISION})
+    assert sent["stepIdx"] == 0 and sent["chain"]["steps"][0]["topicKey"] == B
+    _poll(case, main, 14)
+    with store.read() as db:
+        assert db.execute("SELECT 1 FROM meta WHERE key = ?", (key,)).fetchone() is not None
+    remaining = {row["resultId"]: row for row in _results(case, main)}
+    assert all(not remaining[rid]["requiresFreshDecision"] for rid in affected)
+    assert all(
+        remaining[row["resultId"]] == row for row in original if row["resultId"] not in affected
+    )
+    assert chain in _j(case, f"GET {main}/chains")["chains"]
+
+
+def test_session_file_drift_does_not_reach_another_session(service):
+    case = service
+    left, right = (_path(case) for _ in range(2))
+    chain = _finish(case, left, _start(case, left, [B]), 2)
+    _finish(case, right, _start(case, right, [B]), 2)
+    baseline = _results(case, right)
+    _attach(case, left.split("/")[-1], _j(case, f"GET {left}")["rev"], "public")
+    assert _continue(case, left, chain, status=409)["error"] == "readiness_stale"
+    assert [row["reviewState"] for row in _results(case, left)] == ["needs_review"] * 2
+    assert _results(case, right) == baseline
+
+
+def test_parent_only_source_reaches_second_step_and_pending_joint(service):
+    case = service
+    path = _path(case)
+    chain = _finish(case, path, _start(case, path, [A, B, C]), 6)
+    b1, b2 = (row["resultId"] for row in _results(case, path)[1:5:3])
+    joint = _joint(case, path, chain)
+    with chat_store.ChatStore(case.folder).write() as db:
+        db.execute(
+            "UPDATE result_source_edges SET depends_on_kind = 'document', depends_on_key = ? "
+            "WHERE result_id = ? AND depends_on_kind = 'run'",
+            ("document:SRC-B1-ONLY", b1),
+        )
+        report = typed_results.propagate_source_change(
+            db,
+            source_kind="document",
+            source_key="document:SRC-B1-ONLY",
+            new_version="revised",
+            now=NOW,
+        )
+        assert set(report.advanced_results) == {b1, b2, joint}
+        with pytest.raises(typed_results.StaleInputError):
+            typed_results.assert_inputs_current(db, [b2])
+    assert {
+        row["resultId"] for row in _results(case, path) if row["reviewState"] == "needs_review"
+    } == {b1, b2, joint}
+
+
+def _revoke_during_poll(case, path, events_url, tmp_path, monkeypatch):
+    waiting = Event()
+    original_wait = chat.Waiters.wait
+    with monkeypatch.context() as patches, ThreadPoolExecutor(max_workers=1) as worker:
+
+        def wait(waiters, session, seen, seconds):
+            waiting.set()
+            return original_wait(waiters, session, seen, seconds)
+
+        patches.setattr(chat.Waiters, "wait", wait)
+        future = worker.submit(_j, case, f"{events_url}&wait=5")
+        assert waiting.wait(4)
+        authority = tmp_path / "authority.json"
+        authority.write_text(
+            json.dumps(
+                {
+                    "authority_revision": "test",
+                    "restore_generation": 0,
+                    "dated_at": "2020-01-01T00:00:00Z",
+                    "revoked_grants": [
+                        {"actor_id": case.sessions[who][0].id, "issuer_id": "ISS-D"}
+                        for who in ("admin", "admin2")
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv(AUTHORITY_ENV, str(authority))
+        deps = case.server.RequestHandlerClass._routes.iq_chat
+        deps.waiters.bump(path.split("/")[-1])
+        return future.result(timeout=5)
+
+
+def test_revocation_erases_whole_result_on_immediate_waited_and_saved_reads(
+    service,
+    tmp_path,
+    monkeypatch,
+):
+    case = service
+    path, manual = (_path(case) for _ in range(2))
+    sid = path.split("/")[-1]
+    chain = _finish(case, path, _start(case, path, [D], ["set-up-issuer", "frame-question"]), 1)
+    assistant = _results(case, path)[0]["messageId"]
+    store = chat_store.ChatStore(case.folder)
+    with store.write() as db:
+        rid = typed_results.record_result(
+            db,
+            typed_results.ResultInput(
+                sid,
+                "comparison",
+                {"cohort": [A, B, C, D, E, F], "ratios": ANSWER},
+                [{"issuerKey": key} for key in (A, B, C, D, E, F)],
+                assistant,
+                chain["id"],
+            ),
+            edges=[],
+            now=NOW,
+        )
+        workbench_schema.set_title(db, sid, "Dogwood Tiles review", source="auto", now=NOW)
+    _j(case, f"PATCH {manual}", {"title": "My own title"})
+    before = _j(case, f"GET {path}")
+    assert before["titleSource"] == "auto" and "Dogwood" in json.dumps(before)
+    cursor = before["lastSeq"]
+    events_url = f"GET {path}/events?after={cursor}"
+    waited = _revoke_during_poll(case, path, events_url, tmp_path, monkeypatch)
+    for batch in (waited, _j(case, events_url), _j(case, f"{events_url}&wait=5")):
+        assert batch["refreshRequired"] and rid in batch["withheldResultIds"]
+        assert (batch["events"], batch["lastSeq"]) == ([], cursor)
+    history = _j(case, f"GET {path}/events?after=0")
+    deltas = [ev["body"] for ev in history["events"] if ev["kind"] == "delta"]
+    assert deltas and all(body == "" for body in deltas)
+    entries = {item["id"]: item for item in _j(case, "GET /sessions")["sessions"]}
+    assert entries[sid]["title"] == entries[sid]["preview"] == "Unavailable"
+    assert entries[manual.split("/")[-1]]["title"] == "My own title"
+    with store.write() as db:
+        _, safe = chat.add_turn(
+            db,
+            chat.session(db, sid),
+            text="Later safe message",
+            pins=(),
+            raise_private=False,
+            now=NOW,
+        )
+        db.execute("UPDATE messages SET state = 'complete' WHERE id = ?", (safe.id,))
+    entries = {item["id"]: item for item in _j(case, "GET /sessions")["sessions"]}
+    assert (entries[sid]["title"], entries[sid]["preview"]) == ("Unavailable", "Later safe message")
+    detail = _j(case, f"GET {path}")
+    conflict = _j(case, f"POST {path}/messages", {"rev": 1, "text": "Safe"}, 409)
+    audit = _j(case, f"POST {path}/read", {"reason": "Audit"}, who="admin2")
+    assert conflict["error"] == "revision_conflict"
+    for view in (detail, audit, conflict["current"]):
+        assert view["title"] == "Unavailable"
+        assert [msg["body"] for msg in view["messages"][:2]] == ["Unavailable"] * 2
+        assert all(
+            not msg["pins"] and not msg["cites"] and msg["skillTopicId"] is None
+            for msg in view["messages"][:2]
+        )
+        assert view["messages"][1]["typedResult"]["available"] is False
+    chains = _j(case, f"GET {path}/chains")
+    current = _continue(case, path, chain, status=409)
+    stale = _continue(case, path, chain | {"rev": 1}, status=409)
+    assert chains == {"chains": []}
+    assert current["error"] == stale["error"] == "issuer_access_revoked"
+    payload = json.dumps(
+        [detail, history, entries, conflict, audit, chains, current, stale]
+    ).lower()
+    for forbidden in ("Dogwood", "ISS-D", "4.35x", "4.5x", "5.1x"):
+        assert forbidden.lower() not in payload
+    _j(case, f"PATCH {path}", {"title": "Committee review"})
+    manual_title = _j(case, f"GET {path}")
+    assert (manual_title["title"], manual_title["titleSource"]) == ("Committee review", "user")
+
+
+def test_typed_results_share_live_and_saved_projection(v2_service):
+    case = v2_service()
+    sid, _ = _new(case)
+    path = f"/sessions/{sid}"
+    with chat_store.ChatStore(case.folder).write() as db:
+        _, answer = chat.add_turn(
+            db,
+            chat.session(db, sid),
+            text="Review this issuer",
+            pins=(),
+            raise_private=False,
+            now=NOW,
+        )
+        cursor = chat.last_seq(db, sid)
+        rid = typed_results.record_result(
+            db,
+            typed_results.ResultInput(
+                sid, "analysis", {"value": "4.35x"}, [{"issuerKey": P}], message_id=answer.id
+            ),
+            edges=[],
+            now=NOW,
+        )
+    detail = _j(case, f"GET {path}")
+    assert "typedResult" not in detail["messages"][0]
+    assert "pendingResults" not in detail
+    saved = detail["messages"][1]["typedResult"]
+    assert (saved["resultId"], saved["payload"]) == (rid, {"value": "4.35x"})
+    for after, replayed in ((0, True), (cursor, False)):
+        events = _j(case, f"GET {path}/events?after={after}")["events"]
+        event = next(event for event in events if event["kind"] == "typed_result")
+        assert event["replayed"] is replayed
+        assert json.loads(event["body"]) == saved
