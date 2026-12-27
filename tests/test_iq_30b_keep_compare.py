@@ -1,0 +1,330 @@
+"""Frozen 30B examples for structured keeps and immutable claim bindings."""
+
+import json
+from contextlib import closing
+from dataclasses import asdict, replace
+from functools import partial
+
+import pytest
+import test_iq_chat_http_wiring
+from test_iq_10d_http_and_10c_return import _answer, _enable, _grant
+from test_iq_20c_events_http import _continue, _set_authority
+from test_iq_30a_cohort_compare import FX6_FORBIDDEN_TOKENS, MEMBERS, UNAVAILABLE, _body, _cohort
+from test_iq_30a_k14_cohort_step import ORDER, _deps, _order, _parent_requests, _started
+from test_iq_chat_v2_http import _j, _poll
+
+from deploy_workflow.iq import chat, typed_results
+from deploy_workflow.storage_core.host_private import open_host_private
+from proof import iq_seed
+
+pytest_plugins = ["test_iq_10b_e2e_controls", "test_iq_20c_events_http"]
+
+
+@pytest.fixture
+def compare_wave(wave, monkeypatch):
+    runs = tuple(iq_seed._Run(f"{letter}1", f"ISS-{letter}", letter) for letter in "ABCDEF")
+    monkeypatch.setitem(iq_seed._SCENARIOS, "30b-keep", runs)
+    wave.start("30b-keep")
+    _enable(wave)
+    return wave
+
+
+def _direct(wave, sid):
+    created = wave.post(f"/sessions/{sid}/compare", _body(), status=201)
+    return created, {
+        "source_session_id": sid,
+        "source_result_id": created["resultId"],
+        "source_result_version": 1,
+        "operation_id": "keep:" + created["resultId"],
+    }
+
+
+def _kept(wave, req):
+    receipt = wave.post("/notes/keep", req, status=201)
+    note = receipt["note"]
+    assert wave.call("GET", f"/iq/notes/{note['id']}") == note
+    [entry] = note["entries"]
+    return receipt, entry["typed_result"]
+
+
+def _assert_binding(saved, matrix, rid):
+    assert saved["claimBinding"] == {
+        "resultId": rid,
+        "resultVersion": 1,
+        "kind": "comparison",
+        "stepId": None,
+        "variant": "direct",
+        "order": "neutral",
+        "cohortMembers": sorted(MEMBERS),
+        "basis": matrix["basis"],
+        "subjectIncluded": matrix["subjectIncluded"],
+        "peersOnly": matrix["peersOnly"],
+        "rowCount": 6,
+        "sourcePins": saved["sourcePins"],
+        "claims": [
+            {
+                key: row[key]
+                for key in (
+                    "issuerId",
+                    "issuerName",
+                    "value",
+                    "display",
+                    "eligible",
+                    "exclusionReason",
+                    "flag",
+                    "sourceRef",
+                )
+            }
+            for row in matrix["rows"]
+        ],
+    }
+
+
+def test_direct_claim_binding_and_replay_after_version_drift(compare_wave):
+    wave = compare_wave
+    sid = wave.session()
+    created, req = _direct(wave, sid)
+    rid = created["resultId"]
+    path = f"/iq/sessions/{sid}/results"
+    result = wave.call("GET", f"{path}/{rid}")
+    assert result["messageId"] is None and result["reviewReason"] is None
+    assert result["variant"] == "direct"
+    assert result["payload"] == result["comparison"] == result["matrix"] == created["comparison"]
+    assert wave.call("GET", path) == {"results": [result]}
+    assert wave.call("GET", f"{path}/{rid}/export") == result
+    receipt, saved = _kept(wave, req | {"source_message_id": None})
+    assert (saved["resultId"], saved["resultVersion"], saved["variant"]) == (rid, 1, "direct")
+    matrix = saved["structured"]
+    assert matrix == created["comparison"]
+    assert [row["issuerName"] for row in matrix["rows"]] == list("ABCDEF")
+    included, peers = matrix["subjectIncluded"], matrix["peersOnly"]
+    assert (included["median"], included["includedCount"]) == ("4.35", 4)
+    assert (peers["median"], peers["includedCount"]) == ("4.5", 3)
+    assert matrix["rows"][4]["display"] == "Not recorded"
+    assert matrix["rows"][5]["display"] == "3.6x"
+    assert matrix["rows"][5]["flag"] == "Definition mismatch"
+    assert saved["sourcePins"] == result["sourcePins"]
+    _assert_binding(saved, matrix, rid)
+    assert not any(token in json.dumps(saved) for token in FX6_FORBIDDEN_TOKENS)
+    with wave.deps.store.write() as db:
+        db.execute("UPDATE typed_results SET result_version=2 WHERE id=?", (rid,))
+    assert wave.post("/notes/keep", req) == receipt | {"replayed": True}
+    _reject_keep(wave, req | {"operation_id": "stale"})
+    assert wave.post("/notes/keep", req | {"text": "different request"}, status=409) == {
+        "error": "operation_conflict"
+    }
+    wave.grants("ISS-D")
+    assert wave.post("/notes/keep", req, status=404) == {"error": "not_found"}
+    assert wave.rows("SELECT COUNT(*) FROM note_entries") == [(1,)]
+    assert wave.rows("SELECT COUNT(*) FROM research_notes") == [(1,)]
+
+
+def _record(
+    wave,
+    source,
+    payload,
+    *,
+    result_type: tuple[typed_results.ResultKind, str | None] = ("comparison", None),
+    members=MEMBERS,
+):
+    kind, step = result_type
+    with wave.deps.store.write() as db:
+        result = typed_results.ResultInput(
+            source["source_session_id"],
+            kind,
+            payload,
+            [{"issuerKey": key} for key in members],
+            message_id=source.get("source_message_id"),
+            step_id=step,
+        )
+        return typed_results.record_result(db, result, edges=(), now=wave.deps.clock())
+
+
+def _reject_keep(wave, req):
+    assert wave.post("/notes/keep", req, status=400) == {"error": "invalid_request"}
+
+
+def test_message_result_mismatch_and_pending_leave_no_note(compare_wave):
+    wave = compare_wave
+    source = _answer(wave)
+    _, req = _direct(wave, source["source_session_id"])
+    _reject_keep(wave, req | source)
+    pending = _record(wave, source, {"state": "pending"}, result_type=("comparison", "W-J"))
+    path = f"/iq/sessions/{source['source_session_id']}/results"
+    detail = wave.call("GET", f"{path}/{pending}")
+    assert detail["variant"] == "pending"
+    assert detail["payload"] == detail["comparison"] == {"state": "pending"}
+    assert detail["matrix"] is None
+    assert wave.call("GET", f"{path}/{pending}/export", status=404) == UNAVAILABLE
+    _reject_keep(wave, source | {"operation_id": "pending-transcript"})
+    _reject_keep(wave, req | source | {"source_result_id": pending})
+    assert wave.rows("SELECT COUNT(*) FROM research_notes") == [(0,)]
+    assert wave.rows("SELECT COUNT(*) FROM note_entries") == [(0,)]
+
+
+def test_private_keep_checks_every_member_and_target_scope(compare_wave):
+    wave = compare_wave
+    sid = wave.session()
+    with wave.deps.store.write() as db:
+        chat.raise_label(db, sid, now=wave.deps.clock())
+    for key in MEMBERS[:-1]:
+        _grant(wave, key.removeprefix("id:"))
+    _, req = _direct(wave, sid)
+    assert wave.post("/notes/keep", req, status=404) == {"error": "not_found"}
+    _grant(wave, MEMBERS[-1].removeprefix("id:"))
+    draft = wave.post(
+        "/notes",
+        {"title": "Issuer A only", "issuer_id": "iss-a", "text": "Scope", "mnpi_label": "private"},
+        status=201,
+    )
+    assert wave.post(
+        f"/notes/{draft['id']}/keep", req | {"expected_rev": draft["rev"]}, status=422
+    ) == {"error": "audience_restriction"}
+    receipt, saved = _kept(wave, req)
+    assert saved["resultId"] == req["source_result_id"]
+    assert receipt["note"]["entries"][0]["source_label"] == "private"
+    assert wave.rows("SELECT COUNT(*) FROM note_entry_results") == [(1,)]
+
+
+def test_comparison_keep_refuses_desk_fields_and_preserves_verbatim_exclusions(compare_wave):
+    wave = compare_wave
+    sid = wave.session()
+    body = _body()
+    row = next(item for item in body["observations"] if item["issuer_id"] == MEMBERS[1])
+    row.update(period="LTM 2026-06-30", instrument_scope="second_lien_loan")
+    created = wave.post(f"/sessions/{sid}/compare", body, status=201)
+    rid = created["resultId"]
+    req = {"source_session_id": sid, "source_result_id": rid, "operation_id": "verbatim"}
+    _, saved = _kept(wave, req)
+    reason = "period mismatch, instrument scope mismatch"
+    assert saved["structured"]["rows"][1]["exclusionReason"] == reason
+    assert saved["claimBinding"]["claims"][1]["exclusionReason"] == reason
+    with wave.deps.store.write() as db:
+        db.execute(
+            "UPDATE typed_results SET payload_json=json_set(payload_json, '$.hostRank', 1) "
+            "WHERE id=?",
+            (rid,),
+        )
+    _reject_keep(wave, req | {"operation_id": "contaminated"})
+    assert wave.rows("SELECT COUNT(*) FROM note_entry_results") == [(1,)]
+
+
+@pytest.fixture
+def joint_service(request, tmp_path, monkeypatch):
+    host = tmp_path / "host"
+    host.mkdir(mode=0o700)
+    monkeypatch.setattr(
+        test_iq_chat_http_wiring,
+        "make_server",
+        partial(test_iq_chat_http_wiring.make_server, host_private_dir=host),
+    )
+    service = request.getfixturevalue("service")
+    _set_authority(service, tmp_path, monkeypatch)
+    with closing(open_host_private(host, shared_root=service.layout.root)) as db, db:
+        db.execute("INSERT INTO adm_settings VALUES ('iq_note_writes_enabled', 'true', NULL, '')")
+    return service
+
+
+def _supply_observations(service, parents):
+    target, rows = _cohort(MEMBERS)
+    target = replace(
+        target,
+        expected_instruments={key: target.expected_instruments[key] for key in MEMBERS[:3]},
+    )
+    values = [
+        (json.dumps({"target": asdict(target), "observation": asdict(row)}), parent["resultId"])
+        for row, parent in zip(rows[:3], parents, strict=True)
+    ]
+    with _deps(service).store.write() as db:
+        db.executemany(
+            "UPDATE typed_results SET payload_json=json_set("
+            "payload_json, '$.verifiedCohortObservation', json(?)) WHERE id=?",
+            values,
+        )
+
+
+def _finish_joint(service, *, numerical):
+    session, chain = _started(service)
+    path = f"{session}/results"
+    assert _j(service, f"GET {path}") == {"results": []}
+    parents = _parent_requests(service, session)
+    if numerical:
+        _supply_observations(service, parents)
+    entry_id = _order(service, session, chain)
+    sent = _continue(service, session, chain)
+    _poll(service, session, 14)
+    [result] = _j(service, f"GET {path}")["results"]
+    assert (result["variant"], result["stepId"], result["messageId"]) == (
+        "joint",
+        "W-J",
+        sent["messageId"],
+    )
+    assert result["payload"]["orderOfNames"] == {"entryId": entry_id, "text": ORDER}
+    assert [
+        {"resultId": parent["resultId"], "resultVersion": parent["resultVersion"]}
+        for parent in result["payload"]["parentResults"]
+    ] == parents
+    return session, result
+
+
+@pytest.mark.parametrize("numerical", [False, True])
+def test_completed_joint_round_trips_explicit_and_transcript_keep(
+    joint_service, tmp_path, monkeypatch, numerical
+):
+    service = joint_service
+    session, result = _finish_joint(service, numerical=numerical)
+    rid, mid = result["resultId"], result["messageId"]
+    path = f"{session}/results/{rid}"
+    assert _j(service, f"GET {path}") == _j(service, f"GET {path}/export") == result
+    matrix, payload = result["matrix"], result["payload"]
+    assert result["comparison"] == payload
+    assert payload["cohortMembers"] == list(MEMBERS[:3])
+    assert payload["comparison"] == matrix
+    if numerical:
+        assert matrix["cohortMembers"] == list(MEMBERS[:3])
+        assert matrix["subjectIncluded"]["median"] == "4.2"
+        assert matrix["peersOnly"]["includedCount"] == 2
+    else:
+        assert matrix is None
+    transcript = {
+        "operation_id": "wj-transcript",
+        "source_session_id": session.rsplit("/", 1)[-1],
+        "source_message_id": mid,
+    }
+    explicit = transcript | {
+        "operation_id": "wj-explicit",
+        "source_result_id": rid,
+        "source_result_version": result["resultVersion"],
+    }
+    bad = explicit | {"source_message_id": mid - 2}
+    assert _j(service, "POST /notes/keep", bad, 400) == {"error": "invalid_request"}
+    with _deps(service).store.read() as db:
+        assert db.execute("SELECT COUNT(*) FROM research_notes").fetchone()[0] == 0
+    paths = []
+    for req in (transcript, explicit):
+        kept = _j(service, "POST /notes/keep", req, 201)["note"]
+        note_path = f"/notes/{kept['id']}"
+        paths.append(note_path)
+        assert _j(service, f"GET {note_path}") == kept
+        [entry] = kept["entries"]
+        saved = entry["typed_result"]
+        assert saved["structured"] == payload
+        assert saved["sourcePins"] == result["sourcePins"]
+        assert (saved["resultId"], saved["resultVersion"], saved["variant"]) == (
+            rid,
+            result["resultVersion"],
+            "joint",
+        )
+        binding = saved["claimBinding"]
+        assert binding["order"] == "neutral"
+        assert binding["parentResults"] == payload["parentResults"]
+        assert binding["orderOfNames"] == payload["orderOfNames"]
+        assert binding["cohortMembers"] == payload["cohortMembers"]
+        assert binding["rowCount"] == (3 if numerical else 0)
+        if not numerical:
+            assert binding["basis"] is binding["subjectIncluded"] is binding["peersOnly"] is None
+            assert binding["claims"] == []
+    _set_authority(service, tmp_path, monkeypatch, "ISS-C")
+    for note_path in paths:
+        assert _j(service, f"GET {note_path}", want=404) == {"error": "not_found"}
+    assert _j(service, "POST /notes/keep", transcript, 404) == {"error": "not_found"}

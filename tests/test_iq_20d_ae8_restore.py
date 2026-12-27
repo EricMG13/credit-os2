@@ -214,7 +214,7 @@ def test_ae8_isolated_restore_keeps_every_populated_table_and_both_replays(
     original = _populated_rows(live)
     assert REQUIRED_TABLES <= original.keys()
     meta = dict(original["meta"])
-    assert meta[workbench_schema.FAMILY.version_key] == "7"
+    assert meta[workbench_schema.FAMILY.version_key] == "8"
     family = queue_schema.ACTIVE_FAMILY
     assert meta[family.version_key] == str(family.version)
     assert f"send_op:{sid}:op-k11-1" in meta
