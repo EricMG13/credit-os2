@@ -7,10 +7,10 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import datetime
-from typing import Any, cast
+from typing import Any
 from uuid import uuid4
 
-from deploy_workflow.iq import evidence
+from deploy_workflow.iq import evidence, files
 from deploy_workflow.iq.chat import Session
 
 QUERY_FIELDS = {
@@ -22,7 +22,7 @@ QUERY_FIELDS = {
     "scope": "scope",
     "eventId": "event_id",
 }
-CHAIN_FIELDS = ("event", "period", "instrument", "termsVersion", "eventDate")
+CHAIN_FIELDS = tuple(QUERY_FIELDS)
 _OUTCOMES: tuple[evidence.EvidenceOutcome, ...] = (
     "draft_run",
     "use_files",
@@ -42,14 +42,59 @@ def _invalid() -> Refused:
     return Refused("readiness_invalid", "Check evidence again for the selected issuers.")
 
 
+def stale() -> Refused:
+    return Refused("readiness_stale", "The retained run changed. Check evidence again.")
+
+
+def session_files(db: sqlite3.Connection, sid: str) -> list[evidence.EvidenceFile]:
+    return [
+        evidence.EvidenceFile(f.id, f.name, f.mark, f.state, f.sha256)
+        for f in files.files_of(db, sid)
+    ]
+
+
+def _snapshot(
+    run: evidence.EvidenceRun | None, attached: Sequence[evidence.EvidenceFile]
+) -> dict[str, Any]:
+    record = (
+        asdict(run) if run is not None else dict.fromkeys(evidence.EvidenceRun.__dataclass_fields__)
+    )
+    if run is not None and run.instruments is not None:
+        record["instruments"] = list(run.instruments)
+    record["files"] = [
+        {"id": f.id, "mark": f.mark, "state": f.state, "sha256": f.sha256}
+        for f in sorted(attached, key=lambda f: f.id)
+    ]
+    return record
+
+
+def _read_meta(db: sqlite3.Connection, key: str) -> dict[str, Any] | None:
+    found = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    if found is None:
+        return None
+    try:
+        record: object = json.loads(found[0])
+    except (ValueError, TypeError, RecursionError):
+        raise _invalid() from None
+    if not isinstance(record, dict):
+        raise _invalid()
+    return record
+
+
+def load_snapshot(db: sqlite3.Connection, rid: str) -> dict[str, Any] | None:
+    return _read_meta(db, "readiness_snapshot:" + rid)
+
+
 def issue(
     db: sqlite3.Connection,
     session: Session,
     query: dict[str, str | None],
-    result: evidence.EvidenceResult,
+    run: evidence.EvidenceRun | None,
     now: datetime,
-) -> str:
+) -> tuple[evidence.EvidenceResult, str]:
     """Store the host's evidence decision in the session transaction."""
+    attached = session_files(db, session.id)
+    result = evidence.check_evidence(evidence_query(query), run, attached)
     rid = uuid4().hex
     receipt = {
         "receiptId": rid,
@@ -65,7 +110,11 @@ def issue(
         "issuedAt": now.isoformat(),
     }
     db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (_PREFIX + rid, json.dumps(receipt)))
-    return rid
+    db.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?)",
+        ("readiness_snapshot:" + rid, json.dumps(_snapshot(run, attached))),
+    )
+    return result, rid
 
 
 def _supplied_ids(
@@ -88,13 +137,9 @@ def _supplied_ids(
 def _load(db: sqlite3.Connection, session: Session, rid: object) -> dict[str, Any]:
     if not isinstance(rid, str) or len(rid) != 32:
         raise _invalid()
-    row = db.execute("SELECT value FROM meta WHERE key = ?", (_PREFIX + rid,)).fetchone()
-    if row is None:
+    receipt = _read_meta(db, _PREFIX + rid)
+    if receipt is None:
         raise _invalid()
-    try:
-        receipt: object = json.loads(row[0])
-    except (ValueError, TypeError, RecursionError):
-        raise _invalid() from None
     match receipt:
         case {
             "receiptId": str() as stored,
@@ -114,7 +159,10 @@ def _load(db: sqlite3.Connection, session: Session, rid: object) -> dict[str, An
             session.owner_id,
             issuer,
         ) and outcome in _OUTCOMES:
-            return cast("dict[str, Any]", receipt)
+            if (snapshot := load_snapshot(db, rid)) is not None:
+                _check_issuance(receipt, snapshot)
+                receipt["snapshot"] = snapshot
+            return receipt
     raise _invalid()
 
 
@@ -210,6 +258,37 @@ def _check_decision(
         raise _invalid()
 
 
+def _check_issuance(receipt: dict[str, Any], snapshot: dict[str, Any]) -> None:
+    if (receipt["runFolder"], receipt["runDigest"]) != (
+        snapshot.get("folder"),
+        snapshot.get("digest"),
+    ):
+        raise _invalid()
+    try:
+        run_fields = {k: v for k, v in snapshot.items() if k != "files"}
+        run = evidence.EvidenceRun(**run_fields) if snapshot["folder"] is not None else None
+        attached = [evidence.EvidenceFile(name="", **f) for f in snapshot["files"]]
+        _check_decision(receipt, run, attached)
+    except (AttributeError, KeyError, TypeError):
+        raise _invalid() from None
+
+
+def verify_source(
+    receipt: dict[str, Any],
+    run: evidence.EvidenceRun | None,
+    attached: Sequence[evidence.EvidenceFile],
+) -> None:
+    if (snapshot := receipt.get("snapshot")) is not None:
+        if snapshot != _snapshot(run, attached):
+            raise stale()
+        return
+    if (receipt["runFolder"], receipt["runDigest"]) != (
+        (run.folder, run.digest) if run else (None, None)
+    ):
+        raise stale()
+    _check_decision(receipt, run, attached)
+
+
 def verify(
     receipts: Mapping[str, dict[str, Any]],
     runs: Mapping[str, evidence.EvidenceRun | None],
@@ -222,11 +301,7 @@ def verify(
     outcomes = set()
     for issuer, receipt in receipts.items():
         run = runs[issuer]
-        if (receipt["runFolder"], receipt["runDigest"]) != (
-            (run.folder, run.digest) if run else (None, None)
-        ):
-            raise Refused("readiness_stale", "The retained run changed. Check evidence again.")
-        _check_decision(receipt, run, files)
+        verify_source(receipt, run, files)
         _check_dimensions(receipt, query, run, terms_required)
         outcomes.add(receipt["outcome"])
     return next(outcome for outcome in _OUTCOMES if outcome in outcomes)

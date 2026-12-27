@@ -27,7 +27,6 @@ from deploy_workflow.iq import (
     chains,
     chat,
     evidence,
-    files,
     forks,
     gates,
     holds,
@@ -52,7 +51,6 @@ from deploy_workflow.storage_core import host_private
 from deploy_workflow.storage_core.external_authority import (
     AUTHORITY_ENV,
     AuthorityUnavailableError,
-    issuer_grant_key,
     read_authority,
 )
 from deploy_workflow.storage_core.protocols import StoreError
@@ -524,52 +522,9 @@ def _pinned_ref(
     raise _readiness_stale()
 
 
-def _evidence_pin(
-    refs: tuple[inputs.RunRef, ...], pins: Mapping[str, chat.Pin], key: str, *, private: bool
-) -> chat.Pin | None:
-    pin = pins.get(key)
-    if private or pin is not None:
-        return pin
-    for folder, alias in _public_keys_by_folder(refs).items():
-        if alias == key:
-            canonical = inputs.issuer_of(folder, refs).key
-            pin = pins.get(canonical)
-            return pin if pin is not None and pin.label == "public" else None
-    return None
-
-
-def _evidence_run(
-    db: sqlite3.Connection,
-    refs: tuple[inputs.RunRef, ...],
-    key: str,
-    pins: Mapping[str, chat.Pin],
-    private: bool,
-) -> evidence.EvidenceRun | None:
-    if (pin := _evidence_pin(refs, pins, key, private=private)) is None:
-        run = iq_tools_s2._latest_run(db, refs, key, include_private=private)
-        if run is None:
-            return None
-    else:
-        ref = _pinned_ref(refs, key, pin.run, private=private)
-        run = evidence.EvidenceRun(
-            ref.folder, ref.digest, ref.as_of or "", None, None, None, ref.label
-        )
-    payload = library_store.get_run_payload(db, run.folder)
-    rec = payload.get("run") if payload else None
-    if not isinstance(rec, Mapping):
-        raise library_store.LibraryStoreError("The retained run payload is unavailable.")
-    txt = iq_tools_s2._txt
-    instruments = rec.get("instruments")
-    return replace(
-        run,
-        period=txt(rec.get("period")),
-        instruments=tuple(x for x in instruments if txt(x)) or None
-        if isinstance(instruments, (list, tuple))
-        else None,
-        terms_version=txt(rec.get("terms_version")) or txt(rec.get("termsVersion")),
-        scope=txt(rec.get("scope")) or txt(rec.get("assessmentScope")),
-        event_id=txt(rec.get("event_id")) or txt(rec.get("eventId")),
-        event_date=txt(rec.get("event_date")) or txt(rec.get("eventDate")),
+def _evidence_deps(d: Deps) -> iq_tools_s2.Slice2ToolDeps:
+    return iq_tools_s2.Slice2ToolDeps(
+        d.tools.layout, d.store, d.clock, iq_tools.authority_outside(d.tools)
     )
 
 
@@ -578,28 +533,13 @@ def _evidence_snapshot[T](
     session: chat.Session,
     read: Callable[[sqlite3.Connection, tuple[inputs.RunRef, ...]], T],
 ) -> T:
-    def entitled(db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]) -> tuple[T]:
-        if AUTHORITY_ENV in os.environ:
-            revoked = iq_chat._revoked_issuers(d, session.owner_id)
-            folders = {
-                run.folder
-                for key, issuer in inputs.issuers(refs).items()
-                if issuer_grant_key(key) not in revoked
-                for run in issuer.runs
-            }
-            refs = tuple(ref for ref in refs if ref.folder in folders)
-        return (read(db, refs),)
-
-    if (result := iq_tools._read_snapshot(d.tools.layout, entitled)) is None:
+    if (result := iq_tools_s2.evidence_snapshot(_evidence_deps(d), session, read)) is None:
         raise _e("library_unavailable")
-    return result[0]
+    return result
 
 
-def _evidence_files(db: sqlite3.Connection, sid: str) -> list[evidence.EvidenceFile]:
-    return [
-        evidence.EvidenceFile(f.id, f.name, f.mark, f.state, f.sha256)
-        for f in files.files_of(db, sid)
-    ]
+def _readiness_error(err: readiness.Refused) -> http_base.Reply:
+    return _r(409, {"error": err.code, "message": str(err)})
 
 
 def _post_ev(d: Deps, sid: str, raw: bytes | None) -> http_base.Reply:
@@ -607,17 +547,13 @@ def _post_ev(d: Deps, sid: str, raw: bytes | None) -> http_base.Reply:
     key = cast("str", _str(b, "issuerKey"))
     query = {"issuerKey": key} | {k: _query_value(b, k) for k in readiness.QUERY_FIELDS}
     with d.store.write() as db, _iq_errors():
-        sess = chat.session(db, sid)
-        pins = {pin.key: pin for pin in chat.pins(db, sid)}
-        run = _evidence_snapshot(
-            d,
-            sess,
-            lambda library, refs: _evidence_run(library, refs, key, pins, sess.label == "private"),
-        )
-        result = evidence.check_evidence(
-            readiness.evidence_query(query), run, _evidence_files(db, sid)
-        )
-        rid = readiness.issue(db, sess, query, result, d.clock())
+        try:
+            issued = iq_tools_s2.issue_evidence(_evidence_deps(d), db, chat.session(db, sid), query)
+        except readiness.Refused as err:
+            raise _readiness_error(err) from None
+        if issued is None:
+            raise _e("library_unavailable")
+    result, rid = issued
     return _r(200, _camel(asdict(result)) | {"readinessReceiptId": rid, "query": query})
 
 
@@ -651,9 +587,10 @@ class _RunBinding(TypedDict):
 
 type ReadinessPins = dict[str, _RunBinding]
 type TopicMembers = dict[str, list[str]]
-type ChainBinding = tuple[ReadinessPins, TopicMembers | None]
+type ReceiptIds = dict[str, str]
+type ChainBinding = tuple[ReadinessPins, TopicMembers | None, ReceiptIds | None]
 type TopicPick = tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]
-_BINDING_KEYS = ("chain_readiness_pins", "chain_topic_members")
+_BINDING_KEYS = ("chain_readiness_pins", "chain_topic_members", "chain_readiness_receipts")
 
 
 def _topic_picks(d: Deps, a: Account, topics: Sequence[str]) -> dict[str, TopicPick]:
@@ -673,7 +610,7 @@ def _chain_evidence(
     b: dict[str, Any],
     issuers: Sequence[str],
 ) -> tuple[dict[str, dict[str, Any]], dict[str, evidence.EvidenceRun | None]]:
-    pinned = {pin.key: pin for pin in chat.pins(db, session.id)}
+    pinned = chat.pins(db, session.id)
     private = session.label == "private"
 
     def read(
@@ -688,7 +625,9 @@ def _chain_evidence(
         }
         receipts = readiness.bound_receipts(db, session, issuers, b, aliases)
         runs = {
-            key: _evidence_run(library, refs, receipt["issuerKey"], pinned, private)
+            key: iq_tools_s2._latest_run(
+                library, refs, receipt["issuerKey"], pins=pinned, include_private=private
+            )
             for key, receipt in receipts.items()
         }
         return receipts, runs
@@ -702,21 +641,15 @@ def _chain_outcome(
     session: chat.Session,
     b: dict[str, Any],
     issuers: Sequence[str],
-) -> tuple[evidence.EvidenceOutcome | None, ReadinessPins | None]:
+) -> tuple[evidence.EvidenceOutcome | None, ReadinessPins | None, ReceiptIds | None]:
     skills = _slist(b, "skills")
-    watch = (
-        *readiness.CHAIN_FIELDS,
-        "terms_version",
-        "event_date",
-        "readinessReceiptId",
-        "readinessReceiptIds",
-        "requireReadiness",
-    )
+    watch = (*readiness.QUERY_FIELDS.values(), "readinessReceiptId", "readinessReceiptIds")
+    watch += (*readiness.CHAIN_FIELDS, "requireReadiness")
     if not (
         any(cp._require_skill(s).requires_evidence_check for s in skills)
         or any(b.get(k) is not None for k in watch)
     ):
-        return None, None
+        return None, None, None
     query = {k: _query_value(b, k) for k in readiness.CHAIN_FIELDS}
     terms = "covenants" in skills or any(
         b.get(k) is not None for k in ("termsVersion", "terms_version")
@@ -724,9 +657,9 @@ def _chain_outcome(
     try:
         receipts, runs = _chain_evidence(db, d, session, b, issuers)
         outcome = readiness.verify(
-            receipts, runs, query, _evidence_files(db, session.id), terms_required=terms
+            receipts, runs, query, readiness.session_files(db, session.id), terms_required=terms
         )
-        return outcome, {
+        pins: ReadinessPins = {
             key: {
                 "folder": run.folder if run is not None else None,
                 "digest": run.digest if run is not None else None,
@@ -734,8 +667,9 @@ def _chain_outcome(
             }
             for key, run in runs.items()
         }
+        return outcome, pins, {key: receipt["receiptId"] for key, receipt in receipts.items()}
     except readiness.Refused as err:
-        raise _r(409, {"error": err.code, "message": str(err)}) from None
+        raise _readiness_error(err) from None
 
 
 def _spec(
@@ -765,14 +699,23 @@ def _ch_d(db: sqlite3.Connection, ch: Any) -> dict[str, Any]:
 
 
 def _load_chain_binding(db: sqlite3.Connection, cid: str) -> ChainBinding | None:
-    pins, members = (
+    pins, members, receipts = (
         db.execute("SELECT value FROM meta WHERE key = ?", (f"{kind}:{cid}",)).fetchone()
         for kind in _BINDING_KEYS
     )
     if pins is None:
         return None
     decoded = cast("TopicMembers", json.loads(members[0])) if members is not None else None
-    return cast("ReadinessPins", json.loads(pins[0])), decoded
+    ids = cast("ReceiptIds", json.loads(receipts[0])) if receipts is not None else None
+    return cast("ReadinessPins", json.loads(pins[0])), decoded, ids
+
+
+def _binding_sources(db: sqlite3.Connection, bound: ChainBinding | None) -> tuple[object, ...]:
+    if bound is None:
+        return ()
+    pins, members, receipts = bound
+    snapshots = {key: readiness.load_snapshot(db, rid) for key, rid in (receipts or {}).items()}
+    return pins, members, snapshots
 
 
 def _variant_running(db: sqlite3.Connection, sid: str, plan: cp.PlannedChain) -> bool:
@@ -796,7 +739,8 @@ def _start_bound_chain(
         db, session_id=session.id, owner_id=session.owner_id, plan=plan, now=now
     )
     active = result.chain
-    if not result.created and _load_chain_binding(db, active.id) != bound:
+    existing = _load_chain_binding(db, active.id) if not result.created else bound
+    if not result.created and _binding_sources(db, existing) != _binding_sources(db, bound):
         if bound is None or any(step.state == "running" for step in active.steps):
             raise _readiness_stale()
         db.execute(chains._UP_CH, ("failed", active.rev + 1, utc_text(now), active.id))
@@ -831,11 +775,11 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
         found = chat.session(db, sid)
         if not planning and priv and found.label == "public" and not ap:
             raise _e("label_would_rise")
-        outcome, pins = _chain_outcome(db, d, found, b, issuers)
+        outcome, pins, receipts = _chain_outcome(db, d, found, b, issuers)
         plan = cp.plan_chain(_spec(db, d, found, b, outcome))
         if planning:
             return _r(200, cp.plan_to_dict(plan))
-        bound = None if pins is None else (pins, _members(picks))
+        bound = None if pins is None else (pins, _members(picks), receipts)
         res = _start_bound_chain(db, found, plan, bound, d.clock())
         return _r(201 if res.created else 200, _ch_d(db, res.chain))
 
@@ -906,24 +850,48 @@ def _is_paused(
 
 
 def _chain_current_runs(
-    d: Deps, found: chat.Session, pins: ReadinessPins, *, allow_private: bool
+    db: sqlite3.Connection,
+    d: Deps,
+    found: chat.Session,
+    bound: ChainBinding,
+    *,
+    allow_private: bool,
 ) -> dict[str, inputs.RunRef]:
-    def read(db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]) -> dict[str, inputs.RunRef]:
+    pins, _, ids = bound
+    aliases = {key: binding["issuerKey"] for key, binding in pins.items()}
+    receipts = (
+        readiness.bound_receipts(db, found, tuple(pins), {"readinessReceiptIds": ids}, aliases)
+        if ids is not None
+        else {}
+    )
+    attached = readiness.session_files(db, found.id) if receipts else []
+
+    def read(
+        library: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]
+    ) -> dict[str, inputs.RunRef]:
         live = {}
         for key, binding in pins.items():
             issuer, folder = binding["issuerKey"], binding["folder"]
             if folder is None:
                 lookup_key = key if allow_private else issuer
-                if _evidence_run(db, refs, lookup_key, {}, allow_private) is not None:
+                if (
+                    iq_tools_s2._latest_run(
+                        library, refs, lookup_key, include_private=allow_private
+                    )
+                    is not None
+                ):
                     raise _readiness_stale()
-                continue
-            # Keep the public projection for a receipt issued under a public alias.
-            ref = _pinned_ref(refs, key, folder, private=True)
-            if issuer != key or found.label == "public":
-                _pinned_ref(refs, issuer, folder, private=False)
-            if ref.digest != binding["digest"]:
-                raise _readiness_stale()
-            live[key] = ref
+                run = None
+            else:
+                ref = _pinned_ref(refs, key, folder, private=True)
+                if issuer != key or found.label == "public":
+                    _pinned_ref(refs, issuer, folder, private=False)
+                if ref.digest != binding["digest"]:
+                    raise _readiness_stale()
+                live[key] = ref
+                run = iq_tools_s2._run_evidence(library, ref) if receipts else None
+            if key in receipts:
+                readiness.verify_source(receipts[key], run, attached)
         return live
 
     return _evidence_snapshot(d, found, read)
@@ -959,7 +927,10 @@ def _preflight_continue(
         pins, priv_pick = _continuation_picks(d, a, ch, tkeys, bound)
         if bound is not None:
             allow_private = found.label == "private" or (priv_pick and ap)
-            verified = _chain_current_runs(d, found, bound[0], allow_private=allow_private)
+            try:
+                verified = _chain_current_runs(db, d, found, bound, allow_private=allow_private)
+            except readiness.Refused as err:
+                raise _readiness_error(err) from None
             pins = tuple(
                 replace(pin, run=ref.folder, digest=ref.digest, label=ref.label)
                 for pin in pins

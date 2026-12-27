@@ -16,10 +16,11 @@ from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
 
 from ..admission import run_owner_lookup
 from . import list_runs
-from .get_facts import live_projection_run
+from .get_facts import live_projection_run, matches_issuer
 from .registry import EvidenceToolDeps
 
 _LOG = logging.getLogger(__name__)
+_EMPTY = '{"passages": []}'
 _PUBLIC_SQL = """SELECT passage_id, issuer_id, run_folder, run_digest, source_name, page_ref,
     substr(body, 1, 1500) AS body FROM fts_public_passages
     WHERE fts_public_passages MATCH ? ORDER BY rank, rowid LIMIT 100"""
@@ -32,13 +33,14 @@ def _passages(
     deps: EvidenceToolDeps,
     library: sqlite3.Connection,
     projection: sqlite3.Connection,
-    query: str,
-    ctx: runner.ToolContext | None,
+    lookup: tuple[str, str | None, bool],
+    ctx: runner.ToolContext,
 ) -> list[dict[str, Any]]:
+    query, issuer_key, private = lookup
     projection.row_factory = sqlite3.Row
-    candidates = projection.execute(_PUBLIC_SQL if ctx is None else _PRIVATE_SQL, (query,))
+    candidates = projection.execute(_PRIVATE_SQL if private else _PUBLIC_SQL, (query,))
     meta = library_store.read_meta(library)
-    owner_of = run_owner_lookup(deps.layout) if ctx is not None else None
+    owner_of = run_owner_lookup(deps.layout) if private else None
     checked: dict[str, dict[str, Any] | None] = {}
     passages = []
     for hit in candidates:
@@ -53,36 +55,39 @@ def _passages(
             or row["forecast_withheld"]
             or (hit["run_digest"], hit["issuer_id"])
             != (row["manifest_sha256"], list_runs.issuer_key(row))
+            or not matches_issuer(row, issuer_key, ctx)
         ):
             continue
-        if ctx is None:
+        if owner_of is None:
             allowed = list_runs.run_label(row, meta) == "public"
         else:
-            allowed = (owner_of is not None and owner_of(folder) == ctx.account_id) or (
+            allowed = owner_of(folder) == ctx.account_id or (
                 list_runs.private_allowed(projection, ctx.account_id, list_runs.issuer_key(row))
             )
         if allowed:
-            passages.append(dict(hit))
+            passages.append(dict(hit, as_of=row["as_of"]))
         if len(passages) == 10:
             break
     return passages
 
 
-def _search(deps: EvidenceToolDeps, query: str, ctx: runner.ToolContext) -> Labelled:
+def _search(
+    deps: EvidenceToolDeps, query: str, ctx: runner.ToolContext, issuer_key: str | None
+) -> Labelled:
     hits: list[dict[str, Any]] = []
     label: Label = "public"
     with closing(deps.open_library_ro(deps.layout)) as library:
         library.execute("BEGIN")
         if deps.shared_catalog_dir is not None:
             with closing(open_shared_catalog(deps.shared_catalog_dir, read_only=True)) as catalog:
-                hits = _passages(deps, library, catalog, query, None)
+                hits = _passages(deps, library, catalog, (query, issuer_key, False), ctx)
         with list_runs.private_reader(deps, ctx) as private:
             if private is not None:
-                private_hits = _passages(deps, library, private, query, ctx)
+                private_hits = _passages(deps, library, private, (query, issuer_key, True), ctx)
                 if private_hits:
                     hits.extend(private_hits)
                     label = "private"
-    cites = tuple(Cite(hit["source_name"], hit["run_folder"], None) for hit in hits)
+    cites = tuple(Cite(h["source_name"], h["run_folder"], h["as_of"]) for h in hits if h["as_of"])
     return Labelled(json.dumps({"passages": hits}), label, cites)
 
 
@@ -138,14 +143,15 @@ def search_signal_passages(deps: EvidenceToolDeps, query: str) -> signal_carry.T
 def build_tool(deps: EvidenceToolDeps) -> runner.Tool:
     def run(args: Mapping[str, Any], ctx: runner.ToolContext) -> Labelled:
         query = args.get("query")
-        if not isinstance(query, str):
+        issuer = args.get("issuer_key")
+        if not isinstance(query, str) or ("issuer_key" in args and not isinstance(issuer, str)):
             return Labelled("Invalid search query.", "public")
         try:
             match = sanitize_fts5_query(query)
         except ValueError:
             return Labelled("Invalid search query.", "public")
         try:
-            return _search(deps, match, ctx) if match else Labelled('{"passages": []}', "public")
+            return _search(deps, match, ctx, issuer) if match else Labelled(_EMPTY, "public")
         except list_runs.READ_ERRORS as error:
             _LOG.warning("IQ passage search unavailable (%s).", type(error).__name__)
             return Labelled(list_runs.UNAVAILABLE, "public")
@@ -155,7 +161,10 @@ def build_tool(deps: EvidenceToolDeps) -> runner.Tool:
         "Search sealed library passages for literal terms.",
         {
             "type": "object",
-            "properties": {"query": {"type": "string", "maxLength": 512}},
+            "properties": {
+                "query": {"type": "string", "maxLength": 512},
+                "issuer_key": {"type": "string"},
+            },
             "required": ["query"],
             "additionalProperties": False,
         },

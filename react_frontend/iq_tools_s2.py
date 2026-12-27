@@ -4,19 +4,27 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Final
 
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, chat_store, evidence, files, inputs, run_handoff, runner
+from deploy_workflow.iq import readiness
 from deploy_workflow.iq.chat import Label, Labelled
+from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
+    AuthorityUnavailableError,
+    read_authority,
+)
 
-from . import iq_tools
+from . import iq_tools, iq_topics
 
 SLICE2_ALLOWED: Final[tuple[str, ...]] = ("check_evidence", "propose_run_draft")
 _LOG = logging.getLogger(__name__)
@@ -30,6 +38,7 @@ class Slice2ToolDeps:
     layout: Layout
     chats: chat_store.ChatStore
     clock: Callable[[], datetime]
+    authority_outside: tuple[Path, ...] | None = None
 
 
 def _s(args: Mapping[str, Any], key: str, limit: int = 200) -> str | None:
@@ -61,17 +70,25 @@ def _txt(val: object) -> str | None:
 
 
 def _resolve_ref(
-    refs: tuple[inputs.RunRef, ...], issuer_key: str, *, include_private: bool
+    refs: tuple[inputs.RunRef, ...],
+    issuer_key: str,
+    *,
+    include_private: bool,
+    pins: Sequence[chat.Pin],
 ) -> inputs.RunRef | None:
-    if include_private:
-        issuer = inputs.issuers(refs).get(issuer_key)
-        return None if issuer is None else issuer.runs[0]
     matches = [
-        ref
-        for issuer, ref in iq_tools._visible_issuers(refs, include_private=False)
+        issuer
+        for issuer, _ in iq_tools._visible_issuers(refs, include_private=include_private)
         if issuer.key == issuer_key
     ]
-    return matches[0] if len(matches) == 1 else None
+    runs = matches[0].runs if len(matches) == 1 else ()
+    canonical = inputs.issuer_of(runs[0].folder, refs).key if runs else None
+    for pin in reversed(pins):
+        if pin.key == issuer_key or (pin.key == canonical and pin.label == "public"):
+            if (ref := next((r for r in runs if r.folder == pin.run), None)) is None:
+                raise readiness.stale()
+            return ref
+    return runs[0] if runs else None
 
 
 def _latest_run(
@@ -80,50 +97,102 @@ def _latest_run(
     issuer_key: str,
     *,
     include_private: bool = True,
+    pins: Sequence[chat.Pin] = (),
 ) -> evidence.EvidenceRun | None:
-    if (ref := _resolve_ref(refs, issuer_key, include_private=include_private)) is None:
-        return None
+    ref = _resolve_ref(refs, issuer_key, include_private=include_private, pins=pins)
+    return _run_evidence(db, ref) if ref is not None else None
+
+
+def _run_evidence(db: sqlite3.Connection, ref: inputs.RunRef) -> evidence.EvidenceRun:
     payload = library_store.get_run_payload(db, ref.folder)
-    raw_rec = payload.get("run") if isinstance(payload, Mapping) else None
-    rec: Mapping[str, Any] = raw_rec if isinstance(raw_rec, Mapping) else {}
-    ri, inst = rec.get("instruments"), None
-    if isinstance(ri, Sequence) and not isinstance(ri, (str, bytes)):
-        inst = tuple(x for x in ri if _txt(x)) or None
+    rec = payload.get("run") if payload else None
+    if not isinstance(rec, Mapping):
+        raise library_store.LibraryStoreError("The retained run payload is unavailable.")
+    ri = rec.get("instruments")
+    inst = tuple(x for x in ri if isinstance(x, str) and x.strip()) if isinstance(ri, list) else ()
     tv = _txt(rec.get("terms_version")) or _txt(rec.get("termsVersion"))
     return evidence.EvidenceRun(
-        ref.folder, ref.digest, ref.as_of or "", _txt(rec.get("period")), inst, tv, ref.label
+        ref.folder,
+        ref.digest,
+        ref.as_of or "",
+        _txt(rec.get("period")),
+        inst or None,
+        tv,
+        ref.label,
+        scope=_txt(rec.get("scope")) or _txt(rec.get("assessmentScope")),
+        event_id=_txt(rec.get("event_id")) or _txt(rec.get("eventId")),
+        event_date=_txt(rec.get("event_date")) or _txt(rec.get("eventDate")),
     )
+
+
+def evidence_snapshot[T](
+    deps: Slice2ToolDeps,
+    session: chat.Session,
+    read: Callable[[sqlite3.Connection, tuple[inputs.RunRef, ...]], T],
+) -> T | None:
+    def entitled(db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]) -> T:
+        if AUTHORITY_ENV in os.environ:
+            auth = read_authority(outside=deps.authority_outside or (deps.layout.root,))
+            issuers = iq_topics.entitled_issuers(refs, session.owner_id, auth)
+            folders = {run.folder for issuer in issuers.values() for run in issuer.runs}
+            refs = tuple(ref for ref in refs if ref.folder in folders)
+        return read(db, refs)
+
+    try:
+        return iq_tools._read_snapshot(deps.layout, entitled)
+    except AuthorityUnavailableError:
+        return None
+
+
+def issue_evidence(
+    deps: Slice2ToolDeps,
+    db: sqlite3.Connection,
+    session: chat.Session,
+    query: dict[str, str | None],
+) -> tuple[evidence.EvidenceResult, str] | None:
+    key = query["issuerKey"] or ""
+    pins = chat.pins(db, session.id)
+
+    def read(
+        library: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]
+    ) -> tuple[evidence.EvidenceRun | None]:
+        run = _latest_run(library, refs, key, include_private=session.label == "private", pins=pins)
+        return (run,)
+
+    snapshot = evidence_snapshot(deps, session, read)
+    if snapshot is None:
+        return None
+    return readiness.issue(db, session, query, snapshot[0], deps.clock())
 
 
 def _check_ev(deps: Slice2ToolDeps, args: Mapping[str, Any], ctx: runner.ToolContext) -> Labelled:
     if not isinstance(args, Mapping):
         return Labelled("Invalid arguments.", "public")
     try:
-        key = _req(args, "issuer_key")
-        q_a = (_s(args, "event") or "", _s(args, "period"), _s(args, "instrument"))
-        q = evidence.EvidenceQuery(*q_a, _s(args, "terms_version"), _s(args, "event_date"))
+        query = {"issuerKey": _req(args, "issuer_key")} | {
+            key: _s(args, arg) for key, arg in readiness.QUERY_FIELDS.items()
+        }
     except ValueError:
         return Labelled("Invalid arguments.", "public")
     try:
-        with deps.chats.read() as db:
+        with deps.chats.write() as db:
             sess = chat.session(db, ctx.session_id)
-            stored = files.files_of(db, ctx.session_id)
+            if ctx.account_id != sess.owner_id:
+                raise chat.Missing("Session not found.")
+            issued = issue_evidence(deps, db, sess, query)
+    except readiness.Refused as err:
+        return Labelled(json.dumps({"error": err.code, "message": str(err)}), "public")
     except (account_store.StoreError, sqlite3.Error, OSError, chat.Missing) as err:
         _LOG.warning("IQ attached files unavailable (%s).", type(err).__name__)
         return Labelled(iq_tools._FILES_UNAVAILABLE, "public")
-    ev_f = tuple(evidence.EvidenceFile(f.id, f.name, f.mark, f.state, f.sha256) for f in stored)
-    inc_priv = sess.label == "private"
-    run = iq_tools._read_snapshot_admitted(
-        deps.layout,
-        lambda db, refs, _a: (True, _latest_run(db, refs, key, include_private=inc_priv)),
-    )
-    if run is None:
+    if issued is None:
         return Labelled(iq_tools._LIBRARY_UNAVAILABLE, "public")
-    res = evidence.check_evidence(q, run[1], ev_f)
+    res, rid = issued
     gaps = [{"field": g.field, "reason": g.reason} for g in res.gaps]
     body: dict[str, Any] = {"outcome": res.outcome, "label": res.label, "offers": list(res.offers)}
     body |= {"gaps": gaps, "runFolder": res.run_folder, "runDigest": res.run_digest}
     body["privateInput"] = res.private_input
+    body.update(dimensions=res.dimensions, readiness_receipt_id=rid)
     lbl: Label = "private" if res.private_input else "public"
     return Labelled(json.dumps(body, ensure_ascii=True), lbl)
 
@@ -211,7 +280,7 @@ def _tool(name: str, desc: str, schema: dict[str, Any], fn: Any) -> runner.Tool:
 
 def tools(deps: Slice2ToolDeps) -> tuple[runner.Tool, ...]:
     """Return the Slice 2 inbound IQ tools in SLICE2_ALLOWED order."""
-    ev_k = ("issuer_key", "event", "period", "instrument", "terms_version", "event_date")
+    ev_k = ("issuer_key", *readiness.QUERY_FIELDS.values())
     dr_p = dict.fromkeys(("issuer_key", "issuer_name", "queue_reason"), _STR) | {
         "purpose": {"type": "string", "enum": sorted(run_handoff.ACTIVE_PURPOSES)},
         "file_ids": {"type": "array", "items": {"type": "integer", "minimum": 1}},

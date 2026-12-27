@@ -1554,7 +1554,9 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
         host_private_dir=host_private_dir,
         shared_catalog_dir=shared_catalog_dir,
     )
-    s2_tool_deps = iq_tools_s2.Slice2ToolDeps(iq_deps.layout, chat_store, iq_chat._now)
+    s2_tool_deps = iq_tools_s2.Slice2ToolDeps(
+        iq_deps.layout, chat_store, iq_chat._now, iq_tools.authority_outside(tool_deps)
+    )
     runner = iq_runner.Runner(
         chat_store,
         rt,
