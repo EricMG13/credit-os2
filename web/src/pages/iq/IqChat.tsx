@@ -75,6 +75,7 @@ import { MessageList } from "./MessageList";
 import { useBoundNote } from "./modes/useBoundNote";
 import * as KeepQueue from "./modes/keepQueue";
 import type CompareMatrixMode from "./modes/CompareMatrixMode";
+import ModelMode from "./modes/ModelMode";
 import type { default as NoteEditorMode, EditorNote, Promotion } from "./modes/NoteEditorMode";
 import type { ClaimCheck } from "./PrePublishInspector";
 import { QueueTray } from "./QueueTray";
@@ -618,6 +619,10 @@ export function IqChat({
   const initialMode = queryNoteId === null ? "ask" : "note";
   const [noteMode, setNoteMode] = useState<Key>(initialMode);
   const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([initialMode]));
+  if (!workspace && noteMode === "model") {
+    setNoteMode("ask");
+    if (!visitedModes.has("ask")) setVisitedModes(new Set([...visitedModes, "ask"]));
+  }
   const [splitEnabled, setSplitEnabled] = useState(false);
   const split = !workspace && wideCanvas && splitEnabled && noteMode === "note";
   const sidebarOpen =
@@ -2349,6 +2354,11 @@ export function IqChat({
             Discard starting point
           </Button>
         )}
+        {needsPicker && !resolution.error && (
+          <p className="text-small text-text-small-strong">
+            Returned from a linked view. Choose the issuers to work with in IQ.
+          </p>
+        )}
         {(needsPicker || resolution.error) && (
           <Button
             size="sm"
@@ -2658,11 +2668,20 @@ export function IqChat({
         <Tab id="ask" className="min-h-8 px-3">
           Ask
         </Tab>
-        {NOTE_MODES.map(([id, label]) => (
-          <Tab key={id} id={id} className="min-h-8 px-3">
-            {label}
+        <Tab id="note" className="min-h-8 px-3">
+          Note
+        </Tab>
+        <Tab id="compare" className="min-h-8 px-3">
+          Compare
+        </Tab>
+        {workspace && (
+          <Tab id="model" className="min-h-8 px-3">
+            Model
           </Tab>
-        ))}
+        )}
+        <Tab id="published" className="min-h-8 px-3">
+          Published
+        </Tab>
       </TabList>
       {workspace && (
         <KeepNotices
@@ -2774,6 +2793,7 @@ export function IqChat({
                 )}
                 {id === "compare" && (
                   <CompareModeChunk.Loaded
+                    workspace={Boolean(workspace)}
                     matrix={comparison}
                     metric={comparison?.metric}
                     onSelectCell={
@@ -2830,6 +2850,11 @@ export function IqChat({
             </TabLoadBoundary>
           </TabPanel>
         ))}
+        {workspace && (
+          <TabPanel id="model" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+            <ModelMode workspace={workspace} />
+          </TabPanel>
+        )}
       </div>
     </Tabs>
   );

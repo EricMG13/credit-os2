@@ -326,7 +326,7 @@ export function SessionSidebar(p: SessionSidebarProps) {
     const active = value?.sessions.find(({ id }) => id === activeId);
     const title = session?.title ?? active?.title ?? active?.preview ?? "Current research";
     const target =
-      "relative flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-surface-subtle " +
+      "relative flex size-10 shrink-0 items-center justify-center rounded-md hover:bg-surface-subtle " +
       "before:pointer-events-none before:absolute before:start-full before:z-30 before:ms-1 " +
       "before:hidden before:w-max before:max-w-48 before:rounded before:bg-zinc-900 before:px-2 " +
       "before:py-1 before:text-caption before:text-white before:content-[attr(aria-label)] " +
@@ -347,13 +347,20 @@ export function SessionSidebar(p: SessionSidebarProps) {
         >
           <LayoutLeft aria-hidden="true" className="size-4" />
         </button>
-        <a href="/iq" className={target} aria-label="New research" onClick={openChat}>
+        <a
+          href="/iq"
+          className={target}
+          aria-label="New research"
+          title="New research"
+          onClick={openChat}
+        >
           <Plus aria-hidden="true" className="size-4" />
         </a>
         <button
           type="button"
           className={target}
           aria-label="Search research"
+          title="Search research"
           aria-keyshortcuts="Control+K Meta+K /"
           onClick={p.onSearch}
         >
@@ -364,6 +371,7 @@ export function SessionSidebar(p: SessionSidebarProps) {
             href={`/iq/s/${encodeURIComponent(activeId)}`}
             aria-current="page"
             aria-label={title}
+            title={title}
             className={`${target} ${ACTIVE_ROW}`}
             onClick={openChat}
           >
