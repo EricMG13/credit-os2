@@ -59,6 +59,55 @@ DESK_TOKENS = (
     "WL-1",
 )
 UNAVAILABLE = {"error": "unavailable", "message": "Unavailable."}
+DESK_REDACTION_CASES = (
+    ("DM vs Peer (bp): +72.84", "[redacted]"),
+    ("DM vs. Peer: +72.84", "[redacted]"),
+    ("Peer 3Y DM | 417.25", "[redacted]"),
+    (
+        "| Issuer | Peer Basis | Net Leverage |\n|---|---|---|\n| A | 120 | 4.2x |",
+        "| Issuer | [redacted] | Net Leverage |\n|---|---|---|\n| A | [redacted] | 4.2x |",
+    ),
+    ("Peer Basis is 120 bps", "[redacted]"),
+    ("Peer Basis (bps): 120", "[redacted]"),
+    ("peer_basis_bps: 120", "[redacted]"),
+    ("host order:\nD, A, F", "[redacted]"),
+    ("Desk watchlist:\n- ISS-A\n- ISS-B", "[redacted]"),
+    ("Peer 3Y DM: 417.25, net leverage: 4.2x.", "[redacted], net leverage: 4.2x."),
+    ("host order: D, A, F, B, E, C; net leverage: 4.2x.", "[redacted]; net leverage: 4.2x."),
+    ("host_order: D, A, F, net leverage: 4.2x.", "[redacted], net leverage: 4.2x."),
+    ("host order: id:ISS-A, id:ISS-B; net leverage: 4.2x.", "[redacted]; net leverage: 4.2x."),
+    ("desk_rank are 120; rv_signal at 8", "[redacted]; [redacted]"),
+    ("402.61 398.27 +61.53", "[redacted] [redacted] [redacted]"),
+    ("_CHEAP_ RV_CHEAP CHEAP_1", "_[redacted]_ [redacted] [redacted]_1"),
+    ("A is cheaper than B. Cheapest at 1402.61.", "A is cheaper than B. Cheapest at 1402.61."),
+    ("1398.27 +61.530", "1398.27 +61.530"),
+)
+
+
+@pytest.mark.parametrize("raw,expected", DESK_REDACTION_CASES)
+def test_desk_redaction_preserves_adjacent_financial_evidence(raw, expected):
+    assert cc.contains_desk_text(raw) is (raw != expected)
+    assert cc.scrub_desk_text(raw) == expected
+    assert not cc.contains_desk_text(expected)
+    assert cc.scrub_desk_text(expected) == expected
+
+
+def test_desk_table_preserves_other_columns_across_rows():
+    raw = (
+        "Issuer | DM vs. Peer (bp) | Net Leverage | desk_rank\r\n"
+        "--- | ---: | --- | ---\r\n"
+        "A | +72.84 | 4.2x | 1\r\n"
+        "B | +21.15 | 3.5x | 2\r\n"
+        "\r\nUnrelated evidence remains."
+    )
+    expected = (
+        "Issuer | [redacted] | Net Leverage | [redacted]\r\n"
+        "--- | ---: | --- | ---\r\n"
+        "A | [redacted] | 4.2x | [redacted]\r\n"
+        "B | [redacted] | 3.5x | [redacted]\r\n"
+        "\r\nUnrelated evidence remains."
+    )
+    assert cc.scrub_desk_text(raw) == expected
 
 
 def _cohort(ids=IDS):
@@ -399,6 +448,19 @@ def test_k1_definition_check_includes_undefined_values_but_ignores_missing_rows(
         cc.build_cohort_comparison(target, rows)
     rows[-1] = replace(rows[-1], value=None)
     assert cc.build_cohort_comparison(target, rows).subject_included.included_count == 4
+
+
+def test_k1_requires_target_scope_for_mixed_recorded_instruments():
+    target, rows = _cohort()
+    target = replace(target, instrument_scope=None)
+    rows[2] = replace(rows[2], instrument_scope="second_lien_loan")
+    with pytest.raises(ValueError, match="Ambiguous instrument scopes"):
+        cc.build_cohort_comparison(target, rows)
+    rows[2] = replace(rows[2], instrument_scope="")
+    rows[4] = replace(rows[4], instrument_scope="second_lien_loan")
+    result = cc.build_cohort_comparison(target, rows)
+    assert next(row for row in result.rows if row.observation.issuer_id == IDS[2]).eligible
+    assert result.subject_included.included_count == 4
 
 
 def test_compare_http_shares_readiness_run_fingerprint_and_tracks_real_drift(service):

@@ -18,7 +18,7 @@ from test_iq_20c_events_http import (
     _results,
     _set_authority,
 )
-from test_iq_30a_cohort_compare import DESK_TOKENS, UNAVAILABLE
+from test_iq_30a_cohort_compare import DESK_REDACTION_CASES, DESK_TOKENS, UNAVAILABLE
 from test_iq_chat_v2_http import NOW, _j, _poll, _receipts
 
 from deploy_workflow.accounts.watchlists import WatchlistStore
@@ -100,6 +100,12 @@ def _attempt(case, kind, chain, mid):
         case, "SELECT value FROM meta WHERE key = ?", _attempt_key(kind, chain, mid)
     )
     return json.loads(encoded)
+
+
+def _assert_attempt_pins_removed(case, chain, mid):
+    for kind in ("parents", "order"):
+        key = _attempt_key(kind, chain, mid)
+        assert _rows(case, "SELECT 1 FROM meta WHERE key = ?", key) == []
 
 
 def _hold_count(case):
@@ -313,6 +319,7 @@ def test_joint_corrupt_parent_pins_commit_turn_once(service, monkeypatch, corrup
     _begin(service, mid)
     assert _settle(service, path, mid) == "complete"
     assert _settle(service, path, mid) is None
+    _assert_attempt_pins_removed(service, chain, mid)
     assert _rows(service, "SELECT id FROM typed_results WHERE message_id = ?", mid) == []
     settled = _chain(service, path, chain)
     assert (settled["state"], settled["steps"][6]["state"], settled["steps"][6]["cause"]) == (
@@ -380,6 +387,7 @@ def test_joint_retains_original_parent_pins_and_propagates_drift(service, monkey
     )
     assert result["requiresFreshDecision"]
     assert result["payload"]["orderOfNames"] == old_order
+    _assert_attempt_pins_removed(service, chain, mid)
     assert result["payload"]["cohortMembers"] == list(MEMBERS)
     assert {pin["issuerKey"] for pin in result["sourcePins"]} == set(MEMBERS)
     assert [(p["resultId"], p["resultVersion"]) for p in result["payload"]["parentResults"]] == [
@@ -421,6 +429,10 @@ def test_joint_interrupted_retry_pins_the_new_order_without_rewriting_old_pins(
     assert _attempt(service, "parents", chain, retry) == _attempt(
         service, "parents", chain, original
     )
+    _begin(service, retry)
+    assert _settle(service, path, retry) == "complete"
+    _assert_attempt_pins_removed(service, chain, retry)
+    assert _attempt(service, "order", chain, original) == first
 
 
 def test_joint_revocation_precedes_each_revision_check(service, tmp_path, monkeypatch):
@@ -643,6 +655,42 @@ def test_joint_structured_data_uses_only_verified_parent_observations(service, m
     assert joint["comparison"]["peersOnly"]["withheld"] is True
 
 
+def test_joint_scrubs_desk_layouts_in_sdk_prompt_and_persisted_answers(service, monkeypatch):
+    path, chain = _started(service)
+    raw, clean = (
+        "\n\n".join(example[column] for example in DESK_REDACTION_CASES) for column in (0, 1)
+    )
+    with _deps(service).store.write() as db:
+        db.execute(
+            "UPDATE typed_results SET payload_json = json_set(payload_json, '$.body', ?) "
+            "WHERE chain_id = ? AND step_id = 'step-3'",
+            (raw, chain["id"]),
+        )
+
+    sent = []
+    original_send = sdk.ScriptedSession.send
+    response = sdk.Script([sdk.Delta(raw), sdk.Charge("result", 10**11), sdk.Idle()])
+
+    async def send(session, text):
+        sent.append(text)
+        monkeypatch.setattr(session._client, "_scripts", lambda _: response)
+        return await original_send(session, text)
+
+    monkeypatch.setattr(sdk.ScriptedSession, "send", send)
+    mid = _continue(service, path, chain, body={"viewFirst": ORDERING})["messageId"]
+    _poll(service, path, 14)
+    assert len(sent) == 1
+    assert json.dumps(clean) in sent[0]
+    assert not cc.contains_desk_text(sent[0])
+    [(kind, encoded)] = _rows(
+        service, "SELECT kind, payload_json FROM typed_results WHERE message_id = ?", mid
+    )
+    assert kind == "comparison"
+    payload = json.loads(encoded)
+    assert payload["parentResults"][0]["answer"] == clean
+    assert payload["answer"] == clean
+
+
 @pytest.mark.parametrize("corruption", ["omitted_pin", "omitted_members_and_pin"])
 def test_joint_completeness_checks_members_independently_of_remaining_pins(
     service, monkeypatch, corruption
@@ -664,6 +712,18 @@ def test_joint_completeness_checks_members_independently_of_remaining_pins(
         )
     assert _j(service, f"GET {path}/results/{rid}", want=404) == UNAVAILABLE
     assert _j(service, f"GET {path}/chains")["chains"] == []
+    for cid in (chain["id"], "absent"):
+        endpoint = f"{path}/chains/{cid}/continue"
+        status, raw, _ = service.raw("POST", endpoint, b"{", who="admin")
+        assert (status, json.loads(raw)) == (404, UNAVAILABLE)
+        assert _j(service, f"POST {endpoint}", {"rev": chain["rev"]}, 404) == UNAVAILABLE
+        view_first = {
+            "chainId": cid,
+            "point": "order_of_names",
+            "subjectKey": cc.JOINT_SUBJECT,
+            "text": ORDER,
+        }
+        assert _j(service, f"POST {path}/view-first", view_first, 404) == UNAVAILABLE
     events = _j(service, f"GET {path}/events?after=0")["events"]
     deltas = [e["body"] for e in events if e["kind"] == "delta" and e["messageId"] == mid]
     assert deltas and set(deltas) == {""}

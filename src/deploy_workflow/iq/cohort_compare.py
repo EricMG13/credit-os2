@@ -27,14 +27,40 @@ JOINT_SKILL = "compare-issuers"
 JOINT_STEP = "W-J"
 JOINT_SUBJECT = "cohort:W-J"
 JOINT_POINTS = ("order_of_names",)
+_JOIN = r"[\s_-]*"
+_LIST_LABELS = rf"host{_JOIN}order|desk{_JOIN}(?:derived{_JOIN})?watchlist(?:{_JOIN}metadata)?"
+_VALUE_LABELS = (
+    rf"peer{_JOIN}(?:3y{_JOIN}dm|basis)|dm{_JOIN}vs\.?{_JOIN}peer|rv{_JOIN}signal|"
+    rf"host{_JOIN}rank|desk{_JOIN}(?:derived|list|rank)(?:{_JOIN}metadata)?"
+)
+_LABEL = rf"(?<![A-Za-z0-9])(?:{_LIST_LABELS}|{_VALUE_LABELS})(?![A-Za-z0-9])"
+_HSPACE = r"[^\S\r\n]"
+_QUALIFIERS = rf"(?:{_HSPACE}*\([^()\r\n]*\)|_[A-Za-z0-9_]++)*+"
+_KEY_MARKUP = rf"""(?:{_HSPACE}|[*_'"\x60])*+"""
 _DESK = re.compile(
-    r"(?:peer[\s_-]*3y[\s_-]*dm|peer[\s_-]*basis|dm[\s_-]*vs[\s_-]*peer|"
-    r"rv[\s_-]*signal|host[\s_-]*(?:rank|order)|"
-    r"desk[\s_-]*(?:derived(?:[\s_-]*watchlist)?|watchlist|list|rank)(?:[\s_-]*metadata)?)"
-    r"(?:[ \t*_\"'`]*[:=](?:(?!\.(?=\s|$))[^\r\n;|!?])*)?"
-    r"|402\.61|398\.27|\+61\.53|(?:rv[_ -]*)?cheap|wl-1",
+    rf"{_LABEL}{_QUALIFIERS}"
+    r"|(?<![0-9])(?:402\.61|398\.27|\+61\.53)(?![0-9])"
+    r"|(?<![A-Za-z0-9])(?:rv[_ -]*)?cheap(?![A-Za-z0-9])|wl-1",
     re.IGNORECASE,
 )
+_DESK_KEY = re.compile(rf"{_LABEL}{_QUALIFIERS}", re.IGNORECASE)
+_DESK_HEADER = re.compile(rf"{_LABEL}{_QUALIFIERS}{_KEY_MARKUP}[:=]{_KEY_MARKUP}$", re.IGNORECASE)
+# Keep clause punctuation and decimal points distinct. A thousands separator stays with its value.
+_CLAUSE_VALUE = r"(?:[^\r\n,;|!?.]|\.(?![\s,;|!?]|$)|(?<=[0-9]),(?=[0-9]{3}(?![0-9])))*+"
+_CLAUSE_SEPARATOR = rf"(?:{_KEY_MARKUP}[:=|]{_KEY_MARKUP}|{_HSPACE}+(?:is|are|at){_HSPACE}+)"
+# Canonical issuer keys can contain a colon inside a name list.
+_NEXT_CLAUSE = rf"{_HSPACE}*+(?!(?:id|name):)[^,;|!?:=\r\n]+[:=]"
+_DESK_CLAUSE = re.compile(
+    rf"(?<![A-Za-z0-9])(?:(?P<name_list>{_LIST_LABELS})|{_VALUE_LABELS})(?![A-Za-z0-9])"
+    rf"{_QUALIFIERS}{_CLAUSE_SEPARATOR}{_CLAUSE_VALUE}"
+    rf"(?(name_list)(?:,(?!{_NEXT_CLAUSE}){_CLAUSE_VALUE})*)",
+    re.IGNORECASE,
+)
+_PIPE = re.compile(r"(?<!\\)\|")
+_TABLE_DIVIDER = re.compile(r":?-+:?")
+_CELL_VALUE = re.compile(r"\S(?:[^\r\n]*\S)?")
+_CONTINUATION = re.compile(r"^(?:[ \t]|[-+*>][ \t]|[0-9]+[.)][ \t])")
+_REDACTED = "[redacted]"
 
 
 class CohortUnavailableError(LookupError):
@@ -49,8 +75,82 @@ def contains_desk_text(text: str) -> bool:
     return _DESK.search(text) is not None
 
 
+def _desk_key(cell: str) -> bool:
+    return _DESK_KEY.fullmatch(cell.strip().strip("*_'\"\x60").strip()) is not None
+
+
+def _cell_indices(cells: list[str]) -> range:
+    return range(int(not cells[0].strip()), len(cells) - int(not cells[-1].strip()))
+
+
+def _table_columns(line: str, divider: str) -> tuple[int, ...]:
+    if "|" not in line or "|" not in divider:
+        return ()
+    cells, rules = _PIPE.split(line), _PIPE.split(divider)
+    columns, separators = _cell_indices(cells), _cell_indices(rules)
+    if len(columns) != len(separators) or not all(
+        _TABLE_DIVIDER.fullmatch(rules[index].strip()) for index in separators
+    ):
+        return ()
+    return tuple(col for col, index in enumerate(columns) if _desk_key(cells[index]))
+
+
+def _scrub_table_row(line: str, columns: tuple[int, ...]) -> str:
+    cells = _PIPE.split(line)
+    indices = _cell_indices(cells)
+    for column in columns:
+        if column < len(indices):
+            index = indices[column]
+            cells[index] = _CELL_VALUE.sub(_REDACTED, cells[index], count=1)
+    return "|".join(cells)
+
+
+def _continuation_end(lines: list[str], start: int) -> int:
+    if start == len(lines) or not lines[start].strip():
+        return start
+    if not _CONTINUATION.match(lines[start]):
+        return start + 1
+    end = start + 1
+    while end < len(lines) and lines[end].strip() and _CONTINUATION.match(lines[end]):
+        end += 1
+    return end
+
+
+def _line_ending(line: str) -> str:
+    return line[len(line.rstrip("\r\n")) :]
+
+
+def _scrub_layouts(text: str) -> str:
+    lines = text.splitlines(keepends=True)
+    output: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        divider = lines[index + 1] if index + 1 < len(lines) else ""
+        if columns := _table_columns(line, divider):
+            output.extend((_scrub_table_row(line, columns), divider))
+            index += 2
+            while index < len(lines) and _PIPE.search(lines[index]):
+                output.append(_scrub_table_row(lines[index], columns))
+                index += 1
+        elif header := _DESK_HEADER.search(line.rstrip("\r\n")):
+            end = _continuation_end(lines, index + 1)
+            output.append(line[: header.start()] + _REDACTED + _line_ending(lines[end - 1]))
+            index = end
+        else:
+            cells = _PIPE.split(line)
+            indices = _cell_indices(cells)
+            if len(indices) == 2 and _desk_key(cells[indices[0]]):
+                line = _REDACTED + _line_ending(line)
+            output.append(line)
+            index += 1
+    return "".join(output)
+
+
 def scrub_desk_text(text: str) -> str:
-    return _DESK.sub("[redacted]", text)
+    if not contains_desk_text(text):
+        return text
+    return _DESK.sub(_REDACTED, _DESK_CLAUSE.sub(_REDACTED, _scrub_layouts(text)))
 
 
 def contains_desk_fields(value: object) -> bool:
@@ -313,11 +413,18 @@ def _validate_basis(target: CohortTarget, observations: Sequence[CohortObservati
         not (target.currency or "").strip() or not (target.scale or "").strip()
     ):
         raise ValueError("Monetary comparison requires explicit currency and scale.")
-    if target.definition is not None:
-        return
-    definitions = {o.definition for o in observations if o.value is not None}
-    if len(definitions) > 1:
-        raise ValueError("Ambiguous metric definitions require an explicit target definition.")
+    if target.definition is None:
+        definitions = {o.definition for o in observations if o.value is not None}
+        if len(definitions) > 1:
+            raise ValueError("Ambiguous metric definitions require an explicit target definition.")
+    if target.instrument_scope is None:
+        scopes = {
+            o.instrument_scope
+            for o in observations
+            if o.value is not None and (o.instrument_scope or "").strip()
+        }
+        if len(scopes) > 1:
+            raise ValueError("Ambiguous instrument scopes require an explicit target scope.")
 
 
 def build_cohort_comparison(

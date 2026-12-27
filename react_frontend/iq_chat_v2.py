@@ -712,13 +712,6 @@ def _cohort_chain_visible(
     return typed_results.cohort_members_visible(members, entitled, admitted)
 
 
-def _require_live_cohort(db: sqlite3.Connection, d: Deps, a: Account, ch: cp.Chain) -> None:
-    if _chain_has_cohort(ch) and not _cohort_chain_visible(
-        db, ch, iq_chat._read_entitled_issuers(d, a.id), iq_chat._admitted_issuers(d)
-    ):
-        raise _cohort_unavailable()
-
-
 def _load_action_chain(db: sqlite3.Connection, d: Deps, a: Account, sid: str, cid: str) -> cp.Chain:
     try:
         ch = chains._load_chain(db, cid)
@@ -726,7 +719,10 @@ def _load_action_chain(db: sqlite3.Connection, d: Deps, a: Account, sid: str, ci
         raise _cohort_unavailable() from None
     if (ch.owner_id, ch.session_id) != (a.id, sid):
         raise _cohort_unavailable()
-    _require_live_cohort(db, d, a, ch)
+    if _chain_has_cohort(ch) and not _chain_visible(
+        db, ch, iq_chat._read_entitled_issuers(d, a.id), iq_chat._admitted_issuers(d)
+    ):
+        raise _cohort_unavailable()
     return ch
 
 

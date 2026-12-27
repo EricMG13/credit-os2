@@ -540,6 +540,13 @@ class JointAttempt:
         )
 
     @classmethod
+    def discard(cls, db: sqlite3.Connection, cid: str, idx: int, mid: int) -> None:
+        db.execute(
+            "DELETE FROM meta WHERE key IN (?, ?)",
+            (cls.key("parents", cid, idx, mid), cls.key("order", cid, idx, mid)),
+        )
+
+    @classmethod
     def read(cls, db: sqlite3.Connection, cid: str, idx: int, mid: int) -> JointAttempt:
         def load(kind: str) -> Any:
             row = db.execute(

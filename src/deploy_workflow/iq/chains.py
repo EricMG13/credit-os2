@@ -722,6 +722,9 @@ def on_step_finished(
                 _record_chain_joint(db, ch, now)
         if state == "ready":
             _clear_step_prompt(db, cid)
+        # Interrupted attempts retain their own pins across retries.
+        if step.skill_id == cohort_compare.JOINT_SKILL and step_state != "stopped":
+            typed_results.JointAttempt.discard(db, cid, idx, mid)
         db.execute("DELETE FROM meta WHERE key = ?", (_step_source_key(mid),))
         db.execute(_UP_CH, (state, ch.rev + 1, ts, cid))
         return _load_chain(db, cid)
