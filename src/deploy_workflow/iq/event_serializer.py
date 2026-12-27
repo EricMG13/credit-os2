@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Container, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,6 +20,10 @@ class SessionEntitlementView:
     pending_results: list[dict[str, Any]] = field(default_factory=list)
 
     @property
+    def has_withholding(self) -> bool:
+        return bool(self.withheld_result_ids or self.withheld_message_ids)
+
+    @property
     def withheld_message_ids(self) -> frozenset[int]:
         return self.withheld_assistant_ids | self.withheld_prompt_ids
 
@@ -27,7 +32,7 @@ def project_event(
     db: sqlite3.Connection,
     event: chat.Event,
     *,
-    entitled_issuers: frozenset[str] | None,
+    entitled_issuers: Container[str] | None,
     replayed: bool,
     withheld_message_ids: frozenset[int],
 ) -> dict[str, Any]:
@@ -42,7 +47,10 @@ def project_event(
                 type(v) is int
             ):
                 projected = typed_results.project_for_actor(
-                    db, rid, entitled_issuers=entitled_issuers
+                    db,
+                    rid,
+                    entitled_issuers=entitled_issuers,
+                    force_withheld=event.message_id in withheld_message_ids,
                 )
                 if not projected:
                     projected = {
@@ -64,16 +72,63 @@ def project_event(
     return {"seq": event.seq, "messageId": event.message_id, "kind": event.kind, "body": body}
 
 
+def _chain_message_topics(db: sqlite3.Connection, session_id: str) -> Iterator[sqlite3.Row]:
+    if not workbench_schema.has_table(db, "iq_chain_steps"):
+        return
+    yield from db.execute(
+        """SELECT s.message_id, s.topic_key FROM iq_chain_steps s
+           JOIN iq_chains c ON c.id = s.chain_id
+           WHERE c.session_id = ? AND s.message_id IS NOT NULL""",
+        (session_id,),
+    )
+    if workbench_schema.has_workbench_tables(db):
+        # A retry may replace the step's message ID. Retained prompts still bind to that step.
+        yield from db.execute(
+            """SELECT t.message_id, s.topic_key FROM turn_inputs t
+               JOIN messages m ON m.id = t.message_id
+               JOIN iq_chain_steps s ON t.chain_step_ref = s.chain_id || ':' || s.idx
+               JOIN iq_chains c ON c.id = s.chain_id AND c.session_id = m.session_id
+               WHERE c.session_id = ?""",
+            (session_id,),
+        )
+
+
+def _withheld_pinned_messages(
+    db: sqlite3.Connection, session_id: str, entitled: Container[str]
+) -> frozenset[int]:
+    messages = {
+        mid
+        for mid, pins in db.execute(
+            "SELECT id, pins FROM messages WHERE session_id = ? AND pins <> '[]'",
+            (session_id,),
+        )
+        if any(pin.key not in entitled for pin in chat._pins(pins))
+    }
+    messages.update(
+        mid
+        for mid, topic in _chain_message_topics(db, session_id)
+        if topic and topic.startswith(("id:", "name:")) and topic not in entitled
+    )
+    return frozenset(messages)
+
+
 def session_entitlement_view(
     db: sqlite3.Connection,
     session_id: str,
     *,
-    entitled_issuers: frozenset[str] | None,
+    entitled_issuers: Container[str] | None,
     include_results: bool = True,
 ) -> SessionEntitlementView:
-    kwargs = {"entitled_issuers": entitled_issuers}
-    withheld = typed_results.withheld_result_ids_for_session(db, session_id, **kwargs)
-    assistants = typed_results.withheld_message_ids_for_session(db, session_id, **kwargs)
+    pinned = (
+        _withheld_pinned_messages(db, session_id, entitled_issuers)
+        if entitled_issuers is not None
+        else frozenset()
+    )
+    rows = typed_results.withheld_result_rows(
+        db, session_id, entitled_issuers=entitled_issuers, withheld_messages=pinned
+    )
+    withheld = tuple(row["id"] for row in rows)
+    assistants = pinned | {row["message_id"] for row in rows if row["message_id"] is not None}
     prompts: frozenset[int] = frozenset()
     if assistants and workbench_schema.has_workbench_tables(db):
         prompts = frozenset(
@@ -90,11 +145,14 @@ def session_entitlement_view(
         )
     view = SessionEntitlementView(withheld, assistants, prompts)
     if include_results and workbench_schema.has_typed_result_tables(db):
+        denied = frozenset(withheld)
         for rid, mid in db.execute(
             "SELECT id, message_id FROM typed_results WHERE session_id = ? ORDER BY created_at, id",
             (session_id,),
         ):
-            projected = typed_results.project_for_actor(db, rid, **kwargs)
+            projected = typed_results.project_for_actor(
+                db, rid, entitled_issuers=entitled_issuers, force_withheld=rid in denied
+            )
             if mid is None:
                 view.pending_results.append(projected)
             elif (

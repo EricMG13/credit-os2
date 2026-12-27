@@ -7,6 +7,7 @@ import sqlite3
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
@@ -217,6 +218,8 @@ def _send_step(
         ch_st, res_st, cause, a_id, h_id = "stopped", "refused", sent.cause, None, None
     else:
         turn_prepare.commit_prepared_in_tx(db, ch.session_id, sent.answer.id, prepared, now=now)
+        if workbench.has_typed_result_tables(db):
+            _remember_step_sources(db, ch, step, sent.answer)
         if step.message_id is not None and step.message_id != sent.answer.id:
             turn_prepare.preserve_chain_step(db, step.message_id, skill.id, step_ref, now=now)
         db.execute(
@@ -295,7 +298,7 @@ def step_parent_results(
     if not step.depends_on or not workbench.has_typed_result_tables(db):
         return
     yield from db.execute(
-        """SELECT r.id, r.step_id, r.result_version FROM typed_results r
+        """SELECT r.id, r.step_id, r.result_version, r.review_state FROM typed_results r
            JOIN iq_chain_steps s ON s.chain_id = r.chain_id AND s.message_id = r.message_id
            WHERE s.chain_id = ? AND s.idx IN (SELECT value FROM json_each(?))
              AND r.kind = 'step_output' ORDER BY s.idx, r.created_at, r.id""",
@@ -328,26 +331,13 @@ def _step_sources(
     }
 
 
-def _record_step_result(
-    db: sqlite3.Connection, chain: Chain, step: ChainStep, mid: int, now: datetime
-) -> None:
-    answer = db.execute("SELECT body, pins FROM messages WHERE id = ?", (mid,)).fetchone()
-    label = chat.session(db, chain.session_id).label
-    step_id = f"step-{step.idx}"
-    pins, edges = [], []
-    for issuer, source in _step_sources(db, chain, step, chat._pins(answer["pins"])).items():
-        folder = source.get("folder")
-        pins.append(
-            {
-                "issuerKey": issuer,
-                "folder": folder,
-                "digest": source.get("digest"),
-                "label": source.get("label") or label,
-                "asOf": source.get("as_of"),
-                "termsVersion": source.get("terms_version"),
-            }
-        )
-        if folder is not None:
+def _source_edges(
+    sid: str, step_id: str, sources: dict[str, dict[str, Any]]
+) -> list[typed_results.SourceEdge]:
+    edges = []
+    files_bound = False
+    for issuer, source in sources.items():
+        if (folder := source.get("folder")) is not None:
             edges.append(
                 typed_results.SourceEdge(
                     "step",
@@ -357,26 +347,74 @@ def _record_step_result(
                     typed_results.run_snapshot_fingerprint(source),
                 )
             )
-        if "files" in source and not any(e.depends_on_kind == "file" for e in edges):
+        if not files_bound and "files" in source:
             edges.append(
                 typed_results.SourceEdge(
                     "step",
                     step_id,
                     "file",
-                    f"session_files:{chain.session_id}",
+                    f"session_files:{sid}",
                     typed_results.files_snapshot_fingerprint(source["files"]),
                 )
             )
-    edges.extend(
-        typed_results.SourceEdge(
-            "step",
-            step_id,
-            "result",
-            f"{row['id']}:step:{row['step_id']}",
-            str(row["result_version"]),
+            files_bound = True
+    return edges
+
+
+def _step_source_key(mid: int) -> str:
+    return f"typed_result_step_start:{mid}"
+
+
+def _remember_step_sources(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep, answer: chat.Message
+) -> None:
+    sources = _step_sources(db, chain, step, answer.pins)
+    edges = _source_edges(chain.session_id, f"step-{step.idx}", sources)
+    observed = {
+        change.key: change.version for change in typed_results.observed_source_changes(db, edges)
+    }
+    parents = {
+        row["id"]: str(row["result_version"]) for row in step_parent_results(db, chain, step)
+    }
+    if observed or parents:
+        db.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            (_step_source_key(answer.id), json.dumps({"observed": observed, "parents": parents})),
         )
-        for row in step_parent_results(db, chain, step)
-    )
+
+
+def _record_step_result(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep, mid: int, now: datetime
+) -> None:
+    answer = db.execute("SELECT body, pins FROM messages WHERE id = ?", (mid,)).fetchone()
+    label = chat.session(db, chain.session_id).label
+    step_id = f"step-{step.idx}"
+    sources = _step_sources(db, chain, step, chat._pins(answer["pins"]))
+    pins = [
+        {
+            "issuerKey": issuer,
+            "folder": source.get("folder"),
+            "digest": source.get("digest"),
+            "label": source.get("label") or label,
+            "asOf": source.get("as_of"),
+            "termsVersion": source.get("terms_version"),
+        }
+        for issuer, source in sources.items()
+    ]
+    edges = _source_edges(chain.session_id, step_id, sources)
+    at_start = readiness._read_meta(db, _step_source_key(mid)) or {}
+    observed = at_start.get("observed", {})
+    changes = [
+        change
+        for change in typed_results.observed_source_changes(db, edges)
+        if change.version != observed.get(change.key)
+    ]
+    parents = at_start.get("parents", {})
+    for row in step_parent_results(db, chain, step):
+        edge = typed_results.parent_result_edge(step_id, row)
+        edges.append(replace(edge, pinned_version=parents.get(row["id"], edge.pinned_version)))
+        if (change := typed_results.stale_parent_change(edge, row)) is not None:
+            changes.append(change)
     result = typed_results.ResultInput(
         chain.session_id,
         "step_output",
@@ -387,7 +425,47 @@ def _record_step_result(
         step_id=step_id,
         label=label,
     )
-    typed_results.record_result(db, result, edges=edges, now=now)
+    typed_results.record_result(db, result, edges=edges, now=now, changes=changes)
+
+
+def _joint_second_stage(steps: tuple[ChainStep, ...]) -> tuple[ChainStep, ...]:
+    first = {step.topic_key: step.idx for step in steps if not step.depends_on}
+    second = tuple(step for step in steps if step.depends_on)
+    if (
+        len(steps) == 6
+        and len(first) == 3
+        and None not in first
+        and {step.topic_key for step in second} == first.keys()
+        and all(step.depends_on == (first[step.topic_key],) for step in second)
+    ):
+        return second
+    return ()
+
+
+def _record_chain_joint(db: sqlite3.Connection, chain: Chain, now: datetime) -> None:
+    second = _joint_second_stage(chain.steps)
+    if not second:
+        return
+    if (
+        db.execute(
+            "SELECT 1 FROM typed_results WHERE chain_id = ? AND step_id = 'W-J'", (chain.id,)
+        ).fetchone()
+        is not None
+    ):
+        return
+    rows = db.execute(
+        """SELECT message_id, id FROM typed_results
+           WHERE chain_id = ? AND kind = 'step_output'
+             AND message_id IN (SELECT value FROM json_each(?))
+           ORDER BY created_at, id""",
+        (chain.id, json.dumps([step.message_id for step in second])),
+    )
+    results = dict(rows)
+    if len(results) == 3:
+        parents = [results[step.message_id] for step in second]
+        typed_results.record_pending_joint_dependency(
+            db, chain.session_id, chain.id, parents, now=now
+        )
 
 
 def on_step_finished(
@@ -423,9 +501,13 @@ def on_step_finished(
         if step_state == "failed":
             _block_dependents(db, cid, idx, ch.steps)
             ch = _load_chain(db, cid)
+        state = _aggregate_state(ch.mode, ch.steps)
         if step_state == "ready" and workbench.has_typed_result_tables(db):
             _record_step_result(db, ch, ch.steps[idx], mid, now)
-        db.execute(_UP_CH, (_aggregate_state(ch.mode, ch.steps), ch.rev + 1, ts, cid))
+            if state == "ready":
+                _record_chain_joint(db, ch, now)
+        db.execute("DELETE FROM meta WHERE key = ?", (_step_source_key(mid),))
+        db.execute(_UP_CH, (state, ch.rev + 1, ts, cid))
         return _load_chain(db, cid)
 
 
@@ -447,6 +529,7 @@ def recover_interrupted(
             if row is not None:
                 cid, idx = str(row[0]), int(row[1])
                 db.execute(_UP_ST_C, ("stopped", "interrupted", cid, idx))
+                db.execute("DELETE FROM meta WHERE key = ?", (_step_source_key(mid),))
                 touched[cid] = None
         for cid in touched:
             ch = _load_chain(db, cid)
