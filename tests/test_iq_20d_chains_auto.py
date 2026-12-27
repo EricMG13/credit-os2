@@ -295,7 +295,7 @@ def test_busy_auto_continue_keeps_in_flight_prompt(case, monkeypatch):
     assert _counts(wave) == (2, 1)
 
 
-@pytest.mark.parametrize("failure", ["seat", "seat_persistent", "write"])
+@pytest.mark.parametrize("failure", ["seat", "seat_persistent", "write", "read"])
 def test_auto_failure_releases_queued_follow_up(case, monkeypatch, failure):
     wave, sid = case
     d = wave.deps
@@ -318,6 +318,15 @@ def test_auto_failure_releases_queued_follow_up(case, monkeypatch, failure):
             raise seat_error
 
         monkeypatch.setattr(d.runtime, "seat", fail_seat)
+    elif failure == "read":
+        target = iq_chat_v2._auto_target
+
+        def fail_read_once(*args):
+            assert args == (d, sid, first)
+            monkeypatch.setattr(iq_chat_v2, "_auto_target", target)
+            raise sqlite3.OperationalError("transient initial lookup error")
+
+        monkeypatch.setattr(iq_chat_v2, "_auto_target", fail_read_once)
     else:
         write = iq_chat_v2._auto_in_tx
 

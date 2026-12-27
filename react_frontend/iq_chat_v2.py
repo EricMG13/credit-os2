@@ -1569,9 +1569,29 @@ def _check_auto_seat(d: Deps, owner_id: int, model: str) -> int | None:
         raise _e("runtime_unavailable") from error
 
 
+def _recover_auto_target(d: Deps, sid: str, mid: int) -> None:
+    """Retry the lookup only to consume the completion and release queue admission."""
+    try:
+        if (target := _auto_target(d, sid, mid)) is None:
+            return
+        ch, idx, _ = target
+        outcome = _auto_write(d, ch, (idx, mid), _e("runtime_unavailable"))
+    except sqlite3.Error as error:
+        error_frames(_LOG, "IQ Auto target recovery failed", error)
+        return
+    if isinstance(outcome, _DeferredRefusal):
+        for affected_sid in outcome.affected:
+            d.waiters.bump(affected_sid)
+
+
 async def auto_advance_after_step(d: Deps, sid: str, completed_message_id: int) -> int | None:
     """Continue only the Auto chain that owns the just-completed turn."""
-    target = await asyncio.to_thread(_auto_target, d, sid, completed_message_id)
+    try:
+        target = await asyncio.to_thread(_auto_target, d, sid, completed_message_id)
+    except sqlite3.Error as error:
+        error_frames(_LOG, "IQ Auto target lookup failed", error)
+        await asyncio.to_thread(_recover_auto_target, d, sid, completed_message_id)
+        return None
     if target is None:
         return None
     ch, idx, model = target
