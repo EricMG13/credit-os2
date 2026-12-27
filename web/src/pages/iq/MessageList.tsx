@@ -2,6 +2,7 @@ import { AlertCircle } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { isRefusedTurn, type MessageReply, type TranscriptEntry } from "./api";
+import { UNAVAILABLE } from "./eventReducer";
 import type { ForkRequest } from "./iq1bApi";
 import { COULD_NOT_SEND } from "./selectionAdapter";
 import { CopyTextButton, StructuredBody } from "./StructuredBody";
@@ -35,6 +36,7 @@ interface TranscriptProps extends MessageListProps<TranscriptEntry> {
   onKeepToNote?: (messageId: number) => void;
   provenanceByMessage?: Readonly<Record<string, readonly ProvenancePill[]>>;
   hasUncheckedProseByMessage?: Readonly<Record<string, boolean>>;
+  needsReview?: ReadonlySet<number>;
 }
 
 function MessageProvenance({
@@ -173,6 +175,7 @@ export function MessageList({
   onKeepToNote,
   provenanceByMessage,
   hasUncheckedProseByMessage,
+  needsReview,
 }: TranscriptProps) {
   const visible = messages.filter(
     (message) => isRefusedTurn(message) || message.kind !== "summary",
@@ -227,6 +230,11 @@ export function MessageList({
                 {interrupted && (
                   <Badge size="sm" color="warning">
                     Interrupted
+                  </Badge>
+                )}
+                {message.body !== UNAVAILABLE && needsReview?.has(message.id) && (
+                  <Badge size="sm" color="warning">
+                    Needs review
                   </Badge>
                 )}
               </div>

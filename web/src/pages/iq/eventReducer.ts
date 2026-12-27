@@ -12,6 +12,7 @@ export type TypedResultState = {
   seenSeqs: ReadonlySet<number>;
   replayedSeqs: ReadonlySet<number>;
   entitlementEpoch: number;
+  reconciledEpoch: number;
   withheldIds: ReadonlySet<string>;
   withheldSessionIds: ReadonlySet<string>;
 };
@@ -20,6 +21,7 @@ export const EMPTY_RESULTS: TypedResultState = {
   seenSeqs: new Set(),
   replayedSeqs: new Set(),
   entitlementEpoch: 0,
+  reconciledEpoch: 0,
   withheldIds: new Set(),
   withheldSessionIds: new Set(),
 };
@@ -89,7 +91,10 @@ function unavailable(record: TypedResultRecord): TypedResultRecord {
 function reconcile(state: TypedResultState, next: TypedResultRecord, authoritative = false) {
   const id = next.resultId;
   const prior = state.byId[id];
-  if (prior && prior.resultVersion > next.resultVersion) return state;
+  if (prior && prior.resultVersion > next.resultVersion) {
+    if (next.available) return state;
+    next = { ...next, resultVersion: prior.resultVersion };
+  }
   if (next.available && state.withheldIds.has(id) && !authoritative) return state;
   if (
     prior?.resultVersion === next.resultVersion &&
@@ -97,15 +102,28 @@ function reconcile(state: TypedResultState, next: TypedResultRecord, authoritati
     (prior.available
       ? next.available && (prior.reviewState === "needs_review" || next.reviewState === "current")
       : prior.messageId !== null || next.messageId === null)
-  )
-    return state;
+  ) {
+    if (
+      !authoritative ||
+      !prior.available ||
+      !next.available ||
+      next.requiresFreshDecision === undefined ||
+      prior.requiresFreshDecision === next.requiresFreshDecision
+    )
+      return state;
+    next = { ...prior, requiresFreshDecision: next.requiresFreshDecision };
+  }
   const withheldIds = new Set(state.withheldIds);
   if (next.available) withheldIds.delete(id);
   else withheldIds.add(id);
   return { ...state, withheldIds, byId: { ...state.byId, [id]: next } };
 }
 
-export function applyLiveEvent(state: TypedResultState, event: EventReply): TypedResultState {
+export function applyLiveEvent(
+  state: TypedResultState,
+  event: EventReply,
+  sessionId?: string,
+): TypedResultState {
   if (event.kind !== "typed_result" || state.seenSeqs.has(event.seq)) return state;
   let next: TypedResultRecord | undefined;
   try {
@@ -115,8 +133,11 @@ export function applyLiveEvent(state: TypedResultState, event: EventReply): Type
     return state;
   }
   if (!next) return state;
+  const guarded = next.available
+    ? state
+    : applyWithholdingSignal(state, { sessionId, withheldResultIds: [next.resultId] });
   return {
-    ...reconcile(state, next),
+    ...reconcile(guarded, next),
     seenSeqs: new Set([...state.seenSeqs, event.seq]),
     replayedSeqs: event.replayed ? new Set([...state.replayedSeqs, event.seq]) : state.replayedSeqs,
   };
@@ -134,32 +155,56 @@ export function applySavedSession(
     ),
     ...(session.pendingResults ?? []).map((result) => canonicalResult(result)),
   ];
+  const withheldResultIds = records.flatMap((r) => (r?.available === false ? [r.resultId] : []));
+  const guarded = withheldResultIds.length
+    ? applyWithholdingSignal(state, { sessionId: session.id, withheldResultIds })
+    : state;
+  const reconciled = authoritative && requestEpoch === guarded.entitlementEpoch;
   const next = records.reduce(
-    (s, result) => (result ? reconcile(s, result, authoritative) : s),
-    state,
+    (s, result) =>
+      result && (!result.available || authoritative || state.entitlementEpoch === 0)
+        ? reconcile(s, result, reconciled)
+        : s,
+    guarded,
   );
   const withheld =
     next.withheldIds.size > 0 ||
     (next.withheldSessionIds.has(session.id) &&
-      (!authoritative || !records.some((r) => r?.available)));
-  if (withheld === next.withheldSessionIds.has(session.id)) return next;
-  return { ...next, withheldSessionIds: withheld ? new Set([session.id]) : new Set() };
+      (!reconciled || !records.some((r) => r?.available)));
+  const reconciledEpoch = reconciled ? requestEpoch : next.reconciledEpoch;
+  if (
+    withheld === next.withheldSessionIds.has(session.id) &&
+    reconciledEpoch === next.reconciledEpoch
+  )
+    return next;
+  return {
+    ...next,
+    reconciledEpoch,
+    withheldSessionIds: withheld ? new Set([session.id]) : new Set(),
+  };
 }
 
 export function applyWithholdingSignal(
   state: TypedResultState,
-  { sessionId, withheldResultIds }: { sessionId: string; withheldResultIds: readonly string[] },
+  { sessionId, withheldResultIds }: { sessionId?: string; withheldResultIds: readonly string[] },
 ): TypedResultState {
+  const ids = withheldResultIds.length ? withheldResultIds : Object.keys(state.byId);
+  if (
+    !ids.some((id) => !state.withheldIds.has(id)) &&
+    (ids.length || !sessionId || state.withheldSessionIds.has(sessionId))
+  )
+    return state;
   const byId = { ...state.byId };
-  const ids = withheldResultIds.length ? withheldResultIds : Object.keys(byId);
-  for (const [id, record] of Object.entries(byId))
-    if (ids.includes(id)) byId[id] = unavailable(record);
+  for (const id of ids) {
+    const record = byId[id];
+    if (record) byId[id] = unavailable(record);
+  }
   return {
     ...state,
     byId,
     entitlementEpoch: state.entitlementEpoch + 1,
     withheldIds: new Set([...state.withheldIds, ...ids]),
-    withheldSessionIds: new Set([...state.withheldSessionIds, sessionId]),
+    withheldSessionIds: sessionId ? new Set([sessionId]) : state.withheldSessionIds,
   };
 }
 
@@ -171,8 +216,11 @@ export function normalizeLegacyMessage(message: MessageReply) {
     sourcePins: [],
   };
 }
-export function redactCachedSession(session: SessionTranscriptReply, state: TypedResultState) {
-  if (!state.withheldSessionIds.has(session.id) && !state.withheldIds.size) return session;
+export function hiddenMessageIds(
+  session: SessionTranscriptReply,
+  state: TypedResultState,
+  hideUnresolved = false,
+) {
   const messages = session.messages.filter((entry): entry is MessageReply => !isRefusedTurn(entry));
   const hidden = new Set(
     Object.values(state.byId).flatMap((r) =>
@@ -180,20 +228,31 @@ export function redactCachedSession(session: SessionTranscriptReply, state: Type
     ),
   );
   const unresolved =
-    !state.withheldIds.size || [...state.withheldIds].some((id) => !state.byId[id]);
+    hideUnresolved &&
+    state.reconciledEpoch !== state.entitlementEpoch &&
+    (!state.withheldIds.size || [...state.withheldIds].some((id) => !state.byId[id]));
   for (const m of messages)
-    if (unresolved || (m.typedResult && state.withheldIds.has(m.typedResult.resultId)))
+    if (
+      unresolved ||
+      m.typedResult?.available === false ||
+      (m.typedResult && state.withheldIds.has(m.typedResult.resultId))
+    )
       hidden.add(m.id);
   const prompts = new Set(
     messages.filter((m) => hidden.has(m.id) && m.isChainStep).map((m) => m.seq - 1),
   );
+  for (const m of messages) if (m.role === "analyst" && prompts.has(m.seq)) hidden.add(m.id);
+  return hidden;
+}
+
+export function redactCachedSession(session: SessionTranscriptReply, state: TypedResultState) {
+  if (!state.withheldSessionIds.has(session.id) && !state.withheldIds.size) return session;
+  const hidden = hiddenMessageIds(session, state, true);
   return {
     ...session,
     title: session.titleSource === "user" ? session.title : UNAVAILABLE,
     messages: session.messages.map((m) => {
-      if (isRefusedTurn(m) || (!hidden.has(m.id) && !(m.role === "analyst" && prompts.has(m.seq))))
-        return m;
-      hidden.add(m.id);
+      if (isRefusedTurn(m) || !hidden.has(m.id)) return m;
       const result = canonicalResult(m.typedResult, m.id);
       return {
         ...m,

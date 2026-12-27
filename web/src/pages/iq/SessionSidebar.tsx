@@ -1,5 +1,5 @@
 import { Edit03, LayoutLeft, MessageSquare01, Plus, SearchLg } from "@untitledui/icons";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, RefObject, SyntheticEvent } from "react";
 import { useResource } from "../connected/useResource";
 import {
@@ -191,6 +191,7 @@ type SessionSidebarProps = {
   onNavigate: (path: string) => void;
   onRenamed: Rename;
   refreshKey?: number;
+  entitlementKey?: number;
   withheldSessionIds?: ReadonlySet<string>;
   notes?: readonly SidebarNote[];
   onSelectNote?: (noteId: number) => void;
@@ -283,17 +284,20 @@ function SidebarNotes({
 }
 
 export function SessionSidebar(p: SessionSidebarProps) {
-  const { activeId, refreshKey, session, onNavigate } = p;
+  const { activeId, refreshKey, entitlementKey, session, onNavigate } = p;
   const [search, setSearch] = useState("");
   const localSearchRef = useRef<HTMLInputElement>(null);
   const searchInputRef = p.workspaceSearchRef ?? localSearchRef;
-  const { value, error, retry } = useResource(listSessions, { keepPreviousValue: true });
-  const last = useRef({ activeId, refreshKey });
-  useEffect(() => {
-    if (last.current.activeId === activeId && last.current.refreshKey === refreshKey) return;
-    last.current = { activeId, refreshKey };
-    retry();
-  }, [activeId, refreshKey, retry]);
+  const load = useCallback(
+    async () => ({
+      ...(await listSessions()),
+      activeId,
+      refreshKey,
+      entitlementKey,
+    }),
+    [activeId, refreshKey, entitlementKey],
+  );
+  const { value, error, retry } = useResource(load, { keepPreviousValue: true });
   useEffect(() => {
     if (error) console.warn("Failed to load IQ sessions", error);
   }, [error]);
@@ -313,7 +317,14 @@ export function SessionSidebar(p: SessionSidebarProps) {
     new Date(today.getFullYear(), today.getMonth(), today.getDate() - days).getTime(),
   );
   const groups = new Map(DAYS.map((day) => [day, [] as (SessionSummary & { title: string })[]]));
-  const sessions = redactSidebarSessions(value?.sessions ?? [], p.withheldSessionIds);
+  const withheldIds = new Set(p.withheldSessionIds);
+  if (
+    activeId &&
+    entitlementKey &&
+    (value?.activeId !== activeId || value.entitlementKey !== entitlementKey)
+  )
+    withheldIds.add(activeId);
+  const sessions = redactSidebarSessions(value?.sessions ?? [], withheldIds);
   const activeTitle =
     activeId && p.withheldSessionIds?.has(activeId) && session?.titleSource !== "user"
       ? null

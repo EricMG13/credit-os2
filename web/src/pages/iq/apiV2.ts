@@ -177,6 +177,7 @@ export const listChains = (s: string, signal?: AbortSignal) =>
   call<{ chains: ChainReply[] }>(u(s, "chains"), { signal });
 type ContReq = {
   rev: number;
+  viewFirst?: Record<string, string>;
   confirmStepIdx?: number;
   acceptPrivate?: boolean;
   stepPrompt?: string;

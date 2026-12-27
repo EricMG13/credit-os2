@@ -528,6 +528,7 @@ export function useEvents(
     let retryMs = 500;
     // An empty batch that returns before the server's wait is a rejected long-poll: back off.
     let idleMs = 0;
+    let withholding = false;
     let startedAt = 0;
     let toolInFlight = false;
     let toolPending = false;
@@ -592,9 +593,12 @@ export function useEvents(
     }
 
     function deliver(batch: EventBatch) {
+      if (!active()) return;
       retryMs = 500;
-      let reload = batch.refreshRequired === true || Boolean(batch.withheldResultIds?.length);
-      if (reload) callbacksRef.current.onWithholding?.(batch.withheldResultIds ?? []);
+      const withheld = batch.refreshRequired === true || Boolean(batch.withheldResultIds?.length);
+      let reload = withholding && !withheld;
+      withholding = withheld;
+      if (withheld) callbacksRef.current.onWithholding?.(batch.withheldResultIds ?? []);
       let toolActivity = false;
       const beforeHighest = cursor.highest;
       for (const event of batch.events) {
@@ -609,7 +613,8 @@ export function useEvents(
       }
       const progressed = cursor.highest > beforeHighest;
       if (active() && reload) callbacksRef.current.onReload?.();
-      if (active() && batch.events.length === 0) callbacksRef.current.onIdle?.();
+      if (active() && !withheld && !reload && batch.events.length === 0)
+        callbacksRef.current.onIdle?.();
       if (active() && toolActivity && callbacksRef.current.onToolEvents) void scheduleToolFetch();
       if (!active()) return;
       if (batch.more) {
@@ -628,7 +633,7 @@ export function useEvents(
         timer = setTimeout(poll, 0);
         return;
       }
-      idleMs = Math.min(Math.max(idleMs * 2, 1000), 30000);
+      idleMs = Math.min(Math.max(idleMs * 2, 1000), withheld ? 2000 : 30000);
       timer = setTimeout(poll, idleMs);
     }
 
