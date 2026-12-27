@@ -677,7 +677,9 @@ def record_joint_comparison(
         raise StaleInputError("Invalid joint cohort members.")
     payload = {
         "cohortMembers": sorted(members),
-        "parentResults": [pin.to_payload() for pin in attempt.parents],
+        "parentResults": cohort_compare.ordered_joint_parent_payloads(
+            [pin.to_payload() for pin in attempt.parents]
+        ),
         "orderOfNames": dict(attempt.order),
         "answer": cohort_compare.scrub_desk_text(result.payload["answer"]),
     }

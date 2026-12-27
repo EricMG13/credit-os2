@@ -1061,10 +1061,10 @@ def _chain_picks(d: Deps, a: Account, b: dict[str, Any]) -> dict[str, TopicPick]
         return _topic_picks(d, a, topics)
     groups = _cohort_groups(d)
     entitled = iq_chat._read_entitled_issuers(d, a.id)
-    canonical = tuple(_cohort_topic(topic, groups, entitled, d.signal_root) for topic in topics)
+    canonical = sorted(_cohort_topic(topic, groups, entitled, d.signal_root) for topic in topics)
     if len(set(canonical)) != len(canonical):
         raise _e("invalid_request")
-    b["topics"] = list(canonical)
+    b["topics"] = canonical
     return _cohort_picks(d, a, canonical)
 
 

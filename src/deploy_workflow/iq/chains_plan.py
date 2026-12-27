@@ -259,7 +259,7 @@ def plan_chain(spec: ChainSpec) -> PlannedChain:
     tv_id = _check_meta(spec.mode, spec.evidence_outcome, spec.thesis_version_id)
     clean_topics = tuple(_vtopic(t) for t in raw_topics)
     per_topic, cohort = cohort_skills(raw_skills, clean_topics, spec.include_cohort_step)
-    topics = tuple(dict.fromkeys(clean_topics))
+    topics = tuple(sorted(clean_topics)) if cohort else tuple(dict.fromkeys(clean_topics))
     step_pct = hold_percent_text(spec.per_step_usd, spec.budget_usd)
     steps = _expand_steps(per_topic, topics, step_pct)
     if cohort:
@@ -323,6 +323,8 @@ def _canonical_steps(
     width = len(topics)
     if not width or len(prefix) % width or (joint and width < 2):
         raise ValueError("Steps do not form a complete skill-topic matrix.")
+    if joint:
+        topics = tuple(sorted(topics))
     expanded = _expand_steps(tuple(s.skill_id for s in prefix[::width]), topics, step_pct)
     return _with_cohort_step(expanded, width, step_pct) if joint else expanded
 

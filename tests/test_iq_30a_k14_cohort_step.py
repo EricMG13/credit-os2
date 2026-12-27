@@ -11,6 +11,9 @@ from test_iq_20c_events_http import (
     A,
     B,
     C,
+    D,
+    E,
+    F,
     _add_unlinked,
     _continue,
     _finish,
@@ -136,12 +139,11 @@ def _hold_count(case):
 @pytest.mark.parametrize("mode", ["auto", "guided", "grill"])
 @pytest.mark.parametrize("width", [2, 3])
 def test_canonical_expansion_in_all_modes(mode, width):
-    spec = cp.ChainSpec(SKILLS, MEMBERS[:width], mode, Decimal(1), Decimal(50))
+    topics = MEMBERS[:width][::-1]
+    spec = cp.ChainSpec(SKILLS, topics, mode, Decimal(1), Decimal(50))
     plan = cp.plan_chain(spec)
     implied = cp.plan_chain(
-        cp.ChainSpec(
-            SKILLS[:-1], MEMBERS[:width], mode, Decimal(1), Decimal(50), include_cohort_step=True
-        )
+        cp.ChainSpec(SKILLS[:-1], topics, mode, Decimal(1), Decimal(50), include_cohort_step=True)
     )
     assert plan == implied
     assert len(plan.steps) == 2 * width + 1
@@ -646,6 +648,65 @@ def test_joint_sdk_dispatch_uses_exact_parent_answers_without_tools_or_history(
     )
     assert kind == "comparison"
     _assert_quarantined_parent_answers(json.loads(encoded))
+
+
+@pytest.mark.parametrize(
+    "host_topics", [(D, A, F, B, E, C), (F, C, A, D, B, E)], ids=["FX-6", "FX-7"]
+)
+def test_joint_host_order_is_absent_from_plan_prompt_and_result(service, monkeypatch, host_topics):
+    _j(service, f"PUT /admin/budgets/{service.sessions['admin'][0].id}", {"limitUsd": "300.00"})
+    path = _path(service)
+    members = [A, B, C, D, E, F]
+    body = {"skills": list(SKILLS), "topics": list(host_topics), "mode": "guided"}
+    body.update(_receipts(service, path, *members))
+    plan = _j(service, f"POST {path}/chains/plan", body)
+    chain = _j(service, f"POST {path}/chains", body, 201)
+    chain = _finish(service, path, chain, 12)
+    upstream = {row["sourcePins"][0]["issuerKey"]: row for row in _results(service, path)[6:12]}
+
+    sends = []
+    original_send = sdk.ScriptedSession.send
+
+    async def send(session, text):
+        sends.append(text)
+        return await original_send(session, text)
+
+    monkeypatch.setattr(sdk.ScriptedSession, "send", send)
+    dispatched = _continue(service, path, chain, body={"viewFirst": ORDERING})
+    assert dispatched["stepIdx"] == 12 and dispatched["status"] == "running"
+    _poll(service, path, 26)
+    [prompt] = sends
+    [(kind, step_id, encoded)] = _rows(
+        service,
+        "SELECT kind, step_id, payload_json FROM typed_results WHERE message_id = ?",
+        dispatched["messageId"],
+    )
+    assert (kind, step_id) == ("comparison", "W-J")
+
+    expected_parents = [
+        {
+            "topicKey": issuer,
+            "stepId": f"step-{idx}",
+            "resultId": upstream[issuer]["resultId"],
+            "resultVersion": upstream[issuer]["resultVersion"],
+            "answer": upstream[issuer]["payload"]["body"],
+        }
+        for idx, issuer in enumerate(members, start=6)
+    ]
+    for raw in (prompt, encoded):
+        _assert_no_desk_text(raw)
+    for payload in (json.loads(prompt.split("\n\n", maxsplit=1)[1]), json.loads(encoded)):
+        assert payload["cohortMembers"] == members
+        assert payload["parentResults"] == expected_parents
+
+    neutral = _j(service, f"POST {path}/chains/plan", body | {"topics": members})
+    assert plan["planKey"] == chain["planKey"] == neutral["planKey"]
+    expected_steps = [(skill, issuer) for skill in SKILLS[:-1] for issuer in members]
+    expected_steps.append(("compare-issuers", None))
+    for workflow in (plan, chain):
+        assert [(s["idx"], s["skillId"], s["topicKey"]) for s in workflow["steps"]] == [
+            (idx, *step) for idx, step in enumerate(expected_steps)
+        ]
 
 
 def test_joint_structured_data_uses_only_verified_parent_observations(service, monkeypatch):

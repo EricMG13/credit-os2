@@ -429,6 +429,11 @@ def compare_verified_parent_observations(
         return None
 
 
+def ordered_joint_parent_payloads(parents: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Order the joint evidence by canonical issuer while preserving parent identities."""
+    return sorted(parents, key=lambda p: (p["topicKey"], p["stepId"], p["resultId"]))
+
+
 def build_joint_step_prompt(
     members: Sequence[str],
     parents: Sequence[Mapping[str, Any]],
@@ -436,7 +441,11 @@ def build_joint_step_prompt(
     comparison: Mapping[str, Any] | None = None,
 ) -> str:
     """Supply the isolated comparison task with the pinned upstream answers."""
-    data = {"cohortMembers": members, "parentResults": parents, "orderOfNames": order}
+    data = {
+        "cohortMembers": members,
+        "parentResults": ordered_joint_parent_payloads(parents),
+        "orderOfNames": order,
+    }
     if comparison is not None:
         data["comparison"] = comparison
     if contains_desk_fields(data):
