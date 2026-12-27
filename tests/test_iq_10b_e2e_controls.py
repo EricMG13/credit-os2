@@ -123,7 +123,8 @@ class Wave:
         self.server.RequestHandlerClass(wire, ("127.0.0.1", 50000), self.server)
         header, _, body = response.getvalue().partition(b"\r\n\r\n")
         data = json.loads(body)
-        assert int(header.split()[1]) == status, data
+        expected = status if isinstance(status, tuple) else (status,)
+        assert int(header.split()[1]) in expected, data
         assert b"\r\nCache-Control: no-store" in header
         return data
 

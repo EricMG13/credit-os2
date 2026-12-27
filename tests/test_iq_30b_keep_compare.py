@@ -12,15 +12,16 @@ from test_iq_10d_http_and_10c_return import _answer, _enable, _grant, _host
 from test_iq_20c_events_http import _continue, _set_authority
 from test_iq_30a_cohort_compare import FX6_FORBIDDEN_TOKENS, MEMBERS, UNAVAILABLE, _body, _cohort
 from test_iq_30a_k14_cohort_step import ORDER, _deps, _order, _parent_requests, _started
+from test_iq_40a_publication_authority import activate_wave
+from test_iq_40a_resolver_and_publish import seal_indexed_runs
 from test_iq_chat_v2_http import _j, _poll
-from test_p4_01c_notes_evidence_routes import _POLICY
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, typed_results
 from deploy_workflow.storage_core.host_private import open_host_private
 from proof import iq_seed
-from react_frontend import iq, iq_chat_v2, routes_notes
+from react_frontend import iq, iq_chat_v2
 
 pytest_plugins = ["test_iq_10b_e2e_controls", "test_iq_20c_events_http"]
 
@@ -115,10 +116,41 @@ def test_direct_keep_prose_omits_result_audit_pins(compare_wave, metric, label):
     assert saved["claimBinding"]["resultVersion"] == version == 1
 
 
-def _publish_and_revise(wave, note, monkeypatch):
-    monkeypatch.setattr(routes_notes, "PublicationPolicy", lambda: _POLICY)
+def _activate_comparison_publication(wave, monkeypatch):
+    activate_wave(wave, monkeypatch)
+    seal_indexed_runs(wave)
+
+
+def _publish_eligible(wave, path, rev, *, expect_median=True):
+    payload = {"rev": rev, "operation_id": "publish:" + path}
+    if expect_median:
+        blocked = wave.call("POST", path + "/publish", payload, status=422)
+        assert blocked["error"] == "unsupported_operation"
+        assert blocked["canPreviewEligibleRowsOnly"]
+    return wave.call("POST", path + "/publish", payload | {"eligible_rows_only": True})
+
+
+def _eligible_attachment(saved):
+    matrix, binding = saved["structured"].copy(), saved["claimBinding"].copy()
+    for group in ("subjectIncluded", "peersOnly"):
+        matrix[group] = matrix[group] | {
+            "median": None,
+            "withheld": True,
+            "withheldReason": (
+                "Omitted from eligible-rows-only publication (median is outside v2 policy)"
+            ),
+        }
+        binding[group] = {key: value for key, value in binding[group].items() if key != "median"}
+    return saved | {
+        "structured": matrix,
+        "claimBinding": binding | {"omittedOperations": ["median"]},
+    }
+
+
+def _publish_and_revise(wave, note, monkeypatch, *, expect_median=True):
+    _activate_comparison_publication(wave, monkeypatch)
     path = f"/iq/notes/{note['id']}"
-    published = wave.call("POST", path + "/publish", {"rev": note["rev"]})
+    published = _publish_eligible(wave, path, note["rev"], expect_median=expect_median)
     successor = wave.post(
         "/notes",
         {"title": "Revised cohort", "text": note["text"], "supersedes_id": note["id"]},
@@ -172,7 +204,8 @@ def test_removing_comparison_preserves_same_basis_replacement(
     successor_id = _assert_only_replacement(wave, appended, replacement, result, monkeypatch)
     assert wave.post("/notes/keep", first_request) == original | {"replayed": True}
     wave.grants("ISS-A")
-    assert wave.call("GET", path)["entries"] == [replacement]
+    expected = replacement | {"typed_result": _eligible_attachment(replacement["typed_result"])}
+    assert wave.call("GET", path)["entries"] == [expected]
     assert wave.post("/notes/keep", first_request, status=404) == {"error": "not_found"}
     wave.grants("ISS-A", "ISS-F")
     assert wave.call("GET", path, status=404) == {"error": "not_found"}
@@ -191,6 +224,7 @@ def _assert_only_replacement(wave, note, entry, result, monkeypatch):
     assert wave.rows("SELECT result_id FROM note_entry_results") == [(rid,)]
     assert wave.call("GET", f"/iq/notes/{note['id']}")["entries"] == [entry]
     published, successor = _publish_and_revise(wave, note, monkeypatch)
+    entry = entry | {"typed_result": _eligible_attachment(attachment)}
     assert published["entries"] == [entry]
     [copy] = wave.call("GET", f"/iq/notes/{successor['id']}")["entries"]
     assert copy == entry | {"id": copy["id"]}
@@ -237,7 +271,7 @@ def test_generated_comparison_text_can_be_saved_and_revised(
     assert created["resultId"] not in note["text"] and "\t" not in note["text"]
     text = summary + "\n\nAnalyst context."
     edited = wave.call("PATCH", f"/iq/notes/{note['id']}", {"rev": note["rev"], "text": text})
-    published, successor = _publish_and_revise(wave, edited, monkeypatch)
+    published, successor = _publish_and_revise(wave, edited, monkeypatch, expect_median=False)
     assert published["text"] == successor["text"] == text
     assert successor["entries"][0]["typed_result"] == saved
 
@@ -353,14 +387,20 @@ def test_private_keep_checks_every_member_and_target_scope(compare_wave, monkeyp
     assert edited["rev"] > note["rev"]
     stale = wave.call("PATCH", path, {"rev": note["rev"]}, status=409)
     assert stale["current_text"] == note["text"]
-    monkeypatch.setattr(routes_notes, "PublicationPolicy", lambda: _POLICY)
+    _activate_comparison_publication(wave, monkeypatch)
     other = wave.post("/notes/keep", req | {"operation_id": "publish-cohort"}, status=201)["note"]
     published_path = f"/iq/notes/{other['id']}"
-    published = wave.call("POST", published_path + "/publish", {"rev": other["rev"]})
+    published = _publish_eligible(wave, published_path, other["rev"])
     with monkeypatch.context() as patch:
         lookup = Mock(wraps=iq_chat_v2.comparison_access)
         patch.setattr(iq_chat_v2, "comparison_access", lookup)
-        assert wave.call("GET", "/iq/notes") == {"notes": [published, edited, draft]}
+        assert wave.call("GET", "/iq/notes") == {
+            "notes": [
+                {key: value for key, value in published.items() if key != "replayed"},
+                edited,
+                draft,
+            ]
+        }
 
     with _host(wave) as db, db:
         entitlements.revoke_entitlement(db, "iss-f", wave.owner.id)

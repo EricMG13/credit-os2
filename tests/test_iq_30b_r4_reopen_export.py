@@ -7,13 +7,20 @@ import pytest
 from test_iq_10d_http_and_10c_return import _answer
 from test_iq_30a_cohort_compare import MEMBERS, UNAVAILABLE
 from test_iq_30a_k14_cohort_step import SKILLS
-from test_iq_30b_keep_compare import _direct, _kept, _record, _reject_keep
-from test_p4_01c_notes_evidence_routes import _POLICY
+from test_iq_30b_keep_compare import (
+    _activate_comparison_publication,
+    _direct,
+    _eligible_attachment,
+    _kept,
+    _publish_eligible,
+    _record,
+    _reject_keep,
+)
 
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chains, chains_plan, install, typed_results, workbench_schema
 from proof import iq_seed
-from react_frontend import iq_chat, routes_notes
+from react_frontend import iq_chat
 
 pytest_plugins = ["test_iq_30b_keep_compare"]
 NOT_FOUND = {"error": "not_found"}
@@ -43,6 +50,8 @@ def _protected_note_calls(wave, note, source):
         ("GET", "", None),
         ("PATCH", "", rev),
         ("POST", "/publish", rev),
+        ("POST", "/publish-preview", rev),
+        ("GET", "/publish-preview?rev=1", None),
         ("POST", "/withdraw", rev),
         ("POST", "/keep", keep),
     ):
@@ -338,7 +347,7 @@ def test_generic_result_detail_and_cross_session_export(compare_wave):
 
 def test_revision_copies_only_retained_entries_and_reauthorizes(compare_wave, monkeypatch):
     wave = compare_wave
-    monkeypatch.setattr(routes_notes, "PublicationPolicy", lambda: _POLICY)
+    _activate_comparison_publication(wave, monkeypatch)
     _, kept = _direct(wave, wave.session())
     receipt, _ = _kept(wave, kept)
     note = receipt["note"]
@@ -356,7 +365,8 @@ def test_revision_copies_only_retained_entries_and_reauthorizes(compare_wave, mo
     text = "\n\n".join(entry["body"] for entry in retained)
     path = f"/iq/notes/{note['id']}"
     edited = wave.call("PATCH", path, {"rev": note["rev"], "text": text})
-    published = wave.call("POST", path + "/publish", {"rev": edited["rev"]})
+    published = _publish_eligible(wave, path, edited["rev"])
+    retained[0] = retained[0] | {"typed_result": _eligible_attachment(retained[0]["typed_result"])}
     assert published["entries"] == retained
     revision = {"supersedes_id": note["id"], "title": "Revised cohort", "text": text}
     successor = wave.post("/notes", revision, status=201)
