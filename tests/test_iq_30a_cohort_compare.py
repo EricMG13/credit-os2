@@ -1,0 +1,487 @@
+"""Frozen 30A comparison, valuation, and result visibility examples."""
+
+import json
+from dataclasses import asdict, replace
+from decimal import Decimal
+from fractions import Fraction
+
+import pytest
+from test_iq_20c_events_http import A, B, C, D, E, F, _finish, _path, _set_authority, _start
+from test_iq_chat_v2_http import NOW, _j
+
+from deploy_workflow.iq import chat, chat_store, event_serializer, typed_results
+from deploy_workflow.iq import cohort_compare as cc
+from deploy_workflow.recommendation import LimitReading
+from deploy_workflow.reference_portfolios import Limit
+from deploy_workflow.valuation_engine.dtos import (
+    CreditScoreSummaryDto,
+    InstrumentDto,
+    PrimaryTalkRangeDto,
+)
+
+pytest_plugins = ["test_iq_20c_events_http"]
+
+MEMBERS = (A, B, C, D, E, F)
+IDS = ("syn-0417", "syn-0102", "syn-0233", "syn-0288", "syn-0351", "syn-0529")
+INSTRUMENTS = dict(
+    zip(
+        IDS,
+        ("syn-0417-tla", "syn-0102-tl", "syn-0233-tl", "syn-0288-tl", "syn-0351-tl", "syn-0529-tl"),
+        strict=True,
+    )
+)
+VALUES = ("4.2", "3.8", "4.5", "5.1", None, "3.6")
+PERIOD = "LTM 2026-09-30"
+SCOPE = "first_lien_term_loan"
+DESK_TOKENS = (
+    "Peer 3Y DM",
+    "Peer Basis",
+    "DM vs Peer",
+    "RV Signal",
+    "402.61",
+    "398.27",
+    "+61.53",
+    "CHEAP",
+    "WL-1",
+)
+UNAVAILABLE = {"error": "unavailable", "message": "Unavailable."}
+
+
+def _cohort(ids=IDS):
+    instruments = dict(zip(ids, INSTRUMENTS.values(), strict=True))
+    target = cc.CohortTarget(
+        "Net Leverage",
+        PERIOD,
+        "x",
+        "ratio",
+        ids[0],
+        definition="net",
+        currency="USD",
+        instrument_scope=SCOPE,
+        expected_instruments=instruments,
+    )
+    rows = [
+        cc.CohortObservation(
+            key,
+            name,
+            value,
+            "Net Leverage",
+            PERIOD,
+            "x",
+            definition="gross" if name == "F" else "net",
+            currency="EUR" if name == "C" else "USD",
+            instrument_id=instruments[key],
+            instrument_scope=SCOPE,
+            source_ref=f"source-{name}",
+        )
+        for key, name, value in zip(ids, "ABCDEF", VALUES, strict=True)
+    ]
+    return target, rows
+
+
+def _compare(target, rows):
+    return cc.build_cohort_comparison(target, [rows[i] for i in (3, 0, 5, 1, 4, 2)] + rows[6:])
+
+
+def _assert_views(result, inclusive, peers):
+    for actual, (value, count) in zip(
+        (result.subject_included, result.peers_only), (inclusive, peers), strict=True
+    ):
+        assert (actual.median, actual.included_count) == (
+            Decimal(value) if value is not None else None,
+            count,
+        )
+        assert actual.withheld is (value is None)
+        if value is None:
+            assert (
+                actual.withheld_reason
+                == f"Withheld: fewer than three eligible rows ({count} eligible)."
+            )
+
+
+def test_k1_base_and_neutral_order():
+    target, rows = _cohort()
+    result = _compare(target, rows)
+    assert [r.observation.issuer_name for r in result.rows] == list("ABCDEF")
+    assert [(r.display, r.flag, r.eligible) for r in result.rows] == [
+        ("4.2x", None, True),
+        ("3.8x", None, True),
+        ("4.5x", None, True),
+        ("5.1x", None, True),
+        ("Not recorded", None, False),
+        ("3.6x", "Definition mismatch", False),
+    ]
+    assert result.rows[2].observation.currency == "EUR"
+    assert result.to_payload()["rows"][4]["sourceRef"] == "source-E"
+    assert result.to_payload()["order"] == "neutral"
+    _assert_views(result, ("4.35", 4), ("4.5", 3))
+    with pytest.raises(cc.CohortUnavailableError):
+        cc.build_cohort_comparison(target, rows, entitled_issuers=set(IDS) - {IDS[4]})
+
+
+@pytest.mark.parametrize(
+    "index,changes,reason,median",
+    [
+        (1, {"period": "LTM 2026-06-30"}, "period", "4.5"),
+        (
+            2,
+            {"instrument_id": "syn-0233-2l", "instrument_scope": "second_lien_loan"},
+            "instrument",
+            "4.2",
+        ),
+        (2, {"instrument_id": "syn-0233-2l"}, "instrument", "4.2"),
+        (2, {"instrument_scope": "second_lien_loan"}, "instrument", "4.2"),
+        (3, {"value": "510", "unit": "%"}, "unit", "4.2"),
+        (1, {"definition": "covenant"}, "Definition mismatch", "4.5"),
+        (1, {"metric": "Gross Leverage"}, "Definition mismatch", "4.5"),
+    ],
+)
+def test_k1_independent_eligibility(index, changes, reason, median):
+    target, rows = _cohort()
+    rows[index] = replace(rows[index], **changes)
+    result = _compare(target, rows)
+    assert reason in result.rows[index].exclusion_reason
+    assert [r.eligible for r in result.rows] == [i != index and i < 4 for i in range(6)]
+    _assert_views(result, (median, 3), (None, 2))
+
+
+@pytest.mark.parametrize("index,key,value", [(2, "currency", "EUR"), (3, "scale", "thousands")])
+def test_k1_monetary_mismatch(index, key, value):
+    target, rows = _cohort()
+    target = replace(
+        target, metric="Debt", quantity_family="monetary", unit="amount", scale="millions"
+    )
+    rows = [
+        replace(row, metric="Debt", value=amount, unit="amount", currency="USD", scale="millions")
+        for row, amount in zip(rows, ("420", "380", "450", "510", None, "360"), strict=True)
+    ]
+    more = {"value": "510000"} if key == "scale" else {}
+    rows[index] = replace(rows[index], **{key: value}, **more)
+    result = _compare(target, rows)
+    assert key in result.rows[index].exclusion_reason
+    assert result.rows[index].value == Decimal("510000" if key == "scale" else "450")
+    _assert_views(result, ("420", 3), (None, 2))
+
+
+@pytest.mark.parametrize(
+    "changes,included,peers",
+    [
+        ({2: None}, ("4.2", 3), (None, 2)),
+        ({1: None, 2: None}, (None, 2), (None, 1)),
+        ({0: None}, ("4.5", 3), ("4.5", 3)),
+        ({4: "0.0"}, ("4.2", 5), ("4.15", 4)),
+    ],
+)
+def test_k1_thresholds_and_zero(changes, included, peers):
+    target, rows = _cohort()
+    for index, value in changes.items():
+        rows[index] = replace(rows[index], value=value)
+    result = _compare(target, rows)
+    assert len(result.rows) == 6
+    _assert_views(result, included, peers)
+
+
+def test_k1_duplicates_and_conflicting_observations():
+    target, rows = _cohort()
+    base = _compare(target, rows)
+    assert _compare(target, [*rows, rows[1]]) == base
+    conflict = _compare(target, [*rows, replace(rows[1], value="4.9")])
+    assert len(conflict.rows) == 6
+    assert conflict.rows[1].exclusion_reason == "Conflicting issuer observations"
+    _assert_views(conflict, ("4.5", 3), (None, 2))
+    rows[0] = replace(rows[0], value=4.2)
+    with pytest.raises(TypeError, match="exact decimals"):
+        _compare(target, rows)
+
+
+def _instrument(issuer, level, **overrides):
+    return replace(
+        InstrumentDto(
+            issuer,
+            f"instrument-{issuer}",
+            "USD",
+            "B",
+            "first_lien",
+            "loan",
+            "discount_margin",
+            Decimal(level),
+            None,
+            Decimal(5),
+            Decimal(500),
+            "5y",
+        ),
+        **overrides,
+    )
+
+
+def _valuation_inputs():
+    subject = _instrument("syn-0417", "360")
+    peers = [
+        _instrument(f"syn-{n}", level) for n, level in enumerate((310, 325, 340, 360, 405), 1001)
+    ]
+    return subject, peers
+
+
+def test_k2_one_representative_per_comparable_peer():
+    subject, peers = _valuation_inputs()
+    first = replace(peers[2], isin="SYNISIN0001")
+    under = replace(
+        first, instrument_id="smaller", spread_bps=Decimal(250), outstanding_face_usd=Decimal(499)
+    )
+    near = replace(first, instrument_id="farther", spread_bps=Decimal(280), tenor_years=Decimal(4))
+    isin = replace(first, instrument_id="higher-isin", spread_bps=Decimal(280), isin="SYNISIN0002")
+    same_issuer = replace(
+        subject, instrument_id="INS-A2", spread_bps=Decimal(250), outstanding_face_usd=Decimal(900)
+    )
+    extra = [
+        _instrument("syn-1006", 900, spread_measure="oas"),
+        _instrument("syn-1007", 900, currency="EUR"),
+    ]
+    other_peers = [peers[0], peers[1], first, *peers[3:]]
+    for universe in (peers, [*other_peers, under, near, isin, same_issuer], [*other_peers, *extra]):
+        result = cc.value_cohort_instrument(subject, universe)
+        assert tuple(r.spread_bps for r in result.cohort.representatives) == (
+            310,
+            325,
+            340,
+            360,
+            405,
+        )
+        assert result.cohort.median_spread_bps == Decimal(340)
+        assert result.valuation.peer_issuer_count == 5
+        assert (result.valuation.valuation_band, result.valuation.spread_diff_bps) == (
+            "Fair",
+            Decimal(20),
+        )
+        assert result.valuation.indicative_badge is None
+
+
+@pytest.mark.parametrize(
+    "indices,band,badge,diff",
+    [
+        ((0, 4), "Withheld", None, None),
+        ((0, 2, 4), "Fair", "Indicative (n=3)", Decimal(20)),
+        ((0, 1, 3, 4), "Fair", "Indicative (n=4)", Decimal("17.5")),
+    ],
+)
+def test_k2_sparse_counts(indices, band, badge, diff):
+    subject, peers = _valuation_inputs()
+    result = cc.value_cohort_instrument(subject, [peers[i] for i in indices])
+    assert result.valuation.peer_issuer_count == len(indices)
+    assert (
+        result.valuation.valuation_band,
+        result.valuation.indicative_badge,
+        result.valuation.spread_diff_bps,
+    ) == (band, badge, diff)
+
+
+@pytest.mark.parametrize(
+    "spread,band,diff",
+    [
+        ("380", "Fair", "40"),
+        ("380.01", "Cheap", "40.01"),
+        ("300", "Fair", "-40"),
+        ("299.99", "Rich", "-40.01"),
+        ("440", "Cheap", "100"),
+        ("440.01", "Very Cheap", "100.01"),
+        ("240", "Rich", "-100"),
+        ("239.99", "Very Rich", "-100.01"),
+    ],
+)
+def test_k2_unrounded_bands(spread, band, diff):
+    subject, peers = _valuation_inputs()
+    result = cc.value_cohort_instrument(replace(subject, spread_bps=Decimal(spread)), peers)
+    assert (result.valuation.valuation_band, result.valuation.spread_diff_bps) == (
+        band,
+        Decimal(diff),
+    )
+
+
+@pytest.mark.parametrize(
+    "margin,price,band,exact",
+    [
+        ((375, 400), ("99.85", "99"), "Fair", (Fraction(40), Fraction(280, 3))),
+        ((375, 400), ("99.8499", "99"), "Cheap", (Fraction(12001, 300), Fraction(280, 3))),
+        ((325, 350), ("99.5", "99"), "Fair", (Fraction(5, 3), Fraction(130, 3))),
+    ],
+)
+def test_k2_rational_talk(margin, price, band, exact):
+    subject, peers = _valuation_inputs()
+    talk = PrimaryTalkRangeDto(*map(Decimal, (*margin, *price, 5)))
+    result = cc.value_cohort_instrument(subject, peers, talk)
+    assert result.valuation.valuation_band == band
+    assert (result.tight_diff_exact, result.wide_diff_exact) == exact
+
+
+@pytest.mark.parametrize(
+    "breach,outcome,adjusted",
+    [
+        ("Hard", "breached", "Hold"),
+        ("Hard", "within", None),
+        ("Soft", "breached", None),
+    ],
+)
+def test_k2_hard_only_mandate_cap(breach, outcome, adjusted):
+    subject, peers = _valuation_inputs()
+    score = CreditScoreSummaryDto(
+        status="Full",
+        scored_count=17,
+        composite_score=Decimal(2),
+        liquidity_scored=True,
+        maturity_scored=True,
+    )
+    talk = PrimaryTalkRangeDto(*map(Decimal, (325, 350, "99.5", 99, 5)))
+    limit = Limit("source", 1, "concentration", "single issuer", "5%", breach, "6%", "-1%", "", "")
+    result = cc.value_cohort_instrument(
+        subject,
+        peers,
+        talk,
+        proposal_inputs=cc.CohortProposalInputs(
+            score, [LimitReading(limit, outcome, "Single issuer cap.")]
+        ),
+        readiness="Conditional",
+    )
+    assert result.proposal.uncapped_call == "Hold to Buy"
+    assert result.proposal.mandate_adjusted_call == adjusted
+    assert (result.call_status, result.readiness) == ("proposed", "conditional")
+
+
+def test_k1_adapter_refuses_desk_metadata():
+    target, rows = _cohort()
+    with pytest.raises(ValueError, match="Desk fields"):
+        cc.build_cohort_comparison(target, rows, raw_fields={"hostRank": 1})
+    contaminated = [replace(rows[0], source_ref="Peer\N{THIN SPACE}Basis"), *rows[1:]]
+    with pytest.raises(ValueError, match="Desk fields"):
+        cc.build_cohort_comparison(target, contaminated)
+
+
+def _body():
+    target, rows = _cohort(MEMBERS)
+    return {"target": asdict(target), "observations": [asdict(rows[i]) for i in (3, 0, 5, 1, 4, 2)]}
+
+
+@pytest.mark.parametrize("quoted", [True, False])
+def test_compare_http_exact_decimal_and_desk_field_stripping(service, quoted):
+    path = _path(service)
+    req = _body()
+    req["observations"][0].update(dict(zip(DESK_TOKENS[:4], DESK_TOKENS[4:], strict=False)))
+    req["observations"][0].update(host_order="D,A,F,B,E,C", desk_watchlist="WL-1")
+    precision = dict(
+        zip(
+            MEMBERS[:4],
+            (
+                "4.10000000000000000001",
+                "4.10000000000000000003",
+                "4.10000000000000000005",
+                "4.10000000000000000007",
+            ),
+            strict=True,
+        )
+    )
+    for row in req["observations"]:
+        row["value"] = precision.get(row["issuer_id"], row["value"])
+    wire = json.dumps(req)
+    if not quoted:
+        for number in (*precision.values(), "3.6"):
+            wire = wire.replace(json.dumps(number), number)
+    status, raw, _ = service.raw("POST", f"{path}/compare", wire.encode(), who="admin")
+    assert status == 201, raw
+    created = json.loads(raw)
+    opened = _j(service, f"GET {path}/results/{created['resultId']}")
+    assert opened["resultVersion"] == created["resultVersion"] == 1
+    assert opened["comparison"] == created["comparison"]
+    result = opened["comparison"]
+    assert result["subjectIncluded"]["median"] == "4.10000000000000000004"
+    assert result["peersOnly"]["median"] == "4.10000000000000000005"
+    assert [row["issuerId"] for row in result["rows"]] == list(MEMBERS)
+    assert {pin["issuerKey"] for pin in opened["sourcePins"]} == set(MEMBERS)
+    assert not any(token in json.dumps(opened) for token in DESK_TOKENS)
+
+
+@pytest.mark.parametrize("issuer", ["ISS-E", "ISS-F"])
+def test_compare_http_refuses_revoked_missing_or_excluded_member(
+    service, tmp_path, monkeypatch, issuer
+):
+    path = _path(service)
+    created = _j(service, f"POST {path}/compare", _body(), 201)
+    rid = created["resultId"]
+    assert _j(service, f"GET {_path(service)}/results/{rid}", want=404) == UNAVAILABLE
+    _set_authority(service, tmp_path, monkeypatch, issuer)
+    assert _j(service, f"GET {path}/results/{rid}", want=404) == UNAVAILABLE
+    assert _j(service, f"GET {path}/results/absent", want=404) == UNAVAILABLE
+    assert _j(service, f"POST {path}/compare", _body(), 404) == UNAVAILABLE
+    detail = _j(service, f"GET {path}")
+    assert detail["pendingResults"] == [
+        {
+            "schemaVersion": 1,
+            "resultId": rid,
+            "resultVersion": 1,
+            "available": False,
+            "status": "unavailable",
+        }
+    ]
+
+
+@pytest.mark.parametrize("issuer", ["id:absent", "name:Unlinked Example"])
+def test_compare_http_refuses_unresolved_rows(service, issuer):
+    req = _body()
+    req["observations"][0]["issuer_id"] = issuer
+    assert _j(service, f"POST {_path(service)}/compare", req, 404) == UNAVAILABLE
+
+
+@pytest.mark.parametrize("reference", ["missing", "foreign", "omitted_pin"])
+def test_notice_refuses_body_and_delta_when_result_is_unavailable(service, reference):
+    path, foreign_path = _path(service), _path(service)
+    sid, other = path.rsplit("/", 1)[-1], foreign_path.rsplit("/", 1)[-1]
+    chain = _finish(service, path, _start(service, path, [A], ["frame-question"]), 1)
+    mid = chain["steps"][0]["messageId"]
+    with chat_store.ChatStore(service.folder).write() as db:
+        if reference == "omitted_pin":
+            payload = cc.build_cohort_comparison(*_cohort(MEMBERS)).to_payload()
+            payload["cohortMembers"] = list(MEMBERS)
+            rid = typed_results.record_result(
+                db,
+                typed_results.ResultInput(sid, "comparison", payload, [{"issuerKey": A}], mid),
+                now=NOW,
+                edges=[],
+            )
+        else:
+            rid = "missing"
+            if reference == "foreign":
+                rid = typed_results.record_result(
+                    db,
+                    typed_results.ResultInput(other, "analysis", {"body": "foreign"}),
+                    now=NOW,
+                    edges=[],
+                )
+            chat._append_event(
+                db,
+                sid,
+                (
+                    mid,
+                    "notice",
+                    json.dumps(
+                        {
+                            "type": "typed_result_ref",
+                            "resultId": rid,
+                            "resultVersion": 1,
+                        }
+                    ),
+                ),
+                NOW.isoformat(),
+            )
+        view = event_serializer.session_entitlement_view(
+            db,
+            sid,
+            entitled_issuers=set(MEMBERS),
+            admitted_issuers=set(MEMBERS),
+        )
+        assert mid in view.withheld_assistant_ids
+    events = _j(service, f"GET {path}/events?after=0")["events"]
+    matching = [json.loads(e["body"]) for e in events if e["kind"] == "typed_result"]
+    assert any(entry["resultId"] == rid and not entry["available"] for entry in matching)
+    deltas = [e["body"] for e in events if e["kind"] == "delta" and e["messageId"] == mid]
+    assert deltas and set(deltas) == {""}
+    message = next(row for row in _j(service, f"GET {path}")["messages"] if row["id"] == mid)
+    assert "4.35x" not in json.dumps(message)
+    assert _j(service, f"GET {path}/results/{rid}", want=404) == UNAVAILABLE
