@@ -268,3 +268,12 @@ it("closes the trace on revocation and replaces all findings with the neutral st
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.queryByText(/4\.35|mismatch|eligible|source-run-F/)).toBeNull();
 });
+
+it("identifies the result in the claim badge while write policy is unknown", () => {
+  const result = direct();
+  render(<CompareMatrixMode typedResult={result} />);
+  const badge = screen.getByRole("button", { name: new RegExp(result.resultId) });
+  expect(badge).toHaveTextContent(result.resultId.slice(0, 8));
+  expect(badge).toHaveTextContent("v1 · Claim trace");
+  expect(screen.queryByText("Keeping to Research Notes is disabled in this workspace.")).toBeNull();
+});

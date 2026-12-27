@@ -100,7 +100,7 @@ const sourcePins = cohortMembers.map((issuerKey, index) => ({
   label: "public",
 }));
 const answer = "Synthesis ties the six issuer findings together.";
-const jointWithoutMatrix: V2.JointComparisonPayload = {
+const jointWithoutMatrix = {
   answer,
   cohortMembers,
   parentResults: cohortMembers.map((topicKey, index) => ({
@@ -112,7 +112,7 @@ const jointWithoutMatrix: V2.JointComparisonPayload = {
   })),
   orderOfNames: { entryId: 59, text: "Preserve the pinned order of names." },
   comparison: null,
-};
+} satisfies V2.JointComparisonPayload;
 const resultHead = {
   resultVersion: 1,
   kind: "comparison",
@@ -1030,4 +1030,394 @@ it("notifies listeners of a retry's 404 with the source and keeps the refusal sa
     },
   ]);
   unsubscribe();
+});
+
+it.each(["comparison", "note"] as const)(
+  "applies both independent refresh denials when the %s reply arrives first",
+  async (first) => {
+    const result = joint(matrix);
+    const wire = noteWire(NOTE, direct);
+    const results = H.makeDeferred();
+    const notes = H.makeDeferred();
+    let refreshing = false;
+    H.mockFetch((input) => {
+      switch (H.urlOf(input)) {
+        case SESSION:
+          return H.jsonReply(transcript(result));
+        case RESULTS:
+          return refreshing ? results.promise : H.jsonReply({ results: [result] });
+        case DETAIL:
+          return H.jsonReply(result);
+        case NOTES_LIST:
+          return refreshing ? notes.promise : H.jsonReply({ notes: [wire] });
+        case notePath(NOTE):
+          return H.jsonReply(wire);
+        default:
+          return H.pendingResponse();
+      }
+    });
+    render(page(SID, NOTE));
+    expect(await screen.findByRole("region", { name: "Kept comparison" })).toBeVisible();
+    changeTab("Compare");
+    expect(await screen.findByRole("region", { name: "Issuer comparison" })).toBeVisible();
+    await flush(() => undefined);
+    const resultRequests = toPath(RESULTS).length;
+    const noteRequests = toPath(NOTES_LIST).length;
+    expect(noteRequests).toBeGreaterThan(0);
+    refreshing = true;
+    await flush(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(toPath(RESULTS)).toHaveLength(resultRequests + 1);
+    expect(toPath(NOTES_LIST)).toHaveLength(noteRequests + 1);
+    const denyComparison = () => {
+      results.resolve(Response.json({ results: [] }));
+    };
+    const denyNote = () => {
+      notes.resolve(Response.json({ notes: [] }));
+    };
+    await flush(first === "comparison" ? denyComparison : denyNote);
+    await flush(first === "comparison" ? denyNote : denyComparison);
+    expect(await screen.findByText("This comparison is unavailable.")).toBeVisible();
+    changeTab("Note");
+    expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  },
+);
+
+function withheldTranscript() {
+  return H.makeSession({
+    messages: [
+      H.makeMessage({
+        id: MID,
+        body: "Unavailable",
+        withheld: true,
+        typedResult: {
+          schemaVersion: 1,
+          resultId: RID,
+          resultVersion: 1,
+          messageId: MID,
+          available: false,
+          status: "unavailable",
+        },
+      }),
+    ],
+  });
+}
+
+it("reloads an initial notes list overtaken by session withholding", async () => {
+  const initialNotes = H.makeDeferred();
+  const session = H.makeDeferred();
+  const published = noteWire(NOTE, direct, { status: "published", entries: [] });
+  let notesRequests = 0;
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return session.promise;
+      case RESULTS:
+        return H.jsonReply({ results: [] });
+      case NOTES_LIST:
+        notesRequests += 1;
+        return notesRequests === 1 ? initialNotes.promise : H.jsonReply({ notes: [published] });
+      default:
+        return H.pendingResponse();
+    }
+  });
+  render(page());
+  changeTab("Published");
+  await waitFor(() => {
+    expect(notesRequests).toBe(1);
+  });
+  await flush(() => {
+    session.resolve(Response.json(withheldTranscript()));
+  });
+  await flush(() => {
+    initialNotes.resolve(Response.json({ notes: [published] }));
+  });
+  const region = within(await screen.findByRole("region", { name: "Published notes" }));
+  expect(await region.findByText(published.title)).toBeVisible();
+  changeTab("Ask");
+  const filters = within(screen.getByRole("group", { name: "Research note filters" }));
+  fireEvent.click(filters.getByRole("button", { name: /Published/ }));
+  expect(
+    within(screen.getByRole("list", { name: "Research notes" })).getByText(published.title),
+  ).toBeVisible();
+  expect(notesRequests).toBeGreaterThan(1);
+});
+
+it("rejects a delayed note whose previously unknown comparison is withheld by the event poll", async () => {
+  const note = H.makeDeferred();
+  const poll = H.makeDeferred();
+  const wire = noteWire(NOTE, joint(matrix));
+  const events = `${SESSION}/events?after=1&`;
+  let withheld = false;
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    switch (path) {
+      case SESSION:
+        return H.jsonReply(withheld ? withheldTranscript() : transcript());
+      case RESULTS:
+        return H.jsonReply({ results: [] });
+      case NOTES_LIST:
+        return H.jsonReply({ notes: [] });
+      case notePath(NOTE):
+        return note.promise;
+      default:
+        return path.startsWith(events) ? poll.promise : H.pendingResponse();
+    }
+  });
+  render(page(SID, NOTE));
+  changeTab("Ask");
+  await waitFor(() => {
+    expect(toPath(notePath(NOTE))).toHaveLength(1);
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => H.urlOf(url).startsWith(events))).toBe(true);
+  });
+  changeTab("Note");
+  withheld = true;
+  await flush(() => {
+    poll.resolve(
+      Response.json({
+        events: [],
+        lastSeq: 2,
+        more: false,
+        withheldResultIds: [RID],
+        withheldMessageIds: [MID],
+      }),
+    );
+  });
+  await flush(() => {
+    note.resolve(Response.json(wire));
+  });
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
+});
+
+it("removes independently created notes sharing the comparison of a refused save", async () => {
+  const draft = noteWire(NOTE, direct);
+  const published = noteWire(SUCCESSOR, direct, { status: "published" });
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input, init) => {
+    switch (H.urlOf(input)) {
+      case NOTES_LIST:
+        return H.jsonReply({ notes: [draft, published] });
+      case notePath(NOTE):
+        return init?.method === "PATCH" ? notFound() : H.jsonReply(draft);
+      default:
+        return H.pendingResponse();
+    }
+  });
+  render(page(SID, NOTE));
+  changeTab("Published");
+  const region = within(await screen.findByRole("region", { name: "Published notes" }));
+  expect(await region.findByText(published.title)).toBeVisible();
+  changeTab("Ask");
+  const filters = within(screen.getByRole("group", { name: "Research note filters" }));
+  expect(
+    within(screen.getByRole("list", { name: "Research notes" })).getByText(draft.title),
+  ).toBeVisible();
+  fireEvent.click(filters.getByRole("button", { name: /Published/ }));
+  expect(
+    within(screen.getByRole("list", { name: "Research notes" })).getByText(published.title),
+  ).toBeVisible();
+  changeTab("Note");
+  fireEvent.change(await screen.findByRole("textbox", { name: "Note text" }), {
+    target: { value: "Draft edit." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  changeTab("Published");
+  expect(await region.findByText("No published notes")).toBeVisible();
+  changeTab("Ask");
+  expect(screen.queryByText(published.title)).toBeNull();
+  expect(screen.queryByText(draft.title)).toBeNull();
+  expect(screen.queryByRole("list", { name: "Research notes" })).toBeNull();
+});
+
+it("reauthorizes a URL-opened published note with no visible entries on focus", async () => {
+  const published = noteWire(NOTE, direct, { status: "published", entries: [] });
+  let revoked = false;
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case NOTES_LIST:
+        return H.jsonReply({ notes: revoked ? [] : [published] });
+      case notePath(NOTE):
+        return H.jsonReply(published);
+      default:
+        return H.pendingResponse();
+    }
+  });
+  render(page(SID, NOTE));
+  expect(await screen.findByText(published.text)).toBeVisible();
+  expect(screen.queryByRole("group", { name: "Research note filters" })).toBeNull();
+  await waitFor(() => {
+    expect(toPath(NOTES_LIST)).toHaveLength(1);
+  });
+  revoked = true;
+  await flush(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  expect(screen.queryByText(published.text)).toBeNull();
+});
+
+it("reports the affected note when a save refuses access after the editor unmounts", async () => {
+  const save = H.makeDeferred();
+  const unavailable = vi.fn();
+  H.mockFetch(() => save.promise);
+  const { unmount } = render(
+    <NoteEditorMode
+      note={noteWire(NOTE, direct)}
+      noteWritesEnabled
+      onNoteUnavailable={unavailable}
+    />,
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Note text" }), {
+    target: { value: "Pending edit." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(writes()).toHaveLength(1);
+  unmount();
+  await flush(() => {
+    save.resolve(Response.json({ error: "not_found" }, { status: 404 }));
+  });
+  expect(unavailable).toHaveBeenCalledExactlyOnceWith(NOTE);
+});
+
+it("shows a neutral unavailable comparison on a cold start with a withheld result", async () => {
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(withheldTranscript());
+      case RESULTS:
+        return H.jsonReply({ results: [] });
+      default:
+        return H.pendingResponse();
+    }
+  });
+  render(page());
+  changeTab("Compare");
+  expect(await screen.findByText("This comparison is unavailable.")).toBeVisible();
+  expect(screen.queryByText(/held for a later wave/)).toBeNull();
+});
+
+it("shows a comparison request error and retries to the authorized empty state", async () => {
+  let fail = true;
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(H.makeSession());
+      case RESULTS:
+        return fail ? H.jsonReply({ error: "internal_error" }, 500) : H.jsonReply({ results: [] });
+      default:
+        return H.pendingResponse();
+    }
+  });
+  render(page());
+  changeTab("Compare");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The issuer comparison could not be loaded.",
+  );
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("No comparisons in this session yet.")).toBeVisible();
+  expect(screen.queryByText(/held for a later wave/)).toBeNull();
+});
+
+// Captured HTTP bodies from the Python backend. Whitespace is compacted.
+const backend = JSON.parse(String.raw`{
+  "directDetail": {"available":true,"chainId":null,"comparison":{"basis":{"currency":"USD","definition":"net","expectedInstruments":{"id:iss-a":"syn-0417-tla","id:iss-b":"syn-0102-tl","id:iss-c":"syn-0233-tl","id:iss-d":"syn-0288-tl","id:iss-e":"syn-0351-tl","id:iss-f":"syn-0529-tl"},"instrumentScope":"first_lien_term_loan","metric":"Net Leverage","period":"LTM 2026-09-30","quantityFamily":"ratio","scale":null,"subjectIssuerId":"id:iss-a","unit":"x"},"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"order":"neutral","peersOnly":{"includedCount":3,"median":"4.5","withheld":false,"withheldReason":null},"rows":[{"currency":"USD","definition":"net","display":"4.2x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0417-tla","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-a","issuerName":"A","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-A","unit":"x","value":"4.2"},{"currency":"USD","definition":"net","display":"3.8x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0102-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-b","issuerName":"B","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-B","unit":"x","value":"3.8"},{"currency":"EUR","definition":"net","display":"4.5x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0233-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-c","issuerName":"C","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-C","unit":"x","value":"4.5"},{"currency":"USD","definition":"net","display":"5.1x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0288-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-d","issuerName":"D","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-D","unit":"x","value":"5.1"},{"currency":"USD","definition":"net","display":"Not recorded","eligible":false,"exclusionReason":"Not recorded","flag":null,"instrumentId":"syn-0351-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-e","issuerName":"E","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-E","unit":"x","value":null},{"currency":"USD","definition":"gross","display":"3.6x","eligible":false,"exclusionReason":"Definition mismatch","flag":"Definition mismatch","instrumentId":"syn-0529-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-f","issuerName":"F","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-F","unit":"x","value":"3.6"}],"subjectIncluded":{"includedCount":4,"median":"4.35","withheld":false,"withheldReason":null}},"kind":"comparison","matrix":{"basis":{"currency":"USD","definition":"net","expectedInstruments":{"id:iss-a":"syn-0417-tla","id:iss-b":"syn-0102-tl","id:iss-c":"syn-0233-tl","id:iss-d":"syn-0288-tl","id:iss-e":"syn-0351-tl","id:iss-f":"syn-0529-tl"},"instrumentScope":"first_lien_term_loan","metric":"Net Leverage","period":"LTM 2026-09-30","quantityFamily":"ratio","scale":null,"subjectIssuerId":"id:iss-a","unit":"x"},"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"order":"neutral","peersOnly":{"includedCount":3,"median":"4.5","withheld":false,"withheldReason":null},"rows":[{"currency":"USD","definition":"net","display":"4.2x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0417-tla","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-a","issuerName":"A","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-A","unit":"x","value":"4.2"},{"currency":"USD","definition":"net","display":"3.8x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0102-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-b","issuerName":"B","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-B","unit":"x","value":"3.8"},{"currency":"EUR","definition":"net","display":"4.5x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0233-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-c","issuerName":"C","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-C","unit":"x","value":"4.5"},{"currency":"USD","definition":"net","display":"5.1x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0288-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-d","issuerName":"D","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-D","unit":"x","value":"5.1"},{"currency":"USD","definition":"net","display":"Not recorded","eligible":false,"exclusionReason":"Not recorded","flag":null,"instrumentId":"syn-0351-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-e","issuerName":"E","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-E","unit":"x","value":null},{"currency":"USD","definition":"gross","display":"3.6x","eligible":false,"exclusionReason":"Definition mismatch","flag":"Definition mismatch","instrumentId":"syn-0529-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-f","issuerName":"F","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-F","unit":"x","value":"3.6"}],"subjectIncluded":{"includedCount":4,"median":"4.35","withheld":false,"withheldReason":null}},"messageId":null,"payload":{"basis":{"currency":"USD","definition":"net","expectedInstruments":{"id:iss-a":"syn-0417-tla","id:iss-b":"syn-0102-tl","id:iss-c":"syn-0233-tl","id:iss-d":"syn-0288-tl","id:iss-e":"syn-0351-tl","id:iss-f":"syn-0529-tl"},"instrumentScope":"first_lien_term_loan","metric":"Net Leverage","period":"LTM 2026-09-30","quantityFamily":"ratio","scale":null,"subjectIssuerId":"id:iss-a","unit":"x"},"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"order":"neutral","peersOnly":{"includedCount":3,"median":"4.5","withheld":false,"withheldReason":null},"rows":[{"currency":"USD","definition":"net","display":"4.2x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0417-tla","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-a","issuerName":"A","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-A","unit":"x","value":"4.2"},{"currency":"USD","definition":"net","display":"3.8x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0102-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-b","issuerName":"B","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-B","unit":"x","value":"3.8"},{"currency":"EUR","definition":"net","display":"4.5x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0233-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-c","issuerName":"C","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-C","unit":"x","value":"4.5"},{"currency":"USD","definition":"net","display":"5.1x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0288-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-d","issuerName":"D","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-D","unit":"x","value":"5.1"},{"currency":"USD","definition":"net","display":"Not recorded","eligible":false,"exclusionReason":"Not recorded","flag":null,"instrumentId":"syn-0351-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-e","issuerName":"E","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-E","unit":"x","value":null},{"currency":"USD","definition":"gross","display":"3.6x","eligible":false,"exclusionReason":"Definition mismatch","flag":"Definition mismatch","instrumentId":"syn-0529-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-f","issuerName":"F","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-F","unit":"x","value":"3.6"}],"subjectIncluded":{"includedCount":4,"median":"4.35","withheld":false,"withheldReason":null}},"requiresFreshDecision":false,"resultId":"858acc5ffc494213aa664603be49fc48","resultVersion":1,"reviewReason":null,"reviewState":"current","schemaVersion":1,"sourcePins":[{"digest":"082763f832db0a4a926b776278528bb4bba534c8ebb9aa95c318fc45d5479beb","folder":"A1","issuerKey":"id:iss-a","label":"public"},{"digest":"ae0095c3197f7025227c8945a5f0a27940f5cd4757267b6e02ca54bdb1853cc3","folder":"B1","issuerKey":"id:iss-b","label":"public"},{"digest":"9492393e03a9533b58651969b0addbecd7fb1d081428493ad38b39138d2960e1","folder":"C1","issuerKey":"id:iss-c","label":"public"},{"digest":"d26e3fcc61102eb81649bcbcf938ae3e59942895dbf21b187c2c9929f90c9c26","folder":"D1","issuerKey":"id:iss-d","label":"public"},{"digest":"c9bfcfbe4d0cc6dfa3348a338c3d4e3db6f2b9180c74f41194285d179e3642b9","folder":"E1","issuerKey":"id:iss-e","label":"public"},{"digest":"3c5cf454008bae89dcd91598f54eaa8b2fadfdf926cabb29c52c4b632c353a16","folder":"F1","issuerKey":"id:iss-f","label":"public"}],"stepId":null,"variant":"direct"},
+  "directNote": {"author_id":4,"entries":[{"author_id":4,"body":"Cohort comparison (858acc5ffc494213aa664603be49fc48, v1).","created_at":"2026-12-27T14:43:49.244968+00:00","id":1,"source_label":"public","source_message_id":null,"source_session_id":"6aa372740dab4acfb2c889d822474b28","typed_result":{"claimBinding":{"basis":{"currency":"USD","definition":"net","expectedInstruments":{"id:iss-a":"syn-0417-tla","id:iss-b":"syn-0102-tl","id:iss-c":"syn-0233-tl","id:iss-d":"syn-0288-tl","id:iss-e":"syn-0351-tl","id:iss-f":"syn-0529-tl"},"instrumentScope":"first_lien_term_loan","metric":"Net Leverage","period":"LTM 2026-09-30","quantityFamily":"ratio","scale":null,"subjectIssuerId":"id:iss-a","unit":"x"},"claims":[{"display":"4.2x","eligible":true,"exclusionReason":null,"flag":null,"issuerId":"id:iss-a","issuerName":"A","sourceRef":"source-A","value":"4.2"},{"display":"3.8x","eligible":true,"exclusionReason":null,"flag":null,"issuerId":"id:iss-b","issuerName":"B","sourceRef":"source-B","value":"3.8"},{"display":"4.5x","eligible":true,"exclusionReason":null,"flag":null,"issuerId":"id:iss-c","issuerName":"C","sourceRef":"source-C","value":"4.5"},{"display":"5.1x","eligible":true,"exclusionReason":null,"flag":null,"issuerId":"id:iss-d","issuerName":"D","sourceRef":"source-D","value":"5.1"},{"display":"Not recorded","eligible":false,"exclusionReason":"Not recorded","flag":null,"issuerId":"id:iss-e","issuerName":"E","sourceRef":"source-E","value":null},{"display":"3.6x","eligible":false,"exclusionReason":"Definition mismatch","flag":"Definition mismatch","issuerId":"id:iss-f","issuerName":"F","sourceRef":"source-F","value":"3.6"}],"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"kind":"comparison","order":"neutral","peersOnly":{"includedCount":3,"median":"4.5","withheld":false,"withheldReason":null},"resultId":"858acc5ffc494213aa664603be49fc48","resultVersion":1,"rowCount":6,"sourcePins":[{"digest":"082763f832db0a4a926b776278528bb4bba534c8ebb9aa95c318fc45d5479beb","folder":"A1","issuerKey":"id:iss-a","label":"public"},{"digest":"ae0095c3197f7025227c8945a5f0a27940f5cd4757267b6e02ca54bdb1853cc3","folder":"B1","issuerKey":"id:iss-b","label":"public"},{"digest":"9492393e03a9533b58651969b0addbecd7fb1d081428493ad38b39138d2960e1","folder":"C1","issuerKey":"id:iss-c","label":"public"},{"digest":"d26e3fcc61102eb81649bcbcf938ae3e59942895dbf21b187c2c9929f90c9c26","folder":"D1","issuerKey":"id:iss-d","label":"public"},{"digest":"c9bfcfbe4d0cc6dfa3348a338c3d4e3db6f2b9180c74f41194285d179e3642b9","folder":"E1","issuerKey":"id:iss-e","label":"public"},{"digest":"3c5cf454008bae89dcd91598f54eaa8b2fadfdf926cabb29c52c4b632c353a16","folder":"F1","issuerKey":"id:iss-f","label":"public"}],"stepId":null,"subjectIncluded":{"includedCount":4,"median":"4.35","withheld":false,"withheldReason":null},"variant":"direct"},"kind":"comparison","resultId":"858acc5ffc494213aa664603be49fc48","resultVersion":1,"sourcePins":[{"digest":"082763f832db0a4a926b776278528bb4bba534c8ebb9aa95c318fc45d5479beb","folder":"A1","issuerKey":"id:iss-a","label":"public"},{"digest":"ae0095c3197f7025227c8945a5f0a27940f5cd4757267b6e02ca54bdb1853cc3","folder":"B1","issuerKey":"id:iss-b","label":"public"},{"digest":"9492393e03a9533b58651969b0addbecd7fb1d081428493ad38b39138d2960e1","folder":"C1","issuerKey":"id:iss-c","label":"public"},{"digest":"d26e3fcc61102eb81649bcbcf938ae3e59942895dbf21b187c2c9929f90c9c26","folder":"D1","issuerKey":"id:iss-d","label":"public"},{"digest":"c9bfcfbe4d0cc6dfa3348a338c3d4e3db6f2b9180c74f41194285d179e3642b9","folder":"E1","issuerKey":"id:iss-e","label":"public"},{"digest":"3c5cf454008bae89dcd91598f54eaa8b2fadfdf926cabb29c52c4b632c353a16","folder":"F1","issuerKey":"id:iss-f","label":"public"}],"stepId":null,"structured":{"basis":{"currency":"USD","definition":"net","expectedInstruments":{"id:iss-a":"syn-0417-tla","id:iss-b":"syn-0102-tl","id:iss-c":"syn-0233-tl","id:iss-d":"syn-0288-tl","id:iss-e":"syn-0351-tl","id:iss-f":"syn-0529-tl"},"instrumentScope":"first_lien_term_loan","metric":"Net Leverage","period":"LTM 2026-09-30","quantityFamily":"ratio","scale":null,"subjectIssuerId":"id:iss-a","unit":"x"},"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"order":"neutral","peersOnly":{"includedCount":3,"median":"4.5","withheld":false,"withheldReason":null},"rows":[{"currency":"USD","definition":"net","display":"4.2x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0417-tla","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-a","issuerName":"A","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-A","unit":"x","value":"4.2"},{"currency":"USD","definition":"net","display":"3.8x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0102-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-b","issuerName":"B","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-B","unit":"x","value":"3.8"},{"currency":"EUR","definition":"net","display":"4.5x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0233-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-c","issuerName":"C","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-C","unit":"x","value":"4.5"},{"currency":"USD","definition":"net","display":"5.1x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0288-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-d","issuerName":"D","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-D","unit":"x","value":"5.1"},{"currency":"USD","definition":"net","display":"Not recorded","eligible":false,"exclusionReason":"Not recorded","flag":null,"instrumentId":"syn-0351-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-e","issuerName":"E","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-E","unit":"x","value":null},{"currency":"USD","definition":"gross","display":"3.6x","eligible":false,"exclusionReason":"Definition mismatch","flag":"Definition mismatch","instrumentId":"syn-0529-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-f","issuerName":"F","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-F","unit":"x","value":"3.6"}],"subjectIncluded":{"includedCount":4,"median":"4.35","withheld":false,"withheldReason":null}},"variant":"direct"},"verification_state":"unchecked"}],"id":1,"issuer_id":null,"mnpi_label":"private","rev":1,"session_id":null,"snapshot_html_sha256":null,"snapshot_revision_id":null,"status":"draft","supersedes_id":null,"text":"Cohort comparison (858acc5ffc494213aa664603be49fc48, v1).","title":"Research note"},
+  "jointMatrixDetail": {"available":true,"chainId":null,"comparison":{"answer":"Alder sits near the cohort median.","cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"comparison":{"basis":{"currency":"USD","definition":"net","expectedInstruments":{"id:iss-a":"syn-0417-tla","id:iss-b":"syn-0102-tl","id:iss-c":"syn-0233-tl","id:iss-d":"syn-0288-tl","id:iss-e":"syn-0351-tl","id:iss-f":"syn-0529-tl"},"instrumentScope":"first_lien_term_loan","metric":"Net Leverage","period":"LTM 2026-09-30","quantityFamily":"ratio","scale":null,"subjectIssuerId":"id:iss-a","unit":"x"},"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"order":"neutral","peersOnly":{"includedCount":3,"median":"4.5","withheld":false,"withheldReason":null},"rows":[{"currency":"USD","definition":"net","display":"4.2x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0417-tla","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-a","issuerName":"A","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-A","unit":"x","value":"4.2"},{"currency":"USD","definition":"net","display":"3.8x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0102-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-b","issuerName":"B","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-B","unit":"x","value":"3.8"},{"currency":"EUR","definition":"net","display":"4.5x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0233-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-c","issuerName":"C","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-C","unit":"x","value":"4.5"},{"currency":"USD","definition":"net","display":"5.1x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0288-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-d","issuerName":"D","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-D","unit":"x","value":"5.1"},{"currency":"USD","definition":"net","display":"Not recorded","eligible":false,"exclusionReason":"Not recorded","flag":null,"instrumentId":"syn-0351-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-e","issuerName":"E","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-E","unit":"x","value":null},{"currency":"USD","definition":"gross","display":"3.6x","eligible":false,"exclusionReason":"Definition mismatch","flag":"Definition mismatch","instrumentId":"syn-0529-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-f","issuerName":"F","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-F","unit":"x","value":"3.6"}],"subjectIncluded":{"includedCount":4,"median":"4.35","withheld":false,"withheldReason":null}},"orderOfNames":"neutral","parentResults":[{"answer":"Alder 4.2x","resultId":"a3adc6965aad41b88652688bfb50d8e6","resultVersion":1,"stepId":"W-1","topicKey":"leverage"}]},"kind":"comparison","matrix":{"basis":{"currency":"USD","definition":"net","expectedInstruments":{"id:iss-a":"syn-0417-tla","id:iss-b":"syn-0102-tl","id:iss-c":"syn-0233-tl","id:iss-d":"syn-0288-tl","id:iss-e":"syn-0351-tl","id:iss-f":"syn-0529-tl"},"instrumentScope":"first_lien_term_loan","metric":"Net Leverage","period":"LTM 2026-09-30","quantityFamily":"ratio","scale":null,"subjectIssuerId":"id:iss-a","unit":"x"},"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"order":"neutral","peersOnly":{"includedCount":3,"median":"4.5","withheld":false,"withheldReason":null},"rows":[{"currency":"USD","definition":"net","display":"4.2x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0417-tla","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-a","issuerName":"A","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-A","unit":"x","value":"4.2"},{"currency":"USD","definition":"net","display":"3.8x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0102-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-b","issuerName":"B","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-B","unit":"x","value":"3.8"},{"currency":"EUR","definition":"net","display":"4.5x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0233-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-c","issuerName":"C","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-C","unit":"x","value":"4.5"},{"currency":"USD","definition":"net","display":"5.1x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0288-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-d","issuerName":"D","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-D","unit":"x","value":"5.1"},{"currency":"USD","definition":"net","display":"Not recorded","eligible":false,"exclusionReason":"Not recorded","flag":null,"instrumentId":"syn-0351-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-e","issuerName":"E","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-E","unit":"x","value":null},{"currency":"USD","definition":"gross","display":"3.6x","eligible":false,"exclusionReason":"Definition mismatch","flag":"Definition mismatch","instrumentId":"syn-0529-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-f","issuerName":"F","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-F","unit":"x","value":"3.6"}],"subjectIncluded":{"includedCount":4,"median":"4.35","withheld":false,"withheldReason":null}},"messageId":2,"payload":{"answer":"Alder sits near the cohort median.","cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"comparison":{"basis":{"currency":"USD","definition":"net","expectedInstruments":{"id:iss-a":"syn-0417-tla","id:iss-b":"syn-0102-tl","id:iss-c":"syn-0233-tl","id:iss-d":"syn-0288-tl","id:iss-e":"syn-0351-tl","id:iss-f":"syn-0529-tl"},"instrumentScope":"first_lien_term_loan","metric":"Net Leverage","period":"LTM 2026-09-30","quantityFamily":"ratio","scale":null,"subjectIssuerId":"id:iss-a","unit":"x"},"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"order":"neutral","peersOnly":{"includedCount":3,"median":"4.5","withheld":false,"withheldReason":null},"rows":[{"currency":"USD","definition":"net","display":"4.2x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0417-tla","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-a","issuerName":"A","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-A","unit":"x","value":"4.2"},{"currency":"USD","definition":"net","display":"3.8x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0102-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-b","issuerName":"B","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-B","unit":"x","value":"3.8"},{"currency":"EUR","definition":"net","display":"4.5x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0233-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-c","issuerName":"C","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-C","unit":"x","value":"4.5"},{"currency":"USD","definition":"net","display":"5.1x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0288-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-d","issuerName":"D","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-D","unit":"x","value":"5.1"},{"currency":"USD","definition":"net","display":"Not recorded","eligible":false,"exclusionReason":"Not recorded","flag":null,"instrumentId":"syn-0351-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-e","issuerName":"E","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-E","unit":"x","value":null},{"currency":"USD","definition":"gross","display":"3.6x","eligible":false,"exclusionReason":"Definition mismatch","flag":"Definition mismatch","instrumentId":"syn-0529-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-f","issuerName":"F","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-F","unit":"x","value":"3.6"}],"subjectIncluded":{"includedCount":4,"median":"4.35","withheld":false,"withheldReason":null}},"orderOfNames":"neutral","parentResults":[{"answer":"Alder 4.2x","resultId":"a3adc6965aad41b88652688bfb50d8e6","resultVersion":1,"stepId":"W-1","topicKey":"leverage"}]},"requiresFreshDecision":false,"resultId":"ccfe37ce99c642e387b3f3cef944f784","resultVersion":1,"reviewReason":null,"reviewState":"current","schemaVersion":1,"sourcePins":[{"issuerKey":"id:iss-a"},{"issuerKey":"id:iss-b"},{"issuerKey":"id:iss-c"},{"issuerKey":"id:iss-d"},{"issuerKey":"id:iss-e"},{"issuerKey":"id:iss-f"}],"stepId":"W-J","variant":"joint"},
+  "jointMatrixNote": {"author_id":4,"entries":[{"author_id":4,"body":"Joint cohort synthesis (ccfe37ce99c642e387b3f3cef944f784, v1).","created_at":"2026-12-27T14:43:49.329762+00:00","id":2,"source_label":"public","source_message_id":2,"source_session_id":"6aa372740dab4acfb2c889d822474b28","typed_result":{"claimBinding":{"basis":{"currency":"USD","definition":"net","expectedInstruments":{"id:iss-a":"syn-0417-tla","id:iss-b":"syn-0102-tl","id:iss-c":"syn-0233-tl","id:iss-d":"syn-0288-tl","id:iss-e":"syn-0351-tl","id:iss-f":"syn-0529-tl"},"instrumentScope":"first_lien_term_loan","metric":"Net Leverage","period":"LTM 2026-09-30","quantityFamily":"ratio","scale":null,"subjectIssuerId":"id:iss-a","unit":"x"},"claims":[{"display":"4.2x","eligible":true,"exclusionReason":null,"flag":null,"issuerId":"id:iss-a","issuerName":"A","sourceRef":"source-A","value":"4.2"},{"display":"3.8x","eligible":true,"exclusionReason":null,"flag":null,"issuerId":"id:iss-b","issuerName":"B","sourceRef":"source-B","value":"3.8"},{"display":"4.5x","eligible":true,"exclusionReason":null,"flag":null,"issuerId":"id:iss-c","issuerName":"C","sourceRef":"source-C","value":"4.5"},{"display":"5.1x","eligible":true,"exclusionReason":null,"flag":null,"issuerId":"id:iss-d","issuerName":"D","sourceRef":"source-D","value":"5.1"},{"display":"Not recorded","eligible":false,"exclusionReason":"Not recorded","flag":null,"issuerId":"id:iss-e","issuerName":"E","sourceRef":"source-E","value":null},{"display":"3.6x","eligible":false,"exclusionReason":"Definition mismatch","flag":"Definition mismatch","issuerId":"id:iss-f","issuerName":"F","sourceRef":"source-F","value":"3.6"}],"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"kind":"comparison","order":"neutral","orderOfNames":"neutral","parentResults":[{"answer":"Alder 4.2x","resultId":"a3adc6965aad41b88652688bfb50d8e6","resultVersion":1,"stepId":"W-1","topicKey":"leverage"}],"peersOnly":{"includedCount":3,"median":"4.5","withheld":false,"withheldReason":null},"resultId":"ccfe37ce99c642e387b3f3cef944f784","resultVersion":1,"rowCount":6,"sourcePins":[{"issuerKey":"id:iss-a"},{"issuerKey":"id:iss-b"},{"issuerKey":"id:iss-c"},{"issuerKey":"id:iss-d"},{"issuerKey":"id:iss-e"},{"issuerKey":"id:iss-f"}],"stepId":"W-J","subjectIncluded":{"includedCount":4,"median":"4.35","withheld":false,"withheldReason":null},"variant":"joint"},"kind":"comparison","resultId":"ccfe37ce99c642e387b3f3cef944f784","resultVersion":1,"sourcePins":[{"issuerKey":"id:iss-a"},{"issuerKey":"id:iss-b"},{"issuerKey":"id:iss-c"},{"issuerKey":"id:iss-d"},{"issuerKey":"id:iss-e"},{"issuerKey":"id:iss-f"}],"stepId":"W-J","structured":{"answer":"Alder sits near the cohort median.","cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"comparison":{"basis":{"currency":"USD","definition":"net","expectedInstruments":{"id:iss-a":"syn-0417-tla","id:iss-b":"syn-0102-tl","id:iss-c":"syn-0233-tl","id:iss-d":"syn-0288-tl","id:iss-e":"syn-0351-tl","id:iss-f":"syn-0529-tl"},"instrumentScope":"first_lien_term_loan","metric":"Net Leverage","period":"LTM 2026-09-30","quantityFamily":"ratio","scale":null,"subjectIssuerId":"id:iss-a","unit":"x"},"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"order":"neutral","peersOnly":{"includedCount":3,"median":"4.5","withheld":false,"withheldReason":null},"rows":[{"currency":"USD","definition":"net","display":"4.2x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0417-tla","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-a","issuerName":"A","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-A","unit":"x","value":"4.2"},{"currency":"USD","definition":"net","display":"3.8x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0102-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-b","issuerName":"B","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-B","unit":"x","value":"3.8"},{"currency":"EUR","definition":"net","display":"4.5x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0233-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-c","issuerName":"C","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-C","unit":"x","value":"4.5"},{"currency":"USD","definition":"net","display":"5.1x","eligible":true,"exclusionReason":null,"flag":null,"instrumentId":"syn-0288-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-d","issuerName":"D","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-D","unit":"x","value":"5.1"},{"currency":"USD","definition":"net","display":"Not recorded","eligible":false,"exclusionReason":"Not recorded","flag":null,"instrumentId":"syn-0351-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-e","issuerName":"E","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-E","unit":"x","value":null},{"currency":"USD","definition":"gross","display":"3.6x","eligible":false,"exclusionReason":"Definition mismatch","flag":"Definition mismatch","instrumentId":"syn-0529-tl","instrumentScope":"first_lien_term_loan","issuerId":"id:iss-f","issuerName":"F","metric":"Net Leverage","period":"LTM 2026-09-30","scale":null,"sourceRef":"source-F","unit":"x","value":"3.6"}],"subjectIncluded":{"includedCount":4,"median":"4.35","withheld":false,"withheldReason":null}},"orderOfNames":"neutral","parentResults":[{"answer":"Alder 4.2x","resultId":"a3adc6965aad41b88652688bfb50d8e6","resultVersion":1,"stepId":"W-1","topicKey":"leverage"}]},"variant":"joint"},"verification_state":"unchecked"}],"id":2,"issuer_id":null,"mnpi_label":"private","rev":1,"session_id":null,"snapshot_html_sha256":null,"snapshot_revision_id":null,"status":"draft","supersedes_id":null,"text":"Joint cohort synthesis (ccfe37ce99c642e387b3f3cef944f784, v1).","title":"Research note"},
+  "jointTextDetail": {"available":true,"chainId":null,"comparison":{"answer":"Covenant headroom holds across the six-issuer cohort.","cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"comparison":null,"orderOfNames":"neutral","parentResults":[{"answer":"Headroom intact","resultId":"a3adc6965aad41b88652688bfb50d8e6","resultVersion":1,"stepId":"W-1","topicKey":"covenants"}]},"kind":"comparison","matrix":null,"messageId":2,"payload":{"answer":"Covenant headroom holds across the six-issuer cohort.","cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"comparison":null,"orderOfNames":"neutral","parentResults":[{"answer":"Headroom intact","resultId":"a3adc6965aad41b88652688bfb50d8e6","resultVersion":1,"stepId":"W-1","topicKey":"covenants"}]},"requiresFreshDecision":false,"resultId":"b2ba4673e5ea4bdcadf30d5250e0f6a6","resultVersion":1,"reviewReason":null,"reviewState":"current","schemaVersion":1,"sourcePins":[{"issuerKey":"id:iss-a"},{"issuerKey":"id:iss-b"},{"issuerKey":"id:iss-c"},{"issuerKey":"id:iss-d"},{"issuerKey":"id:iss-e"},{"issuerKey":"id:iss-f"}],"stepId":"W-J","variant":"joint"},
+  "jointTextNote": {"author_id":4,"entries":[{"author_id":4,"body":"Joint cohort synthesis (b2ba4673e5ea4bdcadf30d5250e0f6a6, v1).","created_at":"2026-12-27T14:43:49.347860+00:00","id":3,"source_label":"public","source_message_id":2,"source_session_id":"6aa372740dab4acfb2c889d822474b28","typed_result":{"claimBinding":{"basis":null,"claims":[],"cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"kind":"comparison","order":"neutral","orderOfNames":"neutral","parentResults":[{"answer":"Headroom intact","resultId":"a3adc6965aad41b88652688bfb50d8e6","resultVersion":1,"stepId":"W-1","topicKey":"covenants"}],"peersOnly":null,"resultId":"b2ba4673e5ea4bdcadf30d5250e0f6a6","resultVersion":1,"rowCount":0,"sourcePins":[{"issuerKey":"id:iss-a"},{"issuerKey":"id:iss-b"},{"issuerKey":"id:iss-c"},{"issuerKey":"id:iss-d"},{"issuerKey":"id:iss-e"},{"issuerKey":"id:iss-f"}],"stepId":"W-J","subjectIncluded":null,"variant":"joint"},"kind":"comparison","resultId":"b2ba4673e5ea4bdcadf30d5250e0f6a6","resultVersion":1,"sourcePins":[{"issuerKey":"id:iss-a"},{"issuerKey":"id:iss-b"},{"issuerKey":"id:iss-c"},{"issuerKey":"id:iss-d"},{"issuerKey":"id:iss-e"},{"issuerKey":"id:iss-f"}],"stepId":"W-J","structured":{"answer":"Covenant headroom holds across the six-issuer cohort.","cohortMembers":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"comparison":null,"orderOfNames":"neutral","parentResults":[{"answer":"Headroom intact","resultId":"a3adc6965aad41b88652688bfb50d8e6","resultVersion":1,"stepId":"W-1","topicKey":"covenants"}]},"variant":"joint"},"verification_state":"unchecked"}],"id":3,"issuer_id":null,"mnpi_label":"private","rev":1,"session_id":null,"snapshot_html_sha256":null,"snapshot_revision_id":null,"status":"draft","supersedes_id":null,"text":"Joint cohort synthesis (b2ba4673e5ea4bdcadf30d5250e0f6a6, v1).","title":"Research note"},
+  "pendingDetail": {"available":true,"chainId":null,"comparison":{"state":"pending"},"kind":"comparison","matrix":null,"messageId":2,"payload":{"state":"pending"},"requiresFreshDecision":false,"resultId":"7aa966820a074f738c47581cd7409855","resultVersion":1,"reviewReason":null,"reviewState":"current","schemaVersion":1,"sourcePins":[{"issuerKey":"id:iss-a"},{"issuerKey":"id:iss-b"},{"issuerKey":"id:iss-c"},{"issuerKey":"id:iss-d"},{"issuerKey":"id:iss-e"},{"issuerKey":"id:iss-f"}],"stepId":"W-J","variant":"pending"},
+  "pendingExport404": {"error":"unavailable","message":"Unavailable."},
+  "legacyDetail": {"available":true,"chainId":null,"comparison":{"memberCount":6,"members":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"values":[4.2,3.8,4.5,5.1,null,3.6]},"kind":"comparison","matrix":null,"messageId":2,"payload":{"memberCount":6,"members":["id:iss-a","id:iss-b","id:iss-c","id:iss-d","id:iss-e","id:iss-f"],"values":[4.2,3.8,4.5,5.1,null,3.6]},"requiresFreshDecision":false,"resultId":"6b0a773198fc4e11bd25624a0e365f17","resultVersion":1,"reviewReason":null,"reviewState":"current","schemaVersion":1,"sourcePins":[{"issuerKey":"id:iss-a"},{"issuerKey":"id:iss-b"},{"issuerKey":"id:iss-c"},{"issuerKey":"id:iss-d"},{"issuerKey":"id:iss-e"},{"issuerKey":"id:iss-f"}],"stepId":null,"variant":"legacy"},
+  "stepOutputDetail": {"available":true,"chainId":null,"kind":"step_output","messageId":2,"payload":{"summary":"Parent step output."},"requiresFreshDecision":false,"resultId":"a3adc6965aad41b88652688bfb50d8e6","resultVersion":1,"reviewReason":null,"reviewState":"current","schemaVersion":1,"sourcePins":[{"issuerKey":"id:iss-a"}],"stepId":"W-1"}
+}`) as {
+  directDetail: V2.TypedResultDetail;
+  directNote: Note;
+  jointMatrixDetail: V2.TypedResultDetail;
+  jointMatrixNote: Note;
+  jointTextDetail: V2.TypedResultDetail;
+  jointTextNote: Note;
+  pendingDetail: V2.TypedResultDetail;
+  pendingExport404: Record<string, string>;
+  legacyDetail: V2.TypedResultDetail;
+  stepOutputDetail: V2.TypedResultDetail;
+};
+
+it.each([
+  [backend.directDetail, backend.directNote],
+  [backend.jointMatrixDetail, backend.jointMatrixNote],
+  [backend.jointTextDetail, backend.jointTextNote],
+] as const)(
+  "reopens a captured result and its exact saved attachment (%#)",
+  async (detail, wire) => {
+    const expected = wire.entries?.[0]?.typed_result;
+    expect(expected).toBeDefined();
+    H.mockFetch((input, init) => {
+      const path = H.urlOf(input);
+      if (path.startsWith(`${RESULTS}/`)) return H.jsonReply(detail);
+      if (path === `${NOTES}/keep`) return receipt(init, wire);
+      return H.jsonReply(wire);
+    });
+    const result = await V2.getSessionResult(SID, detail.resultId);
+    expect(result).toEqual(detail);
+    if (!V2.isCompletedComparison(result)) throw new Error("Expected a completed comparison");
+    expect(await V2.exportSessionResult(SID, result.resultId)).toEqual(detail);
+    const kept = await notesApi.keepToNewNote(source(result));
+    const reloaded = await notesApi.get(wire.id);
+    for (const entry of [kept.entries[0], kept.note.entries?.[0], reloaded.entries?.[0]]) {
+      expect(entry?.typedResult).toEqual(expected);
+      expect(entry?.typed_result).toEqual(expected);
+    }
+    expect(expected?.structured).toEqual(result.payload);
+    expect(expected?.sourcePins).toEqual(result.sourcePins);
+
+    render(<NoteEditorMode note={reloaded} issuerNames={{ "id:iss-a": "Alder Foods" }} />);
+    const card = within(screen.getByRole("region", { name: "Kept comparison" }));
+    if (result.matrix) {
+      expect(card.getAllByRole("rowheader")).toHaveLength(6);
+      expect(card.getByText("4.35")).toBeVisible();
+      expect(card.getByText("4.5")).toBeVisible();
+    } else {
+      expect(card.getByText(result.payload.answer)).toBeVisible();
+      expect(card.getByText(/Alder Foods · Issuer B/u)).toBeVisible();
+      fireEvent.click(card.getByText("Parent analyses"));
+      expect(card.getByText("Headroom intact")).toBeVisible();
+      expect(card.queryByText(/id:iss-|W-1/u)).toBeNull();
+    }
+    fireEvent.click(card.getByRole("button", { name: /Claim trace/ }));
+    const trace = within(await screen.findByRole("dialog", { name: "Comparison evidence" }));
+    expect(trace.getByText(`${result.resultId} · v1`)).toBeVisible();
+    if (result.variant === "joint")
+      expect(trace.getByRole("list", { name: "Parent result references" })).toHaveTextContent(
+        "W-1",
+      );
+  },
+);
+
+it.each([backend.pendingDetail, backend.legacyDetail, backend.stepOutputDetail])(
+  "preserves captured detail $resultId and excludes it from the completed comparison type",
+  async (detail) => {
+    H.mockFetch(() => H.jsonReply(detail));
+    const result = await V2.getSessionResult(SID, detail.resultId);
+    expect(result).toEqual(detail);
+    expect(V2.isCompletedComparison(result)).toBe(false);
+  },
+);
+
+it("preserves the captured pending export refusal", async () => {
+  H.mockFetch(() => H.jsonReply(backend.pendingExport404, 404));
+  await expect(V2.exportSessionResult(SID, backend.pendingDetail.resultId)).rejects.toMatchObject({
+    status: 404,
+    ...backend.pendingExport404,
+  });
 });
