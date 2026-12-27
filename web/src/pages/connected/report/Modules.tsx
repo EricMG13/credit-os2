@@ -26,6 +26,7 @@ import {
   type Snapshot,
 } from "../publishedReport";
 import { moduleState, traceKey, type ReportView } from "../reportView";
+import { IssuerDraftLinks, SurfaceAsk, useSurfaceReturn } from "../selectionReturn";
 import { CommentaryGrid } from "./CommentaryGrid";
 import { CompanyProfile, companyProfileContent } from "./CompanyProfile";
 import { ModuleConfidence } from "./Confidence";
@@ -661,11 +662,12 @@ export function Modules({
   // G-28: re-read which following cards the chip leaves empty after each choice.
   useKindChange();
   const hasIq = useHasIq();
+  const { view: returnView } = useSurfaceReturn("report", hasIq);
   const view = drawnView(given);
   const current =
     module === undefined
       ? (view.modules.find(({ id }) => id === "CP-1") ?? view.modules[0])
-      : (view.modules.find(({ id }) => id === module) ??
+      : (view.modules.find(({ id }) => id === module || id === module.toUpperCase()) ??
         (module ? view.modules.find(({ name }) => moduleSlug(name) === module) : undefined));
   if (!current)
     return (
@@ -709,12 +711,19 @@ export function Modules({
         {hasIq ? (
           <div className="flex flex-wrap items-center justify-end gap-2">
             {savedOutputs}
-            <div className="ml-auto">
+            <SurfaceAsk
+              view={returnView}
+              rowId={current.id}
+              issuerId={run.issuerKey ?? undefined}
+              defaultHash={moduleHref(current.id)}
+              className="ml-auto flex flex-wrap items-center gap-2"
+            >
               <AskInResearchNotes
                 issuer={run.issuer}
-                prompt={`Summarize the key findings in ${moduleTitle} for ${run.issuer}.`}
+                prompt={"Summarize the key findings in " + moduleTitle + " for " + run.issuer + "."}
               />
-            </div>
+            </SurfaceAsk>
+            <IssuerDraftLinks issuerId={run.issuerKey} />
           </div>
         ) : (
           savedOutputs

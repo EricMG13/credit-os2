@@ -1,4 +1,5 @@
-import { LayoutLeft, XClose } from "@untitledui/icons";
+import { DraftLink } from "../../clean-sheet/CleanShell";
+import { ArrowLeft, LayoutLeft, XClose } from "@untitledui/icons";
 import {
   Suspense,
   useCallback,
@@ -8,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
 } from "react";
 import { useReducedMotionConfig } from "motion/react";
@@ -18,8 +20,9 @@ import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
 import { request as apiRequest } from "../connected/api";
-import { notesApi } from "../connected/api/notesApi";
+import { notesApi, type NoteOperationReceipt } from "../connected/api/notesApi";
 import { retryableLazy, TabLoadBoundary } from "../connected/retryableLazy";
+import { selectionReturnDestination } from "../connected/selectionReturn";
 import { useWide } from "../signal/parts/useWide";
 import { useResource } from "../connected/useResource";
 import {
@@ -49,7 +52,6 @@ import {
   createFromSavedView,
   refreshChangedSelection,
   refusedPoll,
-  selectionReturnPath,
   selectionMessage,
   selectionDetails,
   turnBinding,
@@ -70,12 +72,16 @@ import { InspectorPane } from "./InspectorPane";
 import { cancelQueued, enqueueMessage, forkSession, resumeQueue } from "./iq1bApi";
 import type { ForkRequest } from "./iq1bApi";
 import { MessageList } from "./MessageList";
+import { useBoundNote } from "./modes/useBoundNote";
+import * as KeepQueue from "./modes/keepQueue";
 import type CompareMatrixMode from "./modes/CompareMatrixMode";
-import type { default as NoteEditorMode, Promotion } from "./modes/NoteEditorMode";
+import ModelMode from "./modes/ModelMode";
+import type { default as NoteEditorMode, EditorNote, Promotion } from "./modes/NoteEditorMode";
 import type { ClaimCheck } from "./PrePublishInspector";
 import { QueueTray } from "./QueueTray";
 import { PrivateCard } from "./PrivateCard";
 import { SessionSidebar, SessionTitle } from "./SessionSidebar";
+import { CopyTextButton } from "./StructuredBody";
 import type {
   CompareResult,
   InspectorTab,
@@ -136,7 +142,8 @@ const WEB_LOCK_MESSAGES = new Map([
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type CreatedSession = Awaited<ReturnType<typeof createSession>>;
 type SearchOptions = { cosEnabled: boolean; webEnabled: boolean };
-type ResearchNote = Awaited<ReturnType<typeof notesApi.get>> & {
+type ResearchNote = EditorNote & {
+  issuer_id?: string | null;
   claims?: readonly ClaimCheck[];
   hasUncheckedProse?: boolean;
   mnpiBlocked?: boolean;
@@ -260,10 +267,138 @@ function initialQuestion() {
   return query.get("prompt") ?? "";
 }
 
-function initialNoteId() {
-  const value = new URLSearchParams(window.location.search).get("note");
+function initialNoteId(query: URLSearchParams, resumeDraft: boolean) {
+  const value =
+    query.get("mode") === "note" || resumeDraft ? query.get("noteId") : query.get("note");
   const id = value && /^\d+$/.test(value) ? Number(value) : 0;
   return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+function keepAnswer(
+  {
+    sourceSessionId,
+    sourceMessageId,
+    text,
+  }: Pick<KeepQueue.KeepRequest, "sourceSessionId" | "sourceMessageId" | "text">,
+  enabled: boolean,
+  target?: { id: number; rev: number },
+) {
+  const source = { operationId: crypto.randomUUID(), sourceSessionId, sourceMessageId, text };
+  return KeepQueue.enqueueKeep(
+    target
+      ? { ...source, targetNoteId: target.id, expectedRev: target.rev }
+      : { ...source, targetNoteId: null },
+    enabled,
+  );
+}
+
+function KeepNotices({
+  items,
+  enabled,
+  openNoteId,
+}: {
+  items: readonly KeepQueue.KeepItem[];
+  enabled: boolean;
+  openNoteId: number | null;
+}) {
+  const region = useRef<HTMLElement>(null);
+  function dismiss(operationId: string) {
+    region.current?.focus();
+    KeepQueue.dismissItem(operationId);
+  }
+  return (
+    <section
+      ref={region}
+      tabIndex={-1}
+      aria-label="Keep to note"
+      className="max-h-[30dvh] shrink-0 overflow-auto px-4"
+    >
+      {items.map((item) => {
+        const { targetNoteId } = item;
+        return (
+          <div key={item.operationId} className="flex flex-wrap items-center gap-2 py-1 text-small">
+            {item.status === "pending" && <p role="status">Keeping answer…</p>}
+            {item.status === "completed" && (
+              <p role="status">
+                Answer kept.
+                {openNoteId !== item.receipt.note.id && (
+                  <>
+                    {" "}
+                    <DraftLink id={item.receipt.note.id}>Open draft</DraftLink>
+                  </>
+                )}
+              </p>
+            )}
+            {item.status === "refused" && <p role="alert">{item.message}</p>}
+            {item.status === "failed" && (
+              <>
+                <p role="alert">Couldn’t confirm the Keep.</p>
+                <Button
+                  size="sm"
+                  color="secondary"
+                  isDisabled={!enabled}
+                  onPress={() => {
+                    region.current?.focus();
+                    void KeepQueue.retryKeep(item.operationId, enabled);
+                  }}
+                >
+                  Retry Keep
+                </Button>
+              </>
+            )}
+            {item.status === "stale" && (
+              <div className="grid gap-2">
+                <p role="alert">The draft changed. Your answer is still here.</p>
+                <p className="whitespace-pre-wrap wrap-anywhere">{item.text}</p>
+                <details>
+                  <summary>Compare with latest</summary>
+                  <p className="whitespace-pre-wrap wrap-anywhere">{item.currentText}</p>
+                </details>
+                <div className="flex flex-wrap gap-2">
+                  <CopyTextButton text={item.text} />
+                  {targetNoteId !== null && (
+                    <Button
+                      size="sm"
+                      color="secondary"
+                      isDisabled={!enabled}
+                      onPress={() => {
+                        void keepAnswer(item, enabled, { id: targetNoteId, rev: item.currentRev });
+                        dismiss(item.operationId);
+                      }}
+                    >
+                      Keep to latest revision
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    color="secondary"
+                    isDisabled={!enabled}
+                    onPress={() => {
+                      void keepAnswer(item, enabled);
+                      dismiss(item.operationId);
+                    }}
+                  >
+                    Keep to a new note
+                  </Button>
+                </div>
+              </div>
+            )}
+            {item.status !== "pending" && (
+              <Button
+                size="sm"
+                color="tertiary"
+                onPress={() => {
+                  dismiss(item.operationId);
+                }}
+              >
+                Dismiss
+              </Button>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
 }
 
 function compareText({ rows, median, metric }: CompareResult) {
@@ -329,7 +464,13 @@ function activeTrigger() {
 }
 
 function SelectionButton(props: ComponentProps<"button">) {
-  return <button type="button" className="cs-util-btn min-h-9" {...props} />;
+  return (
+    <button
+      type="button"
+      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-border-control bg-surface-card px-3 py-1.5 text-small font-medium text-text-primary shadow-xs enabled:cursor-pointer enabled:hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 aria-pressed:border-[var(--cs-accent)] aria-pressed:bg-[var(--cs-accent-soft)] aria-pressed:text-[var(--cs-accent)]"
+      {...props}
+    />
+  );
 }
 
 function SessionPoller(p: {
@@ -366,20 +507,28 @@ export function IqChat({
   sessionId,
   readOnly = false,
   selectionRef,
+  search,
+  navigationNonce = 0,
   savedView,
   flags,
+  iqNoteWritesEnabled = false,
   navigate = defaultNavigate,
 }: {
   sessionId?: string;
   selectionRef?: string;
+  search?: string;
+  navigationNonce?: number;
   savedView?: { request: SelectionCreateRequest; savedRevision?: string };
   flags?: WorkspaceFlagsReply;
+  iqNoteWritesEnabled?: boolean;
   readOnly?: boolean;
   navigate?: (path: string) => void;
 }) {
   const workspace = !readOnly && flags?.workspacePreview === true ? flags : undefined;
   const sendBlocked = Boolean(workspace) && flags?.previewSendEnabled !== true;
   const selectionWritesEnabled = workspace?.selectionWritesEnabled === true;
+  const noteWritesEnabled = Boolean(workspace) && iqNoteWritesEnabled;
+  const keepItems = useSyncExternalStore(KeepQueue.subscribe, KeepQueue.getItems);
   const [replacement, setReplacement] = useState<{
     route?: string;
     reply: SelectionOutcomeReply | null;
@@ -434,6 +583,7 @@ export function IqChat({
   const inspectorId = useId();
   const sidebarId = useId();
   const navigationTrigger = useRef<HTMLButtonElement>(null);
+  const navigationRail = useRef<HTMLDivElement>(null);
   const inspectorTrigger = useRef<HTMLButtonElement>(null);
   const workTrigger = useRef<HTMLElement | null>(null);
   const researchSearch = useRef<HTMLInputElement>(null);
@@ -463,12 +613,31 @@ export function IqChat({
   }, [sessionId]);
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
   const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
-  const [queryNoteId, setQueryNoteId] = useState(() =>
-    sessionId === undefined ? initialNoteId() : null,
+  const routeQuery = new URLSearchParams(search ?? window.location.search);
+  const resumeDraft = Boolean(
+    workspace && sessionId && routeQuery.get("mode") === "ask" && routeQuery.has("noteId"),
   );
-  const initialMode = queryNoteId === null ? "ask" : "note";
-  const [noteMode, setNoteMode] = useState<Key>(initialMode);
-  const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([initialMode]));
+  const routeNoteId = initialNoteId(routeQuery, resumeDraft);
+  const routeMode = routeNoteId === null || resumeDraft ? "ask" : "note";
+  const [queryNoteId, setQueryNoteId] = useState(routeNoteId);
+  const [prevNavigationNonce, setPrevNavigationNonce] = useState(navigationNonce);
+  const [noteMode, setNoteMode] = useState<Key>(routeMode);
+  const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([routeMode]));
+  const askPanelRef = useRef<HTMLDivElement>(null);
+  const returnFocusSession = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (!sessionId || returnFocusSession.current !== sessionId || noteMode !== "ask") return;
+    returnFocusSession.current = undefined;
+    const panel = askPanelRef.current;
+    const question = panel?.querySelector<HTMLElement>(
+      'section[aria-label="Composer"] textarea:enabled',
+    );
+    (question ?? panel)?.focus();
+  }, [noteMode, sessionId]);
+  if (!workspace && noteMode === "model") {
+    setNoteMode("ask");
+    if (!visitedModes.has("ask")) setVisitedModes(new Set([...visitedModes, "ask"]));
+  }
   const [splitEnabled, setSplitEnabled] = useState(false);
   const split = !workspace && wideCanvas && splitEnabled && noteMode === "note";
   const sidebarOpen =
@@ -487,10 +656,11 @@ export function IqChat({
   useLayoutEffect(() => {
     if (!sidebarOpen && returnNavigationFocus.current) {
       if (workVisible && !wideRail) inspectorFrame.current?.querySelector("h2")?.focus();
+      else if (compactNav) navigationRail.current?.querySelector("button")?.focus();
       else navigationTrigger.current?.focus();
     }
     returnNavigationFocus.current = false;
-  }, [sidebarOpen, sidebar, wideRail, workVisible]);
+  }, [sidebarOpen, sidebar, wideRail, workVisible, compactNav]);
   useEffect(() => {
     if (!workspace || noteMode !== "ask") return;
     function shortcut(event: KeyboardEvent) {
@@ -572,20 +742,26 @@ export function IqChat({
   );
   const sessionPending = !session && (sessionId !== undefined || reloadReq !== null);
 
+  const navigated = navigationNonce !== prevNavigationNonce;
+  if (navigated) setPrevNavigationNonce(navigationNonce);
+  if (queryNoteId !== routeNoteId || (routeNoteId !== null && navigated)) {
+    setQueryNoteId(routeNoteId);
+    setSelectedNoteId(null);
+    setNoteMode(routeMode);
+    setVisitedModes(new Set([routeMode]));
+    setPromotion(null);
+  }
   if (prevSessionId !== sessionId) {
     setPrevSessionId(sessionId);
     if (!sessionId || sessionId !== justCreatedId) {
-      const nextNoteId = sessionId === undefined ? initialNoteId() : null;
-      const nextMode = nextNoteId === null ? "ask" : "note";
       setStarter(undefined);
       setReplacement(undefined);
       setLookup(undefined);
       setUsePinned(undefined);
       setPickerOpen(false);
       setSelectedNoteId(null);
-      setQueryNoteId(nextNoteId);
-      setNoteMode(nextMode);
-      setVisitedModes(new Set([nextMode]));
+      setNoteMode(routeMode);
+      setVisitedModes(new Set([routeMode]));
       setPromotion(null);
       setCosChoice(undefined);
       setWebChoice(false);
@@ -672,9 +848,10 @@ export function IqChat({
   }
 
   const activeId = session?.id ?? sessionId;
-  const noteId = selectedNoteId ?? session?.ideaId ?? queryNoteId;
+  const noteId = selectedNoteId ?? queryNoteId ?? session?.ideaId ?? null;
   const requestedNoteId =
-    !readOnly && (visitedModes.has("note") || (workVisible && inspector.tab === "context"))
+    !readOnly &&
+    (noteWritesEnabled || visitedModes.has("note") || (workVisible && inspector.tab === "context"))
       ? noteId
       : null;
   const noteResource = useResource(
@@ -683,8 +860,28 @@ export function IqChat({
         requestedNoteId === null ? Promise.resolve(null) : notesApi.get(requestedNoteId, signal),
       [requestedNoteId],
     ),
+    { keepPreviousValue: true },
   );
-  const note = noteResource.value ?? undefined;
+  const [updatedNote, setUpdatedNote] = useState<ResearchNote>();
+  if (updatedNote && updatedNote.id !== noteId) setUpdatedNote(undefined);
+  const fetchedNote = noteResource.value?.id === requestedNoteId ? noteResource.value : undefined;
+  const note =
+    updatedNote?.id === requestedNoteId && updatedNote.rev >= (fetchedNote?.rev ?? 0)
+      ? updatedNote
+      : (fetchedNote ?? undefined);
+  const keptRevision = keepItems.reduce(
+    (rev, item) =>
+      item.status === "completed" && item.receipt.note.id === requestedNoteId
+        ? Math.max(rev, item.receipt.note.rev)
+        : rev,
+    0,
+  );
+  const noteRev = note?.rev;
+  const retryNote = noteResource.retry;
+  useEffect(() => {
+    if (noteRev !== undefined && keptRevision > noteRev) retryNote();
+  }, [keptRevision, noteRev, retryNote]);
+  const welcomeNote = useBoundNote(noteWritesEnabled, openBoundNote);
   const isLinkedToSession = session?.ideaId != null && noteId === session.ideaId;
   const noteStaleness = (isLinkedToSession ? session.staleness : undefined) ?? note?.staleness;
   const isPrivate = session?.label === "private" || note?.mnpi_label === "private";
@@ -854,6 +1051,16 @@ export function IqChat({
       }),
     [session, deltas],
   );
+  const lastTurnRefused = useMemo(
+    () =>
+      renderedMessages.reduce((refused, entry) => {
+        if (isRefusedTurn(entry)) return true;
+        return entry.role === "assistant" && entry.kind === "turn" && entry.state === "complete"
+          ? false
+          : refused;
+      }, false),
+    [renderedMessages],
+  );
   const messageCount = renderedMessages.length;
   const { provenanceByMessage, hasUncheckedProseByMessage } = useMemo(() => {
     const provenance = new Map<string, readonly ProvenancePill[]>();
@@ -939,7 +1146,7 @@ export function IqChat({
 
   async function actOnSelection(
     action: () => Promise<SelectionOutcomeReply | string>,
-    keepOnMissing = false,
+    returning = false,
   ) {
     if (selectionRequest.current) return;
     selectionRequest.current = selectionScope;
@@ -952,7 +1159,13 @@ export function IqChat({
       else applySelection(reply);
     } catch (error: unknown) {
       if (selectionRequest.current !== selectionScope) return;
-      if (isFailure(error) && error.status === 404 && !keepOnMissing) {
+      if (
+        isFailure(error) &&
+        ((error.status === 404 && !(returning && selection?.outcome === "ready")) ||
+          (returning && error.status === 409 && error.error === "library_unavailable"))
+      ) {
+        setPendingPrivate(null);
+        setUsePinned(undefined);
         setReplacement({ route: selectionRef, reply: null });
       } else {
         setSelectionAction({
@@ -963,6 +1176,10 @@ export function IqChat({
     } finally {
       if (selectionRequest.current === selectionScope) selectionRequest.current = null;
     }
+  }
+
+  function returnSelection(ref: string) {
+    return actOnSelection(() => selectionReturnDestination(ref), true);
   }
 
   async function applySendFailure(
@@ -1734,6 +1951,34 @@ export function IqChat({
     setNoteMode(mode);
     setVisitedModes((previous) => (previous.has(mode) ? previous : new Set([...previous, mode])));
   }
+  function openBoundNote({ note, sessionId: boundId }: NoteOperationReceipt) {
+    if (!boundId) return;
+    setSelectedNoteId(note.id);
+    selectMode("note");
+    setReloadReq((previous) => ({ id: boundId, nonce: (previous?.nonce ?? 0) + 1 }));
+    navigate(`/iq/s/${encodeURIComponent(boundId)}?mode=note&noteId=${String(note.id)}`);
+  }
+  function backToSession(boundSessionId: string, targetNoteId: number) {
+    returnFocusSession.current = boundSessionId;
+    setSelectedNoteId(targetNoteId);
+    selectMode("ask");
+    navigate(`/iq/s/${encodeURIComponent(boundSessionId)}?mode=ask&noteId=${String(targetNoteId)}`);
+  }
+  const canKeep = noteWritesEnabled && session !== null && (noteId === null || note !== undefined);
+  function keepMessage(messageId: number) {
+    if (!canKeep) return;
+    const message = session.messages.find(
+      (entry) => !isRefusedTurn(entry) && entry.id === messageId,
+    );
+    if (!message || isRefusedTurn(message) || !message.body.trim()) return;
+    const target =
+      note?.status === "draft" ? { id: note.id, rev: Math.max(note.rev, keptRevision) } : undefined;
+    void keepAnswer(
+      { sourceSessionId: session.id, sourceMessageId: message.id, text: message.body },
+      noteWritesEnabled,
+      target,
+    );
+  }
   function focusSources() {
     if (noteMode !== "ask" && !split) selectMode("ask");
     if (workspace) {
@@ -1866,7 +2111,7 @@ export function IqChat({
   const header = (
     <div className="shrink-0 border-b border-border-subtle">
       <header className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2">
-        {paneToggle("Chats")}
+        {(!workspace || !wideRail) && paneToggle("Chats")}
         <h1 className="cs-heading font-display text-h4 text-[var(--cs-ink)]">IQ</h1>
         {session && (
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
@@ -1876,7 +2121,9 @@ export function IqChat({
             <Badge size="sm" color={session.label === "private" ? "warning" : "gray"}>
               {session.label === "private" ? "Private" : "Public"}
             </Badge>
-            <BudgetMeter budget={session.budget} showLabel={Boolean(workspace)} />
+            {!(workspace && session.budget.state === "OK" && lastTurnRefused) && (
+              <BudgetMeter budget={session.budget} showLabel={Boolean(workspace)} />
+            )}
           </div>
         )}
         {workspace ? workControls : paneToggle("Inspector")}
@@ -1911,12 +2158,24 @@ export function IqChat({
               onNote={
                 workspace
                   ? () => {
-                      if (noteId === null) selectMode("note");
-                      else selectInspector("context", activeTrigger());
+                      if (noteWritesEnabled) void welcomeNote.start();
+                      else selectMode("note");
                     }
                   : undefined
               }
             />
+            {welcomeNote.state === "pending" && <p role="status">Starting note…</p>}
+            {(welcomeNote.state === "failed" || welcomeNote.state === "rejected") && (
+              <p role="alert">
+                Couldn’t {welcomeNote.state === "failed" ? "confirm" : "start"} the draft.{" "}
+                <SelectionButton
+                  disabled={!noteWritesEnabled}
+                  onClick={() => void welcomeNote.start()}
+                >
+                  Retry starting note
+                </SelectionButton>
+              </p>
+            )}
           </Suspense>
         </TabLoadBoundary>
       ) : (
@@ -1933,8 +2192,9 @@ export function IqChat({
           onNavigate={navigate}
           onFork={forkFrom}
           onPillClick={focusSources}
+          onKeepToNote={canKeep ? keepMessage : undefined}
           onPromoteToNote={
-            canPromote
+            canPromote && !noteWritesEnabled
               ? (_id, text) => {
                   promoteToNote(text);
                 }
@@ -2104,11 +2364,8 @@ export function IqChat({
                   </>
                 )}
                 {selection.canReturn !== false && (
-                  <SelectionButton
-                    onClick={() => {
-                      void actOnSelection(() => selectionReturnPath(selection.selectionRef), true);
-                    }}
-                  >
+                  <SelectionButton onClick={() => void returnSelection(selection.selectionRef)}>
+                    <ArrowLeft aria-hidden="true" className="size-4" />
                     Return
                   </SelectionButton>
                 )}
@@ -2127,6 +2384,11 @@ export function IqChat({
           >
             Discard starting point
           </Button>
+        )}
+        {needsPicker && !resolution.error && (
+          <p className="text-small text-text-small-strong">
+            Returned from a linked view. Choose the issuers to work with in IQ.
+          </p>
         )}
         {(needsPicker || resolution.error) && (
           <Button
@@ -2273,6 +2535,7 @@ export function IqChat({
     <Frame className="relative flex min-w-0 flex-1">
       <div
         data-iq-nav=""
+        ref={navigationRail}
         role="presentation"
         className={`absolute inset-y-0 start-0 z-20 bg-surface-card [&>nav]:h-full ${railLayout}`}
         data-compact={compactNav || undefined}
@@ -2302,6 +2565,13 @@ export function IqChat({
           onRenamed={renameChat}
           onNavigate={(path) => {
             if (workspace && !wideCanvas) closeNavigation();
+            if (path === "/iq") {
+              setQueryNoteId(null);
+              setSelectedNoteId(null);
+              setUpdatedNote(undefined);
+              setPromotion(null);
+              selectMode("ask");
+            }
             navigate(path);
           }}
           onClose={closeNavigation}
@@ -2324,6 +2594,8 @@ export function IqChat({
             writesEnabled={selectionWritesEnabled}
             onClose={setPickerOpen.bind(null, false)}
             onPick={applySelection}
+            onReturn={() => void returnSelection(selection.selectionRef)}
+            returning={selectionBusy}
           />
         )}
       </div>
@@ -2427,12 +2699,28 @@ export function IqChat({
         <Tab id="ask" className="min-h-8 px-3">
           Ask
         </Tab>
-        {NOTE_MODES.map(([id, label]) => (
-          <Tab key={id} id={id} className="min-h-8 px-3">
-            {label}
+        <Tab id="note" className="min-h-8 px-3">
+          Note
+        </Tab>
+        <Tab id="compare" className="min-h-8 px-3">
+          Compare
+        </Tab>
+        {workspace && (
+          <Tab id="model" className="min-h-8 px-3">
+            Model
           </Tab>
-        ))}
+        )}
+        <Tab id="published" className="min-h-8 px-3">
+          Published
+        </Tab>
       </TabList>
+      {workspace && (
+        <KeepNotices
+          items={keepItems}
+          enabled={noteWritesEnabled}
+          openNoteId={noteMode === "note" ? noteId : null}
+        />
+      )}
       <div
         className={
           split
@@ -2442,6 +2730,7 @@ export function IqChat({
       >
         <TabPanel
           id="ask"
+          ref={askPanelRef}
           shouldForceMount={split || visitedModes.has("ask")}
           hidden={!split && noteMode !== "ask"}
           className={({ isInert }) => (isInert ? "hidden" : ASK_PANEL)}
@@ -2457,7 +2746,7 @@ export function IqChat({
                 aria-label="Ask alongside note"
               />
             ) : (
-              <div {...props} />
+              <div {...props} tabIndex={props.tabIndex ?? -1} />
             )
           }
         >
@@ -2501,23 +2790,34 @@ export function IqChat({
               >
                 {id === "note" && (
                   <>
-                    <NoteModeChunk.Loaded
-                      key={note?.id}
-                      note={note}
-                      issuerId={note?.issuer_id ?? undefined}
-                      claims={note?.claims}
-                      mnpiBlocked={(note?.mnpiBlocked ?? false) || publicNoteWebLocked}
-                      mnpiDetail={publicNoteWebLocked ? webLockReason : undefined}
-                      uncheckedProse={note?.hasUncheckedProse}
-                      pendingPromotion={promotion}
-                      onPromotionApplied={clearPromotion}
-                      staleness={noteStaleness ?? undefined}
-                      onAssessImpact={
-                        isLinkedToSession || note?.mnpi_label === "public"
-                          ? assessImpact
-                          : undefined
-                      }
-                    />
+                    {(note || noteId === null) && (
+                      <NoteModeChunk.Loaded
+                        key={noteId ?? activeId}
+                        note={note}
+                        noteWritesEnabled={noteWritesEnabled}
+                        policyHoldDisabled={Boolean(workspace)}
+                        boundSessionId={activeId}
+                        onBoundNoteCreated={openBoundNote}
+                        onBackToSession={workspace ? backToSession : undefined}
+                        onNoteUpdated={setUpdatedNote}
+                        issuerId={note?.issuer_id ?? undefined}
+                        claims={note?.claims}
+                        mnpiBlocked={(note?.mnpiBlocked ?? false) || publicNoteWebLocked}
+                        mnpiDetail={publicNoteWebLocked ? webLockReason : undefined}
+                        uncheckedProse={note?.hasUncheckedProse}
+                        pendingPromotion={promotion}
+                        onPromotionApplied={clearPromotion}
+                        staleness={noteStaleness ?? undefined}
+                        onAssessImpact={
+                          isLinkedToSession || note?.mnpi_label === "public"
+                            ? assessImpact
+                            : undefined
+                        }
+                      />
+                    )}
+                    {!note && noteId !== null && !noteResource.error && (
+                      <p role="status">Loading note…</p>
+                    )}
                     {noteResource.error && (
                       <button type="button" className={PANE_CONTROL} onClick={noteResource.retry}>
                         Could not load note. Retry
@@ -2527,6 +2827,7 @@ export function IqChat({
                 )}
                 {id === "compare" && (
                   <CompareModeChunk.Loaded
+                    workspace={Boolean(workspace)}
                     matrix={comparison}
                     metric={comparison?.metric}
                     onSelectCell={
@@ -2583,6 +2884,11 @@ export function IqChat({
             </TabLoadBoundary>
           </TabPanel>
         ))}
+        {workspace && (
+          <TabPanel id="model" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+            <ModelMode workspace={workspace} />
+          </TabPanel>
+        )}
       </div>
     </Tabs>
   );

@@ -249,31 +249,66 @@ _INSTALL_HISTORY = (
     "DROP TRIGGER turn_inputs_no_update",
     _HISTORY_GUARD,
 )
+_V5 = (
+    *DDL[:7],
+    _TURN_TABLE.removesuffix(");") + f", {_HISTORY_FIELD});",
+    DDL[8],
+    _HISTORY_GUARD,
+    *DDL[10:],
+)
+_NOTE_TABLES = (
+    """CREATE TABLE note_bindings (
+        note_id INTEGER PRIMARY KEY REFERENCES ideas(id),
+        session_id TEXT NOT NULL UNIQUE REFERENCES sessions(id),
+        owner_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE note_operations (
+        actor_id INTEGER NOT NULL,
+        operation_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('start_bound', 'keep_new', 'keep_append')),
+        request_digest TEXT NOT NULL,
+        note_id INTEGER NOT NULL REFERENCES ideas(id),
+        session_id TEXT,
+        result_rev INTEGER NOT NULL,
+        response_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (actor_id, operation_id)
+    )""",
+    """CREATE TABLE note_entries (
+        id INTEGER PRIMARY KEY,
+        note_id INTEGER NOT NULL REFERENCES ideas(id),
+        version_id INTEGER NOT NULL REFERENCES thesis_versions(id),
+        author_id INTEGER NOT NULL,
+        source_session_id TEXT REFERENCES sessions(id),
+        source_message_id INTEGER REFERENCES messages(id),
+        source_label TEXT NOT NULL CHECK (source_label IN ('public', 'private')),
+        verification_state TEXT NOT NULL CHECK (verification_state = 'unchecked'),
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )""",
+)
+_UPGRADE_TO_V6 = (*_INSTALL_HISTORY, *_NOTE_TABLES)
 FAMILY: Final[install.Family] = install.Family(
     name="iq2workbench",
-    version=5,
-    ddl=(
-        *DDL[:7],
-        _TURN_TABLE.removesuffix(");") + f", {_HISTORY_FIELD});",
-        DDL[8],
-        _HISTORY_GUARD,
-        *DDL[10:],
-    ),
+    version=6,
+    ddl=(*_V5, *_NOTE_TABLES),
     migrations=(
         install.Migration(
-            1, DDL, (f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}", *_INSTALL_HISTORY)
+            1, DDL, (f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}", *_UPGRADE_TO_V6)
         ),
         install.Migration(
             2,
             (*DDL[:7], _TURN_TABLE, DDL[8], _TURN_GUARD, *DDL[10:]),
-            _INSTALL_HISTORY,
+            _UPGRADE_TO_V6,
         ),
         install.Migration(
             3,
             (*DDL[:7], _TURN_TABLE, DDL[8], _REFUSAL_GUARD, *DDL[10:]),
-            _INSTALL_HISTORY,
+            _UPGRADE_TO_V6,
         ),
-        install.Migration(4, _V4, _INSTALL_HISTORY),
+        install.Migration(4, _V4, _UPGRADE_TO_V6),
+        install.Migration(5, _V5, _NOTE_TABLES),
     ),
 )
 
@@ -287,7 +322,7 @@ def has_table(db: sqlite3.Connection, name: str) -> bool:
 
 
 def has_workbench_tables(db: sqlite3.Connection) -> bool:
-    """The installer commits all five tables together."""
+    """The installer commits the workbench tables together."""
     return has_table(db, "session_titles")
 
 

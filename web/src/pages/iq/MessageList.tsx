@@ -32,6 +32,7 @@ interface TranscriptProps extends MessageListProps<TranscriptEntry> {
   onPillClick?: (pill: ProvenancePill) => void;
   onCopyMessage?: (messageId: string, text: string) => void;
   onPromoteToNote?: (messageId: string, text: string) => void;
+  onKeepToNote?: (messageId: number) => void;
   provenanceByMessage?: Readonly<Record<string, readonly ProvenancePill[]>>;
   hasUncheckedProseByMessage?: Readonly<Record<string, boolean>>;
 }
@@ -169,6 +170,7 @@ export function MessageList({
   onPillClick,
   onCopyMessage,
   onPromoteToNote,
+  onKeepToNote,
   provenanceByMessage,
   hasUncheckedProseByMessage,
 }: TranscriptProps) {
@@ -279,6 +281,21 @@ export function MessageList({
                       Add to note
                     </Button>
                   )}
+                  {onKeepToNote &&
+                    message.kind === "turn" &&
+                    message.state === "complete" &&
+                    message.body.trim() && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        color="tertiary"
+                        onPress={() => {
+                          onKeepToNote(message.id);
+                        }}
+                      >
+                        Keep to note
+                      </Button>
+                    )}
                   {retry && prompt && (
                     <Button
                       size="sm"

@@ -13,16 +13,26 @@ type Props = {
   selection: SelectionNeedsIndependentReply;
   writesEnabled: boolean;
   onClose: () => void;
+  onReturn: () => void;
+  returning: boolean;
   onPick: (reply: SelectionOutcomeReply) => void;
 };
 const required = ["metric", "periodKind", "cutOff"] as const;
 
-export function BlankPicker({ selection, writesEnabled, onClose, onPick }: Props) {
+export function BlankPicker({
+  selection,
+  writesEnabled,
+  onClose,
+  onPick,
+  onReturn,
+  returning,
+}: Props) {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState(query);
   const [input, setInput] = useState<PickerContext>({});
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [picking, setBusy] = useState(false);
+  const busy = picking || returning;
   useEffect(() => {
     if (query === search) return;
     const timer = setTimeout(() => {
@@ -137,6 +147,9 @@ export function BlankPicker({ selection, writesEnabled, onClose, onPick }: Props
           </p>
         )}
         {notice && <p role="alert">{notice}</p>}
+        <button type="button" className="cs-util-btn min-h-9" disabled={busy} onClick={onReturn}>
+          Return
+        </button>
         <button type="button" className="cs-util-btn min-h-9" disabled={busy} onClick={onClose}>
           Cancel
         </button>

@@ -58,6 +58,7 @@ export type LibraryIssuerSummary = {
 type SignalLibraryValue = {
   issuers: ReadonlyMap<string, LibraryIssuerSummary>;
   linkedKeys: ReadonlyMap<string, string>;
+  linksPending: boolean;
   /** Read the service's links again: an issuer write may have linked or unlinked one. */
   refreshLinks: () => void;
   inboundIssuer: string | null;
@@ -231,15 +232,15 @@ function inboundIssuerParam(
  */
 export function SignalLibraryProvider({ route, children }: { route: string; children: ReactNode }) {
   const [base, setBase] = useState<ReadonlyMap<string, LibraryIssuerSummary>>(() => new Map());
-  const [links, setLinks] = useState<readonly SignalLink[]>([]);
+  const [links, setLinks] = useState<readonly SignalLink[]>();
   const [linksRead, setLinksRead] = useState(0);
   const refreshLinks = useCallback(() => {
     setLinksRead((count) => count + 1);
   }, []);
   // A Signal issuer's name reaches its Library issuer only through the service's link (explicit,
   // or automatic by SEC number, ticker or exact name), so Signal and Coverage agree.
-  const linkedKeys = useMemo(() => resolvedLinkKeys(links), [links]);
-  const issuers = useMemo(() => withLinks(base, links), [base, links]);
+  const linkedKeys = useMemo(() => resolvedLinkKeys(links ?? []), [links]);
+  const issuers = useMemo(() => withLinks(base, links ?? []), [base, links]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -295,14 +296,25 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
     setDismissedIssuer(rawInbound);
   }, [rawInbound]);
   const value = useMemo<SignalLibraryValue>(
-    () => ({ issuers, linkedKeys, refreshLinks, inboundIssuer, dismissInboundIssuer }),
-    [issuers, linkedKeys, refreshLinks, inboundIssuer, dismissInboundIssuer],
+    () => ({
+      issuers,
+      linkedKeys,
+      linksPending: links === undefined,
+      refreshLinks,
+      inboundIssuer,
+      dismissInboundIssuer,
+    }),
+    [issuers, linkedKeys, links, refreshLinks, inboundIssuer, dismissInboundIssuer],
   );
 
   return <SignalLibraryContext value={value}>{children}</SignalLibraryContext>;
 }
 
 const EMPTY_KEYS: ReadonlyMap<string, string> = new Map();
+
+export function useLibraryLinksPending() {
+  return useContext(SignalLibraryContext)?.linksPending === true;
+}
 
 export function useLibraryIssuerKeys(): ReadonlyMap<string, string> {
   return useContext(SignalLibraryContext)?.linkedKeys ?? EMPTY_KEYS;

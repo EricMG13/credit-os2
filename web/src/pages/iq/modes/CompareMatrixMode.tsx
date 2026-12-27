@@ -17,6 +17,7 @@ type CompareMatrix = {
 };
 
 type CompareMatrixModeProps = {
+  workspace?: boolean;
   matrix?: CompareMatrix;
   metric?: string;
   onSelectCell?: (cell: CompareCell) => void;
@@ -132,6 +133,7 @@ function MatrixTable({
 
 export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
   const {
+    workspace,
     matrix,
     metric = "Figure",
     onSelectCell,
@@ -141,6 +143,18 @@ export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
     onRetry,
   } = props ?? {};
   if (!matrix && !loading && !error) {
+    if (workspace) {
+      return (
+        <NoteModeFrame
+          title={TITLE}
+          description="Side-by-side cross-issuer Compare matrices are held for a later wave."
+        >
+          <p className="rounded-ds-md border border-border-hairline bg-surface-subtle p-4 text-small text-text-small-strong">
+            No IQ cohort statistics are calculated or shown here.
+          </p>
+        </NoteModeFrame>
+      );
+    }
     return <NoteModeFrame title={TITLE} description={UNAVAILABLE} />;
   }
 
