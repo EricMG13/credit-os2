@@ -508,3 +508,526 @@ it("sends versioned structured Keep from a W-J transcript and updates the draft"
   expect(within(entry).getByText(answer)).toBeVisible();
 });
 
+it.each([
+  [direct, "Keep to latest revision"],
+  [direct, "Keep to a new note"],
+  [joint(), "Keep to latest revision"],
+  [joint(), "Keep to a new note"],
+] as const)("preserves source identity after a conflict (%#)", async (result, action) => {
+  const wire = noteWire(NOTE, result, { entries: [] });
+  const detailPath = `${RESULTS}/${result.resultId}`;
+  H.mockFetch((input, init) => {
+    const path = H.urlOf(input);
+    if (path === keepPath(NOTE) && toPath(path).length === 1)
+      return H.jsonReply(
+        { error: "revision_conflict", current_rev: 5, current_text: "A newer edition." },
+        409,
+      );
+    if (path === keepPath(NOTE) || path === `${NOTES}/keep`)
+      return receipt(
+        init,
+        noteWire(path === keepPath(NOTE) ? NOTE : SUCCESSOR, result, { rev: 6 }),
+      );
+    if (path === SESSION)
+      return H.jsonReply(result.variant === "joint" ? transcript() : H.makeSession());
+    if (path === RESULTS) return H.jsonReply({ results: [result] });
+    if (path === detailPath) return H.jsonReply(result);
+    if (path === notePath(NOTE)) return H.jsonReply(wire);
+    if (path === NOTES_LIST) return H.jsonReply({ notes: [wire] });
+    return H.pendingResponse();
+  });
+  render(page(SID, NOTE));
+  await screen.findByDisplayValue(wire.text);
+  changeTab("Compare");
+  fireEvent.click(await screen.findByRole("button", { name: "Keep to note" }));
+  fireEvent.click(await screen.findByRole("button", { name: action }));
+  expect(await screen.findByText("Answer kept.")).toBeVisible();
+  const sent = writes().map(([, init]) => H.parseRequestBody(init));
+  expect(sent).toEqual([
+    { ...routePayload(result), operation_id: expect.any(String) as unknown, expected_rev: 1 },
+    {
+      ...routePayload(result),
+      operation_id: expect.any(String) as unknown,
+      ...(action === "Keep to latest revision" ? { expected_rev: 5 } : {}),
+    },
+  ]);
+  expect((sent[0] as { operation_id: string }).operation_id).not.toBe(
+    (sent[1] as { operation_id: string }).operation_id,
+  );
+});
+
+it("deduplicates by result version and purges mixed receipts, conflict text and late work", async () => {
+  const pending = H.makeDeferred();
+  const ordinary = {
+    operationId: "prose",
+    sourceSessionId: SID,
+    sourceMessageId: 40,
+    text: "Unrelated passage",
+    targetNoteId: NOTE,
+    expectedRev: 1,
+  };
+  const stale = { ...ordinary, operationId: "stale", sourceMessageId: 41 };
+  const late = { ...ordinary, operationId: "late", sourceMessageId: 42 };
+  const queued = { ...ordinary, operationId: "queued", sourceMessageId: 43 };
+  const v2 = { ...direct, resultVersion: 2 };
+  H.mockFetch((_input, init) => {
+    const { operation_id } = H.parseRequestBody(init) as { operation_id: string };
+    if (operation_id === "late") return pending.promise;
+    if (operation_id === "stale")
+      return H.jsonReply(
+        { error: "revision_conflict", current_rev: 5, current_text: "Protected stale text" },
+        409,
+      );
+    return receipt(init, noteWire(NOTE, operation_id === "v2" ? v2 : direct));
+  });
+
+  await Queue.enqueueKeep({ ...source(direct, "v1"), targetNoteId: null }, true);
+  await Queue.enqueueKeep({ ...source(v2, "v2"), targetNoteId: null }, true);
+  expect(writes().map(([, init]) => H.parseRequestBody(init))).toEqual([
+    { operation_id: "v1", ...routePayload(direct) },
+    { operation_id: "v2", ...routePayload(v2) },
+  ]);
+  await Queue.enqueueKeep(ordinary, true);
+  await Queue.enqueueKeep(stale, true);
+  const inFlight = Queue.enqueueKeep(late, true);
+  const inLane = Queue.enqueueKeep(queued, true);
+  expect(Queue.getItems().map((item) => item.status)).toEqual([
+    "completed",
+    "completed",
+    "completed",
+    "stale",
+    "pending",
+    "pending",
+  ]);
+  Queue.clearKeepForResult(DIRECT);
+  Queue.clearKeepForNote(NOTE);
+  expect(Queue.getItems()).toEqual([]);
+  pending.resolve(
+    Response.json({ operation_id: "late", note: noteWire(NOTE, direct), replayed: false }),
+  );
+  await Promise.all([inFlight, inLane]);
+  expect(writes()).toHaveLength(5);
+  expect(Queue.getItems()).toEqual([]);
+});
+
+it.each(["result list", "note list", "Keep", "detail"] as const)(
+  "revokes the note, joint transcript and in-flight detail when the %s reports removal first",
+  async (signal) => {
+    const result = joint(matrix);
+    const wire = noteWire(NOTE, result);
+    const detail = H.makeDeferred();
+    const lateList = H.makeDeferred();
+    const keep = H.makeDeferred();
+    let revoked = false;
+    H.mockFetch((input) => {
+      switch (H.urlOf(input)) {
+        case SESSION:
+          return H.jsonReply(transcript(result));
+        case RESULTS:
+          return signal === "note list" && revoked
+            ? lateList.promise
+            : H.jsonReply({ results: signal === "result list" && revoked ? [] : [result] });
+        case DETAIL:
+          return detail.promise;
+        case NOTES_LIST:
+          return signal === "result list" && revoked
+            ? lateList.promise
+            : H.jsonReply({ notes: signal === "note list" && revoked ? [] : [wire] });
+        case notePath(NOTE):
+          return H.jsonReply(wire);
+        case keepPath(NOTE):
+          return keep.promise;
+        default:
+          return H.pendingResponse();
+      }
+    });
+    render(page(SID, NOTE));
+    expect(await screen.findByRole("region", { name: "Kept comparison" })).toBeVisible();
+    changeTab("Ask");
+    const messages = within(await screen.findByRole("list", { name: "Messages" }));
+    expect(messages.getByText(answer)).toBeVisible();
+    expect(messages.getByRole("button", { name: "Cited" })).toBeVisible();
+    changeTab("Compare");
+    const compare = within(await screen.findByRole("region", { name: "Issuer comparison" }));
+    const summary = within(compare.getByRole("group", { name: "Cohort view" }));
+    expect(summary.getByText("4.35")).toBeVisible();
+    fireEvent.click(compare.getByRole("button", { name: "Keep to note" }));
+    fireEvent.click(compare.getByRole("button", { name: /Claim trace/ }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    revoked = true;
+    if (signal === "Keep") {
+      await flush(() => {
+        keep.resolve(Response.json({ error: "not_found" }, { status: 404 }));
+      });
+    } else if (signal === "detail") {
+      await flush(() => {
+        detail.resolve(Response.json({ error: "unavailable" }, { status: 404 }));
+      });
+    } else {
+      await flush(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+    }
+    expect(await screen.findByText("This comparison is unavailable.")).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText("4.35")).toBeNull();
+    await flush(() => {
+      detail.resolve(Response.json(result));
+      lateList.resolve(
+        Response.json(signal === "note list" ? { results: [result] } : { notes: [wire] }),
+      );
+      if (signal !== "Keep") {
+        const { operation_id } = H.parseRequestBody(toPath(keepPath(NOTE))[0]?.[1]) as {
+          operation_id: string;
+        };
+        keep.resolve(Response.json({ operation_id, note: wire, replayed: false }));
+      }
+    });
+    expect(screen.queryByText("Answer kept.")).toBeNull();
+    changeTab("Ask");
+    const refreshed = within(await screen.findByRole("list", { name: "Messages" }));
+    expect(await refreshed.findByText("Unavailable")).toBeVisible();
+    expect(refreshed.queryByText(answer)).toBeNull();
+    expect(refreshed.queryByRole("button", { name: "Cited" })).toBeNull();
+    changeTab("Note");
+    expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
+  },
+);
+
+it("retains session A withholding when its first Keep refusal arrives in session B", async () => {
+  const result = joint();
+  const keep = H.makeDeferred();
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(transcript());
+      case `/connected/iq/sessions/${SECOND}`:
+        return H.jsonReply(
+          H.makeSession({ id: SECOND, messages: [H.makeMessage({ body: "Session B answer." })] }),
+        );
+      case RESULTS:
+        return H.jsonReply({ results: [result] });
+      case DETAIL:
+        return H.jsonReply(result);
+      case NOTES_LIST:
+        return H.jsonReply({ notes: [] });
+      case `${NOTES}/keep`:
+        return keep.promise;
+      default:
+        return H.pendingResponse();
+    }
+  });
+  const { rerender } = render(page());
+  expect(await screen.findByText(answer)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Keep to note" }));
+  await waitFor(() => {
+    expect(toPath(`${NOTES}/keep`)).toHaveLength(1);
+  });
+  rerender(page(SECOND));
+  expect(await screen.findByText("Session B answer.")).toBeVisible();
+  await flush(() => {
+    keep.resolve(Response.json({ error: "not_found" }, { status: 404 }));
+  });
+  expect(screen.getByText("Session B answer.")).toBeVisible();
+  rerender(page());
+  const messages = within(await screen.findByRole("list", { name: "Messages" }));
+  expect(await messages.findByText("Unavailable")).toBeVisible();
+  expect(messages.queryByText(answer)).toBeNull();
+  expect(messages.queryByRole("button", { name: "Cited" })).toBeNull();
+  changeTab("Compare");
+  expect(await screen.findByText("This comparison is unavailable.")).toBeVisible();
+});
+
+it.each(["draft", "published"] as const)(
+  "shows a kept %s as read-only in a governed workspace with writes disabled",
+  async (status) => {
+    const result = joint(matrix);
+    const wire = noteWire(NOTE, result, { status });
+    const compareTool = {
+      id: 5,
+      messageId: MID,
+      seqKey: "11:1",
+      phase: "end" as const,
+      outcome: "ok" as const,
+      at: "2026-12-27T12:00:00Z",
+      toolName: "compare_figures",
+      comparison: {
+        metric: "Legacy metric",
+        median: "4.2",
+        rows: [{ issuer: "Alder Foods", value: "4.2", display: "4.2x", flag: null }],
+      },
+    };
+    H.mockFetch((input) => {
+      switch (H.urlOf(input)) {
+        case SESSION:
+          return H.jsonReply({ ...transcript(), toolEvents: [compareTool] });
+        case RESULTS:
+          return H.jsonReply({ results: [] });
+        case NOTES_LIST:
+          return H.jsonReply({ notes: [wire] });
+        case notePath(NOTE):
+          return H.jsonReply(wire);
+        default:
+          return H.pendingResponse();
+      }
+    });
+    render(page(SID, NOTE, false));
+    expect(await screen.findByRole("region", { name: "Kept comparison" })).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /save|publish|withdraw|revision/i })).toBeNull();
+    changeTab("Ask");
+    expect(await screen.findByText(answer)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /keep to note|add to note/i })).toBeNull();
+    changeTab("Compare");
+    expect(await screen.findByRole("columnheader", { name: "Legacy metric" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /promote to note/i })).toBeNull();
+    expect(writes()).toEqual([]);
+  },
+);
+
+it("adopts the multi-issuer successor and clears its editor on a conflict-recovery 404", async () => {
+  const result = joint();
+  const prior = noteWire(NOTE, result, { status: "published" });
+  const successor = noteWire(SUCCESSOR, result, { supersedes_id: NOTE });
+  const lateList = H.makeDeferred();
+  let revised = false;
+  let conflicting = false;
+  H.mockFetch((input, init) => {
+    const path = H.urlOf(input);
+    if (path === SESSION) return H.jsonReply(transcript());
+    if (path === RESULTS) return H.jsonReply({ results: [result] });
+    if (path === DETAIL) return H.jsonReply(result);
+    if (path === NOTES_LIST) return revised ? lateList.promise : H.jsonReply({ notes: [prior] });
+    if (path === NOTES && init?.method === "POST") {
+      revised = true;
+      return H.jsonReply(successor, 201);
+    }
+    if (path === notePath(NOTE)) return H.jsonReply(prior);
+    if (path === notePath(SUCCESSOR) && init?.method === "PATCH") {
+      if (conflicting) return H.jsonReply({ error: "revision_conflict" }, 409);
+      const { text } = H.parseRequestBody(init) as { text: string };
+      return H.jsonReply({ ...successor, rev: 2, text });
+    }
+    if (path === notePath(SUCCESSOR)) return conflicting ? notFound() : H.jsonReply(successor);
+    return H.pendingResponse();
+  });
+  render(page(SID, NOTE));
+  fireEvent.click(await screen.findByRole("button", { name: "Create new draft revision" }));
+  const editor = await screen.findByRole("textbox", { name: "Note text" });
+  expect(
+    within(screen.getByRole("tabpanel", { name: "Note" })).getByText(namedNote(SUCCESSOR)),
+  ).toBeVisible();
+  expect(H.parseRequestBody(toPath(NOTES)[0]?.[1])).toEqual({
+    title: prior.title,
+    text: prior.text,
+    mnpi_label: prior.mnpi_label,
+    supersedes_id: NOTE,
+  });
+  expect(screen.getByRole("region", { name: "Kept comparison" })).toBeVisible();
+  fireEvent.change(editor, { target: { value: "Successor analyst edit." } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => {
+    expect(editor).not.toHaveAttribute("readonly");
+  });
+  expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+  expect(
+    H.parseRequestBody(
+      toPath(notePath(SUCCESSOR)).find(([, init]) => init?.method === "PATCH")?.[1],
+    ),
+  ).toMatchObject({ rev: 1, text: "Successor analyst edit." });
+  conflicting = true;
+  fireEvent.change(editor, { target: { value: "Uncommitted private edit." } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  expect(screen.queryByRole("textbox", { name: "Note text" })).toBeNull();
+  expect(screen.queryByText("Uncommitted private edit.")).toBeNull();
+  expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
+  await flush(() => {
+    lateList.resolve(Response.json({ notes: [prior, successor] }));
+  });
+  changeTab("Published");
+  expect(screen.queryByText(namedNote(NOTE))).toBeNull();
+  expect(screen.queryByText(namedNote(SUCCESSOR))).toBeNull();
+});
+
+it("rejects an editor save that resolves after the refreshed list removed the note", async () => {
+  const result = joint(matrix);
+  const wire = noteWire(NOTE, result);
+  const save = H.makeDeferred();
+  let revoked = false;
+  H.mockFetch((input, init) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(transcript());
+      case RESULTS:
+        return H.jsonReply({ results: [result] });
+      case DETAIL:
+        return H.jsonReply(result);
+      case NOTES_LIST:
+        return H.jsonReply({ notes: revoked ? [] : [wire] });
+      case notePath(NOTE):
+        return init?.method === "PATCH" ? save.promise : H.jsonReply(wire);
+      default:
+        return H.pendingResponse();
+    }
+  });
+  render(page(SID, NOTE));
+  const editor = await screen.findByRole("textbox", { name: "Note text" });
+  fireEvent.change(editor, { target: { value: "Pending analyst edit." } });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => {
+    expect(writes()).toHaveLength(1);
+  });
+  revoked = true;
+  await flush(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  await flush(() => {
+    save.resolve(Response.json({ ...wire, rev: 2, text: "Pending analyst edit." }));
+  });
+  expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
+  expect(screen.queryByDisplayValue("Pending analyst edit.")).toBeNull();
+});
+
+it.each(["settled", "in flight"])(
+  "requires a focus refresh to revoke a URL-opened comparison note with the initial list %s",
+  async (initialState) => {
+    const wire = noteWire(NOTE, direct);
+    const initial = H.makeDeferred();
+    let refreshed = false;
+    H.mockFetch((input) => {
+      switch (H.urlOf(input)) {
+        case NOTES_LIST:
+          return refreshed ? H.jsonReply({ notes: [] }) : initial.promise;
+        case notePath(NOTE):
+          return H.jsonReply(wire);
+        default:
+          return H.pendingResponse();
+      }
+    });
+    render(page(SID, NOTE));
+    expect(await screen.findByRole("region", { name: "Kept comparison" })).toBeVisible();
+    expect(toPath(NOTES_LIST)).toHaveLength(1);
+
+    if (initialState === "settled") {
+      await flush(() => {
+        initial.resolve(Response.json({ notes: [] }));
+      });
+      expect(screen.getByRole("region", { name: "Kept comparison" })).toBeVisible();
+    }
+
+    refreshed = true;
+    await flush(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+    if (initialState === "in flight") {
+      await flush(() => {
+        initial.resolve(Response.json({ notes: [wire] }));
+      });
+    }
+    expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
+  },
+);
+
+it("purges published notes from the view and sidebar on a filtered refresh", async () => {
+  vi.stubGlobal("matchMedia", undefined);
+  const result = joint();
+  const published = noteWire(NOTE, result, { status: "published" });
+  const lateResult = H.makeDeferred();
+  let revoked = false;
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(transcript());
+      case RESULTS:
+        return revoked ? lateResult.promise : H.jsonReply({ results: [result] });
+      case NOTES_LIST:
+        return H.jsonReply({ notes: revoked ? [] : [published] });
+      default:
+        return H.pendingResponse();
+    }
+  });
+  render(page());
+  changeTab("Published");
+  const region = within(await screen.findByRole("region", { name: "Published notes" }));
+  fireEvent.click(region.getByText(published.title));
+  expect(region.getByText(published.text)).toBeVisible();
+  revoked = true;
+  await flush(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(await region.findByText("No published notes")).toBeVisible();
+  expect(screen.queryByText(published.title)).toBeNull();
+  await flush(() => {
+    lateResult.resolve(Response.json({ results: [result] }));
+  });
+  changeTab("Ask");
+  const messages = within(await screen.findByRole("list", { name: "Messages" }));
+  expect(await messages.findByText("Unavailable")).toBeVisible();
+  expect(messages.queryByText(answer)).toBeNull();
+});
+
+it.each(["save", "publish", "withdraw", "revise"] as const)(
+  "clears the affected editor edition and reports its identity on a %s 404",
+  async (action) => {
+    const published = action === "revise" || action === "withdraw";
+    const wire = noteWire(NOTE, direct, { status: published ? "published" : "draft" });
+    const unavailable = vi.fn();
+    H.mockFetch(notFound);
+    render(<NoteEditorMode note={wire} noteWritesEnabled onNoteUnavailable={unavailable} />);
+    const actions = {
+      save: { label: "Save draft", path: notePath(NOTE), method: "PATCH" },
+      publish: { label: "Publish", path: `${notePath(NOTE)}/publish`, method: "POST" },
+      withdraw: { label: "Withdraw", path: `${notePath(NOTE)}/withdraw`, method: "POST" },
+      revise: { label: "Create new draft revision", path: NOTES, method: "POST" },
+    };
+    if (action === "save")
+      fireEvent.change(screen.getByRole("textbox", { name: "Note text" }), {
+        target: { value: "Edit." },
+      });
+    const { label, path, method } = actions[action];
+    const button = screen.getByRole("button", { name: label });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(await screen.findByText("This note is unavailable.")).toHaveAttribute("role", "status");
+    expect(writes().map(([url, init]) => [H.urlOf(url), init?.method])).toEqual([[path, method]]);
+    expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
+    expect(screen.queryByText(wire.title)).toBeNull();
+    expect(unavailable).toHaveBeenCalledExactlyOnceWith(NOTE);
+  },
+);
+
+it("notifies listeners of a retry's 404 with the source and keeps the refusal sanitized", async () => {
+  const revocation = vi.fn();
+  const unsubscribe = Queue.subscribeRevocations(revocation);
+  let attempts = 0;
+  H.mockFetch(() => {
+    attempts += 1;
+    return attempts === 1 ? H.jsonReply({ error: "retryable" }, 500) : notFound();
+  });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  await Queue.enqueueKeep(
+    { ...source(joint(), "retry"), targetNoteId: NOTE, expectedRev: 1 },
+    true,
+  );
+  expect(warn).toHaveBeenCalledTimes(1);
+  await Queue.retryKeep("retry", true);
+  expect(revocation).toHaveBeenCalledExactlyOnceWith({
+    sessionId: SID,
+    resultId: RID,
+    messageId: MID,
+    noteId: NOTE,
+  });
+  expect(Queue.getItems()).toEqual([
+    {
+      operationId: "retry",
+      targetNoteId: NOTE,
+      status: "refused",
+      message: "This answer couldn’t be kept.",
+    },
+  ]);
+  unsubscribe();
+});
