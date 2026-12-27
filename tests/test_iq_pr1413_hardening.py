@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +24,7 @@ from deploy_workflow.iq import (
     event_serializer,
     evidence,
     holds,
+    inputs,
     install,
     note_assembly,
     readiness,
@@ -33,7 +35,7 @@ from deploy_workflow.storage_core import external_authority
 from deploy_workflow.storage_core.external_authority import Authority, issuer_grant_key
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
-from react_frontend import _open_iq, iq_chat_v2, iq_selections, routes_notes
+from react_frontend import _open_iq, iq_chat_v2, iq_selections, iq_tools_s2, routes_notes
 from react_frontend.iq_evidence_tools import EvidenceToolDeps, build_registry, list_runs
 
 __all__ = ["projected"]
@@ -55,18 +57,21 @@ def _write_authority(path: Path, grants: list[dict[str, object]]) -> None:
     path.write_text(json.dumps(state), encoding="utf-8")
 
 
+@contextmanager
 def _open_stores(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[sqlite3.Connection, sqlite3.Connection, Path]:
+) -> Iterator[tuple[sqlite3.Connection, sqlite3.Connection, Path]]:
     accounts = tmp_path / "accounts"
     accounts.mkdir(parents=True, mode=0o700)
     _open_iq(accounts, Layout(tmp_path / "shared"), None)
     authority = tmp_path / "authority.json"
     _write_authority(authority, [])
     monkeypatch.setenv(external_authority.AUTHORITY_ENV, str(authority))
-    iq_db = install.connect(accounts / "iq.db")
-    host_db = entitlements.open_host_private(tmp_path / "host")
-    return iq_db, host_db, authority
+    with (
+        install.connect(accounts / "iq.db") as iq_db,
+        closing(entitlements.open_host_private(tmp_path / "host")) as host_db,
+    ):
+        yield iq_db, host_db, authority
 
 
 def _seed_answer(
@@ -189,10 +194,10 @@ def test_m1_case_normalization_in_authority_and_selections(
         "members": [],
         "sourceKind": "selection",
     }
-    monkeypatch.setattr(iq_selections, "_saved_view", lambda *_a: (dict(saved_view), "independent"))
+    current_view = dict(saved_view, rowOrder=[], rowRevisions={})
+    monkeypatch.setattr(iq_selections, "_saved_view", lambda *_a: (current_view, "independent"))
     refreshed = iq_selections._current_view(proj, SimpleNamespace(), saved)
-    assert refreshed.projection is not None
-    assert refreshed.projection["rowOrder"] == []
+    assert refreshed.revision == saved["view"]
 
     proj.store = SimpleNamespace(
         purge=lambda: None,
@@ -211,8 +216,7 @@ def test_m1_case_normalization_in_authority_and_selections(
 def test_h1_keep_blocks_revoked_public_pin_and_replay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    iq_db, host_db, authority = _open_stores(tmp_path, monkeypatch)
-    with closing(iq_db), closing(host_db):
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, host_db, authority):
         pin = chat.Pin("id:ACME", "RUN-1", _DIGEST, "public")
         sid, mid = _seed_answer(iq_db, pins=(pin,), label="public")
         req = note_assembly.KeepAnswer(sid, mid, mnpi_label="public")
@@ -232,8 +236,7 @@ def test_h1_keep_blocks_revoked_public_pin_and_replay(
 def test_h1_keep_blocks_mixed_case_private_pin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    iq_db, host_db, authority = _open_stores(tmp_path, monkeypatch)
-    with closing(iq_db), closing(host_db):
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, host_db, authority):
         _grant(host_db, "ACME")
         pin = chat.Pin("id:ACME", "RUN-1", _DIGEST, "private")
         sid, mid = _seed_answer(iq_db, pins=(pin,), label="private")
@@ -248,8 +251,7 @@ def test_h1_keep_blocks_mixed_case_private_pin(
 def test_h1_keep_blocks_revoked_chain_and_typed_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    iq_db, host_db, authority = _open_stores(tmp_path, monkeypatch)
-    with closing(iq_db), closing(host_db):
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, host_db, authority):
         sid, mid = _seed_answer(iq_db)
         _attach_chain_step(
             iq_db,
@@ -267,8 +269,7 @@ def test_h1_keep_blocks_revoked_chain_and_typed_result(
             )
 
     tmp_tr = tmp_path / "tr"
-    iq_db2, host_db2, authority2 = _open_stores(tmp_tr, monkeypatch)
-    with closing(iq_db2), closing(host_db2):
+    with _open_stores(tmp_tr, monkeypatch) as (iq_db2, host_db2, authority2):
         sid2, mid2 = _seed_answer(iq_db2)
         with write_transaction(iq_db2):
             typed_results.record_result(
@@ -296,8 +297,7 @@ def test_h1_keep_blocks_revoked_chain_and_typed_result(
 def test_h1_keep_readers_normalizes_mixed_case_revocation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    iq_db, host_db, _ = _open_stores(tmp_path, monkeypatch)
-    with closing(iq_db), closing(host_db):
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, host_db, _):
         _grant(host_db, "ACME", AUTHOR)
         _grant(host_db, "ACME", READER)
         _, receipt = note_assembly.start_bound_note(
@@ -371,7 +371,9 @@ def test_m2_auto_advance_catches_fallback_sqlite_error(
         calls += 1
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(iq_chat_v2, "_auto_target", lambda *_a: (SimpleNamespace(), 0, "m"))
+    monkeypatch.setattr(
+        iq_chat_v2, "_auto_target", lambda *_a: (SimpleNamespace(owner_id=1), 0, "m")
+    )
     monkeypatch.setattr(iq_chat_v2, "_check_auto_seat", lambda *_a: 1)
     monkeypatch.setattr(iq_chat_v2, "_auto_write", fail_write)
 
@@ -384,8 +386,7 @@ def test_m2_auto_advance_catches_fallback_sqlite_error(
 def test_event_serializer_withholds_chain_binding_and_corrupt_meta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    iq_db, host_db, _ = _open_stores(tmp_path, monkeypatch)
-    with closing(iq_db), closing(host_db):
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, host_db, _):
         sid, mid = _seed_answer(iq_db)
         _attach_chain_step(
             iq_db,
@@ -426,7 +427,7 @@ def test_readiness_check_issuance_converts_instruments_to_tuple(
 
     monkeypatch.setattr(evidence, "check_evidence", spy_check)
     run = evidence.EvidenceRun("P1", _DIGEST, "2026-09-30", "FY25", ("TLB", "SSN"), "DOC", "public")
-    query = evidence.EvidenceQuery(None, "FY25", "TLB", "DOC", "2026-09-30")
+    query = evidence.EvidenceQuery("", "FY25", "TLB", "DOC", "2026-09-30")
     result = real_check(query, run, ())
     snapshot = readiness._snapshot(run, ())
     assert isinstance(snapshot["instruments"], list)
@@ -446,3 +447,76 @@ def test_readiness_check_issuance_converts_instruments_to_tuple(
     }
     readiness._check_issuance(receipt, snapshot)
     assert captured == [("TLB", "SSN")] and isinstance(captured[0], tuple)
+
+
+def test_m1_keep_blocks_revoked_name_alias(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def _fail_runs() -> tuple[inputs.RunRef, ...]:
+        raise OSError("library unavailable")
+
+    def _none_runs() -> Any:
+        return None
+
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, host_db, authority):
+        pin = chat.Pin("name:Acme Corp", "RUN-1", _DIGEST, "public")
+        upper_pin = chat.Pin("NAME:Acme Corp", "RUN-1", _DIGEST, "public")
+        sid, mid = _seed_answer(iq_db, pins=(pin,), label="public")
+        upper_sid, upper_mid = _seed_answer(iq_db, pins=(upper_pin,), label="public")
+        _write_authority(authority, [{"actor_id": AUTHOR, "issuer_id": "id:acme"}])
+        run = inputs.RunRef(
+            "RUN-1", "acme", "Acme Corp", "2026-09-30", None, _DIGEST, "public", "public"
+        )
+        other_run = inputs.RunRef(
+            "RUN-2", "other", "Other Corp", "2026-09-30", None, _DIGEST, "public", "public"
+        )
+        req = note_assembly.KeepAnswer(sid, mid, mnpi_label="public")
+        upper_req = note_assembly.KeepAnswer(upper_sid, upper_mid, mnpi_label="public")
+
+        for idx, (target_req, policy) in enumerate(
+            [
+                (req, note_assembly.AccessPolicy(admitted_runs=lambda: (run,))),
+                (upper_req, note_assembly.AccessPolicy(admitted_runs=lambda: (run,))),
+                (req, note_assembly.AccessPolicy()),
+                (req, note_assembly.AccessPolicy(admitted_runs=_fail_runs)),
+                (req, note_assembly.AccessPolicy(admitted_runs=_none_runs)),
+            ],
+            start=1,
+        ):
+            with pytest.raises(note_assembly.NotFound, match="source answer not found"):
+                note_assembly.keep_answer(
+                    iq_db,
+                    host_db,
+                    note_assembly.Operation(AUTHOR, f"OP-NAME-{idx}", NOW),
+                    target_req,
+                    policy=policy,
+                )
+
+        replayed, receipt = note_assembly.keep_answer(
+            iq_db,
+            host_db,
+            note_assembly.Operation(AUTHOR, "OP-NAME-OK", NOW),
+            req,
+            policy=note_assembly.AccessPolicy(admitted_runs=lambda: (other_run,)),
+        )
+        assert not replayed and receipt["note"]["mnpi_label"] == "public"
+
+
+def test_m1_case_insensitive_topic_prefixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _open_stores(tmp_path, monkeypatch) as (iq_db, _, _):
+        sid, mid = _seed_answer(iq_db)
+        _attach_chain_step(iq_db, (sid, mid), topic_key="NAME:Acme Corp")
+        assert note_assembly._message_chain_issuers(iq_db, sid, mid) == {"NAME:Acme Corp"}
+        view = event_serializer.session_entitlement_view(
+            iq_db, sid, entitled_issuers=frozenset({"id:allowed"}), include_results=False
+        )
+        assert mid in view.withheld_assistant_ids
+
+
+def test_evidence_ref_resolves_public_run_without_pins(tmp_path: Path) -> None:
+    run = inputs.RunRef(
+        "RUN-1", "acme", "Acme Corp", "2026-09-30", None, _DIGEST, "public", "public"
+    )
+    assert callable(routes_notes.handle_evidence_check_post)
+    assert routes_notes._evidence_ref((run,), "id:acme", AUTHOR, Layout(tmp_path), None) == run
+    assert iq_tools_s2._resolve_ref((run,), "id:acme", include_private=False) == run

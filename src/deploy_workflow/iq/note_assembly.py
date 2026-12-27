@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import re
 import sqlite3
 from collections.abc import Callable
@@ -103,6 +104,7 @@ class AccessPolicy:
 
 
 _DEFAULT_POLICY = AccessPolicy()
+_LOG = logging.getLogger(__name__)
 
 
 class Receipt(TypedDict):
@@ -466,7 +468,7 @@ def _message_chain_issuers(db: sqlite3.Connection, sid: str, mid: int) -> set[st
         )
     keys: set[str] = set()
     for chain_id, topic in rows:
-        if topic and topic.startswith(("id:", "name:")):
+        if topic and (topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"):
             keys.add(topic)
         bound = event_serializer.chain_binding_issuers(db, chain_id)
         if bound is None:
@@ -506,6 +508,26 @@ def _message_result_issuers(db: sqlite3.Connection, mid: int) -> set[str]:
     return keys
 
 
+def _name_alias_keys(policy: AccessPolicy, names: set[str]) -> set[str]:
+    if policy.admitted_runs is None:
+        raise NotFound("source answer not found")
+    try:
+        runs: tuple[inputs.RunRef, ...] | None = policy.admitted_runs()
+    except (OSError, sqlite3.Error, ValueError) as error:
+        _LOG.warning("IQ note admitted runs unavailable (%s).", type(error).__name__)
+        raise NotFound("source answer not found") from None
+    if runs is None:
+        raise NotFound("source answer not found")
+    aliases: set[str] = set()
+    for key, group in inputs.issuers(runs).items():
+        if key[:3].casefold() != "id:":
+            continue
+        for run in group.runs:
+            if run.name and run.name.casefold() in names:
+                aliases.add(issuer_grant_key(key))
+    return aliases
+
+
 def _assert_source_not_withheld(
     iq_db: sqlite3.Connection,
     op: Operation,
@@ -522,6 +544,9 @@ def _assert_source_not_withheld(
     authority = read_authority(clock=clock, outside=policy.authority_outside)
     revoked = authority.revoked_issuers(op.actor_id)
     if any(issuer_grant_key(issuer) in revoked for issuer in issuers):
+        raise NotFound("source answer not found")
+    name_keys = {issuer[5:].casefold() for issuer in issuers if issuer[:5].casefold() == "name:"}
+    if name_keys and revoked and (_name_alias_keys(policy, name_keys) & revoked):
         raise NotFound("source answer not found")
 
 

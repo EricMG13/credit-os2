@@ -137,8 +137,11 @@ def _withheld_pinned_messages(
         if chain_id not in cache:
             cache[chain_id] = chain_binding_issuers(db, chain_id)
         bound = cache[chain_id]
+        is_issuer = bool(topic) and (
+            topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"
+        )
         if (
-            (topic and topic.startswith(("id:", "name:")) and topic not in entitled)
+            (is_issuer and topic not in entitled)
             or bound is None
             or any(key not in entitled for key in bound)
         ):

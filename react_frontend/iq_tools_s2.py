@@ -81,7 +81,7 @@ def _resolve_ref(
     issuer_key: str,
     *,
     include_private: bool,
-    pins: Sequence[chat.Pin],
+    pins: Sequence[chat.Pin] = (),
 ) -> inputs.RunRef | None:
     matches = [
         issuer

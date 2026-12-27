@@ -533,7 +533,7 @@ def _evidence_run(db: sqlite3.Connection, ref: RunRef | None) -> evidence.Eviden
 def _evidence_ref(
     refs: tuple[RunRef, ...], key: str, actor: int, layout: Layout, host: Path | None
 ) -> RunRef | None:
-    private = iq_tools_s2._resolve_ref(refs, key, include_private=True)
+    private = iq_tools_s2._resolve_ref(refs, key, include_private=True, pins=())
     if private is not None and private.label == "private":
         if admission.run_owner_lookup(layout)(private.folder) == actor:
             return private
@@ -547,7 +547,7 @@ def _evidence_ref(
                         return private
             except (StoreError, sqlite3.DatabaseError, OSError) as error:
                 _LOG.warning("Evidence entitlement unavailable (%s).", type(error).__name__)
-    return iq_tools_s2._resolve_ref(refs, key, include_private=False)
+    return iq_tools_s2._resolve_ref(refs, key, include_private=False, pins=())
 
 
 def handle_evidence_check_post(

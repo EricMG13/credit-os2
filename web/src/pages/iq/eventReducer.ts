@@ -327,7 +327,7 @@ export function redactCachedSession(session: SessionTranscriptReply, state: Type
     }),
     toolEvents: session.toolEvents?.filter(({ messageId }) => !hidden.has(messageId)),
     pendingResults: session.pendingResults?.map((r) =>
-      state.withheldIds.has(r.resultId) || (unresolved && r.available !== false)
+      state.withheldIds.has(r.resultId) || (unresolved && r.available)
         ? unavailable({ ...r, messageId: null })
         : r,
     ),
