@@ -1,4 +1,5 @@
 import type { CohortComparisonPayload, JointComparisonPayload } from "../../iq/apiV2";
+import type { ClaimCheck } from "../../iq/PrePublishInspector";
 import { postJson, request, RequestError } from "../api";
 
 const NOTES = "/connected/iq/notes";
@@ -33,6 +34,49 @@ type NoteEntryWire = {
   typedResult?: TypedResultAttachmentWire | null;
 };
 
+type PublicationAuthorityState = "held" | "d04a_controlled_proof";
+export type PublicationStatus =
+  "published" | "publication_recorded_delivery_pending" | "publication_recorded_delivery_withheld";
+export type OmittedOperationItem = { id: string; operation: string; label: string };
+type UnsupportedOperationItem = OmittedOperationItem & { reason: string };
+type AudienceOption = { id: number; label: string };
+export type PublishPreviewReply = {
+  authorityState: PublicationAuthorityState;
+  authorityReasons: readonly string[];
+  resolverStatus: "ready" | "unavailable" | "empty";
+  eligible: boolean;
+  blockingReasons: readonly { code: string; subject: string; message: string }[];
+  claims: readonly ClaimCheck[];
+  unsupportedOperations: readonly UnsupportedOperationItem[];
+  omittedOperations: readonly OmittedOperationItem[];
+  canPreviewEligibleRowsOnly: boolean;
+  advisories: readonly { code: string; subject: string }[];
+  uncheckedProse: boolean;
+  intendedAudience: readonly number[];
+  availableAudience: readonly AudienceOption[];
+  previewDigest: string;
+  trace: {
+    policyDigest: string;
+    contentDigest: string | null;
+    buildSha: string;
+    venue: string;
+    pins: readonly Record<string, unknown>[];
+  };
+};
+export type PublicationReceipt = {
+  authorId: number;
+  publishedAt: string;
+  eligibleRowsOnly: boolean;
+  omittedOperations: readonly OmittedOperationItem[];
+  intendedAudience: readonly number[];
+  trace: {
+    operationId: string;
+    policyDigest: string;
+    contentDigest: string;
+    pins: readonly Record<string, unknown>[];
+  };
+};
+
 export type Note = DraftContent & {
   id: number;
   issuer_id?: string | null;
@@ -44,7 +88,79 @@ export type Note = DraftContent & {
   supersedes_id: number | null;
   snapshot_revision_id: number | null;
   snapshot_html_sha256: string | null;
+  publicationStatus?: PublicationStatus | null;
+  pendingOperationId?: string | null;
+  publicationReceipt?: PublicationReceipt | null;
+  replayed?: boolean;
 };
+
+type PreviewInput = {
+  rev: number;
+  intendedAudience?: readonly number[];
+  eligibleRowsOnly?: boolean;
+};
+type PublishOptions = Omit<PreviewInput, "rev"> & {
+  operationId?: string;
+  previewDigest?: string;
+};
+export type PendingPublishOperation = Required<PublishOptions> & {
+  noteId: number;
+  expectedRev: number;
+};
+
+const pendingPublishKey = (noteId: number) => `credit-os:note-publish:${String(noteId)}`;
+const positiveId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+export function savePendingPublish(operation: PendingPublishOperation): boolean {
+  try {
+    sessionStorage.setItem(pendingPublishKey(operation.noteId), JSON.stringify(operation));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadPendingPublish(noteId: number): PendingPublishOperation | null {
+  try {
+    const raw = sessionStorage.getItem(pendingPublishKey(noteId));
+    if (raw === null) return null;
+    const value = JSON.parse(raw) as Partial<PendingPublishOperation> | null;
+    if (
+      value?.noteId !== noteId ||
+      !positiveId(value.expectedRev) ||
+      typeof value.operationId !== "string" ||
+      !value.operationId.trim() ||
+      typeof value.previewDigest !== "string" ||
+      !value.previewDigest.trim() ||
+      typeof value.eligibleRowsOnly !== "boolean" ||
+      !Array.isArray(value.intendedAudience) ||
+      value.intendedAudience.length === 0 ||
+      !value.intendedAudience.every(positiveId) ||
+      new Set(value.intendedAudience).size !== value.intendedAudience.length
+    ) {
+      return null;
+    }
+    return {
+      noteId,
+      expectedRev: value.expectedRev,
+      operationId: value.operationId,
+      previewDigest: value.previewDigest,
+      eligibleRowsOnly: value.eligibleRowsOnly,
+      intendedAudience: value.intendedAudience,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingPublish(noteId: number): void {
+  try {
+    sessionStorage.removeItem(pendingPublishKey(noteId));
+  } catch {
+    // Storage may be blocked after the request. The confirmed server state still applies.
+  }
+}
 type DraftInput = DraftContent &
   (
     | { issuer_id: string; supersedes_id?: number }
@@ -206,7 +322,34 @@ export const notesApi = {
   createDraft: (draft: DraftInput) => requestNote(NOTES, postJson(draft)),
   saveDraft: (id: number, draft: DraftContent & { rev: number }) =>
     requestNote(notePath(id), { ...postJson(draft), method: "PATCH" }),
-  publish: (id: number, rev: number) => requestNote(`${notePath(id)}/publish`, postJson({ rev })),
+  publishPreview: (id: number, input: PreviewInput, signal?: AbortSignal) => {
+    let query = `rev=${String(input.rev)}`;
+    if (input.eligibleRowsOnly !== undefined) {
+      query += `&eligible_rows_only=${input.eligibleRowsOnly ? "1" : "0"}`;
+    }
+    if (input.intendedAudience?.length) {
+      query += `&intended_audience=${input.intendedAudience.join(",")}`;
+    }
+    return request<PublishPreviewReply>(`${notePath(id)}/publish-preview?${query}`, {
+      method: "GET",
+      signal,
+    });
+  },
+  publish: (id: number, rev: number, options?: PublishOptions) =>
+    requestNote(
+      `${notePath(id)}/publish`,
+      postJson(
+        options === undefined
+          ? { rev }
+          : {
+              rev,
+              operation_id: options.operationId,
+              intended_audience: options.intendedAudience,
+              eligible_rows_only: options.eligibleRowsOnly,
+              preview_digest: options.previewDigest,
+            },
+      ),
+    ),
   withdraw: (id: number, rev: number) => requestNote(`${notePath(id)}/withdraw`, postJson({ rev })),
   startBoundNote: (input: StartBoundNoteInput) =>
     request<NoteOperationReceiptWire>(
