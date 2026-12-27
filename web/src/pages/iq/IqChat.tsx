@@ -4,6 +4,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -19,7 +20,7 @@ import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
-import { request as apiRequest } from "../connected/api";
+import { RequestError } from "../connected/api";
 import { notesApi, type NoteOperationReceipt } from "../connected/api/notesApi";
 import { retryableLazy, TabLoadBoundary } from "../connected/retryableLazy";
 import { selectionReturnDestination } from "../connected/selectionReturn";
@@ -150,7 +151,6 @@ const WORK_OBJECTS = [
   ["sources", "Evidence", "aria-pressed:bg-pastel-teal-fill"],
   ["activity", "Tasks", "aria-pressed:bg-pastel-amber-fill"],
 ] as const;
-const NOTES_URL = "/connected/iq/notes?optional=1";
 const TRANSCRIPT_BOTTOM_TOLERANCE = 4;
 type DeltaChunk = { seq: number; messageId: number; body: string };
 type CreatedSession = Awaited<ReturnType<typeof createSession>>;
@@ -164,8 +164,70 @@ type ResearchNote = EditorNote & {
   mnpiBlocked?: boolean;
   staleness?: Staleness | null;
 };
-type NotesList = Awaited<ReturnType<typeof notesApi.list>>;
-type NotesListReply = { available?: boolean; notes?: NotesList["notes"] };
+type ComparisonRevocation = {
+  sessionId: string;
+  resultIds: readonly string[];
+  messageIds: readonly number[];
+  renewed?: boolean;
+};
+type Revocation = {
+  sources?: readonly ComparisonRevocation[];
+  noteIds?: readonly number[];
+  sticky?: boolean;
+};
+
+function comparisonSource(
+  sessionId: string,
+  resultId?: string | null,
+  messageId?: number | null,
+): ComparisonRevocation {
+  return {
+    sessionId,
+    resultIds: resultId ? [resultId] : [],
+    messageIds: messageId == null ? [] : [messageId],
+  };
+}
+
+function matchesRevocation(
+  source: ComparisonRevocation,
+  resultId: string | undefined,
+  messageId: number | null,
+) {
+  return (
+    (!source.resultIds.length && !source.messageIds.length) ||
+    (resultId !== undefined && source.resultIds.includes(resultId)) ||
+    (messageId !== null && source.messageIds.includes(messageId))
+  );
+}
+
+function keptSources(note: ResearchNote): ComparisonRevocation[] {
+  return (
+    note.entries?.flatMap((entry) => {
+      const linked = entry.typedResult ?? entry.typed_result;
+      if (entry.source_session_id === null || (!linked && entry.source_message_id === null))
+        return [];
+      return [comparisonSource(entry.source_session_id, linked?.resultId, entry.source_message_id)];
+    }) ?? []
+  );
+}
+
+function hasDeniedNoteSource(note: ResearchNote, states: ReadonlyMap<string, TypedResultState>) {
+  return keptSources(note).some((link) => {
+    const state = states.get(link.sessionId);
+    return (
+      state &&
+      (state.unscopedWithholding ||
+        link.resultIds.some((id) => state.withheldIds.has(id)) ||
+        link.messageIds.some((id) => state.withheldMessageIds.has(id)))
+    );
+  });
+}
+
+function comparisonMessageResult(message: MessageReply) {
+  return (message.typedResults ?? (message.typedResult ? [message.typedResult] : [])).find(
+    (result) => result.available && result.kind === "comparison",
+  );
+}
 type PendingPrivate = UnsentTurn & {
   sessionId: string;
   rev: number;
@@ -413,12 +475,24 @@ function keepAnswer(
   {
     sourceSessionId,
     sourceMessageId,
+    sourceResultId,
+    sourceResultVersion,
     text,
-  }: Pick<KeepQueue.KeepRequest, "sourceSessionId" | "sourceMessageId" | "text">,
+  }: Pick<
+    KeepQueue.KeepRequest,
+    "sourceSessionId" | "sourceMessageId" | "sourceResultId" | "sourceResultVersion" | "text"
+  >,
   enabled: boolean,
   target?: { id: number; rev: number },
 ) {
-  const source = { operationId: crypto.randomUUID(), sourceSessionId, sourceMessageId, text };
+  const source = {
+    operationId: crypto.randomUUID(),
+    sourceSessionId,
+    sourceMessageId,
+    sourceResultId,
+    sourceResultVersion,
+    text,
+  };
   return KeepQueue.enqueueKeep(
     target
       ? { ...source, targetNoteId: target.id, expectedRev: target.rev }
@@ -490,7 +564,7 @@ function KeepNotices({
                   <p className="whitespace-pre-wrap wrap-anywhere">{item.currentText}</p>
                 </details>
                 <div className="flex flex-wrap gap-2">
-                  <CopyTextButton text={item.text} />
+                  {item.text !== undefined && <CopyTextButton text={item.text} />}
                   {targetNoteId !== null && (
                     <Button
                       size="sm"
@@ -806,6 +880,21 @@ export function IqChat({
   const [cachedSession, setSession] = useState<SessionReply | null>(null);
   const [results, setResults] = useState(() => new Map<string, TypedResultState>());
   const resultsRef = useRef(results);
+  const revocationEpoch = useRef(0);
+  const [revokedNoteIds, setRevokedNoteIds] = useState<ReadonlySet<number>>(() => new Set());
+  const noteSources = useRef(new Map<number, ComparisonRevocation[]>());
+  const revokedNotes = useRef(new Set<number>());
+  const revisedFrom = useRef(new Map<number, number>());
+  const processedWithholding = useRef(new Map<string, number>());
+  const deniedComparisons = useRef(new Map<string, TypedResultState>());
+  const comparisonIndex = useRef(new Map<string, readonly V2.TypedComparisonItem[]>());
+  const [comparisonCache, setComparisonCache] = useState(
+    () => new Map<string, readonly V2.TypedComparisonItem[]>(),
+  );
+  const [unavailableComparisons, setUnavailableComparisons] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [comparisonSelection, setComparisonSelection] = useState<{ sid: string; rid: string }>();
   const legacyWithholdingEndedFor = useRef<string | null>(null);
   const activeSessionRef = useRef(sessionId);
   useLayoutEffect(() => {
@@ -960,7 +1049,13 @@ export function IqChat({
         requestEpoch: resultsRef.current.get(reloadReq.id)?.entitlementEpoch ?? 0,
       };
       try {
-        return { ...request, ok: true, session: await getSession(reloadReq.id, signal) };
+        const snapshot = await getSession(reloadReq.id, signal);
+        const denied = deniedComparisons.current.get(reloadReq.id);
+        return {
+          ...request,
+          ok: true,
+          session: denied ? redactCachedSession(snapshot, denied) : snapshot,
+        };
       } catch (error: unknown) {
         if (signal.aborted) return null;
         if (isFailure(error)) return { ...request, ok: false, failure: error };
@@ -1029,6 +1124,54 @@ export function IqChat({
     activeSessionRef.current = activeId;
   }, [activeId]);
   const entitlementEpoch = sessionResults.entitlementEpoch;
+  const comparisonSessionId = readOnly ? undefined : session?.id;
+  const comparisonResults = comparisonCache.get(comparisonSessionId ?? "");
+  const comparisonCandidate =
+    (comparisonSelection?.sid === comparisonSessionId &&
+      comparisonResults?.find((item) => item.resultId === comparisonSelection?.rid)) ||
+    comparisonResults?.at(-1);
+  const comparisonUnavailable =
+    comparisonSessionId !== undefined && unavailableComparisons.has(comparisonSessionId);
+  const activeComparison = comparisonUnavailable ? undefined : comparisonCandidate;
+  const comparisonList = useResource(
+    useCallback(
+      async (signal: AbortSignal) => {
+        if (comparisonSessionId === undefined) return null;
+        const sid = comparisonSessionId;
+        const epoch = revocationEpoch.current;
+        try {
+          const { results: items } = await V2.listSessionResults(sid, signal);
+          return Array.isArray(items)
+            ? { sid, epoch, items: items.filter(V2.isCompletedComparison) }
+            : null;
+        } catch (error) {
+          if (isFailure(error) && error.status === 404) return { sid, epoch, items: null };
+          throw error;
+        }
+      },
+      [comparisonSessionId],
+    ),
+  );
+  const retryComparisons = comparisonList.retry;
+  const comparisonResultId = noteMode === "compare" ? activeComparison?.resultId : undefined;
+  const comparisonDetail = useResource(
+    useCallback(
+      async (signal: AbortSignal) => {
+        if (comparisonSessionId === undefined || comparisonResultId === undefined) return null;
+        const sid = comparisonSessionId;
+        const rid = comparisonResultId;
+        const epoch = revocationEpoch.current;
+        try {
+          const detail = await V2.getSessionResult(sid, rid, signal);
+          return { sid, rid, epoch, detail };
+        } catch (error) {
+          if (isFailure(error) && error.status === 404) return { sid, rid, epoch, detail: null };
+          throw error;
+        }
+      },
+      [comparisonResultId, comparisonSessionId],
+    ),
+  );
   const workflowReady = workflowEpochReconciled(sessionResults);
   useLayoutEffect(() => {
     if (!activeId || workflowReady) return;
@@ -1118,24 +1261,44 @@ export function IqChat({
     };
   }, [workspace, noteMode, searchResearch]);
   const noteId = selectedNoteId ?? queryNoteId ?? session?.ideaId ?? null;
+  const noteUnavailable = noteId !== null && revokedNoteIds.has(noteId);
   const requestedNoteId =
     !readOnly &&
+    !noteUnavailable &&
     (noteWritesEnabled || visitedModes.has("note") || (workVisible && tab === "context"))
       ? noteId
       : null;
   const noteResource = useResource(
     useCallback(
-      (signal: AbortSignal): Promise<ResearchNote | null> =>
-        requestedNoteId === null ? Promise.resolve(null) : notesApi.get(requestedNoteId, signal),
+      async (signal: AbortSignal) => {
+        if (requestedNoteId === null) return null;
+        try {
+          const value: ResearchNote = await notesApi.get(requestedNoteId, signal);
+          if (signal.aborted || revokedNotes.current.has(requestedNoteId)) return null;
+          return {
+            epoch: revocationEpoch.current,
+            id: requestedNoteId,
+            value: hasDeniedNoteSource(value, deniedComparisons.current) ? null : value,
+          };
+        } catch (error) {
+          if (error instanceof RequestError && error.status === 404)
+            return { epoch: revocationEpoch.current, id: requestedNoteId, value: null };
+          throw error;
+        }
+      },
       [requestedNoteId],
     ),
     { keepPreviousValue: true },
   );
   const [updatedNote, setUpdatedNote] = useState<ResearchNote>();
   if (updatedNote && updatedNote.id !== noteId) setUpdatedNote(undefined);
-  const fetchedNote = noteResource.value?.id === requestedNoteId ? noteResource.value : undefined;
-  const note =
-    updatedNote?.id === requestedNoteId && updatedNote.rev >= (fetchedNote?.rev ?? 0)
+  const fetchedNote =
+    !noteUnavailable && noteResource.value?.id === requestedNoteId
+      ? noteResource.value.value
+      : undefined;
+  const note = noteUnavailable
+    ? undefined
+    : updatedNote?.id === requestedNoteId && updatedNote.rev >= (fetchedNote?.rev ?? 0)
       ? updatedNote
       : (fetchedNote ?? undefined);
   const keptRevision = keepItems.reduce(
