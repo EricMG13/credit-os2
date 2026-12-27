@@ -13,6 +13,7 @@ import ModelMode from "../../iq/modes/ModelMode";
 import type { WorkspaceFlagsReply } from "../../iq/selectionTypes";
 import type { PublishedRun } from "../publishedReport";
 import { Forecast } from "../report/Forecast";
+import { entry } from "../report/fixtures/chartEntry";
 import type { ReportView } from "../reportView";
 import {
   loadPendingTransfer,
@@ -25,11 +26,12 @@ import { useForecastSandbox } from "./useForecastSandbox";
 const COLLECTION = "/connected/iq/scenarios/checkpoints";
 const SNAPSHOTS = "/connected/deliverables/snapshot";
 const RUN = "synthetic-ae7";
+const CONTEXT = `/connected/iq/scenarios/context?run_folder=${RUN}`;
 const CHECKPOINT_ID = "a".repeat(32);
 const BL1 = { runFolder: RUN, edition: 1, runDigest: "1".repeat(64) };
 const BL2 = { runFolder: RUN, edition: 2, runDigest: "2".repeat(64) };
 const SOURCE = { id: "SNAP-1", version: 3, runDigest: BL1.runDigest };
-const COMMITTED_ID = "SNAP-4";
+const COMMITTED_ID = "c".repeat(32);
 const OPERATION = {
   checkpointId: CHECKPOINT_ID,
   operationId: "operation-1",
@@ -68,7 +70,8 @@ const CHECKPOINT: ScenarioCheckpoint = {
   id: CHECKPOINT_ID,
   revision: 1,
   title: "Northbridge scenario checkpoint",
-  issuerId: "Northbridge",
+  issuerId: "northbridge-internal-id",
+  issuerName: "Northbridge Credit",
   baseline: BL1,
   assumptions: { dated_capex: CAPEX },
   datedLiquidity: {
@@ -116,9 +119,9 @@ const WORKSPACE: WorkspaceFlagsReply = {
   ],
 };
 
-function mountForecast() {
+function mountForecast(view = RUN_VIEW) {
   const run = { folder: RUN, issuer: "Northbridge", publicationVerified: true } as PublishedRun;
-  return render(<Forecast view={RUN_VIEW} run={run} />);
+  return render(<Forecast view={view} run={run} />);
 }
 
 async function enterSandbox() {
@@ -157,6 +160,7 @@ function mockServer({
   schedule = SCHEDULE,
   transfers = [],
   writableSnapshot = SOURCE,
+  context,
   push,
   read,
 }: {
@@ -167,7 +171,8 @@ function mockServer({
   };
   transfers?: NonNullable<ScenarioCheckpoint["transfers"]>;
   writableSnapshot?: typeof SOURCE | null;
-  push?: (body: Record<string, unknown>) => Response;
+  context?: () => Response;
+  push?: (body: Record<string, unknown>) => Response | Promise<Response>;
   read?: () => Promise<Response>;
 } = {}) {
   const writes: Record<string, unknown>[] = [];
@@ -180,7 +185,8 @@ function mockServer({
     if (init?.method === "POST") expect(new Headers(init.headers).get("X-CSRF-Token")).toBe("csrf");
     const body =
       typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
-    if (path === `/connected/iq/scenarios/context?run_folder=${RUN}`) {
+    if (path === CONTEXT) {
+      if (context) return Promise.resolve(context());
       return Promise.resolve(
         Response.json({
           baseline: BL1,
@@ -219,11 +225,11 @@ function mockServer({
   return { paths, writes, saves };
 }
 
-function snapshotReply(marker: ScenarioReceipt) {
+function snapshotReply(marker: ScenarioReceipt, state = "draft") {
   return Response.json({
     id: COMMITTED_ID,
     version: 4,
-    state: "draft",
+    state,
     run_digest: marker.baseline.runDigest,
     analyst_state: { scenarioTransfer: marker },
   });
@@ -271,6 +277,7 @@ it("EX-K4-12..16 and EX-K4-18 saves an immutable checkpoint with explicit units 
   fireEvent.click(save);
   fireEvent.click(save);
   await screen.findByText("Northbridge scenario checkpoint · revision 1");
+  expect(screen.getByText("Saved to checkpoint")).toBeVisible();
   expect(saves).toHaveLength(1);
   expect(saves[0]).toMatchObject({
     run_folder: RUN,
@@ -280,6 +287,7 @@ it("EX-K4-12..16 and EX-K4-18 saves an immutable checkpoint with explicit units 
   });
   expect(saves[0]?.operation_id).toEqual(expect.any(String));
   click("Undo");
+  expect(screen.getByText("Unsaved sandbox edits")).toBeVisible();
   expect(dated.queryByText("First shortfall · 2027-09-15")).toBeNull();
   expect(dated.getByText("2027-06-30 · 10 USD millions")).toBeVisible();
   expect(dated.queryByText("2027-09-01 · 10 USD millions")).toBeNull();
@@ -292,6 +300,55 @@ it("EX-K4-12..16 and EX-K4-18 saves an immutable checkpoint with explicit units 
   ).toEqual(["145.0000", "145.0000", "0.0000"]);
   expect(screen.getByText("Northbridge scenario checkpoint · revision 1")).toBeVisible();
   expect(saves).toHaveLength(1);
+});
+
+function annualForecastView(): ReportView {
+  const handoff = entry("CP-2G", "Forward credit model");
+  const cashflow = { ...annualCashflow(false), units: "USD millions", limits: [] };
+  return {
+    ...RUN_VIEW,
+    entries: [handoff],
+    models: [
+      {
+        id: "model",
+        issuerKey: "northbridge",
+        runId: RUN,
+        runFolder: RUN,
+        href: "",
+        download: "",
+        sources: [{ role: "forecast", output: handoff.output.id, sha256: handoff.output.sha256 }],
+        cashflow,
+      },
+    ],
+  };
+}
+
+it("EX-K4-14 undoes one driver edit after consecutive keystrokes", async () => {
+  mockServer();
+  mountForecast(annualForecastView());
+  await enterSandbox();
+  const driver = screen.getByRole("spinbutton", { name: "Tax & working capital (pp)" });
+  expect(screen.getByText("Combined cash taxes and working capital (legacy run)")).toBeVisible();
+  fireEvent.change(driver, { target: { value: "1" } });
+  fireEvent.change(driver, { target: { value: "12" } });
+  expect(driver).toHaveValue(12);
+  click("Undo");
+  expect(driver).toHaveValue(0);
+  expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+
+  const margin = screen.getByRole("spinbutton", { name: "EBITDA margin (pp)" });
+  fireEvent.change(driver, { target: { value: "1" } });
+  fireEvent.change(margin, { target: { value: "2" } });
+  click("Undo");
+  expect(margin).toHaveValue(0);
+  expect(driver).toHaveValue(1);
+});
+
+it("warns when scenario context fails in the default baseline view without a model", async () => {
+  mockServer({ context: () => Response.json({}, { status: 503 }) });
+  mountForecast();
+  expect(await screen.findByText(/Dated liquidity context is unavailable/)).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Scenario checkpoint" })).toBeNull();
 });
 
 it("EX-K4-06 discloses missing timing without a no-shortfall claim", async () => {
@@ -316,6 +373,7 @@ it("EX-K4-08 shows the required draw with missing revolver availability", async 
 function annualCashflow(split: boolean) {
   const figures = [
     ["Revenue", "110"],
+    ["EBITDA (as named in Financial foundation)", "22"],
     ["Cash taxes and working capital, combined", "22"],
     ...(split
       ? [
@@ -347,7 +405,7 @@ it.each([true, false])("EX-K4-09..11 and EX-K4-18 use recorded tax/WC basis, spl
           ["Cash tax", "33"],
           ["Working capital", "-11"],
         ]
-      : [["Cash taxes and working capital, combined", "22"]],
+      : [["Cash taxes and working capital", "22"]],
   );
   const driver = split ? "cashTaxPct" : "taxWcPp";
   act(() => {
@@ -365,7 +423,7 @@ it.each([true, false])("EX-K4-09..11 and EX-K4-18 use recorded tax/WC basis, spl
   expect(result.current.deltas[driver]).toBe(0);
 });
 
-it("EX-K4-19..21 waits for returned-ID read-back before showing a receipt", async () => {
+it("EX-K4-19..21 waits for published returned-ID read-back before showing a receipt", async () => {
   let release: ((response: Response) => void) | undefined;
   const server = mockServer({
     initial: [CHECKPOINT],
@@ -383,10 +441,15 @@ it("EX-K4-19..21 waits for returned-ID read-back before showing a receipt", asyn
   expect(server.paths).not.toContain(`${SNAPSHOTS}/${SOURCE.id}`);
   expect(screen.queryByText("Saved to Snapshot")).toBeNull();
   const operationId = String(server.writes[0]?.operation_id);
-  release?.(snapshotReply(receipt(operationId)));
+  release?.(snapshotReply(receipt(operationId), "published"));
   expect(await screen.findByText("Saved to Snapshot")).toBeVisible();
-  expect(screen.getByText(/Baseline synthetic-ae7 · edition 1/)).toBeVisible();
+  expect(screen.getByText("Baseline · Edition 1")).toBeVisible();
   expect(screen.getByText("2027-09-01 · 10 USD millions")).toBeVisible();
+  for (const identifier of [CHECKPOINT_ID, COMMITTED_ID, RUN, BL1.runDigest]) {
+    const traceField = screen.getByText(identifier);
+    expect(traceField).not.toBeVisible();
+    expect(traceField.closest("details")).toHaveTextContent("Transfer trace");
+  }
   expect(loadPendingTransfer(RUN)).toBeNull();
 });
 
@@ -409,6 +472,18 @@ it("rejects a committed revision that points to a different checkpoint", async (
   expect(screen.queryByText("Only the checkpoint is saved.")).toBeNull();
 });
 
+it("shows a verification message when the Snapshot response lacks analyst state", async () => {
+  const transfers = [committed(OPERATION.operationId)];
+  mockServer({
+    initial: [{ ...CHECKPOINT, transfers }],
+    transfers,
+    read: () => Promise.resolve(Response.json({ id: COMMITTED_ID, state: "published" })),
+  });
+  mountForecast();
+  expect(await screen.findByText("The Snapshot revision could not be verified.")).toBeVisible();
+  expect(screen.queryByText("Saved to Snapshot")).toBeNull();
+});
+
 it.each([1, 2])(
   "EX-K4-17 requires acceptance of the recalculated baseline; edition=%s",
   async (edition) => {
@@ -429,6 +504,8 @@ it.each([1, 2])(
             rebasedComparison: {
               datedLiquidity: CHECKPOINT.datedLiquidity,
               outputs: {
+                annualComparisonUnavailable:
+                  "The admitted dated schedule supplies no annual inputs.",
                 datedCashComparison: [
                   {
                     periodEndDate: "2027-06-30",
@@ -455,6 +532,7 @@ it.each([1, 2])(
         ? "Edition 1 has a new published baseline."
         : "The published baseline changed from edition 1 to edition 2.";
     expect(screen.getByText(notice)).toBeVisible();
+    expect(screen.getByText(/Annual scenario outputs could not be recalculated/)).toBeVisible();
     expect(screen.queryByText("Saved to Snapshot")).toBeNull();
     fireEvent.click(accept);
     expect(await screen.findByText("Saved to Snapshot")).toBeVisible();
@@ -463,11 +541,67 @@ it.each([1, 2])(
       accepted_rebase_edition: edition,
       accepted_rebase_digest: BL2.runDigest,
     });
-    expect(
-      screen.getByText(new RegExp(`Baseline synthetic-ae7 · edition ${String(edition)}`)),
-    ).toBeVisible();
+    expect(screen.getByText(`Baseline · Edition ${String(edition)}`)).toBeVisible();
   },
 );
+
+it("discloses a blocked rebase and lets the analyst decline or save a checkpoint", async () => {
+  let baseline = BL1;
+  const { writes, saves } = mockServer({
+    initial: [CHECKPOINT],
+    context: () =>
+      Response.json({
+        baseline,
+        datedLiquidityInput: baseline === BL1 ? SCHEDULE : null,
+        writableSnapshot: SOURCE,
+        checkpoints: [CHECKPOINT],
+      }),
+    push: () => {
+      baseline = BL2;
+      return Response.json(
+        {
+          error: "baseline_changed",
+          checkpointBaseline: BL1,
+          currentBaseline: BL2,
+          rebasedComparison: {
+            blocked: "dated_liquidity_unavailable",
+            annualComparisonUnavailable: true,
+            datedLiquidity: null,
+            outputs: { datedCashComparison: [] },
+          },
+        },
+        { status: 409 },
+      );
+    },
+  });
+  mountForecast(annualForecastView());
+  await enterSandbox();
+  fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
+  expect(await screen.findByText("The new baseline has no dated liquidity inputs.")).toBeVisible();
+  expect(screen.getByText(/Annual scenario outputs could not be recalculated/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Accept rebased comparison" })).toBeNull();
+  const save = screen.getByRole("button", { name: "Save checkpoint" });
+  await waitFor(() => expect(save).toBeEnabled());
+  click("Decline rebase");
+  expect(screen.queryByRole("button", { name: "Decline rebase" })).toBeNull();
+  expect(loadPendingTransfer(RUN)).toBeNull();
+  click("Save checkpoint");
+  expect(saves[0]).toMatchObject({ run_folder: RUN, edition: 2, run_digest: BL2.runDigest });
+  await waitFor(() => expect(save).toBeEnabled());
+  expect(writes).toHaveLength(1);
+});
+
+it("allows a new checkpoint when a pending transfer has no writable Snapshot draft", async () => {
+  savePendingTransfer(RUN, OPERATION);
+  const transfers = [{ ...OPERATION, status: "checkpoint_only" as const }];
+  mockServer({ initial: [CHECKPOINT], transfers, writableSnapshot: null });
+  mountForecast();
+  await enterSandbox();
+  expect(await screen.findByText("Only the checkpoint is saved.")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Save checkpoint" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Open Snapshot" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Retry transfer" })).toBeNull();
+});
 
 it("EX-K4-22 offers Open Snapshot when the run has no writable draft", async () => {
   mockServer({ initial: [CHECKPOINT], writableSnapshot: null });
@@ -503,6 +637,38 @@ it.each([true, false])(
   },
 );
 
+it("reports only the checkpoint saved on reload when the transfer POST never reached the server", async () => {
+  const { writes } = mockServer({
+    initial: [CHECKPOINT],
+    push: () => Promise.reject(new TypeError("Failed to fetch")),
+  });
+  const forecast = mountForecast();
+  await enterSandbox();
+  fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
+  await screen.findByRole("button", { name: "Check transfer status" });
+  forecast.unmount();
+  mountForecast();
+  expect(await screen.findByText("Only the checkpoint is saved.")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Retry transfer" })).toBeEnabled();
+  expect(screen.queryByText("Saved to Snapshot")).toBeNull();
+  expect(writes).toHaveLength(1);
+});
+
+it.each(["unavailable", "unconfirmed"] as const)(
+  "leaves the transfer outcome open when reconciliation returns %s",
+  async (status) => {
+    savePendingTransfer(RUN, OPERATION);
+    const transfers = [{ ...OPERATION, status }];
+    mockServer({ initial: [CHECKPOINT], transfers, writableSnapshot: null });
+    mountForecast();
+    expect(
+      await screen.findByText(/Snapshot transfer (is unavailable|could not be confirmed)/),
+    ).toBeVisible();
+    expect(screen.queryByText("Only the checkpoint is saved.")).toBeNull();
+    expect(screen.queryByText("Saved to Snapshot")).toBeNull();
+  },
+);
+
 it.each([true, false])(
   "EX-R2-02 and EX-K4-24 recovers post-commit via GET; browser marker=%s",
   async (stored) => {
@@ -530,8 +696,10 @@ it("EX-R2-03..05 preserves the checkpoint and never retries a version conflict a
         { status: 409 },
       ),
   });
-  mountForecast();
+  mountForecast(annualForecastView());
   await enterSandbox();
+  const driver = screen.getByRole("spinbutton", { name: "Tax & working capital (pp)" });
+  fireEvent.change(driver, { target: { value: "5" } });
   fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
   expect(
     await screen.findByText(
@@ -542,14 +710,17 @@ it("EX-R2-03..05 preserves the checkpoint and never retries a version conflict a
   expect(screen.queryByRole("button", { name: "Retry transfer" })).toBeNull();
   expect(server.paths.some((path) => path.startsWith(`${SNAPSHOTS}/`))).toBe(false);
   expect(server.writes).toHaveLength(1);
+  expect(server.paths.filter((path) => path === CONTEXT)).toHaveLength(2);
+  expect(driver).toHaveValue(5);
 });
 
 it("loads authorized checkpoint findings and destinations in Luna-only Model mode", async () => {
   const server = mockServer({ initial: [CHECKPOINT] });
   render(<ModelMode workspace={WORKSPACE} />);
   const section = within(screen.getByRole("region", { name: "Saved scenario checkpoints" }));
-  expect(await section.findByText("Northbridge scenario checkpoint")).toBeVisible();
-  expect(section.getByText(/Northbridge · synthetic-ae7 · edition 1/)).toBeVisible();
+  expect(await section.findByText("Northbridge Credit")).toBeVisible();
+  expect(section.getByText("Edition 1")).toBeVisible();
+  expect(section.queryByText(new RegExp(`${CHECKPOINT.issuerId}|${RUN}`))).toBeNull();
   expect(section.getByText("First shortfall · 2027-09-15")).toBeVisible();
   expect(section.getByRole("link", { name: "Open Forecast" })).toHaveAttribute(
     "href",
