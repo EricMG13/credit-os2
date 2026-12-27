@@ -501,7 +501,7 @@ it.each([
     const scrim = findScrim();
     if (width < 1280) {
       expect(scrim).toBeVisible();
-      expect(scrim).toHaveClass("bg-[rgba(15,23,42,0.38)]");
+      expect(scrim).toHaveClass("bg-overlay/40");
       expect(composer.closest("[inert]")).not.toBeNull();
       fireEvent.keyDown(button(workspace ? "Close panel" : "Close inspector"), { key: "Escape" });
       expect(trigger).toHaveFocus();

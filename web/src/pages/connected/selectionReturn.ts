@@ -1,6 +1,6 @@
 import { createElement, useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { DraftLink, useHasIq } from "../../clean-sheet/CleanShell";
+import { DraftLink, useHasIq, useLiveIq } from "../../clean-sheet/CleanShell";
 import { notesApi } from "./api/notesApi";
 import { Button } from "@/components/base/buttons/button";
 import { getWorkspaceFlags } from "../iq/api";
@@ -91,17 +91,28 @@ export async function createSurfaceSelection(
 
 const skipFlags = () => Promise.resolve(undefined);
 
+function liveSelectionMode(flags: Flags | undefined, error: string) {
+  if (error) return "unavailable";
+  if (flags === undefined) return "loading";
+  if (writesEnabled(flags)) return "enabled";
+  return flags.workspacePreview !== true || flags.selectionWritesEnabled === false
+    ? "rollback"
+    : "unavailable";
+}
+
 export function useSurfaceSelection(available: boolean) {
+  const liveIq = useLiveIq();
   const {
     value: flags,
     error,
     retry,
-  } = useResource<Flags | undefined>(available ? getWorkspaceFlags : skipFlags);
+  } = useResource<Flags | undefined>(available && liveIq ? getWorkspaceFlags : skipFlags);
+  const mode = !available ? "hidden" : !liveIq ? "rollback" : liveSelectionMode(flags, error);
   const [status, setStatus] = useState<"busy" | "failed">();
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const ask = async (getSource: Parameters<typeof createSurfaceSelection>[1]) => {
-    if (request.current || !writesEnabled(flags)) return;
+    if (request.current || mode !== "enabled") return;
     const controller = new AbortController();
     const address = window.location.href;
     const current = () => !controller.signal.aborted && window.location.href === address;
@@ -111,16 +122,6 @@ export function useSurfaceSelection(available: boolean) {
     request.current = null;
     if (!controller.signal.aborted) setStatus(sent || !current() ? undefined : "failed");
   };
-  const mode = !available
-    ? "hidden"
-    : writesEnabled(flags)
-      ? "enabled"
-      : flags?.workspacePreview === false ||
-          (flags?.workspacePreview === true && flags.selectionWritesEnabled === false)
-        ? "rollback"
-        : flags === undefined && !error
-          ? "loading"
-          : "unavailable";
   return {
     mode,
     retry,
@@ -195,7 +196,7 @@ export function useSurfaceReturn(surface: Surface, available = true) {
   return { view: value, pending: available && ref !== null && value === undefined && !error };
 }
 
-export function applyReturnFocus(container: ParentNode, focusTarget: ReturnView["focusTarget"]) {
+function applyReturnFocus(container: ParentNode, focusTarget: ReturnView["focusTarget"]) {
   if (!focusTarget) return false;
   const row = Array.from(container.querySelectorAll<HTMLElement>("[data-return-row]")).find(
     (candidate) => candidate.dataset.returnRow === focusTarget.rowId,
@@ -280,7 +281,7 @@ export function SurfaceAsk({
           },
           "Ask in IQ",
         )
-      : mode === "rollback"
+      : mode === "rollback" || mode === "loading"
         ? children
         : mode === "unavailable"
           ? createElement(HandoffUnavailable, { retry: handoff.retry })
@@ -289,7 +290,16 @@ export function SurfaceAsk({
     "div",
     { ref, className },
     handoff.error && createElement("span", { role: "alert" }, handoff.error),
-    createElement("div", { "data-return-row": rowId, tabIndex: -1 }, control),
+    // Reserve the fallback link's space until the workspace flags settle.
+    createElement(
+      "div",
+      {
+        "data-return-row": rowId,
+        tabIndex: -1,
+        className: mode === "loading" ? "invisible" : undefined,
+      },
+      control,
+    ),
   );
 }
 
@@ -303,11 +313,12 @@ export function HandoffUnavailable({ retry }: { retry: () => void }) {
 
 export function IssuerDraftLinks({ issuerId }: { issuerId?: string | null }) {
   const hasIq = useHasIq();
+  const liveIq = useLiveIq();
   const id = issuerId?.replace(/^id:/u, "");
   const { value } = useResource(
     useCallback(
       async (signal: AbortSignal) => {
-        if (!hasIq || !id) return undefined;
+        if (!hasIq || !liveIq || !id) return undefined;
         const { notes } = await notesApi.list(id, signal);
         return notes.filter(
           (note) =>
@@ -315,7 +326,7 @@ export function IssuerDraftLinks({ issuerId }: { issuerId?: string | null }) {
             (note.issuer_id === null || note.issuer_id?.replace(/^id:/u, "") === id),
         );
       },
-      [hasIq, id],
+      [hasIq, liveIq, id],
     ),
   );
   if (!value?.length) return null;

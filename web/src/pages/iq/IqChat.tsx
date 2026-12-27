@@ -3578,7 +3578,7 @@ export function IqChat({
         <div
           aria-hidden="true"
           data-iq-scrim=""
-          className="absolute inset-0 z-20 bg-[rgba(15,23,42,0.38)] backdrop-blur-[1px]"
+          className="absolute inset-0 z-20 bg-overlay/40 backdrop-blur-[1px]"
           onClick={() => {
             selectInspector();
           }}

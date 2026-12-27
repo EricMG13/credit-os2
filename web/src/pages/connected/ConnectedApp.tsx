@@ -271,8 +271,12 @@ function useRouteAccount(
         .then((result) => {
           if (controller.signal.aborted || (!wasEnded && sessionEndedStore.snapshot())) return;
           if (result.kind === "unavailable") {
-            // Keep the previous revision so a cache restore still needs verification.
-            setVerdict((previous) => previous ?? { revision, account: null });
+            if (signedIn) {
+              acceptActor(null);
+              setVerdict({ revision, account: null });
+            } else {
+              setVerdict((previous) => previous ?? { revision, account: null });
+            }
             return { kind: result.kind, account: null };
           }
           const found = result.kind === "authenticated" ? result.account : null;
@@ -506,6 +510,7 @@ export function ConnectedApp({
     <CleanShell
       key={shellAccount.epoch}
       current={areaOf(route)}
+      liveIq={mode === "live"}
       navigateDraft={signedIn || local ? navigateVerifiedDraft : goToDraft}
       bleed={bleed}
       sections={sections}

@@ -217,15 +217,17 @@ function MonitorSummary(
             >
               Ask in IQ
             </Button>
-          ) : handoff.mode === "rollback" ? (
-            <AskInResearchNotes
-              issuer={selectedName}
-              prompt={
-                selectedName
-                  ? `What risks should I review in Coverage for ${selectedName}?`
-                  : "What credit risks should I look for when reviewing Coverage?"
-              }
-            />
+          ) : handoff.mode === "rollback" || handoff.mode === "loading" ? (
+            <div className={handoff.mode === "loading" ? "invisible" : undefined}>
+              <AskInResearchNotes
+                issuer={selectedName}
+                prompt={
+                  selectedName
+                    ? `What risks should I review in Coverage for ${selectedName}?`
+                    : "What credit risks should I look for when reviewing Coverage?"
+                }
+              />
+            </div>
           ) : handoff.mode === "unavailable" ? (
             <HandoffUnavailable retry={handoff.retry} />
           ) : null}

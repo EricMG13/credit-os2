@@ -38,8 +38,9 @@ export function useHasSignal(): boolean {
 }
 
 const HasIqContext = createContext(false);
+const LiveIqContext = createContext(true);
 const NavigateDraft = createContext<((path: string) => void) | undefined>(undefined);
-export const draftHref = (id: number) => `/iq?mode=note&noteId=${String(id)}`;
+const draftHref = (id: number) => `/iq?mode=note&noteId=${String(id)}`;
 
 export function DraftLink({ id, children }: { id: number; children: ReactNode }) {
   const navigate = useContext(NavigateDraft);
@@ -69,6 +70,11 @@ export function DraftLink({ id, children }: { id: number; children: ReactNode })
 /** Whether the hosting shell offers Research Notes. */
 export function useHasIq(): boolean {
   return useContext(HasIqContext);
+}
+
+/** Whether the shell can contact the Research Notes service. */
+export function useLiveIq(): boolean {
+  return useContext(LiveIqContext);
 }
 
 export function AskInResearchNotes({ issuer, prompt }: { issuer?: string; prompt: string }) {
@@ -112,6 +118,7 @@ const isPaletteShortcut = (event: globalThis.KeyboardEvent) => {
 
 type Props = ComponentProps<typeof Shell> & {
   iq?: boolean;
+  liveIq?: boolean;
   navigateDraft?: (path: string) => void;
   quickItems?: readonly PaletteDestination[];
   paletteNotice?: string;
@@ -129,7 +136,7 @@ export function CleanShell(props: Props) {
   const [pinned, setPinned] = useState(() => readPreference(PIN_KEY) === "true");
   const [registeredItems, setRegisteredItems] = useState<readonly PaletteDestination[]>([]);
 
-  const { sections, action, quickItems, onPaletteOpenChange, navigateDraft } = props;
+  const { sections, action, quickItems, onPaletteOpenChange, navigateDraft, liveIq = true } = props;
   const links = useMemo(() => railLinks(sections), [sections]);
   const hasSignal = Boolean(sections?.some((entry) => entry.area === "signal"));
   // ConnectedApp publishes IQ access through its navigation sections.
@@ -137,11 +144,11 @@ export function CleanShell(props: Props) {
   const drafts = useResource(
     useCallback(
       async (signal: AbortSignal) => {
-        if (!iq || !paletteOpen) return [];
+        if (!iq || !liveIq || !paletteOpen) return [];
         const { notes } = await notesApi.list(undefined, signal);
         return notes.filter(({ status }) => status === "draft");
       },
-      [iq, paletteOpen],
+      [iq, liveIq, paletteOpen],
     ),
   );
   const paletteItems = useMemo<PaletteDestination[]>(
@@ -275,11 +282,13 @@ export function CleanShell(props: Props) {
         >
           <HasSignalContext.Provider value={hasSignal}>
             <HasIqContext.Provider value={Boolean(iq)}>
-              <QuickItemsContext.Provider value={setRegisteredItems}>
-                <NavigateDraft.Provider value={navigateDraft}>
-                  {props.children}
-                </NavigateDraft.Provider>
-              </QuickItemsContext.Provider>
+              <LiveIqContext.Provider value={liveIq}>
+                <QuickItemsContext.Provider value={setRegisteredItems}>
+                  <NavigateDraft.Provider value={navigateDraft}>
+                    {props.children}
+                  </NavigateDraft.Provider>
+                </QuickItemsContext.Provider>
+              </LiveIqContext.Provider>
             </HasIqContext.Provider>
           </HasSignalContext.Provider>
         </main>

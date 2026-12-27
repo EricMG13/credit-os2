@@ -34,7 +34,7 @@ export const UNAVAILABLE = "Unavailable";
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-export function canonicalResult(
+function canonicalResult(
   value: unknown,
   messageId: number | null = null,
 ): TypedResultRecord | undefined {

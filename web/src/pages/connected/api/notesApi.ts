@@ -46,7 +46,7 @@ function fromEntryWire(entry: NoteEntryWire) {
   };
 }
 
-export type NoteEntry = ReturnType<typeof fromEntryWire>;
+type NoteEntry = ReturnType<typeof fromEntryWire>;
 export type NoteOperationReceiptWire = { operation_id: string; replayed: boolean; note: Note };
 export type NoteOperationReceipt = {
   operationId: string;
@@ -57,7 +57,7 @@ export type NoteOperationReceipt = {
   entries: readonly NoteEntry[];
 };
 
-export function fromNoteWire(note: Note) {
+function fromNoteWire(note: Note) {
   return {
     note,
     authorId: note.author_id,
@@ -66,7 +66,7 @@ export function fromNoteWire(note: Note) {
   };
 }
 
-export function fromReceiptWire(receipt: NoteOperationReceiptWire): NoteOperationReceipt {
+function fromReceiptWire(receipt: NoteOperationReceiptWire): NoteOperationReceipt {
   return {
     operationId: receipt.operation_id,
     replayed: receipt.replayed,
