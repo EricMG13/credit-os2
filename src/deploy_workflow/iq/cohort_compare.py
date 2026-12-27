@@ -27,38 +27,49 @@ JOINT_SKILL = "compare-issuers"
 JOINT_STEP = "W-J"
 JOINT_SUBJECT = "cohort:W-J"
 JOINT_POINTS = ("order_of_names",)
-_JOIN = r"[\s_-]*"
+_JOIN = r"[ \t_\-\u2011]*"
 _LABEL = (
     rf"(?<![A-Za-z0-9])(?:peer{_JOIN}(?:3y{_JOIN}dm|basis)|dm{_JOIN}vs\.?{_JOIN}peer|"
-    rf"rv{_JOIN}signal|host{_JOIN}(?:order|rank)|desk{_JOIN}(?:list|rank|watchlist|"
-    rf"derived(?:{_JOIN}watchlist|{_JOIN}metadata)?))(?![A-Za-z0-9])"
+    rf"rv{_JOIN}signal|host{_JOIN}(?:order|rank)|"
+    rf"desk{_JOIN}(?:list|rank|watchlist|derived(?:{_JOIN}watchlist)?)"
+    rf"(?:{_JOIN}metadata)?)(?![A-Za-z0-9])"
 )
+# Source documents can use typographic spaces within labels.
+_FIELD_JOIN = r"[ \t_\-\u2011\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]*"
+_FIELD_LABEL = _LABEL.replace(_JOIN, _FIELD_JOIN)
+# Only a field label at the start of a line can wrap onto the next line.
+_WRAPPED_JOIN = rf"(?:{_FIELD_JOIN}\r?\n[ \t]*(?=[A-Za-z0-9]))?{_FIELD_JOIN}"
+_WRAPPED_FIELD = _FIELD_LABEL.replace(_FIELD_JOIN, _WRAPPED_JOIN)
 _DESK = re.compile(
-    rf"{_LABEL}"
+    rf"{_FIELD_LABEL}|(?m:^[ \t]*{_WRAPPED_FIELD}(?=[ \t]*[:=]))"
     # A whole 1–3 digit group before the comma makes this a thousands separator.
     r"|(?<![0-9])(?<!(?<![.\d])[0-9],)(?<!(?<![.\d])[0-9]{2},)"
     r"(?<!(?<![.\d])[0-9]{3},)(?:402\.61|398\.27)(?![0-9])"
     r"|(?<![0-9])\+61\.53(?![0-9])"
     r"|(?<![A-Za-z0-9])(?:rv[_ -]*)?cheap(?![A-Za-z0-9])"
-    r"|(?<![A-Za-z0-9])wl-1(?![A-Za-z0-9])",
+    r"|(?<![A-Za-z0-9])wl[-\u2011]1(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
-_DESK_KEY = re.compile(_LABEL, re.IGNORECASE)
-_HEADING_MARKUP = r"""[ \t*_'"\x60“”‘’]"""
+_DESK_KEY = re.compile(_FIELD_LABEL, re.IGNORECASE)
+_MARKUP = " \t*_'\"\x60“”‘’"
+_HEADING_MARKUP = rf"[{_MARKUP}]"
 _HEADING_QUALIFIER = r"(?:bps?|metadata)\b|\([^()\r\n]*\)"
 _HEADER_KEY = re.compile(
-    rf"{_LABEL}(?:{_HEADING_MARKUP}|{_HEADING_QUALIFIER})*+(?:[:=]{_HEADING_MARKUP}*+)?$",
+    rf"{_FIELD_LABEL}(?:{_HEADING_MARKUP}|{_HEADING_QUALIFIER})*+(?:[:=]{_HEADING_MARKUP}*+)?$",
     re.IGNORECASE,
 )
-_LIST_ITEM = re.compile(r"^[ \t]*(?:[-+*•>]|[0-9]+[.)])[ \t]+")
+_BLOCKQUOTE_PREFIX = re.compile(r"^(?:[ \t]*>[ \t]?)+")
+_LIST_ITEM = re.compile(r"^[ \t]*(?:[-+*•]|[0-9]+[.)])[ \t]+")
 _HEADING_PREFIX = re.compile(r"^[ \t]*#+[ \t]+")
-_HEADING_CLOSE = re.compile(r"[ \t]+#+[ \t]*$")
 _CLEAN_FINANCIAL_FIELD = re.compile(
     r"^[ \t]*(?:[a-z]+[ \t]+)*(?:leverage|liquidity|ebitda|cash(?: flow)?|revenue|coverage)"
     r"(?:[ \t]*[:=][ \t]*|[ \t]+is[ \t]+)(?:[A-Z]{3}[ \t]+)?[+\-$€£]?[0-9]",
     re.IGNORECASE,
 )
 _PIPE = re.compile(r"(?<!\\)\|")
+_PIPE_VALUE = re.compile(
+    r"^[ \t]*[+-]?[0-9]+(?:\.[0-9]+)?(?:[ \t]+bps?)?[ \t]*(?:;|$)", re.IGNORECASE
+)
 _TABLE_DIVIDER = re.compile(r":?-+:?")
 _CELL_VALUE = re.compile(r"\S(?:.*\S)?")
 _LINE_BREAKS = "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"
@@ -72,10 +83,11 @@ _INLINE_TOKEN = re.compile(
     r"(?:(?<!\x60)(?P=fence)(?!\x60)|$)"
     r"|(?<!\w)(?P<emphasis>\*{1,3}|_{1,3})(?![\s*_])"
     r"(?:\\.|(?!(?P=emphasis)).)*?(?<!\s)(?P=emphasis)(?![*_])"
-    r"|(?i:\bvs\.|\b(?:[a-z]\.){2,})"
-    r"|(?<![\w.])[0-9]+\.[ \t]+(?:[^,;.!?]+[,;][ \t]*[0-9]+\.[ \t]+)+"
+    r"|(?i:\b(?:inc|corp|ltd|llc|co|vs|approx|no|fig|dr|mr|mrs|ms)\.|\b(?:[a-z]\.){2,})"
+    r"|(?<![\w.])[0-9]{1,2}\.[ \t]+(?:[^,;.!?]+?(?:[.,;][ \t]*|(?<=[ \t]))[0-9]{1,2}\.[ \t]+)+"
     r"|&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);"
-    r"|[()[\]{}]|(?P<pipe>\|)|(?P<clause>;|[.!?]+(?=[ \t]|$))"
+    r"""|[()[\]{}]|(?P<pipe>\|)|(?P<clause>;|[!?]+(?=[ \t]|$)"""
+    r"""|\.+(?=[ \t]+[*_'"(\[]*[A-Z]|$))"""
 )
 _CLOSERS = {"(": ")", "[": "]", "{": "}"}
 
@@ -92,9 +104,14 @@ def contains_desk_text(text: str) -> bool:
     return _DESK.search(text) is not None
 
 
+def _without_quote(line: str) -> str:
+    return _BLOCKQUOTE_PREFIX.sub("", line, count=1)
+
+
 class _Header(NamedTuple):
     prefix: str
     is_item: bool
+    is_heading: bool
     indent: int
 
 
@@ -107,6 +124,7 @@ def _cell_indices(cells: list[str]) -> range:
 
 
 def _table_columns(line: str, divider: str) -> frozenset[int] | None:
+    line, divider = _without_quote(line), _without_quote(divider)
     if not _PIPE.search(line) or not _PIPE.search(divider):
         return None
     cells, rules = _PIPE.split(line), _PIPE.split(divider)
@@ -115,7 +133,7 @@ def _table_columns(line: str, divider: str) -> frozenset[int] | None:
         _TABLE_DIVIDER.fullmatch(rules[index].strip()) for index in separators
     ):
         return None
-    return frozenset(col for col, index in enumerate(columns) if _DESK_KEY.search(cells[index]))
+    return frozenset(col for col, index in enumerate(columns) if contains_desk_text(cells[index]))
 
 
 def _redact_cell(cell: str) -> str:
@@ -125,7 +143,9 @@ def _redact_cell(cell: str) -> str:
 
 
 def _scrub_table_row(line: str, desk_columns: frozenset[int]) -> str:
-    cells = _PIPE.split(line)
+    body = _without_quote(line)
+    quote = line[: len(line) - len(body)]
+    cells = _PIPE.split(body)
     indices = _cell_indices(cells)
     # A token outside the desk columns can mark a transposed metric with values across the row.
     quarantine_row = any(
@@ -135,7 +155,7 @@ def _scrub_table_row(line: str, desk_columns: frozenset[int]) -> str:
     for col, index in enumerate(indices):
         if quarantine_row or col in desk_columns:
             cells[index] = _redact_cell(cells[index])
-    return "|".join(cells)
+    return quote + "|".join(cells)
 
 
 def _inline_separators(text: str) -> Iterator[re.Match[str]]:
@@ -161,28 +181,44 @@ def _split_inline(text: str, kind: str) -> list[str]:
     return [*parts, text[start:]]
 
 
+def _is_label_header(text: str) -> bool:
+    match = _HEADER_KEY.search(text)
+    if match is None and text.rstrip(" \t").endswith((":", "=")):
+        match = _DESK_KEY.search(text)
+    if match is None:
+        return False
+    return not any(
+        token.lastgroup == "pipe" or token.start() < match.start()
+        for token in _inline_separators(text)
+    )
+
+
 def _match_header(line: str) -> _Header | None:
-    body = line.rstrip(_LINE_BREAKS)
+    unquoted = _without_quote(line)
+    quote = line[: len(line) - len(unquoted)]
+    body = unquoted.rstrip(_LINE_BREAKS)
     item = _LIST_ITEM.match(body)
-    marker = item or _HEADING_PREFIX.match(body)
+    heading = _HEADING_PREFIX.match(body)
+    marker = item or heading
     prefix = marker[0] if marker else ""
-    heading = body[len(prefix) :]
-    if marker and item is None:
-        heading = _HEADING_CLOSE.sub("", heading)
-    match = _HEADER_KEY.search(heading)
-    if match is None or next(_inline_separators(heading[: match.start()]), None) is not None:
+    text = body[len(prefix) :]
+    is_header = contains_desk_text(text) if heading else _is_label_header(text)
+    if not is_header:
         return None
-    return _Header(prefix, item is not None, _indent(body))
+    return _Header(quote + prefix, item is not None, heading is not None, _indent(body))
 
 
 def _next_nonblank(lines: list[str], start: int) -> int:
-    return next((idx for idx in range(start, len(lines)) if lines[idx].strip()), len(lines))
+    return next(
+        (idx for idx in range(start, len(lines)) if _without_quote(lines[idx]).strip()),
+        len(lines),
+    )
 
 
 def _list_end(lines: list[str], start: int, header: _Header) -> int:
     end = start
     for idx in range(start, len(lines)):
-        line = lines[idx]
+        line = _without_quote(lines[idx])
         if not line.strip():
             continue
         # A standalone list can have unindented continuation text before a blank line.
@@ -213,20 +249,31 @@ def _pipe_end(lines: list[str], start: int) -> int:
     )
 
 
+def _plain_end(lines: list[str], start: int, header: _Header) -> int:
+    for idx in range(start, len(lines)):
+        line = _without_quote(lines[idx])
+        if not line.strip():
+            return idx
+        if _indent(line) <= header.indent and _starts_independent_block(line):
+            return idx
+    return len(lines)
+
+
 def _continuation_end(lines: list[str], start: int, header: _Header) -> int:
     if header.is_item:
         return _list_end(lines, start, header)
     first = _next_nonblank(lines, start)
     if first == len(lines):
         return start
-    line = lines[first]
+    line = _without_quote(lines[first])
     if _LIST_ITEM.match(line):
         return _list_end(lines, first, header)
     divider = lines[first + 1] if first + 1 < len(lines) else ""
     if line.lstrip().startswith("|") or _table_columns(line, divider) is not None:
         return _pipe_end(lines, first)
-    if first == start and not _is_clean_financial_field(line):
-        return first + 1
+    if first == start or header.is_heading:
+        end = _plain_end(lines, first, header)
+        return end if end > first else start
     return start
 
 
@@ -240,18 +287,39 @@ def _quarantine_clauses(text: str) -> str:
     return "".join(parts)
 
 
+def _is_bare_desk_segment(segment: str) -> bool:
+    text = segment.strip(_MARKUP)
+    return _HEADER_KEY.fullmatch(text) is not None or _DESK.fullmatch(text) is not None
+
+
+def _quarantine_pipe_segments(segments: list[str]) -> str:
+    if any(map(_is_bare_desk_segment, segments)):
+        return _REDACTED
+    groups: list[list[str]] = []
+    follows_desk = False
+    for segment in segments:
+        # An unlabeled numeric continuation can still belong to the preceding desk field.
+        if follows_desk and _PIPE_VALUE.match(segment):
+            groups[-1].append(segment)
+        else:
+            groups.append([segment])
+            follows_desk = contains_desk_text(segment)
+    return "|".join(_quarantine_clauses("|".join(group)) for group in groups)
+
+
 def _quarantine_line(line: str) -> str:
     if not contains_desk_text(line):
         return line
-    if line.lstrip().startswith("|"):
+    body = _without_quote(line)
+    if body.lstrip().startswith("|"):
         return _scrub_table_row(line, frozenset())
-    marker = _LIST_ITEM.match(line) or _HEADING_PREFIX.match(line)
+    quote = line[: len(line) - len(body)]
+    marker = _LIST_ITEM.match(body) or _HEADING_PREFIX.match(body)
     prefix = marker[0] if marker else ""
-    body = line[len(prefix) :].rstrip(_LINE_BREAKS)
-    pipes = _split_inline(body, "pipe")
-    # Two pieces can be a label and its value. Keep them in the same quarantine unit.
-    clauses = pipes[::2] if len(pipes) >= 5 else [body]
-    return prefix + "|".join(map(_quarantine_clauses, clauses)) + _line_ending(line)
+    text = body[len(prefix) :].rstrip(_LINE_BREAKS)
+    pipes = _split_inline(text, "pipe")[::2]
+    scrubbed = _quarantine_clauses(text) if len(pipes) == 1 else _quarantine_pipe_segments(pipes)
+    return quote + prefix + scrubbed + _line_ending(line)
 
 
 def _quarantine_blocks(lines: list[str]) -> str:
@@ -278,7 +346,7 @@ def _quarantine_blocks(lines: list[str]) -> str:
 def scrub_desk_text(text: str) -> str:
     if not contains_desk_text(text):
         return text
-    # A label may itself span lines. Rejoin only the matched text before finding blocks.
+    # Rejoin only matched wrapped field labels before finding blocks.
     normalized = _DESK.sub(lambda match: " ".join(match[0].splitlines()), text)
     scrubbed = _quarantine_blocks(normalized.splitlines(keepends=True))
     # Refuse the entire text if retained fragments combine into a desk token.

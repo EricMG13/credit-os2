@@ -123,7 +123,7 @@ DESK_REDACTION_CASES = (
     ),
     ("| 1 | Peer Basis | 120 | 135 |", "| [redacted] | [redacted] | [redacted] | [redacted] |"),
     ("Peer 3Y DM | 463.19", "[redacted]"),
-    ("Peer 3Y DM | 463.19, net leverage: 5.6x.", "[redacted]."),
+    ("Peer 3Y DM | 463.19, net leverage: 5.6x.", "[redacted]"),
     ("Desk watchlist:\n\n- ISS-A\n- ISS-B", "[redacted]"),
     ("Desk watchlist:\n\n- ISS-Z", "[redacted]"),
     ("**Host order**\n1. D\n2. A", "[redacted]"),
@@ -196,6 +196,39 @@ DESK_REDACTION_CASES = (
     ("Peer Basis:\nNet leverage: 4.2x", "[redacted]\nNet leverage: 4.2x"),
     ("**Peer Basis**\nNet leverage is 4.2x.", "[redacted]\nNet leverage is 4.2x."),
     ("Peer\nBasis: 137.46\nNet leverage: 4.2x", "[redacted]\nNet leverage: 4.2x"),
+    ("Peer Basis:\n  120 bps\n  135 bps", "[redacted]"),
+    ("deskDerivedWatchlistMetadata: ISS-D, ISS-A, ISS-F", "[redacted]"),
+    ("Peer Basis: 120 | net leverage: 4.2x", "[redacted] | net leverage: 4.2x"),
+    ("Peer Basis: 120 | 4.2x net leverage", "[redacted] | 4.2x net leverage"),
+    ("Peer Basis | 120 | 135", "[redacted]"),
+    ("ISS-A | Peer Basis | 120", "[redacted]"),
+    ("Desk watchlist:\nISS-A\nISS-B", "[redacted]"),
+    ("The host order is:\n1. D\n2. A\n3. F", "[redacted]"),
+    ("## 2. Host order\n1. D\n2. A", "## [redacted]"),
+    ("### Host order\n\nD, A, F, B, E, C", "### [redacted]"),
+    ("### Host order\n\nNet leverage is 4.2x.", "### [redacted]\n\nNet leverage is 4.2x."),
+    ("Desk watchlist:\nISS-A\nISS-B\nNet leverage: 4.2x", "[redacted]\nNet leverage: 4.2x"),
+    ("> Desk watchlist:\n> - ISS-A\n> - ISS-B", "> [redacted]"),
+    ("Peer Basis for Acme Inc. is 120 bps.", "[redacted]."),
+    ("Peer Basis for Acme Inc. Was 120 bps.", "[redacted]."),
+    ("Peer Basis is approx. 120 bps.", "[redacted]."),
+    ("Peer Basis: 120. **Net leverage:** 4.2x.", "[redacted]. **Net leverage:** 4.2x."),
+    ("Host order: 1. D 2. A 3. F", "[redacted]"),
+    ("desk rank: 1. Keep this evidence.", "[redacted]. Keep this evidence."),
+    (
+        "| Issuer | WL-1 | Net Leverage |\n|---|---|---|\n| A | 100 | 4.2x |",
+        "| Issuer | [redacted] | Net Leverage |\n|---|---|---|\n| A | [redacted] | 4.2x |",
+    ),
+    (
+        "> | Issuer | WL-1 | Net Leverage |\n> |---|---|---|\n> | A | 100 | 4.2x |",
+        "> | Issuer | [redacted] | Net Leverage |\n> |---|---|---|\n> | A | [redacted] | 4.2x |",
+    ),
+    (
+        "- Ranked against each peer\n- Basis: net debt / EBITDA",
+        "- Ranked against each peer\n- Basis: net debt / EBITDA",
+    ),
+    ("Peer\u2011Basis: 120", "[redacted]"),
+    ("WL\u20111", "[redacted]"),
 )
 
 
@@ -210,6 +243,10 @@ def test_desk_redaction_preserves_adjacent_financial_evidence(raw, expected):
 def test_desk_item_without_children_preserves_the_next_sibling():
     raw = "- Peer Basis:\n- Net leverage: 4.2x"
     assert cc.scrub_desk_text(raw) == "- [redacted]\n- Net leverage: 4.2x"
+
+
+def test_desk_fields_reject_watchlist_metadata_key():
+    assert cc.contains_desk_fields({"deskDerivedWatchlistMetadata": "ISS-D"}) is True
 
 
 def test_desk_table_preserves_other_columns_across_rows():
