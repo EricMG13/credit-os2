@@ -436,6 +436,7 @@ export function useForecastSandbox(
   function save() {
     finishDriverEdit();
     if ((!liquidity && !comparison) || (liquidity && "error" in liquidity)) return;
+    const { reportBaselineStale } = checkpoints;
     const latestFirst = comparison?.slice().reverse();
     const tax = latestFirst?.find(({ label }) => label === "Cash tax");
     const workingCapital = latestFirst?.find(({ label }) => label === "Working capital");
@@ -448,9 +449,13 @@ export function useForecastSandbox(
       datedCapex,
       outputs: {
         ...(taxMode === "separate"
-          ? { cash_tax: tax?.exact ?? null, working_capital: workingCapital?.exact ?? null }
-          : { tax_wc: combined?.exact ?? null }),
-        annualComparison: comparison,
+          ? {
+              cash_tax: reportBaselineStale ? null : (tax?.exact ?? null),
+              working_capital: reportBaselineStale ? null : (workingCapital?.exact ?? null),
+            }
+          : { tax_wc: reportBaselineStale ? null : (combined?.exact ?? null) }),
+        annualComparison: reportBaselineStale ? [] : comparison,
+        ...(reportBaselineStale ? { annualComparisonUnavailable: true } : {}),
       },
     });
   }
@@ -601,7 +606,8 @@ function updateWritableSnapshot(context: Context | undefined, snapshot: Confirme
 }
 
 function useScenarioCheckpoints(runFolder?: string) {
-  const [context, setContext] = useState<Context>();
+  const [loadedContext, setContext] = useState<Context>();
+  const [loadedBaseline, setLoadedBaseline] = useState<BaselineRef>();
   const [scenarioContextError, setScenarioContextError] = useState<string | null>(null);
   const [csrf, setCsrf] = useState("");
   const [savedCheckpoint, setSavedCheckpoint] = useState<ScenarioCheckpoint>();
@@ -612,6 +618,13 @@ function useScenarioCheckpoints(runFolder?: string) {
   const lock = useRef(false);
   const lifecycle = useRef<AbortController | null>(null);
   const saveIntent = useRef<{ key: string; operationId: string } | null>(null);
+  const context = loadedContext?.baseline.runFolder === runFolder ? loadedContext : undefined;
+  const reportBaselineStale = Boolean(
+    loadedBaseline &&
+    context &&
+    (context.baseline.runDigest !== loadedBaseline.runDigest ||
+      context.baseline.edition !== loadedBaseline.edition),
+  );
   const writableSnapshot = context?.writableSnapshot ?? null;
   const canSaveCheckpoint = Boolean(
     csrf &&
@@ -619,6 +632,7 @@ function useScenarioCheckpoints(runFolder?: string) {
     (!operation ||
       transfer.status === "version_conflict" ||
       transfer.status === "baseline_changed" ||
+      transfer.status === "unavailable" ||
       ((transfer.status === "checkpoint_only" || transfer.status === "retryable") &&
         !writableSnapshot)),
   );
@@ -627,6 +641,8 @@ function useScenarioCheckpoints(runFolder?: string) {
     try {
       const live = await getScenarioContext(folder, signal);
       if (isAborted(signal)) return;
+      // The report's selectable models all come from the same loaded publication.
+      setLoadedBaseline((baseline) => (baseline?.runFolder === folder ? baseline : live.baseline));
       setContext(live);
       setScenarioContextError(null);
       return live;
@@ -709,6 +725,12 @@ function useScenarioCheckpoints(runFolder?: string) {
 
   function save(edits: CheckpointEdits) {
     if (!runFolder || !context || !canSaveCheckpoint) return;
+    if (reportBaselineStale && edits.driverDeltas.length > 0) {
+      setError(
+        "The report baseline changed since this page loaded. Reload the report to recalculate annual drivers against the latest baseline before saving.",
+      );
+      return;
+    }
     const payload = { ...edits, baseline: context.baseline };
     const key = JSON.stringify(payload);
     return perform(async (signal) => {
@@ -814,6 +836,7 @@ function useScenarioCheckpoints(runFolder?: string) {
 
   return {
     context,
+    reportBaselineStale,
     scenarioContextError,
     savedCheckpoint,
     transfer,

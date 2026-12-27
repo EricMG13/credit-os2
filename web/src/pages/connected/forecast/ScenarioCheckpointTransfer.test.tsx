@@ -302,9 +302,9 @@ it("EX-K4-12..16 and EX-K4-18 saves an immutable checkpoint with explicit units 
   expect(saves).toHaveLength(1);
 });
 
-function annualForecastView(): ReportView {
+function annualForecastView(split = false): ReportView {
   const handoff = entry("CP-2G", "Forward credit model");
-  const cashflow = { ...annualCashflow(false), units: "USD millions", limits: [] };
+  const cashflow = { ...annualCashflow(split), units: "USD millions", limits: [] };
   return {
     ...RUN_VIEW,
     entries: [handoff],
@@ -545,7 +545,7 @@ it.each([1, 2])(
   },
 );
 
-it("discloses a blocked rebase and lets the analyst decline or save a checkpoint", async () => {
+it("discloses a blocked rebase and refuses stale annual drivers after decline", async () => {
   let baseline = BL1;
   const { writes, saves } = mockServer({
     initial: [CHECKPOINT],
@@ -576,6 +576,8 @@ it("discloses a blocked rebase and lets the analyst decline or save a checkpoint
   });
   mountForecast(annualForecastView());
   await enterSandbox();
+  const driver = screen.getByRole("spinbutton", { name: "Tax & working capital (pp)" });
+  fireEvent.change(driver, { target: { value: "5" } });
   fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
   expect(await screen.findByText("The new baseline has no dated liquidity inputs.")).toBeVisible();
   expect(screen.getByText(/Annual scenario outputs could not be recalculated/)).toBeVisible();
@@ -585,11 +587,82 @@ it("discloses a blocked rebase and lets the analyst decline or save a checkpoint
   click("Decline rebase");
   expect(screen.queryByRole("button", { name: "Decline rebase" })).toBeNull();
   expect(loadPendingTransfer(RUN)).toBeNull();
+  expect(driver).toHaveValue(5);
   click("Save checkpoint");
-  expect(saves[0]).toMatchObject({ run_folder: RUN, edition: 2, run_digest: BL2.runDigest });
-  await waitFor(() => expect(save).toBeEnabled());
+  expect(saves).toEqual([]);
+  expect(
+    screen.getByText(
+      "The report baseline changed since this page loaded. Reload the report to recalculate annual drivers against the latest baseline before saving.",
+    ),
+  ).toBeVisible();
   expect(writes).toHaveLength(1);
 });
+
+it.each([true, false])(
+  "saves dated capex without stale annual outputs after declining a rebase, split=%s",
+  async (split) => {
+    const rebased = { ...BL2, edition: split ? BL1.edition : BL2.edition };
+    let baseline = BL1;
+    const { saves } = mockServer({
+      initial: [CHECKPOINT],
+      context: () =>
+        Response.json({
+          baseline,
+          datedLiquidityInput: SCHEDULE,
+          writableSnapshot: SOURCE,
+          checkpoints: [CHECKPOINT],
+        }),
+      push: () => {
+        baseline = rebased;
+        return Response.json(
+          {
+            error: "baseline_changed",
+            checkpointBaseline: BL1,
+            currentBaseline: rebased,
+            rebasedComparison: {
+              annualComparisonUnavailable: true,
+              datedLiquidity: CHECKPOINT.datedLiquidity,
+              outputs: { datedCashComparison: [] },
+            },
+          },
+          { status: 409 },
+        );
+      },
+    });
+    mountForecast(annualForecastView(split));
+    await enterSandbox();
+    fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
+    const decline = await screen.findByRole("button", { name: "Decline rebase" });
+    await waitFor(() => expect(decline).toBeEnabled());
+    fireEvent.click(decline);
+    const dated = within(screen.getByRole("region", { name: "Dated liquidity" }));
+    fireEvent.change(dated.getByLabelText("Capex date"), { target: { value: "2027-06-30" } });
+    fireEvent.change(dated.getByLabelText("Capex amount"), { target: { value: "10" } });
+    fireEvent.change(dated.getByRole("combobox", { name: "Capex unit" }), {
+      target: { value: "USD millions" },
+    });
+    click("Add dated capex");
+    click("Save checkpoint");
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({
+      run_folder: RUN,
+      edition: rebased.edition,
+      run_digest: BL2.runDigest,
+      dated_capex: CAPEX.slice(0, 1),
+      driver_deltas: [],
+      tax_wc_mode: split ? "separate" : "combined",
+    });
+    expect(saves[0]?.outputs).toEqual({
+      ...(split ? { cash_tax: null, working_capital: null } : { tax_wc: null }),
+      annualComparison: [],
+      annualComparisonUnavailable: true,
+    });
+    expect(dated.getByText(/annual figures are omitted/i)).toBeVisible();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Save checkpoint" })).toBeEnabled();
+    });
+  },
+);
 
 it("allows a new checkpoint when a pending transfer has no writable Snapshot draft", async () => {
   savePendingTransfer(RUN, OPERATION);
@@ -666,6 +739,10 @@ it.each(["unavailable", "unconfirmed"] as const)(
     ).toBeVisible();
     expect(screen.queryByText("Only the checkpoint is saved.")).toBeNull();
     expect(screen.queryByText("Saved to Snapshot")).toBeNull();
+    if (status === "unavailable") {
+      await enterSandbox();
+      expect(await screen.findByRole("button", { name: "Save checkpoint" })).toBeEnabled();
+    }
   },
 );
 

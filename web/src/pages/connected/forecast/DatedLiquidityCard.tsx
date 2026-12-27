@@ -225,6 +225,12 @@ export function DatedLiquidityCard({ sandbox }: { sandbox: Sandbox }) {
     : `${schedule.currency} ${schedule.unit}`;
   return (
     <Tile span={12} label="Dated liquidity" title="Dated liquidity" kicker={unit}>
+      {mode === "sandbox" && sandbox.reportBaselineStale && (
+        <p role="status">
+          Annual figures are omitted from new checkpoints because the open report still shows the
+          prior baseline. Reload the report to use the latest annual figures.
+        </p>
+      )}
       {projection.disclosures.map((message) => (
         <p key={message}>{message}</p>
       ))}
