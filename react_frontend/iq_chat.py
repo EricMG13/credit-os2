@@ -447,7 +447,9 @@ def _message_reply(
         reply["skillIds"], reply["isChainStep"], reply["skillTopicId"] = metadata
     if view is not None:
         if message.id in view.withheld_message_ids:
-            reply.update(body="Unavailable", cites=[], pins=[], flags=[], skillTopicId=None)
+            reply.update(
+                body="Unavailable", cites=[], pins=[], flags=[], skillTopicId=None, withheld=True
+            )
         if (projected := view.by_message_id.get(message.id)) is not None:
             reply["typedResult"] = projected
             if (siblings := view.all_by_message_id.get(message.id)) is not None:
@@ -579,6 +581,8 @@ def _session_reply(
         payload["retainedHistoryScope"] = True
     if view.pending_results:
         payload["pendingResults"] = view.pending_results
+    if view.has_withholding:
+        payload["withheld"] = True
     if owner or view.has_withholding:
         payload["title"] = event_serializer.redact_title_if_withheld(
             db,
@@ -760,6 +764,8 @@ def _session_list_item(
         "preview": preview,
         "messageCount": row["message_count"],
     }
+    if view.has_withholding:
+        item["withheld"] = True
     if (
         title is not None
         and workbench_schema.has_typed_result_tables(db)

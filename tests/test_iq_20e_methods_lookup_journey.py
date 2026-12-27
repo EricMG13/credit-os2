@@ -9,7 +9,7 @@ from functools import partial
 from types import SimpleNamespace
 
 import pytest
-from test_iq_10b_e2e_controls import complete
+from test_iq_10b_e2e_controls import complete, until
 from test_iq_20a_readiness import _update_run, no_external_calls
 from test_iq_20b_evidence_lookup import _insert, _seal
 from test_iq_skill_gate import LOAN_ID, LOAN_METHOD, _write_method, _write_skill
@@ -18,7 +18,7 @@ from test_p2_13_evidence_tools import projected
 import react_frontend
 from deploy_workflow.accounts import store as accounts
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import plugins, skill_gate, skill_prompts, skill_verifications
+from deploy_workflow.iq import chat, plugins, skill_gate, skill_prompts, skill_verifications
 from deploy_workflow.iq.method_skills import Pair, method_digest, skill_digest
 from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
 from proof import iq_scripted_runtime as sdk
@@ -196,23 +196,37 @@ def _revenue_answer(replies):
 
 
 def _ask_revenue(wave, question):
-    wave.scripts[question] = sdk.Script(
-        [
-            sdk.TurnStart("t"),
-            sdk.Call("facts", "get_facts", {"run_folder": "P1", "issuer_key": "id:xp"}),
-            sdk.Call("passage", "search_passages", {"query": "Acquisition", "issuer_key": "id:xp"}),
-            sdk.Delta("Use returned evidence"),
-            sdk.Idle(),
-        ]
-    )
+    steps = [
+        sdk.TurnStart("t"),
+        sdk.Call("facts", "get_facts", {"run_folder": "P1", "issuer_key": "id:xp"}),
+        sdk.Call("passage", "search_passages", {"query": "revenue", "issuer_key": "id:xp"}),
+        sdk.Barrier(question),
+    ]
+    wave.scripts[question] = sdk.Script(steps)
     sid = wave.session()
     wave.send(sid, question, topicIds=["id:xp"], cosEnabled=True, webEnabled=False)
+
+    def tool_replies():
+        for client in wave.clients:
+            for session in client.sessions:
+                if question in session.sent and {"facts", "passage"} <= session.answered.keys():
+                    return client, session.answered.copy()
+        return None
+
+    client, replies = until(tool_replies)
+    # Playback waits at the barrier while the scripted model composes from real tool replies.
+    steps.extend([sdk.Delta(_revenue_answer(replies)), sdk.Idle()])
+    client.release(question)
     complete(wave, sid)
-    return wave.call("GET", f"/iq/sessions/{sid}")["messages"][-1]
+    return wave.call("GET", f"/iq/sessions/{sid}")["messages"][-1], replies
 
 
 @pytest.mark.parametrize("fact_count", [1])
 def test_ex_20e_03_full_answer_over_public_lookup(wave, projected, monkeypatch):
+    """Scripted model deltas prove the 20B lookup, persistence and citation pipeline (PS).
+
+    Live LLM reasoning (V4-K13-13) remains HELD (PH).
+    """
     case = SimpleNamespace(layout=Layout(wave.root))
     shared = wave.root / "catalog"
     monkeypatch.setattr(
@@ -223,14 +237,6 @@ def test_ex_20e_03_full_answer_over_public_lookup(wave, projected, monkeypatch):
     monkeypatch.setitem(iq_seed._SCENARIOS, "20e-lookup", (iq_seed._P1,))
     wave.start("20e-lookup")
     digest = _seal(case, projected)
-    real_event = sdk.ScriptedSession._play_event
-
-    def render_answer(session, step):
-        if step == sdk.Delta("Use returned evidence"):
-            step = sdk.Delta(_revenue_answer(session.answered))
-        real_event(session, step)
-
-    monkeypatch.setattr(sdk.ScriptedSession, "_play_event", render_answer)
     with closing(open_shared_catalog(shared)) as db:
         with db:
             rows = [
@@ -251,8 +257,8 @@ def test_ex_20e_03_full_answer_over_public_lookup(wave, projected, monkeypatch):
                     "Acquisition contributed USD 70m to FY2025 revenue.",
                 ),
             )
-        first = _ask_revenue(wave, "How did reported and comparable revenue grow?")
-        amounts = _revenue_amounts(wave.clients[0].sessions[-1].answered)
+        first, first_replies = _ask_revenue(wave, "How did reported and comparable revenue grow?")
+        amounts = _revenue_amounts(first_replies)
         prior, reported = amounts["revenue", "FY2024"], amounts["revenue", "FY2025"]
         acquired = amounts["acquired_revenue", "FY2025"]
         assert (prior, reported, acquired) == (Decimal(1000), Decimal(1120), Decimal(70))
@@ -262,31 +268,37 @@ def test_ex_20e_03_full_answer_over_public_lookup(wave, projected, monkeypatch):
             "Reported growth: +12.0%. Comparable growth: +5.0%. "
             "Acquisition contributed USD 70m to FY2025 revenue. (FY2025 filing, p. 32)"
         )
-        assert {
+        filing_cite = {
             "source": "FY2025 filing",
             "run": "P1",
             "asOf": "2026-09-30",
             "fileId": None,
-        } in first["cites"]
+        }
         with db:
             db.execute("DELETE FROM public_lib_facts WHERE metric_key='acquired_revenue'")
             db.execute(
                 "UPDATE fts_public_passages SET body=?",
-                ("Acquisition included. Acquired revenue amount was not disclosed.",),
+                ("Acquired revenue amount was not disclosed.",),
             )
-        second = _ask_revenue(
+        second, second_replies = _ask_revenue(
             wave, "What growth can the filing support without acquisition revenue?"
         )
+    [passage] = json.loads(second_replies["passage"])["passages"]
+    assert (passage["body"], passage["page_ref"]) == (
+        "Acquired revenue amount was not disclosed.",
+        "32",
+    )
     assert second["body"] == (
         "Reported growth: +12.0%. "
         "Comparable growth withheld because acquired revenue was not disclosed. "
-        "Acquisition included. Acquired revenue amount was not disclosed. (FY2025 filing, p. 32)"
+        "Acquired revenue amount was not disclosed. (FY2025 filing, p. 32)"
     )
     assert "+5.0%" not in second["body"]
-    assert ("acquired_revenue", "FY2025") not in _revenue_amounts(
-        wave.clients[0].sessions[-1].answered
-    )
-    assert first["cites"][-1] == second["cites"][-1]
+    assert _revenue_amounts(second_replies) == {
+        ("revenue", "FY2024"): Decimal(1000),
+        ("revenue", "FY2025"): Decimal(1120),
+    }
+    assert first["cites"][-1] == second["cites"][-1] == filing_cite
 
 
 def _plain_ask(wave):
@@ -322,7 +334,7 @@ def _set_run_dimensions(wave, folder, dimensions):
     )
 
 
-def _finish_grill_step(wave, path, chain, topic):
+def _finish_grill_step(wave, path, chain, topic, *, topic_label=None):
     endpoint = f"{path}/chains/{chain['id']}/continue"
     gate = wave.post(endpoint, {"rev": chain["rev"]}, status=409)
     assert gate["error"] == "view_first_required"
@@ -335,6 +347,8 @@ def _finish_grill_step(wave, path, chain, topic):
     wave.scripts[prompt] = sdk.Script([sdk.TurnStart("t"), sdk.Delta(answer), sdk.Idle()])
     sent = wave.post(endpoint, {"rev": ready["chain"]["rev"], "confirmStepIdx": 0})
     assert (sent["status"], sent["stepIdx"]) == ("running", 0)
+    for response in (gate, ready, sent):
+        assert response["chain"]["steps"][0].get("topicLabel") == topic_label
     mid = complete(wave, path.rsplit("/", 1)[-1])
     assert mid == sent["messageId"]
     return mid, answer
@@ -362,7 +376,7 @@ def test_ex_20e_04_checked_dimensions_and_grill_result(named_wave):
         "SELECT value FROM meta WHERE key=?", f"chain_readiness_receipts:{chain['id']}"
     )
     assert json.loads(binding) == {key: rid}
-    mid, answer = _finish_grill_step(wave, path, chain, key)
+    mid, answer = _finish_grill_step(wave, path, chain, key, topic_label=NAMES[0])
     [(result_id, chain_id, step_id, encoded)] = wave.rows(
         "SELECT id, chain_id, step_id, payload_json FROM typed_results WHERE message_id=?", mid
     )
@@ -448,3 +462,45 @@ def test_aggregate_step_keeps_only_its_members_dimensions(named_wave):
     saved = wave.call("GET", f"/iq{path}")["messages"][-1]
     assert saved["body"] == "Unavailable" and not saved["typedResult"]["available"]
     assert "payload" not in saved["typedResult"]
+
+
+def test_session_reads_flag_withholding_from_entitlements(named_wave):
+    wave = named_wave
+    plain_sid = wave.session()
+    plain = f"/iq/sessions/{plain_sid}"
+    wave.call("PATCH", plain, {"title": "Unavailable"})
+    wave.send(plain_sid, "Unavailable")
+    complete(wave, plain_sid)
+
+    sid = wave.session()
+    path = f"/sessions/{sid}"
+    topic, skill = ISSUERS[3], "set-up-issuer"
+    request = _chain_request(wave, path, [topic], skills=[skill], mode="guided")
+    chain = wave.post(f"{path}/chains", request, status=201)
+    skill_prompt = skill_prompts.prompt_for(skill, topic)
+    wave.scripts[skill_prompt] = sdk.Script([sdk.TurnStart("t"), sdk.Barrier("partial-step")])
+    sent = wave.post(
+        f"{path}/chains/{chain['id']}/continue",
+        {"rev": chain["rev"], "viewFirst": {"direction": "Review downside."}},
+    )
+    assert sent["status"] == "running"
+    mid = sent["messageId"]
+    until(lambda: skill_prompt in wave.arrivals)
+    # Exercise a retained partial answer while the scripted step is held before settlement.
+    with wave.deps.store.write() as db:
+        chat.append_text(db, mid, "Review the filing.", now=wave.deps.clock())
+
+    wave.grants("ISS-D")
+    detail = wave.call("GET", f"/iq{path}")
+    [message] = [message for message in detail["messages"] if message["id"] == mid]
+    assert message["body"] == "Unavailable" and "typedResult" not in message
+    assert message["withheld"] is True and detail["withheld"] is True
+    summaries = {item["id"]: item for item in wave.call("GET", "/iq/sessions")["sessions"]}
+    assert summaries[sid]["withheld"] is True
+
+    plain_detail = wave.call("GET", plain)
+    assert plain_detail["title"] == "Unavailable" and "withheld" not in plain_detail
+    assert summaries[plain_sid]["title"] == "Unavailable"
+    assert "withheld" not in summaries[plain_sid]
+    [prompt] = [message for message in plain_detail["messages"] if message["role"] == "analyst"]
+    assert prompt["body"] == "Unavailable" and "withheld" not in prompt
