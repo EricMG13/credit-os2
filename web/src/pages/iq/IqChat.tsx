@@ -1776,8 +1776,11 @@ export function IqChat({
   async function sendTurn(
     text: string,
     picks: MessageRetryPayload,
-    clearComposer = true,
-    internalOnly = false,
+    {
+      clearComposer = true,
+      internalOnly = false,
+      freshOperation = false,
+    }: { clearComposer?: boolean; internalOnly?: boolean; freshOperation?: boolean } = {},
   ) {
     if (
       sendBlocked ||
@@ -1807,6 +1810,7 @@ export function IqChat({
       const rev = created?.rev ?? session?.rev;
       if (!nextId || rev === undefined) return;
       sentRev = rev;
+      if (freshOperation) sendAttempt.current = null;
       const sent = await sendWithOperation(nextId, {
         rev,
         text,
@@ -2853,8 +2857,7 @@ export function IqChat({
             sendBlocked
               ? undefined
               : (prompt, meta) => {
-                  sendAttempt.current = null;
-                  void sendTurn(prompt, meta ?? {}, false);
+                  void sendTurn(prompt, meta ?? {}, { clearComposer: false, freshOperation: true });
                 }
           }
         />
@@ -3180,7 +3183,10 @@ export function IqChat({
                           const turn = sourceRefusal.retry;
                           if (!turn) return;
                           setWebChoice(false);
-                          void sendTurn(turn.text, turn.picks, turn.clearComposer, true);
+                          void sendTurn(turn.text, turn.picks, {
+                            clearComposer: turn.clearComposer,
+                            internalOnly: true,
+                          });
                         }}
                       >
                         Send using Credit OS only

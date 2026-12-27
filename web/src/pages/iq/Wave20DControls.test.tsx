@@ -137,6 +137,60 @@ it("EX-20D-04 reuses an unconfirmed operation only for an identical send", async
   expect(bodies[2]?.operationId).not.toBe(bodies[0]?.operationId);
 });
 
+it("FE-M3 preserves an unconfirmed composer operation when a queue edit blocks Retry", async () => {
+  const edit = H.makeDeferred();
+  const prompt = "Check maturity headroom";
+  const item = {
+    id: 31,
+    position: 1,
+    body: "Original Q1",
+    topicIds: [],
+    acceptPrivate: false,
+    createdAt: "2026-12-27T02:00:00Z",
+  };
+  const messages = [
+    H.makeMessage({ id: 10, role: "analyst", body: prompt }),
+    H.makeMessage({ id: 11, seq: 2, state: "interrupted" }),
+  ];
+  let queued: QueueStateReply = { items: [item], paused: true, pauseCause: "interrupted" };
+  const sendBodies = () =>
+    requests(`${base}/messages`, "POST").map(([, init]) => H.parseRequestBody(init));
+  H.mockFetch((input, init) => {
+    const path = H.urlOf(input);
+    if (path === base) return H.jsonReply(H.makeSession({ rev: 2, lastSeq: 2, messages, queued }));
+    if (path === `${base}/queue/31` && init?.method === "PATCH") return edit.promise;
+    if (path === `${base}/messages`)
+      return sendBodies().length === 1
+        ? Promise.reject(new TypeError("Connection interrupted"))
+        : H.jsonReply({ messageId: 42, rev: 3, lastSeq: 3 }, 202);
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} />);
+  const composer = await screen.findByRole("textbox", { name: "Question" });
+  H.sendChatPrompt(prompt);
+  expect(await screen.findByText("The connection to the server failed.")).toBeVisible();
+  expect(sendBodies()).toEqual([{ rev: 2, text: prompt, operationId }]);
+  const [original] = sendBodies();
+
+  click("Edit follow-up 1");
+  change(screen.getByRole("textbox", { name: "Edit follow-up 1" }), "Edited Q1");
+  click("Save");
+  expect(requests(`${base}/queue/31`, "PATCH")).toHaveLength(1);
+  expect(button("Send")).toBeDisabled();
+  expect(button("Retry")).toBeEnabled();
+  click("Retry");
+  expect(sendBodies()).toEqual([original]);
+
+  const edited = { ...item, body: "Edited Q1" };
+  queued = { ...queued, items: [edited] };
+  edit.resolve(Response.json({ item: edited, queued }));
+  expect(await screen.findByText("Edited Q1", { selector: "span" })).toBeVisible();
+  expect(composer).toHaveValue(prompt);
+  click("Send");
+  expect(await screen.findByRole("button", { name: "Stop" })).toBeEnabled();
+  expect(sendBodies()).toEqual([original, original]);
+});
+
 it.each(["complete", "interrupted"] as const)(
   "handles an unconfirmed send after polling reveals a %s turn",
   async (state) => {
