@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { QueueStateReply, TypedResultEnvelope } from "./api";
 import type { ChainReply, SkillItem, VerifiedMethodItem } from "./apiV2";
@@ -409,8 +409,9 @@ it.each([
 ])(
   "EX-20E-06 renders skill distinctions at $width px (workspace $workspace)",
   async ({ width, workspace }) => {
+    let viewport = width;
     vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: width >= Number(/min-width: (\d+)px/u.exec(query)?.[1] ?? Infinity),
+      matches: viewport >= Number(/min-width: (\d+)px/u.exec(query)?.[1] ?? Infinity),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }));
@@ -469,7 +470,7 @@ it.each([
         });
       return H.pendingResponse();
     });
-    const { container } = render(
+    const { container, rerender } = render(
       <IqChat sessionId={H.TEST_SID} flags={workspace ? flags : undefined} />,
     );
     await question();
@@ -510,6 +511,345 @@ it.each([
     } else {
       expect(scrim).toBeNull();
       expect(within(composer).getByRole("button", { name: "Send" })).toBeVisible();
+      if (width === 1280) {
+        viewport = 1024;
+        rerender(<IqChat sessionId={H.TEST_SID} flags={workspace ? flags : undefined} />);
+        expect(findScrim()).toBeVisible();
+        expect(panel.contains(document.activeElement)).toBe(true);
+        fireEvent.keyDown(requireElement(document.activeElement), { key: "Escape" });
+        expect(trigger).toHaveFocus();
+      }
     }
   },
 );
+
+function compactViewport() {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+}
+
+it("FE-M1 shows each aggregate Grill scope and removes all of them after revocation", async () => {
+  const ready = chainAt(1, "stopped", 2);
+  const chain = {
+    ...ready,
+    steps: ready.steps
+      .slice(0, 1)
+      .map((step) => ({ ...step, topicKey: "watchlist:1", topicLabel: null })),
+  };
+  const result = {
+    ...stale,
+    kind: "step_output",
+    reviewState: "current",
+    chainId: chain.id,
+    stepId: "step-0",
+    payload: {
+      dimensions: {
+        "id:iss-a": { period: "FY2025" },
+        "id:iss-b": { period: "FY2024" },
+        "id:iss-unknown": { event: "Results" },
+      },
+    },
+  } as const satisfies TypedResultEnvelope;
+  const poll = H.makeDeferred();
+  let revoked = false;
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === base)
+      return H.jsonReply(
+        H.makeSession({
+          rev: revoked ? 2 : 1,
+          lastSeq: revoked ? 2 : 1,
+          messages: [
+            H.makeMessage({
+              body: revoked ? "Unavailable" : "Group revenue grew.",
+              isChainStep: true,
+              typedResult: revoked
+                ? {
+                    schemaVersion: 1,
+                    resultId: result.resultId,
+                    resultVersion: 3,
+                    available: false,
+                    status: "unavailable",
+                  }
+                : result,
+            }),
+          ],
+        }),
+      );
+    if (path === chainsPath) return H.jsonReply({ chains: revoked ? [] : [chain] });
+    if (path === "/connected/iq/topics?q=") return H.jsonReply({ issuers });
+    if (path.startsWith(base + "/events?after=1&")) return poll.promise;
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} />);
+  const messages = within(await screen.findByRole("list", { name: "Messages" }));
+  await waitFor(() => {
+    expect(messages.getByLabelText("Checked evidence · Alder Foods")).toHaveTextContent("FY2025");
+    expect(messages.getByLabelText("Checked evidence · Birch Rail")).toHaveTextContent("FY2024");
+  });
+  expect(messages.getByText("Results")).toBeVisible();
+  expect(messages.queryByText(/id:iss-/u)).toBeNull();
+
+  revoked = true;
+  poll.resolve(
+    H.jsonReply({
+      events: [],
+      lastSeq: 2,
+      more: false,
+      withheldResultIds: [result.resultId],
+      withheldMessageIds: [result.messageId],
+    }),
+  );
+  expect(await messages.findByText("Unavailable")).toBeVisible();
+  expect(
+    messages.queryByText(/Grill step answer|Alder Foods|Birch Rail|FY2025|FY2024|Results/u),
+  ).toBeNull();
+});
+
+it("FE-M2 keeps compact picks and attached files from opening the Inspector", async () => {
+  compactViewport();
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === base)
+      return H.jsonReply(
+        H.makeSession({ files: [{ id: 1, name: "Terms.pdf", mark: "public", state: "ready" }] }),
+      );
+    if (path.startsWith("/connected/iq/skills?")) return H.jsonReply({ skills: [covenants] });
+    if (path.startsWith("/connected/iq/topics?"))
+      return H.jsonReply({
+        issuers: issuers.map((issuer) => ({ ...issuer, hasRun: true, asOf: null })),
+        watchlists: [],
+        sectors: { status: "ready", items: [] },
+        industries: { status: "ready", items: [] },
+        markets: { available: false, items: [] },
+      });
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} />);
+  const field = await question();
+  write(field, "/");
+  fireEvent.click(await screen.findByRole("option", { name: /Covenants/ }));
+  write(field, "@");
+  fireEvent.click(await screen.findByRole("option", { name: /Alder Foods/ }));
+  expect(button("Inspector")).toHaveAttribute("aria-expanded", "false");
+  expect(field.closest("[inert]")).toBeNull();
+});
+
+it("FE-M2 focuses an automatic compact warning and returns focus on Escape", async () => {
+  compactViewport();
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === base) return H.jsonReply(H.makeSession());
+    if (path === base + "/messages")
+      return H.jsonReply({ error: "private_figure_warning", matchedCount: 1 }, 409);
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} />);
+  const field = await question();
+  act(() => {
+    field.focus();
+  });
+  write(field, "Does revenue cover debt service?");
+  await press("Send");
+  const inspector = await screen.findByRole("complementary", { name: "Chat inspector" });
+  expect(within(inspector).getByText("Private figure warning")).toBeVisible();
+  expect(inspector.contains(document.activeElement)).toBe(true);
+  fireEvent.keyDown(requireElement(document.activeElement), { key: "Escape" });
+  expect(screen.queryByRole("complementary", { name: "Chat inspector" })).toBeNull();
+  expect(button("Inspector")).toHaveFocus();
+});
+
+it("FE-M3 immediately gates withheld messages and sessions while events are pending", async () => {
+  const unopenedId = "d".repeat(32);
+  const ordinaryId = "e".repeat(32);
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === base)
+      return H.jsonReply(
+        H.makeSession({
+          title: "Active chat",
+          titleSource: "user",
+          withheld: true,
+          messages: [
+            H.makeMessage({ role: "analyst", body: "Unavailable" }),
+            H.makeMessage({
+              id: 3,
+              seq: 2,
+              body: "Unavailable",
+              withheld: true,
+              cites: [{ source: "Withheld source", run: null, asOf: null, fileId: null }],
+            }),
+          ],
+        }),
+      );
+    if (path === sessions)
+      return H.jsonReply({
+        sessions: [
+          { id: H.TEST_SID, title: "Active chat", titleSource: "user" },
+          { id: unopenedId, title: "Restricted chat", titleSource: "user", withheld: true },
+          { id: ordinaryId, title: "Unavailable", titleSource: "user" },
+        ].map((row) => ({ ...row, label: "public", createdAt: "2026-12-27T08:00:00Z" })),
+      });
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} />);
+  const messages = within(await screen.findByRole("list", { name: "Messages" }));
+  const [analyst, assistant] = messages.getAllByRole("article");
+  expect(analyst).toHaveTextContent("Unavailable");
+  expect(analyst).not.toHaveTextContent("Access to an underlying source was removed.");
+  const redacted = within(requireElement(assistant ?? null));
+  expect(redacted.getByText("Access to an underlying source was removed.")).toBeVisible();
+  expect(redacted.queryByRole("button", { name: "Copy" })).toBeNull();
+  expect(redacted.queryByText("Withheld source")).toBeNull();
+  expect(screen.queryByText("Public")).toBeNull();
+  const row = async (name: string) =>
+    within(requireElement((await screen.findByRole("link", { name })).closest("li")));
+  expect((await row("Restricted chat")).queryByRole("button", { name: "Rename chat" })).toBeNull();
+  expect((await row("Active chat")).queryByRole("button", { name: "Rename chat" })).toBeNull();
+  expect((await row("Unavailable")).getByRole("button", { name: "Rename chat" })).toBeEnabled();
+  expect(screen.getAllByRole("button", { name: "Rename chat" })).toHaveLength(1);
+});
+
+it("FE-M4 removes clean-chat confirmation once the session gains desk history", async () => {
+  const cleanId = "c".repeat(32);
+  const cleanPath = sessions + "/" + cleanId;
+  H.mockFetch((input, init) => {
+    const path = H.urlOf(input);
+    if (path === base)
+      return H.jsonReply(
+        H.makeSession({ messages: [H.makeMessage({ body: "Prior desk answer." })] }),
+      );
+    if (path === cleanPath) return H.jsonReply(H.makeSession({ id: cleanId, deskHistory: false }));
+    if (path === sessions && init?.method === "POST")
+      return H.jsonReply({ id: cleanId, rev: 1, label: "public" }, 201);
+    if (path === cleanPath + "/messages")
+      return H.jsonReply({ messageId: 42, rev: 2, lastSeq: 2 }, 202);
+    return H.pendingResponse();
+  });
+  const navigate = vi.fn();
+  const { rerender } = render(<IqChat sessionId={H.TEST_SID} navigate={navigate} />);
+  await screen.findByText("Prior desk answer.");
+  await press("Credit OS");
+  await press("Start clean");
+  await waitFor(() => {
+    expect(navigate).toHaveBeenCalledWith("/iq/s/" + cleanId);
+  });
+  rerender(<IqChat sessionId={cleanId} navigate={navigate} />);
+  const cleanPill = "Clean chat — prior history excluded";
+  expect(await screen.findByText(cleanPill)).toBeVisible();
+
+  await press("Credit OS");
+  write(await question(), "What did the credit desk conclude?");
+  await press("Send");
+  await screen.findByRole("button", { name: "Stop" });
+  await press("Credit OS");
+  expect(button("Keep history")).toBeVisible();
+  expect(screen.queryByText(cleanPill)).toBeNull();
+});
+
+it("FE-L1 and FE-L2 show readable gaps and the checked member of a watchlist", async () => {
+  const watchlist = { key: "watchlist:1", name: "Credit watchlist", memberKeys: ["id:iss-a"] };
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === base) return H.jsonReply(H.makeSession());
+    if (path.startsWith("/connected/iq/skills?")) return H.jsonReply({ skills: [covenants] });
+    if (path.startsWith("/connected/iq/topics?"))
+      return H.jsonReply({
+        issuers,
+        watchlists: [watchlist],
+        sectors: { status: "ready", items: [] },
+        industries: { status: "ready", items: [] },
+        markets: { available: false, items: [] },
+      });
+    if (path === base + "/evidence-check")
+      return H.jsonReply({
+        label: "use_run_with_gap",
+        outcome: "use_run_with_gap",
+        offers: ["use_run_with_gap", "draft_run"],
+        gaps: [
+          { field: "period", reason: "period_mismatch" },
+          { field: "terms_version", reason: "not_recorded" },
+          { field: "event", reason: "event_after_run" },
+          { field: "event_date", reason: "unreadable_date" },
+        ],
+      });
+    return H.pendingResponse();
+  });
+  render(<IqChat sessionId={H.TEST_SID} />);
+  const field = await question();
+  write(field, "/");
+  fireEvent.click(await screen.findByRole("option", { name: /Covenants/ }));
+  write(field, "@");
+  fireEvent.click(await screen.findByRole("option", { name: /Credit watchlist/ }));
+  await press("Check evidence");
+  const evidence = within(await screen.findByRole("region", { name: "Evidence check" }));
+  for (const text of [
+    "Checked scope · Alder Foods",
+    "Period does not match this run.",
+    "Terms version is not recorded in this run.",
+    "Event occurred after this run.",
+    "Event date could not be read.",
+  ])
+    expect(evidence.getByText(text)).toBeVisible();
+});
+
+it("Opus #4 shows the queue pause at the workspace composer with Tasks closed", async () => {
+  H.mockFetch((input) =>
+    H.urlOf(input) === base
+      ? H.jsonReply(
+          H.makeSession({
+            cosDefault: false,
+            queued: {
+              paused: true,
+              pauseCause: "stopped",
+              items: [
+                {
+                  id: 31,
+                  position: 1,
+                  body: "Check debt",
+                  topicIds: [],
+                  acceptPrivate: false,
+                  createdAt: "",
+                },
+              ],
+            },
+          }),
+        )
+      : H.pendingResponse(),
+  );
+  render(<IqChat sessionId={H.TEST_SID} flags={flags} />);
+  const composer = within(await screen.findByRole("region", { name: "Composer" }));
+  expect(await composer.findByText("Queue paused. Turn Credit OS on to resume.")).toBeVisible();
+  expect(composer.getByRole("button", { name: "Resume queue" })).toBeDisabled();
+  expect(composer.getByRole("button", { name: "Cancel follow-up 1" })).toBeEnabled();
+});
+
+it("Opus #6 scrolls a newly loaded transcript and preserves position on return from Note", async () => {
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+  const nextId = "f".repeat(32);
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === base || path === sessions + "/" + nextId) {
+      const id = path === base ? H.TEST_SID : nextId;
+      return H.jsonReply(H.makeSession({ id, messages: [H.makeMessage({ body: id })] }));
+    }
+    return H.pendingResponse();
+  });
+  const { rerender } = render(<IqChat sessionId={H.TEST_SID} />);
+  const scrollPort = async () =>
+    requireElement(
+      (await screen.findByRole("list", { name: "Messages" })).closest(".overflow-y-auto"),
+    );
+  const transcript = await scrollPort();
+  expect(transcript.scrollTop).toBe(900);
+  transcript.scrollTop = 140;
+  fireEvent.click(screen.getByRole("tab", { name: "Note" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Ask" }));
+  expect((await scrollPort()).scrollTop).toBe(140);
+  rerender(<IqChat sessionId={nextId} />);
+  await screen.findByText(nextId);
+  expect((await scrollPort()).scrollTop).toBe(900);
+});
