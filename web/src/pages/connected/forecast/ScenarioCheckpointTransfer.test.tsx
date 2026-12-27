@@ -1,0 +1,566 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import ModelMode from "../../iq/modes/ModelMode";
+import type { WorkspaceFlagsReply } from "../../iq/selectionTypes";
+import type { PublishedRun } from "../publishedReport";
+import { Forecast } from "../report/Forecast";
+import type { ReportView } from "../reportView";
+import {
+  loadPendingTransfer,
+  savePendingTransfer,
+  type ScenarioCheckpoint,
+  type ScenarioReceipt,
+} from "./scenarioApi";
+import { useForecastSandbox } from "./useForecastSandbox";
+
+const COLLECTION = "/connected/iq/scenarios/checkpoints";
+const SNAPSHOTS = "/connected/deliverables/snapshot";
+const RUN = "synthetic-ae7";
+const CHECKPOINT_ID = "a".repeat(32);
+const BL1 = { runFolder: RUN, edition: 1, runDigest: "1".repeat(64) };
+const BL2 = { runFolder: RUN, edition: 2, runDigest: "2".repeat(64) };
+const SOURCE = { id: "SNAP-1", version: 3, runDigest: BL1.runDigest };
+const COMMITTED_ID = "SNAP-4";
+const OPERATION = {
+  checkpointId: CHECKPOINT_ID,
+  operationId: "operation-1",
+  sourceSnapshotRevisionId: SOURCE.id,
+  expectedSnapshotVersion: SOURCE.version,
+};
+const CAPEX = [
+  { date: "2027-06-30", amount: "10", unit: "USD millions" },
+  { date: "2027-09-01", amount: "10", unit: "USD millions" },
+];
+const SCHEDULE = {
+  currency: "USD",
+  unit: "millions",
+  opening_cash: "120",
+  revolver_available: "50",
+  revolver_rate: "0.06",
+  minimum_cash: "30",
+  quarterly_fcf: [
+    { date: "2027-03-31", amount: "15" },
+    { date: "2027-06-30", amount: "10" },
+    { date: "2027-09-30", amount: "5" },
+  ],
+  maturities: [{ date: "2027-09-15", amount: "150", label: "Maturity" }],
+  dated_capex: [],
+  undated_receipts: [],
+};
+const TROUGH = {
+  eventDate: "2027-09-15",
+  cashBeforeDraw: "-25.0000",
+  drawAmount: "55.0000",
+  projectedAvailableLiquidity: "-5.0000",
+  shortfallAmount: "5.0000",
+  breachesMinimum: true,
+};
+const CHECKPOINT: ScenarioCheckpoint = {
+  id: CHECKPOINT_ID,
+  revision: 1,
+  title: "Northbridge scenario checkpoint",
+  issuerId: "Northbridge",
+  baseline: BL1,
+  assumptions: { dated_capex: CAPEX },
+  datedLiquidity: {
+    currency: "USD",
+    unit: "millions",
+    periods: [{ periodEndDate: "2027-06-30", endingCash: "135.0000" }],
+    events: [TROUGH],
+    undatedReceipts: [],
+    timingStatus: "dated",
+    revolverAvailabilityStatus: "known",
+    disclosures: [],
+    firstBreachDate: "2027-09-15",
+    shortfallAmount: "5.0000",
+    datedMinimum: TROUGH,
+  },
+};
+const RUN_VIEW: ReportView = {
+  folder: RUN,
+  entries: [],
+  models: [],
+  modules: [],
+  lead: undefined,
+  catalogue: undefined,
+};
+const WORKSPACE: WorkspaceFlagsReply = {
+  workspacePreview: false,
+  previewSendEnabled: false,
+  selectionWritesEnabled: false,
+  activeModel: {
+    id: "copilot-luna-xhigh",
+    label: "Luna · Extra high",
+    vendor: "OpenAI",
+    family: "GPT-6 Luna",
+    route: "via Copilot",
+    thinking: "Extra high",
+  },
+  catalogAlternatives: [
+    {
+      id: "alternative",
+      label: "Alternative",
+      vendor: "Unapproved",
+      route: "Unavailable",
+      disabledReason: "Admin approval required",
+    },
+  ],
+};
+
+function mountForecast() {
+  const run = { folder: RUN, issuer: "Northbridge", publicationVerified: true } as PublishedRun;
+  return render(<Forecast view={RUN_VIEW} run={run} />);
+}
+
+async function enterSandbox() {
+  fireEvent.click(await screen.findByRole("button", { name: "Analyst Sandbox (Editable)" }));
+}
+
+function click(name: string) {
+  fireEvent.click(screen.getByRole("button", { name }));
+}
+
+function receipt(operationId: string, baseline = BL1): ScenarioReceipt {
+  return {
+    checkpointId: CHECKPOINT_ID,
+    checkpointRevision: 1,
+    operationId,
+    baseline,
+    assumptions: CHECKPOINT.assumptions,
+    datedMinimum: TROUGH,
+  };
+}
+
+function committed(operationId: string, baseline = BL1) {
+  return {
+    status: "transferred" as const,
+    operationId,
+    sourceSnapshotRevisionId: SOURCE.id,
+    expectedSnapshotVersion: SOURCE.version,
+    committedSnapshotRevisionId: COMMITTED_ID,
+    committedSnapshotVersion: 4,
+    receipt: receipt(operationId, baseline),
+  };
+}
+
+function mockServer({
+  initial = [],
+  schedule = SCHEDULE,
+  transfers = [],
+  writableSnapshot = SOURCE,
+  push,
+  read,
+}: {
+  initial?: ScenarioCheckpoint[];
+  schedule?: Omit<typeof SCHEDULE, "maturities" | "revolver_available"> & {
+    maturities: { date: string | null; amount: string; label: string }[];
+    revolver_available: string | null;
+  };
+  transfers?: NonNullable<ScenarioCheckpoint["transfers"]>;
+  writableSnapshot?: typeof SOURCE | null;
+  push?: (body: Record<string, unknown>) => Response;
+  read?: () => Promise<Response>;
+} = {}) {
+  const writes: Record<string, unknown>[] = [];
+  const saves: Record<string, unknown>[] = [];
+  const paths: string[] = [];
+  let marker: ScenarioReceipt | undefined;
+  const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+    paths.push(path);
+    const method = init?.method ?? "GET";
+    if (init?.method === "POST") expect(new Headers(init.headers).get("X-CSRF-Token")).toBe("csrf");
+    const body =
+      typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+    if (path === `/connected/iq/scenarios/context?run_folder=${RUN}`) {
+      return Promise.resolve(
+        Response.json({
+          baseline: BL1,
+          datedLiquidityInput: schedule,
+          writableSnapshot,
+          checkpoints: initial,
+        }),
+      );
+    }
+    if (path === SNAPSHOTS) {
+      return Promise.resolve(Response.json({}, { headers: { "X-CSRF-Token": "csrf" } }));
+    }
+    if (path === COLLECTION && method === "POST") {
+      saves.push(body);
+      return Promise.resolve(Response.json(CHECKPOINT, { status: 201 }));
+    }
+    if (path === COLLECTION) return Promise.resolve(Response.json({ checkpoints: initial }));
+    if (path === `${COLLECTION}/${CHECKPOINT_ID}`) {
+      return Promise.resolve(Response.json({ ...CHECKPOINT, transfers }));
+    }
+    if (path === `${COLLECTION}/${CHECKPOINT_ID}/transfer`) {
+      writes.push(body);
+      if (push) return Promise.resolve(push(body));
+      const result = committed(String(body.operation_id));
+      marker = result.receipt;
+      return Promise.resolve(Response.json(result));
+    }
+    if (path === `${SNAPSHOTS}/${COMMITTED_ID}`) {
+      if (read) return read();
+      const committedReceipt = marker ?? receipt(OPERATION.operationId);
+      return Promise.resolve(snapshotReply(committedReceipt));
+    }
+    throw new Error(`Unexpected request ${method} ${path}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return { paths, writes, saves };
+}
+
+function snapshotReply(marker: ScenarioReceipt) {
+  return Response.json({
+    id: COMMITTED_ID,
+    version: 4,
+    state: "draft",
+    run_digest: marker.baseline.runDigest,
+    analyst_state: { scenarioTransfer: marker },
+  });
+}
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+it("EX-K4-12..16 and EX-K4-18 saves an immutable checkpoint with explicit units and exact working-copy undo", async () => {
+  const { saves } = mockServer();
+  mountForecast();
+  await enterSandbox();
+  const dated = within(screen.getByRole("region", { name: "Dated liquidity" }));
+  const june = dated.getByRole("row", { name: /2027-06-30/ });
+  expect(
+    within(june)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["145.0000", "145.0000", "0.0000"]);
+  const date = dated.getByLabelText("Capex date");
+  const amount = dated.getByLabelText("Capex amount");
+  const unit = dated.getByRole("combobox", { name: "Capex unit" });
+  fireEvent.change(date, { target: { value: "2027-06-30" } });
+  fireEvent.change(amount, { target: { value: "10" } });
+  click("Add dated capex");
+  expect(screen.getByText("Dated capex requires a unit.")).toBeVisible();
+  expect(june).toHaveTextContent("145.0000");
+  fireEvent.change(unit, { target: { value: "USD millions" } });
+  click("Add dated capex");
+  fireEvent.change(date, { target: { value: "2027-09-01" } });
+  fireEvent.change(amount, { target: { value: "10" } });
+  fireEvent.change(unit, { target: { value: "USD millions" } });
+  click("Add dated capex");
+  expect(june).toHaveTextContent("135.0000");
+  expect(dated.getByText("First shortfall · 2027-09-15")).toBeVisible();
+  expect(dated.getByText("55.0000")).toBeVisible();
+  expect(dated.getByText("-25.0000")).toBeVisible();
+  expect(dated.getByText("-5.0000")).toBeVisible();
+  expect(dated.getByText("5.0000")).toBeVisible();
+
+  const save = await screen.findByRole("button", { name: "Save checkpoint" });
+  fireEvent.click(save);
+  fireEvent.click(save);
+  await screen.findByText("Northbridge scenario checkpoint · revision 1");
+  expect(saves).toHaveLength(1);
+  expect(saves[0]).toMatchObject({
+    run_folder: RUN,
+    edition: 1,
+    run_digest: BL1.runDigest,
+    dated_capex: CAPEX,
+  });
+  expect(saves[0]?.operation_id).toEqual(expect.any(String));
+  click("Undo");
+  expect(dated.queryByText("First shortfall · 2027-09-15")).toBeNull();
+  expect(dated.getByText("2027-06-30 · 10 USD millions")).toBeVisible();
+  expect(dated.queryByText("2027-09-01 · 10 USD millions")).toBeNull();
+  click("Reset to Baseline");
+  click("Confirm reset");
+  expect(
+    within(june)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent),
+  ).toEqual(["145.0000", "145.0000", "0.0000"]);
+  expect(screen.getByText("Northbridge scenario checkpoint · revision 1")).toBeVisible();
+  expect(saves).toHaveLength(1);
+});
+
+it("EX-K4-06 discloses missing timing without a no-shortfall claim", async () => {
+  mockServer({
+    schedule: { ...SCHEDULE, maturities: [{ date: null, amount: "150", label: "Q3 2027" }] },
+  });
+  mountForecast();
+  const card = within(await screen.findByRole("region", { name: "Dated liquidity" }));
+  expect(card.getByText(/Timing is missing/)).toBeVisible();
+  expect(card.queryByText(/no shortfall|dated trough/i)).toBeNull();
+});
+
+it("EX-K4-08 shows the required draw with missing revolver availability", async () => {
+  mockServer({ schedule: { ...SCHEDULE, revolver_available: null } });
+  mountForecast();
+  const card = within(await screen.findByRole("region", { name: "Dated liquidity" }));
+  expect(card.getByText("Revolver availability is missing.")).toBeVisible();
+  expect(card.getByText("35.0000")).toBeVisible();
+  expect(card.queryByText(/first shortfall|no shortfall/i)).toBeNull();
+});
+
+function annualCashflow(split: boolean) {
+  const figures = [
+    ["Revenue", "110"],
+    ["Cash taxes and working capital, combined", "22"],
+    ...(split
+      ? [
+          ["Cash tax", "33"],
+          ["Working capital", "-11"],
+        ]
+      : []),
+  ];
+  return {
+    columns: [{ label: "FY2027E", group: "Base case" }],
+    rows: figures.map(([label, exact]) => ({
+      label,
+      cells: [{ status: "value", exact, display: exact }],
+    })),
+  };
+}
+
+it.each([true, false])("EX-K4-09..11 and EX-K4-18 use recorded tax/WC basis, split=%s", (split) => {
+  const { result } = renderHook(() =>
+    useForecastSandbox(annualCashflow(split), undefined, "USD millions"),
+  );
+  act(() => {
+    result.current.setMode("sandbox");
+  });
+  const rows = result.current.comparison?.filter(({ label }) => /tax|capital/i.test(label));
+  expect(rows?.map(({ label, exact }) => [label, exact])).toEqual(
+    split
+      ? [
+          ["Cash tax", "33"],
+          ["Working capital", "-11"],
+        ]
+      : [["Cash taxes and working capital, combined", "22"]],
+  );
+  const driver = split ? "cashTaxPct" : "taxWcPp";
+  act(() => {
+    result.current.setDelta(driver, 2, "");
+  });
+  expect(result.current.unitError).toContain("requires a unit");
+  expect(result.current.deltas[driver]).toBe(0);
+  act(() => {
+    result.current.setDelta(driver, 2, "pp");
+  });
+  expect(result.current.deltas[driver]).toBe(2);
+  act(() => {
+    result.current.undo();
+  });
+  expect(result.current.deltas[driver]).toBe(0);
+});
+
+it("EX-K4-19..21 waits for returned-ID read-back before showing a receipt", async () => {
+  let release: ((response: Response) => void) | undefined;
+  const server = mockServer({
+    initial: [CHECKPOINT],
+    read: () =>
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
+  });
+  mountForecast();
+  await enterSandbox();
+  fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
+  await waitFor(() => {
+    expect(server.paths).toContain(`${SNAPSHOTS}/${COMMITTED_ID}`);
+  });
+  expect(server.paths).not.toContain(`${SNAPSHOTS}/${SOURCE.id}`);
+  expect(screen.queryByText("Saved to Snapshot")).toBeNull();
+  const operationId = String(server.writes[0]?.operation_id);
+  release?.(snapshotReply(receipt(operationId)));
+  expect(await screen.findByText("Saved to Snapshot")).toBeVisible();
+  expect(screen.getByText(/Baseline synthetic-ae7 · edition 1/)).toBeVisible();
+  expect(screen.getByText("2027-09-01 · 10 USD millions")).toBeVisible();
+  expect(loadPendingTransfer(RUN)).toBeNull();
+});
+
+it("rejects a committed revision that points to a different checkpoint", async () => {
+  mockServer({
+    initial: [CHECKPOINT],
+    read: () =>
+      Promise.resolve(
+        snapshotReply({
+          ...receipt(OPERATION.operationId),
+          checkpointId: "b".repeat(32),
+        }),
+      ),
+  });
+  mountForecast();
+  await enterSandbox();
+  fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
+  expect(await screen.findByText("The Snapshot revision could not be verified.")).toBeVisible();
+  expect(screen.queryByText("Saved to Snapshot")).toBeNull();
+  expect(screen.queryByText("Only the checkpoint is saved.")).toBeNull();
+});
+
+it.each([1, 2])(
+  "EX-K4-17 requires acceptance of the recalculated baseline; edition=%s",
+  async (edition) => {
+    const rebased = { ...BL2, edition };
+    let operationId = "";
+    const server = mockServer({
+      initial: [CHECKPOINT],
+      push: (body) => {
+        operationId = String(body.operation_id);
+        if (body.accepted_rebase_digest === BL2.runDigest) {
+          return Response.json(committed(operationId, rebased));
+        }
+        return Response.json(
+          {
+            error: "baseline_changed",
+            checkpointBaseline: BL1,
+            currentBaseline: rebased,
+            rebasedComparison: {
+              datedLiquidity: CHECKPOINT.datedLiquidity,
+              outputs: {
+                datedCashComparison: [
+                  {
+                    periodEndDate: "2027-06-30",
+                    baseline: "145.0000",
+                    scenario: "135.0000",
+                    difference: "-10.0000",
+                  },
+                ],
+              },
+            },
+          },
+          { status: 409 },
+        );
+      },
+      read: () => Promise.resolve(snapshotReply(receipt(operationId, rebased))),
+    });
+    mountForecast();
+    await enterSandbox();
+    fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
+    const accept = await screen.findByRole("button", { name: "Accept rebased comparison" });
+    expect(server.writes).toHaveLength(1);
+    const notice =
+      edition === 1
+        ? "Edition 1 has a new published baseline."
+        : "The published baseline changed from edition 1 to edition 2.";
+    expect(screen.getByText(notice)).toBeVisible();
+    expect(screen.queryByText("Saved to Snapshot")).toBeNull();
+    fireEvent.click(accept);
+    expect(await screen.findByText("Saved to Snapshot")).toBeVisible();
+    expect(server.writes[1]).toMatchObject({
+      operation_id: server.writes[0]?.operation_id,
+      accepted_rebase_edition: edition,
+      accepted_rebase_digest: BL2.runDigest,
+    });
+    expect(
+      screen.getByText(new RegExp(`Baseline synthetic-ae7 · edition ${String(edition)}`)),
+    ).toBeVisible();
+  },
+);
+
+it("EX-K4-22 offers Open Snapshot when the run has no writable draft", async () => {
+  mockServer({ initial: [CHECKPOINT], writableSnapshot: null });
+  mountForecast();
+  await enterSandbox();
+  const open = screen.getByRole("button", { name: "Open Snapshot" });
+  expect(open).toBeEnabled();
+  expect(open).not.toHaveAccessibleName(/save/i);
+  expect(open).not.toHaveAccessibleDescription(/save/i);
+  expect(screen.queryByRole("button", { name: /transfer to snapshot|save.*snapshot/i })).toBeNull();
+});
+
+it.each([true, false])(
+  "EX-R2-01 and EX-K4-23 retry the same operation; browser marker=%s",
+  async (stored) => {
+    if (stored) savePendingTransfer(RUN, OPERATION);
+    const transfers = [{ ...OPERATION, status: "checkpoint_only" as const }];
+    const server = mockServer({ initial: [{ ...CHECKPOINT, transfers }], transfers });
+    mountForecast();
+    await enterSandbox();
+    expect(await screen.findByText("Only the checkpoint is saved.")).toBeVisible();
+    expect(screen.queryByText("Saved to Snapshot")).toBeNull();
+    expect(server.writes).toEqual([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry transfer" }));
+    expect(await screen.findByText("Saved to Snapshot")).toBeVisible();
+    expect(server.writes).toEqual([
+      {
+        operation_id: OPERATION.operationId,
+        source_snapshot_revision_id: SOURCE.id,
+        expected_snapshot_version: SOURCE.version,
+      },
+    ]);
+  },
+);
+
+it.each([true, false])(
+  "EX-R2-02 and EX-K4-24 recovers post-commit via GET; browser marker=%s",
+  async (stored) => {
+    if (stored) savePendingTransfer(RUN, OPERATION);
+    const transfers = [committed(OPERATION.operationId)];
+    const server = mockServer({ initial: [{ ...CHECKPOINT, transfers }], transfers });
+    mountForecast();
+    expect(await screen.findByText("Saved to Snapshot")).toBeVisible();
+    expect(screen.queryByText("Only the checkpoint is saved.")).toBeNull();
+    expect(server.paths).toContain(`${COLLECTION}/${CHECKPOINT_ID}`);
+    expect(server.paths).toContain(`${SNAPSHOTS}/${COMMITTED_ID}`);
+    expect(server.writes).toEqual([]);
+  },
+);
+
+it("EX-R2-03..05 preserves the checkpoint and never retries a version conflict automatically", async () => {
+  const server = mockServer({
+    initial: [CHECKPOINT],
+    push: () =>
+      Response.json(
+        {
+          error: "version_conflict",
+          manualReconciliationRequired: true,
+        },
+        { status: 409 },
+      ),
+  });
+  mountForecast();
+  await enterSandbox();
+  fireEvent.click(await screen.findByRole("button", { name: "Transfer to Snapshot" }));
+  expect(
+    await screen.findByText(
+      "Snapshot changed since you opened it. Manual reconciliation is required.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByText("Northbridge scenario checkpoint · revision 1")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry transfer" })).toBeNull();
+  expect(server.paths.some((path) => path.startsWith(`${SNAPSHOTS}/`))).toBe(false);
+  expect(server.writes).toHaveLength(1);
+});
+
+it("loads authorized checkpoint findings and destinations in Luna-only Model mode", async () => {
+  const server = mockServer({ initial: [CHECKPOINT] });
+  render(<ModelMode workspace={WORKSPACE} />);
+  const section = within(screen.getByRole("region", { name: "Saved scenario checkpoints" }));
+  expect(await section.findByText("Northbridge scenario checkpoint")).toBeVisible();
+  expect(section.getByText(/Northbridge · synthetic-ae7 · edition 1/)).toBeVisible();
+  expect(section.getByText("First shortfall · 2027-09-15")).toBeVisible();
+  expect(section.getByRole("link", { name: "Open Forecast" })).toHaveAttribute(
+    "href",
+    "/report/synthetic-ae7#forecast",
+  );
+  expect(section.getByRole("link", { name: "Open Snapshot" })).toHaveAttribute(
+    "href",
+    "/connected/deliverables/synthetic-ae7/credit-snapshot.html",
+  );
+  expect(section.queryByText(new RegExp(CHECKPOINT_ID))).toBeNull();
+  expect(screen.getByRole("heading", { name: "GPT-6 Luna" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Alternative" })).toBeDisabled();
+  expect(server.paths).toEqual([COLLECTION]);
+});
