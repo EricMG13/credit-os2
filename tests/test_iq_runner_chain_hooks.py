@@ -68,8 +68,10 @@ class _Rig(tr.Rig):
             plan, sid = chains.plan_chain(spec), self.session.id
             ch = chains.start_chain(db, session_id=sid, owner_id=1, plan=plan, now=tr.NOW).chain
             kw = {"owner_id": 1, "text": "V", "session_id": sid, "chain_id": ch.id, "now": tr.NOW}
+            subjects = spec.topics if len(spec.topics) > 1 else (None,)
             for pt in pts:
-                vf.record(db, point=pt, **kw)
+                for subject in subjects:
+                    vf.record(db, point=pt, subject_key=subject, **kw)
             req = chains.AdvanceRequest(
                 ch.id, 1, ch.rev, memory_allowed=partial(self.runner.memory_allowed, db)
             )
