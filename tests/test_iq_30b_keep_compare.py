@@ -4,18 +4,23 @@ import json
 from contextlib import closing
 from dataclasses import asdict, replace
 from functools import partial
+from unittest.mock import Mock
 
 import pytest
 import test_iq_chat_http_wiring
-from test_iq_10d_http_and_10c_return import _answer, _enable, _grant
+from test_iq_10d_http_and_10c_return import _answer, _enable, _grant, _host
 from test_iq_20c_events_http import _continue, _set_authority
 from test_iq_30a_cohort_compare import FX6_FORBIDDEN_TOKENS, MEMBERS, UNAVAILABLE, _body, _cohort
 from test_iq_30a_k14_cohort_step import ORDER, _deps, _order, _parent_requests, _started
 from test_iq_chat_v2_http import _j, _poll
+from test_p4_01c_notes_evidence_routes import _POLICY
 
+from deploy_workflow.accounts import entitlements
+from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, typed_results
 from deploy_workflow.storage_core.host_private import open_host_private
 from proof import iq_seed
+from react_frontend import iq, iq_chat_v2, routes_notes
 
 pytest_plugins = ["test_iq_10b_e2e_controls", "test_iq_20c_events_http"]
 
@@ -162,7 +167,7 @@ def test_message_result_mismatch_and_pending_leave_no_note(compare_wave):
     assert wave.rows("SELECT COUNT(*) FROM note_entries") == [(0,)]
 
 
-def test_private_keep_checks_every_member_and_target_scope(compare_wave):
+def test_private_keep_checks_every_member_and_target_scope(compare_wave, monkeypatch):
     wave = compare_wave
     sid = wave.session()
     with wave.deps.store.write() as db:
@@ -184,6 +189,85 @@ def test_private_keep_checks_every_member_and_target_scope(compare_wave):
     assert saved["resultId"] == req["source_result_id"]
     assert receipt["note"]["entries"][0]["source_label"] == "private"
     assert wave.rows("SELECT COUNT(*) FROM note_entry_results") == [(1,)]
+
+    note = receipt["note"]
+    path = f"/iq/notes/{note['id']}"
+    edited = wave.call("PATCH", path, {"rev": note["rev"], "title": "Renamed draft"})
+    assert edited["rev"] > note["rev"]
+    stale = wave.call("PATCH", path, {"rev": note["rev"]}, status=409)
+    assert stale["current_text"] == note["text"]
+    monkeypatch.setattr(routes_notes, "PublicationPolicy", lambda: _POLICY)
+    other = wave.post("/notes/keep", req | {"operation_id": "publish-cohort"}, status=201)["note"]
+    published_path = f"/iq/notes/{other['id']}"
+    published = wave.call("POST", published_path + "/publish", {"rev": other["rev"]})
+    with monkeypatch.context() as patch:
+        lookup = Mock(wraps=iq_chat_v2.comparison_access)
+        patch.setattr(iq_chat_v2, "comparison_access", lookup)
+        assert wave.call("GET", "/iq/notes") == {"notes": [published, edited, draft]}
+
+    with _host(wave) as db, db:
+        entitlements.revoke_entitlement(db, "iss-f", wave.owner.id)
+    denied = {"error": "not_found"}
+    assert wave.call("GET", "/iq/notes") == {"notes": [draft]}
+    for method, endpoint, payload in (
+        ("GET", path, None),
+        ("PATCH", path, {"rev": edited["rev"], "title": "Denied"}),
+        ("PATCH", path, {"rev": note["rev"]}),
+        (
+            "POST",
+            path + "/keep",
+            req | {"operation_id": "denied-stale-append", "expected_rev": note["rev"]},
+        ),
+        ("POST", path + "/publish", {"rev": edited["rev"]}),
+        ("POST", published_path + "/withdraw", {"rev": published["rev"]}),
+        (
+            "POST",
+            "/iq/notes",
+            {"supersedes_id": other["id"], "title": "Revise", "text": published["text"]},
+        ),
+    ):
+        assert wave.call(method, endpoint, payload, status=404) == denied
+    assert wave.post("/notes/keep", req, status=404) == denied
+    assert wave.rows("SELECT COUNT(*) FROM research_notes") == [(3,)]
+    assert wave.rows("SELECT COUNT(*) FROM note_entry_results") == [(2,)]
+    lookup.assert_called_once_with(wave.deps, wave.owner.id)
+
+
+def test_private_comparison_replay_survives_run_redelivery(compare_wave, monkeypatch):
+    wave = compare_wave
+    sid = wave.session()
+    with wave.deps.store.write() as db:
+        chat.raise_label(db, sid, now=wave.deps.clock())
+    for key in MEMBERS:
+        _grant(wave, key.removeprefix("id:"))
+    _, req = _direct(wave, sid)
+    receipt, saved = _kept(wave, req)
+    original = next(pin for pin in saved["sourcePins"] if pin["issuerKey"] == MEMBERS[0])
+    runs = iq_seed._SCENARIOS["30b-keep"]
+    monkeypatch.setitem(
+        iq_seed._SCENARIOS,
+        "30b-redelivered",
+        (replace(runs[0], published_at="2026-11-02T09:00:00Z"), *runs[1:]),
+    )
+    layout = Layout(wave.root)
+    iq_seed.publish(layout, "30b-redelivered")
+    run = next(run for run in iq._library(layout).runs if run.folder == original["folder"])
+    assert run.digest != original["digest"]
+    with wave.deps.store.write() as db:
+        db.execute("UPDATE typed_results SET result_version=2 WHERE id=?", (saved["resultId"],))
+    detail = wave.call("GET", f"/iq/sessions/{sid}/results/{saved['resultId']}")
+    assert detail["resultVersion"] == 2
+    assert wave.post("/notes/keep", req) == receipt | {"replayed": True}
+    _reject_keep(wave, req | {"operation_id": "stale-after-redelivery"})
+
+    with _host(wave) as db, db:
+        entitlements.revoke_entitlement(db, "iss-a", wave.owner.id)
+    assert wave.post("/notes/keep", req, status=404) == {"error": "not_found"}
+    _grant(wave, "iss-a")
+    wave.grants("ISS-A")
+    assert wave.post("/notes/keep", req, status=404) == {"error": "not_found"}
+    assert wave.rows("SELECT COUNT(*) FROM note_entry_results") == [(1,)]
+    assert wave.rows("SELECT COUNT(*) FROM note_operations") == [(1,)]
 
 
 def test_comparison_keep_refuses_desk_fields_and_preserves_verbatim_exclusions(compare_wave):

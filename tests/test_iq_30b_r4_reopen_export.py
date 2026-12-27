@@ -1,15 +1,17 @@
 """Frozen R4 refusal parity across kept notes, revisions, replays, and exports."""
 
 import json
+from decimal import Decimal
 
 import pytest
 from test_iq_10d_http_and_10c_return import _answer
 from test_iq_30a_cohort_compare import MEMBERS, UNAVAILABLE
+from test_iq_30a_k14_cohort_step import SKILLS
 from test_iq_30b_keep_compare import _direct, _kept, _record, _reject_keep
 from test_p4_01c_notes_evidence_routes import _POLICY
 
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import install, typed_results, workbench_schema
+from deploy_workflow.iq import chains, chains_plan, install, typed_results, workbench_schema
 from proof import iq_seed
 from react_frontend import iq_chat, routes_notes
 
@@ -171,6 +173,90 @@ def _archived_joint(wave, source, parents):
         "answer": "Review the cohort on the same basis.",
     }
     return _record(wave, source, payload, result_type=("comparison", "W-J"), members=members)
+
+
+@pytest.mark.parametrize(
+    ("cause", "status"), [(None, 400), ("revoke", 404), ("remove", 404), ("unavailable", 404)]
+)
+def test_failed_joint_step_cannot_be_kept_as_prose(compare_wave, cause, status):
+    wave = compare_wave
+    source = _answer(wave, body="Peer 3Y DM: 417.25. Desk rank: 1.")
+    mid = source["source_message_id"]
+    spec = chains_plan.ChainSpec(
+        SKILLS, MEMBERS[:3], "guided", Decimal(1), Decimal(100), include_cohort_step=True
+    )
+    now = wave.deps.clock()
+    with wave.deps.store.write() as db:
+        chain = chains.start_chain(
+            db,
+            session_id=source["source_session_id"],
+            owner_id=wave.owner.id,
+            plan=chains_plan.plan_chain(spec),
+            now=now,
+        ).chain
+        db.execute(
+            "UPDATE iq_chain_steps SET state='running', message_id=? WHERE chain_id=? AND idx=?",
+            (mid, chain.id, chain.steps[-1].idx),
+        )
+        settled = chains.on_step_finished(db, mid, "complete", now=now)
+        assert settled.steps[-1].cause == "invalid_parent_pins"
+    assert wave.rows("SELECT state FROM messages WHERE id=?", mid) == [("complete",)]
+    assert wave.rows("SELECT id FROM typed_results WHERE message_id=?", mid) == []
+    if cause is not None:
+        _denial(wave, cause, "B")
+    expected = NOT_FOUND if status == 404 else {"error": "invalid_request"}
+    refused = wave.post("/notes/keep", source | {"operation_id": "failed-joint"}, status=status)
+    assert refused == expected
+    if cause is None:
+        wrong_session = source | {
+            "source_session_id": wave.session(),
+            "operation_id": "foreign-joint-message",
+        }
+        assert wave.post("/notes/keep", wrong_session, status=404) == NOT_FOUND
+    assert wave.rows("SELECT COUNT(*) FROM note_entries") == [(0,)]
+    assert wave.call("GET", "/iq/notes") == {"notes": []}
+
+
+def test_withheld_prose_message_cannot_be_kept(compare_wave):
+    wave = compare_wave
+    source = _answer(wave, body="Withheld issuer commentary.")
+    with wave.deps.store.write() as db:
+        pins = [{"key": MEMBERS[3], "run": "", "digest": "", "label": "public"}]
+        db.execute(
+            "UPDATE messages SET pins=? WHERE id=?", (json.dumps(pins), source["source_message_id"])
+        )
+    wave.grants("ISS-D")
+    assert wave.post("/notes/keep", source | {"operation_id": "withheld-prose"}, status=404) == (
+        NOT_FOUND
+    )
+    assert wave.rows("SELECT COUNT(*) FROM note_entries") == [(0,)]
+    assert wave.call("GET", "/iq/notes") == {"notes": []}
+
+
+@pytest.mark.parametrize(
+    ("variant", "members", "cause"),
+    [
+        ("legacy", MEMBERS, "remove"),
+        ("legacy", MEMBERS, "unavailable"),
+        ("legacy", (), "unavailable"),
+        ("pending", MEMBERS, "remove"),
+        ("pending", MEMBERS, "unavailable"),
+    ],
+)
+def test_historical_comparison_detail_rechecks_live_admission(
+    compare_wave, variant, members, cause
+):
+    wave = compare_wave
+    source = {"source_session_id": wave.session()}
+    payload, step = (LEGACY, None) if variant == "legacy" else ({"state": "pending"}, "W-J")
+    rid = _record(wave, source, payload, result_type=("comparison", step), members=members)
+    path = f"/iq/sessions/{source['source_session_id']}/results/{rid}"
+    detail = wave.call("GET", path)
+    assert detail["variant"] == variant
+    assert detail["payload"] == detail["comparison"] == payload and detail["matrix"] is None
+    assert detail["sourcePins"] == [{"issuerKey": key} for key in members]
+    _denial(wave, cause)
+    assert wave.call("GET", path, status=404) == UNAVAILABLE
 
 
 def test_migrated_joint_message_keep_preserves_and_rechecks_prose(compare_wave):
