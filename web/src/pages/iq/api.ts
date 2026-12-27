@@ -81,6 +81,7 @@ export type SessionReply<Entry extends TranscriptEntry = MessageReply> = {
   memoryNotice?: MemoryNoticeReply;
   ideaId?: number | null;
   cosDefault?: boolean;
+  deskHistory?: boolean;
   retainedHistoryScope?: boolean;
   webLocked?: boolean;
   webLockReason?: string | null;

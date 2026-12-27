@@ -161,6 +161,14 @@ type PendingPrivate = UnsentTurn & {
 type InspectorChoice = { basis: InspectorTab | null; tab: InspectorTab | null; focus?: boolean };
 type PickedTopic = MenuTopic & { memberKeys?: readonly string[] };
 type ReadinessTopic = Omit<PickedTopic, "name">;
+const READINESS_DIMENSION_KEYS = [
+  "termsVersion",
+  "instrument",
+  "period",
+  "event",
+  "eventDate",
+] as const;
+type ReadinessDimensions = Pick<V2.ChainReq, (typeof READINESS_DIMENSION_KEYS)[number]>;
 type BoundEv = NonNullable<Awaited<ReturnType<typeof checkTopicEvidence>>>;
 type PlanContext = { skillsKey: string; rerunPrompt?: string };
 type BoundPlan = {
@@ -248,20 +256,18 @@ const READINESS_ORDER = ["use_run", "use_run_with_gap", "use_files", "draft_run"
 const NO_READINESS_ISSUERS = "Select an issuer or a group with members to check evidence.";
 const isAggregateTopic = (key: string) => /^(watchlist|sector|industry|market):/u.test(key);
 
-async function readinessTopics(
+function readinessTopics(
   topics: readonly ReadinessTopic[],
-  reload: boolean,
-): Promise<readonly ReadinessTopic[]> {
-  if (!reload && !topics.some(({ key }) => isAggregateTopic(key))) return topics;
-  const catalog = await V2.listTopics("");
+  catalog: V2.TopicsReply,
+): readonly ReadinessTopic[] {
   const groups = [...catalog.watchlists, ...catalog.sectors.items, ...catalog.industries.items];
   const byKey = new Map<string, ReadinessTopic>(
     [...topics, ...groups, ...catalog.issuers].map((topic) => [topic.key, topic]),
   );
   return topics.flatMap((picked) => {
     const topic = byKey.get(picked.key) ?? picked;
-    return topic.memberKeys?.length
-      ? topic.memberKeys.map((key) => byKey.get(key) ?? { key })
+    return Array.isArray(topic.memberKeys)
+      ? topic.memberKeys.map((key: string) => byKey.get(key) ?? { key })
       : [topic];
   });
 }
@@ -270,18 +276,22 @@ async function checkTopicEvidence(
   sessionId: string,
   topics: readonly ReadinessTopic[],
   privateSession: boolean,
-  termsVersion: string | undefined,
+  dimensions: ReadinessDimensions,
   canProceed: () => boolean,
+  loadCatalog: (refresh: boolean) => Promise<V2.TopicsReply>,
   reload = false,
 ) {
-  const members = await readinessTopics(topics, reload);
+  const refresh = reload || topics.some(({ key }) => isAggregateTopic(key));
+  const needsAlias = !privateSession && topics.some(({ publicKey }) => publicKey === undefined);
+  const members =
+    refresh || needsAlias ? readinessTopics(topics, await loadCatalog(refresh)) : topics;
   if (!canProceed() || !members.length || members.some(({ key }) => isAggregateTopic(key)))
     return null;
   const unique = [...new Map(members.map((member) => [member.key, member])).values()];
   const checked = await Promise.all(
     unique.map(async ({ key, publicKey }) => {
       const issuerKey = privateSession ? key : (publicKey ?? key);
-      const reply = await V2.checkEvidence(sessionId, { issuerKey, termsVersion });
+      const reply = await V2.checkEvidence(sessionId, { issuerKey, ...dimensions });
       return { key, reply };
     }),
   );
@@ -298,7 +308,7 @@ async function checkTopicEvidence(
   return {
     sessionId,
     topicsKey: selectionKey(topics.map(({ key }) => key)),
-    termsVersion,
+    dimensions,
     reply,
     receipts:
       unique.length === 1 && !topics.some(({ key }) => isAggregateTopic(key))
@@ -334,6 +344,12 @@ function sessionFromCreated(created: CreatedSession): SessionReply {
     budget: EMPTY_BUDGET,
     adminReads: [],
   };
+}
+
+function sessionHasDeskHistory(session: SessionReply | null): boolean {
+  return (
+    session?.deskHistory ?? session?.messages.some((message) => !isRefusedTurn(message)) ?? false
+  );
 }
 
 function initialQuestion() {
@@ -675,12 +691,14 @@ export function IqChat({
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   const epochRef = useRef(0);
   const topicVerRef = useRef(0);
+  const readinessCatalog = useRef<V2.TopicsReply | undefined>(undefined);
   const inflightRef = useRef<"send" | "wf" | null>(null);
   useEffect(() => {
     return () => {
       epochRef.current += 1;
       inflightRef.current = null;
       topicVerRef.current += 1;
+      readinessCatalog.current = undefined;
       ensured.current = null;
       forkBusy.current = false;
     };
@@ -688,6 +706,11 @@ export function IqChat({
   const [prevSessionId, setPrevSessionId] = useState(sessionId);
   const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
   const [boundNoteDirty, setBoundNoteDirty] = useState(false);
+  const boundNoteDirtyRef = useRef(false);
+  const handleBoundNoteDirtyChange = useCallback((dirty: boolean) => {
+    boundNoteDirtyRef.current = dirty;
+    setBoundNoteDirty(dirty);
+  }, []);
   const routeQuery = new URLSearchParams(search ?? window.location.search);
   const resumeDraft = Boolean(
     workspace && sessionId && routeQuery.get("mode") === "ask" && routeQuery.has("noteId"),
@@ -983,6 +1006,7 @@ export function IqChat({
     (session?.messages.some((message) => !isRefusedTurn(message) && message.retainedHistoryScope) ??
       false);
   const retainedScope = keepHistory || persistedRetainedScope;
+  const hasDeskHistory = sessionHasDeskHistory(session);
   const cosEnabled = cosChoice ?? (!retainedScope && (session?.cosDefault ?? true));
   const deskActionsBlocked = !cosEnabled || historyChoice;
   const deskActionsBlockedRef = useRef(deskActionsBlocked);
@@ -1391,22 +1415,20 @@ export function IqChat({
     setCosChoice(enabled);
     if (enabled && !persistedRetainedScope) setKeepHistory(false);
     setSourceRefusal(null);
-    setHistoryChoice(
-      !enabled &&
-        !retainedScope &&
-        (session?.messages.some((message) => !isRefusedTurn(message)) ?? false),
-    );
+    setHistoryChoice(!enabled && !retainedScope && hasDeskHistory);
   }
 
   async function startCleanChat() {
     if (inflightRef.current || sendBlocked || queueBusy) return;
-    if (boundNoteDirty) {
+    function blockDirtyNote(renderedDirty = false) {
+      if (!boundNoteDirtyRef.current && !renderedDirty) return false;
       setNotice({
         kind: "message",
         text: "Save or discard your note edits before starting a clean chat.",
       });
-      return;
+      return true;
     }
+    if (blockDirtyNote(boundNoteDirty)) return;
     const token = epochRef.current;
     inflightRef.current = "send";
     setSending(true);
@@ -1414,6 +1436,7 @@ export function IqChat({
     try {
       const created = await createSession();
       if (epochRef.current !== token) return;
+      if (blockDirtyNote()) return;
       ensured.current = null;
       setCosChoice(false);
       setWebChoice(false);
@@ -1480,6 +1503,7 @@ export function IqChat({
     sent: SentMessage,
     opts: {
       clearComposer: boolean;
+      cosEnabled: boolean;
       createdLabel?: SessionReply["label"];
       forcePrivate?: boolean;
       navigateToCreated?: boolean;
@@ -1507,6 +1531,7 @@ export function IqChat({
         ...same,
         id: nextId,
         label,
+        deskHistory: opts.cosEnabled || sessionHasDeskHistory(same),
         retainedHistoryScope: same?.retainedHistoryScope || sent.retainedHistoryScope,
         state: found ? found.state : "open",
         rev: same ? Math.max(same.rev, sent.rev) : sent.rev,
@@ -1575,6 +1600,7 @@ export function IqChat({
       else
         applySentTurn(nextId, text, sent, {
           clearComposer,
+          cosEnabled,
           createdLabel: created?.label,
           navigateToCreated: created !== null,
         });
@@ -1666,6 +1692,7 @@ export function IqChat({
       else
         applySentTurn(current.sessionId, current.text, sent, {
           clearComposer: current.clearComposer,
+          cosEnabled: current.search.cosEnabled,
           ...(!isWarn ? { forcePrivate: true } : {}),
           navigateToCreated: !isWarn && current.created,
         });
@@ -1717,6 +1744,12 @@ export function IqChat({
       epochRef.current === tok &&
       !deskActionsBlockedRef.current &&
       wfVerRef.current.files === filesVer;
+    const loadCatalog = async (refresh: boolean) => {
+      if (!refresh && readinessCatalog.current) return readinessCatalog.current;
+      const catalog = await V2.listTopics("");
+      if (epochRef.current === tok) readinessCatalog.current = catalog;
+      return catalog;
+    };
     const selVer = topicVerRef.current;
     const selTopics = pickedTopicsRef.current;
     const selSkills = pickedSkills;
@@ -1813,8 +1846,9 @@ export function IqChat({
           sid,
           selTopics,
           session?.label === "private",
-          termsVersion,
+          { termsVersion },
           canProceed,
+          loadCatalog,
         );
         if (!canProceed()) return;
         if (topicVerRef.current === selVer)
@@ -1852,34 +1886,49 @@ export function IqChat({
         const topics = prior?.topics ?? [...new Set(tp.filter(Boolean))];
         const skills = [...new Set(st ? st.map((s) => s.skillId) : selSkills.map((s) => s.id))];
         const planTopicsKey = selectionKey(topics);
-        const targetTermsVersion =
-          a.kind === "rerun" && skills.includes("covenants")
-            ? wf.termsVersion.trim() ||
-              prior?.termsVersion ||
-              chainPrompt(cache, sid, a.chain.id, undefined, "terms-version")
-            : termsVersion;
+        const rerunning = a.kind === "rerun";
+        const covenantRerun = rerunning && skills.includes("covenants");
+        let targetTermsVersion = rerunning ? prior?.termsVersion : termsVersion;
+        if (covenantRerun)
+          targetTermsVersion =
+            wf.termsVersion.trim() ||
+            targetTermsVersion ||
+            chainPrompt(cache, sid, a.chain.id, undefined, "terms-version");
+        const { instrument, period, event, eventDate } = prior ?? {};
+        const dimensions = {
+          termsVersion: targetTermsVersion,
+          instrument,
+          period,
+          event,
+          eventDate,
+        };
+        const evidence = wf.ev;
         let evForTopic =
-          wf.ev?.sessionId === sid &&
-          wf.ev.topicsKey === planTopicsKey &&
-          wf.ev.termsVersion === targetTermsVersion
-            ? wf.ev
+          evidence?.sessionId === sid &&
+          evidence.topicsKey === planTopicsKey &&
+          READINESS_DIMENSION_KEYS.every((key) => evidence.dimensions[key] === dimensions[key])
+            ? evidence
             : null;
-        if (a.kind === "rerun" && !evForTopic) {
+        if (rerunning && (!covenantRerun || !evForTopic)) {
           const needsEvidence =
-            skills.includes("covenants") ||
+            covenantRerun ||
+            READINESS_DIMENSION_KEYS.some((key) => dimensions[key] !== undefined) ||
             prior?.readinessReceiptId ||
             prior?.readinessReceiptIds ||
             (await V2.listSkills({})).skills.some(
               (skill) => skill.requiresEvidenceCheck && skills.includes(skill.id),
             );
           if (!canProceed()) return;
-          if (needsEvidence) {
+          if (!needsEvidence) {
+            evForTopic = null;
+          } else if (!evForTopic) {
             evForTopic = await checkTopicEvidence(
               sid,
               topics.map((key) => ({ key })),
               session?.label === "private",
-              targetTermsVersion,
+              dimensions,
               canProceed,
+              loadCatalog,
               true,
             );
             if (!canProceed()) return;
@@ -1899,7 +1948,7 @@ export function IqChat({
                 skills,
                 topics,
                 mode: src?.mode ?? wf.mode,
-                termsVersion: targetTermsVersion,
+                ...dimensions,
                 readinessReceiptId: receipts?.readinessReceiptId,
                 readinessReceiptIds: receipts?.readinessReceiptIds,
                 evidenceOutcome:
@@ -2592,6 +2641,25 @@ export function IqChat({
   const composerDisabled = locked || sending;
   const attachBlocked = (!session && wf.busy) || sessionPending;
   const queue = session?.queued;
+  const resumeBlocked = deskActionsBlocked && queue?.paused;
+  const queuePausedNotice = resumeBlocked && (
+    <div className="flex flex-wrap items-center gap-2">
+      <p role="status" className="text-small text-text-small-strong">
+        Queue paused. Turn Credit OS on to resume.
+      </p>
+      <Button size="sm" color="secondary" isDisabled>
+        Resume queue
+      </Button>
+    </div>
+  );
+  const queueProps = queue
+    ? {
+        queue: resumeBlocked ? { ...queue, paused: false } : queue,
+        disabled: queueBusy || sendBlocked,
+        onCancel,
+        onResume,
+      }
+    : undefined;
   const canQueue = session?.capabilities?.queue && !customSearch;
   const needsPicker = selection?.outcome === "needsIndependentSelection";
   const dock = (
@@ -2752,6 +2820,7 @@ export function IqChat({
                   Retained desk history in scope — not a clean chat
                 </p>
               )}
+              {!workspace && queuePausedNotice}
               {!cosEnabled && historyChoice && (
                 <div className="grid gap-2 rounded-lg bg-surface-subtle p-2 text-small">
                   <p role="status">{CLEAN_MODE_CHOICE}</p>
@@ -2804,7 +2873,10 @@ export function IqChat({
                         color="secondary"
                         isDisabled={composerDisabled}
                         onPress={() => {
-                          updatePickedTopics(() => [{ key: issuerKey, name }]);
+                          const publicKey = readinessCatalog.current?.issuers.find(
+                            ({ key }) => key === issuerKey,
+                          )?.publicKey;
+                          updatePickedTopics(() => [{ key: issuerKey, name, publicKey }]);
                           focusQuestion();
                         }}
                       >
@@ -2827,16 +2899,7 @@ export function IqChat({
           }}
           attachment={attachment ? attachProps : undefined}
           onQueue={canQueue && !sendBlocked && !selectionPending ? queueMessage : undefined}
-          queueTray={
-            !workspace && queue
-              ? {
-                  queue,
-                  disabled: queueBusy || sendBlocked || deskActionsBlocked,
-                  onCancel,
-                  onResume,
-                }
-              : undefined
-          }
+          queueTray={workspace ? undefined : queueProps}
         />
         <CommandMenus
           listId={menuListId}
@@ -3032,13 +3095,11 @@ export function IqChat({
           workflow={
             <>
               {workspace && running && <p role="status">IQ is working on this question.</p>}
-              {workspace && queue && (
-                <QueueTray
-                  queue={queue}
-                  disabled={queueBusy || sendBlocked || deskActionsBlocked}
-                  onCancel={onCancel}
-                  onResume={onResume}
-                />
+              {workspace && queueProps && (
+                <>
+                  {queuePausedNotice}
+                  <QueueTray {...queueProps} />
+                </>
               )}
               {((ready && pickedSkills.some(({ id }) => id === "covenants")) ||
                 chains.some(
@@ -3207,7 +3268,7 @@ export function IqChat({
                         onBoundNoteCreated={openBoundNote}
                         onBackToSession={workspace ? backToSession : undefined}
                         onNoteUpdated={setUpdatedNote}
-                        onDirtyChange={setBoundNoteDirty}
+                        onDirtyChange={handleBoundNoteDirtyChange}
                         issuerId={note?.issuer_id ?? undefined}
                         claims={note?.claims}
                         mnpiBlocked={(note?.mnpiBlocked ?? false) || publicNoteWebLocked}

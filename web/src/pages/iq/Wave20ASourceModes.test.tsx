@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { SessionReply } from "./api";
 import { IqChat } from "./IqChat";
@@ -65,6 +65,55 @@ it("EX-20A-FE-01 starts an empty chat with Credit OS off and the draft unsent", 
   expect(screen.queryByText(deskHistory.body)).toBeNull();
   expect(sends()).toEqual([]);
   expect(posts(`${sessions}/${cleanId}/messages`)).toEqual([]);
+});
+
+it("sends in clean mode after reopening a session with no desk history", async () => {
+  const messages = [
+    H.makeMessage({ id: 1, role: "analyst", body: "A clean question" }),
+    H.makeMessage({ id: 2, seq: 2, body: "A clean answer" }),
+  ];
+  open({ deskHistory: false, messages }, (path) =>
+    path === `${base}/messages` ? accepted() : undefined,
+  );
+  await click("Credit OS");
+  expect(screen.queryByRole("button", { name: "Start clean" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  H.sendChatPrompt(prompt);
+  expect(sends()).toEqual([{ rev: 1, text: prompt, cosEnabled: false }]);
+});
+
+it("offers the history choice after a desk send in a previously clean session", async () => {
+  open({ deskHistory: false }, (path) => (path === `${base}/messages` ? accepted() : undefined));
+  fireEvent.change(await question(), { target: { value: prompt } });
+  await click("Send");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Credit OS" })).toBeEnabled());
+  await click("Credit OS");
+  expect(await screen.findByRole("button", { name: "Start clean" })).toBeVisible();
+});
+
+it("allows cancelling a queued follow-up with Credit OS off", async () => {
+  const queuePath = `${base}/queue`;
+  const item = {
+    id: 31,
+    body: "Check maturities next",
+    position: 1,
+    topicIds: [],
+    acceptPrivate: false,
+    createdAt: "2026-12-27T02:00:00Z",
+  };
+  const empty = { items: [], paused: true, pauseCause: "stopped" };
+  open({ queued: { ...empty, items: [item] } }, (path) =>
+    path === `${queuePath}/31` ? H.jsonReply(empty) : undefined,
+  );
+  await click("Credit OS");
+  expect(screen.getByRole("button", { name: "Cancel follow-up 1" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Resume queue" })).toBeDisabled();
+  await click("Cancel follow-up 1");
+  expect(fetch).toHaveBeenCalledWith(
+    `${queuePath}/31`,
+    expect.objectContaining({ method: "DELETE" }),
+  );
+  expect(posts(`${queuePath}/resume`)).toEqual([]);
 });
 
 it.each([false, true])(
@@ -445,6 +494,31 @@ it("keeps unsaved bound note text when Start clean is requested from Ask", async
   expect(draft).toHaveValue("Unsaved edits");
 });
 
+it("keeps bound note edits made while Start clean waits for session creation", async () => {
+  vi.stubGlobal("matchMedia", undefined);
+  const pending = H.makeDeferred();
+  const { navigate } = open({ ideaId: 17, messages: [deskHistory] }, (path, init) => {
+    if (path === notePath) return H.jsonReply(draftNote);
+    if (path === sessions && init?.method === "POST") return pending.promise;
+  });
+  await question();
+  selectTab("Note");
+  const draft = await screen.findByRole("textbox", { name: "Note text" });
+  await click("Show Ask beside note");
+  await click("Credit OS");
+  await click("Start clean");
+  expect(posts(sessions)).toHaveLength(1);
+  fireEvent.change(draft, { target: { value: "Typed while creating the chat" } });
+  await act(async () => {
+    pending.resolve(Response.json({ id: cleanId, rev: 1, label: "public" }, { status: 201 }));
+    await pending.promise;
+  });
+  expect(navigate).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent(/save or discard.*note edits/i);
+  expect(draft).toBeVisible();
+  expect(draft).toHaveValue("Typed while creating the chat");
+});
+
 it("preserves the direct Note tab and draft when the first send drops the query string", async () => {
   vi.stubGlobal("matchMedia", undefined);
   H.mockFetch((input) => {
@@ -515,6 +589,87 @@ it.each([false, true])(
       ]);
   },
 );
+
+it("checks the public alias when an issuer was picked from an ambiguity refusal", async () => {
+  open({}, (path, init) => {
+    if (path === `${base}/messages`)
+      return H.jsonReply(
+        { error: "ambiguous_issuer", candidates: [{ issuerKey: alias.key, name: alias.name }] },
+        409,
+      );
+    if (path === check) {
+      const { issuerKey } = H.parseRequestBody(init) as { issuerKey: string };
+      return evidence(init, issuerKey === alias.publicKey ? "use_run" : "draft_run");
+    }
+    return catalog(path);
+  });
+  await question();
+  H.sendChatPrompt(prompt);
+  await click(alias.name);
+  await pickOption("/", "Covenants");
+  await terms("DOC-P1");
+  await click("Check evidence");
+  expect(await screen.findByRole("region", { name: "Evidence check" })).toHaveTextContent(
+    "use_run",
+  );
+  expect(posts(check)).toEqual([{ issuerKey: "name:Shared Public", termsVersion: "DOC-P1" }]);
+});
+
+it.each([true, false])(
+  "checks an empty sector with an issuer selected (%s)",
+  async (withIssuer) => {
+    const sector = { key: "sector:Empty", name: "Empty sector", memberKeys: [] };
+    open({}, (path, init) => {
+      if (path.startsWith("/connected/iq/topics"))
+        return H.jsonReply({ ...listed, sectors: { ...group, items: [sector] } });
+      if (path === check) return evidence(init);
+      if (path === planPath) return H.jsonReply(plan);
+      return catalog(path);
+    });
+    await pickOption("/", "Covenants");
+    if (withIssuer) await pickOption("@", "Alder Foods");
+    await pickOption("@", sector.name);
+    await terms("DOC-P1");
+    await click("Check evidence");
+    if (!withIssuer) {
+      expect(await screen.findByRole("alert")).toHaveTextContent(/select an issuer or a group/i);
+      expect(posts(check)).toEqual([]);
+      return;
+    }
+    expect(await screen.findByRole("region", { name: "Evidence check" })).toHaveTextContent(
+      "use_run",
+    );
+    expect(posts(check)).toEqual([{ issuerKey: "id:a", termsVersion: "DOC-P1" }]);
+    await click("Plan workflow");
+    expect(posts(planPath)).toEqual([
+      {
+        skills: ["covenants"],
+        topics: ["id:a", "sector:Empty"],
+        mode: "auto",
+        termsVersion: "DOC-P1",
+        readinessReceiptIds: { "id:a": "receipt-id:a-DOC-P1" },
+      },
+    ]);
+  },
+);
+
+it("plans a stale setup chain without the composer's covenant terms", async () => {
+  const step = { ...drifted.steps[0], skillId: "set-up-issuer" };
+  open({}, (path) => {
+    if (path === chainsPath) return H.jsonReply({ chains: [{ ...drifted, steps: [step] }] });
+    if (path === planPath) return H.jsonReply({ ...plan, steps: [step] });
+    return catalog(path);
+  });
+  await pickOption("/", "Covenants");
+  await pickOption("@", "Alder Foods");
+  await terms("DOC-P1");
+  await click("Re-run");
+  await screen.findByRole("region", { name: "Workflow plan" });
+  expect(posts(planPath)).toEqual([
+    { skills: ["set-up-issuer"], topics: ["id:a"], mode: "auto", evidenceOutcome: "use_run" },
+  ]);
+  expect(posts(check)).toEqual([]);
+});
 
 it("checks evidence again before planning a reloaded covenant chain with the requested terms", async () => {
   open({}, (path, init) => {
