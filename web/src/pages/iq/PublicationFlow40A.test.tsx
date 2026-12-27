@@ -110,6 +110,7 @@ const flags: WorkspaceFlagsReply = {
 afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.removeItem(STORAGE_KEY);
+  sessionStorage.removeItem("credit-os:note-publish:12");
 });
 
 function delivered(
@@ -556,7 +557,11 @@ it.each(["publication_recorded_delivery_pending", "published"] as const)(
     expect(await screen.findByRole("alert")).toHaveTextContent("The research note action failed.");
     unmount();
     edit(await notesApi.get(24));
-    expect(screen.getByText("Publication recorded — receipt pending")).toBeVisible();
+    const recoveryStatus =
+      status === "published"
+        ? "Published — confirm receipt"
+        : "Publication recorded — receipt pending";
+    expect(screen.getByText(recoveryStatus)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
     click("Complete receipt");
     expect(await screen.findByText("Published edition")).toBeVisible();
@@ -572,6 +577,98 @@ it.each(["publication_recorded_delivery_pending", "published"] as const)(
     expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
   },
 );
+
+it("finishes recovery from a redacted delivery-withheld reply", async () => {
+  const operation = { ...savedOperation, noteId: 12 };
+  const edition: Note = {
+    ...delivered({ ...draft, id: 12 }, operation.operationId),
+    publicationStatus: "publication_recorded_delivery_pending",
+    pendingOperationId: operation.operationId,
+    publicationReceipt: null,
+  };
+  const onNoteUpdated = vi.fn();
+  expect(savePendingPublish(operation)).toBe(true);
+  mockFetch((input) => {
+    expect(urlOf(input)).toBe(NOTES + "/12/publish");
+    return jsonReply({
+      id: 12,
+      status: "published",
+      publicationStatus: "publication_recorded_delivery_withheld",
+      replayed: true,
+    });
+  });
+  render(
+    <NoteEditorMode
+      note={edition}
+      noteWritesEnabled
+      publishPreviewEnabled
+      onNoteUpdated={onNoteUpdated}
+    />,
+  );
+
+  click("Complete receipt");
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(
+    "Publication recorded — delivery withheld due to changed access rights.",
+  );
+  expect(alert).not.toHaveTextContent("Try again");
+  expect(sessionStorage.getItem("credit-os:note-publish:12")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Complete receipt" })).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("Publication recorded — delivery withheld");
+  expect(onNoteUpdated).toHaveBeenCalledExactlyOnceWith({
+    ...edition,
+    status: "published",
+    publicationStatus: "publication_recorded_delivery_withheld",
+    pendingOperationId: null,
+    publicationReceipt: null,
+  });
+});
+
+it.each([
+  [409, "preview_conflict"],
+  [422, "owner_decisions_pending"],
+  [422, "audience_not_in_grant"],
+  [422, "unresolved_recipient"],
+  [422, "mnpi_breach"],
+  [422, "unsupported_operation"],
+  [422, "unverified_snapshot"],
+] as const)("unlocks a draft and refreshes preview after %s %s", async (status, code) => {
+  expect(savePendingPublish(savedOperation)).toBe(true);
+  const held = code === "owner_decisions_pending";
+  const requests: string[] = [];
+  mockFetch((input) => {
+    const path = urlOf(input);
+    requests.push(path);
+    if (path === PUBLISH) return jsonReply({ error: code }, status);
+    expect(path).toBe(FULL_PREVIEW);
+    return jsonReply(
+      held
+        ? { ...proof, authorityState: "held", eligible: false }
+        : { ...proof, previewDigest: NEXT_DIGEST },
+    );
+  });
+  edit();
+  expect(screen.getByRole("textbox", { name: "Note text" })).toHaveAttribute("readonly");
+  expect(screen.queryByRole("form", { name: "Pre-publish checks" })).toBeNull();
+
+  click("Complete receipt");
+
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Complete receipt" })).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Note text" })).not.toHaveAttribute("readonly");
+  expect(screen.getByRole("form", { name: "Pre-publish checks" })).toBeVisible();
+  await waitFor(() => {
+    expect(requests).toEqual([PUBLISH, FULL_PREVIEW]);
+  });
+  if (held) {
+    expect(await screen.findByText("Publication is on hold", { exact: false })).toBeVisible();
+    expect(publish()).toBeDisabled();
+  } else {
+    await waitFor(() => expect(publish()).toBeEnabled());
+  }
+});
 
 it("clears a refused confirmation and refreshes the now-held draft", async () => {
   let refused = false;
@@ -596,8 +693,11 @@ it("clears a refused confirmation and refreshes the now-held draft", async () =>
 
 it.each([
   [422, "resolver_unavailable"],
+  [422, "provenance_mismatch"],
+  [422, "unverified_snapshot"],
   [409, "iq_unavailable"],
   [503, "notes_unavailable"],
+  [500, "preview_conflict"],
   [null, "network_error"],
 ] as const)("can complete a receipt after a retryable %s %s error", async (status, code) => {
   const operation = savedOperation;

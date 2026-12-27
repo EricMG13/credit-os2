@@ -103,6 +103,7 @@ const EDITION_LABELS = {
   withdrawn: "Withdrawn edition",
 };
 const NOTE_UNAVAILABLE = "This note is unavailable.";
+const DELIVERY_WITHHELD = "Publication recorded — delivery withheld due to changed access rights.";
 const PUBLISH_REFUSALS = {
   provenance_mismatch:
     "The server found a cited or derived claim that disagrees with its evidence.",
@@ -114,12 +115,33 @@ const PUBLISH_REFUSALS = {
 };
 type PublishRefusal = keyof typeof PUBLISH_REFUSALS | "owner_decisions_pending";
 
-function isTerminalReceiptFailure(error: RequestError) {
-  return (
+const PRE_COMMIT_REFUSALS = new Set([
+  "owner_decisions_pending",
+  "audience_not_in_grant",
+  "unresolved_recipient",
+  "mnpi_breach",
+  "unsupported_operation",
+  "unverified_snapshot",
+]);
+
+function receiptFailureKind(error: unknown, editionStatus: Note["status"]) {
+  if (!(error instanceof RequestError)) return "retry";
+  // A linked Snapshot can become unverified after an edition has already committed.
+  if (
+    (editionStatus === "draft" || editionStatus === "in_review") &&
+    ((error.status === 409 && error.message === "preview_conflict") ||
+      (error.status === 422 && PRE_COMMIT_REFUSALS.has(error.message)))
+  ) {
+    return "refresh";
+  }
+  if (
     (error.status === 404 && error.message === "not_found") ||
     (error.status === 409 &&
       (error.message === "revision_conflict" || error.message === "operation_conflict"))
-  );
+  ) {
+    return "reopen";
+  }
+  return "retry";
 }
 
 function publishRefusal(error: unknown, live: boolean): PublishRefusal | null {
@@ -347,22 +369,24 @@ function EditionPublication({
   onReplay?: () => void;
 }) {
   const { publicationReceipt: receipt, publicationStatus: status, pendingOperationId } = edition;
-  const recorded =
-    status === "publication_recorded_delivery_pending" || edition.status === "published";
   const withheld = status === "publication_recorded_delivery_withheld";
+  const recoveryMessage =
+    status === "published"
+      ? "Published — confirm receipt"
+      : status === "publication_recorded_delivery_pending"
+        ? "Publication recorded — receipt pending"
+        : "Publication confirmation interrupted";
   return (
     <section
       aria-label="Edition publication"
       className="grid min-w-0 gap-2 rounded-lg border border-border-hairline bg-surface-card p-3 text-small text-text-primary"
     >
       {withheld ? (
-        <p role="status">Publication recorded — delivery withheld due to changed access rights.</p>
+        <p role="status">{DELIVERY_WITHHELD}</p>
       ) : onReplay || status === "publication_recorded_delivery_pending" ? (
         <>
           <p role="status" className="font-medium">
-            {recorded
-              ? "Publication recorded — receipt pending"
-              : "Publication confirmation interrupted"}
+            {recoveryMessage}
           </p>
           {onReplay ? (
             <Button
@@ -576,10 +600,13 @@ function NoteEdition({
       }
       if (!current) return;
       if (action === "receipt") {
+        const kind = receiptFailureKind(failure, edition.status);
         setError(
-          failure instanceof RequestError && isTerminalReceiptFailure(failure)
-            ? "The publication receipt could not be completed. Reopen the note to check its current edition."
-            : "Could not complete the publication receipt. Try again.",
+          kind === "refresh"
+            ? "Publication was refused. Review the refreshed pre-publish checks."
+            : kind === "reopen"
+              ? "The publication receipt could not be completed. Reopen the note to check its current edition."
+              : "Could not complete the publication receipt. Try again.",
         );
         return;
       }
@@ -698,6 +725,20 @@ function NoteEdition({
       const published = await notesApi.publish(input.noteId, input.expectedRev, input);
       if (generation !== revocationGeneration.current) return;
       const status = published.publicationStatus;
+      if (status === "publication_recorded_delivery_withheld" && published.id === edition.id) {
+        clearOperation(input);
+        const updated: Note = {
+          ...edition,
+          status: "published",
+          publicationStatus: status,
+          pendingOperationId: null,
+          publicationReceipt: null,
+        };
+        setEdition(updated);
+        onNoteUpdated?.(updated);
+        setError(DELIVERY_WITHHELD);
+        return;
+      }
       const receiptPending = status === "publication_recorded_delivery_pending";
       const confirmedOperation = receiptPending
         ? published.pendingOperationId
@@ -706,9 +747,7 @@ function NoteEdition({
         !confirmsEdition(published, "published", edition.mnpi_label) ||
         published.id !== input.noteId ||
         published.rev <= input.expectedRev ||
-        (!receiptPending &&
-          status !== "published" &&
-          status !== "publication_recorded_delivery_withheld") ||
+        (!receiptPending && status !== "published") ||
         confirmedOperation !== input.operationId
       ) {
         throw new Error("The service did not confirm the expected publication.");
@@ -723,10 +762,9 @@ function NoteEdition({
     } catch (failure) {
       if (
         generation === revocationGeneration.current &&
-        failure instanceof RequestError &&
         (isRecovery
-          ? isTerminalReceiptFailure(failure)
-          : [403, 404, 409, 422].includes(failure.status))
+          ? receiptFailureKind(failure, edition.status) !== "retry"
+          : failure instanceof RequestError && [403, 404, 409, 422].includes(failure.status))
       ) {
         clearOperation(input);
       }
