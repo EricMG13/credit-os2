@@ -9,7 +9,7 @@ import re
 import sqlite3
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from concurrent.futures import Future
 from contextlib import closing
 from dataclasses import dataclass, replace
@@ -73,6 +73,7 @@ from deploy_workflow.iq.spend import (
 )
 from deploy_workflow.storage_core.external_authority import (
     AUTHORITY_ENV,
+    Authority,
     AuthorityUnavailableError,
     issuer_grant_key,
     read_authority,
@@ -574,14 +575,14 @@ def _session_reply(
         payload["retainedHistoryScope"] = True
     if view.pending_results:
         payload["pendingResults"] = view.pending_results
-    if owner or view.withheld_result_ids:
+    if owner or view.has_withholding:
         payload["title"] = event_serializer.redact_title_if_withheld(
             db,
             s.id,
             workbench_schema.get_title(db, s.id),
-            has_withheld_results=bool(view.withheld_result_ids),
+            has_withheld_results=view.has_withholding,
         )
-        if (view.by_message_id or view.pending_results) and (
+        if (view.by_message_id or view.pending_results or view.has_withholding) and (
             source := event_serializer.title_source(db, s.id)
         ) is not None:
             payload["titleSource"] = source
@@ -728,7 +729,7 @@ def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
 
 
 def _session_list_item(
-    db: sqlite3.Connection, row: sqlite3.Row, entitled: frozenset[str] | None
+    db: sqlite3.Connection, row: sqlite3.Row, entitled: Container[str] | None
 ) -> dict[str, object]:
     sid = row["id"]
     view = event_serializer.session_entitlement_view(
@@ -738,7 +739,7 @@ def _session_list_item(
         db,
         sid,
         workbench_schema.get_title(db, sid),
-        has_withheld_results=bool(view.withheld_result_ids),
+        has_withheld_results=view.has_withholding,
     )
     body: str | None = row["preview"]
     if row["preview_id"] in view.withheld_message_ids:
@@ -969,14 +970,20 @@ def _is_issuer_key(tid: str, groups: Mapping[str, inputs.Issuer]) -> bool:
 
 
 def _strict_context(
-    tools: ToolDeps, acct_id: int, runs: Any, tids: Sequence[str]
+    tools: ToolDeps,
+    acct_id: int,
+    runs: Any,
+    tids: Sequence[str],
+    *,
+    authority: Authority | None = None,
 ) -> tuple[dict[str, inputs.Issuer], list[dict[str, Any]]]:
+    auth = authority or _read_issuer_authority(tools)
     try:
-        auth = read_authority(outside=iq_tools.authority_outside(tools))
         groups = iq_topics.entitled_issuers(runs, acct_id, auth)
         has_watchlist = any(tid.startswith("watchlist:") for tid in tids)
         lists = iq_tools.neutral_lists(tools, acct_id, runs) if has_watchlist else []
-    except AuthorityUnavailableError:
+    except AuthorityUnavailableError as error:
+        _LOG.warning("IQ issuer authority unavailable (%s).", type(error).__name__)
         raise _error("library_unavailable") from None
     return groups, lists
 
@@ -984,7 +991,9 @@ def _strict_context(
 def _resolve_strict_topics(
     tools: ToolDeps, acct: Account, sr: Path | None, runs: Any, tids: Sequence[str]
 ) -> tuple[tuple[str, ...], tuple[chat.Pin, ...], bool]:
-    groups, lists = _strict_context(tools, acct.id, runs, tids)
+    authority = _read_issuer_authority(tools)
+    groups, lists = _strict_context(tools, acct.id, runs, tids, authority=authority)
+    revoked = authority.revoked_issuers(acct.id)
     latest, bf = inputs.latest_runs(runs), {r.folder: r for r in runs}
     labels: dict[str, topic_keys.Label] = {
         r.key: r.label for r in iq_topics.resolve_names(tuple(groups), groups)
@@ -1005,7 +1014,7 @@ def _resolve_strict_topics(
         elif _is_issuer_key(tid, groups):
             provenance[tid] = ("issuer", tid, None)
             picks.append(topic_keys.Pick("issuer", tid, labels[tid]))
-        elif tid.startswith("name:"):
+        elif tid.startswith("name:") and issuer_grant_key(tid) not in revoked:
             _unlinked_name_pick(tid, sr, inputs.issuers(runs), unlinked_box)
             unlinked_picks.append(tid)
         else:
@@ -1166,29 +1175,51 @@ def _mentions_revoked_issuer(deps: Deps, keys: set[str], text: str) -> bool:
 def _revoked_issuers(deps: Deps, owner_id: int) -> set[str]:
     if AUTHORITY_ENV not in os.environ:
         return set()
+    return _read_issuer_authority(deps.tools).revoked_issuers(owner_id)
+
+
+def _read_issuer_authority(tools: ToolDeps) -> Authority:
     try:
-        auth = read_authority(outside=iq_tools.authority_outside(deps.tools))
-    except AuthorityUnavailableError:
+        return read_authority(outside=iq_tools.authority_outside(tools))
+    except AuthorityUnavailableError as error:
+        _LOG.warning("IQ issuer authority unavailable (%s).", type(error).__name__)
         raise _error("library_unavailable") from None
-    return auth.revoked_issuers(owner_id)
 
 
-def _entitled_issuers(deps: Deps, actor_id: int) -> frozenset[str] | None:
+@dataclass(frozen=True)
+class _IssuerEntitlements:
+    library: frozenset[str]
+    entitled: frozenset[str]
+    revoked: frozenset[str]
+
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, str):
+            return False
+        normalized = issuer_grant_key(key)
+        return normalized not in self.revoked and (
+            normalized in self.entitled or normalized not in self.library
+        )
+
+
+def _entitled_issuers(deps: Deps, actor_id: int) -> Container[str] | None:
     if AUTHORITY_ENV not in os.environ:
         return None
+    auth = _read_issuer_authority(deps.tools)
     library = iq._library(deps.tools.layout)
     if library.status != "ready":
         raise _error("library_unavailable")
-    groups, _ = _strict_context(deps.tools, actor_id, library.runs, ())
-    return frozenset(groups)
+    groups, _ = _strict_context(deps.tools, actor_id, library.runs, (), authority=auth)
+    return _IssuerEntitlements(
+        frozenset(map(issuer_grant_key, inputs.issuers(library.runs))),
+        frozenset(map(issuer_grant_key, groups)),
+        frozenset(auth.revoked_issuers(actor_id)),
+    )
 
 
-def _read_entitled_issuers(deps: Deps, actor_id: int) -> frozenset[str] | None:
+def _read_entitled_issuers(deps: Deps, actor_id: int) -> Container[str] | None:
     """Withhold issuer-backed content when read-side authority is unavailable."""
     try:
         return _entitled_issuers(deps, actor_id)
-    except AuthorityUnavailableError:
-        return frozenset()
     except http_base.Reply as reply:
         if reply.status != 409 or not isinstance(reply.body, dict):
             raise
@@ -1197,22 +1228,32 @@ def _read_entitled_issuers(deps: Deps, actor_id: int) -> frozenset[str] | None:
         return frozenset()
 
 
+def _has_issuer_references(db: sqlite3.Connection, actor_id: int, session_id: str | None) -> bool:
+    field, value = ("s.owner_id", actor_id) if session_id is None else ("s.id", session_id)
+    queries = [
+        "SELECT 1 FROM messages m JOIN sessions s ON s.id = m.session_id WHERE m.pins <> '[]'"
+    ]
+    if workbench_schema.has_typed_result_tables(db):
+        queries.append(
+            "SELECT 1 FROM typed_results r JOIN sessions s ON s.id = r.session_id WHERE 1"
+        )
+    if workbench_schema.has_table(db, "iq_chain_steps"):
+        queries.append(
+            """SELECT 1 FROM iq_chain_steps st JOIN iq_chains c ON c.id = st.chain_id
+               JOIN sessions s ON s.id = c.session_id WHERE st.message_id IS NOT NULL"""
+        )
+    return any(
+        db.execute(f"{query} AND {field} = ? LIMIT 1", (value,)).fetchone() is not None
+        for query in queries
+    )
+
+
 def _result_entitlements(
     db: sqlite3.Connection, deps: Deps, actor_id: int, *, session_id: str | None = None
-) -> frozenset[str] | None:
-    if AUTHORITY_ENV not in os.environ or not workbench_schema.has_typed_result_tables(db):
+) -> Container[str] | None:
+    if AUTHORITY_ENV not in os.environ or not _has_issuer_references(db, actor_id, session_id):
         return None
-    if session_id is None:
-        row = db.execute(
-            "SELECT 1 FROM typed_results r JOIN sessions s ON s.id = r.session_id "
-            "WHERE s.owner_id = ? LIMIT 1",
-            (actor_id,),
-        ).fetchone()
-    else:
-        row = db.execute(
-            "SELECT 1 FROM typed_results WHERE session_id = ? LIMIT 1", (session_id,)
-        ).fetchone()
-    return _read_entitled_issuers(deps, actor_id) if row is not None else None
+    return _read_entitled_issuers(deps, actor_id)
 
 
 def _revoked_issuer() -> http_base.Reply:
@@ -1694,7 +1735,7 @@ def _read_events(deps: Deps, account: Account, session_id: str, after: int) -> h
             "lastSeq": batch.last_seq,
             "more": batch.more,
         }
-        if view.withheld_result_ids:
+        if view.has_withholding:
             payload.update(refreshRequired=True, withheldResultIds=list(view.withheld_result_ids))
         return http_base.Reply(200, payload)
 

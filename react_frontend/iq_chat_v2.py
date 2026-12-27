@@ -8,7 +8,7 @@ import os
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Container, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
@@ -26,6 +26,7 @@ from deploy_workflow.iq import (
     calc_table,
     chains,
     chat,
+    event_serializer,
     evidence,
     forks,
     gates,
@@ -42,7 +43,6 @@ from deploy_workflow.iq import (
     typed_results,
     view_first,
     web_search,
-    workbench_schema,
 )
 from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import run_handoff as rh
@@ -696,7 +696,7 @@ def _spec(
     return cp.ChainSpec(*args, oc)
 
 
-def _chain_visible(db: sqlite3.Connection, ch: cp.Chain, entitled: frozenset[str] | None) -> bool:
+def _chain_visible(db: sqlite3.Connection, ch: cp.Chain, entitled: Container[str] | None) -> bool:
     if entitled is None:
         return True
     keys = {
@@ -706,24 +706,26 @@ def _chain_visible(db: sqlite3.Connection, ch: cp.Chain, entitled: frozenset[str
         pins, members, _ = bound
         keys.update(pins)
         keys.update(key for refs in (members or {}).values() for key in refs)
-    if keys - entitled:
+    if any(key not in entitled for key in keys):
         return False
-    if not workbench_schema.has_typed_result_tables(db):
-        return True
-    withheld = typed_results.withheld_result_ids_for_session(
-        db, ch.session_id, entitled_issuers=entitled
+    view = event_serializer.session_entitlement_view(
+        db, ch.session_id, entitled_issuers=entitled, include_results=False
     )
+    if any(step.message_id in view.withheld_message_ids for step in ch.steps):
+        return False
+    if not view.withheld_result_ids:
+        return True
     return (
         db.execute(
             """SELECT 1 FROM typed_results WHERE chain_id = ? AND session_id = ?
            AND id IN (SELECT value FROM json_each(?)) LIMIT 1""",
-            (ch.id, ch.session_id, json.dumps(withheld)),
+            (ch.id, ch.session_id, json.dumps(view.withheld_result_ids)),
         ).fetchone()
         is None
     )
 
 
-def _ch_d(db: sqlite3.Connection, ch: cp.Chain, entitled: frozenset[str] | None) -> dict[str, Any]:
+def _ch_d(db: sqlite3.Connection, ch: cp.Chain, entitled: Container[str] | None) -> dict[str, Any]:
     if not _chain_visible(db, ch, entitled):
         raise iq_chat._revoked_issuer()
     return cp.chain_to_dict(ch, drift=chains.thesis_status(db, ch))
@@ -744,9 +746,14 @@ def _load_chain_binding(db: sqlite3.Connection, cid: str) -> ChainBinding | None
 def _binding_sources(db: sqlite3.Connection, bound: ChainBinding | None) -> tuple[object, ...]:
     if bound is None:
         return ()
-    pins, members, receipts = bound
-    snapshots = {key: readiness.load_snapshot(db, rid) for key, rid in (receipts or {}).items()}
-    return pins, members, snapshots
+    return bound[0], bound[1], _binding_snapshots(db, bound)
+
+
+def _binding_snapshots(
+    db: sqlite3.Connection, bound: ChainBinding | None
+) -> dict[str, dict[str, Any] | None]:
+    ids = bound[2] if bound is not None else None
+    return {key: readiness.load_snapshot(db, rid) for key, rid in (ids or {}).items()}
 
 
 def _variant_running(db: sqlite3.Connection, sid: str, plan: cp.PlannedChain) -> bool:
@@ -765,15 +772,17 @@ def _start_bound_chain(
     plan: cp.PlannedChain,
     bound: ChainBinding | None,
     now: datetime,
-) -> chains.StartResult:
+) -> tuple[chains.StartResult, set[str]]:
     result = chains.start_chain(
         db, session_id=session.id, owner_id=session.owner_id, plan=plan, now=now
     )
     active = result.chain
     existing = _load_chain_binding(db, active.id) if not result.created else bound
+    affected: set[str] = set()
     if not result.created and _binding_sources(db, existing) != _binding_sources(db, bound):
         if bound is None or any(step.state == "running" for step in active.steps):
             raise _readiness_stale()
+        affected = _replacement_drift(db, session.id, existing, bound).propagate(db, now)
         db.execute(chains._UP_CH, ("failed", active.rev + 1, utc_text(now), active.id))
         result = chains.start_chain(
             db, session_id=session.id, owner_id=session.owner_id, plan=plan, now=now
@@ -784,7 +793,7 @@ def _start_bound_chain(
         for kind, value in zip(_BINDING_KEYS, bound, strict=True):
             row = (f"{kind}:{result.chain.id}", json.dumps(value))
             db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", row)
-    return result
+    return result, affected
 
 
 def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> http_base.Reply:
@@ -815,10 +824,14 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
         if planning:
             return _r(200, cp.plan_to_dict(plan))
         bound = None if pins is None else (pins, _members(picks), receipts)
-        res = _start_bound_chain(db, found, plan, bound, d.clock())
-        return _r(
-            201 if res.created else 200, _ch_d(db, res.chain, iq_chat._entitled_issuers(d, a.id))
+        res, affected = _start_bound_chain(db, found, plan, bound, d.clock())
+        reply = _r(
+            201 if res.created else 200,
+            _ch_d(db, res.chain, iq_chat._read_entitled_issuers(d, a.id)),
         )
+    for affected_sid in affected:
+        d.waiters.bump(affected_sid)
+    return reply
 
 
 def _cont_reply(d: Deps, s: str, r: cp.AdvanceResult, ch_d: dict[str, Any]) -> http_base.Reply:
@@ -946,6 +959,20 @@ def _collect_drift(
         drift.versions["file", f"session_files:{sid}"] = files_fp
 
 
+def _replacement_drift(
+    db: sqlite3.Connection, sid: str, existing: ChainBinding | None, bound: ChainBinding
+) -> _SourceDrift:
+    drift = _SourceDrift()
+    previous = _binding_snapshots(db, existing)
+    for issuer, snapshot in _binding_snapshots(db, bound).items():
+        if snapshot is None or (issued := previous.get(issuer)) is None:
+            continue
+        # A selection change does not change the shared metadata of the formerly selected run.
+        folder = issued["folder"] if issued["folder"] == snapshot["folder"] else None
+        _collect_drift(drift, (issuer, folder, sid), issued, snapshot)
+    return drift
+
+
 def _chain_current_runs(
     db: sqlite3.Connection,
     d: Deps,
@@ -955,12 +982,12 @@ def _chain_current_runs(
     allow_private: bool,
 ) -> dict[str, inputs.RunRef] | _SourceDrift:
     pins, _, ids = bound
+    if not ids or ids.keys() != pins.keys():
+        raise _readiness_stale()
     aliases = {key: binding["issuerKey"] for key, binding in pins.items()}
     try:
-        receipts = (
-            readiness.bound_receipts(db, found, tuple(pins), {"readinessReceiptIds": ids}, aliases)
-            if ids is not None
-            else {}
+        receipts = readiness.bound_receipts(
+            db, found, tuple(pins), {"readinessReceiptIds": ids}, aliases
         )
     except readiness.Refused as err:
         raise _readiness_error(err) from None
@@ -1008,7 +1035,7 @@ def _chain_current_runs(
 
 def _continuation_picks(
     d: Deps, a: Account, ch: cp.Chain, tkeys: tuple[str, ...], bound: ChainBinding | None
-) -> tuple[tuple[chat.Pin, ...], bool]:
+) -> TopicPick:
     others = () if bound is None else tuple(s.topic_key for s in ch.steps if s.topic_key)
     try:
         picks = _topic_picks(d, a, (*tkeys, *others))
@@ -1018,33 +1045,36 @@ def _continuation_picks(
         raise
     if bound is not None and _members(picks) != bound[1]:
         raise _readiness_stale()
-    return picks[tkeys[0]][1:] if tkeys else ((), False)
+    return picks[tkeys[0]] if tkeys else ((), (), False)
 
 
 type ContinueInput = tuple[Any, bool, int | None, str | None, bool]
-type PreparedStep = tuple[tuple[chat.Pin, ...], bool, tuple[str, ...], tuple[tuple[str, str], ...]]
+type PreparedStep = tuple[
+    tuple[chat.Pin, ...], bool, tuple[str, ...], tuple[typed_results.FreshDecision, ...]
+]
 
 
 def _fresh_decisions(
     db: sqlite3.Connection,
     ch: cp.Chain,
-    topic: str | None,
+    issuers: Sequence[str],
     bound: ChainBinding | None,
-) -> tuple[tuple[str, str], ...]:
-    if topic is None or bound is None:
-        return ()
-    _, members, receipts = bound
-    pending = []
-    for issuer in (members or {}).get(topic, [topic]):
-        rid = (receipts or {}).get(issuer)
-        if rid is None or (snapshot := readiness.load_snapshot(db, rid)) is None:
-            continue
-        for fp in (
-            typed_results.run_snapshot_fingerprint(snapshot),
-            typed_results.files_snapshot_fingerprint(snapshot["files"]),
-        ):
-            if typed_results.needs_fresh_decision(db, ch.session_id, issuer, fp):
-                pending.append((issuer, fp))
+) -> tuple[typed_results.FreshDecision, ...]:
+    snapshots = _binding_snapshots(db, bound)
+    pending: list[typed_results.FreshDecision] = []
+    for issuer in issuers:
+        snapshot = snapshots.get(issuer)
+        fingerprints = (
+            {"run": "unbound"}
+            if snapshot is None
+            else {
+                "run": typed_results.run_snapshot_fingerprint(snapshot),
+                "file": typed_results.files_snapshot_fingerprint(snapshot["files"]),
+            }
+        )
+        pending.extend(
+            typed_results.fresh_decisions(db, ch.session_id, issuer, fingerprints=fingerprints)
+        )
     return tuple(pending)
 
 
@@ -1052,22 +1082,11 @@ def _require_fresh_decision(
     db: sqlite3.Connection,
     ch: cp.Chain,
     step: cp.ChainStep,
-    pending: tuple[tuple[str, str], ...],
-    ctx: tuple[Any, frozenset[str] | None],
+    pending: tuple[typed_results.FreshDecision, ...],
+    ctx: tuple[Any, Container[str] | None],
 ) -> None:
     vfm, entitled = ctx
-    if (
-        pending
-        and not _vfm_keys(vfm)
-        and any(
-            db.execute(
-                "SELECT 1 FROM meta WHERE key = ?",
-                (f"fresh_decision:{ch.session_id}:{issuer}:{fp}",),
-            ).fetchone()
-            is None
-            for issuer, fp in pending
-        )
-    ):
+    if pending and not _vfm_keys(vfm):
         raise _r(
             409,
             {
@@ -1083,7 +1102,7 @@ def _preflight_continue(
     db: sqlite3.Connection, d: Deps, a: Account, ch: cp.Chain, meta: ContinueInput
 ) -> PreparedStep | _SourceDrift:
     vfm, ap, ci, sp, ack_warn = meta
-    entitled = iq_chat._entitled_issuers(d, a.id)
+    entitled = iq_chat._read_entitled_issuers(d, a.id)
     if not _chain_visible(db, ch, entitled):
         raise iq_chat._revoked_issuer()
     found = chat.session(db, ch.session_id)
@@ -1103,9 +1122,9 @@ def _preflight_continue(
         typed_results.assert_inputs_current(db, parents)
     except typed_results.StaleInputError:
         raise _readiness_stale() from None
-    pending = _fresh_decisions(db, ch, n.topic_key, bound)
+    issuers, pins, priv_pick = _continuation_picks(d, a, ch, tkeys, bound)
+    pending = _fresh_decisions(db, ch, issuers or tkeys, bound)
     _require_fresh_decision(db, ch, n, pending, (vfm, entitled))
-    pins, priv_pick = _continuation_picks(d, a, ch, tkeys, bound)
     if verified is not None:
         pins = tuple(
             replace(pin, run=ref.folder, digest=ref.digest, label=ref.label)
@@ -1137,8 +1156,6 @@ def _dispatch_chain_step(
     sid, cid = ch.session_id, ch.id
     if vfm:
         _save_vf(db, (a.id, sid, now), vfm, chain_id=cid, thesis_version_id=ch.thesis_version_id)
-    for issuer, fp in pending:
-        typed_results.clear_fresh_decision_for_fingerprint(db, sid, issuer, fp, now)
     req = cp.AdvanceRequest(cid, a.id, ch.rev, pins, priv_pick, ap, seat, ci, sp, flags)
     req = replace(
         req,
@@ -1148,7 +1165,10 @@ def _dispatch_chain_step(
         memory_allowed=lambda source: d.runner.memory_allowed(db, source),
     )
     res = chains.advance_next_step(db, d.spend, req, now=now)
-    return res, _ch_d(db, res.chain, iq_chat._entitled_issuers(d, a.id))
+    if res.status == "running":
+        for decision in pending:
+            typed_results.accept_dispatched_decision(db, sid, decision, now)
+    return res, _ch_d(db, res.chain, iq_chat._read_entitled_issuers(d, a.id))
 
 
 def _lock_continue(
@@ -1289,17 +1309,39 @@ def _verify_draft_run(d: Deps, draft: rh.RunDraft, rid: str, dig: str) -> None:
         raise ValueError("Private run cannot bind to a public draft.")
 
 
+def _list_run_drafts(d: Deps, a: Account, sid: str) -> http_base.Reply:
+    with d.store.read() as db:
+        rows = db.execute(
+            "SELECT * FROM iq_run_drafts WHERE session_id=? ORDER BY created_at, id", (sid,)
+        ).fetchall()
+        entitled = iq_chat._read_entitled_issuers(d, a.id) if rows else None
+        return _r(
+            200,
+            {
+                "drafts": [
+                    _draft_dict(rh._draft(row))
+                    for row in rows
+                    if entitled is None or row["issuer_key"] in entitled
+                ]
+            },
+        )
+
+
 def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) -> http_base.Reply:
     if did == "":
-        with d.store.read() as db:
-            q = "SELECT * FROM iq_run_drafts WHERE session_id=? ORDER BY created_at, id"
-            return _r(200, {"drafts": [_draft_dict(rh._draft(r)) for r in db.execute(q, (s,))]})
+        return _list_run_drafts(d, a, s)
     b = _j(raw)
     if did is not None:
         rid, dig = cast("str", _str(b, "runId", lim=160)), b.get("deliveryDigest")
         if not isinstance(dig, str) or len(dig) != 64:
             raise _e("invalid_request")
         with d.store.write() as db, _iq_errors(bound_409=True):
+            row = db.execute(
+                "SELECT issuer_key FROM iq_run_drafts WHERE id = ? AND session_id = ?", (did, s)
+            ).fetchone()
+            entitled = iq_chat._read_entitled_issuers(d, a.id) if row is not None else None
+            if row is None or (entitled is not None and row["issuer_key"] not in entitled):
+                raise LookupError("Run draft not found.")
             res = rh.record_draft_result(
                 db,
                 rh.DraftBindRequest(did, s, rid, dig),
@@ -1315,6 +1357,9 @@ def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) 
         raise _e("invalid_request")
     inm, ilbl = _draft_issuer(d, ik)
     with d.store.write() as db, _iq_errors():
+        entitled = iq_chat._read_entitled_issuers(d, a.id)
+        if entitled is not None and ik not in entitled:
+            raise iq_chat._revoked_issuer()
         req = rh.DraftRequest(s, a.id, ik, inm, p, fids, ilbl, qr)
         out = rh.create_or_reopen_draft(db, req, now=d.clock())
     return _r(201 if out.created else 200, _draft_dict(out.draft))
@@ -1366,6 +1411,9 @@ def _get_draft(deps: Deps, acct: Account, sub: str, method: str) -> http_base.Re
     with deps.store.read() as db:
         row = db.execute(query, (draft[1], acct.id, acct.id)).fetchone()
         if row is None or not forks.is_offered(db, row["session_id"]):
+            raise _e("not_found")
+        entitled = iq_chat._read_entitled_issuers(deps, acct.id)
+        if entitled is not None and row["issuer_key"] not in entitled:
             raise _e("not_found")
         return _r(
             200,
