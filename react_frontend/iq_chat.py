@@ -58,6 +58,7 @@ from deploy_workflow.iq.runtime import (
     Seat,
     SeatUnavailable,
 )
+from deploy_workflow.iq.selections import SelectionError
 from deploy_workflow.iq.spend import (
     BudgetState,
     BudgetTooLow,
@@ -99,26 +100,73 @@ _ATTACH_COMMAND = re.compile(r"/attach(?= |\n|$)")
 _ISSUER_WORD = re.compile(r"[^\W_]+")
 _GENERIC_ISSUER_WORDS = frozenset(
     {
+        "affect",
+        "all",
         "and",
         "are",
+        "asset",
+        "bank",
+        "bond",
+        "can",
+        "capital",
         "check",
+        "co",
+        "communications",
         "company",
+        "compare",
+        "consumer",
         "corp",
         "corporation",
+        "covenant",
+        "covenants",
         "credit",
+        "debt",
+        "energy",
+        "estate",
         "example",
+        "financial",
+        "foods",
         "for",
         "from",
+        "fund",
+        "global",
         "group",
+        "health",
+        "healthcare",
         "holdings",
         "inc",
+        "industrial",
+        "industries",
+        "international",
         "is",
+        "leverage",
+        "llc",
+        "loan",
         "ltd",
+        "management",
+        "materials",
+        "media",
+        "new",
         "of",
+        "packaging",
+        "partners",
         "plc",
+        "power",
+        "prices",
+        "rating",
+        "ratings",
+        "real",
+        "resources",
+        "retail",
+        "services",
+        "solutions",
+        "spreads",
+        "systems",
+        "technologies",
         "the",
         "their",
         "this",
+        "trust",
         "what",
         "when",
         "where",
@@ -126,6 +174,7 @@ _GENERIC_ISSUER_WORDS = frozenset(
         "who",
         "will",
         "with",
+        "yield",
     }
 )
 _FILE_WEB_LOCKS: Final = MappingProxyType(
@@ -1026,32 +1075,106 @@ def _mentions_revoked_issuer(deps: Deps, keys: set[str], text: str) -> bool:
     return any(mentioned(issuers[key].name) for key in keys if key in issuers)
 
 
-def _check_current_grants(
-    deps: Deps, owner_id: int, pins: tuple[chat.Pin, ...], history: tuple[chat.Pin, ...], text: str
-) -> None:
-    if not (pins or history) or AUTHORITY_ENV not in os.environ:
-        return
+def _grant_key(key: str) -> str:
+    return key.casefold().removeprefix("id:")
+
+
+def _revoked_issuers(deps: Deps, owner_id: int) -> set[str]:
+    if AUTHORITY_ENV not in os.environ:
+        return set()
     try:
         auth = read_authority(outside=iq_tools.authority_outside(deps.tools))
     except AuthorityUnavailableError:
         raise _error("library_unavailable") from None
-    revoked = {key for actor, key in auth.revoked_grants if actor == owner_id}
-    historical = {pin.key for pin in history if pin.key.removeprefix("id:") in revoked}
+    return {_grant_key(key) for actor, key in auth.revoked_grants if actor == owner_id}
+
+
+def _revoked_issuer() -> http_base.Reply:
+    return http_base.Reply(
+        409,
+        {
+            "error": "issuer_access_revoked",
+            "message": "Access to a referenced issuer is no longer available.",
+        },
+    )
+
+
+def _check_topic_grants(
+    db: sqlite3.Connection, deps: Deps, found: Session, topics: tuple[str, ...]
+) -> None:
+    requested = set(map(_grant_key, topics)) & _revoked_issuers(deps, found.owner_id)
+    if not requested:
+        return
+    lib = iq._library(deps.tools.layout)
+    if lib.status != "ready":
+        raise _error("library_unavailable")
+    known = set(inputs.issuers(lib.runs)) | {pin.key for pin in chat.pins(db, found.id)}
+    if requested & set(map(_grant_key, known)):
+        raise _revoked_issuer()
+
+
+def _check_selection_grants(
+    deps: Deps, found: Session, binding: turn_prepare.SelectionBinding
+) -> None:
+    if binding.selection_ref is None or not (revoked := _revoked_issuers(deps, found.owner_id)):
+        return
+    owner = iq_tools._read_active_account(deps.tools.accounts, found.owner_id)
+    if owner is None or not may_open_iq(owner):
+        return
+    try:
+        with iq_selections._host(deps) as host:
+            projection = iq_selections.Projection(host, deps, owner)
+            value, _ = projection.store._read(owner.id, iq_selections._ref(binding.selection_ref))
+    except SelectionError:
+        # The ordinary admission path returns the selection's existing error.
+        return
+    except (AuthorityUnavailableError, *iq_selections._UNAVAILABLE):
+        raise _error("library_unavailable") from None
+    if any(_grant_key(member["issuerId"]) in revoked for member in value["members"]):
+        raise _revoked_issuer()
+
+
+def _check_current_grants(
+    deps: Deps, owner_id: int, pins: tuple[chat.Pin, ...], history: tuple[chat.Pin, ...], text: str
+) -> None:
+    if not (pins or history):
+        return
+    revoked = _revoked_issuers(deps, owner_id)
+    historical = {pin.key for pin in history if _grant_key(pin.key) in revoked}
     # A protected runner opens a fresh SDK session when historical pins lose access.
-    if any(pin.key.removeprefix("id:") in revoked for pin in pins) or (
+    if any(_grant_key(pin.key) in revoked for pin in pins) or (
         historical
         and (
             not getattr(deps.runner, "protect_history", False)
             or _mentions_revoked_issuer(deps, historical, text)
         )
     ):
-        raise http_base.Reply(
-            409,
-            {
-                "error": "issuer_access_revoked",
-                "message": "Access to a referenced issuer is no longer available.",
-            },
-        )
+        raise _revoked_issuer()
+
+
+def _has_desk_history(db: sqlite3.Connection, sid: str) -> bool:
+    if db.execute(
+        "SELECT 1 FROM messages WHERE session_id = ? AND (pins <> '[]' OR kind = 'opening')",
+        (sid,),
+    ).fetchone():
+        return True
+    turns = db.execute(
+        """SELECT CASE WHEN json_valid(options.value)
+                       THEN json_type(options.value, '$[0]') = 'false' END, retained.value
+           FROM messages AS analyst
+           LEFT JOIN messages AS answer ON answer.session_id = analyst.session_id
+               AND answer.seq = analyst.seq + 1 AND answer.role = 'assistant'
+               AND answer.kind = 'turn'
+           LEFT JOIN meta AS options ON options.key = 'chat_turn_tools:' || answer.id
+           LEFT JOIN meta AS retained ON retained.key = 'chat_turn_retained_scope:' || answer.id
+           WHERE analyst.session_id = ? AND analyst.role = 'analyst' AND analyst.kind = 'turn'
+               AND analyst.state <> 'refused' AND analyst.cause IS NOT ?""",
+        (sid, chat.REFUSED_CAUSE),
+    ).fetchall()
+    # The SDK session can also come from a continuation without locally recorded turns.
+    if not turns:
+        return chat.session(db, sid).sdk_session_id is not None
+    return any(not clean or retained is not None for clean, retained in turns)
 
 
 def _check_clean_request(db: sqlite3.Connection, sid: str, body: _MessageBody) -> None:
@@ -1065,12 +1188,7 @@ def _check_clean_request(db: sqlite3.Connection, sid: str, body: _MessageBody) -
         )
     if body.retain_history:
         return
-    if db.execute(
-        "SELECT 1 FROM messages WHERE session_id = ? "
-        "AND (pins <> '[]' OR (role = 'analyst' AND kind = 'turn' AND state <> 'refused' "
-        "AND cause IS NOT ?)) LIMIT 1",
-        (sid, chat.REFUSED_CAUSE),
-    ).fetchone():
+    if _has_desk_history(db, sid):
         raise http_base.Reply(
             409,
             {
@@ -1092,7 +1210,11 @@ def _message_pins(
     if not body.cos_enabled:
         _check_clean_request(db, found.id, body)
         iq_selections.allow_send(deps, found.owner_id)
+        if iq_selections._DESK.search(body.text):
+            raise iq_selections._error("invalid_request", "Desk measures stay in Coverage")
         return ()
+    if not body.queued:
+        _check_selection_grants(deps, found, body.binding)
     bound = iq_selections.admit(db, deps, found, (body.binding, body.text), queued=body.queued)
     if not body.queued:
         _check_current_grants(
@@ -1282,21 +1404,25 @@ def _check_ambiguous_issuer(deps: Deps, account: Account, text: str) -> None:
         if AUTHORITY_ENV in os.environ
         else inputs.issuers(lib.runs)
     )
-    words = _ISSUER_WORD.findall(text.casefold())
-    phrase = f" {' '.join(words)} "
-    names = [(issuer, _ISSUER_WORD.findall(issuer.name.casefold())) for issuer in groups.values()]
-    exact = [issuer for issuer, name in names if name and f" {' '.join(name)} " in phrase]
-    if len(exact) == 1:
-        return
-    shorthand = set(words) - _GENERIC_ISSUER_WORDS
-    by_mention: dict[str, dict[str, inputs.Issuer]] = defaultdict(dict)
-    for issuer, name in names:
-        prefixes = {word[:n] for word in name for n in range(3, len(word) + 1)}
-        for word in shorthand & prefixes:
-            by_mention[word][issuer.key] = issuer
-    ambiguous = {
-        key: issuer for hits in by_mention.values() if len(hits) > 1 for key, issuer in hits.items()
-    }
+    names: dict[str, list[inputs.Issuer]] = defaultdict(list)
+    for issuer in groups.values():
+        if name := " ".join(_ISSUER_WORD.findall(issuer.name.casefold())):
+            names[name].append(issuer)
+    unmatched = " ".join(_ISSUER_WORD.findall(text.casefold()))
+    ambiguous: dict[str, inputs.Issuer] = {}
+    for name in sorted(names, key=lambda name: (-len(name), name)):
+        unmatched, matches = re.subn(rf"(?<!\w){re.escape(name)}(?!\w)", " ", unmatched)
+        if matches and len(names[name]) > 1:
+            ambiguous.update((issuer.key, issuer) for issuer in names[name])
+    shorthand = set(unmatched.split()) - _GENERIC_ISSUER_WORDS
+    by_mention: dict[str, list[inputs.Issuer]] = defaultdict(list)
+    for name, issuers in names.items():
+        lead = next((word for word in name.split() if word not in _GENERIC_ISSUER_WORDS), "")
+        if lead in shorthand:
+            by_mention[lead].extend(issuers)
+    ambiguous.update(
+        (issuer.key, issuer) for hits in by_mention.values() if len(hits) > 1 for issuer in hits
+    )
     if ambiguous:
         candidates = sorted(
             ambiguous.values(), key=lambda issuer: (issuer.name.casefold(), issuer.key)
@@ -1366,9 +1492,11 @@ def _post_session_messages(
     handler: http_base.Handler, deps: Deps, account: Account, session_id: str, raw: bytes | None
 ) -> http_base.Reply:
     with deps.store.read() as db:
-        _access(db, account, session_id, "write")
-    body = _parse_message_body(raw)
-    web = _web_status(deps) if body.web_enabled else None
+        found = _access(db, account, session_id, "write")
+        body = _parse_message_body(raw)
+        web = _web_status(deps) if body.web_enabled else None
+        if body.cos_enabled and body.topic_ids:
+            _check_topic_grants(db, deps, found, body.topic_ids)
     issuers, ps, pp = resolve_topic_picks(
         deps.tools, account, deps.desk, deps.signal_root, body.topic_ids if body.cos_enabled else ()
     )

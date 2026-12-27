@@ -280,10 +280,17 @@ def _tool_outcome(last_step: bool, text: str, reply: str | None, early: _End | N
     return "failed" if text == TOOL_FAILED else "ok"
 
 
+_TOOL_REFUSAL = re.compile(
+    r"^(?:invalid (?:\w+ )*arguments?\b|unavailable\b)"
+    r"|(?:not pinned|not attached|is unavailable|cannot (?:be )?read)\b",
+    re.IGNORECASE,
+)
+
+
 def _no_progress_result(text: str) -> str | None:
     text = text.strip()
-    if not text or text == TOOL_FAILED:
-        return text
+    if not text or text == TOOL_FAILED or (not text.startswith("{") and _TOOL_REFUSAL.search(text)):
+        return ""
     if not text.startswith("{") or '"error"' not in text:
         return None
     try:
@@ -342,7 +349,7 @@ class _Live:
     requests: int = 1
     tool_calls: int = 0
     consecutive_no_progress: int = 0
-    last_no_progress: str | None = field(default=None, repr=False)
+    last_tool_result: tuple[str, object, str] | None = field(default=None, repr=False)
     step_holds: bool = False
     turn_starts: int = 0
     send_id: str | None = None
@@ -1361,17 +1368,19 @@ class Runner:
         return None
 
     @staticmethod
-    def _tool_execution_end(live: _Live, labelled: Labelled) -> _End | None:
+    def _tool_execution_end(
+        live: _Live, name: str, args: object, labelled: Labelled
+    ) -> _End | None:
         if live.tool_calls >= min(live.cap, MAX_TURN_TOOL_CALLS):
             return _End("capped", "tool_call_limit")
         failure = _no_progress_result(labelled.text)
-        if failure is None:
-            live.consecutive_no_progress = 0
-        elif failure == live.last_no_progress:
+        result = (name, args, labelled.text.strip())
+        previous = live.last_tool_result
+        live.last_tool_result = result
+        if failure == "" or result == previous or (previous is not None and failure == previous[2]):
             live.consecutive_no_progress += 1
         else:
-            live.consecutive_no_progress = 1
-        live.last_no_progress = failure
+            live.consecutive_no_progress = int(failure is not None)
         if live.consecutive_no_progress >= MAX_CONSECUTIVE_NO_PROGRESS:
             return _End("stopped", "no_progress_limit")
         return None
@@ -1405,7 +1414,13 @@ class Runner:
                 )
                 if live.closed or live.early is not None:
                     return None, live.early
-                stop = None if last_step else self._tool_execution_end(live, labelled)
+                stop = (
+                    None
+                    if last_step
+                    else self._tool_execution_end(
+                        live, tool.name, getattr(invocation, "arguments", None), labelled
+                    )
+                )
                 reply, early = (None, stop) if stop else self._release_tool(live, labelled)
                 released = reply is not None
                 outcome = _tool_outcome(last_step, labelled.text, reply, early)

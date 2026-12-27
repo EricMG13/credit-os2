@@ -216,3 +216,22 @@ def test_ex_20a_12_turn_timeout(rig, monkeypatch, pending_send):
     assert r.message(answer).body == "Partial answer"
     assert r.clients[0].sessions[0].aborted == 1
     assert r.hold(answer)[1] != "held"
+
+
+@pytest.mark.parametrize(
+    ("results", "expected_calls"),
+    [
+        (("That run is not pinned to this chat.",) * 3, 2),
+        (("That tool failed.", "", "unexpected third invocation"), 2),
+        (("That tool failed.", "Dated evidence", "", "That tool failed."), 4),
+        (("Same evidence",) * 4, 3),
+    ],
+)
+def test_no_progress_includes_tool_refusals_and_repeated_results(rig, results, expected_calls):
+    execute = Mock(side_effect=[Labelled(text, "public") for text in results])
+    calls = [scripted.Call(f"c{n}", "run_findings", {"folder": "P1"}) for n in range(len(results))]
+    r = _build(rig, *calls, scripted.Idle())
+    r.runner.tools = (_tool(execute, name="run_findings"),)
+
+    assert _terminal(r, _start(r)) == ("stopped", "no_progress_limit")
+    assert execute.call_count == expected_calls

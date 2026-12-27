@@ -426,12 +426,35 @@ def _taxonomy_sections(q: str, mem: iq_topics.Membership | None) -> dict[str, An
     )
     for ok, kd, ns in groups_by_kind:
         its = [
-            {"key": k, "name": n, "count": len(mem.by_topic.get(k, ()))}
+            {
+                "key": k,
+                "name": n,
+                "count": len(mem.by_topic.get(k, ())),
+                "memberKeys": list(mem.by_topic.get(k, ())),
+            }
             for n in sorted(ns, key=str.casefold)
             if _qhit(q, n) and (k := topic_keys.key_for(kd, n))
         ]
         sections[ok] = {"status": mem.status, "items": its}
     return sections
+
+
+def _public_keys_by_folder(refs: tuple[inputs.RunRef, ...]) -> dict[str, str]:
+    visible = iq_tools._visible_issuers(refs, include_private=False)
+    counts = Counter(issuer.key for issuer, _ in visible)
+    return {ref.folder: issuer.key for issuer, ref in visible if counts[issuer.key] == 1}
+
+
+def _watchlist_members(
+    watchlist: Mapping[str, Any], index: Mapping[str, list[tuple[inputs.Issuer, inputs.RunRef]]]
+) -> list[str]:
+    if "issuerKeys" in watchlist:
+        return list(dict.fromkeys(cast("Sequence[str]", watchlist["issuerKeys"])))
+    return list(
+        dict.fromkeys(
+            hits[0][0].key for item in watchlist["items"] if len(hits := index.get(item, [])) == 1
+        )
+    )
 
 
 def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
@@ -444,21 +467,21 @@ def _get_topics(url: SplitResult, deps: Deps, acct: Account) -> http_base.Reply:
     bf = {r.folder: r for r in lib.runs}
     tk = {e["id"]: e.get("ticker") for e in pub["catalogue"]["real"]}
     pmap, unlinked = iq_topics.read_signal_issuers(deps.signal_root, inputs.issuers(lib.runs))
-    pub_vis = iq_tools._visible_issuers(lib.runs, include_private=False)
-    counts = Counter(iss.key for iss, _ in pub_vis)
-    pub_by_folder = {ref.folder: iss.key for iss, ref in pub_vis if counts[iss.key] == 1}
+    pub_by_folder = _public_keys_by_folder(lib.runs)
     rows = [
         _irow(k, i.name, bf[latest[k]], pmap.get(k, (None, ())), tk.get(latest[k]))
         | {"publicKey": pub_by_folder.get(latest[k])}
         for k, i in sorted(groups.items(), key=lambda x: (x[1].name.casefold(), x[0]))
     ] + [_irow(f"name:{i.name}", i.name, None, (None, i.aliases)) for i in unlinked]
     iss = [x for x in rows if _qhit(q, x["name"], x["key"], x["ticker"], *x["aliases"])]
+    watchlist_index, _ = iq_tools._watchlist_index(lib.runs, include_private=True)
     wl = [
         {
             "key": f"watchlist:{w['id']}",
             "name": w["name"],
             "kind": w["kind"],
             "count": len(w["items"]),
+            "memberKeys": _watchlist_members(w, watchlist_index),
         }
         for w in lists
         if _qhit(q, w["name"])
@@ -476,6 +499,30 @@ def _query_value(b: Mapping[str, Any], key: str) -> str | None:
     return _str(b, source, req=False)
 
 
+def _readiness_stale() -> http_base.Reply:
+    return _r(
+        409,
+        {"error": "readiness_stale", "message": "The retained run changed. Check evidence again."},
+    )
+
+
+def _pinned_ref(
+    refs: tuple[inputs.RunRef, ...], key: str, folder: str, *, private: bool
+) -> inputs.RunRef:
+    if private:
+        issuer = inputs.issuers(refs).get(key)
+    else:
+        matches = [
+            i for i, _ in iq_tools._visible_issuers(refs, include_private=False) if i.key == key
+        ]
+        issuer = matches[0] if len(matches) == 1 else None
+    if issuer is not None:
+        for ref in issuer.runs:
+            if ref.folder == folder:
+                return ref
+    raise _readiness_stale()
+
+
 def _evidence_run(
     db: sqlite3.Connection,
     refs: tuple[inputs.RunRef, ...],
@@ -488,9 +535,7 @@ def _evidence_run(
         if run is None:
             return None
     else:
-        ref = next((ref for ref in refs if ref.folder == pin.run), None)
-        if ref is None or (ref.label != "public" and not private):
-            raise _r(409, {"error": "readiness_stale", "message": "The pinned run is unavailable."})
+        ref = _pinned_ref(refs, key, pin.run, private=private)
         run = evidence.EvidenceRun(
             ref.folder, ref.digest, ref.as_of or "", None, None, None, ref.label
         )
@@ -513,53 +558,50 @@ def _evidence_run(
     )
 
 
-def _evidence_runs(
-    d: Deps, session: chat.Session, pins: Sequence[chat.Pin], issuers: Sequence[str]
-) -> dict[str, evidence.EvidenceRun | None]:
-    pinned = {pin.key: pin for pin in pins}
-
-    def read(
-        db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]
-    ) -> dict[str, evidence.EvidenceRun | None]:
+def _evidence_snapshot[T](
+    d: Deps,
+    session: chat.Session,
+    read: Callable[[sqlite3.Connection, tuple[inputs.RunRef, ...]], T],
+) -> T:
+    def entitled(db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]) -> tuple[T]:
         if AUTHORITY_ENV in os.environ:
-            try:
-                auth = read_authority(outside=iq_tools.authority_outside(d.tools))
-            except AuthorityUnavailableError:
-                raise _e("library_unavailable") from None
-            allowed = iq_topics.entitled_issuers(refs, session.owner_id, auth)
-            folders = {r.folder for issuer in allowed.values() for r in issuer.runs}
-            refs = tuple(r for r in refs if r.folder in folders)
-        return {
-            key: _evidence_run(db, refs, key, pinned.get(key), session.label == "private")
-            for key in issuers
-        }
+            revoked = iq_chat._revoked_issuers(d, session.owner_id)
+            folders = {
+                run.folder
+                for key, issuer in inputs.issuers(refs).items()
+                if iq_chat._grant_key(key) not in revoked
+                for run in issuer.runs
+            }
+            refs = tuple(ref for ref in refs if ref.folder in folders)
+        return (read(db, refs),)
 
-    if (runs := iq_tools._read_snapshot(d.tools.layout, read)) is None:
+    if (result := iq_tools._read_snapshot(d.tools.layout, entitled)) is None:
         raise _e("library_unavailable")
-    return runs
+    return result[0]
+
+
+def _evidence_files(db: sqlite3.Connection, sid: str) -> list[evidence.EvidenceFile]:
+    return [
+        evidence.EvidenceFile(f.id, f.name, f.mark, f.state, f.sha256)
+        for f in files.files_of(db, sid)
+    ]
 
 
 def _post_ev(d: Deps, sid: str, raw: bytes | None) -> http_base.Reply:
     b = _j(raw)
     key = cast("str", _str(b, "issuerKey"))
     query = {"issuerKey": key} | {k: _query_value(b, k) for k in readiness.QUERY_FIELDS}
-    ev = evidence.EvidenceQuery(
-        query["event"] or "",
-        query["period"],
-        query["instrument"],
-        query["termsVersion"],
-        query["eventDate"],
-        query["scope"],
-        query["eventId"],
-    )
     with d.store.write() as db, _iq_errors():
         sess = chat.session(db, sid)
-        run = _evidence_runs(d, sess, chat.pins(db, sid), (key,))[key]
-        sfs = [
-            evidence.EvidenceFile(f.id, f.name, f.mark, f.state, f.sha256)
-            for f in files.files_of(db, sid)
-        ]
-        result = evidence.check_evidence(ev, run, sfs)
+        pin = next((pin for pin in chat.pins(db, sid) if pin.key == key), None)
+        run = _evidence_snapshot(
+            d,
+            sess,
+            lambda library, refs: _evidence_run(library, refs, key, pin, sess.label == "private"),
+        )
+        result = evidence.check_evidence(
+            readiness.evidence_query(query), run, _evidence_files(db, sid)
+        )
         rid = readiness.issue(db, sess, query, result, d.clock())
     return _r(200, _camel(asdict(result)) | {"readinessReceiptId": rid, "query": query})
 
@@ -586,13 +628,46 @@ def _post_view_first(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_b
     return _r(201, {"id": rid, "point": pt})
 
 
+type ReadinessPins = dict[str, dict[str, str]]
+
+
+def _chain_evidence(
+    db: sqlite3.Connection,
+    d: Deps,
+    session: chat.Session,
+    b: dict[str, Any],
+    issuers: Sequence[str],
+) -> tuple[dict[str, dict[str, Any]], dict[str, evidence.EvidenceRun | None]]:
+    pinned = {pin.key: pin for pin in chat.pins(db, session.id)}
+    private = session.label == "private"
+
+    def read(
+        library: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]
+    ) -> tuple[dict[str, dict[str, Any]], dict[str, evidence.EvidenceRun | None]]:
+        public = {} if private else _public_keys_by_folder(refs)
+        groups = inputs.issuers(refs)
+        aliases = {
+            key: alias
+            for key in issuers
+            if key in groups and (alias := public.get(groups[key].runs[0].folder))
+        }
+        receipts = readiness.bound_receipts(db, session, issuers, b, aliases)
+        runs = {
+            key: _evidence_run(library, refs, receipt["issuerKey"], pinned.get(key), private)
+            for key, receipt in receipts.items()
+        }
+        return receipts, runs
+
+    return _evidence_snapshot(d, session, read)
+
+
 def _chain_outcome(
     db: sqlite3.Connection,
     d: Deps,
     session: chat.Session,
     b: dict[str, Any],
     issuers: Sequence[str],
-) -> evidence.EvidenceOutcome | None:
+) -> tuple[evidence.EvidenceOutcome | None, ReadinessPins]:
     skills = _slist(b, "skills")
     watch = (
         *readiness.CHAIN_FIELDS,
@@ -606,15 +681,25 @@ def _chain_outcome(
         any(cp._require_skill(s).requires_evidence_check for s in skills)
         or any(b.get(k) is not None for k in watch)
     ):
-        return None
+        return None, {}
     query = {k: _query_value(b, k) for k in readiness.CHAIN_FIELDS}
     terms = "covenants" in skills or any(
         b.get(k) is not None for k in ("termsVersion", "terms_version")
     )
     try:
-        receipts = readiness.bound_receipts(db, session, issuers, b)
-        runs = _evidence_runs(d, session, chat.pins(db, session.id), tuple(receipts))
-        return readiness.verify(receipts, runs, query, terms_required=terms)
+        receipts, runs = _chain_evidence(db, d, session, b, issuers)
+        outcome = readiness.verify(
+            receipts, runs, query, _evidence_files(db, session.id), terms_required=terms
+        )
+        return outcome, {
+            key: {
+                "folder": run.folder,
+                "digest": run.digest,
+                "issuerKey": receipts[key]["issuerKey"],
+            }
+            for key, run in runs.items()
+            if run is not None
+        }
     except readiness.Refused as err:
         raise _r(409, {"error": err.code, "message": str(err)}) from None
 
@@ -624,7 +709,7 @@ def _spec(
     d: Deps,
     session: chat.Session,
     b: dict[str, Any],
-    issuers: Sequence[str],
+    oc: evidence.EvidenceOutcome | None,
 ) -> cp.ChainSpec:
     mod, aid = session.model, session.owner_id
     iq_chat._require_model(d, mod)
@@ -633,7 +718,6 @@ def _spec(
     m, sp = spend.month_of(d.clock()), d.spend
     step, brow = Decimal(str(sp.hold_amount(db, mod))), sp.budget(db, aid, m)
     rem = max(Decimal("0.00"), brow[0] - sp.month_total(db, aid, m)) if brow else None
-    oc = _chain_outcome(db, d, session, b, issuers)
     if oc is None:
         ev_k = "evidence" if b.get("evidence") is not None else "evidenceOutcome"
         oc = cast("evidence.EvidenceOutcome", _str(b, ev_k, req=False, lim=40) or "use_run")
@@ -644,6 +728,19 @@ def _spec(
 
 def _ch_d(db: sqlite3.Connection, ch: Any) -> dict[str, Any]:
     return cp.chain_to_dict(ch, drift=chains.thesis_status(db, ch))
+
+
+def _save_chain_pins(
+    db: sqlite3.Connection, result: chains.StartResult, pins: ReadinessPins
+) -> None:
+    key = f"chain_readiness_pins:{result.chain.id}"
+    if result.created:
+        if pins:
+            db.execute("INSERT INTO meta (key, value) VALUES (?, ?)", (key, json.dumps(pins)))
+        return
+    row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    if (json.loads(row[0]) if row else {}) != pins:
+        raise _readiness_stale()
 
 
 def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> http_base.Reply:
@@ -664,10 +761,12 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
         found = chat.session(db, sid)
         if not planning and priv and found.label == "public" and not ap:
             raise _e("label_would_rise")
-        plan = cp.plan_chain(_spec(db, d, found, b, issuers))
+        outcome, pins = _chain_outcome(db, d, found, b, issuers)
+        plan = cp.plan_chain(_spec(db, d, found, b, outcome))
         if planning:
             return _r(200, cp.plan_to_dict(plan))
         res = chains.start_chain(db, session_id=sid, owner_id=a.id, plan=plan, now=d.clock())
+        _save_chain_pins(db, res, pins)
         return _r(201 if res.created else 200, _ch_d(db, res.chain))
 
 
@@ -736,6 +835,32 @@ def _is_paused(
     return bool(set(missing) - _vfm_keys(vfm)) or (ch.mode == "grill" and ci != step.idx)
 
 
+def _chain_current_runs(
+    db: sqlite3.Connection, d: Deps, found: chat.Session, cid: str
+) -> dict[str, inputs.RunRef] | None:
+    row = db.execute(
+        "SELECT value FROM meta WHERE key = ?", (f"chain_readiness_pins:{cid}",)
+    ).fetchone()
+    if row is None:
+        return None
+    pins: ReadinessPins = json.loads(row[0])
+
+    def read(_db: sqlite3.Connection, refs: tuple[inputs.RunRef, ...]) -> dict[str, inputs.RunRef]:
+        live = {}
+        for key, binding in pins.items():
+            issuer, folder = binding["issuerKey"], binding["folder"]
+            # Keep the public projection for a receipt issued under a public alias.
+            ref = _pinned_ref(refs, key, folder, private=True)
+            if issuer != key or found.label == "public":
+                _pinned_ref(refs, issuer, folder, private=False)
+            if ref.digest != binding["digest"]:
+                raise _readiness_stale()
+            live[key] = ref
+        return live
+
+    return _evidence_snapshot(d, found, read)
+
+
 def _preflight_continue(
     d: Deps, a: Account, ch: cp.Chain, meta: tuple[Any, bool, int | None, str | None, bool]
 ) -> tuple[tuple[chat.Pin, ...], bool, tuple[str, ...], bool]:
@@ -743,12 +868,19 @@ def _preflight_continue(
     if (n := _runnable_step(ch)) is None:
         return (), False, (), False
     tkeys = (n.topic_key,) if n.topic_key else ()
-    _, pins, priv_pick = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, tkeys)
-    rise = priv_pick or any(p.label != "public" for p in pins)
     with d.store.read() as db:
         if (cur := chains._load_chain(db, ch.id)).rev != ch.rev:
             raise cp.ChainRevisionConflict(cur.rev)
         found = chat.session(db, ch.session_id)
+        verified = _chain_current_runs(db, d, found, ch.id)
+        _, pins, priv_pick = iq_chat.resolve_topic_picks(d.tools, a, d.desk, d.signal_root, tkeys)
+        if verified is not None:
+            pins = tuple(
+                replace(pin, run=ref.folder, digest=ref.digest, label=ref.label)
+                for pin in pins
+                if (ref := verified.get(pin.key)) is not None
+            )
+        rise = priv_pick or any(p.label != "public" for p in pins)
         paused = found.label == "public" and _is_paused(db, ch, n, vfm, ci)
         if found.label != "public" or paused:
             return pins, priv_pick, (), paused

@@ -12,13 +12,17 @@ from unittest.mock import Mock
 
 import pytest
 from test_iq_chat_http_wiring import Case
-from test_iq_chat_v2_http import NOW, P, Q, _j, _new
+from test_iq_chat_v2_http import NOW, P, Q, _j, _new, _poll
+from test_iq_cr1_http_hardening import _seed_reverse_mixed
 
+from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler
 from deploy_workflow.iq import chat, chat_store, files, gates, topic_keys, web_search
 from deploy_workflow.storage_core import host_private
+from proof import iq_scripted_runtime as scripted
+from proof import iq_seed
 from react_frontend import iq_chat_v2, iq_topics
 
 pytest_plugins = ["test_iq_chat_v2_http"]
@@ -76,9 +80,10 @@ def _pinned(c: Case, terms: str) -> str:
     sid, _ = _new(c)
     with chat_store.ChatStore(c.folder).write() as db:
         pins = [chat.Pin(P, "P1", "1" * 64, "public")]
-        chat.add_turn(
+        _, answer = chat.add_turn(
             db, chat.session(db, sid), text="Pin P1.", pins=pins, raise_private=False, now=NOW
         )
+        db.execute("UPDATE messages SET state='complete' WHERE id=?", (answer.id,))
     return f"/sessions/{sid}"
 
 
@@ -213,6 +218,14 @@ def test_ex_20a_15c_aggregate_receipts_cover_unique_issuers(
         "members",
         lambda *_: iq_topics.Membership(members, (), catalogue, "ready", False),
     )
+    watch = WatchlistStore(c.folder).create(
+        c.sessions["admin"][0], {"name": "Core", "kind": "issuers", "items": ["Example P"]}, now=NOW
+    )
+    topics = _j(c, "GET /topics")
+    assert topics["watchlists"][0]["key"] == f"watchlist:{watch['id']}"
+    assert topics["watchlists"][0]["memberKeys"] == [P]
+    assert topics["sectors"]["items"][0]["memberKeys"] == [P]
+    assert topics["industries"]["items"][0]["memberKeys"] == [P, Q]
     first, second = _check(c, s, P, period="2026Q4"), _check(c, s, Q)
     assert (first["outcome"], second["outcome"]) == ("use_run_with_gap", outcome)
     ids = [first["readinessReceiptId"], second["readinessReceiptId"]]
@@ -262,3 +275,82 @@ def test_capability_reads_setting_before_gate(
     assert iq_chat_v2.capability_status("web_search", layout, tmp_path) == "unreadable"
     assert not iq_chat_v2.web_search_enabled(layout, tmp_path)
     assert "IQ capability setting unreadable for web_search" in caplog.text
+
+
+def test_verified_pin_survives_continue_and_detects_digest_change(v2_service):
+    c = v2_service(False)
+    script = scripted.Script([scripted.TurnStart("t"), scripted.Idle()])
+    c.serve(iq_client_factory=scripted.factory(lambda _: script))
+    s = _pinned(c, "DOC-X1")
+    req = _request() | {"skills": ["covenants", "earnings-refresh"], "termsVersion": "DOC-X1"}
+    req["readinessReceiptId"] = _check(c, s, P, termsVersion="DOC-X1")["readinessReceiptId"]
+    assert _j(c, f"POST {s}/chains/plan", req)["evidenceOutcome"] == "use_run"
+    chain = _j(c, f"POST {s}/chains", req, 201)
+    endpoint = f"POST {s}/chains/{chain['id']}/continue"
+    first = {
+        "rev": chain["rev"],
+        "viewFirst": {"direction": "Hold", "what_would_change": "New covenant terms"},
+    }
+    advanced = _j(c, endpoint, first)
+    assert advanced["status"] == "running"
+    mid = advanced["messageId"]
+    with chat_store.ChatStore(c.folder).read() as db:
+        pins = json.loads(db.execute("SELECT pins FROM messages WHERE id=?", (mid,)).fetchone()[0])
+    assert [(pin["run"], pin["digest"]) for pin in pins] == [("P1", "1" * 64)]
+    current = _poll(c, f"{s}/chains")["chains"][0]
+    _update_run(c, "P1", "2" * 64)
+    assert _j(c, endpoint, {"rev": current["rev"]}, 409)["error"] == "readiness_stale"
+
+
+def test_reassigned_pinned_folder_is_readiness_stale(v2_service):
+    c = v2_service()
+    s = _pinned(c, "DOC-X1")
+    receipt = _check(c, s, P, termsVersion="DOC-X1")
+    with closing(library_store.open_db(c.layout.engine / "library")) as db, db:
+        db.execute(
+            "UPDATE runs SET issuer_id='XQ', issuer_name='Example Q', recorded_name='Example Q' "
+            "WHERE folder='P1'"
+        )
+    assert _j(c, f"POST {s}/evidence-check", {"issuerKey": P}, 409)["error"] == "readiness_stale"
+    req = _request() | {
+        "readinessReceiptId": receipt["readinessReceiptId"],
+        "termsVersion": "DOC-X1",
+    }
+    assert _j(c, f"POST {s}/chains", req, 409)["error"] == "readiness_stale"
+
+
+@pytest.mark.parametrize("change", ["dimensions", "outcome"])
+def test_inconsistent_stored_receipt_decision_rejected(v2_service, change):
+    c = v2_service()
+    s = _pinned(c, "DOC-P1")
+    rid = _check(c, s, P, termsVersion="DOC-X1")["readinessReceiptId"]
+    key = ("readiness_receipt:" + rid,)
+    with chat_store.ChatStore(c.folder).write() as db:
+        receipt = json.loads(db.execute("SELECT value FROM meta WHERE key=?", key).fetchone()[0])
+        if change == "dimensions":
+            receipt["dimensions"]["terms_version"] = "verified"
+        else:
+            receipt["outcome"] = "use_run"
+        db.execute("UPDATE meta SET value=? WHERE key=?", (json.dumps(receipt), *key))
+    req = _request("earnings-refresh") | {"readinessReceiptId": rid}
+    assert _j(c, f"POST {s}/chains", req, 409)["error"] == "readiness_invalid"
+
+
+def test_public_alias_receipt_covers_reverse_mixed_issuer(v2_service):
+    c = v2_service(False)
+    iq_seed.publish(c.layout, "mixed")
+    _seed_reverse_mixed(c)
+    c.serve()
+    s = f"/sessions/{_new(c)[0]}"
+    key, alias = "id:secret42", "name:Shared Public"
+    visible, hidden = _check(c, s, alias), _check(c, s, key)
+    assert (visible["outcome"], visible["runFolder"]) == ("use_run", "P2")
+    assert (hidden["outcome"], hidden["runFolder"]) == ("draft_run", None)
+    req = _request("earnings-refresh", key) | {
+        "acceptPrivate": True,
+        "readinessReceiptIds": {key: visible["readinessReceiptId"]},
+    }
+    for map_key in (key, alias):
+        mapped = req | {"readinessReceiptIds": {map_key: visible["readinessReceiptId"]}}
+        assert _j(c, f"POST {s}/chains/plan", mapped)["evidenceOutcome"] == "use_run"
+    assert _j(c, f"POST {s}/chains", req, 201)["evidenceOutcome"] == "use_run"

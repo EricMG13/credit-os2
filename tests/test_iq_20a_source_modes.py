@@ -1,20 +1,31 @@
 """HTTP checks for the frozen EX-20A source-mode examples."""
 
+import json
 import sqlite3
 from contextlib import closing
 from unittest.mock import Mock
 
 import pytest
 from test_ae5_classifier_outbound_matrix_answer_key import _pdf
-from test_iq_10b_e2e_controls import complete
+from test_iq_10b_e2e_controls import CHOICE, complete, until
 from test_iq_10d_http_and_10c_return import _enable
 from test_iq_signal_tools import NOW as SIGNAL_NOW
 from test_iq_signal_tools import _source, _story
 
 from deploy_workflow.inbox.scheduler import Scheduler
-from deploy_workflow.iq import chat, files, gates, memory, outbound_policy, runner, web_search
+from deploy_workflow.iq import (
+    chat,
+    files,
+    gates,
+    holds,
+    memory,
+    outbound_policy,
+    runner,
+    web_search,
+)
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.host_private import open_host_private
+from proof import iq_scripted_runtime as sdk
 from proof import iq_seed
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
@@ -261,14 +272,25 @@ def test_ex_20a_16_ambiguous_issuer_is_entitlement_filtered(wave, monkeypatch):
         "alder",
         tuple(
             iq_seed._Run(f"A{index}", f"ISS-{index}", name)
-            for index, name in enumerate(("Alder Foods", "Alder Packaging", "Alder Trading"))
+            for index, name in enumerate(
+                (
+                    "Alder Foods",
+                    "Alder Packaging",
+                    "Alder Trading",
+                    "Birch Holdings",
+                    "North Energy",
+                    "South Energy",
+                    "Energy Partners",
+                    "Energy Group",
+                )
+            )
         ),
     )
     wave.grants("iss-2")
     wave.start("alder")
     sid = wave.session()
     text = "What is Alder's 2027 guidance?"
-    assert wave.send(sid, text, status=409) == {
+    expected = {
         "error": "ambiguous_issuer",
         "message": "Multiple issuers match that name. Choose the specific issuer to continue.",
         "candidates": [
@@ -276,13 +298,112 @@ def test_ex_20a_16_ambiguous_issuer_is_entitlement_filtered(wave, monkeypatch):
             {"issuerKey": "id:iss-1", "name": "Alder Packaging"},
         ],
     }
+    for question in (text, "Compare Birch Holdings with Alder"):
+        assert wave.send(sid, question, status=409) == expected
     _no_turn(wave, sid)
     for question, fields in (
         ("What is Alder Foods' guidance?", {}),
         (text, {"topicIds": ["id:iss-0"]}),
         ("What is the leverage?", {}),
+        ("Compare Alder Foods with Alder Packaging", {}),
+        ("How do energy prices affect spreads?", {}),
     ):
         fresh = wave.session()
         wave.send(fresh, question, **fields)
         complete(wave, fresh)
         assert wave.arrivals[-1] == question
+
+
+def test_clean_continuation_summary_requires_choice(wave):
+    wave.start("base")
+    source = wave.session()
+    wave.send(source, "Check Example P", topicIds=["id:xp"])
+    complete(wave, source)
+    summary = "Example P retained issuer summary"
+    with wave.deps.store.write() as db:
+        sid = chat.continue_into(
+            db,
+            source,
+            model=holds.DEFAULT_MODEL,
+            base_bytes=0,
+            opening=summary,
+            now=wave.deps.clock(),
+        ).id
+    refused = wave.send(sid, "Continue", cosEnabled=False, status=409)
+    assert refused["error"] == "clean_mode_choice_required"
+    assert wave.arrivals == ["Check Example P"]
+    accepted = wave.send(sid, "Continue", cosEnabled=False, retainHistory=True)
+    assert accepted["retainedHistoryScope"] is True
+    complete(wave, sid)
+    assert summary in str(wave.clients[0].sessions[-1].options["system_message"])
+    fresh = wave.session()
+    wave.send(fresh, "Start over", cosEnabled=False)
+    complete(wave, fresh)
+    assert summary not in str(wave.clients[0].sessions[-1].options["system_message"])
+
+
+def test_clean_second_turn_succeeds_without_false_desk_history(wave):
+    wave.start()
+    sid = wave.session()
+    wave.send(sid, "Explain duration", cosEnabled=False)
+    complete(wave, sid)
+    second = wave.send(sid, "Give an example", cosEnabled=False)
+    assert not second.get("retainedHistoryScope")
+    until(lambda: wave.arrivals == ["Explain duration", "Give an example"])
+
+
+def test_revoked_explicit_reselection_returns_409(wave):
+    wave.start("base")
+    wave.flags(writes=True)
+    offer = wave.post("/selections/chooser", {"query": "xp"})
+    chosen = wave.post(
+        "/selections/create",
+        CHOICE | {"sourceRef": offer["chooserRef"], "operationId": offer["operationId"]},
+    )
+    bound = {k: chosen[k] for k in ("selectionRef", "selectionVersion")}
+    sid = wave.session()
+    wave.send(sid, "Check Example P", **bound)
+    complete(wave, sid)
+    wave.grants("ID:XP")
+    for fields in ({"topicIds": ["id:xp"]}, bound):
+        response = wave.send(sid, "Another question", status=409, **fields)
+        assert response["error"] == "issuer_access_revoked"
+    assert (
+        wave.send(sid, "Unknown", topicIds=["id:unknown"], status=400)["error"] == "unknown_topic"
+    )
+    assert wave.arrivals == ["Check Example P"]
+
+
+def test_clean_mode_refuses_desk_measure(wave):
+    wave.start()
+    sid = wave.session()
+    denied = wave.send(sid, "Compare peer 3Y DM", cosEnabled=False, status=400)
+    assert denied["message"] == "Desk measures stay in Coverage"
+    _no_turn(wave, sid)
+
+
+def test_ex_20a_01_internal_dated_record_and_gap(wave):
+    wave.start("base")
+    sid = wave.session()
+    question = "What is the latest assessment confidence and what terms version is recorded?"
+    # The model response is scripted. The tool reads the retained Library publication.
+    answer = "Medium confidence as of 2025-09-30. Terms version is missing from the retained run."
+    wave.scripts[question] = sdk.Script(
+        [
+            sdk.TurnStart("t"),
+            sdk.Call("findings", "run_findings", {"folder": "P2"}),
+            sdk.Call("gap", "check_evidence", {"issuer_key": "id:xp", "terms_version": "DOC-2025"}),
+            sdk.Delta(answer),
+            sdk.Idle(),
+        ]
+    )
+    wave.send(sid, question, topicIds=["id:xp"], cosEnabled=True, webEnabled=False)
+    complete(wave, sid)
+    replied = wave.clients[0].sessions[0].answered
+    dated, gap = json.loads(replied["findings"]), json.loads(replied["gap"])
+    assert dated["asOf"] == "2025-09-30"
+    assert any(
+        (fact["label"], fact["text"]) == ("Confidence", "Medium") for fact in dated["findings"]
+    )
+    assert {"field": "terms_version", "reason": "not_recorded_in_run"} in gap["gaps"]
+    assert wave.call("GET", f"/iq/sessions/{sid}")["messages"][-1]["body"] == answer

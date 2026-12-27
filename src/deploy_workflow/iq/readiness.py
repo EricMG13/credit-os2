@@ -77,8 +77,6 @@ def _supplied_ids(
             raise _invalid()
         return [(issuers[0], single)]
     if isinstance(many, dict):
-        if many.keys() - set(issuers):
-            raise _invalid()
         return list(many.items())
     if isinstance(many, list):
         return [(None, rid) for rid in many]
@@ -121,14 +119,23 @@ def _load(db: sqlite3.Connection, session: Session, rid: object) -> dict[str, An
 
 
 def bound_receipts(
-    db: sqlite3.Connection, session: Session, issuers: Sequence[str], body: Mapping[str, object]
+    db: sqlite3.Connection,
+    session: Session,
+    issuers: Sequence[str],
+    body: Mapping[str, object],
+    aliases: Mapping[str, str],
 ) -> dict[str, dict[str, Any]]:
     """Verify identity and require exactly one receipt for each resolved issuer."""
+    canonical = {alias: key for key, alias in aliases.items()} | {key: key for key in issuers}
     bound: dict[str, dict[str, Any]] = {}
     for claimed, rid in _supplied_ids(body, issuers):
         receipt = _load(db, session, rid)
-        issuer = receipt["issuerKey"]
-        if issuer not in issuers or issuer in bound or claimed not in (None, issuer):
+        issuer = canonical.get(receipt["issuerKey"])
+        if (
+            issuer is None
+            or issuer in bound
+            or (claimed is not None and canonical.get(claimed) != issuer)
+        ):
             raise _invalid()
         bound[issuer] = receipt
     if not issuers or len(bound) != len(issuers):
@@ -171,10 +178,43 @@ def _check_dimensions(
             )
 
 
+def evidence_query(query: Mapping[str, str | None]) -> evidence.EvidenceQuery:
+    return evidence.EvidenceQuery(
+        query["event"] or "",
+        query["period"],
+        query["instrument"],
+        query["termsVersion"],
+        query["eventDate"],
+        query["scope"],
+        query["eventId"],
+    )
+
+
+def _check_decision(
+    receipt: dict[str, Any],
+    run: evidence.EvidenceRun | None,
+    files: Sequence[evidence.EvidenceFile],
+) -> None:
+    query = receipt["query"]
+    if any(
+        key not in query or (query[key] is not None and not isinstance(query[key], str))
+        for key in QUERY_FIELDS
+    ):
+        raise _invalid()
+    expected = evidence.check_evidence(evidence_query(query), run, files)
+    if (receipt["outcome"], receipt["dimensions"], receipt["gaps"]) != (
+        expected.outcome,
+        expected.dimensions,
+        [asdict(gap) for gap in expected.gaps],
+    ):
+        raise _invalid()
+
+
 def verify(
     receipts: Mapping[str, dict[str, Any]],
     runs: Mapping[str, evidence.EvidenceRun | None],
     query: Mapping[str, str | None],
+    files: Sequence[evidence.EvidenceFile],
     *,
     terms_required: bool,
 ) -> evidence.EvidenceOutcome:
@@ -186,6 +226,7 @@ def verify(
             (run.folder, run.digest) if run else (None, None)
         ):
             raise Refused("readiness_stale", "The retained run changed. Check evidence again.")
+        _check_decision(receipt, run, files)
         _check_dimensions(receipt, query, run, terms_required)
         outcomes.add(receipt["outcome"])
     return next(outcome for outcome in _OUTCOMES if outcome in outcomes)
