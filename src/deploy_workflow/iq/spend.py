@@ -1353,7 +1353,12 @@ class Spend:
             return _hold(updated)
 
     def stop(
-        self, db: sqlite3.Connection, session_id: str, *, now: datetime
+        self,
+        db: sqlite3.Connection,
+        session_id: str,
+        *,
+        now: datetime,
+        message_id: int | None = None,
     ) -> chat.Message | None:
         """Request Stop inside the caller's write transaction."""
-        return chat.request_stop(db, session_id)
+        return chat.request_stop(db, session_id, message_id=message_id)

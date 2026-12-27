@@ -559,6 +559,9 @@ class Runner:
         kw_only=True, default_factory=session_locks.SessionLocks
     )
     on_complete: Callable[[str], Awaitable[object]] | None = field(kw_only=True, default=None)
+    on_auto_advance: Callable[[str, int], Awaitable[int | None]] | None = field(
+        kw_only=True, default=None
+    )
     hook_policy_for: Callable[[sqlite3.Connection, str], outbound.Policy] | None = field(
         kw_only=True, default=None
     )
@@ -864,8 +867,16 @@ class Runner:
                     live.resume_slot = None
                     live.abort_task = live.termination = live.enforce_task = None
                     live.finished.set()
-                if committed == "complete" and self.on_complete is not None:
-                    await self.on_complete(live.session_id)
+                if committed == "complete":
+                    await self._after_complete(live)
+
+    async def _after_complete(self, live: _Live) -> None:
+        if self.on_auto_advance is not None:
+            advanced = await self.on_auto_advance(live.session_id, live.message_id)
+            if advanced is not None:
+                return
+        if self.on_complete is not None:
+            await self.on_complete(live.session_id)
 
     @staticmethod
     async def _enforced(live: _Live) -> None:
@@ -2003,6 +2014,9 @@ class Runner:
             now = self.clock()
             touched = _reconcile_open_tool_events(db, (message_id,), now)
             if was_running is not None:
+                # Stop can commit after the runtime reports success but before the last act.
+                if was_running["stop_requested"] and end.state == "complete":
+                    end = replace(end, state="stopped")
                 end = self._settle_running(
                     db, (message_id, session_id), end, (str(was_running["state"]), now)
                 )
@@ -2071,14 +2085,19 @@ class Runner:
                 {"cause": cause, "mid": mid, "state": end.state},
             )
 
-    def stop(self, session_id: str) -> bool:
+    def stop(self, session_id: str, *, message_id: int | None = None) -> bool:
         """The analyst's Stop, from a request thread: write the request, then wake the runner.
         False when no answer is running. Callers must authorize ownership of `session_id`
         before invoking this method; `Runner.stop` performs no account check itself."""
-        with self.store.write() as db:
-            message = self.spend.stop(db, session_id, now=self.clock())
-        if message is None:
+        if not outbound.is_session_id(session_id):
             return False
+        with self.locks.hold(session_id), self.store.write() as db:
+            now = self.clock()
+            message = self.spend.stop(db, session_id, now=now, message_id=message_id)
+            if message is None:
+                return False
+            if queue.head(db, session_id) is not None:
+                queue.set_paused(db, session_id, "stopped", now=now)
         try:
             task = self.runtime.run(self._stop(session_id, message.id))
         except RuntimeError:

@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal, NamedTuple, cast
@@ -100,6 +101,7 @@ _PICKER_LIMIT = 20
 _SESSION_PREVIEW_LEN = 120
 _UNLINKED_ISSUER_MARKER = "\n\nSelected issuer (no retained run): "
 _ATTACH_COMMAND = re.compile(r"/attach(?= |\n|$)")
+_OPERATION_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _ISSUER_WORD = re.compile(r"[^\W_]+")
 _GENERIC_ISSUER_WORDS = frozenset(
     {
@@ -834,6 +836,16 @@ class _MessageBody(NamedTuple):
     binding: turn_prepare.SelectionBinding = turn_prepare.SelectionBinding()
     queued: bool = False
     retain_history: bool = False
+    operation_id: str | None = None
+
+
+def _parse_operation_id(body: dict[str, object]) -> str | None:
+    if "operationId" not in body:
+        return None
+    value = body["operationId"]
+    if not isinstance(value, str) or not _OPERATION_ID.fullmatch(value):
+        raise _error("invalid_request")
+    return value
 
 
 def _direct_skills(raw: object, topic_count: int) -> tuple[str, ...]:
@@ -869,9 +881,11 @@ def _parse_message_body(raw: bytes | None) -> _MessageBody:
         "selectionRef",
         "selectionVersion",
         "starterHandle",
+        "operationId",
         "model",
     }:
         raise iq_selections._error("invalid_request", "Check the selection")
+    operation_id = _parse_operation_id(body)
     _check_body_model(body)
     rev, text = body.get("rev"), iq._text(body.get("text"), MAX_TEXT)
     accept_private = body.get("acceptPrivate", False)
@@ -907,6 +921,7 @@ def _parse_message_body(raw: bytes | None) -> _MessageBody:
         web_enabled,
         iq_selections.wire(body),
         retain_history=retain_history,
+        operation_id=operation_id,
     )
 
 
@@ -1133,15 +1148,74 @@ def _conflict_reply(
     return http_base.Reply(409, {"error": "revision_conflict", "message": msg, "current": cur})
 
 
+def _send_fingerprint(body: _MessageBody) -> str:
+    payload = {
+        "text": body.text,
+        "topicIds": body.topic_ids,
+        "acceptPrivate": body.accept_private,
+        "acknowledgePrivateWarning": body.ack_warn,
+        "skillIds": body.skill_ids,
+        "cosEnabled": body.cos_enabled,
+        "webEnabled": body.web_enabled,
+        "selectionRef": body.binding.selection_ref,
+        "selectionVersion": body.binding.selection_version,
+        "starterHandle": body.binding.starter_handle,
+        "retainHistory": body.retain_history,
+        "queued": body.queued,
+    }
+    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _send_replay(db: sqlite3.Connection, sid: str, body: _MessageBody) -> http_base.Reply | None:
+    if body.operation_id is None:
+        return None
+    row = db.execute(
+        "SELECT value FROM meta WHERE key = ?", (f"send_op:{sid}:{body.operation_id}",)
+    ).fetchone()
+    if row is None:
+        return None
+    stored = json.loads(row[0])
+    if stored["hash"] != _send_fingerprint(body):
+        return http_base.Reply(
+            409,
+            {
+                "error": "operation_conflict",
+                "message": "That operation ID was already used for a different request.",
+            },
+        )
+    return http_base.Reply(stored["status"], stored["body"])
+
+
+def _send_reply(
+    db: sqlite3.Connection, sid: str, body: _MessageBody, result: Sent | Refused
+) -> http_base.Reply:
+    if isinstance(result, Refused):
+        if result.status == 413:
+            return _error("will_not_fit")
+        return http_base.Reply(
+            402, {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
+        )
+    out: dict[str, object] = {
+        "rev": chat.session(db, sid).rev,
+        "messageId": result.answer.id,
+        "lastSeq": chat.last_seq(db, sid),
+    }
+    if not body.cos_enabled and body.retain_history:
+        out["retainedHistoryScope"] = True
+    return http_base.Reply(202, out)
+
+
 def _reserve_message(
     deps: Deps,
     account: Account,
     session_id: str,
     send_args: tuple[str, tuple[chat.Pin, ...], bool, int | None, tuple[str, ...]],
     body: _MessageBody,
-) -> tuple[Sent | Refused, int, int]:
+) -> tuple[http_base.Reply, int | None]:
     with deps.runner.locks.hold(session_id), deps.store.write() as db:
         found = _access(db, account, session_id, "write")
+        if replay := _send_replay(db, session_id, body):
+            raise replay
         try:
             _check_message(db, found, body.rev)
             result = _send_in_tx(db, deps, found, send_args, body)
@@ -1149,7 +1223,14 @@ def _reserve_message(
             raise _conflict_reply(db, deps, account, found.id, deps.clock()) from None
         except (chat.Closed, chat.Running, LabelWouldRise, holds.ModelUnavailable) as error:
             raise _error(_SEND_ERRORS[type(error)]) from None
-        return result, chat.session(db, found.id).rev, chat.last_seq(db, found.id)
+        reply = _send_reply(db, session_id, body, result)
+        if body.operation_id is not None:
+            stored = {"hash": _send_fingerprint(body), "status": reply.status, "body": reply.body}
+            db.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                (f"send_op:{session_id}:{body.operation_id}", json.dumps(stored)),
+            )
+        return reply, result.answer.id if isinstance(result, Sent) else None
 
 
 def _check_message(db: sqlite3.Connection, sess: Session, rev: int) -> None:
@@ -1634,6 +1715,8 @@ def _preflight_message(
     body, private_pick, web = pre
     with deps.store.read() as db:
         found = _access(db, account, session_id, "write")
+        if replay := _send_replay(db, session_id, body):
+            raise replay
         try:
             _check_message(db, found, body.rev)
         except chat.RevConflict:
@@ -1680,6 +1763,8 @@ def _post_session_messages(
     with deps.store.read() as db:
         found = _access(db, account, session_id, "write")
         body = _parse_message_body(raw)
+        if replay := _send_replay(db, session_id, body):
+            return replay
         web = _web_status(deps) if body.web_enabled else None
         if body.cos_enabled and body.topic_ids:
             _check_topic_grants(db, deps, found, body.topic_ids)
@@ -1692,19 +1777,11 @@ def _post_session_messages(
     account = _live_account(handler, deps, account)
     prompt_text = _with_unlinked_issuers(prompt, issuers, ps)
     args = (prompt_text, ps, pp, seat_tokens, flags)
-    result, new_rev, last_seq = _reserve_message(deps, account, session_id, args, body)
+    reply, message_id = _reserve_message(deps, account, session_id, args, body)
     deps.waiters.bump(session_id)
-    if isinstance(result, Refused):
-        if result.status == 413:
-            raise _error("will_not_fit")
-        return http_base.Reply(
-            402, {"error": "stopped", "cause": result.cause, "message": CODES["stopped"][1]}
-        )
-    deps.runner.start(session_id, result.answer.id)
-    out: dict[str, object] = {"rev": new_rev, "messageId": result.answer.id, "lastSeq": last_seq}
-    if not body.cos_enabled and body.retain_history:
-        out["retainedHistoryScope"] = True
-    return http_base.Reply(202, out)
+    if message_id is not None:
+        deps.runner.start(session_id, message_id)
+    return reply
 
 
 def _parse_query(query: str) -> dict[str, list[str]]:
@@ -2040,9 +2117,13 @@ def _post_session_stop(
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
-    if raw:
-        _parse_json_object(raw)
-    return http_base.Reply(200, {"stopped": deps.runner.stop(session_id)})
+    body = _parse_strict_json(raw, frozenset({"messageId"})) if raw else {}
+    if "messageId" not in body:
+        return http_base.Reply(200, {"stopped": deps.runner.stop(session_id)})
+    message_id = body["messageId"]
+    if not isinstance(message_id, int) or isinstance(message_id, bool) or message_id <= 0:
+        raise _error("invalid_request")
+    return http_base.Reply(200, {"stopped": deps.runner.stop(session_id, message_id=message_id)})
 
 
 def _get_picker(url: SplitResult, deps: Deps, account: Account) -> http_base.Reply:
