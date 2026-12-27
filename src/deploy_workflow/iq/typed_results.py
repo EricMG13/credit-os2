@@ -1,0 +1,357 @@
+"""Store versioned IQ results and mark source-dependent output for human review."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import AbstractSet, Any, Literal
+from uuid import uuid4
+
+from deploy_workflow.accounts.store import utc_text
+from deploy_workflow.iq import chat
+from deploy_workflow.iq.workbench_schema import has_typed_result_tables
+
+NodeKind = Literal["step", "cell", "claim", "scenario", "note"]
+SourceKind = Literal["run", "document", "file", "step", "cell", "claim", "result"]
+ResultKind = Literal["step_output", "comparison", "analysis", "legacy_text"]
+_RUN_FIELDS = (
+    "folder digest as_of period scope event_id event_date instruments terms_version label"
+).split()
+_FILE_FIELDS = ("id", "mark", "state", "sha256")
+_PENDING = "typed_result_pending:"
+
+
+@dataclass(frozen=True)
+class ResultInput:
+    session_id: str
+    kind: ResultKind
+    payload: Mapping[str, Any]
+    source_pins: Sequence[Mapping[str, Any]] = ()
+    message_id: int | None = None
+    chain_id: str | None = None
+    step_id: str | None = None
+    label: chat.Label = "public"
+
+
+@dataclass(frozen=True)
+class SourceEdge:
+    node_kind: NodeKind
+    node_id: str
+    depends_on_kind: SourceKind
+    depends_on_key: str
+    pinned_version: str | None
+    local_dependency: bool = False
+
+
+@dataclass(frozen=True)
+class StaleReport:
+    advanced_results: tuple[str, ...] = ()
+    marked_nodes: tuple[str, ...] = ()
+
+
+class StaleInputError(ValueError):
+    """An upstream result is missing or needs review."""
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def run_snapshot_fingerprint(run_meta: Mapping[str, Any]) -> str:
+    """Fingerprint the shared run metadata, excluding session attachments."""
+    state = {key: run_meta.get(key) for key in _RUN_FIELDS}
+    return hashlib.sha256(_json(state).encode()).hexdigest()
+
+
+def files_snapshot_fingerprint(files: Sequence[Mapping[str, Any]]) -> str:
+    """Fingerprint the attachment state in a single session, in file ID order."""
+    ordered = sorted(files, key=lambda file: file["id"])
+    state = [{key: file[key] for key in _FILE_FIELDS} for file in ordered]
+    return hashlib.sha256(_json(state).encode()).hexdigest()
+
+
+def _notice(db: sqlite3.Connection, row: sqlite3.Row, at: str) -> None:
+    reference = {
+        "type": "typed_result_ref",
+        "resultId": row["id"],
+        "resultVersion": row["result_version"],
+    }
+    body = json.dumps(reference, separators=(",", ":"))
+    chat._append_event(db, row["session_id"], (row["message_id"], "notice", body), at)
+
+
+def record_result(
+    db: sqlite3.Connection, result: ResultInput, *, edges: Sequence[SourceEdge], now: datetime
+) -> str:
+    """Write the result, dependencies and initial notice under the caller's write lock."""
+    rid, at = uuid4().hex, utc_text(now)
+    fields = vars(result) | {
+        "id": rid,
+        "payload": _json(dict(result.payload)),
+        "source_pins": _json([dict(pin) for pin in result.source_pins]),
+        "at": at,
+    }
+    with chat._savepoint(db):
+        row = db.execute(
+            """INSERT INTO typed_results
+                (id, session_id, message_id, chain_id, step_id, kind, payload_json,
+                 source_pins_json, review_state, label, created_at, updated_at)
+                SELECT :id, :session_id, :message_id, :chain_id, :step_id, :kind, :payload,
+                       :source_pins, 'current', :label, :at, :at
+                WHERE :message_id IS NULL OR EXISTS (
+                    SELECT 1 FROM messages WHERE id = :message_id AND session_id = :session_id
+                      AND role = 'assistant'
+                ) RETURNING id, session_id, message_id, result_version""",
+            fields,
+        ).fetchone()
+        if row is None:
+            raise ValueError("The result must belong to an assistant message in its session.")
+        db.executemany(
+            """INSERT INTO result_source_edges
+                (result_id, node_key, node_kind, node_id, depends_on_kind, depends_on_key,
+                 pinned_version, review_state, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'current', ?, ?)""",
+            (
+                (
+                    rid,
+                    f"{rid}:{edge.node_kind}:{edge.node_id}",
+                    edge.node_kind,
+                    edge.node_id,
+                    edge.depends_on_kind,
+                    f"{rid}:{edge.depends_on_kind}:{edge.depends_on_key}"
+                    if edge.local_dependency
+                    else edge.depends_on_key,
+                    edge.pinned_version,
+                    at,
+                    at,
+                )
+                for edge in edges
+            ),
+        )
+        _notice(db, row, at)
+    return rid
+
+
+def record_pending_joint_dependency(
+    db: sqlite3.Connection, session_id: str, chain_id: str, parents: Sequence[str], *, now: datetime
+) -> str:
+    """Record W-J's dependency on each upstream step under the caller's write lock."""
+    edges = []
+    pins: list[Mapping[str, Any]] = []
+    label: chat.Label = "public"
+    for rid in parents:
+        row = db.execute(
+            "SELECT step_id, result_version, source_pins_json, label FROM typed_results "
+            "WHERE id = ? AND session_id = ? AND chain_id = ? "
+            "AND kind = 'step_output' AND review_state = 'current'",
+            (rid, session_id, chain_id),
+        ).fetchone()
+        if row is None or row["step_id"] is None:
+            raise StaleInputError("A joint input is unavailable or needs review.")
+        edges.append(
+            SourceEdge(
+                "step", "W-J", "result", f"{rid}:step:{row['step_id']}", str(row["result_version"])
+            )
+        )
+        pins.extend(json.loads(row["source_pins_json"]))
+        if row["label"] == "private":
+            label = "private"
+    pending = ResultInput(
+        session_id,
+        "comparison",
+        {"state": "pending"},
+        pins,
+        chain_id=chain_id,
+        step_id="W-J",
+        label=label,
+    )
+    return record_result(db, pending, edges=edges, now=now)
+
+
+def propagate_source_change(  # noqa: PLR0913 - propagation contract
+    db: sqlite3.Connection,
+    *,
+    source_kind: SourceKind,
+    source_key: str,
+    new_version: str,
+    now: datetime,
+    reason: str = "Source changed.",
+) -> StaleReport:
+    """Mark reachable edges and issue one notice per result in the caller's write transaction."""
+    if not has_typed_result_tables(db):
+        return StaleReport()
+    # External source edges seed the traversal. Downstream edges can be reached by
+    # several independent sources, so their observed version is not a traversal gate.
+    rows = db.execute(
+        """WITH RECURSIVE affected(id, result_id, node_key, node_kind) AS (
+            SELECT id, result_id, node_key, node_kind FROM result_source_edges
+            WHERE depends_on_kind = ? AND depends_on_key = ?
+              AND COALESCE(observed_version, pinned_version) IS NOT ?
+            UNION
+            SELECT edge.id, edge.result_id, edge.node_key, edge.node_kind
+            FROM affected JOIN result_source_edges edge
+              ON edge.depends_on_key = affected.node_key
+             AND edge.depends_on_kind IN (affected.node_kind, 'result')
+        ) SELECT * FROM affected ORDER BY id""",
+        (source_kind, source_key, new_version),
+    ).fetchall()
+    at = utc_text(now)
+    db.executemany(
+        """UPDATE result_source_edges SET observed_version = ?, review_state = 'needs_review',
+            review_reason = ?, updated_at = ? WHERE id = ?""",
+        ((new_version, reason, at, row["id"]) for row in rows),
+    )
+    results = tuple(dict.fromkeys(row["result_id"] for row in rows))
+    for rid in results:
+        row = db.execute(
+            """UPDATE typed_results SET review_state = 'needs_review', review_reason = ?,
+                updated_at = ?, result_version = result_version + 1,
+                requires_fresh_decision = (kind IN ('step_output', 'comparison'))
+                WHERE id = ?
+                RETURNING id, session_id, message_id, result_version, requires_fresh_decision""",
+            (reason, at, rid),
+        ).fetchone()
+        if row["requires_fresh_decision"]:
+            # Keep each outstanding source separate when a result depends on several issuers.
+            db.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (f"{_PENDING}{rid}:{source_kind}:{source_key}", new_version),
+            )
+        _notice(db, row, at)
+    return StaleReport(results, tuple(dict.fromkeys(row["node_key"] for row in rows)))
+
+
+def assert_inputs_current(db: sqlite3.Connection, result_ids: Sequence[str]) -> None:
+    """Refuse a downstream calculation if any requested result is missing or stale."""
+    if result_ids and not has_typed_result_tables(db):
+        raise StaleInputError("An upstream result is unavailable.")
+    for rid in result_ids:
+        if db.execute(
+            "SELECT 1 FROM typed_results WHERE id = ? AND review_state = 'current'", (rid,)
+        ).fetchone() is None:
+            raise StaleInputError("An upstream result is unavailable or needs review.")
+
+
+def _withheld(pins: Sequence[object], entitled_issuers: AbstractSet[str] | None) -> bool:
+    return entitled_issuers is not None and any(
+        not isinstance(pin, dict)
+        or (
+            "issuerKey" in pin
+            and (not isinstance(pin["issuerKey"], str) or pin["issuerKey"] not in entitled_issuers)
+        )
+        for pin in pins
+    )
+
+
+def project_for_actor(
+    db: sqlite3.Connection, result_id: str, *, entitled_issuers: AbstractSet[str] | None
+) -> dict[str, Any]:
+    """Project one result, returning an empty mapping for an absent result."""
+    if not has_typed_result_tables(db):
+        return {}
+    row = db.execute("SELECT * FROM typed_results WHERE id = ?", (result_id,)).fetchone()
+    if row is None:
+        return {}
+    identity = {
+        "schemaVersion": row["schema_version"],
+        "resultId": row["id"],
+        "resultVersion": row["result_version"],
+    }
+    pins = json.loads(row["source_pins_json"])
+    if _withheld(pins, entitled_issuers):
+        return {**identity, "available": False, "status": "unavailable"}
+    return {
+        **identity,
+        "messageId": row["message_id"],
+        "chainId": row["chain_id"],
+        "stepId": row["step_id"],
+        "kind": row["kind"],
+        "reviewState": row["review_state"],
+        "requiresFreshDecision": bool(row["requires_fresh_decision"]),
+        "available": True,
+        "sourcePins": pins,
+        "payload": json.loads(row["payload_json"]),
+    }
+
+
+def _withheld_rows(
+    db: sqlite3.Connection, session_id: str, entitled_issuers: AbstractSet[str] | None
+) -> Iterator[sqlite3.Row]:
+    if entitled_issuers is None or not has_typed_result_tables(db):
+        return
+    for row in db.execute(
+        "SELECT id, message_id, source_pins_json FROM typed_results "
+        "WHERE session_id = ? ORDER BY id",
+        (session_id,),
+    ):
+        if _withheld(json.loads(row["source_pins_json"]), entitled_issuers):
+            yield row
+
+
+def withheld_result_ids_for_session(
+    db: sqlite3.Connection, session_id: str, *, entitled_issuers: AbstractSet[str] | None
+) -> tuple[str, ...]:
+    return tuple(row["id"] for row in _withheld_rows(db, session_id, entitled_issuers))
+
+
+def withheld_message_ids_for_session(
+    db: sqlite3.Connection, session_id: str, *, entitled_issuers: AbstractSet[str] | None
+) -> frozenset[int]:
+    """Return withheld result messages. The transport also withholds paired chain prompts."""
+    return frozenset(
+        row["message_id"]
+        for row in _withheld_rows(db, session_id, entitled_issuers)
+        if row["message_id"] is not None
+    )
+
+
+def _pending_decisions(
+    db: sqlite3.Connection, session_id: str, issuer_key: str, fingerprint: str
+) -> Iterator[sqlite3.Row]:
+    if not has_typed_result_tables(db):
+        return
+    for row in db.execute(
+        """SELECT r.id, r.source_pins_json, m.key FROM typed_results r JOIN meta m
+           ON m.key GLOB ? || r.id || ':*'
+           WHERE r.session_id = ? AND r.requires_fresh_decision = 1 AND m.value = ?""",
+        (_PENDING, session_id, fingerprint),
+    ):
+        _, _, kind, source = row["key"].split(":", 3)
+        if kind == "run":
+            if source.startswith(f"run:{issuer_key}:"):
+                yield row
+        elif any(pin.get("issuerKey") == issuer_key for pin in json.loads(row["source_pins_json"])):
+            yield row
+
+
+def needs_fresh_decision(
+    db: sqlite3.Connection, session_id: str, issuer_key: str, fingerprint: str
+) -> bool:
+    """Check outstanding review for this issuer and fingerprint in the session."""
+    return next(_pending_decisions(db, session_id, issuer_key, fingerprint), None) is not None
+
+
+def clear_fresh_decision_for_fingerprint(
+    db: sqlite3.Connection, session_id: str, issuer_key: str, fingerprint: str, now: datetime
+) -> None:
+    """Accept a fresh decision for one source fingerprint, retaining stale output."""
+    rows = tuple(_pending_decisions(db, session_id, issuer_key, fingerprint))
+    if not rows:
+        return
+    at = utc_text(now)
+    db.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (f"fresh_decision:{session_id}:{issuer_key}:{fingerprint}", at),
+    )
+    db.executemany("DELETE FROM meta WHERE key = ?", ((row["key"],) for row in rows))
+    db.executemany(
+        """UPDATE typed_results SET requires_fresh_decision = 0, updated_at = ?
+            WHERE id = ? AND NOT EXISTS (SELECT 1 FROM meta WHERE key GLOB ?)""",
+        ((at, row["id"], f"{_PENDING}{row['id']}:*") for row in rows),
+    )

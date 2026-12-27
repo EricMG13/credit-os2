@@ -288,27 +288,75 @@ _NOTE_TABLES = (
         created_at TEXT NOT NULL
     )""",
 )
-_UPGRADE_TO_V6 = (*_INSTALL_HISTORY, *_NOTE_TABLES)
+_TYPED_RESULT_TABLES = (
+    """CREATE TABLE typed_results (
+        id TEXT PRIMARY KEY NOT NULL CHECK (
+            length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*' AND instr(id, char(0)) = 0
+        ),
+        session_id TEXT NOT NULL REFERENCES sessions(id),
+        message_id INTEGER REFERENCES messages(id),
+        chain_id TEXT,
+        step_id TEXT,
+        schema_version INTEGER NOT NULL DEFAULT 1,
+        result_version INTEGER NOT NULL DEFAULT 1,
+        kind TEXT NOT NULL CHECK (kind IN ('step_output', 'comparison', 'analysis', 'legacy_text')),
+        payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+        source_pins_json TEXT NOT NULL CHECK (
+            json_valid(source_pins_json) AND json_type(source_pins_json) = 'array'
+        ),
+        review_state TEXT NOT NULL CHECK (review_state IN ('current', 'needs_review')),
+        review_reason TEXT,
+        requires_fresh_decision INTEGER NOT NULL DEFAULT 0
+            CHECK (requires_fresh_decision IN (0, 1)),
+        label TEXT NOT NULL CHECK (label IN ('public', 'private')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE result_source_edges (
+        id INTEGER PRIMARY KEY,
+        result_id TEXT NOT NULL REFERENCES typed_results(id),
+        node_key TEXT NOT NULL,
+        node_kind TEXT NOT NULL CHECK (node_kind IN ('step', 'cell', 'claim', 'scenario', 'note')),
+        node_id TEXT NOT NULL,
+        depends_on_kind TEXT NOT NULL
+            CHECK (depends_on_kind IN ('run', 'document', 'file', 'step', 'cell', 'claim', 'result')),
+        depends_on_key TEXT NOT NULL,
+        pinned_version TEXT,
+        observed_version TEXT,
+        review_state TEXT NOT NULL CHECK (review_state IN ('current', 'needs_review')),
+        review_reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )""",
+    "CREATE INDEX typed_results_by_session ON typed_results(session_id, message_id)",
+    "CREATE INDEX typed_results_by_chain ON typed_results(chain_id, step_id)",
+    "CREATE INDEX result_source_edges_by_dep ON result_source_edges(depends_on_kind, depends_on_key)",
+    "CREATE INDEX result_source_edges_by_result ON result_source_edges(result_id, node_key)",
+)
+_V6 = (*_V5, *_NOTE_TABLES)
+_ADD_V7_TABLES = (*_NOTE_TABLES, *_TYPED_RESULT_TABLES)
+_UPGRADE_TO_V7 = (*_INSTALL_HISTORY, *_ADD_V7_TABLES)
 FAMILY: Final[install.Family] = install.Family(
     name="iq2workbench",
-    version=6,
-    ddl=(*_V5, *_NOTE_TABLES),
+    version=7,
+    ddl=(*_V6, *_TYPED_RESULT_TABLES),
     migrations=(
         install.Migration(
-            1, DDL, (f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}", *_UPGRADE_TO_V6)
+            1, DDL, (f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}", *_UPGRADE_TO_V7)
         ),
         install.Migration(
             2,
             (*DDL[:7], _TURN_TABLE, DDL[8], _TURN_GUARD, *DDL[10:]),
-            _UPGRADE_TO_V6,
+            _UPGRADE_TO_V7,
         ),
         install.Migration(
             3,
             (*DDL[:7], _TURN_TABLE, DDL[8], _REFUSAL_GUARD, *DDL[10:]),
-            _UPGRADE_TO_V6,
+            _UPGRADE_TO_V7,
         ),
-        install.Migration(4, _V4, _UPGRADE_TO_V6),
-        install.Migration(5, _V5, _NOTE_TABLES),
+        install.Migration(4, _V4, _UPGRADE_TO_V7),
+        install.Migration(5, _V5, _ADD_V7_TABLES),
+        install.Migration(6, _V6, _TYPED_RESULT_TABLES),
     ),
 )
 
@@ -324,6 +372,11 @@ def has_table(db: sqlite3.Connection, name: str) -> bool:
 def has_workbench_tables(db: sqlite3.Connection) -> bool:
     """The installer commits the workbench tables together."""
     return has_table(db, "session_titles")
+
+
+def has_typed_result_tables(db: sqlite3.Connection) -> bool:
+    """Both v7 tables are installed in the same transaction."""
+    return has_table(db, "typed_results")
 
 
 def validate_title(value: object) -> str | None:
