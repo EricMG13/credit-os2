@@ -215,6 +215,14 @@ function keptSources(note: ResearchNote): ComparisonRevocation[] {
   );
 }
 
+function isRedactedWithheld(note: ResearchNote) {
+  return (
+    note.publicationStatus === "publication_recorded_delivery_withheld" &&
+    !note.entries?.length &&
+    !note.publicationReceipt
+  );
+}
+
 function isComparisonLink(
   link: ComparisonRevocation,
   results: ReadonlyMap<string, TypedResultState>,
@@ -1455,6 +1463,8 @@ export function IqChat({
   );
   const [updatedNote, setUpdatedNote] = useState<ResearchNote>();
   if (updatedNote && updatedNote.id !== requestedNoteId) setUpdatedNote(undefined);
+  const withheldNoteId =
+    updatedNote && isRedactedWithheld(updatedNote) ? updatedNote.id : undefined;
   const [authorizedNote, setAuthorizedNote] = useState<ResearchNote>();
   if (authorizedNote && authorizedNote.id !== requestedNoteId) setAuthorizedNote(undefined);
   const fetchedNote = authorizedNote?.id === requestedNoteId ? authorizedNote : undefined;
@@ -1830,6 +1840,8 @@ export function IqChat({
       invalidateRevocation({ noteIds: [reply.id], sticky: true });
       return;
     }
+    // Rechecking access can revoke the note without restoring its redacted content.
+    if (reply.id === withheldNoteId) return;
     const { value } = reply;
     const deniedSources = deniedNoteSources(value, resultsRef.current, deniedComparisons.current);
     if (deniedSources.length) {
@@ -1863,6 +1875,7 @@ export function IqChat({
     const authorized =
       list?.notes.filter(
         (item) =>
+          item.id !== withheldNoteId &&
           !revokedNotes.current.has(item.id) &&
           !hasDeniedNoteSource(item, resultsRef.current, deniedComparisons.current),
       ) ?? [];
@@ -1928,6 +1941,7 @@ export function IqChat({
   }, [notesResource.value]);
   useEffect(() => {
     const refresh = () => {
+      if (withheldNoteId !== undefined) retryNote();
       if (comparisonSessionId) retryComparisons();
       if (loadNotes) retryNotes();
     };
@@ -1935,7 +1949,7 @@ export function IqChat({
     return () => {
       window.removeEventListener("focus", refresh);
     };
-  }, [comparisonSessionId, retryComparisons, loadNotes, retryNotes]);
+  }, [withheldNoteId, retryNote, comparisonSessionId, retryComparisons, loadNotes, retryNotes]);
 
   const notesError = notesResource.error;
   useEffect(() => {
@@ -4687,7 +4701,28 @@ export function IqChat({
                           ) {
                             invalidateRevocation({ noteIds: [edition.id], sticky: true });
                           } else {
-                            noteSources.current.set(edition.id, keptSources(edition));
+                            if (isRedactedWithheld(edition)) {
+                              const existing =
+                                authorizedNote?.id === edition.id
+                                  ? keptSources(authorizedNote)
+                                  : [];
+                              noteSources.current.set(edition.id, [
+                                ...(noteSources.current.get(edition.id) ?? []),
+                                ...existing,
+                              ]);
+                              setAuthorizedNote((current) =>
+                                current?.id === edition.id ? undefined : current,
+                              );
+                              setNotesList(
+                                (list) =>
+                                  list && {
+                                    ...list,
+                                    notes: list.notes.filter((item) => item.id !== edition.id),
+                                  },
+                              );
+                            } else {
+                              noteSources.current.set(edition.id, keptSources(edition));
+                            }
                             setUpdatedNote(edition);
                           }
                         }}

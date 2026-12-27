@@ -11,7 +11,7 @@ import {
   type PublishPreviewReply,
   type TypedResultAttachmentWire,
 } from "../connected/api/notesApi";
-import type { CohortComparisonPayload, JointComparisonPayload } from "./apiV2";
+import type { CohortComparisonPayload, JointComparisonPayload, TypedComparisonItem } from "./apiV2";
 import { IqChat } from "./IqChat";
 import {
   installIqTestCleanup,
@@ -141,9 +141,10 @@ function delivered(
 }
 
 const publish = () => screen.getByRole("button", { name: "Publish" });
-const edit = (note = draft) =>
-  render(<NoteEditorMode note={note} noteWritesEnabled publishPreviewEnabled />);
+const edit = (note = draft, props?: Parameters<typeof NoteEditorMode>[0]) =>
+  render(<NoteEditorMode note={note} noteWritesEnabled publishPreviewEnabled {...props} />);
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const selectTab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 
 it.each([
   [true, true, true],
@@ -578,24 +579,70 @@ it.each(["publication_recorded_delivery_pending", "published"] as const)(
   },
 );
 
-it("finishes recovery from a redacted delivery-withheld reply", async () => {
-  const operation = { ...savedOperation, noteId: 12 };
-  const edition: Note = {
-    ...delivered({ ...draft, id: 12 }, operation.operationId),
+const DELIVERY_WITHHELD = "Publication recorded — delivery withheld due to changed access rights.";
+const unprojected = {
+  ...projected,
+  subjectIncluded: { median: "4.35", withheld: false, withheldReason: null, includedCount: 2 },
+};
+const restrictedDraft: Note = {
+  ...draft,
+  title: "Restricted draft",
+  text: "Unprojected median",
+  session_id: TEST_SID,
+  supersedes_id: 11,
+  entries: [
+    {
+      id: 5,
+      author_id: 7,
+      source_session_id: TEST_SID,
+      source_message_id: null,
+      source_label: "public",
+      verification_state: "unchecked",
+      body: "",
+      created_at: PUBLISHED_AT,
+      typed_result: {
+        kind: "comparison",
+        variant: "direct",
+        resultId: "a".repeat(32),
+        resultVersion: 2,
+        stepId: null,
+        structured: unprojected,
+        sourcePins: [],
+        claimBinding: {},
+      },
+    },
+  ],
+};
+
+function pendingEdition(source: Note): Note {
+  return {
+    ...delivered(source, savedOperation.operationId),
     publicationStatus: "publication_recorded_delivery_pending",
-    pendingOperationId: operation.operationId,
+    pendingOperationId: savedOperation.operationId,
     publicationReceipt: null,
   };
+}
+
+function withheldReply(status: Note["status"], id = draft.id) {
+  const publicationStatus = "publication_recorded_delivery_withheld";
+  return jsonReply({ id, status, publicationStatus, replayed: true });
+}
+
+it.each([
+  ["draft", "published", null],
+  ["pending", "published", null],
+  ["draft", "withdrawn", "Withdrawn edition"],
+  ["draft", "superseded", "Superseded edition"],
+] as const)("redacts a %s on withheld replay of a %s edition", async (origin, status, label) => {
+  const operation = { ...savedOperation, noteId: 12 };
+  const source = { ...restrictedDraft, id: 12 };
+  const edition = origin === "draft" ? source : pendingEdition(source);
   const onNoteUpdated = vi.fn();
+  const onDirtyChange = vi.fn();
   expect(savePendingPublish(operation)).toBe(true);
   mockFetch((input) => {
     expect(urlOf(input)).toBe(NOTES + "/12/publish");
-    return jsonReply({
-      id: 12,
-      status: "published",
-      publicationStatus: "publication_recorded_delivery_withheld",
-      replayed: true,
-    });
+    return withheldReply(status, 12);
   });
   render(
     <NoteEditorMode
@@ -603,11 +650,13 @@ it("finishes recovery from a redacted delivery-withheld reply", async () => {
       noteWritesEnabled
       publishPreviewEnabled
       onNoteUpdated={onNoteUpdated}
+      onDirtyChange={onDirtyChange}
     />,
   );
-
+  expect(screen.getByRole("region", { name: "Kept comparison" })).toHaveTextContent("4.35x");
+  expect(screen.getByText(restrictedDraft.title)).toBeVisible();
+  expect(screen.getByText(restrictedDraft.text)).toBeVisible();
   click("Complete receipt");
-
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent(
     "Publication recorded — delivery withheld due to changed access rights.",
@@ -615,14 +664,85 @@ it("finishes recovery from a redacted delivery-withheld reply", async () => {
   expect(alert).not.toHaveTextContent("Try again");
   expect(sessionStorage.getItem("credit-os:note-publish:12")).toBeNull();
   expect(screen.queryByRole("button", { name: "Complete receipt" })).toBeNull();
-  expect(screen.getByRole("status")).toHaveTextContent("Publication recorded — delivery withheld");
+  expect(screen.getAllByText(DELIVERY_WITHHELD)).toHaveLength(1);
+  expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
+  expect(screen.queryByText(/4\.35x|Unprojected median|Restricted draft/u)).toBeNull();
+  if (label) expect(screen.getByText(label)).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: /^(Withdraw|Create new draft revision)$/u }),
+  ).toBeNull();
   expect(onNoteUpdated).toHaveBeenCalledExactlyOnceWith({
-    ...edition,
-    status: "published",
+    id: 12,
+    rev: edition.rev,
+    status,
+    title: "",
+    text: "",
+    mnpi_label: "public",
+    entries: [],
+    session_id: null,
+    supersedes_id: null,
     publicationStatus: "publication_recorded_delivery_withheld",
     pendingOperationId: null,
     publicationReceipt: null,
   });
+  expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the comparison revocation link after withholding the note in IqChat", async () => {
+  const comparison: TypedComparisonItem = {
+    kind: "comparison",
+    variant: "direct",
+    resultId: "a".repeat(32),
+    resultVersion: 2,
+    stepId: null,
+    messageId: null,
+    reviewState: "current",
+    reviewReason: null,
+    requiresFreshDecision: false,
+    sourcePins: [],
+    payload: unprojected,
+    comparison: unprojected,
+    matrix: unprojected,
+  };
+  const session = "/connected/iq/sessions/" + TEST_SID;
+  const results = session + "/results";
+  const replies: Record<string, unknown> = {
+    [session]: makeSession(),
+    [results]: { results: [comparison] },
+    [results + "/" + comparison.resultId]: comparison,
+  };
+  let revoked = false;
+  expect(savePendingPublish(savedOperation)).toBe(true);
+  mockFetch((input) => {
+    const path = urlOf(input);
+    if (path === DETAIL)
+      return revoked ? jsonReply({ error: "not_found" }, 404) : jsonReply(restrictedDraft);
+    if (path === NOTES + "?optional=1" && !revoked) return jsonReply({ notes: [restrictedDraft] });
+    if (path === PUBLISH) return withheldReply("published");
+    return path in replies ? jsonReply(replies[path]) : pendingResponse();
+  });
+  render(
+    <IqChat sessionId={TEST_SID} search="?mode=note&noteId=24" flags={flags} iqNoteWritesEnabled />,
+  );
+  expect(await screen.findByRole("region", { name: "Kept comparison" })).toBeVisible();
+  selectTab("Ask");
+  expect(await screen.findByRole("button", { name: restrictedDraft.title })).toBeVisible();
+  selectTab("Note");
+  click("Complete receipt");
+  expect(await screen.findByRole("alert")).toHaveTextContent(DELIVERY_WITHHELD);
+  expect(screen.getAllByText(DELIVERY_WITHHELD)).toHaveLength(1);
+  expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
+  expect(screen.queryByText(/4\.35x|Unprojected median|Restricted draft/u)).toBeNull();
+  await act(() => Promise.resolve(selectTab("Ask")));
+  expect(screen.queryByText(restrictedDraft.title)).toBeNull();
+  selectTab("Compare");
+  expect(await screen.findByRole("region", { name: "Issuer comparison" })).toBeVisible();
+  revoked = true;
+  await act(() => Promise.resolve(window.dispatchEvent(new Event("focus"))));
+  expect(await screen.findByText("This comparison is unavailable.")).toBeVisible();
+  selectTab("Note");
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
 });
 
 it.each([
@@ -633,6 +753,10 @@ it.each([
   [422, "mnpi_breach"],
   [422, "unsupported_operation"],
   [422, "unverified_snapshot"],
+  [422, "provenance_mismatch"],
+  [422, "ambiguous_source"],
+  [400, "invalid_request"],
+  [403, "forbidden"],
 ] as const)("unlocks a draft and refreshes preview after %s %s", async (status, code) => {
   expect(savePendingPublish(savedOperation)).toBe(true);
   const held = code === "owner_decisions_pending";
@@ -641,6 +765,7 @@ it.each([
     const path = urlOf(input);
     requests.push(path);
     if (path === PUBLISH) return jsonReply({ error: code }, status);
+    if (path === DETAIL) return jsonReply(draft);
     expect(path).toBe(FULL_PREVIEW);
     return jsonReply(
       held
@@ -660,7 +785,7 @@ it.each([
   expect(screen.getByRole("textbox", { name: "Note text" })).not.toHaveAttribute("readonly");
   expect(screen.getByRole("form", { name: "Pre-publish checks" })).toBeVisible();
   await waitFor(() => {
-    expect(requests).toEqual([PUBLISH, FULL_PREVIEW]);
+    expect(requests).toEqual([PUBLISH, DETAIL, FULL_PREVIEW]);
   });
   if (held) {
     expect(await screen.findByText("Publication is on hold", { exact: false })).toBeVisible();
@@ -670,23 +795,86 @@ it.each([
   }
 });
 
-it("clears a refused confirmation and refreshes the now-held draft", async () => {
+it.each([
+  [422, "unverified_snapshot"],
+  [422, "provenance_mismatch"],
+  [422, "ambiguous_source"],
+  [403, "forbidden"],
+] as const)("adopts the committed edition after %s %s", async (status, code) => {
+  const committed = pendingEdition({ ...draft, text: "Verified edition text." });
+  const attempts: unknown[] = [];
+  expect(savePendingPublish(savedOperation)).toBe(true);
+  mockFetch((input, init) => {
+    if (urlOf(input) === DETAIL) return jsonReply(committed);
+    expect(urlOf(input)).toBe(PUBLISH);
+    attempts.push(parseRequestBody(init));
+    return attempts.length === 1
+      ? jsonReply({ error: code }, status)
+      : jsonReply(delivered(committed, savedOperation.operationId));
+  });
+  edit(restrictedDraft);
+  click("Complete receipt");
+  expect(await screen.findByText("Publication recorded — receipt pending")).toBeVisible();
+  expect(screen.getByText(committed.text)).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
+  expect(loadPendingPublish(draft.id)).toEqual(savedOperation);
+  click("Complete receipt");
+  expect(await screen.findByText("Published edition")).toBeVisible();
+  const body = {
+    rev: savedOperation.expectedRev,
+    operation_id: savedOperation.operationId,
+    intended_audience: savedOperation.intendedAudience,
+    eligible_rows_only: savedOperation.eligibleRowsOnly,
+    preview_digest: savedOperation.previewDigest,
+  };
+  expect(attempts).toEqual([body, body]);
+  expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
+});
+
+it.each([404, 503, null] as const)("retains recovery after recheck %s", async (status) => {
+  const onNoteUnavailable = vi.fn();
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  expect(savePendingPublish(savedOperation)).toBe(true);
+  mockFetch((input) => {
+    if (urlOf(input) === PUBLISH) return jsonReply({ error: "unverified_snapshot" }, 422);
+    expect(urlOf(input)).toBe(DETAIL);
+    return status === null
+      ? Promise.reject(new TypeError("Connection lost"))
+      : jsonReply({ error: "unavailable" }, status);
+  });
+  edit(draft, { onNoteUnavailable });
+  click("Complete receipt");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not complete the publication receipt. Try again.",
+  );
+  expect(screen.getByRole("button", { name: "Complete receipt" })).toBeEnabled();
+  expect(loadPendingPublish(draft.id)).toEqual(savedOperation);
+  expect(onNoteUnavailable).not.toHaveBeenCalled();
+});
+
+it.each([
+  [422, "owner_decisions_pending", "Publication is on hold"],
+  [400, "invalid_request", "The research note action failed."],
+] as const)("clears a first-submit refusal (%s %s)", async (status, error, message) => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
   let refused = false;
   mockFetch((input) => {
     if (urlOf(input) === FULL_PREVIEW) {
-      return jsonReply(refused ? { ...proof, authorityState: "held", eligible: false } : proof);
+      return jsonReply(
+        refused && status === 422 ? { ...proof, authorityState: "held", eligible: false } : proof,
+      );
     }
     expect(urlOf(input)).toBe(PUBLISH);
+    expect(loadPendingPublish(draft.id)).not.toBeNull();
     refused = true;
-    return jsonReply({ error: "owner_decisions_pending" }, 422);
+    return jsonReply({ error }, status);
   });
   edit();
   await waitFor(() => expect(publish()).toBeEnabled());
   fireEvent.click(publish());
-  await waitFor(() =>
-    expect(screen.getByRole("alert")).toHaveTextContent("Publication is on hold"),
-  );
-  expect(publish()).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(message));
+  if (status === 422) expect(publish()).toBeDisabled();
+  else expect(screen.getByRole("textbox", { name: "Note text" })).not.toHaveAttribute("readonly");
   expect(screen.queryByRole("button", { name: "Complete receipt" })).toBeNull();
   expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
 });
