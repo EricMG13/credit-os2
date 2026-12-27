@@ -1,5 +1,36 @@
-import { useMemo, useState } from "react";
-import { parseBigDecimal, toExactString } from "@/snapshot/engines/bigDecimal";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  evaluateDatedLiquidity,
+  isDatedLiquidityDay,
+  quantizeFourPlaces,
+  type DatedCapex,
+  type DatedLiquidityInput,
+} from "@/snapshot/engines/datedRunway";
+import { RequestError } from "../api";
+import { errorText } from "../useResource";
+import {
+  clearPendingTransfer,
+  getCheckpoint,
+  getScenarioContext,
+  getScenarioCsrf,
+  loadPendingTransfer,
+  readBackSnapshot,
+  saveCheckpoint,
+  savePendingTransfer,
+  transferCheckpoint,
+  type CheckpointEdits,
+  type BaselineRef,
+  type DriverDelta,
+  type PendingTransfer,
+  type ScenarioCheckpoint,
+  type ScenarioReceipt,
+} from "./scenarioApi";
+import {
+  parseBigDecimal,
+  quantizeHalfEven,
+  sub,
+  toExactString,
+} from "@/snapshot/engines/bigDecimal";
 import {
   cellKey,
   clampDriverDelta,
@@ -17,8 +48,35 @@ const ZERO_DELTAS = {
   ebitdaMarginPp: 0,
   capexPctRevenuePp: 0,
   taxWcPp: 0,
+  cashTaxPct: 0,
+  workingCapitalPct: 0,
 };
 export type SandboxDriver = keyof typeof ZERO_DELTAS;
+
+const DRIVER_UNIT = "pp";
+type WorkingCopy = { deltas: typeof ZERO_DELTAS; datedCapex: DatedCapex[] };
+const BASELINE: WorkingCopy = { deltas: ZERO_DELTAS, datedCapex: [] };
+
+function validateCapex(capex: DatedCapex, schedule?: DatedLiquidityInput | null) {
+  if (!capex.unit.trim()) return "Dated capex requires a unit.";
+  if (!schedule || ![schedule.unit, `${schedule.currency} ${schedule.unit}`].includes(capex.unit)) {
+    return "Dated capex must use the reporting unit.";
+  }
+  const lastQuarter = schedule.quarterlyFcf.reduce(
+    (last, { date }) => (date > last ? date : last),
+    "",
+  );
+  if (capex.date === null || !isDatedLiquidityDay(capex.date) || capex.date > lastQuarter) {
+    return "Enter a calendar date within the forecast horizon.";
+  }
+  try {
+    quantizeFourPlaces(capex.amount);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return "Enter a valid dated capex amount.";
+  }
+  return "";
+}
 
 const INCOME = "Income statement";
 const CASH_FLOW = "Cash flow";
@@ -38,7 +96,15 @@ const ROWS = [
     CASH_FLOW,
     "Cash taxes and working capital, combined",
     ["Cash taxes and working capital, combined"],
-    "Cash taxes and working capital",
+    "Cash taxes and working capital, combined",
+  ],
+  ["cash_tax", CASH_FLOW, "Cash taxes", ["Cash tax", "Cash taxes"], "Cash tax"],
+  [
+    "working_capital",
+    CASH_FLOW,
+    "Change in working capital",
+    ["Working capital", "Change in working capital"],
+    "Working capital",
   ],
   ["cfo", CASH_FLOW, "CFO", ["Model cash from operations"], null],
   ["capex", CASH_FLOW, "Capex and intangibles", ["Capital expenditure (outflow)"], "Capex"],
@@ -139,14 +205,14 @@ function sandboxModel(
   const byId = new Map(rows.map(({ row }) => [row.id, row]));
   const base_years: ForecastYearBaseline[] = periods.map(({ id }) => {
     const value = (key: string) => byId.get(key)?.cells[id]?.value ?? null;
-    // This is an aggregate cash-proxy comparison. Use the published combined tax/WC row so
-    // applying the single adjustment never attributes it to either individual component.
     return {
       period_id: id,
       revenue: value("revenue"),
       ebitda: value("ebitda"),
       interest: value("interest"),
       tax_wc: value("tax_wc"),
+      cash_tax: value("cash_tax"),
+      working_capital: value("working_capital"),
       cfo: value("cfo"),
       capex: value("capex"),
       fcf: value("fcf"),
@@ -164,7 +230,15 @@ function sandboxModel(
     revenueGrowthPp: hasSales && anchor !== null,
     ebitdaMarginPp: hasSales && base_years.every(({ ebitda }) => ebitda !== null),
     capexPctRevenuePp: hasSales && base_years.every(({ capex }) => capex !== null),
-    taxWcPp: hasSales && base_years.every(({ tax_wc }) => tax_wc !== null),
+    taxWcPp:
+      hasSales &&
+      base_years.every(
+        ({ tax_wc, cash_tax, working_capital }) =>
+          tax_wc !== null && cash_tax === null && working_capital === null,
+      ),
+    cashTaxPct: hasSales && base_years.every(({ cash_tax }) => cash_tax !== null),
+    workingCapitalPct:
+      hasSales && base_years.every(({ working_capital }) => working_capital !== null),
   };
   const model: SnapshotPayload["model"] = {
     unit: units,
@@ -194,10 +268,31 @@ export function useForecastSandbox(
   cashflow: unknown,
   input: Record<string, unknown> | undefined,
   units: string,
+  runFolder?: string,
+  issuer?: string,
 ) {
   const [mode, setMode] = useState<SandboxControlsProps["mode"]>("baseline");
-  const [deltas, setDeltas] = useState(ZERO_DELTAS);
-  const dirty = Object.values(deltas).some((value) => value !== 0);
+  const [edits, setEdits] = useState<WorkingCopy[]>([BASELINE]);
+  const [unitError, setUnitError] = useState("");
+  const { deltas, datedCapex } = edits.at(-1) ?? BASELINE;
+  const dirty = Object.values(deltas).some((value) => value !== 0) || datedCapex.length > 0;
+  const checkpoints = useScenarioCheckpoints(runFolder);
+  const schedule = checkpoints.context?.datedLiquidityInput;
+  const liquidity = useMemo(() => {
+    if (!schedule) return null;
+    try {
+      return {
+        baseline: evaluateDatedLiquidity(schedule),
+        scenario: evaluateDatedLiquidity({
+          ...schedule,
+          datedCapex: [...schedule.datedCapex, ...datedCapex],
+        }),
+      };
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return { error: "The dated liquidity schedule could not be evaluated." };
+    }
+  }, [schedule, datedCapex]);
   const scenario = useMemo(
     () => (mode === "sandbox" ? sandboxModel(cashflow, input, units) : null),
     [mode, cashflow, input, units],
@@ -226,10 +321,15 @@ export function useForecastSandbox(
             {},
           )
         : null;
-    return model.periods.flatMap((period) =>
-      rows.flatMap(({ row, comparisonLabel, sourceLabel }) => {
+    return model.periods.flatMap((period, index) => {
+      const year = model.forecastEngine.base_years[index];
+      const split = year?.cash_tax != null || year?.working_capital != null;
+      return rows.flatMap(({ row, comparisonLabel, sourceLabel }) => {
         if (!comparisonLabel) return [];
         const cell = row.cells[period.id];
+        if (row.id === "tax_wc" && split) return [];
+        if ((row.id === "cash_tax" || row.id === "working_capital") && cell?.value == null)
+          return [];
         const baseline = cell?.value == null ? "Not recorded" : cell.display;
         const evaluated = results?.cells[cellKey(row.id, period.id)];
         return [
@@ -239,21 +339,375 @@ export function useForecastSandbox(
             sourceLabel,
             baseline,
             sandbox: evaluated?.isScrubbed ? evaluated.display : baseline,
+            exact: evaluated?.exactText ?? cell?.value ?? null,
+            difference: exactDifference(cell?.value, evaluated?.exactText ?? cell?.value),
           },
         ];
-      }),
-    );
+      });
+    });
   }, [scenario, deltas, dirty]);
 
-  function setDelta(driver: SandboxDriver, value: number) {
+  function setDelta(driver: SandboxDriver, value: number, unit: string) {
+    if (unit !== DRIVER_UNIT) {
+      setUnitError(
+        unit.trim()
+          ? "Forecast driver must use percentage points."
+          : `Forecast driver ${driver} requires a unit.`,
+      );
+      return;
+    }
     if (!available?.[driver]) return;
+    setUnitError("");
     const delta = clampDriverDelta(driver, value);
-    setDeltas((current) => (current[driver] === delta ? current : { ...current, [driver]: delta }));
+    setEdits((history) => {
+      const current = history.at(-1) ?? BASELINE;
+      if (current.deltas[driver] === delta) return history;
+      return [...history, { ...current, deltas: { ...current.deltas, [driver]: delta } }];
+    });
+  }
+
+  function putCapex(capex: DatedCapex, index?: number) {
+    const error = validateCapex(capex, schedule);
+    setUnitError(error);
+    if (error) return;
+    setEdits((history) => {
+      const current = history.at(-1) ?? BASELINE;
+      const datedCapex =
+        index === undefined
+          ? [...current.datedCapex, capex]
+          : current.datedCapex.map((prior, position) => (position === index ? capex : prior));
+      return [...history, { ...current, datedCapex }];
+    });
+  }
+
+  function removeCapex(index: number) {
+    setUnitError("");
+    setEdits((history) => {
+      const current = history.at(-1) ?? BASELINE;
+      const datedCapex = current.datedCapex.filter((_, position) => position !== index);
+      return [...history, { ...current, datedCapex }];
+    });
+  }
+
+  function undo() {
+    setEdits((history) => (history.length > 1 ? history.slice(0, -1) : history));
+    setUnitError("");
   }
 
   function reset() {
-    setDeltas(ZERO_DELTAS);
+    setEdits([BASELINE]);
+    setUnitError("");
   }
 
-  return { mode, deltas, dirty, available, comparison, setMode, setDelta, reset };
+  function save() {
+    if ((!liquidity && !comparison) || (liquidity && "error" in liquidity)) return;
+    const driverDeltas = Object.entries(deltas).flatMap(([driver, value]): DriverDelta[] =>
+      value === 0 ? [] : [{ driver, amount: String(value), unit: DRIVER_UNIT }],
+    );
+    const latestFirst = comparison?.slice().reverse();
+    const tax = latestFirst?.find(({ label }) => label === "Cash tax");
+    const workingCapital = latestFirst?.find(({ label }) => label === "Working capital");
+    const combined = latestFirst?.find(
+      ({ label }) => label === "Cash taxes and working capital, combined",
+    );
+    const taxMode = tax || workingCapital ? "separate" : "combined";
+    return checkpoints.save({
+      title: issuer ? `${issuer.slice(0, 130)} scenario checkpoint` : "Scenario checkpoint",
+      taxMode,
+      driverDeltas,
+      datedCapex,
+      outputs: {
+        ...(taxMode === "separate"
+          ? { cash_tax: tax?.exact ?? null, working_capital: workingCapital?.exact ?? null }
+          : { tax_wc: combined?.exact ?? null }),
+        annualComparison: comparison,
+      },
+    });
+  }
+
+  return {
+    mode,
+    deltas,
+    dirty,
+    available,
+    comparison,
+    setMode,
+    setDelta,
+    reset,
+    ...checkpoints,
+    save,
+    liquidity,
+    schedule,
+    datedCapex,
+    putCapex,
+    removeCapex,
+    unitError,
+    canUndo: edits.length > 1,
+    undo,
+    canSaveCheckpoint:
+      checkpoints.canSaveCheckpoint &&
+      ((liquidity !== null && !("error" in liquidity)) ||
+        (liquidity === null && comparison !== null)),
+  };
+}
+
+function exactDifference(baseline: string | null | undefined, adjusted: string | null | undefined) {
+  const left = parseBigDecimal(baseline);
+  const right = parseBigDecimal(adjusted);
+  return left === null || right === null
+    ? null
+    : toExactString(quantizeHalfEven(sub(right, left), 4));
+}
+
+type Context = Awaited<ReturnType<typeof getScenarioContext>>;
+type TransferResult = Awaited<ReturnType<typeof transferCheckpoint>>;
+// The signal can change during an await even when TypeScript keeps its earlier narrowing.
+const isAborted = (signal: AbortSignal): boolean => signal.aborted;
+
+type TransferState =
+  | {
+      status:
+        "idle" | "checking" | "checkpoint_only" | "unconfirmed" | "retryable" | "version_conflict";
+    }
+  | { status: "baseline_changed"; conflict: Extract<TransferResult, { error: "baseline_changed" }> }
+  | { status: "transferred"; receipt: ScenarioReceipt };
+
+async function recoverTransfer(
+  checkpoint: ScenarioCheckpoint,
+  operation: PendingTransfer | undefined,
+  signal: AbortSignal,
+) {
+  const current = await getCheckpoint(checkpoint.id, signal);
+  const record = operation
+    ? current.transfers?.find(({ operationId }) => operationId === operation.operationId)
+    : current.transfers?.at(-1);
+  if (!record) return { state: { status: "retryable" } as const, operation };
+  if (record.status === "transferred") {
+    const acceptedBaseline = operation ? (operation.acceptedRebase ?? current.baseline) : undefined;
+    const receipt = await readBackSnapshot(record, current, signal, acceptedBaseline);
+    return {
+      state: { status: "transferred", receipt } as const,
+      operation: undefined,
+      committed: record,
+    };
+  }
+  return {
+    state: { status: operation?.versionConflict ? "version_conflict" : "checkpoint_only" } as const,
+    operation: operation ?? {
+      checkpointId: current.id,
+      operationId: record.operationId,
+      sourceSnapshotRevisionId: record.sourceSnapshotRevisionId,
+      expectedSnapshotVersion: record.expectedSnapshotVersion,
+    },
+  };
+}
+
+function useScenarioCheckpoints(runFolder?: string) {
+  const [context, setContext] = useState<Context>();
+  const [csrf, setCsrf] = useState("");
+  const [savedCheckpoint, setSavedCheckpoint] = useState<ScenarioCheckpoint>();
+  const [transfer, setTransfer] = useState<TransferState>({ status: "idle" });
+  const [operation, setOperation] = useState<PendingTransfer>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const lifecycle = useRef<AbortController | null>(null);
+  const saveIntent = useRef<{ key: string; operationId: string } | null>(null);
+  const writableSnapshot = context?.writableSnapshot ?? null;
+
+  useEffect(() => {
+    if (!runFolder) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    lifecycle.current = controller;
+
+    async function load(folder: string) {
+      const live = await getScenarioContext(folder, signal);
+      if (isAborted(signal)) return;
+      setContext(live);
+      let pending = loadPendingTransfer(folder) ?? undefined;
+      let checkpoint = live.checkpoints[0];
+      if (pending) {
+        try {
+          checkpoint =
+            live.checkpoints.find(({ id }) => id === pending?.checkpointId) ??
+            (await getCheckpoint(pending.checkpointId, signal));
+        } catch (failure) {
+          if (!(failure instanceof RequestError) || failure.status !== 404) throw failure;
+          if (isAborted(signal)) return;
+          clearPendingTransfer(folder);
+          pending = undefined;
+        }
+      }
+      if (isAborted(signal)) return;
+      setSavedCheckpoint(checkpoint);
+      if (checkpoint && (pending || checkpoint.transfers?.length)) {
+        setOperation(pending);
+        setTransfer({ status: "checking" });
+        try {
+          const recovered = await recoverTransfer(checkpoint, pending, signal);
+          if (isAborted(signal)) return;
+          if (recovered.state.status === "transferred") clearPendingTransfer(folder);
+          setOperation(recovered.operation);
+          setTransfer(recovered.state);
+        } catch (failure) {
+          if (isAborted(signal)) return;
+          setTransfer({ status: "unconfirmed" });
+          setError(errorText(failure));
+        }
+      }
+      const token = await getScenarioCsrf(signal);
+      if (!isAborted(signal)) setCsrf(token);
+    }
+    void load(runFolder).catch((failure: unknown) => {
+      if (!isAborted(signal)) setError(errorText(failure));
+    });
+    return () => {
+      controller.abort();
+      lifecycle.current = null;
+    };
+  }, [runFolder]);
+
+  async function perform(action: (signal: AbortSignal) => Promise<void>) {
+    const signal = lifecycle.current?.signal;
+    if (lock.current || !signal || isAborted(signal)) return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await action(signal);
+    } catch (failure) {
+      if (!isAborted(signal)) setError(errorText(failure));
+    } finally {
+      lock.current = false;
+      if (!isAborted(signal)) setBusy(false);
+    }
+  }
+
+  function save(edits: CheckpointEdits) {
+    if (!runFolder || !context || !csrf || (operation && transfer.status !== "version_conflict"))
+      return;
+    const payload = { ...edits, baseline: context.baseline };
+    const key = JSON.stringify(payload);
+    return perform(async (signal) => {
+      if (saveIntent.current?.key !== key) {
+        saveIntent.current = { key, operationId: crypto.randomUUID() };
+      }
+      const checkpoint = await saveCheckpoint(
+        { ...payload, operationId: saveIntent.current.operationId },
+        csrf,
+      );
+      if (isAborted(signal)) return;
+      setSavedCheckpoint(checkpoint);
+      setTransfer({ status: "idle" });
+      if (operation) {
+        clearPendingTransfer(runFolder);
+        setOperation(undefined);
+      }
+    });
+  }
+
+  function send(acceptedRebase?: BaselineRef) {
+    if (!runFolder || !csrf || !savedCheckpoint || !writableSnapshot) return;
+    const checkpoint = savedCheckpoint;
+    return perform(async (signal) => {
+      const start = operation ?? {
+        checkpointId: checkpoint.id,
+        operationId: crypto.randomUUID(),
+        sourceSnapshotRevisionId: writableSnapshot.id,
+        expectedSnapshotVersion: writableSnapshot.version,
+      };
+      const pending = { ...start, ...(acceptedRebase ? { acceptedRebase } : {}) };
+      savePendingTransfer(runFolder, pending);
+      setOperation(pending);
+      setTransfer({ status: "checking" });
+
+      try {
+        const result = await transferCheckpoint(checkpoint.id, pending, csrf);
+        if (isAborted(signal)) return;
+        if ("error" in result) {
+          if (result.error === "baseline_changed") {
+            setTransfer({ status: "baseline_changed", conflict: result });
+          } else {
+            const conflict = { ...pending, versionConflict: true } as const;
+            setOperation(conflict);
+            setTransfer({ status: "version_conflict" });
+            savePendingTransfer(runFolder, conflict);
+          }
+          return;
+        }
+        if (
+          result.operationId !== pending.operationId ||
+          String(result.sourceSnapshotRevisionId) !== String(pending.sourceSnapshotRevisionId) ||
+          result.committedSnapshotVersion !== pending.expectedSnapshotVersion + 1
+        ) {
+          throw new Error("The Snapshot transfer did not match this request.");
+        }
+        const receipt = await readBackSnapshot(
+          result,
+          checkpoint,
+          signal,
+          pending.acceptedRebase ?? checkpoint.baseline,
+        );
+        if (isAborted(signal)) return;
+        clearPendingTransfer(runFolder);
+        setOperation(undefined);
+        setTransfer({ status: "transferred", receipt });
+        setContext((current) =>
+          current
+            ? {
+                ...current,
+                writableSnapshot: {
+                  id: result.committedSnapshotRevisionId,
+                  version: result.committedSnapshotVersion,
+                  runDigest: receipt.baseline.runDigest,
+                },
+              }
+            : current,
+        );
+      } catch (failure) {
+        if (isAborted(signal)) return;
+        setTransfer({ status: "unconfirmed" });
+        throw failure;
+      }
+    });
+  }
+
+  function checkTransfer() {
+    if (!runFolder || !savedCheckpoint) return;
+    const checkpoint = savedCheckpoint;
+    return perform(async (signal) => {
+      const recovered = await recoverTransfer(checkpoint, operation, signal);
+      if (isAborted(signal)) return;
+      if (recovered.committed) {
+        clearPendingTransfer(runFolder);
+        const { committedSnapshotRevisionId: id, committedSnapshotVersion: version } =
+          recovered.committed;
+        const runDigest = recovered.state.receipt.baseline.runDigest;
+        setContext((current) =>
+          current?.writableSnapshot && current.writableSnapshot.version < version
+            ? { ...current, writableSnapshot: { id, version, runDigest } }
+            : current,
+        );
+      }
+      setOperation(recovered.operation);
+      setTransfer(recovered.state);
+    });
+  }
+
+  return {
+    context,
+    savedCheckpoint,
+    transfer,
+    error,
+    busy,
+    canSaveCheckpoint: Boolean(
+      csrf && context && (!operation || transfer.status === "version_conflict"),
+    ),
+    canTransfer: Boolean(csrf && writableSnapshot),
+    canRetryTransfer: Boolean(csrf && operation),
+    save,
+    send,
+    checkTransfer,
+  };
 }
