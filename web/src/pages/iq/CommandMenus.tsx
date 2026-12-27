@@ -33,6 +33,7 @@ const OPT = "cs-palette-option cursor-pointer";
 const ACTIVE = `${OPT} is-active bg-surface-selected ring-1 ring-inset ring-success-edge`;
 const DISABLED = "cs-palette-option cursor-not-allowed text-text-disabled! **:text-inherit!";
 const META = "flex shrink-0 items-center gap-2 text-caption text-text-small-strong";
+const LIBRARY_ERROR = "The library cannot be read right now.";
 const POPOVER =
   "absolute z-20 mb-2 rounded-xl border border-border-control " +
   "bg-surface-raised shadow-lg [position-anchor:--iq-composer] [bottom:anchor(top,100%)] " +
@@ -134,6 +135,7 @@ export function CommandMenus(p: CommandMenusProps) {
   const debounceMs = p.debounceMs ?? 150;
   const [dismissed, setDismissed] = useState<string | null>(null);
   const reqKey = tr && dismissed !== triggerKey ? `${tr.kind}:${String(stage ?? "")}:${q}` : null;
+  const [attempt, retry] = useState(0);
   const [lookup, setLookup] = useState<Lookup | null>(null);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const errRef = useRef(p.onSessionError);
@@ -160,7 +162,10 @@ export function CommandMenus(p: CommandMenusProps) {
           return;
         }
         if (!isFailure(err)) console.warn("IQ command menu lookup failed", err);
-        setLookup({ key: reqKey, err: isFailure(err) ? err.message : "Could not load options." });
+        setLookup({
+          key: reqKey,
+          err: isFailure(err) ? err.message : "Could not load options.",
+        });
       }
     };
     const timer = setTimeout(() => void load(), debounceMs);
@@ -168,7 +173,7 @@ export function CommandMenus(p: CommandMenusProps) {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [reqKey, debounceMs, kind, stage, q]);
+  }, [reqKey, debounceMs, kind, stage, q, attempt]);
 
   const cur = lookup?.key === reqKey ? lookup : null;
   const { secs, empty } = buildSecs(tr, cur);
@@ -251,6 +256,17 @@ export function CommandMenus(p: CommandMenusProps) {
       {feedback && (
         <p role={cur?.err ? "alert" : "status"} className={`${POPOVER} p-3 text-small ${tone}`}>
           {feedback}
+          {cur?.err === LIBRARY_ERROR && (
+            <button
+              type="button"
+              className="cs-util-btn min-h-9"
+              onClick={() => {
+                retry((n) => n + 1);
+              }}
+            >
+              Retry
+            </button>
+          )}
         </p>
       )}
       {open && (

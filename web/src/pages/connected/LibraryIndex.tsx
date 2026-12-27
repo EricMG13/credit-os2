@@ -248,6 +248,7 @@ function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boole
     watchlists: index.watchlists,
     readOnly,
     preview,
+    saveAuthority: index.saveAuthority,
   });
   const renderPin = useCallback<NonNullable<LibraryCellRender["pin"]>>(
     ({ coverageKey, issuer }) =>

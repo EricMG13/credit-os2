@@ -33,14 +33,27 @@ from deploy_workflow import http_base
 from deploy_workflow.accounts import screens as store_mod
 from deploy_workflow.accounts import screens_v2
 from deploy_workflow.accounts import store as account_store
-from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.accounts.watchlists import ConfirmTarget, SaveInput, WatchlistStore
+from deploy_workflow.accounts.watchlists import RevisionConflict as SaveConflict
 from deploy_workflow.coverage_vocabulary import fields
 from deploy_workflow.cp2_scorecard import FACTORS
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
+from deploy_workflow.iq.selections import SelectionStore
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.store import StoreError
+from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
+    AuthorityUnavailableError,
+    read_authority,
+)
+from deploy_workflow.storage_core.host_private import (
+    HOST_PRIVATE_FILE,
+    iq_workspace_flags,
+    open_host_private,
+)
+from deploy_workflow.storage_core.protocols import StoreError as StorageError
 
 from . import coverage_typed
 from .coverage_engine import screens_v2_eval, statements
@@ -1343,20 +1356,24 @@ def _check_v2_levels(body: Mapping[str, Any]) -> None:
             )
 
 
+_LEGACY_SAVE_CREATE_KEYS = frozenset(
+    {"createOperationId", "copiedFromId", "copiedFromRevisionToken", "displayedView"}
+)
+
+
 def _put_v2(
     handler: http_base.Handler,
     store: store_mod.Store,
     account: account_store.Account,
     screen_id: str,
 ) -> http_base.Reply:
-    """A v2 write. `revision` leaves the body and is the store's `expected_revision` as sent (a
-    missing or non-int one is the store's 409). Notify levels face the v1 field rule; every
-    refusal is the spec envelope."""
-    body = handler.json_body(_MAX_BODY)
-    if not isinstance(body, dict):
-        raise _spec_error(400, "invalid_screen", "Send a JSON object.")
+    body, save = _save_body(handler, create=False)
     _spec_guard(lambda: _check_v2_levels(body), "check levels")
-    record = {key: value for key, value in body.items() if key != "revision"}
+    if save is None:
+        record = {key: value for key, value in body.items() if key != "revision"}
+        expected_revision: Any = body.get("revision")
+    else:
+        record, expected_revision = body, None
     done = _spec_guard(
         lambda: store.update(
             account.id,
@@ -1365,10 +1382,12 @@ def _put_v2(
             record=record,
             now=_now(),
             schema=2,
-            expected_revision=body.get("revision"),
+            expected_revision=expected_revision,
+            save=save,
         ),
         f"PUT screens/{screen_id} (schema 2)",
     )
+    _confirm_save(handler, store, screen_id, save)
     return http_base.Reply(200, done)
 
 
@@ -1431,40 +1450,98 @@ def _collection_reply(
                         ) from None
                     raise
                 listed.append(screen)
-            return http_base.Reply(200, {"screens": listed})
+            _selection_capabilities(handler, store, request.account.id, listed)
+            reply_body: dict[str, Any] = {"screens": listed}
+            if AUTHORITY_ENV in os.environ:
+                reply_body["saveAuthority"] = True
+            return http_base.Reply(200, reply_body)
         screens, omitted = _v1_listing(store, request.account)
+        _selection_capabilities(handler, store, request.account.id, screens)
         body: dict[str, Any] = {"screens": screens}
         if omitted:
             body["omittedV2Only"] = omitted
+        if AUTHORITY_ENV in os.environ:
+            body["saveAuthority"] = True
         return http_base.Reply(200, body)
     if handler.command == "POST":
         return _create_screen(handler, store, request)
     raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
 
 
+def _selection_capabilities(
+    handler: http_base.Handler, store: store_mod.Store, actor: int, listed: list[dict[str, Any]]
+) -> None:
+    routes = getattr(handler, "_routes", None)
+    folder = getattr(routes, "host_private_dir", None)
+    eligible = [screen for screen in listed if "revisionToken" in screen]
+    if not isinstance(folder, Path) or not eligible or not (folder / HOST_PRIVATE_FILE).exists():
+        return
+    try:
+        root = getattr(getattr(handler, "_layout", None), "root", None)
+        catalog = getattr(routes, "shared_catalog_dir", None)
+        outside = tuple(
+            p for p in (store.save_journal.folder, folder, root, catalog) if isinstance(p, Path)
+        )
+        with closing(open_host_private(folder, shared_root=root)) as db:
+            if not iq_workspace_flags(db, actor)[2]:
+                return
+            auth = read_authority(outside=outside)
+            selections = SelectionStore(db, auth, lambda *_: None)
+            for screen in eligible:
+                screen["selectionCreateOperationId"] = selections.capability(
+                    actor, "create", screen["id"]
+                )
+    except (StorageError, OSError, sqlite3.Error):
+        raise _spec_error(
+            409, "library_unavailable", "The library cannot be read right now."
+        ) from None
+
+
+def _save_body(
+    handler: http_base.Handler, *, create: bool
+) -> tuple[dict[str, Any], SaveInput | None]:
+    body = handler.json_body(_MAX_BODY)
+    if not isinstance(body, dict):
+        raise _spec_error(400, "invalid_screen", "Send a JSON object.")
+    if AUTHORITY_ENV in os.environ:
+        return SaveInput.split(body, create=create)
+    if create:
+        if _LEGACY_SAVE_CREATE_KEYS & body.keys():
+            return SaveInput.split(body, create=True)
+        return body, None
+    if "expectedSourceRevision" in body:
+        return SaveInput.split(body, create=False)
+    return body, None
+
+
 def _create_screen(
     handler: http_base.Handler, store: store_mod.Store, request: _ScreenRequest
 ) -> http_base.Reply:
     account = request.account
-    body = handler.json_body(_MAX_BODY)
+    body, save = _save_body(handler, create=True)
     if request.v2:
-        if not isinstance(body, dict):
-            raise _spec_error(400, "invalid_screen", "Send a JSON object.")
         _spec_guard(lambda: _check_v2_levels(body), "check levels")
         created = _spec_guard(
             lambda: store.create(
-                account.id, admin=account.profile_type == "admin", record=body, now=_now(), schema=2
+                account.id,
+                admin=account.profile_type == "admin",
+                record=body,
+                now=_now(),
+                schema=2,
+                save=save,
             ),
             "POST screens (schema 2)",
         )
+        _confirm_save(handler, store, created["id"], save)
         return http_base.Reply(200, created)
     _check_levels(body)
     created = _guard(
         lambda: store.create(
-            account.id, admin=account.profile_type == "admin", record=body, now=_now()
+            account.id, admin=account.profile_type == "admin", record=body, now=_now(), save=save
         ),
         "POST screens",
     )
+    _confirm_save(handler, store, created["id"], save)
     return http_base.Reply(200, created)
 
 
@@ -1518,9 +1595,9 @@ def _update_screen(
     account = request.account
     if request.v2:
         return cast(dict[str, Any], _put_v2(handler, store, account, screen_id).body)
-    body = handler.json_body(_MAX_BODY)
+    body, save = _save_body(handler, create=False)
     _check_levels(body)
-    return cast(
+    updated = cast(
         dict[str, Any],
         _guard(
             lambda: store.update(
@@ -1530,10 +1607,28 @@ def _update_screen(
                 record=body,
                 now=_now(),
                 project_v1=_project_v1,
+                save=save,
             ),
             f"PUT screens/{screen_id}",
         ),
     )
+
+    _confirm_save(handler, store, screen_id, save)
+    return updated
+
+
+def _confirm_save(
+    handler: http_base.Handler, store: store_mod.Store, key: str, save: SaveInput | None
+) -> None:
+    if save is None:
+        return
+    routes = getattr(handler, "_routes", None)
+    folder = getattr(routes, "host_private_dir", None)
+    root = getattr(getattr(handler, "_layout", None), "root", None)
+    catalog = getattr(routes, "shared_catalog_dir", None)
+    outside = (catalog,) if isinstance(catalog, Path) else ()
+    target = ConfirmTarget(folder, root, outside)
+    store.save_journal.confirm(store._write, target, key, save.operation)
 
 
 def _screens_reply(
@@ -1544,6 +1639,10 @@ def _screens_reply(
 ) -> http_base.Reply:
     if path == PREFIX:
         return _collection_reply(handler, store, request)
+    if path == PREFIX + "/save-capability":
+        if handler.command != "POST":
+            raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "POST"})
+        return http_base.Reply(200, store.save_capability(request.account.id))
     screen_id = path[len(PREFIX) + 1 :]
     return _individual_reply(handler, store, request, screen_id)
 
@@ -1596,7 +1695,12 @@ def reply(
         changed = store.mark_read(person.id, _read_ids(handler.json_body(_MAX_BODY)))
         return http_base.Reply(200, {"marked": changed})
     request = _ScreenRequest(person, v2)
-    return _screens_reply(handler, path, store, request)
+    try:
+        return _screens_reply(handler, path, store, request)
+    except SaveConflict as error:
+        raise _spec_error(409, "revision_conflict", str(error)) from None
+    except AuthorityUnavailableError as error:
+        raise _spec_error(409, "library_unavailable", str(error)) from None
 
 
 # ---------------------------------------------------------------- Signal links (admin)

@@ -12,10 +12,12 @@ from typing import Final, Literal
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text
-from deploy_workflow.iq.workbench_schema import has_table
+from deploy_workflow.iq.workbench_schema import derive_auto_title, has_table
 
 Label = Literal["public", "private"]
 RUNNING = ("saved", "sending", "streaming")
+REFUSED_CAUSE = "selection_refused"
+REFUSAL_MESSAGE = "Couldn’t send"
 SUMMARY_PROMPT: Final[str] = (
     "Summarise the conversation so far, including key findings, citations, "
     "and open questions, so it can continue in a new chat."
@@ -58,6 +60,9 @@ class Pin:
     run: str
     digest: str
     label: Label
+    sourceKind: str | None = None
+    sourceId: str | None = None
+    sourceRevision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -278,7 +283,8 @@ def events_after(
     page_size = min(limit, _MAX_EVENTS)
     rows = db.execute(
         """SELECT seq, message_id, kind, body FROM events
-            WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?""",
+            WHERE session_id = ? AND seq > ? AND NOT (kind = 'delta' AND body = '')
+            ORDER BY seq LIMIT ?""",
         (session_id, after, page_size + 1),
     ).fetchall()
     events = tuple(Event(row[0], row[1], row[2], row[3]) for row in rows[:page_size])
@@ -579,6 +585,22 @@ def pins(db: sqlite3.Connection, session_id: str) -> tuple[Pin, ...]:
     return tuple(pin for row in rows for pin in _pins(row[0]))
 
 
+def ancestor_pins(db: sqlite3.Connection, sid: str) -> tuple[Pin, ...]:
+    rows = db.execute(
+        """WITH RECURSIVE ancestry(id) AS (
+               SELECT ? UNION SELECT s.source_id FROM sessions s JOIN ancestry a ON s.id=a.id
+               WHERE s.source_id IS NOT NULL
+           ) SELECT pins FROM messages JOIN ancestry ON session_id=ancestry.id
+             WHERE pins <> '[]'""",
+        (sid,),
+    )
+    return tuple(pin for row in rows for pin in _pins(row[0]))
+
+
+def turn_pins(db: sqlite3.Connection, message_id: int) -> tuple[Pin, ...]:
+    return _pins(db.execute("SELECT pins FROM messages WHERE id = ?", (message_id,)).fetchone()[0])
+
+
 def _store_state(
     db: sqlite3.Connection, current: sqlite3.Row, state: str, cause: str | None, at: str
 ) -> Message:
@@ -619,6 +641,61 @@ def set_state(
         if current is None:
             raise Missing("The message does not exist.")
         return _store_state(db, current, state, cause, at)
+
+
+def purge_refused_turn(db: sqlite3.Connection, message_id: int, *, now: datetime) -> None:
+    """Scrub a stopped turn after hold reconciliation, within the same transaction."""
+    row = db.execute(
+        "SELECT m.session_id, m.seq FROM messages m JOIN holds h ON h.id = m.hold_id "
+        "WHERE m.id = ? AND m.role = 'assistant' AND m.state = 'stopped' AND h.state <> 'held'",
+        (message_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Refusal requires a stopped turn and a reconciled hold.")
+    sid, seq = row
+    at = utc_text(now)
+    db.execute(
+        "UPDATE messages SET state = 'failed', cause = ?, hold_id = NULL, body = '',"
+        " pins = '[]', cites = '[]', flags = '[]' WHERE session_id = ? AND seq IN (?, ?)",
+        (REFUSED_CAUSE, sid, seq - 1, seq),
+    )
+    db.execute("UPDATE events SET body = '' WHERE message_id = ? AND kind = 'delta'", (message_id,))
+    db.execute(
+        "UPDATE events SET body = json_object('state', 'refused',"
+        " 'rev', json_extract(body, '$.rev'), 'message', ?) WHERE session_id = ? AND seq = ("
+        "SELECT max(seq) FROM events WHERE message_id = ? AND kind = 'state')",
+        (REFUSAL_MESSAGE, sid, message_id),
+    )
+    db.execute("DELETE FROM meta WHERE key = ?", (f"chat_turn_binding:{message_id}",))
+    db.execute("UPDATE sessions SET sdk_session_id = NULL WHERE id = ?", (sid,))
+    if has_table(db, "queued_messages"):
+        db.execute(
+            "UPDATE queued_messages SET state = 'refused', error_code = 'refused', body = '',"
+            " topic_ids = '[]', binding = NULL, purged_at = ?, updated_at = ? WHERE message_id = ?",
+            (at, at, message_id),
+        )
+    if has_table(db, "turn_inputs"):
+        db.execute(
+            "UPDATE turn_inputs SET model_prompt = '[purged]', memory_revs = '[]', purged_at = ?"
+            " WHERE message_id = ?",
+            (at, message_id),
+        )
+        prompts = db.execute(
+            "SELECT body FROM messages WHERE session_id = ? AND role = 'analyst'"
+            " AND kind = 'turn' AND state <> 'refused'"
+            " AND NOT (state = 'failed' AND cause = ?) ORDER BY seq",
+            (sid, REFUSED_CAUSE),
+        )
+        titles = (
+            derive_auto_title(body.split("\n\nSelected issuer (no retained run): ", 1)[0])
+            for (body,) in prompts
+        )
+        title = next((title for title in titles if title), "New research")
+        db.execute(
+            "UPDATE session_titles SET title = ?, updated_at = ?"
+            " WHERE session_id = ? AND source = 'auto'",
+            (title, at, sid),
+        )
 
 
 def append_text(db: sqlite3.Connection, message_id: int, text: str, *, now: datetime) -> Event:

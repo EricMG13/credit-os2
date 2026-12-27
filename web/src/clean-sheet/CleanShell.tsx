@@ -132,7 +132,13 @@ export function CleanShell(props: Props) {
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (isPaletteShortcut(event)) {
+      if (
+        !event.defaultPrevented &&
+        !document.querySelector(
+          '[role="dialog"]:not([hidden]):not(.cs-dialog), dialog[open]:not(.cs-dialog)',
+        ) &&
+        isPaletteShortcut(event)
+      ) {
         event.preventDefault();
         setPaletteOpen((prevOpen) => !prevOpen);
       }

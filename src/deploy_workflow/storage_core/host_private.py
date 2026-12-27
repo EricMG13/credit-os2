@@ -6,6 +6,7 @@ import os
 import sqlite3
 import stat
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Final
 
@@ -13,7 +14,7 @@ from deploy_workflow.storage_core import _check_database_paths, _checked_local_f
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
 HOST_PRIVATE_FILE: Final = "host_private.db"
-HOST_PRIVATE_SCHEMA_VERSION: Final = 1
+HOST_PRIVATE_SCHEMA_VERSION: Final = 2
 
 _TABLES = frozenset(
     {
@@ -182,6 +183,71 @@ _DDL = (
 )
 
 
+_V2 = (
+    """CREATE TABLE iq_selections (
+        ref TEXT PRIMARY KEY, actor INTEGER NOT NULL,
+        version INTEGER NOT NULL, expires_at TEXT NOT NULL) WITHOUT ROWID""",
+    """CREATE TABLE iq_selection_versions (
+        ref TEXT REFERENCES iq_selections ON DELETE CASCADE, version INTEGER, payload TEXT
+        NOT NULL CHECK(json_valid(payload)), PRIMARY KEY(ref, version)) WITHOUT ROWID""",
+    """CREATE TABLE iq_selection_receipts (
+        actor INTEGER, action TEXT, operation_id TEXT,
+        target TEXT NOT NULL, body_digest TEXT NOT NULL, result_ref TEXT NOT NULL,
+        version INTEGER NOT NULL, outcome TEXT NOT NULL,
+        view_revision TEXT, expires_at TEXT NOT NULL, committed_at TEXT NOT NULL,
+        PRIMARY KEY(actor, action, operation_id)) WITHOUT ROWID""",
+    """CREATE TABLE iq_operation_capabilities (
+        operation_id TEXT PRIMARY KEY, actor INTEGER NOT NULL, action TEXT NOT NULL, target TEXT
+        NOT NULL, generation INTEGER NOT NULL, expires_at TEXT NOT NULL) WITHOUT ROWID""",
+    """CREATE TABLE iq_starter_handles (
+        handle TEXT PRIMARY KEY, actor INTEGER NOT NULL, generation INTEGER NOT NULL, expires_at
+        TEXT NOT NULL, payload TEXT NOT NULL CHECK(json_valid(payload))) WITHOUT ROWID""",
+    """CREATE TABLE host_restore_state (
+        singleton INTEGER PRIMARY KEY CHECK(singleton = 1), generation INTEGER NOT NULL,
+        authority_revision TEXT NOT NULL)""",
+)
+IQ_SELECTION_TABLES = frozenset(statement.split()[2] for statement in _V2)
+
+
+def parse_iq_expiry(value: str) -> datetime | None:
+    try:
+        expiry = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return expiry if expiry.utcoffset() == timedelta(0) else None
+
+
+_PURGE_IQ_SQL: Final = (
+    ("DELETE FROM iq_selections WHERE iq_expired(expires_at, ?)", 0),
+    ("DELETE FROM iq_selection_receipts WHERE iq_expired(expires_at, ?)", 30),
+    ("DELETE FROM iq_operation_capabilities WHERE iq_expired(expires_at, ?)", 0),
+    ("DELETE FROM iq_starter_handles WHERE iq_expired(expires_at, ?)", 0),
+)
+
+
+def purge_iq_retention(db: sqlite3.Connection, now: datetime) -> None:
+    def expired(value: str, days: int) -> bool:
+        expiry = parse_iq_expiry(value)
+        return expiry is None or expiry <= now - timedelta(days=days)
+
+    db.create_function("iq_expired", 2, expired, deterministic=True)
+    for sql, days in _PURGE_IQ_SQL:
+        db.execute(sql, (days,))
+
+
+def iq_workspace_flags(db: sqlite3.Connection, actor: int) -> tuple[bool, bool, bool]:
+    preview = db.execute(
+        "SELECT enabled FROM user_feature_grants WHERE user_id = ? AND feature = ?",
+        (actor, "iq_workspace_preview"),
+    ).fetchone() == (1,)
+    sql = "SELECT value_json FROM adm_settings WHERE key = ?"
+    send, writes = (
+        db.execute(sql, (key,)).fetchone() == ("true",)
+        for key in ("iq_preview_send_enabled", "iq_selection_writes_enabled")
+    )
+    return preview, send, writes
+
+
 def _same_file(path: Path, root: Path) -> bool:
     try:
         return os.path.samefile(path, root)
@@ -297,5 +363,9 @@ def open_host_private(
             _create_private_file(path)
         _check_private_file(path)
     return _open_sqlite(
-        path, (HOST_PRIVATE_SCHEMA_VERSION, _DDL), _TABLES, triggers=_TRIGGERS, read_only=read_only
+        path,
+        (HOST_PRIVATE_SCHEMA_VERSION, _DDL + _V2, (_TABLES, _V2)),
+        _TABLES | IQ_SELECTION_TABLES,
+        triggers=_TRIGGERS,
+        read_only=read_only,
     )

@@ -1,4 +1,7 @@
-import { createContext, lazy, type ComponentType } from "react";
+import { getWorkspaceFlags } from "../iq/api";
+import { LIBRARY_UNAVAILABLE } from "../iq/selectionAdapter";
+import { useResource } from "./useResource";
+import { createContext, createElement, lazy, type ComponentProps, type ComponentType } from "react";
 import { LIBRARY_ADDRESS, snapshotAddress, trackAhead } from "./ahead";
 import { watchSessionEnd } from "./api";
 import { adminApi } from "./api/adminApi";
@@ -61,7 +64,29 @@ export const ReportReader = page(() => import("./ReportLibrary").then((file) => 
 export const RunActivity = page(() => import("./RunActivity").then((file) => file.RunActivity));
 export const RunProgress = page(() => import("./RunProgress").then((file) => file.RunProgress));
 export const StartRun = page(() => import("./StartRun").then((file) => file.StartRun));
-export const IqChat = page(() => import("../iq/IqChat").then((file) => file.IqChat));
+const IqChatPage = page(() => import("../iq/IqChat").then((file) => file.IqChat));
+function LiveResearchRoute(p: Omit<ComponentProps<typeof IqChatPage>, "flags">) {
+  const flags = useResource(getWorkspaceFlags);
+  if (flags.error)
+    return createElement(
+      "p",
+      { role: "alert" },
+      LIBRARY_UNAVAILABLE,
+      " ",
+      createElement(
+        "button",
+        { type: "button", className: "cs-util-btn", onClick: flags.retry },
+        "Retry",
+      ),
+    );
+  if (flags.value === undefined)
+    return createElement("p", { role: "status" }, "Loading research workspace…");
+  return createElement(IqChatPage, { ...p, flags: flags.value });
+}
+function ResearchRoute(p: Omit<ComponentProps<typeof IqChatPage>, "flags">) {
+  return p.readOnly ? createElement(IqChatPage, p) : createElement(LiveResearchRoute, p);
+}
+export const IqChat = Object.assign(ResearchRoute, { ask: IqChatPage.ask });
 export const IqMemory = page(() => import("../iq/Memory").then((file) => file.Memory));
 export const IqAdmin = page(() => import("../iq/IqAdmin").then((file) => file.IqAdmin));
 export const SignalLive = page(() =>

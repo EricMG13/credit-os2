@@ -1,7 +1,13 @@
+import { Edit03, LayoutLeft, MessageSquare01, Plus, SearchLg } from "@untitledui/icons";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, RefObject, SyntheticEvent } from "react";
 import { useResource } from "../connected/useResource";
-import { listSessions, renameSession, type SessionReply, type SessionSummary } from "./api";
+import {
+  listSessions,
+  renameSession,
+  type SessionTranscriptReply,
+  type SessionSummary,
+} from "./api";
 
 const DAYS = ["Today", "Yesterday", "Previous 7 days", "Older"] as const;
 const OPEN = "flex w-[260px] shrink-0 flex-col gap-3 border-r border-border-subtle p-3";
@@ -31,6 +37,7 @@ type TitleProps = {
   title: string;
   onRename: Rename;
   inline?: true;
+  revealRename?: boolean;
   searchInputRef?: RefObject<HTMLInputElement | null>;
 };
 
@@ -38,7 +45,7 @@ export function SessionTitle(p: TitleProps) {
   return <TitleEditor key={p.id} {...p} />;
 }
 
-function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps) {
+function TitleEditor({ id, title, onRename, inline, revealRename, searchInputRef }: TitleProps) {
   const [state, setState] = useState<EditState>("idle");
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -150,14 +157,22 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
     <button
       ref={trigger}
       type="button"
-      className="cs-util-btn"
+      className={
+        revealRename
+          ? `absolute end-0 top-0 grid size-9 place-items-center rounded-md text-text-small-strong opacity-0 hover:bg-surface-subtle group-hover:opacity-100 group-focus-within:opacity-100 motion-safe:transition-opacity pointer-coarse:opacity-100 ${NOTE_FOCUS}`
+          : "cs-util-btn"
+      }
       aria-label={inline ? "Rename chat" : undefined}
       title="Rename chat"
       onClick={() => {
         setState("edit");
       }}
     >
-      <span className="truncate">{inline ? "Rename" : title}</span>
+      {revealRename ? (
+        <Edit03 aria-hidden="true" className="size-4" />
+      ) : (
+        <span className="truncate">{inline ? "Rename" : title}</span>
+      )}
     </button>
   );
 }
@@ -165,8 +180,12 @@ function TitleEditor({ id, title, onRename, inline, searchInputRef }: TitleProps
 type SessionSidebarProps = {
   id?: string;
   open: boolean;
+  workspace?: boolean;
+  compact?: boolean;
+  onSearch?: () => void;
+  workspaceSearchRef?: RefObject<HTMLInputElement | null>;
   activeId?: string | null;
-  session: SessionReply | null;
+  session: SessionTranscriptReply | null;
   onClose: () => void;
   onNavigate: (path: string) => void;
   onRenamed: Rename;
@@ -264,7 +283,8 @@ function SidebarNotes({
 export function SessionSidebar(p: SessionSidebarProps) {
   const { activeId, refreshKey, session, onNavigate } = p;
   const [search, setSearch] = useState("");
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const localSearchRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = p.workspaceSearchRef ?? localSearchRef;
   const { value, error, retry } = useResource(listSessions, { keepPreviousValue: true });
   const last = useRef({ activeId, refreshKey });
   useEffect(() => {
@@ -300,55 +320,146 @@ export function SessionSidebar(p: SessionSidebarProps) {
     groups.get(day)?.push({ ...row, title });
   }
   const visible = [...groups].filter(([, items]) => items.length > 0);
+  const pinned = p.workspace && p.notes?.find((note) => note.id === session?.ideaId);
+  const notes = pinned ? p.notes?.filter((note) => note.id !== pinned.id) : p.notes;
+  if (p.compact) {
+    const active = value?.sessions.find(({ id }) => id === activeId);
+    const title = session?.title ?? active?.title ?? active?.preview ?? "Current research";
+    const target =
+      "relative flex size-9 shrink-0 items-center justify-center rounded-md hover:bg-surface-subtle " +
+      "before:pointer-events-none before:absolute before:start-full before:z-30 before:ms-1 " +
+      "before:hidden before:w-max before:max-w-48 before:rounded before:bg-surface-inverse before:px-2 " +
+      "before:py-1 before:text-caption before:text-white before:content-[attr(aria-label)] " +
+      "hover:before:block focus-visible:before:block " +
+      NOTE_FOCUS;
+    return (
+      <nav
+        id={p.id}
+        aria-label="Chat sessions"
+        className="grid content-start justify-items-center gap-2 border-r border-border-subtle py-3"
+      >
+        <button
+          type="button"
+          className={target}
+          aria-label="Expand research navigation"
+          title="Expand research navigation"
+          onClick={p.onSearch}
+        >
+          <LayoutLeft aria-hidden="true" className="size-4" />
+        </button>
+        <a href="/iq" className={target} aria-label="New research" onClick={openChat}>
+          <Plus aria-hidden="true" className="size-4" />
+        </a>
+        <button
+          type="button"
+          className={target}
+          aria-label="Search research"
+          aria-keyshortcuts="Control+K Meta+K /"
+          onClick={p.onSearch}
+        >
+          <SearchLg aria-hidden="true" className="size-4" />
+        </button>
+        {activeId && (
+          <a
+            href={`/iq/s/${encodeURIComponent(activeId)}`}
+            aria-current="page"
+            aria-label={title}
+            className={`${target} ${ACTIVE_ROW}`}
+            onClick={openChat}
+          >
+            <MessageSquare01 aria-hidden="true" className="size-4" />
+          </a>
+        )}
+      </nav>
+    );
+  }
 
   return (
-    <nav id={p.id} aria-label="Chat sessions" className={p.open ? OPEN : "hidden"} hidden={!p.open}>
-      <div className="flex items-center justify-between gap-2">
+    <nav
+      id={p.id}
+      aria-label="Chat sessions"
+      className={p.open ? (p.workspace ? `${OPEN} w-full!` : OPEN) : "hidden"}
+      hidden={!p.open}
+    >
+      <div
+        className={p.workspace ? "flex flex-col gap-2" : "flex items-center justify-between gap-2"}
+      >
         <a href="/iq" className="cs-primary-cta" onClick={openChat}>
-          + New chat
+          {p.workspace ? "New research" : "+ New chat"}
         </a>
-        <button type="button" className="cs-util-btn" onClick={p.onClose}>
-          Close chats
+        <button
+          type="button"
+          className={p.workspace ? "cs-util-btn justify-center gap-1.5" : "cs-util-btn"}
+          aria-label={p.workspace ? "Collapse research navigation" : undefined}
+          onClick={p.onClose}
+        >
+          {p.workspace && <LayoutLeft aria-hidden="true" className="size-4" />}
+          {p.workspace ? "Collapse" : "Close chats"}
         </button>
       </div>
       <input
         ref={searchInputRef}
         type="search"
-        aria-label="Search chats"
+        aria-label={p.workspace ? "Search research" : "Search chats"}
         className={SIDEBAR_INPUT}
-        placeholder="Search chats"
+        placeholder={p.workspace ? "Search research" : "Search chats"}
+        value={search}
         onChange={(event) => {
           setSearch(event.target.value);
         }}
       />
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
-        {p.notes && p.notes.length > 0 && (
-          <SidebarNotes
-            notes={p.notes}
-            activeNoteId={p.activeNoteId}
-            onSelectNote={p.onSelectNote}
-          />
+        {pinned && (
+          <button
+            type="button"
+            className="cs-util-btn max-w-full wrap-anywhere"
+            onClick={p.onSelectNote?.bind(null, pinned.id)}
+          >
+            Pinned note · {pinned.title}
+          </button>
+        )}
+        {notes && notes.length > 0 && (
+          <SidebarNotes notes={notes} activeNoteId={p.activeNoteId} onSelectNote={p.onSelectNote} />
         )}
         {error && <p role="alert">Could not load chats.</p>}
         {!error && value && visible.length === 0 && (
           <p className="text-small">{query ? "No matching chats." : "No chats yet."}</p>
+        )}
+        {p.workspace && visible.length > 0 && (
+          <h2 className="text-small font-semibold">Recent sessions</h2>
         )}
         {visible.map(([day, items]) => (
           <section key={day}>
             <h2 className="px-2 text-caption font-semibold text-text-small-strong">{day}</h2>
             <ul>
               {items.map(({ id, title, label }) => (
-                <li key={id} className="flex flex-wrap items-center gap-1.5">
-                  <a
-                    href={`/iq/s/${encodeURIComponent(id)}`}
-                    aria-current={id === activeId ? "page" : undefined}
-                    className={`min-w-0 flex-1 truncate rounded-lg p-2 text-small ${ACTIVE_ROW}`}
-                    onClick={openChat}
+                <li
+                  key={id}
+                  className={`flex flex-wrap items-center gap-1.5 ${p.workspace ? "group relative" : ""}`}
+                >
+                  <div
+                    className={
+                      p.workspace
+                        ? "flex min-w-0 flex-1 items-center gap-1.5 group-hover:pe-10 group-focus-within:pe-10 pointer-coarse:pe-10"
+                        : "contents"
+                    }
                   >
-                    {title}
-                  </a>
-                  {label === "private" && <span className="shrink-0 text-caption">Private</span>}
-                  <SessionTitle {...{ id, title, searchInputRef }} inline onRename={renamed} />
+                    <a
+                      href={`/iq/s/${encodeURIComponent(id)}`}
+                      aria-current={id === activeId ? "page" : undefined}
+                      className={`min-w-0 flex-1 truncate rounded-lg p-2 text-small ${ACTIVE_ROW}`}
+                      onClick={openChat}
+                    >
+                      {title}
+                    </a>
+                    {label === "private" && <span className="shrink-0 text-caption">Private</span>}
+                  </div>
+                  <SessionTitle
+                    {...{ id, title, searchInputRef }}
+                    inline
+                    revealRename={p.workspace}
+                    onRename={renamed}
+                  />
                 </li>
               ))}
             </ul>

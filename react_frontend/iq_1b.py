@@ -22,7 +22,7 @@ from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.outbound import Label, unique_json_object
 
-from . import iq, iq_admission, iq_chat
+from . import iq, iq_admission, iq_chat, iq_selections
 
 MAX_BODY = 64 * 1024
 _MAX_SQLITE_INT = 2**63 - 1
@@ -177,11 +177,22 @@ def _queue_session(db: sqlite3.Connection, account: Account, sid: str) -> chat.S
 
 def _queue_item(handler: http_base.Handler) -> queue.NewItem:
     body = _read_json(handler)
+    iq_chat._check_body_model(body)
     raw = body.get("text")
     text = iq._text(raw, iq_chat.MAX_TEXT)
     topics, accept = body.get("topicIds", []), body.get("acceptPrivate", False)
     if (
-        set(body) - {"text", "topicIds", "acceptPrivate", "skillIds"}
+        set(body)
+        - {
+            "text",
+            "topicIds",
+            "acceptPrivate",
+            "skillIds",
+            "selectionRef",
+            "selectionVersion",
+            "starterHandle",
+            "model",
+        }
         or body.get("skillIds", []) != []
         or text is None
         or (isinstance(raw, str) and len(raw) > iq_chat.MAX_TEXT)
@@ -189,7 +200,7 @@ def _queue_item(handler: http_base.Handler) -> queue.NewItem:
         or not isinstance(accept, bool)
     ):
         raise _error("invalid_request")
-    return queue.NewItem(text, tuple(topics), accept)
+    return queue.NewItem(text, tuple(topics), accept, iq_selections.wire(body))
 
 
 def _write_queue_change(
@@ -198,11 +209,19 @@ def _write_queue_change(
     now = deps.clock()
     with deps.locks.hold(sid), deps.chats.write() as db:
         found = _queue_session(db, account, sid)
+        if item is not None or leaf == "resume":
+            iq_chat._require_model(deps.chat_deps, found.model)
         if item is not None:
             if found.state != "open":
                 raise iq_chat._error("session_closed")
             try:
-                return queue.enqueue(db, sid, account.id, item, now=now)
+                iq_selections.admit(
+                    db, deps.chat_deps, found, (item.binding, item.body), queued=False
+                )
+                created = queue.enqueue(db, sid, account.id, item, now=now)
+                if item.binding.starter_handle:
+                    db.execute("DELETE FROM meta WHERE key = ?", (f"chat_pending_starter:{sid}",))
+                return created
             except queue.InvalidItem:
                 raise _error("invalid_request") from None
         elif leaf == "resume":
@@ -510,7 +529,11 @@ def _post_fork(
     try:
         iq_forks.validate_request(req)
         with deps.chats.read() as db:
-            _owned_session(db, account, sid)
+            found = _owned_session(db, account, sid)
+            iq_chat._require_model(deps.chat_deps, found.model)
+            if deps.chat_deps.runner.unproven_history(db, found):
+                raise iq_chat._error("library_unavailable")
+        iq_selections.allow_send(deps.chat_deps, account.id)
         rec = iq_forks.fork(deps.forks, account, req, now=deps.clock())
     except chat.Missing:
         raise _error("not_found") from None
@@ -531,6 +554,15 @@ def _post_fork(
     )
 
 
+def _poll_queue(db: sqlite3.Connection, sid: str, leaf: str | None) -> http_base.Reply:
+    if leaf is None:
+        return http_base.Reply(200, queue.list_payload(db, sid))
+    receipt = queue.refused_receipt(db, sid, _positive_id(leaf))
+    if receipt is None:
+        raise _error("not_found")
+    return http_base.Reply(200, receipt)
+
+
 def _dispatch(
     handler: http_base.Handler, url: SplitResult, deps: Deps, account: Account
 ) -> http_base.Reply:
@@ -539,8 +571,8 @@ def _dispatch(
         sid = match[1]
         with deps.chats.read() as db:
             _queue_session(db, account, sid)
-            if handler.command == "GET" and match[2] is None:
-                return http_base.Reply(200, queue.list_payload(db, sid))
+            if handler.command == "GET":
+                return _poll_queue(db, sid, match[2])
         return _mutate_queue(handler, deps, account, sid, match[2])
     if url.path == _MEMORY_PREFIX or url.path.startswith(f"{_MEMORY_PREFIX}/"):
         return _dispatch_memory(handler, path, deps, account)

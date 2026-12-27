@@ -6,7 +6,7 @@ import json
 import logging
 import secrets
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
 from datetime import UTC, datetime
@@ -383,7 +383,12 @@ def _bounded_block(
 
 
 def select_in_tx(
-    db: sqlite3.Connection, owner_id: int, session_id: str, *, max_bytes: int = _MAX_LOAD_BYTES
+    db: sqlite3.Connection,
+    owner_id: int,
+    session_id: str,
+    *,
+    max_bytes: int = _MAX_LOAD_BYTES,
+    session_allowed: Callable[[str], bool] | None = None,
 ) -> SelectedMemory:
     """Select label-eligible revisions in the caller's snapshot without copying provenance."""
     if not _sqlite_int(owner_id) or not is_session_id(session_id):
@@ -399,9 +404,44 @@ def select_in_tx(
     if session is None:
         return EMPTY_SELECTION
     visible = _visible(db, owner_id, include_private=session[0] == "private")
-    rows, block = _bounded_block(visible.rows, min(max_bytes, _MAX_LOAD_BYTES))
+    rows = visible.rows
+    if session_allowed is not None:
+        rows = tuple(
+            row
+            for row in rows
+            if (origins := revision_origins(db, owner_id, ((row.id, row.rev),))) is not None
+            and all(session_allowed(sid) for sid in origins)
+        )
+    rows, block = _bounded_block(rows, min(max_bytes, _MAX_LOAD_BYTES))
     revs = tuple((row.id, row.rev) for row in rows)
     return SelectedMemory(rows, revs, block, visible.private_part_exists)
+
+
+def revision_origins(db: sqlite3.Connection, owner_id: int, refs: object) -> set[str] | None:
+    """Resolve loaded references to every session that ever wrote each item."""
+    if not isinstance(refs, (list, tuple)):
+        return None
+    origins: set[str] = set()
+    for ref in refs:
+        if not isinstance(ref, (list, tuple)) or len(ref) != 2:
+            return None
+        item, revision = ref
+        if not _sqlite_int(item) or not _sqlite_int(revision):
+            return None
+        rows = db.execute(
+            "SELECT m.rev, m.written_in_session, s.owner_id FROM memory_revs m "
+            "LEFT JOIN sessions s ON s.id=m.written_in_session "
+            "WHERE m.owner_id=? AND m.memory_id=?",
+            (owner_id, item),
+        ).fetchall()
+        if not any(row[0] == revision for row in rows):
+            return None
+        for _, sid, owner in rows:
+            if sid is not None:
+                if owner != owner_id:
+                    return None
+                origins.add(sid)
+    return origins
 
 
 def commit_provenance_in_tx(

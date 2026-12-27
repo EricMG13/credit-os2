@@ -13,7 +13,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import ROUND_DOWN, Context, Decimal
 from pathlib import Path
@@ -27,15 +27,18 @@ from deploy_workflow.iq import (
     chat,
     files,
     forks,
+    holds,
     labels,
+    memory,
     outbound,
     queue,
     runtime,
     sdk_config,
     session_locks,
+    turn_prepare,
     workbench_schema,
 )
-from deploy_workflow.iq.chat import Label, Labelled, Pin, Waiters
+from deploy_workflow.iq.chat import REFUSED_CAUSE, Label, Labelled, Pin, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.runtime import (
     IqSession,
@@ -46,10 +49,10 @@ from deploy_workflow.iq.runtime import (
 )
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.spend import Hold, Spend, _hold, month_of, usage_of_event
-from deploy_workflow.iq.turn_prepare import TurnTools, framed_opening, turn_tools
-from deploy_workflow.iq.workbench_schema import has_workbench_tables
+from deploy_workflow.iq.turn_prepare import TurnTools, framed_opening, turn_binding, turn_tools
 from deploy_workflow.model.copilot_adapter import _ABORT_S, _FORCE_S, ToolDef
 from deploy_workflow.model.pricing import money_text
+from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
 
 UNPROVEN = "a tool call from an earlier answer"
 NOT_SENT = "not sent"
@@ -263,6 +266,10 @@ def _tool_outcome(last_step: bool, text: str, reply: str | None, early: _End | N
     return "failed" if text == TOOL_FAILED else "ok"
 
 
+def _invalid_basis(valid: bool | None) -> _End | None:
+    return None if valid is True else _End("refused", REFUSED_CAUSE, dead=True)
+
+
 @dataclass(eq=False)
 class _Live:
     """One running message: what its subscription's events fill in."""
@@ -276,6 +283,8 @@ class _Live:
     prompt: str = field(repr=False)
     limit: int  # `cap x allowance` usage events (PD-1a-10)
     hold: Hold
+    protected: bool = False
+    inherited_basis: bool = False
     tool_settings: TurnTools = field(default_factory=TurnTools)
     sdk_session_id: str | None = None
     opening: str | None = field(default=None, repr=False)
@@ -512,6 +521,11 @@ class Runner:
     hook_policy_for: Callable[[sqlite3.Connection, str], outbound.Policy] | None = field(
         kw_only=True, default=None
     )
+    filter_pins: Callable[[int, tuple[Pin, ...]], tuple[Pin, ...]] | None = None
+    valid_binding: Callable[[sqlite3.Connection, int], bool | None] | None = None
+    check_pins: Callable[[int, tuple[Pin, ...]], tuple[Pin, ...]] | None = None
+    admit_model: Callable[[str], None] = holds.require_admitted_model
+    protect_history: bool = True
     _connected: dict[str, _Connected] = field(init=False, default_factory=dict)
     _watched: WeakKeyDictionary[Any, set[_Live]] = field(
         init=False, default_factory=WeakKeyDictionary
@@ -546,6 +560,18 @@ class Runner:
         """End unfinished messages at start-up, settle their holds, then sweep orphaned files."""
         with self.store.write() as db:
             now = self.clock()
+            for mid, state, sid in db.execute(
+                "SELECT id, state, session_id FROM messages WHERE state IN (?, ?, ?)", chat.RUNNING
+            ).fetchall():
+                current_turn_validity = self._valid_turn(db, mid)
+                inherited_history = turn_prepare.dispatch_inherited(db, mid)
+                if current_turn_validity is not True or (
+                    inherited_history is not False and self._eligible_history(db, sid) is not True
+                ):
+                    end = _End("refused", REFUSED_CAUSE, forced_unknown=state != "saved")
+                    self._finish_turn(db, mid, end, "", now)
+                    if _has_iq_chains(db):
+                        chains.on_step_finished(db, mid, "refused", now=now)
             recovered = chat.recover(db, now=now)
             for message in recovered.not_sent:
                 self.spend.finish(
@@ -622,6 +648,69 @@ class Runner:
             with self._lock:
                 self._running.discard(message_id)
 
+    def readable_pins(
+        self, db: sqlite3.Connection, sess: chat.Session, *, actor: int | None = None
+    ) -> tuple[Pin, ...]:
+        pins = chat.pins(db, sess.id)
+        viewer = sess.owner_id if actor is None else actor
+        return pins if self.filter_pins is None else self.filter_pins(viewer, pins)
+
+    def unproven_history(
+        self, db: sqlite3.Connection, sess: chat.Session, *, strict: bool = False
+    ) -> bool:
+        check = self.check_pins if strict else self.filter_pins
+        pending, checked = {sess.id}, set()
+        while pending:
+            sid = pending.pop()
+            checked.add(sid)
+            pins = chat.ancestor_pins(db, sid)
+            if check is not None and check(sess.owner_id, pins) != pins:
+                return True
+            for refs in turn_prepare.loaded_memory(db, sid):
+                origins = memory.revision_origins(db, sess.owner_id, json.loads(refs))
+                if origins is None:
+                    return True
+                pending.update(origins - checked)
+        return False
+
+    def memory_allowed(self, db: sqlite3.Connection, sid: str) -> bool:
+        return not self.unproven_history(db, chat.session(db, sid))
+
+    def _eligible_history(self, db: sqlite3.Connection, sid: str) -> bool | None:
+        try:
+            return not self.unproven_history(db, chat.session(db, sid), strict=True)
+        except AuthorityUnavailableError:
+            return None
+
+    def _valid_turn(self, db: sqlite3.Connection, mid: int) -> bool | None:
+        return True if self.valid_binding is None else self.valid_binding(db, mid)
+
+    def _live_basis(self, db: sqlite3.Connection, live: _Live) -> bool | None:
+        valid = self._valid_turn(db, live.message_id)
+        if valid is True and live.inherited_basis:
+            return self._eligible_history(db, live.session_id)
+        return valid
+
+    def _basis_failure(self, live: _Live) -> _End | None:
+        if not live.protected:
+            return None
+        with self.store.read() as db:
+            return _invalid_basis(self._live_basis(db, live))
+
+    def _is_protected(
+        self, db: sqlite3.Connection, message_id: int, *, isolated: bool, inherited: bool
+    ) -> bool:
+        if any(turn_binding(db, message_id)):
+            return True
+        pins = chat.turn_pins(db, message_id)
+        if any(pin.sourceKind == "selection" for pin in pins):
+            return True
+        if not self.protect_history:
+            return False
+        if isolated or inherited:
+            return True
+        return any(pin.sourceKind in ("issuer", "watchlist") for pin in pins)
+
     def _acquire(self, message_id: int) -> _Live | _End | None:
         with self.store.write() as db:
             generation = chat.acquire_generation(db, message_id)
@@ -642,19 +731,30 @@ class Runner:
                 if row is None:
                     raise chat.Missing("The message has no hold.")
                 try:
+                    self.admit_model(row["session_model"])
+                    self.admit_model(row["model"])
+                except holds.ModelUnavailable:
+                    return _End("failed", "ModelUnavailable")
+                if failure := _invalid_basis(self._valid_turn(db, message_id)):
+                    return failure
+                try:
                     tool_settings = turn_tools(db, message_id)
                 except (TypeError, ValueError) as error:
                     _LOG.warning("IQ invalid turn tool settings (%s).", type(error).__name__)
                     return _End("failed", "InvalidTurnTools")
-                prompt = str(row["prompt"])
-                if has_workbench_tables(db):
-                    ti = db.execute(
-                        "SELECT model_prompt FROM turn_inputs WHERE message_id = ?", (message_id,)
-                    ).fetchone()
-                    if ti is not None:
-                        prompt = str(ti[0])
-                sid = row["sdk_session_id"]
-                opening = row["opening"]
+                sess = chat.session(db, row["session_id"])
+                isolated = self.unproven_history(db, sess)
+                prompt = turn_prepare.dispatch_prompt(
+                    db, message_id, str(row["prompt"]), isolated=isolated
+                )
+                sid = None if isolated else row["sdk_session_id"]
+                opening = None if isolated else row["opening"]
+                inherited = not isolated and bool(
+                    chat.ancestor_pins(db, sess.id) or turn_prepare.loaded_memory(db, sess.id)
+                )
+                protected = self._is_protected(
+                    db, message_id, isolated=isolated, inherited=inherited
+                )
                 live = _Live(
                     message_id=message_id,
                     session_id=str(row["session_id"]),
@@ -665,6 +765,8 @@ class Runner:
                     prompt=prompt,
                     limit=int(row["usage_limit"]),
                     hold=_hold(row),
+                    protected=protected,
+                    inherited_basis=inherited,
                     tool_settings=tool_settings,
                     sdk_session_id=str(sid) if sid is not None else None,
                     opening=str(opening) if opening is not None else None,
@@ -748,8 +850,11 @@ class Runner:
                 return
             break
         live.fresh = connected if created else None
-        if live.breach_stop_requested or not (self._publish(live, connected) and self._begin(live)):
+        if live.breach_stop_requested or not self._publish(live, connected):
             _clear_slot(connected.resume_slot)
+            live.latch(_End("stopped"))
+            return
+        if not live.protected and not self._begin(live):
             live.latch(_End("stopped"))
             return
         if self._swap(live, connected):
@@ -761,6 +866,9 @@ class Runner:
             await self._beside_terminated(live, self._send(live, session))
         except RuntimeDied:
             live.latch(live.death())
+        except holds.ModelUnavailable:
+            _LOG.warning("IQ send failed (ModelUnavailable).")
+            self._latch_failed_or_stop(live, _End("failed", "ModelUnavailable"))
         except SdkFailure as failure:
             _LOG.warning("IQ send failed (%s).", failure.type_name)
             self._latch_failed_or_stop(live, _End("failed", _safe_cause(failure.type_name)))
@@ -782,6 +890,10 @@ class Runner:
             live.latch(fallback)
 
     async def _send(self, live: _Live, session: IqSession) -> None:
+        self.admit_model(live.model)
+        if live.protected and not self._begin(live):
+            live.latch(_End("stopped"))
+            return
         live.send_id = _opt_str(await session.send(live.prompt))
 
     async def _settle_idle_aborts(self, live: _Live, connected: _Connected) -> bool:
@@ -801,6 +913,9 @@ class Runner:
                 return False
 
     async def _client_for(self, live: _Live) -> Any:
+        if (failure := self._basis_failure(live)) is not None:
+            live.latch(failure)
+            return None
         if live.end.done():
             return None
         me = asyncio.current_task()
@@ -834,6 +949,7 @@ class Runner:
     async def _open(self, live: _Live) -> tuple[_Connected, bool] | _Retry | None:
         """Create or resume the SDK session, or reuse the one made on this same client."""
         try:
+            self.admit_model(live.model)
             client = await self._client_for(live)
             if client is None or live.end.done():
                 return None  # latched while it waited: no session (adversary L3)
@@ -843,27 +959,33 @@ class Runner:
             connected = await self._cached_session(live, client)
             created = connected is None
             if connected is None:
+                if not live.end.done() and (failure := self._basis_failure(live)):
+                    live.latch(failure)
                 if live.end.done():
                     return None
                 connected = await self._open_session(live, client)
+        except holds.ModelUnavailable:
+            _LOG.warning("IQ set-up failed (ModelUnavailable).")
+            live.latch(_End("failed", "ModelUnavailable"))
         except runtime.SessionNotFound:
             _LOG.warning("IQ set-up failed (SessionNotFound).")
             live.latch(_End("failed", CONTINUE))
-            return None
         except (RuntimeDied, SdkFailure) as error:
             _LOG.warning("IQ set-up failed (%s).", _category(error))
             live.latch(_End("failed", NOT_SENT, dead=isinstance(error, RuntimeDied)))
-            return None
-        return None if live.end.done() else (connected, created)
+        else:
+            return None if live.end.done() else (connected, created)
+        return None
 
     async def _cached_session(self, live: _Live, client: Any) -> _Connected | None:
+        self.admit_model(live.model)
         connected = self._connected.get(live.session_id)
         if connected is None:
             return None
         if connected.client is not client:
             del self._connected[live.session_id]  # its client was retired
             return None
-        if connected.tool_settings != live.tool_settings:
+        if live.sdk_session_id is None or connected.tool_settings != live.tool_settings:
             del self._connected[live.session_id]
             _unsubscribe_idle(connected.unsubscribe)
             await self._disconnect(live, connected)
@@ -908,6 +1030,7 @@ class Runner:
         tools: tuple[ToolDef, ...],
         hooks: dict[str, Any],
     ) -> tuple[IqSession, list[_Live | None]]:
+        self.admit_model(live.model)
         sdk_session_id = live.sdk_session_id
         if sdk_session_id is None or not sdk_session_id.strip():
             raise SdkFailure("InvalidSessionId")
@@ -1097,6 +1220,9 @@ class Runner:
         }
 
     def _pre_tool_decision(self, live: _Live, data: Any) -> dict[str, str] | None:
+        if (failure := self._basis_failure(live)) is not None:
+            self._early(live, failure)
+            return {"permissionDecision": "deny"}
         registered = frozenset(
             tool.name for tool in self.tools if _tool_allowed(tool, live.tool_settings)
         )
@@ -1179,7 +1305,10 @@ class Runner:
         async with live.lock:
             if live.closed:
                 return None, None
-            host_requests, call_id, early = self._tool_gate(live, tool, invocation)
+            failure = self._basis_failure(live)
+            host_requests, call_id, early = (
+                self._tool_gate(live, tool, invocation) if failure is None else (0, "", failure)
+            )
             if early is not None:
                 return None, early
             if not _tool_allowed(tool, live.tool_settings) or tool.name not in {
@@ -1256,7 +1385,7 @@ class Runner:
     async def _invoke_tool(self, live: _Live, tool: Tool, invocation: Any) -> Labelled:
         with self.store.read() as db:
             current = chat.session(db, live.session_id)
-            pinned = chat.pins(db, live.session_id)
+            pinned = self.readable_pins(db, current)
         ctx = ToolContext(live.account_id, live.session_id, current.label, pinned)
         raw_args = getattr(invocation, "arguments", None)
         if raw_args is not None and not isinstance(raw_args, Mapping):
@@ -1276,6 +1405,8 @@ class Runner:
     def _release_tool(self, live: _Live, labelled: Labelled) -> tuple[str | None, _End | None]:
         self._guarded(live, self._flush, live)
         with ExitStack() as intake, self.store.write() as db:
+            if live.protected and (failure := _invalid_basis(self._live_basis(db, live))):
+                return None, failure
             row = db.execute(
                 "SELECT stop_requested, host_requests FROM messages WHERE id = ?",
                 (live.message_id,),
@@ -1305,8 +1436,11 @@ class Runner:
             live.step_holds = step_holds
             return outcome.text, None
         if outcome.cause == "cap":
-            return None, _End("capped" if (not stopped and at_cap) else "stopped")
-        return None, _End("stopped", outcome.cause)
+            cause = "capped" if not stopped and at_cap else "stopped"
+            outcome_end = _End(cause)
+        else:
+            outcome_end = _End("stopped", outcome.cause)
+        return None, outcome_end
 
     def _reserve_follow_up(self, db: sqlite3.Connection, live: _Live, step: int) -> bool:
         if not workbench_schema.has_table(db, "step_holds"):
@@ -1524,12 +1658,17 @@ class Runner:
     def _begin(self, live: _Live) -> bool:
         # Take intake after SQLite's write lock and release it after transaction exit.
         with ExitStack() as intake, self.store.write() as db:
+            if live.protected and (failure := _invalid_basis(self._live_basis(db, live))):
+                live.latch(failure)
+                return False
             intake.enter_context(live.intake_lock)
             if live.breach_stop_requested:
                 return False
             begun = chat.begin_send(
                 db, live.message_id, live.generation, live.cap, now=self.clock()
             )
+            if begun:
+                turn_prepare.record_dispatch_basis(db, live.message_id, live.inherited_basis)
         if begun:
             live.sent = True
             self.waiters.bump(live.session_id)
@@ -1647,6 +1786,8 @@ class Runner:
                 return
             live.parts.append(text)
             live.size += len(text)
+        if live.protected:
+            return
         if live.size >= _FLUSH_CHARS:
             self._flush(live)
         elif live.timer is None:
@@ -1655,6 +1796,8 @@ class Runner:
             )
 
     def _flush(self, live: _Live) -> None:
+        if live.protected:
+            return
         if live.timer is not None:
             live.timer.cancel()
             live.timer = None
@@ -1725,40 +1868,72 @@ class Runner:
         if row is not None and db.execute(e_q, (aid := int(row[0]),)).fetchone() is None:
             forks.record_message_event(db, aid, send_id)
 
+    def _settle_running(
+        self,
+        db: sqlite3.Connection,
+        target: tuple[int, str],
+        end: _End,
+        running_and_now: tuple[str, datetime],
+    ) -> _End:
+        message_id, session_id = target
+        running_state, now = running_and_now
+        live = self._latest_of(session_id)
+        current = live if live is not None and live.message_id == message_id else None
+        valid = (
+            self._live_basis(db, current)
+            if current is not None
+            else self._valid_turn(db, message_id)
+        )
+        if valid is not True or end.state == "refused":
+            end = replace(
+                end,
+                state="refused",
+                cause=REFUSED_CAUSE,
+                forced_unknown=end.forced_unknown or running_state != "saved",
+            )
+        staged = "".join(current.parts) if current is not None and current.protected else ""
+        self._finish_turn(db, message_id, end, staged, now)
+        return end
+
+    def _commit_last_act(
+        self, message_id: int, session_id: str, end: _End, send_id: str | None
+    ) -> tuple[_End, bool, str | None, set[str]]:
+        dest_id: str | None = None
+        with self.store.write() as db:
+            was_running = db.execute(
+                "SELECT stop_requested, state FROM messages WHERE id = ? AND state IN (?, ?, ?)",
+                (message_id, *chat.RUNNING),
+            ).fetchone()
+            now = self.clock()
+            touched = _reconcile_open_tool_events(db, (message_id,), now)
+            if was_running is not None:
+                end = self._settle_running(
+                    db, (message_id, session_id), end, (str(was_running["state"]), now)
+                )
+            q = "SELECT 1 FROM messages WHERE id = ? AND state = ?"
+            stored_state = "failed" if end.state == "refused" else end.state
+            finished = db.execute(q, (message_id, stored_state)).fetchone()
+            committed = was_running is not None and finished is not None
+            cause = "stopped" if was_running and was_running["stop_requested"] else end.state
+            if committed and cause != "complete" and queue.head(db, session_id) is not None:
+                queue.set_paused(db, session_id, cause, now=now)
+            if end.state == "failed" and end.cause == CONTINUE:
+                chat.archive(db, session_id)
+            if was_running is not None:
+                dest_id = self._finish_summary(db, message_id, end.state, now=now)
+            self._record_send_event(db, message_id, session_id, send_id)
+            if _has_iq_chains(db):
+                chains.on_step_finished(db, message_id, end.state, now=now)
+        return end, committed, dest_id, touched
+
     def _last_act(
         self, message_id: int, session_id: str, end: _End, send_id: str | None = None
     ) -> str | None:
         """The only writer of a terminal state: one `Spend.finish`, after the SDK calls returned."""
-        dest_id: str | None = None
         try:
-            with self.store.write() as db:
-                was_running = db.execute(
-                    "SELECT stop_requested FROM messages WHERE id = ? AND state IN (?, ?, ?)",
-                    (message_id, *chat.RUNNING),
-                ).fetchone()
-                now = self.clock()
-                touched = _reconcile_open_tool_events(db, (message_id,), now)
-                self.spend.finish(
-                    db,
-                    message_id,
-                    end.state,
-                    cause=end.cause,
-                    forced_unknown=end.forced_unknown,
-                    now=now,
-                )
-                q = "SELECT 1 FROM messages WHERE id = ? AND state = ?"
-                finished = db.execute(q, (message_id, end.state)).fetchone()
-                committed = was_running is not None and finished is not None
-                cause = "stopped" if was_running and was_running["stop_requested"] else end.state
-                if committed and cause != "complete" and queue.head(db, session_id) is not None:
-                    queue.set_paused(db, session_id, cause, now=now)
-                if end.state == "failed" and end.cause == CONTINUE:
-                    chat.archive(db, session_id)
-                if was_running is not None:
-                    dest_id = self._finish_summary(db, message_id, end.state, now=now)
-                self._record_send_event(db, message_id, session_id, send_id)
-                if _has_iq_chains(db):
-                    chains.on_step_finished(db, message_id, end.state, now=now)
+            end, committed, dest_id, touched = self._commit_last_act(
+                message_id, session_id, end, send_id
+            )
         except (sqlite3.Error, ValueError, TypeError, LookupError) as error:
             # The transaction rolled back; start-up recovery ends the message.
             error_frames(_LOG, "IQ last act failed", error)
@@ -1768,6 +1943,19 @@ class Runner:
         if dest_id is not None:
             self.waiters.bump(dest_id)
         return end.state if committed else None
+
+    def _finish_turn(
+        self, db: sqlite3.Connection, mid: int, end: _End, staged: str, now: datetime
+    ) -> None:
+        if end.state == "refused":
+            self.spend.finish(db, mid, "stopped", forced_unknown=end.forced_unknown, now=now)
+            chat.purge_refused_turn(db, mid, now=now)
+            return
+        if staged:
+            chat.append_text(db, mid, staged, now=now)
+        self.spend.finish(
+            db, mid, end.state, cause=end.cause, forced_unknown=end.forced_unknown, now=now
+        )
 
     def stop(self, session_id: str) -> bool:
         """The analyst's Stop, from a request thread: write the request, then wake the runner.

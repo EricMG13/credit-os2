@@ -209,63 +209,40 @@ it("discards a pending rename when switching chats mid-edit", async () => {
   expect(screen.getByRole("textbox")).toHaveValue("Chat B");
 });
 
-it.each([
-  "Stagecoach Group",
-  "Stage Stores",
-  "Planet Fitness",
-  "Plan Group",
-  "Ideal Standard",
-  "Idea Cellular",
-  "Supply Chain Holdings",
-  "Draft House Holding",
-  "DraftKings",
-  "Issuer Direct",
-  "USD Partners",
-])("offers %s after watchlist names and skips placeholder labels", async (retainedName) => {
-  const names = [
-    " Stage Co ",
-    "IDEA CO",
-    "Issuer Co",
-    "$ Co",
-    "€ Test",
-    "£ Test",
-    retainedName,
-    "Beta",
-    "Zeta",
-    "Eta",
+it("uses the host starter order and passes the opaque starter through", async () => {
+  const starters = [
+    { text: "What stands out about Zeta?", basisKind: "list", starterHandle: "z" },
+    { text: "Review leverage", basisKind: "independent", starterHandle: "a" },
   ];
-  const issuers = names.map((name) => ({
-    key: name,
-    name,
-    asOf: null,
-    hasRun: name !== "Zeta",
-    publicKey: name === "Zeta" ? "Public Zeta" : null,
-  }));
-  const watchlists = [{ kind: "issuers", items: ["Public Zeta"] }];
-  vi.spyOn(globalThis, "fetch").mockImplementation((url) =>
-    jsonReply(url === "/connected/watchlists" ? { watchlists } : { issuers }),
-  );
+  const requests = vi.spyOn(globalThis, "fetch").mockImplementation(() => jsonReply({ starters }));
   const onSelectStarter = vi.fn();
   render(<WelcomeState onSelectStarter={onSelectStarter} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Zeta" }));
-  const buttons = screen.getAllByRole("button").map((button) => button.textContent);
-  expect(buttons).toEqual(["Zeta", retainedName, "Beta"]);
-  expect(onSelectStarter).toHaveBeenCalledWith("What stands out about Zeta?", {
-    key: "Zeta",
-    name: "Zeta",
-    publicKey: "Public Zeta",
-  });
+  fireEvent.click(await screen.findByRole("button", { name: "What stands out about Zeta?" }));
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(
+    starters.map(({ text }) => text),
+  );
+  expect(onSelectStarter).toHaveBeenCalledWith(starters[0]);
+  expect(requests.mock.calls.map(([path]) => path)).toEqual(["/connected/iq/starters"]);
 });
 
-it.each([200, 500])("offers the starter hint with no eligible topics (%i)", async (status) => {
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  const empty = { issuers: [], watchlists: [] };
-  vi.spyOn(globalThis, "fetch").mockImplementation(() => jsonReply(empty, status));
-  render(<WelcomeState onSelectStarter={vi.fn()} />);
-  const hint = "Ask a question below, or type / for skills and @ for topics.";
-  expect(await screen.findByText(hint)).toBeVisible();
-  expect(screen.queryAllByRole("button")).toHaveLength(0);
-  expect(warn).toHaveBeenCalledTimes(status === 500 ? 2 : 0);
+it.each([200, 500])("handles empty or unavailable host starters (%i)", async (status) => {
+  const response = jsonReply({ starters: [] }, status);
+  vi.spyOn(globalThis, "fetch").mockReturnValue(response);
+  await act(async () => {
+    render(<WelcomeState onSelectStarter={vi.fn()} />);
+    await response;
+  });
+  if (status === 500) {
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The library cannot be read right now.",
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  } else {
+    expect(
+      screen.getByText("Ask a question below, or type / for skills and @ for topics."),
+    ).toBeVisible();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+  }
 });
 
 it("opens inspector tabs, detects existing activity, and groups report links", async () => {

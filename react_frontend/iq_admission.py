@@ -82,11 +82,22 @@ def _send(
     text, pins, private, tokens, flags = args
     if sess.label == "public" and flags:
         return "private_figure_warning"
-    body = iq_chat._MessageBody(sess.rev, item.body, item.topic_ids, item.accept_private, False, ())
+    body = iq_chat._MessageBody(
+        sess.rev,
+        item.body,
+        item.topic_ids,
+        item.accept_private,
+        False,
+        (),
+        binding=item.binding,
+        queued=True,
+    )
     try:
         result = iq_chat._send_in_tx(db, deps, sess, (text, pins, private, tokens, ()), body)
     except (LabelWouldRise, holds.ModelUnavailable) as error:
         return iq_chat._SEND_ERRORS[type(error)]
+    except http_base.Reply:
+        return "refused"
     if isinstance(result, Refused):
         return "will_not_fit" if result.status == 413 else "stopped"
     return result.answer.id
@@ -128,7 +139,12 @@ async def _prepare(deps: iq_chat.Deps, candidate: _Candidate) -> _SendArgs | str
     if isinstance(owner, str):
         return owner
     found = candidate.session
-    if found.model not in holds.MODELS:
+    try:
+        if deps.luna_only:
+            holds.require_admitted_model(found.model)
+        else:
+            holds._require_model(found.model)
+    except holds.ModelUnavailable:
         return "model_unavailable"
     try:
         async with asyncio.timeout(iq_chat._SEAT_CHECK_S):
