@@ -596,7 +596,9 @@ export default function CompareMatrixMode(props?: CompareMatrixModeProps) {
             </div>
           ) : (
             <p className="text-small text-text-small-strong">
-              Keeping to Research Notes is disabled in this workspace.
+              {noteWritesEnabled === true
+                ? "Keeping to this note is unavailable right now."
+                : "Keeping to Research Notes is disabled in this workspace."}
             </p>
           )}
         </TypedComparisonCard>

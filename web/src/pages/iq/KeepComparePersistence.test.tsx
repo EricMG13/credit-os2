@@ -468,10 +468,11 @@ it.each([direct, joint(matrix)])(
   },
 );
 
-it("describes a read-only comparison when its Keep action is unavailable", () => {
+it("explains why the comparison Keep action is unavailable", () => {
   const { rerender } = render(<CompareMatrixMode typedResult={direct} noteWritesEnabled />);
   const notice = "Keeping to Research Notes is disabled in this workspace.";
-  expect(screen.getByText(notice)).toBeVisible();
+  expect(screen.getByText("Keeping to this note is unavailable right now.")).toBeVisible();
+  expect(screen.queryByText(notice)).toBeNull();
   expect(screen.queryByRole("button", { name: "Keep to note" })).toBeNull();
   rerender(<CompareMatrixMode typedResult={direct} onKeepComparison={vi.fn()} />);
   expect(screen.getByText(notice)).toBeVisible();
@@ -1587,6 +1588,155 @@ it("keeps the sibling comparison and its note when a refreshed list revokes one 
   rerender(page(SID, SUCCESSOR));
   const kept = within(await screen.findByRole("region", { name: "Kept comparison" }));
   expect(kept.getByText(sibling.payload.answer)).toBeVisible();
+});
+
+it("keeps the sibling comparison and note when the mixed note is omitted first", async () => {
+  const { result, sibling, mixed, independent } = comparisonSiblingNotes();
+  const refreshedNotes = H.makeDeferred();
+  const refreshedResults = H.makeDeferred();
+  let refreshing = false;
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(transcript(result));
+      case RESULTS:
+        return refreshing
+          ? refreshedResults.promise.then((response) => response.clone())
+          : H.jsonReply({ results: [result, sibling] });
+      case DETAIL:
+        return H.jsonReply(result);
+      case `${RESULTS}/${sibling.resultId}`:
+        return H.jsonReply(sibling);
+      case NOTES_LIST:
+        return refreshing
+          ? refreshedNotes.promise.then((response) => response.clone())
+          : H.jsonReply({ notes: [mixed, independent] });
+      case notePath(NOTE):
+        return H.jsonReply(mixed);
+      case notePath(SUCCESSOR):
+        return H.jsonReply(independent);
+      default:
+        return H.pendingResponse();
+    }
+  });
+  const { rerender } = render(page(SID, NOTE));
+  expect(await screen.findAllByRole("region", { name: "Kept comparison" })).toHaveLength(2);
+  changeTab("Ask");
+  const sidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+  expect(sidebar.getByText(mixed.title)).toBeVisible();
+  expect(sidebar.getByText(independent.title)).toBeVisible();
+  changeTab("Compare");
+  const comparison = within(await screen.findByRole("region", { name: "Joint Cohort Synthesis" }));
+  expect(comparison.getByText(sibling.payload.answer)).toBeVisible();
+
+  refreshing = true;
+  await flush(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  const resultRequests = toPath(RESULTS).length;
+  await flush(() => {
+    refreshedNotes.resolve(Response.json({ notes: [independent] }));
+  });
+  await waitFor(() => {
+    expect(sidebar.queryByText(mixed.title)).toBeNull();
+  });
+  expect(screen.getByRole("option", { name: /Net leverage/ })).toBeInTheDocument();
+  expect(comparison.getByText(sibling.payload.answer)).toBeVisible();
+  await waitFor(() => {
+    expect(toPath(RESULTS).length).toBeGreaterThan(resultRequests);
+  });
+  changeTab("Ask");
+  const freshSidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+  expect(freshSidebar.queryByText(mixed.title)).toBeNull();
+  expect(freshSidebar.getByText(independent.title)).toBeVisible();
+  changeTab("Note");
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  rerender(page(SID, SUCCESSOR));
+  const kept = within(await screen.findByRole("region", { name: "Kept comparison" }));
+  expect(kept.getByText(sibling.payload.answer)).toBeVisible();
+
+  await flush(() => {
+    refreshedResults.resolve(Response.json({ results: [sibling] }));
+  });
+  expect(kept.getByText(sibling.payload.answer)).toBeVisible();
+  changeTab("Ask");
+  const chat = within(await screen.findByRole("list", { name: "Messages" }));
+  expect(await chat.findByText("Unavailable")).toBeVisible();
+  expect(chat.queryByText(answer)).toBeNull();
+  const remountedSidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+  expect(remountedSidebar.queryByText(mixed.title)).toBeNull();
+  expect(remountedSidebar.getByText(independent.title)).toBeVisible();
+  changeTab("Note");
+  const currentKept = within(await screen.findByRole("region", { name: "Kept comparison" }));
+  expect(currentKept.getByText(sibling.payload.answer)).toBeVisible();
+  changeTab("Compare");
+  const currentComparison = within(
+    await screen.findByRole("region", { name: "Joint Cohort Synthesis" }),
+  );
+  expect(currentComparison.getByText(sibling.payload.answer)).toBeVisible();
+  expect(screen.queryByRole("option", { name: /Net leverage/ })).toBeNull();
+});
+
+it("rechecks an inactive session linked to an omitted mixed note", async () => {
+  const { result, sibling, mixed, independent } = comparisonSiblingNotes();
+  const secondAnswer = "Session B answer.";
+  let omitted = false;
+  let reopened = false;
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    switch (H.urlOf(input)) {
+      case SESSION:
+        return H.jsonReply(transcript(result));
+      case `/connected/iq/sessions/${SECOND}`:
+        return H.jsonReply(
+          H.makeSession({ id: SECOND, messages: [H.makeMessage({ body: secondAnswer })] }),
+        );
+      case RESULTS:
+        if (reopened) return H.pendingResponse();
+        return H.jsonReply({ results: omitted ? [sibling] : [result, sibling] });
+      case `${RESULTS}/${sibling.resultId}`:
+        return H.jsonReply(sibling);
+      case NOTES_LIST:
+        return H.jsonReply({ notes: omitted ? [independent] : [mixed, independent] });
+      case notePath(NOTE):
+        return H.jsonReply(mixed);
+      default:
+        return H.pendingResponse();
+    }
+  });
+  const { rerender } = render(page(SID, NOTE));
+  changeTab("Compare");
+  expect(await screen.findByRole("combobox", { name: "Comparison" })).toBeVisible();
+  changeTab("Ask");
+  const sidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+  expect(sidebar.getByText(mixed.title)).toBeVisible();
+  rerender(page(SECOND, NOTE));
+  changeTab("Ask");
+  expect(await screen.findByText(secondAnswer)).toBeVisible();
+  const freshSidebar = within(await screen.findByRole("list", { name: "Research notes" }));
+
+  const resultRequests = toPath(RESULTS).length;
+  omitted = true;
+  await flush(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await waitFor(() => {
+    expect(freshSidebar.queryByText(mixed.title)).toBeNull();
+    expect(toPath(RESULTS)).toHaveLength(resultRequests + 1);
+  });
+  expect(freshSidebar.getByText(independent.title)).toBeVisible();
+
+  reopened = true;
+  rerender(page(SID, NOTE));
+  changeTab("Ask");
+  const chat = within(await screen.findByRole("list", { name: "Messages" }));
+  expect(await chat.findByText("Unavailable")).toBeVisible();
+  expect(chat.queryByText(answer)).toBeNull();
+  changeTab("Compare");
+  const comparison = within(await screen.findByRole("region", { name: "Joint Cohort Synthesis" }));
+  expect(comparison.getByText(sibling.payload.answer)).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "Comparison" })).toBeNull();
 });
 
 it("rejects a reopened note linked to a withheld result and preserves its sibling", async () => {

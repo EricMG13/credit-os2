@@ -257,6 +257,13 @@ it("keeps six rows when both views are withheld and preserves zero and exact exc
   expect(screen.getByText("Withheld: fewer than three eligible rows (1 eligible).")).toBeVisible();
 });
 
+it("shows a note-specific Keep notice when workspace writes are enabled", () => {
+  render(<CompareMatrixMode typedResult={direct()} noteWritesEnabled />);
+  expect(screen.getByText("Keeping to this note is unavailable right now.")).toBeVisible();
+  expect(screen.queryByText("Keeping to Research Notes is disabled in this workspace.")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Keep to note" })).toBeNull();
+});
+
 it("closes the trace on revocation and replaces all findings with the neutral state", async () => {
   const keep = vi.fn();
   const { rerender } = render(

@@ -268,55 +268,56 @@ function linkedRevocations(
 ) {
   const sources = new Set(initialSources);
   const notes = new Set(initialNotes);
-  const expandNotes = new Set(expandInitialNotes ? initialNotes : []);
-  const comparisonMessages = new Set<string>();
-  for (const links of noteLinks.values()) {
-    for (const link of links) {
-      if (!isComparison(link)) continue;
-      for (const id of link.messageIds) comparisonMessages.add(`${link.sessionId}:${String(id)}`);
-    }
-  }
-  let previousSize: number;
-  do {
-    previousSize = sources.size + notes.size + expandNotes.size;
-    const currentSources = [...sources];
-    for (const [id, links] of noteLinks) {
-      if (
-        !notes.has(id) &&
-        links.some((link) =>
-          currentSources.some(
-            (source) =>
-              link.sessionId === source.sessionId &&
-              matchesRevocation(source, link.resultIds[0], link.messageIds[0] ?? null),
-          ),
-        )
-      ) {
-        notes.add(id);
+  const recheckSessions = new Set<string>();
+  if (expandInitialNotes) {
+    const comparisonMessages = new Set<string>();
+    for (const links of noteLinks.values()) {
+      for (const link of links) {
+        if (!isComparison(link)) continue;
+        for (const id of link.messageIds) comparisonMessages.add(`${link.sessionId}:${String(id)}`);
       }
     }
-    for (const id of notes) {
-      const expand = expandNotes.has(id);
-      const prior = revisions.get(id);
-      if (prior !== undefined) {
-        notes.add(prior);
-        if (expand) expandNotes.add(prior);
-      }
-      for (const [successor, predecessor] of revisions) {
-        if (predecessor !== id) continue;
-        notes.add(successor);
-        if (expand) expandNotes.add(successor);
-      }
-      if (!expand) continue;
+    for (const id of initialNotes) {
+      const distinctLinks = new Map<string, ComparisonRevocation>();
       for (const link of noteLinks.get(id) ?? []) {
         if (
           link.resultIds.length ||
           link.messageIds.some((mid) => comparisonMessages.has(`${link.sessionId}:${String(mid)}`))
-        )
-          sources.add(link);
+        ) {
+          const key = JSON.stringify([link.sessionId, link.resultIds[0], link.messageIds[0]]);
+          distinctLinks.set(key, link);
+        }
+      }
+      for (const link of distinctLinks.values()) {
+        if (distinctLinks.size === 1) sources.add(link);
+        else recheckSessions.add(link.sessionId);
       }
     }
-  } while (previousSize !== sources.size + notes.size + expandNotes.size);
-  return { sources, notes };
+  }
+  const currentSources = [...sources];
+  for (const [id, links] of noteLinks) {
+    if (
+      !notes.has(id) &&
+      links.some((link) =>
+        currentSources.some(
+          (source) =>
+            link.sessionId === source.sessionId &&
+            matchesRevocation(source, link.resultIds[0], link.messageIds[0] ?? null),
+        ),
+      )
+    ) {
+      notes.add(id);
+    }
+  }
+  // Follow newly added revisions without treating them as evidence against more sources.
+  for (const id of notes) {
+    const prior = revisions.get(id);
+    if (prior !== undefined) notes.add(prior);
+    for (const [successor, predecessor] of revisions) {
+      if (predecessor === id) notes.add(successor);
+    }
+  }
+  return { sources, notes, recheckSessions };
 }
 
 function comparisonMessageResult(message: MessageReply) {
@@ -1266,28 +1267,30 @@ export function IqChat({
       sessionResults.withheldIds.size > 0 ||
       sessionResults.withheldMessageIds.size > 0);
   const activeComparison = comparisonUnavailable ? undefined : comparisonCandidate;
+  const loadComparisonSnapshot = useCallback(async (sid: string, signal: AbortSignal) => {
+    const epoch = revocationEpoch.current;
+    const knownIds = new Set(comparisonIndex.current.get(sid)?.map((item) => item.resultId));
+    try {
+      const { results: items } = await V2.listSessionResults(sid, signal);
+      return Array.isArray(items)
+        ? { sid, epoch, knownIds, items: items.filter(V2.isCompletedComparison) }
+        : null;
+    } catch (error) {
+      if (isFailure(error) && error.status === 404) return { sid, epoch, knownIds, items: null };
+      throw error;
+    }
+  }, []);
   const comparisonList = useResource(
     useCallback(
       async (signal: AbortSignal) => {
         if (comparisonSessionId === undefined) return null;
-        const sid = comparisonSessionId;
-        const epoch = revocationEpoch.current;
-        const knownIds = new Set(comparisonIndex.current.get(sid)?.map((item) => item.resultId));
-        try {
-          const { results: items } = await V2.listSessionResults(sid, signal);
-          return Array.isArray(items)
-            ? { sid, epoch, knownIds, items: items.filter(V2.isCompletedComparison) }
-            : null;
-        } catch (error) {
-          if (isFailure(error) && error.status === 404)
-            return { sid, epoch, knownIds, items: null };
-          throw error;
-        }
+        return loadComparisonSnapshot(comparisonSessionId, signal);
       },
-      [comparisonSessionId],
+      [comparisonSessionId, loadComparisonSnapshot],
     ),
   );
   const retryComparisons = comparisonList.retry;
+  const refreshLinkedComparisons = useRef<(sessionIds: ReadonlySet<string>) => void>(undefined);
   const comparisonResultId = noteMode === "compare" ? activeComparison?.resultId : undefined;
   const comparisonDetail = useResource(
     useCallback(
@@ -1556,7 +1559,11 @@ export function IqChat({
         comparisonSource(sourceSessionId, sourceResultId, sourceMessageId),
       ]);
     }
-    const { notes: affectedNotes, sources: affectedSources } = linkedRevocations(
+    const {
+      notes: affectedNotes,
+      sources: affectedSources,
+      recheckSessions,
+    } = linkedRevocations(
       sources,
       noteIds,
       knownSources,
@@ -1566,6 +1573,9 @@ export function IqChat({
     );
 
     revocationEpoch.current += 1;
+    if (comparisonSessionId !== undefined && recheckSessions.delete(comparisonSessionId))
+      retryComparisons();
+    if (recheckSessions.size) refreshLinkedComparisons.current?.(recheckSessions);
     for (const id of affectedNotes) {
       revokedNotes.current.add(id);
       noteSources.current.delete(id);
@@ -1690,10 +1700,11 @@ export function IqChat({
     setComparisonCache(new Map(comparisonIndex.current));
   }
 
-  const acceptComparisonList = useEffectEvent((reply: NonNullable<typeof comparisonList.value>) => {
-    if (reply.sid !== activeSessionRef.current) return;
+  type ResultListReply = NonNullable<typeof comparisonList.value>;
+  const acceptComparisonList = useEffectEvent((reply: ResultListReply, linkedRecheck = false) => {
+    if (!linkedRecheck && reply.sid !== activeSessionRef.current) return;
     const stale = reply.epoch !== revocationEpoch.current;
-    if (stale) retryComparisons();
+    if (stale && !linkedRecheck) retryComparisons();
     const previous = comparisonIndex.current.get(reply.sid) ?? [];
     const next = reply.items ?? [];
     const missing = previous.filter(
@@ -1717,7 +1728,8 @@ export function IqChat({
       invalidateRevocation({ sources: refusals, sticky: true });
       return;
     }
-    if (stale || reply.items === null) return;
+    // A linked recheck can withhold cached results without replacing a session's list.
+    if (linkedRecheck || stale || reply.items === null) return;
     if (
       deniedComparisons.current.get(reply.sid)?.unscopedWithholding ||
       (denied?.unscopedWithholding && !workflowEpochReconciled(denied))
@@ -1843,6 +1855,26 @@ export function IqChat({
   useLayoutEffect(() => {
     if (comparisonList.value) acceptComparisonList(comparisonList.value);
   }, [comparisonList.value]);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    refreshLinkedComparisons.current = (sessionIds) => {
+      for (const sid of sessionIds) {
+        void loadComparisonSnapshot(sid, controller.signal).then(
+          (reply) => {
+            if (!controller.signal.aborted && reply) acceptComparisonList(reply, true);
+          },
+          () => {
+            if (!controller.signal.aborted)
+              console.warn("Could not refresh comparison results for a linked session.");
+          },
+        );
+      }
+    };
+    return () => {
+      refreshLinkedComparisons.current = undefined;
+      controller.abort();
+    };
+  }, [loadComparisonSnapshot]);
   useLayoutEffect(() => {
     if (comparisonDetail.value) acceptComparisonDetail(comparisonDetail.value);
   }, [comparisonDetail.value]);
