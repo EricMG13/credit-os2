@@ -1,4 +1,5 @@
-import { useId, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
+import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { EvidenceBreakdownCard } from "./EvidenceBreakdownCard";
 import type { EvidenceBreakdown } from "./EvidenceBreakdownCard";
@@ -20,6 +21,53 @@ const STATUS = {
 };
 const TOOL_SEPARATOR = /_+/g;
 const LIST = "mx-3 mb-2 space-y-2 border-s border-border-subtle ps-3 text-caption";
+const DIMENSION_LABELS = [
+  ["period", "Period"],
+  ["event", "Event"],
+  ["eventDate", "Event date"],
+  ["termsVersion", "Terms version"],
+  ["instrument", "Instrument"],
+] as const;
+
+export type GrillAnswerBinding = {
+  stepNumber: number;
+  topicLabel?: string | null;
+  dimensions?: unknown;
+};
+
+export function GrillStepDetails({ stepNumber, topicLabel, dimensions }: GrillAnswerBinding) {
+  const checked = DIMENSION_LABELS.flatMap(([key, label]) => {
+    if (typeof dimensions !== "object" || dimensions === null || !Object.hasOwn(dimensions, key))
+      return [];
+    const value = (dimensions as Record<string, unknown>)[key];
+    return typeof value === "string" && value.trim() ? [{ label, value }] : [];
+  });
+  return (
+    <div className="grid gap-2 rounded-lg border border-border-subtle bg-surface-subtle p-2 text-caption">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge size="sm" color="sky">
+          Grill step answer
+        </Badge>
+        <span className="wrap-anywhere">
+          {[`Step ${String(stepNumber)}`, topicLabel].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+      {checked.length > 0 && (
+        <dl
+          aria-label="Checked evidence"
+          className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1"
+        >
+          {checked.map(({ label, value }) => (
+            <Fragment key={label}>
+              <dt className="text-text-small-strong">{label}</dt>
+              <dd className="wrap-anywhere">{value}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}
 
 function groupTools(events: ToolTimelineProps["events"]): ToolEventGroup[] {
   const groups = new Map<string, ToolEventGroup>();

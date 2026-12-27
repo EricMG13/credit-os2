@@ -6,7 +6,7 @@ import { UNAVAILABLE } from "./eventReducer";
 import type { ForkRequest } from "./iq1bApi";
 import { COULD_NOT_SEND } from "./selectionAdapter";
 import { CopyTextButton, StructuredBody } from "./StructuredBody";
-import { ToolTimeline } from "./ToolTimeline";
+import { GrillStepDetails, ToolTimeline, type GrillAnswerBinding } from "./ToolTimeline";
 import type { MessageListProps, ProvenancePill } from "./workbenchTypes";
 
 const REPLACED_FLAG = "file replaced";
@@ -37,6 +37,8 @@ interface TranscriptProps extends MessageListProps<TranscriptEntry> {
   provenanceByMessage?: Readonly<Record<string, readonly ProvenancePill[]>>;
   hasUncheckedProseByMessage?: Readonly<Record<string, boolean>>;
   needsReview?: ReadonlySet<number>;
+  sessionWithheld?: boolean;
+  grillAnswers?: ReadonlyMap<number, GrillAnswerBinding>;
 }
 
 function MessageProvenance({
@@ -176,6 +178,8 @@ export function MessageList({
   provenanceByMessage,
   hasUncheckedProseByMessage,
   needsReview,
+  sessionWithheld,
+  grillAnswers,
 }: TranscriptProps) {
   const visible = messages.filter(
     (message) => isRefusedTurn(message) || message.kind !== "summary",
@@ -204,6 +208,19 @@ export function MessageList({
         const messageId = String(message.id);
         const isAnalyst = message.role === "analyst";
         const isAssistant = message.role === "assistant";
+        const withheld =
+          message.body === UNAVAILABLE &&
+          (sessionWithheld ||
+            message.typedResult?.available === false ||
+            message.typedResults?.some((result) => !result.available));
+        const grill =
+          !withheld &&
+          isAssistant &&
+          message.isChainStep &&
+          !message.draft &&
+          message.state === "complete"
+            ? grillAnswers?.get(message.id)
+            : undefined;
         const surface = isAnalyst ? USER_TURN : isAssistant ? MODEL_TURN : "w-full py-2";
         // Keep the opening exchange and the latest exchange eager for both transcript entry points.
         const deferred = isAssistant && index >= 2 && index < visible.length - 2;
@@ -211,10 +228,15 @@ export function MessageList({
         const interrupted = message.state === "interrupted";
         const retry = owner && isAssistant && interrupted && !message.isChainStep && onRetry;
         const prompt = retry ? prior?.body.trim() : undefined;
-        const tools = owner && isAssistant ? toolEventsByMessageId?.get(message.id) : undefined;
+        const tools =
+          owner && isAssistant && !withheld ? toolEventsByMessageId?.get(message.id) : undefined;
         const branchEventId = fork ? branchEventIdsByMessageId?.get(message.id) : undefined;
         const showActions =
-          owner && isAssistant && !message.draft && (message.body || prompt || (fork && prior));
+          owner &&
+          isAssistant &&
+          !withheld &&
+          !message.draft &&
+          (message.body || prompt || (fork && prior));
         return (
           <li key={message.id} className="min-w-0">
             <article className={`${TURN} ${surface}${deferred ? ` ${DEFERRED_TURN}` : ""}`}>
@@ -232,19 +254,29 @@ export function MessageList({
                     Interrupted
                   </Badge>
                 )}
-                {message.body !== UNAVAILABLE && needsReview?.has(message.id) && (
-                  <Badge size="sm" color="warning">
-                    Needs review
-                  </Badge>
+                {!withheld && needsReview?.has(message.id) && (
+                  <span title="A source changed since this answer">
+                    <Badge size="sm" color="warning">
+                      Needs review
+                    </Badge>
+                  </span>
                 )}
               </div>
+              {grill && <GrillStepDetails {...grill} />}
               {tools && <ToolTimeline events={tools} evidenceBreakdowns={evidenceBreakdowns} />}
-              {isAssistant ? (
+              {withheld ? (
+                <div className="grid gap-1">
+                  <p className="text-body">{UNAVAILABLE}</p>
+                  <p className="text-small text-text-small-strong">
+                    Access to an underlying source was removed.
+                  </p>
+                </div>
+              ) : isAssistant ? (
                 <StructuredBody body={message.body} viewMode={viewMode} />
               ) : (
                 <p className="whitespace-pre-wrap wrap-anywhere text-body">{message.body}</p>
               )}
-              {isAssistant && (
+              {isAssistant && !withheld && (
                 <MessageProvenance
                   pills={provenanceByMessage?.[messageId]}
                   unchecked={hasUncheckedProseByMessage?.[messageId]}
@@ -252,12 +284,12 @@ export function MessageList({
                   onPillClick={onPillClick}
                 />
               )}
-              {message.flags.includes(REPLACED_FLAG) && (
+              {!withheld && message.flags.includes(REPLACED_FLAG) && (
                 <p role="note" className="text-small font-medium text-warning-text">
                   A file this answer used was replaced
                 </p>
               )}
-              {!message.draft && (
+              {!withheld && !message.draft && (
                 <MessageSources cites={message.cites} owner={owner} onNavigate={onNavigate} />
               )}
               {showActions ? (

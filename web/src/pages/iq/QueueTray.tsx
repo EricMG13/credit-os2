@@ -10,22 +10,36 @@ const PAUSE_REASONS = new Map([
   ["interrupted", "The previous answer was interrupted."],
 ]);
 
+type Drafts = {
+  drafts: ReadonlyMap<number, string>;
+  onDraftChange: (id: number, text: string | null) => void;
+};
+
+type Props = QueueTrayProps & { editor?: Drafts };
+
 function QueueRow({
   item,
   disabled,
   onCancel,
   onEdit,
+  editor,
 }: Pick<QueueTrayProps, "disabled" | "onCancel" | "onEdit"> & {
   item: QueueTrayProps["queue"]["items"][number];
+  editor?: Drafts;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [localDraft, setLocalDraft] = useState<string | null>(null);
+  const draft = editor ? (editor.drafts.get(item.id) ?? null) : localDraft;
+  function setDraft(text: string | null) {
+    if (editor) editor.onDraftChange(item.id, text);
+    else setLocalDraft(text);
+  }
   const row = useRef<HTMLLIElement>(null);
-  const editor = useRef<HTMLTextAreaElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   const editing = draft !== null && onEdit !== undefined;
   useLayoutEffect(() => {
-    if (editing) editor.current?.focus();
+    if (editing) field.current?.focus();
     else if (restoreFocus.current) {
       restoreFocus.current = false;
       const button = editButton.current;
@@ -48,7 +62,7 @@ function QueueRow({
           }}
         >
           <textarea
-            ref={editor}
+            ref={field}
             aria-label={`Edit follow-up ${position}`}
             className="min-w-0 flex-1 rounded-md border border-border-control bg-surface-card px-2 py-1 text-small focus-visible:outline-2 focus-visible:outline-focus"
             disabled={disabled}
@@ -84,7 +98,7 @@ function QueueRow({
         <Button
           ref={editButton}
           size="sm"
-          color="tertiary"
+          color="secondary"
           isDisabled={disabled}
           aria-label={`Edit follow-up ${position}`}
           onPress={() => {
@@ -98,6 +112,7 @@ function QueueRow({
       <Button
         size="sm"
         color="tertiary"
+        className="border border-border-subtle text-error-text hover:bg-error-fill"
         isDisabled={disabled}
         aria-label={`Cancel follow-up ${position}`}
         onPress={() => {
@@ -110,14 +125,14 @@ function QueueRow({
   );
 }
 
-export function QueueTray({ queue, disabled, onCancel, onEdit, onResume }: QueueTrayProps) {
+export function QueueTray({ queue, disabled, onCancel, onEdit, onResume, editor }: Props) {
   if (!queue.items.length && !queue.paused) return null;
 
   const items = [...queue.items].sort((a, b) => a.position - b.position);
   return (
     <section
       aria-label="Queued follow-ups"
-      className="mb-2 grid gap-2 rounded-xl border border-border-subtle bg-surface-raised p-2"
+      className="mb-1 grid gap-2 rounded-xl border border-border-subtle bg-surface-raised p-2"
     >
       {queue.paused && (
         <div className="flex flex-wrap items-center gap-2">
@@ -143,6 +158,7 @@ export function QueueTray({ queue, disabled, onCancel, onEdit, onResume }: Queue
               disabled={disabled}
               onCancel={onCancel}
               onEdit={onEdit}
+              editor={editor}
             />
           ))}
         </ol>

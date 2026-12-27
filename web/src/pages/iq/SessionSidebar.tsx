@@ -161,7 +161,7 @@ function TitleEditor({ id, title, onRename, inline, revealRename, searchInputRef
       className={
         revealRename
           ? `absolute end-0 top-0 grid size-9 place-items-center rounded-md text-text-small-strong opacity-0 hover:bg-surface-subtle group-hover:opacity-100 group-focus-within:opacity-100 motion-safe:transition-opacity pointer-coarse:opacity-100 ${NOTE_FOCUS}`
-          : "cs-util-btn"
+          : "cs-util-btn max-w-full"
       }
       aria-label={inline ? "Rename chat" : undefined}
       title="Rename chat"
@@ -458,37 +458,44 @@ export function SessionSidebar(p: SessionSidebarProps) {
           <section key={day}>
             <h2 className="px-2 text-caption font-semibold text-text-small-strong">{day}</h2>
             <ul>
-              {items.map(({ id, title, label }) => (
-                <li
-                  key={id}
-                  className={`flex flex-wrap items-center gap-1.5 ${p.workspace ? "group relative" : ""}`}
-                >
-                  <div
-                    className={
-                      p.workspace
-                        ? "flex min-w-0 flex-1 items-center gap-1.5 group-hover:pe-10 group-focus-within:pe-10 pointer-coarse:pe-10"
-                        : "contents"
-                    }
+              {items.map(({ id, title, label }) => {
+                const canRename = !withheldIds.has(id);
+                return (
+                  <li
+                    key={id}
+                    className={`flex flex-wrap items-center gap-1.5 ${p.workspace ? "group relative" : ""}`}
                   >
-                    <a
-                      href={`/iq/s/${encodeURIComponent(id)}`}
-                      aria-current={id === activeId ? "page" : undefined}
-                      className={`min-w-0 flex-1 truncate rounded-lg p-2 text-small ${ACTIVE_ROW}`}
-                      onClick={openChat}
+                    <div
+                      className={
+                        p.workspace
+                          ? `flex min-w-0 flex-1 items-center gap-1.5${canRename ? " pe-10" : ""}`
+                          : "contents"
+                      }
                     >
-                      {title}
-                    </a>
-                    {label === "private" && <span className="shrink-0 text-caption">Private</span>}
-                  </div>
-                  <SessionTitle
-                    {...{ id, title, searchInputRef }}
-                    key={p.withheldSessionIds?.has(id) ? "withheld" : "available"}
-                    inline
-                    revealRename={p.workspace}
-                    onRename={renamed}
-                  />
-                </li>
-              ))}
+                      <a
+                        href={`/iq/s/${encodeURIComponent(id)}`}
+                        title={title}
+                        aria-current={id === activeId ? "page" : undefined}
+                        className={`min-w-0 flex-1 truncate rounded-lg p-2 text-small ${ACTIVE_ROW}`}
+                        onClick={openChat}
+                      >
+                        {title}
+                      </a>
+                      {label === "private" && (
+                        <span className="shrink-0 text-caption">Private</span>
+                      )}
+                    </div>
+                    {canRename && (
+                      <SessionTitle
+                        {...{ id, title, searchInputRef }}
+                        inline
+                        revealRename={p.workspace}
+                        onRename={renamed}
+                      />
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         ))}
