@@ -397,6 +397,7 @@ export function WorkflowCards(p: Props) {
                 {tag("sky", cap(c.mode))}
                 {(c.state !== "stopped" || !c.steps.some((step) => step.state === "stopped")) &&
                   tag(tone(c.state), PIPE[c.state][1])}
+                {c.state === "ready" && <span className={SUB}>Done</span>}
                 {c.steps.length > 0 && (
                   <>
                     <span className={SUB}>
@@ -472,7 +473,7 @@ export function WorkflowCards(p: Props) {
                 </label>
               ))}
             </div>
-            <div className="sticky bottom-0 z-10 flex justify-end border-t border-border-subtle bg-[var(--cs-surface)] py-2">
+            <div className="sticky bottom-0 z-10 -mx-[var(--cs-pad-card)] -mb-[var(--cs-pad-card)] flex justify-end rounded-b-[var(--cs-radius-card)] border-t border-border-subtle bg-[var(--cs-surface)] px-[var(--cs-pad-card)] py-2">
               <Button type="submit" size="sm" isDisabled={wfDis}>
                 Save view-first
               </Button>

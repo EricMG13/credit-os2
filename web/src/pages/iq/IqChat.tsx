@@ -3754,13 +3754,19 @@ export function IqChat({
   );
   const header = (
     <div className="shrink-0 border-b border-border-subtle">
-      <header className="flex min-w-0 flex-wrap items-start gap-2 px-4 py-2">
+      <header
+        className={`flex min-w-0 flex-wrap items-start gap-2 px-4 py-2 ${
+          wideRail
+            ? "min-[1280px]:max-[1399px]:items-center min-[1280px]:max-[1399px]:gap-x-1.5 min-[1280px]:max-[1399px]:px-2.5"
+            : ""
+        }`}
+      >
         {(!workspace || !wideRail) && paneToggle("Chats")}
         <h1 className="cs-heading flex min-h-8 items-center font-display text-h4 text-[var(--cs-ink)]">
           IQ
         </h1>
         {session && (
-          <div className="flex min-h-8 min-w-0 flex-[1_1_auto] flex-wrap items-center gap-2">
+          <div className="flex min-h-8 min-w-0 flex-[1_1_auto] flex-wrap items-center gap-2 min-[1280px]:max-[1399px]:flex-[1_1_12rem] min-[1280px]:max-[1399px]:gap-1">
             {session.title &&
               (sessionWithheld ? (
                 <span className="min-w-0 text-small wrap-anywhere">{session.title}</span>

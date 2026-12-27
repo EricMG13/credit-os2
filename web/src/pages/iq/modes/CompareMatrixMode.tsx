@@ -191,17 +191,17 @@ function CohortTable({
   const { basis } = matrix;
   const metric = formatMetricLabel(basis.metric);
   const unitDetails =
-    basis.quantityFamily === "ratio" || basis.unit === "x"
-      ? basis.unit
-      : [basis.unit, basis.currency, basis.scale].filter(Boolean).join(" · ");
+    basis.unit === "x"
+      ? "x (multiple)"
+      : basis.quantityFamily === "ratio"
+        ? basis.unit
+        : [basis.unit, basis.currency, basis.scale].filter(Boolean).join(" · ");
   return (
     <div className="grid min-w-0 gap-3 tabular-nums">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="text-body font-semibold">{metric}</h3>
         <span className="text-small text-text-small-strong">{basis.period}</span>
-        {unitDetails && (
-          <span className={`${PILL} bg-pastel-grey-fill text-pastel-grey-ink`}>{unitDetails}</span>
-        )}
+        {unitDetails && <span className="text-small text-text-small-strong">{unitDetails}</span>}
       </div>
       <div role="group" aria-label="Cohort view" className="grid min-w-0 grid-cols-2 gap-2">
         {VIEWS.map(([key, label]) => {
@@ -235,7 +235,13 @@ function CohortTable({
         {...scrollRegion(true, "Issuer comparison matrix")}
         className={`min-w-0 overflow-auto rounded-ds-md border border-border-hairline bg-surface-card ${FOCUS}`}
       >
-        <table className="w-full min-w-80 border-separate border-spacing-0 text-small">
+        <table className="w-full min-w-80 border-separate border-spacing-0 text-small min-[1440px]:table-fixed">
+          <colgroup>
+            <col className="min-[1440px]:w-[34%]" />
+            <col className="min-[1440px]:w-[21%]" />
+            <col className="min-[1440px]:w-[33%]" />
+            <col className="min-[1440px]:w-[12%]" />
+          </colgroup>
           <thead className="bg-surface-subtle text-text-small-strong">
             <tr>
               <th scope="col" className={`${CELL} ${STICKY_ISSUER} bg-surface-subtle`}>
@@ -281,7 +287,14 @@ function CohortTable({
                   </td>
                   <td className={`${COHORT_CELL} pl-6`}>
                     <div className="flex flex-wrap items-center gap-1">
-                      {row.flag && <span className={AMBER}>{row.flag}</span>}
+                      {row.flag &&
+                        (row.eligible ? (
+                          <span className={AMBER}>{row.flag}</span>
+                        ) : (
+                          <span className={AMBER}>
+                            Excluded · <span>{row.flag}</span>
+                          </span>
+                        ))}
                       {row.exclusionReason &&
                         row.exclusionReason !== row.flag &&
                         !(row.value === null && row.exclusionReason === "Not recorded") && (

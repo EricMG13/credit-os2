@@ -203,7 +203,9 @@ it("shows both exact medians in neutral order and keeps row evidence in the trac
   const missing = within(table).getByRole("row", { name: /^E / });
   expect(within(missing).getByRole("cell", { name: "Not recorded" })).toBeVisible();
   expect(within(missing).getByRole("cell", { name: "Excluded" })).toBeVisible();
-  expect(within(table).getByRole("row", { name: /^F/ })).toHaveTextContent("Definition mismatch");
+  expect(within(table).getByRole("row", { name: /^F/ })).toHaveTextContent(
+    "Excluded · Definition mismatch",
+  );
   expect(screen.queryByText("source-run-F")).toBeNull();
   fireEvent.click(peers);
   expect(peers).toHaveAttribute("aria-pressed", "true");
@@ -292,7 +294,7 @@ it("keeps claim identity, detailed ratio basis, and labelled source pins inside 
   expect(card).not.toHaveTextContent(new RegExp(`${result.resultId.slice(0, 8)}|\\bv1\\b`));
   expect(findings.getByRole("heading", { name: "Net leverage" })).toBeVisible();
   expect(findings.getByRole("columnheader", { name: "Net leverage" })).toBeVisible();
-  expect(findings.getByText("x")).toBeVisible();
+  expect(findings.getByText("x (multiple)")).toBeVisible();
   expect(card).not.toHaveTextContent(/USD|millions|first_lien_term_loan/);
   expect(
     screen.getByText("Keeping to Research Notes is disabled in this workspace."),
