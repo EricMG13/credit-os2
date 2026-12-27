@@ -49,6 +49,7 @@ from deploy_workflow.iq import (
 from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import run_handoff as rh
 from deploy_workflow.iq import skills_catalog as sc
+from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.research import weblookup
 from deploy_workflow.run_start import public_sources
@@ -780,6 +781,7 @@ def _retire_drifted_variants(
         affected.update(_replacement_drift(db, sid, existing, bound).propagate(db, now))
         db.execute(chains._UP_CH, ("failed", active.rev + 1, utc_text(now), active.id))
         chains._clear_step_prompt(db, active.id)
+        _clear_staged(db, active)
     return affected
 
 
@@ -1007,25 +1009,32 @@ def _replacement_drift(
     return drift
 
 
-def _verified_drift(db: sqlite3.Connection, ch: cp.Chain) -> _SourceDrift:
-    """Collect sources whose preflight-verified version replaces the last one observed."""
-    drift = _SourceDrift()
+def _chain_source_versions(
+    db: sqlite3.Connection, ch: cp.Chain
+) -> dict[tuple[typed_results.SourceKind, str], str]:
+    versions: dict[tuple[typed_results.SourceKind, str], str] = {}
     for issuer, snapshot in _binding_snapshots(db, _load_chain_binding(db, ch.id)).items():
         if snapshot is None:
             continue
-        versions: dict[tuple[typed_results.SourceKind, str], str] = {
-            ("file", f"session_files:{ch.session_id}"): typed_results.files_snapshot_fingerprint(
-                snapshot["files"]
-            )
-        }
+        versions["file", f"session_files:{ch.session_id}"] = (
+            typed_results.files_snapshot_fingerprint(snapshot["files"])
+        )
         if (folder := snapshot["folder"]) is not None:
             versions["run", f"run:{issuer}:{folder}"] = typed_results.run_snapshot_fingerprint(
                 snapshot
             )
-        for (kind, key), version in versions.items():
-            if typed_results.observation_moved(db, kind, key, version):
-                drift.versions[kind, key] = version
-    return drift
+    return versions
+
+
+def _verified_drift(db: sqlite3.Connection, ch: cp.Chain) -> _SourceDrift:
+    """Collect sources whose preflight-verified version replaces the last one observed."""
+    return _SourceDrift(
+        {
+            (kind, key): version
+            for (kind, key), version in _chain_source_versions(db, ch).items()
+            if typed_results.observation_moved(db, kind, key, version)
+        }
+    )
 
 
 def _chain_current_runs(
@@ -1190,8 +1199,23 @@ def _staged_value(
         for row, kind in typed_results._pending_decisions(db, ch.session_id, decision.issuer)
         if kind in decision.kinds
     }
+    sources = set(_chain_source_versions(db, ch))
+    generation_keys = {typed_results._generation_key(kind, key) for kind, key in sources}
+    generation_keys.update(typed_results._generation_key(*source) for _, source, _, _ in versions)
+    generation_keys.add("source_generation")
+    generations = dict(
+        db.execute(
+            "SELECT key, value FROM meta WHERE key IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(generation_keys)),),
+        )
+    )
     return json.dumps(
-        {"topicKey": chains._step_subject_key(ch, step), "versions": sorted(versions)},
+        {
+            "topicKey": chains._step_subject_key(ch, step),
+            "versions": sorted(versions),
+            "sourceGeneration": generations.pop("source_generation", None),
+            "sourceGenerations": generations,
+        },
         sort_keys=True,
     )
 
@@ -1292,7 +1316,7 @@ def _save_step_decision(
 ) -> None:
     ch, step = res.chain, res.step
     vfm, _, ci, sp, _ = meta
-    if res.status == "running":
+    if res.status == "running" and res.message_id is not None:
         for decision in pending:
             typed_results.accept_dispatched_decision(db, ch.session_id, decision, now)
         if ch.mode == "grill":
@@ -1364,18 +1388,20 @@ def _advance_locked(
     except http_base.Reply as reply:
         return _DeferredRefusal(reply, set())
     now = d.clock()
-    if isinstance(prepared, _SourceDrift):
-        affected = prepared.propagate(db, now)
-        if ch.mode == "grill" and meta[2] is not None and _clear_staged(db, ch):
+    if isinstance(prepared, _SourceDrift) or isinstance(initial, _SourceDrift):
+        affected = prepared.propagate(db, now) if isinstance(prepared, _SourceDrift) else set()
+        if _clear_staged(db, ch):
             affected.add(ch.session_id)
         return _DeferredRefusal(_readiness_stale(), affected)
-    if isinstance(initial, _SourceDrift):
-        return _DeferredRefusal(_readiness_stale(), set())
-    affected = _verified_drift(db, ch).propagate(db, now)
+    drift = _verified_drift(db, ch)
+    affected = drift.propagate(db, now)
     pending = _fresh_decisions(db, ch, prepared.decision_keys, _load_chain_binding(db, ch.id))
     flags: tuple[str, ...] = ()
     step = _runnable_step(ch)
-    if step is not None and not _require_fresh_decision(db, ch, step, pending, meta):
+    accepted = step is None or _require_fresh_decision(db, ch, step, pending, meta)
+    if drift.versions and _clear_staged(db, ch):
+        affected.add(ch.session_id)
+    if step is not None and not accepted:
         affected.add(ch.session_id)
         return _DeferredRefusal(_fresh_decision_reply(db, d, a, ch, step), affected)
     try:
@@ -1463,7 +1489,7 @@ def _auto_owns_step(ch: cp.Chain, sid: str, idx: int, mid: int) -> bool:
         and ch.state == "queued"
         and step.message_id == mid
         and step.state == "ready"
-        and not any(s.state in ("running", "ready") for s in ch.steps[idx + 1 :])
+        and not any(s.idx > idx and s.message_id is not None for s in ch.steps)
     )
 
 
@@ -1533,6 +1559,16 @@ def _auto_write(
         return _auto_in_tx(db, d, cur, seat) if claimed.rowcount == 1 else None
 
 
+def _check_auto_seat(d: Deps, owner_id: int, model: str) -> int | None:
+    try:
+        return iq_chat._check_seat(d, owner_id, model)
+    except http_base.Reply:
+        raise
+    except Exception as error:
+        error_frames(_LOG, "IQ Auto seat check failed", error)
+        raise _e("runtime_unavailable") from error
+
+
 async def auto_advance_after_step(d: Deps, sid: str, completed_message_id: int) -> int | None:
     """Continue only the Auto chain that owns the just-completed turn."""
     target = await asyncio.to_thread(_auto_target, d, sid, completed_message_id)
@@ -1541,10 +1577,15 @@ async def auto_advance_after_step(d: Deps, sid: str, completed_message_id: int) 
     ch, idx, model = target
     seat: int | None | http_base.Reply
     try:
-        seat = await asyncio.to_thread(iq_chat._check_seat, d, ch.owner_id, model)
+        seat = await asyncio.to_thread(_check_auto_seat, d, ch.owner_id, model)
     except http_base.Reply as reply:
         seat = reply
-    outcome = await asyncio.to_thread(_auto_write, d, ch, (idx, completed_message_id), seat)
+    completed = (idx, completed_message_id)
+    try:
+        outcome = await asyncio.to_thread(_auto_write, d, ch, completed, seat)
+    except sqlite3.Error as error:
+        error_frames(_LOG, "IQ Auto advancement write failed", error)
+        outcome = await asyncio.to_thread(_auto_write, d, ch, completed, _e("runtime_unavailable"))
     if outcome is None:
         return None
     if isinstance(outcome, _DeferredRefusal):

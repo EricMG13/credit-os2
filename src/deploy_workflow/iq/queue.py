@@ -113,9 +113,10 @@ def enqueue(
     return _item(row)
 
 
-def update_body(  # noqa: PLR0913 - queue ownership and row identity are explicit
-    db: sqlite3.Connection, sid: str, owner_id: int, qid: int, body: object, *, now: datetime
+def update_body(
+    db: sqlite3.Connection, target: tuple[str, int, int], body: str, *, now: datetime
 ) -> QueuedItem | None:
+    sid, owner_id, qid = target
     text = _validate_body(body)
     row = db.execute(
         f"""UPDATE queued_messages SET body = ?, updated_at = ?

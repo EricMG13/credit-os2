@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sqlite3
 from datetime import datetime
 from decimal import ROUND_UP, Decimal
 from threading import Barrier
@@ -13,9 +14,9 @@ from test_iq_10b_e2e_controls import complete, until
 from test_iq_20a_readiness import _update_run
 
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import chains, chat, files, queue
+from deploy_workflow.iq import chains, chat, files, queue, runner, typed_results
 from proof import iq_seed
-from react_frontend import iq_admission, iq_chat
+from react_frontend import iq_admission, iq_chat, iq_chat_v2
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
 ISSUERS = ("id:iss-a", "id:iss-b", "id:iss-c")
@@ -236,7 +237,132 @@ def test_completion_is_bound_and_consumed_once(case, monkeypatch, premarked):
     assert _chain(wave, sid, left)["steps"][2]["state"] == "queued"
 
 
-@pytest.mark.parametrize("change", ["none", "receipt", "pending"])
+def test_delayed_auto_callback_cannot_restart_after_later_stop(case, monkeypatch):
+    wave, sid = case
+    d = wave.deps
+    ch = _start(wave, sid, "auto")
+    for topic in ISSUERS:
+        _view(wave, sid, ch, topic)
+    monkeypatch.setattr(d.runner, "start", Mock())
+    first = _advance(wave, sid, ch)["messageId"]
+    _finish(wave, first)
+    later = _advance(wave, sid, _chain(wave, sid, ch))
+    assert later["stepIdx"] == 1
+    assert wave.post(f"/sessions/{sid}/stop", {"messageId": later["messageId"]})["stopped"]
+    assert d.runner._last_act(later["messageId"], sid, runner._End("stopped")) == "stopped"
+    stopped = _chain(wave, sid, ch)
+    assert stopped["state"] == "queued" and stopped["steps"][1]["state"] == "failed"
+    assert wave.call("GET", f"/iq/sessions/{sid}/queue")["paused"] is False
+    assert asyncio.run(d.runner.on_auto_advance(sid, first)) is None
+    assert _counts(wave) == (4, 2)
+
+
+def test_recovery_reconciles_orphaned_auto_completion(case, monkeypatch):
+    wave, sid = case
+    d = wave.deps
+    ch = _start(wave, sid, "auto")
+    monkeypatch.setattr(d.runner, "start", Mock())
+    first = _advance(wave, sid, ch, viewFirst=DECISION)["messageId"]
+    _finish(wave, first)
+    key = f"auto_adv_consumed:{ch['id']}:{first}"
+    assert not wave.rows("SELECT value FROM meta WHERE key=?", key)
+    d.runner.start.reset_mock()
+    d.runner.recover()
+    d.runner.start.assert_not_called()
+    assert _counts(wave) == (2, 1)
+    with d.store.write() as db:
+        queue.set_paused(db, sid, "stopped", now=d.clock())
+    queued = wave.send(sid, "Q1 after restart", queued=True)["item"]
+    resumed = wave.post(f"/sessions/{sid}/queue/resume", {})
+    assert resumed["dispatchedMessageId"] is not None
+    assert wave.rows("SELECT state FROM queued_messages WHERE id=?", queued["id"]) == [
+        ("dispatched",)
+    ]
+    assert wave.rows("SELECT count(*) FROM meta WHERE key=?", key) == [(1,)]
+    assert _counts(wave) == (4, 2)
+
+
+def test_busy_auto_continue_keeps_in_flight_prompt(case, monkeypatch):
+    wave, sid = case
+    d = wave.deps
+    ch = _start(wave, sid, "auto")
+    monkeypatch.setattr(d.runner, "start", Mock())
+    first = _advance(wave, sid, ch, viewFirst=DECISION, stepPrompt=FOCUS)
+    busy = _advance(wave, sid, first["chain"], stepPrompt="Focus on liquidity")
+    assert busy["status"] == "running" and busy.get("messageId") is None
+    key = f"chain_step_prompt:{ch['id']}"
+    assert wave.rows("SELECT value FROM meta WHERE key=?", key) == [(FOCUS,)]
+    assert _counts(wave) == (2, 1)
+
+
+@pytest.mark.parametrize("failure", ["seat", "seat_persistent", "write"])
+def test_auto_failure_releases_queued_follow_up(case, monkeypatch, failure):
+    wave, sid = case
+    d = wave.deps
+    ch = _start(wave, sid, "auto")
+    for topic in ISSUERS:
+        _view(wave, sid, ch, topic)
+    monkeypatch.setattr(d.runner, "start", Mock())
+    first = _advance(wave, sid, ch)["messageId"]
+    _finish(wave, first)
+    queued = wave.send(sid, "Q1 after Auto halts", queued=True)["item"]
+    key = f"auto_adv_consumed:{ch['id']}:{first}"
+    assert wave.rows("SELECT state FROM queued_messages WHERE id=?", queued["id"]) == [("queued",)]
+    if failure.startswith("seat"):
+        seat = d.runtime.seat
+        seat_error = Exception("transient RPC error")
+
+        async def fail_seat(*args):
+            if failure == "seat":
+                monkeypatch.setattr(d.runtime, "seat", seat)
+            raise seat_error
+
+        monkeypatch.setattr(d.runtime, "seat", fail_seat)
+    else:
+        write = iq_chat_v2._auto_in_tx
+
+        def fail_write_once(db, *args):
+            assert db.execute("SELECT 1 FROM meta WHERE key=?", (key,)).fetchone()
+            monkeypatch.setattr(iq_chat_v2, "_auto_in_tx", write)
+            raise sqlite3.OperationalError("transient write error")
+
+        monkeypatch.setattr(iq_chat_v2, "_auto_in_tx", fail_write_once)
+    live = SimpleNamespace(session_id=sid, message_id=first)
+    asyncio.run(d.runner._after_complete(live))
+    assert wave.rows("SELECT count(*) FROM meta WHERE key=?", key) == [(1,)]
+    assert _chain(wave, sid, ch)["steps"][1]["messageId"] is None
+    if failure == "seat_persistent":
+        tray = wave.call("GET", f"/iq/sessions/{sid}/queue")
+        assert tray["paused"] and tray["pauseCause"] == "runtime_unavailable"
+        assert wave.rows("SELECT state FROM queued_messages WHERE id=?", queued["id"]) == [
+            ("refused",)
+        ]
+        assert _counts(wave) == (2, 1)
+        return
+    assert wave.rows("SELECT state FROM queued_messages WHERE id=?", queued["id"]) == [
+        ("dispatched",)
+    ]
+    assert _counts(wave) == (4, 2)
+
+
+def _observe_grill_reversion(wave):
+    # Observe both transitions elsewhere while the Grill receipt stays bound to fp2.
+    d = wave.deps
+    source_key = "run:id:iss-a:A1"
+    gen_key = f"source_generation:run:{source_key}"
+    [(fp2,)] = wave.rows("SELECT value FROM meta WHERE key=?", f"source_observed:run:{source_key}")
+    [(generation,)] = wave.rows("SELECT value FROM meta WHERE key=?", gen_key)
+    with d.store.write() as db:
+        for fingerprint in ("fp3", fp2):
+            typed_results.propagate_source_change(
+                db, source_kind="run", source_key=source_key, new_version=fingerprint, now=d.clock()
+            )
+    assert wave.rows("SELECT value FROM meta WHERE key=?", gen_key) == [(str(int(generation) + 2),)]
+
+
+@pytest.mark.parametrize(
+    "change", ["none", "receipt", "pending", "reverted", "unconfirmed", "retired"]
+)
 def test_grill_stages_source_decision_until_real_confirmation(case, monkeypatch, change):
     wave, sid = case
     d = wave.deps
@@ -256,8 +382,17 @@ def test_grill_stages_source_decision_until_real_confirmation(case, monkeypatch,
     assert wave.rows("SELECT requires_fresh_decision FROM typed_results") == [(1,)]
     assert _counts(wave) == (2, 1)
     monkeypatch.setattr(d.runner, "start", Mock())
-    if change == "receipt":
+    if change in ("receipt", "unconfirmed", "retired"):
         _update_run(source, "A1", "a" * 64, terms_version="v3")
+    if change == "retired":
+        replacement = _start(wave, sid, "grill")
+        assert replacement["id"] != recovery["id"]
+        assert _chain(wave, sid, recovery)["state"] == "failed"
+        assert not wave.rows("SELECT value FROM meta WHERE key=?", key)
+        assert _counts(wave) == (2, 1)
+        return
+    if change == "reverted":
+        _observe_grill_reversion(wave)
     if change == "pending":
         with d.store.write() as db:
             changed = db.execute(
@@ -265,7 +400,8 @@ def test_grill_stages_source_decision_until_real_confirmation(case, monkeypatch,
             ).rowcount
             assert changed == 1
     before = d.waiters.generation(sid)
-    reply = _advance(wave, sid, staged["chain"], 200 if change == "none" else 409, confirmStepIdx=0)
+    confirm = {} if change == "unconfirmed" else {"confirmStepIdx": 0}
+    reply = _advance(wave, sid, staged["chain"], 200 if change == "none" else 409, **confirm)
     assert wave.rows("SELECT value FROM meta WHERE key=?", key) == []
     assert d.waiters.generation(sid) > before
     if change == "none":
@@ -274,7 +410,7 @@ def test_grill_stages_source_decision_until_real_confirmation(case, monkeypatch,
         assert wave.rows("SELECT requires_fresh_decision FROM typed_results") == [(0,)]
     else:
         d.runner.start.assert_not_called()
-        error = "readiness_stale" if change == "receipt" else "view_first_required"
+        error = "readiness_stale" if change in ("receipt", "unconfirmed") else "view_first_required"
         assert reply["error"] == error
         assert _counts(wave) == (2, 1)
         assert wave.rows("SELECT requires_fresh_decision FROM typed_results") == [(1,)]

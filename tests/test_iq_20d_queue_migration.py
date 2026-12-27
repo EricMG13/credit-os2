@@ -44,7 +44,9 @@ def test_edit_guard_and_refusal_purge(tmp_path, version):
             assert first is not None and first.body == "Original Q1"
             cancelled = queue.enqueue(db, sid, 1, item, now=NOW)
             refused = queue.enqueue(db, sid, 1, item, now=NOW)
-            assert queue.update_body(db, sid, 1, first.id, "Edited Q1", now=NOW).body == "Edited Q1"
+            assert (
+                queue.update_body(db, (sid, 1, first.id), "Edited Q1", now=NOW).body == "Edited Q1"
+            )
             for edit in ("position=500", "owner_id=2", "binding='[]'", "topic_ids='[1]'"):
                 with pytest.raises(sqlite3.IntegrityError, match="update refused"):
                     db.execute(f"UPDATE queued_messages SET {edit} WHERE id=?", (first.id,))
@@ -85,7 +87,13 @@ def test_drain_reprepares_after_http_mutation(wave, monkeypatch, edit):
     qid = wave.send(sid, "Original Q1", queued=True)["item"]["id"]
     q2 = wave.send(sid, "Cancel me", queued=True)["item"]["id"]
     uri = f"/iq/sessions/{sid}/queue"
-    for body in ({}, {"text": "  "}, {"text": "x", "extra": 1}, {"text": "a\x00b"}):
+    for body in (
+        {},
+        {"text": "  "},
+        {"text": "x", "extra": 1},
+        {"text": "a\x00b"},
+        {"text": "Check 42.\u200b75"},
+    ):
         assert wave.call("PATCH", f"{uri}/{qid}", body, status=400)["error"] == "invalid_request"
     assert wave.call("PATCH", f"{uri}/999", {"text": "x"}, status=404)["error"] == "not_found"
     edited = wave.call("PATCH", f"{uri}/{q2}", {"text": "Cancel this edit"})

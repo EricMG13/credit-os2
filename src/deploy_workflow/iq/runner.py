@@ -627,6 +627,7 @@ class Runner:
             if _has_iq_chains(db):
                 mids = (*(m.id for m in recovered.not_sent), *(m.id for m in recovered.interrupted))
                 chains.recover_interrupted(db, mids, now=now)
+                chains.reconcile_auto_completions(db, now=now)
             touched = _recover_tool_activity(db, now)
             touched.update(queue.recover_all(db, now=now))
         recovered_ids = (msg.session_id for msg in (*recovered.not_sent, *recovered.interrupted))

@@ -173,10 +173,21 @@ def auto_completion_pending(db: sqlite3.Connection, sid: str) -> bool:
              AND NOT EXISTS (SELECT 1 FROM meta WHERE key = ?2 || c.id || ':' || m.id)
              AND NOT EXISTS (SELECT 1 FROM iq_chain_steps AS later
                              WHERE later.chain_id = c.id AND later.idx > s.idx
-                               AND later.state IN ('running', 'ready'))""",
+                               AND later.message_id IS NOT NULL)""",
             (sid, AUTO_CONSUMED),
         ).fetchone()
         is not None
+    )
+
+
+def reconcile_auto_completions(db: sqlite3.Connection, *, now: datetime) -> None:
+    """Consume completions whose callbacks cannot survive a restart."""
+    db.execute(
+        """INSERT OR IGNORE INTO meta (key, value)
+           SELECT ? || c.id || ':' || s.message_id, ?
+           FROM iq_chains AS c JOIN iq_chain_steps AS s ON s.chain_id = c.id
+           WHERE c.mode = 'auto' AND s.state = 'ready' AND s.message_id IS NOT NULL""",
+        (AUTO_CONSUMED, utc_text(now)),
     )
 
 

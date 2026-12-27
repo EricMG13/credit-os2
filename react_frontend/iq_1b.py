@@ -235,12 +235,18 @@ def _edit_queue(
     handler: http_base.Handler, deps: Deps, account: Account, sid: str, qid: int
 ) -> http_base.Reply:
     body = _read_json(handler)
-    if body.keys() != {"text"}:
+    raw = body.get("text")
+    text = iq._text(raw, iq_chat.MAX_TEXT)
+    if (
+        body.keys() != {"text"}
+        or text is None
+        or (isinstance(raw, str) and len(raw) > iq_chat.MAX_TEXT)
+    ):
         raise _error("invalid_request")
     with deps.locks.hold(sid), deps.chats.write() as db:
         _queue_session(db, account, sid)
         try:
-            item = queue.update_body(db, sid, account.id, qid, body["text"], now=deps.clock())
+            item = queue.update_body(db, (sid, account.id, qid), text, now=deps.clock())
         except queue.InvalidItem:
             raise _error("invalid_request") from None
         if item is None:
