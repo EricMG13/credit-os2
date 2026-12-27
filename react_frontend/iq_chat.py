@@ -48,6 +48,7 @@ from deploy_workflow.iq import (
     thesis,
     topic_keys,
     turn_prepare,
+    typed_results,
     workbench_schema,
 )
 from deploy_workflow.iq.chat import Session, Waiters
@@ -540,6 +541,7 @@ def _session_reply(
         entitled_issuers=_result_entitlements(
             db, deps, s.owner_id if reader is None else reader, session_id=s.id
         ),
+        admitted_issuers=_result_admission(db, deps, s.id),
     )
     budget = deps.spend.state(db, s.owner_id, now=now)
     metadata = turn_prepare.owner_metadata(db, s.id) if owner else {}
@@ -728,8 +730,9 @@ def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
                ORDER BY updated_at DESC, s.created_at DESC, s.id""",
             (_PREVIEW_WHITESPACE, account.id),
         )
+        admitted = _result_admission(db, deps, None)
         items = [
-            _session_list_item(db, row, entitled)
+            _session_list_item(db, row, entitled, admitted)
             for row in rows
             if not has_forks or forks.is_offered(db, row["id"])
         ]
@@ -737,11 +740,14 @@ def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
 
 
 def _session_list_item(
-    db: sqlite3.Connection, row: sqlite3.Row, entitled: Container[str] | None
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    entitled: Container[str] | None,
+    admitted: Container[str] | None = None,
 ) -> dict[str, object]:
     sid = row["id"]
     view = event_serializer.session_entitlement_view(
-        db, sid, entitled_issuers=entitled, include_results=False
+        db, sid, entitled_issuers=entitled, include_results=False, admitted_issuers=admitted
     )
     title = event_serializer.redact_title_if_withheld(
         db,
@@ -1328,6 +1334,21 @@ def _read_entitled_issuers(deps: Deps, actor_id: int) -> Container[str] | None:
         return frozenset()
 
 
+def _admitted_issuers(deps: Deps) -> frozenset[str]:
+    library = iq._library(deps.tools.layout)
+    if library.status != "ready":
+        return frozenset()
+    return frozenset(key for key in inputs.issuers(library.runs) if key.startswith("id:"))
+
+
+def _result_admission(
+    db: sqlite3.Connection, deps: Deps, session_id: str | None
+) -> frozenset[str] | None:
+    if not typed_results.has_cohort_references(db, session_id):
+        return None
+    return _admitted_issuers(deps)
+
+
 def _has_issuer_references(db: sqlite3.Connection, actor_id: int, session_id: str | None) -> bool:
     field, value = ("s.owner_id", actor_id) if session_id is None else ("s.id", session_id)
     queries = [
@@ -1813,8 +1834,13 @@ def _read_events(deps: Deps, account: Account, session_id: str, after: int) -> h
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
         entitled = _result_entitlements(db, deps, account.id, session_id=session_id)
+        admitted = _result_admission(db, deps, session_id)
         view = event_serializer.session_entitlement_view(
-            db, session_id, entitled_issuers=entitled, include_results=False
+            db,
+            session_id,
+            entitled_issuers=entitled,
+            include_results=False,
+            admitted_issuers=admitted,
         )
         batch = chat.events_after(db, session_id, after, limit=_EVENTS_LIMIT)
         payload = {
@@ -1823,6 +1849,8 @@ def _read_events(deps: Deps, account: Account, session_id: str, after: int) -> h
                     db,
                     event,
                     entitled_issuers=entitled,
+                    admitted_issuers=admitted,
+                    session_id=session_id,
                     replayed=after == 0,
                     withheld_message_ids=view.withheld_message_ids,
                 )
@@ -1897,6 +1925,7 @@ def _get_tool_events(
             db,
             session_id,
             entitled_issuers=_result_entitlements(db, deps, account.id, session_id=session_id),
+            admitted_issuers=_result_admission(db, deps, session_id),
             include_results=False,
         )
         params = _parse_query(url.query)
