@@ -138,7 +138,7 @@ def prepare_turn(
     has_workbench = workbench_schema.has_workbench_tables(db)
     selected = (
         memory.select_in_tx(db, sess.owner_id, sess.id, session_allowed=memory_allowed)
-        if has_workbench and include_memory
+        if has_workbench and prompt.cos_enabled and include_memory
         else memory.EMPTY_SELECTION
     )
     if selected.block:
