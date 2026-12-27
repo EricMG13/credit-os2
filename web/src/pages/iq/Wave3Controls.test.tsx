@@ -177,6 +177,26 @@ test.each([
   },
 );
 
+test.each([
+  ["Search sources & f", "Search sources & filings"],
+  ["sources & f", "Search sources & filings"],
+  ["Marks & Sp", "Marks & Spencer Group"],
+  ["S&P G", "S&P Global"],
+  ["T-Mobile U", "T-Mobile US Inc"],
+] as const)("punctuated query %s finds and opens %s", async (query, label) => {
+  const match = { id: "match", label, group: "Actions", href: "/iq" } as const;
+  const substringOnly = { ...match, id: "substring", label: "Search resources & filings" };
+  const select = vi.fn();
+  await mount(
+    <CommandPalette open onClose={vi.fn()} onSelect={select} items={[substringOnly, match]} />,
+  );
+  const input = screen.getByRole("combobox");
+  await flush(() => fireEvent.change(input, { target: { value: query } }));
+  expect(screen.getByRole("option")).toHaveTextContent(label);
+  await keyPress(input, "Enter");
+  expect(select).toHaveBeenCalledExactlyOnceWith(match);
+});
+
 test("palette tiers preserve group order, equal-rank order, and single-token substring recall", async () => {
   await mount(
     <CommandPalette

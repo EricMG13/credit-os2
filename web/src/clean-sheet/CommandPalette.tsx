@@ -96,12 +96,9 @@ function rankMatch(
 ) {
   const label = item.label.trim().toLowerCase();
   if (!query || label === query) return 0;
-  const labelPrefixes = hasWordPrefixes(label, tokens);
-  if (!wordStartPhrase || labelPrefixes) {
-    if (label.startsWith(query)) return 1;
-    if (wordStartPhrase ? wordStartPhrase.test(label) : label.includes(query)) return 2;
-  }
-  if (labelPrefixes) return 3;
+  if (label.startsWith(query)) return 1;
+  if (wordStartPhrase ? wordStartPhrase.test(label) : label.includes(query)) return 2;
+  if (hasWordPrefixes(label, tokens)) return 3;
 
   const haystack =
     `${label} ${item.group} ${item.detail ?? ""} ${item.keywords ?? ""}`.toLowerCase();
