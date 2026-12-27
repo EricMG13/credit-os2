@@ -145,7 +145,7 @@ describe("WorkflowCards (2-7e)", () => {
     expect(onAction.mock.calls.map(([a]) => (a as { kind: string }).kind)).toEqual(kinds);
     expect(onAction).toHaveBeenLastCalledWith({ kind: "vf", chainId: CID, values: VFV });
     rerender(<WorkflowCards evidence={GEV} onAction={onAction} />);
-    expect(screen.getByText(/terms_version.*not_recorded_in_run/)).toBeVisible();
+    expect(screen.getByText("Terms version is not recorded in this run.")).toBeVisible();
     click("Proceed with gap");
     expect(btn("Draft a new run")).toBeEnabled();
   });

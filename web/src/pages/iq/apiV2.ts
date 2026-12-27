@@ -61,6 +61,20 @@ export type SkillItem = {
   available: boolean;
   slice: number;
   unavailableReason: string | null;
+  catalogKind?: "callable" | "catalog_only";
+};
+
+export type VerifiedMethodItem = {
+  id: string;
+  pluginId: string;
+  pluginName: string;
+  name: string;
+  method: string | null;
+  callable: boolean;
+  verificationStatus:
+    "verified" | "not_verified" | "changed_since_verified" | "method_changed" | "withheld";
+  label: "verified" | "unverified" | null;
+  withheldReason: string | null;
 };
 
 type TopicItem = {
@@ -94,7 +108,7 @@ export function listSkills(o: {
   stage?: number;
   query?: string;
   signal?: AbortSignal;
-}): Promise<{ skills: readonly SkillItem[] }> {
+}): Promise<{ skills: readonly SkillItem[]; verifiedMethods?: readonly VerifiedMethodItem[] }> {
   const q = new URLSearchParams();
   if (o.stage !== undefined) q.set("stage", String(o.stage));
   q.set("q", o.query ?? "");
@@ -124,7 +138,12 @@ type ChainHead = {
   thesisVersionId: number | null;
   evidenceOutcome: EvidenceOutcome;
 };
-type StepBase = { idx: number; skillId: string; dependsOn: readonly number[]; topicLabel?: string };
+type StepBase = {
+  idx: number;
+  skillId: string;
+  dependsOn: readonly number[];
+  topicLabel?: string | null;
+};
 export type ChainPlanReply = ChainHead & {
   holdPercent: string | null;
   fitsBudget: boolean;

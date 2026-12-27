@@ -1,5 +1,5 @@
 import { DraftLink } from "../../clean-sheet/CleanShell";
-import { ArrowLeft, LayoutLeft, XClose } from "@untitledui/icons";
+import { ArrowLeft, ClockRewind, LayoutLeft, XClose } from "@untitledui/icons";
 import {
   Suspense,
   useCallback,
@@ -94,6 +94,7 @@ import { QueueTray } from "./QueueTray";
 import { PrivateCard } from "./PrivateCard";
 import { SessionSidebar, SessionTitle } from "./SessionSidebar";
 import { CopyTextButton } from "./StructuredBody";
+import type { GrillAnswerBinding } from "./ToolTimeline";
 import type {
   CompareResult,
   InspectorTab,
@@ -142,6 +143,8 @@ const NOTE_MODES = [
 ] as const;
 const ASK_PANEL = "flex min-h-0 min-w-0 flex-1";
 const PANE_CONTROL = "cs-util-btn min-h-8 text-text-small-strong";
+const HISTORY_PILL =
+  "inline-flex w-fit max-w-full items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-subtle px-2 py-1 text-small text-text-small-strong";
 const WORK_OBJECTS = [
   ["context", "Note", "aria-pressed:bg-pastel-violet-fill"],
   ["sources", "Evidence", "aria-pressed:bg-pastel-teal-fill"],
@@ -335,7 +338,7 @@ async function checkTopicEvidence(
       reply.readinessReceiptId ? [[key, reply.readinessReceiptId]] : [],
     ),
   );
-  const { reply } = checked.reduce((worst, next) =>
+  const { key: issuerKey, reply } = checked.reduce((worst, next) =>
     READINESS_ORDER.indexOf(next.reply.outcome) > READINESS_ORDER.indexOf(worst.reply.outcome)
       ? next
       : worst,
@@ -344,6 +347,7 @@ async function checkTopicEvidence(
     sessionId,
     topicsKey: selectionKey(topics.map(({ key }) => key)),
     dimensions,
+    issuerKey,
     reply,
     receipts:
       unique.length === 1 && !topics.some(({ key }) => isAggregateTopic(key))
@@ -730,13 +734,15 @@ export function IqChat({
   const researchSearch = useRef<HTMLInputElement>(null);
   const returnNavigationFocus = useRef(false);
   const inspectorFrame = useRef<HTMLDivElement>(null);
-  const scrollEndRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const scrolledSession = useRef<string | null>(null);
   const prefersReduced = useReducedMotionConfig();
   const [attachment, setAttachment] = useState<File | true | null>(null);
   const ensured = useRef<Promise<CreatedSession> | null>(null);
   const [cursorPos, setCursorPos] = useState<number>();
   const [liveTools, setLiveTools] = useState<readonly ToolEventReply[]>([]);
   const [queueBusy, setQueueBusy] = useState(false);
+  const [queueDrafts, setQueueDrafts] = useState<ReadonlyMap<number, string>>(() => new Map());
   const stepPrompts = useRef(new Map<string, string>());
   const forkBusy = useRef(false);
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
@@ -857,6 +863,7 @@ export function IqChat({
   const [cosChoice, setCosChoice] = useState<boolean>();
   const [historyChoice, setHistoryChoice] = useState(false);
   const [keepHistory, setKeepHistory] = useState(false);
+  const [cleanChatId, setCleanChatId] = useState<string | null>(null);
   const [sourceRefusal, setSourceRefusal] = useState<SourceRefusal | null>(null);
   const [webChoice, setWebChoice] = useState(false);
   const webAvailabilityVersion = useRef(0);
@@ -954,6 +961,7 @@ export function IqChat({
       setActivity(null);
       setCursorPos(undefined);
       setQueueBusy(false);
+      setQueueDrafts(new Map());
       setSending(false);
       setStoppingMessageId(null);
       setContinuing(false);
@@ -1168,8 +1176,8 @@ export function IqChat({
   );
   useLayoutEffect(() => {
     if (!inspector?.focus) return;
-    if (workspace && inspector.tab === null) {
-      const trigger = workTrigger.current;
+    if (inspector.tab === null) {
+      const trigger = workspace ? workTrigger.current : inspectorTrigger.current;
       if (trigger?.isConnected && !trigger.closest("[hidden], [inert]")) trigger.focus();
       else (researchSearch.current ?? navigationTrigger.current)?.focus();
     } else {
@@ -1301,8 +1309,27 @@ export function IqChat({
     [session, deltas, sessionWithheld],
   );
   const needsReviewMessages = new Set<number>();
+  const grillChains = new Map(
+    chains.filter((chain) => chain.mode === "grill").map((chain) => [chain.id, chain]),
+  );
+  const grillAnswers = new Map<number, GrillAnswerBinding>();
   const pendingReview = Object.values(sessionResults.byId).flatMap((result) => {
-    if (!result.available || result.reviewState !== "needs_review") return [];
+    if (!result.available) return [];
+    if (result.kind === "step_output" && result.messageId !== null && result.chainId) {
+      const step = grillChains
+        .get(result.chainId)
+        ?.steps.find(
+          (candidate) =>
+            candidate.state === "ready" && `step-${String(candidate.idx)}` === result.stepId,
+        );
+      if (step)
+        grillAnswers.set(result.messageId, {
+          stepNumber: step.idx + 1,
+          topicLabel: step.topicLabel,
+          dimensions: result.payload.dimensions,
+        });
+    }
+    if (result.reviewState !== "needs_review") return [];
     if (result.messageId === null) return [result];
     needsReviewMessages.add(result.messageId);
     return [];
@@ -1318,6 +1345,8 @@ export function IqChat({
     [renderedMessages],
   );
   const messageCount = renderedMessages.length;
+  const transcriptSessionId = session?.id ?? null;
+  const transcriptVisible = split || noteMode === "ask";
   const { provenanceByMessage, hasUncheckedProseByMessage } = useMemo(() => {
     const provenance = new Map<string, readonly ProvenancePill[]>();
     const unchecked = new Map<string, boolean>();
@@ -1331,13 +1360,25 @@ export function IqChat({
       hasUncheckedProseByMessage: Object.fromEntries(unchecked),
     };
   }, [renderedMessages]);
-  useEffect(() => {
-    const el = scrollEndRef.current;
+  useLayoutEffect(() => {
+    const el = transcriptRef.current;
     const hasContent = messageCount || notice || pendingPrivate || wf.priv || canContinue;
-    if (hasContent && typeof el?.scrollIntoView === "function") {
-      el.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "end" });
-    }
-  }, [activeId, messageCount, notice, pendingPrivate, wf.priv, canContinue, prefersReduced]);
+    if (!el || !hasContent || !transcriptVisible) return;
+    const firstScroll = scrolledSession.current !== transcriptSessionId;
+    scrolledSession.current = transcriptSessionId;
+    if (firstScroll || prefersReduced || typeof el.scrollTo !== "function")
+      el.scrollTop = el.scrollHeight;
+    else el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [
+    transcriptSessionId,
+    transcriptVisible,
+    messageCount,
+    notice,
+    pendingPrivate,
+    wf.priv,
+    canContinue,
+    prefersReduced,
+  ]);
 
   const handleDelta = useCallback((seq: number, messageId: number, body: string) => {
     setDeltas((prev) =>
@@ -1648,6 +1689,8 @@ export function IqChat({
       setWebChoice(false);
       setHistoryChoice(false);
       setKeepHistory(false);
+      setCleanChatId(created.id);
+      setQueueDrafts(new Map());
       setSourceRefusal(null);
       setSession(sessionFromCreated(created));
       setReloadReq({ id: created.id, nonce: 0 });
@@ -2583,13 +2626,15 @@ export function IqChat({
     : inspector && inspector.basis === autoTab
       ? inspector.tab
       : autoTab;
+  const inspectorOpen = workspace ? workVisible : tab !== null;
+  const inspectorDrawerOpen = inspectorOpen && !wideRail;
   function selectInspector(tab: InspectorTab | null = null, trigger?: HTMLElement) {
     if (trigger) workTrigger.current = trigger;
     if (tab !== null) setLastPane("work");
     setInspector({
       basis: autoTab,
       tab,
-      focus: Boolean(workspace && (trigger || tab === null || workVisible)),
+      focus: workspace ? Boolean(trigger || tab === null || workVisible) : tab === null,
     });
   }
   function selectMode(mode: Key) {
@@ -2716,7 +2761,11 @@ export function IqChat({
             setLastPane("nav");
             setSidebar(!sidebarOpen);
           } else
-            setInspector({ basis: autoTab, tab: tab === null ? (autoTab ?? "activity") : null });
+            setInspector({
+              basis: autoTab,
+              tab: tab === null ? (autoTab ?? "activity") : null,
+              focus: !wideRail,
+            });
         }}
       >
         {workspace && chats ? (
@@ -2734,7 +2783,7 @@ export function IqChat({
     <div
       role="group"
       aria-label="Work area objects"
-      className="ml-auto flex shrink-0 flex-wrap gap-1"
+      className="ml-auto flex min-w-0 flex-wrap gap-1"
     >
       {WORK_OBJECTS.map(([object, label, accent]) => (
         <button
@@ -2757,22 +2806,24 @@ export function IqChat({
   );
   const header = (
     <div className="shrink-0 border-b border-border-subtle">
-      <header className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-2">
+      <header className="flex min-w-0 flex-wrap items-start gap-2 px-4 py-2">
         {(!workspace || !wideRail) && paneToggle("Chats")}
-        <h1 className="cs-heading font-display text-h4 text-[var(--cs-ink)]">IQ</h1>
+        <h1 className="cs-heading flex min-h-8 items-center font-display text-h4 text-[var(--cs-ink)]">
+          IQ
+        </h1>
         {session && (
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            {session.title && (
-              <SessionTitle
-                key={sessionWithheld ? "withheld" : "available"}
-                id={session.id}
-                title={session.title}
-                onRename={renameChat}
-              />
+          <div className="flex min-h-8 min-w-0 flex-[1_1_auto] flex-wrap items-center gap-2">
+            {session.title &&
+              (sessionWithheld ? (
+                <span className="min-w-0 text-small wrap-anywhere">{session.title}</span>
+              ) : (
+                <SessionTitle id={session.id} title={session.title} onRename={renameChat} />
+              ))}
+            {(!sessionWithheld || session.label === "private") && (
+              <Badge size="sm" color={session.label === "private" ? "warning" : "gray"}>
+                {session.label === "private" ? "Private" : "Public"}
+              </Badge>
             )}
-            <Badge size="sm" color={session.label === "private" ? "warning" : "gray"}>
-              {session.label === "private" ? "Private" : "Public"}
-            </Badge>
             {!(workspace && session.budget.state === "OK" && lastTurnRefused) && (
               <BudgetMeter budget={session.budget} showLabel={Boolean(workspace)} />
             )}
@@ -2841,6 +2892,8 @@ export function IqChat({
           provenanceByMessage={provenanceByMessage}
           hasUncheckedProseByMessage={hasUncheckedProseByMessage}
           needsReview={needsReviewMessages}
+          sessionWithheld={sessionWithheld}
+          grillAnswers={grillAnswers}
           capabilities={session.capabilities}
           onNavigate={navigate}
           onFork={forkFrom}
@@ -2865,7 +2918,7 @@ export function IqChat({
       {pendingReview.map((r) => (
         <div
           key={r.resultId}
-          className="flex flex-wrap items-center gap-2 text-small text-text-small-strong"
+          className="flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface-subtle px-3 py-2 text-small text-text-small-strong"
         >
           <Badge size="sm" color="warning">
             {r.kind === "comparison" ? "Joint analysis" : "Pending result"} — Needs review
@@ -2891,6 +2944,11 @@ export function IqChat({
         locked={locked || attachment !== null || sessionPending || !workflowReady}
         deskActionsBlocked={deskActionsBlocked}
         evidence={wf.ev?.reply}
+        evidenceScope={
+          wf.ev
+            ? { issuer: topicNames.get(wf.ev.issuerKey), period: wf.ev.dimensions.period }
+            : undefined
+        }
         plan={activePlan?.reply}
         chains={chains}
         runDrafts={runDrafts}
@@ -2981,6 +3039,19 @@ export function IqChat({
         onCancel,
         onEdit,
         onResume,
+        editor: workspace
+          ? {
+              drafts: queueDrafts,
+              onDraftChange: (id: number, text: string | null) => {
+                setQueueDrafts((current) => {
+                  const next = new Map(current);
+                  if (text === null) next.delete(id);
+                  else next.set(id, text);
+                  return next;
+                });
+              },
+            }
+          : undefined,
       }
     : undefined;
   const canQueue = session?.capabilities?.queue && !customSearch;
@@ -2988,7 +3059,7 @@ export function IqChat({
   const dock = (
     <section
       aria-label="Composer"
-      className="relative mx-auto grid w-full max-w-3xl shrink-0 gap-2 px-4 py-3"
+      className="relative mx-auto grid w-full max-w-3xl shrink-0 gap-1 px-4 pt-2 pb-3"
     >
       <div className="grid gap-2">
         {running && session?.capabilities?.queue && customSearch && (
@@ -3139,10 +3210,19 @@ export function IqChat({
           sourceNotice={
             <>
               {retainedScope && (
-                <p role="status" className="text-small font-medium text-text-small-strong">
+                <p role="status" className={HISTORY_PILL}>
+                  <ClockRewind aria-hidden="true" className="size-4 shrink-0" />
                   Retained desk history in scope — not a clean chat
                 </p>
               )}
+              {!retainedScope &&
+                !cosEnabled &&
+                cleanChatId !== null &&
+                cleanChatId === activeId && (
+                  <p role="status" className={HISTORY_PILL}>
+                    Clean chat — prior history excluded
+                  </p>
+                )}
               {!workspace && queuePausedNotice}
               {!cosEnabled && historyChoice && (
                 <div className="grid gap-2 rounded-lg bg-surface-subtle p-2 text-small">
@@ -3225,7 +3305,7 @@ export function IqChat({
           }}
           attachment={attachment ? attachProps : undefined}
           onQueue={canQueue && !sendBlocked && !selectionPending ? queueMessage : undefined}
-          queueTray={workspace ? undefined : queueProps}
+          queueTray={workspace && workVisible && tab === "activity" ? undefined : queueProps}
         />
         <CommandMenus
           key={entitlementEpoch}
@@ -3307,8 +3387,6 @@ export function IqChat({
     <p>{noteResource.error ? "Could not load note." : noteStatus}</p>
   );
   const railLayout = split || workspace ? "" : "min-[1280px]:static";
-  const dockInspector =
-    split || workspace ? "" : "min-[1360px]:static min-[1360px]:w-[min(340px,40%)]";
   const workflowEvidence = wf.ev?.reply;
   const Frame = workspace ? IqWorkspacePreview : "div";
   const ask = (
@@ -3320,6 +3398,7 @@ export function IqChat({
         className={`absolute inset-y-0 start-0 z-20 bg-surface-card [&>nav]:h-full ${railLayout}`}
         data-compact={compactNav || undefined}
         hidden={!sidebarOpen && !compactNav}
+        inert={inspectorDrawerOpen}
         onKeyDown={(event) => {
           if (workspace && sidebarOpen && event.key === "Escape" && !event.defaultPrevented)
             closeNavigation();
@@ -3361,13 +3440,12 @@ export function IqChat({
       </div>
       <div
         className="flex min-w-0 flex-1 flex-col bg-[var(--cs-surface)]"
-        inert={Boolean(workspace && !wideRail && (sidebarOpen || workVisible))}
+        inert={inspectorDrawerOpen || Boolean(workspace && !wideRail && sidebarOpen)}
       >
         {header}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
+        <div ref={transcriptRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
           {transcript}
           {privateActions}
-          <div ref={scrollEndRef} />
         </div>
         {(!sessionPending || sessionId === justCreatedId) && dock}
         {workspace && pickerOpen && selection?.outcome === "needsIndependentSelection" && (
@@ -3381,19 +3459,29 @@ export function IqChat({
           />
         )}
       </div>
+      {inspectorDrawerOpen && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 z-20 bg-black/25"
+          onClick={() => {
+            selectInspector();
+          }}
+        />
+      )}
       <div
         data-iq-work={workspace ? "" : undefined}
         ref={inspectorFrame}
         role={workspace ? "region" : "presentation"}
         aria-label={workspace ? "Work area" : undefined}
-        hidden={workspace ? !workVisible : tab === null}
-        className={`absolute inset-y-0 end-0 z-20 w-[min(340px,100%)] shrink-0 bg-surface-card
-          [&>aside]:w-full ${workspace ? "self-stretch overflow-y-auto border-l border-border-subtle" : "[&>aside]:h-full"} ${dockInspector}`}
+        hidden={!inspectorOpen}
+        className={`absolute inset-y-0 end-0 z-20 w-[min(340px,calc(100%_-_2rem))] min-w-0 shrink-0
+          bg-surface-card shadow-xl min-[1280px]:static min-[1280px]:w-[min(340px,36%)]
+          min-[1280px]:shadow-none [&>aside]:w-full
+          ${workspace ? "self-stretch overflow-x-hidden overflow-y-auto border-l border-border-subtle" : "[&>aside]:h-full"}`}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.defaultPrevented) return;
           event.stopPropagation();
           selectInspector();
-          if (!workspace) inspectorTrigger.current?.focus();
         }}
       >
         {workspace && (
