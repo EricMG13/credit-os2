@@ -237,19 +237,31 @@ def read_entries(
         (note_id,),
     )
     entries = [dict(row) for row in rows if retained_text is None or row["body"] in retained_text]
-    if entries and workbench_schema.has_note_entry_result_table(iq_db):
-        attachments = {
-            row["entry_id"]: _entry_result(row)
-            for row in cursor.execute(
-                "SELECT r.* FROM note_entry_results r JOIN note_entries e ON e.id=r.entry_id "
-                "WHERE e.note_id=?",
-                (note_id,),
-            )
-        }
-        for entry in entries:
-            if entry["id"] in attachments:
-                entry["typed_result"] = attachments[entry["id"]]
-    return entries
+    if not entries or not workbench_schema.has_note_entry_result_table(iq_db):
+        return entries
+    attachments = {
+        row["entry_id"]: _entry_result(row)
+        for row in cursor.execute(
+            "SELECT r.* FROM note_entry_results r JOIN note_entries e ON e.id=r.entry_id "
+            "WHERE e.note_id=?",
+            (note_id,),
+        )
+    }
+    retained_copies: dict[str, int] = {}
+    retained = []
+    for entry in entries:
+        entry_id, body = entry["id"], entry["body"]
+        if entry_id in attachments:
+            if retained_text is not None:
+                # Identical summaries retain one attachment per occurrence, in append order.
+                if body not in retained_copies:
+                    retained_copies[body] = retained_text.count(body)
+                if retained_copies[body] == 0:
+                    continue
+                retained_copies[body] -= 1
+            entry["typed_result"] = attachments[entry_id]
+        retained.append(entry)
+    return retained
 
 
 def _entry_result(row: sqlite3.Row) -> dict[str, object]:
@@ -654,6 +666,18 @@ def _keep_result(db: sqlite3.Connection, request: KeepAnswer) -> sqlite3.Row | N
     return row
 
 
+def _comparison_body(result: Mapping[str, Any]) -> str:
+    if result["variant"] == "joint":
+        return "Kept joint cohort synthesis."
+    basis = result["matrix"].get("basis") or {}
+    metric, period = basis.get("metric"), basis.get("period")
+    if isinstance(metric, str) and metric.strip() and isinstance(period, str) and period.strip():
+        if "_" in metric and " " not in metric:
+            metric = metric.replace("_", " ").capitalize()
+        return f"Kept cohort comparison: {metric} ({period})."
+    return "Kept cohort comparison."
+
+
 def _comparison_source(
     db: sqlite3.Connection,
     request: KeepAnswer,
@@ -684,9 +708,7 @@ def _comparison_source(
     private = row["label"] == "private" or session.label == "private" or bool(history)
     private_pins = _comparison_pins(projected["sourcePins"]) if private else ()
     label: MnpiLabel = "private" if private else "public"
-    title = "Cohort comparison" if projected["variant"] == "direct" else "Joint cohort synthesis"
-    body = f"{title} ({row['id']}, v{projected['resultVersion']})."
-    return _Source(body, label, (*private_pins, *history), projected)
+    return _Source(_comparison_body(projected), label, (*private_pins, *history), projected)
 
 
 def _project_keep_result(

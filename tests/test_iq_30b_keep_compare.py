@@ -85,6 +85,36 @@ def _assert_binding(saved, matrix, rid):
     }
 
 
+@pytest.mark.parametrize(
+    ("metric", "label"), [("net_leverage", "Net leverage"), ("Net Leverage", "Net Leverage")]
+)
+def test_direct_keep_prose_omits_result_audit_pins(compare_wave, metric, label):
+    wave = compare_wave
+    sid = wave.session()
+    body = _body()
+    body["target"]["metric"] = metric
+    for observation in body["observations"]:
+        observation["metric"] = metric
+    created = wave.post(f"/sessions/{sid}/compare", body, status=201)
+    rid, version = created["resultId"], created["resultVersion"]
+    receipt, saved = _kept(
+        wave,
+        {
+            "source_session_id": sid,
+            "source_result_id": rid,
+            "source_result_version": version,
+            "operation_id": "keep-reader-prose",
+        },
+    )
+    note = receipt["note"]
+    [entry] = note["entries"]
+    for prose in (note["text"], entry["body"]):
+        assert rid not in prose and f"v{version}" not in prose
+        assert prose == f"Kept cohort comparison: {label} (LTM 2026-09-30)."
+    assert saved["claimBinding"]["resultId"] == rid
+    assert saved["claimBinding"]["resultVersion"] == version == 1
+
+
 def test_direct_claim_binding_and_replay_after_version_drift(compare_wave):
     wave = compare_wave
     sid = wave.session()
@@ -391,6 +421,7 @@ def test_completed_joint_round_trips_explicit_and_transcript_keep(
         paths.append(note_path)
         assert _j(service, f"GET {note_path}") == kept
         [entry] = kept["entries"]
+        assert kept["text"] == entry["body"] == "Kept joint cohort synthesis."
         saved = entry["typed_result"]
         assert saved["structured"] == payload
         assert saved["sourcePins"] == result["sourcePins"]
