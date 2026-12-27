@@ -2965,7 +2965,11 @@ def _workflow_sources(workflow: Mapping[str, object] | str) -> Mapping[str, obje
     if isinstance(workflow, str):
         return workflow
     sources = workflow.get("sources")
-    return sources if isinstance(sources, dict) else {}
+    if sources is None:
+        return {}
+    if not isinstance(sources, dict):
+        return "the run's workflow sources record is malformed"
+    return sources
 
 
 def _run_analysis(
@@ -3029,15 +3033,19 @@ def run_basis(folder: Path) -> dict[str, object]:
     the workflow record, its completion pin or the context cannot be read or trusted: the hold
     fails closed, logged, and never depends on the receipt or the analysis projection succeeding."""
     try:
-        _, workflow, run = li.workflow_run(folder)
-        completion = li.report_completion(folder)
-        sources = workflow.get("sources")
-        pinned = isinstance(sources, dict) and sources.get("context") is not None
-        if not pinned and completion.get("workflow_sha256") is None:
-            return {}  # An earlier run that pins no context is not a new issue.
+        raw, workflow, run = li.workflow_run(folder)
         identity = li.run_identity(run)
-        trusted = _trusted_workflow(folder, completion, identity)
-        context = _context(folder, _workflow_sources(trusted), identity)
+        completion = li.report_completion(folder)
+        sources = _workflow_sources(workflow)
+        if isinstance(sources, str):
+            _LOG.warning("credit snapshot: run basis unverified (%s)", sources)
+            return {"contextUnverified": True}
+        if sources.get("context") is None and completion.get("workflow_sha256") is None:
+            return {}  # An earlier run that pins no context is not a new issue.
+        if completion.get("workflow_sha256") != li.sha256(raw):
+            _LOG.warning("credit snapshot: run basis unverified (workflow hash mismatch)")
+            return {"contextUnverified": True}
+        context = _context(folder, sources, identity)
     except (OSError, li.Refused, ValueError, RecursionError) as error:
         _LOG.warning("credit snapshot: run basis unverified (%s)", type(error).__name__)
         return {"contextUnverified": True}

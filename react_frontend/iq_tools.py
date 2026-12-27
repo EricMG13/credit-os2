@@ -427,10 +427,11 @@ def _run_facts_tool(
         payload = library_store.get_run_payload(db, matched.folder)
         if row is None or payload is None:
             return Labelled(NOT_PINNED, "public")
+        extracted = _extract_run_facts(row, payload)
         hold = analysis_projection.published_run_hold(payload["run"])
         selected = [
             _fact_entry(field, fact)
-            for field, fact in _extract_run_facts(row, payload)
+            for field, fact in extracted
             if (field.get("kind") == "number") == figures
         ]
         cites = [Cite(source=src, run=matched.folder, as_of=matched.as_of) for _, src in selected]

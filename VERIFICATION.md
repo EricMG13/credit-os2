@@ -8,9 +8,9 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 
 - **Scope.** With the release decision off, a new-issue or unverifiable run yields no Credit Score, valuation score, recommendation or typed CP-2 level on Coverage and IQ run facts; other run types are unchanged.
 - **Evidence** at `12c04928b`: [fast tests](https://github.com/EricMG13/credit-os2/actions/runs/52020255718) pass; [checks](https://github.com/EricMG13/credit-os2/actions/runs/52020258179) pass after one re-run of a motion-timing browser proof. The test-only commit `e3fdb45ba` [fails](https://github.com/EricMG13/credit-os2/actions/runs/51969493505).
-- **Reviews.** Task reviews blocked twice, then approved after the root-cause round. Combined passes: Gemini's one code Medium not upheld on reading; three Medium test gaps open (D1691).
-- `task=D1687 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=2 gates-first-pass=n`
-- **Not verified:** browser rendering of the hold note, a real new-issue run, module-written CP-2 text and CP-6 posture on held runs, confidence-review, rewrite-tournament, sweep, `/code-review`, `/security-review`, pre-merge review.
+- **Reviews.** Task reviews blocked twice, then approved after the root-cause round. PR-manager Gemini reviews (Combined Pass 2, `confidence-review`, `rewrite-tournament`) and an owner-authorized PR-manager repair pass (round 3 under D610) closed M1 (`SnapshotKey`), M2 (`run_basis`/`_workflow_sources`), M3 (`iq_tools._run_facts_tool`), M5 test gaps (D1691), and in-diff Lows.
+- `task=D1687 agent=mx-feature route=claude/claude-sonnet-5-5/medium/standard fix-rounds=3 gates-first-pass=n`
+- **Not verified:** browser rendering of the hold note, a real new-issue run, module-written CP-2 text and CP-6 posture on held runs, sweep, `/code-review`, `/security-review`, Codex Combined Pass 1, Claude `mx-architect` whole-branch pre-merge seat, and remote CI on the repair commit.
 
 ## 2026-12-26 — Connected Research P1 Wave 1: IQ preview workspace and selection controls (PR #1410, 10A + 10B, transfer `cr-v4-p1-w1-a2b32d1f2accaa9f`)
 

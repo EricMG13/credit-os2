@@ -47,7 +47,7 @@ describe("a blank or n/a row draws and searches no recommendation", () => {
     }
   });
 
-  async function inspect(status: Status) {
+  async function inspect(status: Status, dealHold?: string) {
     const noop = vi.fn();
     const env: CoverageEnvelope<IssuerDetail> = {
       schemaVersion: 2,
@@ -60,6 +60,7 @@ describe("a blank or n/a row draws and searches no recommendation", () => {
         status,
         finalRecommendation: "Buy",
         rawCellRecommendation: "Buy",
+        dealHold,
       },
     };
     render(
@@ -92,6 +93,17 @@ describe("a blank or n/a row draws and searches no recommendation", () => {
     expect(dlg.queryByText("Proposed")).toBeNull();
     expect(dlg.queryByText("Buy")).toBeNull();
   });
+
+  const holdMessage = "Deal fields for new-issue runs are not released yet.";
+  it.each(["blank", "proposed"] as const)(
+    "inspector draws dealHold and no Buy or badge for a %s row",
+    async (s) => {
+      const dlg = await inspect(s, holdMessage);
+      expect(dlg.getByText(holdMessage)).toBeInTheDocument();
+      expect(dlg.queryByText("Proposed")).toBeNull();
+      expect(dlg.queryByText("Buy")).toBeNull();
+    },
+  );
 
   const payload = (rows: QueryRow[]): QueryPayload => ({
     rows,

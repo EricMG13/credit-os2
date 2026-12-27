@@ -540,6 +540,7 @@ def build_snapshot_key(
         utc_hour=deps.clock().astimezone(UTC).strftime("%Y-%m-%dT%H"),
         caller_watchlist_revision=watchlist,
         credit_bands_revision=None if bands in (None, market.DEFAULT_BANDS) else _digest(bands),
+        release_primary_deals=bool(analysis_projection.RELEASE_PRIMARY_DEALS),
     )
 
 

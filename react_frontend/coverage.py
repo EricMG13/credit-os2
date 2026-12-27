@@ -367,7 +367,7 @@ def _held_levels(
     """Each typed fact as a gap that says why it is not given: the level is not carried."""
     text = f"Not supplied: {hold}"
     return [
-        (field, {**fact, "text": text, "at": None, "gap": True, "reason": hold, "written": text})
+        (field, {**fact, "text": text, "at": None, "gap": True, "reason": hold})
         for field, fact in found
         if fact.get("typed")
     ]
@@ -396,9 +396,10 @@ def _output_facts(
             found.extend(_chart_facts(code, chart, table))
     typed = coverage_typed.read(code, sections)
     if typed.state == coverage_typed.TYPED:
-        found.extend(coverage_typed.facts(code, typed))
-        if withheld and hold is not None:
-            found = [*(f for f in found if not f[1].get("typed")), *_held_levels(found, hold)]
+        typed_facts = coverage_typed.facts(code, typed)
+        found.extend(
+            _held_levels(typed_facts, hold) if withheld and hold is not None else typed_facts
+        )
     elif typed.state == coverage_typed.NOT_IN_RUN:  # An older run: exact mappings only.
         found.extend(m for f, fa in list(found) if (m := coverage_typed.older(f, fa)) is not None)
     # Where the fact is read, for the link to its run's Evidence page; the page draws neither.

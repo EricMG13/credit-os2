@@ -3,6 +3,7 @@
 import hashlib
 import json
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,9 @@ from test_live_builder import (
 
 from deploy_workflow import analysis_projection, credit_snapshot, library_index, update_library
 from deploy_workflow.credit_os import library_store
+from deploy_workflow.iq.chat import Pin
 from deploy_workflow.iq.inputs import RunRef
+from deploy_workflow.iq.runner import ToolContext
 from react_frontend import coverage, iq_tools
 from react_frontend.coverage_engine import live_builder as live
 
@@ -485,3 +488,239 @@ def test_iq_run_facts_state_the_hold(
     body = json.loads(iq_tools._run_facts_tool(layout, {}, ctx, figures=figures).text)
     assert body["folder"] == "e"
     assert body.get("dealHold") == (None if released else HOLD)
+    if figures:
+        cp2_figures = [item for item in body["figures"] if item["module"] == "CP-2"]
+        assert cp2_figures, "the fixture must carry CP-2 figures"
+        if released:
+            assert any(item["text"] == "3" for item in cp2_figures)
+        else:
+            assert all(item["text"] == f"Not supplied: {HOLD}" for item in cp2_figures)
+
+
+def _check_none_ref(row: dict[str, Any], released: bool) -> None:
+    assert "finalRecommendation" not in row
+    if released:
+        assert row["creditScore"] == 2 and row["factors"] and row["assessments"]
+        assert row.get("dealHold") is None
+    else:
+        assert row["creditScore"] is None and row["factors"] == {}
+        assert row["assessments"] == {} and row["dealHold"] == HOLD
+
+
+def _check_multi_portfolio_recs(universe: list[dict[str, Any]], released: bool) -> None:
+    (raw_acme,) = [r for r in universe if r["key"] == "acme"]
+    recs = raw_acme["recommendations"]
+    assert set(recs) == {("standing", "", "clo"), ("standing", "", "bond_fund")}
+    for rec in recs.values():
+        if released:
+            assert rec["status"] == "proposed" and rec["finalRecommendation"] == "Modest OW"
+            assert rec["creditScore"] == 2
+        else:
+            assert rec["status"] == "blank" and rec["statusReason"] == HOLD
+            assert rec["chosenInstrumentId"] is None and rec["chosenInstrumentName"] is None
+            assert [rec[name] for name in SCORED] == [None] * len(SCORED)
+
+
+def test_warm_service_follows_the_release_flag(
+    standing_case: StandingCase,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    layout, store, portfolio = standing_case
+    _mark(layout, run_type="primary", case_kind="synthetic")
+    second_ref = {"kind": "standing", "key": "bond_fund"}
+    store.save(replace(portfolio, key="bond_fund", name="Bond fund"))
+    desk = _standing_desk(layout)
+    deps = live.LiveDeps(layout, desk, signal_root=layout.root, clock=lambda: NOW)
+    svc, reader = live.make_coverage_service(deps)
+    revisions: dict[bool, str] = {}
+    steps = ((True, _released), (False, _held), (True, _released), (False, _held))
+    with closing(desk), closing(reader):
+        for released, check in steps:
+            monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", released)
+            reply = svc.issuer(LOCAL, "acme", rec_ref=REFERENCE)
+            assert reply is not None
+            rev = reply["snapshotRevision"]
+            assert revisions.setdefault(released, rev) == rev
+            check(dict(reply["data"]))
+            second = svc.issuer(LOCAL, "acme", rec_ref=second_ref)
+            assert second is not None and second["snapshotRevision"] == rev
+            check(dict(second["data"]))
+            none_reply = svc.issuer(LOCAL, "acme", rec_ref={"kind": "none"})
+            assert none_reply is not None and none_reply["snapshotRevision"] == rev
+            _check_none_ref(dict(none_reply["data"]), released)
+            inst = svc.query(LOCAL, {"mode": "instruments", "recommendationReference": REFERENCE})
+            assert inst["snapshotRevision"] == rev
+            acme_legs = [r for r in inst["data"]["rows"] if r.get("issuerKey") == "acme"]
+            assert acme_legs
+            for leg in acme_legs:
+                check(dict(leg))
+            universe = live.build_live_universe(deps, LOCAL, reader)["universe"]
+            _check_multi_portfolio_recs(universe, released)
+    assert revisions[True] != revisions[False]
+
+
+def _write_earlier_run(folder: Path, workflow: dict[str, Any], pin: str) -> Path:
+    raw = json.dumps(workflow).encode()
+    (folder / "workflow.json").write_bytes(raw)
+    completion: dict[str, Any] = {"kind": library_index.REPORT_KIND}
+    if pin != "none":
+        completion["workflow_sha256"] = hashlib.sha256(
+            raw if pin == "match" else b"another"
+        ).hexdigest()
+    body = json.dumps(completion).encode()
+    (folder / f"completed-{hashlib.sha256(body).hexdigest()}.json").write_bytes(body)
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("sources", "pin", "expected"),
+    [
+        ("bad", "none", UNVERIFIED),
+        ("bad", "match", UNVERIFIED),
+        ([], "none", UNVERIFIED),
+        ([], "match", UNVERIFIED),
+        (None, "none", {}),
+    ],
+)
+def test_run_basis_refuses_malformed_sources(
+    tmp_path: Path, sources: Any, pin: str, expected: dict[str, object]
+) -> None:
+    folder = _write_earlier_run(tmp_path, {"run": _RUN, "sources": sources}, pin)
+    assert credit_snapshot.run_basis(folder) == expected
+
+
+def test_run_basis_refuses_malformed_run_identity(tmp_path: Path) -> None:
+    folder = _write_earlier_run(tmp_path, {"run": {"issuer_id": "acme"}, "sources": {}}, "none")
+    assert credit_snapshot.run_basis(folder) == UNVERIFIED
+
+
+def _pin_ctx(layout: Any, folder: str) -> ToolContext:
+    with closing(library_store.open_db(layout.engine / "library")) as db:
+        row = library_store.get_run_row(db, folder)
+    assert row is not None
+    pin = Pin(key=folder, run=folder, digest=str(row["delivery_sha256"]), label="public")
+    return ToolContext(account_id=1, session_id="s1", label="public", pinned=(pin,))
+
+
+@pytest.mark.parametrize("figures", [True, False])
+def test_iq_run_facts_tool_states_unverified_hold(
+    figures: bool,
+    deal_layouts: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    layout = _copy_layout(deal_layouts, "E", tmp_path)
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("context unreadable")
+
+    monkeypatch.setattr(update_library.credit_snapshot, "_context", refuse)
+    update_library.update_library(layout.engine, rebuild=True, write_legacy_data_js=False)
+    monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
+    ctx = _pin_ctx(layout, "e")
+    reply = iq_tools._run_facts_tool(layout, {"folder": "e"}, ctx, figures=figures)
+    body = json.loads(reply.text)
+    assert body["folder"] == "e"
+    assert body["dealHold"] == analysis_projection.UNVERIFIED_DEAL
+
+
+@pytest.mark.parametrize("bad_payload", [{}, {"run": "bad"}])
+@pytest.mark.parametrize("figures", [True, False])
+def test_iq_run_facts_tool_refuses_malformed_run_payload(
+    bad_payload: dict[str, Any],
+    figures: bool,
+    deal_layouts: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    layout = _copy_layout(deal_layouts, "E", tmp_path)
+    ctx = _pin_ctx(layout, "e")
+    with closing(library_store.open_db(layout.engine / "library")) as db:
+        db.execute(
+            "UPDATE run_payloads SET payload_zlib=? WHERE folder=?",
+            (library_store._pack(bad_payload), "e"),
+        )
+        db.commit()
+    reply = iq_tools._run_facts_tool(layout, {"folder": "e"}, ctx, figures=figures)
+    assert reply.text == iq_tools._LIBRARY_UNAVAILABLE
+
+
+def test_cp2_output_facts_withhold_charts_and_keep_written_name() -> None:
+    output = {
+        "id": "CP-2.md",
+        "sha256": "0" * 64,
+        "charts": [{"title": "Leverage", "table": 10, "columns": [1], "kind": "bar"}],
+    }
+    sections = [
+        {"level": 2, "heading": "Findings", "line": 1, "blocks": []},
+        {
+            "level": 3,
+            "heading": "Chart table",
+            "line": 9,
+            "blocks": [
+                {
+                    "type": "table",
+                    "line": 10,
+                    "headers": ["Period", "Value", "Unit", "Basis"],
+                    "rows": [{"line": 12, "cells": ["FY2025", "4.0", "x", "Accounts"]}],
+                }
+            ],
+        },
+        {
+            "level": 3,
+            "heading": "Coverage data",
+            "line": 19,
+            "blocks": [
+                {
+                    "type": "table",
+                    "line": 20,
+                    "headers": ["Field", "Period", "Value", "Unit", "Basis"],
+                    "rows": [{"line": 22, "cells": ["Scale", "FY2025", "3", "level", "Accounts"]}],
+                }
+            ],
+        },
+    ]
+    released = coverage._output_facts("CP-2", output, sections, hold=None)
+    assert [fa["text"] for f, fa in released if f["group"] == "Leverage"] == ["4.0"]
+    (released_level,) = [fa for _, fa in released if fa.get("typed")]
+    assert released_level["written"] == "Scale" and released_level["text"] == "3"
+    assert released_level["at"] == 3.0 and released_level["gap"] is False
+
+    held = coverage._output_facts("CP-2", output, sections, hold=HOLD)
+    assert [fa for f, fa in held if f["group"] == "Leverage"] == []
+    (held_level,) = [fa for _, fa in held if fa.get("typed")]
+    assert held_level["written"] == "Scale" and held_level["text"] == f"Not supplied: {HOLD}"
+    assert held_level["at"] is None and held_level["gap"] is True
+    assert held_level["reason"] == HOLD
+
+
+def _sqlite_runs(layout: Any, folder: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    with closing(library_store.open_db(layout.engine / "library")) as db:
+        row = library_store.get_run_row(db, folder)
+        payload = library_store.get_run_payload(db, folder)
+    assert row is not None and payload is not None
+    return json.loads(row["run_summary_json"]), payload["run"]
+
+
+def test_sqlite_only_incremental_republish_toggles_hold(
+    deal_layouts: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _copy_layout(deal_layouts, "E", tmp_path)
+    legacy = layout.engine / "library" / "data.js"
+    legacy.unlink(missing_ok=True)
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("context unreadable")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(update_library.credit_snapshot, "_context", refuse)
+        update_library.update_library(layout.engine, rebuild=True, write_legacy_data_js=False)
+    assert not legacy.exists()
+    for run in _sqlite_runs(layout, "e"):
+        assert run.get("contextUnverified") is True
+        assert "run_type" not in run and "case_kind" not in run
+
+    update_library.update_library(layout.engine, write_legacy_data_js=False)
+    assert not legacy.exists()
+    for run in _sqlite_runs(layout, "e"):
+        assert "contextUnverified" not in run
+        assert (run["run_type"], run["case_kind"]) == ("primary", "synthetic")
