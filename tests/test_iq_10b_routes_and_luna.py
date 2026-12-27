@@ -75,13 +75,12 @@ def test_runner_admit_model_injection_and_unavailable_latch(tmp_path):
     try:
         legacy = "copilot-sol-high"
         answer = rig.ask(QUESTION)
+        answer2 = rig.ask("Second question")
         with rig.store.write() as db:
             db.execute("UPDATE sessions SET model = ?", (legacy,))
         rig.runner.admit_model = holds._require_model
         live = rig.on_loop(lambda: rig.runner._acquire(answer.id))
         assert live is not None and not isinstance(live, _End)
-        answer2 = rig.ask("Second question", session_id=answer.session_id)
-        rig.runner._last_act(answer.id, answer.session_id, _End("stopped"))
         live2 = rig.on_loop(lambda: rig.runner._acquire(answer2.id))
         assert live2 is not None and not isinstance(live2, _End)
 

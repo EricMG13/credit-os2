@@ -217,17 +217,29 @@ class SaveEpoch(NamedTuple):
     now: datetime
 
 
+@dataclass(frozen=True)
+class ConfirmTarget:
+    folder: Path | None
+    root: Path | None
+    outside: tuple[Path, ...] = ()
+
+
 class SaveJournal:
     """The owning store's save authority. All journal changes use its write transaction."""
 
-    def __init__(self, folder: Path, table: Literal["screens", "watchlists"]) -> None:
-        self.folder, self.table = folder, table
+    def __init__(
+        self,
+        folder: Path,
+        table: Literal["screens", "watchlists"],
+        outside: tuple[Path, ...] = (),
+    ) -> None:
+        self.folder, self.table, self.outside = folder, table, outside
 
     def authority(self) -> SaveEpoch:
         if AUTHORITY_ENV not in os.environ:
             # Standalone Coverage can save views, but this epoch confers no IQ authority.
             return SaveEpoch(-1, datetime.now(UTC))
-        authority = read_authority(outside=(self.folder,))
+        authority = read_authority(outside=(self.folder, *self.outside))
         return SaveEpoch(authority.generation, authority.now)
 
     def generation(self) -> int | None:
@@ -346,13 +358,11 @@ class SaveJournal:
     def confirm(
         self,
         write: Callable[[], AbstractContextManager[sqlite3.Connection]],
-        folder: Path | None,
-        root: Path | None,
+        target: ConfirmTarget,
         object_id: str,
         operation: str | None,
-        *,
-        outside: Iterable[Path] = (),
     ) -> None:
+        folder = target.folder
         if (
             folder is None
             or not (folder / HOST_PRIVATE_FILE).is_file()
@@ -363,7 +373,7 @@ class SaveJournal:
             with write() as db:
                 row = db.execute(_PENDING_SELECT_SQL[self.table], (object_id,)).fetchone()
                 if row is not None:
-                    self._confirm_row(db, row, (folder, root, tuple(outside)), operation)
+                    self._confirm_row(db, row, (folder, target.root, target.outside), operation)
         except (sqlite3.Error, OSError, StorageError, ValueError, KeyError, TypeError) as error:
             # The committed marker and receipt survive a failed second transaction.
             _LOG.warning("IQ save binding remains pending (%s).", type(error).__name__)
@@ -390,9 +400,12 @@ class SaveJournal:
             return
         if receipt is None or receipt[0] != _binding_digest(row):
             return
-        outside = tuple(p for p in (self.folder, folder, root, *extra_outside) if p is not None)
+        outside = tuple(
+            p for p in (self.folder, *self.outside, folder, root, *extra_outside) if p is not None
+        )
         auth = read_authority(outside=outside)
-        if row["restore_generation"] is None or row["restore_generation"] > auth.generation:
+        generation = row["restore_generation"]
+        if generation is None or generation < 0 or generation > auth.generation:
             return
         key = f"iq_save_binding:{self.table}:{row['id']}"
         with closing(open_host_private(folder, shared_root=root)) as host, host:

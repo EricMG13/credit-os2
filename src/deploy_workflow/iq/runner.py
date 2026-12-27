@@ -904,7 +904,6 @@ class Runner:
                 return False
 
     async def _client_for(self, live: _Live) -> Any:
-        self.admit_model(live.model)
         if (failure := self._basis_failure(live)) is not None:
             live.latch(failure)
             return None
@@ -941,6 +940,7 @@ class Runner:
     async def _open(self, live: _Live) -> tuple[_Connected, bool] | _Retry | None:
         """Create or resume the SDK session, or reuse the one made on this same client."""
         try:
+            self.admit_model(live.model)
             client = await self._client_for(live)
             if client is None or live.end.done():
                 return None  # latched while it waited: no session (adversary L3)

@@ -925,3 +925,47 @@ def test_fork_respects_preview_send_gate(wave, monkeypatch):
         f"/sessions/{sid}/fork", {"kind": "regenerate", "sourceMessageId": 1}, status=409
     )
     assert reply["error"] == "model_unavailable"
+
+
+def test_continues_unchanged_desk_view_ready_and_chooser_refresh_preserves_members(wave):
+    wave.start("base")
+    wave.flags(writes=True)
+    op = wave.call("POST", "/screens/save-capability")["createOperationId"]
+    desk_v2 = V2 | {"columns": ["rv.Peer 3Y DM"], "createOperationId": op}
+    screen = wave.call("POST", "/screens?schema=2", desk_v2)
+    listed = wave.call("GET", "/screens?schema=2")["screens"][0]
+    handoff = {
+        "sourceRef": screen["id"],
+        "operationId": listed["selectionCreateOperationId"],
+        "expectedSourceRevision": screen["revisionToken"],
+        "returnContext": {"originatingRoute": "/coverage"},
+    }
+    derived = wave.post("/selections/create", CHOICE | handoff)
+    assert derived["outcome"] == "needsIndependentSelection"
+    offer = wave.post("/selections/chooser", {"query": "xp"})
+    continued = CHOICE | {
+        "sourceRef": offer["chooserRef"],
+        "operationId": offer["operationId"],
+        "continuesRef": derived["selectionRef"],
+    }
+    created = wave.post("/selections/create", continued)
+    assert created["outcome"] == "ready"
+    assert [m["issuerId"] for m in created["summary"]["members"]] == ["xp"]
+    edit = V2 | {
+        "columns": ["rv.Peer 3Y DM"],
+        "name": "Revised",
+        "expectedSourceRevision": screen["revisionToken"],
+    }
+    wave.call("PUT", f"/screens/{screen['id']}?schema=2", edit)
+    ref = {"selectionRef": created["selectionRef"]}
+    changed = wave.post("/selections/resolve", ref)
+    assert changed["outcome"] == "changed"
+    refresh = ref | {
+        "operationId": changed["refreshOperationId"],
+        "expectedSelectionVersion": created["selectionVersion"],
+        "expectedViewRevision": changed["viewRevisionRef"],
+    }
+    refreshed = wave.post("/selections/refresh", refresh)
+    assert refreshed["outcome"] == "ready"
+    assert refreshed["selectionVersion"] == 2
+    assert [m["issuerId"] for m in refreshed["summary"]["members"]] == ["xp"]

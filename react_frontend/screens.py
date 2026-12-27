@@ -34,7 +34,7 @@ from deploy_workflow.accounts import screens as store_mod
 from deploy_workflow.accounts import screens_v2
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.watchlists import RevisionConflict as SaveConflict
-from deploy_workflow.accounts.watchlists import SaveInput, WatchlistStore
+from deploy_workflow.accounts.watchlists import ConfirmTarget, SaveInput, WatchlistStore
 from deploy_workflow.coverage_vocabulary import fields
 from deploy_workflow.cp2_scorecard import FACTORS
 from deploy_workflow.credit_os import library_store
@@ -1627,7 +1627,8 @@ def _confirm_save(
     root = getattr(getattr(handler, "_layout", None), "root", None)
     catalog = getattr(routes, "shared_catalog_dir", None)
     outside = (catalog,) if isinstance(catalog, Path) else ()
-    store.save_journal.confirm(store._write, folder, root, key, save.operation, outside=outside)
+    target = ConfirmTarget(folder, root, outside)
+    store.save_journal.confirm(store._write, target, key, save.operation)
 
 
 def _screens_reply(

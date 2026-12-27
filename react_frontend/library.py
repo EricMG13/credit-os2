@@ -1144,9 +1144,7 @@ def library_index_reply(
     }
     rv, extended = build_library_extension(layout, visible, run_meta, ctx)
     reply_body: dict[str, Any] = {
-        "catalogue": {
-            "real": [_listed_entry(run) for run in visible["catalogue"].get("real", [])]
-        },
+        "catalogue": {"real": [_listed_entry(run) for run in visible["catalogue"].get("real", [])]},
         "workspace": {"runs": cards},
         "preview": visible.get("preview"),
         "rv": rv,

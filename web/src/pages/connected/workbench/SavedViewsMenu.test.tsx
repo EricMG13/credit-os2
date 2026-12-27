@@ -396,7 +396,7 @@ it("updates and clears copiedFrom metadata after editing or deleting an applied 
       const idx = String(posts.length);
       return json(
         { ...v1, id: `v-copy-${idx}`, name: sent.name, revisionToken: `tok-c-${idx}` },
-        201,
+        { status: 201 },
       );
     }
     if (method === "DELETE") return json({ deleted: v1.id });

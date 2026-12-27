@@ -398,20 +398,27 @@ def _current_view(p: Projection, views: CoverageViews, saved: Payload) -> Refres
     }
     old_rows = [row for row in original["rowOrder"] if row in prior]
     fields = ("screenRevision", "listRevision")
+    is_view = saved.get("sourceKind") == "view"
+    neutral_view = is_view and (saved.get("originBinding") or {}).get("originState") == "neutral"
     same = (
-        origin_state == "neutral"
-        and members_present
+        (not neutral_view or (origin_state == "neutral" and members_present))
         and all(original.get(key) == current.get(key) for key in fields)
         and old_rows == current["rowOrder"]
         and prior == current["rowRevisions"]
     )
-    source_rev = current["screenRevision"] if saved.get("sourceKind") == "view" else None
+    origin: tuple[Literal["neutral", "derived"], str] | None = None
+    source_rev: str | None = None
+    present = True
+    if is_view:
+        origin = (origin_state, cause)
+        source_rev = current["screenRevision"]
+        present = members_present
     return RefreshedView(
         saved["view"] if same else _view_revision(current),
         original if same else current,
-        origin=(origin_state, cause),
+        origin=origin,
         source_revision=source_rev,
-        members_present=members_present,
+        members_present=present,
     )
 
 

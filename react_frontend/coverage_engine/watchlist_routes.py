@@ -16,6 +16,7 @@ from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import (
     RESPONSE_LIMIT_MESSAGE,
     BudgetExceeded,
+    ConfirmTarget,
     Forbidden,
     Missing,
     ResponseTooLarge,
@@ -149,7 +150,8 @@ def _confirm_save(handler: http_base.Handler, store: WatchlistStore, key: str, o
     root = getattr(getattr(handler, "_layout", None), "root", None)
     catalog = getattr(routes, "shared_catalog_dir", None)
     outside = (catalog,) if isinstance(catalog, Path) else ()
-    store._saves.confirm(store._write, folder, root, key, op, outside=outside)
+    target = ConfirmTarget(folder, root, outside)
+    store._saves.confirm(store._write, target, key, op)
 
 
 def _item_reply(

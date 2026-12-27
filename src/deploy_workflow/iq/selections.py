@@ -423,9 +423,10 @@ class SelectionStore:
         if expected != (version, refreshed.revision):
             raise SelectionError("revision_conflict")
         reply = self._reply(actor, value, "ready", refreshed.revision)
-        degraded = (
-            refreshed.origin is not None and refreshed.origin[0] != "neutral"
-        ) or not refreshed.members_present
+        degraded = value.get("sourceKind") == "view" and (
+            (refreshed.origin is not None and refreshed.origin[0] != "neutral")
+            or not refreshed.members_present
+        )
         if reply["outcome"] == "ready" and degraded:
             self._save_refreshed(ref, value, refreshed, degrade=True)
             replied = self._reply(actor, value, "needsIndependentSelection", refreshed.revision)

@@ -139,7 +139,7 @@ export function WatchlistManager({
     void run(async () => {
       const collection = await watchlistsApi.listCollection();
       capability.clear();
-      setSaveAuthority(collection?.saveAuthority ?? false);
+      setReloadedAuthority(collection?.saveAuthority ?? false);
       setUpdated(collection ? collection.items : null);
       edit(collection?.items.find((item) => item.id === target?.id));
     });
