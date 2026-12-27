@@ -8,8 +8,8 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 
 - **Scope.** Restores legacy screens/watchlists `revision`/`revisionToken` projection when `CREDIT_OS_IQ_AUTHORITY` is unset (`watchlists.py`, `screens.py`, `test_iq_save_origin_authority.py`), restores legacy non-object PUT 400 error wording (`watchlist_routes.py`), deduplicates `install.Family` by latest version in `test_iq_store_v2.py::test_r77`, and aligns `test_iq_workbench_titles.py` with `workbench_schema` v5 backup and 10-column `turn_inputs`. Zero frozen answer keys edited.
 - **Evidence.** Pending GitHub Actions CI (`checks`, `iq targeted tests`, `iq-proof.yml`, and manual `fast tests` workflow dispatch) on the PR head.
-- **Reviews.** Root-cause plan by `mx-autonomous`; implementation by `mx-feature`; Gemini pre-merge reviews (`mx-adversary` Combined Pass 2, `confidence-review`, `rewrite-tournament`) pending on PR diff.
-- `task=IQ-ALL-FAST-TESTS-FIX agent=mx-feature route=gemini/gemini-4-carbon/medium/standard fix-rounds=0 gates-first-pass=n/a`
+- **Reviews.** Root-cause plan by mx-autonomous; initial implementation by mx-feature; Gemini pre-merge reviews (mx-precise rewrite-tournament KEEP 0H/0M, mx-autonomous confidence-review 0H/1M, mx-adversary Combined Pass 2 0H/2M/1L) plus fix round 1 closing M1 (v1 revisionToken under save authority), M2 (per-row _wire_bytes/_check_budget), L1 (literal backup filename), and CI ruff SIM118; scoped re-review pending.
+- `task=IQ-ALL-FAST-TESTS-FIX agent=mx-feature route=gemini/gemini-4-carbon/medium/standard fix-rounds=1 gates-first-pass=n`
 - **Not verified:** GitHub Actions CI (`checks`, `fast tests`, `iq-proof.yml`), non-Gemini review seats (Claude `/code-review`, `/security-review`, `mx-architect` whole-branch seat, Codex Combined Pass 1), `/sweep refactoring discover changed-update`, and local `pr_combined_check.py` (prohibited locally).
 
 ## 2026-12-26 — Connected Research P1 Wave 1: IQ preview workspace and selection controls (PR #1410, 10A + 10B, transfer `cr-v4-p1-w1-a2b32d1f2accaa9f`)

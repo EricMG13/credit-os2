@@ -184,12 +184,12 @@ def revision_token(row: sqlite3.Row, generation: int) -> str:
 def row_generation(row: sqlite3.Row, generation: int | None) -> int | None:
     if generation is not None:
         return generation
-    if (
-        AUTHORITY_ENV not in os.environ
-        and "restore_generation" in row.keys()
-        and row["restore_generation"] == -1
-    ):
-        return -1
+    if AUTHORITY_ENV not in os.environ:
+        try:
+            if row["restore_generation"] == -1:
+                return -1
+        except (IndexError, KeyError):
+            return None
     return None
 
 
@@ -551,13 +551,16 @@ def _public(row: sqlite3.Row, generation: int | None = None) -> dict[str, Any]:
     }
 
 
-def _wire_bytes(row: sqlite3.Row | dict[str, Any]) -> int:
-    item = row if isinstance(row, dict) else _public(row)
+def _wire_bytes(row: sqlite3.Row | dict[str, Any], generation: int | None = None) -> int:
+    item = row if isinstance(row, dict) else _public(row, row_generation(row, generation))
     return len(json.dumps(item, ensure_ascii=False).encode("utf-8")) + len(b", ")
 
 
 def _check_budget(
-    db: sqlite3.Connection, written: dict[str, Any], previous: sqlite3.Row | None
+    db: sqlite3.Connection,
+    written: dict[str, Any],
+    previous: sqlite3.Row | None,
+    generation: int | None = None,
 ) -> None:
     """Refuse a write that grows the bucket it lands in past its budget (call inside the write)."""
     if written["shared"]:
@@ -568,12 +571,11 @@ def _check_budget(
         rows = db.execute(
             "SELECT * FROM watchlists WHERE shared = 0 AND owner = ?", (written["ownerId"],)
         )
-    token_bytes = len(', "revisionToken": ""') + 64 if "revisionToken" in written else 0
-    total = sum(_wire_bytes(row) + token_bytes for row in rows)
+    total = sum(_wire_bytes(row, generation) for row in rows)
     grown = (
         previous is None
         or bool(previous["shared"]) != bool(written["shared"])
-        or _wire_bytes(written) > _wire_bytes(previous) + token_bytes
+        or _wire_bytes(written) > _wire_bytes(previous, generation)
     )
     if total > limit and grown:
         raise BudgetExceeded(code, f"{label} would exceed their {limit // 1024} KiB budget.")
@@ -720,6 +722,12 @@ class WatchlistStore:
         with self._write() as db:
             return self._saves.issue(db, account.id)
 
+    def _generations(
+        self, row: sqlite3.Row, auth: SaveEpoch | None
+    ) -> tuple[int | None, int | None]:
+        base = auth.generation if auth and AUTHORITY_ENV in os.environ else self._saves.generation()
+        return (auth.generation if auth else row_generation(row, base)), base
+
     def create(
         self,
         account: Account,
@@ -757,9 +765,9 @@ class WatchlistStore:
             )
             cause = save_origin(source, save, desk=False)
             row = self._saves.stamp(db, watchlist_id, cause, (account.id, save, auth))
-            generation = auth.generation if auth else row_generation(row, self._saves.generation())
+            generation, base_generation = self._generations(row, auth)
             created = _public(row, generation)
-            _check_budget(db, created, None)
+            _check_budget(db, created, None, base_generation)
             if save is not None:
                 self._saves.keep_create_result(db, created)
             return created
@@ -804,11 +812,9 @@ class WatchlistStore:
                 raise RevisionConflict("Watchlist revision has changed.")
             cause = save_origin(row, save, desk=False, copied=source)
             stamped = self._saves.stamp(db, watchlist_id, cause, (account.id, save, auth))
-            generation = (
-                auth.generation if auth else row_generation(stamped, self._saves.generation())
-            )
+            generation, base_generation = self._generations(stamped, auth)
             updated = _public(stamped, generation)
-            _check_budget(db, updated, row)
+            _check_budget(db, updated, row, base_generation)
             return updated
 
     def delete(self, account: Account, watchlist_id: str) -> None:

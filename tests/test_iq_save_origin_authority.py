@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
-from test_screens_v2_http import OWNER, V2, WATCHLIST
+from test_screens_v2_http import OWNER, V1, V2, WATCHLIST
 from test_screens_v2_put_answer_key import ADMIN, _hidden_desk, _put, _store, _World
 
 from deploy_workflow import http_base
@@ -249,3 +249,78 @@ def test_direct_update_returns_revision_token_and_clears_hidden_desk(tmp_path, m
         expected_revision=1,
     )
     assert "revisionToken" in updated
+
+
+def test_schema_v1_save_returns_and_checks_revision_token(tmp_path, monkeypatch):
+    account_files = tmp_path / "accounts"
+    account_files.mkdir(mode=0o700)
+    authority = tmp_path / "authority.json"
+    record = {"restore_generation": 4, "authority_revision": "r1", "revoked_grants": []}
+    authority.write_text(json.dumps(record | {"dated_at": "2026-01-01T00:00:00+00:00"}))
+    monkeypatch.setenv("CREDIT_OS_IQ_AUTHORITY", str(authority))
+    store = screens.Store(account_files)
+    now = screen_routes._now()
+    op = store.save_capability(1)["createOperationId"]
+    payload, create_save = watchlists.SaveInput.split(V1 | {"createOperationId": op}, create=True)
+    created = store.create(1, admin=False, record=payload, now=now, schema=1, save=create_save)
+    assert "revisionToken" in created
+    assert "revision" not in created
+    fetched = store.get(1, created["id"], schema=1)
+    listed = store.listing(1)
+    assert fetched["revisionToken"] == created["revisionToken"]
+    assert "revision" not in fetched
+    assert [item["revisionToken"] for item in listed] == [created["revisionToken"]]
+    assert all("revision" not in item for item in listed)
+    edit_payload, update_save = watchlists.SaveInput.split(
+        V1 | {"name": "Renamed", "expectedSourceRevision": created["revisionToken"]},
+        create=False,
+    )
+    updated = store.update(
+        1,
+        admin=False,
+        screen_id=created["id"],
+        record=edit_payload,
+        now=now,
+        schema=1,
+        save=update_save,
+    )
+    assert updated["name"] == "Renamed"
+    assert "revisionToken" in updated
+    assert updated["revisionToken"] != created["revisionToken"]
+    assert "revision" not in updated
+
+
+def test_standalone_budget_uses_per_row_generation(tmp_path, monkeypatch):
+    monkeypatch.delenv("CREDIT_OS_IQ_AUTHORITY", raising=False)
+    account_files = tmp_path / "accounts"
+    account_files.mkdir(mode=0o700)
+    store = watchlists.WatchlistStore(account_files)
+    now = screen_routes._now()
+    legacy = store.create(OWNER, WATCHLIST, now=now)
+    other_legacy = store.create(OWNER, WATCHLIST | {"name": "Peer"}, now=now)
+    assert "revisionToken" not in legacy
+    assert "revisionToken" not in other_legacy
+    with store._db() as db:
+        previous = db.execute("SELECT * FROM watchlists WHERE id = ?", (legacy["id"],)).fetchone()
+        other_row = db.execute(
+            "SELECT * FROM watchlists WHERE id = ?", (other_legacy["id"],)
+        ).fetchone()
+    assert previous["restore_generation"] is None
+    assert watchlists.row_generation(previous, None) is None
+    payload, save = watchlists.SaveInput.split(
+        WATCHLIST | {"expectedSourceRevision": watchlists.revision_token(previous, -1)},
+        create=False,
+    )
+    updated = store.update(OWNER, legacy["id"], payload, expected_revision=save, now=now)
+    assert "revisionToken" in updated
+    token_bytes = len(', "revisionToken": ""') + 64
+    assert watchlists._wire_bytes(updated) == watchlists._wire_bytes(previous, None) + token_bytes
+    exact = watchlists._wire_bytes(updated) + watchlists._wire_bytes(other_row, None)
+    with store._write() as db:
+        saved_row = db.execute("SELECT * FROM watchlists WHERE id = ?", (legacy["id"],)).fetchone()
+        assert watchlists.row_generation(saved_row, None) == -1
+        monkeypatch.setattr(watchlists, "OWNER_BUDGET_BYTES", exact)
+        watchlists._check_budget(db, updated, previous, None)
+        monkeypatch.setattr(watchlists, "OWNER_BUDGET_BYTES", exact - 1)
+        with pytest.raises(watchlists.BudgetExceeded):
+            watchlists._check_budget(db, updated, previous, None)
