@@ -1,11 +1,11 @@
 """Compare exact figures and report definition mismatches without changing row order."""
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal, InvalidOperation, localcontext
 from typing import Any
 
-from deploy_workflow.iq import runner, signal_carry
+from deploy_workflow.iq import cohort_compare, runner, signal_carry
 from deploy_workflow.iq.chat import Labelled
 
 from .registry import EvidenceToolDeps
@@ -64,6 +64,18 @@ def compare_figures(metric: str, figures: Sequence[Mapping[str, Any]]) -> dict[s
             {"issuer": issuer, "value": exact, "display": f"{exact}{figure['unit']}", "flag": flag}
         )
     return {"rows": rows, "median": _median(comparable)}
+
+
+def compare_cohort_observations(
+    target: cohort_compare.CohortTarget,
+    observations: Sequence[cohort_compare.CohortObservation],
+    *,
+    entitled_issuers: Container[str],
+    raw_fields: Mapping[str, Any] | None = None,
+) -> cohort_compare.CohortComparisonResult:
+    return cohort_compare.build_cohort_comparison(
+        target, observations, entitled_issuers=entitled_issuers, raw_fields=raw_fields
+    )
 
 
 def compare_rv_figures(
