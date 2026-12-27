@@ -18,7 +18,7 @@ from test_iq_20c_events_http import (
     _results,
     _set_authority,
 )
-from test_iq_30a_cohort_compare import DESK_REDACTION_CASES, DESK_TOKENS, UNAVAILABLE
+from test_iq_30a_cohort_compare import DESK_REDACTION_CASES, FX6_FORBIDDEN_TOKENS, UNAVAILABLE
 from test_iq_chat_v2_http import NOW, _j, _poll, _receipts
 
 from deploy_workflow.accounts.watchlists import WatchlistStore
@@ -40,20 +40,41 @@ DESK_PHRASES = (
     "_CHEAP_ RV_CHEAP"
 )
 DESK_OUTPUT_TOKENS = (
-    *DESK_TOKENS,
+    *FX6_FORBIDDEN_TOKENS,
     "417.25",
     "412.50",
-    "D, A, F",
-    "host order",
+    "137.46",
     "desk rank",
     "_CHEAP_",
     "RV_CHEAP",
 )
+CLEAN_PARENT_ANSWERS = ("Liquidity: USD 120m.\nCash is available.", "Leverage is 4.5x.")
 
 
 def _assert_no_desk_text(text):
     for token in DESK_OUTPUT_TOKENS:
         assert token.casefold() not in text.casefold(), token
+    assert cc.contains_desk_text(text) is False
+
+
+def _set_joint_parent_answers(case, chain, contaminated):
+    with _deps(case).store.write() as db:
+        db.executemany(
+            "UPDATE typed_results SET payload_json = json_set(payload_json, '$.body', ?) "
+            "WHERE chain_id = ? AND step_id = ?",
+            (
+                (answer, chain["id"], f"step-{idx}")
+                for idx, answer in enumerate((contaminated, *CLEAN_PARENT_ANSWERS), start=3)
+            ),
+        )
+
+
+def _assert_quarantined_parent_answers(payload):
+    assert [(parent["stepId"], parent["answer"]) for parent in payload["parentResults"]] == [
+        ("step-3", "[redacted]"),
+        ("step-4", CLEAN_PARENT_ANSWERS[0]),
+        ("step-5", CLEAN_PARENT_ANSWERS[1]),
+    ]
 
 
 def _deps(case):
@@ -206,7 +227,18 @@ def test_http_rejects_single_duplicate_alias_and_admitted_watchlist_topics(servi
             assert _j(service, f"POST {path}/{suffix}", body, 404) == UNAVAILABLE
 
 
-@pytest.mark.parametrize("contaminated", ["Rank by DM vs Peer: D, A, F", "_CHEAP_", "RV_CHEAP"])
+@pytest.mark.parametrize(
+    "contaminated",
+    [
+        "Rank by DM vs Peer: D, A, F",
+        "_CHEAP_",
+        "RV_CHEAP",
+        "391.83",
+        "+47.29",
+        "Legacy list Q",
+        "Sector and rating",
+    ],
+)
 def test_joint_waits_for_its_own_order_and_refuses_contamination(service, contaminated):
     path, chain = _started(service)
     assert chain["state"] != "ready"
@@ -217,6 +249,8 @@ def test_joint_waits_for_its_own_order_and_refuses_contamination(service, contam
     assert paused["error"] == "view_first_required"
     assert paused["topicKey"] == "cohort:W-J"
     before = _hold_count(service)
+    messages_sql = "SELECT id FROM messages WHERE session_id = ? ORDER BY seq"
+    messages = _rows(service, messages_sql, chain["sessionId"])
     _continue(
         service,
         path,
@@ -229,6 +263,8 @@ def test_joint_waits_for_its_own_order_and_refuses_contamination(service, contam
         status=400,
     )
     assert _hold_count(service) == before
+    assert _rows(service, messages_sql, chain["sessionId"]) == messages
+    assert _chain(service, path, chain)["steps"][6]["messageId"] is None
     assert len(_results(service, path)) == 6
 
 
@@ -353,10 +389,13 @@ def test_joint_retains_original_parent_pins_and_propagates_drift(service, monkey
     path, chain = _started(service)
     parents = _parent_requests(service, path)
     with _deps(service).store.write() as db:
-        db.execute(
+        db.executemany(
             "UPDATE typed_results SET payload_json = json_set(payload_json, '$.body', ?) "
             "WHERE id = ?",
-            ("Original answer. Peer 3Y DM: 417.25", parents[1]["resultId"]),
+            (
+                ("Original clean answer.", parents[0]["resultId"]),
+                ("Original answer. Peer 3Y DM: 417.25", parents[1]["resultId"]),
+            ),
         )
     dispatched = _hold_joint(service, path, chain, monkeypatch, expectedParents=parents)
     mid = dispatched["messageId"]
@@ -370,10 +409,13 @@ def test_joint_retains_original_parent_pins_and_propagates_drift(service, monkey
     if timing == "running":
         _drift(service, chain)
         with _deps(service).store.write() as db:
-            db.execute(
+            db.executemany(
                 "UPDATE typed_results SET payload_json = json_set(payload_json, '$.body', ?) "
                 "WHERE id = ?",
-                ("Revised answer.", parents[1]["resultId"]),
+                (
+                    ("Revised clean answer.", parents[0]["resultId"]),
+                    ("Revised answer.", parents[1]["resultId"]),
+                ),
             )
     assert _settle(service, path, mid) == "complete"
     if timing == "settled":
@@ -393,7 +435,8 @@ def test_joint_retains_original_parent_pins_and_propagates_drift(service, monkey
     assert [(p["resultId"], p["resultVersion"]) for p in result["payload"]["parentResults"]] == [
         (p["resultId"], p["resultVersion"]) for p in parents
     ]
-    assert result["payload"]["parentResults"][1]["answer"] == "Original answer. [redacted]"
+    assert result["payload"]["parentResults"][0]["answer"] == "Original clean answer."
+    assert result["payload"]["parentResults"][1]["answer"] == "[redacted]"
     _assert_no_desk_text(json.dumps(result))
     assert _rows(service, "SELECT kind FROM typed_results WHERE message_id = ?", mid) == [
         ("comparison",)
@@ -536,15 +579,10 @@ def test_joint_sdk_dispatch_uses_exact_parent_answers_without_tools_or_history(
     deps = _deps(service)
     sid = chain["sessionId"]
     owner = service.sessions["admin"][0]
-    desk = " ".join(DESK_TOKENS)
+    desk = " ".join(FX6_FORBIDDEN_TOKENS)
     before = "Prior conversation " + desk
+    _set_joint_parent_answers(service, chain, f"Verified leverage 4.2x. {DESK_PHRASES}\n{desk}")
     with deps.store.write() as db:
-        # Retained upstream output includes both actual information and forbidden desk text.
-        db.execute(
-            "UPDATE typed_results SET payload_json = json_set(payload_json, '$.body', ?) "
-            "WHERE chain_id = ? AND step_id = 'step-3'",
-            (f"Verified leverage 4.2x. {DESK_PHRASES}\n{desk}", chain["id"]),
-        )
         previous_sdk_id = chat.session(db, sid).sdk_session_id
         assert previous_sdk_id is not None
         branch = chat.continue_into(
@@ -591,9 +629,9 @@ def test_joint_sdk_dispatch_uses_exact_parent_answers_without_tools_or_history(
     assert definitions == [(None, None, ())]
     assert len(creations) == 1 and creations[0]["tools"] == []
     assert before not in creations[0]["system_message"]["content"]
-    assert len(sends) == 1 and "Verified leverage 4.2x." in sends[0]
-    assert "[redacted]. Keep this evidence." in sends[0]
-    _assert_no_desk_text(sends[0])
+    [prompt] = sends
+    _assert_quarantined_parent_answers(json.loads(prompt.split("\n\n", maxsplit=1)[1]))
+    _assert_no_desk_text(prompt)
     assert _rows(service, "SELECT memory_revs FROM turn_inputs WHERE message_id = ?", mid) == [
         ("[]",)
     ]
@@ -601,13 +639,13 @@ def test_joint_sdk_dispatch_uses_exact_parent_answers_without_tools_or_history(
         assert turn_prepare.turn_tools(db, mid) == (False, False)
         assert chat.session(db, sid).sdk_session_id == previous_sdk_id
     assert sid not in deps.runner._connected
-    results = _rows(service, "SELECT * FROM typed_results WHERE message_id = ?", mid)
-    assert len(results) == 1
-    for row in results:
-        _assert_no_desk_text(json.dumps(row))
-    assert _rows(service, "SELECT kind FROM typed_results WHERE message_id = ?", mid) == [
-        ("comparison",)
-    ]
+    [row] = _rows(service, "SELECT * FROM typed_results WHERE message_id = ?", mid)
+    _assert_no_desk_text(json.dumps(row, ensure_ascii=False))
+    [(kind, encoded)] = _rows(
+        service, "SELECT kind, payload_json FROM typed_results WHERE message_id = ?", mid
+    )
+    assert kind == "comparison"
+    _assert_quarantined_parent_answers(json.loads(encoded))
 
 
 def test_joint_structured_data_uses_only_verified_parent_observations(service, monkeypatch):
@@ -655,17 +693,26 @@ def test_joint_structured_data_uses_only_verified_parent_observations(service, m
     assert joint["comparison"]["peersOnly"]["withheld"] is True
 
 
-def test_joint_scrubs_desk_layouts_in_sdk_prompt_and_persisted_answers(service, monkeypatch):
+@pytest.mark.parametrize(
+    "contaminated",
+    [
+        pytest.param("\n\n".join(DESK_REDACTION_CASES), id="mixed-desk-layouts"),
+        "391.83",
+        "387.19",
+        "+47.29",
+        "+33.71",
+        "Legacy list Q",
+        "Sector and rating",
+        "Leverage is stable. Host order:\nD, A, F, B, E, C",
+        "Peer\nBasis (bps): 120",
+    ],
+)
+def test_joint_scrubs_desk_layouts_in_sdk_prompt_and_persisted_answers(
+    service, monkeypatch, contaminated
+):
     path, chain = _started(service)
-    raw, clean = (
-        "\n\n".join(example[column] for example in DESK_REDACTION_CASES) for column in (0, 1)
-    )
-    with _deps(service).store.write() as db:
-        db.execute(
-            "UPDATE typed_results SET payload_json = json_set(payload_json, '$.body', ?) "
-            "WHERE chain_id = ? AND step_id = 'step-3'",
-            (raw, chain["id"]),
-        )
+    raw = f"Amounts: 417.25 and 137.46.\n{contaminated}"
+    _set_joint_parent_answers(service, chain, raw)
 
     sent = []
     original_send = sdk.ScriptedSession.send
@@ -679,16 +726,17 @@ def test_joint_scrubs_desk_layouts_in_sdk_prompt_and_persisted_answers(service, 
     monkeypatch.setattr(sdk.ScriptedSession, "send", send)
     mid = _continue(service, path, chain, body={"viewFirst": ORDERING})["messageId"]
     _poll(service, path, 14)
-    assert len(sent) == 1
-    assert json.dumps(clean) in sent[0]
-    assert not cc.contains_desk_text(sent[0])
+    [prompt] = sent
+    _assert_quarantined_parent_answers(json.loads(prompt.split("\n\n", maxsplit=1)[1]))
+    _assert_no_desk_text(prompt)
     [(kind, encoded)] = _rows(
         service, "SELECT kind, payload_json FROM typed_results WHERE message_id = ?", mid
     )
     assert kind == "comparison"
     payload = json.loads(encoded)
-    assert payload["parentResults"][0]["answer"] == clean
-    assert payload["answer"] == clean
+    _assert_quarantined_parent_answers(payload)
+    assert payload["answer"] == "[redacted]"
+    _assert_no_desk_text(json.dumps(payload, ensure_ascii=False))
 
 
 @pytest.mark.parametrize("corruption", ["omitted_pin", "omitted_members_and_pin"])
