@@ -37,8 +37,9 @@ interface TranscriptProps extends MessageListProps<TranscriptEntry> {
   provenanceByMessage?: Readonly<Record<string, readonly ProvenancePill[]>>;
   hasUncheckedProseByMessage?: Readonly<Record<string, boolean>>;
   needsReview?: ReadonlySet<number>;
-  sessionWithheld?: boolean;
+  withheldMessageIds?: ReadonlySet<number>;
   grillAnswers?: ReadonlyMap<number, GrillAnswerBinding>;
+  issuerNames?: Readonly<Record<string, string>>;
 }
 
 function MessageProvenance({
@@ -178,8 +179,9 @@ export function MessageList({
   provenanceByMessage,
   hasUncheckedProseByMessage,
   needsReview,
-  sessionWithheld,
+  withheldMessageIds,
   grillAnswers,
+  issuerNames,
 }: TranscriptProps) {
   const visible = messages.filter(
     (message) => isRefusedTurn(message) || message.kind !== "summary",
@@ -209,10 +211,10 @@ export function MessageList({
         const isAnalyst = message.role === "analyst";
         const isAssistant = message.role === "assistant";
         const withheld =
-          message.body === UNAVAILABLE &&
-          (sessionWithheld ||
-            message.typedResult?.available === false ||
-            message.typedResults?.some((result) => !result.available));
+          Boolean(message.withheld) ||
+          message.typedResult?.available === false ||
+          message.typedResults?.some((result) => !result.available) ||
+          withheldMessageIds?.has(message.id);
         const grill =
           !withheld &&
           isAssistant &&
@@ -262,7 +264,7 @@ export function MessageList({
                   </span>
                 )}
               </div>
-              {grill && <GrillStepDetails {...grill} />}
+              {grill && <GrillStepDetails {...grill} issuerNames={issuerNames} />}
               {tools && <ToolTimeline events={tools} evidenceBreakdowns={evidenceBreakdowns} />}
               {withheld ? (
                 <div className="grid gap-1">

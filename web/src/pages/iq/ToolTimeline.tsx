@@ -35,13 +35,61 @@ export type GrillAnswerBinding = {
   dimensions?: unknown;
 };
 
-export function GrillStepDetails({ stepNumber, topicLabel, dimensions }: GrillAnswerBinding) {
-  const checked = DIMENSION_LABELS.flatMap(([key, label]) => {
-    if (typeof dimensions !== "object" || dimensions === null || !Object.hasOwn(dimensions, key))
-      return [];
-    const value = (dimensions as Record<string, unknown>)[key];
+function isDimensionRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function checkedDimensions(dimensions: unknown) {
+  if (!isDimensionRecord(dimensions)) return [];
+  return DIMENSION_LABELS.flatMap(([key, label]) => {
+    const value = Object.hasOwn(dimensions, key) ? dimensions[key] : undefined;
     return typeof value === "string" && value.trim() ? [{ label, value }] : [];
   });
+}
+
+export function hasIssuerDimensions(dimensions: unknown): boolean {
+  return isDimensionRecord(dimensions) && Object.values(dimensions).some(isDimensionRecord);
+}
+
+function CheckedEvidence({
+  values,
+  issuer,
+}: {
+  values: ReturnType<typeof checkedDimensions>;
+  issuer?: string;
+}) {
+  return (
+    <div className="grid gap-1">
+      {issuer && <p className="wrap-anywhere font-medium">{issuer}</p>}
+      <dl
+        aria-label={issuer ? `Checked evidence · ${issuer}` : "Checked evidence"}
+        className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1"
+      >
+        {values.map(({ label, value }) => (
+          <Fragment key={label}>
+            <dt className="text-text-small-strong">{label}</dt>
+            <dd className="wrap-anywhere">{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+export function GrillStepDetails({
+  stepNumber,
+  topicLabel,
+  dimensions,
+  issuerNames,
+}: GrillAnswerBinding & { issuerNames?: Readonly<Record<string, string>> }) {
+  const checked = checkedDimensions(dimensions);
+  const groups =
+    !checked.length && isDimensionRecord(dimensions)
+      ? Object.entries(dimensions).flatMap(([key, scope]) => {
+          const values = checkedDimensions(scope);
+          return values.length ? [{ key, values }] : [];
+        })
+      : [];
   return (
     <div className="grid gap-2 rounded-lg border border-border-subtle bg-surface-subtle p-2 text-caption">
       <div className="flex flex-wrap items-center gap-2">
@@ -52,19 +100,17 @@ export function GrillStepDetails({ stepNumber, topicLabel, dimensions }: GrillAn
           {[`Step ${String(stepNumber)}`, topicLabel].filter(Boolean).join(" · ")}
         </span>
       </div>
-      {checked.length > 0 && (
-        <dl
-          aria-label="Checked evidence"
-          className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1"
-        >
-          {checked.map(({ label, value }) => (
-            <Fragment key={label}>
-              <dt className="text-text-small-strong">{label}</dt>
-              <dd className="wrap-anywhere">{value}</dd>
-            </Fragment>
-          ))}
-        </dl>
-      )}
+      {checked.length > 0 && <CheckedEvidence values={checked} />}
+      {groups.map(({ key, values }, index) => (
+        <CheckedEvidence
+          key={key}
+          values={values}
+          issuer={
+            (issuerNames && Object.hasOwn(issuerNames, key) ? issuerNames[key] : undefined) ??
+            `Issuer ${String(index + 1)}`
+          }
+        />
+      ))}
     </div>
   );
 }

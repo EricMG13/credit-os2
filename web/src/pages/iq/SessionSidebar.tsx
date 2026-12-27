@@ -458,8 +458,9 @@ export function SessionSidebar(p: SessionSidebarProps) {
           <section key={day}>
             <h2 className="px-2 text-caption font-semibold text-text-small-strong">{day}</h2>
             <ul>
-              {items.map(({ id, title, label }) => {
-                const canRename = !withheldIds.has(id);
+              {items.map(({ id, title, label, withheld }) => {
+                const canRename =
+                  !withheld && !withheldIds.has(id) && !(id === session?.id && session.withheld);
                 return (
                   <li
                     key={id}

@@ -94,7 +94,7 @@ import { QueueTray } from "./QueueTray";
 import { PrivateCard } from "./PrivateCard";
 import { SessionSidebar, SessionTitle } from "./SessionSidebar";
 import { CopyTextButton } from "./StructuredBody";
-import type { GrillAnswerBinding } from "./ToolTimeline";
+import { hasIssuerDimensions, type GrillAnswerBinding } from "./ToolTimeline";
 import type {
   CompareResult,
   InspectorTab,
@@ -172,9 +172,14 @@ type PendingPrivate = UnsentTurn & {
   search: SearchOptions;
   warn?: { matchedCount: number; scanIncomplete: boolean };
 };
-type InspectorChoice = { basis: InspectorTab | null; tab: InspectorTab | null; focus?: boolean };
+type InspectorChoice = {
+  basis: InspectorTab | null;
+  tab: InspectorTab | null;
+  attention?: string | object | null;
+  focus?: boolean;
+};
 type PickedTopic = MenuTopic & { memberKeys?: readonly string[] };
-type ReadinessTopic = Omit<PickedTopic, "name">;
+type ReadinessTopic = Omit<PickedTopic, "name"> & { name?: string };
 const READINESS_DIMENSION_KEYS = [
   "termsVersion",
   "instrument",
@@ -327,10 +332,10 @@ async function checkTopicEvidence(
     return null;
   const unique = [...new Map(members.map((member) => [member.key, member])).values()];
   const checked = await Promise.all(
-    unique.map(async ({ key, publicKey }) => {
+    unique.map(async ({ key, name, publicKey }) => {
       const issuerKey = privateSession ? key : (publicKey ?? key);
       const reply = await V2.checkEvidence(sessionId, { issuerKey, ...dimensions });
-      return { key, reply };
+      return { key, name, reply };
     }),
   );
   const receipts = Object.fromEntries(
@@ -338,7 +343,7 @@ async function checkTopicEvidence(
       reply.readinessReceiptId ? [[key, reply.readinessReceiptId]] : [],
     ),
   );
-  const { key: issuerKey, reply } = checked.reduce((worst, next) =>
+  const { name: issuerName, reply } = checked.reduce((worst, next) =>
     READINESS_ORDER.indexOf(next.reply.outcome) > READINESS_ORDER.indexOf(worst.reply.outcome)
       ? next
       : worst,
@@ -347,7 +352,7 @@ async function checkTopicEvidence(
     sessionId,
     topicsKey: selectionKey(topics.map(({ key }) => key)),
     dimensions,
-    issuerKey,
+    issuerName,
     reply,
     receipts:
       unique.length === 1 && !topics.some(({ key }) => isAggregateTopic(key))
@@ -734,8 +739,9 @@ export function IqChat({
   const researchSearch = useRef<HTMLInputElement>(null);
   const returnNavigationFocus = useRef(false);
   const inspectorFrame = useRef<HTMLDivElement>(null);
+  const drawerWasVisible = useRef(false);
+  const drawerReturnFocus = useRef<HTMLElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
-  const scrolledSession = useRef<string | null>(null);
   const prefersReduced = useReducedMotionConfig();
   const [attachment, setAttachment] = useState<File | true | null>(null);
   const ensured = useRef<Promise<CreatedSession> | null>(null);
@@ -796,53 +802,6 @@ export function IqChat({
   }
   const [splitEnabled, setSplitEnabled] = useState(false);
   const split = !workspace && wideCanvas && splitEnabled && noteMode === "note";
-  const sidebarOpen =
-    (sidebar ?? (workspace ? wideCanvas : wideRail && !split)) &&
-    (!workspace || wideCanvas || !inspector?.tab || lastPane === "nav");
-  const compactNav = Boolean(workspace && wideRail && !sidebarOpen);
-  const workVisible = !!workspace && !!inspector?.tab && (wideCanvas || !sidebarOpen);
-  const searchResearch = useCallback(() => {
-    setLastPane("nav");
-    if (sidebarOpen) researchSearch.current?.focus();
-    else setSidebar(true);
-  }, [sidebarOpen]);
-  useLayoutEffect(() => {
-    if (workspace && sidebarOpen && sidebar === true) researchSearch.current?.focus();
-  }, [sidebarOpen, sidebar, workspace]);
-  useLayoutEffect(() => {
-    if (!sidebarOpen && returnNavigationFocus.current) {
-      if (workVisible && !wideRail) inspectorFrame.current?.querySelector("h2")?.focus();
-      else if (compactNav) navigationRail.current?.querySelector("button")?.focus();
-      else navigationTrigger.current?.focus();
-    }
-    returnNavigationFocus.current = false;
-  }, [sidebarOpen, sidebar, wideRail, workVisible, compactNav]);
-  useEffect(() => {
-    if (!workspace || noteMode !== "ask") return;
-    function shortcut(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.altKey) return;
-      const slash = event.key === "/" && !event.ctrlKey && !event.metaKey;
-      const command = event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey);
-      if (
-        slash &&
-        event.target instanceof Element &&
-        event.target.closest('input,textarea,select,[contenteditable],[role="dialog"]')
-      )
-        return;
-      if (
-        (!slash && !command) ||
-        document.querySelector('[role="dialog"]:not([hidden]), dialog[open]')
-      )
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-      searchResearch();
-    }
-    document.addEventListener("keydown", shortcut);
-    return () => {
-      document.removeEventListener("keydown", shortcut);
-    };
-  }, [workspace, noteMode, searchResearch]);
   const [cachedSession, setSession] = useState<SessionReply | null>(null);
   const [results, setResults] = useState(() => new Map<string, TypedResultState>());
   const resultsRef = useRef(results);
@@ -855,11 +814,20 @@ export function IqChat({
   const withheldSessionIds = new Set<string>();
   for (const [id, r] of results)
     if (r.withheldSessionIds.size || r.withheldIds.size) withheldSessionIds.add(id);
-  const sessionWithheld = !!cachedSession && withheldSessionIds.has(cachedSession.id);
+  const sessionWithheld =
+    !!cachedSession &&
+    (Boolean(cachedSession.withheld) || withheldSessionIds.has(cachedSession.id));
   const session = useMemo(
     () => cachedSession && redactCachedSession(cachedSession, sessionResults),
     [cachedSession, sessionResults],
   );
+  const withheldMessageIds = useMemo(() => {
+    if (!cachedSession) return EMPTY_RESULTS.withheldMessageIds;
+    const hidden = hiddenMessageIds(cachedSession, sessionResults, true);
+    for (const message of cachedSession.messages)
+      if (!isRefusedTurn(message) && message.withheld) hidden.add(message.id);
+    return hidden;
+  }, [cachedSession, sessionResults]);
   const [cosChoice, setCosChoice] = useState<boolean>();
   const [historyChoice, setHistoryChoice] = useState(false);
   const [keepHistory, setKeepHistory] = useState(false);
@@ -1072,10 +1040,86 @@ export function IqChat({
       )
         stepPrompts.current.delete(key);
   }, [activeId, entitlementEpoch, workflowReady]);
+  const summarising =
+    summarisingState ||
+    (session?.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary") ?? false);
+  const locked = continuing || summarising || Boolean(pendingPrivate || wf.priv || wf.warning);
+  const ready =
+    pickedSkills.length && pickedTopics.length && !locked
+      ? { mode: wf.mode, skills: pickedSkills }
+      : null;
+  const warning = pendingPrivate?.warn ?? wf.warning;
+  // A compact drawer blocks the composer. Open it automatically for feedback shown only there.
+  const attention = wideRail ? null : (wf.err ?? (workspace ? wf.warning : warning));
+  const needsAttention = !!attention && inspector?.attention !== attention;
+  const autoTab: InspectorTab | null =
+    ready || wf.err || warning || (session && activity === session.id)
+      ? "activity"
+      : session?.files.length || session?.adminReads.length
+        ? "context"
+        : null;
+  const chosenTab = inspector && (workspace || !wideRail || inspector.basis === autoTab);
+  const tab = needsAttention
+    ? "activity"
+    : chosenTab
+      ? inspector.tab
+      : wideRail && !workspace
+        ? autoTab
+        : null;
+  const sidebarOpen =
+    (sidebar ?? (workspace ? wideCanvas : wideRail && !split)) &&
+    (!workspace || wideCanvas || (!needsAttention && (!tab || lastPane === "nav")));
+  const compactNav = Boolean(workspace && wideRail && !sidebarOpen);
+  const workVisible = !!workspace && tab !== null && (wideCanvas || !sidebarOpen);
+  const inspectorOpen = workspace ? workVisible : tab !== null;
+  const inspectorDrawerOpen = inspectorOpen && !wideRail;
+  const transcriptVisible = split || noteMode === "ask";
+  const searchResearch = useCallback(() => {
+    setLastPane("nav");
+    if (sidebarOpen) researchSearch.current?.focus();
+    else setSidebar(true);
+  }, [sidebarOpen]);
+  useLayoutEffect(() => {
+    if (workspace && sidebarOpen && sidebar === true) researchSearch.current?.focus();
+  }, [sidebarOpen, sidebar, workspace]);
+  useLayoutEffect(() => {
+    if (!sidebarOpen && returnNavigationFocus.current) {
+      if (workVisible && !wideRail) inspectorFrame.current?.querySelector("h2")?.focus();
+      else if (compactNav) navigationRail.current?.querySelector("button")?.focus();
+      else navigationTrigger.current?.focus();
+    }
+    returnNavigationFocus.current = false;
+  }, [sidebarOpen, sidebar, wideRail, workVisible, compactNav]);
+  useEffect(() => {
+    if (!workspace || noteMode !== "ask") return;
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey) return;
+      const slash = event.key === "/" && !event.ctrlKey && !event.metaKey;
+      const command = event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey);
+      if (
+        slash &&
+        event.target instanceof Element &&
+        event.target.closest('input,textarea,select,[contenteditable],[role="dialog"]')
+      )
+        return;
+      if (
+        (!slash && !command) ||
+        document.querySelector('[role="dialog"]:not([hidden]), dialog[open]')
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      searchResearch();
+    }
+    document.addEventListener("keydown", shortcut);
+    return () => {
+      document.removeEventListener("keydown", shortcut);
+    };
+  }, [workspace, noteMode, searchResearch]);
   const noteId = selectedNoteId ?? queryNoteId ?? session?.ideaId ?? null;
   const requestedNoteId =
     !readOnly &&
-    (noteWritesEnabled || visitedModes.has("note") || (workVisible && inspector.tab === "context"))
+    (noteWritesEnabled || visitedModes.has("note") || (workVisible && tab === "context"))
       ? noteId
       : null;
   const noteResource = useResource(
@@ -1175,7 +1219,7 @@ export function IqChat({
     [notes, readOnly],
   );
   useLayoutEffect(() => {
-    if (!inspector?.focus) return;
+    if (!wideRail || !inspector?.focus) return;
     if (inspector.tab === null) {
       const trigger = workspace ? workTrigger.current : inspectorTrigger.current;
       if (trigger?.isConnected && !trigger.closest("[hidden], [inert]")) trigger.focus();
@@ -1185,7 +1229,40 @@ export function IqChat({
         ?.querySelector<HTMLElement>(workspace ? "h2" : '[role="tab"][aria-selected="true"]')
         ?.focus();
     }
-  }, [inspector, workspace]);
+  }, [inspector, wideRail, workspace]);
+  useLayoutEffect(() => {
+    const visible = inspectorDrawerOpen && transcriptVisible;
+    if (visible === drawerWasVisible.current) return;
+    drawerWasVisible.current = visible;
+    const frame = inspectorFrame.current;
+    if (visible) {
+      const active = activeTrigger();
+      const trigger = needsAttention ? active : (workTrigger.current ?? active);
+      drawerReturnFocus.current = frame?.contains(trigger ?? null) ? null : (trigger ?? null);
+      frame?.querySelector<HTMLElement>(workspace ? "h2" : "button")?.focus();
+    } else {
+      const trigger = drawerReturnFocus.current;
+      drawerReturnFocus.current = null;
+      if (!transcriptVisible || inspectorOpen) return;
+      if (
+        trigger?.isConnected &&
+        !trigger.matches(':disabled, [aria-disabled="true"]') &&
+        !trigger.closest("[hidden], [inert]")
+      )
+        trigger.focus();
+      else {
+        const navigation = sidebarOpen ? researchSearch.current : null;
+        (navigation ?? inspectorTrigger.current ?? navigationTrigger.current)?.focus();
+      }
+    }
+  }, [
+    inspectorDrawerOpen,
+    inspectorOpen,
+    needsAttention,
+    sidebarOpen,
+    transcriptVisible,
+    workspace,
+  ]);
 
   const savedTools = session?.toolEvents;
   const visibleLiveTools = sessionWithheld ? null : liveTools;
@@ -1197,6 +1274,7 @@ export function IqChat({
       [...(savedTools ?? []), ...(visibleLiveTools ?? [])].map((event) => [event.id, event]),
     );
     for (const event of events.values()) {
+      if (withheldMessageIds.has(event.messageId)) continue;
       const group = toolEventsByMessageId.get(event.messageId);
       if (group) group.push(event);
       else toolEventsByMessageId.set(event.messageId, [event]);
@@ -1210,7 +1288,7 @@ export function IqChat({
       evidenceBreakdowns: Object.fromEntries(breakdowns),
       latestComparison,
     };
-  }, [savedTools, visibleLiveTools]);
+  }, [savedTools, visibleLiveTools, withheldMessageIds]);
   const comparison = latestComparison?.comparison;
   const skillsKey = selectionKey(pickedSkills.map((s) => s.id));
   const activePlan =
@@ -1251,9 +1329,6 @@ export function IqChat({
   const hasOpeningMessage =
     session?.messages.some((msg) => !isRefusedTurn(msg) && msg.kind === "opening") ?? false;
   const effectiveOpening: OpeningKind | null = hasOpeningMessage ? "summary" : openingNotice;
-  const summarising =
-    summarisingState ||
-    (session?.messages.some((msg) => isDraftTurn(msg) && msg.kind === "summary") ?? false);
   const running =
     sending ||
     (session?.messages.some((msg) => isDraftTurn(msg) && msg.kind !== "summary") ?? false);
@@ -1296,7 +1371,7 @@ export function IqChat({
     () =>
       (session?.messages ?? []).map((message) => {
         if (isRefusedTurn(message)) return message;
-        if (sessionWithheld && message.body === UNAVAILABLE) return message;
+        if (withheldMessageIds.has(message.id)) return message;
         const extra = deltas
           .filter((d) => d.messageId === message.id && d.seq > (session?.lastSeq ?? 0))
           .slice()
@@ -1306,7 +1381,7 @@ export function IqChat({
         const body = message.typedResult ? message.body : normalizeLegacyMessage(message).body;
         return extra ? { ...message, body: body + extra } : message;
       }),
-    [session, deltas, sessionWithheld],
+    [session, deltas, withheldMessageIds],
   );
   const needsReviewMessages = new Set<number>();
   const grillChains = new Map(
@@ -1314,7 +1389,11 @@ export function IqChat({
   );
   const grillAnswers = new Map<number, GrillAnswerBinding>();
   const pendingReview = Object.values(sessionResults.byId).flatMap((result) => {
-    if (!result.available) return [];
+    if (
+      !result.available ||
+      (result.messageId !== null && withheldMessageIds.has(result.messageId))
+    )
+      return [];
     if (result.kind === "step_output" && result.messageId !== null && result.chainId) {
       const step = grillChains
         .get(result.chainId)
@@ -1346,7 +1425,26 @@ export function IqChat({
   );
   const messageCount = renderedMessages.length;
   const transcriptSessionId = session?.id ?? null;
-  const transcriptVisible = split || noteMode === "ask";
+  const grillCatalogScope = [...grillAnswers.values()].some(({ dimensions }) =>
+    hasIssuerDimensions(dimensions),
+  )
+    ? `${transcriptSessionId ?? ""}:${String(entitlementEpoch)}`
+    : null;
+  const { value: grillCatalog } = useResource(
+    useCallback(
+      (signal: AbortSignal) =>
+        grillCatalogScope ? V2.listTopics("", signal) : Promise.resolve(undefined),
+      [grillCatalogScope],
+    ),
+  );
+  const issuerNames = useMemo(() => {
+    const issuers = grillCatalog?.issuers;
+    if (!issuers) return undefined;
+    const names = new Map(issuers.map(({ key, name }) => [key, name]));
+    for (const { publicKey, name } of issuers)
+      if (publicKey && !names.has(publicKey)) names.set(publicKey, name);
+    return Object.fromEntries(names);
+  }, [grillCatalog]);
   const { provenanceByMessage, hasUncheckedProseByMessage } = useMemo(() => {
     const provenance = new Map<string, readonly ProvenancePill[]>();
     const unchecked = new Map<string, boolean>();
@@ -1360,25 +1458,34 @@ export function IqChat({
       hasUncheckedProseByMessage: Object.fromEntries(unchecked),
     };
   }, [renderedMessages]);
+  const scrollTarget = useMemo(
+    () => ({
+      transcriptSessionId,
+      messageCount,
+      notice,
+      pendingPrivate,
+      privateAction: wf.priv,
+      canContinue,
+    }),
+    [transcriptSessionId, messageCount, notice, pendingPrivate, wf.priv, canContinue],
+  );
+  const lastScroll = useRef<typeof scrollTarget | null>(null);
   useLayoutEffect(() => {
     const el = transcriptRef.current;
-    const hasContent = messageCount || notice || pendingPrivate || wf.priv || canContinue;
-    if (!el || !hasContent || !transcriptVisible) return;
-    const firstScroll = scrolledSession.current !== transcriptSessionId;
-    scrolledSession.current = transcriptSessionId;
+    const hasContent =
+      scrollTarget.messageCount ||
+      scrollTarget.notice ||
+      scrollTarget.pendingPrivate ||
+      scrollTarget.privateAction ||
+      scrollTarget.canContinue;
+    if (!el || !hasContent || !transcriptVisible || lastScroll.current === scrollTarget) return;
+    const firstScroll =
+      lastScroll.current?.transcriptSessionId !== scrollTarget.transcriptSessionId;
+    lastScroll.current = scrollTarget;
     if (firstScroll || prefersReduced || typeof el.scrollTo !== "function")
       el.scrollTop = el.scrollHeight;
     else el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [
-    transcriptSessionId,
-    transcriptVisible,
-    messageCount,
-    notice,
-    pendingPrivate,
-    wf.priv,
-    canContinue,
-    prefersReduced,
-  ]);
+  }, [scrollTarget, transcriptVisible, prefersReduced]);
 
   const handleDelta = useCallback((seq: number, messageId: number, body: string) => {
     setDeltas((prev) =>
@@ -2609,32 +2716,14 @@ export function IqChat({
   if (adminReadNeeded && sessionId) {
     return <AdminRead key={sessionId} sessionId={sessionId} readOnly={readOnly} />;
   }
-  const locked = continuing || summarising || Boolean(pendingPrivate || wf.priv || wf.warning);
-  const ready =
-    pickedSkills.length && pickedTopics.length && !locked
-      ? { mode: wf.mode, skills: pickedSkills }
-      : null;
-  const warning = pendingPrivate?.warn ?? wf.warning;
-  const autoTab =
-    ready || wf.err || warning || activity === session?.id
-      ? "activity"
-      : session?.files.length || session?.adminReads.length
-        ? "context"
-        : null;
-  const tab = workspace
-    ? (inspector?.tab ?? null)
-    : inspector && inspector.basis === autoTab
-      ? inspector.tab
-      : autoTab;
-  const inspectorOpen = workspace ? workVisible : tab !== null;
-  const inspectorDrawerOpen = inspectorOpen && !wideRail;
   function selectInspector(tab: InspectorTab | null = null, trigger?: HTMLElement) {
-    if (trigger) workTrigger.current = trigger;
+    if (trigger || (tab !== null && !inspectorOpen)) workTrigger.current = trigger ?? null;
     if (tab !== null) setLastPane("work");
     setInspector({
       basis: autoTab,
       tab,
-      focus: workspace ? Boolean(trigger || tab === null || workVisible) : tab === null,
+      attention,
+      focus: Boolean(trigger || tab === null || tab === "sources" || workVisible),
     });
   }
   function selectMode(mode: Key) {
@@ -2673,9 +2762,7 @@ export function IqChat({
   }
   function focusSources() {
     if (noteMode !== "ask" && !split) selectMode("ask");
-    if (workspace) {
-      selectInspector("sources", activeTrigger());
-    } else setInspector({ basis: autoTab, tab: "sources", focus: true });
+    selectInspector("sources", activeTrigger());
   }
   const canPromote = !readOnly && noteId !== null;
   function promoteToNote(text: string) {
@@ -2756,16 +2843,12 @@ export function IqChat({
         }
         aria-controls={chats ? sidebarId : inspectorId}
         aria-expanded={chats ? sidebarOpen : tab !== null}
-        onClick={() => {
+        onClick={(event) => {
           if (chats) {
             setLastPane("nav");
             setSidebar(!sidebarOpen);
           } else
-            setInspector({
-              basis: autoTab,
-              tab: tab === null ? (autoTab ?? "activity") : null,
-              focus: !wideRail,
-            });
+            selectInspector(tab === null ? (autoTab ?? "activity") : null, event.currentTarget);
         }}
       >
         {workspace && chats ? (
@@ -2892,8 +2975,9 @@ export function IqChat({
           provenanceByMessage={provenanceByMessage}
           hasUncheckedProseByMessage={hasUncheckedProseByMessage}
           needsReview={needsReviewMessages}
-          sessionWithheld={sessionWithheld}
+          withheldMessageIds={withheldMessageIds}
           grillAnswers={grillAnswers}
+          issuerNames={issuerNames}
           capabilities={session.capabilities}
           onNavigate={navigate}
           onFork={forkFrom}
@@ -2945,9 +3029,7 @@ export function IqChat({
         deskActionsBlocked={deskActionsBlocked}
         evidence={wf.ev?.reply}
         evidenceScope={
-          wf.ev
-            ? { issuer: topicNames.get(wf.ev.issuerKey), period: wf.ev.dimensions.period }
-            : undefined
+          wf.ev ? { issuer: wf.ev.issuerName, period: wf.ev.dimensions.period } : undefined
         }
         plan={activePlan?.reply}
         chains={chains}
@@ -3021,6 +3103,7 @@ export function IqChat({
   const composerDisabled = locked || sending;
   const attachBlocked = (!session && wf.busy) || sessionPending;
   const queue = session?.queued;
+  const queueInTasks = workspace && workVisible && tab === "activity";
   const resumeBlocked = deskActionsBlocked && queue?.paused;
   const queuePausedNotice = resumeBlocked && (
     <div className="flex flex-wrap items-center gap-2">
@@ -3217,13 +3300,15 @@ export function IqChat({
               )}
               {!retainedScope &&
                 !cosEnabled &&
+                !historyChoice &&
+                !hasDeskHistory &&
                 cleanChatId !== null &&
                 cleanChatId === activeId && (
                   <p role="status" className={HISTORY_PILL}>
                     Clean chat — prior history excluded
                   </p>
                 )}
-              {!workspace && queuePausedNotice}
+              {!queueInTasks && queuePausedNotice}
               {!cosEnabled && historyChoice && (
                 <div className="grid gap-2 rounded-lg bg-surface-subtle p-2 text-small">
                   <p role="status">{CLEAN_MODE_CHOICE}</p>
@@ -3305,7 +3390,7 @@ export function IqChat({
           }}
           attachment={attachment ? attachProps : undefined}
           onQueue={canQueue && !sendBlocked && !selectionPending ? queueMessage : undefined}
-          queueTray={workspace && workVisible && tab === "activity" ? undefined : queueProps}
+          queueTray={queueInTasks ? undefined : queueProps}
         />
         <CommandMenus
           key={entitlementEpoch}
@@ -3508,7 +3593,15 @@ export function IqChat({
           preview={Boolean(workspace)}
           tab={tab}
           setTab={selectInspector}
-          session={session?.adminReads.length ? { ...session, adminReads: [] } : session}
+          session={
+            session && (session.adminReads.length || withheldMessageIds.size)
+              ? {
+                  ...session,
+                  adminReads: [],
+                  messages: session.messages.filter(({ id }) => !withheldMessageIds.has(id)),
+                }
+              : session
+          }
           onActivity={setActivity}
           workflow={
             <>
@@ -3556,7 +3649,7 @@ export function IqChat({
           }
           onNavigate={navigate}
           onClose={selectInspector}
-          returnFocusRef={inspectorTrigger}
+          returnFocusRef={wideRail ? inspectorTrigger : undefined}
         />
       </div>
       {session && (

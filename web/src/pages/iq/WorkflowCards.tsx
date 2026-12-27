@@ -68,8 +68,11 @@ const GAP_FIELDS = new Map([
   ["scope", "Scope"],
 ]);
 const GAP_REASONS = new Map([
+  ["not_recorded", "is not recorded in this run."],
   ["not_recorded_in_run", "is not recorded in this run."],
   ["mismatch", "does not match this run."],
+  ["event_after_run", "occurred after this run."],
+  ["unreadable_date", "date could not be read."],
   ["missing", "is missing from this run."],
   ["stale", "is out of date for this run."],
 ]);
@@ -77,7 +80,7 @@ const humanize = (value: string) => cap(value.replaceAll("_", " "));
 
 function gapSentence({ field, reason }: V2.EvidenceReply["gaps"][number]): string {
   const subject = GAP_FIELDS.get(field) ?? humanize(field);
-  const predicate = GAP_REASONS.get(reason);
+  const predicate = GAP_REASONS.get(reason.endsWith("_mismatch") ? "mismatch" : reason);
   return predicate
     ? `${subject} ${predicate}`
     : `${subject} — ${humanize(reason).replace(/[.!?]$/u, "")}.`;

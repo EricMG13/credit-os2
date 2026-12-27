@@ -45,6 +45,7 @@ export type SessionSummary = {
   preview?: string | null;
   updatedAt?: string;
   messageCount?: number;
+  withheld?: boolean;
 };
 export type QueuedItemReply = {
   id: number;
@@ -91,6 +92,7 @@ export type SessionReply<Entry extends TranscriptEntry = MessageReply> = {
   webLocked?: boolean;
   webLockReason?: string | null;
   staleness?: Staleness | null;
+  withheld?: boolean;
 };
 export type RefusedTurnReceipt = TerminalRefusalPoll;
 export type TranscriptEntry = MessageReply | RefusedTurnReceipt;
@@ -119,6 +121,7 @@ export type MessageReply = {
   provenance?: readonly ProvenancePill[];
   hasUncheckedProse?: boolean;
   retainedHistoryScope?: boolean;
+  withheld?: boolean;
   typedResult?: TypedResultEnvelope;
   typedResults?: TypedResultEnvelope[];
 };
