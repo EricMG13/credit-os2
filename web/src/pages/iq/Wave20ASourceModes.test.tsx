@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { SessionReply } from "./api";
 import { IqChat } from "./IqChat";
@@ -107,6 +107,7 @@ it.each([false, true])(
 );
 
 const unavailable = "Web search is not enabled in this workbench.";
+const incompleteScan = "The private scans are incomplete.";
 it.each([
   ["web_search_unavailable", "web_search_disabled", true, true, unavailable],
   ["web_search_unavailable", "web_search_disabled", false, false, unavailable],
@@ -124,6 +125,7 @@ it.each([
     false,
     "Web search is locked because an attachment scan is incomplete.",
   ],
+  ["web_search_locked", "file_scan_incomplete", true, false, incompleteScan],
   ["web_search_locked", "private_session", true, true, "Web search is locked in private chats"],
 ] as const)(
   "EX-20A-FE-02 shows %s / %s (Credit OS %s)",
@@ -131,13 +133,16 @@ it.each([
     open({}, (path) => {
       if (path !== `${base}/messages`) return;
       return sends().length === 1
-        ? H.jsonReply({ error, reason, allowInternalOnly }, 409)
+        ? H.jsonReply(
+            { error, reason, allowInternalOnly, ...(message === incompleteScan && { message }) },
+            409,
+          )
         : accepted();
     });
     await click("Web search");
     if (!cos) await click("Credit OS");
     H.sendChatPrompt(prompt);
-    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
     expect(await question()).toHaveValue(prompt);
     expect(sends()).toEqual([
       { rev: 1, text: prompt, webEnabled: true, ...(cos ? {} : { cosEnabled: false }) },
@@ -169,7 +174,8 @@ it("EX-20A-FE-03a picks the named issuer and preserves the exact draft until Sen
   expect(sends()[1]).toEqual({ rev: 1, text: prompt, topicIds: [issuers[0]?.issuerKey] });
 });
 
-it.each(["terms gap", "single issuer", "two issuers"])(
+const termsGap = "Requested terms version: DOC-X1. Run terms version: DOC-P1.";
+it.each(["terms gap", "single issuer", "two issuers", "readiness_stale", "readiness_required"])(
   "EX-20A-FE-03b binds readiness through plan, start and rerun (%s)",
   async (scenario) => {
     const selected = issuers.slice(0, scenario === "two issuers" ? 2 : 1);
@@ -241,9 +247,12 @@ it.each(["terms gap", "single issuer", "two issuers"])(
       }
       if (path === `${base}/chains/plan`)
         return scenario === "terms gap"
-          ? H.jsonReply({ error: "readiness_terms_gap" }, 409)
+          ? H.jsonReply({ error: "readiness_terms_gap", message: termsGap }, 409)
           : H.jsonReply(plan);
-      if (path === `${base}/chains` && init?.method === "POST") return H.jsonReply(chain, 201);
+      if (path === `${base}/chains` && init?.method === "POST")
+        return scenario.startsWith("readiness_")
+          ? H.jsonReply({ error: scenario }, 409)
+          : H.jsonReply(chain, 201);
     });
     async function pick(trigger: string, name: string) {
       fireEvent.change(await question(), { target: { value: trigger } });
@@ -269,16 +278,327 @@ it.each(["terms gap", "single issuer", "two issuers"])(
     await click("Plan workflow");
     expect(posts(`${base}/chains/plan`)).toEqual([request]);
     if (scenario === "terms gap") {
-      expect(await screen.findByRole("alert")).toHaveTextContent(
-        "The requested terms version could not be verified.",
-      );
+      expect((await screen.findByRole("alert")).textContent).toBe(termsGap);
       expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
       expect(posts(`${base}/chains`)).toEqual([]);
     } else {
       await click("Start");
       expect(posts(`${base}/chains`)).toEqual([request]);
-      await click("Re-run");
-      expect(posts(`${base}/chains/plan`)).toEqual([request, request]);
+      if (scenario.startsWith("readiness_")) {
+        expect(await screen.findByRole("alert")).toHaveTextContent(
+          scenario === "readiness_stale"
+            ? "The underlying run changed."
+            : "Check evidence for each selected issuer",
+        );
+      } else {
+        await click("Re-run");
+        expect(posts(`${base}/chains/plan`)).toEqual([request, request]);
+      }
     }
   },
 );
+
+const check = `${base}/evidence-check`;
+const planPath = `${base}/chains/plan`;
+const chainsPath = `${base}/chains`;
+const continuePath = `${chainsPath}/chain/continue`;
+const covenant = {
+  id: "covenants",
+  name: "Covenants",
+  stage: 3,
+  blurb: "Review terms",
+  mode: "read",
+  topicScope: "many",
+  requiresEvidenceCheck: true,
+  viewFirstPoints: [],
+  available: true,
+};
+const step = {
+  idx: 0,
+  topicKey: "id:a",
+  skillId: "covenants",
+  dependsOn: [],
+  stepHoldPercent: null,
+};
+const plan = {
+  planKey: "plan",
+  mode: "auto",
+  steps: [step],
+  evidenceOutcome: "use_run",
+  fitsBudget: true,
+};
+const drifted = {
+  ...plan,
+  id: "chain",
+  sessionId: H.TEST_SID,
+  rev: 1,
+  state: "needs_you",
+  steps: [{ ...step, state: "needs_you" }],
+  thesisDrift: { pinnedN: 1, latestN: 2, stale: true },
+};
+const topic = (key: string, name: string) => ({ key, name, hasRun: true });
+const alias = { ...topic("id:secret42", "Shared Public"), publicKey: "name:Shared Public" };
+const group = { status: "ready", items: [] };
+const watchlist = { key: "watchlist:wl-1", name: "Desk watchlist", memberKeys: ["id:a", "id:b"] };
+const listed = {
+  issuers: [topic("id:a", "Alder Foods"), topic("id:b", "Alder Packaging"), alias],
+  watchlists: [watchlist],
+  sectors: group,
+  industries: group,
+  markets: { available: false, items: [] },
+};
+const catalog = (path: string) => {
+  if (path.startsWith("/connected/iq/topics")) return H.jsonReply(listed);
+  if (path.startsWith("/connected/iq/skills")) return H.jsonReply({ skills: [covenant] });
+};
+async function pickOption(trigger: string, name: string) {
+  fireEvent.change(await question(), { target: { value: trigger } });
+  fireEvent.click(await screen.findByRole("option", { name: new RegExp(name) }));
+}
+async function terms(value: string) {
+  fireEvent.change(await screen.findByRole("textbox", { name: "Terms version" }), {
+    target: { value },
+  });
+}
+function evidence(init?: RequestInit, outcome = "use_run") {
+  const query = H.parseRequestBody(init) as { issuerKey: string; termsVersion?: string };
+  return H.jsonReply({
+    outcome,
+    label: outcome,
+    gaps: [],
+    offers: [outcome],
+    query,
+    runFolder: outcome === "use_run" ? "P1" : null,
+    readinessReceiptId: `receipt-${query.issuerKey}-${query.termsVersion ?? ""}`,
+  });
+}
+
+it.each([false, true])(
+  "blocks desk workflow requests with Credit OS off (history choice %s)",
+  async (pending) => {
+    open({ messages: pending ? [deskHistory] : [] }, (path, init) => {
+      if (path === chainsPath && init?.method !== "POST") return H.jsonReply({ chains: [drifted] });
+      if (path === planPath) return H.jsonReply(plan);
+      if (path === continuePath)
+        return H.jsonReply(
+          { error: "view_first_required", missingPoints: ["direction"], chain: drifted },
+          409,
+        );
+      return catalog(path);
+    });
+    await pickOption("/", "Covenants");
+    await pickOption("@", "Alder Foods");
+    await click("Plan workflow");
+    await click("Continue");
+    const save = await screen.findByRole("button", { name: "Save view-first" });
+    await click("Credit OS");
+    expect(Boolean(screen.queryByRole("button", { name: "Start clean" }))).toBe(pending);
+    for (const name of [
+      "Continue",
+      "Start",
+      "Check evidence",
+      "Plan workflow",
+      "Re-run",
+      "Save view-first",
+    ]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+    }
+    const form = save.closest("form");
+    if (!form) throw new Error("Expected a view-first form");
+    fireEvent.submit(form);
+    expect(posts(continuePath)).toHaveLength(1);
+    expect(posts(planPath)).toHaveLength(1);
+    for (const path of [chainsPath, check, `${base}/view-first`, `${base}/queue`])
+      expect(posts(path)).toEqual([]);
+  },
+);
+
+const notePath = "/connected/iq/notes/17";
+const draftNote = {
+  id: 17,
+  rev: 1,
+  status: "draft",
+  title: "Alder review",
+  text: "Saved",
+  mnpi_label: "public",
+};
+const selectTab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
+
+it("keeps unsaved bound note text when Start clean is requested from Ask", async () => {
+  open({ ideaId: 17, messages: [deskHistory] }, (path) => {
+    if (path === notePath) return H.jsonReply(draftNote);
+    if (path === sessions) return H.jsonReply({ id: cleanId, rev: 1, label: "public" }, 201);
+  });
+  await question();
+  selectTab("Note");
+  const draft = await screen.findByRole("textbox", { name: "Note text" });
+  fireEvent.change(draft, { target: { value: "Unsaved edits" } });
+  selectTab("Ask");
+  await click("Credit OS");
+  await click("Start clean");
+  expect(posts(sessions)).toEqual([]);
+  expect(screen.getByRole("alert")).toHaveTextContent(/save or discard.*note edits/i);
+  selectTab("Note");
+  expect(draft).toBeVisible();
+  expect(draft).toHaveValue("Unsaved edits");
+});
+
+it("preserves the direct Note tab and draft when the first send drops the query string", async () => {
+  vi.stubGlobal("matchMedia", undefined);
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === notePath) return H.jsonReply(draftNote);
+    if (path === sessions) return H.jsonReply(H.makeSession(), 201);
+    if (path === `${base}/messages`) return accepted();
+    return H.pendingResponse();
+  });
+  const navigate = vi.fn();
+  const { rerender } = render(<IqChat search="?note=17" navigate={navigate} />);
+  const draft = await screen.findByRole("textbox", { name: "Note text" });
+  fireEvent.change(draft, { target: { value: "Unsaved edits" } });
+  await click("Show Ask beside note");
+  fireEvent.change(await question(), { target: { value: prompt } });
+  await click("Send");
+  await waitFor(() => {
+    expect(navigate).toHaveBeenCalledWith(`/iq/s/${H.TEST_SID}`);
+  });
+  rerender(<IqChat search="" sessionId={H.TEST_SID} navigate={navigate} />);
+  expect(screen.getByRole("tab", { name: "Note", selected: true })).toBeVisible();
+  expect(draft).toBeVisible();
+  expect(draft).toHaveValue("Unsaved edits");
+});
+
+it.each([false, true])(
+  "checks each entitled issuer once and forwards its receipt (aggregate %s)",
+  async (aggregate) => {
+    open({}, (path, init) => {
+      if (path === check) {
+        const { issuerKey } = H.parseRequestBody(init) as { issuerKey: string };
+        return evidence(
+          init,
+          issuerKey === alias.publicKey || issuerKey === "id:a"
+            ? "use_run"
+            : aggregate
+              ? "use_files"
+              : "draft_run",
+        );
+      }
+      if (path === planPath) return H.jsonReply(plan);
+      if (path === chainsPath && init?.method === "POST") return H.jsonReply(drifted, 201);
+      return catalog(path);
+    });
+    await pickOption("/", "Covenants");
+    await pickOption("@", aggregate ? watchlist.name : alias.name);
+    if (aggregate) await pickOption("@", "Alder Foods");
+    await terms("DOC-P1");
+    await click("Check evidence");
+    expect(await screen.findByRole("region", { name: "Evidence check" })).toHaveTextContent(
+      aggregate ? "use_files" : "use_run",
+    );
+    expect(posts(check)).toEqual(
+      (aggregate ? ["id:a", "id:b"] : [alias.publicKey]).map((issuerKey) => ({
+        issuerKey,
+        termsVersion: "DOC-P1",
+      })),
+    );
+    const receipt = aggregate
+      ? { readinessReceiptIds: { "id:a": "receipt-id:a-DOC-P1", "id:b": "receipt-id:b-DOC-P1" } }
+      : { readinessReceiptId: "receipt-name:Shared Public-DOC-P1" };
+    await click("Plan workflow");
+    await click("Start");
+    const topics = aggregate ? [watchlist.key, "id:a"] : [alias.key];
+    for (const path of [planPath, chainsPath])
+      expect(posts(path)).toEqual([
+        { skills: ["covenants"], topics, termsVersion: "DOC-P1", mode: "auto", ...receipt },
+      ]);
+  },
+);
+
+it("checks evidence again before planning a reloaded covenant chain with the requested terms", async () => {
+  open({}, (path, init) => {
+    if (path === chainsPath) return H.jsonReply({ chains: [drifted] });
+    if (path === check) return evidence(init);
+    if (path === planPath) return H.jsonReply(plan);
+    return catalog(path);
+  });
+  await terms("DOC-P1");
+  await click("Re-run");
+  await screen.findByRole("region", { name: "Workflow plan" });
+  expect(posts(check)).toEqual([{ issuerKey: "id:a", termsVersion: "DOC-P1" }]);
+  expect(posts(planPath)).toEqual([
+    {
+      skills: ["covenants"],
+      topics: ["id:a"],
+      mode: "auto",
+      termsVersion: "DOC-P1",
+      readinessReceiptId: "receipt-id:a-DOC-P1",
+    },
+  ]);
+});
+
+it.each(["draft_run", "use_files"])(
+  "only offers verified file work and clears readiness after upload (%s)",
+  async (outcome) => {
+    open({}, (path, init) => {
+      if (path === check) return evidence(init, outcome);
+      if (path === planPath) return H.jsonReply({ ...plan, evidenceOutcome: outcome });
+      if (path === `${base}/files`) return H.jsonReply({ id: 1, rev: 2 }, 201);
+      return catalog(path);
+    });
+    await pickOption("/", "Covenants");
+    await pickOption("@", "Alder Foods");
+    await click("Check evidence");
+    const card = await screen.findByRole("region", { name: "Evidence check" });
+    expect(Boolean(within(card).queryByRole("button", { name: "Work from files (no run)" }))).toBe(
+      outcome === "use_files",
+    );
+    await click("Plan workflow");
+    await screen.findByRole("region", { name: "Workflow plan" });
+    await click("Attach file");
+    fireEvent.change(screen.getByLabelText("Attach file"), {
+      target: { files: [new File(["Note"], "note.txt")] },
+    });
+    fireEvent.click(screen.getByRole("radio", { name: "Public file" }));
+    await click("Attach");
+    await waitFor(() => {
+      for (const name of ["Evidence check", "Workflow plan"])
+        expect(screen.queryByRole("region", { name })).toBeNull();
+    });
+  },
+);
+
+it("clears a local retained-scope choice when Credit OS is restored", async () => {
+  open({ messages: [deskHistory] });
+  await click("Credit OS");
+  await click("Keep history");
+  expect(screen.getByText(banner)).toBeVisible();
+  await click("Credit OS");
+  expect(screen.queryByText(banner)).toBeNull();
+});
+
+it("preserves the web request when confirming a private turn", async () => {
+  open({}, (path) => {
+    if (path === `${base}/messages`)
+      return sends().length === 1 ? H.jsonReply({ error: "label_would_rise" }, 409) : accepted();
+  });
+  await click("Web search");
+  H.sendChatPrompt(prompt);
+  await click("Turn this chat private");
+  expect(sends()[1]).toEqual({ rev: 1, text: prompt, webEnabled: true, acceptPrivate: true });
+});
+
+it("clears a source refusal when the analyst removes a skill", async () => {
+  open({}, (path) => {
+    if (path.startsWith("/connected/iq/skills"))
+      return H.jsonReply({ skills: [{ ...covenant, requiresEvidenceCheck: false }] });
+    if (path === `${base}/messages`) return H.jsonReply({ error: "web_search_unavailable" }, 409);
+  });
+  await pickOption("/", "Covenants");
+  await click("Web search");
+  H.sendChatPrompt(prompt);
+  expect(await screen.findByRole("alert")).toHaveTextContent(unavailable);
+  await click("Remove Covenants");
+  expect(screen.queryByRole("alert")).toBeNull();
+});

@@ -17,6 +17,7 @@ export type WorkflowAction =
 type Props = {
   busy?: boolean;
   locked?: boolean;
+  deskActionsBlocked?: boolean;
   evidence?: V2.EvidenceReply | null;
   plan?: V2.ChainPlanReply | null;
   chains?: readonly V2.ChainReply[];
@@ -49,7 +50,6 @@ const SUB = "text-caption text-text-small-strong";
 const CTL =
   "min-h-8 rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)]";
 const INP = `w-full ${CTL} px-3 py-1.5 text-small text-[var(--cs-ink)]`;
-const NO_RUN = "No retained run. Work from files or draft a run.";
 const cap = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1);
 const PURPOSE_LABELS: Readonly<Record<string, string>> = {
   earnings_update: "Earnings update",
@@ -144,7 +144,7 @@ export function WorkflowCards(p: Props) {
     if (draft.issuerKey && !topicNames.has(draft.issuerKey))
       topicNames.set(draft.issuerKey, draft.issuerName);
   }
-  const wfDis = busy || locked;
+  const wfDis = busy || locked || p.deskActionsBlocked;
   const evC: BadgeColors =
     ev?.outcome === "use_run" ? "success" : ev?.outcome === "use_run_with_gap" ? "warning" : "gray";
   const btn = (l: string, a: WorkflowAction, sec = false, dis = false) => {
@@ -153,7 +153,11 @@ export function WorkflowCards(p: Props) {
       <Button
         size="sm"
         color={sec ? "secondary" : "primary"}
-        isDisabled={(isWarn ? busy : wfDis) || dis}
+        isDisabled={
+          (isWarn
+            ? busy || (a.kind === "warn_send" && warn && "chain" in warn && p.deskActionsBlocked)
+            : wfDis) || dis
+        }
         onPress={() => {
           p.onAction(a);
         }}
@@ -172,7 +176,7 @@ export function WorkflowCards(p: Props) {
   );
   const draftBtn = btn("Draft a new run", { kind: "draft" }, true);
   const evAct =
-    ev?.runFolder === null
+    ev?.outcome === "use_files"
       ? btn("Work from files (no run)", { kind: "files" })
       : ev?.outcome === "use_run_with_gap"
         ? btn("Proceed with gap", { kind: "gap" })
@@ -237,12 +241,14 @@ export function WorkflowCards(p: Props) {
             </ul>
           ) : (
             <p className={SUB}>
-              {ev.runFolder === null
-                ? NO_RUN
-                : "Retained run available. No gaps reported for checked fields."}
+              {ev.outcome === "draft_run"
+                ? "No retained run. Draft a run."
+                : ev.outcome === "use_files"
+                  ? "No retained run. Work from files or draft a run."
+                  : "Retained run available. No gaps reported for checked fields."}
             </p>
           )}
-          {evAct && (
+          {(evAct || ev.outcome === "draft_run") && (
             <div className={ROW}>
               {evAct}
               {draftBtn}
@@ -307,6 +313,7 @@ export function WorkflowCards(p: Props) {
             className="flex flex-col gap-3"
             onSubmit={(e) => {
               e.preventDefault();
+              if (wfDis) return;
               const fd = new FormData(e.currentTarget);
               const values: Partial<Record<V2.ViewFirstPoint, string>> = {};
               VF.forEach(([pt]) => {

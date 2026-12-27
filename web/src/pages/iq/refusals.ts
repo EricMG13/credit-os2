@@ -52,6 +52,12 @@ export function webRefusal(failure: Failure) {
     case "settings_unreadable":
       return "Web search is unavailable because workspace settings could not be verified.";
     case "web_search_locked":
+      if (
+        failure.reason === "file_scan_incomplete" &&
+        failure.message &&
+        failure.message !== "The service could not complete this request."
+      )
+        return failure.message;
       return WEB_LOCK_MESSAGES.get(failure.reason ?? "") ?? failure.message;
   }
 }

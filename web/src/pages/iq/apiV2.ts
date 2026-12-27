@@ -63,7 +63,13 @@ export type SkillItem = {
   unavailableReason: string | null;
 };
 
-type TopicItem = { key: string; name: string; count?: number; label?: "public" | "private" };
+type TopicItem = {
+  key: string;
+  name: string;
+  count?: number;
+  label?: "public" | "private";
+  memberKeys?: readonly string[];
+};
 type TopicGroup = { status: "ready" | "unavailable"; items: readonly TopicItem[] };
 
 export type TopicsReply = {

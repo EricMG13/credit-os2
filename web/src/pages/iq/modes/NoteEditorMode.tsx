@@ -40,6 +40,7 @@ type Props = {
   noteWritesEnabled?: boolean;
   policyHoldDisabled?: boolean;
   onNoteUpdated?: (note: Note) => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onBoundNoteCreated?: (receipt: NoteOperationReceipt) => void;
   onBackToSession?: (sessionId: string, noteId: number) => void;
   boundSessionId?: string | null;
@@ -274,6 +275,7 @@ function NoteEdition({
   pendingPromotion,
   onPromotionApplied,
   onNoteUpdated,
+  onDirtyChange,
   onBackToSession,
   staleness,
   onAssessImpact,
@@ -320,6 +322,10 @@ function NoteEdition({
   const changed = isDirty || mnpiLabel !== edition.mnpi_label;
   const dirty = changed || Boolean(recovery);
   const backBlocked = dirty || pending !== null;
+  useLayoutEffect(() => {
+    onDirtyChange?.(backBlocked);
+  }, [backBlocked, onDirtyChange]);
+  useLayoutEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const hasProseFigures = uncheckedProse || /\p{Decimal_Number}/u.test(text);
   const currentClaims = edition.id === note.id && edition.rev === note.rev ? claims : undefined;
   const hasAnalystOverride = currentClaims?.some((claim) => claim.kind === "Analyst") ?? false;
