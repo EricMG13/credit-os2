@@ -46,7 +46,7 @@ def _path(case):
 
 
 def _start(case, path, topics, skills=SKILLS):
-    req = {"skills": skills, "topics": topics, "mode": "auto"} | _receipts(case, path, *topics)
+    req = {"skills": skills, "topics": topics, "mode": "guided"} | _receipts(case, path, *topics)
     return _j(case, f"POST {path}/chains", req, 201)
 
 
@@ -450,7 +450,7 @@ def test_idle_replacement_marks_completed_step_before_dispatch(service):
     skills = ["set-up-issuer", "frame-question"]
     _update_run(case, "B1", digest, terms_version="DOC-X1")
     original = _finish(case, path, _start(case, path, [B], skills), 1)
-    unbound = {"skills": skills, "topics": [B], "mode": "auto"}
+    unbound = {"skills": skills, "topics": [B], "mode": "guided"}
     assert _j(case, f"POST {path}/chains", unbound, 409)["error"] == "readiness_stale"
     before = _j(case, f"GET {path}")["lastSeq"]
     _update_run(case, "B1", digest, terms_version="DOC-X2")
@@ -468,7 +468,7 @@ def test_idle_outcome_variant_drift(service, tmp_path, monkeypatch, has_run):
     path = _path(case)
     topic = B if has_run else _add_unlinked(case, tmp_path)
     query = {"period": "FY2025"} if has_run else {}
-    req = {"skills": SKILLS, "topics": [topic], "mode": "auto"}
+    req = {"skills": SKILLS, "topics": [topic], "mode": "guided"}
     if has_run:
         _update_run(case, "B1", "b" * 64, period="FY2025")
     first = _check(case, path, topic, **query)

@@ -1607,6 +1607,7 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
     runner.recover()
     iq_forks.fail_pending(chat_store, now=iq_chat._now())
     runner.on_complete = partial(iq_admission.drain_next, chat_deps)
+    runner.on_auto_advance = partial(iq_chat_v2.auto_advance_after_step, chat_deps)
     return chat_deps
 
 

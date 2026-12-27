@@ -155,6 +155,39 @@ def _next_runnable(steps: tuple[ChainStep, ...]) -> ChainStep | None:
     return None
 
 
+AUTO_CONSUMED = "auto_adv_consumed:"
+
+
+def auto_completion_pending(db: sqlite3.Connection, sid: str) -> bool:
+    """Keep queue admission behind the latest Auto step's completion callback."""
+    if not workbench.has_table(db, "iq_chain_steps"):
+        return False
+    return (
+        db.execute(
+            """SELECT 1 FROM iq_chains AS c
+           JOIN iq_chain_steps AS s ON s.chain_id = c.id
+           JOIN messages AS m ON m.id = s.message_id
+           WHERE c.session_id = ?1 AND c.mode = 'auto' AND c.state = 'queued'
+             AND s.state = 'ready' AND m.state = 'complete'
+             AND m.id = (SELECT max(id) FROM messages WHERE session_id = ?1 AND role = 'assistant')
+             AND NOT EXISTS (SELECT 1 FROM meta WHERE key = ?2 || c.id || ':' || m.id)
+             AND NOT EXISTS (SELECT 1 FROM iq_chain_steps AS later
+                             WHERE later.chain_id = c.id AND later.idx > s.idx
+                               AND later.state IN ('running', 'ready'))""",
+            (sid, AUTO_CONSUMED),
+        ).fetchone()
+        is not None
+    )
+
+
+def _step_subject_key(ch: Chain, step: ChainStep) -> str | None:
+    return step.topic_key if len({s.topic_key for s in ch.steps if s.topic_key}) > 1 else None
+
+
+def _clear_step_prompt(db: sqlite3.Connection, chain_id: str) -> None:
+    db.execute("DELETE FROM meta WHERE key = ?", (f"chain_step_prompt:{chain_id}",))
+
+
 def _pause_result(
     db: sqlite3.Connection, ch: Chain, step: ChainStep, missing: tuple[str, ...], ts: str
 ) -> AdvanceResult:
@@ -210,6 +243,7 @@ def _send_step(
         prepared_bytes=prepared.prepared_bytes,
     )
     if isinstance(sent, spend.Refused):
+        _clear_step_prompt(db, ch.id)
         can_refresh = (
             step.cause != "interrupted" and sent.cause != "interrupted" and step.cause != sent.cause
         )
@@ -261,6 +295,7 @@ def advance_next_step(
             session_id=ch.session_id,
             chain_id=ch.id,
             thesis_version_id=ch.thesis_version_id,
+            subject_key=_step_subject_key(ch, step),
         )
         if missing or (ch.mode == "grill" and req.confirm_step_idx != step.idx):
             return _pause_result(db, ch, step, missing, ts)
@@ -492,6 +527,7 @@ def on_step_finished(
         db.execute(_UP_ST_C, (step_state, cause, cid, idx))
         ch = _load_chain(db, cid)
         if step_state == "failed":
+            _clear_step_prompt(db, cid)
             _block_dependents(db, cid, idx, ch.steps)
             ch = _load_chain(db, cid)
         state = _aggregate_state(ch.mode, ch.steps)
@@ -499,6 +535,8 @@ def on_step_finished(
             _record_step_result(db, ch, ch.steps[idx], mid, now)
             if state == "ready":
                 _record_chain_joint(db, ch, now)
+        if state == "ready":
+            _clear_step_prompt(db, cid)
         db.execute("DELETE FROM meta WHERE key = ?", (_step_source_key(mid),))
         db.execute(_UP_CH, (state, ch.rev + 1, ts, cid))
         return _load_chain(db, cid)

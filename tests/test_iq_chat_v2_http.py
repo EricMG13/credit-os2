@@ -242,7 +242,17 @@ def test_chains_warning_and_stop(v2_service: Any, monkeypatch: Any) -> None:
     with chat_store.ChatStore(c.folder).read() as db:
         q_vf = "SELECT COUNT(*) FROM iq_view_first WHERE chain_id=?"
         assert db.execute(q_vf, (c1["id"],)).fetchone()[0] == 0
-    _j(c, f"POST {s}/view-first", {"point": "direction", "text": "OW", "chainId": c1["id"]}, 201)
+    _j(
+        c,
+        f"POST {s}/view-first",
+        {
+            "point": "direction",
+            "text": "OW",
+            "chainId": c1["id"],
+            "subjectKey": c1["steps"][0]["topicKey"],
+        },
+        201,
+    )
     gb = _j(c, f"POST {ct}", {"rev": evf["chain"]["rev"], "viewFirst": {"what_would_change": "L"}})
     assert (gb["status"], gb["cause"]) == ("needs_you", "confirm")
     go = _no_usd(_j(c, f"POST {ct}", {"rev": gb["chain"]["rev"], "confirmStepIdx": 0}))

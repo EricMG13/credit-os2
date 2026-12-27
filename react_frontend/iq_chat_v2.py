@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -35,6 +36,7 @@ from deploy_workflow.iq import (
     install,
     outbound,
     outbound_policy,
+    queue,
     readiness,
     runner,
     sec_fetch,
@@ -47,6 +49,7 @@ from deploy_workflow.iq import (
 from deploy_workflow.iq import chains_plan as cp
 from deploy_workflow.iq import run_handoff as rh
 from deploy_workflow.iq import skills_catalog as sc
+from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.research import weblookup
 from deploy_workflow.run_start import public_sources
 from deploy_workflow.storage_core import host_private
@@ -776,6 +779,7 @@ def _retire_drifted_variants(
             raise _readiness_stale()
         affected.update(_replacement_drift(db, sid, existing, bound).propagate(db, now))
         db.execute(chains._UP_CH, ("failed", active.rev + 1, utc_text(now), active.id))
+        chains._clear_step_prompt(db, active.id)
     return affected
 
 
@@ -851,10 +855,16 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
     return reply
 
 
-def _cont_reply(d: Deps, s: str, r: cp.AdvanceResult, ch_d: dict[str, Any]) -> http_base.Reply:
+def _cont_reply(d: Deps, a: Account, r: cp.AdvanceResult, ch_d: dict[str, Any]) -> http_base.Reply:
+    s = r.chain.session_id
     if r.status == "needs_you" and r.cause == "view_first":
         vf_b: dict[str, Any] = {"error": "view_first_required", "message": "View-first needed."}
-        return _r(409, vf_b | {"missingPoints": list(r.missing_points), "chain": ch_d})
+        return _r(
+            409,
+            vf_b
+            | {"missingPoints": list(r.missing_points), "chain": ch_d}
+            | _vf_topic(d, a, r.chain),
+        )
     if r.status == "refused":
         d.waiters.bump(s)
         if r.cause == spend.TOO_LONG:
@@ -890,6 +900,12 @@ def _topic_label(d: Deps, account: Account, chain: cp.Chain) -> str | None:
     return group.name if group else "Selected issuer"
 
 
+def _vf_topic(d: Deps, a: Account, ch: cp.Chain) -> dict[str, str | None]:
+    if (step := _runnable_step(ch)) is not None and (key := chains._step_subject_key(ch, step)):
+        return {"topicKey": key, "topicLabel": _topic_label(d, a, ch)}
+    return {}
+
+
 def _vfm_keys(vfm: Mapping[str, Any] | None) -> set[str]:
     if not vfm:
         return set()
@@ -911,6 +927,7 @@ def _is_paused(
         session_id=ch.session_id,
         chain_id=ch.id,
         thesis_version_id=ch.thesis_version_id,
+        subject_key=chains._step_subject_key(ch, step),
     )
     return bool(set(missing) - _vfm_keys(vfm)) or (ch.mode == "grill" and ci != step.idx)
 
@@ -1093,7 +1110,6 @@ type ContinueInput = tuple[Any, bool, int | None, str | None, bool]
 class _PreparedStep:
     pins: tuple[chat.Pin, ...]
     private: bool
-    flags: tuple[str, ...]
     decision_keys: tuple[str, ...]
 
 
@@ -1134,24 +1150,81 @@ def _fresh_decisions(
     return tuple(pending)
 
 
-def _require_fresh_decision(
+def _fresh_decision_reply(
+    db: sqlite3.Connection,
+    d: Deps,
+    a: Account,
+    ch: cp.Chain,
+    step: cp.ChainStep,
+) -> http_base.Reply:
+    return _r(
+        409,
+        {
+            "error": "view_first_required",
+            "message": "Fresh human decision required after source change.",
+            "missingPoints": list(step.required_points),
+            "chain": _ch_d(db, ch, iq_chat._read_entitled_issuers(d, a.id)),
+        }
+        | _vf_topic(d, a, ch),
+    )
+
+
+def _staged_key(ch: cp.Chain, idx: int | str) -> str:
+    return f"grill_vf_staged:{ch.id}:{idx}"
+
+
+def _staged_value(
     db: sqlite3.Connection,
     ch: cp.Chain,
     step: cp.ChainStep,
     pending: tuple[typed_results.FreshDecision, ...],
-    ctx: tuple[Any, Container[str] | None],
-) -> None:
-    vfm, entitled = ctx
-    if pending and not _vfm_keys(vfm):
-        raise _r(
-            409,
-            {
-                "error": "view_first_required",
-                "message": "Fresh human decision required after source change.",
-                "missingPoints": list(step.required_points),
-                "chain": _ch_d(db, ch, entitled),
-            },
+) -> str:
+    versions = {
+        (
+            decision.issuer,
+            typed_results._pending_source(row),
+            str(row["value"] or ""),
+            decision.fingerprint,
         )
+        for decision in pending
+        for row, kind in typed_results._pending_decisions(db, ch.session_id, decision.issuer)
+        if kind in decision.kinds
+    }
+    return json.dumps(
+        {"topicKey": chains._step_subject_key(ch, step), "versions": sorted(versions)},
+        sort_keys=True,
+    )
+
+
+def _clear_staged(db: sqlite3.Connection, ch: cp.Chain) -> bool:
+    return db.execute("DELETE FROM meta WHERE key GLOB ?", (_staged_key(ch, "*"),)).rowcount > 0
+
+
+def _require_fresh_decision(
+    db: sqlite3.Connection,
+    ch: cp.Chain,
+    step: cp.ChainStep | None,
+    pending: tuple[typed_results.FreshDecision, ...],
+    meta: ContinueInput,
+) -> bool:
+    vfm, _, confirm, _, _ = meta
+    if _vfm_keys(vfm):
+        return True
+    if ch.mode == "grill" and confirm is not None:
+        row = db.execute(
+            "SELECT key, value FROM meta WHERE key GLOB ?", (_staged_key(ch, "*"),)
+        ).fetchone()
+        if row is not None:
+            if (
+                step is not None
+                and confirm == step.idx
+                and (row["key"], row["value"])
+                == (_staged_key(ch, step.idx), _staged_value(db, ch, step, pending))
+            ):
+                return True
+            _clear_staged(db, ch)
+            return False
+    return not pending
 
 
 def _require_current_parents(db: sqlite3.Connection, ch: cp.Chain, step: cp.ChainStep) -> None:
@@ -1165,7 +1238,7 @@ def _require_current_parents(db: sqlite3.Connection, ch: cp.Chain, step: cp.Chai
 def _preflight_continue(
     db: sqlite3.Connection, d: Deps, a: Account, ch: cp.Chain, meta: ContinueInput
 ) -> _PreparedStep | _SourceDrift:
-    vfm, ap, ci, sp, ack_warn = meta
+    _, ap, _, _, _ = meta
     entitled = iq_chat._read_entitled_issuers(d, a.id)
     if not _chain_visible(db, ch, entitled):
         raise iq_chat._revoked_issuer()
@@ -1179,31 +1252,67 @@ def _preflight_continue(
     if isinstance(verified, _SourceDrift):
         return verified
     if (n := _runnable_step(ch)) is None:
-        return _PreparedStep((), False, (), ())
+        return _PreparedStep((), False, ())
     tkeys = (n.topic_key,) if n.topic_key else ()
-    _require_current_parents(db, ch, n)
     issuers, pins, priv_pick = _continuation_picks(d, a, ch, tkeys, bound)
     decision_keys = issuers or tkeys
-    # Receipt-bound decisions depend on source changes applied by the write phase.
-    if bound is None:
-        pending = _fresh_decisions(db, ch, decision_keys, None)
-        _require_fresh_decision(db, ch, n, pending, (vfm, entitled))
     if verified is not None:
         pins = tuple(
             replace(pin, run=ref.folder, digest=ref.digest, label=ref.label)
             for pin in pins
             if (ref := verified.get(pin.key)) is not None
         )
-    public = found.label == "public" and not _is_paused(db, ch, n, vfm, ci)
-    rise = priv_pick or any(p.label != "public" for p in pins)
-    if public and rise and not ap:
-        raise _e("label_would_rise")
-    flags = (
-        iq_chat._scan_private_warning(db, d, a.id, sp, ack_warn)
-        if public and not rise and sp
-        else ()
-    )
-    return _PreparedStep(pins, priv_pick, flags, decision_keys)
+    return _PreparedStep(pins, priv_pick, decision_keys)
+
+
+def _step_warning(
+    db: sqlite3.Connection,
+    d: Deps,
+    ch: cp.Chain,
+    step: cp.ChainStep,
+    request: tuple[_PreparedStep, ContinueInput],
+) -> tuple[str, ...]:
+    prepared, meta = request
+    vfm, ap, ci, sp, ack_warn = meta
+    if chat.session(db, ch.session_id).label != "public" or _is_paused(db, ch, step, vfm, ci):
+        return ()
+    if prepared.private or any(p.label != "public" for p in prepared.pins):
+        if not ap:
+            raise _e("label_would_rise")
+        return ()
+    return iq_chat._scan_private_warning(db, d, ch.owner_id, sp, ack_warn) if sp else ()
+
+
+def _save_step_decision(
+    db: sqlite3.Connection,
+    res: cp.AdvanceResult,
+    meta: ContinueInput,
+    pending: tuple[typed_results.FreshDecision, ...],
+    now: datetime,
+) -> None:
+    ch, step = res.chain, res.step
+    vfm, _, ci, sp, _ = meta
+    if res.status == "running":
+        for decision in pending:
+            typed_results.accept_dispatched_decision(db, ch.session_id, decision, now)
+        if ch.mode == "grill":
+            _clear_staged(db, ch)
+        if ch.mode == "auto" and sp:
+            db.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (f"chain_step_prompt:{ch.id}", sp),
+            )
+    elif (
+        step is not None
+        and ch.mode == "grill"
+        and res.cause == "confirm"
+        and (pending and _vfm_keys(vfm) and ci is None)
+    ):
+        _clear_staged(db, ch)
+        db.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            (_staged_key(ch, step.idx), _staged_value(db, ch, step, pending)),
+        )
 
 
 def _dispatch_chain_step(
@@ -1211,17 +1320,22 @@ def _dispatch_chain_step(
     d: Deps,
     a: Account,
     ch: cp.Chain,
-    request: tuple[
-        ContinueInput, _PreparedStep, int | None, datetime, tuple[typed_results.FreshDecision, ...]
-    ],
+    request: tuple[ContinueInput, _PreparedStep, int | None, datetime, tuple[str, ...]],
 ) -> tuple[cp.AdvanceResult, dict[str, Any]]:
-    meta, prepared, seat, now, pending = request
+    meta, prepared, seat, now, flags = request
     vfm, ap, ci, sp, _ = meta
     sid, cid = ch.session_id, ch.id
-    if vfm:
-        _save_vf(db, (a.id, sid, now), vfm, chain_id=cid, thesis_version_id=ch.thesis_version_id)
+    if vfm and (step := _runnable_step(ch)) is not None:
+        _save_vf(
+            db,
+            (a.id, sid, now),
+            vfm,
+            chain_id=cid,
+            thesis_version_id=ch.thesis_version_id,
+            subject_key=chains._step_subject_key(ch, step),
+        )
     req = cp.AdvanceRequest(
-        cid, a.id, ch.rev, prepared.pins, prepared.private, ap, seat, ci, sp, prepared.flags
+        cid, a.id, ch.rev, prepared.pins, prepared.private, ap, seat, ci, sp, flags
     )
     req = replace(
         req,
@@ -1231,10 +1345,50 @@ def _dispatch_chain_step(
         memory_allowed=lambda source: d.runner.memory_allowed(db, source),
     )
     res = chains.advance_next_step(db, d.spend, req, now=now)
-    if res.status == "running":
-        for decision in pending:
-            typed_results.accept_dispatched_decision(db, sid, decision, now)
     return res, _ch_d(db, res.chain, iq_chat._read_entitled_issuers(d, a.id))
+
+
+type _ContinueOutcome = tuple[cp.AdvanceResult, dict[str, Any], set[str]] | _DeferredRefusal
+
+
+def _advance_locked(
+    db: sqlite3.Connection,
+    d: Deps,
+    a: Account,
+    ch: cp.Chain,
+    request: tuple[ContinueInput, int | None, _PreparedStep | _SourceDrift | None],
+) -> _ContinueOutcome:
+    meta, seat, initial = request
+    try:
+        prepared = _preflight_continue(db, d, a, ch, meta)
+    except http_base.Reply as reply:
+        return _DeferredRefusal(reply, set())
+    now = d.clock()
+    if isinstance(prepared, _SourceDrift):
+        affected = prepared.propagate(db, now)
+        if ch.mode == "grill" and meta[2] is not None and _clear_staged(db, ch):
+            affected.add(ch.session_id)
+        return _DeferredRefusal(_readiness_stale(), affected)
+    if isinstance(initial, _SourceDrift):
+        return _DeferredRefusal(_readiness_stale(), set())
+    affected = _verified_drift(db, ch).propagate(db, now)
+    pending = _fresh_decisions(db, ch, prepared.decision_keys, _load_chain_binding(db, ch.id))
+    flags: tuple[str, ...] = ()
+    step = _runnable_step(ch)
+    if step is not None and not _require_fresh_decision(db, ch, step, pending, meta):
+        affected.add(ch.session_id)
+        return _DeferredRefusal(_fresh_decision_reply(db, d, a, ch, step), affected)
+    try:
+        if step is not None:
+            _require_current_parents(db, ch, step)
+            flags = _step_warning(db, d, ch, step, (prepared, meta))
+        iq_chat._require_model(d, chat.session(db, ch.session_id).model)
+        with chat._savepoint(db):
+            res, ch_d = _dispatch_chain_step(db, d, a, ch, (meta, prepared, seat, now, flags))
+            _save_step_decision(db, res, meta, pending, now)
+    except http_base.Reply as reply:
+        return _DeferredRefusal(reply, affected)
+    return res, ch_d, affected
 
 
 def _lock_continue(
@@ -1243,7 +1397,7 @@ def _lock_continue(
     ch: cp.Chain,
     meta: ContinueInput,
     preflight: tuple[_PreparedStep | _SourceDrift, int | None],
-) -> tuple[cp.AdvanceResult, dict[str, Any], set[str]] | _DeferredRefusal:
+) -> _ContinueOutcome:
     initial, seat = preflight
     sid = ch.session_id
     with d.runner.locks.hold(sid), d.store.write() as db, _iq_errors():
@@ -1252,26 +1406,7 @@ def _lock_continue(
             raise LookupError("Not found.")
         if cur.rev != ch.rev:
             raise cp.ChainRevisionConflict(cur.rev)
-        prepared = _preflight_continue(db, d, a, cur, meta)
-        now = d.clock()
-        if isinstance(prepared, _SourceDrift):
-            return _DeferredRefusal(_readiness_stale(), prepared.propagate(db, now))
-        if isinstance(initial, _SourceDrift):
-            return _DeferredRefusal(_readiness_stale(), set())
-        affected = _verified_drift(db, cur).propagate(db, now)
-        bound = _load_chain_binding(db, cur.id)
-        pending = _fresh_decisions(db, cur, prepared.decision_keys, bound)
-        if bound is not None and (step := _runnable_step(cur)) is not None:
-            entitled = iq_chat._read_entitled_issuers(d, a.id)
-            try:
-                _require_fresh_decision(db, cur, step, pending, (meta[0], entitled))
-                _require_current_parents(db, cur, step)
-            except http_base.Reply as reply:
-                # Returning lets the write transaction commit source changes before the refusal.
-                return _DeferredRefusal(reply, affected)
-        iq_chat._require_model(d, chat.session(db, sid).model)
-        res, ch_d = _dispatch_chain_step(db, d, a, cur, (meta, prepared, seat, now, pending))
-        return res, ch_d, affected
+        return _advance_locked(db, d, a, cur, (meta, seat, initial))
 
 
 def _post_continue(
@@ -1317,7 +1452,112 @@ def _post_continue(
         with d.store.read() as db:
             ch_d = _ch_d(db, chains._load_chain(db, cid), iq_chat._read_entitled_issuers(d, a.id))
         return _r(409, {"error": "revision_conflict", "message": "Chain changed.", "chain": ch_d})
-    return _cont_reply(d, sid, res, ch_d)
+    return _cont_reply(d, a, res, ch_d)
+
+
+def _auto_owns_step(ch: cp.Chain, sid: str, idx: int, mid: int) -> bool:
+    step = ch.steps[idx]
+    return (
+        ch.session_id == sid
+        and ch.mode == "auto"
+        and ch.state == "queued"
+        and step.message_id == mid
+        and step.state == "ready"
+        and not any(s.state in ("running", "ready") for s in ch.steps[idx + 1 :])
+    )
+
+
+def _auto_target(d: Deps, sid: str, mid: int) -> tuple[cp.Chain, int, str] | None:
+    with d.store.read() as db:
+        if not has_table(db, "iq_chain_steps"):
+            return None
+        row = db.execute(
+            "SELECT chain_id, idx FROM iq_chain_steps WHERE message_id = ?", (mid,)
+        ).fetchone()
+        if row is not None:
+            cid, idx = row
+            ch = chains._load_chain(db, cid)
+            if _auto_owns_step(ch, sid, idx, mid):
+                return ch, idx, chat.session(db, sid).model
+    return None
+
+
+def _auto_in_tx(
+    db: sqlite3.Connection,
+    d: Deps,
+    ch: cp.Chain,
+    seat: int | None | http_base.Reply,
+) -> _ContinueOutcome | None:
+    sid = ch.session_id
+    found = chat.session(db, sid)
+    pause = queue.paused(db, sid)
+    running = db.execute(
+        "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?)",
+        (sid, *chat.RUNNING),
+    ).fetchone()
+    if running or found.state != "open" or (pause and pause[0] == "stopped"):
+        return None
+    owner = next((a for a in iq_chat._accounts_ro(d.tools.accounts) if a.id == ch.owner_id), None)
+    if (
+        owner is None
+        or owner.disabled
+        or not iq_chat.may_open_iq(owner)
+        or not forks.is_offered(db, sid)
+    ):
+        return None
+    if isinstance(seat, http_base.Reply):
+        return _DeferredRefusal(seat, {sid})
+    prompt = db.execute(
+        "SELECT value FROM meta WHERE key = ?", (f"chain_step_prompt:{ch.id}",)
+    ).fetchone()
+    meta: ContinueInput = (None, False, None, prompt[0] if prompt else None, False)
+    return _advance_locked(db, d, owner, ch, (meta, seat, None))
+
+
+def _auto_write(
+    d: Deps,
+    expected: cp.Chain,
+    completed: tuple[int, int],
+    seat: int | None | http_base.Reply,
+) -> _ContinueOutcome | None:
+    idx, mid = completed
+    sid = expected.session_id
+    with d.runner.locks.hold(sid), d.store.write() as db, _iq_errors():
+        cur = chains._load_chain(db, expected.id)
+        if cur.rev != expected.rev or not _auto_owns_step(cur, sid, idx, mid):
+            return None
+        claimed = db.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
+            (f"{chains.AUTO_CONSUMED}{cur.id}:{mid}", utc_text(d.clock())),
+        )
+        return _auto_in_tx(db, d, cur, seat) if claimed.rowcount == 1 else None
+
+
+async def auto_advance_after_step(d: Deps, sid: str, completed_message_id: int) -> int | None:
+    """Continue only the Auto chain that owns the just-completed turn."""
+    target = await asyncio.to_thread(_auto_target, d, sid, completed_message_id)
+    if target is None:
+        return None
+    ch, idx, model = target
+    seat: int | None | http_base.Reply
+    try:
+        seat = await asyncio.to_thread(iq_chat._check_seat, d, ch.owner_id, model)
+    except http_base.Reply as reply:
+        seat = reply
+    outcome = await asyncio.to_thread(_auto_write, d, ch, (idx, completed_message_id), seat)
+    if outcome is None:
+        return None
+    if isinstance(outcome, _DeferredRefusal):
+        for affected_sid in outcome.affected:
+            d.waiters.bump(affected_sid)
+        return None
+    res, _, affected = outcome
+    for affected_sid in affected | {sid}:
+        d.waiters.bump(affected_sid)
+    if res.status == "running" and res.message_id is not None:
+        d.runner.start(sid, res.message_id)
+        return res.message_id
+    return None
 
 
 def _draft_dict(d: rh.RunDraft) -> dict[str, Any]:

@@ -107,6 +107,7 @@ def missing_points(  # noqa: PLR0913 - signature fixed by plan PD-27-3
     session_id: str | None = None,
     chain_id: str | None = None,
     thesis_version_id: int | None = None,
+    subject_key: str | None = None,
 ) -> tuple[str, ...]:
     """Return required points not yet recorded for the exact scope."""
     _pint(owner_id, "owner_id")
@@ -116,7 +117,11 @@ def missing_points(  # noqa: PLR0913 - signature fixed by plan PD-27-3
         "SELECT DISTINCT point FROM iq_view_first"
         " WHERE owner_id=? AND session_id IS ? AND chain_id IS ? AND thesis_version_id IS ?"
     )
-    present = {r[0] for r in db.execute(sql, (owner_id, session_id, chain_id, thesis_version_id))}
+    params: tuple[object, ...] = (owner_id, session_id, chain_id, thesis_version_id)
+    if subject_key is not None:
+        sql += " AND subject_key = ?"
+        params = (*params, subject_key)
+    present = {r[0] for r in db.execute(sql, params)}
     return tuple(p for p in required if p not in present)
 
 
@@ -128,6 +133,7 @@ def require_for_step(  # noqa: PLR0913 - signature fixed by plan PD-27-3
     session_id: str | None = None,
     chain_id: str | None = None,
     thesis_version_id: int | None = None,
+    subject_key: str | None = None,
 ) -> None:
     """Raise ViewFirstRequired if any required point is absent for the exact scope."""
     missing = missing_points(
@@ -137,6 +143,7 @@ def require_for_step(  # noqa: PLR0913 - signature fixed by plan PD-27-3
         session_id=session_id,
         chain_id=chain_id,
         thesis_version_id=thesis_version_id,
+        subject_key=subject_key,
     )
     if missing:
         raise ViewFirstRequired(missing)
