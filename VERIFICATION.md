@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-27 — Repair 9 `fast tests` failures on `iq/all` (`53f1b22e8`, run `52042271984`)
+
+- **Scope.** Restores legacy screens/watchlists `revision`/`revisionToken` projection when `CREDIT_OS_IQ_AUTHORITY` is unset (`watchlists.py`, `screens.py`, `test_iq_save_origin_authority.py`), restores legacy non-object PUT 400 error wording (`watchlist_routes.py`), deduplicates `install.Family` by latest version in `test_iq_store_v2.py::test_r77`, and aligns `test_iq_workbench_titles.py` with `workbench_schema` v5 backup and 10-column `turn_inputs`. Zero frozen answer keys edited.
+- **Evidence.** Pending GitHub Actions CI (`checks`, `iq targeted tests`, `iq-proof.yml`, and manual `fast tests` workflow dispatch) on the PR head.
+- **Reviews.** Root-cause plan by `mx-autonomous`; implementation by `mx-feature`; Gemini pre-merge reviews (`mx-adversary` Combined Pass 2, `confidence-review`, `rewrite-tournament`) pending on PR diff.
+- `task=IQ-ALL-FAST-TESTS-FIX agent=mx-feature route=gemini/gemini-4-carbon/medium/standard fix-rounds=0 gates-first-pass=n/a`
+- **Not verified:** GitHub Actions CI (`checks`, `fast tests`, `iq-proof.yml`), non-Gemini review seats (Claude `/code-review`, `/security-review`, `mx-architect` whole-branch seat, Codex Combined Pass 1), `/sweep refactoring discover changed-update`, and local `pr_combined_check.py` (prohibited locally).
+
 ## 2026-12-26 — Connected Research P1 Wave 1: IQ preview workspace and selection controls (PR #1410, 10A + 10B, transfer `cr-v4-p1-w1-a2b32d1f2accaa9f`)
 
 - **Scope.** Combined integration PR #1410 on `iq/all` (`de02ed9b9`) from verified Wave 1 composed candidate `03ff1a9eb` (12 stacked slices: `10B-1`..`10B-6` + `10A-1`..`10A-4`; 70 files, +6,825/-557 lines; run `connected-research-v4-p1-w1-rev5`, 86/86 attempts settled), followed by an owner-authorized PR-manager root-cause repair pass closing H1–H3, M1–M10, L1–L10, bandit, knip, `classes.test.mjs`, legacy IQ/watchlist/screen/S12a compatibility, and `iq-proof-workbench.mjs` live streaming. Adds host-private v2, external authority sync, workbench v5 durable `inherited_history` provenance, opaque selection store and routes, Luna-only admission/execution guards, durable refusal purge, and IQ preview workspace (`BlankPicker`, `SelectionUnavailable`, collapsed rail, right panel, starter alignment, D33 polish). All three flags (`iq_workspace_preview`, `iq_preview_send_enabled`, `iq_selection_writes_enabled`) remain default OFF; frozen `chat_schema.py` and `chat_store.py` are untouched.

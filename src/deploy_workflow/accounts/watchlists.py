@@ -181,6 +181,18 @@ def revision_token(row: sqlite3.Row, generation: int) -> str:
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
+def row_generation(row: sqlite3.Row, generation: int | None) -> int | None:
+    if generation is not None:
+        return generation
+    if (
+        AUTHORITY_ENV not in os.environ
+        and "restore_generation" in row.keys()
+        and row["restore_generation"] == -1
+    ):
+        return -1
+    return None
+
+
 @dataclass(frozen=True)
 class SaveInput:
     operation: str
@@ -243,6 +255,8 @@ class SaveJournal:
         return SaveEpoch(authority.generation, authority.now)
 
     def generation(self) -> int | None:
+        if AUTHORITY_ENV not in os.environ:
+            return None
         try:
             return self.authority().generation
         except AuthorityUnavailableError:
@@ -675,7 +689,7 @@ class WatchlistStore:
             items: list[dict[str, Any]] = []
             encoded_bytes = _SNAPSHOT_OVERHEAD
             for row in rows:
-                item = _public(row, generation)
+                item = _public(row, row_generation(row, generation))
                 # Count the wire bytes before retaining each decoded row.
                 if max_bytes is not None:
                     encoded_bytes += len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
@@ -698,7 +712,8 @@ class WatchlistStore:
     def get(self, account: Account, watchlist_id: str) -> dict[str, Any]:
         _check_active(account)
         with self._db() as db:
-            return _public(_visible(db, account, watchlist_id), self._saves.generation())
+            row = _visible(db, account, watchlist_id)
+            return _public(row, row_generation(row, self._saves.generation()))
 
     def save_capability(self, account: Account) -> dict[str, str]:
         _check_active(account)
@@ -742,7 +757,7 @@ class WatchlistStore:
             )
             cause = save_origin(source, save, desk=False)
             row = self._saves.stamp(db, watchlist_id, cause, (account.id, save, auth))
-            generation = auth.generation if auth else self._saves.generation()
+            generation = auth.generation if auth else row_generation(row, self._saves.generation())
             created = _public(row, generation)
             _check_budget(db, created, None)
             if save is not None:
@@ -789,7 +804,9 @@ class WatchlistStore:
                 raise RevisionConflict("Watchlist revision has changed.")
             cause = save_origin(row, save, desk=False, copied=source)
             stamped = self._saves.stamp(db, watchlist_id, cause, (account.id, save, auth))
-            generation = auth.generation if auth else self._saves.generation()
+            generation = (
+                auth.generation if auth else row_generation(stamped, self._saves.generation())
+            )
             updated = _public(stamped, generation)
             _check_budget(db, updated, row)
             return updated

@@ -142,11 +142,17 @@ def test_same_save_recovers_pending_binding_after_generation_bump(save_case):
         }
 
 
-def test_hidden_desk_clear_requires_current_opaque_revision(tmp_path):
+def test_hidden_desk_clear_requires_current_opaque_revision(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
     account_files = tmp_path / "accounts"
     account_files.mkdir(mode=0o700)
+    authority = tmp_path / "authority.json"
+    record = {"restore_generation": 4, "authority_revision": "r1", "revoked_grants": []}
+    authority.write_text(json.dumps(record | {"dated_at": "2026-01-01T00:00:00+00:00"}))
+    monkeypatch.setenv("CREDIT_OS_IQ_AUTHORITY", str(authority))
     lists = watchlists.WatchlistStore(account_files)
-    store = _store(tmp_path, lists, _World())
+    store = _store(account_files, lists, _World())
     saved = _hidden_desk(store, lists)
     screen_id = saved["id"]
     clear = {"deskDefault": False}

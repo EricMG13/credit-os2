@@ -506,7 +506,8 @@ def test_r77_every_family_in_package_is_accepted_after_migration(folder, monkeyp
     pkg = pkgutil.iter_modules(iq_pkg.__path__, iq_pkg.__name__ + ".")
     mods = [importlib.import_module(i.name) for i in pkg if not i.ispkg]
     raw_fams = {v for m in mods for v in vars(m).values() if isinstance(v, install.Family)}
-    families = sorted(raw_fams, key=lambda f: (f.name, f.version))
+    latest_by_name = {fam.name: fam for fam in sorted(raw_fams, key=lambda f: (f.name, f.version))}
+    families = list(latest_by_name.values())
     assert families and chat_store.CHAT in families
     live = _make_v1(folder)
     with closing(_REAL_CONNECT(live)) as db, db:

@@ -34,6 +34,7 @@ from deploy_workflow.accounts.watchlists import (
     SaveJournal,
     desk_fields,
     revision_token,
+    row_generation,
     save_origin,
 )
 
@@ -443,10 +444,13 @@ def _public(
 
 
 def _save_projection(
-    row: sqlite3.Row, result: dict[str, Any], generation: int | None
+    row: sqlite3.Row, result: dict[str, Any], generation: int | None, *, schema: int
 ) -> dict[str, Any]:
-    if generation is not None:
-        result.update(revision=row["revision"], revisionToken=revision_token(row, generation))
+    if schema != 2:
+        return result
+    effective = row_generation(row, generation)
+    if effective is not None:
+        result["revisionToken"] = revision_token(row, effective)
     return result
 
 
@@ -540,7 +544,7 @@ class Store:
         for row in rows:
             try:
                 item = _public(row, account, schema=schema, project_v1=project_v1)
-                screens.append(_save_projection(row, item, generation))
+                screens.append(_save_projection(row, item, generation, schema=schema))
             except V2SchemaRequired:
                 omitted += 1
             except ScreenError as error:
@@ -594,7 +598,7 @@ class Store:
         if not self._may_see(row, account):
             raise Missing("no such screen")
         item = _public(row, account, schema=schema, project_v1=project_v1)
-        return _save_projection(row, item, self.save_journal.generation())
+        return _save_projection(row, item, self.save_journal.generation(), schema=schema)
 
     @staticmethod
     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
@@ -643,6 +647,7 @@ class Store:
                 row,
                 _public(row, account, schema=schema),
                 auth.generation if auth else self.save_journal.generation(),
+                schema=schema,
             )
             if save is not None:
                 self.save_journal.keep_create_result(db, created)
@@ -731,6 +736,7 @@ class Store:
                 row,
                 _public(row, account, schema=schema),
                 auth.generation if auth else self.save_journal.generation(),
+                schema=schema,
             )
 
     def _check_expected(self, row: sqlite3.Row, context: _UpdateContext) -> SaveEpoch | None:
