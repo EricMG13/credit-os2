@@ -59,212 +59,221 @@ DESK_TOKENS = (
     "WL-1",
 )
 UNAVAILABLE = {"error": "unavailable", "message": "Unavailable."}
-DESK_REDACTION_CASES = (
-    ('"Peer Basis": 137.46', "[redacted]"),
-    ('"peer_basis": 120', "[redacted]"),
-    ("4.2,+61.53", "[redacted]"),
-    ("4.2,402.61", "[redacted]"),
-    ("4.23,402.61", "[redacted]"),
-    ("A,402.61", "[redacted]"),
-    ("DM vs Peer (bp): +72.84", "[redacted]"),
-    ("DM vs. Peer: +72.84", "[redacted]"),
-    ("Peer 3Y DM | 417.25", "[redacted]"),
-    (
-        "| Issuer | Peer Basis | Net Leverage |\n|---|---|---|\n| A | 120 | 4.2x |",
-        "| Issuer | [redacted] | Net Leverage |\n|---|---|---|\n| A | [redacted] | 4.2x |",
-    ),
-    ("Peer Basis is 120 bps", "[redacted]"),
-    ("Peer Basis (bps): 120", "[redacted]"),
-    ("peer_basis_bps: 120", "[redacted]"),
-    ("host order:\nD, A, F", "[redacted]"),
-    ("Desk watchlist:\n- ISS-A\n- ISS-B", "[redacted]"),
-    ("Peer 3Y DM: 417.25, net leverage: 4.2x.", "[redacted]."),
-    ("host order: D, A, F, B, E, C; net leverage: 4.2x.", "[redacted]; net leverage: 4.2x."),
-    ("host_order: D, A, F, net leverage: 4.2x.", "[redacted]."),
-    ("host order: id:ISS-A, id:ISS-B; net leverage: 4.2x.", "[redacted]; net leverage: 4.2x."),
-    ("desk_rank are 120; rv_signal at 8", "[redacted]; [redacted]"),
-    ("402.61 398.27 +61.53", "[redacted]"),
-    ("_CHEAP_ RV_CHEAP CHEAP_1 WL-1", "[redacted]"),
-    *(
-        (token, "[redacted]")
-        for token in (
-            "402.61",
-            "398.27",
-            "+61.53",
-            "CHEAP",
-            "_CHEAP_",
-            "RV_CHEAP",
-            "CHEAP_1",
-            "WL-1",
-        )
-    ),
-    ("cheaper", "cheaper"),
-    ("cheapest", "cheapest"),
-    ("1402.61", "1402.61"),
-    ("A is cheaper than B. Cheapest at 1402.61.", "A is cheaper than B. Cheapest at 1402.61."),
-    ("1398.27 +61.530", "1398.27 +61.530"),
-    ("12,398.27", "12,398.27"),
-    ("123,402.61", "123,402.61"),
-    ("swl-10", "swl-10"),
-    ("DM vs Peer bps: +83.19", "[redacted]"),
-    ("**Peer Basis** (bps): 137.46", "[redacted]"),
-    ("*Peer Basis* (bps): 137.46", "[redacted]"),
-    ("__Peer Basis__ (bps): 137.46", "[redacted]"),
-    ("`Peer Basis` (bps): 137.46", "[redacted]"),
-    ("DM vs Peer +72.84", "[redacted]"),
-    ("Peer Basis of 120 bps", "[redacted]"),
-    ("Peer Basis was 120 bps", "[redacted]"),
-    ("**Peer Basis** – 120 bps", "[redacted]"),
-    ("Peer Basis bps: 120", "[redacted]"),
-    ("| Peer Basis | 120 | 135 |", "| [redacted] | [redacted] | [redacted] |"),
-    (
-        "| Issuer | Peer Basis bps | Net Leverage |\n|---|---|---|\n| A | 120 | 4.2x |",
-        "| Issuer | [redacted] | Net Leverage |\n|---|---|---|\n| A | [redacted] | 4.2x |",
-    ),
-    ("| 1 | Peer Basis | 120 | 135 |", "| [redacted] | [redacted] | [redacted] | [redacted] |"),
-    ("Peer 3Y DM | 463.19", "[redacted]"),
-    ("Peer 3Y DM | 463.19, net leverage: 5.6x.", "[redacted]"),
-    ("Desk watchlist:\n\n- ISS-A\n- ISS-B", "[redacted]"),
-    ("Desk watchlist:\n\n- ISS-Z", "[redacted]"),
-    ("**Host order**\n1. D\n2. A", "[redacted]"),
-    ("Host order:\n\n1. D\n\n2. A\n\n3. F", "[redacted]"),
-    ("Desk watchlist:\n• ISS-A\n• ISS-B", "[redacted]"),
-    ("Desk-derived watchlist metadata:\n• ISS-A\n• ISS-B", "[redacted]"),
-    ("Desk watchlist:\n- ISS-A\nISS-B\n\nEvidence remains.", "[redacted]\n\nEvidence remains."),
-    ("**Host order**\n\n| Rank | Issuer |\n|---|---|\n| 1 | D |\n| 2 | A |", "[redacted]"),
-    ("Host order:\n| Rank | Issuer |\n|---|---|\n| 1 | D |", "[redacted]"),
-    ("### Host order\nD, A, F, B, E, C", "### [redacted]"),
-    ("### Host order ###\nD, A, F, B, E, C", "### [redacted]"),
-    (
-        "- Peer Basis:\n  - 120 bps\n- Net leverage: 4.2x\n- Liquidity: USD 120m",
-        "- [redacted]\n- Net leverage: 4.2x\n- Liquidity: USD 120m",
-    ),
-    (
-        "- Cohort Peer Basis:\n  - 120 bps\n- Net leverage: 4.2x\n- Liquidity: USD 120m",
-        "- [redacted]\n- Net leverage: 4.2x\n- Liquidity: USD 120m",
-    ),
-    (
-        (
-            "- Cohort Peer Basis:\n  - 120 bps\n\n  - 135 bps\n- Net leverage: 4.2x\n"
-            "- Liquidity: USD 120m"
-        ),
-        "- [redacted]\n- Net leverage: 4.2x\n- Liquidity: USD 120m",
-    ),
-    ("Desk list: ISS-D, ISS-A, ISS-F", "[redacted]"),
-    ("host order: 1: D, 2: A, 3: F", "[redacted]"),
-    ("Host order: 1. D, 2. A, 3. F", "[redacted]"),
-    ("Host order was 1. D; 2. A; 3. F", "[redacted]"),
-    ("1,402.61", "1,402.61"),
-    ("Peer Basis is 120 bps and net leverage is 4.2x.", "[redacted]."),
-    ("host order: D, A, F, with net leverage of 4.2x.", "[redacted]."),
-    ("**Peer Basis:** 137.46", "[redacted]"),
-    ("Peer Basis is 120 bps and 135 bps.", "[redacted]."),
-    ("Peer Basis is 120 bps for ISS-A and 135 bps at ISS-B.", "[redacted]."),
-    ("host order: D, A, and F", "[redacted]"),
-    (
-        "Peer Basis: 120 | net leverage: 4.2x | liquidity: 100",
-        "[redacted] | net leverage: 4.2x | liquidity: 100",
-    ),
-    (
-        "Peer Basis is 120 bps | net leverage: 4.2x | liquidity: 100",
-        "[redacted] | net leverage: 4.2x | liquidity: 100",
-    ),
-    ("Verified leverage 4.2x. Peer 3Y DM: 402.61", "Verified leverage 4.2x. [redacted]"),
-    ("Peer 3Y DM: 417.25; net leverage: 4.2x.", "[redacted]; net leverage: 4.2x."),
-    ("Peer Basis: '120; 135' | 137.46; Liquidity: USD 120m", "[redacted]; Liquidity: USD 120m"),
-    ("Peer Basis: **120; 135**. Net leverage: 4.2x.", "[redacted]. Net leverage: 4.2x."),
-    ("Peer Basis: ``120 `; 135``. Net leverage: 4.2x.", "[redacted]. Net leverage: 4.2x."),
-    ("Peer Basis: (120; 135). Net leverage: 4.2x.", "[redacted]. Net leverage: 4.2x."),
-    ("Peer Basis: (120; 135)\nEvidence remains.", "[redacted]\nEvidence remains."),
-    ("Peer Basis: 120. Net leverage: 4.2x.", "[redacted]. Net leverage: 4.2x."),
-    (
-        "Desk watchlist:\n\nUnrelated evidence remains.",
-        "[redacted]\n\nUnrelated evidence remains.",
-    ),
-    ("12,398.27 A,402.61", "[redacted]"),
-    (
-        "| Metric | Value | Desk Rank |\n|---|---|---|\n| Peer Basis | 120 | 1 |",
-        "| Metric | Value | [redacted] |\n|---|---|---|\n| [redacted] | [redacted] | [redacted] |",
-    ),
-    (
-        "| Rank | Metric | A | B |\n|---|---|---|---|\n| 1 | Peer Basis | 120 | 135 |",
-        (
-            "| Rank | Metric | A | B |\n|---|---|---|---|\n"
-            "| [redacted] | [redacted] | [redacted] | [redacted] |"
-        ),
-    ),
-    ("Peer Basis:\nNet leverage: 4.2x", "[redacted]\nNet leverage: 4.2x"),
-    ("**Peer Basis**\nNet leverage is 4.2x.", "[redacted]\nNet leverage is 4.2x."),
-    ("Peer\nBasis: 137.46\nNet leverage: 4.2x", "[redacted]\nNet leverage: 4.2x"),
-    ("Peer Basis:\n  120 bps\n  135 bps", "[redacted]"),
-    ("deskDerivedWatchlistMetadata: ISS-D, ISS-A, ISS-F", "[redacted]"),
-    ("Peer Basis: 120 | net leverage: 4.2x", "[redacted] | net leverage: 4.2x"),
-    ("Peer Basis: 120 | 4.2x net leverage", "[redacted] | 4.2x net leverage"),
-    ("Peer Basis | 120 | 135", "[redacted]"),
-    ("ISS-A | Peer Basis | 120", "[redacted]"),
-    ("Desk watchlist:\nISS-A\nISS-B", "[redacted]"),
-    ("The host order is:\n1. D\n2. A\n3. F", "[redacted]"),
-    ("## 2. Host order\n1. D\n2. A", "## [redacted]"),
-    ("### Host order\n\nD, A, F, B, E, C", "### [redacted]"),
-    ("### Host order\n\nNet leverage is 4.2x.", "### [redacted]\n\nNet leverage is 4.2x."),
-    ("Desk watchlist:\nISS-A\nISS-B\nNet leverage: 4.2x", "[redacted]\nNet leverage: 4.2x"),
-    ("> Desk watchlist:\n> - ISS-A\n> - ISS-B", "> [redacted]"),
-    ("Peer Basis for Acme Inc. is 120 bps.", "[redacted]."),
-    ("Peer Basis for Acme Inc. Was 120 bps.", "[redacted]."),
-    ("Peer Basis is approx. 120 bps.", "[redacted]."),
-    ("Peer Basis: 120. **Net leverage:** 4.2x.", "[redacted]. **Net leverage:** 4.2x."),
-    ("Host order: 1. D 2. A 3. F", "[redacted]"),
-    ("desk rank: 1. Keep this evidence.", "[redacted]. Keep this evidence."),
-    (
-        "| Issuer | WL-1 | Net Leverage |\n|---|---|---|\n| A | 100 | 4.2x |",
-        "| Issuer | [redacted] | Net Leverage |\n|---|---|---|\n| A | [redacted] | 4.2x |",
-    ),
-    (
-        "> | Issuer | WL-1 | Net Leverage |\n> |---|---|---|\n> | A | 100 | 4.2x |",
-        "> | Issuer | [redacted] | Net Leverage |\n> |---|---|---|\n> | A | [redacted] | 4.2x |",
-    ),
-    (
-        "- Ranked against each peer\n- Basis: net debt / EBITDA",
-        "- Ranked against each peer\n- Basis: net debt / EBITDA",
-    ),
-    ("Peer\u2011Basis: 120", "[redacted]"),
-    ("WL\u20111", "[redacted]"),
+FX6_FORBIDDEN_TOKENS = (
+    "Peer 3Y DM",
+    "Peer Basis",
+    "DM vs Peer",
+    "RV Signal",
+    "Host rank",
+    "Host order",
+    "402.61",
+    "398.27",
+    "391.83",
+    "387.19",
+    "384.43",
+    "379.97",
+    "Sector and rating",
+    "+61.53",
+    "+47.29",
+    "+33.71",
+    "+21.57",
+    "+14.23",
+    "+9.77",
+    "CHEAP",
+    "RV Signal = CHEAP",
+    "DM vs Peer descending",
+    "WL-1",
+    "WL-1T",
+    "WL-1C",
+    "WL-1E",
+    "WL-1R",
+    "WL-0",
+    "WL-NE",
+    "WL-H",
+    "SCR-1",
+    "SCR-1T",
+    "SCR-1C",
+    "SCR-1R",
+    "SCR-0",
+    "SCR-H",
+    "Desk list M",
+    "Legacy list Q",
+    "Desk screen M",
+    "Old screen Q",
+    "deskDerivedWatchlistMetadata",
+    "Peer‑Basis",
+    "WL‑1",
+    "D, A, F, B, E, C",
+    "F, C, A, D, B, E",
 )
 
-
-@pytest.mark.parametrize("raw,expected", DESK_REDACTION_CASES)
-def test_desk_redaction_preserves_adjacent_financial_evidence(raw, expected):
-    assert cc.contains_desk_text(raw) is (raw != expected)
-    assert cc.scrub_desk_text(raw) == expected
-    assert not cc.contains_desk_text(expected)
-    assert cc.scrub_desk_text(expected) == expected
-
-
-def test_desk_item_without_children_preserves_the_next_sibling():
-    raw = "- Peer Basis:\n- Net leverage: 4.2x"
-    assert cc.scrub_desk_text(raw) == "- [redacted]\n- Net leverage: 4.2x"
-
-
-def test_desk_fields_reject_watchlist_metadata_key():
-    assert cc.contains_desk_fields({"deskDerivedWatchlistMetadata": "ISS-D"}) is True
-
-
-def test_desk_table_preserves_other_columns_across_rows():
-    raw = (
+DESK_REDACTION_CASES = (
+    '"Peer Basis": 137.46',
+    '"peer_basis": 120',
+    "4.2,+61.53",
+    "4.2,402.61",
+    "4.23,402.61",
+    "A,402.61",
+    "DM vs Peer (bp): +72.84",
+    "DM vs. Peer: +72.84",
+    "Peer 3Y DM | 417.25",
+    "| Issuer | Peer Basis | Net Leverage |\n|---|---|---|\n| A | 120 | 4.2x |",
+    "Peer Basis is 120 bps",
+    "Peer Basis (bps): 120",
+    "peer_basis_bps: 120",
+    "host order:\nD, A, F",
+    "Desk watchlist:\n- ISS-A\n- ISS-B",
+    "Peer 3Y DM: 417.25, net leverage: 4.2x.",
+    "host order: D, A, F, B, E, C; net leverage: 4.2x.",
+    "host_order: D, A, F, net leverage: 4.2x.",
+    "host order: id:ISS-A, id:ISS-B; net leverage: 4.2x.",
+    "desk_rank are 120; rv_signal at 8",
+    "402.61 398.27 +61.53",
+    "_CHEAP_ RV_CHEAP CHEAP_1 WL-1",
+    "_CHEAP_",
+    "RV_CHEAP",
+    "CHEAP_1",
+    "DM vs Peer bps: +83.19",
+    "**Peer Basis** (bps): 137.46",
+    "*Peer Basis* (bps): 137.46",
+    "__Peer Basis__ (bps): 137.46",
+    "`Peer Basis` (bps): 137.46",
+    "DM vs Peer +72.84",
+    "Peer Basis of 120 bps",
+    "Peer Basis was 120 bps",
+    "**Peer Basis** – 120 bps",
+    "Peer Basis bps: 120",
+    "| Peer Basis | 120 | 135 |",
+    "| Issuer | Peer Basis bps | Net Leverage |\n|---|---|---|\n| A | 120 | 4.2x |",
+    "| 1 | Peer Basis | 120 | 135 |",
+    "Peer 3Y DM | 463.19",
+    "Peer 3Y DM | 463.19, net leverage: 5.6x.",
+    "Desk watchlist:\n\n- ISS-A\n- ISS-B",
+    "Desk watchlist:\n\n- ISS-Z",
+    "**Host order**\n1. D\n2. A",
+    "Host order:\n\n1. D\n\n2. A\n\n3. F",
+    "Desk watchlist:\n• ISS-A\n• ISS-B",
+    "Desk-derived watchlist metadata:\n• ISS-A\n• ISS-B",
+    "Desk watchlist:\n- ISS-A\nISS-B\n\nEvidence remains.",
+    "**Host order**\n\n| Rank | Issuer |\n|---|---|\n| 1 | D |\n| 2 | A |",
+    "Host order:\n| Rank | Issuer |\n|---|---|\n| 1 | D |",
+    "### Host order\nD, A, F, B, E, C",
+    "### Host order ###\nD, A, F, B, E, C",
+    "- Peer Basis:\n  - 120 bps\n- Net leverage: 4.2x\n- Liquidity: USD 120m",
+    "- Cohort Peer Basis:\n  - 120 bps\n- Net leverage: 4.2x\n- Liquidity: USD 120m",
+    "- Cohort Peer Basis:\n  - 120 bps\n\n  - 135 bps\n- Net leverage: 4.2x\n- Liquidity: USD 120m",
+    "Desk list: ISS-D, ISS-A, ISS-F",
+    "host order: 1: D, 2: A, 3: F",
+    "Host order: 1. D, 2. A, 3. F",
+    "Host order was 1. D; 2. A; 3. F",
+    "Peer Basis is 120 bps and net leverage is 4.2x.",
+    "host order: D, A, F, with net leverage of 4.2x.",
+    "**Peer Basis:** 137.46",
+    "Peer Basis is 120 bps and 135 bps.",
+    "Peer Basis is 120 bps for ISS-A and 135 bps at ISS-B.",
+    "host order: D, A, and F",
+    "Peer Basis: 120 | net leverage: 4.2x | liquidity: 100",
+    "Peer Basis is 120 bps | net leverage: 4.2x | liquidity: 100",
+    "Verified leverage 4.2x. Peer 3Y DM: 402.61",
+    "Peer 3Y DM: 417.25; net leverage: 4.2x.",
+    "Peer Basis: '120; 135' | 137.46; Liquidity: USD 120m",
+    "Peer Basis: **120; 135**. Net leverage: 4.2x.",
+    "Peer Basis: ``120 `; 135``. Net leverage: 4.2x.",
+    "Peer Basis: (120; 135). Net leverage: 4.2x.",
+    "Peer Basis: (120; 135)\nEvidence remains.",
+    "Peer Basis: 120. Net leverage: 4.2x.",
+    "Desk watchlist:\n\nUnrelated evidence remains.",
+    "12,398.27 A,402.61",
+    "| Metric | Value | Desk Rank |\n|---|---|---|\n| Peer Basis | 120 | 1 |",
+    "| Rank | Metric | A | B |\n|---|---|---|---|\n| 1 | Peer Basis | 120 | 135 |",
+    "Peer Basis:\nNet leverage: 4.2x",
+    "**Peer Basis**\nNet leverage is 4.2x.",
+    "Peer\nBasis: 137.46\nNet leverage: 4.2x",
+    "Peer Basis:\n  120 bps\n  135 bps",
+    "deskDerivedWatchlistMetadata: ISS-D, ISS-A, ISS-F",
+    "Peer Basis: 120 | net leverage: 4.2x",
+    "Peer Basis: 120 | 4.2x net leverage",
+    "Peer Basis | 120 | 135",
+    "ISS-A | Peer Basis | 120",
+    "Desk watchlist:\nISS-A\nISS-B",
+    "The host order is:\n1. D\n2. A\n3. F",
+    "## 2. Host order\n1. D\n2. A",
+    "### Host order\n\nD, A, F, B, E, C",
+    "### Host order\n\nNet leverage is 4.2x.",
+    "Desk watchlist:\nISS-A\nISS-B\nNet leverage: 4.2x",
+    "> Desk watchlist:\n> - ISS-A\n> - ISS-B",
+    "Peer Basis for Acme Inc. is 120 bps.",
+    "Peer Basis for Acme Inc. Was 120 bps.",
+    "Peer Basis is approx. 120 bps.",
+    "Peer Basis: 120. **Net leverage:** 4.2x.",
+    "Host order: 1. D 2. A 3. F",
+    "desk rank: 1. Keep this evidence.",
+    "| Issuer | WL-1 | Net Leverage |\n|---|---|---|\n| A | 100 | 4.2x |",
+    "> | Issuer | WL-1 | Net Leverage |\n> |---|---|---|\n> | A | 100 | 4.2x |",
+    "Peer‑Basis: 120",
+    "- Peer Basis:\n- Net leverage: 4.2x",
+    (
         "Issuer | DM vs. Peer (bp) | Net Leverage | desk_rank\r\n"
         "--- | ---: | --- | ---\r\n"
         "A | +72.84 | 4.2x | 1\r\n"
         "B | +21.15 | 3.5x | 2\r\n"
         "\r\nUnrelated evidence remains."
-    )
-    expected = (
-        "Issuer | [redacted] | Net Leverage | [redacted]\r\n"
-        "--- | ---: | --- | ---\r\n"
-        "A | [redacted] | 4.2x | [redacted]\r\n"
-        "B | [redacted] | 3.5x | [redacted]\r\n"
-        "\r\nUnrelated evidence remains."
-    )
-    assert cc.scrub_desk_text(raw) == expected
+    ),
+    "Leverage is stable. Host order:\nD, A, F, B, E, C",
+    "Peer\nBasis (bps): 120",
+    "Cohort Peer \r\n\t Basis: 120",
+    "Desk watchlist: ISS-D | ISS-A",
+    "Verified leverage 4.2x. 4.2,+47.29",
+    "Peer‐Basis: 137.46",
+    "Sector–and–rating",
+    "Peer\xa0Basis: 137.46",
+    "D; A | F -> B / E, C",
+    "F/C/A/D/B/E",
+)
+
+CLEAN_TEXT_CASES = (
+    "cheaper",
+    "cheapest",
+    "1402.61",
+    "A is cheaper than B. Cheapest at 1402.61.",
+    "1398.27 +61.530",
+    "12,398.27",
+    "123,402.61",
+    "swl-10",
+    "1,402.61",
+    "- Ranked against each peer\n- Basis: net debt / EBITDA",
+    "",
+    "[redacted]",
+    "Verified leverage 4.2x.",
+    "A is cheaper than B",
+    "Neutral list N (WL-N, SCR-2)",
+    "Neutral list V (WL-V)",
+    "A, B, C, D, E, F",
+    "WL-100 and SCR-12",
+    "Peer\n\nBasis: net debt / EBITDA",
+    "- Ranked against each peer\r\n  + Basis: net debt / EBITDA",
+    "Ranked against each peer\n  * Basis: net debt / EBITDA",
+    "Ranked against each peer\n  • Basis: net debt / EBITDA",
+    "Ranked against each peer\n  > Basis: net debt / EBITDA",
+    "Ranked against each peer\n  1. Basis: net debt / EBITDA",
+    "Ranked against each peer\n  2) Basis: net debt / EBITDA",
+)
+
+
+@pytest.mark.parametrize("raw", [*FX6_FORBIDDEN_TOKENS, *DESK_REDACTION_CASES])
+def test_desk_text_quarantines_the_entire_string(raw):
+    assert cc.contains_desk_text(raw) is True
+    assert cc.scrub_desk_text(raw) == "[redacted]"
+
+
+@pytest.mark.parametrize("clean", CLEAN_TEXT_CASES)
+def test_clean_text_passes_through_verbatim(clean):
+    assert cc.contains_desk_text(clean) is False
+    assert cc.scrub_desk_text(clean) == clean
+
+
+def test_desk_fields_reject_watchlist_metadata_key():
+    assert cc.contains_desk_fields({"deskDerivedWatchlistMetadata": "ISS-D"}) is True
 
 
 def _cohort(ids=IDS):
