@@ -11,9 +11,13 @@ import test_iq_runner as base
 from test_iq_runner_handler import _tool
 
 import proof.iq_scripted_runtime as scripted
+from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, files, outbound, outbound_policy, runner
+from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.chat import Labelled
 from deploy_workflow.model.copilot_adapter import ToolDef
+from react_frontend import iq_tools
 
 rig = base.rig
 
@@ -222,6 +226,7 @@ def test_ex_20a_12_turn_timeout(rig, monkeypatch, pending_send):
     ("results", "expected_calls"),
     [
         (("That run is not pinned to this chat.",) * 3, 2),
+        (("Query is too long.",) * 3, 2),
         (("That tool failed.", "", "unexpected third invocation"), 2),
         (("That tool failed.", "Dated evidence", "", "That tool failed."), 4),
         (("Same evidence",) * 4, 3),
@@ -235,3 +240,38 @@ def test_no_progress_includes_tool_refusals_and_repeated_results(rig, results, e
 
     assert _terminal(r, _start(r)) == ("stopped", "no_progress_limit")
     assert execute.call_count == expected_calls
+
+
+def test_distinct_cited_file_reads_count_as_progress(rig, tmp_path):
+    name = "read_attached_file"
+    texts = ("Debt is unavailable in Q1.", "Revenue is unavailable in Q2.")
+    script = scripted.Script([scripted.TurnStart("t1")])
+    r = rig({"Example question": script})
+    sess = _session(r)
+    for idx, text in enumerate(texts):
+        stored = files.attach(
+            r.store,
+            tmp_path,
+            sess.id,
+            rev=sess.rev + idx,
+            name=f"filing-{idx}.txt",
+            data=text.encode(),
+            mark="public",
+            replaces=None,
+            accept_private=False,
+            now=base.NOW,
+        )
+        script.steps.append(scripted.Call(f"c{idx}", name, {"file_id": stored.id}))
+    script.steps.append(scripted.Idle())
+    deps = iq_tools.ToolDeps(
+        Layout(tmp_path),
+        tmp_path,
+        WatchlistStore(tmp_path),
+        iq_store.Store(tmp_path),
+        r.store,
+        tmp_path,
+    )
+    r.runner.tools = (next(tool for tool in iq_tools.tools(deps) if tool.name == name),)
+
+    assert _terminal(r, _start(r, sess.id)) == ("complete", None)
+    assert r.clients[0].sessions[0].answered == {"c0": texts[0], "c1": texts[1]}

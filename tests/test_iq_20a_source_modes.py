@@ -24,7 +24,9 @@ from deploy_workflow.iq import (
     web_search,
 )
 from deploy_workflow.signal import store as signal_store
+from deploy_workflow.storage_core.external_authority import read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
+from deploy_workflow.storage_core.reconciler import _reconcile_restore
 from proof import iq_scripted_runtime as sdk
 from proof import iq_seed
 
@@ -282,6 +284,8 @@ def test_ex_20a_16_ambiguous_issuer_is_entitlement_filtered(wave, monkeypatch):
                     "South Energy",
                     "Energy Partners",
                     "Energy Group",
+                    "US Bank",
+                    "US Steel",
                 )
             )
         ),
@@ -298,7 +302,7 @@ def test_ex_20a_16_ambiguous_issuer_is_entitlement_filtered(wave, monkeypatch):
             {"issuerKey": "id:iss-1", "name": "Alder Packaging"},
         ],
     }
-    for question in (text, "Compare Birch Holdings with Alder"):
+    for question in (text, "What is Alde's leverage?", "Compare Birch Holdings with Alder"):
         assert wave.send(sid, question, status=409) == expected
     _no_turn(wave, sid)
     for question, fields in (
@@ -307,6 +311,7 @@ def test_ex_20a_16_ambiguous_issuer_is_entitlement_filtered(wave, monkeypatch):
         ("What is the leverage?", {}),
         ("Compare Alder Foods with Alder Packaging", {}),
         ("How do energy prices affect spreads?", {}),
+        ("What is the US default rate?", {}),
     ):
         fresh = wave.session()
         wave.send(fresh, question, **fields)
@@ -347,9 +352,20 @@ def test_clean_second_turn_succeeds_without_false_desk_history(wave):
     sid = wave.session()
     wave.send(sid, "Explain duration", cosEnabled=False)
     complete(wave, sid)
+    assert wave.call("GET", f"/iq/sessions/{sid}")["deskHistory"] is False
     second = wave.send(sid, "Give an example", cosEnabled=False)
     assert not second.get("retainedHistoryScope")
     until(lambda: wave.arrivals == ["Explain duration", "Give an example"])
+
+
+def test_session_with_sdk_history_and_no_messages_discloses_desk_history(wave):
+    wave.start()
+    sid = wave.session()
+    assert "deskHistory" not in wave.call("GET", f"/iq/sessions/{sid}")
+    with wave.deps.store.write() as db:
+        chat.set_fork_sdk_session(db, sid, "retained-sdk-session")
+    detail = wave.call("GET", f"/iq/sessions/{sid}")
+    assert detail["messages"] == [] and detail["deskHistory"] is True
 
 
 def test_revoked_explicit_reselection_returns_409(wave):
@@ -372,6 +388,45 @@ def test_revoked_explicit_reselection_returns_409(wave):
         wave.send(sid, "Unknown", topicIds=["id:unknown"], status=400)["error"] == "unknown_topic"
     )
     assert wave.arrivals == ["Check Example P"]
+
+
+def test_mixed_case_revocation_isolates_history_and_ambiguity(wave, monkeypatch):
+    monkeypatch.setitem(
+        iq_seed._SCENARIOS,
+        "mixed-case-grant",
+        (
+            iq_seed._Run("P2", "XP", "Alder Trading"),
+            iq_seed._Run("A1", "XA", "Alder Foods"),
+            iq_seed._Run("A2", "XB", "Alder Packaging"),
+        ),
+    )
+    wave.start("mixed-case-grant")
+    sid = wave.session()
+    wave.send(sid, "Check leverage", topicIds=["id:xp"])
+    complete(wave, sid)
+    with wave.deps.store.read() as db:
+        assert [p.run for p in wave.deps.runner.readable_pins(db, chat.session(db, sid))] == ["P2"]
+    wave.grants("ID:XP")
+    with wave.deps.store.read() as db:
+        sess = chat.session(db, sid)
+        assert wave.deps.runner.unproven_history(db, sess)
+        assert wave.deps.runner.readable_pins(db, sess) == ()
+    wave.send(sid, "Explain duration")
+    complete(wave, sid)
+    denied = wave.send(wave.session(), "What is Alder's leverage?", status=409)
+    assert denied["error"] == "ambiguous_issuer"
+    assert [c["name"] for c in denied["candidates"]] == ["Alder Foods", "Alder Packaging"]
+
+
+def test_mixed_case_revocation_still_removes_case_sensitive_host_grant(wave):
+    wave.grants("id:XP")
+    with closing(open_host_private(wave.host, shared_root=wave.root)) as db, db:
+        db.execute(
+            "INSERT INTO deal_entitlements VALUES ('XP', ?, 'private_read', NULL, '2026-12-27')",
+            (wave.owner.id,),
+        )
+        _reconcile_restore(db, read_authority())
+        assert db.execute("SELECT issuer_id FROM deal_entitlements").fetchall() == []
 
 
 def test_clean_mode_refuses_desk_measure(wave):

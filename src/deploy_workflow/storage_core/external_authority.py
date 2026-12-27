@@ -26,6 +26,9 @@ class Authority:
     now: datetime
     revoked_grants: frozenset[tuple[int, str]]
 
+    def revoked_issuers(self, actor_id: int) -> set[str]:
+        return {issuer_grant_key(key) for actor, key in self.revoked_grants if actor == actor_id}
+
 
 def read_authority(
     *,
@@ -57,10 +60,21 @@ def _read(
         grants = raw["revoked_grants"]
         if not isinstance(grants, list):
             raise TypeError
-        revoked = frozenset(_grant(grant) for grant in grants)
-        return path, raw, Authority(revision, generation, now.astimezone(UTC), revoked)
+        revoked: set[tuple[int, str]] = set()
+        for grant in grants:
+            actor, issuer = _grant(grant)
+            revoked.add((actor, issuer))
+            # Restore also deletes grants stored under the original case-sensitive key.
+            revoked.add((actor, grant["issuer_id"].removeprefix("id:")))
+        return path, raw, Authority(revision, generation, now.astimezone(UTC), frozenset(revoked))
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise AuthorityUnavailableError("The library cannot be read right now.") from error
+
+
+def issuer_grant_key(issuer: str) -> str:
+    if issuer[:3].casefold() == "id:":
+        return issuer[3:].casefold()
+    return issuer if ":" in issuer else issuer.casefold()
 
 
 def _grant(grant: object) -> tuple[int, str]:
@@ -69,7 +83,7 @@ def _grant(grant: object) -> tuple[int, str]:
     actor, issuer = grant["actor_id"], grant["issuer_id"]
     if type(actor) is not int or not isinstance(issuer, str):
         raise ValueError
-    normalized = issuer.removeprefix("id:")
+    normalized = issuer_grant_key(issuer)
     if not normalized:
         raise ValueError
     return actor, normalized

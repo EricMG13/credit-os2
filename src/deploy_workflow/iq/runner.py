@@ -281,15 +281,19 @@ def _tool_outcome(last_step: bool, text: str, reply: str | None, early: _End | N
 
 
 _TOOL_REFUSAL = re.compile(
-    r"^(?:invalid (?:\w+ )*arguments?\b|unavailable\b)"
+    r"^(?:invalid (?:\w+ )*(?:arguments?|request|query)\b|unavailable\b|query is too long\.$)"
     r"|(?:not pinned|not attached|is unavailable|cannot (?:be )?read)\b",
     re.IGNORECASE,
 )
 
 
-def _no_progress_result(text: str) -> str | None:
-    text = text.strip()
-    if not text or text == TOOL_FAILED or (not text.startswith("{") and _TOOL_REFUSAL.search(text)):
+def _no_progress_result(labelled: Labelled) -> str | None:
+    text = labelled.text.strip()
+    if not text or text == TOOL_FAILED:
+        return ""
+    if labelled.cites:
+        return None
+    if len(text) <= 200 and not text.startswith("{") and _TOOL_REFUSAL.search(text):
         return ""
     if not text.startswith("{") or '"error"' not in text:
         return None
@@ -1373,7 +1377,7 @@ class Runner:
     ) -> _End | None:
         if live.tool_calls >= min(live.cap, MAX_TURN_TOOL_CALLS):
             return _End("capped", "tool_call_limit")
-        failure = _no_progress_result(labelled.text)
+        failure = _no_progress_result(labelled)
         result = (name, args, labelled.text.strip())
         previous = live.last_tool_result
         live.last_tool_result = result

@@ -73,6 +73,7 @@ from deploy_workflow.iq.spend import (
 from deploy_workflow.storage_core.external_authority import (
     AUTHORITY_ENV,
     AuthorityUnavailableError,
+    issuer_grant_key,
     read_authority,
 )
 from deploy_workflow.storage_core.publications import ResearchNoteDto
@@ -102,6 +103,7 @@ _GENERIC_ISSUER_WORDS = frozenset(
     {
         "affect",
         "all",
+        "american",
         "and",
         "are",
         "asset",
@@ -125,6 +127,7 @@ _GENERIC_ISSUER_WORDS = frozenset(
         "estate",
         "example",
         "financial",
+        "first",
         "foods",
         "for",
         "from",
@@ -167,6 +170,8 @@ _GENERIC_ISSUER_WORDS = frozenset(
         "their",
         "this",
         "trust",
+        "united",
+        "us",
         "what",
         "when",
         "where",
@@ -522,6 +527,9 @@ def _session_reply(
     if retained:
         payload["retainedHistoryScope"] = True
     if owner:
+        desk_history = _has_desk_history(db, s.id)
+        if desk_history != _has_non_refused_messages(messages):
+            payload["deskHistory"] = desk_history
         idea_id = _session_idea_id(db, s.id)
         note = notes._note(db, idea_id) if idea_id is not None and _has_notes(db) else None
         payload.update(
@@ -1075,10 +1083,6 @@ def _mentions_revoked_issuer(deps: Deps, keys: set[str], text: str) -> bool:
     return any(mentioned(issuers[key].name) for key in keys if key in issuers)
 
 
-def _grant_key(key: str) -> str:
-    return key.casefold().removeprefix("id:")
-
-
 def _revoked_issuers(deps: Deps, owner_id: int) -> set[str]:
     if AUTHORITY_ENV not in os.environ:
         return set()
@@ -1086,7 +1090,7 @@ def _revoked_issuers(deps: Deps, owner_id: int) -> set[str]:
         auth = read_authority(outside=iq_tools.authority_outside(deps.tools))
     except AuthorityUnavailableError:
         raise _error("library_unavailable") from None
-    return {_grant_key(key) for actor, key in auth.revoked_grants if actor == owner_id}
+    return auth.revoked_issuers(owner_id)
 
 
 def _revoked_issuer() -> http_base.Reply:
@@ -1102,14 +1106,14 @@ def _revoked_issuer() -> http_base.Reply:
 def _check_topic_grants(
     db: sqlite3.Connection, deps: Deps, found: Session, topics: tuple[str, ...]
 ) -> None:
-    requested = set(map(_grant_key, topics)) & _revoked_issuers(deps, found.owner_id)
+    requested = set(map(issuer_grant_key, topics)) & _revoked_issuers(deps, found.owner_id)
     if not requested:
         return
     lib = iq._library(deps.tools.layout)
     if lib.status != "ready":
         raise _error("library_unavailable")
     known = set(inputs.issuers(lib.runs)) | {pin.key for pin in chat.pins(db, found.id)}
-    if requested & set(map(_grant_key, known)):
+    if requested & set(map(issuer_grant_key, known)):
         raise _revoked_issuer()
 
 
@@ -1130,7 +1134,7 @@ def _check_selection_grants(
         return
     except (AuthorityUnavailableError, *iq_selections._UNAVAILABLE):
         raise _error("library_unavailable") from None
-    if any(_grant_key(member["issuerId"]) in revoked for member in value["members"]):
+    if any(issuer_grant_key(member["issuerId"]) in revoked for member in value["members"]):
         raise _revoked_issuer()
 
 
@@ -1140,9 +1144,9 @@ def _check_current_grants(
     if not (pins or history):
         return
     revoked = _revoked_issuers(deps, owner_id)
-    historical = {pin.key for pin in history if _grant_key(pin.key) in revoked}
+    historical = {pin.key for pin in history if issuer_grant_key(pin.key) in revoked}
     # A protected runner opens a fresh SDK session when historical pins lose access.
-    if any(_grant_key(pin.key) in revoked for pin in pins) or (
+    if any(issuer_grant_key(pin.key) in revoked for pin in pins) or (
         historical
         and (
             not getattr(deps.runner, "protect_history", False)
@@ -1150,6 +1154,10 @@ def _check_current_grants(
         )
     ):
         raise _revoked_issuer()
+
+
+def _has_non_refused_messages(messages: Sequence[chat.Message]) -> bool:
+    return any(m.state != "refused" and m.cause != chat.REFUSED_CAUSE for m in messages)
 
 
 def _has_desk_history(db: sqlite3.Connection, sid: str) -> bool:
@@ -1414,12 +1422,13 @@ def _check_ambiguous_issuer(deps: Deps, account: Account, text: str) -> None:
         unmatched, matches = re.subn(rf"(?<!\w){re.escape(name)}(?!\w)", " ", unmatched)
         if matches and len(names[name]) > 1:
             ambiguous.update((issuer.key, issuer) for issuer in names[name])
-    shorthand = set(unmatched.split()) - _GENERIC_ISSUER_WORDS
+    shorthand = {word for word in set(unmatched.split()) - _GENERIC_ISSUER_WORDS if len(word) >= 3}
     by_mention: dict[str, list[inputs.Issuer]] = defaultdict(list)
     for name, issuers in names.items():
         lead = next((word for word in name.split() if word not in _GENERIC_ISSUER_WORDS), "")
-        if lead in shorthand:
-            by_mention[lead].extend(issuers)
+        for word in shorthand:
+            if lead.startswith(word):
+                by_mention[word].extend(issuers)
     ambiguous.update(
         (issuer.key, issuer) for hits in by_mention.values() if len(hits) > 1 for issuer in hits
     )

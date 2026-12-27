@@ -72,18 +72,27 @@ def _update_run(c: Case, folder: str, digest: str, **metadata: Any) -> None:
         db.execute("UPDATE runs SET delivery_sha256=? WHERE folder=?", (digest, folder))
 
 
+def _pin(c: Case, sid: str, folder: str, digest: str) -> None:
+    with chat_store.ChatStore(c.folder).write() as db:
+        pins = [chat.Pin(P, folder, digest, "public")]
+        _, answer = chat.add_turn(
+            db,
+            chat.session(db, sid),
+            text=f"Pin {folder}.",
+            pins=pins,
+            raise_private=False,
+            now=NOW,
+        )
+        db.execute("UPDATE messages SET state='complete' WHERE id=?", (answer.id,))
+
+
 def _pinned(c: Case, terms: str) -> str:
     terms_doc = {"terms_version": terms, "period": "2026Q3", "instruments": ["TL-B"]}
     event = {"scope": "instrument", "event_id": "FY26Q3", "event_date": "2025-06-30"}
     _update_run(c, "P1", "1" * 64, **terms_doc, **event)
     _update_run(c, "P2", "0" * 64, terms_version="DOC-LATEST")
     sid, _ = _new(c)
-    with chat_store.ChatStore(c.folder).write() as db:
-        pins = [chat.Pin(P, "P1", "1" * 64, "public")]
-        _, answer = chat.add_turn(
-            db, chat.session(db, sid), text="Pin P1.", pins=pins, raise_private=False, now=NOW
-        )
-        db.execute("UPDATE messages SET state='complete' WHERE id=?", (answer.id,))
+    _pin(c, sid, "P1", "1" * 64)
     return f"/sessions/{sid}"
 
 
@@ -252,6 +261,18 @@ def test_ex_20a_15d_legacy_skill_without_receipt(v2_service: Any) -> None:
     assert created["evidenceOutcome"] == "use_run"
 
 
+def test_fresh_receipt_replaces_idle_chain_created_without_readiness(v2_service):
+    c = v2_service()
+    s = f"/sessions/{_new(c)[0]}"
+    endpoint = f"POST {s}/chains"
+    req = _request("set-up-issuer")
+    old = _j(c, endpoint, req, 201)
+    new = _j(c, endpoint, req | {"readinessReceiptId": _check(c, s, P)["readinessReceiptId"]}, 201)
+    assert new["id"] != old["id"]
+    states = {chain["id"]: chain["state"] for chain in _j(c, f"GET {s}/chains")["chains"]}
+    assert states == {old["id"]: "failed", new["id"]: "queued"}
+
+
 def test_capability_reads_setting_before_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -354,3 +375,128 @@ def test_public_alias_receipt_covers_reverse_mixed_issuer(v2_service):
         mapped = req | {"readinessReceiptIds": {map_key: visible["readinessReceiptId"]}}
         assert _j(c, f"POST {s}/chains/plan", mapped)["evidenceOutcome"] == "use_run"
     assert _j(c, f"POST {s}/chains", req, 201)["evidenceOutcome"] == "use_run"
+
+
+@pytest.mark.parametrize("alias", [False, True], ids=["repeated-pin", "public-alias"])
+def test_evidence_check_and_chain_agree_on_session_pin(v2_service, monkeypatch, alias):
+    c = v2_service(False)
+    if alias:
+        monkeypatch.setitem(
+            iq_seed._SCENARIOS,
+            "readiness-alias",
+            (
+                iq_seed._Run("P0", "XP", "Example P", "2025-01-01", case_kind="private"),
+                iq_seed._Run("P1", None, "Example P", iq_seed.JUNE, iq_seed.JULY),
+                iq_seed._Run("P2", None, "Example P"),
+            ),
+        )
+        iq_seed.publish(c.layout, "readiness-alias")
+    c.serve()
+    sid, _ = _new(c)
+    s = f"/sessions/{sid}"
+    _update_run(c, "P1", "1" * 64)
+    _update_run(c, "P2", "2" * 64)
+    _pin(c, sid, "P1", "1" * 64)
+    if not alias:
+        _pin(c, sid, "P2", "2" * 64)
+    key, folder, digest = ("name:Example P", "P1", "1") if alias else (P, "P2", "2")
+    ev = _check(c, s, key)
+    assert (ev["runFolder"], ev["runDigest"]) == (folder, digest * 64)
+    req = _request("earnings-refresh") | {
+        "acceptPrivate": True,
+        "readinessReceiptId": ev["readinessReceiptId"],
+    }
+    assert _j(c, f"POST {s}/chains/plan", req)["evidenceOutcome"] == "use_run"
+    assert _j(c, f"POST {s}/chains", req, 201)["evidenceOutcome"] == "use_run"
+
+
+def test_no_run_binding_persists_and_blocks_unverified_run_on_continue(v2_service):
+    c = v2_service()
+    sid, _ = _new(c)
+    s = f"/sessions/{sid}"
+    ev = _check(c, s, Q)
+    assert (ev["outcome"], ev["runFolder"]) == ("draft_run", None)
+    req = _request("earnings-refresh", Q) | {
+        "acceptPrivate": True,
+        "readinessReceiptId": ev["readinessReceiptId"],
+    }
+    chain = _j(c, f"POST {s}/chains", req, 201)
+    body = {
+        "rev": chain["rev"],
+        "acceptPrivate": True,
+        "viewFirst": {"direction": "Hold", "what_would_change": "New earnings"},
+    }
+    assert _j(c, f"POST {s}/chains/{chain['id']}/continue", body, 409)["error"] == "readiness_stale"
+    with chat_store.ChatStore(c.folder).read() as db:
+        row = db.execute(
+            "SELECT value FROM meta WHERE key=?", (f"chain_readiness_pins:{chain['id']}",)
+        ).fetchone()
+    assert json.loads(row[0]) == {Q: {"folder": None, "digest": None, "issuerKey": Q}}
+    assert _j(c, f"GET {s}")["messages"] == []
+
+
+def test_aggregate_membership_change_returns_readiness_stale_on_continue(v2_service, monkeypatch):
+    c = v2_service(False)
+    monkeypatch.setitem(
+        iq_seed._SCENARIOS, "aggregate", (*iq_seed._BASE, iq_seed._Run("Z1", "XZ", "Example Z"))
+    )
+    iq_seed.publish(c.layout, "aggregate")
+    c.serve()
+    s = f"/sessions/{_new(c)[0]}"
+    topic = "sector:Software"
+    members = {topic: (P,)}
+    catalogue = topic_keys.Catalogue((), ("Software",))
+    monkeypatch.setattr(
+        iq_topics,
+        "members",
+        lambda *_: iq_topics.Membership(members, (), catalogue, "ready", False),
+    )
+    req = _request("earnings-refresh", topic) | {
+        "readinessReceiptId": _check(c, s, P)["readinessReceiptId"]
+    }
+    chain = _j(c, f"POST {s}/chains", req, 201)
+    members[topic] = ("id:xz",)
+    body = {
+        "rev": chain["rev"],
+        "viewFirst": {"direction": "Hold", "what_would_change": "New earnings"},
+    }
+    assert _j(c, f"POST {s}/chains/{chain['id']}/continue", body, 409)["error"] == "readiness_stale"
+    assert _j(c, f"GET {s}")["messages"] == []
+
+
+@pytest.mark.parametrize("running", [False, True], ids=["idle", "running"])
+def test_restart_stale_chain_with_fresh_receipt(v2_service, running):
+    c = v2_service(False)
+    end = scripted.Barrier("held-step") if running else scripted.Idle()
+    script = scripted.Script([scripted.TurnStart("t"), end])
+    c.serve(iq_client_factory=scripted.factory(lambda _: script))
+    s = _pinned(c, "DOC-X1")
+    req = _request("earnings-refresh") | {"mode": "auto"}
+    endpoint = f"POST {s}/chains"
+    rid = _check(c, s, P)["readinessReceiptId"]
+    old = _j(c, endpoint, req | {"readinessReceiptId": rid}, 201)
+    advance = f"{endpoint}/{old['id']}/continue"
+    body = {"rev": old["rev"], "viewFirst": {"direction": "Hold", "what_would_change": "New terms"}}
+    if running:
+        assert _j(c, advance, body)["status"] == "running"
+    _update_run(c, "P1", "2" * 64)
+    fresh = req | {"readinessReceiptId": _check(c, s, P)["readinessReceiptId"]}
+    if running:
+        assert _j(c, endpoint, fresh, 409)["error"] == "readiness_stale"
+        assert _j(c, f"GET {s}/chains")["chains"][0]["state"] == "running"
+        return
+    assert _j(c, advance, body, 409)["error"] == "readiness_stale"
+    new = _j(c, endpoint, fresh, 201)
+    assert new["id"] != old["id"]
+    assert _j(c, endpoint, fresh)["id"] == new["id"]
+    assert (
+        next(x for x in _j(c, f"GET {s}/chains")["chains"] if x["id"] == old["id"])["state"]
+        == "failed"
+    )
+    accepted = _j(c, f"{endpoint}/{new['id']}/continue", body | {"rev": new["rev"]})
+    assert accepted["status"] == "running"
+    with chat_store.ChatStore(c.folder).read() as db:
+        pins = db.execute(
+            "SELECT pins FROM messages WHERE id=?", (accepted["messageId"],)
+        ).fetchone()
+    assert [(pin["run"], pin["digest"]) for pin in json.loads(pins[0])] == [("P1", "2" * 64)]

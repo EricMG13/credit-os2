@@ -28,7 +28,7 @@ from deploy_workflow.sector_taxonomy import classify_row
 from deploy_workflow.signal import issuers as signal_issuers
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.store import StoreError
-from deploy_workflow.storage_core.external_authority import Authority
+from deploy_workflow.storage_core.external_authority import Authority, issuer_grant_key
 
 from . import market
 
@@ -116,10 +116,11 @@ class NamesRefused(Exception):
 def entitled_issuers(
     runs: Sequence[inputs.RunRef], actor: int, auth: Authority
 ) -> dict[str, inputs.Issuer]:
+    revoked = auth.revoked_issuers(actor)
     return {
         key: issuer
         for key, issuer in inputs.issuers(runs).items()
-        if (actor, key.removeprefix("id:")) not in auth.revoked_grants
+        if issuer_grant_key(key) not in revoked
     }
 
 
