@@ -37,6 +37,7 @@ from deploy_workflow.iq import (
     sdk_config,
     session_locks,
     turn_prepare,
+    typed_results,
     workbench_schema,
 )
 from deploy_workflow.iq.chat import REFUSED_CAUSE, Label, Labelled, Pin, Waiters
@@ -323,6 +324,7 @@ class _Live:
     hold: Hold
     protected: bool = False
     inherited_basis: bool = False
+    cohort_step: bool = False
     tool_settings: TurnTools = field(default_factory=TurnTools)
     sdk_session_id: str | None = None
     opening: str | None = field(default=None, repr=False)
@@ -789,7 +791,8 @@ class Runner:
                     _LOG.warning("IQ invalid turn tool settings (%s).", type(error).__name__)
                     return _End("failed", "InvalidTurnTools")
                 sess = chat.session(db, row["session_id"])
-                isolated = self.unproven_history(db, sess)
+                cohort_step = typed_results.is_cohort_step_message(db, message_id)
+                isolated = cohort_step or self.unproven_history(db, sess)
                 prompt = turn_prepare.dispatch_prompt(
                     db, message_id, str(row["prompt"]), isolated=isolated
                 )
@@ -813,6 +816,7 @@ class Runner:
                     hold=_hold(row),
                     protected=protected,
                     inherited_basis=inherited,
+                    cohort_step=cohort_step,
                     tool_settings=tool_settings,
                     sdk_session_id=str(sid) if sid is not None else None,
                     opening=str(opening) if opening is not None else None,
@@ -1168,6 +1172,8 @@ class Runner:
                 _cancel_all(self._idle_held.pop(session_id, None))
 
     def _tool_defs(self, live: _Live, holder: list[IqSession | None]) -> tuple[ToolDef, ...]:
+        if live.cohort_step:
+            return ()
         return tuple(
             ToolDef(
                 name=tool.name,

@@ -14,6 +14,7 @@ from fractions import Fraction
 from typing import Any, Literal, NamedTuple
 
 from deploy_workflow.iq import chat, skills_catalog, spend, view_first
+from deploy_workflow.iq.cohort_compare import JOINT_POINTS, JOINT_SKILL
 from deploy_workflow.iq.evidence import EvidenceOutcome
 
 ChainMode = Literal["auto", "guided", "grill"]
@@ -41,7 +42,7 @@ class ChainRevisionConflict(ValueError):
 class PlannedStep(NamedTuple):
     idx: int
     skill_id: str
-    topic_key: str
+    topic_key: str | None
     depends_on: tuple[int, ...]
     required_points: tuple[str, ...]
     step_hold_percent: str | None
@@ -116,6 +117,7 @@ class ChainSpec:
     budget_usd: Decimal | None
     thesis_version_id: int | None = None
     evidence_outcome: EvidenceOutcome = "use_run"
+    include_cohort_step: bool = False
 
 
 @dataclass(frozen=True)
@@ -134,6 +136,7 @@ class AdvanceRequest:
     base_bytes: int | None = None
     topic_label: str | None = None
     memory_allowed: Callable[[str], bool] | None = None
+    expected_parents: tuple[tuple[str, int], ...] | None = None
 
 
 def _check_dec(value: object, label: str) -> Decimal:
@@ -204,6 +207,31 @@ def _expand_steps(
     return tuple(steps)
 
 
+def cohort_skills(
+    skills: tuple[str, ...], topics: Sequence[str], include_cohort_step: bool
+) -> tuple[tuple[str, ...], bool]:
+    if type(include_cohort_step) is not bool:
+        raise ValueError("includeCohortStep must be a boolean.")
+    trailing = bool(skills and skills[-1] == JOINT_SKILL)
+    per_topic = skills[:-1] if trailing else skills
+    wants_cohort = trailing or include_cohort_step
+    if JOINT_SKILL in per_topic or (
+        wants_cohort and (not per_topic or len(topics) < 2 or len(set(topics)) != len(topics))
+    ):
+        raise ValueError("Invalid cohort plan.")
+    return per_topic, wants_cohort
+
+
+def _with_cohort_step(
+    steps: tuple[PlannedStep, ...], width: int, step_pct: str | None
+) -> tuple[PlannedStep, ...]:
+    idx = len(steps)
+    return (
+        *steps,
+        PlannedStep(idx, JOINT_SKILL, None, tuple(range(idx - width, idx)), JOINT_POINTS, step_pct),
+    )
+
+
 def _plan_key(
     steps: Sequence[PlannedStep], mode: ChainMode, tv_id: int | None, outcome: EvidenceOutcome
 ) -> str:
@@ -229,9 +257,13 @@ def plan_chain(spec: ChainSpec) -> PlannedChain:
     if not raw_skills:
         raise ValueError("At least one skill is required.")
     tv_id = _check_meta(spec.mode, spec.evidence_outcome, spec.thesis_version_id)
-    topics = tuple(dict.fromkeys(_vtopic(t) for t in raw_topics))
+    clean_topics = tuple(_vtopic(t) for t in raw_topics)
+    per_topic, cohort = cohort_skills(raw_skills, clean_topics, spec.include_cohort_step)
+    topics = tuple(dict.fromkeys(clean_topics))
     step_pct = hold_percent_text(spec.per_step_usd, spec.budget_usd)
-    steps = _expand_steps(raw_skills, topics, step_pct)
+    steps = _expand_steps(per_topic, topics, step_pct)
+    if cohort:
+        steps = _with_cohort_step(steps, len(topics), step_pct)
     tot, bgt = Fraction(spec.per_step_usd) * len(steps), spec.budget_usd
     hold_pct = _pct_from_frac(tot, bgt) if bgt is not None and bgt > 0 else None
     fits = bgt is not None and bgt > 0 and tot <= Fraction(bgt)
@@ -271,14 +303,28 @@ def _validate_step(pos: int, st: object) -> PlannedStep:
         raise ValueError("Invalid step index.")
     if any(type(d) is not int or not 0 <= d < pos for d in deps):
         raise ValueError("Invalid step dependency.")
-    if type(st.skill_id) is not str or type(st.topic_key) is not str:
-        raise TypeError("skill_id and topic_key must be strings.")
+    if type(st.skill_id) is not str:
+        raise TypeError("skill_id must be a string.")
     if any(type(pt) is not str for pt in pts):
         raise TypeError("required_points entries must be strings.")
     _pct_tenths(st.step_hold_percent)
-    _require_skill(view_first._vtext(st.skill_id, "skill_id"))
-    _vtopic(st.topic_key)
+    if st.skill_id != JOINT_SKILL or st.topic_key is not None:
+        _require_skill(view_first._vtext(st.skill_id, "skill_id"))
+        _vtopic(st.topic_key)
     return PlannedStep(st.idx, st.skill_id, st.topic_key, deps, pts, st.step_hold_percent)
+
+
+def _canonical_steps(
+    steps: tuple[PlannedStep, ...], step_pct: str | None
+) -> tuple[PlannedStep, ...]:
+    joint = steps[-1].skill_id == JOINT_SKILL
+    prefix = steps[:-1] if joint else steps
+    topics = tuple(dict.fromkeys(s.topic_key for s in prefix if s.topic_key is not None))
+    width = len(topics)
+    if not width or len(prefix) % width or (joint and width < 2):
+        raise ValueError("Steps do not form a complete skill-topic matrix.")
+    expanded = _expand_steps(tuple(s.skill_id for s in prefix[::width]), topics, step_pct)
+    return _with_cohort_step(expanded, width, step_pct) if joint else expanded
 
 
 def _validate_plan(plan: PlannedChain) -> tuple[PlannedStep, ...]:
@@ -293,12 +339,7 @@ def _validate_plan(plan: PlannedChain) -> tuple[PlannedStep, ...]:
     steps = tuple(_validate_step(pos, st) for pos, st in enumerate(raw_steps))
     step_pct = steps[0].step_hold_percent
     _check_budget_fit(plan, step_pct, len(steps))
-    topics = tuple(dict.fromkeys(s.topic_key for s in steps))
-    m = len(topics)
-    if len(steps) % m != 0:
-        raise ValueError("Steps do not form a complete skill-topic matrix.")
-    exp = _expand_steps(tuple(s.skill_id for s in steps[::m]), topics, step_pct)
-    if steps != exp:
+    if steps != _canonical_steps(steps, step_pct):
         raise ValueError("Steps do not match canonical expansion.")
     expected = _plan_key(steps, plan.mode, plan.thesis_version_id, plan.evidence_outcome)
     if type(plan.plan_key) is not str or plan.plan_key != expected:
