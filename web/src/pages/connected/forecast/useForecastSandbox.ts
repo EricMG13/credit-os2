@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   evaluateDatedLiquidity,
   isDatedLiquidityDay,
@@ -23,9 +23,9 @@ import {
   type DriverDelta,
   type PendingTransfer,
   type ScenarioCheckpoint,
-  type ScenarioReceipt,
 } from "./scenarioApi";
 import {
+  compare,
   parseBigDecimal,
   quantizeHalfEven,
   sub,
@@ -54,7 +54,12 @@ const ZERO_DELTAS = {
 export type SandboxDriver = keyof typeof ZERO_DELTAS;
 
 const DRIVER_UNIT = "pp";
-type WorkingCopy = { deltas: typeof ZERO_DELTAS; datedCapex: DatedCapex[] };
+type DriverEdit = { driver: SandboxDriver };
+type WorkingCopy = {
+  deltas: typeof ZERO_DELTAS;
+  datedCapex: DatedCapex[];
+  driverEdit?: DriverEdit;
+};
 const BASELINE: WorkingCopy = { deltas: ZERO_DELTAS, datedCapex: [] };
 
 function validateCapex(capex: DatedCapex, schedule?: DatedLiquidityInput | null) {
@@ -80,6 +85,7 @@ function validateCapex(capex: DatedCapex, schedule?: DatedLiquidityInput | null)
 
 const INCOME = "Income statement";
 const CASH_FLOW = "Cash flow";
+export const COMBINED_TAX_WC_LABEL = "Cash taxes and working capital";
 // Report labels are kept distinct from the row names used by the Snapshot engine.
 const ROWS = [
   ["revenue", INCOME, "Revenue", ["Revenue"], "Revenue"],
@@ -96,7 +102,7 @@ const ROWS = [
     CASH_FLOW,
     "Cash taxes and working capital, combined",
     ["Cash taxes and working capital, combined"],
-    "Cash taxes and working capital, combined",
+    COMBINED_TAX_WC_LABEL,
   ],
   ["cash_tax", CASH_FLOW, "Cash taxes", ["Cash tax", "Cash taxes"], "Cash tax"],
   [
@@ -203,16 +209,24 @@ function sandboxModel(
   });
 
   const byId = new Map(rows.map(({ row }) => [row.id, row]));
+  const base = record(input?.base);
+  // Older reports can show component rows alongside the authoritative combined input.
+  const explicitSplit =
+    rows.find(({ row }) => row.id === "cash_tax")?.sourceLabel === "Cash tax" ||
+    base.cash_tax_pct_revenue != null ||
+    base.working_capital_pct_revenue != null;
   const base_years: ForecastYearBaseline[] = periods.map(({ id }) => {
     const value = (key: string) => byId.get(key)?.cells[id]?.value ?? null;
+    const combined = value("tax_wc");
+    const useSplit = explicitSplit || combined === null;
     return {
       period_id: id,
       revenue: value("revenue"),
       ebitda: value("ebitda"),
       interest: value("interest"),
-      tax_wc: value("tax_wc"),
-      cash_tax: value("cash_tax"),
-      working_capital: value("working_capital"),
+      tax_wc: combined,
+      cash_tax: useSplit ? value("cash_tax") : null,
+      working_capital: useSplit ? value("working_capital") : null,
       cfo: value("cfo"),
       capex: value("capex"),
       fcf: value("fcf"),
@@ -273,10 +287,14 @@ export function useForecastSandbox(
 ) {
   const [mode, setMode] = useState<SandboxControlsProps["mode"]>("baseline");
   const [edits, setEdits] = useState<WorkingCopy[]>([BASELINE]);
+  const activeDriverEdit = useRef<DriverEdit>(undefined);
   const [unitError, setUnitError] = useState("");
-  const { deltas, datedCapex } = edits.at(-1) ?? BASELINE;
+  const { deltas, datedCapex } = edits[edits.length - 1] ?? BASELINE;
   const dirty = Object.values(deltas).some((value) => value !== 0) || datedCapex.length > 0;
   const checkpoints = useScenarioCheckpoints(runFolder);
+  const driverDeltas = Object.entries(deltas).flatMap(([driver, value]): DriverDelta[] =>
+    value === 0 ? [] : [{ driver, amount: String(value), unit: DRIVER_UNIT }],
+  );
   const schedule = checkpoints.context?.datedLiquidityInput;
   const liquidity = useMemo(() => {
     if (!schedule) return null;
@@ -328,8 +346,8 @@ export function useForecastSandbox(
         if (!comparisonLabel) return [];
         const cell = row.cells[period.id];
         if (row.id === "tax_wc" && split) return [];
-        if ((row.id === "cash_tax" || row.id === "working_capital") && cell?.value == null)
-          return [];
+        if (row.id === "cash_tax" && year?.cash_tax == null) return [];
+        if (row.id === "working_capital" && year?.working_capital == null) return [];
         const baseline = cell?.value == null ? "Not recorded" : cell.display;
         const evaluated = results?.cells[cellKey(row.id, period.id)];
         return [
@@ -359,14 +377,27 @@ export function useForecastSandbox(
     if (!available?.[driver]) return;
     setUnitError("");
     const delta = clampDriverDelta(driver, value);
+    const driverEdit =
+      activeDriverEdit.current?.driver === driver ? activeDriverEdit.current : { driver };
+    activeDriverEdit.current = driverEdit;
     setEdits((history) => {
       const current = history.at(-1) ?? BASELINE;
       if (current.deltas[driver] === delta) return history;
-      return [...history, { ...current, deltas: { ...current.deltas, [driver]: delta } }];
+      const preceding = current.driverEdit === driverEdit ? history.slice(0, -1) : history;
+      if (preceding.at(-1)?.deltas[driver] === delta) return preceding;
+      return [
+        ...preceding,
+        { ...current, driverEdit, deltas: { ...current.deltas, [driver]: delta } },
+      ];
     });
   }
 
+  function finishDriverEdit() {
+    activeDriverEdit.current = undefined;
+  }
+
   function putCapex(capex: DatedCapex, index?: number) {
+    finishDriverEdit();
     const error = validateCapex(capex, schedule);
     setUnitError(error);
     if (error) return;
@@ -381,6 +412,7 @@ export function useForecastSandbox(
   }
 
   function removeCapex(index: number) {
+    finishDriverEdit();
     setUnitError("");
     setEdits((history) => {
       const current = history.at(-1) ?? BASELINE;
@@ -390,26 +422,24 @@ export function useForecastSandbox(
   }
 
   function undo() {
+    finishDriverEdit();
     setEdits((history) => (history.length > 1 ? history.slice(0, -1) : history));
     setUnitError("");
   }
 
   function reset() {
+    finishDriverEdit();
     setEdits([BASELINE]);
     setUnitError("");
   }
 
   function save() {
+    finishDriverEdit();
     if ((!liquidity && !comparison) || (liquidity && "error" in liquidity)) return;
-    const driverDeltas = Object.entries(deltas).flatMap(([driver, value]): DriverDelta[] =>
-      value === 0 ? [] : [{ driver, amount: String(value), unit: DRIVER_UNIT }],
-    );
     const latestFirst = comparison?.slice().reverse();
     const tax = latestFirst?.find(({ label }) => label === "Cash tax");
     const workingCapital = latestFirst?.find(({ label }) => label === "Working capital");
-    const combined = latestFirst?.find(
-      ({ label }) => label === "Cash taxes and working capital, combined",
-    );
+    const combined = latestFirst?.find(({ label }) => label === COMBINED_TAX_WC_LABEL);
     const taxMode = tax || workingCapital ? "separate" : "combined";
     return checkpoints.save({
       title: issuer ? `${issuer.slice(0, 130)} scenario checkpoint` : "Scenario checkpoint",
@@ -433,6 +463,7 @@ export function useForecastSandbox(
     comparison,
     setMode,
     setDelta,
+    finishDriverEdit,
     reset,
     ...checkpoints,
     save,
@@ -444,11 +475,54 @@ export function useForecastSandbox(
     unitError,
     canUndo: edits.length > 1,
     undo,
+    isSavedToCheckpoint: matchesCheckpoint(
+      checkpoints.savedCheckpoint,
+      checkpoints.context?.baseline,
+      driverDeltas,
+      datedCapex,
+    ),
     canSaveCheckpoint:
       checkpoints.canSaveCheckpoint &&
       ((liquidity !== null && !("error" in liquidity)) ||
         (liquidity === null && comparison !== null)),
   };
+}
+
+function sameAmount(first: string, second: string) {
+  const left = parseBigDecimal(first);
+  const right = parseBigDecimal(second);
+  return left !== null && right !== null && compare(left, right) === 0;
+}
+
+function matchesCheckpoint(
+  checkpoint: ScenarioCheckpoint | undefined,
+  baseline: BaselineRef | undefined,
+  drivers: DriverDelta[],
+  capex: DatedCapex[],
+) {
+  if (
+    !checkpoint ||
+    !baseline ||
+    checkpoint.baseline.runFolder !== baseline.runFolder ||
+    checkpoint.baseline.edition !== baseline.edition ||
+    checkpoint.baseline.runDigest !== baseline.runDigest
+  )
+    return false;
+  const { driver_deltas: savedDrivers = [], dated_capex: savedCapex } = checkpoint.assumptions;
+  return (
+    savedDrivers.length === drivers.length &&
+    savedCapex.length === capex.length &&
+    drivers.every(({ driver, unit, amount }) =>
+      savedDrivers.some(
+        (saved) =>
+          saved.driver === driver && saved.unit === unit && sameAmount(saved.amount, amount),
+      ),
+    ) &&
+    capex.every(({ date, unit, amount }, index) => {
+      const saved = savedCapex[index];
+      return saved?.date === date && saved.unit === unit && sameAmount(saved.amount, amount);
+    })
+  );
 }
 
 function exactDifference(baseline: string | null | undefined, adjusted: string | null | undefined) {
@@ -461,16 +535,23 @@ function exactDifference(baseline: string | null | undefined, adjusted: string |
 
 type Context = Awaited<ReturnType<typeof getScenarioContext>>;
 type TransferResult = Awaited<ReturnType<typeof transferCheckpoint>>;
+type ConfirmedSnapshot = Awaited<ReturnType<typeof readBackSnapshot>>;
 // The signal can change during an await even when TypeScript keeps its earlier narrowing.
 const isAborted = (signal: AbortSignal): boolean => signal.aborted;
 
 type TransferState =
   | {
       status:
-        "idle" | "checking" | "checkpoint_only" | "unconfirmed" | "retryable" | "version_conflict";
+        | "idle"
+        | "checking"
+        | "checkpoint_only"
+        | "unavailable"
+        | "unconfirmed"
+        | "retryable"
+        | "version_conflict";
     }
   | { status: "baseline_changed"; conflict: Extract<TransferResult, { error: "baseline_changed" }> }
-  | { status: "transferred"; receipt: ScenarioReceipt };
+  | { status: "transferred"; snapshot: ConfirmedSnapshot };
 
 async function recoverTransfer(
   checkpoint: ScenarioCheckpoint,
@@ -481,16 +562,21 @@ async function recoverTransfer(
   const record = operation
     ? current.transfers?.find(({ operationId }) => operationId === operation.operationId)
     : current.transfers?.at(-1);
-  if (!record) return { state: { status: "retryable" } as const, operation };
-  if (record.status === "transferred") {
-    const acceptedBaseline = operation ? (operation.acceptedRebase ?? current.baseline) : undefined;
-    const receipt = await readBackSnapshot(record, current, signal, acceptedBaseline);
+  if (!record) {
     return {
-      state: { status: "transferred", receipt } as const,
-      operation: undefined,
-      committed: record,
+      state: { status: operation?.versionConflict ? "version_conflict" : "retryable" } as const,
+      operation,
     };
   }
+  if (record.status === "transferred") {
+    const acceptedBaseline = operation ? (operation.acceptedRebase ?? current.baseline) : undefined;
+    const snapshot = await readBackSnapshot(record, current, signal, acceptedBaseline);
+    return {
+      state: { status: "transferred", snapshot } as const,
+      operation: undefined,
+    };
+  }
+  if (record.status !== "checkpoint_only") return { state: { status: record.status }, operation };
   return {
     state: { status: operation?.versionConflict ? "version_conflict" : "checkpoint_only" } as const,
     operation: operation ?? {
@@ -502,8 +588,21 @@ async function recoverTransfer(
   };
 }
 
+function updateWritableSnapshot(context: Context | undefined, snapshot: ConfirmedSnapshot) {
+  if (!context?.writableSnapshot || context.writableSnapshot.version > snapshot.version) {
+    return context;
+  }
+  const { id, version, receipt, state } = snapshot;
+  return {
+    ...context,
+    writableSnapshot:
+      state === "draft" ? { id, version, runDigest: receipt.baseline.runDigest } : null,
+  };
+}
+
 function useScenarioCheckpoints(runFolder?: string) {
   const [context, setContext] = useState<Context>();
+  const [scenarioContextError, setScenarioContextError] = useState<string | null>(null);
   const [csrf, setCsrf] = useState("");
   const [savedCheckpoint, setSavedCheckpoint] = useState<ScenarioCheckpoint>();
   const [transfer, setTransfer] = useState<TransferState>({ status: "idle" });
@@ -514,6 +613,27 @@ function useScenarioCheckpoints(runFolder?: string) {
   const lifecycle = useRef<AbortController | null>(null);
   const saveIntent = useRef<{ key: string; operationId: string } | null>(null);
   const writableSnapshot = context?.writableSnapshot ?? null;
+  const canSaveCheckpoint = Boolean(
+    csrf &&
+    context &&
+    (!operation ||
+      transfer.status === "version_conflict" ||
+      transfer.status === "baseline_changed" ||
+      ((transfer.status === "checkpoint_only" || transfer.status === "retryable") &&
+        !writableSnapshot)),
+  );
+
+  const refreshContext = useCallback(async (folder: string, signal: AbortSignal) => {
+    try {
+      const live = await getScenarioContext(folder, signal);
+      if (isAborted(signal)) return;
+      setContext(live);
+      setScenarioContextError(null);
+      return live;
+    } catch (failure) {
+      if (!isAborted(signal)) setScenarioContextError(errorText(failure));
+    }
+  }, []);
 
   useEffect(() => {
     if (!runFolder) return;
@@ -522,9 +642,8 @@ function useScenarioCheckpoints(runFolder?: string) {
     lifecycle.current = controller;
 
     async function load(folder: string) {
-      const live = await getScenarioContext(folder, signal);
-      if (isAborted(signal)) return;
-      setContext(live);
+      const live = await refreshContext(folder, signal);
+      if (!live || isAborted(signal)) return;
       let pending = loadPendingTransfer(folder) ?? undefined;
       let checkpoint = live.checkpoints[0];
       if (pending) {
@@ -547,7 +666,11 @@ function useScenarioCheckpoints(runFolder?: string) {
         try {
           const recovered = await recoverTransfer(checkpoint, pending, signal);
           if (isAborted(signal)) return;
-          if (recovered.state.status === "transferred") clearPendingTransfer(folder);
+          if (recovered.state.status === "transferred") {
+            const { snapshot } = recovered.state;
+            clearPendingTransfer(folder);
+            setContext((current) => updateWritableSnapshot(current, snapshot));
+          }
           setOperation(recovered.operation);
           setTransfer(recovered.state);
         } catch (failure) {
@@ -566,7 +689,7 @@ function useScenarioCheckpoints(runFolder?: string) {
       controller.abort();
       lifecycle.current = null;
     };
-  }, [runFolder]);
+  }, [refreshContext, runFolder]);
 
   async function perform(action: (signal: AbortSignal) => Promise<void>) {
     const signal = lifecycle.current?.signal;
@@ -585,8 +708,7 @@ function useScenarioCheckpoints(runFolder?: string) {
   }
 
   function save(edits: CheckpointEdits) {
-    if (!runFolder || !context || !csrf || (operation && transfer.status !== "version_conflict"))
-      return;
+    if (!runFolder || !context || !canSaveCheckpoint) return;
     const payload = { ...edits, baseline: context.baseline };
     const key = JSON.stringify(payload);
     return perform(async (signal) => {
@@ -605,6 +727,13 @@ function useScenarioCheckpoints(runFolder?: string) {
         setOperation(undefined);
       }
     });
+  }
+
+  function declineRebase() {
+    if (!runFolder || lock.current || transfer.status !== "baseline_changed") return;
+    clearPendingTransfer(runFolder);
+    setOperation(undefined);
+    setTransfer({ status: "idle" });
   }
 
   function send(acceptedRebase?: BaselineRef) {
@@ -634,6 +763,11 @@ function useScenarioCheckpoints(runFolder?: string) {
             setTransfer({ status: "version_conflict" });
             savePendingTransfer(runFolder, conflict);
           }
+          await refreshContext(runFolder, signal);
+          return;
+        }
+        if (result.status !== "transferred") {
+          setTransfer({ status: result.status });
           return;
         }
         if (
@@ -643,7 +777,7 @@ function useScenarioCheckpoints(runFolder?: string) {
         ) {
           throw new Error("The Snapshot transfer did not match this request.");
         }
-        const receipt = await readBackSnapshot(
+        const snapshot = await readBackSnapshot(
           result,
           checkpoint,
           signal,
@@ -652,19 +786,8 @@ function useScenarioCheckpoints(runFolder?: string) {
         if (isAborted(signal)) return;
         clearPendingTransfer(runFolder);
         setOperation(undefined);
-        setTransfer({ status: "transferred", receipt });
-        setContext((current) =>
-          current
-            ? {
-                ...current,
-                writableSnapshot: {
-                  id: result.committedSnapshotRevisionId,
-                  version: result.committedSnapshotVersion,
-                  runDigest: receipt.baseline.runDigest,
-                },
-              }
-            : current,
-        );
+        setTransfer({ status: "transferred", snapshot });
+        setContext((current) => updateWritableSnapshot(current, snapshot));
       } catch (failure) {
         if (isAborted(signal)) return;
         setTransfer({ status: "unconfirmed" });
@@ -679,16 +802,10 @@ function useScenarioCheckpoints(runFolder?: string) {
     return perform(async (signal) => {
       const recovered = await recoverTransfer(checkpoint, operation, signal);
       if (isAborted(signal)) return;
-      if (recovered.committed) {
+      if (recovered.state.status === "transferred") {
+        const { snapshot } = recovered.state;
         clearPendingTransfer(runFolder);
-        const { committedSnapshotRevisionId: id, committedSnapshotVersion: version } =
-          recovered.committed;
-        const runDigest = recovered.state.receipt.baseline.runDigest;
-        setContext((current) =>
-          current?.writableSnapshot && current.writableSnapshot.version < version
-            ? { ...current, writableSnapshot: { id, version, runDigest } }
-            : current,
-        );
+        setContext((current) => updateWritableSnapshot(current, snapshot));
       }
       setOperation(recovered.operation);
       setTransfer(recovered.state);
@@ -697,17 +814,17 @@ function useScenarioCheckpoints(runFolder?: string) {
 
   return {
     context,
+    scenarioContextError,
     savedCheckpoint,
     transfer,
     error,
     busy,
-    canSaveCheckpoint: Boolean(
-      csrf && context && (!operation || transfer.status === "version_conflict"),
-    ),
+    canSaveCheckpoint,
     canTransfer: Boolean(csrf && writableSnapshot),
     canRetryTransfer: Boolean(csrf && operation),
     save,
     send,
+    declineRebase,
     checkTransfer,
   };
 }

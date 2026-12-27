@@ -20,7 +20,11 @@ import { periodKinds } from "@/utils/periodKinds";
 import { moduleName } from "../api";
 import { deliverablesApi } from "../api/deliverablesApi";
 import { DatedLiquidityCard, ScenarioCheckpointPanel } from "../forecast/DatedLiquidityCard";
-import { useForecastSandbox, type SandboxDriver } from "../forecast/useForecastSandbox";
+import {
+  COMBINED_TAX_WC_LABEL,
+  useForecastSandbox,
+  type SandboxDriver,
+} from "../forecast/useForecastSandbox";
 import { asOfDate } from "../runFigures";
 import { field, label } from "../layout";
 import {
@@ -1019,7 +1023,7 @@ const SANDBOX_DRIVERS = {
   revenueGrowthPp: "Revenue growth (pp)",
   ebitdaMarginPp: "EBITDA margin (pp)",
   capexPctRevenuePp: "Capex (% of sales, pp)",
-  taxWcPp: "Combined cash taxes and working capital (pp)",
+  taxWcPp: "Tax & working capital (pp)",
   cashTaxPct: "Cash tax (pp)",
   workingCapitalPct: "Working capital (pp)",
 } satisfies Record<SandboxDriver, string>;
@@ -1031,15 +1035,22 @@ function SandboxDriverInput({
   value,
   disabled,
   setDelta,
+  finishDriverEdit,
 }: {
   driver: SandboxDriver;
   value: number;
   disabled: boolean;
   setDelta: (driver: SandboxDriver, value: number, unit: string) => void;
+  finishDriverEdit: () => void;
 }) {
   const id = useId();
   const { min, max, step } = DRIVER_BOUNDS[driver];
-  const [draft, setDraft] = useState<{ value: string; invalid: boolean } | null>(null);
+  const [draft, setDraft] = useState<{
+    value: string;
+    invalid: boolean;
+    committedValue: number;
+  } | null>(null);
+  const currentDraft = draft?.committedValue === value ? draft : null;
   return (
     <div className="grid min-w-0 content-start gap-1">
       <label htmlFor={id} className="text-small font-medium text-text-small-strong">
@@ -1052,10 +1063,10 @@ function SandboxDriverInput({
         min={min}
         max={max}
         step={step}
-        value={draft?.value ?? value}
+        value={currentDraft?.value ?? value}
         disabled={disabled}
-        aria-invalid={draft?.invalid || undefined}
-        aria-describedby={draft?.invalid ? `${id}-error` : undefined}
+        aria-invalid={currentDraft?.invalid || undefined}
+        aria-describedby={currentDraft?.invalid ? `${id}-error` : undefined}
         className={
           `${field} min-h-8 py-1 text-small text-text-small-strong tabular-nums ` +
           "disabled:text-text-disabled max-[480px]:min-h-11"
@@ -1063,14 +1074,20 @@ function SandboxDriverInput({
         onChange={(event) => {
           const target = event.currentTarget;
           const valid = target.validity.valid;
-          setDraft({ value: target.value, invalid: !valid });
-          if (valid) setDelta(driver, target.value === "" ? 0 : target.valueAsNumber, "pp");
+          const amount = target.value === "" ? 0 : target.valueAsNumber;
+          setDraft({
+            value: target.value,
+            invalid: !valid,
+            committedValue: valid ? amount : value,
+          });
+          if (valid) setDelta(driver, amount, "pp");
         }}
         onBlur={() => {
           setDraft(null);
+          finishDriverEdit();
         }}
       />
-      {draft?.invalid && (
+      {currentDraft?.invalid && (
         <p id={`${id}-error`} className="text-small text-error-primary">
           Use {min} to {max} in steps of {step}.
         </p>
@@ -1112,6 +1129,7 @@ function SandboxPanel({
                 value={deltas[driver]}
                 disabled={!available[driver]}
                 setDelta={setDelta}
+                finishDriverEdit={sandbox.finishDriverEdit}
               />
             ))}
           </fieldset>
@@ -1123,6 +1141,13 @@ function SandboxPanel({
           {canOpenSnapshot && sandbox.dirty && (
             <p className="text-small text-text-small-strong">
               Sandbox edits stay in this tab when Credit Snapshot opens.
+            </p>
+          )}
+          {comparison.some(
+            ({ label, exact }) => label === COMBINED_TAX_WC_LABEL && exact !== null,
+          ) && (
+            <p className="text-small text-text-small-strong">
+              Combined cash taxes and working capital (legacy run)
             </p>
           )}
           <div className="min-w-0">
@@ -1235,6 +1260,7 @@ function ForecastForRun({ view, run, preview = false }: ForecastProps) {
           mode: sandbox.mode,
           showSnapshotWhenClean: Boolean(snapshotHref),
           dirty: sandbox.dirty,
+          isSavedToCheckpoint: sandbox.isSavedToCheckpoint,
           onModeChange: sandbox.setMode,
           onReset: sandbox.reset,
           ...(snapshotHref
@@ -1274,6 +1300,11 @@ function ForecastForRun({ view, run, preview = false }: ForecastProps) {
           }
         >
           {!model && !replay && <NoModel withheld={run.forecastWithheld} />}
+          {sandbox.scenarioContextError !== null && (
+            <InlineLimitation tone="warning" role="status" ariaLabel="Dated liquidity context">
+              Dated liquidity context is unavailable. The dated shortfall could not be assessed.
+            </InlineLimitation>
+          )}
           {model && !input && (
             <InlineLimitation tone="warning">
               The model could not be matched to a single readable record of its inputs. Check

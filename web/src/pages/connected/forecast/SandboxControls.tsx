@@ -9,6 +9,7 @@ type SandboxMode = (typeof MODES)[number]["key"];
 export type SandboxControlsProps = {
   mode: SandboxMode;
   dirty: boolean;
+  isSavedToCheckpoint?: boolean;
   onModeChange: (mode: SandboxMode) => void;
   onReset: () => void;
   onOpenSnapshot?: () => void;
@@ -32,22 +33,29 @@ function OpenSnapshot({ onOpen }: { onOpen?: () => void }) {
   );
 }
 
+function CheckpointStatus({ saved }: { saved?: boolean }) {
+  return (
+    <span
+      role="status"
+      className="rounded-ds-xs border border-border-hairline bg-surface-subtle px-2 py-1 text-caption text-text-small-strong"
+    >
+      {saved ? "Saved to checkpoint" : "Unsaved sandbox edits"}
+    </span>
+  );
+}
+
 function SandboxEdits({
+  isSavedToCheckpoint,
   onReset,
   onOpenSnapshot,
-}: Pick<SandboxControlsProps, "onReset" | "onOpenSnapshot">) {
+}: Pick<SandboxControlsProps, "isSavedToCheckpoint" | "onReset" | "onOpenSnapshot">) {
   const [confirming, setConfirming] = useState(false);
   const confirmationId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <span
-          role="status"
-          className="rounded-ds-xs border border-border-hairline bg-surface-subtle px-2 py-1 text-caption text-text-small-strong"
-        >
-          Unsaved sandbox edits
-        </span>
+        <CheckpointStatus saved={isSavedToCheckpoint} />
         <OpenSnapshot onOpen={onOpenSnapshot} />
         <button
           type="button"
@@ -100,6 +108,7 @@ function SandboxEdits({
 export function SandboxControls({
   mode,
   dirty,
+  isSavedToCheckpoint,
   onModeChange,
   onReset,
   onOpenSnapshot,
@@ -137,15 +146,17 @@ export function SandboxControls({
         </div>
       ) : dirty ? (
         <SandboxEdits
+          isSavedToCheckpoint={isSavedToCheckpoint}
           onReset={() => {
             sandboxButton.current?.focus();
             onReset();
           }}
           onOpenSnapshot={onOpenSnapshot}
         />
-      ) : showSnapshotWhenClean ? (
-        <div>
-          <OpenSnapshot onOpen={onOpenSnapshot} />
+      ) : showSnapshotWhenClean || isSavedToCheckpoint ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {isSavedToCheckpoint && <CheckpointStatus saved />}
+          {showSnapshotWhenClean && <OpenSnapshot onOpen={onOpenSnapshot} />}
         </div>
       ) : null}
     </div>

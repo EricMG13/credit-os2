@@ -45,15 +45,18 @@ type CommittedTransfer = TransferIdentity & {
   committedSnapshotVersion: number;
   receipt: ScenarioReceipt;
 };
-type TransferRecord = (TransferIdentity & { status: "checkpoint_only" }) | CommittedTransfer;
+type UnavailableTransfer = { operationId: string; status: "unavailable" | "unconfirmed" };
+type TransferRecord =
+  (TransferIdentity & { status: "checkpoint_only" }) | CommittedTransfer | UnavailableTransfer;
 
 export type ScenarioCheckpoint = {
   id: string;
   revision: number;
   issuerId: string;
+  issuerName?: string | null;
   title: string;
   baseline: BaselineRef;
-  assumptions: { dated_capex: DatedCapex[] };
+  assumptions: { dated_capex: DatedCapex[]; driver_deltas?: DriverDelta[] };
   datedLiquidity: Liquidity | null;
   transfers?: TransferRecord[];
 };
@@ -84,17 +87,23 @@ type Context = {
 type ContextWire = Omit<Context, "datedLiquidityInput"> & {
   datedLiquidityInput: WireSchedule | null;
 };
+type RebasedComparison = {
+  datedLiquidity: Liquidity | null;
+  blocked?: string | null;
+  annualComparisonUnavailable?: boolean;
+  outputs: {
+    datedCashComparison: CashComparison[];
+    annualComparisonUnavailable?: string | boolean;
+  };
+};
 type RebaseConflict = {
   error: "baseline_changed";
   checkpointBaseline: BaselineRef;
   currentBaseline: BaselineRef;
-  rebasedComparison: {
-    datedLiquidity: Liquidity | null;
-    outputs: { datedCashComparison: CashComparison[] };
-  };
+  rebasedComparison: RebasedComparison;
 };
 type VersionConflict = { error: "version_conflict"; manualReconciliationRequired: true };
-type TransferResult = CommittedTransfer | RebaseConflict | VersionConflict;
+type TransferResult = CommittedTransfer | UnavailableTransfer | RebaseConflict | VersionConflict;
 export type CheckpointEdits = {
   title: string;
   taxMode: "separate" | "combined";
@@ -203,8 +212,11 @@ export async function transferCheckpoint(
     ),
   });
   if (response.ok) {
-    const committed = (await response.json()) as Partial<CommittedTransfer>;
-    if (committed.status === "transferred") return committed as CommittedTransfer;
+    const transfer = (await response.json()) as Partial<CommittedTransfer | UnavailableTransfer>;
+    if (transfer.status === "transferred") return transfer as CommittedTransfer;
+    if (transfer.status === "unavailable" || transfer.status === "unconfirmed") {
+      return transfer as UnavailableTransfer;
+    }
   }
   if (response.status === 409) {
     const conflict = (await response.json()) as { error?: unknown };
@@ -220,24 +232,26 @@ export async function readBackSnapshot(
   checkpoint: ScenarioCheckpoint,
   signal?: AbortSignal,
   acceptedBaseline?: BaselineRef,
-): Promise<ScenarioReceipt> {
+) {
   const id = encodeURIComponent(String(transfer.committedSnapshotRevisionId));
   const reply = await request<{
     id: RevisionId;
     version: number;
     state: string;
     run_digest: string;
-    analyst_state: { scenarioTransfer?: ScenarioReceipt };
+    analyst_state?: unknown;
   }>(`${SNAPSHOTS}/${id}`, { signal });
-  const receipt = reply.analyst_state.scenarioTransfer;
-  if (!receipt) throw new Error("The Snapshot revision could not be verified.");
+  const receipt = record(reply.analyst_state).scenarioTransfer as
+    Partial<ScenarioReceipt> | undefined;
   const savedCapex = checkpoint.assumptions.dated_capex;
-  const transferredCapex = receipt.assumptions.dated_capex;
+  const transferredCapex = receipt?.assumptions?.dated_capex;
   const baseline = acceptedBaseline ?? transfer.receipt.baseline;
   if (
     String(reply.id) !== String(transfer.committedSnapshotRevisionId) ||
     reply.version !== transfer.committedSnapshotVersion ||
-    reply.state !== "draft" ||
+    (reply.state !== "draft" && reply.state !== "published") ||
+    !receipt?.baseline ||
+    !Array.isArray(transferredCapex) ||
     receipt.checkpointId !== checkpoint.id ||
     receipt.checkpointRevision !== checkpoint.revision ||
     receipt.operationId !== transfer.operationId ||
@@ -256,7 +270,12 @@ export async function readBackSnapshot(
   ) {
     throw new Error("The Snapshot revision could not be verified.");
   }
-  return receipt;
+  return {
+    receipt: receipt as ScenarioReceipt,
+    id: reply.id,
+    version: reply.version,
+    state: reply.state,
+  } as const;
 }
 
 export type PendingTransfer = TransferRequest & { checkpointId: string; versionConflict?: true };

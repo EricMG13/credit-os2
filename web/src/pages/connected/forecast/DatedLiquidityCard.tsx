@@ -11,6 +11,10 @@ type Summary = NonNullable<Sandbox["savedCheckpoint"]>["datedLiquidity"];
 type Minimum = NonNullable<Summary>["datedMinimum"];
 const EMPTY_EDIT = { date: "", amount: "", unit: "" };
 const NONE = "Not available";
+const REBASE_BLOCKERS = new Map([
+  ["dated_liquidity_unavailable", "The new baseline has no dated liquidity inputs."],
+  ["invalid_unit", "A dated capex unit does not match the new baseline’s reporting unit."],
+]);
 
 function DatedMinimum({ minimum }: { minimum: Minimum }) {
   if (!minimum) return null;
@@ -112,7 +116,7 @@ function CapexEditor({ sandbox, label }: { sandbox: Sandbox; label: string }) {
   }
 
   return (
-    <form className="grid gap-2" onSubmit={submit}>
+    <form className="grid gap-2" onSubmit={submit} onBlur={sandbox.finishDriverEdit}>
       <div className="grid items-end gap-2 sm:grid-cols-3">
         <label className="grid gap-1 text-small text-text-small-strong">
           Capex date
@@ -250,6 +254,7 @@ export function DatedLiquidityCard({ sandbox }: { sandbox: Sandbox }) {
 
 export function ScenarioCheckpointPanel({ sandbox }: { sandbox: Sandbox }) {
   const { savedCheckpoint: checkpoint, transfer, error, busy } = sandbox;
+  const retryable = transfer.status === "checkpoint_only" || transfer.status === "retryable";
   return (
     <Tile span={12} label="Scenario checkpoint" title="Scenario checkpoint">
       {sandbox.unitError && <p role="alert">{sandbox.unitError}</p>}
@@ -290,11 +295,10 @@ export function ScenarioCheckpointPanel({ sandbox }: { sandbox: Sandbox }) {
         )}
       </div>
       {transfer.status === "checking" && <p role="status">Checking the Snapshot revision.</p>}
-      {transfer.status === "checkpoint_only" && <p role="status">Only the checkpoint is saved.</p>}
-      {(transfer.status === "checkpoint_only" || transfer.status === "retryable") &&
-        sandbox.canTransfer &&
-        sandbox.canRetryTransfer && (
-          <div>
+      {checkpoint && retryable && (
+        <div className="grid justify-items-start gap-2">
+          <p role="status">Only the checkpoint is saved.</p>
+          {sandbox.canTransfer && sandbox.canRetryTransfer && (
             <Button
               size="sm"
               isDisabled={busy}
@@ -304,10 +308,15 @@ export function ScenarioCheckpointPanel({ sandbox }: { sandbox: Sandbox }) {
             >
               Retry transfer
             </Button>
-          </div>
-        )}
+          )}
+        </div>
+      )}
+      {transfer.status === "unavailable" && (
+        <p role="status">The Snapshot transfer is unavailable.</p>
+      )}
       {transfer.status === "unconfirmed" && (
-        <div>
+        <div className="grid justify-items-start gap-2">
+          <p role="status">The Snapshot transfer could not be confirmed.</p>
           <Button
             size="sm"
             isDisabled={busy}
@@ -323,50 +332,96 @@ export function ScenarioCheckpointPanel({ sandbox }: { sandbox: Sandbox }) {
         <p role="alert">Snapshot changed since you opened it. Manual reconciliation is required.</p>
       )}
       {transfer.status === "baseline_changed" && (
-        <div className="grid gap-3">
-          <p role="alert">
-            {transfer.conflict.checkpointBaseline.edition ===
-            transfer.conflict.currentBaseline.edition
-              ? `Edition ${String(transfer.conflict.currentBaseline.edition)} has a new published baseline.`
-              : `The published baseline changed from edition ${String(transfer.conflict.checkpointBaseline.edition)} to edition ${String(transfer.conflict.currentBaseline.edition)}.`}
-          </p>
-          <DatedMinimum
-            minimum={transfer.conflict.rebasedComparison.datedLiquidity?.datedMinimum ?? null}
-          />
-          {transfer.conflict.rebasedComparison.datedLiquidity?.disclosures.map((message) => (
-            <p key={message}>{message}</p>
-          ))}
-          <CashComparison rows={transfer.conflict.rebasedComparison.outputs.datedCashComparison} />
-          {sandbox.canTransfer && (
-            <div>
-              <Button
-                size="sm"
-                isDisabled={busy}
-                onPress={() => {
-                  void sandbox.send(transfer.conflict.currentBaseline);
-                }}
-              >
-                Accept rebased comparison
-              </Button>
-            </div>
-          )}
-        </div>
+        <RebaseNotice sandbox={sandbox} conflict={transfer.conflict} />
       )}
-      {transfer.status === "transferred" && (
-        <div className="grid gap-2 rounded-ds-md border border-success-edge bg-action-subtle p-3">
-          <p role="status" className="text-small font-semibold text-text-primary">
-            Saved to Snapshot
-          </p>
-          <p className="text-small text-text-small-strong">
-            Baseline {transfer.receipt.baseline.runFolder} · edition{" "}
-            {transfer.receipt.baseline.edition}
-            {" · "}Checkpoint {transfer.receipt.checkpointId} · revision{" "}
-            {transfer.receipt.checkpointRevision}
-          </p>
-          <CapexList capex={transfer.receipt.assumptions.dated_capex} />
-          <DatedMinimum minimum={transfer.receipt.datedMinimum} />
-        </div>
-      )}
+      {transfer.status === "transferred" && <TransferReceipt snapshot={transfer.snapshot} />}
     </Tile>
+  );
+}
+
+function RebaseNotice({
+  sandbox,
+  conflict,
+}: {
+  sandbox: Sandbox;
+  conflict: Extract<Sandbox["transfer"], { status: "baseline_changed" }>["conflict"];
+}) {
+  const { checkpointBaseline, currentBaseline, rebasedComparison } = conflict;
+  const { datedLiquidity, outputs } = rebasedComparison;
+  const blocked = rebasedComparison.blocked?.trim();
+  return (
+    <div className="grid gap-3">
+      <p role="alert">
+        {checkpointBaseline.edition === currentBaseline.edition
+          ? `Edition ${String(currentBaseline.edition)} has a new published baseline.`
+          : `The published baseline changed from edition ${String(checkpointBaseline.edition)} to edition ${String(currentBaseline.edition)}.`}
+      </p>
+      {blocked && <p role="alert">{REBASE_BLOCKERS.get(blocked) ?? blocked}</p>}
+      {(rebasedComparison.annualComparisonUnavailable || outputs.annualComparisonUnavailable) && (
+        <p>Annual scenario outputs could not be recalculated for the new baseline.</p>
+      )}
+      <DatedMinimum minimum={datedLiquidity?.datedMinimum ?? null} />
+      {datedLiquidity?.disclosures.map((message) => (
+        <p key={message}>{message}</p>
+      ))}
+      <CashComparison rows={outputs.datedCashComparison} />
+      <div className="flex flex-wrap gap-2">
+        {!blocked && sandbox.canTransfer && (
+          <Button
+            size="sm"
+            isDisabled={sandbox.busy}
+            onPress={() => {
+              void sandbox.send(currentBaseline);
+            }}
+          >
+            Accept rebased comparison
+          </Button>
+        )}
+        <Button
+          size="sm"
+          color="secondary"
+          isDisabled={sandbox.busy}
+          onPress={sandbox.declineRebase}
+        >
+          Decline rebase
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function TransferReceipt({
+  snapshot: { id, receipt },
+}: {
+  snapshot: Extract<Sandbox["transfer"], { status: "transferred" }>["snapshot"];
+}) {
+  const { baseline, checkpointId, checkpointRevision } = receipt;
+  return (
+    <div className="grid gap-2 rounded-ds-md border border-success-edge bg-action-subtle p-3">
+      <p role="status" className="text-small font-semibold text-text-primary">
+        Saved to Snapshot
+      </p>
+      <p className="text-small text-text-small-strong">
+        Saved checkpoint · Revision {checkpointRevision}
+      </p>
+      <p className="text-small text-text-small-strong">Baseline · Edition {baseline.edition}</p>
+      <CapexList capex={receipt.assumptions.dated_capex} />
+      <DatedMinimum minimum={receipt.datedMinimum} />
+      <details className="text-small text-text-small-strong wrap-anywhere">
+        <summary className="w-fit cursor-pointer rounded-ds-xs outline-focus focus-visible:outline-2">
+          Transfer trace
+        </summary>
+        <dl className="mt-2 grid gap-1">
+          <dt>Checkpoint ID</dt>
+          <dd>{checkpointId}</dd>
+          <dt>Snapshot revision ID</dt>
+          <dd>{id}</dd>
+          <dt>Run folder</dt>
+          <dd>{baseline.runFolder}</dd>
+          <dt>Run digest</dt>
+          <dd>{baseline.runDigest}</dd>
+        </dl>
+      </details>
+    </div>
   );
 }
