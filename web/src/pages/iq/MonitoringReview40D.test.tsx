@@ -103,7 +103,10 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
     const before = reviewRequests;
     project(2, token, open, ...history);
     focus();
-    if (token !== undefined) await waitFor(() => expect(reviewRequests).toBeGreaterThan(before));
+    if (token !== undefined)
+      await waitFor(() => {
+        expect(reviewRequests).toBeGreaterThan(before);
+      });
   }
   H.mockFetch(async (input, init) => {
     const url = new URL(H.urlOf(input), "https://example.test");
@@ -230,7 +233,9 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
   for (const name of recovery) expect(button(name)).toBeEnabled();
   screen.getAllByRole("button", { name: "Dismiss" }).forEach((control) => fireEvent.click(control));
   await press("Keep to note");
-  await waitFor(() => expect(keeps.slice(2)).toMatchObject([{ expected_rev: 3 }]));
+  await waitFor(() => {
+    expect(keeps.slice(2)).toMatchObject([{ expected_rev: 3 }]);
+  });
   tab("Note");
   expect(await screen.findByRole("link", { name: pre.title })).toBeVisible();
   expect(button("Publish")).toBeDisabled();
@@ -267,7 +272,9 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
   const olderList = H.makeDeferred();
   listResponses.push(olderList.promise);
   tab("Published");
-  await waitFor(() => expect(listResponses).toHaveLength(0));
+  await waitFor(() => {
+    expect(listResponses).toHaveLength(0);
+  });
   open(null, 7, "author-e1", 1);
   await press("Open edition");
   await press("Assess impact in note");
@@ -304,7 +311,9 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
   await refresh("two", [moved, closed]);
   expect(await screen.findByText("+60 bps")).toBeVisible();
   await refresh("one", [closed], revised);
-  await waitFor(() => expect(screen.queryByText("+45 bps")).toBeNull());
+  await waitFor(() => {
+    expect(screen.queryByText("+45 bps")).toBeNull();
+  });
   expect(await screen.findByText("+60 bps")).toBeVisible();
   await refresh("same-count", [closed]);
   expect(screen.queryByText("+60 bps")).toBeNull();
@@ -316,13 +325,15 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
   await resolve(late);
   expect(screen.getByText(terms.evidence.summary)).toBeVisible();
   await refresh(undefined, []);
-  await waitFor(() => expect(screen.queryByLabelText("Edition reviews")).toBeNull());
+  await waitFor(() => {
+    expect(screen.queryByLabelText("Edition reviews")).toBeNull();
+  });
   const prior = notes.get(2);
   if (!prior) throw new Error("Missing published edition.");
-  const source = { source_session_id: null, source_message_id: null };
+  const entrySource = { source_session_id: null, source_message_id: null };
   const entry = { id: 1, author_id: 7, source_label: ownership.mnpi_label };
   const body = { body: "Prior kept passage", verification_state: "unchecked" } as const;
-  const passage = { ...entry, ...source, ...body, created_at: publishedAt };
+  const passage = { ...entry, ...entrySource, ...body, created_at: publishedAt };
   Object.assign(prior, { status: "withdrawn", canCreateReplacement: true, entries: [passage] });
   open(2, 7, "withdrawn");
   fill(await screen.findByLabelText("Replacement title"), "Acme replacement");
