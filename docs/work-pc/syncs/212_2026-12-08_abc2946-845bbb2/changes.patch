@@ -1,0 +1,995 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 404db737f..e027ed994 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-08 — Last items C-b1a1 (#586): launcher typical time and depth (D424, D425; splits D440, D442; D443)
++Gates: quality gate 0; security gate 0; AK-C17 failed first on main; pytest pathway-profile answer key + react_frontend 122 passed, gate unit tests passed; vitest start/api 991 passed, lint and typecheck 0; size 569 (with the cost-gate module moved in, D442). `proof:connected` Chrome and Edge pass at 10be09fc6 and (with C-b1a2 on top) cad6db952; built-in browser: cards show "N base modules" and the depth bar. Reviews: mx-precise PASS (3 Lows parked); pre-merge (mx-architect, second account) PASS, Lows 1 (resumed runs, ruling D443) and 2 (sub-minute median) fixed; /code-review 5 nits, one fixed (narrowed-module runs not timed, D443), rest parked.
++- C4a profile: agent=mx-feature fix-rounds=0 gates-first-pass=y (D443 figure fixes by mx-feature, Lows, no round counted).
++- Not verified: Impeccable on the rendered cards (end of run); context-reply cost with a large state folder; full suite (weekly CI).
++
+ ## 2026-12-08 — Last items B2b (#584): RV peer selector, rule D377 (spec §4.2–4.5)
+ Gates: quality gate 0; lint-imports 0 (5 kept); 33 selector tests passed (answer key AK-P1–P6, P9–P11, hypothesis properties, edges); mutmut 570/577 killed, 7 equivalent; size 753. Reviews: mx-precise FAIL (order key used FIGI) → fix round 1 → PASS; coordinator confidence-review, tournament, sweep: no defect; pre-merge (mx-architect, second account) PASS, 4 Lows parked, Low 1 raised as owner decision D439 (added loans and the three-issuer minimum, needed before B2c); reviewer probe exit 0; /code-review 5 nits, parked.
+ - B2.2: agent=mx-feature fix-rounds=1 gates-first-pass=y. CI fix (bandit B101, three asserts → explicit raises): mx-scaffold, no round counted.
+@@ -958,38 +963,3 @@ unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0; `proof:co
+ 
+ - S3-L3c: agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (S3's session ended without ledger lines; the fix round: mx-feature, gates-first-pass=y).
+ - Low to the end batch: the regex modifier `(?-i:…)` needs Chrome/Edge 125+. Not verified: Impeccable (end of run). CI 46968925834 success on the `main` merge tip `c3f2e3782`, which holds it.
+-
+-## 2026-12-02 — Design grill L-S4b2: RV book admin page, clear-binding route, one match rule, screen leavers; T23 (`981c1e639`)
+-
+-`design/base` `f88ddcea2` → `b95d8d07e` (S4) → `981c1e639` (T23). S4 (46 picks, `05808badd..afa85b075` first-parent without merges and the four report
+-commits), no conflict; patch-ids equal S4's and the 28 changed files equal `afa85b075`. T7: the RV book admin page (K7; mapping
+-rows from the read tabs and the alias editor, C-S4-T7-M1/M1a/M2). The clear-binding HTTP action and `bindings` status (K-CB-HTTP).
+-C-S4-H1/H1a: a stored FIGI identifies the Borrower Name and every match step takes that whole name's rows. C-S4-P7f/M1/M1b: an
+-unknown member leaves when a known filter fails, and one exit tells one "left" (`left_pending`). `issuer_index_ratings` (S5-Q16).
+-`validate-input rv` and `portfolio` name the typed refusal clause (C-S4-T9). Architect Lows L1, L3, L4 (L5 withdrawn). Keys in
+-their own commits; the key corrections are the ruled ones (C-S4-T9 clause, C-S4-H1 `bdf67ce7a`, C-S4-T7-M1 `ad466a860`); the P7f
+-change to `tests/test_screens_rv_cutover.py` follows C-S4-P7f but sat in a fix commit (accepted). Outside S4, as ruled:
+-`inputs/portfolio.py`, `inputs/rv_quotes.py`, comments in `react_frontend/__init__.py` and `coverage.py`. Gates on `b95d8d07e` (re-run from the
+-start by the new coordinator): S4's affected tests 2,821 passed, 1 skipped (APFS); `test_react_performance.py` 0; quality gate
+-`--base f88ddcea2` 0, `--checks security` 0, `--checks imports` 0; `lint-imports` 0; gitleaks 0; repo rules 0; compare_1_9 0; web
+-gates 0 (910 files, 12,768 tests); audit, unused, duplication, build, test:scripts, test:file:gates 0; Fallow 0; `proof:connected`
+-0 (Chrome and Edge). After T23: lint, format, typecheck, unused, duplication, build, its 6 test files (90), Fallow, gitleaks, quality gate 0. Render (proof server and a scratch local-admin server on a synthetic book): `/coverage` (fixture, `--stress`), `/library`, `/settings`, `/admin` in light, dark and dim at 1440/1280/1024, 0; `/settings` with 171 book rows, mapping, alias and one binding, and its `--stress` light run, 0 (a first run failed on four 22 px targets, fixed by T23); K1-B 0, K4-B 0, K-N-B 0.
+-Reviews (S4): mx-adversary on the clear-binding route; mx-precise on T7, the back end and C-S4-H1/H1a; mx-invariants on
+-C-S4-P7f; no open High or Medium.
+-
+-- S4-CBR: agent=mx-feature fix-rounds=0 gates-first-pass=n. S4-IIR: agent=mx-feature fix-rounds=0 gates-first-pass=y. S4-H1: agent=mx-feature fix-rounds=1 gates-first-pass=n. S4-P7f: agent=mx-feature fix-rounds=2 gates-first-pass=n. S4-T7: agent=mx-feature fix-rounds=2 gates-first-pass=n. Each model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=unrecorded cost=subscription.
+-- T23: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (coordinator landing fix, test first: the admin page's summaries and RV book link were 22 px targets, classes that predate L-S4b2).
+-- M3: S4's P-6/P-14 browser run with the alias step was on its merged candidate `ac313e2c7` (before the L5 revert; Chromium 1440×900, synthetic book).
+-- Known limits as worded in the final PR draft. Not verified: the full web suite on T23 (CI); Impeccable (end of run); a real RV book; any live OpenFIGI call; S4's own extra architect review (a High or Medium becomes L-S4b3). CI: run 46955878258 on `6cc52eae4`, all 11 jobs success.
+-
+-## 2026-12-02 — Design grill L-S2h: GapTile region label and an inline TraceButton (`084a62408`)
+-
+-`design/base` `bded611d0` → `084a62408`. S2 (3 picks: `423838cbe`, `1b36785c5`, `e256fef3f`), no conflict. S2's end-batch kit
+-Lows done early (ruling L-S2h): `GapTile` takes a `regionLabel` its card can blank (no S3 import); `TraceButton` takes
+-`opens: "dialog" | "inline"`, default unchanged, inline drops `aria-haspopup` and requires `expanded` (type test). The wheel
+-item was already on base (L-S2e). Each change test first. Gates: web gates 0 (906 files, 12,710 tests); audit, unused,
+-duplication, build, test:scripts, test:file:gates 0; `proof:connected` 0; quality gate `--base bded611d0` 0; Fallow 0;
+-gitleaks 0; repo rules 0; compare_1_9 0. Render: `/library`, Overview, CP-1, CP-2E, CP-3, `--stress`, light/dark/dim, 0.
+-
+-- S2-L-S2h: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+-- Callers to switch to `opens="inline"` (end batch): `libraryTable/NoteMark.tsx:47` (S5), `MarketFileSettings.tsx:563` (S4). Not verified: Impeccable (end of run). CI 46946114628 success.
+diff --git a/docs/rulings/2026-12-07-last-items.md b/docs/rulings/2026-12-07-last-items.md
+index 2e00743f3..2b967b136 100644
+--- a/docs/rulings/2026-12-07-last-items.md
++++ b/docs/rulings/2026-12-07-last-items.md
+@@ -242,3 +242,10 @@ Evidence page, built in plan B3.2), and the link itself was not run; the "stale"
+ architect's reading of the re-host, not an owner decision; the amended rulings' wording at the
+ places section 3 points to was located, not re-read in full; `AGENTS.md`'s line count was read, its test was not run; the real workbook, where it lives
+ and SIFMA's dates were not available; no code was run.
++
++## 7. Coordinator rulings during the build (2026-12-08)
++
++- D435: the launcher card keeps "N base modules" (AK-C18 reads it so).
++- D440: C-b1a ships as C-b1a1 (typical time and depth, additive) and C-b1a2 (the cost gate with its replies, page and rule text).
++- D442: the gate module `accounts/cost_visibility.py` and its unit tests ship in C-b1a1, unused until C-b1a2 wires them.
++- D443: only whole runs are timed: a resumed run, or a run whose modules differ from its preset, does not count toward the typical time; a median under 30 seconds shows no time.
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index c5d14deee..64f5e626d 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -59,6 +59,7 @@ from . import (
+     library_evidence,
+     market,
+     market_match,
++    pathway_profile,
+     portfolio,
+     run_activity,
+     screens,
+@@ -400,6 +401,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
+             "copilot_models": {},
+             **context,
+             "submission_caps_usd": caps,
++            "pathway_profiles": pathway_profile.profiles(layout),
+             "bics": {"l1": list(BICS), "l2ByL1": {k: list(v) for k, v in BICS.items()}},
+         }
+         if run_access is not None:
+diff --git a/react_frontend/pathway_profile.py b/react_frontend/pathway_profile.py
+new file mode 100644
+index 000000000..c86fb337b
+--- /dev/null
++++ b/react_frontend/pathway_profile.py
+@@ -0,0 +1,92 @@
++"""How long each pathway usually takes and how deep it is (spec 6.1A, D424, D425).
++
++Neither carries a cost, so every role reads them in the context reply. Duration comes from the
++run records already kept: a ``finished`` run's ``ended_at`` minus ``started_at``."""
++
++from __future__ import annotations
++
++import logging
++import statistics
++from collections.abc import Iterable
++from datetime import UTC, datetime
++
++from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD, PATHWAY_MODULES
++from deploy_workflow.inbox import runs
++from deploy_workflow.inbox.layout import Layout
++from deploy_workflow.inbox.runs import FORECAST_CODE
++
++log = logging.getLogger(__name__)
++
++MIN_RUNS = 5  # fewer finished runs than this show the module count instead of a time
++LEVELS = 5
++CUSTOM = "custom"
++
++
++def depth(count: int, counts: Iterable[int]) -> int:
++    """1-5: ``1 + floor(5 * fewer / N)``, ``fewer`` the pathways with strictly fewer modules."""
++    sizes = list(counts)
++    return 1 + LEVELS * sum(1 for size in sizes if size < count) // len(sizes)
++
++
++def _minutes(record: runs.Record) -> float | None:
++    try:
++        began = datetime.fromisoformat(record.started_at)
++        ended = datetime.fromisoformat(record.ended_at)
++    except ValueError:
++        log.warning("run %s: start or end time cannot be read; not timed", record.id)
++        return None
++    began, ended = (t if t.tzinfo else t.replace(tzinfo=UTC) for t in (began, ended))
++    return (ended - began).total_seconds() / 60
++
++
++def typical_minutes(durations: list[float]) -> int | None:
++    """The median in whole minutes (halves round up); None below ``MIN_RUNS`` runs or when it
++    rounds to 0 (a zero would read as no time at all)."""
++    if len(durations) < MIN_RUNS:
++        return None
++    return int(statistics.median(durations) + 0.5) or None
++
++
++def _whole(record: runs.Record, pathway_modules: tuple[str, ...]) -> bool:
++    """D443: a start-page run may narrow its modules; only one that ran the whole pathway is timed.
++
++    ``modules`` empty is the pathway's modules. Otherwise the set must equal the approved preset
++    (``preset_modules``) or, on a record without one, the pathway's list. CP-MODEL publishes the
++    forecast with no model call, so it is left out of both sides of the comparison."""
++    if not record.modules:
++        return True
++    whole = record.preset_modules
++    if whole is None:
++        whole = pathway_modules
++    return {m for m in record.modules if m != FORECAST_CODE} == {
++        m for m in whole if m != FORECAST_CODE
++    }
++
++
++def profiles(layout: Layout) -> dict[str, dict[str, int | None]]:
++    """``{pathway: {"typical_minutes": int | None, "depth": 1-5}}`` for the offered pathways."""
++    offered = {
++        pathway: modules
++        for pathway, modules in PATHWAY_MODULES.items()
++        if pathway in PATHWAY_CAP_USD and pathway != CUSTOM and pathway not in DEACTIVATED_PATHWAYS
++    }
++    found: dict[str, list[float]] = {pathway: [] for pathway in offered}
++    records, _unreadable = runs.load_readable(layout)
++    for record in records:
++        # D443: a resumed run times only the tail it re-ran, so it is not a whole run.
++        if (
++            record.status == "finished"
++            and record.pathway in offered
++            and not record.resumed_from
++            and _whole(record, offered[record.pathway])
++        ):
++            minutes = _minutes(record)
++            if minutes is not None and minutes >= 0:
++                found[record.pathway].append(minutes)
++    return {
++        pathway: {
++            "typical_minutes": typical_minutes(found[pathway]),
++            "depth": depth(len(modules), [len(m) for m in offered.values()]),
++        }
++        for pathway, modules in offered.items()
++    }
+diff --git a/src/deploy_workflow/accounts/cost_visibility.py b/src/deploy_workflow/accounts/cost_visibility.py
+new file mode 100644
+index 000000000..a2e93ff88
+--- /dev/null
++++ b/src/deploy_workflow/accounts/cost_visibility.py
+@@ -0,0 +1,31 @@
++"""Who may see a run's cost figures, and the one place a reply loses them.
++
++Spec 2026-12-07-last-items section 6.3, rules C1, C2 and C8: only an Admin sees a cap, an
++estimate or a spend. With sign-in off there are no roles and the figures show as before (S-C1).
++Where sign-in is on, an account that cannot be resolved is not an Admin (fail closed).
++"""
++
++from __future__ import annotations
++
++from collections.abc import Mapping
++from pathlib import Path
++from typing import Any
++
++from deploy_workflow.accounts import store
++
++# The top-level reply keys that carry a cost figure (spec 6.2, rows 1-5 and 7).
++COST_KEYS = frozenset(
++    {"cap", "estimate", "submission_caps_usd", "spent", "settled_spent", "held", "cap_usd"}
++)
++
++
++def may_see_costs(accounts: Path | None, account: store.Account | None) -> bool:
++    """True with sign-in off (``accounts`` is None); otherwise only for an enabled Admin."""
++    if accounts is None:
++        return True
++    return account is not None and not account.disabled and account.profile_type == "admin"
++
++
++def without_costs(reply: Mapping[str, Any]) -> dict[str, Any]:
++    """The reply with its cost keys removed; the argument is not changed."""
++    return {key: value for key, value in reply.items() if key not in COST_KEYS}
+diff --git a/tests/quality_loop/test_harness.py b/tests/quality_loop/test_harness.py
+index e66667944..df405e145 100644
+--- a/tests/quality_loop/test_harness.py
++++ b/tests/quality_loop/test_harness.py
+@@ -27,7 +27,7 @@ FEED = (
+     b"<pubDate>Fri, 13 Nov 2026 09:00:00 GMT</pubDate></item></channel></rss>"
+ )
+ # What ``/connected/context`` sends beside the context an analyst's answers carry.
+-NOT_CONTEXT = ("copilot_models", "submission_caps_usd", "run_access", "bics")
++NOT_CONTEXT = ("copilot_models", "submission_caps_usd", "run_access", "bics", "pathway_profiles")
+ PARENT_KEYS = (
+     "OPENAI_API_KEY",
+     "OPENROUTER_API_KEY",
+diff --git a/tests/test_cost_visibility_gate.py b/tests/test_cost_visibility_gate.py
+new file mode 100644
+index 000000000..8208d3db3
+--- /dev/null
++++ b/tests/test_cost_visibility_gate.py
+@@ -0,0 +1,45 @@
++"""Unit tests for the cost-visibility gate (spec section 6.4, C8; moved from the answer key)."""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.accounts.cost_visibility import COST_KEYS, may_see_costs, without_costs
++
++
++class _Account:
++    def __init__(self, profile_type: str, disabled: bool = False) -> None:
++        self.profile_type, self.disabled = profile_type, disabled
++
++
++@pytest.mark.parametrize(
++    ("accounts", "account", "expected"),
++    [
++        (None, None, True),  # sign-in off: no roles, figures as today (S-C1)
++        (Path("a"), None, False),  # an account that cannot be resolved is a non-admin (C8)
++        (Path("a"), _Account("admin"), True),
++        (Path("a"), _Account("analyst"), False),
++        (Path("a"), _Account("reader"), False),
++        (Path("a"), _Account("admin", disabled=True), False),
++    ],
++)
++def test_the_gate_decides_from_the_account(accounts, account, expected) -> None:
++    assert may_see_costs(accounts, account) is expected  # type: ignore[arg-type]
++
++
++def test_without_costs_removes_exactly_the_cost_keys_and_keeps_the_argument() -> None:
++    reply = {key: "1" for key in COST_KEYS} | {"modules": ["CP-0"], "held_reason": "x", "id": 1}
++    stripped = without_costs(reply)
++    assert stripped == {"modules": ["CP-0"], "held_reason": "x", "id": 1}
++    assert set(COST_KEYS) <= set(reply)
++    assert COST_KEYS == {
++        "cap",
++        "estimate",
++        "submission_caps_usd",
++        "spent",
++        "settled_spent",
++        "held",
++        "cap_usd",
++    }
+diff --git a/tests/test_pathway_profile_answer_key.py b/tests/test_pathway_profile_answer_key.py
+new file mode 100644
+index 000000000..ac21b0c6e
+--- /dev/null
++++ b/tests/test_pathway_profile_answer_key.py
+@@ -0,0 +1,198 @@
++"""Answer key AK-C17..C19 (docs/superpowers/specs/2026-12-07-last-items.md 6.4, service half):
++the context reply carries each pathway's typical time and depth. Expected values are the
++spec's rows. Do not edit them to pass.
++
++Real app, loopback, no provider: ``--local-user`` mode with the account's role flipped in the
++account store between requests (the app reads the role on every request)."""
++
++from __future__ import annotations
++
++import json
++from collections.abc import Iterator
++from contextlib import closing
++from dataclasses import replace
++from http.client import HTTPConnection
++from pathlib import Path
++from typing import Any
++
++import pytest
++from signal_app import PAGE, short_folder
++from test_auth_local_user import _served
++
++from deploy_vii.contracts import PATHWAY_MODULES
++from deploy_workflow.accounts import store as acct_store
++from deploy_workflow.inbox import runs
++
++LITE = "lite_credit_assessment"
++
++
++@pytest.fixture
++def app() -> Iterator[tuple[Any, Path]]:
++    with short_folder() as name:
++        root, web, accounts = (Path(name) / d for d in ("root", "web", "accounts"))
++        root.mkdir(), web.mkdir(), (web / "index.html").write_text(PAGE, encoding="utf-8")
++        seat = {"gpt-6.1-sol": frozenset({"medium", "high"})}
++        with _served(
++            root, web, local_user="Eric Green", accounts_dir=accounts, copilot_models=seat
++        ) as server:
++            yield server, accounts
++
++
++def _role(accounts: Path, role: str) -> None:
++    with closing(acct_store.open_db(accounts)) as db:
++        acct_store.set_profile_type(db, 1, role)
++
++
++def _call(
++    server: Any,
++    method: str,
++    path: str,
++    body: Any = None,
++    *,
++    shown_cap: str | None = None,
++) -> tuple[int, Any]:
++    port = server.server_address[1]
++    headers = {"Host": f"127.0.0.1:{port}"}
++    if method != "GET":
++        headers["Origin"] = f"http://127.0.0.1:{port}"
++    data = body  # bytes go as sent (a file); anything else as JSON
++    if body is not None and not isinstance(body, bytes):
++        data = json.dumps(body).encode()
++        headers["Content-Type"] = "application/json"
++    if shown_cap is not None:
++        headers["X-Shown-Cap"] = shown_cap
++    with closing(HTTPConnection("127.0.0.1", port, timeout=20)) as connection:
++        connection.request(method, path, body=data, headers=headers)
++        response = connection.getresponse()
++        text = response.read()
++        return response.status, json.loads(text) if text else None
++
++
++# --- AK-C17, AK-C18, AK-C19 (service half) -------------------------------------------------
++
++
++def _finish(
++    server: Any, durations: list[int], status: runs.Status = "finished", **fields: Any
++) -> None:
++    layout = server.scheduler.layout
++    layout.state.mkdir(parents=True, exist_ok=True)
++    for minutes in durations:
++        stamp = len(list(layout.state.glob("*.json")))
++        record = runs.Record(
++            f"run-{stamp:03d}", LITE, f"run-{stamp:03d}", status, "2026-12-01T09:00:00+00:00"
++        )
++        end = f"2026-12-01T{9 + (minutes // 60):02d}:{minutes % 60:02d}:00+00:00"
++        runs.save(
++            layout,
++            replace(
++                record,
++                started_at="2026-12-01T09:00:00+00:00",
++                ended_at=end,
++                **fields,
++            ),
++        )
++
++
++def _finish_seconds(server: Any, seconds: int, count: int) -> None:
++    layout = server.scheduler.layout
++    layout.state.mkdir(parents=True, exist_ok=True)
++    for _ in range(count):
++        stamp = len(list(layout.state.glob("*.json")))
++        record = runs.Record(
++            f"run-{stamp:03d}",
++            LITE,
++            f"run-{stamp:03d}",
++            "finished",
++            "2026-12-01T09:00:00+00:00",
++            started_at="2026-12-01T09:00:00+00:00",
++            ended_at=f"2026-12-01T09:00:{seconds:02d}+00:00",
++        )
++        runs.save(layout, record)
++
++
++def _lite(server: Any) -> dict[str, Any]:
++    _, context = _call(server, "GET", "/connected/context")
++    return context["pathway_profiles"][LITE]
++
++
++def test_ak_c17_the_typical_time_is_the_median_of_five_finished_runs(app) -> None:
++    server, accounts = app
++    _finish(server, [20, 22, 25, 30, 41])
++    _finish(server, [90], "capped")
++    _finish(server, [90], "failed")
++    _role(accounts, "analyst")
++    analyst = _lite(server)
++    assert analyst["typical_minutes"] == 25
++    assert set(analyst) == {"typical_minutes", "depth"}
++    _role(accounts, "admin")
++    assert _lite(server)["typical_minutes"] == 25
++
++
++def test_ak_c18_four_finished_runs_give_no_time(app) -> None:
++    server, accounts = app
++    _finish(server, [20, 22, 25, 30])
++    _finish(server, [90], "capped")
++    _role(accounts, "analyst")
++    assert _lite(server)["typical_minutes"] is None
++
++
++def test_resumed_runs_do_not_count_toward_the_median_d443(app) -> None:
++    server, accounts = app
++    _finish(server, [20, 22, 25, 30, 41])
++    _finish(server, [3], resumed_from="run-000")
++    _role(accounts, "analyst")
++    assert _lite(server)["typical_minutes"] == 25
++
++
++def test_a_narrowed_module_selection_does_not_count_d443(app) -> None:
++    server, accounts = app
++    _finish(server, [20, 22, 25, 30, 41])
++    _finish(server, [3], modules=("CP-0", "CP-1"))
++    _finish(server, [3], modules=("CP-0",), preset_modules=("CP-0", "CP-1"))
++    _role(accounts, "analyst")
++    assert _lite(server)["typical_minutes"] == 25
++
++
++def test_whole_runs_recorded_with_their_modules_count_d443(app) -> None:
++    server, accounts = app
++    whole = tuple(PATHWAY_MODULES[LITE])
++    without_forecast = tuple(m for m in whole if m != "CP-MODEL")
++    _finish(server, [20, 22], modules=whole)
++    _finish(server, [25], modules=without_forecast)
++    _finish(server, [30], modules=("CP-0",), preset_modules=("CP-0",))
++    _finish(server, [41], modules=whole[:2], preset_modules=tuple(reversed(whole[:2])))
++    _role(accounts, "analyst")
++    assert _lite(server)["typical_minutes"] == 25
++
++
++def test_four_whole_runs_and_a_resumed_run_give_no_time_d443(app) -> None:
++    server, accounts = app
++    _finish(server, [20, 22, 25, 30])
++    _finish(server, [3], resumed_from="run-000")
++    _role(accounts, "analyst")
++    assert _lite(server)["typical_minutes"] is None
++
++
++def test_a_sub_minute_median_gives_no_time_but_keeps_depth(app) -> None:
++    server, accounts = app
++    _finish_seconds(server, 10, 5)
++    _role(accounts, "analyst")
++    profile = _lite(server)
++    assert profile["typical_minutes"] is None
++    assert 1 <= profile["depth"] <= 5
++
++
++def test_ak_c19_depth_levels_follow_the_module_counts() -> None:
++    from react_frontend.pathway_profile import depth
++
++    counts = [4, 9, 9, 20, 24]
++    assert [depth(count, counts) for count in counts] == [1, 2, 2, 4, 5]
++    assert depth(12, counts) == 4  # Custom with 12 selected modules: fewer = 3
++
++
++def test_the_offered_pathways_all_carry_a_depth(app) -> None:
++    server, _ = app
++    _, context = _call(server, "GET", "/connected/context")
++    profiles = context["pathway_profiles"]
++    assert LITE in profiles and "custom" not in profiles and "short_snapshot" not in profiles
++    assert all(1 <= p["depth"] <= 5 for p in profiles.values())
+diff --git a/tests/test_react_frontend.py b/tests/test_react_frontend.py
+index 6fba829f9..4f2ecbde3 100644
+--- a/tests/test_react_frontend.py
++++ b/tests/test_react_frontend.py
+@@ -192,6 +192,24 @@ BICS_SERVED = {
+ }
+ 
+ 
++# Spec 2026-12-07-last-items 6.1A: no finished runs in these roots, so no typical time; depth is
++# 1 + floor(5 * fewer / 9) over the nine offered pathways' module counts, worked by hand.
++NO_RUN_PROFILES = {
++    pathway: {"typical_minutes": None, "depth": depth}
++    for pathway, depth in {
++        "credit_screening": 1,
++        "earnings_update": 1,
++        "portfolio_decision": 1,
++        "lite_credit_assessment": 1,
++        "relative_value": 3,
++        "covenant_refinancing": 3,
++        "distressed_restructuring": 3,
++        "credit_snapshot": 4,
++        "deep_credit_assessment": 5,
++    }.items()
++}
++
++
+ def test_start_form_template_names_no_issuer(hosted: _Server) -> None:
+     sent = json.loads(request(hosted, "/connected/context")[1])
+     assert sent["identity"]["issuer_name"] == ""
+@@ -209,6 +227,7 @@ def test_same_origin_service_and_submit_gate(hosted: _Server) -> None:
+         **_form_template(),
+         "copilot_models": {},
+         "submission_caps_usd": {pathway: str(cap) for pathway, cap in PATHWAY_CAP_USD.items()},
++        "pathway_profiles": NO_RUN_PROFILES,
+         "bics": BICS_SERVED,
+     }
+     assert request(hosted, "/connected/context", headers={"Origin": "http://other.test"})[0] == 403
+@@ -709,6 +728,7 @@ def test_synthetic_mode_uses_the_explicit_launcher(root: Path, web: Path) -> Non
+             expected["submission_caps_usd"] = {
+                 pathway: str(cap) for pathway, cap in PATHWAY_CAP_USD.items()
+             }
++            expected["pathway_profiles"] = NO_RUN_PROFILES
+             expected["bics"] = BICS_SERVED
+             assert json.loads(request(server, "/connected/context")[1]) == expected
+         finally:
+diff --git a/web/src/pages/connected/StartRun.tsx b/web/src/pages/connected/StartRun.tsx
+index 27d892258..bb18c30af 100644
+--- a/web/src/pages/connected/StartRun.tsx
++++ b/web/src/pages/connected/StartRun.tsx
+@@ -27,6 +27,7 @@ import {
+   type PriorInputs,
+   type Reading,
+   type Mode,
++  type PathwayProfile,
+ } from "./api";
+ import { fileRoles, selectedRunPair } from "./start/contextSummary";
+ import { PINS, readAssumptions, sendableAssumptions } from "./start/assumptions";
+@@ -127,6 +128,8 @@ import {
+   useRvMatchPrefill,
+ } from "./start/intakeHooks";
+ 
++const NO_PROFILES: Record<string, PathwayProfile> = {};
++
+ function useIntakeIdentityState(
+   template: Context,
+   initial?: { run: string; prior: PriorInputs },
+@@ -501,6 +504,7 @@ function IntakeForm({
+   template,
+   copilotModels,
+   caps,
++  profiles = NO_PROFILES,
+   bics = NO_BICS,
+   initial,
+   warning,
+@@ -514,6 +518,7 @@ function IntakeForm({
+   copilotModels?: Record<string, string[]>;
+   bics?: BicsList;
+   caps: Record<string, string>;
++  profiles?: Record<string, PathwayProfile>;
+   initial?: { run: string; prior: PriorInputs };
+   warning?: string;
+   navigate: (path: string) => void;
+@@ -1737,6 +1742,7 @@ function IntakeForm({
+     model,
+     effort,
+     caps,
++    profiles,
+     synthetic,
+     rvMatch,
+     addFiles,
+diff --git a/web/src/pages/connected/api.test.ts b/web/src/pages/connected/api.test.ts
+index 2046336b3..e2249f4d4 100644
+--- a/web/src/pages/connected/api.test.ts
++++ b/web/src/pages/connected/api.test.ts
+@@ -87,6 +87,7 @@ describe("connected pathway caps", () => {
+       template,
+       copilotModels: { gpt: ["fast", "balanced"], luna: ["xhigh"] },
+       caps: { credit_snapshot: "30", lite_credit_assessment: "20.00" },
++      profiles: {},
+     });
+   });
+ 
+diff --git a/web/src/pages/connected/api.ts b/web/src/pages/connected/api.ts
+index 813626522..10b2812bd 100644
+--- a/web/src/pages/connected/api.ts
++++ b/web/src/pages/connected/api.ts
+@@ -476,9 +476,31 @@ export function issuerContext(value: Context): Context {
+ /** The owner's BICS level 1 / level 2 list as served; never part of the posted context. */
+ export type BicsList = { l1: string[]; l2ByL1: Record<string, string[]> };
+ 
++/** How long a pathway usually takes (whole minutes, null below five finished runs) and how deep it is
++ * (1 to 5). Neither is a cost, so every role reads them. */
++export type PathwayProfile = { typical_minutes: number | null; depth: number };
++
++function readProfiles(value: unknown): Record<string, PathwayProfile> {
++  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
++  return Object.fromEntries(
++    Object.entries(value).flatMap(([pathway, profile]): [string, PathwayProfile][] => {
++      if (!Object.hasOwn(PATHWAYS, pathway) || typeof profile !== "object" || profile === null)
++        return [];
++      const { typical_minutes: minutes, depth } = profile as Record<string, unknown>;
++      return Number.isInteger(depth) &&
++        (depth as number) >= 1 &&
++        (depth as number) <= 5 &&
++        (minutes === null || (Number.isInteger(minutes) && (minutes as number) > 0))
++        ? [[pathway, { typical_minutes: minutes as number | null, depth: depth as number }]]
++        : [];
++    }),
++  );
++}
++
+ export async function getContext(signal: AbortSignal, signIn = false) {
+   const {
+     submission_caps_usd: amounts,
++    pathway_profiles: profiles,
+     copilot_models: copilotModels,
+     run_access: access,
+     bics,
+@@ -486,6 +508,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
+   } = await request<
+     Context & {
+       submission_caps_usd?: Record<string, string>;
++      pathway_profiles?: unknown;
+       copilot_models?: Record<string, string[]>;
+       run_access?: unknown;
+       bics?: BicsList;
+@@ -508,6 +531,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
+     template,
+     copilotModels,
+     caps,
++    profiles: readProfiles(profiles),
+     bics,
+     ...(signIn ? { runAccess: readRunAccess(access) } : {}),
+   };
+diff --git a/web/src/pages/connected/start/PurposeStep.capBars.test.tsx b/web/src/pages/connected/start/PurposeStep.capBars.test.tsx
+index bdcfc8b9a..0699fce20 100644
+--- a/web/src/pages/connected/start/PurposeStep.capBars.test.tsx
++++ b/web/src/pages/connected/start/PurposeStep.capBars.test.tsx
+@@ -8,6 +8,7 @@ afterEach(cleanup);
+ it("draws a cap bar on the Custom card and none on a pathway with no cap", () => {
+   const view = {
+     caps: { lite_credit_assessment: "20", credit_snapshot: "30", custom: "50" },
++    modules: [],
+     run: { pathway: "custom", run_type: "research", case_kind: "public" },
+     synthetic: false,
+     earnings: false,
+diff --git a/web/src/pages/connected/start/PurposeStep.tsx b/web/src/pages/connected/start/PurposeStep.tsx
+index 287665202..0b3d0b3eb 100644
+--- a/web/src/pages/connected/start/PurposeStep.tsx
++++ b/web/src/pages/connected/start/PurposeStep.tsx
+@@ -3,7 +3,7 @@ import { Segmented } from "@/components/kit/Segmented";
+ import { cx } from "@/utils/cx";
+ import { Well } from "../report/overview/Tile";
+ import { PurposeCards } from "../../run/start/Purpose";
+-import { PATHWAYS, drawnModules } from "../api";
++import { PATHWAYS, drawnModules, pathwayModules } from "../api";
+ import {
+   CASE_KIND_LABEL,
+   CASE_KINDS,
+@@ -14,7 +14,8 @@ import {
+ } from "./plain";
+ import { SYNTHETIC_LIMITS, type IntakeView, shownCapText } from "./intake";
+ import { PATHWAY_QUESTIONS } from "./pathways";
+-import { CUSTOM } from "./customSelection";
++import { CUSTOM, complete } from "./customSelection";
++import { depthLevel, typicalTime } from "./pathwayProfile";
+ 
+ // A custom selection joins the cards at the Advanced level only (owner, 2026-11-26): its modules
+ // are the analyst's own, so its card counts none.
+@@ -147,6 +148,16 @@ export function PurposeFields({ view }: { view: IntakeView }) {
+           ).map((pathway) => {
+             const cap = view.caps[pathway.id];
+             const capText = cap && shownCapText(Number(cap));
++            const custom = pathway.id === CUSTOM;
++            const profile = view.profiles?.[pathway.id];
++            const sizes = Object.keys(PATHWAYS)
++              .filter((id) => id !== CUSTOM)
++              .map((id) => pathwayModules(id).length);
++            // Custom reads "time varies"; its depth is its selected modules against the presets'.
++            const time = custom ? "time varies" : typicalTime(profile?.typical_minutes);
++            const depth = custom
++              ? depthLevel(complete(view.modules).modules.length, sizes)
++              : profile?.depth;
+             // A custom run's cap is computed from its modules: the table's figure is its ceiling.
+             const word = pathway.id === CUSTOM ? "Cap from your modules, at most" : "Cap";
+             const amount = Number(cap);
+@@ -155,6 +166,8 @@ export function PurposeFields({ view }: { view: IntakeView }) {
+               eligibility: view.synthetic
+                 ? (WALKTHROUGHS[pathway.id] ?? "Explore only · Review available")
+                 : undefined,
++              ...(time ? { time } : {}),
++              ...(depth === undefined ? {} : { depth }),
+               cap: capText
+                 ? `${view.synthetic ? "Paid run · " : ""}${word} ${capText}`
+                 : "Cap unavailable",
+diff --git a/web/src/pages/connected/start/intake.ts b/web/src/pages/connected/start/intake.ts
+index 2d672c967..6644953fa 100644
+--- a/web/src/pages/connected/start/intake.ts
++++ b/web/src/pages/connected/start/intake.ts
+@@ -13,6 +13,7 @@ import {
+   type Context,
+   type DocumentRecord,
+   type LoanId,
++  type PathwayProfile,
+   type PriorInputs,
+   type ReadinessItem,
+   type Reading,
+@@ -330,6 +331,8 @@ export type IntakeView = {
+   model: string;
+   effort: string;
+   caps: Record<string, string>;
++  /** Typical run time and depth of each pathway; the card says which when it has them. */
++  profiles?: Record<string, PathwayProfile>;
+   synthetic: boolean;
+   rvMatch?: RvMatchView;
+   addFiles: (selected: Iterable<File> | null) => void;
+diff --git a/web/src/pages/connected/start/pathwayProfile.test.tsx b/web/src/pages/connected/start/pathwayProfile.test.tsx
+new file mode 100644
+index 000000000..1afe851ea
+--- /dev/null
++++ b/web/src/pages/connected/start/pathwayProfile.test.tsx
+@@ -0,0 +1,174 @@
++/**
++ * Launcher run time and depth, page half (docs/superpowers/specs/2026-12-07-last-items.md 6.1A,
++ * 6.4: AK-C17, C18, C19). The card still carries today's cost text; the gate is not in yet.
++ * Expected values are the spec's.
++ */
++import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { ConnectedApp } from "../ConnectedApp";
++import { PurposeFields } from "./PurposeStep";
++import { depthLevel, typicalTime } from "./pathwayProfile";
++import type { IntakeView } from "./intake";
++import {
++  issuerReads,
++  recorded,
++  setUpConnectedPage,
++  standingApart,
++  toPurpose,
++  type Recorded,
++} from "./connectedTesting";
++import { AGREEMENT, DOCUMENTS, FILES, FILING, ITEMS, TEMPLATE, summaryFor } from "./goldenFixtures";
++
++setUpConnectedPage();
++afterEach(cleanup);
++
++const PROFILES = {
++  lite_credit_assessment: { typical_minutes: 25, depth: 2 },
++  credit_snapshot: { typical_minutes: 85, depth: 4 },
++  deep_credit_assessment: { typical_minutes: null, depth: 5 },
++};
++
++const MODULES = ["CP-0", "CP-1", "CP-1A", "CP-2"];
++
++/** The service as it answers an account that may not see costs: no caps, no cap in the summary. */
++function service() {
++  const context: Record<string, unknown> = { ...TEMPLATE };
++  const summary: Record<string, unknown> = { ...summaryFor("30", MODULES) };
++  const log: Recorded[] = [];
++  const stored = new Set<string>();
++  const fetchMock = vi.fn((input: string, init?: RequestInit) => {
++    log.push(recorded(input, init, FILES));
++    const url = new URL(input, "http://service.test");
++    const name = url.searchParams.get("name") ?? "";
++    const reply = (value: unknown, status = 200) =>
++      Promise.resolve(Response.json(value, { status }));
++    if (input === "/connected/context") return reply({ ...context, pathway_profiles: PROFILES });
++    if (input === "/api/submissions") return reply({ id: "sub-1" });
++    if (url.pathname === "/api/submissions/sub-1/files") {
++      stored.add(name);
++      return reply({ name });
++    }
++    if (input === "/api/submissions/sub-1/reading")
++      return reply({
++        documents: DOCUMENTS.filter(({ source }) => stored.has(source)),
++        ignored: [],
++        error: "",
++      });
++    if (input === "/api/submissions/sub-1/summary") return reply({ ...summary, items: ITEMS });
++    if (input === "/api/submissions/sub-1/submit")
++      return reply({ run: "20261207-120000-01", status: "queued" });
++    if (url.pathname.startsWith("/api/issuers/"))
++      return reply({ latest_run: "", runs: 0, latest_as_of: "" });
++    return reply({ error: `unknown path ${input}` }, 404);
++  });
++  vi.stubGlobal("fetch", standingApart(fetchMock));
++  return log;
++}
++
++async function reachPurpose(log: readonly Recorded[]) {
++  fireEvent.change(await screen.findByLabelText("Issuer name", {}, { timeout: 10000 }), {
++    target: { value: "Northbridge Synthetic Group" },
++  });
++  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2025-03-31" } });
++  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
++  await waitFor(() => {
++    expect(issuerReads(log)).toBeGreaterThan(0);
++  });
++  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [FILING, AGREEMENT] } });
++  fireEvent.click(screen.getByRole("button", { name: "Inspect documents" }));
++  await screen.findByText(/documents? inspected, 0 ignored\./);
++  await toPurpose();
++}
++
++describe("the pathway cards of the launcher", { timeout: 30000 }, () => {
++  it("AK-C17: a pathway card reads its typical time, and every card has a depth bar", async () => {
++    const log = service();
++    render(<ConnectedApp path="/start" mode="live" navigate={vi.fn()} />);
++    await reachPurpose(log);
++    const card = (name: string) => screen.getByRole("radio", { name }).closest("label");
++    expect(card("Lite credit assessment")).toHaveTextContent("~25 min");
++    expect(card("Full credit assessment")).toHaveTextContent("~1 h 25 min");
++    expect(card("Lite credit assessment")).toHaveTextContent(/\d+ base modules/);
++    expect(
++      within(card("Lite credit assessment") as HTMLElement).getByRole("img", {
++        name: "Depth 2 of 5",
++      }),
++    ).toBeInTheDocument();
++    expect(within(card("Deep credit assessment") as HTMLElement).queryByText(/~/)).toBeNull();
++    expect(
++      within(card("Deep credit assessment") as HTMLElement).getByRole("img", {
++        name: "Depth 5 of 5",
++      }),
++    ).toBeInTheDocument();
++  });
++});
++
++function viewOf(over: Partial<IntakeView>) {
++  return {
++    caps: {},
++    modules: [],
++    run: { pathway: "custom", run_type: "research", case_kind: "public" },
++    synthetic: false,
++    earnings: false,
++    level: "advanced",
++    busy: undefined,
++    changePathway: () => undefined,
++    changePurpose: () => undefined,
++    changeRun: () => undefined,
++    changeLevel: () => undefined,
++    ...over,
++  } as unknown as IntakeView;
++}
++
++describe("the pathway cards", () => {
++  it("AK-C18: below five finished runs a card shows no time, only its module count", () => {
++    render(
++      <PurposeFields
++        view={viewOf({
++          profiles: { lite_credit_assessment: { typical_minutes: null, depth: 2 } },
++        })}
++      />,
++    );
++    const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
++    expect(lite).toHaveTextContent(/\d+ base modules/);
++    expect(lite).not.toHaveTextContent("~");
++  });
++
++  it("the Custom card reads 'time varies' and no time, with a depth bar, and keeps today's cap text", () => {
++    render(<PurposeFields view={viewOf({ profiles: PROFILES })} />);
++    const custom = screen.getByRole("radio", { name: "Custom selection" }).closest("label");
++    expect(custom).toHaveTextContent("time varies");
++    expect(custom).not.toHaveTextContent("~");
++    expect(
++      within(custom as HTMLElement).getByRole("img", { name: /^Depth \d of 5$/ }),
++    ).toBeVisible();
++  });
++
++  it("every card carries the USD figure as well as the time and depth", () => {
++    render(
++      <PurposeFields
++        view={viewOf({ caps: { lite_credit_assessment: "20" }, profiles: PROFILES })}
++      />,
++    );
++    const lite = screen.getByRole("radio", { name: "Lite credit assessment" }).closest("label");
++    expect(lite).toHaveTextContent("USD 20.00");
++    expect(lite).toHaveTextContent("~25 min");
++  });
++});
++
++describe("time and depth", () => {
++  it("AK-C19: depth levels 1, 2, 2, 4, 5 for 4, 9, 9, 20, 24 modules; Custom with 12 is level 4", () => {
++    const counts = [4, 9, 9, 20, 24];
++    expect(counts.map((count) => depthLevel(count, counts))).toEqual([1, 2, 2, 4, 5]);
++    expect(depthLevel(12, counts)).toBe(4);
++  });
++
++  it("writes minutes under 60 as '~N min' and from 60 as '~H h M min'", () => {
++    expect(typicalTime(25)).toBe("~25 min");
++    expect(typicalTime(59)).toBe("~59 min");
++    expect(typicalTime(60)).toBe("~1 h 0 min");
++    expect(typicalTime(125)).toBe("~2 h 5 min");
++    expect(typicalTime(null)).toBeNull();
++    expect(typicalTime(undefined)).toBeNull();
++  });
++});
+diff --git a/web/src/pages/connected/start/pathwayProfile.ts b/web/src/pages/connected/start/pathwayProfile.ts
+new file mode 100644
+index 000000000..c77ac3db3
+--- /dev/null
++++ b/web/src/pages/connected/start/pathwayProfile.ts
+@@ -0,0 +1,15 @@
++/** What a pathway card says about time and depth (spec 2026-12-07-last-items 6.1A, D424, D425). */
++
++/** "~N min" under 60 minutes, "~H h M min" from 60; null when the service had too few runs. */
++export function typicalTime(minutes: number | null | undefined) {
++  if (minutes === null || minutes === undefined) return null;
++  return minutes < 60
++    ? `~${String(minutes)} min`
++    : `~${String(Math.floor(minutes / 60))} h ${String(minutes % 60)} min`;
++}
++
++/** 1 to 5: `1 + floor(5 * fewer / N)`, `fewer` the pathways with strictly fewer modules. */
++export function depthLevel(count: number, counts: readonly number[]) {
++  const fewer = counts.filter((other) => other < count).length;
++  return counts.length === 0 ? 1 : 1 + Math.floor((5 * fewer) / counts.length);
++}
+diff --git a/web/src/pages/run/start/Purpose.tsx b/web/src/pages/run/start/Purpose.tsx
+index d80dfd9db..123367c33 100644
+--- a/web/src/pages/run/start/Purpose.tsx
++++ b/web/src/pages/run/start/Purpose.tsx
+@@ -13,6 +13,10 @@ type CardItem = Step["purposes"][number] & {
+   eligibility?: string;
+   /** The cap in USD, drawn as a bar against the largest cap shown. */
+   capAmount?: number;
++  /** "~25 min", or "time varies": how long the pathway usually takes. */
++  time?: string;
++  /** 1 to 5: how deep the pathway goes, drawn as a bar. */
++  depth?: number;
+ };
+ 
+ const CAP_LEGEND = [
+@@ -43,6 +47,28 @@ function CapBar({ amount, largest }: { amount: number; largest: number }) {
+   );
+ }
+ 
++const DEPTH_LEVELS = [1, 2, 3, 4, 5] as const;
++
++/** How deep a pathway goes, 1 to 5, as five blocks of one blue: filled up to the level. */
++function DepthBar({ level }: { level: number }) {
++  return (
++    <span
++      role="img"
++      aria-label={`Depth ${String(level)} of 5`}
++      data-part="depth"
++      className="flex items-center gap-0.5"
++    >
++      {DEPTH_LEVELS.map((at) => (
++        <span
++          key={at}
++          aria-hidden="true"
++          className={cx("h-2 w-3 rounded-ds-xs", at <= level ? "bg-action" : "bg-surface-subtle")}
++        />
++      ))}
++    </span>
++  );
++}
++
+ // Kit candidate: radio cards (header strip with icon, title and a check control; body with the
+ // description and a small label).
+ /** The Purpose step: one card per purpose; the choice lives in memory only. */
+@@ -139,10 +165,18 @@ export function PurposeCards({
+                       <p className="text-small font-medium text-text-primary">{p.eligibility}</p>
+                     )}
+                     <span className="flex flex-wrap items-center justify-between gap-2 border-t border-border-hairline pt-3">
+-                      <span className="rounded-ds-xs border border-border-hairline px-1.5 py-0.5 font-mono text-caption text-text-secondary">
+-                        {p.modules}
++                      <span className="flex flex-wrap items-center gap-2">
++                        <span className="rounded-ds-xs border border-border-hairline px-1.5 py-0.5 font-mono text-caption text-text-secondary">
++                          {p.modules}
++                        </span>
++                        {p.time && (
++                          <span className="text-caption tabular-nums text-text-secondary">
++                            {p.time}
++                          </span>
++                        )}
+                       </span>
+                       <span className="flex items-center gap-2">
++                        {p.depth === undefined ? null : <DepthBar level={p.depth} />}
+                         {p.capAmount === undefined ? null : (
+                           <CapBar amount={p.capAmount} largest={largest} />
+                         )}

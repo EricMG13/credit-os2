@@ -1,0 +1,666 @@
+diff --git a/docs/superpowers/gpt-pilot-launch.md b/docs/superpowers/gpt-pilot-launch.md
+index 4b0f5d46..b6ebb53a 100644
+--- a/docs/superpowers/gpt-pilot-launch.md
++++ b/docs/superpowers/gpt-pilot-launch.md
+@@ -1,11 +1,12 @@
+ # GPT pilot: pinned route and launch command
+ 
+ Model `gpt-6.2-sol`, `medium` effort, Standard `service_tier: default`. Enforced bounds per
+-request: 64,000 input tokens, 4,000 output tokens. Input cost pin `2000` thousandths/M
+-($2.00/M) and output pin `10000` thousandths/M ($10.00/M) give a conservative per-request
+-reservation of `64_000 * 2.00/M + 4_000 * 10.00/M = 0.168` USD (168 thousandths), reserved
+-against the attempt before any upstream byte and settled from attributable `response.completed`
+-usage.
++request: 64,000 input tokens, 4,000 output tokens. The short-context Standard rates are
++$2.00/M fresh input, $0.10/M cache reads, $2.50/M 30-minute cache writes and $10.00/M output.
++The gateway pins a 30-minute cache lifetime and reserves
++`64_000 * 2.50/M + 4_000 * 10.00/M = 0.200` USD (200 thousandths) before forwarding.
++It settles the actual input partition and output at their respective rates, rounded up to
++one USD thousandth. Unverified model, tier, or usage keeps the full hold.
+ 
+ ## Exact launch command (disposable, synthetic workspace only)
+ 
+@@ -21,7 +22,7 @@ python tools/dev_ledger.py --db "$DB" metered-policy gpt-pilot "$POLICY" \
+   --shown-policy "$SHOWN" --client openchamber
+ python tools/dev_ledger.py --db "$DB" set-budget gpt-pilot 1000 1000      # $1.00 run + project cap
+ python tools/dev_ledger.py --db "$DB" set-deadline gpt-pilot "$(( $(date +%s) + 900 ))"
+-python tools/dev_ledger.py --db "$DB" launch gpt-pilot a 1 168 spec plan   # one attempt
++python tools/dev_ledger.py --db "$DB" launch gpt-pilot a 1 200 spec plan   # one attempt
+ 
+ WORKER_TOKEN="$(uuidgen)"   # disposable; the worker presents this to the gateway
+ 
+@@ -39,15 +40,19 @@ CREDIT_OS2_METERED_LOOPBACK=1 \
+ ```
+ 
+ The worker runs in `$WORKSPACE` against the gateway only, on the `gpt-6.2-sol`/`medium`
+-route. On timeout or cancellation the worker process is stopped; any request whose usage was
++route. The synthetic upstream must return that model, `service_tier: default`, and the
++input/output counts and cache partition in its completion. A zero cache partition has
++`cached_tokens` and `cache_write_tokens` both set to `0` in `input_tokens_details`.
++On timeout or cancellation the worker process is stopped; any request whose usage was
+ not received stays held in `metered_requests` (`accounted_for=0`) so the attempt cannot spend
+ headroom it has not proven free. The gateway alone receives `GATEWAY_LOCAL_KEY`; the worker
+ never sees it.
+ 
+ ## Freeze
+ 
+-- Reservation `168` thousandths ($0.168) per request at the 64k/4k bounds — asserted in
+-  `tests/test_dev_meter_gateway.py::test_pilot_reservation_is_168_thousandths`.
+-- The per-million Standard pin (`2.00/M` in, `10.00/M` out) is supplied for review; if the
+-  owner's verified Standard price differs, adjust these two fields only, keeping the
+-  aggregate reserve at $0.168.
++- Reservation `200` thousandths ($0.200) per request at the 64k/4k bounds, including the
++  maximum 30-minute cache-write charge — asserted in
++  `tests/test_dev_meter_gateway.py::test_sol_standard_reserves_and_settles_cache_writes`.
++- Before repricing the route, verify both the [Standard token rates](https://developers.openai.com/api/docs/pricing)
++  and [cache rates](https://developers.openai.com/api/docs/guides/prompt-caching) and update the
++  reservation and expected settlements together.
+diff --git a/tests/test_dev_meter_gateway.py b/tests/test_dev_meter_gateway.py
+index 57fd54e0..ede76414 100644
+--- a/tests/test_dev_meter_gateway.py
++++ b/tests/test_dev_meter_gateway.py
+@@ -717,14 +717,161 @@ def test_service_tier_is_forced_to_standard(tmp_path: Path) -> None:
+     assert seen["body"]["service_tier"] == "default"
+ 
+ 
+-def test_pilot_reservation_is_168_thousandths() -> None:
+-    from tools.dev_meter import Price, cost_snapshot
++@pytest.fixture
++def sol_standard_db(tmp_path: Path) -> Path:
++    db = tmp_path / "sol-standard.sqlite"
++    assert call(db, "start", "metered-run", "s", "p", "5000", "2").returncode == 0
++    path = policy_file(tmp_path, model="gpt-6.2-sol", input_price=2000)
++    policy = json.loads(path.read_text())
++    policy.update(output_usd_per_million=10_000, max_input_tokens=64_000, max_output_tokens=4000)
++    path.write_text(json.dumps(policy))
++    add_policy(db, path)
++    assert call(db, "launch", "metered-run", "a", "1", "1000", "s", "p").returncode == 0
++    assert call(db, "launch", "metered-run", "short", "1", "199", "s", "p").returncode == 0
++    return db
++
++
++def sol_completion(cached: int) -> dict:
++    return {
++        "id": "resp-sol",
++        "model": "gpt-6.2-sol",
++        "service_tier": "default",
++        "status": "completed",
++        "usage": {
++            "input_tokens": 12_000,
++            "output_tokens": 1000,
++            "input_tokens_details": {
++                "cached_tokens": cached,
++                "cache_write_tokens": 7000,
++                "cache_write_tokens_details": {
++                    "ttl_30m_tokens": 7000,
++                    "ttl_12h_tokens": 0,
++                },
++            },
++        },
++    }
++
++
++@pytest.mark.parametrize(("stream", "cached", "charge"), [(False, 0, 38), (True, 4000, 30)])
++def test_sol_standard_reserves_and_settles_cache_writes(
++    sol_standard_db: Path, stream: bool, cached: int, charge: int
++) -> None:
++    forwarded = []
++    response = sol_completion(cached)
++
++    def forward(_url: str, _headers: dict, body: dict) -> tuple:
++        forwarded.append(body)
++        event = {"type": "response.completed", "response": response}
++        return 200, f"data: {json.dumps(event)}\n\n".encode() if stream else response
++
++    request = {"model": "gpt-6.2-sol", "input": "synthetic", "stream": stream}
++    status, _ = handle_responses(cfg(sol_standard_db), request, forward=forward)
++    short_status, _ = handle_responses(cfg(sol_standard_db, "short"), request, forward=forward)
++    assert (status, short_status, len(forwarded)) == (200, 403, 1)
++    assert forwarded[0]["prompt_cache_options"] == {"mode": "implicit", "ttl": "30m"}
++    (row,) = ledgers(sol_standard_db)
++    # Frozen probe: the worst bill is $0.200; the fixtures bill $0.0375 and $0.0299.
++    assert (row["max_cost"], row["actual"], row["accounted_for"]) == (200, charge, 1)
++
++
++@pytest.mark.parametrize(
++    "overrides",
++    [
++        {"prompt_cache_options": {"mode": "implicit", "ttl": "12h"}},
++        {
++            "input": [
++                {
++                    "role": "user",
++                    "content": [
++                        {
++                            "type": "input_text",
++                            "text": "synthetic",
++                            "prompt_cache_breakpoint": {"mode": "explicit", "ttl": "12h"},
++                        }
++                    ],
++                }
++            ]
++        },
++        {"context_management": [{"type": "compaction", "compact_threshold": 1000}]},
++    ],
++)
++def test_sol_standard_rejects_unpriced_cache_and_context(
++    sol_standard_db: Path, overrides: dict
++) -> None:
++    def forbidden(*_args: object) -> tuple:
++        pytest.fail("unpriced request reached the provider")
++
++    status, _ = handle_responses(
++        cfg(sol_standard_db),
++        {"model": "gpt-6.2-sol", "input": "synthetic", **overrides},
++        forward=forbidden,
++    )
++    assert status == 403
++    assert ledgers(sol_standard_db) == []
+ 
+-    # gpt-6.2-sol Standard: $2.00/M in, $10.00/M out; 64k in / 4k out => $0.168.
+-    _minimum, maximum = cost_snapshot(
+-        Price(2_000, 10_000), 0, 0, max_input_tokens=64_000, max_output_tokens=4_000
++
++@pytest.mark.parametrize(
++    ("path", "replacement"),
++    [
++        (("usage", "input_tokens_details", "cache_write_tokens"), True),
++        (("usage", "input_tokens_details", "cached_tokens"), 5001),
++        (("usage", "input_tokens_details", "cache_write_tokens_details", "ttl_12h_tokens"), 1),
++        (("usage", "input_tokens_details", "cache_write_tokens_details"), None),
++        (("usage", "input_tokens_details"), None),
++        (("usage", "output_tokens"), 4001),
++        (("service_tier",), "ultrafast"),
++        (("model",), "gpt-6.2-sol-fast"),
++    ],
++)
++def test_sol_standard_holds_non_attributable_usage(
++    sol_standard_db: Path, path: tuple[str, ...], replacement: object
++) -> None:
++    response = sol_completion(4000)
++    target = response
++    for key in path[:-1]:
++        target = target[key]
++    target[path[-1]] = replacement
++    handle_responses(
++        cfg(sol_standard_db),
++        {"model": "gpt-6.2-sol", "input": "synthetic"},
++        forward=lambda *_args: (200, response),
++    )
++    (row,) = ledgers(sol_standard_db)
++    assert (row["max_cost"], row["actual"], row["accounted_for"]) == (200, None, 0)
++
++
++@pytest.mark.parametrize(("copies", "actual"), [(1, 34), (2, None)])
++def test_sol_standard_keeps_explicit_cache_mode_and_requires_one_completion(
++    sol_standard_db: Path, copies: int, actual: int | None
++) -> None:
++    completion = sol_completion(0)
++    completion["model"] = "gpt-6.2-sol-2026-11-17"
++    completion["usage"]["input_tokens_details"] = {"cached_tokens": 0, "cache_write_tokens": 0}
++    event = (
++        f"data: {json.dumps({'type': 'response.completed', 'response': completion})}\n\n".encode()
++    )
++
++    def forward(_url: str, _headers: dict, body: dict) -> tuple:
++        assert body["prompt_cache_options"] == {"mode": "explicit", "ttl": "30m"}
++        return 200, event * copies
++
++    status, data = handle_responses(
++        cfg(sol_standard_db),
++        {
++            "model": "gpt-6.2-sol",
++            "input": "synthetic",
++            "stream": True,
++            "prompt_cache_options": {"mode": "explicit"},
++        },
++        forward=forward,
++    )
++    assert (status, data) == (200, event * copies)
++    (row,) = ledgers(sol_standard_db)
++    assert (row["max_cost"], row["actual"], row["accounted_for"]) == (
++        200,
++        actual,
++        int(actual is not None),
+     )
+-    assert maximum == 168
+ 
+ 
+ def test_set_deadline_is_recorded(tmp_path: Path) -> None:
+diff --git a/tools/dev_meter_gateway.py b/tools/dev_meter_gateway.py
+index 2217a2c0..39a44136 100644
+--- a/tools/dev_meter_gateway.py
++++ b/tools/dev_meter_gateway.py
+@@ -18,6 +18,7 @@ from __future__ import annotations
+ 
+ import argparse
+ import json
++import logging
+ import os
+ import sys
+ import uuid
+@@ -30,9 +31,12 @@ if not __package__:
+ 
+ from tools.dev_ledger import connect, project_database
+ from tools.dev_meter import Price, cost_snapshot, load_metered_policy, reserve, settle_request
++from tools.dev_meter_sol import MODEL as SOL_MODEL
++from tools.dev_meter_sol import StandardBilling, pin_request
+ 
+ OPENAI_V1 = "https://api.openai.com/v1"
+ PATH = "/responses"
++_LOG = logging.getLogger(__name__)
+ 
+ 
+ @dataclass(frozen=True)
+@@ -213,6 +217,99 @@ def _attributable_usage(usage: object) -> tuple[int, int] | None:
+     return input_tokens, output_tokens
+ 
+ 
++class RequestRefused(ValueError):
++    def __init__(self, status: int, message: str) -> None:
++        super().__init__(message)
++        self.status = status
++
++
++@dataclass(frozen=True)
++class RequestBilling:
++    price: Price
++    maximum: int
++    sol: StandardBilling | None
++
++    def actual(self, response: dict[str, Any] | None) -> int | None:
++        if response is None:
++            return None
++        if self.sol is not None:
++            return self.sol.actual(response)
++        usage = _attributable_usage(response.get("usage"))
++        return _usage_cost(self.price, *usage) if usage is not None else None
++
++
++def _output_bound(body: dict[str, Any], ceiling: int) -> int:
++    requested = body.get("max_output_tokens")
++    if requested is None:
++        return ceiling
++    try:
++        bound = int(requested)
++    except (TypeError, ValueError, OverflowError):
++        raise RequestRefused(400, "max_output_tokens must be an integer") from None
++    if bound <= 0:
++        raise RequestRefused(400, "max_output_tokens must be positive")
++    if bound > ceiling:
++        raise RequestRefused(403, "request output bound exceeds the approved ceiling")
++    return bound
++
++
++def _prepare_request(
++    body: dict[str, Any], policy: dict[str, Any]
++) -> tuple[dict[str, Any], RequestBilling]:
++    refusal = _refusal(body)
++    if refusal is not None:
++        raise RequestRefused(403, refusal)
++    if not body.get("input"):
++        raise RequestRefused(400, "request must carry input")
++    if body.get("instructions") is not None and not isinstance(body["instructions"], str):
++        raise RequestRefused(400, "instructions must be a string")
++    price = Price(int(policy["input_usd_per_million"]), int(policy["output_usd_per_million"]))
++    max_input = int(policy["max_input_tokens"])
++    max_output = int(policy["max_output_tokens"])
++    outgoing = {
++        **body,
++        "service_tier": "default",
++        "max_output_tokens": _output_bound(body, max_output),
++    }
++    sol = None
++    if body["model"] == SOL_MODEL:
++        pin_request(outgoing, max_input)
++        # Count all forwarded fields, including structured text schemas and tool definitions.
++        billable = outgoing
++        maximum = StandardBilling(price, max_input, max_output).maximum()
++        sol = StandardBilling(price, max_input, outgoing["max_output_tokens"])
++    else:
++        billable = {
++            key: body[key]
++            for key in ("input", "instructions", "tools")
++            if body.get(key) is not None
++        }
++        _, maximum = cost_snapshot(
++            price, 0, 0, max_input_tokens=max_input, max_output_tokens=max_output
++        )
++    if len(json.dumps(billable).encode()) + FRAMING_OVERHEAD_TOKENS > max_input:
++        raise RequestRefused(403, "request context exceeds the approved data bound")
++    return outgoing, RequestBilling(price, maximum, sol)
++
++
++def _forward_response(cfg: GatewayConfig, outgoing: dict[str, Any], forward: Any) -> Any:
++    headers = {
++        "Authorization": f"Bearer {cfg.api_key}",
++        "Content-Type": "application/json",
++        "OpenAI-Beta": "responses=1",
++    }
++    upstream_url = f"{cfg.upstream.rstrip('/')}{PATH}"
++    send = _https_forward if forward is None else forward
++    try:
++        status, data = send(upstream_url, headers, outgoing)
++    except (OSError, RuntimeError, ValueError) as exc:
++        _LOG.warning("Metered upstream failure: %s; reservation retained", type(exc).__name__)
++        raise RequestRefused(502, "upstream request failed; reservation retained") from None
++    if status != 200:
++        raise RequestRefused(502, "upstream returned a non-200 response")
++    return data
++
++
+ def handle_responses(
+     cfg: GatewayConfig,
+     body: dict[str, Any],
+@@ -238,84 +335,18 @@ def handle_responses(
+     try:
+         with connect(cfg.db) as db:
+             policy = load_metered_policy(db, cfg.run, model, effort)
++            outgoing, billing = _prepare_request(body, policy)
++            request_id = uuid.uuid4().hex
++            reserve(db, cfg.run, cfg.attempt, request_id, max_cost=billing.maximum)
++        data = _forward_response(cfg, outgoing, forward)
++    except RequestRefused as exc:
++        return exc.status, {"error": str(exc)}
+     except ValueError as exc:
+         return 403, {"error": str(exc)}
+-    price = Price(int(policy["input_usd_per_million"]), int(policy["output_usd_per_million"]))
+-    max_output_tokens = int(policy["max_output_tokens"])
+-    max_input_tokens = int(policy["max_input_tokens"])
+-
+-    # Enforce the approved bounds on the outgoing request before admitting it: the
+-    # reservation below prices these limits, so the request must not exceed them.
+-    refusal = _refusal(body)
+-    if refusal is not None:
+-        return 403, {"error": refusal}
+-    input_field = body.get("input")
+-    if not input_field:
+-        return 400, {"error": "request must carry input"}
+-    billable: Any = {"input": input_field}
+-    if body.get("instructions") is not None:
+-        if not isinstance(body["instructions"], str):
+-            return 400, {"error": "instructions must be a string"}
+-        billable["instructions"] = body["instructions"]
+-    if body.get("tools") is not None:
+-        billable["tools"] = body["tools"]  # local tool definitions are serialized input
+-    if len(json.dumps(billable).encode()) + FRAMING_OVERHEAD_TOKENS > max_input_tokens:
+-        # A token is at least one byte, so the byte count is a guaranteed upper bound on
+-        # the visible token count; add provider framing overhead and refuse anything that
+-        # cannot fit the approved ceiling.
+-        return 403, {"error": "request context exceeds the approved data bound"}
+-
+-    outgoing: dict[str, Any] = dict(body)
+-    requested_output = outgoing.get("max_output_tokens")
+-    if requested_output is None:
+-        outgoing["max_output_tokens"] = max_output_tokens
+-    else:
+-        try:
+-            requested = int(requested_output)
+-        except (TypeError, ValueError):
+-            return 400, {"error": "max_output_tokens must be an integer"}
+-        if requested <= 0:
+-            return 400, {"error": "max_output_tokens must be positive"}
+-        if requested > max_output_tokens:
+-            return 403, {"error": "request output bound exceeds the approved ceiling"}
+-        outgoing["max_output_tokens"] = requested
+-
+-    # The pinned price is the Standard tier, so every request is forced to it.
+-    outgoing["service_tier"] = "default"
+-
+-    _minimum, maximum = cost_snapshot(
+-        price,
+-        0,
+-        0,
+-        max_input_tokens=max_input_tokens,
+-        max_output_tokens=max_output_tokens,
+-    )
+-    request_id = uuid.uuid4().hex
+-    try:
+-        with connect(cfg.db) as db:
+-            reserve(db, cfg.run, cfg.attempt, request_id, max_cost=maximum)
+-    except ValueError as exc:
+-        return 403, {"error": str(exc)}
++    return _settle_completion(cfg, request_id, billing, data, stream=bool(outgoing.get("stream")))
+ 
+-    headers = {
+-        "Authorization": f"Bearer {cfg.api_key}",
+-        "Content-Type": "application/json",
+-        "OpenAI-Beta": "responses=1",
+-    }
+-    upstream_url = f"{cfg.upstream.rstrip('/')}{PATH}"
+-    if forward is None:
+-        forward = _https_forward
+-    try:
+-        status, data = forward(upstream_url, headers, outgoing)
+-    except (OSError, RuntimeError, ValueError) as exc:
+-        return 502, {"error": f"upstream failed: {exc}"}
+-    if status != 200:
+-        return 502, {"error": "upstream returned a non-200 response"}
+-
+-    if bool(outgoing.get("stream")):
+-        raw = data if isinstance(data, (bytes, bytearray)) else json.dumps(data).encode()
+-        return _settle_stream(cfg, request_id, price, maximum, bytes(raw))
+ 
++def _decode_completion(data: Any) -> tuple[int, Any]:
+     if isinstance(data, (bytes, bytearray)):
+         try:
+             data = json.loads(bytes(data))
+@@ -323,45 +354,38 @@ def handle_responses(
+             return 502, {"error": "upstream returned an unreadable response"}
+     if not isinstance(data, dict) or "id" not in data or not isinstance(data["id"], str):
+         return 502, {"error": "upstream response is missing data.id"}
+-    usage = _attributable_usage(data.get("usage"))
+-    if usage is None:
+-        # Completed but unattributable: the full hold stays so the attempt cannot spend
+-        # headroom it has not proven free (spec: unknown usage keeps its hold).
+-        return 200, data
+-    input_tokens, output_tokens = usage
+-    actual = _usage_cost(price, input_tokens, output_tokens)
+-    if actual > maximum:
+-        # An overrun beyond the reserved maximum must be reconciled, never silently
+-        # settled at the ceiling; keep the full hold and leave the request unaccounted.
+-        return 200, data
+-    with connect(cfg.db) as db:
+-        settle_request(db, cfg.run, cfg.attempt, request_id, actual)
+     return 200, data
+ 
+ 
+-def _settle_stream(
+-    cfg: GatewayConfig, request_id: str, price: Price, maximum: int, raw: bytes
++def _settle_completion(
++    cfg: GatewayConfig,
++    request_id: str,
++    billing: RequestBilling,
++    data: Any,
++    *,
++    stream: bool,
+ ) -> tuple[int, Any]:
+-    """Settle a streaming completion from its ``response.completed`` event.
+-
+-    Returns the raw SSE bytes to the caller so the worker receives its stream unchanged.
+-    A stream that ends without a ``response.completed`` event (disconnect, truncation)
+-    keeps the full hold rather than fabricating zero usage.
+-    """
+-    usage = _stream_usage(raw)
+-    if usage is None:
+-        return 200, raw
+-    input_tokens, output_tokens = usage
+-    actual = _usage_cost(price, input_tokens, output_tokens)
+-    if actual > maximum:
+-        return 200, raw  # overrun: hold retained for reconciliation
++    """Return the provider payload; release funds only after a priced completion."""
++    if stream:
++        data = bytes(data) if isinstance(data, (bytes, bytearray)) else json.dumps(data).encode()
++        response = _stream_response(data)
++    else:
++        status, response = _decode_completion(data)
++        if status != 200:
++            return status, response
++        data = response
++    actual = billing.actual(response)
++    if actual is None or actual > billing.maximum:
++        _LOG.warning("Metered completion not settled; reservation retained for %s", request_id)
++        return 200, data
+     with connect(cfg.db) as db:
+         settle_request(db, cfg.run, cfg.attempt, request_id, actual)
+-    return 200, raw
++    return 200, data
+ 
+ 
+-def _stream_usage(raw: bytes) -> tuple[int, int] | None:
+-    """``(input_tokens, output_tokens)`` from a Responses SSE stream, else ``None``."""
++def _stream_response(raw: bytes) -> dict[str, Any] | None:
++    """Read the provider's single completed response event; never guess a bill."""
++    completed = None
+     for line in raw.splitlines():
+         if not line.startswith(b"data:"):
+             continue
+@@ -375,9 +399,10 @@ def _stream_usage(raw: bytes) -> tuple[int, int] | None:
+         if not isinstance(event, dict) or event.get("type") != "response.completed":
+             continue
+         response = event.get("response")
+-        if isinstance(response, dict):
+-            return _attributable_usage(response.get("usage"))
+-    return None
++        if completed is not None or not isinstance(response, dict):
++            return None
++        completed = response
++    return completed
+ 
+ 
+ def _https_forward(url: str, headers: dict[str, str], body: dict[str, Any]) -> tuple[int, Any]:
+diff --git a/tools/dev_meter_sol.py b/tools/dev_meter_sol.py
+new file mode 100644
+index 00000000..351b64b7
+--- /dev/null
++++ b/tools/dev_meter_sol.py
+@@ -0,0 +1,129 @@
++"""Verified short-context Standard pricing for metered GPT-6.2 Sol requests."""
++
++from __future__ import annotations
++
++import re
++from dataclasses import dataclass
++from typing import Any
++
++from tools.dev_meter import Price
++
++MODEL = "gpt-6.2-sol"
++MAX_SHORT_INPUT = 272_000
++_MODEL = re.compile(r"gpt-6\.2-sol(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?")
++_CACHE_TTL = "30m"
++_BILLING_FEATURES = (
++    "background",
++    "background_options",
++    "context_management",
++    "prompt_cache_retention",
++)
++
++
++def _breakpoint_allowed(value: object) -> bool:
++    if not isinstance(value, dict) or value.keys() - {"mode", "ttl"}:
++        return False
++    return value.get("mode") == "explicit" and value.get("ttl", _CACHE_TTL) == _CACHE_TTL
++
++
++def _breakpoints_allowed(value: object) -> bool:
++    """Inspect nested input content without consuming the Python call stack."""
++    pending = [value]
++    while pending:
++        item = pending.pop()
++        if isinstance(item, dict):
++            for name, field in item.items():
++                if name == "prompt_cache_breakpoint" and not _breakpoint_allowed(field):
++                    return False
++                pending.append(field)
++        elif isinstance(item, list):
++            pending.extend(item)
++    return True
++
++
++def pin_request(body: dict[str, Any], input_bound: int) -> None:
++    """Reject unpriced features and pin every cache write to the priced lifetime."""
++    if not 0 < input_bound <= MAX_SHORT_INPUT:
++        raise ValueError("Sol Standard policy exceeds the priced short-context bound")
++    if any(body.get(key) not in (None, False) for key in _BILLING_FEATURES):
++        raise ValueError("Sol Standard policy cannot price the requested billing features")
++    options = body.get("prompt_cache_options")
++    mode = "implicit"
++    if options is not None:
++        if not isinstance(options, dict) or options.keys() - {"mode", "ttl"}:
++            raise ValueError("unsupported Sol Standard cache options")
++        mode = options.get("mode", mode)
++        if mode not in ("implicit", "explicit") or options.get("ttl", _CACHE_TTL) != _CACHE_TTL:
++            raise ValueError("Sol Standard requires a priced 30-minute cache lifetime")
++    if not _breakpoints_allowed(body):
++        raise ValueError("Sol Standard requires explicit 30-minute cache breakpoints")
++    body["prompt_cache_options"] = {"mode": mode, "ttl": _CACHE_TTL}
++
++
++def _count(value: object) -> int | None:
++    return value if type(value) is int and value >= 0 else None
++
++
++def _partition(details: object) -> tuple[int, int] | None:
++    if not isinstance(details, dict):
++        return None
++    cached, written = (
++        _count(details.get("cached_tokens")),
++        _count(details.get("cache_write_tokens")),
++    )
++    if cached is None or written is None:
++        return None
++    writes = details.get("cache_write_tokens_details")
++    if writes is None:
++        return (cached, 0) if written == 0 else None
++    if not isinstance(writes, dict) or writes.keys() - {"ttl_30m_tokens", "ttl_12h_tokens"}:
++        return None
++    if _count(writes.get("ttl_30m_tokens")) != written or _count(writes.get("ttl_12h_tokens")) != 0:
++        return None
++    return cached, written
++
++
++@dataclass(frozen=True)
++class StandardBilling:
++    price: Price
++    max_input_tokens: int
++    max_output_tokens: int
++
++    def _cost(self, fresh: int, cached: int, written: int, output: int) -> int:
++        # Official Standard rates: cache read = 1/20 and 30-minute write = 5/4 of fresh.
++        # Integer USD thousandths, with a single ceiling on the aggregate charge.
++        numerator = (20 * fresh + cached + 25 * written) * self.price.input_usd_per_million
++        numerator += 20 * output * self.price.output_usd_per_million
++        denominator = 20 * 1_000_000
++        return (numerator + denominator - 1) // denominator
++
++    def maximum(self) -> int:
++        return self._cost(0, 0, self.max_input_tokens, self.max_output_tokens)
++
++    def actual(self, response: dict[str, Any]) -> int | None:
++        """Cost only with an observed Standard model and a complete, bounded partition."""
++        model = response.get("model")
++        if not isinstance(model, str) or not _MODEL.fullmatch(model):
++            return None
++        if response.get("service_tier") != "default":
++            return None
++        usage = response.get("usage")
++        if not isinstance(usage, dict):
++            return None
++        input_tokens, output_tokens = (
++            _count(usage.get("input_tokens")),
++            _count(usage.get("output_tokens")),
++        )
++        if (
++            input_tokens is None
++            or output_tokens is None
++            or input_tokens > self.max_input_tokens
++            or output_tokens > self.max_output_tokens
++        ):
++            return None
++        partition = _partition(usage.get("input_tokens_details"))
++        if partition is None:
++            return None
++        cached, written = partition
++        fresh = input_tokens - cached - written
++        return self._cost(fresh, cached, written, output_tokens) if fresh >= 0 else None

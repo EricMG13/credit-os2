@@ -1,0 +1,9 @@
+Goal: Unified refactoring + optimization sweep (`both`) for section `app` (`web/`, `react_frontend/`, `apps/issuer-library/`, excl. Signal news per OD-1).
+Contract: docs/sweeps/both/CONTRACT.md
+Base & Start: origin/main 799803503792f168e4dc1f9679ade54f3e7dd6ef (tree 4301f53764bd23578bcc9baa9dc8e75cbe178cf5), branch app_performance_optimization_sweep.
+Authorized Steps: prepare + discover complete across both lanes; paused with combined REF-* + PERF-* register and Launch Approval Card before mutating production code.
+Order (mandatory `both` barrier): Stage A (Refactoring Launch) -> Re-baseline optimization measurements on final Stage A tree -> Stage B (Optimization Launch) -> Stage C (Pre-merge finish + browser/Impeccable proof).
+Bounds: <= 30 combined rows, $0 live spend, no new dependencies/pins, <= 800 changed lines per PR, perf floor Confidence >= 2 and score >= 2.0, acceptance >= threshold AND >= 2 * max(IQR_before, IQR_after).
+State & Resume:
+- Lean records: docs/sweeps/both/runs/2026-12-07/{knowledge.md,measurements.md,register.md,progress.md}
+- Raw scratch (gitignored): .superpowers/sdd/optimization-app-2026-12-07/{probes,raw,traces}/

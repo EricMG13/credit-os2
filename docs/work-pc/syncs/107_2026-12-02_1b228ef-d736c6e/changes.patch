@@ -1,0 +1,1034 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index fd50373f..7d75e93d 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,24 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-02 — Redo batch: post-merge Lows and Infos (`claude/redo-low-batch`)
++
++Offline from main `4b1c2c2e7`, main `44fd6f19b` merged; no provider ran; USD 0. Owner: "Checkpoint done, start"; "Park C8.e.I2, keep D-10 as is". Coordinator rulings in the batch brief: C8.a, q03 and the header's wheel and programmatic-focus paths go to the owner; the empty Trend slot, A4.7, C8.c and C8.e.I4 are WONTFIX; the evaluator's unchanged-set skip was reverted (LOW-2: a transient market error lost the next notification); a Signal name whose Library links disagree stays unlinked (T1-1).
++
++- U1 C8.b unreadable CP-1 period reason: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
++- U2a two-period delta in compact periods (L5): agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
++- U2b screens evaluator: first baselines on unchanged inputs, ERROR clause, tests (C9.a/b/c/e): agent=mx-feature fix-rounds=0 gates-first-pass=n (quality gate flagged G201 and format first).
++- U4 favicon, "Sep", ambiguous Signal names unlinked (D10.a/b, C9.d): agent=mx-feature fix-rounds=0 gates-first-pass=y.
++- U3a grid header clear of the top bar on the keyboard path (A2, I-2): agent=mx-feature fix-rounds=0 gates-first-pass=n (first attempt blocked on the programmatic-focus probe; ruled U3a-1).
++- U3b Trend labels and titles, text card, edge shade, peers line, rail, placeholder contrast (A4.1–A4.4, A4.6, A4.9, D10.c): agent=mx-feature fix-rounds=1 gates-first-pass=y (title ellipsis, rail focus ring).
++- Lows (U1 constant, U2b warning tests, U3a and U4 test gaps): agent=mx-feature fix-rounds=1 gates-first-pass=y (LOW-2 revert).
++- T1 Library link when one key has no summary: agent=mx-feature fix-rounds=0 gates-first-pass=y.
++- Branch fix (rail select clipped at 1024, Trend label halo): agent=mx-feature fix-rounds=1 gates-first-pass=y.
++
++Gates at `a36c11529`: lint, typecheck, unused, format, duplication, build, full Vitest (731 files, 11,281 tests), proof:connected and the quality gate exit 0; pytest 177. Pre-merge (mx-architect on opus at xhigh, Fable limited) at `e1392214d`: PASS; pytest 286, Vitest 195, quality gate 0. Fidelity: Coverage in Playwright Chromium at 1440, 1280 and 1024 against base `4b1c2c2e7`: every batch expectation passes; the header stays clear on the forward keyboard walk (0 of 83 steps hidden, base 52–62); keep-green probes match base; Impeccable 33/40. Rail fix re-checked: no control overflows; focus ring whole. Owner items: log volume while a screen cannot be baselined (an ERROR traceback per 30 s tick); unlinked Signal names matching a linked one by name; evaluator thread ends on exceptions outside its list.
++
++Not verified: Signal ambiguous-name links in a browser (the fixture has none); 1920 wide; browsers other than Chromium.
++
+ ## 2026-12-01 — Workflow actions pinned to commit SHAs (`claude/jovial-lamarr-13c634`)
+ 
+ Config and test only; no provider ran; USD 0. Every `uses:` in `.github/workflows/*.yml` (15 lines in three files) now names the commit its major tag pointed to on 2026-12-01, with the exact release as a trailing comment (checkout v4.4.0, setup-uv v5.4.2, setup-node v4.4.0, upload-artifact v4.6.2, setup-python v5.6.0), because tags can be force-pushed (the March 2026 `trivy-action` compromise). `tests/test_repo_rules.py::test_workflow_actions_are_pinned_to_a_commit` failed first with 15 offenders, then passed; `tests/test_repo_rules.py` 32 passed and `quality_gate.py --checks code` exit 0. Review: `mx-feature` config review PASS (`H=0/M=0`; SHAs re-resolved with `gh api`). The security gates (bandit, pip-audit, npm audit) follow in a stacked PR.
+@@ -945,16 +963,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
+ - Open: five modules' bottom-line paragraphs carry no Basis of their own (handoff content; not invented here); 191 chips cite a page without a source key and the peer module's web key is not in the inventory (55 chips, labelled); `ForecastRecord.tsx` still keys only "Adj EBITDA"; the model's block is named "Downside shock" where the reader says "Downside case"; the committee challenge ledger's presentation; four review Lows.
+ - Not verified: the replay copy's published library was not regenerated, so the chip fixes, the "EBITDA" label and the reworded quarter-column message are proved by tests on the real handoffs, not seen on the replay pages; that a module follows the new downside instruction (needs a paid run); no confidence-review or rewrite-tournament of the diff; trace drawers beyond the cases above; widths below 1024; any run but this replay.
+ 
+-## 2026-11-26 — Recommendation calculation: best result across instruments; Unrated against "and below" (PR #100, merged as `bf06af10`)
+-
+-- Scope: synthetic and deterministic only; `src/deploy_workflow/recommendation.py` and its tests. No caller exists yet, no real constraints or holdings file, no real run.
+-- Rulings applied (owner, 2026-11-25, `docs/rulings/2026-11-25-deliverables-and-recommendations.md`, "Two rulings after PR 2"): a portfolio's recommendation is the best result across every eligible instrument, each held to 3 on its own limit breach, naming the instrument it rests on; an Unrated instrument against a rating limit worded "and below" that does not name Unrated is "not read". Tie key (coordinator): not capped before capped, then the better Valuation, then the instrument's name.
+-- Coordinator's own check against merged `main`: a clean B loan (Valuation 2) and a CCC second lien (Valuation 1) against a breached CCC limit read Modest OW resting on the B loan in both list orders; for an Unrated instrument, "Max CCC and below", "Max CCC & below" and "Max B and lower" read not read, "Max CCC and below incl. Unrated & Other" reads breached, "Max BB and above" does not apply: pass.
+-- Gates at `bdb12fb2`, reported by the PR's controller: `tools/quality_gate.py`, `lint-imports`, `tests/test_recommendation.py` with `tests/test_quality_gate.py` and `tests/test_repo_rules.py` (392 tests): exit 0. The PR 2 reviewers' probes `adv_tie_order`, `wb_two_instruments`, `rr4_ampersand_rating` failed before and pass after. Mutation at `60639e74`: 1,024 mutants, 994 killed, 30 survivors, none in the changed functions. CI on the PR head: four checks passed.
+-- Reviews: task review approved, calculation audit nothing at Medium or above, pre-merge review pass; no fix round. Low findings closed in two small commits.
+-- Consequence to know: an Unrated instrument against a breached "CCC and below" limit is not capped (the limit is shown as not read), so it can be the portfolio's result ahead of a rated instrument held to 3.
+-- Not verified: mutation after the last, test-only commit; any real file or caller; Unrated wordings outside the closed word lists (they stay not read). Predates this change: "Max CCC and below, unrated excluded" reads breached for an Unrated instrument.
+-
+ ## 2026-12-01 — Redo report header and pinned Changes
+ 
+ - Main base `6e3d952d71914d8c3102d63231730f9fdf847eb1`. Tested local code revisions are switcher
+@@ -987,7 +995,3 @@ focus and blur. The marker and row still receive their own activation callbacks.
+ ## 2026-12-01 — Redo batch 1 layout and call fixes
+ 
+ - Fidelity, scoped to the Forecast "Debt maturing" figure, the Fundamental credit transmission map, the Downside stress flow and each module's opening Bottom line paragraph, on the TransDigm and Northbridge retained runs (served copies only). A Playwright probe (Chrome and Edge, 1024, 1280 and 1440 px) asserts every SVG text, node box and tile text lies inside its visible container with no hidden scroll, and that the cut-off figures and node names recorded by the m2 check are drawn. On `e7161a96f` it failed 20 of 36 views; on the fix it passed 36 of 36. Screenshots were read. The Impeccable detector reported no findings on the three changed files. Lead-less opening calls are drawn open (ruling item 5, a controller application of the owner's ruling). Not exercised: Safari, runs other than these two, widths other than the three. USD 0.
+-
+-## 2026-12-01 — Agent routing sync
+-
+-- Syncs the owner's 2026-12-01 routing rules into the repo copies (`mx-architect` Fable high is the only Fable agent, for the pre-merge review and development documents; `mx-advisor` Opus 5.5 high; ledger lines at merge) and makes `tools/dev_ledger.py` accept Fable only at high (Astra stays medium). Gates: 56 tests in `test_dev_ledger`, `test_dev_dispatch` and `test_repo_rules` passed; ruff, format, `quality_gate.py --checks code` and the agent drift check exit 0. Reviews & Ledger: `mx-feature` docs review (1M: `valid_route` rejected Fable at high) → `mx-scaffold` test-first fix plus the owner's high-only correction → `mx-precise` PASS (`H=0/M=0`); CI's mypy `no-any-return` was fixed with a one-line `str` annotation. Ledger: `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`. USD 0. Not verified: `test_gemini_hooks.py::test_hook_ignores_eslint_ignored_web_file` needs `web/node_modules`, absent in the fresh worktree; no live Fable dispatch exercised the route check.
+diff --git a/react_frontend/coverage.py b/react_frontend/coverage.py
+index 21d0a7af..970b45ef 100644
+--- a/react_frontend/coverage.py
++++ b/react_frontend/coverage.py
+@@ -155,7 +155,7 @@ def _cell(
+         return {"state": "no-handoff" if code in asked else "not-in-pathway"}, None
+     sections = workspace.get("handoffs", {}).get(output["sha256"], [])
+     if output.get("parseError"):
+-        return {"state": "unreadable"}, None
++        return {"state": coverage_typed.UNREADABLE}, None
+     if _blocked(output, sections):
+         return {"state": "not-assessable"}, output
+     cell = {"state": "assessed", "gaps": _stated_gaps(output, sections)}
+@@ -386,7 +386,9 @@ def _run_cells(
+         cell, output = _cell(workspace, record, key, code)
+         if code in fixed_set:
+             cells[code] = cell
+-        elif code not in NO_COLUMN and (output is not None or cell["state"] == "unreadable"):
++        elif code not in NO_COLUMN and (
++            output is not None or cell["state"] == coverage_typed.UNREADABLE
++        ):
+             other.append({"code": code, "title": module_titles.get(code, code), **cell})
+         if output is not None and cell["state"] == "assessed":
+             assessed_outputs.append((code, output))
+@@ -516,7 +518,7 @@ def _typed_states(
+ 
+ 
+ def _issuer_periods(
+-    workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]]
++    workspace: dict[str, Any], outputs: list[tuple[str, dict[str, Any]]], unreadable: bool
+ ) -> tuple[list[coverage_periods.Period], list[dict[str, Any]]]:
+     """The periods of the issuer's CP-1 (typed rows, else an older run's Period table) and those
+     left out; an issuer whose CP-1 cannot be read has no period and says so."""
+@@ -536,8 +538,9 @@ def _issuer_periods(
+             found, left = coverage_periods.from_typed(typed.rows)
+         else:  # An older run, or a typed table that cannot be read: its period table.
+             found, left = coverage_periods.from_period_table(sections)
+-    if not found and not left:
+-        left = [{"period": None, "reason": coverage_periods.NO_END}]
++    if not found and left in ([], [{"period": None, "reason": coverage_periods.NO_END}]):
++        reason = coverage_periods.UNREADABLE if unreadable else coverage_periods.NO_END
++        left = [{"period": None, "reason": reason}]
+     return found, left
+ 
+ 
+@@ -683,7 +686,11 @@ def coverage(
+         issuer["typed"] = _typed_states(
+             workspace, records[newest], issuer["runs"][0], assessed[newest]
+         )
+-        found, left = _issuer_periods(workspace, assessed[newest])
++        found, left = _issuer_periods(
++            workspace,
++            assessed[newest],
++            issuer["typed"]["CP-1"]["state"] == coverage_typed.UNREADABLE,
++        )
+         periods[issuer["key"]] = (str(issuer["name"]), found, left)
+         for field, fact in _run_facts(workspace, assessed[newest]):
+             fields.setdefault(field["id"], field)
+diff --git a/react_frontend/coverage_periods.py b/react_frontend/coverage_periods.py
+index 4bba5ee4..fc6d7ddd 100644
+--- a/react_frontend/coverage_periods.py
++++ b/react_frontend/coverage_periods.py
+@@ -18,6 +18,7 @@ from react_frontend import coverage_typed
+ KIND_FIELD = "period kind"
+ END_FIELD = "period end date"
+ NO_END = "end date not stated"
++UNREADABLE = "CP-1 Coverage data table unreadable"
+ NO_KIND = "period kind not stated"
+ AMBIGUOUS = "period table ambiguous"
+ PREFERRED_HEADING = "Period table"
+diff --git a/react_frontend/screens.py b/react_frontend/screens.py
+index 70520793..580671dd 100644
+--- a/react_frontend/screens.py
++++ b/react_frontend/screens.py
+@@ -490,13 +490,18 @@ def evaluate_all(
+     reply: Mapping[str, Any] | None,
+     news: Mapping[str, Any] | None,
+     now: datetime,
++    *,
++    only_new: bool = False,
+ ) -> int:
+     """Evaluate every screen with a notification switched on; the notifications stored. Nothing
+-    when nothing is published (`reply` is None)."""
++    when nothing is published (`reply` is None). `only_new` leaves a screen that has a baseline
++    as it is, state and `at` included."""
+     if reply is None:
+         return 0
+     stored = 0
+     for item in store.to_evaluate():
++        if only_new and item["baseline"] is not None:
++            continue
+         found = evaluate(item["screen"], reply, news, item["baseline"], now)
+         if found is None:
+             continue
+@@ -525,11 +530,16 @@ class Evaluator:
+         self._worker: threading.Thread | None = None
+ 
+     def tick(self) -> int:
+-        """Evaluate when the fingerprint changed since the last pass; the notifications stored."""
++        """Evaluate when the fingerprint changed since the last pass; the notifications stored.
++        On an unchanged fingerprint, a screen with no baseline yet (new or edited) still gets
++        one, so the next input change is measured against its state when it was saved."""
+         with self._lock:
+             fingerprint = self._probe()
+             if fingerprint == self._seen:
+-                return 0
++                if all(item["baseline"] is not None for item in self._store.to_evaluate()):
++                    return 0
++                reply, news = self._build()
++                return evaluate_all(self._store, reply, news, self._clock(), only_new=True)
+             reply, news = self._build()
+             stored = evaluate_all(self._store, reply, news, self._clock())
+             self._seen = fingerprint
+@@ -539,9 +549,11 @@ class Evaluator:
+         while not self._stop.wait(period):
+             try:
+                 self.tick()
+-            except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+-                # Fail-open, logged: a pass that cannot read its inputs is retried at the next
+-                # tick; the baselines are untouched, so nothing is lost or invented.
++            except (KeyError, TypeError):  # a programming error, not a data error
++                _LOGGER.exception("Screen notifications could not be evaluated.")
++            except (OSError, sqlite3.Error, ValueError):
++                # Fails closed, logged: a pass that cannot read its inputs notifies nothing and
++                # is retried at the next tick; the baselines are untouched.
+                 _LOGGER.warning("Screen notifications could not be evaluated.", exc_info=True)
+ 
+     def start(self, period: float = 30.0) -> None:
+diff --git a/tests/test_coverage_typed.py b/tests/test_coverage_typed.py
+index ea880ca7..bfc0e375 100644
+--- a/tests/test_coverage_typed.py
++++ b/tests/test_coverage_typed.py
+@@ -490,3 +490,15 @@ def test_a_signed_headroom_fact_keeps_its_written_text_and_is_read_as_the_number
+     assert page is not None
+     [net] = [f for f in _facts(page, "cp-1/coverage-data/net-leverage") if f["period"] == "FY2024"]
+     assert (net["text"], net["at"], net["gap"]) == ("+1.70", 1.7, False)
++
++
++def test_an_unreadable_cp1_table_with_no_period_table_is_left_out_as_unreadable() -> None:
++    head = (
++        "## Findings\n\n### Coverage data\n\n| Name | Period | Value | Unit | Basis |\n"
++        "| --- | --- | --- | --- | --- |\n"
++    )
++    for row in ("| revenue | FY2024 | 10 | m | x |\n", "| revenue | FY2024 | 10 |\n"):
++        page = coverage.coverage(_publication([("a", "CP-1", head + row, None)]))
++        assert page is not None
++        left = page["periodGroups"]["leftOut"]
++        assert [x["reason"] for x in left] == ["CP-1 Coverage data table unreadable"]
+diff --git a/tests/test_r17d_design_round.py b/tests/test_r17d_design_round.py
+index 5b29b87a..49209935 100644
+--- a/tests/test_r17d_design_round.py
++++ b/tests/test_r17d_design_round.py
+@@ -175,3 +175,11 @@ def test_why_an_admin_unlinked_it() -> None:
+ 
+     held = [LibraryIssuer("a", "Alpha Holdings")]
+     assert _why(library=held, key=signal_issuers.UNLINKED) == "An Admin unlinked it."
++
++
++def test_why_a_library_issuer_has_this_name_with_another_sec_number() -> None:
++    held = [LibraryIssuer("a", "Alpha Holdings", cik="999999")]
++    assert (
++        _why(library=held, cik="0000123456")
++        == "A Library issuer has this name with another SEC number."
++    )
+diff --git a/tests/test_screens_membership.py b/tests/test_screens_membership.py
+index e6e21fbb..3a32acd0 100644
+--- a/tests/test_screens_membership.py
++++ b/tests/test_screens_membership.py
+@@ -3,6 +3,9 @@ are the R17 brief's answer keys, written by hand; nothing is derived from the co
+ 
+ from __future__ import annotations
+ 
++import logging
++import sqlite3
++import time
+ from datetime import UTC, datetime
+ from pathlib import Path
+ from typing import Any
+@@ -346,3 +349,110 @@ def test_the_evaluator_evaluates_only_when_the_inputs_change(tmp_path: Path) ->
+     state["print"], state["reply"] = "p2", _reply([_fact(LEV, "a", "4.1")])
+     assert run.tick() == 1
+     assert [n["message"] for n in store.notifications(1)] == ["A left S"]
++
++
++def _grid_record() -> dict[str, Any]:
++    return {
++        **_screen(ranges={LEV: {"min": None, "max": "4.0"}}),
++        "view": "grid",
++        "columns": ["a"],
++        "sort": None,
++        "shared": False,
++    }
++
++
++def test_a_screen_saved_while_the_inputs_are_unchanged_is_baselined_on_the_next_tick(
++    tmp_path: Path,
++) -> None:
++    store = Store(tmp_path)
++    state = {"print": "p1", "reply": _reply([_fact(LEV, "a", "3.9")])}
++    run = screens.Evaluator(
++        store, lambda: state["print"], lambda: (state["reply"], {}), lambda: NOW
++    )
++    assert run.tick() == 0  # no screen yet
++    store.create(1, admin=False, record=_grid_record(), now=NOW)
++    assert run.tick() == 0  # same inputs: the screen gets its baseline, nothing to tell
++    assert store.to_evaluate()[0]["baseline"] is not None
++    state["print"], state["reply"] = "p2", _reply([_fact(LEV, "a", "4.1")])
++    assert run.tick() == 1
++    assert [n["message"] for n in store.notifications(1)] == ["A left S"]
++
++
++def test_the_extra_pass_leaves_a_baselined_screen_untouched(tmp_path: Path) -> None:
++    store = Store(tmp_path)
++    state = {"reply": _reply([_fact(LEV, "a", "3.9")])}
++    run = screens.Evaluator(store, lambda: "p1", lambda: (state["reply"], {}), lambda: NOW)
++    store.create(1, admin=False, record=_grid_record(), now=NOW)
++    run.tick()
++    before = store.to_evaluate()[0]["baseline"]
++    later = datetime(2030, 1, 1, tzinfo=UTC)
++    other = {**_grid_record(), "name": "T"}
++    store.create(1, admin=False, record=other, now=later)
++    run._clock = lambda: later
++    state["reply"] = _reply([_fact(LEV, "a", "4.1")])  # would notify if re-evaluated
++    run.tick()
++    by_name = {i["screen"]["name"]: i for i in store.to_evaluate()}
++    assert by_name["S"]["baseline"] == before
++    assert by_name["T"]["baseline"] is not None
++    assert store.notifications(1) == []
++
++
++@pytest.mark.parametrize(
++    ("error", "level"),
++    [
++        (KeyError("x"), logging.ERROR),
++        (TypeError("x"), logging.ERROR),
++        (OSError("x"), logging.WARNING),
++    ],
++)
++def test_programming_errors_log_at_error_and_data_errors_at_warning(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception, level: int
++) -> None:
++    store = Store(tmp_path)
++    store.create(1, admin=False, record=_grid_record(), now=NOW)
++
++    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
++        raise error
++
++    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
++    run.start(period=0.01)
++    try:
++        deadline = time.monotonic() + 5
++        while not caplog.records and time.monotonic() < deadline:
++            time.sleep(0.01)
++    finally:
++        run.close()
++    failed = [r for r in caplog.records if "could not be evaluated" in r.getMessage()]
++    assert failed
++    assert {r.levelno for r in failed} == {level}
++    assert all(r.exc_info for r in failed)
++    assert store.to_evaluate()[0]["baseline"] is None
++
++
++@pytest.mark.parametrize("error", [sqlite3.Error("db"), ValueError("bad")])
++def test_data_errors_are_logged_at_warning_and_the_evaluator_thread_survives(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
++) -> None:
++    store = Store(tmp_path)
++    store.create(1, admin=False, record=_grid_record(), now=NOW)
++    calls = {"n": 0}
++
++    def build() -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
++        calls["n"] += 1
++        if calls["n"] == 1:
++            raise error  # the call is patched to raise, once
++        return _reply([_fact(LEV, "a", "3.9")]), {}
++
++    run = screens.Evaluator(store, lambda: "p1", build, lambda: NOW)
++    run.start(period=0.01)
++    try:
++        deadline = time.monotonic() + 5
++        while calls["n"] < 2 and time.monotonic() < deadline:
++            time.sleep(0.01)
++        assert run._worker is not None and run._worker.is_alive()
++    finally:
++        run.close()
++    assert calls["n"] >= 2  # the next tick ran after the failure
++    failed = [r for r in caplog.records if "could not be evaluated" in r.getMessage()]
++    assert [r.levelno for r in failed] == [logging.WARNING]
++    assert failed[0].exc_info is not None and failed[0].exc_info[1] is error
+diff --git a/web/connected.html b/web/connected.html
+index 57f7addc..1556a879 100644
+--- a/web/connected.html
++++ b/web/connected.html
+@@ -8,6 +8,7 @@
+     />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+     <meta id="react-aria-pressable-style" />
++    <link rel="icon" type="image/svg+xml" href="/symbol.svg" />
+     <title>Credit OS</title>
+   </head>
+   <body>
+diff --git a/web/src/connected-page.test.ts b/web/src/connected-page.test.ts
+new file mode 100644
+index 00000000..50087dc5
+--- /dev/null
++++ b/web/src/connected-page.test.ts
+@@ -0,0 +1,9 @@
++import { readFileSync } from "node:fs";
++import { resolve } from "node:path";
++import { expect, it } from "vitest";
++
++const page = readFileSync(resolve(process.cwd(), "connected.html"), "utf8");
++
++it("names the symbol as the tab icon, so the browser does not ask for /favicon.ico", () => {
++  expect(page).toContain('<link rel="icon" type="image/svg+xml" href="/symbol.svg" />');
++});
+diff --git a/web/src/pages/connected/Coverage.critique.test.tsx b/web/src/pages/connected/Coverage.critique.test.tsx
+index d97370fc..a452e3c8 100644
+--- a/web/src/pages/connected/Coverage.critique.test.tsx
++++ b/web/src/pages/connected/Coverage.critique.test.tsx
+@@ -790,6 +790,27 @@ describe("R16-37: the grid's scroll box takes focus without scrolling itself", (
+     render(<Coverage />);
+     await rowOf("Issuer A");
+     const box = screen.getByRole("region", { name: "Coverage grid" });
++    // jsdom lays nothing out: give the box, the header and the pinned header real sizes so that, without the
++    // `target === box` guard, scrollClear would take the box itself for a control under them and move it.
++    const rect = (left: number, top: number, width: number, height: number) =>
++      ({
++        left,
++        top,
++        right: left + width,
++        bottom: top + height,
++        width,
++        height,
++        x: left,
++        y: top,
++        toJSON: () => ({}),
++      }) as DOMRect;
++    box.getBoundingClientRect = () => rect(100, 200, 800, 400);
++    Object.defineProperties(box, { clientWidth: { value: 800 }, clientHeight: { value: 400 } });
++    const head = box.querySelector("thead");
++    const pin = box.querySelector("thead th.cs-cov-name");
++    if (!head || !pin) throw new Error("grid header missing");
++    head.getBoundingClientRect = () => rect(100, 200, 800, 33);
++    pin.getBoundingClientRect = () => rect(100, 200, 208, 33);
+     box.scrollLeft = 120;
+     box.scrollTop = 80;
+     box.focus();
+diff --git a/web/src/pages/connected/Coverage.page.test.tsx b/web/src/pages/connected/Coverage.page.test.tsx
+index 604b9ad7..8b2fd5ae 100644
+--- a/web/src/pages/connected/Coverage.page.test.tsx
++++ b/web/src/pages/connected/Coverage.page.test.tsx
+@@ -449,3 +449,12 @@ it("sums cash and undrawn facilities as computed liquidity; a missing figure or
+   expect((await liquidity("Issuer B"))?.textContent).toBe("–");
+   expect((await liquidity("Issuer C"))?.textContent).toBe("–");
+ });
++
++it("writes the market read month from a fixed three-letter list, so September is Sep", async () => {
++  const body = build([{ key: "a" }]);
++  serve({ ...body, market: { ...body.market, readAt: "2026-09-15T10:00:00Z" } } as Data);
++  render(<Coverage />);
++  const asOf = (await screen.findByText(/Market data as of/)).textContent;
++  expect(asOf).toContain("15 Sep 2026");
++  expect(asOf).not.toContain("Sept");
++});
+diff --git a/web/src/pages/connected/Coverage.panel.test.tsx b/web/src/pages/connected/Coverage.panel.test.tsx
+index b8f0db50..cdcab4f2 100644
+--- a/web/src/pages/connected/Coverage.panel.test.tsx
++++ b/web/src/pages/connected/Coverage.panel.test.tsx
+@@ -206,7 +206,8 @@ describe("R16-5: nearest peers state their basis and their figure", () => {
+     expect((await section()).textContent).toContain("This issuer: net leverage 7.10x");
+     cleanup();
+     serve(data(null));
+-    expect((await section()).textContent).toContain("No net leverage for this issuer");
++    expect((await section()).textContent).toContain("This issuer: no net leverage stated");
++    expect((await section()).textContent).not.toContain("No net leverage for this issuer");
+   });
+ 
+   it("still says fewer than three", async () => {
+@@ -908,7 +909,7 @@ describe("R16-15/16: a Δ cell is computed from named figures and its column sor
+     const cell = cellsOf(row)[
+       headers.findIndex((item) => item.startsWith("Δ Net lev YoY"))
+     ] as HTMLElement;
+-    const words = "computed from FY2024 4.50x and FY2023 5.00x";
++    const words = "computed from FY24 4.50x and FY23 5.00x";
+     expect(cell.querySelector("[title]")?.getAttribute("title")).toContain(words);
+     expect(cell.textContent).toContain(words);
+     expect(within(cell).getByText(/^c$/, { selector: "sup" })).toBeTruthy();
+diff --git a/web/src/pages/connected/Coverage.tsx b/web/src/pages/connected/Coverage.tsx
+index 17da3a65..5b7e538c 100644
+--- a/web/src/pages/connected/Coverage.tsx
++++ b/web/src/pages/connected/Coverage.tsx
+@@ -76,6 +76,16 @@ const WHEN = new Intl.DateTimeFormat("en-GB", {
+   timeZone: "UTC",
+ });
+ 
++const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
++
++/** The read time with its month from a fixed three-letter list ("Sep", not en-GB's "Sept"). */
++function whenText(iso: string): string {
++  const at = new Date(iso);
++  return WHEN.formatToParts(at)
++    .map((part) => (part.type === "month" ? (MONTHS[at.getUTCMonth()] ?? part.value) : part.value))
++    .join("");
++}
++
+ /** "As of": the market read time, with a mark when a read was missed. */
+ function AsOf({
+   market,
+@@ -92,8 +102,7 @@ function AsOf({
+   return (
+     <p className="cs-cov-asof">
+       <span>
+-        Market data as of{" "}
+-        <time dateTime={market.readAt}>{`${WHEN.format(new Date(market.readAt))} UTC`}</time>
++        Market data as of <time dateTime={market.readAt}>{`${whenText(market.readAt)} UTC`}</time>
+       </span>
+       {market.stale && (
+         <span
+diff --git a/web/src/pages/connected/coverage/SidePanel.tsx b/web/src/pages/connected/coverage/SidePanel.tsx
+index 5fa7efcd..f20b9612 100644
+--- a/web/src/pages/connected/coverage/SidePanel.tsx
++++ b/web/src/pages/connected/coverage/SidePanel.tsx
+@@ -301,7 +301,7 @@ export function SidePanel({ data, group, rows, row, onClose }: Props) {
+         {peers && (
+           <p className="mb-1.5 text-small">
+             {peers.netLeverage === null
+-              ? "No net leverage for this issuer"
++              ? "This issuer: no net leverage stated"
+               : `This issuer: net leverage ${displayNumber(peers.netLeverage, unitOfPeer(issuer.key))}`}
+           </p>
+         )}
+diff --git a/web/src/pages/connected/coverage/TrendView.test.tsx b/web/src/pages/connected/coverage/TrendView.test.tsx
+new file mode 100644
+index 00000000..e094a6b9
+--- /dev/null
++++ b/web/src/pages/connected/coverage/TrendView.test.tsx
+@@ -0,0 +1,90 @@
++// Trend card drawing (A4.1, A4.2). Expected values are hand-written from the batch rulings.
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { Coverage } from "../Coverage";
++import type { Coverage as Data } from "../coverageData";
++import { build, fact, NET } from "./replyFixture";
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  window.history.replaceState(null, "", "/coverage");
++});
++
++function serve(body: Data) {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((address: string) =>
++      Promise.resolve(
++        address.includes("/connected/screens")
++          ? new Response("{}", { status: 404 })
++          : new Response(JSON.stringify(body), { status: 200 }),
++      ),
++    ),
++  );
++}
++
++const series = (a: string, b: string, c: string) =>
++  build(
++    ["a"],
++    [
++      fact("a", NET, a, "x", "FY2022", null),
++      fact("a", NET, b, "x", "FY2023", null),
++      fact("a", NET, c, "x", "FY2024"),
++    ],
++  );
++
++async function chart() {
++  render(<Coverage />);
++  fireEvent.click(await screen.findByRole("button", { name: "Trend" }));
++  const card = (await screen.findByRole("link", { name: "Issuer A" })).closest("li") as HTMLElement;
++  return card.querySelector("svg") as SVGSVGElement;
++}
++
++const num = (node: Element | null, name: string) => Number(node?.getAttribute(name));
++
++describe("A4.1: the end label sits on the side away from its line", () => {
++  it("rising from the first dot: the label is below it", async () => {
++    serve(series("1.00", "2.00", "3.00"));
++    const svg = await chart();
++    const label = svg.querySelector("text") as SVGTextElement;
++    expect(label.textContent).toBe("1.00x");
++    expect(num(label, "y")).toBeGreaterThan(num(svg.querySelector("circle"), "cy"));
++  });
++
++  it("falling from the first dot: the label is above it", async () => {
++    serve(series("3.00", "2.00", "1.00"));
++    const svg = await chart();
++    const label = svg.querySelector("text") as SVGTextElement;
++    expect(label.textContent).toBe("3.00x");
++    expect(num(label, "y")).toBeLessThan(num(svg.querySelector("circle"), "cy"));
++  });
++
++  it("L2: the end label carries the halo class", async () => {
++    serve(series("1.00", "2.00", "3.00"));
++    const svg = await chart();
++    const label = svg.querySelector("text") as SVGTextElement;
++    expect(label.getAttribute("class")).toContain("cs-cov-tick-end");
++  });
++
++  it("a label below the dot stays above the period labels", async () => {
++    serve(series("1.00", "2.00", "3.00"));
++    const svg = await chart();
++    const texts = [...svg.querySelectorAll("text")];
++    const period = texts.find((node) => node.textContent === "FY22") as SVGTextElement;
++    expect(num(texts[0] ?? null, "y")).toBeLessThan(num(period, "y") - 8);
++  });
++});
++
++describe("A4.2: a long card title is one line with the full name on hover", () => {
++  it("clamps the title link and keeps the full name in title", async () => {
++    serve(series("1.00", "2.00", "3.00"));
++    await chart();
++    const link = screen.getByRole("link", { name: "Issuer A" });
++    expect(link.className).not.toContain("truncate");
++    const clamp = link.querySelector(".truncate") as HTMLElement;
++    expect(clamp.tagName).toBe("SPAN");
++    expect(clamp.textContent).toBe("Issuer A");
++    expect(clamp.className).not.toMatch(/\b(inline-)?flex\b/u);
++    expect(link.getAttribute("title")).toBe("Issuer A");
++  });
++});
+diff --git a/web/src/pages/connected/coverage/TrendView.tsx b/web/src/pages/connected/coverage/TrendView.tsx
+index d60d0b8b..1d6b1c61 100644
+--- a/web/src/pages/connected/coverage/TrendView.tsx
++++ b/web/src/pages/connected/coverage/TrendView.tsx
+@@ -9,7 +9,11 @@ import { dataFields, F_NET, fieldNames, type Reply, type Row } from "./model";
+ /** Drawn at 1:1 inside a 300px card, so chart text keeps the size the page sets. */
+ const W = 252;
+ const H = 120;
+-const PAD = { left: 10, right: 10, top: 22, bottom: 24 };
++const PAD = { left: 10, right: 10, top: 22, bottom: 38 };
++
++/** Room under the baseline for an end label drawn below its dot, clear of the period labels at H - 6. */
++const BELOW = 16;
++const ABOVE = -8;
+ 
+ const draw = (fact: Fact | null, unit: string) =>
+   fact === null || fact.gap || dec(fact.text) === null ? "–" : displayNumber(fact.text, unit, "inline");
+@@ -91,9 +95,10 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
+               <li key={item.run.key} className="cs-cov-card flex flex-col gap-1">
+                 <a
+                   href={`/report/${encodeURIComponent(item.run.folder)}`}
++                  title={item.name}
+                   className="inline-flex min-h-8 items-center font-medium text-text-link hover:underline"
+                 >
+-                  {item.name}
++                  <span className="block min-w-0 truncate">{item.name}</span>
+                 </a>
+                 {have.length === 0 ? (
+                   <p className="text-small text-text-secondary">No single figure for any period.</p>
+@@ -122,13 +127,23 @@ export function TrendView({ data, rows }: { data: Reply; rows: readonly Row[] })
+                     {have.map(({ fact, index }) => (
+                       <circle key={fact.line} cx={x(index)} cy={y(fact.at ?? 0)} r={3.5} className="cs-cov-dot" />
+                     ))}
+-                    {[first, last].map((end, at) =>
+-                      end && (at === 0 || end !== first) ? (
+-                        <text key={at} x={x(end.index)} y={y(end.fact.at ?? 0) - 8} textAnchor={at === 0 ? "start" : "end"} className="cs-cov-tick">
++                    {[first, last].map((end, at) => {
++                      if (!end || (at !== 0 && end === first)) return null;
++                      // Away from the segment it ends: below when its neighbour is higher, else above.
++                      const near = have[at === 0 ? 1 : have.length - 2];
++                      const below = (near?.fact.at ?? 0) > (end.fact.at ?? 0);
++                      return (
++                        <text
++                          key={at}
++                          x={x(end.index)}
++                          y={y(end.fact.at ?? 0) + (below ? BELOW : ABOVE)}
++                          textAnchor={at === 0 ? "start" : "end"}
++                          className="cs-cov-tick cs-cov-tick-end"
++                        >
+                           {draw(end.fact, unit)}
+                         </text>
+-                      ) : null,
+-                    )}
++                      );
++                    })}
+                     {first && (
+                       <text x={x(first.index)} y={H - 6} textAnchor="start" className="cs-cov-tick">
+                         {periodLabel(first.fact.period ?? "")}
+diff --git a/web/src/pages/connected/coverage/coverageCss.test.ts b/web/src/pages/connected/coverage/coverageCss.test.ts
+index c1fe3ec4..5d80c22f 100644
+--- a/web/src/pages/connected/coverage/coverageCss.test.ts
++++ b/web/src/pages/connected/coverage/coverageCss.test.ts
+@@ -92,3 +92,47 @@ describe("R16-39 / R16-43: the scroll box is viewport-bounded so the header hold
+     expect(rules('.cs-cov-body[data-panel="open"] .cs-cov-panel')).toMatch(/overscroll-behavior:\s*contain/u);
+   });
+ });
++
++describe("U3b: Trend, grid and rail CSS", () => {
++  it("A4.3: the text-only trend card does not stretch to its row", () => {
++    expect(rules(".cs-cov-multiples > li:has(dl)")).toMatch(/align-self:\s*start/u);
++  });
++
++  it("A4.4: the grid box shades a cut-off edge with a local and a scroll gradient", () => {
++    const body = rules(".cs-cov-table-wrap");
++    expect(body).toMatch(/background-attachment:\s*local,\s*local,\s*scroll,\s*scroll/u);
++    expect(body).toMatch(/linear-gradient/u);
++    expect(body).not.toMatch(/#[0-9a-f]{3,8}\b/iu);
++  });
++
++  it("A4.9: the left rail is sticky and bounded to the viewport, scrolling inside itself", () => {
++    const body = rules(".cs-cov-rail");
++    expect(body).toMatch(/top:\s*calc\(var\(--cs-topbar-h\) \+ 16px\)/u);
++    expect(body).toMatch(/max-height:\s*calc\(100vh - 2 \* var\(--cs-topbar-h\) - 16px\)/u);
++    expect(body).toMatch(/overflow-y:\s*auto/u);
++    expect(body).toMatch(/sticky/u);
++    // overflow clips the 2px + 2px focus ring of an edge-touching control, so the rail keeps room for it.
++    expect(body).toMatch(/padding-inline:\s*4px/u);
++  });
++
++  it("M1: a rail select fits the rail's content width instead of overflowing it", () => {
++    const body = rules(".cs-cov-rail select");
++    expect(body).toMatch(/width:\s*100%/u);
++    expect(body).toMatch(/max-width:\s*100%/u);
++    expect(body).toMatch(/min-width:\s*0/u);
++    expect(rules(".cs-cov-rail")).not.toMatch(/overflow-x:\s*hidden/u);
++  });
++
++  it("L2: an end label carries a card-coloured halo so a line under it stays legible", () => {
++    const body = rules(".cs-cov-tick-end");
++    expect(body).toMatch(/paint-order:\s*stroke/u);
++    expect(body).toMatch(/stroke:\s*var\(--cs-surface\)/u);
++    expect(body).toMatch(/stroke-width:\s*3px/u);
++    expect(body).toMatch(/stroke-linejoin:\s*round/u);
++    expect(body).not.toMatch(/#[0-9a-f]{3,8}\b/iu);
++  });
++
++  it("D10.c: the search input's placeholder uses the tertiary text colour", () => {
++    expect(css).toMatch(/\.cs-cov-search input,[^{]*\{[^}]*placeholder:text-text-tertiary/u);
++  });
++});
+diff --git a/web/src/pages/connected/coverage/model.test.ts b/web/src/pages/connected/coverage/model.test.ts
+index 7ce9498a..78ca3481 100644
+--- a/web/src/pages/connected/coverage/model.test.ts
++++ b/web/src/pages/connected/coverage/model.test.ts
+@@ -264,7 +264,7 @@ describe("R16-16: a Δ is computed from two figures, which it names", () => {
+       fact("a", REVENUE, "120", "US$m", "FY2024"),
+     ]);
+     const shown = shownIn(data, must(rowsFor(data)[0]), columnOf(data, `delta:${REVENUE}`));
+-    expect(shown.computedFrom).toBe("computed from FY2024 $120m and FY2023 $100m");
++    expect(shown.computedFrom).toBe("computed from FY24 $120m and FY23 $100m");
+   });
+ 
+   it("names the figures a multiple's change used", () => {
+@@ -273,7 +273,7 @@ describe("R16-16: a Δ is computed from two figures, which it names", () => {
+       fact("a", NET, "4.50", "x", "FY2024"),
+     ]);
+     const shown = shownIn(data, must(rowsFor(data)[0]), columnOf(data, `delta:${NET}`));
+-    expect(shown.computedFrom).toBe("computed from FY2024 4.50x and FY2023 5.00x");
++    expect(shown.computedFrom).toBe("computed from FY24 4.50x and FY23 5.00x");
+   });
+ 
+   it("names nothing where there is no Δ", () => {
+diff --git a/web/src/pages/connected/coverage/model.ts b/web/src/pages/connected/coverage/model.ts
+index f77bab8f..9ff8d816 100644
+--- a/web/src/pages/connected/coverage/model.ts
++++ b/web/src/pages/connected/coverage/model.ts
+@@ -2,6 +2,7 @@ import { compareDecimal, decimalText, readDecimal, tenTo } from "@/utils/decimal
+ import { creditTemperature, type CreditBands } from "@/utils/creditColour";
+ import { displayNumber, fractionUnit } from "@/utils/displayNumber";
+ import { moneyCode } from "@/utils/moneyNotation";
++import { periodLabel } from "@/utils/periodLabel";
+ import { moduleName } from "../api";
+ import {
+   factsOf,
+@@ -596,7 +597,7 @@ export function deltaOf(
+     prior: only.prior,
+     unit: now.unit,
+     rank,
+-    computedFrom: `computed from ${now.fact.period} ${shownNow} and ${only.period} ${shownPrior}`,
++    computedFrom: `computed from ${periodLabel(now.fact.period)} ${shownNow} and ${periodLabel(only.period)} ${shownPrior}`,
+   };
+ }
+ 
+diff --git a/web/src/pages/connected/coverage/scrollClear.test.ts b/web/src/pages/connected/coverage/scrollClear.test.ts
+index d54c010a..d180a9bf 100644
+--- a/web/src/pages/connected/coverage/scrollClear.test.ts
++++ b/web/src/pages/connected/coverage/scrollClear.test.ts
+@@ -46,8 +46,33 @@ function setup() {
+ 
+ afterEach(() => {
+   document.body.replaceChildren();
++  vi.restoreAllMocks();
+ });
+ 
++// R16-44: the page correction. The grid box's top is -267 (scrolled 267 above the viewport), the top bar ends at 48:
++// the header must sit at 48 + 16 = 64, so the page scrolls by -267 - 64 = -331.
++function pageSetup(label: string) {
++  const s = setup();
++  s.box.setAttribute("aria-label", label);
++  s.box.getBoundingClientRect = () => rect(100, -267, 802, 402);
++  const bar = document.createElement("div");
++  bar.className = "cs-topbar";
++  bar.getBoundingClientRect = () => rect(0, 0, 1440, 48);
++  document.body.append(bar);
++  const scrollBy = vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
++  // jsdom reports every focus as :focus-visible; Chrome reports false after a pointer press, so a pointer or
++  // programmatic-after-pointer focus is simulated by the answer Chrome gives.
++  const focused = (id: string, visible: boolean) => {
++    // A body cell wholly inside the box's clear area, so the box's own arithmetic moves nothing.
++    const cell = s.at(id, 400, -100, 480, -70);
++    const matches = cell.matches.bind(cell);
++    vi.spyOn(cell, "matches").mockImplementation((query) => (query === ":focus-visible" ? visible : matches(query)));
++    cell.focus();
++    return s.focus(cell);
++  };
++  return { ...s, scrollBy, focused };
++}
++
+ describe("scrollClear", () => {
+   it("a body cell under the pinned column is scrolled right of it, and no more vertically", () => {
+     const { at, focus } = setup();
+@@ -80,4 +105,36 @@ describe("scrollClear", () => {
+     const { box, focus } = setup();
+     expect(focus(box)).toEqual({ left: 500, top: 300 });
+   });
++
++  it("keyboard focus on a grid row under the top bar scrolls the page so the header clears the bar", () => {
++    const { focused, scrollBy } = pageSetup("Coverage grid");
++    focused("cell", true);
++    expect(scrollBy).toHaveBeenCalledTimes(1);
++    expect(scrollBy).toHaveBeenCalledWith(0, -331);
++  });
++
++  it("pointer focus, and the drawer's focus return after a pointer press, never scroll the page", () => {
++    const { focused, scrollBy } = pageSetup("Coverage grid");
++    focused("cell", false);
++    expect(scrollBy).not.toHaveBeenCalled();
++  });
++
++  it("keyboard focus in the Trend table box never scrolls the page", () => {
++    const { focused, scrollBy } = pageSetup("Trend table");
++    focused("cell", true);
++    expect(scrollBy).not.toHaveBeenCalled();
++  });
++
++  it("keyboard focus in the Scatter table box never scrolls the page", () => {
++    const { focused, scrollBy } = pageSetup("Scatter table");
++    focused("cell", true);
++    expect(scrollBy).not.toHaveBeenCalled();
++  });
++
++  it("keyboard focus with the grid top already clear of the bar never scrolls the page", () => {
++    const { box, focused, scrollBy } = pageSetup("Coverage grid");
++    box.getBoundingClientRect = () => rect(100, 64, 802, 402);
++    focused("cell", true);
++    expect(scrollBy).not.toHaveBeenCalled();
++  });
+ });
+diff --git a/web/src/pages/connected/coverage/scrollClear.ts b/web/src/pages/connected/coverage/scrollClear.ts
+index 35c47452..f3cdbe81 100644
+--- a/web/src/pages/connected/coverage/scrollClear.ts
++++ b/web/src/pages/connected/coverage/scrollClear.ts
+@@ -6,7 +6,14 @@ import type { FocusEvent } from "react";
+  * the pinned cells too, so focusing one moved the box sideways), and an axis a control is stuck on is never moved:
+  * a control in the pinned column keeps scrollLeft, one in the header keeps scrollTop. The box's own focus (its
+  * tab stop) scrolls nothing.
++ *
++ * R16-44: Chrome scrolls the page before `focusin` fires, so a keyboard focus on a row below the fold can leave the
++ * grid box's top (and with it the sticky header) under the app top bar. After the box's own arithmetic, a keyboard
++ * focus inside the Coverage grid box scrolls the page back by the overlap. A focus the browser does not mark :focus-visible (after a pointer press), and the
++ * other tables' boxes, never move the page.
+  */
++const TOP_BAR_GAP = 16;
++
+ export function scrollClear(event: FocusEvent<HTMLElement>): void {
+   const box = event.currentTarget;
+   const target = event.target;
+@@ -21,6 +28,12 @@ export function scrollClear(event: FocusEvent<HTMLElement>): void {
+   const dy = target.closest("thead") ? 0 : shift(at.top, at.bottom, top + head, top + box.clientHeight);
+   if (dx) box.scrollLeft += dx;
+   if (dy) box.scrollTop += dy;
++  // `:focus-visible` is the browser's own keyboard-focus test (false after a pointer press).
++  if (!target.matches(":focus-visible") || box.getAttribute("aria-label") !== "Coverage grid") return;
++  const bar = document.querySelector(".cs-topbar");
++  if (!bar) return;
++  const gap = view.top - (bar.getBoundingClientRect().bottom + TOP_BAR_GAP);
++  if (gap < 0) window.scrollBy(0, gap);
+ }
+ 
+ /** How far to scroll so [start, end] sits in [low, high]; a control wider than the gap lines its start up. */
+diff --git a/web/src/pages/signal/live/libraryBridge.tsx b/web/src/pages/signal/live/libraryBridge.tsx
+index 83a516a5..34844ad9 100644
+--- a/web/src/pages/signal/live/libraryBridge.tsx
++++ b/web/src/pages/signal/live/libraryBridge.tsx
+@@ -184,15 +184,24 @@ async function readLinks(signal: AbortSignal): Promise<readonly SignalLink[]> {
+ 
+ /** Each linked Signal issuer's name pointing at its linked Library issuer's summary; nothing else
+  * links a Signal issuer to the Library (the service decides: explicit link, SEC number, ticker, name). */
+-function withLinks(
++export function withLinks(
+   byKey: ReadonlyMap<string, LibraryIssuerSummary>,
+   links: readonly SignalLink[],
+ ): ReadonlyMap<string, LibraryIssuerSummary> {
+-  const map = new Map<string, LibraryIssuerSummary>();
++  // Each normalised name's one Library key, or null once two alike names disagree: whether the
++  // Library holds a summary for a key does not decide whether the names are ambiguous.
++  const keyOfName = new Map<string, string | null>();
+   for (const { name, libraryKey } of links) {
+-    const hit = byKey.get(libraryKey);
+     const key = normalizeKey(name);
+-    if (hit && key) map.set(key, hit);
++    if (!key) continue;
++    const seen = keyOfName.get(key);
++    // Two Signal names that read alike but link to different Library issuers: link neither.
++    keyOfName.set(key, seen === undefined || seen === libraryKey ? libraryKey : null);
++  }
++  const map = new Map<string, LibraryIssuerSummary>();
++  for (const [key, libraryKey] of keyOfName) {
++    const hit = libraryKey === null ? undefined : byKey.get(libraryKey);
++    if (hit) map.set(key, hit);
+   }
+   return map;
+ }
+diff --git a/web/src/pages/signal/live/libraryLinks.test.ts b/web/src/pages/signal/live/libraryLinks.test.ts
+new file mode 100644
+index 00000000..fc7b0eb3
+--- /dev/null
++++ b/web/src/pages/signal/live/libraryLinks.test.ts
+@@ -0,0 +1,50 @@
++import { expect, it } from "vitest";
++import { type LibraryIssuerSummary, withLinks } from "./libraryBridge";
++
++const summary = (name: string) => ({ name }) as LibraryIssuerSummary;
++const byKey = new Map([
++  ["k1", summary("One")],
++  ["k2", summary("Two")],
++  ["k3", summary("Three")],
++]);
++
++it("leaves a Signal name unlinked when two like names point at different Library issuers", () => {
++  const map = withLinks(byKey, [
++    { name: "Acme Inc.", libraryKey: "k1" },
++    { name: "Acme Inc", libraryKey: "k2" },
++  ]);
++  expect(map.size).toBe(0);
++});
++
++it("leaves the name unlinked whichever of two colliding names comes first", () => {
++  const map = withLinks(byKey, [
++    { name: "Acme Inc", libraryKey: "k2" },
++    { name: "Acme Inc.", libraryKey: "k1" },
++  ]);
++  expect(map.size).toBe(0);
++});
++
++it("still links a single name, and a name repeated with the same Library issuer", () => {
++  const map = withLinks(byKey, [
++    { name: "Thor", libraryKey: "k3" },
++    { name: "Acme Inc.", libraryKey: "k1" },
++    { name: "Acme Inc", libraryKey: "k1" },
++  ]);
++  expect([...map.values()].map((v) => v.name).sort()).toEqual(["One", "Three"]);
++});
++
++it("alike names whose second Library issuer has no summary: neither links", () => {
++  const map = withLinks(byKey, [
++    { name: "Acme Inc", libraryKey: "k1" },
++    { name: "ACME INC", libraryKey: "k9" },
++  ]);
++  expect(map.size).toBe(0);
++});
++
++it("alike names whose first Library issuer has no summary: neither links", () => {
++  const map = withLinks(byKey, [
++    { name: "ACME INC", libraryKey: "k9" },
++    { name: "Acme Inc", libraryKey: "k1" },
++  ]);
++  expect(map.size).toBe(0);
++});
+diff --git a/web/src/styles/clean-sheet-coverage.css b/web/src/styles/clean-sheet-coverage.css
+index b0e77fb9..c0be039d 100644
+--- a/web/src/styles/clean-sheet-coverage.css
++++ b/web/src/styles/clean-sheet-coverage.css
+@@ -29,7 +29,7 @@
+   .cs-cov-range input,
+   .cs-cov-select,
+   .cs-cov-field select {
+-    @apply min-h-8 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary;
++    @apply min-h-8 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary placeholder:text-text-tertiary;
+   }
+ 
+   .cs-cov-save button {
+@@ -108,8 +108,23 @@
+     @apply fixed inset-0 z-[31] bg-overlay/36 backdrop-blur-[2px];
+   }
+ 
++  /*
++   * A4.9: sticky and bounded like the grid box, so it never runs past the grid. Its controls are all focusable,
++   * and the browser scrolls a focused one into view, so the keyboard reaches the part below the fold.
++   */
+   .cs-cov-rail {
+-    @apply flex flex-col gap-4 text-small;
++    @apply sticky flex flex-col gap-4 text-small;
++    overflow-y: auto;
++    padding-inline: 4px;
++    top: calc(var(--cs-topbar-h) + 16px);
++    max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
++  }
++
++  /* A control never runs past the rail's content width: the rail's overflow would clip its chevron and focus ring. */
++  .cs-cov-rail select {
++    width: 100%;
++    max-width: 100%;
++    min-width: 0;
+   }
+ 
+   .cs-cov-rail-group {
+@@ -142,6 +157,25 @@
+      * Chromium applies it to the sticky cells too; scrollClear clears the header and pinned column itself.
+      */
+     max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
++    /* A4.4: an edge shade where more columns are cut off. The cover gradients scroll with the content ("local") and
++       hide the fixed shades ("scroll") once the box is scrolled to that edge; no script. */
++    background-image:
++      linear-gradient(to right, var(--cs-surface), var(--cs-surface)),
++      linear-gradient(to left, var(--cs-surface), var(--cs-surface)),
++      linear-gradient(to right, var(--cs-edge-shade), transparent),
++      linear-gradient(to left, var(--cs-edge-shade), transparent);
++    background-position:
++      left center,
++      right center,
++      left center,
++      right center;
++    background-repeat: no-repeat;
++    background-size:
++      24px 100%,
++      24px 100%,
++      16px 100%,
++      16px 100%;
++    background-attachment: local, local, scroll, scroll;
+   }
+ 
+   .cs-cov-table-wrap:focus-visible {
+@@ -250,6 +284,14 @@
+     fill: var(--cs-ink-secondary);
+   }
+ 
++  /* An end label may sit over the baseline grid line: a card-coloured halo lets the line pass under it. */
++  .cs-cov-tick-end {
++    stroke: var(--cs-surface);
++    stroke-width: 3px;
++    stroke-linejoin: round;
++    paint-order: stroke;
++  }
++
+   .cs-cov-axis {
+     font-size: 12px;
+     fill: var(--cs-ink-secondary);
+@@ -297,6 +339,11 @@
+     grid-template-columns: repeat(auto-fill, 300px);
+   }
+ 
++  /* A4.3: the text-only card takes the height of its text, not of the taller chart beside it. */
++  .cs-cov-multiples > li:has(dl) {
++    align-self: start;
++  }
++
+   /* R16-32: as the third column it sticks below the app's top bar (z 30), so its heading and Close are never under it. */
+   .cs-cov-panel {
+     @apply sticky overflow-y-auto;
+diff --git a/web/src/styles/clean-sheet.css b/web/src/styles/clean-sheet.css
+index be274f56..fbf56679 100644
+--- a/web/src/styles/clean-sheet.css
++++ b/web/src/styles/clean-sheet.css
+@@ -16,6 +16,7 @@
+   --cs-accent-soft: var(--color-action-subtle);
+   --cs-accent-edge: var(--color-brand-200);
+   --cs-shadow-card: var(--shadow-1);
++  --cs-edge-shade: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
+   --cs-shadow-float: var(--shadow-2);
+   --cs-radius-card: var(--radius-ds-md);
+   --cs-radius-control: var(--radius-ds-sm);

@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "deny": ["Read(./.env)", "Read(./**/.env)"]
+  },
+  "hooks": {
+    "SubagentStart": [
+      {"hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/dev_done_gate.py\" hook", "timeout": 10}]}
+    ],
+    "SubagentStop": [
+      {"hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/dev_done_gate.py\" hook", "timeout": 600}]}
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {"type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/lint-edited.sh", "timeout": 180}
+        ]
+      }
+    ]
+  }
+}

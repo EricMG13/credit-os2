@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"test-thread"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"/bin/zsh -lc 'cat /Users/x/other.txt'","aggregated_output":"","exit_code":1,"status":"failed"}}
+{"type":"turn.completed","usage":{"input_tokens":170,"cached_input_tokens":30,"output_tokens":45}}

@@ -1,0 +1,471 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 4972e039b..97bf19cbf 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -74,7 +74,7 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
+   the shape of its handoff; Coverage may also read the desk's RV book workbook as saved, map its
+   sector tabs to BICS by an admin-edited table, and record OpenFIGI flags without changing any
+   identifier, group periods by the calendar quarter they end in, and draw a composite rating
+-  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its tests, labelled as not the tested ratio.
++  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its tests, labelled as not the tested ratio. A fourth exception (`docs/rulings/2026-11-11-reader-and-issuer-report.md`, D203 and D230): CP-2G's forecast inputs section is searched on Evidence and drawn raw there when the address targets it, its lines can open in the trace drawer, and the Forecast views draw the recorded assumptions parsed from it. A fifth (the same file, D216): in handoff tables as the issuer library draws them outside Evidence and the trace drawer, a Bloomberg code closing a name is left off, and names that share a base are numbered after the name.
+ - Completion requires the issuer library's Overview, Changes, Modules, Forecast and Evidence
+   pages for the run populated from its actual module handoffs and checked against
+   them, not just successful handoff generation. Once the Deliverables page is built,
+diff --git a/docs/rulings/2026-11-11-reader-and-issuer-report.md b/docs/rulings/2026-11-11-reader-and-issuer-report.md
+index 50e67e142..7fdd956f8 100644
+--- a/docs/rulings/2026-11-11-reader-and-issuer-report.md
++++ b/docs/rulings/2026-11-11-reader-and-issuer-report.md
+@@ -414,3 +414,40 @@ operational/capacity units), the Fidelity check (scale-equivalent shorthand and
+ rounding in reader passages only, with strict exact copy preserved in `CP-L10` Key figures), and
+ the addition of Check 11 (banning legacy textbook headings under `## Findings`).
+ 
++
++## Amendment, 2026-12-04: forecast inputs, and Bloomberg codes in names (owner decisions D203, D216, D228, D230)
++
++Owner decisions taken in the quality loop. Each quoted line is the option the owner chose. They
++concern display only.
++
++- **D203 and D230, the forecast inputs are an exception.** Owner (D203): "Record it as an
++  Evidence-only exception in a ruling and waive the defect". Owner (D230): "Record all three as
++  they work today: raw block on Evidence and the trace drawer, parsed assumptions on Forecast".
++  The Forecast module (CP-2G) writes a section headed "Forecast inputs (machine-readable)" for
++  the calculation. The rule is that text written for another module is drawn nowhere. The
++  exception, as `main` works when this was written:
++  - the Evidence page searches and draws the raw section (drawn when the address targets it; the
++    view of the whole handoff leaves it out);
++  - the trace drawer can open its lines, including from other pages that link them;
++  - the Forecast views draw the recorded assumptions parsed from it.
++
++  Every other section written for another module is still drawn nowhere. No code is changed for
++  these two decisions. The quality loop's defect D-WRP2-002 (case T-WRP2-020-S02) is waived.
++- **D216, a closing Bloomberg code in a name.** Owner: "Yes: strip the closing Bloomberg code from
++  names everywhere outside Evidence and the trace drawer, and re-key that test". Branch
++  `ql/fix-medium-report-ids` (commit `957764f9e`), not merged to `main` when this was written: in
++  the tables of a handoff as the issuer library's pages draw them, a Bloomberg code that closes a
++  name, in one of the written forms the code lists (`web/src/pages/connected/drawnNames.ts`), is
++  left off; a name that is only a code, opens with one or lists several stays as written. Evidence
++  and the trace drawer read the cell as written. Each written pair of a name and a code has one
++  drawn form, decided once over every header and cell of the handoff's tables and used in every
++  one of them. The spellings of one name and code with " / " or ", " before the code, and with or
++  without a trailing "Corp" or "Index", draw alike. Where more than one form would share a base
++  name, they are numbered after the name (" · 2" onwards) in the order the handoff's tables first
++  write the codes, the first keeping the unnumbered name if it is free; a numbered form stays
++  numbered in every table, including one where nothing else would be alike. A drawn form never
++  takes text that a header or cell of those tables writes without a closing code, or the form
++  given to another pair.
++- **D228, the project instructions.** Owner: "Yes: add one sentence for each to the
++  ruling-amendment pull request". `AGENTS.md` names the forecast inputs exception and D216 in its
++  list of delivery exceptions.
+diff --git a/docs/rulings/2026-11-15-full-assessment-portfolio-workbook.md b/docs/rulings/2026-11-15-full-assessment-portfolio-workbook.md
+index 30d9ed7e5..40838f976 100644
+--- a/docs/rulings/2026-11-15-full-assessment-portfolio-workbook.md
++++ b/docs/rulings/2026-11-15-full-assessment-portfolio-workbook.md
+@@ -198,3 +198,16 @@ Built and tested offline: the checks against hand-written findings on SYNTHETIC
+ (`tools/synthetic_portfolio_workbooks.py`, `tests/test_portfolio_workbook.py`), the launcher's
+ instructions, items and readiness for the full assessment with no workbook, a clean one and one with
+ wrong sums, and every other pathway unchanged. Not accepted: acceptance needs the paid run.
++
++## Amendment, 2026-12-04: the statuses `No breach` and `Not in breach` (owner decision D168)
++
++Owner, in the quality loop: "Yes: treat only the whole statuses No breach and Not in breach as
++compliant, and change that one test row". Branch `ql/fix-medium-inputs-2`, not merged to `main`
++when this was written: the export check (`is_breach_status` in
++`src/deploy_vii/inputs/portfolio_export.py`) reads a status as stating a breach when it holds the
++word "breach", except the whole statuses `No breach` and `Not in breach`, letter case and spacing
++aside, which state that the limit is not breached. A longer status that holds the word is read as
++a breach as before, one that begins with those words included. The row `("No breach", True)` of
++`tests/test_portfolio_export_review.py` becomes `("No breach", False)`. The proposed
++recommendation's own list of breached statuses
++(`2026-11-25-deliverables-and-recommendations.md`, rule 4) is separate and is not changed.
+diff --git a/docs/rulings/2026-11-15-method-script-checks.md b/docs/rulings/2026-11-15-method-script-checks.md
+index 504c8767a..04d781166 100644
+--- a/docs/rulings/2026-11-15-method-script-checks.md
++++ b/docs/rulings/2026-11-15-method-script-checks.md
+@@ -606,3 +606,15 @@ Asked four questions with the options and a recommendation each, the owner chose
+ - Completeness findings for the twelve modules outside the register scope: "Record-only
+   (Recommended)", until a real run shows the headers models write.
+ - This batch to `main`: "Open and merge (Recommended)", when its checks are green.
++
++## Amendment, 2026-12-04: CP-1C period lag (owner decision D170)
++
++Owner, in the quality loop: "Contradict a lag only from a written date or stated year end; report
++fiscal labels as not checked". Branch `ql/fix-medium-inputs-2`
++(`deploy_workflow.method_scripts_cp1c`), not merged to `main` when this was written: the
++comparability check contradicts a peer period that lags the issuer's LTM end by more than six
++months only when both period ends are written as calendar dates (a day, month and year, or a
++month and year). Where either is a fiscal label alone (a fiscal year, half, nine months or
++quarter), no lag is computed and the peer's row is reported "not checked", with the reason that a
++fiscal label states no year end. The ends are read from the period cell and from CP-1's end cell;
++a year end stated anywhere else is not used.
+diff --git a/docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md b/docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md
+index 62093d05e..d5883d376 100644
+--- a/docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md
++++ b/docs/rulings/2026-11-29-cpdr-host-web-search-and-pdf.md
+@@ -54,3 +54,46 @@ default-off lookup on private cases, detection-only URL flagging, and PDF refusa
+    - `CP-DR` writes a locked `research_plan.json` (4–6 credit diligence questions beyond uploaded
+      files) inside the executor's attempt directory and runs a persisted host coverage and
+      bear-case gate before accepting the handoff.
++
++## Amendment, 2026-12-04: the pre-flight leak blocker (owner decisions D169, D200, D208, D209, D213)
++
++Five owner decisions taken in the quality loop amend the pre-flight leak blocker of decision 3
++(`check_outgoing_query`). Each quoted line is the option the owner chose. The behaviour stated is
++what the named local branch does; none of the branches was merged to `main` when this was written.
++This amendment authorises no paid call. Refusal events still omit the raw blocked text.
++
++- **D169, a company number from SEC's own search.** Owner: "Yes, narrowly: only the company-number
++  field of the two SEC tools, for a number SEC's own company search returned in this run". Branch
++  `ql/fix-medium-inputs-2`: in the `cik` field of `sec_filing_list` and `sec_concept_facts`, a
++  number that `sec_company_search` returned earlier in the same run is not refused as a source
++  figure. The other fields of those tools and every other tool do not get this exception, and a
++  number that matches a source file name is still refused. The returned numbers are held in the
++  run's process only, so a resumed run searches again before the number is accepted.
++- **D200, letters do not shield a figure.** Owner: "A: letters never shield a figure, on both
++  source and outgoing sides; drop 0x425 from that test row". Branch `ql/fix-high-tag-figure-r1`: a
++  figure is read whether or not letters are written directly against it, in the outgoing text and
++  in the run's files alike; the earlier reading of a figure that stands alone is kept beside it.
++  On the outgoing side only, the run's declared names, and words in them, that mix letters and
++  digits are left out of the letter-free reading.
++  The clean-query row `Northbridge Holdings cp2 t4 0x425` in `tests/test_cpdr_websearch.py`
++  becomes `Northbridge Holdings cp2 t4`.
++- **D208, generic document words.** Owner: "Exempt a short fixed list of generic document words;
++  keep blocking whole names, stems and distinctive words". Branch `ql/fix-medium-leak-blocker`: a
++  word of a source file name that is on a closed list of 30 words for a document's kind, held in
++  the code, does not cause a refusal by itself. A whole file name, a whole stem and every word not
++  on the list are refused as before.
++- **D209, an address the run's web search returned.** Owner: "Let the run fetch an address exactly
++  as its own web search returned it; keep the strict rule for everything the model writes". Same
++  branch: `fetch_page` does not refuse, as carrying a source figure, an address that is character
++  for character one `web_search` returned in the same run. Any other address, and the text of
++  every other tool call, does not get this exception and is screened under decision 3 as this
++  amendment otherwise changes it (D169 for the `cik` field of the two SEC tools; D200, D208 and
++  D213 for what is read as a figure or a file name word). An address that matches a source file
++  name is still refused. The returned addresses are held in the run's process only. The fetch
++  rules of decision 2 are unchanged.
++- **D213, dot grouping.** Owner: "Yes: read dot grouping only with two or more dots or a comma
++  decimal tail". Same branch: a number written with dots as thousands separators is read as one
++  whole figure only when it has two or more dots, or a comma followed by decimals; one dot
++  followed by three digits is read as a decimal. Numbers written with spaces or apostrophes as
++  thousands separators are read as whole figures too, one separator being enough (declared names
++  aside).
+diff --git a/docs/rulings/2026-11-30-redo-review.md b/docs/rulings/2026-11-30-redo-review.md
+index 304d0f0fb..f9fbe3489 100644
+--- a/docs/rulings/2026-11-30-redo-review.md
++++ b/docs/rulings/2026-11-30-redo-review.md
+@@ -249,3 +249,30 @@ Decisions were taken on screenshots of a synthetic run, a retained TransDigm tes
+ FY2024 evidence (USD 0, not a delivery) and partial swarm runs. No decision was tested on a
+ completed live report. The typed module output (D-15, D-34, D-38, D-41, D-44) needs new runs;
+ paid execution stays a separate, explicit action.
++
++## Amendment, 2026-12-04: the flow figures of D-26 and D-29 (owner decisions D202, D212)
++
++D-26 and D-29 made the flow figures "one two-lane diagram (supports credit, pressures credit)".
++Two owner decisions taken in the quality loop replace the two lanes. Each quoted line is the
++option the owner chose. The behaviour stated is what the named local branch does; neither branch
++was merged to `main` when this was written. It is display only.
++
++- **D202, the stress map (Downside).** Owner: "One neutral lane unless the handoff states a side;
++  re-key the two tests that assert both headings". Branch `ql/fix-high-stress-lanes`: the Stress
++  flow figure draws the map in one lane headed "Stress paths". The "Supports credit" and
++  "Pressures credit" headings and the sentence "No supporting paths in this stress map." are no
++  longer drawn. Of the two tests the quoted line names, the row of
++  `web/src/pages/connected/report/leads/draws.test.tsx` is D202's: it asserted both headings and
++  asserts the one heading and the absence of the two. The other, in `cp1a.test.tsx`, is re-keyed
++  on the D212 branch.
++- **D212, the operating model (Business).** Owner: "Yes: one neutral lane unless the handoff states
++  a side". Branch `ql/fix-medium-operating-flow`: "Operating model to credit" draws its paths in
++  one lane headed "Operating paths", and no relationship wording is read to place a path on a
++  side or to keep it out. The row of `web/src/pages/connected/report/leads/cp1a.test.tsx` that
++  read the two lanes reads the one.
++- On both branches the map a handoff writes has no field that states a side, so every run draws
++  the neutral lane. Drawing sides for a handoff that states one is decided, and is not built on
++  either branch.
++
++The rest of D-26 and D-29 stands: each node once, the line style showing the kind of evidence,
++and the corporate and debt structure chart.
+diff --git a/docs/rulings/2026-12-04-quality-loop-decisions.md b/docs/rulings/2026-12-04-quality-loop-decisions.md
+new file mode 100644
+index 000000000..c1b880fc9
+--- /dev/null
++++ b/docs/rulings/2026-12-04-quality-loop-decisions.md
+@@ -0,0 +1,61 @@
++# Quality loop: a checker stop's listed reason, and sources that leave the sources folder
++
++by: user
++date: 2026-12-04
++
++This is a decision record of owner decisions taken in the quality loop. It carries no `lifts:` or
++`configs:` line, changes no pathway cap and calls no provider. The decisions are the owner's; each
++quoted line is the option the owner chose. The wording of the record is the drafting agent's.
++The behaviour stated is what the named local branch does; neither branch was merged to `main`
++when this was written.
++
++It holds D206 and D220, which amend no file under `docs/rulings/`. It is not an index of all of
++the loop's decisions: the table at the end covers only the other decisions that the same change
++records as dated amendments.
++
++## D206: a checker stop records a reason from a closed list
++
++Ruling R15 of the final audit (`docs/audit/2026-11-16-final/README.md`, owner, 2026-11-17)
++accepted the recommendation on OQ-15: "the engine records a reader-safe reason for a checker stop,
++as separate work after the audit". Asked whether to build it, the owner answered: "Yes: build it
++with reasons from a closed list and no model-facing checker text".
++
++Built on branch `ql/fix-medium-checker-stop-reason`:
++
++- The engine holds a closed list of reasons (`run_events.CheckerReason`), each set by the one
++  check that refused. The list has one entry: no agreement was chosen under Legal documents and
++  the legal and covenant review did not stop there.
++- When a check with a listed reason refuses a draft, the run's event log records that reason's
++  code with the refused draft. The stop carries the code only when the last refused draft has the
++  listed issue. The log holds the code, never the checker's text. What the model is sent, and
++  what is retained, are unchanged.
++- The run activity page sends one fixed sentence per code, written for the analyst. A stop with
++  no code, an unknown code or an older log keeps the general checker sentence, which claims no
++  cause. A log that is there but cannot be read does the same and the failure is logged (a
++  documented fail-open, display only). A missing log, or a run folder or log reached through a
++  symbolic link, also keeps the general sentence, and nothing is logged.
++
++## D220: preparation refuses a source that resolves outside the sources folder
++
++Owner: "Fix: refuse preparation, naming any file that resolves outside the sources folder".
++
++Built on branch `ql/fix-medium-source-links` (`deploy_workflow.owners.cpos_launch`): when the
++launcher reads the folder given as `--sources`, to prepare a run or to read its documents, it
++refuses if any entry under the folder resolves to a location outside the resolved folder, and the
++refusal names each such entry. An entry that resolves inside the folder, and a sources folder that
++is itself reached through a link, are read as before. Nothing outside the folder is read.
++
++## Other decisions recorded by the same change
++
++| Decision | Amendment of 2026-12-04 in |
++| :--- | :--- |
++| D168 | `2026-11-15-full-assessment-portfolio-workbook.md` |
++| D169, D200, D208, D209, D213 | `2026-11-29-cpdr-host-web-search-and-pdf.md` |
++| D170 | `2026-11-15-method-script-checks.md` |
++| D202, D212 | `2026-11-30-redo-review.md` |
++| D203, D216, D228, D230 | `2026-11-11-reader-and-issuer-report.md` |
++
++## Evidence scope
++
++Each statement of built behaviour was read from the named branch's diff against `main`. No test
++was run on those branches for this record, and no live run was made.
+diff --git a/tests/known-failures.txt b/tests/known-failures.txt
+index 753a7cef6..113073791 100644
+--- a/tests/known-failures.txt
++++ b/tests/known-failures.txt
+@@ -1,4 +1,2 @@
+ # Failures carried over from EricMG13/final-workflow (tests/nightly-known-failures.txt there).
+ # One pytest node id per line; text after '#' is the reason. Remove a line once its test passes.
+-tests/model/test_o5_done_when.py::test_the_live_pause_refuses_and_touches_no_environment  # docs/rulings/2026-10-31-context-plan.md missing
+-tests/model/test_gate.py::test_only_the_model_testing_ruling_lifts_the_pause  # docs/rulings/2026-11-02-model-testing-live.md missing
+diff --git a/tests/model/test_gate.py b/tests/model/test_gate.py
+index 5e938f79f..71ea0dabc 100644
+--- a/tests/model/test_gate.py
++++ b/tests/model/test_gate.py
+@@ -3,7 +3,8 @@
+ import hashlib
+ import os
+ import re
+-from collections.abc import Iterator, Mapping
++import shutil
++from collections.abc import Callable, Iterator, Mapping
+ from pathlib import Path
+ from typing import NoReturn, cast
+ 
+@@ -15,6 +16,7 @@ from deploy_workflow.model.adapter import (
+     LivePauseInForce,
+     RecordedAdapter,
+     check_live_gate,
++    check_ruling,
+     live_adapter,
+ )
+ from deploy_workflow.model.redact import Redactor
+@@ -129,39 +131,141 @@ def test_gate_refuses_a_directory(tmp_path: Path) -> None:
+         check_live_gate(spec_for("sol-medium"), root, rulings_root=root)
+ 
+ 
+-# The answer key: the only real ruling that lifts the pause, and the configs it lifts. A new
+-# lifting ruling fails the test below until someone updates this on purpose.
++# The answer key, read by hand from each ruling's header: every real ruling that lifts the pause,
++# and exactly the configs (model configs and grants) it lifts. A new, widened, narrowed or missing
++# lifting ruling fails the tests below until someone updates this on purpose.
++_SOL_MEDIUM = frozenset({"sol-medium"})
++_SOL_MEDIUM_SEARCH = frozenset({"sol-medium", "web-search"})
++_COPILOT_SOL_MEDIUM = frozenset({"copilot-sol-medium"})
++_OPUS_MEDIUM = frozenset({"opus-medium"})
++_OPUS_HIGH = frozenset({"opus-high"})
++_RUN_START = frozenset(
++    {
++        "copilot-sol-medium",
++        "copilot-sol-high",
++        "copilot-opus-medium",
++        "copilot-opus-high",
++        "copilot-luna-xhigh",
++    }
++)
+ LIFTING = {
+-    "2026-11-02-model-testing-live.md": frozenset(
+-        {"sol-medium", "sol-high", "opus-medium", "deepseek-max"}
+-    )
++    "2026-11-04-live-module-tests.md": _SOL_MEDIUM,
++    "2026-11-05-cp2-reader-test.md": _SOL_MEDIUM,
++    "2026-11-05-launcher-live-retry.md": _SOL_MEDIUM,
++    "2026-11-05-launcher-live-test.md": _SOL_MEDIUM,
++    "2026-11-05-live-loop-tests.md": _SOL_MEDIUM,
++    "2026-11-05-remaining-modules.md": _SOL_MEDIUM,
++    "2026-11-06-reader-cp8-comparison.md": _SOL_MEDIUM,
++    "2026-11-09-copilot-small-test.md": _COPILOT_SOL_MEDIUM,
++    "2026-11-09-inbox-automation.md": _SOL_MEDIUM,
++    "2026-11-09-tdg-all-modules.md": _SOL_MEDIUM,
++    "2026-11-09-tdg-sol-high-test.md": frozenset({"sol-high"}),
++    "2026-11-10-all-modules-live-test.md": _SOL_MEDIUM,
++    "2026-11-10-cpdr-web-search-test.md": _SOL_MEDIUM_SEARCH,
++    "2026-11-10-short-live-test.md": _SOL_MEDIUM,
++    "2026-11-11-cpdr-web-search-live-test.md": _SOL_MEDIUM_SEARCH,
++    "2026-11-11-reader-format-live-test.md": _SOL_MEDIUM,
++    "2026-11-11-run-start-submit.md": _RUN_START,
++    "2026-11-12-credit-snapshot-claude-rerun.md": _OPUS_MEDIUM,
++    "2026-11-12-module-changes-proof-runs-claude.md": _OPUS_MEDIUM,
++    "2026-11-12-module-changes-proof-runs.md": _SOL_MEDIUM_SEARCH,
++    "2026-11-12-tdg-mixed-effort-to-cp2.md": _SOL_MEDIUM,
++    "2026-11-13-tdg-full-copilot-sol-high.md": _COPILOT_SOL_MEDIUM,
++    "2026-11-13-tdg-full-copilot-sol-rerun.md": _COPILOT_SOL_MEDIUM,
++    "2026-11-15-module-validation-live-test.md": _COPILOT_SOL_MEDIUM,
++    "2026-11-16-tdg-subset-copilot-sol.md": _COPILOT_SOL_MEDIUM,
++    "2026-11-25-instruction-length-trial-cp4.md": _OPUS_HIGH,
++    "2026-11-25-instruction-length-trial-pilot.md": _OPUS_HIGH,
++    "2026-11-25-signal-ai-pass.md": frozenset({"copilot-luna-xhigh"}),
++    "2026-11-25-tdg-all-modules-copilot-sol.md": _COPILOT_SOL_MEDIUM | {"test-assume-distress"},
+ }
++RULINGS = REPO / "docs" / "rulings"
+ 
+ 
+-def test_only_the_model_testing_ruling_lifts_the_pause() -> None:
+-    root = REPO / "docs" / "rulings"
++def assert_rulings_match_pins(root: Path) -> None:
++    """Ask the gate about every file under ``root``: each model config, each pinned grant and each
++    token on the file's own ``configs:`` lines. What it lets through must be the pin table."""
+     files = sorted(p for p in root.rglob("*") if p.is_file())
+-    assert files, "the real docs/rulings must exist"
+-    relative = {p: p.relative_to(root).as_posix() for p in files}
+-    assert set(LIFTING) <= set(relative.values()), "a pinned lifting ruling is missing"
++    assert files, "the rulings folder must exist and hold files"
++    pinned = set[str]().union(*LIFTING.values())
++    lifted: dict[str, frozenset[str]] = {}
+     for path in files:
+-        lifted = LIFTING.get(relative[path], frozenset())
+-        for config_id in CONFIG_MODELS:
+-            if config_id in lifted:
+-                result = check_live_gate(spec_for(config_id), path)
+-                assert result.path == path.resolve()
+-                assert str(result.date) == "2026-11-02"
+-            else:
+-                with pytest.raises(LivePauseInForce):
+-                    check_live_gate(spec_for(config_id), path)
+-    for name, lifted in LIFTING.items():
+-        path = root / name
+-        found = re.findall(
++        lines = re.findall(
+             r"^[ \t]*configs:[ \t]*(.*?)[ \t]*$", path.read_text(encoding="utf-8"), re.MULTILINE
+         )
+-        assert len(found) == 1, "the ruling must have a single configs: line"
+-        tokens = [t for t in re.split(r"[\s,]+", found[0]) if t]
+-        assert set(tokens) == lifted and len(tokens) == len(lifted)
++        tokens = [t for line in lines for t in re.split(r"[\s,]+", line) if t]
++        passed = set[str]()
++        for config_id in sorted({*CONFIG_MODELS, *pinned, *tokens}):
++            try:
++                if config_id in CONFIG_MODELS:
++                    result = check_live_gate(spec_for(config_id), path, rulings_root=root)
++                else:
++                    result = check_ruling(config_id, path, rulings_root=root)
++            except LivePauseInForce:  # a refusal: the config stays out of this file's set
++                continue
++            assert result.path == path.resolve()
++            assert str(result.date) == path.name[:10], f"{path.name}: dated {result.date}"
++            passed.add(config_id)
++        if passed:
++            assert len(tokens) == len(set(tokens)), f"{path.name}: a config is listed twice"
++            lifted[path.relative_to(root).as_posix()] = frozenset(passed)
++    assert lifted == LIFTING
++
++
++def test_only_the_pinned_rulings_lift_the_pause() -> None:
++    assert adapter_module.LIVE_RULINGS_ROOT == RULINGS  # the folder live calls are gated on
++    assert_rulings_match_pins(RULINGS)
++
++
++def _lifting_ruling(path: Path, configs: str) -> None:
++    path.parent.mkdir(exist_ok=True)
++    path.write_text(
++        f"lifts: live-provider-pause\nby: user\ndate: {path.name[:10]}\nconfigs: {configs}\n",
++        encoding="utf-8",
++    )
++
++
++def _widen(path: Path, extra: str) -> None:
++    text = path.read_text(encoding="utf-8")
++    widened = text.replace("configs: sol-medium\n", f"configs: sol-medium {extra}\n")
++    assert widened != text
++    path.write_text(widened, encoding="utf-8")
++
++
++_PINNED = "2026-11-04-live-module-tests.md"
++_UNPINNED = "2026-11-13-negative-cash-not-calculable.md"
++
++
++@pytest.mark.parametrize(
++    "change",
++    [
++        lambda root: _lifting_ruling(root / "2026-12-31-new.md", "sol-medium"),
++        lambda root: _lifting_ruling(root / "sub" / "2026-12-31-new.txt", "a-new-grant"),
++        lambda root: _lifting_ruling(root / _UNPINNED, "deepseek-max"),
++        lambda root: _widen(root / _PINNED, "opus-high"),
++        lambda root: _widen(root / _PINNED, "a-new-grant"),
++        lambda root: _lifting_ruling(root / _PINNED, "opus-medium"),
++        lambda root: (root / _PINNED).unlink(),
++    ],
++    ids=[
++        "new-ruling",
++        "new-nested-ruling-unknown-grant",
++        "unpinned-ruling-starts-lifting",
++        "widened",
++        "widened-unknown-grant",
++        "changed",
++        "pinned-missing",
++    ],
++)
++def test_the_pin_check_fails_when_the_rulings_move(
++    tmp_path: Path, change: Callable[[Path], object]
++) -> None:
++    root = tmp_path / "rulings"
++    shutil.copytree(RULINGS, root)
++    assert_rulings_match_pins(root)  # the unchanged copy passes, so the change is what fails
++    change(root)
++    with pytest.raises(AssertionError):
++        assert_rulings_match_pins(root)
+ 
+ 
+ # ------------------------------------------------------------------ F11 trap
+diff --git a/tests/model/test_o5_done_when.py b/tests/model/test_o5_done_when.py
+index 4c982549f..49742ef35 100644
+--- a/tests/model/test_o5_done_when.py
++++ b/tests/model/test_o5_done_when.py
+@@ -300,13 +300,13 @@ class Trap(Mapping[str, str]):
+ 
+ 
+ def test_the_live_pause_refuses_and_touches_no_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+-    ruling = REPO / "docs" / "rulings" / "2026-10-31-context-plan.md"
+-    assert ruling.is_file()
++    ruling = REPO / "docs" / "rulings" / "2026-11-13-negative-cash-not-calculable.md"
++    assert ruling.is_file()  # a real user ruling that lifts no pause
+     trap, os_trap = Trap(), Trap()
+     with monkeypatch.context() as scoped:  # pytest itself reads os.environ outside the test body
+         scoped.setattr(os, "environ", os_trap)
+         for environ in (trap, None):
+-            with pytest.raises(LivePauseInForce):
++            with pytest.raises(LivePauseInForce, match="exactly one lifts: line"):
+                 live_adapter(SPEC, ruling, environ=environ)
+     assert trap.touched == [] and os_trap.touched == []
+ 

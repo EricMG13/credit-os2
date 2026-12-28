@@ -1,0 +1,1748 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index e2fe21bb3..55da73f18 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,50 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-06 — #478 Lows 1–5 and the v2 screen PUT route (PR #490)
++
++- **Scope:** five Lows left by #478's reviews, plus `PUT /connected/screens/<id>` with `?schema=2` or
++  `X-Coverage-Schema: 2`, which the owner approved on 2026-12-06 ("yes, add a v2 PUT route"). PUT only; no v2
++  GET or POST. The owner also chose, on 2026-12-06, that the v2 409 carries `currentRevision` (an int).
++  The Lows:
++  - a failed share check answers 503, a disabled or invalid owner 403, and a private selector 400;
++  - the hidden desk-default clear takes only `{"deskDefault": false}`;
++  - `update` judges the view once;
++  - a non-owner deleting a hidden screen gets 404;
++  - the alert pass remembers a failed owner lookup.
++- **Answer keys:** `tests/test_screens_review478_answer_key.py`, `tests/test_screens_v2_put_answer_key.py`,
++  `..._round1_...` and `..._round2_...`. Each key was committed before its fix. The coordinator amended its own
++  keys three times:
++  - `3e5bbd56`: the header case renames the screen, because an unchanged PUT is a store no-op. This is pinned
++    elsewhere; the pre-merge review judged it sound.
++  - `9cd1dd7a`: the handler double now uses a real `HTTPMessage`.
++  - `388fbf16`: the stale-409 test expects `currentRevision`.
++
++  `tests/test_screens_v2_store_answer_key.py` is untouched.
++- **Reviews:**
++  - `/advisor` on the plan.
++  - `mx-precise`: pass, Lows only.
++  - `mx-adversary`: 2 Medium, fixed in round 1. The rounds 1–2 re-review found no High or Medium.
++  - `mx-architect` pre-merge: 2 Medium, fixed in rounds 1 and 2.
++  - `/security-review`: no findings.
++  - `/code-review`: nits only.
++- **Checks:** targeted screens, watchlists and repo-rule tests: 501 passed. `tools/quality_gate.py`: 0 findings.
++- **Ledger:**
++  - #478 Lows 1–5: agent=mx-feature fix-rounds=0 gates-first-pass=y. model=sonnet effort=medium cost=subscription.
++  - v2 PUT route: agent=mx-feature fix-rounds=2 gates-first-pass=y (round 1 Medium: v2 skipped the v1 level rule,
++    and errors lacked the spec envelope; round 2: `currentRevision`, from the owner's ruling on that Medium).
++    model=sonnet effort=medium cost=subscription.
++- **Not verified:**
++  - No browser check: there is no UI change, and no shipped client calls PUT. Full and slow suites not run.
++  - Absent skills, skipped: `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer`.
++  - Accepted Lows:
++    - An Admin can tell a hidden desk default exists from a 409.
++    - In a race, an Admin can read the revision of a screen that has just become hidden.
++    - Refusals made before the store (malformed id, unparseable body, bad selector) keep the v1 body.
++    - A missing revision answers 409, not 400.
++    - The header is ignored on GET and POST.
++    - A v2 alert on a v2-only screen is skipped until the v2 evaluator ships (precondition for Workbench PR 5C-1).
++
+ ## 2026-12-06 — PR manager: the copilot outer-timeout test outlasts a full garbage collection
+ 
+ - **Cause:** `tests/model/test_copilot_adapter.py::test_outer_timeout_keeps_usage` had a 0.3 s overall bound. One generation-2 collection of the suite's heap takes 0.38–0.73 s. Collection timing is set by allocation counts, so a collection that lands in the window lands there on every re-run of the same SHA. This is why #475 at `3448059ff` and `ql/fix-medium-calc-inputs` (2026-12-05) failed in shard 4. Found by `mx-autonomous`.
+@@ -932,57 +976,3 @@ gitleaks 0. D-7: `03-plan.md` §4 splits L-S4b1 into L-S4b1a (landed) and L-S4b1
+ - T20: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. D-7: agent=mx-architect (Fable) docs.
+ - CI: `checks.yml` run 46885343140 on `4addd67c1`: failure in `test:scripts` test 8: the spawned check-render called bare `chromium.launch()`, which needs Playwright's headless shell that CI does not install; test 9 passed vacuously. Fixed by T20b.
+ - Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it).
+-
+-## 2026-12-02 — Design grill L-S4b1-T8: one workbook budget and a 150,000-cell cap on the upload path (`407c2d31b`)
+-
+-`design/base` `33d04e6cb` → `407c2d31b`. S4 T8 rounds 1–4 (8 commits, from `1e418e7c` to `76acf94c`), then the coordinator's
+-owner-approved rounds on `design/t8-round5`: T14 root cause; round 5 (keys `64ced25ba` restore the round-4 key line
+-`__cause__ is None` and add the 150,000 cap, malformed-XML `ParseError`, exact-cap books and the two-tab count; fix
+-`1bf6977ca`; stale B314 baseline line dropped `cdbd661e0`); round 6 (keys `f3ea6eddb`; fix `00bc01175`: duplicate worksheet
+-targets refused before any part is decompressed, sharedStrings no longer moves the cell refusal); the set follow-up
+-`5e3cfe8af`. Every touched file equals `design/t8-round5`. Upload `xlsx_content`: one decoded-byte budget (768 MiB) for the
+-whole upload, `MAX_CELLS` 150,000 counted exactly across all sheets before the parse, refusals naming the count and limit;
+-invalid UTF-8 → a path-free `ValueError` with no chained cause; tracked workbooks extract byte-identically (13 books).
+-Gates: 33 test files 1,467 passed, 2 skipped (`pypdfium2` absent; T19's APFS skip), `-m "not slow"`; quality gate `--base
+-33d04e6cb` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0; probes `m2_distinct_cpu`, `m3_dup_cpu`, `m3_precedence`,
+-`m1_scaled` (15,000 of 150,000) and `m3_multitab` 0. Reviews: `mx-adversary` on round 5 (two Medium, to the owner), on
+-round 6 (M2 and L1 fixed; a new quadratic duplicate check, to the owner); the set fix verified by its probe without a
+-round (owner).
+-
+-- S4-T8: agent=mx-feature+mx-autonomous fix-rounds=7 gates-first-pass=n (rounds 1–3 S4; 4 owner-approved; T14 root cause; 5, 6 and the set fix owner-approved one at a time; above 3, so reported to the owner, who approved each round past 3). model=sonnet effort=medium cost=subscription.
+-- Known limits (final PR): M1, a book of inline strings with any non-ASCII character is charged 14x (refused at about 96% of the cap) and an Excel-maximum styles part stays charged (about 198 MiB), so those shapes reach the budget before 150,000 cells; L2, `x:`-prefixed cells are pre-counted 0 (message only).
+-- CI: `checks.yml` run 46882253433 on `3a27adc57`: first attempt failed on a `ConnectedApp.test.tsx` findBy timeout (load-sensitive, end batch); attempt 2 success.
+-- Not verified: a real 150,000-cell book (largest tested 30,000, scaled /10 probes); process RSS against the charges; the parked H1, H3, M4 and L1.
+-
+-## 2026-12-02 — Design grill L-S4b1a: RV desk store, FIGI-first matching and admin actions (`bce0b0d23`)
+-
+-`design/base` `897fecb5b` → `bce0b0d23`. S4 (16): keys `8440ec8d` (K5a1, K5a2) and `b051db5d` (FIGI) in their own commits,
+-then T3b (FIGI-first issuer matching, O-14), T5a1 (RvDesk: store v2, migration, Snapshot v2, linked file refused after the
+-open) and T5a2 (admin actions, OpenFIGI check thread, attempt sequence; round 3 by `mx-autonomous` + fresh `mx-feature`:
+-claim closure, run fence, name encoding, table shape). No key file edited after its key commit; S4's own tests changed with
+-review (round 1's stale/kept readings, FIGI rows re-asserted). The 11 touched files equal `design/s4-market-data` blob for
+-blob. T8 (8 commits) and the K6 keys stay out. Landing fix T19 (`bce0b0d23`, test-only): the lone-surrogate path test skips
+-where the filesystem refuses the name (APFS, Errno 92 at setup); any other `OSError` re-raises. Gates: 21 affected Python
+-files 559 passed + T19's skip (`test_rv_desk.py` 108 + 1 skipped); quality gate `--base 897fecb5b` 0; `--checks security`
+-0; `lint-imports` 5 kept; gitleaks 0. No `web/` change. Reviews: `mx-adversary` and `mx-invariants` on round 3, no High or
+-Medium (1,000-case fuzz: no unmatched-list change between reads, no FIGI stored for two issuers).
+-
+-- S4-T3b: agent=mx-feature fix-rounds=1 gates-first-pass=unrecorded. model=sonnet effort=medium cost=subscription.
+-- S4-T5a1: agent=mx-feature fix-rounds=2 gates-first-pass=unrecorded. model=sonnet effort=medium cost=subscription.
+-- S4-T5a2: agent=mx-feature fix-rounds=3 gates-first-pass=n (round 3 mx-autonomous then a fresh mx-feature, within the coordinator's approval; round 1's security gate flagged B608). model=sonnet effort=medium cost=subscription.
+-- T19: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+-- Renamed L-S4b1a (coordinator correction C-L4b1-split): the plan's L-S4b1 also held T6 and T5b; they land next as L-S4b1b (D-7).
+-- CI: `checks.yml` run 46880585732 on `33d04e6cb`: success.
+-- Not verified: the lone-surrogate refusal on this Mac (Linux CI covers it); browser and Impeccable (RvDesk is not on a route until T5b); multi-machine clock skew; the live OpenFIGI API. "unrecorded": S4 did not log the first-pass result before its container restarted.
+-
+-## 2026-12-02 — Design grill T17: check-render measures rotated SVG text at its real size (`0a147206b`)
+-
+-`design/base` `1026f3ce4` → `0a147206b` (coordinator landing fix, C-S3-15). S3 found `check-render.cjs` scaling SVG text by
+-`getScreenCTM().a`, which is 0 at 90°, so CP-3's rotated scatter y-axis title (13 px in Chrome) failed as "text at 0.0px" at
+-every width and theme. Test first (`4183605bf`, failing at `1026f3ce4` with `text at 0.0px` for both cases): rotated 13 px text
+-passes, rotated 10 px text fails as `text at 10.0px`. Fix (`df62bce36`): scale by `Math.hypot(a, b)`; prettier on the tests
+-(`0a147206b`). Gates: `npm --prefix web run test:scripts` 0 (102 pass); gitleaks 0. Tooling only; no web or Python change.
+-
+-- T17: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. model=sonnet effort=low/unverified cost=subscription.
+-- CI: `checks.yml` run 46877785918 on `897fecb5b`: success.
+-- Not verified: skew or non-uniform SVG transforms; a rendered scatter page (S3's render check covers it at L-S3b).
+diff --git a/react_frontend/coverage_engine/authz.py b/react_frontend/coverage_engine/authz.py
+index 26cfe1bd6..e59b10071 100644
+--- a/react_frontend/coverage_engine/authz.py
++++ b/react_frontend/coverage_engine/authz.py
+@@ -8,9 +8,9 @@ from collections.abc import Callable, Mapping
+ from dataclasses import dataclass
+ from typing import Any, Literal
+ 
+-from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE, ViewState
++from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE, ShareVerdict, ViewState
+ from deploy_workflow.accounts.store import PROFILE_TYPES, Account, StoreError
+-from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
++from deploy_workflow.accounts.watchlists import Forbidden, Missing, WatchlistStore
+ 
+ _LOG = logging.getLogger(__name__)
+ # What a failing account, watchlist or run lookup raises: the account store's refusal, sqlite and
+@@ -56,6 +56,14 @@ def _check_principal(principal: Principal) -> None:
+         raise AuthzDenied(403, "Invalid account role.")
+ 
+ 
++def _principal_refused(principal: Principal) -> bool:
++    try:
++        _check_principal(principal)
++    except AuthzDenied:
++        return True
++    return False
++
++
+ def _require_portfolio_key(key: object, message: str) -> None:
+     if not isinstance(key, str) or not key:
+         raise AuthzDenied(403, message)
+@@ -203,11 +211,12 @@ def non_private_selectors(scope: Mapping[str, Any], reference: Mapping[str, Any]
+ 
+ class ScreenAccessPolicy:
+     """`accounts.screens.ScreenAccess` for saved screens, judged under the screen owner's
+-    principal (spec 4.2): a view is shareable only when `authorize_share_view` passes, and a
+-    background alert runs only while `authorize_background_alert` does. An owner that cannot be
+-    found is neither. A view whose selectors are non-private stays shareable while its owner's
+-    account exists, whatever its state (disabled, say; owner ruling, 2026-12-06); its background
+-    alert still pauses."""
++    principal (spec 4.2): a screen may be marked shared only when the owner's account is sound
++    and `authorize_share_view` passes ("account" and "policy" refusals, "unknown" for a failed
++    lookup), and a background alert runs only while `authorize_background_alert` does. An owner
++    that cannot be found is neither. A view whose selectors are non-private stays shareable
++    while its owner's account exists, whatever its state (disabled, say; owner ruling,
++    2026-12-06); its background alert still pauses."""
+ 
+     def __init__(
+         self,
+@@ -227,27 +236,36 @@ class ScreenAccessPolicy:
+     ) -> ViewState:
+         """May another account still see the screen? Non-private selectors skip the owner's
+         account-state check, not the owner's existence. "unknown" is a failed lookup."""
+-        return self._judge(owner, scope, reference, viewing=True)
++        verdict = self._verdict(owner, scope, reference, viewing=True)
++        if verdict == "shareable" or verdict == "unknown":
++            return verdict
++        return "denied"
+ 
+-    def may_share(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+-        """May the owner mark the screen shared? The full check: a disabled account, or one with
+-        an invalid role, cannot share, whatever the selectors. A failed lookup refuses."""
+-        return self._judge(owner, scope, reference, viewing=False) == "shareable"
+-
+-    def _judge(
++    def may_share(
++        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> ShareVerdict:
++        """May the owner mark the screen shared? The full check: "account" when the owner is
++        missing, disabled or has an invalid role, whatever the selectors; "policy" when a selector
++        is private, a scope or reference is malformed, or a watchlist or run is missing or
++        unreadable; "unknown" when a lookup failed."""
++        return self._verdict(owner, scope, reference, viewing=False)
++
++    def _verdict(
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any], *, viewing: bool
+-    ) -> ViewState:
++    ) -> ShareVerdict:
+         try:
+             account = self._lookup(owner)
+             if account is None:
+-                return "denied"
++                return "account"
+             if viewing and non_private_selectors(scope, reference):
+                 return "shareable"
+-            self._authorizer.authorize_share_view(
+-                Principal(account, self._mode(owner)), scope=scope, rec_ref=reference
+-            )
+-        except (AuthzDenied, SharePolicyError):
+-            return "denied"
++            principal = Principal(account, self._mode(owner))
++            if not viewing and _principal_refused(principal):
++                return "account"
++            self._authorizer.authorize_share_view(principal, scope=scope, rec_ref=reference)
++        except (Forbidden, AuthzDenied, SharePolicyError) as error:
++            # The owner's account refused (watchlists.Forbidden) is a verdict, not a fault.
++            return "account" if isinstance(error, Forbidden) else "policy"
+         except _LOOKUP_ERRORS as error:
+             _LOG.warning("screen share check failed closed for owner %s: %r", owner, error)
+             return "unknown"
+@@ -260,13 +278,21 @@ class ScreenAccessPolicy:
+ 
+     def alert_pass(self) -> Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]:
+         """`alert_allowed` for one evaluator pass: each owner's account is read once, however
+-        many screens the owner has. A failing lookup pauses the alert."""
++        many screens the owner has. A failing owner lookup pauses every alert of that owner for
++        the pass, logged once; a failing watchlist or run read pauses only its own screen."""
+         accounts: dict[int, Account | None] = {}
++        failed: set[int] = set()
+ 
+         def allowed(owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
++            if owner in failed:
++                return False
+             try:
+                 if owner not in accounts:
+-                    accounts[owner] = self._lookup(owner)
++                    try:
++                        accounts[owner] = self._lookup(owner)
++                    except _LOOKUP_ERRORS:
++                        failed.add(owner)
++                        raise
+                 account = accounts[owner]
+                 if account is None:
+                     return False
+diff --git a/react_frontend/screens.py b/react_frontend/screens.py
+index 27c94a0d0..6f11cff36 100644
+--- a/react_frontend/screens.py
++++ b/react_frontend/screens.py
+@@ -29,6 +29,7 @@ from urllib.parse import SplitResult
+ 
+ from deploy_workflow import http_base
+ from deploy_workflow.accounts import screens as store_mod
++from deploy_workflow.accounts import screens_v2
+ from deploy_workflow.accounts import store as account_store
+ from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
+ from deploy_workflow.signal import issuer_view, issuers
+@@ -1089,9 +1090,12 @@ def _signed_in(account: account_store.Account | None) -> account_store.Account:
+     return account
+ 
+ 
+-def _guard(call: Callable[[], Any]) -> Any:
++def _guard(call: Callable[[], Any], context: str) -> Any:
+     try:
+         return call()
++    except store_mod.AccessUnavailable:
++        _LOGGER.warning("screen access check unavailable: %s", context)
++        raise http_base.refuse(503, "Screen access could not be checked; try again.") from None
+     except store_mod.ScreenError as error:
+         raise http_base.refuse(400, str(error)) from None
+     except store_mod.Forbidden as error:
+@@ -1122,15 +1126,106 @@ def level_fields() -> frozenset[str]:
+ 
+ def _check_levels(body: Any) -> None:
+     """400 for a level on an id that is not a numeric typed field; other faults are the store's."""
+-    levels = _guard(lambda: store_mod.validate(body))["notify"]["levels"]
++    levels = _guard(lambda: store_mod.validate(body), "validate screen")["notify"]["levels"]
+     allowed = level_fields()
+     for level in levels:
+         if level["field"] not in allowed:
+             raise http_base.refuse(400, "a level takes a numeric Coverage data field id")
+ 
+ 
++def _spec_error(status: int, code: str, message: str) -> http_base.Reply:
++    """The Coverage workbench error envelope (spec 2026-12-05-coverage-workbench.md)."""
++    return http_base.Reply(status, {"error": code, "message": message})
++
++
++def _spec_guard(call: Callable[[], Any], context: str) -> Any:
++    """`_guard` for the v2 PUT: the same faults, as the spec envelope. A schema-2 call cannot raise
++    V2SchemaRequired, so it has no branch here."""
++    try:
++        return call()
++    except store_mod.AccessUnavailable:
++        _LOGGER.warning("screen access check unavailable: %s", context)
++        raise _spec_error(
++            503, "access_unavailable", "Screen access could not be checked; try again."
++        ) from None
++    except store_mod.ScreenError as error:
++        raise _spec_error(400, "invalid_screen", str(error)) from None
++    except store_mod.Forbidden as error:
++        raise _spec_error(403, "forbidden", str(error)) from None
++    except store_mod.Missing as error:
++        raise _spec_error(404, "not_found", str(error)) from None
++    except store_mod.RevisionConflict as error:
++        reply = _spec_error(409, "revision_conflict", str(error))
++        if error.current is not None:
++            reply.body["currentRevision"] = error.current
++        raise reply from None
++
++
++def _check_v2_levels(body: Mapping[str, Any]) -> None:
++    """The v1 level rule on a v2 body: each string `notify.levels[].field`, read back to its
++    legacy id, must be a numeric Coverage data field. Other shapes are the store's to refuse."""
++    notify = body.get("notify")
++    levels = notify.get("levels") if isinstance(notify, Mapping) else None
++    if not isinstance(levels, list):
++        return
++    allowed = level_fields()
++    for level in levels:
++        field = level.get("field") if isinstance(level, Mapping) else None
++        if isinstance(field, str) and screens_v2.legacy_field(field) not in allowed:
++            raise _spec_error(
++                400, "invalid_screen", "a level takes a numeric Coverage data field id"
++            )
++
++
++def _put_v2(
++    handler: http_base.Handler,
++    store: store_mod.Store,
++    account: account_store.Account,
++    screen_id: str,
++) -> http_base.Reply:
++    """A v2 write. `revision` leaves the body and is the store's `expected_revision` as sent (a
++    missing or non-int one is the store's 409). Notify levels face the v1 field rule; every
++    refusal is the spec envelope."""
++    body = handler.json_body(_MAX_BODY)
++    if not isinstance(body, dict):
++        raise _spec_error(400, "invalid_screen", "Send a JSON object.")
++    _spec_guard(lambda: _check_v2_levels(body), "check levels")
++    record = {key: value for key, value in body.items() if key != "revision"}
++    done = _spec_guard(
++        lambda: store.update(
++            account.id,
++            admin=account.profile_type == "admin",
++            screen_id=screen_id,
++            record=record,
++            now=_now(),
++            schema=2,
++            expected_revision=body.get("revision"),
++        ),
++        f"PUT screens/{screen_id} (schema 2)",
++    )
++    return http_base.Reply(200, done)
++
++
++def _schema_2(handler: http_base.Handler, url: SplitResult) -> bool:
++    """True for a v2 PUT on one screen: query exactly `schema=2` or header `X-Coverage-Schema: 2`
++    (both, if present, agree). Any other query or header value, or a repeated header, is a 400;
++    only that PUT may carry either."""
++    if handler.command != "PUT" or not url.path.startswith(PREFIX + "/"):
++        if url.query or url.fragment:
++            raise http_base.refuse(400, "Invalid request.")
++        return False
++    headers = handler.headers.get_all("X-Coverage-Schema") or []
++    if url.fragment or url.query not in ("", "schema=2") or headers not in ([], ["2"]):
++        raise http_base.refuse(400, "Invalid request.")
++    return bool(url.query) or bool(headers)
++
++
+ def _screens_reply(
+-    handler: http_base.Handler, path: str, store: store_mod.Store, account: account_store.Account
++    handler: http_base.Handler,
++    path: str,
++    store: store_mod.Store,
++    account: account_store.Account,
++    v2: bool = False,
+ ) -> http_base.Reply:
+     admin = account.profile_type == "admin"
+     if path == PREFIX:
+@@ -1143,23 +1238,29 @@ def _screens_reply(
+         if handler.command == "POST":
+             body = handler.json_body(_MAX_BODY)
+             _check_levels(body)
+-            made = _guard(lambda: store.create(account.id, admin=admin, record=body, now=_now()))
++            made = _guard(
++                lambda: store.create(account.id, admin=admin, record=body, now=_now()),
++                "POST screens",
++            )
+             return http_base.Reply(200, made)
+         raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
+     screen_id = path[len(PREFIX) + 1 :]
+     if not screen_id.isalnum() or len(screen_id) > 64:
+         raise http_base.refuse(404, "no such screen")
++    if handler.command == "PUT" and v2:
++        return _put_v2(handler, store, account, screen_id)
+     if handler.command == "PUT":
+         body = handler.json_body(_MAX_BODY)
+         _check_levels(body)
+         done = _guard(
+             lambda: store.update(
+                 account.id, admin=admin, screen_id=screen_id, record=body, now=_now()
+-            )
++            ),
++            f"PUT screens/{screen_id}",
+         )
+         return http_base.Reply(200, done)
+     if handler.command == "DELETE":
+-        _guard(lambda: store.delete(account.id, screen_id))
++        _guard(lambda: store.delete(account.id, screen_id), f"DELETE screens/{screen_id}")
+         return http_base.Reply(200, {"deleted": screen_id})
+     raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "PUT, DELETE"})
+ 
+@@ -1192,8 +1293,7 @@ def reply(
+     if store is None:
+         raise http_base.refuse(404, "Saved screens are unavailable here.")
+     person = _signed_in(account)
+-    if url.query or url.fragment:
+-        raise http_base.refuse(400, "Invalid request.")
++    v2 = _schema_2(handler, url)
+     if path == NOTIFICATIONS:
+         if handler.command != "GET":
+             raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET"})
+@@ -1206,7 +1306,7 @@ def reply(
+             raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "POST"})
+         changed = store.mark_read(person.id, _read_ids(handler.json_body(_MAX_BODY)))
+         return http_base.Reply(200, {"marked": changed})
+-    return _screens_reply(handler, path, store, person)
++    return _screens_reply(handler, path, store, person, v2)
+ 
+ 
+ # ---------------------------------------------------------------- Signal links (admin)
+diff --git a/src/deploy_workflow/accounts/screens.py b/src/deploy_workflow/accounts/screens.py
+index a13f2a5e8..4edac2b52 100644
+--- a/src/deploy_workflow/accounts/screens.py
++++ b/src/deploy_workflow/accounts/screens.py
+@@ -61,8 +61,17 @@ class Forbidden(PermissionError):
+     """The account may see the screen but not do this to it (403)."""
+ 
+ 
++class AccessUnavailable(RuntimeError):
++    """The access check could not be completed (503)."""
++
++
+ class RevisionConflict(ValueError):
+-    """The supplied revision does not match the stored screen (409)."""
++    """The supplied revision does not match the stored screen (409). `current` is the screen's
++    stored revision, for the v2 reply to carry."""
++
++    def __init__(self, message: str, *, current: int | None = None) -> None:
++        super().__init__(message)
++        self.current = current
+ 
+ 
+ class V2SchemaRequired(ValueError):
+@@ -70,6 +79,7 @@ class V2SchemaRequired(ValueError):
+ 
+ 
+ ViewState = Literal["shareable", "denied", "unknown"]
++ShareVerdict = Literal["shareable", "policy", "account", "unknown"]
+ 
+ 
+ class ScreenAccess(Protocol):
+@@ -77,7 +87,10 @@ class ScreenAccess(Protocol):
+     screen's owner: `view_state` is "denied" when either is private or no longer the owner's and
+     "unknown" when the check itself failed (a lookup error: fail closed, yet not a verdict);
+     `alert_allowed` is False when the owner can no longer read either. `may_share` is the full
+-    check on the acting owner, run when a screen is marked shared."""
++    check on the acting owner, run when a screen is marked shared: "shareable"; "policy" when a
++    selector is private, a scope or reference is malformed, or a watchlist or run is missing or
++    unreadable; "account" when the owner is missing,
++    disabled or has an invalid role; "unknown" when the check itself failed."""
+ 
+     def view_state(
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+@@ -85,7 +98,7 @@ class ScreenAccess(Protocol):
+ 
+     def may_share(
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+-    ) -> bool: ...
++    ) -> ShareVerdict: ...
+ 
+     def alert_allowed(
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+@@ -476,12 +489,12 @@ class Store:
+     def _may_see(self, row: sqlite3.Row, account: int) -> bool:
+         """The owner sees their screen; another account sees a shared one only while its scope
+         and reference are still shareable (a watchlist unshared since, say)."""
+-        if row["owner"] == account or self._access is None:
+-            return True
+-        return self._view_state(row) == "shareable"
++        return self._seen_state(row, account) == "shareable"
+ 
+-    def _view_state(self, row: sqlite3.Row) -> ViewState:
+-        if self._access is None:
++    def _seen_state(self, row: sqlite3.Row, account: int) -> ViewState:
++        """One judgement of whether `account` may see the row: always "shareable" for the owner
++        or with no policy."""
++        if row["owner"] == account or self._access is None:
+             return "shareable"
+         return self._access.view_state(row["owner"], *_selectors(json.loads(row["record"])))
+ 
+@@ -493,8 +506,16 @@ class Store:
+     def _check_share(self, owner: int, clean: Mapping[str, Any]) -> None:
+         if self._access is None or not clean["shared"]:
+             return
+-        if not self._access.may_share(owner, *_selectors(clean)):
++        verdict = self._access.may_share(owner, *_selectors(clean))
++        if verdict == "shareable":
++            return
++        if verdict == "policy":
+             raise ScreenError(SHARE_POLICY_MESSAGE)
++        if verdict == "account":
++            raise Forbidden("This account cannot share screens.")
++        if verdict != "unknown":
++            _LOG.error("screen access policy returned an unknown share verdict: %r", verdict)
++        raise AccessUnavailable("The access check could not be completed (503).")
+ 
+     def get(self, account: int, screen_id: str, *, schema: int = 1) -> dict[str, Any]:
+         _check_schema(schema)
+@@ -562,16 +583,17 @@ class Store:
+         _check_schema(schema)
+         with self._db() as db:
+             row = self._visible(db, account, screen_id)
+-        if not self._may_see(row, account):
++        state = self._seen_state(row, account)
++        if state != "shareable":
+             # Only a definite denial opens the hidden path; a failed check is not a verdict.
+-            if not (admin and row["desk_default"]) or self._view_state(row) != "denied":
++            if not (admin and row["desk_default"]) or state != "denied":
+                 raise Missing("no such screen")
+             return self._clear_hidden_desk(account, row, record, schema, expected)
+         owns_screen = row["owner"] == account
+         if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
+             raise Forbidden("only the owner may change a shared screen")
+         if schema == 2 and (type(expected) is not int or expected != row["revision"]):
+-            raise RevisionConflict("screen revision changed")
++            raise RevisionConflict("screen revision changed", current=row["revision"])
+         stored = _public(row, schema=schema)
+         clean = _validate(record, schema)
+         if owns_screen:
+@@ -598,23 +620,28 @@ class Store:
+         """The screen is still the revision and owner whose access was judged."""
+         current = Store._visible(db, account, judged["id"])
+         if current["revision"] != judged["revision"] or current["owner"] != judged["owner"]:
+-            raise RevisionConflict("screen changed while it was being checked")
++            raise RevisionConflict(
++                "screen changed while it was being checked", current=current["revision"]
++            )
+ 
+     def _clear_hidden_desk(
+         self, account: int, row: sqlite3.Row, record: object, schema: int, expected: int | None
+     ) -> dict[str, Any]:
+         """An Admin may un-default a desk default that is no longer shareable (its watchlist was
+-        unshared, say), though the screen is hidden from them. Only ``deskDefault: false`` is
+-        taken and only the id, the flag and the revision come back: nothing of the screen's
+-        selectors or content. Anything else is answered as an absent screen (404), so the reply
+-        does not tell this Admin the id exists. A schema-1 request is refused (409) when v1 cannot
+-        express the screen, as on the visible path; that check comes after the body check, so
+-        it too is shown only for the one request this path serves."""
+-        if not isinstance(record, dict) or record.get("deskDefault") is not False:
++        unshared, say), though the screen is hidden from them. Only a body that is exactly
++        ``{"deskDefault": false}`` is taken (no other key) and only the id, the flag and the
++        revision come back: nothing of the screen's selectors or content. Anything else is
++        answered as an absent screen (404), so the reply does not tell this Admin the id exists.
++        A schema-1 request is refused (409) when v1 cannot express the screen, as on the visible
++        path; that check comes after the body check, so it too is shown only for the one request
++        this path serves."""
++        if not isinstance(record, dict) or list(record) != ["deskDefault"]:
++            raise Missing("no such screen")
++        if record["deskDefault"] is not False:
+             raise Missing("no such screen")
+         _public(row, schema=schema)  # raises V2SchemaRequired for schema 1 on a v2-only screen
+         if schema == 2 and (type(expected) is not int or expected != row["revision"]):
+-            raise RevisionConflict("screen revision changed")
++            raise RevisionConflict("screen revision changed", current=row["revision"])
+         with self._write() as db:
+             self._unchanged(db, account, row)
+             self._set_desk(db, row["id"], 0)
+@@ -648,11 +675,21 @@ class Store:
+             raise Forbidden("only the owner may change a shared screen")
+ 
+     def delete(self, account: int, screen_id: str) -> None:
+-        with self._write() as db:
++        """The owner deletes. Another account is told 403 only when the screen is visible to it;
++        otherwise 404, so the id's existence stays hidden. The policy is consulted outside the
++        write transaction."""
++        with self._db() as db:
+             row = self._visible(db, account, screen_id)
+-            if row["owner"] != account:
+-                raise Forbidden("only the owner may delete a screen")
+-            db.execute("DELETE FROM screens WHERE id = ?", (screen_id,))
++        if row["owner"] != account:
++            if self._seen_state(row, account) != "shareable":
++                raise Missing("no such screen")
++            raise Forbidden("only the owner may delete a screen")
++        with self._write() as db:
++            deleted = db.execute(
++                "DELETE FROM screens WHERE id = ? AND owner = ?", (screen_id, account)
++            )
++            if deleted.rowcount == 0:
++                raise Missing("no such screen")
+ 
+     # -- evaluation
+ 
+@@ -847,12 +884,14 @@ def _desk(clean: dict[str, Any], *, admin: bool, stored: bool) -> None:
+ 
+ __all__ = [
+     "SHARE_POLICY_MESSAGE",
++    "AccessUnavailable",
+     "Forbidden",
+     "MarketMarks",
+     "Missing",
+     "RevisionConflict",
+     "ScreenAccess",
+     "ScreenError",
++    "ShareVerdict",
+     "Store",
+     "V2SchemaRequired",
+     "ViewState",
+diff --git a/src/deploy_workflow/accounts/screens_v2.py b/src/deploy_workflow/accounts/screens_v2.py
+index 4966e628e..7e8f5ec8a 100644
+--- a/src/deploy_workflow/accounts/screens_v2.py
++++ b/src/deploy_workflow/accounts/screens_v2.py
+@@ -69,6 +69,9 @@ def _legacy_field(field: str, *, column: bool = False) -> str:
+     return (_LEGACY_COLUMNS if column else _LEGACY_FIELDS).get(field, field)
+ 
+ 
++legacy_field = _legacy_field  # public: the v2 PUT route reads a level's field back to its v1 id
++
++
+ def _levels(notify: Mapping[str, Any], translate: Callable[[str], str]) -> dict[str, Any]:
+     levels = [{**level, "field": translate(level["field"])} for level in notify["levels"]]
+     return {**notify, "levels": levels}
+diff --git a/tests/test_screens_review460.py b/tests/test_screens_review460.py
+index 574ab3e82..a685bef80 100644
+--- a/tests/test_screens_review460.py
++++ b/tests/test_screens_review460.py
+@@ -184,13 +184,15 @@ class _Probe:
+     def view_state(
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+     ) -> screens.ViewState:
+-        return "shareable" if self.may_share(owner, scope, reference) else "denied"
++        return "shareable" if self.may_share(owner, scope, reference) == "shareable" else "denied"
+ 
+-    def may_share(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
++    def may_share(
++        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> screens.ShareVerdict:
+         self.locked.append(self._held())
+         if self.during is not None:
+             self.during()
+-        return True
++        return "shareable"
+ 
+     def alert_allowed(
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+@@ -249,9 +251,9 @@ def test_a_disabled_or_invalid_account_cannot_mark_a_screen_shared(
+     store = screens.Store(tmp_path, _policy(lists, accounts))
+     private = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
+     accounts[1] = dataclasses.replace(OWNER, **bad)
+-    with pytest.raises(screens.ScreenError, match=screens.SHARE_POLICY_MESSAGE):
++    with pytest.raises(screens.Forbidden):
+         store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
+-    with pytest.raises(screens.ScreenError, match=screens.SHARE_POLICY_MESSAGE):
++    with pytest.raises(screens.Forbidden):
+         store.update(
+             1, admin=False, screen_id=private["id"], record=private | {"shared": True},
+             now=NOW, schema=2, expected_revision=1,
+diff --git a/tests/test_screens_review478_answer_key.py b/tests/test_screens_review478_answer_key.py
+new file mode 100644
+index 000000000..c5a26ad07
+--- /dev/null
++++ b/tests/test_screens_review478_answer_key.py
+@@ -0,0 +1,396 @@
++"""Answer key for the PR 478 Lows 1-5 (screen-sharing authorization). Coordinator-owned: the
++implementer does not edit it. Expected values come from the brief
++(.superpowers/sdd/478-lows/brief.md), not from the production logic."""
++
++from __future__ import annotations
++
++import dataclasses
++import logging
++import sqlite3
++from collections.abc import Mapping
++from datetime import UTC, datetime
++from pathlib import Path
++from types import SimpleNamespace
++from typing import Any
++from urllib.parse import urlsplit
++
++import pytest
++
++from deploy_workflow import http_base
++from deploy_workflow.accounts import screens, screens_v2, watchlists
++from deploy_workflow.accounts.store import Account
++from react_frontend import screens as http_screens
++from react_frontend.coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
++
++NOW = datetime(2026, 12, 6, tzinfo=UTC)
++LEGACY: dict[str, Any] = {"name": "Saved", "view": "grid", "columns": []}
++OWNER = Account(1, "desk", "one", "Ann", "ann@example.com", "Ann", None, "analyst", NOW, False)
++OTHER = Account(2, "desk", "two", "Bo", "bo@example.com", "Bo", None, "analyst", NOW, False)
++STANDING = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
++DESK = {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}
++
++
++def _v2(**changes: Any) -> dict[str, Any]:
++    return screens_v2.migrate_v1_to_v2(screens.validate(LEGACY)) | changes
++
++
++@pytest.fixture
++def lists(tmp_path: Path) -> watchlists.WatchlistStore:
++    folder = tmp_path / "accounts"
++    folder.mkdir(mode=0o700)
++    return watchlists.WatchlistStore(folder)
++
++
++class _World:
++    """Accounts by id, with a lookup that can be made to fail, once or always."""
++
++    def __init__(self) -> None:
++        self.accounts: dict[int, Account] = {1: OWNER, 2: OTHER}
++        self.error: Exception | None = None
++        self.once = False
++        self.calls: list[int] = []
++
++    def lookup(self, owner: int) -> Account | None:
++        self.calls.append(owner)
++        if self.error is not None:
++            error = self.error
++            if self.once:
++                self.error = None
++            raise error
++        return self.accounts.get(owner)
++
++
++class _CountingPolicy(ScreenAccessPolicy):
++    views = 0
++
++    def view_state(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> Any:
++        self.views += 1
++        return super().view_state(owner, scope, reference)
++
++
++def _store(
++    tmp_path: Path, lists: watchlists.WatchlistStore, world: _World
++) -> tuple[screens.Store, _CountingPolicy]:
++    policy = _CountingPolicy(CoverageAuthorizer(lists, None), world.lookup)
++    return screens.Store(tmp_path, policy), policy
++
++
++def _hidden_desk(
++    tmp_path: Path, lists: watchlists.WatchlistStore, world: _World
++) -> tuple[screens.Store, _CountingPolicy, dict[str, Any]]:
++    """A desk default whose watchlist was then unshared: hidden from the Admin (account 9)."""
++    store, policy = _store(tmp_path, lists, world)
++    desk = lists.create(OWNER, DESK, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
++    seen = store.get(9, made["id"], schema=2)
++    store.update(
++        9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
++        now=NOW, schema=2, expected_revision=1,
++    )  # fmt: skip
++    lists.update(
++        OWNER, desk["id"], DESK | {"shared": False},
++        expected_revision=desk["revision"], now=NOW,
++    )  # fmt: skip
++    return store, policy, made
++
++
++# ---------------------------------------------------------------- 1. share verdicts
++
++
++@pytest.mark.parametrize("error", [sqlite3.OperationalError("locked"), OSError("disk")])
++def test_sharing_with_a_failing_lookup_is_unavailable_not_a_policy_refusal(
++    tmp_path: Path, lists: watchlists.WatchlistStore, error: Exception
++) -> None:
++    world = _World()
++    store, _ = _store(tmp_path, lists, world)
++    private = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
++    world.error = error
++    with pytest.raises(screens.AccessUnavailable):
++        store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++    with pytest.raises(screens.AccessUnavailable):
++        store.update(
++            1, admin=False, screen_id=private["id"], record=private | {"shared": True},
++            now=NOW, schema=2, expected_revision=1,
++        )  # fmt: skip
++
++
++def test_a_private_watchlist_scope_cannot_be_shared(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store, _ = _store(tmp_path, lists, _World())
++    desk = lists.create(OWNER, DESK | {"shared": False}, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    with pytest.raises(screens.ScreenError, match=screens.SHARE_POLICY_MESSAGE):
++        store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
++
++
++@pytest.mark.parametrize("bad", [{"disabled": True}, {"profile_type": "intruder"}])
++def test_a_disabled_or_invalid_role_owner_cannot_share_and_is_forbidden(
++    tmp_path: Path, lists: watchlists.WatchlistStore, bad: dict[str, Any]
++) -> None:
++    world = _World()
++    store, _ = _store(tmp_path, lists, world)
++    private = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
++    world.accounts[1] = dataclasses.replace(OWNER, **bad)
++    with pytest.raises(screens.Forbidden):
++        store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++    with pytest.raises(screens.Forbidden):
++        store.update(
++            1, admin=False, screen_id=private["id"], record=private | {"shared": True},
++            now=NOW, schema=2, expected_revision=1,
++        )  # fmt: skip
++
++
++def test_may_share_returns_the_four_verdicts(lists: watchlists.WatchlistStore) -> None:
++    world = _World()
++    policy = ScreenAccessPolicy(CoverageAuthorizer(lists, None), world.lookup)
++    none: dict[str, Any] = {"kind": "none"}
++    assert policy.may_share(1, STANDING, none) == "shareable"
++    private = lists.create(OWNER, DESK | {"shared": False}, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": private["id"]}
++    assert policy.may_share(1, scope, none) == "policy"
++    world.accounts[1] = dataclasses.replace(OWNER, disabled=True)
++    assert policy.may_share(1, STANDING, none) == "account"
++    assert policy.may_share(9, STANDING, none) == "account"  # no such owner
++    world.error = sqlite3.OperationalError("locked")
++    assert policy.may_share(1, STANDING, none) == "unknown"
++
++
++def test_a_watchlists_forbidden_is_a_verdict_not_a_fault(
++    tmp_path: Path, lists: watchlists.WatchlistStore, caplog: pytest.LogCaptureFixture
++) -> None:
++    world = _World()
++    store, _ = _store(tmp_path, lists, world)
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++    world.error = watchlists.Forbidden("Account is disabled.")
++    with caplog.at_level(logging.WARNING):
++        with pytest.raises(screens.Forbidden):  # not AccessUnavailable (503)
++            store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++        with pytest.raises(screens.Missing):  # a viewer is simply refused
++            store.get(2, made["id"], schema=2)
++
++
++def test_a_disabled_owners_non_private_screens_stay_visible_to_others(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    world = _World()
++    store, _ = _store(tmp_path, lists, world)
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++    world.accounts[1] = dataclasses.replace(OWNER, disabled=True)
++    assert store.get(2, made["id"], schema=2)["id"] == made["id"]
++    assert made["id"] in {s["id"] for s in store.listing_v2(2)}
++
++
++class _LegacyTrue:
++    def view_state(self, owner: int, scope: Any, reference: Any) -> str:
++        return "shareable"
++
++    def may_share(self, owner: int, scope: Any, reference: Any) -> Any:
++        return True
++
++    def alert_allowed(self, owner: int, scope: Any, reference: Any) -> bool:
++        return True
++
++
++def test_a_may_share_that_returns_true_is_refused_and_logged(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    store = screens.Store(tmp_path, _LegacyTrue())  # type: ignore[arg-type]
++    with caplog.at_level(logging.ERROR), pytest.raises(screens.AccessUnavailable):
++        store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++    assert any(r.levelno >= logging.ERROR for r in caplog.records)
++    assert store.listing_v2(1) == []
++
++
++class _Handler(SimpleNamespace):
++    def json_body(self, _limit: int) -> Any:
++        return self.body
++
++
++def test_a_post_with_a_failing_lookup_answers_503_and_logs(
++    tmp_path: Path, lists: watchlists.WatchlistStore, caplog: pytest.LogCaptureFixture
++) -> None:
++    world = _World()
++    world.error = sqlite3.OperationalError("locked")
++    store, _ = _store(tmp_path, lists, world)
++    handler = _Handler(command="POST", body=LEGACY | {"shared": True})
++    with (
++        caplog.at_level(logging.WARNING, logger="react_frontend.screens"),
++        pytest.raises(http_base.Reply) as caught,
++    ):
++        http_screens.reply(handler, urlsplit(http_screens.PREFIX), store, OWNER)
++    assert caught.value.status == 503
++    assert any(
++        r.name == "react_frontend.screens" and r.levelno == logging.WARNING for r in caplog.records
++    )
++
++
++# ---------------------------------------------------------------- 2. hidden clear
++
++
++@pytest.mark.parametrize("extra", [{"name": "x"}, {"shared": True}])
++def test_a_hidden_clear_with_any_extra_key_is_missing_and_changes_nothing(
++    tmp_path: Path, lists: watchlists.WatchlistStore, extra: dict[str, Any]
++) -> None:
++    store, _, made = _hidden_desk(tmp_path, lists, _World())
++    before = store.get(1, made["id"], schema=2)
++    with pytest.raises(screens.Missing):
++        store.update(
++            9, admin=True, screen_id=made["id"], record={"deskDefault": False} | extra,
++            now=NOW, schema=2, expected_revision=before["revision"],
++        )  # fmt: skip
++    after = store.get(1, made["id"], schema=2)
++    assert after["deskDefault"] is True
++    assert after["revision"] == before["revision"]
++
++
++def test_exactly_desk_default_false_clears_a_hidden_desk_default(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store, _, made = _hidden_desk(tmp_path, lists, _World())
++    before = store.get(1, made["id"], schema=2)
++    store.update(
++        9, admin=True, screen_id=made["id"], record={"deskDefault": False},
++        now=NOW, schema=2, expected_revision=before["revision"],
++    )  # fmt: skip
++    assert store.get(1, made["id"], schema=2)["deskDefault"] is False
++
++
++# ---------------------------------------------------------------- 3. view judged once
++
++
++def test_update_judges_a_hidden_desk_default_once_and_a_flaky_lookup_clears_nothing(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    world = _World()
++    store, policy, made = _hidden_desk(tmp_path, lists, world)
++    before = store.get(1, made["id"], schema=2)
++    world.error, world.once = sqlite3.OperationalError("locked"), True
++    policy.views = 0
++    with pytest.raises(screens.Missing):
++        store.update(
++            9, admin=True, screen_id=made["id"], record={"deskDefault": False},
++            now=NOW, schema=2, expected_revision=before["revision"],
++        )  # fmt: skip
++    assert policy.views <= 1
++    world.error = None
++    after = store.get(1, made["id"], schema=2)
++    assert after["deskDefault"] is True
++    assert after["revision"] == before["revision"]
++
++
++def test_update_of_a_visible_non_owner_row_consults_the_view_once(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store, policy = _store(tmp_path, lists, _World())
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++    seen = store.get(9, made["id"], schema=2)
++    policy.views = 0
++    store.update(
++        9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
++        now=NOW, schema=2, expected_revision=1,
++    )  # fmt: skip
++    assert policy.views <= 1
++
++
++# ---------------------------------------------------------------- 4. delete oracle
++
++
++def test_a_non_owner_deleting_a_hidden_shared_screen_gets_missing(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store, _, made = _hidden_desk(tmp_path, lists, _World())
++    with pytest.raises(screens.Missing):
++        store.delete(2, made["id"])
++    assert store.get(1, made["id"], schema=2)["id"] == made["id"]
++
++
++def test_a_non_owner_deleting_a_visible_shared_screen_is_forbidden(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store, _ = _store(tmp_path, lists, _World())
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++    with pytest.raises(screens.Forbidden):
++        store.delete(2, made["id"])
++    assert store.get(1, made["id"], schema=2)["id"] == made["id"]
++
++
++def test_deleting_an_absent_screen_is_missing_and_the_owner_deletes(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store, _ = _store(tmp_path, lists, _World())
++    with pytest.raises(screens.Missing):
++        store.delete(2, "0" * 32)
++    made = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
++    store.delete(1, made["id"])
++    with pytest.raises(screens.Missing):
++        store.get(1, made["id"], schema=2)
++
++
++def test_delete_with_a_failing_lookup_is_missing_for_a_non_owner_and_works_for_the_owner(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    world = _World()
++    store, _ = _store(tmp_path, lists, world)
++    shared = store.create(
++        1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2
++    )
++    mine = store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++    world.error = sqlite3.OperationalError("locked")
++    with pytest.raises(screens.Missing):  # not 403, not 503
++        store.delete(2, shared["id"])
++    store.delete(1, mine["id"])  # the owner path never consults the policy
++    world.error = None
++    assert store.get(1, shared["id"], schema=2)["id"] == shared["id"]
++    with pytest.raises(screens.Missing):
++        store.get(1, mine["id"], schema=2)
++
++
++# ---------------------------------------------------------------- 5. alert pass memo
++
++
++def test_a_failed_owner_lookup_is_made_and_logged_once_per_pass(
++    tmp_path: Path, lists: watchlists.WatchlistStore, caplog: pytest.LogCaptureFixture
++) -> None:
++    world = _World()
++    store, _ = _store(tmp_path, lists, world)
++    for _ in range(3):
++        record = _v2(scope=STANDING, notify={"membership": True})
++        store.create(1, admin=False, record=record, now=NOW, schema=2)
++    world.error = sqlite3.OperationalError("locked")
++    world.calls.clear()
++    with caplog.at_level(logging.WARNING):
++        inputs = store.evaluation_inputs()[0]
++    assert inputs == []  # all three paused
++    assert world.calls == [1]
++    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
++
++
++class _FlakyLists(watchlists.WatchlistStore):
++    broken = False
++
++    def get(self, account: Account, watchlist_id: str) -> dict[str, Any]:
++        if self.broken:
++            raise sqlite3.OperationalError("locked")
++        return super().get(account, watchlist_id)
++
++
++def test_a_watchlist_read_failure_pauses_only_its_own_screen(tmp_path: Path) -> None:
++    folder = tmp_path / "accounts"
++    folder.mkdir(mode=0o700)
++    flaky = _FlakyLists(folder)
++    world = _World()
++    store, _ = _store(tmp_path, flaky, world)
++    desk = flaky.create(OWNER, DESK, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    listed = store.create(
++        1, admin=False, record=_v2(scope=scope, notify={"membership": True}), now=NOW, schema=2
++    )
++    standing = store.create(
++        1, admin=False, record=_v2(scope=STANDING, notify={"membership": True}), now=NOW, schema=2
++    )
++    flaky.broken = True
++    ids = {row["screen"]["id"] for row in store.evaluation_inputs()[0]}
++    assert standing["id"] in ids
++    assert listed["id"] not in ids
+diff --git a/tests/test_screens_v2_put_answer_key.py b/tests/test_screens_v2_put_answer_key.py
+new file mode 100644
+index 000000000..bd75e8bd1
+--- /dev/null
++++ b/tests/test_screens_v2_put_answer_key.py
+@@ -0,0 +1,293 @@
++"""Answer key for the v2 PUT /connected/screens/<id> route. Coordinator-owned: the implementer
++does not edit it. Expected values come from the brief
++(.superpowers/sdd/478-lows/brief-item6.md), not from the production logic."""
++
++from __future__ import annotations
++
++import sqlite3
++from collections.abc import Mapping
++from datetime import UTC, datetime
++from functools import partial
++from http.client import HTTPMessage
++from pathlib import Path
++from types import SimpleNamespace
++from typing import Any
++from urllib.parse import urlsplit
++
++import pytest
++
++from deploy_workflow import http_base
++from deploy_workflow.accounts import screens, screens_v2, watchlists
++from deploy_workflow.accounts.store import Account
++from react_frontend import screens as http_screens
++from react_frontend.coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
++
++NOW = datetime(2026, 12, 6, tzinfo=UTC)
++LEGACY: dict[str, Any] = {"name": "Saved", "view": "grid", "columns": []}
++OWNER = Account(1, "desk", "one", "Ann", "ann@example.com", "Ann", None, "analyst", NOW, False)
++OTHER = Account(2, "desk", "two", "Bo", "bo@example.com", "Bo", None, "analyst", NOW, False)
++ADMIN = Account(9, "desk", "nine", "Ad", "ad@example.com", "Ad", None, "admin", NOW, False)
++DESK = {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}
++
++
++def _v2(**changes: Any) -> dict[str, Any]:
++    return screens_v2.migrate_v1_to_v2(screens.validate(LEGACY)) | changes
++
++
++@pytest.fixture
++def lists(tmp_path: Path) -> watchlists.WatchlistStore:
++    folder = tmp_path / "accounts"
++    folder.mkdir(mode=0o700)
++    return watchlists.WatchlistStore(folder)
++
++
++class _World:
++    def __init__(self) -> None:
++        self.accounts: dict[int, Account] = {1: OWNER, 2: OTHER, 9: ADMIN}
++        self.error: Exception | None = None
++
++    def lookup(self, owner: int) -> Account | None:
++        if self.error is not None:
++            raise self.error
++        return self.accounts.get(owner)
++
++
++def _store(tmp_path: Path, lists: watchlists.WatchlistStore, world: _World) -> screens.Store:
++    return screens.Store(
++        tmp_path, ScreenAccessPolicy(CoverageAuthorizer(lists, None), world.lookup)
++    )
++
++
++def _fund(store: screens.Store, lists: watchlists.WatchlistStore, **changes: Any) -> dict[str, Any]:
++    """A v2-only screen owned by account 1, on a watchlist scope."""
++    desk = lists.create(OWNER, DESK, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    return store.create(1, admin=False, record=_v2(scope=scope, **changes), now=NOW, schema=2)
++
++
++def _hidden_desk(store: screens.Store, lists: watchlists.WatchlistStore) -> dict[str, Any]:
++    """A desk default whose watchlist was then unshared: hidden from the Admin (account 9)."""
++    desk = lists.create(OWNER, DESK, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
++    seen = store.get(9, made["id"], schema=2)
++    store.update(
++        9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
++        now=NOW, schema=2, expected_revision=1,
++    )  # fmt: skip
++    lists.update(
++        OWNER, desk["id"], DESK | {"shared": False},
++        expected_revision=desk["revision"], now=NOW,
++    )  # fmt: skip
++    return made
++
++
++def _message(headers: Mapping[str, str] | None) -> HTTPMessage:
++    message = HTTPMessage()
++    for name, value in (headers or {}).items():
++        message[name] = value
++    return message
++
++
++class _Handler(SimpleNamespace):
++    def json_body(self, _limit: int) -> Any:
++        return self.body
++
++
++def _call(  # noqa: PLR0913 - one request: store, caller, method, target, body, headers
++    store: screens.Store,
++    account: Account,
++    command: str,
++    target: str,
++    body: Any = None,
++    headers: Mapping[str, str] | None = None,
++) -> http_base.Reply:
++    handler = _Handler(command=command, body=body, headers=_message(headers))
++    result = http_screens.reply(handler, urlsplit(target), store, account)
++    assert result is not None
++    return result
++
++
++def _put(  # noqa: PLR0913 - _call's arguments, defaulting the v2 query
++    store: screens.Store,
++    account: Account,
++    screen_id: str,
++    body: Any,
++    query: str = "?schema=2",
++    headers: Mapping[str, str] | None = None,
++) -> http_base.Reply:
++    return _call(store, account, "PUT", f"{http_screens.PREFIX}/{screen_id}{query}", body, headers)
++
++
++def _refusal(call: Any) -> http_base.Reply:
++    with pytest.raises(http_base.Reply) as caught:
++        call()
++    return caught.value
++
++
++# 1
++def test_owner_v2_put_with_the_right_revision_updates_and_keeps_scope(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    assert made["revision"] == 1
++    body = {k: v for k, v in made.items() if k not in ("id", "revision")}
++    done = _put(store, OWNER, made["id"], body | {"name": "Renamed", "revision": 1})
++    assert done.status == 200
++    assert done.body["revision"] == 2
++    after = store.get(1, made["id"], schema=2)
++    assert after["name"] == "Renamed"
++    assert after["scope"] == made["scope"]
++
++
++# 2
++def test_the_schema_header_selects_v2_too(tmp_path: Path, lists: watchlists.WatchlistStore) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    body = {k: v for k, v in made.items() if k not in ("id", "revision")}
++    done = _put(
++        store, OWNER, made["id"], body | {"name": "Header", "revision": 1}, query="",
++        headers={"X-Coverage-Schema": "2"},
++    )  # fmt: skip
++    assert done.status == 200
++    assert done.body["revision"] == 2  # an unchanged PUT is a no-op, so the body renames
++    both = _put(
++        store, OWNER, made["id"], body | {"name": "Both", "revision": 2},
++        headers={"X-Coverage-Schema": "2"},
++    )  # fmt: skip
++    assert both.status == 200
++    assert store.get(1, made["id"], schema=2)["name"] == "Both"
++
++
++# 3
++@pytest.mark.parametrize(
++    "revision",
++    [{"revision": 7}, {}, {"revision": True}, {"revision": "1"}],
++    ids=["stale", "missing", "bool", "string"],
++)
++def test_a_stale_missing_or_bool_revision_is_409(
++    tmp_path: Path, lists: watchlists.WatchlistStore, revision: dict[str, Any]
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    body = {k: v for k, v in made.items() if k not in ("id", "revision")}
++    refused = _refusal(lambda: _put(store, OWNER, made["id"], body | revision))
++    assert refused.status == 409
++    assert store.get(1, made["id"], schema=2)["revision"] == 1
++
++
++# 4
++def test_a_v1_put_on_a_v2_only_screen_still_requires_schema_2(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    refused = _refusal(lambda: _put(store, OWNER, made["id"], LEGACY, query=""))
++    assert refused.status == 409
++    assert "v2_screen_requires_schema_2" in str(refused.body)
++
++
++# 5
++@pytest.mark.parametrize(
++    ("query", "headers"),
++    [
++        ("?schema=3", {}),
++        ("?schema=2&x=1", {}),
++        ("", {"X-Coverage-Schema": "1"}),
++        ("?schema=2", {"X-Coverage-Schema": "1"}),
++        ("?schema=2#f", {}),
++    ],
++)
++def test_any_other_selector_is_400(
++    tmp_path: Path,
++    lists: watchlists.WatchlistStore,
++    query: str,
++    headers: dict[str, str],
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    body = {k: v for k, v in made.items() if k not in ("id", "revision")} | {"revision": 1}
++    refused = _refusal(lambda: _put(store, OWNER, made["id"], body, query=query, headers=headers))
++    assert refused.status == 400
++    assert store.get(1, made["id"], schema=2)["revision"] == 1
++
++
++# 6
++@pytest.mark.parametrize("command", ["GET", "POST"])
++def test_get_and_post_with_a_schema_query_stay_400(
++    tmp_path: Path, lists: watchlists.WatchlistStore, command: str
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    refused = _refusal(
++        lambda: _call(store, OWNER, command, f"{http_screens.PREFIX}?schema=2", LEGACY)
++    )
++    assert refused.status == 400
++
++
++# 7
++def test_admin_clears_a_hidden_desk_default_through_http(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _hidden_desk(store, lists)
++    before = store.get(1, made["id"], schema=2)["revision"]
++    done = _put(store, ADMIN, made["id"], {"deskDefault": False, "revision": before})
++    assert done.status == 200
++    assert done.body == {"id": made["id"], "deskDefault": False, "revision": before + 1}
++    assert store.get(1, made["id"], schema=2)["deskDefault"] is False
++
++
++# 8
++def test_a_hidden_desk_default_with_an_extra_key_is_404(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _hidden_desk(store, lists)
++    before = store.get(1, made["id"], schema=2)
++    body = {"deskDefault": False, "name": "x", "revision": before["revision"]}
++    refused = _refusal(partial(_put, store, ADMIN, made["id"], body))
++    assert refused.status == 404
++    after = store.get(1, made["id"], schema=2)
++    assert after["deskDefault"] is True
++    assert after["revision"] == before["revision"]
++
++
++def test_a_non_admin_and_an_absent_id_get_the_same_404(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _hidden_desk(store, lists)
++    clear = {"deskDefault": False, "revision": 2}
++    non_admin = _refusal(lambda: _put(store, OTHER, made["id"], clear))
++    absent = _refusal(lambda: _put(store, ADMIN, "0" * 32, clear))
++    assert non_admin.status == absent.status == 404
++    assert non_admin.body == absent.body
++
++
++# 9
++def test_a_non_owner_on_a_visible_shared_screen_is_403_and_on_a_private_one_404(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    shared = _fund(store, lists, shared=True)
++    private = _fund(store, lists)
++    for made, status in ((shared, 403), (private, 404)):
++        body = {k: v for k, v in made.items() if k not in ("id", "revision")} | {"revision": 1}
++        refused = _refusal(partial(_put, store, OTHER, made["id"], body))
++        assert refused.status == status
++
++
++# 10
++def test_sharing_with_a_failing_owner_lookup_is_503(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    world = _World()
++    store = _store(tmp_path, lists, world)
++    made = _fund(store, lists)
++    world.error = sqlite3.OperationalError("locked")
++    body = {k: v for k, v in made.items() if k not in ("id", "revision")}
++    refused = _refusal(
++        lambda: _put(store, OWNER, made["id"], body | {"shared": True, "revision": 1})
++    )
++    assert refused.status == 503
+diff --git a/tests/test_screens_v2_put_round1_answer_key.py b/tests/test_screens_v2_put_round1_answer_key.py
+new file mode 100644
+index 000000000..a4602f42d
+--- /dev/null
++++ b/tests/test_screens_v2_put_round1_answer_key.py
+@@ -0,0 +1,262 @@
++"""Round-1 answer key for the v2 PUT /connected/screens/<id> route. Coordinator-owned: the
++implementer does not edit it. Expected values come from the brief
++(.superpowers/sdd/478-lows/brief-round1.md), not from the production logic."""
++
++from __future__ import annotations
++
++import sqlite3
++from collections.abc import Mapping
++from datetime import UTC, datetime
++from http.client import HTTPMessage
++from pathlib import Path
++from types import SimpleNamespace
++from typing import Any
++from urllib.parse import urlsplit
++
++import pytest
++
++from deploy_workflow import http_base
++from deploy_workflow.accounts import screens, screens_v2, watchlists
++from deploy_workflow.accounts.store import Account
++from react_frontend import screens as http_screens
++from react_frontend.coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
++
++NOW = datetime(2026, 12, 6, tzinfo=UTC)
++LEGACY: dict[str, Any] = {"name": "Saved", "view": "grid", "columns": []}
++OWNER = Account(1, "desk", "one", "Ann", "ann@example.com", "Ann", None, "analyst", NOW, False)
++OTHER = Account(2, "desk", "two", "Bo", "bo@example.com", "Bo", None, "analyst", NOW, False)
++ADMIN = Account(9, "desk", "nine", "Ad", "ad@example.com", "Ad", None, "admin", NOW, False)
++DESK = {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}
++
++
++def _v2(**changes: Any) -> dict[str, Any]:
++    return screens_v2.migrate_v1_to_v2(screens.validate(LEGACY)) | changes
++
++
++@pytest.fixture
++def lists(tmp_path: Path) -> watchlists.WatchlistStore:
++    folder = tmp_path / "accounts"
++    folder.mkdir(mode=0o700)
++    return watchlists.WatchlistStore(folder)
++
++
++class _World:
++    def __init__(self) -> None:
++        self.accounts: dict[int, Account] = {1: OWNER, 2: OTHER, 9: ADMIN}
++        self.error: Exception | None = None
++
++    def lookup(self, owner: int) -> Account | None:
++        if self.error is not None:
++            raise self.error
++        return self.accounts.get(owner)
++
++
++def _store(tmp_path: Path, lists: watchlists.WatchlistStore, world: _World) -> screens.Store:
++    return screens.Store(
++        tmp_path, ScreenAccessPolicy(CoverageAuthorizer(lists, None), world.lookup)
++    )
++
++
++def _fund(store: screens.Store, lists: watchlists.WatchlistStore, **changes: Any) -> dict[str, Any]:
++    """A v2-only screen owned by account 1, on a watchlist scope."""
++    desk = lists.create(OWNER, DESK, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    return store.create(1, admin=False, record=_v2(scope=scope, **changes), now=NOW, schema=2)
++
++
++def _hidden_desk(store: screens.Store, lists: watchlists.WatchlistStore) -> dict[str, Any]:
++    """A desk default whose watchlist was then unshared: hidden from the Admin (account 9)."""
++    desk = lists.create(OWNER, DESK, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
++    seen = store.get(9, made["id"], schema=2)
++    store.update(
++        9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
++        now=NOW, schema=2, expected_revision=1,
++    )  # fmt: skip
++    lists.update(
++        OWNER, desk["id"], DESK | {"shared": False},
++        expected_revision=desk["revision"], now=NOW,
++    )  # fmt: skip
++    return made
++
++
++def _message(headers: list[tuple[str, str]] | Mapping[str, str] | None) -> HTTPMessage:
++    message = HTTPMessage()
++    pairs = headers.items() if isinstance(headers, Mapping) else (headers or [])
++    for name, value in pairs:
++        message[name] = value  # HTTPMessage keeps repeated names; get_all returns them all
++    return message
++
++
++class _Handler(SimpleNamespace):
++    def json_body(self, _limit: int) -> Any:
++        return self.body
++
++
++def _call(  # noqa: PLR0913 - one request: store, caller, method, target, body, headers
++    store: screens.Store,
++    account: Account,
++    command: str,
++    target: str,
++    body: Any = None,
++    headers: list[tuple[str, str]] | Mapping[str, str] | None = None,
++) -> http_base.Reply:
++    handler = _Handler(command=command, body=body, headers=_message(headers))
++    result = http_screens.reply(handler, urlsplit(target), store, account)
++    assert result is not None
++    return result
++
++
++def _put(  # noqa: PLR0913 - _call's arguments, defaulting the v2 query
++    store: screens.Store,
++    account: Account,
++    screen_id: str,
++    body: Any,
++    query: str = "?schema=2",
++    headers: list[tuple[str, str]] | Mapping[str, str] | None = None,
++) -> http_base.Reply:
++    return _call(store, account, "PUT", f"{http_screens.PREFIX}/{screen_id}{query}", body, headers)
++
++
++def _refusal(call: Any) -> http_base.Reply:
++    with pytest.raises(http_base.Reply) as caught:
++        call()
++    return caught.value
++
++
++def _body(made: dict[str, Any], **changes: Any) -> dict[str, Any]:
++    return (
++        {k: v for k, v in made.items() if k not in ("id", "revision")} | {"revision": 1} | changes
++    )
++
++
++def _levels(*fields: Any) -> dict[str, Any]:
++    return {
++        "membership": False,
++        "levels": [{"field": f, "op": "above", "level": "1"} for f in fields],
++        "news": False,
++    }
++
++
++# R1
++def test_a_level_on_a_market_measure_is_400_with_the_v1_sentence(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    body = _body(made, notify=_levels("rv.mid_3y_dm"))
++    refused = _refusal(lambda: _put(store, OWNER, made["id"], body))
++    assert refused.status == 400
++    assert refused.body == {
++        "error": "invalid_screen",
++        "message": "a level takes a numeric Coverage data field id",
++    }
++    assert store.get(1, made["id"], schema=2)["revision"] == 1
++
++
++def test_a_level_on_a_numeric_coverage_field_is_200(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    legacy = min(http_screens.level_fields())
++    body = _body(made, notify=_levels(screens_v2._field(legacy)))
++    assert _put(store, OWNER, made["id"], body).status == 200
++
++
++@pytest.mark.parametrize("notify", ["x", {"levels": [5]}, {"levels": "x"}, [1]])
++def test_a_malformed_notify_is_400_never_a_stray_exception(
++    tmp_path: Path, lists: watchlists.WatchlistStore, notify: Any
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    refused = _refusal(lambda: _put(store, OWNER, made["id"], _body(made, notify=notify)))
++    assert refused.status == 400
++    assert store.get(1, made["id"], schema=2)["revision"] == 1
++
++
++# R2
++def test_a_stale_revision_is_the_envelope_with_current_revision(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    refused = _refusal(lambda: _put(store, OWNER, made["id"], _body(made, revision=7)))
++    assert refused.status == 409
++    assert refused.body["error"] == "revision_conflict"
++    assert isinstance(refused.body["message"], str)
++    assert refused.body["message"]
++    assert refused.body["currentRevision"] == store.get(1, made["id"], schema=2)["revision"]
++    assert refused.body["currentRevision"] == 1
++
++
++def test_other_v2_refusals_use_the_envelope(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    world = _World()
++    store = _store(tmp_path, lists, world)
++    shared = _fund(store, lists, shared=True)
++    forbidden = _refusal(lambda: _put(store, OTHER, shared["id"], _body(shared)))
++    assert forbidden.status == 403
++    assert forbidden.body["error"] == "forbidden"
++    absent = _refusal(lambda: _put(store, OWNER, "0" * 32, _body(shared)))
++    assert absent.status == 404
++    assert absent.body["error"] == "not_found"
++    bad = _refusal(lambda: _put(store, OWNER, shared["id"], ["not", "an", "object"]))
++    assert bad.status == 400
++    assert bad.body["error"] == "invalid_screen"
++    assert isinstance(bad.body["message"], str)
++    private = _fund(store, lists)
++    world.error = sqlite3.OperationalError("locked")
++    down = _refusal(lambda: _put(store, OWNER, private["id"], _body(private, shared=True)))
++    assert down.status == 503
++    assert down.body["error"] == "access_unavailable"
++
++
++def test_a_v1_put_on_a_v2_only_screen_keeps_its_old_body(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    refused = _refusal(lambda: _put(store, OWNER, made["id"], LEGACY, query=""))
++    assert refused.status == 409
++    assert refused.body["error"] == "v2_screen_requires_schema_2"
++
++
++# R3
++@pytest.mark.parametrize(
++    ("query", "headers"),
++    [
++        ("", [("X-Coverage-Schema", "2"), ("X-Coverage-Schema", "1")]),
++        ("", [("X-Coverage-Schema", "2"), ("X-Coverage-Schema", "2")]),
++        ("?schema=2", [("X-Coverage-Schema", "2"), ("X-Coverage-Schema", "3")]),
++    ],
++    ids=["two-then-one", "two-twice", "query-plus-conflicting"],
++)
++def test_duplicate_schema_headers_are_400(
++    tmp_path: Path,
++    lists: watchlists.WatchlistStore,
++    query: str,
++    headers: list[tuple[str, str]],
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    refused = _refusal(
++        lambda: _put(
++            store, OWNER, made["id"], _body(made, name="Dup"), query=query, headers=headers
++        )
++    )
++    assert refused.status == 400
++    assert store.get(1, made["id"], schema=2)["revision"] == 1
++
++
++def test_a_single_schema_header_is_200(tmp_path: Path, lists: watchlists.WatchlistStore) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    done = _put(
++        store, OWNER, made["id"], _body(made, name="One"), query="",
++        headers=[("X-Coverage-Schema", "2")],
++    )  # fmt: skip
++    assert done.status == 200
++    assert store.get(1, made["id"], schema=2)["revision"] == 2
+diff --git a/tests/test_screens_v2_put_round2_answer_key.py b/tests/test_screens_v2_put_round2_answer_key.py
+new file mode 100644
+index 000000000..2e3debb65
+--- /dev/null
++++ b/tests/test_screens_v2_put_round2_answer_key.py
+@@ -0,0 +1,112 @@
++"""Round-2 answer key: currentRevision on the v2 PUT 409. Coordinator-owned; expected values
++come from .superpowers/sdd/478-lows/brief-round2.md, not from the production logic."""
++
++from __future__ import annotations
++
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from deploy_workflow import http_base
++from deploy_workflow.accounts import watchlists
++from tests import test_screens_v2_put_round1_answer_key as round1
++from tests.test_screens_v2_put_round1_answer_key import (
++    ADMIN,
++    LEGACY,
++    OTHER,
++    OWNER,
++    _body,
++    _fund,
++    _hidden_desk,
++    _put,
++    _refusal,
++    _store,
++    _World,
++)
++
++lists = round1.lists  # the round-1 fixture, reused by name
++
++
++def _stored(store: Any, owner: int, screen_id: str) -> int:
++    return int(store.get(owner, screen_id, schema=2)["revision"])
++
++
++def test_stale_revision_gives_current_revision_and_retry_succeeds(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    refused = _refusal(lambda: _put(store, OWNER, made["id"], _body(made, revision=7, name="B")))
++    assert refused.status == 409
++    assert refused.body["error"] == "revision_conflict"
++    current = refused.body["currentRevision"]
++    assert isinstance(current, int)
++    assert current == _stored(store, 1, made["id"]) == 1
++    done = _put(store, OWNER, made["id"], _body(made, revision=current, name="B"))
++    assert done.status == 200
++    assert _stored(store, 1, made["id"]) == 2
++
++
++def test_missing_revision_gives_current_revision(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    body = {k: v for k, v in _body(made, name="B").items() if k != "revision"}
++    refused = _refusal(lambda: _put(store, OWNER, made["id"], body))
++    assert refused.status == 409
++    assert refused.body["error"] == "revision_conflict"
++    assert refused.body["currentRevision"] == 1
++    assert isinstance(refused.body["currentRevision"], int)
++
++
++@pytest.mark.parametrize("body", [{"deskDefault": False}, {"deskDefault": False, "revision": 99}])
++def test_hidden_clear_without_right_revision_gives_current_revision(
++    tmp_path: Path, lists: watchlists.WatchlistStore, body: dict[str, Any]
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _hidden_desk(store, lists)
++    n = _stored(store, 1, made["id"])
++    refused = _refusal(lambda: _put(store, ADMIN, made["id"], body))
++    assert refused.status == 409
++    assert refused.body["error"] == "revision_conflict"
++    assert refused.body["currentRevision"] == n
++    assert isinstance(refused.body["currentRevision"], int)
++    done = _put(store, ADMIN, made["id"], {"deskDefault": False, "revision": n})
++    assert done.status == 200
++    assert _stored(store, 1, made["id"]) == n + 1
++
++
++def test_hidden_desk_default_with_extra_field_is_404_without_current_revision(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _hidden_desk(store, lists)
++    refused = _refusal(lambda: _put(store, ADMIN, made["id"], {"deskDefault": False, "name": "x"}))
++    assert refused.status == 404
++    assert "currentRevision" not in refused.body
++
++
++@pytest.mark.parametrize("hidden", [True, False])
++def test_non_admin_on_hidden_or_absent_id_is_404_without_current_revision(
++    tmp_path: Path, lists: watchlists.WatchlistStore, hidden: bool
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    screen_id = _hidden_desk(store, lists)["id"] if hidden else "0" * 32
++    refused = _refusal(lambda: _put(store, OTHER, screen_id, {"deskDefault": False}))
++    assert refused.status == 404
++    assert "currentRevision" not in refused.body
++
++
++def test_v1_put_on_v2_only_screen_has_only_the_old_error(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = _store(tmp_path, lists, _World())
++    made = _fund(store, lists)
++    refused = _refusal(lambda: _put(store, OWNER, made["id"], LEGACY, query=""))
++    assert isinstance(refused, http_base.Reply)
++    assert refused.status == 409
++    assert set(refused.body) == {"error", "message"} or set(refused.body) == {"error"}
++    assert refused.body["error"] == "v2_screen_requires_schema_2"
++    assert "currentRevision" not in refused.body

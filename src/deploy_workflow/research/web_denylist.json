@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "domains": [
+    {
+      "domain": "consent.yahoo.com",
+      "category": "Consent or login wall"
+    },
+    {
+      "domain": "guce.yahoo.com",
+      "category": "Consent or login wall"
+    },
+    {
+      "domain": "accounts.google.com",
+      "category": "Consent or login wall"
+    },
+    {
+      "domain": "login.microsoftonline.com",
+      "category": "Consent or login wall"
+    },
+    {
+      "domain": "reddit.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "x.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "twitter.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "facebook.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "instagram.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "tiktok.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "pinterest.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "quora.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "tumblr.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "discord.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "threads.net",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "bsky.app",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "youtube.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "youtu.be",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "linkedin.com",
+      "category": "Social media or forum"
+    },
+    {
+      "domain": "bit.ly",
+      "category": "Link shortener or redirector"
+    },
+    {
+      "domain": "t.co",
+      "category": "Link shortener or redirector"
+    },
+    {
+      "domain": "tinyurl.com",
+      "category": "Link shortener or redirector"
+    },
+    {
+      "domain": "goo.gl",
+      "category": "Link shortener or redirector"
+    },
+    {
+      "domain": "ow.ly",
+      "category": "Link shortener or redirector"
+    },
+    {
+      "domain": "rb.gy",
+      "category": "Link shortener or redirector"
+    },
+    {
+      "domain": "lnkd.in",
+      "category": "Link shortener or redirector"
+    },
+    {
+      "domain": "wikipedia.org",
+      "category": "Crowd-edited or aggregator spam"
+    },
+    {
+      "domain": "wikihow.com",
+      "category": "Crowd-edited or aggregator spam"
+    },
+    {
+      "domain": "amazon.com",
+      "category": "Crowd-edited or aggregator spam"
+    },
+    {
+      "domain": "ebay.com",
+      "category": "Crowd-edited or aggregator spam"
+    },
+    {
+      "domain": "glassdoor.com",
+      "category": "Crowd-edited or aggregator spam"
+    },
+    {
+      "domain": "indeed.com",
+      "category": "Crowd-edited or aggregator spam"
+    }
+  ]
+}

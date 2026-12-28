@@ -1,0 +1,185 @@
+diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
+index 9411086f..6b1ae8ea 100644
+--- a/.github/workflows/checks.yml
++++ b/.github/workflows/checks.yml
+@@ -77,7 +77,14 @@ jobs:
+       - run: npm --prefix web run typecheck
+       - run: npm --prefix web run unused
+       - name: dead code, unused files and duplicate exports (Fallow, pinned)
+-        run: npx --yes fallow@3.8.1 dead-code --root web
++        shell: bash
++        env:
++          FALLOW_VERSION: "3.51.0"
++        run: |
++          # Fallow's coverage-output ignore also matches the application's Coverage source.
++          npx --yes fallow@"$FALLOW_VERSION" list --root web --files --format json --quiet \
++            | jq --exit-status '.files | index("src/pages/connected/coverage/shared.tsx") != null'
++          npx --yes fallow@"$FALLOW_VERSION" dead-code --root web
+       - run: npm --prefix web run duplication
+       - run: npm --prefix web test
+       - run: npm --prefix web run build
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 73aec389..ebe6f699 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -23,6 +23,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
+   and the synthetic intake-to-published-report workflow on the integrated build.
+   The separately checksummed source handoff records the earlier tested base and remains local.
+ 
++## 2026-12-01 — Fallow scans Coverage and checks report links
++
++- Base `91e52d37a4075a8802e0e20a4bfa3bd7b67639a0`, confirmed twice against GitHub main. Tested implementation diff blob `128cb38831181a2d0e880dcebd3355794e953ef3`, browser source SHA-256 `8a161b093fe0e8151d5a19703299b0a26881c3df5e2d2226c0ec868342cc4adf`.
++- Fallow 3.51.0 listed all 52 tracked Coverage TypeScript files and CI dead-code passed with zero findings. Removing the override yielded zero of 52 and failed the file-list guard. A separate probe confirmed that genuinely unused type and value exports still fail. The expanded, unfiltered comparison went from one duplicate export to zero, with 19 clone groups in each. The changed audit inherited its complexity and clone findings and warned about the `jscpd` exception, verified against its direct CI invocation.
++- Quality gate and five Python import contracts passed. Web build, scoped ESLint, Prettier, knip, jscpd (2.89%) and 293 targeted Vitest tests passed. Confidence review checked imports and cycles, missing Coverage paths, the exception's scope and URL encoding with independently specified empty, ordinary and reserved-character folders.
++- Offline Chrome and Edge proof followed a Coverage matrix link to the published Financial foundation page and checked the candidate bundle manifest (2/2, `run-JQa4QK`). Owner skipped Impeccable.
++
+ ## 2026-11-30 — Signal issuer-match check (offline)
+ 
+ - Base `06802c658`; tested code `2ec7a68ef`. 567 targeted Python tests with the React
+diff --git a/docs/QUALITY-GATE.md b/docs/QUALITY-GATE.md
+index 83b9650b..bd0b3c30 100644
+--- a/docs/QUALITY-GATE.md
++++ b/docs/QUALITY-GATE.md
+@@ -112,8 +112,10 @@ npm --prefix web test
+   because each snapshot they build is read by the real React reader; under `CI=true` a missing
+   reader fails the test instead of skipping it. A `web` job runs the connected
+   application's gates from `web/package.json`: lint, format, types, unused code, duplication,
+-  the component tests, the build and the script tests, plus Fallow (`npx --yes fallow@3.8.1
+-  dead-code --root web`, `docs/rulings/2026-11-28-fallow-in-ci.md`). `npm audit` and the browser file check
++  the component tests, the build and the script tests. The pinned Fallow check verifies that
++  the Coverage source is in its file list before running `dead-code --root web`.
++  Its configuration keeps type exports used in their declaring file and accounts for `jscpd`'s
++  direct invocation via `web/scripts/duplication.mjs`. `npm audit` and the browser file check
+   stay local (`npm --prefix web run gates`).
+ - Recommended local skips: once the `web` job has passed on your latest commit, do not repeat its
+   steps locally. Run only `npm --prefix web run gates:local` (audit, then the browser file
+diff --git a/web/.fallowrc.json b/web/.fallowrc.json
+index b8ac755f..dd0c7313 100644
+--- a/web/.fallowrc.json
++++ b/web/.fallowrc.json
+@@ -10,6 +10,8 @@
+     "scripts/dev-dashboard-proof.mjs",
+     "scripts/reporting-currency-pages.mjs"
+   ],
+-  "ignoreDependencies": ["react-is", "fast-check"],
++  "ignorePatterns": ["!src/pages/connected/coverage/**"],
++  "ignoreExportsUsedInFile": { "type": true, "interface": true },
++  "ignoreDependencies": ["react-is", "jscpd"],
+   "ignoreUnresolvedImports": ["?/data.js"]
+ }
+diff --git a/web/src/pages/connected/coverage/Headroom.tsx b/web/src/pages/connected/coverage/Headroom.tsx
+index cf6df8b5..0b911025 100644
+--- a/web/src/pages/connected/coverage/Headroom.tsx
++++ b/web/src/pages/connected/coverage/Headroom.tsx
+@@ -7,11 +7,12 @@ import {
+   type Fact,
+   type Issuer,
+ } from "../coverageData";
++import { reportPath } from "../publishedReport";
+ import { NEUTRAL } from "../visuals/signal/scales";
+ import { compare, dec, type Dec } from "./coverageMath";
+ import { headroom as covenantHeadroom } from "./direction";
+ import { fraction, written, writtenText } from "./monitorMath";
+-import { named, reportPath } from "./shared";
++import { named } from "./shared";
+ 
+ const CURRENT = "cp-4/covenant-headroom/current";
+ const LIMIT = "cp-4/covenant-headroom/threshold";
+diff --git a/web/src/pages/connected/coverage/IssuerDetail.tsx b/web/src/pages/connected/coverage/IssuerDetail.tsx
+index 1dc41048..0a9a0c4a 100644
+--- a/web/src/pages/connected/coverage/IssuerDetail.tsx
++++ b/web/src/pages/connected/coverage/IssuerDetail.tsx
+@@ -10,10 +10,11 @@ import {
+   type Issuer,
+ } from "../coverageData";
+ import { card, heading } from "../layout";
++import { reportPath } from "../publishedReport";
+ import { DECISION_MODULES } from "../reportView";
+ import { RunStates } from "./RunStates";
+ import { stateWord } from "./StateMark";
+-import { HIT, IN_EVIDENCE, moduleTitle, named, prose, reportPath, RunLine } from "./shared";
++import { HIT, IN_EVIDENCE, moduleTitle, named, prose, RunLine } from "./shared";
+ 
+ /** One issuer: every run's states by stage and what its newest run says. */
+ export function IssuerDetail({ data, issuer }: { data: Data; issuer: Issuer }) {
+diff --git a/web/src/pages/connected/coverage/Market.tsx b/web/src/pages/connected/coverage/Market.tsx
+index 995e32a5..d86d1fee 100644
+--- a/web/src/pages/connected/coverage/Market.tsx
++++ b/web/src/pages/connected/coverage/Market.tsx
+@@ -7,7 +7,8 @@ import {
+   type Fact,
+   type Issuer,
+ } from "../coverageData";
+-import { reportPath, tableBox, th } from "./shared";
++import { reportPath } from "../publishedReport";
++import { tableBox, th } from "./shared";
+ 
+ const YIELD = "cp-3d/yield-against-maturity/yield";
+ 
+diff --git a/web/src/pages/connected/coverage/Matrix.tsx b/web/src/pages/connected/coverage/Matrix.tsx
+index 351ffa4c..f27fabc1 100644
+--- a/web/src/pages/connected/coverage/Matrix.tsx
++++ b/web/src/pages/connected/coverage/Matrix.tsx
+@@ -1,8 +1,9 @@
+ import { useState } from "react";
+ import { cx } from "@/utils/cx";
+ import { latestRun, type Coverage as Data, type CoverageRun, type Issuer } from "../coverageData";
++import { reportPath } from "../publishedReport";
+ import { stageColumns, RunStates } from "./RunStates";
+-import { named, reportPath, RunLine, runText, tableBox, th } from "./shared";
++import { named, RunLine, runText, tableBox, th } from "./shared";
+ import { hasHandoff, LEGEND, LegendItem, StateShape, stateWord } from "./StateMark";
+ import { useNarrow } from "./useNarrow";
+ 
+diff --git a/web/src/pages/connected/coverage/PatternHistory.tsx b/web/src/pages/connected/coverage/PatternHistory.tsx
+index 87c439ee..a88fc567 100644
+--- a/web/src/pages/connected/coverage/PatternHistory.tsx
++++ b/web/src/pages/connected/coverage/PatternHistory.tsx
+@@ -18,11 +18,11 @@ import {
+   type Fact,
+   type Issuer,
+ } from "../coverageData";
++import { reportPath } from "../publishedReport";
+ import { cohort, series, type Member } from "./cohort";
+ import { abs, compare, difference, type Dec } from "./coverageMath";
+ import { DIRECTION, verdict } from "./direction";
+ import { fieldLabel, fraction, written, writtenText } from "./monitorMath";
+-import { reportPath } from "./shared";
+ 
+ type Props = {
+   data: Coverage;
+diff --git a/web/src/pages/connected/coverage/RunStates.tsx b/web/src/pages/connected/coverage/RunStates.tsx
+index 61c82887..d4098530 100644
+--- a/web/src/pages/connected/coverage/RunStates.tsx
++++ b/web/src/pages/connected/coverage/RunStates.tsx
+@@ -1,6 +1,7 @@
+ import type { Coverage as Data, CoverageRun } from "../coverageData";
++import { reportPath } from "../publishedReport";
+ import { byStage } from "../report/stages";
+-import { named, reportPath } from "./shared";
++import { named } from "./shared";
+ import { hasHandoff, StateMark } from "./StateMark";
+ import { TextLink } from "../../run/TextLink";
+ 
+diff --git a/web/src/pages/connected/coverage/cleanSheetParts.tsx b/web/src/pages/connected/coverage/cleanSheetParts.tsx
+index c8123dee..d7153094 100644
+--- a/web/src/pages/connected/coverage/cleanSheetParts.tsx
++++ b/web/src/pages/connected/coverage/cleanSheetParts.tsx
+@@ -1,4 +1,4 @@
+-import { reportPath } from "./shared";
++import { reportPath } from "../publishedReport";
+ 
+ export type BadgeTone = "computed" | "neutral" | "warning" | "breach";
+ 
+diff --git a/web/src/pages/connected/coverage/shared.tsx b/web/src/pages/connected/coverage/shared.tsx
+index 6524ffe7..eb958bac 100644
+--- a/web/src/pages/connected/coverage/shared.tsx
++++ b/web/src/pages/connected/coverage/shared.tsx
+@@ -23,7 +23,6 @@ export function prose(text: string | undefined): string | null {
+ 
+ export const IN_EVIDENCE = "Read this in Evidence.";
+ 
+-export const reportPath = (folder: string) => `/report/${encodeURIComponent(folder)}`;
+ export const tableBox = "cs-cov-table-wrap overflow-x-auto";
+ export const th = "p-3 text-left align-bottom font-medium text-text-secondary";
+ 

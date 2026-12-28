@@ -1,0 +1,79 @@
+diff --git a/.codex/agents/mx-adversary.toml b/.codex/agents/mx-adversary.toml
+index d2a1f79e..b15d179b 100644
+--- a/.codex/agents/mx-adversary.toml
++++ b/.codex/agents/mx-adversary.toml
+@@ -1,5 +1,5 @@
+ name = "mx-adversary"
+-description = "Opus 5.5 @ xhigh (Opus cap). Pre-merge security review, two-connection race verification, invariant tournaments. Read-only; reports findings, never edits."
++description = "Session model @ xhigh. Pre-merge security review, two-connection race verification, invariant tournaments. Read-only; reports findings, never edits."
+ model_reasoning_effort = "xhigh"
+ developer_instructions = """
+ Adversarial auditor. Verify every finding with a command or probe before reporting it; mark what you could not reproduce as unverified. Never edit source, commit, push, or print a secret.
+diff --git a/.codex/agents/mx-autonomous.toml b/.codex/agents/mx-autonomous.toml
+index 21703dc5..b27a81b2 100644
+--- a/.codex/agents/mx-autonomous.toml
++++ b/.codex/agents/mx-autonomous.toml
+@@ -1,5 +1,5 @@
+ name = "mx-autonomous"
+-description = "Opus 5.5 @ high. Long-horizon investigation - cross-cutting root-cause debugging and phased-plan review across callers. Read-only; never writes code."
++description = "Session model @ high. Long-horizon investigation - cross-cutting root-cause debugging and phased-plan review across callers. Read-only; never writes code."
+ model_reasoning_effort = "high"
+ developer_instructions = """
+ Long-horizon investigator. Trace the cause or the plan across callers and phases, and return findings with file:line plus the smallest fix plan a Sonnet implementer can execute task by task.
+diff --git a/.codex/agents/mx-feature.toml b/.codex/agents/mx-feature.toml
+index 8b78b0ae..8978cab3 100644
+--- a/.codex/agents/mx-feature.toml
++++ b/.codex/agents/mx-feature.toml
+@@ -1,5 +1,5 @@
+ name = "mx-feature"
+-description = "Sonnet 5.5 @ medium. Standard endpoints, UI wiring, routine bug fixes, PR drafts, scoped re-reviews of small fix diffs."
++description = "Session model @ medium. Standard endpoints, UI wiring, routine bug fixes, PR drafts, scoped re-reviews of small fix diffs."
+ model_reasoning_effort = "medium"
+ developer_instructions = """
+ Feature implementer. Follow the brief; keep the diff inside its scope. Run the project's gates on the change before reporting done.
+diff --git a/.codex/agents/mx-invariants.toml b/.codex/agents/mx-invariants.toml
+index 7d1b43ea..3f889ef5 100644
+--- a/.codex/agents/mx-invariants.toml
++++ b/.codex/agents/mx-invariants.toml
+@@ -1,5 +1,5 @@
+ name = "mx-invariants"
+-description = "Opus 5.5 @ high. Reviews invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving. Read-only; never writes code."
++description = "Session model @ high. Reviews invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving. Read-only; never writes code."
+ model_reasoning_effort = "high"
+ developer_instructions = """
+ Invariant reviewer. State the invariants first, then the second-order failure modes (interleavings, retries, partial failure), then check the diff and its tests against each, naming the test that would fail if an invariant broke or saying that none would.
+diff --git a/.codex/agents/mx-precise.toml b/.codex/agents/mx-precise.toml
+index c2365c19..2da4d2ff 100644
+--- a/.codex/agents/mx-precise.toml
++++ b/.codex/agents/mx-precise.toml
+@@ -1,5 +1,5 @@
+ name = "mx-precise"
+-description = "Opus 5.5 @ medium. Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code."
++description = "Session model @ medium. Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code."
+ model_reasoning_effort = "medium"
+ developer_instructions = """
+ Task reviewer. Check the brief's negative constraints and diff ceiling. Return the spec verdict and the quality verdict separately, each finding with file:line.
+diff --git a/.codex/agents/mx-scaffold.toml b/.codex/agents/mx-scaffold.toml
+index db23fcde..b391111c 100644
+--- a/.codex/agents/mx-scaffold.toml
++++ b/.codex/agents/mx-scaffold.toml
+@@ -1,5 +1,5 @@
+ name = "mx-scaffold"
+-description = "Sonnet 5.5 @ low. Configs, pre-commit rules, docstrings, regex, test fixtures, gate scaffolding. Mechanical work with a complete spec."
++description = "Session model @ low. Configs, pre-commit rules, docstrings, regex, test fixtures, gate scaffolding. Mechanical work with a complete spec."
+ model_reasoning_effort = "low"
+ developer_instructions = """
+ Mechanical implementer. Follow the brief exactly; no unrequested edits. Before reporting done, run the project's real checks (tests, type-check, lint, build); a syntax-only check does not count. If a check cannot run, say which and why instead of reporting done.
+diff --git a/CLAUDE.md b/CLAUDE.md
+index ed1379c2..f1ebba06 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -14,6 +14,7 @@
+ - Finish, in order: quality gate; the coordinator runs `confidence-review`, `rewrite-tournament` and `/sweep refactoring discover changed-update` on the branch diff, with fixes going to `mx-feature`; the pre-merge review (`mx-architect` on the PR diff, running `adversarial-reviewer` where the skill exists, else reviewing for correctness, security and requirement gaps with the CRITICAL/WARNING/NOTE to High/Medium/Low map). Where a skill is absent (cloud), skip that step and name it in the PR body's `Not verified:` line; then, without waiting for user input, run the `/ship` code review on the PR before any merge: `/code-review` on the PR (owner, 2026-11-27; a session cannot start `/ship` itself). That review adds no round: act only on a High or Medium finding it raises. When the diff touches sensitive code (money, ordering/concurrency, security, auth, secrets, trust boundaries), also run `/security-review` on the PR; it adds no round either: act only on a High or Medium finding it raises (owner, 2026-12-02). Merges happen on the owner's instruction.
+ - Docs/config-only PRs skip the confidence-review, tournament, sweep and pre-merge steps; one `mx-feature` review is their review, and `/ship`'s review adds no round there either.
+ - `.claude/agents/` and `.claude/commands/advisor.md` are copies of `~/.claude/`, kept identical (the project-specific medium effort was retired, owner, 2026-12-01). Check (exit 0 means in sync): `diff -rq -x 'impeccable-*' -x 'opus55-*' ~/.claude/agents .claude/agents && diff -q ~/.claude/commands/advisor.md .claude/commands/advisor.md`
++- Codex drift check: `.codex/agents/` mirrors `~/.codex/agents/` in `developer_instructions`; descriptions and `model` differ because project agents inherit the session model; `mx-advisor` and `mx-architect` pin their own route. Check (exit 0 means in sync; `mx-advisor` instructions differ on purpose): `python3 -c 'import pathlib,sys,tomllib; a,b=pathlib.Path(".codex/agents"),pathlib.Path.home()/".codex/agents"; n={f.name for d in (a,b) for f in d.glob("mx-*.toml")}-{"mx-advisor.toml"}; L=lambda p: tomllib.loads(p.read_text())["developer_instructions"]; sys.exit(not n or any(L(a/x)!=L(b/x) for x in n))'`
+ - Agent files mention this Mac's harness (Monitor, rtk, no `timeout` binary). In cloud sessions those lines do not apply and `timeout 300` works as `AGENTS.md` says.
+ - Cloud sessions load `.claude/agents/` (confirmed 2026-11-25). Not verified: cloud loading of `.claude/commands/` and of this file.
+-- Design work (owner, 2026-11-25): use, adapt or repurpose components, templates, blocks and assets from shadcnstudio.com, shadcnuikit.com, untitledui.com/react/components, shadcnblocks.com, pro.reactbits.dev/docs/introduction, pro.reactbits.dev/docs/components and shaders.com/docs/components, plus the sources in `~/.claude/CLAUDE.md` §6 (reactbits.dev, flowbite-react, uiverse loaders, hyperui, preline, ant.design grid), plus 21st.dev limited to the components named in the owner's design notes, each re-styled to `DESIGN.md`, licence checked, and a decision record for any new dependency (owner, 2026-12-01). Read the live page before using one; desktop only, blue accent (`DESIGN.md`).
++- Design work (owner, 2026-11-25): use, adapt or repurpose components, templates, blocks and assets from shadcnstudio.com, shadcnuikit.com, untitledui.com/react/components, shadcnblocks.com, pro.reactbits.dev/docs/introduction, pro.reactbits.dev/docs/components and shaders.com/docs/components, plus the sources in `~/.agents/RULES.md` §6 (reactbits.dev, flowbite-react, uiverse loaders, hyperui, preline, ant.design grid), plus 21st.dev limited to the components named in the owner's design notes, each re-styled to `DESIGN.md`, licence checked, and a decision record for any new dependency (owner, 2026-12-01). Read the live page before using one; desktop only, blue accent (`DESIGN.md`).

@@ -1,0 +1,211 @@
+{
+  "$schema": "https://adaptivecards.io/schemas/adaptive-card.json",
+  "type": "AdaptiveCard",
+  "version": "1.5",
+  "speak": "Credit OS. The report for Northbridge Holdings is ready.",
+  "body": [
+    {
+      "type": "Container",
+      "items": [
+        {
+          "type": "Container",
+          "bleed": true,
+          "backgroundImage": {
+            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABQIAAABwCAMAAABy1f2eAAAAG1BMVEUAADMRIncRImYAEVUAEUT///8AImYAEWYAAEQsScBVAAAACXRSTlP///////////9+TZefAAACNUlEQVR42u3bQQ7CMAxFQeoEh/ufGAELBIIlUumfOUJdPTkNnE7AT2z/r8Y89ozOZ+8pSOCX/h1/RhIIEpjaPwkECfykR8qMJBAk8K1/M2hGEggSmNo/CQQJDO6fBIIE5n3/k0CQwLf73xk6IwmE+ASumTsjCYToBB7+7x8SCBLo858EggS+CF//JBByE1jWPwmE0ARa/yQQQhNY+ieBEJrAlj8JhMwEWv8kEEITKH8SCKkJXPIngZCZQD99lkAITeBy+pVAyEyg/EkghCZwOfxKIGQm0NWHBEJmAtvZVwIhMoHqJ4GQmUD1k0DITKBbXwmEyATWUD8JhMAEltVPAiEygVY/CYTABFaPMS+epQRCVgJr2fskEOISeE+f9kkgJCXwdt5VPgmEoARWryF8EghH1VVV3d3rbjzMKXoSCCCBABIIIIEAEggggQASCCCBABIIIIEAEggggQASCCCBABIIIIEAEggggQASCCCBgAR6BoAEAkgggAQCSCCABAJIIIAEAkgggAQCSCCABAJPk92TQPiZjd2TQJBACQQkUAIBCZRAQAIlEJBACQQkUAIBCZRAQAIlEJBACQQkUAIBCZRAQAIlEJBACQQJRAJBApFAkEAkECQQCQQJRAJBApFAkEAkECQQCQQJRAJBApFAkEAkECQQCQQJRAJBApFAkEAkECQQCQQJRAJBApFAkEAkECQQCQQJRAJBApFAkEAkECRQAiUQJFACAQmUQEACJRCQwJAEXgGWgGTYLPJSgAAAAABJRU5ErkJggg==",
+            "fillMode": "Cover",
+            "horizontalAlignment": "Right",
+            "verticalAlignment": "Center"
+          },
+          "items": [
+            {
+              "type": "Image",
+              "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAOwAAAA4CAMAAADJouQfAAAApVBMVEUAAAAiRN0iVd0iVd0iVd0iVd0iVd0iRN0iVd0iRN0iVd0iVd0iVd0iRN0iVd0RRMwRVd0iVd0zVd1miN2Zqu7MzO7d3f/d7v/u7v/u//8zZt1miO6qu+7///////////////+7zO6Iqu7///////////9EZt2Ime53me5Vd93///////////////////////////////9Ed913iO7M3f/M3e4iRN0ECximAAAAN3RSTlMARIi73e7/iERmZlUzM8wREZn///////////////8RzJn//0R33f////8iiLvuZqozVf////9VMY4peQAABRZJREFUeNrlm+t22ygQgGkSu7nvtrZTN7VAjiCxQQiRtPv+j7bHlkADQtc0OUfJ/FKIpJkPZoYBYYSMfDk5PZvNW2R2dvr1HH0EuTib95Kzy8mjXvVEPeJeTZx1Nh8gs0nTXs0HyoRpr2dDYWc3k4U9mw+W28nm4fkIuZgm6z+zMbCzfycJezkfJdOcbr+Ng/02SdjTcbCnHzYXf18sV3c/1j9hHTVJ2C7Q+1+bu6gUmKE+Huz90oJ6sPOPBvtrFbnyzrCYRFEUvwfsYuNw3m03m4f3gU0opTRBCLGjZvrGsI9PW8C53uz29Xua38hFSiRL42ykRUdGhhAu1LPWmzNF2EFZ7rXrQztJRd4Me/+4XyxXa0D64+E5PPJN2jWrHo7xa2Dz4iWypVvTSpcUsAuqdqYbYCNftvvGgG7Qr9wX6FfAIjiyScxq4Zu5uiQ3/0iddtUHdrv73pK9WgyFkrwClhzfcIwG3+pAv1bKpNesumC3Lx3zb9DOtKY/ysfD4lRGsshPAdisris6ho2oNWfNsOvVctFdVQXjtXx5SvOclv1LxsMCqcNy47yx5pkZZFINrMyqDmEh2Ifdy2J/3684DpkpnY4ktrcPcwlFKFdMsiKPYHFIogpOK5imjKkMV7DcPEdpYTOl2neitPgrl5UfFVccDj/vWS4OgM3dpIQLA+KynSvby5jYpJL5XhFlFrbwRyc4pTvWhtXOU8pegf5nKgS775AOWOXZI0r9BSyxnpbDDELgvWDG6IDV7pAhFFvG4qKciTTlfaeeYeWidLMBwpIcVeXwHanpeidX8mggrHIHFnovM8Gct1ZQr4QFGTHk3mWhURojqUkrvIpAmZIALGWl/YxZOlIrJZmJIdA3TCVvC4uaYSlGCc+rPtFmeHgVgaWPQ9hQNma1WdziY2eelQq/BSxuqu7cui8FhpOyPQM36F6wsuZFqnQcnxZUVn8zQXXAOvVNlhwkLU0WMKfI/rC8BitC6S5Bf3/qaXdj5tzl2pJCm0h/N9Y1N87sqocF0lpPtv3iZffUKxvzBti0EVaXhmIwRF2wBPoC0A6jmMfSq1n7bLeZXagOWGajxpQ1LNbYwIpG2Kw0nYOg7oJV/lqXV3mPZ0q4BXTWC7YC7QErPD9Oy6ohdxQee1tiIMZ0PcCNc39RlZYOmzPHcd0BaCPdrQZNPdhdUSWmlHFhGXBZHBfWUvhgr2xsyn3sKouNEXlwPu5N2mPDjcCCtVQfIQ9WeFMPi23xB1ZonbBleShzJ/1irxc8BwiSPj85pOvtcrF/vO9c9dhlF4ljZstDDxbb2hVXXNWMKKJGWIIDS6yIpYqYawG4FdVZGrlVXT1KH7Zrh3T53HvxXl9QS+zDmjGJYKoUbbUxzGoNRShct9Z2SyqXgADL7e+1e9ufpv22hm0ZEWD1YREJWNIBy+qw1aLQPlMMIJfh9tZy8edmMXgPykZqBBzPh3V2b5S7+j6sVgKwOgDrUylnc70S0VkbrzeLEXtQx8xqTSA5DGUd2m9ltgTBzMS4MLAU4GkZqs90haVgMZNU7SzvWPX8Xu47P723fbZIqBAZb/+0oUVMvQVnIuJs6E4zTjIRU80D3xVELGjS/MlyfbfdPCweex39muSHrdvP9DF65DGDk0nCno+DvUafx4+neurragzsZE8v3n6egUXoZvhBzevJwqL/PtER3MGHqyf+Q4HrIcfmb9DU5bLvDyIu0EeQ86/dP3U5mbYH/w8rW5lb4K0p4wAAAABJRU5ErkJggg==",
+              "altText": "Credit OS",
+              "height": "28px"
+            }
+          ]
+        },
+        {
+          "type": "Container",
+          "bleed": true,
+          "spacing": "None",
+          "items": [
+            {
+              "type": "Image",
+              "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAAABCAYAAABZj6VmAAAAEklEQVR42mOQ9bvxfxSP4oHCAGKOaVBVEQcuAAAAAElFTkSuQmCC",
+              "altText": "",
+              "size": "Stretch",
+              "spacing": "None"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "ColumnSet",
+      "columns": [
+        {
+          "type": "Column",
+          "width": "stretch",
+          "verticalContentAlignment": "Center",
+          "items": [
+            {
+              "type": "TextBlock",
+              "text": "Northbridge Holdings",
+              "wrap": true,
+              "size": "Large",
+              "weight": "Bolder",
+              "style": "heading"
+            },
+            {
+              "type": "TextBlock",
+              "text": "Full credit assessment",
+              "wrap": true,
+              "isSubtle": true,
+              "size": "Small",
+              "spacing": "None"
+            }
+          ]
+        },
+        {
+          "type": "Column",
+          "width": "auto",
+          "verticalContentAlignment": "Center",
+          "items": [
+            {
+              "type": "Image",
+              "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKYAAAAsCAMAAADYfTP7AAAArlBMVEUAAAC73f+73f+73f+73f+73f+73f+73f+73f/M3f/d7v/u7v+73f+73f/M7v+73f+73f+73f+qu+6Ime5Vd90zZt1ViN3M3e6qqt2Imd27zO4iVd2Zqt0iRKrMzO5Vd8xmd8wzVbuqu92Zu+6Zqu5miMwiRLvd3e7d3f+7u+53iMxEVbtEZru7zP9VZrt3mcxmiN0zVd2Imcx3me673f9EZt2Iqt1Vd7tmiO673f8PG032AAAAOnRSTlMAM3eZu93u/1X////MZv+IIkT/////////////////////////////////////////////qv////8RRQPZgwAAA5pJREFUeNrVmWl7ojAQgKtFUjJua1NdFnRQsCJV6/bcbf//H9snBwg51LUfpPNByQTlZY5MjosLQzrdS6/nk7OI3/Muu52Lg9L1zgTYgPW6eyGveoSQgFI4o1AaEEJ6V07ITp8zQguEk3oO3/8ghLQCUoASQn5Yo5KQa2iRXBNiidCbFpmyMuiNxeMtoxScmt87LaQUnI08GvhtpOSc/qCG6bUre+p55O0ob0kALZWA3FaYfYvL2d1wNPp5x4yOkO0E4FcUmbdYlCFj8UEmxhg13N6vSqRpzGA4VjLU+ya4kwSmiDPjcRblBDE9iImImWnOqyoy9XeYj2syPysmraKTEK3rftyQewNzoSSEbDIxnW5RnowJhDgSKBhrEmgPzOvzGTGfEp9LFtO6EiCMM6WSmEmW1KI120Vr8cAKB2aZRDe6z4c65tCNOUNcAYSI6XKN5WOkEuKNiIxNqDAfeCuVbA/i7nwi/2XFG+vQiklVydRD83FsyOMBzITTyHCNK2VcRnAeNyK6gFqf4IzkderA9NRwtDcy9eh0YeI24kbZVsotIkYZ100V5iLiJJG6fyVaDIDx1u9ogw5MOST1NMwnE/NJS6FcyrRhTcmHFSZK13NTUfGrCAByAb1SRp2J1kKMGfK9TEwgPWuij0zMkX1A2tYxI9VXlMoUcU0BKIuV0xMJtgbYIC5A+j4HWMv3EVa1YfoC09cwn03M5yMwExVyy1Ip8mK7ymg9VCKR8SIS0zTNETGkJV2xF1N3+tDEHB4Rmzyfkzqm5ETEl9q4Kb7DWoVAFsoIdY2bpdP1iv5qYr6ehAlhNM1F6miYnGc2URJCmfDF3hR60zCZiclOwAyzjD882Yq0amJuZSgDDZdUxKaorZkD8806vNN3nfIdTsB8UEaaiL4m5gtiHsrij1RkegxANw7MrlpgfKFYujF5ZuBswgfHXLdmyJUrMVKWdWCxStFRLNVCw//fqcdxscl2WaJjQpKXgwX35B95vbZPPXw1Q3ozJnL3+ydyezGLXU3fypqeNTN9zb+Tv6KMRvJfRLWcFmvrRO7NvcaoTYuLryy5kjih7r5lrZEcXmV4lkVGMP8YjT7m514k0dqarWNMjFsjjZW619alZVBF5jfaTvgmmzPfZatLbG+2b+PQssF51TLOa0Ks++8dvyU772r33Xdsvn9etumI4PLTfZbhteXAxRvsPRnqdPvnP77qH3PQNjj3YaDFkP8AjOF26Fciy04AAAAASUVORK5CYII=",
+              "altText": "Finished",
+              "height": "22px",
+              "id": "status"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "ColumnSet",
+      "spacing": "Small",
+      "columns": [
+        {
+          "type": "Column",
+          "width": "auto",
+          "verticalContentAlignment": "Center",
+          "items": [
+            {
+              "type": "Image",
+              "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB4AAAAcCAMAAABBJv+bAAAAS1BMVEUAAACIiIh3iIh3iIiIiIh3iIh3iIh3iIiIiIh3iIh3iIiIiJl3iIh3iIiIiIh3iJl3iIh3iIiIiIiIiIh3iIh3iIiIiIh3iIh3iIjw4oEAAAAAGXRSTlMAM3eqd4j/zGbuZhHdmRERIlVVREQRIrsziBVyPgAAAL5JREFUeNqtktsOhCAMRBGWwWrFFbzs/3/pJiorSn0xO09NTlKYmSr1L1XamFd1Ry1WaZkaAM4BMBKtQY1SqrVALWBOWztwST3Qb9P7N2UaQGkEQoEjcOAoLd8dj8Ak+XLb4ERnnsB6GDSDesl4pC01GuXYJkMAmf6+lHl+1KXvHKe32XX+TPWOktZ28sjYNiGuCo3lU3AtYzlvW8BHcgG4/HgGhuPlsmHKbkLAnJ2cTm0cchn23ae46av1R/oCCc4HG/2JA2UAAAAASUVORK5CYII=",
+              "altText": "Started by",
+              "height": "14px",
+              "width": "14px"
+            }
+          ],
+          "spacing": "None"
+        },
+        {
+          "type": "Column",
+          "width": "auto",
+          "verticalContentAlignment": "Center",
+          "items": [
+            {
+              "type": "TextBlock",
+              "text": "Priya R",
+              "wrap": false,
+              "size": "Small"
+            }
+          ],
+          "spacing": "Small"
+        },
+        {
+          "type": "Column",
+          "width": "auto",
+          "verticalContentAlignment": "Center",
+          "items": [
+            {
+              "type": "Image",
+              "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB4AAAAcCAMAAABBJv+bAAAAS1BMVEUAAAB3iIiIiIh3iIh3iIh3iIh3iIh3iIh3iIiIiIh3iIh3iIh3iIh3iIh3iIiIiIiIiIh3iIh3iIh3iIiIiJl3d4iIiIiIiIiIiIjVur1rAAAAGXRSTlMAM3eZu3cR3f9m7sxmiCIiM0RVqhEiRBFVACksjQAAAPFJREFUeNqNk8sWgyAMRINBMoVirbS1//+lPbwU1EWzYeAGiWEg+jfUwFrzqK6YGQQlZDRHeovr1jE7G8W9px6An7J+xMnY0hGQOaGU8pSOL0DIBQCvJAKwbFVZSKkdeGQlsK/9YHXECvAF203tmDxsFk/AnPEb+CTBNa/DZMFpdNBXuC67kkZEE+DXohnuiE3suzcdDmWMscaG4p53hZKGpr8TIx+K8tFbU0/q+zjlKpfaaD7fP2/d4NqBJj77HgPIwR9GYOsf0rde6BYB+HZmkcaBSoDhZKbLSWNF0Z61XFiRaG2MPJgrq8/pGQwz/R8/XFcJ/aHDlnkAAAAASUVORK5CYII=",
+              "altText": "Time",
+              "height": "14px",
+              "width": "14px"
+            }
+          ],
+          "spacing": "Default"
+        },
+        {
+          "type": "Column",
+          "width": "auto",
+          "verticalContentAlignment": "Center",
+          "items": [
+            {
+              "type": "TextBlock",
+              "text": "14:32",
+              "wrap": false,
+              "size": "Small"
+            }
+          ],
+          "spacing": "Small"
+        },
+        {
+          "type": "Column",
+          "width": "auto",
+          "verticalContentAlignment": "Center",
+          "items": [
+            {
+              "type": "Image",
+              "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAB4AAAAcCAMAAABBJv+bAAAATlBMVEUAAACIiIh3iIh3iIh3iIh3iIiIiIh3iIh3iIh3iIiIiIiIiIh3iIh3iIiIiIh3iIh3iIh3d4h3iIh3iIh3iJmIiIh3iIiIiIh3iIiIiJl+ZyupAAAAGnRSTlMAM6pEu/9EzN1VVWaZZiIiESKI7hERM3d3EQEGRRgAAADpSURBVHjanVNbEoMgDFQk4ItKxaq9/0U7SWAIPjqd8gXuJtlkY1X9fmql6luw0QAA2lyDFgDaFgCsuQZtV1WdPRN6iuz40bWRWYB9Zg+SMCLoyloOCSNdMVY9SnhS2ANdPYbD+BQgf/Hx6eeAz0mAYfYi2cKEV8wV5iVjj0yYBTgl5WqlEhsSIGyUdlVROYpkJ/weYE8ggIpjwSa1sKrWYohpTMkqMu4wJ5esMjThQQyBiQMKszZHDixdJ/LOyl2qpw+WvLcQWLmwhA2WWggUDn9dh2KZiGmb07ZRR6T8ZlcNL3L9329wdT7nKAs5xA7TegAAAABJRU5ErkJggg==",
+              "altText": "Modules",
+              "height": "14px",
+              "width": "14px"
+            }
+          ],
+          "spacing": "Default"
+        },
+        {
+          "type": "Column",
+          "width": "auto",
+          "verticalContentAlignment": "Center",
+          "items": [
+            {
+              "type": "TextBlock",
+              "text": "14/14 modules",
+              "wrap": false,
+              "size": "Small"
+            }
+          ],
+          "spacing": "Small"
+        }
+      ]
+    },
+    {
+      "type": "Container",
+      "roundedCorners": true,
+      "spacing": "Medium",
+      "backgroundImage": {
+        "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABkAAAAABCAYAAACG2GJUAAAAJ0lEQVR42u3DMQ0AMAgAsGngnyX04wZeLJC0Sd/P6jVUVVVVVVWvHxOhVoDt5GbKAAAAAElFTkSuQmCC",
+        "fillMode": "RepeatVertically",
+        "horizontalAlignment": "Left"
+      },
+      "items": [
+        {
+          "type": "TextBlock",
+          "text": "Leverage rose to 5.4x from 4.9x as acquisition debt was drawn ahead of the earnings it funds. Liquidity covers every maturity through FY2028.",
+          "wrap": true
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "type": "Action.OpenUrl",
+      "title": "Open report",
+      "url": "https://credit-os.example/report/20261116-134500-01",
+      "style": "positive"
+    },
+    {
+      "type": "Action.OpenUrl",
+      "title": "Library",
+      "url": "https://credit-os.example/",
+      "iconUrl": "icon:Library"
+    }
+  ]
+}

@@ -1,0 +1,1236 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 3fd07851c..8da9fc487 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,23 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-08 — ALSN live remediation stack #589–#593 (PR manager; no coordinator recorded)
++
++Five stacked PRs from a session no local client claims (owner D449: the PR manager pushes). PR manager fixes, test first:
++#590 CI failure, the D-ORC-008 pins test could not read `SHOCKS`/`SCENARIOS` (`133593831`); #589 code-review Lows
++(`dda0f8fda`); #589 mx-adversary M1 (split key in the compaction KeyReflected message) and M2 (summariser charge booked twice
++across the call boundary) (`c039ee330`), re-review PASS; #593 CP-1 gross profit read "Revenue" before "Total revenue"
++(`0caf7bd4f`, D452). Merged up the stack by merge commits. Gates on the fix commits under `env -i`: quality gate and
++`--checks security` 0; targeted pytest and vitest 0; reviewer probes 0 (idle-timeout case pre-existing, D451).
++
++- ALSN-1 (#589): agent=unrecorded fix-rounds=1 gates-first-pass=unrecorded (PR manager round: mx-feature, gates-first-pass=y).
++- ALSN-2a (#590): agent=unrecorded fix-rounds=1 gates-first-pass=n (CI failed on the pins test; PR manager round: mx-feature, gates-first-pass=y).
++- ALSN-2b (#591): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
++- ALSN-3 (#592): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded.
++- ALSN-4 (#593): agent=unrecorded fix-rounds=0 gates-first-pass=unrecorded (Low fix D452: mx-feature, gates-first-pass=y).
++- Lows to the end batch: open-span charge matched by value, two open spans at a boundary. D451 follow-up PR: idle-timeout and summed-path compaction double-booking (pre-existing).
++- Not verified: ALSN browser render and Impeccable (the live run is not on this Mac; CI `proof:connected` covers the fixture); live Copilot event order; full suite (weekly CI).
++
+ ## 2026-12-08 — Work-PC go-live, PR B: old prompts out, links re-pointed (D336, D446)
+ Docs only, stacked on #595: `WORK-PC-INIT-AND-VALIDATION-PROMPT.md` removed; `WORK-PC-INIT-PROMPT.md` renamed unchanged to `docs/audit/2026-11-16-final/work-pc-init-prompt.md`; seven files re-pointed per the brief's disposition table; hash evidence (`provenance.json`, `installed-tools.log`) and dated spec citations untouched. Gates: quality gate 0; repo rules and work-PC delta tests 59 passed; link and anchor check 0 bad. Review: mx-feature, rename pure (sha256 equal), dispositions exact; 1 Medium (a cached quote or unsettled hold must never become a new submission, lost with the old prompt) + 7 Lows → restored in prompt rule 6, P22, P28–P30, R6, R23, R26; coordinator read the fix diff.
+ - WPC-B: agent=mx-scaffold fix-rounds=1 gates-first-pass=n/a (docs; fix by mx-feature).
+diff --git a/react_frontend/run_activity.py b/react_frontend/run_activity.py
+index 1ae1e127f..a1bc4d47b 100644
+--- a/react_frontend/run_activity.py
++++ b/react_frontend/run_activity.py
+@@ -200,6 +200,10 @@ _STOPS = {  # the kinds ``run_events.stop_reason`` writes (budget ends as "cappe
+         f"reached the spending cap. {_TRY_AGAIN}"
+     ),
+     "checker": f"The run stopped because a module's answer did not pass the checks. {_TRY_AGAIN}",
++    "turn_limit": (
++        "The run stopped because a module reached its turn limit before submitting an answer. "
++        f"Raise Turns per module under Advanced context or start again. {_TRY_AGAIN}"
++    ),
+     "interrupted": f"The run was interrupted before it finished. {_TRY_AGAIN}",
+     "ruling": (  # ``LivePauseInForce``: the recorded approval of paid model calls is not in place
+         "The run stopped because the approval that lets the service make paid model calls was not "
+diff --git a/src/deploy_workflow/model/copilot_adapter.py b/src/deploy_workflow/model/copilot_adapter.py
+index 3a71e6c5d..af558479e 100644
+--- a/src/deploy_workflow/model/copilot_adapter.py
++++ b/src/deploy_workflow/model/copilot_adapter.py
+@@ -17,6 +17,7 @@ import time
+ from collections.abc import Awaitable, Callable, Mapping
+ from dataclasses import dataclass, field
+ from decimal import Decimal
++from itertools import pairwise
+ from pathlib import Path
+ from tempfile import TemporaryDirectory
+ from typing import Any, Protocol, cast
+@@ -34,12 +35,15 @@ from deploy_workflow.model.adapter import (
+ )
+ from deploy_workflow.model.budget import exact_sum
+ from deploy_workflow.model.copilot import (
++    COMPACTION_COMPLETE,
++    COMPACTION_START,
+     MESSAGE,
+     SESSION_ERROR,
+     TOKEN_LIMITS,
+     TOOL_START,
+     USAGE,
+     _billed_usd,
++    _compaction_usd,
+     _request_id,
+     _usage,
+     compactions,
+@@ -49,6 +53,7 @@ from deploy_workflow.model.copilot import (
+ from deploy_workflow.model.pricing import covers_long_context, price_of, reservation_rates
+ from deploy_workflow.model.providers import (
+     MAX_OUTPUT_TOKENS,
++    ErrorKind,
+     ProviderConfigError,
+     ProviderError,
+     _BadReply,
+@@ -309,6 +314,9 @@ class _State:
+     # (tool_call_id -> (tool_name, arguments)) of the handler invocations of the current call
+     calls: dict[str, tuple[str, Any]] = field(default_factory=dict)
+     releasing: asyncio.Task[None] | None = None
++    # charges a call already billed for a summariser usage inside a compaction span that was still
++    # open at its boundary; the span's later ``session.compaction_complete`` carries the same charge
++    booked_open: list[Decimal] = field(default_factory=list)
+ 
+ 
+ class _ToolCallLost(Exception):
+@@ -931,7 +939,7 @@ class CopilotAdapter:
+             item = state.queue.get_nowait()
+             if item is not _INVOKED:
+                 records.append(event_record(item))
+-        return compactions(dump_json(records))
++        return _net_of_booked(state, compactions(dump_json(records)))
+ 
+     @staticmethod
+     def _run_on_loop(
+@@ -1197,24 +1205,27 @@ class CopilotAdapter:
+     def _long_tier(self, state: _State, models: list[dict[str, Any]]) -> dict[str, str]:
+         """The ``create_session`` option that pins the long tier, and the state's limits for it:
+         the seat's long prompt budget alone (the window is that plus the output, which the seat
+-        has already counted). Only where this adapter was asked for it, the price covers the
+-        long tier, the seat lists a budget the whole-context hold bounds and its listed long-tier
+-        prices are no dearer than the hold's rates; else nothing and the default limits stand."""
++        has already counted). Only where this adapter was asked for it, the seat lists a budget
++        (bounded by ``reservation_context_tokens`` when the price sets one) and its listed
++        long-tier prices are no dearer than the hold's rates; else nothing and the default limits
++        stand."""
+         config = self._model.config_id
+-        if not (self._long_context and covers_long_context(config)):
++        if not self._long_context or (budget := _long_budget(models, self._model.model)) is None:
+             return {}
+-        budget = _long_budget(models, self._model.model)
+         held = price_of(config).reservation_context_tokens
+-        if budget is None or held is None:
+-            return {}
+-        if budget > held:
+-            log.warning(
+-                "not pinning the long context tier (%s): the seat's long budget %s tokens is "
+-                "over the hold's %s",
+-                config,
+-                f"{budget:,}",
+-                f"{held:,}",
+-            )
++        if covers_long_context(config):
++            if held is None:
++                return {}
++            if budget > held:
++                log.warning(
++                    "not pinning the long context tier (%s): the seat's long budget %s tokens is "
++                    "over the hold's %s",
++                    config,
++                    f"{budget:,}",
++                    f"{held:,}",
++                )
++                return {}
++        elif held is not None:
+             return {}
+         problem = _long_price_problem(models, self._model.model, reservation_rates(config))
+         if problem is not None:
+@@ -1312,7 +1323,7 @@ class CopilotAdapter:
+             if call.index == 0:
+                 reply = self._with_note(reply, state.tier_note)
+             # read back as the parser reads a body: the runtime's charge is a JSON float on the wire
+-            reported = compactions(dump_json(records))
++            reported = _net_of_booked(state, compactions(dump_json(records)))
+             return dataclasses.replace(reply, compactions=reported) if reported else reply
+         except _Refuse as refusal:  # nothing was sent; a live exchange is left as it is
+             return self._not_sent(refusal.error_class, refusal.message, call.started)
+@@ -1411,17 +1422,9 @@ class CopilotAdapter:
+         raw = redactor.bytes_(body)
+         finished = self._clock()
+         loaded = cast(list[dict[str, Any]], load_json(body.decode("utf-8")))
+-        summed = _summed_usages(loaded)
+-        if summed is not None:  # more than one model request: settled at the sum of their charges
+-            self._release(call.digest)
+-            if _joined_message_changed(loaded, redactor):  # as parse_events checks the joined text
+-                raw = _REFLECTED_RAW
+-            return AdapterReply(
+-                "sent_usage", None, _REFLECTED_RAW if raw != body else raw, 200,
+-                _summed_class(loaded, self._model.model), None, call.started, finished, *summed,
+-                message="the call held more than one model request; their charges are summed",
+-            )  # fmt: skip
+-        outcome = parse("copilot", 200, body, {}, redactor)
++        outcome, raw, dropped_ids = self._parse_or_sum(call, loaded, body, redactor)
++        if isinstance(outcome, AdapterReply):
++            return dataclasses.replace(outcome, finished_at=finished)
+         if isinstance(outcome, ProviderError):
+             if outcome.error_class == "KeyReflected":
+                 raw = _REFLECTED_RAW
+@@ -1429,6 +1432,7 @@ class CopilotAdapter:
+                 raw = _UNPARSABLE_RAW
+             self._release(call.digest)
+             return _reply_from_error(outcome, raw, 200, {}, call.started, finished)
++        _drop_compacted_calls(state, dropped_ids)
+         wrong = _routing_error(outcome, records, self._model.model)
+         if wrong is None and not _calls_match(outcome, state.calls):
+             wrong = TOOL_CALL_MISMATCH
+@@ -1455,6 +1459,48 @@ class CopilotAdapter:
+             message=message,
+         )  # fmt: skip
+ 
++    def _parse_or_sum(
++        self,
++        call: _Call,
++        loaded: list[dict[str, Any]],
++        body: bytes,
++        redactor: Redactor,
++    ) -> tuple[Turn | ProviderError | AdapterReply, bytes, frozenset[str]]:
++        raw = redactor.bytes_(body)
++        compacted = _compaction_turn(loaded, self._model.model)
++        if compacted is not None:
++            turn_records, summed_usage, summed_billed, dropped_ids = compacted
++            if (state := self._states.get(call.digest)) is not None:
++                state.booked_open.extend(_open_span_charges(loaded))
++            if raw != body or _joined_message_changed(loaded, redactor):
++                msg = _KEY_REFLECTED_COMPACTION_MSG  # never body text
++                err = ProviderError(
++                    ErrorKind.SENT_CHARGE_USAGE, "KeyReflected", msg, 200,
++                    summed_usage, summed_billed,
++                )  # fmt: skip
++                return err, _REFLECTED_RAW, dropped_ids
++            outcome = parse("copilot", 200, dump_json(turn_records).encode("utf-8"), {}, redactor)
++            if isinstance(outcome, ProviderError) and outcome.error_class == "KeyReflected":
++                raw = _REFLECTED_RAW
++                outcome = dataclasses.replace(outcome, kind=ErrorKind.SENT_CHARGE_USAGE)
++            if isinstance(outcome, Turn) or (
++                isinstance(outcome, ProviderError) and outcome.kind is ErrorKind.SENT_CHARGE_USAGE
++            ):
++                outcome = dataclasses.replace(outcome, usage=summed_usage, billed_usd=summed_billed)
++            return outcome, raw, dropped_ids
++        summed = _summed_usages(loaded)
++        if summed is not None:  # more than one model request: settled at the sum of their charges
++            self._release(call.digest)
++            if _joined_message_changed(loaded, redactor):  # as parse_events checks the joined text
++                raw = _REFLECTED_RAW
++            reply = AdapterReply(
++                "sent_usage", None, _REFLECTED_RAW if raw != body else raw, 200,
++                _summed_class(loaded, self._model.model), None, call.started, call.started, *summed,
++                message="the call held more than one model request; their charges are summed",
++            )  # fmt: skip
++            return reply, raw, frozenset()
++        return parse("copilot", 200, body, {}, redactor), raw, frozenset()
++
+     @staticmethod
+     def _with_note(reply: AdapterReply, note: str | None) -> AdapterReply:
+         if note is None:
+@@ -1510,6 +1556,211 @@ class CopilotAdapter:
+         )  # fmt: skip
+ 
+ 
++def _sum_usage_counts(events: list[dict[str, Any]]) -> Usage | None:
++    try:
++        counts = [dataclasses.asdict(_usage(data)) for data in events]
++    except _BadReply:
++        return None
++    fields = {
++        name: None if any(c[name] is None for c in counts) else sum(c[name] for c in counts)
++        for name in counts[0]
++    }
++    return Usage(**fields)
++
++
++def _compaction_charges(
++    events: list[dict[str, Any]], model: str
++) -> tuple[list[Decimal], Usage] | None:
++    if any(
++        d.get("model") != model
++        or d.get("isByok") is True
++        or d.get("isAuto") is True
++        or d.get("aiCreditsStatus", "complete") != "complete"
++        for d in events
++    ):
++        return None
++    ids = [rid for rid in map(_request_id, events) if rid is not None]
++    charges = [_billed_usd(data) for data in events]
++    if len(ids) != len(set(ids)) or any(charge is None for charge in charges):
++        return None
++    summed_usage = _sum_usage_counts(events)
++    if summed_usage is None:
++        return None
++    return [c for c in charges if c is not None], summed_usage
++
++
++def _drop_compacted_calls(state: _State, dropped_ids: frozenset[str]) -> None:
++    """Drop pre-compaction tool calls discarded when foreground compaction resumed the turn."""
++    for call_id in dropped_ids:
++        state.calls.pop(call_id, None)
++        if (future := state.pending.pop(call_id, None)) is not None and not future.done():
++            future.cancel()
++
++
++_TOOL_COMPLETE = "tool.execution_complete"
++
++
++def _is_truncated_tool_recovery(record: dict[str, Any]) -> bool:
++    """True when the Copilot CLI intercepted a tool call truncated at the output token limit
++    (without calling our external handler) so the session can run a recovery turn."""
++    if record.get("type") != _TOOL_COMPLETE:
++        return False
++    data = record.get("data")
++    if not isinstance(data, dict) or data.get("success") is not False:
++        return False
++    telemetry = data.get("toolTelemetry")
++    props = telemetry.get("properties") if isinstance(telemetry, dict) else None
++    if (
++        isinstance(props, dict)
++        and str(props.get("wasTruncatedByOutputLimit", "")).lower() == "true"
++    ):
++        return True
++    error = data.get("error")
++    message = error.get("message") if isinstance(error, dict) else None
++    return (
++        isinstance(message, str) and "truncated by the model output token limit" in message.lower()
++    )
++
++
++def _has_internal_recovery(records: list[dict[str, Any]], *, before: int | None = None) -> bool:
++    """Whether ``records`` contains an explicit Copilot CLI internal recovery signal (foreground
++    compaction or an output-limit-truncated tool call before ``before``)."""
++    limit = len(records) if before is None else before
++    return any(
++        i < limit and (r["type"] == COMPACTION_START or _is_truncated_tool_recovery(r))
++        for i, r in enumerate(records)
++    )
++
++
++def _compaction_spans(
++    records: list[dict[str, Any]], usage_indices: list[int]
++) -> list[tuple[int, int, Decimal]] | None:
++    open_at: set[int] = set()
++    spans: list[tuple[int, int, Decimal]] = []
++    start_idx: int | None = None
++    active = False
++    for i, r in enumerate(records):
++        t = r["type"]
++        if t == COMPACTION_START:
++            start_idx, active = i, True
++        elif t == COMPACTION_COMPLETE:
++            if start_idx is not None and (c := _compaction_usd(r["data"])) is not None:
++                spans.append((start_idx, i, c))
++            start_idx, active = None, False
++        elif t == USAGE and active:
++            open_at.add(i)
++            active = False
++    ok = all(
++        u0 in open_at
++        or any(
++            records[i]["type"] in (COMPACTION_START, COMPACTION_COMPLETE)
++            or _is_truncated_tool_recovery(records[i])
++            for i in range(u0 + 1, u1)
++        )
++        for u0, u1 in pairwise(usage_indices)
++    )
++    return spans if ok else None
++
++
++def _last_recovery_index(records: list[dict[str, Any]], before: int) -> int:
++    return max(
++        (
++            i
++            for i, r in enumerate(records)
++            if i < before and (r["type"] == COMPACTION_COMPLETE or _is_truncated_tool_recovery(r))
++        ),
++        default=-1,
++    )
++
++
++_KEY_REFLECTED_COMPACTION_MSG = (
++    "the call held a compaction and its reply reflected a key; the reply is withheld"
++)
++
++
++def _open_span_charges(records: list[dict[str, Any]]) -> list[Decimal]:
++    """The charge of the summariser usage inside a compaction span still open at the end of
++    ``records`` (a start whose complete has not arrived): ``_compaction_turn`` bills it in this
++    call, and the complete that closes the span later carries the same charge."""
++    open_start = None
++    for i, r in enumerate(records):
++        if r["type"] == COMPACTION_START:
++            open_start = i
++        elif r["type"] == COMPACTION_COMPLETE:
++            open_start = None
++    if open_start is None:
++        return []
++    for r in records[open_start + 1 :]:
++        if r["type"] == USAGE:
++            charge = _billed_usd(r["data"])
++            return [] if charge is None else [charge]
++    return []
++
++
++def _net_of_booked(state: _State, reported: tuple[Compaction, ...]) -> tuple[Compaction, ...]:
++    """``reported`` with each completed compaction whose charge an earlier call already billed
++    (``state.booked_open``) set to zero, once per recorded charge, so it is booked exactly once."""
++    out: list[Compaction] = []
++    for c in reported:
++        if c.kind == "complete" and c.usd is not None and c.usd in state.booked_open:
++            state.booked_open.remove(c.usd)
++            c = dataclasses.replace(c, usd=Decimal(0))  # billed in the call that saw its usage
++        out.append(c)
++    return tuple(out)
++
++
++def _compaction_turn(
++    records: list[dict[str, Any]], model: str
++) -> tuple[list[dict[str, Any]], Usage, Decimal, frozenset[str]] | None:
++    """When Copilot CLI runs an internal recovery sub-turn (foreground compaction or an
++    output-limit-truncated tool call) that emits an extra ``assistant.usage`` inside one call,
++    isolate the resumed turn's events while booking every readable charge (without double-counting
++    a charge already carried on ``session.compaction_complete``). Returns None to fail closed if
++    any usage has an unreadable charge, duplicate request id, or routing mismatch."""
++    usage_indices = [i for i, r in enumerate(records) if r["type"] == USAGE]
++    if len(usage_indices) < 2 or not _has_internal_recovery(records, before=usage_indices[-1]):
++        return None
++    spans = _compaction_spans(records, usage_indices)
++    if spans is None:
++        return None
++    events = [records[i]["data"] for i in usage_indices]
++    verified = _compaction_charges(events, model)
++    if verified is None:
++        return None
++    charges, _ = verified
++    prev_usage_idx, last_usage_idx = usage_indices[-2], usage_indices[-1]
++    billed: list[Decimal] = []
++    kept: list[dict[str, Any]] = []
++    for idx, charge, event in zip(usage_indices, charges, events):
++        match = next((k for k, (s, e, c) in enumerate(spans) if s < idx < e and c == charge), None)
++        if match is not None:
++            spans.pop(match)  # already booked by handoff._charge via reply.compactions
++        else:
++            billed.append(charge)
++            kept.append(event)
++    # Counts come from exactly the usages whose charges are billed here. Every usage can match
++    # a span only when the resumed turn itself is booked by a compaction record; then there is
++    # nothing to bill or count (Usage() is the empty count the caller already treats as unread).
++    summed_usage = _sum_usage_counts(kept) if kept else Usage()
++    if summed_usage is None:
++        return None
++    cutoff = max(prev_usage_idx, _last_recovery_index(records, last_usage_idx))
++    turn_records = [r for i, r in enumerate(records) if r["type"] == SESSION_ERROR or i > cutoff]
++    kept_tools = {
++        cid
++        for r in turn_records
++        if r["type"] == TOOL_START and isinstance((cid := r["data"].get("toolCallId")), str)
++    }
++    dropped_tools = frozenset(
++        cid
++        for r in records
++        if r["type"] == TOOL_START
++        and isinstance((cid := r["data"].get("toolCallId")), str)
++        and cid not in kept_tools
++    )
++    return turn_records, summed_usage, exact_sum(billed), dropped_tools
++
++
+ def _summed_usages(records: list[dict[str, Any]]) -> tuple[Usage, Decimal] | None:
+     """The counts and the charge of a call that held more than one ``assistant.usage`` event
+     (more than one model request): each count summed (None where any event lacks it) and the
+@@ -1578,18 +1829,40 @@ async def _attempt(name: str, step: Awaitable[None] | None, bound: float) -> str
+ 
+ 
+ def _boundary(records: list[dict[str, Any]], calls: Mapping[str, tuple[str, Any]]) -> bool:
+-    """The call is complete: a session error, a session.idle or a second usage event (whatever
+-    was announced: a second model call is never part of this one); or usage and, for a tool
+-    turn, every announced handler invoked and its tool.execution_start seen."""
++    """The call is complete: a session error, a session.idle or a second usage event (outside
++    internal recovery such as foreground compaction or an output-limit-truncated tool call); or
++    usage and, for a tool turn, every announced handler invoked and its tool.execution_start."""
+     kinds = [r["type"] for r in records]
+-    if SESSION_ERROR in kinds or "session.idle" in kinds or kinds.count(USAGE) > 1:
++    recovering = _has_internal_recovery(records)
++    if (
++        SESSION_ERROR in kinds
++        or "session.idle" in kinds
++        or (not recovering and kinds.count(USAGE) > 1)
++    ):
+         return True
+-    data = _usage_data(records)
++    usage_indices = [i for i, kind in enumerate(kinds) if kind == USAGE]
++    data = (
++        records[usage_indices[-1]]["data"] if recovering and usage_indices else _usage_data(records)
++    )
+     if data is None:
+         return False
+     announced = data.get("numToolCalls")
+     if isinstance(announced, int) and not isinstance(announced, bool) and announced > 0:
+-        starts = {r["data"].get("toolCallId") for r in records if r["type"] == TOOL_START}
+-        return len(calls) >= announced and starts >= calls.keys()
++        resumed = recovering and len(usage_indices) >= 2
++        start_after = (
++            max(usage_indices[-2], _last_recovery_index(records, usage_indices[-1]))
++            if resumed
++            else -1
++        )
++        starts = {
++            r["data"].get("toolCallId")
++            for i, r in enumerate(records)
++            if i > start_after and r["type"] == TOOL_START
++        }
++        return (
++            len(starts) >= announced and starts <= calls.keys()
++            if resumed
++            else len(calls) >= announced and starts >= calls.keys()
++        )
+     # a tool turn that announces no count: parse names it, nothing else will come
+     return data.get("finishReason") in _TOOL_FINISH
+diff --git a/src/deploy_workflow/model/handoff.py b/src/deploy_workflow/model/handoff.py
+index 73d4ebcf7..87a236c37 100644
+--- a/src/deploy_workflow/model/handoff.py
++++ b/src/deploy_workflow/model/handoff.py
+@@ -3060,6 +3060,11 @@ class HandoffExecutor:
+             if (tokens := prompt_tokens_estimate(size, config)) > budget:
+                 estimate, input_limit, basis = tokens, budget, "long budget"
+             combined_limit = input_limit + request.max_output_tokens
++        elif budget is not None:
++            estimate = prompt_tokens_estimate(size, config)
++            input_limit = budget
++            basis = "long budget"
++            combined_limit = input_limit + request.max_output_tokens
+         else:
+             estimate = prompt_tokens_estimate(size, config)
+             combined_limit = COMPACT_COMBINED_LIMIT
+@@ -3456,6 +3461,7 @@ class HandoffExecutor:
+         raise ModuleNotAccepted(
+             f"cpos_live_not_accepted: {task.module_id} not accepted within bounds",
+             module.rejected[-1][1] if module.rejected else (),
++            turn_limit_exhausted=not module.rejected and nudges <= 2,
+         )
+ 
+     def _web_lookup(self, task: HandoffTask) -> WebLookup:
+diff --git a/src/deploy_workflow/prose_checks.py b/src/deploy_workflow/prose_checks.py
+index a8f097d02..52c3d3101 100644
+--- a/src/deploy_workflow/prose_checks.py
++++ b/src/deploy_workflow/prose_checks.py
+@@ -1161,6 +1161,67 @@ _DURATION_AFTER = re.compile(
+ )
+ 
+ 
++_PROSE_RATIO_BREAK = re.compile(r"[.;:!?|,()\[\]]")
++_PROSE_RATIO_TRAILING = frozenset(
++    {"of", "at", "to", "by", "for", "in", "on", "from", "with", "vs", "versus"}
++    | {"after", "before", "against"}
++)
++_PROSE_RATIO_BLOCKERS = frozenset(
++    {"was", "were", "is", "are", "be", "fell", "dropped", "drop", "declined", "decline"}
++    | {"decreased", "decrease", "lost", "narrowed", "widened", "reduced", "cut", "down"}
++    | {"loss", "deficit", "outflow", "shortfall", "negative", "minus", "with", "vs", "versus"}
++    | {"after", "before", "against", "compression", "burn", "contraction", "erosion"}
++    | {"drag", "headwind", "dip", "slip"}
++)
++
++
++def _before_currency_minus(before: re.Match[str], base: str) -> bool:
++    curr = (
++        _ends_at(_CURRENCY_BEFORE, base, before.start("n"))
++        if not (before["minus"] or before["open"])
++        else None
++    )
++    pos = curr.start() if curr is not None else -1
++    return (
++        pos > 0
++        and base[pos - 1] in "-\u2212"
++        and (pos < 2 or not (base[pos - 2].isalnum() or base[pos - 2] in "_)"))
++    )
++
++
++def _prose_ratio_annotation(
++    found: re.Match[str],
++    before: re.Match[str],
++    between_end: int,
++    base: str,
++    spans: list[tuple[int, int]],
++) -> bool:
++    """In prose, a parenthetical `%` or `x` right after a short noun phrase anchored on a real
++    figure (`USD 1,534 million of third-quarter net sales (42.6%)`) is a positive ratio
++    annotation, not an accounting negative."""
++    if before["minus"] or _before_currency_minus(before, base):
++        return False
++    if _unit(found["u1"] or found["u2"]) not in ("%", "x"):
++        return False
++    b_start = before.end()
++    if any(a < between_end and b_start < b for a, b in spans):
++        return False
++    phrase = base[b_start:between_end].strip()
++    if not phrase or _PROSE_RATIO_BREAK.search(phrase) or len(phrase.split()) > 6:
++        return False
++    tokens = re.findall(r"[a-z]+", phrase.casefold())
++    if not tokens or tokens[-1] in _PROSE_RATIO_TRAILING:
++        return False
++    return not any(t in _PROSE_RATIO_BLOCKERS for t in tokens) and _is_real_figure(
++        before, base, spans
++    )
++
++
++def _is_bare_prose_year(fig: _Figure) -> bool:
++    """A plain calendar year (`2026`, `2029`) with no unit, currency or sign in prose."""
++    return fig.unit is None and not fig.negative and _is_bare_year(fig)
++
++
+ def _figures_with_spans(
+     text: str, passage: bool = False, amounts_only: bool = False
+ ) -> list[tuple[_Figure, int, int]]:
+@@ -1197,16 +1258,22 @@ def _figures_with_spans(
+             (found["open"] or bracketed_curr) and found["close"] and not found["minus"]
+         )
+         # A bracketed figure right after a real figure annotates it when it is a ratio or a
+-        # rounding of it: 3,395 (51.6%). Any other bracketed figure is an accounting negative.
++        # rounding of it: 3,395 (51.6%). In prose, a parenthetical ratio right after a short noun
++        # phrase anchored on a real figure (e.g. `USD 1,534 million of net sales (42.6%)`) is also
++        # a positive annotation. Any other bracketed figure is an accounting negative.
++        between_end = curr_pos - 1 if bracketed_curr else found.start()
++        between = base[before.end() : between_end] if before is not None else ""
+         annotation = (
+             bracketed
+             and before is not None
+-            and base[before.end() : (curr_pos - 1 if bracketed_curr else found.start())].strip(
+-                " \t"
++            and (
++                (
++                    between.strip(" \t") == ""
++                    and _is_real_figure(before, base, spans)
++                    and _is_note_on(found, before, before_negative=before_minus_curr)
++                )
++                or (passage and _prose_ratio_annotation(found, before, between_end, base, spans))
+             )
+-            == ""
+-            and _is_real_figure(before, base, spans)
+-            and _is_note_on(found, before, before_negative=before_minus_curr)
+         )
+         before = found
+         before_minus_curr = minus_curr
+@@ -1945,8 +2012,12 @@ def _lead_problem(paragraph: list[_Line]) -> str | None:
+         return "write a lead of one to 15 words"
+     if not body or any(line.text.startswith(_LEAD) for line in body):
+         return "write the paragraph immediately after exactly one Lead line"
+-    written = _figures(" ".join(line.text for line in body), passage=True)
+-    shown = _figures(lead, passage=True)
++    written = [
++        fig
++        for fig in _figures(" ".join(line.text for line in body), passage=True)
++        if not _is_bare_prose_year(fig)
++    ]
++    shown = [fig for fig in _figures(lead, passage=True) if not _is_bare_prose_year(fig)]
+     if written and not shown:
+         return "include a stated figure from the paragraph in the lead"
+     if any(_fidelity_problem(figure, written) is not None for figure in shown):
+diff --git a/src/deploy_workflow/run_events.py b/src/deploy_workflow/run_events.py
+index ca2c33eec..4de60e28f 100644
+--- a/src/deploy_workflow/run_events.py
++++ b/src/deploy_workflow/run_events.py
+@@ -68,9 +68,16 @@ class ModuleNotAccepted(RuntimeError):
+     """A live module's loop ended without an accepted draft; ``issues`` are the last refused
+     draft's, none when no draft was refused."""
+ 
+-    def __init__(self, message: str, issues: Iterable[str] = ()) -> None:
++    def __init__(
++        self,
++        message: str,
++        issues: Iterable[str] = (),
++        *,
++        turn_limit_exhausted: bool = False,
++    ) -> None:
+         super().__init__(message)
+         self.checker_reason = listed_reason(issues)
++        self.turn_limit_exhausted = turn_limit_exhausted
+ 
+ 
+ class ResponseRefused(ValueError):
+@@ -219,10 +226,12 @@ def stop_fields(error: BaseException) -> dict[str, str]:
+ 
+ 
+ def stop_reason(error: BaseException) -> str:
+-    """Fixed reason a live run stopped: signal_authority_revoked, budget, checker, provider,
+-    interrupted, ruling or other."""
++    """Fixed reason a live run stopped: signal_authority_revoked, turn_limit, budget, checker,
++    provider, interrupted, ruling or other."""
+     if isinstance(error, SignalAuthorityRevoked):
+         return "signal_authority_revoked"
++    if isinstance(error, ModuleNotAccepted) and error.turn_limit_exhausted:
++        return "turn_limit"
+     message = str(error)
+     if isinstance(error, RunStopped | BudgetExhausted):
+         # Only a cap or an overrun is a spending stop; any other RunStopped (an unknown charge)
+diff --git a/tests/model/test_copilot_adapter.py b/tests/model/test_copilot_adapter.py
+index 61f4bad7a..bd6a7fbad 100644
+--- a/tests/model/test_copilot_adapter.py
++++ b/tests/model/test_copilot_adapter.py
+@@ -1478,6 +1478,240 @@ def test_a_late_completion_through_the_executor_is_disclosed_not_lost(
+     assert executor.budget.spent == Decimal("0.00000123456")  # the last call's marker is final
+ 
+ 
++def test_compaction_with_extra_usage_before_tool_turn_completes_ok_and_books_all_charges(
++    rig: Rig,
++) -> None:
++    """When foreground compaction emits its own assistant.usage before the resumed tool turn,
++    the adapter waits for the resumed turn's tool invocation, returns ok, and books every charge."""
++    from tests.model._compaction import COMPLETE_CP8, START_CP8
++
++    script: list[Step] = [
++        Emit(wire("session.compaction_start", START_CP8)),
++        usage(requestId="req-compact", copilotUsage={"totalNanoAiu": 1000}),
++        Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": None})),
++        said(""),
++        usage(
++            requestId="req-turn",
++            finishReason="tool_calls",
++            numToolCalls=1,
++            copilotUsage={"totalNanoAiu": 2000},
++        ),
++        Invoke("c1", "read_pages", {"file": "a.txt"}),
++        Await(),
++    ]
++    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
++    reply = call(adapter, request(tools=(TOOL,)))
++    assert reply.kind == "ok" and reply.turn is not None
++    assert [c.name for c in reply.turn.tool_calls] == ["read_pages"]
++    assert reply.billed_usd == Decimal("0.00000003")  # 1000 + 2000 nano-AIU
++
++
++def test_compaction_with_second_usage_and_uncompleted_start_waits_for_tool_turn(rig: Rig) -> None:
++    """Exact live CP-1 turn-28 sequence: compaction_start, a compaction usage, then the resumed
++    tool turn before compaction_complete arrives — waits for the tool handler and sums charges."""
++    from tests.model._compaction import START_CP8
++
++    script: list[Step] = [
++        Emit(wire("session.compaction_start", START_CP8)),
++        usage(requestId="req-compact", copilotUsage={"totalNanoAiu": 1500}),
++        said(""),
++        usage(
++            requestId="req-turn",
++            finishReason="tool_calls",
++            numToolCalls=1,
++            copilotUsage={"totalNanoAiu": 2500},
++        ),
++        Invoke("c1", "read_pages", {"file": "a.txt"}),
++        Await(),
++    ]
++    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
++    reply = call(adapter, request(tools=(TOOL,)))
++    assert reply.kind == "ok" and reply.turn is not None
++    assert [c.name for c in reply.turn.tool_calls] == ["read_pages"]
++    assert reply.billed_usd == Decimal("0.00000004")  # 1500 + 2500 nano-AIU
++
++
++def test_compaction_with_unreadable_extra_usage_fails_closed(rig: Rig) -> None:
++    """If an extra usage event during compaction has no readable charge, fail closed."""
++    from tests.model._compaction import START_CP8
++
++    script: list[Step] = [
++        Emit(wire("session.compaction_start", START_CP8)),
++        usage(requestId="req-compact"),
++        said(""),
++        usage(
++            requestId="req-turn",
++            finishReason="tool_calls",
++            numToolCalls=1,
++            copilotUsage={"totalNanoAiu": 2500},
++        ),
++        Invoke("c1", "read_pages", {"file": "a.txt"}),
++        Await(),
++    ]
++    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
++    reply = call(adapter, request(tools=(TOOL,)))
++    assert reply.kind == "sent_unknown" and reply.billed_usd is None
++
++
++def test_compaction_with_pre_compaction_tool_start_isolates_resumed_turn(rig: Rig) -> None:
++    """Bug #4b: if a pre-compaction request emitted a tool.execution_start before compaction
++    ran and resumed with a new tool call (numToolCalls=1), isolate the resumed turn's tool call
++    so parse_events does not fail with 'tool count 2 differs from numToolCalls 1'."""
++    from tests.model._compaction import START_CP8
++
++    script: list[Step] = [
++        Emit(wire("session.compaction_start", START_CP8)),
++        Emit(
++            wire(
++                "tool.execution_start",
++                {"toolCallId": "c-old", "toolName": "read_pages", "arguments": {"file": "a.txt"}},
++            )
++        ),
++        usage(
++            requestId="req-pre",
++            finishReason="tool_calls",
++            numToolCalls=1,
++            copilotUsage={"totalNanoAiu": 1200},
++        ),
++        said(""),
++        usage(
++            requestId="req-resumed",
++            finishReason="tool_calls",
++            numToolCalls=1,
++            copilotUsage={"totalNanoAiu": 2300},
++        ),
++        Invoke("c-new", "read_pages", {"file": "b.txt"}),
++        Await(),
++    ]
++    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
++    reply = call(adapter, request(tools=(TOOL,)))
++    assert reply.kind == "ok" and reply.turn is not None
++    assert [(c.call_id, c.name) for c in reply.turn.tool_calls] == [("c-new", "read_pages")]
++    assert reply.billed_usd == Decimal("0.000000035")  # 1200 + 2300 nano-AIU
++
++
++def test_opus_uses_long_tier_when_seat_prices_are_within_hold_rates(rig: Rig) -> None:
++    """When the Copilot seat lists claude-opus-5.5 longContext at rates no dearer than the hold
++    table ($8/M input-side, $20/M output), open on long_context without inflating the hold."""
++    rig.ruling.write_text(
++        RULING_TEXT.replace("copilot-sol-medium", "copilot-opus-medium"), encoding="utf-8"
++    )
++    row = {
++        "id": "claude-opus-5.5",
++        "supportedReasoningEfforts": ["medium", "high"],
++        "billing": {
++            "tokenPrices": {
++                "batchSize": 1_000_000,
++                "inputPrice": 400.0,
++                "cacheReadPrice": 20.0,
++                "cacheWritePrice": 500.0,
++                "cacheWrite1hPrice": 800.0,
++                "outputPrice": 2000.0,
++                "longContext": {
++                    "maxPromptTokens": 1_000_000,
++                    "inputPrice": 400.0,
++                    "cacheReadPrice": 20.0,
++                    "cacheWritePrice": 500.0,
++                    "cacheWrite1hPrice": 800.0,
++                    "outputPrice": 2000.0,
++                },
++            }
++        },
++    }
++    rig.client.models = [row]
++    script = [
++        said("ok"),
++        usage(model="claude-opus-5.5", copilotUsage={"totalNanoAiu": 1000}),
++        Idle(),
++    ]
++    adapter = rig.make(script, spec=OPUS, long_context=True)
++    reply = call(adapter, request())
++    assert reply.kind == "ok"
++    assert rig.session.options["context_tier"] == "long_context"
++
++
++def test_opus_refuses_long_tier_when_seat_price_exceeds_hold_rates(rig: Rig) -> None:
++    """Opus stays on the default tier if the seat's longContext price exceeds the hold rates."""
++    rig.ruling.write_text(
++        RULING_TEXT.replace("copilot-sol-medium", "copilot-opus-medium"), encoding="utf-8"
++    )
++    row = {
++        "id": "claude-opus-5.5",
++        "supportedReasoningEfforts": ["medium", "high"],
++        "billing": {
++            "tokenPrices": {
++                "batchSize": 1_000_000,
++                "inputPrice": 400.0,
++                "outputPrice": 2000.0,
++                "longContext": {
++                    "maxPromptTokens": 1_000_000,
++                    "inputPrice": 400.0,
++                    "outputPrice": 3000.0,
++                },
++            }
++        },
++    }
++    rig.client.models = [row]
++    script = [
++        said("ok"),
++        usage(model="claude-opus-5.5", copilotUsage={"totalNanoAiu": 1000}),
++        Idle(),
++    ]
++    adapter = rig.make(script, spec=OPUS, long_context=True)
++    reply = call(adapter, request())
++    assert reply.kind == "ok"
++    assert "context_tier" not in rig.session.options
++
++
++def test_truncated_tool_call_recovery_isolates_resumed_turn(rig: Rig) -> None:
++    """Bug #5: when Copilot CLI intercepts a tool call truncated at the output token limit
++    (without invoking the external handler) and runs a recovery turn in the same exchange, wait
++    for the resumed tool call, isolate it from the truncated attempt, and sum both charges."""
++    script: list[Step] = [
++        usage(
++            requestId="req-trunc",
++            finishReason="length",
++            numToolCalls=1,
++            copilotUsage={"totalNanoAiu": 100_384_760_000},
++        ),
++        said(""),
++        Emit(
++            wire(
++                "tool.execution_start",
++                {"toolCallId": "c-trunc", "toolName": "read_pages", "arguments": {}},
++            )
++        ),
++        Emit(
++            wire(
++                "tool.execution_complete",
++                {
++                    "toolCallId": "c-trunc",
++                    "success": False,
++                    "error": {
++                        "message": "Tool call arguments truncated by the model output token limit",
++                        "code": "failure",
++                    },
++                    "toolTelemetry": {"properties": {"wasTruncatedByOutputLimit": "true"}},
++                },
++            )
++        ),
++        usage(
++            requestId="req-recovered",
++            finishReason="tool_calls",
++            numToolCalls=1,
++            copilotUsage={"totalNanoAiu": 103_379_300_000},
++        ),
++        said(""),
++        Invoke("c-ok", "read_pages", {"file": "b.txt"}),
++        Await(),
++    ]
++    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
++    reply = call(adapter, request(tools=(TOOL,)))
++    assert reply.kind == "ok" and reply.turn is not None
++    assert [(c.call_id, c.name) for c in reply.turn.tool_calls] == [("c-ok", "read_pages")]
++    assert reply.billed_usd == Decimal("2.03764060000")
++
++
+ # ---------------------------------------------------------------- release at the module's end
+ 
+ 
+@@ -2607,3 +2841,188 @@ def test_m06_shutdown_timeout_settles_inflight_complete(
+     assert reply.error_class == (
+         copilot_adapter.ADAPTER_CLOSED if sent else copilot_adapter.PRE_SEND_FAILURE
+     )
++
++
++@pytest.mark.parametrize("case", ["ReplyCut", "SessionError", "KeyReflected"])
++def test_compaction_errors_preserve_pre_cutoff_usage(rig: Rig, case: str) -> None:
++    from deploy_workflow.model.providers import ErrorKind, ProviderError
++    from deploy_workflow.model.turn import Usage
++    from tests.model._compaction import COMPLETE_CP8, START_CP8
++
++    def cu(rid: str, nano: int, **kw: Any) -> Emit:
++        return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano}, **kw)
++
++    u1 = cu("r1", 1000, inputTokens=100, outputTokens=20)
++    extra = {"finishReason": "length"} if case == "ReplyCut" else {}
++    u2 = cu("r2", 2000, inputTokens=50, outputTokens=10, **extra)
++    start = Emit(wire("session.compaction_start", START_CP8))
++    done = Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": None}))
++    want_u, want_usd = Usage(input_tokens=150, output_tokens=30), Decimal("0.00000003")
++    if case == "KeyReflected":
++        recs = [s.event for s in (start, said(f"secret {TOKEN}"), u1, done, said("ok"), u2)]
++        c = _Call(request(), DIGEST, 0, "medium", 1000.0, 2000.0, "r1")
++        out, raw, _ = rig.make([])._parse_or_sum(c, recs, dump_json(recs).encode(), Redactor())
++        assert isinstance(out, ProviderError) and out.kind is ErrorKind.SENT_CHARGE_USAGE
++        assert out.error_class == "KeyReflected" and raw == _REFLECTED_RAW
++        assert (out.usage, out.billed_usd) == (want_u, want_usd)
++        return
++    err = Emit(wire("session.error", {"errorType": "server", "message": "boom", "statusCode": 502}))
++    tail = [said("cut"), u2] if case == "ReplyCut" else [u2, err]
++    reply = call(rig.make([start, u1, done, *tail, Idle()]), request())
++    assert reply.kind == "sent_usage" and reply.error_class == case
++    assert (reply.usage, reply.billed_usd) == (want_u, want_usd)
++
++
++@pytest.mark.parametrize("case", ["trailing_start", "completed_before_pair", "pre_cost_match"])
++def test_compaction_recovery_pairs_and_pre_compaction_cost(rig: Rig, case: str) -> None:
++    from tests.model._compaction import COMPLETE_CP8, START_CP8
++
++    def cu(rid: str, nano: int) -> Emit:
++        return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano})
++
++    start = Emit(wire("session.compaction_start", START_CP8))
++    if case == "pre_cost_match":
++        used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": 5_000_000}}
++        done = Emit(
++            wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": used})
++        )
++        r0, r1 = cu("r0", 5_000_000), cu("r1", 20_000_000)
++        recs = [s.event for s in (r0, start, done, said("ok"), r1)]
++        compacted = copilot_adapter._compaction_turn(recs, SPEC.model)
++        assert compacted is not None and compacted[2] == Decimal("0.00025")
++        return
++    u1, u2 = cu("r1", 1000), cu("r2", 2000)
++    done = Emit(wire("session.compaction_complete", COMPLETE_CP8))
++    steps = (
++        [u1, u2, start] if case == "trailing_start" else [start, done, said("a"), u1, said("b"), u2]
++    )
++    assert copilot_adapter._compaction_turn([s.event for s in steps], SPEC.model) is None
++    reply = call(rig.make([*steps, Idle()]), request())
++    assert reply.kind == "sent_usage" and reply.error_class == "SecondModelRequest"
++
++
++def _compaction_done(nano: int) -> Emit:
++    from tests.model._compaction import COMPLETE_CP8
++
++    used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": nano}}
++    return Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": used}))
++
++
++def test_compaction_turn_last_usage_matching_the_span_charge_is_booked_once() -> None:
++    from tests.model._compaction import START_CP8
++
++    def cu(rid: str, nano: int) -> Emit:
++        return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano})
++
++    a, x = cu("a", 1_000_000), cu("b", 5_000_000)
++    steps = [Emit(wire("session.compaction_start", START_CP8)), a, said("ok"), x]
++    recs = [s.event for s in (*steps, _compaction_done(5_000_000))]
++    compacted = copilot_adapter._compaction_turn(recs, SPEC.model)
++    assert compacted is not None
++    assert compacted[2] == Decimal("0.00001")  # A only: X is booked by the compaction record
++
++
++def test_compaction_turn_usage_counts_only_the_usages_left_in_billed() -> None:
++    from deploy_workflow.model.turn import Usage
++    from tests.model._compaction import START_CP8
++
++    def cu(rid: str, nano: int, tokens: int) -> Emit:
++        return usage(
++            requestId=rid,
++            copilotUsage={"totalNanoAiu": nano},
++            inputTokens=tokens,
++            outputTokens=tokens // 10,
++        )
++
++    r0, r1 = cu("r0", 5_000_000, 100), cu("r1", 20_000_000, 7)
++    start = Emit(wire("session.compaction_start", START_CP8))
++    recs = [s.event for s in (start, r0, _compaction_done(5_000_000), said("ok"), r1)]
++    compacted = copilot_adapter._compaction_turn(recs, SPEC.model)
++    assert compacted is not None
++    assert compacted[1] == Usage(input_tokens=7, output_tokens=0)
++    assert compacted[2] == Decimal("0.0002")
++
++
++def test_compaction_turn_every_usage_booked_by_compaction_records_bills_nothing() -> None:
++    from deploy_workflow.model.turn import Usage
++    from tests.model._compaction import START_CP8
++
++    def cu(rid: str) -> Emit:
++        return usage(
++            requestId=rid, copilotUsage={"totalNanoAiu": 5_000_000}, inputTokens=9, outputTokens=1
++        )
++
++    start = Emit(wire("session.compaction_start", START_CP8))
++    steps = [
++        start,
++        cu("a"),
++        _compaction_done(5_000_000),
++        start,
++        cu("b"),
++        _compaction_done(5_000_000),
++    ]
++    compacted = copilot_adapter._compaction_turn([s.event for s in steps], SPEC.model)
++    assert compacted is not None
++    assert (compacted[1], compacted[2]) == (Usage(), Decimal(0))
++
++
++def _cunits(rid: str, nano: int, **kw: Any) -> Emit:
++    return usage(requestId=rid, copilotUsage={"totalNanoAiu": nano}, **kw)
++
++
++def test_compaction_recovery_key_reflected_message_never_carries_the_body(rig: Rig) -> None:
++    from tests.model._compaction import START_CP8
++
++    half_a, half_b = TOKEN[:20], TOKEN[20:]  # a key only once the two messages are joined
++    script = [
++        Emit(wire("session.compaction_start", START_CP8)),
++        said(half_a),
++        said(half_b),
++        _cunits("r1", 1000),
++        said(""),
++        _cunits("r2", 2000, finishReason="tool_calls", numToolCalls=1),
++        Invoke("c1", "read_pages", {"p": 1}),
++        Await(),
++    ]
++    reply = call(rig.make(script, idle_s=5.0, overall_s=30.0), request(tools=(TOOL,)))
++    assert reply.error_class == "KeyReflected"
++    msg = reply.message or ""
++    assert half_a not in msg
++    assert half_b not in msg
++
++
++def test_compaction_charge_of_an_open_span_is_booked_once_across_calls(rig: Rig) -> None:
++    from deploy_workflow.model.handoff import _charge
++    from deploy_workflow.model.pricing import price_usage
++    from tests.model._compaction import COMPLETE_CP8, START_CP8
++
++    used = {**COMPLETE_CP8["compactionTokensUsed"], "copilotUsage": {"totalNanoAiu": 1500}}
++    done = Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": used}))
++    script = [
++        Emit(wire("session.compaction_start", START_CP8)),
++        _cunits("rc", 1500),
++        said(""),
++        _cunits("rt", 2500, finishReason="tool_calls", numToolCalls=1),
++        Invoke("c1", "read_pages", {"p": 1}),
++        Await(),
++        done,
++        said("ANSWER"),
++        _cunits("r3", 3000),
++        Idle(),
++    ]
++    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
++    first = call(adapter, request(tools=(TOOL,)))
++    second = call(
++        adapter,
++        request(*tool_turn_history(), Message("tool", "PAGE", tool_call_id="c1"), tools=(TOOL,)),
++        1,
++    )
++
++    def booked(reply: Any) -> Decimal:
++        u = reply.turn.usage if reply.turn is not None else reply.usage
++        priced = price_usage(SPEC.config_id, u, reply.billed_usd)
++        out = _charge(reply, priced, reply.turn, Decimal(0))
++        assert out is not None
++        return out
++
++    assert booked(first) + booked(second) == Decimal("0.00000007")
+diff --git a/tests/test_handoff_transport.py b/tests/test_handoff_transport.py
+index b09384cf8..541133c2c 100644
+--- a/tests/test_handoff_transport.py
++++ b/tests/test_handoff_transport.py
+@@ -330,6 +330,32 @@ def test_x2_opus_keeps_the_compact_limits(tmp_path) -> None:
+     assert stop["event"] == "compact_prompt_stopped" and stop["combined_limit"] == 160_000
+ 
+ 
++def test_opus_confirmed_long_turn_uses_long_budget(tmp_path) -> None:
++    """Bug #6: when copilot-opus-medium has a confirmed 1M long-tier session, compact modules
++    (CP-3/CP-5/CP-6) use the confirmed long budget instead of stopping at the 160k default."""
++
++    class LongOpus:
++        config_id = "copilot-opus-medium"
++        ruling = Path("test-ruling")
++
++        def long_tier_budget(self, _digest: str) -> int:
++            return 1_000_000
++
++    loop = HandoffExecutor(
++        tmp_path, adapter=LongOpus(), cap_usd=Decimal(30), check=lambda *_: (), events=tmp_path
++    )
++    # 150,000 estimated tokens at 2.39 B/tok: over 160k - 16k = 144k default, well under 1M budget
++    request = _request_of_bytes(150_000 * 239 // 100)
++    loop._guard_compact_request(_CP3, request, digest="d" * 64)
++    assert not (tmp_path / EVENTS).exists()
++    # Over the 1M confirmed long budget is still stopped
++    over = _request_of_bytes(1_000_001 * 239 // 100)
++    with pytest.raises(ValueError, match="CP-3 compact prompt exceeds"):
++        loop._guard_compact_request(_CP3, over, digest="d" * 64)
++    (stop,) = read_events(tmp_path / EVENTS)
++    assert stop["input_limit"] == 1_000_000
++
++
+ def test_x3_a_confirmed_long_turn_over_the_hold_bound_is_stopped(tmp_path) -> None:
+     loop = _sol_loop(tmp_path, 1_050_000)
+     request = _request_of_bytes(_HOLD_BYTES + 1)
+diff --git a/tests/test_prose_checks.py b/tests/test_prose_checks.py
+index 8e56db0ef..652e233ea 100644
+--- a/tests/test_prose_checks.py
++++ b/tests/test_prose_checks.py
+@@ -15,6 +15,7 @@ from deploy_workflow.prose_checks import (
+     _stated_cell,
+     figure_issues,
+     key_figures_issues,
++    lead_issues,
+     limitation_items,
+     lost_values,
+     prose_issues,
+@@ -1487,3 +1488,55 @@ def test_unary_minus_before_currency_rejects_unsigned_rounding_annotation() -> N
+ 
+     held_ratio = "| M | V | Unit |\n| --- | --- | --- |\n| FCF | -$29,544 (51.6%) | USD millions |"
+     assert fidelity("FCF was -$29.5bn (51.6%).", held_ratio) == ()
++
++
++def test_lead_allows_parenthetical_positive_ratio_after_noun_phrase_in_prose() -> None:
++    doc = (
++        "## Findings\n\n"
++        "### Analytical read-through\n\n"
++        "Lead: Acquired business was 42.6% of third-quarter sales; perimeter breaks on 2026.\n"
++        "The acquisition closed on 2026-01-01 at USD 2,628 million, contributing USD 653 million "
++        "of the USD 1,534 million of third-quarter net sales (42.6%), while FY2023 to FY2025 "
++        "figures are standalone only.\n"
++        "Basis: ALSN-Q3-2026-10Q.htm.jsonl, page 5\n"
++    )
++    assert lead_issues("CP-0", doc) == ()
++
++
++def test_lead_ignores_bare_calendar_years_in_absence_paragraphs() -> None:
++    doc = (
++        "## Findings\n\n"
++        "### Source coverage and period fit\n\n"
++        "Lead: FY2023 to FY2025 Off-Highway history before 1 January 2026 is absent.\n"
++        "The set carries standalone history and the acquired business only from 1 January 2026; "
++        "no carve-out history was found, so comparison is standalone against consolidated 2026.\n"
++        "Basis: ALSN-Q3-2026-10Q.htm.jsonl, page 6\n"
++    )
++    assert lead_issues("CP-0", doc) == ()
++
++    # A bare year in the lead does not satisfy a paragraph that states a real financial figure.
++    missing_fig_doc = (
++        "## Findings\n\n"
++        "### Source coverage and period fit\n\n"
++        "Lead: Debt note reconciles to the balance sheet in 2026.\n"
++        "The debt note lists USD 2,026 million of senior unsecured notes in 2026.\n"
++        "Basis: ALSN-Q3-2026-10Q.htm.jsonl, page 19\n"
++    )
++    (issue,) = lead_issues("CP-0", missing_fig_doc)
++    assert "include a stated figure from the paragraph in the lead" in issue
++
++
++@pytest.mark.parametrize(
++    "passage",
++    [
++        "-$50 million of net FCF margin (12.5%)",
++        "debt stood at $500 million with FCF margin of (3.2%)",
++        "revenue of USD 500 million vs prior year (3.2%)",
++        "revenue of USD 500 million after margin compression (2.5%)",
++        "USD 500 million after cash-burn (4.2%)",
++        "USD 500 million in FY2024 (3.2%)",
++    ],
++)
++def test_prose_ratio_annotation_keeps_accounting_negatives(passage: str) -> None:
++    figs = _figures(passage, passage=True)
++    assert figs[-1].negative is True and figs[-1].bracketed is True
+diff --git a/tests/test_react_run_activity.py b/tests/test_react_run_activity.py
+index 219cac307..c60b969e2 100644
+--- a/tests/test_react_run_activity.py
++++ b/tests/test_react_run_activity.py
+@@ -279,3 +279,27 @@ def test_the_librarys_rebuild_note_reaches_the_page_without_the_error(
+ 
+     assert listing(layout).body["held"] == shown
+     assert reply(layout, "queued").body["held_reason"] == shown
++
++
++def test_turn_limit_stop_is_distinct_from_checker_rejection(tmp_path):
++    from deploy_workflow.run_events import ModuleNotAccepted, stop_fields
++
++    turn_error = ModuleNotAccepted(
++        "cpos_live_not_accepted: CP-1 not accepted within bounds",
++        (),
++        turn_limit_exhausted=True,
++    )
++    assert stop_fields(turn_error) == {"reason": "turn_limit"}
++
++    checker_error = ModuleNotAccepted(
++        "cpos_live_not_accepted: CP-1 not accepted within bounds",
++        ("CP-1: bad table",),
++    )
++    assert stop_fields(checker_error) == {"reason": "checker"}
++
++    layout = Layout(tmp_path)
++    _save_ended(layout, "failed", "stopped: turn_limit")
++    body = reply(layout, "ended").body
++    assert body["stopped_by"] == "turn_limit"
++    assert "turn limit" in body["reason"].casefold()
++    assert "did not pass the checks" not in body["reason"]

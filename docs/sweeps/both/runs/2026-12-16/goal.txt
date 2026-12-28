@@ -1,0 +1,10 @@
+Goal: Unified refactoring + optimization sweep (`both`) for section `app` (`web/`, `react_frontend/` excl. Signal news, `apps/issuer-library/`).
+Contract: docs/sweeps/both/runs/2026-12-16/CONTRACT.md
+Base & Start: origin/main a2bcef1fe6e4f22e717ed0d4e5775b0009cdd601 (tree 21cccf92e28fbc5df1c36255057ed027692c92d6), branch section_performance_optimization_sweep.
+Owner Authorizations: D-SW-1b (one-off Mac exception, sequential workers=1, after Codespace HTTP 402), D-SW-2 (reset to origin/main, whole section app), D-SW-3 (end-to-end launch, unmerged PR <= 800 changed lines, USD 0 spend, no new deps), D-SW-4 (add refactoring sweep -> both).
+Order: Stage A (Refactoring Launch) -> Mandatory Re-baseline Barrier on sealed Stage A tree -> Stage B (Optimization Launch) -> Stage C (Pre-merge finish + browser/Impeccable proof + reviews).
+Bounds: <= 25 rows, workers=1, max 2 fix rounds (D610), <= 120 min cap, $0 spend, no new deps/pins, <= 800 changed lines per PR, Impact >= 2 and Confidence >= 2 and score >= 2.0, timed acceptance >= threshold AND >= 2 * max(IQR_before, IQR_after), loops <= 1,000.
+State & Resume:
+- Lean records: docs/sweeps/both/runs/2026-12-16/{CONTRACT.md,goal.txt,knowledge.md,progress.md,register.md,measurements.md,report.md}
+- Raw scratch (gitignored): .superpowers/sdd/both-app-2026-12-16/{briefs,probes,raw,traces}/
+- Ledger: VERIFICATION.md (< 1,000 lines, task=... route=... lines).

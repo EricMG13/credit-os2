@@ -1,0 +1,205 @@
+diff --git a/web/src/pages/connected/report/leads/cp2a.ql-F-WRP1-032.test.tsx b/web/src/pages/connected/report/leads/cp2a.ql-F-WRP1-032.test.tsx
+new file mode 100644
+index 000000000..c913ec255
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/cp2a.ql-F-WRP1-032.test.tsx
+@@ -0,0 +1,82 @@
++import { cleanup, render, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { entry, section, table } from "../overview/rows.fixture";
++import { modulePage } from "./lead.page";
++
++afterEach(cleanup);
++
++// The stress map in the shape a handoff writes it (proof/handoffs/CP-2A.md "### Map: stress
++// scenario"; MAP_HEADERS and the "stress scenario" edge words in credit_os/handoff_fields.py), with
++// the descriptor `_edge_map` publishes for it. No column or edge word states a side.
++function stressPage() {
++  const made = entry(
++    "CP-2A",
++    [],
++    [
++      section(
++        "Map: stress scenario",
++        26,
++        table(
++          28,
++          ["From", "Relationship", "Edge type", "To", "Evidence"],
++          [
++            [
++              "Mitigating test",
++              "Cash covers the shortfall",
++              "Test outcome",
++              "Covenant held",
++              "Synthetic.",
++            ],
++          ],
++        ),
++      ),
++    ],
++  );
++  made.output.maps = [{ name: "stress scenario", table: 28, gap: null }];
++  return modulePage(made, "CP-2A", "Downside pathway");
++}
++
++describe("F-WRP1-032 defect", () => {
++  it("no unstated polarity", () => {
++    render(stressPage());
++    const card = screen.getByRole("region", { name: "Stress flow" });
++    expect(card).toHaveTextContent("Cash covers the shortfall");
++    expect(card).not.toHaveTextContent("No supporting paths in this stress map");
++    expect(within(card).queryByRole("heading", { name: "Pressures credit" })).toBeNull();
++    expect(within(card).queryByRole("heading", { name: "Supports credit" })).toBeNull();
++    // D202: one neutral lane, which holds the written path.
++    const lane = within(card).getByRole("region", { name: "Stress paths" });
++    expect(lane).toHaveTextContent("Cash covers the shortfall");
++  });
++});
++
++const complete = ["Rate shock", "raises", "cost", "Interest expense", "Filing p.1"];
++const skipped = ["Interest expense", "reduces", "cash", "Not supplied: not tested", "Filing p.2"];
++
++/** The Stress flow card of a synthetic handoff whose stress map holds these rows. */
++function flowCard(rows: string[][]) {
++  const head = ["From", "Relationship", "Edge type", "To", "Evidence"];
++  const map = section("Map: stress scenario", 40, table(41, head, rows));
++  render(modulePage(entry("CP-2A", [], [map]), "CP-2A", "Downside pathway"));
++  return within(screen.getByRole("region", { name: "Stress flow" }));
++}
++
++describe("F-WRP1-032 stress flow", () => {
++  it("row gap marks the slot", () => {
++    const card = flowCard([complete, skipped]);
++    expect(screen.getByRole("button", { name: "Stress flow · gap" })).toBeInTheDocument();
++    const notDrawn = within(card.getByRole("list", { name: "Stress flow: rows not drawn" }));
++    expect(notDrawn.getByRole("listitem")).toHaveTextContent(/not tested/i);
++    expect(notDrawn.getByRole("link", { name: /row not drawn/ })).toHaveAttribute(
++      "href",
++      expect.stringContaining("#evidence/"),
++    );
++  });
++
++  it("a map with every row stated lists no skipped row", () => {
++    const card = flowCard([complete]);
++    expect(screen.queryByRole("button", { name: "Stress flow · gap" })).toBeNull();
++    expect(card.queryByRole("list", { name: "Stress flow: rows not drawn" })).toBeNull();
++    expect(card.queryByText(/Row not drawn/)).toBeNull();
++  });
++});
+diff --git a/web/src/pages/connected/report/leads/cp2a.tsx b/web/src/pages/connected/report/leads/cp2a.tsx
+index 4fdde3510..0145ac773 100644
+--- a/web/src/pages/connected/report/leads/cp2a.tsx
++++ b/web/src/pages/connected/report/leads/cp2a.tsx
+@@ -6,7 +6,7 @@ import type { OutputEntry } from "../../publishedReport";
+ import { edgeMap } from "../../visuals/EdgeMap";
+ import { Bento } from "../overview/Tile";
+ import { withDraws } from "./draws";
+-import { edgeTable, LeadFigure, LeadGap, Trace, WrittenSections } from "./parts";
++import { edgeTable, LeadFigure, LeadGap, RowsNotDrawn, Trace, WrittenSections } from "./parts";
+ import { drawsNothing, leadHref, mapOf, type MapRead } from "./read";
+ import { slotSections } from "./foundation/financialSlots";
+ import type { LeadProps, ModuleSlot } from "./types";
+@@ -14,6 +14,7 @@ import type { LeadProps, ModuleSlot } from "./types";
+ const LADDER = "EBITDA break points";
+ const SCENARIOS = "Downside scenarios";
+ const FLOW = "Stress flow";
++const LANE = "Stress paths";
+ 
+ /** Find the handoff address even when the page could not bind the old register's shape. */
+ function registerLine(entry: OutputEntry, id: string) {
+@@ -93,18 +94,15 @@ function StressFlow({
+       title={FLOW}
+       trace={<Trace href={href(map.line)} name={FLOW} />}
+       figure={
+-        <div className="grid min-w-0 gap-3">
+-          <section className="rounded-ds-md border border-info-edge bg-info-fill p-3">
+-            <h4 className="text-small font-medium text-pastel-blue-ink">Supports credit</h4>
+-            <p className="text-caption text-text-small-strong">
+-              No supporting paths in this stress map.
+-            </p>
+-          </section>
+-          <section className="grid min-w-0 gap-2 rounded-ds-md border border-error-edge p-3">
+-            <h4 className="text-small font-medium text-worse-mark">Pressures credit</h4>
+-            {graph}
+-          </section>
+-        </div>
++        // One neutral lane: no column or edge word of a stress map states a side (D202).
++        <section
++          aria-label={LANE}
++          className="grid min-w-0 gap-2 rounded-ds-md border border-border-hairline p-3"
++        >
++          <h4 className="text-small font-medium text-text-primary">{LANE}</h4>
++          {graph}
++          <RowsNotDrawn label={FLOW} gaps={map.gaps} href={href} />
++        </section>
+       }
+       table={edgeTable(map.edges, href)}
+     />
+diff --git a/web/src/pages/connected/report/leads/draws.test.tsx b/web/src/pages/connected/report/leads/draws.test.tsx
+index eb9ec4e8f..259c43ecf 100644
+--- a/web/src/pages/connected/report/leads/draws.test.tsx
++++ b/web/src/pages/connected/report/leads/draws.test.tsx
+@@ -98,11 +98,11 @@ function withPart(made: OutputEntry, kind: "map" | "lane" | "chart", name: strin
+ }
+ 
+ it("CP-2A draws the published stress map with both lanes and the written relationship", () => {
+-  const { container, getByRole, getByText } = render(
++  const { container, getByRole, getByText, queryByRole } = render(
+     <DownsideLead {...leadProps(proofHandoff("CP-2A"))} />,
+   );
+-  expect(getByRole("heading", { name: "Supports credit" })).toBeVisible();
+-  expect(getByRole("heading", { name: "Pressures credit" })).toBeVisible();
++  expect(getByRole("heading", { name: "Stress paths" })).toBeVisible();
++  expect(queryByRole("heading", { name: /^(?:Supports|Pressures) credit$/ })).toBeNull();
+   expect(getByText("Synthetic link · Assumption")).toBeVisible();
+   expect(container.querySelector("[data-map-edge] > path")).toHaveAttribute(
+     "stroke-dasharray",
+diff --git a/web/src/pages/connected/report/leads/parts.tsx b/web/src/pages/connected/report/leads/parts.tsx
+index 52dea42cf..bedb7c77e 100644
+--- a/web/src/pages/connected/report/leads/parts.tsx
++++ b/web/src/pages/connected/report/leads/parts.tsx
+@@ -931,20 +931,34 @@ export function NodeList({
+           </li>
+         ))}
+       </ul>
+-      {gaps.length > 0 && (
+-        <ul aria-label={`${label}: rows not drawn`} className="flex flex-col gap-1.5">
+-          {gaps.map((gap) => (
+-            <li key={gap.line} className="flex items-start justify-between gap-2">
+-              <span className="text-caption wrap-anywhere text-gap-text">{`Row not drawn: ${gap.reason}`}</span>
+-              {href && <Trace href={href(gap.line)} name={`${label}, row not drawn`} />}
+-            </li>
+-          ))}
+-        </ul>
+-      )}
++      <RowsNotDrawn label={label} gaps={gaps} href={href} />
+     </div>
+   );
+ }
+ 
++/** A map's rows that are not drawn as edges, each with its reason and its trace; none, nothing. */
++export function RowsNotDrawn({
++  label,
++  gaps,
++  href,
++}: {
++  label: string;
++  gaps: readonly MapGap[];
++  href?: (line: number) => string;
++}) {
++  if (!gaps.length) return null;
++  return (
++    <ul aria-label={`${label}: rows not drawn`} className="flex flex-col gap-1.5">
++      {gaps.map((gap) => (
++        <li key={gap.line} className="flex items-start justify-between gap-2">
++          <span className="text-caption wrap-anywhere text-gap-text">{`Row not drawn: ${gap.reason}`}</span>
++          {href && <Trace href={href(gap.line)} name={`${label}, row not drawn`} />}
++        </li>
++      ))}
++    </ul>
++  );
++}
++
+ /** The table form of a node map. */
+ export function edgeTable(edges: readonly Edge[], href?: (line: number) => string): LeadTable {
+   return {

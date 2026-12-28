@@ -1,0 +1,1 @@
+{"client": "codex", "max_attempt_seconds": 60, "routes": [{"effort": "high", "model": "gpt-6.2-sol"}], "unmetered": true}

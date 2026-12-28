@@ -1,0 +1,1849 @@
+diff --git a/react_frontend/run_metadata.py b/react_frontend/run_metadata.py
+index 55b8b29e1..b03d11724 100644
+--- a/react_frontend/run_metadata.py
++++ b/react_frontend/run_metadata.py
+@@ -15,8 +15,14 @@ from deploy_vii.registry import dependencies, plan
+ from deploy_workflow.credit_os.source import regular_chunks
+ from deploy_workflow.inbox import runs
+ from deploy_workflow.inbox.layout import Layout
+-from deploy_workflow.library_index import Refused, json_object, run_identity, same_identity
+-from deploy_workflow.model.record import CallRecord
++from deploy_workflow.library_index import (
++    Refused,
++    has_synthetic_mark,
++    json_object,
++    run_identity,
++    same_identity,
++    synthetic_run,
++)
+ from deploy_workflow.owners.cpos import request_fingerprint
+ from deploy_workflow.run_events import EVENTS, progress
+ 
+@@ -109,30 +115,15 @@ def _workflow(reader: _Reads, record: runs.Record) -> dict[str, Any]:
+ 
+ def _adapter_execution(reader: _Reads, record: runs.Record) -> str:
+     try:
+-        lines = reader.raw("live/calls.jsonl").splitlines()
++        raw = reader.raw("live/calls.jsonl")
+     except FileNotFoundError:
+         return "live-provider"  # A legacy or not-yet-started run retains its prepared route.
+-    if len(lines) > 1000:
+-        raise Refused("too many execution call records")
+-    calls = [CallRecord.model_validate_json(line) for line in lines if line.strip()]
+-    if not any(
+-        call.reported_model == "synthetic" or call.request_id == "synthetic" for call in calls
+-    ):
++    if not has_synthetic_mark(raw):
+         return "live-provider"
+     workflow = _workflow(reader, record)
+-    identity = workflow["run"]
+-    for call in calls:
+-        if (
+-            call.reported_model != "synthetic"
+-            or call.request_id != "synthetic"
+-            or call.run_id != identity["run_id"]
+-            or call.case_id != record.issuer_id
+-            or call.pathway != record.pathway
+-            or call.config_id != runs.config_for(record.model, record.effort)
+-            or call.module_id not in workflow["instructions"]
+-        ):
+-            raise Refused("synthetic adapter call provenance is inconsistent")
+-    return "synthetic"
++    if synthetic_run(raw, workflow["run"], workflow["instructions"]):
++        return "synthetic"
++    return "live-provider"
+ 
+ 
+ def execution(directory: Path, record: runs.Record, manifest: dict[str, Any]) -> str | None:
+diff --git a/src/deploy_workflow/credit_snapshot.py b/src/deploy_workflow/credit_snapshot.py
+index 6244e775e..75c7ed0f6 100644
+--- a/src/deploy_workflow/credit_snapshot.py
++++ b/src/deploy_workflow/credit_snapshot.py
+@@ -2500,7 +2500,7 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
+         context=_context(folder, sources, identity),
+         references=_references(stores),
+         market=_market_sheets(folder, sources),
+-        execution=_execution(completion),
++        execution=_execution(completion, folder),
+         model_files={
+             name: li.read_pinned(folder, f"{delivered['folder']}/{name}", delivered["files"][name])
+             for name in (
+@@ -2516,12 +2516,18 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
+     )
+ 
+ 
+-def _execution(completion: Mapping[str, object]) -> dict[str, str]:
+-    """The completion record's `module_execution` as module -> word (text of any non-text value)."""
++def _execution(completion: Mapping[str, object], folder: Path) -> dict[str, str]:
++    """The completion record's `module_execution` as module -> word (text of any non-text value),
++    read as the app and the Library read it: a run with adapter calls only is `synthetic`."""
+     held = completion.get("module_execution")
+     if not isinstance(held, dict):
+         return {}
+-    return {str(module): str(how) for module, how in held.items()}
++    try:
++        _, workflow, _ = li.workflow_run(folder)
++    except li.Refused:
++        return {str(module): str(how) for module, how in held.items()}
++    shown = li.displayed_execution(folder, workflow, held)
++    return {str(module): str(how) for module, how in shown.items()}
+ 
+ 
+ def run_kind(execution: Mapping[str, str]) -> str:
+diff --git a/src/deploy_workflow/library_index.py b/src/deploy_workflow/library_index.py
+index 6b5189f48..774f98dc3 100644
+--- a/src/deploy_workflow/library_index.py
++++ b/src/deploy_workflow/library_index.py
+@@ -29,10 +29,11 @@ from __future__ import annotations
+ import functools
+ import hashlib
+ import json
++import logging
+ import os
+ import re
+ import stat
+-from collections.abc import Callable, Mapping
++from collections.abc import Callable, Collection, Mapping
+ from dataclasses import dataclass, field
+ from datetime import UTC, datetime
+ from decimal import Decimal, InvalidOperation, Overflow
+@@ -43,8 +44,11 @@ from urllib.parse import quote
+ from deploy_vii.contracts import Run
+ from deploy_workflow.credit_os_chips import PATHWAY_MODULE_NAMES
+ from deploy_workflow.derived import derived
++from deploy_workflow.model.record import CallRecord
+ from deploy_workflow.reader_summary import TABLES, reader_tables
+ 
++_LOG = logging.getLogger(__name__)
++
+ REPORT_KIND = "cpos-markdown-delivery/1"
+ MAX_FILE_BYTES = 64 << 20  # The library's one file limit, as in its discovery contract.
+ ANSWERED = frozenset({"live-provider", "host-session"})
+@@ -52,7 +56,7 @@ EXECUTION_WORDS = {
+     "live-provider": "Model provider",
+     "host-session": "Host session",
+     "retained-response-replay": "Reused from an earlier run",
+-    "synthetic": "Synthetic",
++    "synthetic": "Synthetic test",
+ }
+ _COMPLETED = re.compile(r"^completed-([0-9a-f]{64})\.json$")
+ _RESPONSE = re.compile(r"^requests/([A-Z0-9-]+)/([0-9a-f]{64})/([1-9][0-9]*)\.response\.md$")
+@@ -613,6 +617,104 @@ def workflow_run(folder: Path) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
+     return raw, workflow, run
+ 
+ 
++_MAX_CALLS = 1000
++_SYNTHETIC = "synthetic"
++
++
++def _is_marked(call: CallRecord) -> bool:
++    return _SYNTHETIC in (call.reported_model, call.request_id)
++
++
++def _parse(raw_calls: bytes) -> list[CallRecord]:
++    lines = raw_calls.splitlines()
++    # ponytail: the cap guards a log that may hold marked calls; a tokenless (real) log of any
++    # length is still parsed and validated in full on each Library build. A mark written only
++    # with JSON unicode escapes is not seen by the token test and is read as not capped.
++    if len(lines) > _MAX_CALLS and _SYNTHETIC.encode() in raw_calls:
++        raise Refused("too many execution call records")
++    return [CallRecord.model_validate_json(line) for line in lines if line.strip()]
++
++
++def has_synthetic_mark(raw_calls: bytes) -> bool:
++    """Whether any call in the log is marked synthetic (a malformed log raises)."""
++    return any(_is_marked(call) for call in _parse(raw_calls))
++
++
++def synthetic_run(
++    raw_calls: bytes | None, run: Mapping[str, object], modules: Collection[str]
++) -> bool:
++    """True when the run's call log shows adapter calls only.
++
++    ``raw_calls`` is ``live/calls.jsonl`` as read by the caller (None when the file is absent: a
++    legacy or not-yet-started run, not synthetic). ``run`` is the pinned workflow's run identity
++    and ``modules`` the workflow's planned modules. A log with no synthetic mark is not synthetic;
++    a log that mixes marked and unmarked calls, or whose calls belong to another run, raises
++    ``Refused`` and the caller keeps the recorded execution and logs it. No guess."""
++    if raw_calls is None:
++        return False
++    calls = _parse(raw_calls)
++    if not any(_is_marked(call) for call in calls):
++        return False
++    run_id, issuer, pathway, as_of = (
++        run.get(key) for key in ("run_id", "issuer_id", "pathway", "as_of")
++    )
++    if not all(isinstance(v, str) for v in (run_id, issuer, pathway, as_of)):
++        raise Refused("workflow run identity is incomplete")
++    # The run id is ``<issuer>-<as-of>-<pathway>-<config>``; a run begun before the Copilot cutover
++    # carries the configuration without its ``copilot-`` prefix.
++    prefix = f"{issuer}-{as_of}-{pathway}-"
++    config = str(run_id).removeprefix(prefix)
++    # A run id without that shape (a hand-built fixture) names its own configuration.
++    configs = (
++        {config}
++        if config == run_id or config.startswith("copilot-")
++        else {config, f"copilot-{config}"}
++    )
++    for call in calls:
++        if (
++            call.reported_model != _SYNTHETIC
++            or call.request_id != _SYNTHETIC
++            or call.run_id != run_id
++            or call.case_id != issuer
++            or call.pathway != pathway
++            or call.config_id not in configs
++            or call.module_id not in modules
++        ):
++            raise Refused("synthetic adapter call provenance is inconsistent")
++    return True
++
++
++def displayed_execution(
++    folder: Path, workflow: Mapping[str, Any], execution: Mapping[str, Any]
++) -> dict[str, Any]:
++    """The modules' execution as readers describe it. A run whose call log shows adapter calls only
++    made no provider call: each module the files record as ``live-provider`` reads ``synthetic``,
++    the one rule the app, the Library and the workbook share (`synthetic_run`). Nothing recorded is
++    rewritten. A log that is missing leaves the record as it is; one that is unreadable or
++    inconsistent does the same and is logged, never guessed at."""
++    run, instructions = workflow.get("run"), workflow.get("instructions")
++    if not isinstance(run, dict) or not os.path.lexists(folder / "live" / "calls.jsonl"):
++        return dict(execution)
++    try:
++        synthetic = synthetic_run(
++            read_inside(folder, "live/calls.jsonl"),
++            run,
++            instructions if isinstance(instructions, dict) else (),
++        )
++    except (Refused, OSError, ValueError, RecursionError) as error:
++        _LOG.warning(
++            "run %s: call log not read as synthetic: %s: %s",
++            folder.name,
++            type(error).__name__,
++            error,
++        )
++        return dict(execution)
++    return {
++        module: "synthetic" if synthetic and how == "live-provider" else how
++        for module, how in execution.items()
++    }
++
++
+ def admit_run(
+     folder: Path,
+     page_dir: Path,
+@@ -645,7 +747,13 @@ def admit_run(
+         "requested_modules": [m for m in requested if isinstance(m, str)]
+         if isinstance(requested, list)
+         else [],
+-        "modules": module_entries(folder, page_dir, delivered, execution, identity["pathway"]),
++        "modules": module_entries(
++            folder,
++            page_dir,
++            delivered,
++            displayed_execution(folder, workflow, execution),
++            identity["pathway"],
++        ),
+         "scope": text_or_none(completion.get("scope")) or "",
+         "cap_usd": cap if decimal_text(cap) is not None else None,
+         # Only an earlier run has a rendered report page; a later run's report is the library's.
+diff --git a/src/deploy_workflow/owners/cpos.py b/src/deploy_workflow/owners/cpos.py
+index 18c09a72c..287511d3b 100644
+--- a/src/deploy_workflow/owners/cpos.py
++++ b/src/deploy_workflow/owners/cpos.py
+@@ -69,7 +69,12 @@ from deploy_workflow.handoff_delivery import (
+     verify_delivery,
+     verify_files,
+ )
+-from deploy_workflow.library_index import Refused, completion_records, delivery_folder
++from deploy_workflow.library_index import (
++    Refused,
++    completion_records,
++    delivery_folder,
++    displayed_execution,
++)
+ from deploy_workflow.method_scripts_cp1b import period_columns_pinned
+ from deploy_workflow.method_specs import METHOD_MARK
+ from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
+@@ -1231,7 +1236,9 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
+             history=forecast,  # a new run publishes the history record with its forecast
+             changes=changes,
+             changes_note=changes_note if not_produced is not None else None,
+-            module_execution=_module_execution(ordered, retained, request)
++            module_execution=_delivered_execution(
++                directory, request, _module_execution(ordered, retained, request)
++            )
+             if request.layout is not None
+             else None,
+             model=None
+@@ -1344,6 +1351,16 @@ def _module_execution(
+     return {m: "retained-response-replay" if m in retained else request.execution for m in ordered}
+ 
+ 
++def _delivered_execution(
++    directory: Path, request: HandoffPlan, execution: Mapping[str, str]
++) -> dict[str, Any]:
++    """The words a delivered module carries: a run whose call log shows adapter calls only reads
++    ``synthetic`` where it recorded ``live-provider``, by the one rule the app, the Library and the
++    workbook share (E-DL-08b). The completion record keeps the recorded value."""
++    workflow = {"run": request.run.model_dump(mode="json"), "instructions": request.instructions}
++    return displayed_execution(directory, workflow, execution)
++
++
+ def _require_live_route(config: str) -> None:
+     if CONFIGS[config].provider != "copilot":
+         raise ValueError("live CP-OS runs require a Copilot configuration")
+diff --git a/tests/library_fixtures.py b/tests/library_fixtures.py
+index a526a907e..d21eb9e1b 100644
+--- a/tests/library_fixtures.py
++++ b/tests/library_fixtures.py
+@@ -6,6 +6,7 @@ import hashlib
+ import json
+ from collections.abc import Mapping
+ from dataclasses import dataclass, field
++from datetime import date, timedelta
+ from pathlib import Path
+ 
+ METHOD = {
+@@ -124,6 +125,45 @@ def _fixture_run(spec: RunSpec) -> dict[str, object]:
+     return run
+ 
+ 
++def model_call(run: Mapping[str, object], module: str, **changes: object) -> dict[str, object]:
++    """One schema-valid ``model-call/1`` record of a real provider call (no synthetic mark), bound
++    to the run as its call log binds it. A test overrides any field by keyword."""
++    stamp = "2026-11-01T10:00:00Z"
++    return {
++        "schema_version": "model-call/1",
++        "run_id": run["run_id"],
++        "case_id": run["issuer_id"],
++        "pathway": run["pathway"],
++        "module_id": module,
++        "step_id": "step-1",
++        "attempt": 0,
++        "call_index": 0,
++        "config_id": run["run_id"],  # the fixture's run id carries no configuration suffix
++        "provider": "copilot",
++        "requested_model": "gpt-6.1-sol",
++        "reported_model": "gpt-6.1-sol",
++        "requested_effort": "medium",
++        "invocation_digest": "a" * 64,
++        "request_id": "req_1",
++        "http_status": None,
++        "started_at": stamp,
++        "first_byte_at": stamp,
++        "finished_at": stamp,
++        "input_tokens": 1,
++        "cached_read_tokens": 0,
++        "cache_write_tokens": 0,
++        "output_tokens": 1,
++        "reasoning_tokens": 0,
++        "reserved_usd": "0",
++        "settled_usd": "0",
++        "cost_status": "computed",
++        "tool_calls": [],
++        "submit_sha256": None,
++        "error_class": None,
++        "error": None,
++    } | changes
++
++
+ def make_run(workspace: Path, folder: str, **changes) -> Path:
+     """One completed run folder, consistent in every hash unless a test changes it after."""
+     spec = RunSpec(**changes)
+@@ -238,14 +278,15 @@ def make_run(workspace: Path, folder: str, **changes) -> Path:
+     raw = json.dumps(completion, indent=2).encode()
+     put(run_dir / f"completed-{sha(raw)}.json", raw)
+     calls = [
+-        {
+-            "module_id": modules[i % len(modules)],
+-            "requested_model": "gpt-6.1-sol",
+-            "reported_model": "gpt-6.1-sol",
+-            "requested_effort": "medium",
+-            "started_at": spec.first_call or f"2026-11-0{i + 1}T10:00:00Z",
+-            "settled_usd": amount,
+-        }
++        model_call(
++            run,
++            modules[i % len(modules)],
++            call_index=i,
++            started_at=spec.first_call
++            or (date(2026, 11, 1) + timedelta(days=i)).isoformat() + "T10:00:00Z",
++            settled_usd=amount,
++            cost_status="unknown" if amount is None else "computed",
++        )
+         for i, amount in enumerate(spec.settled)
+     ]
+     put(run_dir / "live/calls.jsonl", "".join(json.dumps(c) + "\n" for c in calls).encode())
+diff --git a/tests/test_audit_s9_delivery_words.py b/tests/test_audit_s9_delivery_words.py
+new file mode 100644
+index 000000000..b8ed7f776
+--- /dev/null
++++ b/tests/test_audit_s9_delivery_words.py
+@@ -0,0 +1,131 @@
++"""E-DL-08b: the words a delivered module carries follow the run-kind rule.
++
++A run whose call log shows adapter calls only made no provider call, so its delivered limitation
++line reads "Synthetic test content, not issuer analysis." (the one rule, `library_index.
++synthetic_run`, shared with the app, the Library and the workbook). The completion record keeps
++what the run recorded (``live-provider``). A real-provider log, a retained module and an unreadable
++log read as before.
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++from pathlib import Path
++
++import pytest
++from test_cpos_launch import (
++    LITE_MODULES,
++    RULING,
++    answer,
++    launch,
++    main,
++    prepare,
++    provider,
++)
++
++from deploy_workflow.markdown_delivery import EXECUTION_WORDS
++from deploy_workflow.model.adapter import LiveAdapter
++
++LIVE = EXECUTION_WORDS["live-provider"]
++SYNTHETIC = EXECUTION_WORDS["synthetic"]
++REPLAY = EXECUTION_WORDS["retained-response-replay"]
++
++
++@pytest.fixture
++def fake(request):
++    """The historical fake-provider fixture of test_cpos_launch (wiring proof, no real model)."""
++    return request.getfixturevalue(provider.__name__)
++
++
++@pytest.fixture
++def synthetic_marks(monkeypatch, fake):
++    """The adapter-only proof run: its calls report ``synthetic`` as model and request id."""
++    unmarked = LiveAdapter.complete
++
++    def marked(self, request, **kwargs):
++        reply = unmarked(self, request, **kwargs)
++        turn = reply.turn.__class__(
++            **{**reply.turn.__dict__, "reported_model": "synthetic", "request_id": "synthetic"}
++        )
++        return reply.__class__(**{**reply.__dict__, "turn": turn})
++
++    monkeypatch.setattr(LiveAdapter, "complete", marked)
++    return fake
++
++
++def launch_lite(tmp_path: Path, fake) -> Path:
++    argv = launch(tmp_path, "--live", "--ruling", str(RULING), pathway="lite_credit_assessment")
++    routes = list(
++        prepare(
++            tmp_path / "context.json",
++            tmp_path / "issuer",
++            tmp_path / "preview",
++            config="sol-medium",
++            cap="15",
++        ).plan.layout.routes
++    )
++    fake.answer = lambda context: answer(context, routes)
++    assert main(argv) == 0
++    return tmp_path / "out"
++
++
++def delivered_text(out: Path) -> str:
++    (delivery,) = (out / "deliveries").iterdir()
++    return "".join(
++        p.read_text() for p in sorted(delivery.rglob("*")) if p.suffix in {".md", ".json"}
++    )
++
++
++def test_a_synthetic_run_delivers_the_synthetic_words(tmp_path, synthetic_marks):
++    out = launch_lite(tmp_path, synthetic_marks)
++    text = delivered_text(out)
++    assert SYNTHETIC in text
++    assert LIVE not in text
++    completed = json.loads(next(out.glob("completed-*.json")).read_text())
++    assert set(completed["module_execution"]) == set(LITE_MODULES)
++    assert set(completed["module_execution"].values()) == {"live-provider"}  # not rewritten
++
++
++def test_a_run_with_real_provider_calls_keeps_the_live_words(tmp_path, fake):
++    out = launch_lite(tmp_path, fake)
++    text = delivered_text(out)
++    assert LIVE in text
++    assert SYNTHETIC not in text
++
++
++def test_an_unreadable_call_log_keeps_the_recorded_words_and_is_logged(
++    tmp_path, fake, monkeypatch, caplog
++):
++    from deploy_workflow.owners import cpos
++
++    real = cpos._module_execution
++    spoiled = []
++
++    def spoil(ordered, retained, request, *args, **kwargs):
++        log = Path(request_directory[0]) / "live" / "calls.jsonl"
++        if log.exists() and not spoiled:
++            log.write_text("{not json\n")
++            spoiled.append(True)
++        return real(ordered, retained, request, *args, **kwargs)
++
++    request_directory = [tmp_path / "out"]
++    monkeypatch.setattr(cpos, "_module_execution", spoil)
++    with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
++        out = launch_lite(tmp_path, fake)
++    text = delivered_text(out)
++    assert LIVE in text
++    assert SYNTHETIC not in text
++    assert any("call log not read as synthetic" in r.getMessage() for r in caplog.records)
++
++
++def test_a_retained_module_of_a_synthetic_run_keeps_the_replay_words(tmp_path, synthetic_marks):
++    from deploy_workflow.owners.cpos import HandoffPlan, _delivered_execution
++
++    out = launch_lite(tmp_path, synthetic_marks)
++    request = HandoffPlan.model_validate_json((out / "workflow.json").read_bytes())
++    shown = _delivered_execution(
++        out, request, {"CP-0": "retained-response-replay", "CP-1": "live-provider"}
++    )
++    assert shown == {"CP-0": "retained-response-replay", "CP-1": "synthetic"}
++    assert REPLAY == EXECUTION_WORDS[shown["CP-0"]]
+diff --git a/tests/test_audit_s9_missing_fields.py b/tests/test_audit_s9_missing_fields.py
+new file mode 100644
+index 000000000..579edfdcb
+--- /dev/null
++++ b/tests/test_audit_s9_missing_fields.py
+@@ -0,0 +1,27 @@
++"""S9 L-a: a call-log line with no `attempt` and no `http_status` reads as missing, never 0."""
++
++import json
++from pathlib import Path
++
++from library_fixtures import make_run
++
++from deploy_workflow.credit_os import store
++
++
++def test_call_line_without_attempt_or_status_reads_as_missing(tmp_path: Path) -> None:
++    folder = make_run(tmp_path, "run-a")
++    calls = folder / "live/calls.jsonl"
++    lines = []
++    for line in calls.read_text().splitlines():
++        record = json.loads(line)
++        record.pop("attempt")
++        record.pop("http_status")
++        lines.append(json.dumps(record))
++    calls.write_text("".join(x + "\n" for x in lines))
++    row = {"id": "run-a", "name": "run-a", "sector": "", "period": "", "artifacts": []}
++    result = store.workspace_store(tmp_path, {"real": [row], "issues": []})
++    got = [
++        (c["attempt"], c["http_status"])
++        for c in result["runs"]["run-a"]["evidence"]["record"]["calls"]
++    ]
++    assert got == [(None, None), (None, None)]
+diff --git a/tests/test_audit_s9_mutants.py b/tests/test_audit_s9_mutants.py
+new file mode 100644
+index 000000000..6bba1788a
+--- /dev/null
++++ b/tests/test_audit_s9_mutants.py
+@@ -0,0 +1,111 @@
++"""E-DL-08: the fallback arms of the shared synthetic-run reading, pinned by what readers see.
++
++Each test fails if the arm it names is removed: an unreadable or inconsistent call log leaves the
++recorded words as they are (and logs it); a missing one leaves them without a log line; a module
++recorded as missing stays missing.
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++from pathlib import Path
++
++from library_fixtures import make_run
++from test_audit_s9_run_kind import synthetic_calls, write_calls
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow import library_index as li
++
++LOGGER = "deploy_workflow.library_index"
++
++
++def shown(folder: Path, recorded: dict, **workflow_changes) -> dict:
++    _, workflow, _ = li.workflow_run(folder)
++    workflow.update(workflow_changes)
++    return li.displayed_execution(folder, workflow, recorded)
++
++
++def recorded_of(folder: Path) -> dict:
++    return json.loads(next(folder.glob("completed-*.json")).read_text())["module_execution"]
++
++
++def test_a_synthetic_log_flips_the_recorded_live_modules(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    synthetic_calls(folder)
++    recorded = recorded_of(folder)
++    assert set(shown(folder, recorded).values()) == {"synthetic"}
++
++
++def test_an_unreadable_call_log_keeps_the_record_and_is_logged(tmp_path, caplog):
++    folder = make_run(tmp_path, "run-a")
++    synthetic_calls(folder)
++    log = folder / "live" / "calls.jsonl"
++    log.chmod(0)
++    try:
++        with caplog.at_level(logging.WARNING, logger=LOGGER):
++            result = shown(folder, recorded_of(folder))
++    finally:
++        log.chmod(0o644)
++    assert result == recorded_of(folder)
++    assert any("call log not read as synthetic" in r.getMessage() for r in caplog.records)
++
++
++def test_a_log_too_deep_to_read_keeps_the_record_and_is_logged(tmp_path, caplog, monkeypatch):
++    folder = make_run(tmp_path, "run-a")
++    synthetic_calls(folder)
++
++    def too_deep(*_args, **_kwargs):
++        raise RecursionError("maximum recursion depth exceeded")
++
++    monkeypatch.setattr(li, "synthetic_run", too_deep)
++    with caplog.at_level(logging.WARNING, logger=LOGGER):
++        result = shown(folder, recorded_of(folder))
++    assert result == recorded_of(folder)
++    assert any("RecursionError" in r.getMessage() for r in caplog.records)
++
++
++def test_a_missing_call_log_keeps_the_record_without_a_log_line(tmp_path, caplog):
++    folder = make_run(tmp_path, "run-a")
++    (folder / "live" / "calls.jsonl").unlink()
++    with caplog.at_level(logging.WARNING, logger=LOGGER):
++        result = shown(folder, recorded_of(folder))
++    assert result == recorded_of(folder)
++    assert caplog.records == []
++
++
++def test_a_workflow_whose_instructions_are_not_an_object_names_no_module(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    synthetic_calls(folder)
++    recorded = recorded_of(folder)
++    assert shown(folder, recorded, instructions=["CP-1", "CP-2"]) == recorded
++
++
++def test_blank_lines_in_the_call_log_do_not_hide_a_synthetic_run(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    synthetic_calls(folder)
++    lines = (folder / "live" / "calls.jsonl").read_text().splitlines()
++    write_calls(folder, [lines[0], "", "   ", *lines[1:], ""])
++    assert set(shown(folder, recorded_of(folder)).values()) == {"synthetic"}
++
++
++def test_a_module_recorded_as_missing_stays_missing_under_a_synthetic_log(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    synthetic_calls(folder)
++    result = shown(folder, {"CP-1": None, "CP-2": "live-provider"})
++    assert result == {"CP-1": None, "CP-2": "synthetic"}
++
++
++def test_the_workbook_reading_keeps_the_recorded_words_when_the_workflow_cannot_be_read(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    synthetic_calls(folder)
++    held = recorded_of(folder)
++    (folder / "workflow.json").write_text("not json")
++    assert snap._execution({"module_execution": held}, folder) == held
++
++
++def test_the_workbook_reading_of_a_non_object_record_is_empty(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    synthetic_calls(folder)
++    for held in (["live-provider"], "live-provider", None):
++        assert snap._execution({"module_execution": held}, folder) == {}
+diff --git a/tests/test_audit_s9_real_logs.py b/tests/test_audit_s9_real_logs.py
+new file mode 100644
+index 000000000..f7fad234f
+--- /dev/null
++++ b/tests/test_audit_s9_real_logs.py
+@@ -0,0 +1,72 @@
++"""E-DL-08: a real run's call log is not parsed for a mark it lacks (S9 review M1).
++
++A log whose bytes do not contain the mark token cannot hold a marked call, so a real run with a
++long or partly invalid log reads as recorded, with no warning. A log that does contain the token
++keeps every refusal.
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++from pathlib import Path
++
++from library_fixtures import make_run, model_call
++
++from deploy_workflow.library_index import displayed_execution, has_synthetic_mark
++
++_LOGGER = "deploy_workflow.library_index"
++
++
++def _read(folder: Path) -> tuple[dict, dict]:
++    workflow = json.loads((folder / "workflow.json").read_text())
++    completed = json.loads(next(folder.glob("completed-*.json")).read_text())
++    return workflow, completed["module_execution"]
++
++
++def _write(folder: Path, lines: list[str]) -> bytes:
++    raw = "".join(f"{line}\n" for line in lines).encode()
++    (folder / "live" / "calls.jsonl").write_bytes(raw)
++    return raw
++
++
++def _real_lines(folder: Path, count: int) -> list[str]:
++    run = _read(folder)[0]["run"]
++    return [json.dumps(model_call(run, "CP-1")) for _ in range(count)]
++
++
++def test_a_real_run_over_the_call_cap_reads_live_provider_without_a_warning(tmp_path, caplog):
++    folder = make_run(tmp_path, "run-a")
++    raw = _write(folder, _real_lines(folder, 1001))
++    workflow, execution = _read(folder)
++    with caplog.at_level(logging.WARNING, logger=_LOGGER):
++        shown = displayed_execution(folder, workflow, execution)
++    assert set(shown.values()) == {"live-provider"}
++    assert caplog.records == []
++    assert has_synthetic_mark(raw) is False
++
++
++def test_a_real_run_with_an_invalid_call_line_keeps_the_record_and_is_logged(tmp_path, caplog):
++    folder = make_run(tmp_path, "run-a")
++    _write(folder, [*_real_lines(folder, 1), json.dumps({"schema_version": "model-call/0"})])
++    workflow, execution = _read(folder)
++    with caplog.at_level(logging.WARNING, logger=_LOGGER):
++        shown = displayed_execution(folder, workflow, execution)
++    assert shown == execution
++    assert any("call log not read as synthetic" in r.getMessage() for r in caplog.records)
++
++
++def test_a_synthetic_run_over_the_call_cap_is_still_refused_and_logged(tmp_path, caplog):
++    folder = make_run(tmp_path, "run-a")
++    run = _read(folder)[0]["run"]
++    marked = json.dumps(
++        model_call(
++            run, "CP-1", provider="synthetic", reported_model="synthetic", request_id="synthetic"
++        )
++    )
++    _write(folder, [marked] * 1001)
++    workflow, execution = _read(folder)
++    with caplog.at_level(logging.WARNING, logger=_LOGGER):
++        shown = displayed_execution(folder, workflow, execution)
++    assert shown == execution
++    assert any("call log not read as synthetic" in r.getMessage() for r in caplog.records)
+diff --git a/tests/test_audit_s9_run_kind.py b/tests/test_audit_s9_run_kind.py
+new file mode 100644
+index 000000000..3498ea3d1
+--- /dev/null
++++ b/tests/test_audit_s9_run_kind.py
+@@ -0,0 +1,188 @@
++"""E-DL-08: a run that made no provider call is never labelled as a model-provider run.
++
++The proof adapter's calls say ``synthetic`` while the run's files still record ``live-provider``.
++The app, the Library index and the workbook decide from the same function
++(`deploy_workflow.library_index.synthetic_run`); the recorded value is never rewritten.
++"""
++
++from __future__ import annotations
++
++import io
++import json
++import logging
++from pathlib import Path
++
++import credit_snapshot_case as cs
++import pytest
++from library_fixtures import make_run, method, model_call, rewrite_completion
++from openpyxl import load_workbook
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow import credit_snapshot_workbook as writer
++from deploy_workflow.library_index import Refused, build_library, synthetic_run
++
++STAMP = "2026-11-01T10:00:00Z"
++
++
++def call(run: dict, module: str, *, model: str = "synthetic", request: str = "synthetic") -> dict:
++    """A schema-valid call record carrying the adapter's marks (a real call: pass other values)."""
++    return model_call(run, module, provider="synthetic", reported_model=model, request_id=request)
++
++
++def write_calls(folder: Path, lines: list[str]) -> None:
++    (folder / "live" / "calls.jsonl").write_text("".join(f"{line}\n" for line in lines))
++
++
++def synthetic_calls(folder: Path, **marks: str) -> None:
++    workflow = json.loads((folder / "workflow.json").read_text())
++    write_calls(
++        folder,
++        [json.dumps(call(workflow["run"], m, **marks)) for m in workflow["instructions"]],
++    )
++
++
++def library_modules(workspace: Path) -> list[str]:
++    library = build_library(workspace, workspace / "library", method(""))
++    assert library.excluded == []
++    (run,) = library.runs
++    return [m["execution"] for m in run["modules"]]
++
++
++def test_library_module_rows_call_a_synthetic_run_a_synthetic_test(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    synthetic_calls(folder)
++    assert library_modules(tmp_path) == ["Synthetic test", "Synthetic test"]
++    recorded = json.loads(next(folder.glob("completed-*.json")).read_text())
++    assert set(recorded["module_execution"].values()) == {"live-provider"}
++
++
++def test_library_keeps_a_run_with_real_provider_calls_as_model_provider(tmp_path, caplog):
++    make_run(tmp_path, "run-a")  # the fixture's calls are valid and name a real model
++    with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
++        assert library_modules(tmp_path) == ["Model provider", "Model provider"]
++    assert caplog.records == []  # read as a real log, not by the logged fail-open
++
++
++def test_a_synthetic_run_leaves_a_host_session_module_as_it_is(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    rewrite_completion(folder, lambda r: r["module_execution"].update({"CP-1": "host-session"}))
++    synthetic_calls(folder)
++    assert library_modules(tmp_path) == ["Synthetic test", "Host session"]
++
++
++def test_a_retained_live_run_whose_log_cannot_be_read_stays_live_and_is_logged(tmp_path, caplog):
++    folder = make_run(tmp_path, "run-a")
++    synthetic_calls(folder)
++    write_calls(folder, ["{not json"])
++    with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
++        assert library_modules(tmp_path) == ["Model provider", "Model provider"]
++    assert any("call log not read as synthetic" in r.getMessage() for r in caplog.records)
++
++
++def test_a_log_that_mixes_synthetic_and_real_calls_is_not_called_synthetic(tmp_path, caplog):
++    folder = make_run(tmp_path, "run-a")
++    run = json.loads((folder / "workflow.json").read_text())["run"]
++    write_calls(
++        folder,
++        [json.dumps(call(run, "CP-0")), json.dumps(call(run, "CP-1", model="gpt-6.1-sol"))],
++    )
++    with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
++        assert library_modules(tmp_path) == ["Model provider", "Model provider"]
++    assert caplog.records
++
++
++def test_a_missing_log_is_not_synthetic(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    (folder / "live" / "calls.jsonl").unlink()
++    assert library_modules(tmp_path) == ["Model provider", "Model provider"]
++
++
++def run_kind_cells(folder: Path, stores) -> tuple[str, str]:
++    shot = snap.gather(snap.load_run(folder, stores))
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(shot)))
++    (row,) = [
++        r
++        for r in book["Sources"].iter_rows(values_only=True)
++        if r and "Run kind" in r and "Value" in r
++    ]
++    return str(book[row[0]][row[1]].value), " | ".join(str(c) for c in row if c is not None)
++
++
++@pytest.fixture(scope="module")
++def built(tmp_path_factory):
++    return cs.build_case(tmp_path_factory.mktemp("kind"), cs.CASES["full"])
++
++
++def test_the_workbook_reads_a_synthetic_run_as_a_synthetic_test(built):
++    original = (built.folder / "live" / "calls.jsonl").read_bytes()
++    try:
++        synthetic_calls(built.folder)
++        value, source = run_kind_cells(built.folder, built.stores.both())
++    finally:
++        (built.folder / "live" / "calls.jsonl").write_bytes(original)
++    assert value == "Synthetic test"
++    assert "Model provider" not in source
++    assert "Synthetic test" in source
++
++
++def test_the_workbook_still_reads_real_provider_calls_as_model_provider(built):
++    value, source = run_kind_cells(built.folder, built.stores.both())
++    assert value == "Model provider"
++    assert "Model provider" in source
++
++
++def test_the_workbook_reads_real_calls_from_a_valid_log_not_the_fail_open(built, caplog):
++    with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
++        run_kind_cells(built.folder, built.stores.both())
++    assert caplog.records == []
++
++
++RUN = {"run_id": "nbg-2025-03-31-p-sol", "issuer_id": "nbg", "pathway": "p", "as_of": "2025-03-31"}
++
++
++def pure(*lines: dict) -> bytes:
++    return b"".join(json.dumps(x).encode() + b"\n" for x in lines)
++
++
++def test_the_shared_rule_binds_calls_to_the_run_config_and_modules():
++    ok = {**call(RUN, "CP-1"), "config_id": "sol"}
++    assert synthetic_run(pure(ok), RUN, ["CP-1"]) is True
++    assert synthetic_run(pure({**ok, "config_id": "copilot-sol"}), RUN, ["CP-1"]) is True
++    assert synthetic_run(None, RUN, ["CP-1"]) is False
++    for bad in (
++        {**ok, "config_id": "other"},
++        {**ok, "case_id": "x"},
++        {**ok, "module_id": "CP-9"},
++        {**ok, "request_id": "req_1"},  # marked model, real request: a mixed call
++        {**ok, "reported_model": "gpt-6.1-sol"},  # marked request, real model
++        {**ok, "config_id": RUN["run_id"]},  # the whole run id is not the configuration
++        {**ok, "config_id": "copilot-copilot-sol"},
++        {**ok, "run_id": "other-run"},
++        {**ok, "pathway": "other"},
++    ):
++        with pytest.raises(Refused):
++            synthetic_run(pure(bad), RUN, ["CP-1"])
++
++
++def test_the_shared_rule_refuses_a_log_over_the_record_cap():
++    ok = {**call(RUN, "CP-1"), "config_id": "sol"}
++    assert synthetic_run(pure(*[ok] * 1000), RUN, ["CP-1"]) is True
++    with pytest.raises(Refused):
++        synthetic_run(pure(*[ok] * 1001), RUN, ["CP-1"])
++
++
++def test_a_run_id_that_names_a_copilot_configuration_accepts_only_that_configuration():
++    run = {**RUN, "run_id": "nbg-2025-03-31-p-copilot-sol"}
++    ok = {**call(run, "CP-1"), "config_id": "copilot-sol"}
++    assert synthetic_run(pure(ok), run, ["CP-1"]) is True
++    with pytest.raises(Refused):
++        synthetic_run(pure({**ok, "config_id": "copilot-copilot-sol"}), run, ["CP-1"])
++
++
++def test_a_run_id_without_the_usual_shape_accepts_only_itself_as_the_configuration():
++    run = {**RUN, "run_id": "hand-built-run"}
++    ok = {**call(run, "CP-1"), "config_id": "hand-built-run"}
++    assert synthetic_run(pure(ok), run, ["CP-1"]) is True
++    for bad in ("other", "copilot-hand-built-run"):
++        with pytest.raises(Refused):
++            synthetic_run(pure({**ok, "config_id": bad}), run, ["CP-1"])
+diff --git a/tests/test_credit_os_store.py b/tests/test_credit_os_store.py
+index 1f77a03e3..bfe08ff78 100644
+--- a/tests/test_credit_os_store.py
++++ b/tests/test_credit_os_store.py
+@@ -1261,7 +1261,7 @@ def test_evidence_handoffs_hashes_calls_and_cap_are_as_recorded(tmp_path):
+     assert record["calls"] == [
+         {
+             "module": "CP-0",
+-            "attempt": None,
++            "attempt": 0,
+             "started": "2026-11-01T10:00:00Z",
+             "http_status": None,
+             "error_class": None,
+@@ -1269,7 +1269,7 @@ def test_evidence_handoffs_hashes_calls_and_cap_are_as_recorded(tmp_path):
+         },
+         {
+             "module": "CP-1",
+-            "attempt": None,
++            "attempt": 0,
+             "started": "2026-11-02T10:00:00Z",
+             "http_status": None,
+             "error_class": None,
+diff --git a/tests/test_credit_snapshot.py b/tests/test_credit_snapshot.py
+index 622e28d40..a5fd59d70 100644
+--- a/tests/test_credit_snapshot.py
++++ b/tests/test_credit_snapshot.py
+@@ -1917,10 +1917,10 @@ def test_a_control_character_in_copied_text_is_that_cells_gap(char, caplog):
+     ("execution", "kind"),
+     [
+         ({"CP-1": "live-provider"}, "Model provider"),
+-        ({"CP-1": "synthetic", "CP-1A": "live-provider"}, "Model provider; Synthetic"),
++        ({"CP-1": "synthetic", "CP-1A": "live-provider"}, "Model provider; Synthetic test"),
+         (
+             {"a": "synthetic", "b": "retained-response-replay", "c": "host-session"},
+-            "Host session; Reused from an earlier run; Synthetic",
++            "Host session; Reused from an earlier run; Synthetic test",
+         ),
+         ({"CP-1": "live-provider", "CP-1A": "oddity"}, "Model provider; Not recorded"),
+         ({"CP-1": "oddity"}, "Not recorded"),
+diff --git a/tests/test_library_index.py b/tests/test_library_index.py
+index a90b0da6b..3061be5d7 100644
+--- a/tests/test_library_index.py
++++ b/tests/test_library_index.py
+@@ -98,7 +98,7 @@ def test_a_module_with_no_current_method_is_not_assumed_current(tmp_path):
+     ("execution", "reason"),
+     [
+         ("retained-response-replay", "reused from an earlier run"),
+-        ("synthetic", "synthetic"),
++        ("synthetic", "synthetic test"),
+         ("unknown", "recorded as 'unknown'"),
+     ],
+ )
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index 4a7245def..4c2a15f6f 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -215,9 +215,9 @@ async function checkMobileDocuments(page, channel, paidPreview) {
+   await page.setViewportSize(desktop);
+ }
+ 
+-// The synthetic Desk refuses every fetch and stores the failure in the shared root, so both
+-// browsers show it: the ensure POST answered 200 and the Desk is the synthetic one.
+-async function checkStandingRefusal(page) {
++// E-ST-01: a synthetic run offers no standing-portfolio fetch. Opening Optional portfolios shows the
++// plain note and a disabled Fetch on each fund, and no stored failure or alert.
++async function checkStandingNoFetch(page) {
+   // The answer key is src/deploy_workflow/reference_portfolios.py: the two funds have a holdings
+   // address; the CLO portfolio has none, so it has no fetch button.
+   const fetchable = ["High-yield bond fund (JNK)", "Loan index fund (LVLN)"];
+@@ -238,12 +238,17 @@ async function checkStandingRefusal(page) {
+     fetchable.map((name) => `Fetch latest holdings: ${name}`),
+   );
+   for (const name of fetchable) {
+-    await panel
+-      .getByRole("listitem")
+-      .filter({ hasText: name })
+-      .getByText(/The last fetch failed: .*\(a synthetic run fetches nothing\)/u)
+-      .waitFor();
++    const row = panel.getByRole("listitem").filter({ hasText: name });
++    await row.getByText("A no-cost test fetches no holdings.", { exact: true }).waitFor();
++    assert.equal(
++      await row
++        .getByRole("button", { name: `Fetch latest holdings: ${name}`, exact: true })
++        .isDisabled(),
++      true,
++    );
+   }
++  assert.equal(await panel.getByText(/The last fetch failed/u).count(), 0);
++  assert.equal(await panel.getByRole("alert").count(), 0);
+   const clo = panel.getByRole("listitem").filter({ hasText: "CLO portfolio" });
+   await clo.waitFor();
+   assert.equal(await clo.getByRole("button", { name: /^Fetch latest holdings/u }).count(), 0);
+@@ -429,7 +434,7 @@ async function submit(page, channel, paidPreview = false) {
+   });
+   await checkRunDocuments(page, channel, paidPreview);
+   // The paid-dialog page presents the synthetic service as live, so it is not the panel under test.
+-  if (!paidPreview) await checkStandingRefusal(page);
++  if (!paidPreview) await checkStandingNoFetch(page);
+   await uploadRunDocuments(page);
+   const submitButton = await approveRunInputs(page, paidPreview);
+   const consent = page.getByRole("checkbox", {
+diff --git a/web/src/pages/connected/StartRun.tsx b/web/src/pages/connected/StartRun.tsx
+index 73c84b5ef..bc0ce89b8 100644
+--- a/web/src/pages/connected/StartRun.tsx
++++ b/web/src/pages/connected/StartRun.tsx
+@@ -607,7 +607,7 @@ function IntakeForm({
+   const comparison = useComparisonPortfolio(() => {
+     clearProblem("reference_portfolio");
+   });
+-  const standing = useStandingPortfolios();
++  const standing = useStandingPortfolios(mode === "synthetic");
+   const publicFilings = usePublicFilings({
+     asOf: context.run.as_of,
+     busy: busy !== undefined,
+diff --git a/web/src/pages/connected/api.ts b/web/src/pages/connected/api.ts
+index eeb5af8d1..d4d49914d 100644
+--- a/web/src/pages/connected/api.ts
++++ b/web/src/pages/connected/api.ts
+@@ -459,9 +459,6 @@ const STANDING_PORTFOLIOS = "/api/reference-portfolios";
+ const standingPortfolio = (key: string) => `${STANDING_PORTFOLIOS}/${encodeURIComponent(key)}`;
+ export const getStandingPortfolios = (signal?: AbortSignal) =>
+   request<StandingListing>(STANDING_PORTFOLIOS, { signal });
+-/** Fetches each index fund's holdings that has never been fetched; answers the listing. */
+-export const ensureStandingPortfolios = () =>
+-  request<StandingListing>(`${STANDING_PORTFOLIOS}/ensure`, { method: "POST" });
+ /** One fetch of an index fund's holdings; answers what it did and the listing after it. */
+ export const refreshStandingPortfolio = (key: string) =>
+   request<StandingFetch & StandingListing>(`${standingPortfolio(key)}/refresh`, {
+diff --git a/web/src/pages/connected/start/ComparisonPortfolio.test.tsx b/web/src/pages/connected/start/ComparisonPortfolio.test.tsx
+index c698fa21a..cf396439f 100644
+--- a/web/src/pages/connected/start/ComparisonPortfolio.test.tsx
++++ b/web/src/pages/connected/start/ComparisonPortfolio.test.tsx
+@@ -103,7 +103,7 @@ describe("the comparison portfolio control", () => {
+     const status = screen.getByRole("status");
+     expect(status).toHaveTextContent("Example comparison fund");
+     expect(status).toHaveTextContent(
+-      "As of 2026-10-31. 7 positions. 1 position has no price. 3 limits read. Not found in the file: CUSIP, ISIN, Coupon.",
++      "As of 2026-10-31. 7 positions. 1 position has no price. 3 limits read. Optional columns not in the file: CUSIP, ISIN, Coupon.",
+     );
+     expect(
+       within(screen.getByRole("list", { name: "Notes on the portfolio's files" })).getByRole(
+@@ -167,7 +167,7 @@ describe("the comparison portfolio in plain words", () => {
+       "7 positions.",
+       "2 positions have no price.",
+       "No limits were read.",
+-      "Not found in the file: CUSIP, ISIN, Coupon.",
++      "Optional columns not in the file: CUSIP, ISIN, Coupon.",
+     ]);
+     expect(comparisonFacts({ ...READ, unpriced: 0, found: ["Borrower", "Weight"] })[2]).toBe(
+       "The file has no price or market value column.",
+diff --git a/web/src/pages/connected/start/StandingPortfolios.test.tsx b/web/src/pages/connected/start/StandingPortfolios.test.tsx
+index c5940fb3c..37cb70556 100644
+--- a/web/src/pages/connected/start/StandingPortfolios.test.tsx
++++ b/web/src/pages/connected/start/StandingPortfolios.test.tsx
+@@ -1,8 +1,7 @@
+ /**
+  * The Documents step's standing portfolios, drawn by their own hook against a synthetic service:
+- * the line each portfolio is given, the fetch of an index fund's latest holdings, the first fetch
+- * asked for once and only when a fund was never fetched, and a replacement from the analyst's own
+- * file. Every name, date and count is SYNTHETIC; the expected words are written by hand.
++ * the line each portfolio is given, the fetch of an index fund's latest holdings, no fetch asked
++ * for by loading the page, and a replacement from the analyst's own file. Every name, date and count is SYNTHETIC; the expected words are written by hand.
+  */
+ import { StrictMode } from "react";
+ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+@@ -125,7 +124,7 @@ describe("the standing portfolios' lines", () => {
+     render(<Standing />);
+     const section = screen.getByRole("region", { name: "Standing portfolios" });
+     expect(section).toHaveTextContent(
+-      "The report compares the issuer with these portfolios. The two index holdings are fetched from the fund manager's daily files when you ask, or the first time they are needed; you can also supply a file yourself.",
++      "The report compares the issuer with these portfolios. The two index holdings are fetched from the fund manager's daily files when you ask; you can also supply a file yourself.",
+     );
+     expect(await lineOf("CLO portfolio")).toHaveTextContent("CLO portfolioNot yet available");
+     expect(await lineOf(LVLN)).toHaveTextContent(`${LVLN}As of 2026-11-24 · 5 positions`);
+@@ -141,7 +140,7 @@ describe("the standing portfolios' lines", () => {
+       `Replace with a file: ${LVLN}`,
+       `Replace with a file: ${JNK}`,
+     ]);
+-    expect(calls(log)).toEqual([`GET ${BASE}`]); // every fund is stored: no first fetch
++    expect(calls(log)).toEqual([`GET ${BASE}`]); // every fund is stored: nothing to fetch
+     // No module id, key, hash, file address or stored time in what a reader sees.
+     expect(section.textContent).not.toMatch(/CP-|lvln|jnk|clo\b|https?:|ssga|sha|T\d\d:\d\d/);
+   });
+@@ -183,41 +182,23 @@ describe("the standing portfolios' lines", () => {
+   });
+ });
+ 
+-describe("the first fetch", () => {
+-  it("is asked for once, even when the page's effects run twice, when a fund was never fetched", async () => {
+-    let finish: (value: Response) => void = () => undefined;
+-    const log = service({
+-      [`GET ${BASE}`]: [listing(CLO_NONE, LVLN_SET, JNK_NONE)],
+-      [`POST ${BASE}/ensure`]: [
+-        () =>
+-          new Promise<Response>((resolve) => {
+-            finish = resolve;
+-          }),
+-      ],
+-    });
++describe("loading the page", () => {
++  it("asks for no fetch, even when a fund was never fetched and effects run twice", async () => {
++    const log = service({ [`GET ${BASE}`]: [listing(CLO_NONE, LVLN_SET, JNK_NONE)] });
+     render(
+       <StrictMode>
+         <Standing />
+       </StrictMode>,
+     );
+     const jnk = await lineOf(JNK);
+-    await waitFor(() => {
+-      expect(within(jnk).getByRole("status")).toHaveTextContent("Fetching the latest holdings…");
+-    });
++    expect(jnk).toHaveTextContent(`${JNK}Not yet available`);
+     expect(
+       within(jnk).getByRole("button", { name: `Fetch latest holdings: ${JNK}` }),
+-    ).toBeDisabled();
+-    // The fund already stored stays usable while the other is fetched.
+-    expect(screen.getByRole("button", { name: `Fetch latest holdings: ${LVLN}` })).toBeEnabled();
+-    finish(Response.json({ portfolios: [CLO_NONE, LVLN_SET, JNK_SET] }));
+-    await waitFor(() => {
+-      expect(jnk).toHaveTextContent(`${JNK}As of 2026-11-23 · 2 positions`);
+-    });
+-    expect(within(jnk).getByRole("status")).toBeEmptyDOMElement();
+-    expect(calls(log).filter((call) => call.startsWith("POST"))).toEqual([`POST ${BASE}/ensure`]);
++    ).toBeEnabled();
++    expect(calls(log).filter((call) => call.startsWith("POST"))).toEqual([]);
+   });
+ 
+-  it("is not asked for when every fund is stored or its last fetch failed", async () => {
++  it("asks for no fetch when every fund is stored or its last fetch failed", async () => {
+     const log = service({ [`GET ${BASE}`]: [listing(CLO_NONE, LVLN_FAILED, JNK_FAILED)] });
+     render(<Standing />);
+     await lineOf(JNK);
+@@ -310,15 +291,10 @@ describe("fetching the latest holdings", () => {
+           },
+         },
+       ],
+-      [`POST ${BASE}/ensure`]: [listing(CLO_SET, LVLN_NONE, JNK_SET)],
+     });
+     render(<Standing />);
+     const line = await lineOf(LVLN);
+-    const button = within(line).getByRole("button", { name: `Fetch latest holdings: ${LVLN}` });
+-    await waitFor(() => {
+-      expect(button).toBeEnabled(); // the first fetch, asked for on loading, has answered
+-    });
+-    fireEvent.click(button);
++    fireEvent.click(screen.getByLabelText(`Fetch latest holdings: ${LVLN}`));
+     await waitFor(() => {
+       expect(within(line).getByRole("status")).toHaveTextContent(
+         `Fetched: the holdings as of 2026-10-01 are stored. ${stale}`,
+@@ -405,7 +381,7 @@ describe("replacing a portfolio with a file", () => {
+     fireEvent.change(picker, { target: { files: [HOLDINGS, MANDATE] } });
+     await waitFor(() => {
+       expect(within(line).getByRole("status")).toHaveTextContent(
+-        "Stored. As of 2026-10-31. 7 positions. 1 position has no price. No limits were read. Not found in the file: CUSIP, Coupon.",
++        "Stored. As of 2026-10-31. 7 positions. 1 position has no price. No limits were read. Optional columns not in the file: CUSIP, Coupon.",
+       );
+     });
+     expect(line).toHaveTextContent("CLO portfolioAs of 2026-10-31 · 7 positions");
+diff --git a/web/src/pages/connected/start/StandingPortfolios.tsx b/web/src/pages/connected/start/StandingPortfolios.tsx
+index 0093817f7..547ea158e 100644
+--- a/web/src/pages/connected/start/StandingPortfolios.tsx
++++ b/web/src/pages/connected/start/StandingPortfolios.tsx
+@@ -4,6 +4,7 @@ import type { StandingPortfolio } from "../api";
+ import {
+   STANDING_EXPLANATION,
+   STANDING_TITLE,
++  SYNTHETIC_FETCH_NOTE,
+   failureLine,
+   standingFacts,
+   type StandingView,
+@@ -24,6 +25,9 @@ function StandingLine({ entry, view }: { entry: StandingPortfolio; view: Standin
+         <div className="grid min-w-0 flex-1 gap-0.5">
+           <p className="font-medium wrap-anywhere text-text-primary">{entry.name}</p>
+           <p className="text-text-secondary">{standingFacts(entry)}</p>
++          {view.synthetic && entry.fetchable && (
++            <p className="text-text-secondary">{SYNTHETIC_FETCH_NOTE}</p>
++          )}
+         </div>
+         {entry.fetchable && (
+           <Button
+@@ -31,7 +35,7 @@ function StandingLine({ entry, view }: { entry: StandingPortfolio; view: Standin
+             color="secondary"
+             className={TARGET}
+             aria-label={`Fetch latest holdings: ${entry.name}`}
+-            isDisabled={work !== undefined}
++            isDisabled={work !== undefined || view.synthetic}
+             onPress={() => {
+               view.fetchLatest(entry.key);
+             }}
+diff --git a/web/src/pages/connected/start/StartRun.noFetchNote.audit.test.tsx b/web/src/pages/connected/start/StartRun.noFetchNote.audit.test.tsx
+new file mode 100644
+index 000000000..61a4dfa65
+--- /dev/null
++++ b/web/src/pages/connected/start/StartRun.noFetchNote.audit.test.tsx
+@@ -0,0 +1,47 @@
++/** Audit S4 (E-ST-01): the Start page says a no-cost test fetches no holdings, and a live run does not. */
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { StartRun } from "../StartRun";
++
++Element.prototype.scrollIntoView = vi.fn();
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
++
++const index = { as_of: null, stored_at: null, positions: null, failure: null, error: null };
++const NOTE = "A no-cost test fetches no holdings.";
++
++function serve() {
++  const answer = (path: string) =>
++    path === "/connected/context"
++      ? {
++          run: { as_of: "", pathway: "credit_snapshot", case_kind: "public" },
++          identity: { issuer_name: "", issuer_id: "" },
++          submission_caps_usd: { credit_snapshot: "30" },
++        }
++      : path.startsWith("/api/reference-portfolios")
++        ? {
++            portfolios: [
++              { ...index, key: "lvln", name: "Loan index fund (LVLN)", fetchable: true },
++              { ...index, key: "clo", name: "CLO portfolio", fetchable: false },
++            ],
++          }
++        : { latest_run: "", runs: 0, latest_as_of: "" };
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((path: string) => Promise.resolve(Response.json(answer(path)))),
++  );
++}
++
++it.each([
++  ["synthetic", 1],
++  ["live", 0],
++] as const)("a %s Start page shows the no-fetch note %i time(s)", async (mode, shown) => {
++  serve();
++  render(<StartRun mode={mode} navigate={vi.fn()} />);
++  const lines = await screen.findAllByText("Loan index fund (LVLN)", {}, { timeout: 4000 });
++  expect(lines).toHaveLength(1);
++  expect(screen.queryAllByText(NOTE)).toHaveLength(shown);
++});
+diff --git a/web/src/pages/connected/start/comparisonPortfolio.audit.test.tsx b/web/src/pages/connected/start/comparisonPortfolio.audit.test.tsx
+new file mode 100644
+index 000000000..6796cc938
+--- /dev/null
++++ b/web/src/pages/connected/start/comparisonPortfolio.audit.test.tsx
+@@ -0,0 +1,43 @@
++/**
++ * Audit S4 (E-ST-09c): the comparison result never says "Every position has a price." beside a
++ * line that reads as if prices were missing. The absent-column line is titled as optional columns
++ * and lists a price column only when some position had no price from any column. SYNTHETIC.
++ */
++import { describe, expect, it } from "vitest";
++import type { ReferencePortfolio } from "../api";
++import { comparisonFacts } from "./plain";
++
++const READ: ReferencePortfolio = {
++  name: "Example comparison fund",
++  as_of: "2026-10-31",
++  positions: 2,
++  unpriced: 0,
++  limits: 0,
++  found: ["Borrower", "Market value"],
++  not_found: ["CUSIP", "Bid", "Ask", "Mid price"],
++  findings: [],
++};
++
++describe("the comparison result's price and absent-column lines (E-ST-09c)", () => {
++  it("does not list price columns as absent when every position has a price", () => {
++    const facts = comparisonFacts(READ);
++    expect(facts).toContain("Every position has a price.");
++    expect(facts).toContain("Optional columns not in the file: CUSIP.");
++    expect(facts.join(" ")).not.toMatch(/Not found in the file|Bid|Ask|Mid price/);
++  });
++
++  it("lists the price columns, under the optional-columns title, when a position has no price", () => {
++    const facts = comparisonFacts({ ...READ, unpriced: 1, found: ["Borrower"] });
++    expect(facts).toContain("1 position has no price.");
++    expect(facts).toContain("Optional columns not in the file: CUSIP, Bid, Ask, Mid price.");
++  });
++
++  it("says nothing of absent columns when none is absent", () => {
++    expect(comparisonFacts({ ...READ, not_found: [] }).join(" ")).not.toMatch(/not in the file/);
++  });
++
++  it("keeps a price column found out of the absent list and drops an empty list's line", () => {
++    const facts = comparisonFacts({ ...READ, not_found: ["Bid", "Ask"] });
++    expect(facts.join(" ")).not.toMatch(/not in the file/);
++  });
++});
+diff --git a/web/src/pages/connected/start/plain.ts b/web/src/pages/connected/start/plain.ts
+index 6211dc5e2..5eb9a5fff 100644
+--- a/web/src/pages/connected/start/plain.ts
++++ b/web/src/pages/connected/start/plain.ts
+@@ -102,10 +102,14 @@ const counted = (count: number, one: string, many: string) =>
+ const comparisonDate = (portfolio: ReferencePortfolio) =>
+   portfolio.as_of ? `As of ${portfolio.as_of}.` : "The file does not state an as-of date.";
+ 
++const PRICE_COLUMNS = ["Bid", "Ask", "Mid price", "Market value"];
++
+ /** What the service read from a comparison portfolio's files, one sentence per line. */
+ export function comparisonFacts(portfolio: ReferencePortfolio): string[] {
+-  const priced = ["Bid", "Ask", "Mid price", "Market value"].some((name) =>
+-    portfolio.found.includes(name),
++  const priced = PRICE_COLUMNS.some((name) => portfolio.found.includes(name));
++  // A price column is absent news only when some position went without a price from any column.
++  const absent = portfolio.not_found.filter(
++    (name) => portfolio.unpriced > 0 || !PRICE_COLUMNS.includes(name),
+   );
+   return [
+     comparisonDate(portfolio),
+@@ -118,9 +122,7 @@ export function comparisonFacts(portfolio: ReferencePortfolio): string[] {
+     portfolio.limits > 0
+       ? `${counted(portfolio.limits, "limit", "limits")} read.`
+       : "No limits were read.",
+-    ...(portfolio.not_found.length
+-      ? [`Not found in the file: ${portfolio.not_found.join(", ")}.`]
+-      : []),
++    ...(absent.length ? [`Optional columns not in the file: ${absent.join(", ")}.`] : []),
+   ];
+ }
+ 
+diff --git a/web/src/pages/connected/start/requests.comparison.test.tsx b/web/src/pages/connected/start/requests.comparison.test.tsx
+index dc6f9ec5f..ca52acbe0 100644
+--- a/web/src/pages/connected/start/requests.comparison.test.tsx
++++ b/web/src/pages/connected/start/requests.comparison.test.tsx
+@@ -165,7 +165,7 @@ describe("a run with a comparison portfolio", { timeout: 30000 }, () => {
+     fireEvent.click(screen.getByRole("button", { name: "Read portfolio" }));
+     const status = await screen.findByText(/^As of 2026-10-31\./);
+     expect(status).toHaveTextContent(
+-      "As of 2026-10-31. 7 positions. 1 position has no price. 3 limits read. Not found in the file: CUSIP, Coupon.",
++      "As of 2026-10-31. 7 positions. 1 position has no price. 3 limits read. Optional columns not in the file: CUSIP, Coupon.",
+     );
+     await review();
+     expect(fact("Comparison portfolio")).toHaveTextContent(
+diff --git a/web/src/pages/connected/start/standingPortfolios.audit.test.tsx b/web/src/pages/connected/start/standingPortfolios.audit.test.tsx
+new file mode 100644
+index 000000000..7d0476ab8
+--- /dev/null
++++ b/web/src/pages/connected/start/standingPortfolios.audit.test.tsx
+@@ -0,0 +1,175 @@
++/**
++ * Audit S4 (E-ST-01, E-ST-09b): on a fresh root the standing portfolios are listed and nothing is
++ * fetched until the analyst presses "Fetch latest holdings"; at most one result or failure alert
++ * is shown per portfolio, the latest. The service is SYNTHETIC: its first fetch would be refused
++ * and recorded as a failure, as the no-cost test's service does. Words are written by hand.
++ */
++import { StrictMode } from "react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import type { StandingPortfolio } from "../api";
++import { recorded, type Recorded } from "./connectedTesting";
++import { useStandingPortfolios } from "./standingPortfoliosModel";
++import { StandingPortfolios } from "./StandingPortfolios";
++
++afterEach(() => {
++  vi.unstubAllGlobals();
++  cleanup();
++});
++
++const BASE = "/api/reference-portfolios";
++const LVLN = "Loan index fund (LVLN)";
++const JNK = "High-yield bond fund (JNK)";
++const none = { as_of: null, stored_at: null, positions: null, failure: null, error: null };
++const CLO_NONE: StandingPortfolio = {
++  ...none,
++  key: "clo",
++  name: "CLO portfolio",
++  fetchable: false,
++};
++const LVLN_NONE: StandingPortfolio = { ...none, key: "lvln", name: LVLN, fetchable: true };
++const JNK_NONE: StandingPortfolio = { ...none, key: "jnk", name: JNK, fetchable: true };
++const REFUSED = "a synthetic run fetches nothing";
++const failedWith = (entry: StandingPortfolio): StandingPortfolio => ({
++  ...entry,
++  failure: { message: `${entry.name}: ${REFUSED}.`, at: "2026-12-04T09:00:00+00:00" },
++});
++
++/** A fresh synthetic root: listing is clean; an ensure call would record the refusal. */
++function freshRoot(extra: Record<string, unknown[]> = {}) {
++  const log: Recorded[] = [];
++  let ensured = false;
++  const routes: Record<string, unknown[]> = {
++    [`POST ${BASE}/ensure`]: [
++      () => {
++        ensured = true;
++        return Response.json({
++          portfolios: [CLO_NONE, failedWith(LVLN_NONE), failedWith(JNK_NONE)],
++        });
++      },
++    ],
++    ...extra,
++  };
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((input: string, init?: RequestInit) => {
++      const entry = recorded(input, init, []);
++      log.push(entry);
++      if (entry.method === "GET" && input === BASE)
++        return Promise.resolve(
++          Response.json({
++            portfolios: ensured
++              ? [CLO_NONE, failedWith(LVLN_NONE), failedWith(JNK_NONE)]
++              : [CLO_NONE, LVLN_NONE, JNK_NONE],
++          }),
++        );
++      const answers = routes[`${entry.method} ${input}`];
++      const answer = answers?.[0];
++      if (typeof answer === "function") return Promise.resolve((answer as () => Response)());
++      if (answer) return Promise.resolve(Response.json(answer));
++      return Promise.resolve(Response.json({ error: "unknown path" }, { status: 404 }));
++    }),
++  );
++  return log;
++}
++
++function Standing() {
++  return <StandingPortfolios view={useStandingPortfolios()} />;
++}
++
++/** The list item of a portfolio, found by its name. */
++const lineOf = async (name: string) => (await screen.findByText(name)).closest("li") as HTMLElement;
++
++describe("a fresh root (E-ST-01)", () => {
++  it("lists each index portfolio as not yet available and asks for no fetch on opening", async () => {
++    const log = freshRoot();
++    render(
++      <StrictMode>
++        <Standing />
++      </StrictMode>,
++    );
++    expect(await lineOf(LVLN)).toHaveTextContent(`${LVLN}Not yet available`);
++    expect(await lineOf(JNK)).toHaveTextContent(`${JNK}Not yet available`);
++    await waitFor(() => {
++      expect(screen.queryByText(/Loading the standing portfolios/)).toBeNull();
++    });
++    expect(log.filter(({ method }) => method === "POST")).toEqual([]);
++    expect(screen.queryByText(/The last fetch failed/)).toBeNull();
++    expect(screen.queryByRole("alert")).toBeNull();
++    expect(screen.getByRole("button", { name: `Fetch latest holdings: ${LVLN}` })).toBeEnabled();
++  });
++
++  it("says a no-cost test fetches no holdings, plainly, on each index portfolio only", async () => {
++    freshRoot();
++    function Synthetic() {
++      return <StandingPortfolios view={useStandingPortfolios(true)} />;
++    }
++    render(<Synthetic />);
++    const note = "A no-cost test fetches no holdings.";
++    expect(await lineOf(LVLN)).toHaveTextContent(note);
++    expect(await lineOf(JNK)).toHaveTextContent(note);
++    expect(await lineOf("CLO portfolio")).not.toHaveTextContent(note);
++    expect(screen.queryByRole("alert")).toBeNull();
++    expect(screen.getByRole("button", { name: `Fetch latest holdings: ${LVLN}` })).toBeDisabled();
++    expect(screen.getByRole("button", { name: `Fetch latest holdings: ${JNK}` })).toBeDisabled();
++  });
++
++  it("shows a failure only after the analyst pressed the fetch", async () => {
++    freshRoot({
++      [`POST ${BASE}/lvln/refresh`]: [
++        {
++          ...{ outcome: "failed", as_of: null, file_as_of: null },
++          ...{ message: `${LVLN}: ${REFUSED}.`, columns_gained: [], columns_lost: [] },
++          portfolios: [CLO_NONE, failedWith(LVLN_NONE), JNK_NONE],
++        },
++      ],
++    });
++    render(<Standing />);
++    const line = await lineOf(LVLN);
++    fireEvent.click(within(line).getByLabelText(`Fetch latest holdings: ${LVLN}`));
++    const alert = await within(line).findByRole("alert");
++    expect(alert.textContent).toBe("The fetch failed. Nothing was replaced.");
++    expect(line.textContent).toContain(`The last fetch failed: ${LVLN}: ${REFUSED}.`);
++    expect(await lineOf(JNK)).not.toHaveTextContent("The last fetch failed");
++  });
++});
++
++describe("one alert per portfolio, the latest (E-ST-09b)", () => {
++  const BAD = new File(["x"], "notes.txt", { type: "text/plain" });
++
++  it("removes the previous alert when a new action starts and shows only the latest", async () => {
++    let finish: (value: Response) => void = () => undefined;
++    vi.stubGlobal(
++      "fetch",
++      vi.fn((input: string, init?: RequestInit) => {
++        const method = init?.method ?? "GET";
++        if (method === "GET")
++          return Promise.resolve(Response.json({ portfolios: [CLO_NONE, LVLN_NONE, JNK_NONE] }));
++        if (method === "POST" && input === `${BASE}/lvln/refresh`)
++          return new Promise<Response>((resolve) => {
++            finish = resolve;
++          });
++        return Promise.resolve(Response.json({ error: "unknown path" }, { status: 404 }));
++      }),
++    );
++    render(<Standing />);
++    const line = await lineOf(LVLN);
++    fireEvent.change(within(line).getByLabelText<HTMLInputElement>(`Files for ${LVLN}`), {
++      target: { files: [BAD] },
++    });
++    const first = await within(line).findByRole("alert");
++    expect(first).toHaveTextContent("notes.txt is not a CSV or Excel file.");
++    fireEvent.click(within(line).getByRole("button", { name: `Fetch latest holdings: ${LVLN}` }));
++    await waitFor(() => {
++      expect(within(line).getByRole("status")).toHaveTextContent("Fetching the latest holdings…");
++    });
++    expect(within(line).queryByRole("alert")).toBeNull();
++    finish(Response.json({ error: "The fund manager's site did not answer." }, { status: 502 }));
++    const latest = await within(line).findByRole("alert");
++    expect(within(line).getAllByRole("alert")).toHaveLength(1);
++    expect(latest).toHaveTextContent(
++      "The fund manager's site did not answer. Nothing was replaced.",
++    );
++    expect(line).not.toHaveTextContent("is not a CSV or Excel file");
++  });
++});
+diff --git a/web/src/pages/connected/start/standingPortfolios.ensure.test.tsx b/web/src/pages/connected/start/standingPortfolios.ensure.test.tsx
+deleted file mode 100644
+index 2ea0c5354..000000000
+--- a/web/src/pages/connected/start/standingPortfolios.ensure.test.tsx
++++ /dev/null
+@@ -1,146 +0,0 @@
+-/**
+- * The standing portfolios' first fetch failing: the page says the automatic fetch failed, not that
+- * the listing did, and says nothing stale once a later fetch succeeds. The service is SYNTHETIC.
+- */
+-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+-import { afterEach, describe, expect, it, vi } from "vitest";
+-import type { StandingPortfolio } from "../api";
+-import { StandingPortfolios } from "./StandingPortfolios";
+-import { useStandingPortfolios } from "./standingPortfoliosModel";
+-
+-afterEach(() => {
+-  cleanup();
+-  vi.unstubAllGlobals();
+-});
+-
+-const BASE = "/api/reference-portfolios";
+-const base = { as_of: null, stored_at: null, positions: null, failure: null, error: null };
+-const CLO: StandingPortfolio = { ...base, key: "clo", name: "CLO portfolio", fetchable: false };
+-const LVLN: StandingPortfolio = {
+-  ...base,
+-  key: "lvln",
+-  name: "Loan index fund (LVLN)",
+-  fetchable: true,
+-};
+-const JNK: StandingPortfolio = {
+-  ...base,
+-  key: "jnk",
+-  name: "High-yield bond fund (JNK)",
+-  fetchable: true,
+-};
+-const LVLN_SET: StandingPortfolio = {
+-  ...LVLN,
+-  as_of: "2026-11-24",
+-  stored_at: "2026-11-24T18:00:00+00:00",
+-  positions: 5,
+-};
+-
+-function service(routes: Record<string, { status?: number; body: unknown }>) {
+-  vi.stubGlobal(
+-    "fetch",
+-    vi.fn((input: string, init?: RequestInit) => {
+-      const answer = routes[`${init?.method ?? "GET"} ${input}`];
+-      if (!answer)
+-        return Promise.resolve(Response.json({ error: "unknown path" }, { status: 404 }));
+-      return Promise.resolve(Response.json(answer.body, { status: answer.status ?? 200 }));
+-    }),
+-  );
+-}
+-
+-function Standing() {
+-  return <StandingPortfolios view={useStandingPortfolios()} />;
+-}
+-
+-const LISTED = "The standing portfolios could not be listed.";
+-
+-const JNK_SET: StandingPortfolio = {
+-  ...JNK,
+-  as_of: "2026-11-23",
+-  stored_at: "2026-11-25T09:30:00+00:00",
+-  positions: 2,
+-};
+-const NOTICE =
+-  "The automatic fetch of the standing portfolios failed. The fund manager's site did not answer.";
+-
+-const stored = (key: string, portfolios: StandingPortfolio[]) => ({
+-  [`POST ${BASE}/${key}/refresh`]: {
+-    body: {
+-      outcome: "stored",
+-      as_of: "2026-11-24",
+-      file_as_of: "2026-11-24",
+-      message: null,
+-      columns_gained: [],
+-      columns_lost: [],
+-      portfolios,
+-    },
+-  },
+-});
+-
+-const ENSURE_502 = {
+-  [`POST ${BASE}/ensure`]: {
+-    status: 502,
+-    body: { error: "The fund manager's site did not answer." },
+-  },
+-};
+-
+-async function fetchLatest(name: string) {
+-  const button = screen.getByRole("button", { name: `Fetch latest holdings: ${name}` });
+-  await waitFor(() => {
+-    expect(button).toBeEnabled();
+-  });
+-  fireEvent.click(button);
+-}
+-
+-const region = () => screen.getByRole("region", { name: "Standing portfolios" });
+-
+-describe("a failed automatic fetch", () => {
+-  it("is worded as the fetch failing and stays until no fund is still never fetched", async () => {
+-    service({
+-      [`GET ${BASE}`]: { body: { portfolios: [CLO, LVLN, JNK] } },
+-      ...ENSURE_502,
+-      ...stored("lvln", [CLO, LVLN_SET, JNK]),
+-      ...stored("jnk", [CLO, LVLN_SET, JNK_SET]),
+-    });
+-    render(<Standing />);
+-    const problem = await screen.findByText(
+-      /^The automatic fetch of the standing portfolios failed\./,
+-    );
+-    expect(problem).toHaveTextContent(NOTICE);
+-    expect(screen.queryByText(new RegExp(LISTED))).toBeNull();
+-    await fetchLatest("Loan index fund (LVLN)");
+-    await screen.findByText(/As of 2026-11-24 · 5 positions/);
+-    expect(region()).toHaveTextContent(NOTICE); // JNK is still never fetched
+-    await fetchLatest("High-yield bond fund (JNK)");
+-    await screen.findByText(/As of 2026-11-23 · 2 positions/);
+-    await waitFor(() => {
+-      expect(within(region()).queryByText(/automatic fetch/)).toBeNull();
+-    });
+-  });
+-
+-  it("stays when a fetch of one fund failed while the other is still never fetched", async () => {
+-    const failed = {
+-      ...LVLN,
+-      failure: { message: "Loan index fund (LVLN): HTTP 404.", at: "2026-11-25T09:30:00+00:00" },
+-    };
+-    service({
+-      [`GET ${BASE}`]: { body: { portfolios: [CLO, LVLN, JNK] } },
+-      ...ENSURE_502,
+-      [`POST ${BASE}/lvln/refresh`]: {
+-        body: {
+-          outcome: "failed",
+-          as_of: null,
+-          file_as_of: null,
+-          message: "Loan index fund (LVLN): HTTP 404.",
+-          columns_gained: [],
+-          columns_lost: [],
+-          portfolios: [CLO, failed, JNK],
+-        },
+-      },
+-    });
+-    render(<Standing />);
+-    await screen.findByText(/^The automatic fetch of the standing portfolios failed\./);
+-    await fetchLatest("Loan index fund (LVLN)");
+-    await screen.findByText(/The last fetch failed: Loan index fund \(LVLN\): HTTP 404\./);
+-    expect(region()).toHaveTextContent(NOTICE);
+-  });
+-});
+diff --git a/web/src/pages/connected/start/standingPortfoliosModel.ts b/web/src/pages/connected/start/standingPortfoliosModel.ts
+index eedfba7a4..38a192fcf 100644
+--- a/web/src/pages/connected/start/standingPortfoliosModel.ts
++++ b/web/src/pages/connected/start/standingPortfoliosModel.ts
+@@ -1,7 +1,6 @@
+-import { useEffect, useRef, useState } from "react";
++import { useEffect, useState } from "react";
+ import {
+   clearStandingFiles,
+-  ensureStandingPortfolios,
+   getStandingPortfolios,
+   refreshStandingPortfolio,
+   storeStandingFiles,
+@@ -16,7 +15,7 @@ import { FILE_COUNT_LIMIT, FILE_TYPES, PORTFOLIO_FILE_SIZE_LIMIT } from "./refer
+ 
+ export const STANDING_TITLE = "Standing portfolios";
+ export const STANDING_EXPLANATION =
+-  "The report compares the issuer with these portfolios. The two index holdings are fetched from the fund manager's daily files when you ask, or the first time they are needed; you can also supply a file yourself.";
++  "The report compares the issuer with these portfolios. The two index holdings are fetched from the fund manager's daily files when you ask; you can also supply a file yourself.";
+ const NOTHING_REPLACED = "Nothing was replaced.";
+ 
+ /** An action's result on one portfolio's line; `alert` when the action did not succeed. */
+@@ -29,9 +28,11 @@ type Work = "fetch" | "replace";
+  * is done here is sent on their own routes, never in a run's answers or documents.
+  */
+ export type StandingView = {
++  /** A no-cost test: the index portfolios say it fetches no holdings. */
++  synthetic: boolean;
+   /** The service's listing; undefined until it has answered. */
+   listing?: readonly StandingPortfolio[];
+-  /** Why the listing or the automatic first fetch failed, in full sentences; "" otherwise. */
++  /** Why the listing failed, in full sentences; "" otherwise. */
+   problem: string;
+   /** The portfolios being fetched or replaced, by key. */
+   working: Readonly<Partial<Record<string, Work>>>;
+@@ -41,9 +42,8 @@ export type StandingView = {
+   replace: (key: string, selected: Iterable<File> | null) => void;
+ };
+ 
+-/** An index fund never fetched: no stored set, no failed fetch, no file the service cannot read. */
+-const neverFetched = (entry: StandingPortfolio) =>
+-  entry.fetchable && entry.stored_at === null && entry.failure === null && entry.error === null;
++/** The plain note a no-cost test gives an index portfolio, which it never fetches. */
++export const SYNTHETIC_FETCH_NOTE = "A no-cost test fetches no holdings.";
+ 
+ /** What a line says of the stored set: its date and its size, or that there is none yet. */
+ export function standingFacts(entry: StandingPortfolio) {
+@@ -104,70 +104,49 @@ const refused = (failure: unknown): StandingNote => ({
+   alert: true,
+ });
+ 
+-function without(working: Partial<Record<string, Work>>, keys: readonly string[]) {
+-  return Object.fromEntries(Object.entries(working).filter(([key]) => !keys.includes(key)));
++function without<T>(byKey: Partial<Record<string, T>>, keys: readonly string[]) {
++  return Object.fromEntries(Object.entries(byKey).filter(([key]) => !keys.includes(key)));
+ }
+ 
+ /**
+- * The standing portfolios: listed once the page has loaded, and the index funds never fetched
+- * fetched once, the first time the page finds them missing. After a failed fetch only the
+- * analyst's "Fetch latest holdings" fetches again, so loading the page never refetches.
++ * The standing portfolios: listed once the page has loaded. Nothing is fetched by loading the
++ * page: only the analyst's "Fetch latest holdings" fetches, so a failure is shown only after a
++ * fetch that was asked for.
+  */
+-export function useStandingPortfolios(): StandingView {
++export function useStandingPortfolios(synthetic = false): StandingView {
+   const [listing, setListing] = useState<StandingPortfolio[]>();
+   const [problem, setProblem] = useState("");
+   const [working, setWorking] = useState<Partial<Record<string, Work>>>({});
+   const [notes, setNotes] = useState<Partial<Record<string, StandingNote>>>({});
+-  // The first fetch, asked for once per page: a second run of the effect (a development build
+-  // runs each twice) waits for the same answer instead of asking again.
+-  const ensuring = useRef<Promise<StandingListing>>(undefined);
+ 
+   useEffect(() => {
+     const control = new AbortController();
+     const { signal } = control;
+-    // Asked after each wait: the page may have left meanwhile.
+-    const left = () => signal.aborted;
+-    let absent: string[] = [];
+-    // Which step is running, so a failure is worded as that step's.
+-    let step: "listing" | "fetch" = "listing";
+-    const load = async () => {
+-      const first = listed(await getStandingPortfolios(signal));
+-      if (left()) return;
+-      setListing(first);
+-      absent = first.filter(neverFetched).map(({ key }) => key);
+-      if (absent.length === 0) return;
+-      step = "fetch";
+-      ensuring.current ??= ensureStandingPortfolios();
+-      setWorking((now) => ({ ...now, ...Object.fromEntries(absent.map((key) => [key, "fetch"])) }));
+-      const after = listed(await ensuring.current);
+-      if (left()) return;
+-      setListing(after);
+-    };
+-    load()
++    getStandingPortfolios(signal)
++      .then((answer) => {
++        const first = listed(answer);
++        if (!signal.aborted) setListing(first);
++      })
+       .catch((failure: unknown) => {
+-        if (left()) return;
+-        const reason = asSentence(errorText(failure));
++        if (signal.aborted) return;
+         setProblem(
+-          step === "listing"
+-            ? `The standing portfolios could not be listed. ${reason}`
+-            : `The automatic fetch of the standing portfolios failed. ${reason}`,
++          `The standing portfolios could not be listed. ${asSentence(errorText(failure))}`,
+         );
+-      })
+-      .finally(() => {
+-        if (!left()) setWorking((now) => without(now, absent));
+       });
+     return () => {
+       control.abort();
+     };
+   }, []);
+ 
+-  /** A newer listing; the automatic-fetch notice goes only once no fund is still never fetched. */
++  /** A newer listing, which also ends a notice that the first listing failed. */
+   function settled(next: StandingPortfolio[]) {
+     setListing(next);
+-    if (!next.some(neverFetched)) setProblem("");
++    setProblem("");
+   }
+ 
++  /** A new action on a portfolio removes that portfolio's previous result or failure. */
+   function begin(key: string, work: Work) {
++    setNotes((now) => without(now, [key]));
+     setWorking((now) => ({ ...now, [key]: work }));
+   }
+ 
+@@ -211,6 +190,7 @@ export function useStandingPortfolios(): StandingView {
+   }
+ 
+   return {
++    synthetic,
+     listing,
+     problem,
+     working,

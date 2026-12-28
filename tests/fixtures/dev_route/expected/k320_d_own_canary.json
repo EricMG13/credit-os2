@@ -1,0 +1,40 @@
+{
+  "_note": "Hand-derived answer key (T1b). Compare SNAP(after) with SNAP(before): tables not listed are unchanged; 'active_routes' is the full table after; '*_added' are the rows present after and absent before. Columns active_routes.updated (index 5) and route_events.created (index 6) are written by strftime('%s','now') and are compared only as integers >= the seed's largest value.",
+  "operation": "dev_route.py apply trials/k320_restore.json --decision-id K320D-R on seeds/k320_d_own_canary.sql (trial bytes = json.dumps(record), as tests/test_dev_route.py evidence_bundle writes them)",
+  "exit_code": 0,
+  "stdout_action": "canary-rollback",
+  "active_routes": [
+    [
+      "0d0dab3e20a0ea3e6f4e4e59f9e35c07f5f2451f02838f78a6ccade175446274",
+      "{\"client\":\"codex\",\"environment\":\"local\",\"role\":\"builder\",\"task_family\":\"parser-fixes\",\"risk\":\"low\",\"policy_epoch\":\"1\",\"scoring_protocol\":\"frozen-oracle-1\"}",
+      "gpt-6-luna",
+      "medium",
+      "1",
+      "<updated>",
+      null,
+      null,
+      0,
+      0,
+      null
+    ]
+  ],
+  "route_events_added": [
+    [
+      "K320D-R",
+      "0d0dab3e20a0ea3e6f4e4e59f9e35c07f5f2451f02838f78a6ccade175446274",
+      "canary-rollback",
+      "{\"effort\": \"medium\", \"model\": \"gpt-6-luna\"}",
+      "{\"model\":\"gpt-6-luna\",\"effort\":\"medium\"}",
+      "trial_sha256:7951fb82251ed267c87a198d5736cf49b7b95652ad34e90ef9484961b33028d0",
+      "<created>"
+    ]
+  ],
+  "applied_trials_added": [
+    [
+      "0d0dab3e20a0ea3e6f4e4e59f9e35c07f5f2451f02838f78a6ccade175446274",
+      "7951fb82251ed267c87a198d5736cf49b7b95652ad34e90ef9484961b33028d0",
+      "K320D-R"
+    ]
+  ],
+  "canary_claims_added": []
+}

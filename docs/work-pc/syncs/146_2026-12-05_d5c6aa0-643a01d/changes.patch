@@ -1,0 +1,1808 @@
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index 03db2567e..2fe5df18a 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -471,7 +471,8 @@ class _SignalReplies(service.Handler):
+             finally:
+                 db.close()
+             if account is None or account.disabled:
+-                raise http_base.refuse(401, "sign in first")
++                # "mode" lets the page choose Reload: local mode has no sign-in page to link to.
++                raise http_base.Reply(401, {"error": "sign in first", "mode": "local"})
+             self.account = account
+             return
+         if self.accounts is not None:
+diff --git a/tests/test_audit_t0_local_401.py b/tests/test_audit_t0_local_401.py
+new file mode 100644
+index 000000000..1b63f43ea
+--- /dev/null
++++ b/tests/test_audit_t0_local_401.py
+@@ -0,0 +1,61 @@
++"""E-SH-11: the 401 a disabled local account gets says it is local mode; other modes' 401s do not.
++
++The web card needs this to choose Reload over a sign-in link that has no route in local mode.
++"""
++
++from __future__ import annotations
++
++import json
++from collections.abc import Iterator
++from contextlib import closing, contextmanager
++from http.client import HTTPConnection
++from pathlib import Path
++from typing import Any
++
++import pytest
++from signal_app import PAGE, short_folder, start_serving
++
++from deploy_workflow.accounts import store as acct_store
++from react_frontend import make_server
++
++
++@pytest.fixture
++def dirs() -> Iterator[tuple[Path, Path, Path]]:
++    with short_folder() as name:
++        r, w, a = (Path(name) / d for d in ("root", "web", "accounts"))
++        r.mkdir(), w.mkdir(), (w / "index.html").write_text(PAGE, encoding="utf-8")
++        yield r, w, a
++
++
++@contextmanager
++def _served(r: Path, w: Path, **kw: Any) -> Iterator[Any]:
++    with make_server(r, web=w, environ=kw.pop("environ", {}), **kw) as s:
++        t = start_serving(s, daemon=False)
++        try:
++            yield s
++        finally:
++            s.shutdown(), t.join()
++
++
++def _get(srv: Any, path: str) -> tuple[int, Any]:
++    p = srv.server_address[1]
++    with closing(HTTPConnection("127.0.0.1", p, timeout=10)) as conn:
++        conn.request("GET", path, headers={"Host": f"127.0.0.1:{p}"})
++        res = conn.getresponse()
++        return res.status, json.loads(res.read())
++
++
++def test_disabled_local_account_401_names_local_mode(dirs: Any) -> None:
++    r, w, a = dirs
++    with _served(r, w, local_user="Eric Green", accounts_dir=a) as s:
++        with closing(acct_store.open_db(a)) as db:
++            acct_store.disable_account(db, 1)
++        for path in ("/connected/activity", "/auth/me"):
++            assert _get(s, path) == (401, {"error": "sign in first", "mode": "local"}), path
++
++
++def test_other_modes_401_has_no_mode(dirs: Any) -> None:
++    r, w, a = dirs
++    with _served(r, w, sign_in=True, accounts_dir=a) as s:
++        status, body = _get(s, "/connected/activity")
++        assert status == 401 and "mode" not in body and body["error"] == "sign in first"
+diff --git a/web/src/clean-sheet/NotificationsBell.unread.test.tsx b/web/src/clean-sheet/NotificationsBell.unread.test.tsx
+index 6ab676b76..c1a548465 100644
+--- a/web/src/clean-sheet/NotificationsBell.unread.test.tsx
++++ b/web/src/clean-sheet/NotificationsBell.unread.test.tsx
+@@ -87,6 +87,7 @@ describe("the bell's unread count without opening (R17-32)", () => {
+                   pathway: "credit_snapshot",
+                   status: "running",
+                   started_at: "2026-11-28T09:50:00Z",
++                  modules: [],
+                 },
+               ],
+             }),
+diff --git a/web/src/clean-sheet/OpsPages.test.tsx b/web/src/clean-sheet/OpsPages.test.tsx
+index a98241bab..428392036 100644
+--- a/web/src/clean-sheet/OpsPages.test.tsx
++++ b/web/src/clean-sheet/OpsPages.test.tsx
+@@ -281,6 +281,8 @@ describe("NotificationsBell screen notifications", () => {
+ describe("AdminConsole", () => {
+   it("renders authoritative pathway USD caps and configured models from /connected/context", async () => {
+     stubRoutes({
++      "/auth/me": () =>
++        Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
+       "/connected/context": () =>
+         Response.json({
+           run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
+@@ -297,7 +299,7 @@ describe("AdminConsole", () => {
+         }),
+     });
+     render(<ConnectedApp path="/admin" mode="live" signIn signal />);
+-    expect(screen.getByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
++    expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
+     const caps = screen.getByRole("region", { name: "Pathway spending caps" });
+     expect(await within(caps).findByText("USD 20.00")).toBeVisible();
+     expect(within(caps).getByText("USD 30.00")).toBeVisible();
+diff --git a/web/src/clean-sheet/RecoveryStates.tsx b/web/src/clean-sheet/RecoveryStates.tsx
+index ac515aa06..43f063354 100644
+--- a/web/src/clean-sheet/RecoveryStates.tsx
++++ b/web/src/clean-sheet/RecoveryStates.tsx
+@@ -91,7 +91,14 @@ function sanitizeReturnPath(returnTo?: string): string | undefined {
+  * Clean-sheet session expiry recovery card directing the user back to `/auth/start` while
+  * optionally showing a sanitized local return path in reader guidance.
+  */
+-export function SessionExpiredRecovery({ returnTo }: { returnTo?: string }) {
++export function SessionExpiredRecovery({
++  returnTo,
++  local = false,
++}: {
++  returnTo?: string;
++  /** Local work-PC mode has no sign-in page: the device signs in on its own, so Reload is the way back. */
++  local?: boolean;
++}) {
+   const safeReturn = sanitizeReturnPath(returnTo);
+ 
+   return (
+@@ -110,14 +117,28 @@ export function SessionExpiredRecovery({ returnTo }: { returnTo?: string }) {
+           Your session has ended
+         </h2>
+         <p className="reading-copy text-small text-[var(--cs-ink-secondary)]">
+-          Sign in again with your work account to continue where you left off.
+-          {safeReturn ? ` After signing in, return to ${safeReturn}.` : ""}
++          {local
++            ? "This device signs in automatically. Reload the page to continue."
++            : "Sign in again with your work account to continue where you left off."}
++          {safeReturn && !local ? ` After signing in, return to ${safeReturn}.` : ""}
+         </p>
+         <div className="mt-1 flex flex-wrap items-center gap-3">
+-          <Button href="/auth/start">Sign in again</Button>
+-          <Button href="/sign-in" color="secondary">
+-            Open sign-in page
+-          </Button>
++          {local ? (
++            <Button
++              onPress={() => {
++                window.location.reload();
++              }}
++            >
++              Reload
++            </Button>
++          ) : (
++            <>
++              <Button href="/auth/start">Sign in again</Button>
++              <Button href="/sign-in" color="secondary">
++                Open sign-in page
++              </Button>
++            </>
++          )}
+         </div>
+       </div>
+     </section>
+diff --git a/web/src/clean-sheet/opsData.audit.test.tsx b/web/src/clean-sheet/opsData.audit.test.tsx
+new file mode 100644
+index 000000000..42a02e54e
+--- /dev/null
++++ b/web/src/clean-sheet/opsData.audit.test.tsx
+@@ -0,0 +1,35 @@
++// Audit E-RN-02: the workspace strip reads /connected/activity too; a body of the wrong shape is a
++// failed read there as well (counts unknown, not drawn from the malformed rows).
++import { renderHook, waitFor } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { useWorkspaceStats } from "./opsData";
++
++afterEach(() => {
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++const row = { id: "r", status: "running" };
++it.each([
++  ["a run row whose modules is not a list", { runs: [{ ...row, modules: "x" }], ended: [] }],
++  ["a run row with no modules", { runs: [row], ended: [] }],
++  ["runs not a list", { runs: "x", ended: [] }],
++  ["ended not a list", { runs: [], ended: "x" }],
++])("%s is a failed read in useWorkspaceStats", async (_name, body) => {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((path: string) =>
++      Promise.resolve(
++        path === "/connected/activity"
++          ? Response.json({ updated: "2026-11-17T08:00:00Z", ...body })
++          : new Response(null, { status: 404 }),
++      ),
++    ),
++  );
++  vi.spyOn(console, "warn").mockImplementation(() => undefined);
++  const { result } = renderHook(() => useWorkspaceStats(true));
++  await waitFor(() => {
++    expect(result.current.loaded).toBe(true);
++  });
++  expect(result.current.activeRuns).toBeNull();
++});
+diff --git a/web/src/clean-sheet/opsData.ts b/web/src/clean-sheet/opsData.ts
+index ed50f0816..894600b2f 100644
+--- a/web/src/clean-sheet/opsData.ts
++++ b/web/src/clean-sheet/opsData.ts
+@@ -1,5 +1,5 @@
+ import { useEffect, useState } from "react";
+-import type { Activity } from "../pages/connected/api";
++import { isActivity, type Activity } from "../pages/connected/api";
+ 
+ export type WorkspaceStats = {
+   loaded: boolean;
+@@ -21,12 +21,7 @@ function isLibrarySummary(value: unknown): value is LibrarySummary {
+ }
+ 
+ function isActivityPayload(value: unknown): value is Activity {
+-  return (
+-    isRecord(value) &&
+-    typeof value.updated === "string" &&
+-    Array.isArray(value.runs) &&
+-    (value.ended === undefined || value.ended === null || Array.isArray(value.ended))
+-  );
++  return isRecord(value) && typeof value.updated === "string" && isActivity(value);
+ }
+ 
+ /**
+diff --git a/web/src/pages/connected/ConnectedApp.tsx b/web/src/pages/connected/ConnectedApp.tsx
+index 809e9290d..15395f334 100644
+--- a/web/src/pages/connected/ConnectedApp.tsx
++++ b/web/src/pages/connected/ConnectedApp.tsx
+@@ -1,4 +1,12 @@
+-import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ComponentType } from "react";
++import {
++  lazy,
++  Suspense,
++  useEffect,
++  useLayoutEffect,
++  useState,
++  useSyncExternalStore,
++  type ComponentType,
++} from "react";
+ import { UTILITY_AREAS } from "../../shell/utilityAreas";
+ import { Workspace } from "./Workspace";
+ import { AccountControl } from "./AccountControl";
+@@ -9,9 +17,9 @@ import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
+ import { LandingPage } from "../../clean-sheet/LandingPage";
+ import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
+ import { AdminConsole } from "../../clean-sheet/AdminConsole";
+-import { PageNotFound } from "../../clean-sheet/RecoveryStates";
++import { PageNotFound, SessionExpiredRecovery } from "../../clean-sheet/RecoveryStates";
+ import { askAhead, LIBRARY_ADDRESS, snapshotAddress } from "./ahead";
+-import type { Mode } from "./api";
++import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
+ import { COVERAGE_ADDRESS } from "./coverageData";
+ import { RunReadOnly } from "./RunReadOnly";
+ import { canStartRun, PreviewReport } from "./startAction";
+@@ -161,6 +169,7 @@ function routeOf(path: string, signal: boolean, signedIn = false): Route {
+  * request once the file arrives, while React draws the page.
+  */
+ export function preloadPage(path: string, readOnly: boolean, signal = false): Promise<unknown> {
++  watchSessionEnd(); // before the first page read below, so a 401 on it is noticed
+   const route = routeOf(path, signal && !readOnly);
+   const reads = (address: string) => () => {
+     askAhead(address);
+@@ -180,6 +189,14 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
+   return Promise.resolve();
+ }
+ 
++/**
++ * The page region once a data request has answered 401 under sign-in. Local work-PC mode has no
++ * sign-in page, so the service's 401 says so (`mode: "local"`) and the card offers Reload.
++ */
++function SessionEnded() {
++  return <SessionExpiredRecovery local={sessionEndedStore.local()} />;
++}
++
+ function areaOf(route: Route): Area | null {
+   if (route.kind === "workspace" || route.kind === "landing" || route.kind === "missing")
+     return null;
+@@ -222,6 +239,8 @@ function CurrentPage({
+   signIn,
+   signedIn,
+   signal,
++  admin,
++  adminPending,
+ }: {
+   route: Route;
+   prior: string | null;
+@@ -232,7 +251,10 @@ function CurrentPage({
+   signIn: boolean;
+   signedIn: boolean;
+   signal: boolean;
++  admin: boolean;
++  adminPending: boolean;
+ }) {
++  if (route.kind === "admin" && adminPending) return <LoadingPage />;
+   if (route.kind === "settings")
+     return (
+       <AccountSettings
+@@ -243,7 +265,7 @@ function CurrentPage({
+       />
+     );
+   if (route.kind === "help") return <HelpPage signal={route.signal} readOnly={readOnly} />;
+-  if (route.kind === "workspace") return <Workspace signal={route.signal} />;
++  if (route.kind === "workspace") return <Workspace signal={route.signal} admin={admin} />;
+   if (route.kind === "landing")
+     return <LandingPage readOnly={readOnly} signIn={signedIn} signal={signal} />;
+   if (route.kind === "admin")
+@@ -271,27 +293,37 @@ function CurrentPage({
+   return <PageNotFound readOnly={readOnly} />;
+ }
+ 
+-function useAdminNavigation(signedIn: boolean, revision: string) {
+-  const [adminRevision, setAdminRevision] = useState<string | null>(null);
++/**
++ * The one Admin rule: the rail's Admin link, the Workspace Admin card and the /admin page all
++ * read it. `loading` and a failed or refused profile read never reach `admin` (fail closed);
++ * `off` is sign-in off, where the rail shows no Admin link and /admin opens as before.
++ */
++type AdminAccess = "off" | "loading" | "admin" | "other";
++
++function useAdminAccess(signedIn: boolean, revision: string): AdminAccess {
++  const [verdict, setVerdict] = useState<{ revision: string; admin: boolean } | null>(null);
+   useEffect(() => {
+     if (!signedIn) return;
+     const controller = new AbortController();
+     void readAccount(controller.signal).then(
+       (account) => {
+-        if (!controller.signal.aborted)
+-          setAdminRevision(account?.profile_type === "admin" ? revision : null);
++        if (controller.signal.aborted) return;
++        if (account) sessionEndedStore.reset(); // a valid session again: drop the ended notice
++        setVerdict({ revision, admin: account?.profile_type === "admin" });
+       },
+       (error: unknown) => {
+         if (controller.signal.aborted) return;
+         console.warn("Could not verify the profile for Admin navigation", error);
+-        setAdminRevision(null);
++        setVerdict({ revision, admin: false });
+       },
+     );
+     return () => {
+       controller.abort();
+     };
+   }, [signedIn, revision]);
+-  return signedIn && adminRevision === revision;
++  if (!signedIn) return "off";
++  if (verdict?.revision !== revision) return "loading";
++  return verdict.admin ? "admin" : "other";
+ }
+ 
+ export function ConnectedApp({
+@@ -315,17 +347,26 @@ export function ConnectedApp({
+ }) {
+   const signedIn = signIn && mode === "live" && !readOnly;
+   const hasSignal = signal && mode === "live" && !readOnly;
+-  const route = routeOf(path, hasSignal, signedIn);
+-  const prior = new URLSearchParams(search).get("from");
+-  const title = routeTitle(route);
++  const sessionEnded = useSyncExternalStore(
++    sessionEndedStore.subscribe,
++    sessionEndedStore.snapshot,
++  );
+   // A page showing a retained test preview says so; the bar's action follows the pages' condition.
+   const [preview, setPreview] = useState(false);
+   const [signalProfileRevision, setSignalProfileRevision] = useState(0);
+   const [accountRestores, setAccountRestores] = useState(0);
+-  const admin = useAdminNavigation(
++  const adminAccess = useAdminAccess(
+     signedIn,
+     `${String(signalProfileRevision)}:${String(accountRestores)}`,
+   );
++  const admin = adminAccess === "admin";
++  const routed = routeOf(path, hasSignal, signedIn);
++  // With sign-in on, /admin is the app's page-not-found state for any profile that is not Admin.
++  const route: Route =
++    routed.kind === "admin" && adminAccess === "other" ? { kind: "missing" } : routed;
++  const prior = new URLSearchParams(search).get("from");
++  const title = routeTitle(route);
++  useLayoutEffect(watchSessionEnd, []);
+   useEffect(() => {
+     const onPageShow = (event: PageTransitionEvent) => {
+       if (!signedIn || !event.persisted) return;
+@@ -393,19 +434,25 @@ export function ConnectedApp({
+       }
+     >
+       <PreviewReport value={setPreview}>
+-        <Suspense fallback={<LoadingPage bleed={bleed} />}>
+-          <CurrentPage
+-            route={route}
+-            prior={prior}
+-            mode={mode}
+-            readOnly={readOnly}
+-            navigate={navigate}
+-            signalProfileRevision={signalProfileRevision}
+-            signIn={signIn}
+-            signedIn={signedIn}
+-            signal={hasSignal}
+-          />
+-        </Suspense>
++        {signedIn && sessionEnded ? (
++          <SessionEnded />
++        ) : (
++          <Suspense fallback={<LoadingPage bleed={bleed} />}>
++            <CurrentPage
++              route={route}
++              prior={prior}
++              mode={mode}
++              readOnly={readOnly}
++              navigate={navigate}
++              signalProfileRevision={signalProfileRevision}
++              signIn={signIn}
++              signedIn={signedIn}
++              signal={hasSignal}
++              admin={admin}
++              adminPending={adminAccess === "loading"}
++            />
++          </Suspense>
++        )}
+       </PreviewReport>
+     </CleanShell>
+   );
+diff --git a/web/src/pages/connected/LibraryIndex.tsx b/web/src/pages/connected/LibraryIndex.tsx
+index ff86169e3..98fd73b29 100644
+--- a/web/src/pages/connected/LibraryIndex.tsx
++++ b/web/src/pages/connected/LibraryIndex.tsx
+@@ -133,7 +133,8 @@ function LibraryBody({ index }: { index: LibraryReply }) {
+ 
+   const groups = useMemo(() => groupIssuers(index), [index]);
+   // A chosen pathway changes which run draws for each issuer, so the groups and rows follow it;
+-  // the other filters' choices, and the pathway options, come from every run.
++  // the other filters' choices, and the pathway options, come from every run; the period choices
++  // follow the pathway, so "(unavailable)" marks only a period no row under it carries.
+   const pathway = filters.pathway ?? "all";
+   const drawnGroups = useMemo(
+     () => (pathway === "all" ? groups : groupIssuers(index, pathway)),
+@@ -149,8 +150,12 @@ function LibraryBody({ index }: { index: LibraryReply }) {
+     [index, allRows, pathway, groupOf],
+   );
+   const choices = useMemo(
+-    () => ({ ...libraryFilterChoices(allRows), pathway: libraryChoices(index).pathways }),
+-    [allRows, index],
++    () => ({
++      ...libraryFilterChoices(allRows),
++      pathway: libraryChoices(index).pathways,
++      period: libraryFilterChoices(drawnRows).period,
++    }),
++    [allRows, drawnRows, index],
+   );
+   const rows = useMemo(
+     () => filterLibraryRows(drawnRows, { ...filters, pathway: null }),
+@@ -179,7 +184,7 @@ function LibraryBody({ index }: { index: LibraryReply }) {
+       {rows.length === 0 ? (
+         <CleanEmptyState
+           title="No issuers match these filters."
+-          description={activeSummary(filters, allRows.length)}
++          description={activeSummary(filters, drawnRows.length)}
+           statusRole
+           icon={SearchLg}
+           action={{ label: "Show all issuers", onPress: clear }}
+diff --git a/web/src/pages/connected/Workspace.tsx b/web/src/pages/connected/Workspace.tsx
+index ca4911cd7..f895cb3bb 100644
+--- a/web/src/pages/connected/Workspace.tsx
++++ b/web/src/pages/connected/Workspace.tsx
+@@ -48,7 +48,7 @@ function statDisplay(value: number | null, loaded: boolean): string {
+   return loaded ? "Unavailable" : "Loading…";
+ }
+ 
+-export function Workspace({ signal }: { signal: boolean }) {
++export function Workspace({ signal, admin }: { signal: boolean; admin: boolean }) {
+   const stats = useWorkspaceStats(true);
+ 
+   return (
+@@ -107,7 +107,7 @@ export function Workspace({ signal }: { signal: boolean }) {
+       <nav aria-label="Workspace destinations">
+         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
+           {destinations
+-            .filter(({ href }) => signal || href !== "/signal")
++            .filter(({ href }) => (signal || href !== "/signal") && (admin || href !== "/admin"))
+             .map(({ title, href, description, icon: Icon }) => (
+               <li key={href}>
+                 <a
+diff --git a/web/src/pages/connected/activity.audit.test.tsx b/web/src/pages/connected/activity.audit.test.tsx
+new file mode 100644
+index 000000000..7d94f32f6
+--- /dev/null
++++ b/web/src/pages/connected/activity.audit.test.tsx
+@@ -0,0 +1,85 @@
++// Audit E-RN-02: a 200 body of the wrong shape at /connected/activity is a failed read for every
++// consumer. The expected texts come from SPEC-targets.md (RN-008), not from the code.
++import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
++import { getActivity } from "./api";
++import { ConnectedApp } from "./ConnectedApp";
++
++const liveRow = {
++  id: "20261117-000000-01",
++  issuer_name: "Alpha",
++  pathway: "credit_snapshot",
++  status: "running",
++  reason: "",
++  submitted_by: "",
++  started_at: "2026-11-17T07:00:00Z",
++  name_differs: false,
++  stalled: false,
++  files: 2,
++  modules: [["CP-0", "done"]],
++};
++const base = { updated: "2026-11-17T08:00:00Z", held: "", unreadable: 0, ended_total: 0 };
++
++const MALFORMED: [string, unknown][] = [
++  ["runs not a list", { ...base, runs: "x", ended: [] }],
++  ["runs null", { ...base, runs: null, ended: [] }],
++  ["ended present and not a list", { ...base, runs: [], ended: "x" }],
++  ["a run row whose modules is not a list", { ...base, runs: [{ ...liveRow, modules: "x" }] }],
++  ["a run row with no modules", { ...base, runs: [{ ...liveRow, modules: undefined }], ended: [] }],
++];
++
++function serve(body: unknown) {
++  const mock = vi.fn((input: RequestInfo | URL) => {
++    const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
++    if (path === "/connected/activity") return Promise.resolve(Response.json(body));
++    return Promise.resolve(Response.json({ notifications: [], unread: 0 }));
++  });
++  vi.stubGlobal("fetch", mock);
++  return mock;
++}
++const settle = () => act(() => vi.advanceTimersByTimeAsync(50));
++
++beforeAll(async () => {
++  await import("./RunActivity");
++});
++beforeEach(() => {
++  vi.useFakeTimers({
++    toFake: ["setTimeout", "clearTimeout", "Date", "requestAnimationFrame", "cancelAnimationFrame"],
++  });
++  vi.spyOn(console, "warn").mockImplementation(() => undefined);
++});
++afterEach(() => {
++  cleanup();
++  vi.useRealTimers();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++describe.each(MALFORMED)("activity body: %s", (_name, body) => {
++  it("is a failed read where it is read", async () => {
++    serve(body);
++    await expect(getActivity(new AbortController().signal)).rejects.toThrow();
++  });
++
++  it("shows the run notifications drawer's failed-read state, not the error boundary", async () => {
++    serve(body);
++    render(<NotificationsBell readOnly={false} signal={false} watch={false} />);
++    fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
++    await settle();
++    expect(screen.getByText("Could not load run notifications")).toBeVisible();
++  });
++
++  it("shows /runs' alert and the Runs unknown tile, and keeps polling", async () => {
++    const mock = serve(body);
++    render(<ConnectedApp path="/runs" mode="synthetic" />);
++    await settle();
++    const alert = screen.getByRole("alert");
++    expect(within(alert).getByText("Run activity could not be read")).toBeVisible();
++    expect(screen.getByLabelText("Runs unknown")).toBeVisible();
++    const calls = () => mock.mock.calls.filter(([p]) => p === "/connected/activity").length;
++    const before = calls();
++    await act(() => vi.advanceTimersByTimeAsync(6000));
++    expect(calls()).toBeGreaterThan(before);
++  });
++});
+diff --git a/web/src/pages/connected/adminGate.audit.test.tsx b/web/src/pages/connected/adminGate.audit.test.tsx
+new file mode 100644
+index 000000000..dc440c37c
+--- /dev/null
++++ b/web/src/pages/connected/adminGate.audit.test.tsx
+@@ -0,0 +1,112 @@
++// Audit E-SH-07 / E-SH-08: the Workspace "Admin" card and the /admin console are drawn for an
++// Admin profile only (SPEC-targets.md SH-052, SH-060). Loading and a failed profile read draw
++// neither, and the /admin page makes no request for caps, models or posture unless it is Admin.
++import { cleanup, render, screen, waitFor } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { ConnectedApp } from "./ConnectedApp";
++
++type Profile = "reader" | "analyst" | "admin" | "loading" | "failed";
++
++const CONSOLE_READS = ["/connected/context"];
++
++function serve(profile: Profile) {
++  const requested: string[] = [];
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((input: RequestInfo | URL) => {
++      const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
++      requested.push(path);
++      if (path === "/auth/me") {
++        if (profile === "loading") return new Promise<Response>(() => undefined);
++        if (profile === "failed") return Promise.reject(new TypeError("Failed to fetch"));
++        return Promise.resolve(
++          Response.json({ account: { id: 7, display_name: "Ada", profile_type: profile } }),
++        );
++      }
++      if (path === "/connected/context")
++        return Promise.resolve(
++          Response.json({
++            run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
++            identity: { issuer_name: "", issuer_id: "" },
++            copilot_models: {},
++            submission_caps_usd: { credit_snapshot: "30" },
++            run_access: { can_prepare: true },
++          }),
++        );
++      return Promise.resolve(
++        Response.json({ catalogue: { real: [] }, workspace: { runs: {} }, runs: [] }),
++      );
++    }),
++  );
++  vi.spyOn(console, "warn").mockImplementation(() => undefined);
++  return requested;
++}
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++const NOT_ADMIN: Profile[] = ["reader", "analyst", "loading", "failed"];
++
++describe("Workspace Admin card (E-SH-07)", () => {
++  it.each(NOT_ADMIN)("is absent for %s", async (profile) => {
++    serve(profile);
++    render(<ConnectedApp path="/workspace" mode="live" signIn />);
++    await screen.findByRole("heading", { level: 1, name: "Workspace" });
++    // let the profile read settle (or stay pending) before asserting absence
++    await new Promise((resolve) => setTimeout(resolve, 30));
++    const nav = screen.getByRole("navigation", { name: "Workspace destinations" });
++    expect(nav.querySelector('a[href="/admin"]')).toBeNull();
++  });
++
++  it("is drawn for an Admin", async () => {
++    serve("admin");
++    render(<ConnectedApp path="/workspace" mode="live" signIn />);
++    const nav = await screen.findByRole("navigation", { name: "Workspace destinations" });
++    await waitFor(() => {
++      expect(nav.querySelector('a[href="/admin"]')).not.toBeNull();
++    });
++  });
++});
++
++describe("/admin by URL (E-SH-08)", () => {
++  it.each(["reader", "analyst", "failed"] as Profile[])(
++    "shows page-not-found and reads no console data for %s",
++    async (profile) => {
++      const requested = serve(profile);
++      render(<ConnectedApp path="/admin" mode="live" signIn />);
++      expect(
++        await screen.findByRole("heading", { level: 1, name: "Page not found" }),
++      ).toBeVisible();
++      expect(screen.queryByRole("heading", { name: "Admin console" })).toBeNull();
++      expect(screen.queryByRole("region", { name: "Pathway spending caps" })).toBeNull();
++      expect(requested.filter((path) => CONSOLE_READS.includes(path))).toEqual([]);
++    },
++  );
++
++  it("draws nothing from the console while the profile loads", async () => {
++    const requested = serve("loading");
++    render(<ConnectedApp path="/admin" mode="live" signIn />);
++    await screen.findByRole("status", { name: "Loading this page" });
++    await new Promise((resolve) => setTimeout(resolve, 30));
++    expect(screen.queryByRole("heading", { name: "Admin console" })).toBeNull();
++    expect(screen.queryByRole("heading", { name: "Page not found" })).toBeNull();
++    expect(requested.filter((path) => CONSOLE_READS.includes(path))).toEqual([]);
++  });
++
++  it("shows the console to an Admin", async () => {
++    serve("admin");
++    render(<ConnectedApp path="/admin" mode="live" signIn />);
++    expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
++    expect(await screen.findByRole("region", { name: "Pathway spending caps" })).toBeVisible();
++  });
++
++  it("opens the console with sign-in off, without reading the profile", async () => {
++    const requested = serve("reader");
++    render(<ConnectedApp path="/admin" mode="live" />);
++    expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
++    expect(requested).not.toContain("/auth/me");
++  });
++});
+diff --git a/web/src/pages/connected/api.ts b/web/src/pages/connected/api.ts
+index 5f45c6756..88bd80edb 100644
+--- a/web/src/pages/connected/api.ts
++++ b/web/src/pages/connected/api.ts
+@@ -354,6 +354,75 @@ export async function request<T>(
+   return body as T;
+ }
+ 
++// The one place a 401 on a connected page's data request is noticed. Pages read through `request`,
++// `requestAhead` and plain `fetch`, so the notice is taken from `fetch` itself: every GET of
++// `/connected/` or `/api/` that answers 401 ends the session for the whole app, once, here.
++let sessionEnded = false;
++let sessionLocal = false;
++const sessionListeners = new Set<() => void>();
++const tell = () => {
++  sessionListeners.forEach((listener) => {
++    listener();
++  });
++};
++
++export const sessionEndedStore = {
++  subscribe: (listener: () => void) => {
++    sessionListeners.add(listener);
++    return () => {
++      sessionListeners.delete(listener);
++    };
++  },
++  snapshot: () => sessionEnded,
++  /** Local work-PC mode, as the service's 401 body says (`mode: "local"`): no sign-in page there. */
++  local: () => sessionLocal,
++  /** The session is valid again (an account read succeeded), or a test starts clean. */
++  reset: () => {
++    if (!sessionEnded) return;
++    sessionEnded = false;
++    sessionLocal = false;
++    tell();
++  },
++};
++
++function isConnectedRead(input: RequestInfo | URL, init?: RequestInit) {
++  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
++  if (method !== "GET") return false;
++  const href = input instanceof Request ? input.url : String(input);
++  const { pathname } = new URL(href, window.location.href);
++  return pathname.startsWith("/connected/") || pathname.startsWith("/api/");
++}
++
++async function isLocalRefusal(response: Response) {
++  try {
++    const body: unknown = await response.clone().json();
++    return typeof body === "object" && body !== null && "mode" in body && body.mode === "local";
++  } catch (failure) {
++    // A 401 that is not JSON names no mode: the standard card shows. Logged, not hidden.
++    console.warn("A 401 reply had no readable body to name the sign-in mode", failure);
++    return false;
++  }
++}
++
++const watchedFetch = Symbol("sessionWatchedFetch");
++
++/** Wraps `fetch` once so a 401 on a connected data read is reported to `sessionEndedStore`. */
++export function watchSessionEnd() {
++  const inner = globalThis.fetch;
++  if ((inner as unknown as Record<symbol, boolean>)[watchedFetch]) return;
++  const watched: typeof fetch = async (input, init) => {
++    const response = await inner(input, init);
++    if (response.status === 401 && isConnectedRead(input, init) && !sessionEnded) {
++      sessionLocal = await isLocalRefusal(response);
++      sessionEnded = true;
++      tell();
++    }
++    return response;
++  };
++  (watched as unknown as Record<symbol, boolean>)[watchedFetch] = true;
++  globalThis.fetch = watched;
++}
++
+ export function postJson(payload: unknown): RequestInit {
+   return {
+     method: "POST",
+@@ -572,8 +641,28 @@ export const getSummary = (id: string, answers: Answers, shownCap: string) =>
+   request<Summary>(`${submission(id)}/summary`, postShownCap(answers, shownCap));
+ export const submit = (id: string, answers: Answers, digest: string, shownCap: string) =>
+   request<{ run: string }>(`${submission(id)}/submit`, postShownCap({ answers, digest }, shownCap));
+-export const getActivity = (signal: AbortSignal) =>
+-  request<Activity>("/connected/activity", { signal });
++/** A 200 reply is the documented shape: `runs` a list of rows each with a `modules` list, and
++ * `ended`, when sent, a list. Anything else is a failed read for every page that reads it. */
++export function isActivity(value: unknown): value is Activity {
++  if (typeof value !== "object" || value === null) return false;
++  const { runs, ended } = value as { runs?: unknown; ended?: unknown };
++  return (
++    Array.isArray(runs) &&
++    runs.every(
++      (row) =>
++        typeof row === "object" &&
++        row !== null &&
++        Array.isArray((row as { modules?: unknown }).modules),
++    ) &&
++    (ended === undefined || ended === null || Array.isArray(ended))
++  );
++}
++
++export async function getActivity(signal: AbortSignal) {
++  const activity = await request<unknown>("/connected/activity", { signal });
++  if (!isActivity(activity)) throw new RequestError("Run activity could not be read.", 502);
++  return activity;
++}
+ export const getRun = (id: string, signal: AbortSignal) =>
+   request<ConnectedRun>(`/connected/activity/${encodeURIComponent(id)}`, { signal });
+ export const getReport = (id: string, signal: AbortSignal) =>
+diff --git a/web/src/pages/connected/libraryRows/group.test.ts b/web/src/pages/connected/libraryRows/group.test.ts
+index afdc1c0e6..c2e13b7ad 100644
+--- a/web/src/pages/connected/libraryRows/group.test.ts
++++ b/web/src/pages/connected/libraryRows/group.test.ts
+@@ -21,7 +21,7 @@ it("groups an unpublished newest run alone, with no report to open, apart from t
+   const groups = groupIssuers(index);
+   expect(groups.map((group) => [group.newest.id, group.state, group.linked?.id])).toEqual([
+     ["g-2026", "No report published", undefined],
+-    ["g-2025", "Delivered", "g-2025"],
++    ["g-2025", "Unverified", "g-2025"],
+   ]);
+ });
+ 
+@@ -239,3 +239,17 @@ it("marks a verified relative_value run with assessmentScope standard as Partial
+   expect(filtered?.partial).toBe(true);
+   expect(filtered?.assessmentUnavailable).toBe(false);
+ });
++
++it("marks a run whose publication is not verified, or whose scope is unverified, Unverified, never Delivered (E-LB-04, D146)", () => {
++  const base = { issuerKey: "g", pathway: "credit_snapshot" };
++  const groupFor = (runFields: object) =>
++    groupIssuers({
++      catalogue: { real: [run("g-1", "2026-03-31")] },
++      workspace: { runs: { g: { folder: "g-1", ...base, ...runFields } } },
++    })[0];
++  expect(groupFor({ publicationVerified: false })?.state).toBe("Unverified");
++  expect(groupFor({ publicationVerified: true, assessmentScope: "unverified" })?.state).toBe(
++    "Unverified",
++  );
++  expect(RUN_STATES).toContain("Unverified");
++});
+diff --git a/web/src/pages/connected/libraryRows/group.ts b/web/src/pages/connected/libraryRows/group.ts
+index bcd63b2ba..bcefcf015 100644
+--- a/web/src/pages/connected/libraryRows/group.ts
++++ b/web/src/pages/connected/libraryRows/group.ts
+@@ -14,7 +14,8 @@ import {
+ } from "../issuerEntry";
+ import { asOfDate, shortAsOfDate } from "../runFigures";
+ 
+-export type RunState = "Delivered" | "Partial" | "Test preview" | "No report published";
++export type RunState =
++  "Delivered" | "Partial" | "Unverified" | "Test preview" | "No report published";
+ 
+ /** Another published report of the issuer the row links to: newer, or of the same as-of date. */
+ type RelatedReport = { catalogue: CatalogueRun; run: LibraryRun; timing: string };
+@@ -53,6 +54,7 @@ export type IssuerGroup = {
+ export const RUN_STATES: readonly RunState[] = [
+   "Delivered",
+   "Partial",
++  "Unverified",
+   "Test preview",
+   "No report published",
+ ];
+@@ -140,13 +142,19 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
+       Boolean(published) &&
+       (published?.assessmentScope === "partial" ||
+         (published?.publicationVerified === true && !isIssuerAssessment(published)));
++    // D146: a publication that is not verified is never drawn as Delivered.
++    const isUnverified =
++      Boolean(published) &&
++      (published?.publicationVerified !== true || published.assessmentScope === "unverified");
+     const state: RunState = !published
+       ? "No report published"
+       : index.preview
+         ? "Test preview"
+-        : isPartial
+-          ? "Partial"
+-          : "Delivered";
++        : isUnverified
++          ? "Unverified"
++          : isPartial
++            ? "Partial"
++            : "Delivered";
+     return [
+       {
+         key,
+diff --git a/web/src/pages/connected/libraryRows/nextEvent.ts b/web/src/pages/connected/libraryRows/nextEvent.ts
+index 126acd18c..e03128701 100644
+--- a/web/src/pages/connected/libraryRows/nextEvent.ts
++++ b/web/src/pages/connected/libraryRows/nextEvent.ts
+@@ -18,7 +18,7 @@ export type NextEvent = {
+ };
+ 
+ /**
+- * The first dated event after the run's as-of date, by the Calendar's own reader. "none" only when
++ * The first dated event on or after the run's as-of date, by the Calendar's own reader. "none" only when
+  * the Calendar read every event table and none is upcoming; "unknown" when it could not say: no
+  * readable as-of date, the report is not in the snapshot, or event rows could not be read or placed.
+  */
+diff --git a/web/src/pages/connected/libraryTable/LibraryTable.test.tsx b/web/src/pages/connected/libraryTable/LibraryTable.test.tsx
+index b73b44e33..73a0bf4ba 100644
+--- a/web/src/pages/connected/libraryTable/LibraryTable.test.tsx
++++ b/web/src/pages/connected/libraryTable/LibraryTable.test.tsx
+@@ -77,11 +77,12 @@ const issuerNames = () =>
+     .map((cell) => cell.textContent.replace(/^.*?(Issuer \d+)$/, "$1"));
+ 
+ describe("the Library table over 300 issuers", () => {
+-  it("draws a window of rows inside a named, focusable scroll box, and the rest as spacers", async () => {
++  it("draws a window of rows inside a named scroll box, and the rest as spacers", async () => {
+     serve(reply(300));
+     render(<ReportLibrary />);
+     const box = await screen.findByRole("region", { name: "Library" });
+-    expect(box).toHaveAttribute("tabindex", "0");
++    // The grid is the one tab stop (E-LB-08); the box repeats its name and takes none.
++    expect(box).not.toHaveAttribute("tabindex");
+     const drawn = within(box).getAllByRole("row").length;
+     expect(drawn).toBeGreaterThan(5);
+     expect(drawn).toBeLessThan(60);
+diff --git a/web/src/pages/connected/libraryTable/LibraryTable.tsx b/web/src/pages/connected/libraryTable/LibraryTable.tsx
+index 91074a3ea..bf6da6e38 100644
+--- a/web/src/pages/connected/libraryTable/LibraryTable.tsx
++++ b/web/src/pages/connected/libraryTable/LibraryTable.tsx
+@@ -36,7 +36,7 @@ import {
+   type LibraryTableRow,
+ } from "./model";
+ import { GroupHeader, RUN_LINE_HEIGHT, RunsPart } from "./parts";
+-import { useRowWindow } from "./useRowWindow";
++import { MAX_WINDOW_ROWS, useRowWindow } from "./useRowWindow";
+ 
+ const ISSUER_ROW_HEIGHT = 36;
+ /** Space kept under the table inside the viewport, px. */
+@@ -61,6 +61,7 @@ const GAP_FIELDS: Readonly<Record<string, string>> = {
+ const STATE_ROLE: Readonly<Record<string, PastelRole>> = {
+   Delivered: "green",
+   Partial: "amber",
++  Unverified: "amber",
+   "Test preview": "blue",
+   "No report published": "grey",
+ };
+@@ -197,10 +198,10 @@ function cellRender(
+             : {})}
+         />
+       ),
+-    gap: (row, field, reason) => (
++    gap: (row, field, reason, withValue = false) => (
+       <NoteMark
+         state="gap"
+-        dash
++        dash={!withValue}
+         label={`${row.issuer} ${GAP_FIELDS[field] ?? field}: gap`}
+         text={reason}
+       />
+@@ -324,7 +325,7 @@ export function LibraryTable({
+   const load = useScopedSnapshots();
+   const hasSignal = useHasSignal();
+ 
+-  const display = useMemo(
++  const fullDisplay = useMemo(
+     () =>
+       libraryDisplayRows(
+         groupLibraryRows(
+@@ -335,6 +336,12 @@ export function LibraryTable({
+       ),
+     [rows, sort, collapsed, expanded],
+   );
++  // The window refuses more than MAX_WINDOW_ROWS (deliberate); the page draws the first rows and says so.
++  const capped = fullDisplay.length > MAX_WINDOW_ROWS;
++  const display = useMemo(
++    () => (capped ? fullDisplay.slice(0, MAX_WINDOW_ROWS) : fullDisplay),
++    [capped, fullDisplay],
++  );
+   const heightOf = useCallback(
+     (index: number) => {
+       const shown = display[index];
+@@ -397,7 +404,7 @@ export function LibraryTable({
+       window.removeEventListener("resize", fit);
+       resizes?.disconnect();
+     };
+-  }, []);
++  }, [capped]); // the notice sits above the box: fit again when it appears or goes
+ 
+   const context = useMemo<RenderContext>(
+     () => ({
+@@ -430,37 +437,44 @@ export function LibraryTable({
+   });
+ 
+   return (
+-    <div
+-      ref={setBox}
+-      role="region"
+-      aria-label="Library"
+-      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+-      tabIndex={0}
+-      style={{
+-        height: boxHeight,
+-        ...(measured.pinned > 0 ? { scrollPaddingLeft: measured.pinned } : {}),
+-      }}
+-      // Scroll anchoring would move scrollTop when the spacers change; the window owns it.
+-      className="overflow-auto outline-focus-ring focus-visible:outline-2 [overflow-anchor:none]"
+-      {...keys}
+-    >
+-      <div aria-hidden="true" style={{ height: rowWindow.before }} />
+-      <DataTable
+-        label="Library"
+-        columns={columns}
+-        rows={slice}
+-        rowId={(shown) => shown.id}
+-        sort={sort}
+-        onSortChange={(next) => {
+-          setSort(toLibrarySort(next));
++    <>
++      {capped ? (
++        <p role="status" className="m-0 text-sm text-text-secondary">
++          Showing the first {MAX_WINDOW_ROWS.toLocaleString("en-US")} rows. Narrow the filters to
++          see the rest.
++        </p>
++      ) : null}
++      <div
++        ref={setBox}
++        role="region"
++        aria-label="Library"
++        // The grid inside is the one tab stop (Home and End act on it); a second stop here would repeat its name.
++        style={{
++          height: boxHeight,
++          ...(measured.pinned > 0 ? { scrollPaddingLeft: measured.pinned } : {}),
+         }}
+-        rowHeight={36}
+-        stickyHeader
+-        fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
+-        rowCount={display.length + 1}
+-        rowIndex={ariaIndex}
+-      />
+-      <div aria-hidden="true" style={{ height: rowWindow.after }} />
+-    </div>
++        // Scroll anchoring would move scrollTop when the spacers change; the window owns it.
++        className="overflow-auto outline-focus-ring [overflow-anchor:none] [&_table:focus-visible]:outline-2 [&_table:focus-visible]:outline-focus-ring"
++        {...keys}
++      >
++        <div aria-hidden="true" style={{ height: rowWindow.before }} />
++        <DataTable
++          label="Library"
++          columns={columns}
++          rows={slice}
++          rowId={(shown) => shown.id}
++          sort={sort}
++          onSortChange={(next) => {
++            setSort(toLibrarySort(next));
++          }}
++          rowHeight={36}
++          stickyHeader
++          fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
++          rowCount={display.length + 1}
++          rowIndex={ariaIndex}
++        />
++        <div aria-hidden="true" style={{ height: rowWindow.after }} />
++      </div>
++    </>
+   );
+ }
+diff --git a/web/src/pages/connected/libraryTable/adapter.test.ts b/web/src/pages/connected/libraryTable/adapter.test.ts
+index cd222b14b..eed960006 100644
+--- a/web/src/pages/connected/libraryTable/adapter.test.ts
++++ b/web/src/pages/connected/libraryTable/adapter.test.ts
+@@ -144,7 +144,7 @@ describe("adapter extras", () => {
+       issuers: { a: { sectorL1: "X", sectorReason: "no BICS tab", ratingReason: "not rated" } },
+     };
+     expect(libraryTableRows(reply({ rv }))[0]?.gaps).toEqual([
+-      { field: "sectorL1", reason: "no BICS tab" },
++      { field: "sectorL2", reason: "no BICS tab" },
+       { field: "rating", reason: "not rated" },
+     ]);
+   });
+diff --git a/web/src/pages/connected/libraryTable/adapter.ts b/web/src/pages/connected/libraryTable/adapter.ts
+index 0f5d10601..40c0ba199 100644
+--- a/web/src/pages/connected/libraryTable/adapter.ts
++++ b/web/src/pages/connected/libraryTable/adapter.ts
+@@ -112,10 +112,11 @@ type Sectors = Pick<LibraryTableRow, "sectorL1" | "sectorL2" | "rating" | "stale
+ 
+ const NOT_KNOWN: Sectors = { sectorL1: "Sector not known", sectorL2: null, rating: null };
+ 
+-/** The RV book's stated reasons for a missing sector or rating, as gaps. */
++/** The RV book's stated reasons for a missing sector or rating, as gaps. The reply's sector reason explains the missing Sector L2 and is never attached to a cell that holds a value. */
+ function reasonGaps(held: RvIssuer | undefined): Gap[] {
+   const gaps: Gap[] = [];
+-  if (held?.sectorReason) gaps.push({ field: "sectorL1", reason: held.sectorReason });
++  if (held?.sectorReason && !held.sectorL2)
++    gaps.push({ field: "sectorL2", reason: held.sectorReason });
+   if (held?.ratingReason) gaps.push({ field: "rating", reason: held.ratingReason });
+   return gaps;
+ }
+@@ -131,13 +132,20 @@ function runSectorOf(
+   return held?.sectorReason === NO_RV_ROW && sectorStated(sector) ? { runSector: sector } : {};
+ }
+ 
++/** Why a row reads "Sector not known" under a readable desk: its run has no record to take the issuer key from. */
++const NO_RUN_RECORD: Gap = {
++  field: "sectorL1",
++  reason: "This issuer has no published run record to look up in the RV book.",
++  besideValue: true,
++};
++
+ function sectorsOf(
+   index: LibraryReply,
+   issuerKey: string | undefined,
+ ): { sectors: Sectors; gaps: Gap[]; held?: RvIssuer } {
+   const desk = libraryDesk(index);
+-  if ((desk !== "configured" && desk !== "last good") || issuerKey === undefined)
+-    return { sectors: NOT_KNOWN, gaps: [] };
++  if (desk !== "configured" && desk !== "last good") return { sectors: NOT_KNOWN, gaps: [] };
++  if (issuerKey === undefined) return { sectors: NOT_KNOWN, gaps: [NO_RUN_RECORD] };
+   const held = index.rv?.issuers[issuerKey];
+   const sectors: Sectors = held
+     ? { sectorL1: held.sectorL1, sectorL2: held.sectorL2 ?? null, rating: held.indexRating ?? null }
+diff --git a/web/src/pages/connected/libraryTable/columns.tsx b/web/src/pages/connected/libraryTable/columns.tsx
+index 2b9143ae5..6b50b3089 100644
+--- a/web/src/pages/connected/libraryTable/columns.tsx
++++ b/web/src/pages/connected/libraryTable/columns.tsx
+@@ -19,7 +19,7 @@ export type LibraryCellRender = {
+   /** The figure's one source control. Optional: a caller without a source reader draws none. */
+   trace?: (figure: FigureCell, row: LibraryTableRow) => ReactNode;
+   /** A gap the reply states for `field` (e.g. "securedLev"), drawn in the cell of a missing value. */
+-  gap?: (row: LibraryTableRow, field: string, reason: string) => ReactNode;
++  gap?: (row: LibraryTableRow, field: string, reason: string, withValue?: boolean) => ReactNode;
+   /** The `–` of a Next event that is not known (no payload, unreadable table, invalid as-of date), with its note. */
+   unreadable?: (row: LibraryTableRow) => ReactNode;
+   /** The control that shows the sentences qualifying a next event's date, in full. */
+@@ -55,10 +55,12 @@ function textCell(
+   return issuerCell(({ row }) => {
+     const value = read(row);
+     if (value === null) return missing(render, row, field);
++    const note = row.gaps?.find((gap) => gap.field === field && gap.besideValue);
+     return (
+       <span className="inline-flex items-center gap-2 whitespace-nowrap">
+         <span>{value}</span>
+         {row.stale ? <StaleMark /> : null}
++        {note ? render.gap?.(row, field, note.reason, true) : null}
+       </span>
+     );
+   });
+diff --git a/web/src/pages/connected/libraryTable/filters.audit.test.tsx b/web/src/pages/connected/libraryTable/filters.audit.test.tsx
+new file mode 100644
+index 000000000..645d94f09
+--- /dev/null
++++ b/web/src/pages/connected/libraryTable/filters.audit.test.tsx
+@@ -0,0 +1,94 @@
++/**
++ * Audit S1.2 (E-LB-06, E-LB-07), answer key SPEC-targets.md `### LB-042` and `### LB-046`.
++ * Expected texts are literals written from the SPEC, not from the code.
++ */
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { ReportLibrary } from "../LibraryIndex";
++
++function run(id: string, name: string, pathway: string, period: string) {
++  return {
++    catalogue: {
++      id,
++      name,
++      issuer: name,
++      title: "Assessment",
++      date: "2025-03-31",
++      period,
++      metrics: {},
++    },
++    record: {
++      folder: id,
++      issuerKey: name,
++      pathway,
++      publicationVerified: true,
++      publishedAt: "2025-04-01T00:00:00Z",
++    },
++  };
++}
++
++// Alpha: Full FY24 + Lite FY20. Bravo: Full FY23 only. Charlie: Full FY22 only.
++const RUNS = [
++  run("a1", "Alpha", "full_credit_assessment", "FY24"),
++  run("a2", "Alpha", "lite_credit_assessment", "FY20"),
++  run("b1", "Bravo", "full_credit_assessment", "FY23"),
++  run("c1", "Charlie", "full_credit_assessment", "FY22"),
++];
++const BODY = {
++  catalogue: { real: RUNS.map((r) => r.catalogue) },
++  workspace: { runs: Object.fromEntries(RUNS.map((r) => [r.catalogue.id, r.record])) },
++  rv: { desk: "not configured", issuers: {} },
++};
++
++beforeEach(() => {
++  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(() => Promise.resolve(Response.json(BODY))),
++  );
++});
++afterEach(() => {
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++  window.history.replaceState(null, "", "/");
++  cleanup();
++});
++
++const open = async (query: string) => {
++  window.history.replaceState(null, "", `/?${query}`);
++  render(<ReportLibrary />);
++  await screen.findByRole("button", { name: /Period/ });
++};
++
++describe("E-LB-06 period choices follow the Pathway filter", () => {
++  it("lists only the periods of the rows under the chosen pathway, none marked unavailable", async () => {
++    await open("pathway=Lite+credit+assessment&period=FY20");
++    const period = screen.getByRole("button", { name: /Period/ });
++    expect(period).toHaveTextContent("FY20");
++    expect(period).not.toHaveTextContent("(unavailable)");
++    // Alpha's Lite run is FY20 and no other run is Lite: the list is exactly All and FY20.
++    const pointer = { button: 0, pointerType: "mouse", pointerId: 1 };
++    fireEvent.pointerDown(period, pointer);
++    fireEvent.pointerUp(period, pointer);
++    fireEvent.click(period);
++    const listed = within(screen.getByRole("listbox"))
++      .getAllByRole("option")
++      .map((option) => option.textContent.trim());
++    expect(listed).toEqual(["All", "FY20"]);
++  });
++  it("marks a held period that no row under the pathway carries", async () => {
++    await open("pathway=Lite+credit+assessment&period=FY24");
++    expect(screen.getByRole("button", { name: /Period/ })).toHaveTextContent("FY24 (unavailable)");
++  });
++});
++
++describe("E-LB-07 no-match count is the issuers under the Pathway filter", () => {
++  it("counts the issuers with a row under the pathway", async () => {
++    await open("pathway=Lite+credit+assessment&q=zzz");
++    expect(await screen.findByText(/returned 0 of 1 issuer\./)).toBeVisible();
++  });
++  it("counts every issuer when no pathway is chosen", async () => {
++    await open("q=zzz");
++    expect(await screen.findByText(/returned 0 of 3 issuers\./)).toBeVisible();
++  });
++});
+diff --git a/web/src/pages/connected/libraryTable/gridKeys.ts b/web/src/pages/connected/libraryTable/gridKeys.ts
+index e24cfc860..cbda5cae1 100644
+--- a/web/src/pages/connected/libraryTable/gridKeys.ts
++++ b/web/src/pages/connected/libraryTable/gridKeys.ts
+@@ -2,8 +2,9 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
+ 
+ /**
+  * Home and End on the grid scroll to the first and last row (the table draws only a window of
+- * them), then focus that row once it is drawn. When the focused row leaves the window, focus moves to
+- * the scroll box so the keyboard is not dropped on the page.
++ * them), then focus that row once it is drawn. The scroll box takes no focus of its own (it has no
++ * tabindex, so the grid is the one tab stop): when the focused row leaves the window, the focus() call
++ * below does nothing and focus rests on the page body until the next key or click.
+  */
+ export function useGridKeys(options: {
+   box: { current: HTMLElement | null };
+@@ -23,6 +24,7 @@ export function useGridKeys(options: {
+       !focused.current.isConnected &&
+       document.activeElement === document.body
+     ) {
++      // A no-op while the box has no tabindex (E-LB-08); kept for a caller whose box is focusable.
+       element.focus();
+     }
+     if (focused.current && !focused.current.isConnected) focused.current = null;
+diff --git a/web/src/pages/connected/libraryTable/keys.audit.test.tsx b/web/src/pages/connected/libraryTable/keys.audit.test.tsx
+new file mode 100644
+index 000000000..7aa7f91a8
+--- /dev/null
++++ b/web/src/pages/connected/libraryTable/keys.audit.test.tsx
+@@ -0,0 +1,111 @@
++/**
++ * Audit S1.3 (E-LB-08, E-LB-09), answer key SPEC-targets.md `### LB-047` and `### LB-048`.
++ * Expected texts are literals written from the SPEC, not from the code.
++ */
++import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { ReportLibrary } from "../LibraryIndex";
++
++function reply(count: number) {
++  const real = Array.from({ length: count }, (_, i) => {
++    const name = `Issuer ${String(i + 1).padStart(5, "0")}`;
++    return {
++      id: `r${String(i)}`,
++      name,
++      issuer: name,
++      title: "T",
++      date: "2025-03-31",
++      period: "FY24",
++      metrics: {},
++    };
++  });
++  return {
++    catalogue: { real },
++    workspace: { runs: {} },
++    rv: { desk: "not configured", issuers: {} },
++  };
++}
++
++beforeEach(() => {
++  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
++});
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++const serve = (count: number) => {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(() => Promise.resolve(Response.json(reply(count)))),
++  );
++};
++
++describe("E-LB-08 one tab stop before the rows", () => {
++  it("has one stop before the first cell, no equal consecutive names; Home and End move to the end rows", async () => {
++    serve(5);
++    render(<ReportLibrary />);
++    const box = await screen.findByRole("region", { name: "Library" });
++    const stops = [box, ...Array.from(box.querySelectorAll<HTMLElement>("[tabindex]"))].filter(
++      (el) => el.tabIndex >= 0,
++    );
++    const name = (el: HTMLElement) => el.getAttribute("aria-label") ?? el.textContent;
++    expect(stops.filter((el) => el.closest("tbody") === null)).toHaveLength(1);
++    stops.slice(1).forEach((el, i) => {
++      expect(name(el)).not.toBe(name(stops[i] as HTMLElement));
++    });
++    const stop = stops[0] as HTMLElement;
++    const rows = () => within(box).getAllByRole("row");
++    expect(rows()[0]).toHaveAttribute("aria-rowindex", "1");
++    act(() => {
++      stop.focus();
++    });
++    await act(async () => {
++      fireEvent.keyDown(stop, { key: "End" });
++      await new Promise((resolve) => requestAnimationFrame(resolve));
++    });
++    expect(rows().at(-1)).toHaveFocus();
++    await act(async () => {
++      fireEvent.keyDown(rows().at(-1) as HTMLElement, { key: "Home" });
++      await new Promise((resolve) => requestAnimationFrame(resolve));
++    });
++    expect(rows()[1]).toHaveFocus();
++  });
++});
++
++describe("E-LB-09 a library over the 10,000-row cap", () => {
++  it(
++    "keeps the page, draws the first 10,000 display rows and says so",
++    { timeout: 60_000 },
++    async () => {
++      serve(10_001);
++      render(<ReportLibrary />);
++      const box = await screen.findByRole("region", { name: "Library" }, { timeout: 30_000 });
++      expect(screen.getByRole("button", { name: /Period/ })).toBeVisible();
++      expect(
++        screen.getByText("Showing the first 10,000 rows. Narrow the filters to see the rest."),
++      ).toBeVisible();
++      // 10,000 display rows and the header row.
++      expect(within(box).getByRole("grid", { name: "Library" })).toHaveAttribute(
++        "aria-rowcount",
++        "10001",
++      );
++    },
++  );
++  it("shows no such line at or under the cap", async () => {
++    serve(5);
++    render(<ReportLibrary />);
++    await screen.findByRole("region", { name: "Library" });
++    expect(screen.queryByText(/Showing the first 10,000 rows/)).toBeNull();
++  });
++});
++
++describe("S1.3 review L1 focus ring on the focused table", () => {
++  it("colours the focused table's outline with the focus ring", async () => {
++    serve(5);
++    render(<ReportLibrary />);
++    const box = await screen.findByRole("region", { name: "Library" });
++    expect(box.className).toContain("[&_table:focus-visible]:outline-focus-ring");
++  });
++});
+diff --git a/web/src/pages/connected/libraryTable/model.ts b/web/src/pages/connected/libraryTable/model.ts
+index 89a6bd037..23dcbe178 100644
+--- a/web/src/pages/connected/libraryTable/model.ts
++++ b/web/src/pages/connected/libraryTable/model.ts
+@@ -69,6 +69,8 @@ export type LibraryTableRow = {
+   gaps?: {
+     field: string;
+     reason: string;
++    /** Drawn beside a value: only the note on a "Sector not known" row with no run record. */
++    besideValue?: true;
+     line?: number;
+     source?: { output: string; sha256: string };
+   }[];
+@@ -295,11 +297,16 @@ export function filterLibraryRows(
+   );
+ }
+ 
+-/** Collator order with "Unclassified" last. */
++const NOT_KNOWN = "Sector not known";
++
++/** 0 for a named sector, 1 for "Sector not known", 2 for "Unclassified": the last two never sort among the named. */
++const sectorRank = (sector: string) => (sector === UNCLASSIFIED ? 2 : sector === NOT_KNOWN ? 1 : 0);
++
++/** Collator order with "Sector not known", then "Unclassified", after every named sector. */
+ const compareSector = (a: string, b: string, sign: 1 | -1 = 1) =>
+-  Number(a === UNCLASSIFIED) - Number(b === UNCLASSIFIED) || sign * compareText(a, b);
++  sectorRank(a) - sectorRank(b) || sign * compareText(a, b);
+ 
+-/** Groups run A to Z, or Z to A when the table is sorted by Sector L1 descending; "Unclassified" is last either way. */
++/** Groups run A to Z, or Z to A when the table is sorted by Sector L1 descending; "Sector not known" then "Unclassified" are last either way. */
+ export function groupLibraryRows(
+   rows: readonly LibraryTableRow[],
+   direction: LibrarySort["direction"] = "ascending",
+diff --git a/web/src/pages/connected/libraryTable/sectorGroups.audit.test.tsx b/web/src/pages/connected/libraryTable/sectorGroups.audit.test.tsx
+new file mode 100644
+index 000000000..20d8ba962
+--- /dev/null
++++ b/web/src/pages/connected/libraryTable/sectorGroups.audit.test.tsx
+@@ -0,0 +1,149 @@
++/**
++ * Audit S1.1 (E-LB-01, E-LB-02, E-LB-03), answer key SPEC-targets.md `### LB-020` and
++ * `### LB-022, LB-028`. Expected texts are literals written from the SPEC, not from the code.
++ */
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { ReportLibrary } from "../LibraryIndex";
++
++type Entry = { sectorL1: string; sectorL2?: string; sectorReason?: string };
++
++function run(id: string, name: string, record: boolean) {
++  return {
++    catalogue: {
++      id,
++      name,
++      issuer: name,
++      title: "Full credit assessment",
++      date: "2025-03-31",
++      period: "FY24",
++      metrics: {},
++    },
++    record: record
++      ? {
++          folder: id,
++          issuerKey: id,
++          pathway: "full_credit_assessment",
++          publicationVerified: true,
++          publishedAt: "2025-04-01T00:00:00Z",
++        }
++      : undefined,
++  };
++}
++
++function reply(
++  runs: ReturnType<typeof run>[],
++  issuers: Record<string, Entry>,
++  desk = "configured",
++) {
++  const records: Record<string, object> = {};
++  for (const { catalogue, record } of runs) if (record) records[catalogue.id] = record;
++  return {
++    catalogue: { real: runs.map((r) => r.catalogue) },
++    workspace: { runs: records },
++    rv: { desk, issuers },
++  };
++}
++
++beforeEach(() => {
++  // jsdom has no layout: give the table's scroll box a height so rows are drawn.
++  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
++});
++
++afterEach(() => {
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++  window.history.replaceState(null, "", "/");
++  cleanup();
++});
++
++async function open(body: object) {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(() => Promise.resolve(Response.json(body))),
++  );
++  render(<ReportLibrary />);
++  await screen.findAllByRole("button", { name: /Show runs of/ });
++}
++
++const rowOf = (issuer: string) => {
++  const row = screen.getByRole("rowheader", { name: new RegExp(issuer) }).closest("tr");
++  if (!row) throw new Error("issuer row not drawn");
++  return row;
++};
++
++const mixed = () =>
++  reply(
++    [
++      run("a", "Zed Tech", true),
++      run("b", "Beta Energy", true),
++      run("c", "Gone Co", true),
++      run("d", "India NoPub", false),
++    ],
++    {
++      a: { sectorL1: "Technology", sectorL2: "Software" },
++      b: { sectorL1: "Energy", sectorL2: "Oil" },
++    },
++  );
++
++describe("S1.1 E-LB-01: sector groups, unknown and unclassified last", () => {
++  it.each([
++    ["ascending", ["Energy", "Technology", "Sector not known", "Unclassified"]],
++    ["descending", ["Technology", "Energy", "Sector not known", "Unclassified"]],
++  ])("%s: named sectors, then Sector not known, then Unclassified", async (direction, order) => {
++    await open(mixed());
++    const heading = screen.getByRole("columnheader", { name: /Sector L1/ });
++    fireEvent.click(heading);
++    if (direction === "descending") fireEvent.click(heading);
++    const groups = screen
++      .getAllByRole("button", { name: /\(\d+\)$/ })
++      .map((button) =>
++        (button.getAttribute("aria-label") ?? button.textContent).replace(/ \(\d+\)$/, ""),
++      );
++    expect(groups).toEqual(order);
++  });
++});
++
++describe("S1.1 E-LB-02: a Sector L2 reason sits on Sector L2 only", () => {
++  it("L2 missing with a stated reason: dash and a Sector L2 note; Sector L1 holds its value, no note", async () => {
++    await open(
++      reply([run("c", "Charlie", true)], {
++        c: { sectorL1: "Tech", sectorReason: "book gives no L2" },
++      }),
++    );
++    const row = rowOf("Charlie");
++    expect(within(row).getByRole("button", { name: "Charlie Sector L2: gap" })).toBeTruthy();
++    expect(within(row).queryByRole("button", { name: "Charlie Sector L1: gap" })).toBeNull();
++    fireEvent.click(within(row).getByRole("button", { name: "Charlie Sector L2: gap" }));
++    expect(screen.getByText("book gives no L2")).toBeTruthy();
++  });
++
++  it("L2 holds a value: no reason is attached to it", async () => {
++    await open(
++      reply([run("c", "Charlie", true)], {
++        c: { sectorL1: "Tech", sectorL2: "Software", sectorReason: "book gives no L2" },
++      }),
++    );
++    const row = rowOf("Charlie");
++    expect(within(row).queryByRole("button", { name: /Sector L[12]: gap/ })).toBeNull();
++  });
++});
++
++describe("S1.1 E-LB-03: no published run record", () => {
++  it("reads Sector not known with a Sector L1 note saying why, not Unclassified", async () => {
++    await open(mixed());
++    const row = rowOf("India NoPub");
++    expect(within(row).getByText("Sector not known")).toBeTruthy();
++    expect(within(row).queryByText("Unclassified")).toBeNull();
++    const note = within(row).getByRole("button", { name: "India NoPub Sector L1: gap" });
++    fireEvent.click(note);
++    expect(
++      screen.getByText("This issuer has no published run record to look up in the RV book."),
++    ).toBeTruthy();
++  });
++
++  it("no desk configured: no such note", async () => {
++    await open(reply([run("d", "India NoPub", false)], {}, "not configured"));
++    expect(screen.queryByRole("button", { name: /Sector L1: gap/ })).toBeNull();
++  });
++});
+diff --git a/web/src/pages/connected/libraryTable/unverified.audit.test.tsx b/web/src/pages/connected/libraryTable/unverified.audit.test.tsx
+new file mode 100644
+index 000000000..0a1b45d5a
+--- /dev/null
++++ b/web/src/pages/connected/libraryTable/unverified.audit.test.tsx
+@@ -0,0 +1,87 @@
++/**
++ * Audit S1.4 (E-LB-04, D146), answer key SPEC-targets.md `### LB-024`.
++ * Expected texts are literals written from the SPEC, not from the code.
++ */
++import { cleanup, render, screen, within } from "@testing-library/react";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import { ReportLibrary } from "../LibraryIndex";
++
++const entry = (id: string, name: string) => ({
++  id,
++  name,
++  issuer: name,
++  title: "Full credit assessment",
++  date: "2025-03-31",
++  period: "FY24",
++  metrics: {},
++});
++
++const run = (folder: string, extra: object) => ({
++  folder,
++  issuerKey: folder,
++  pathway: "full_credit_assessment",
++  publishedAt: "2025-04-01T00:00:00Z",
++  ...extra,
++});
++
++beforeEach(() => {
++  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(() =>
++      Promise.resolve(
++        Response.json({
++          catalogue: {
++            real: [
++              entry("a", "Alpha Verified"),
++              entry("b", "Foxtrot Unver"),
++              entry("c", "Hotel Scope"),
++              entry("d", "India Part"),
++            ],
++          },
++          workspace: {
++            runs: {
++              a: run("a", {
++                pathway: "credit_snapshot",
++                publicationVerified: true,
++                assessmentScope: "standard",
++                lead: {
++                  module: "CP-2",
++                  output: "a/CP-2.md",
++                  sha256: "a".repeat(64),
++                  line: 1,
++                  text: "Stable.",
++                },
++              }),
++              b: run("b", { publicationVerified: false }),
++              c: run("c", { publicationVerified: true, assessmentScope: "unverified" }),
++              d: run("d", { publicationVerified: true, assessmentScope: "partial" }),
++            },
++          },
++          rv: { desk: "not configured", issuers: {} },
++        }),
++      ),
++    ),
++  );
++});
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++const chipOf = (row: HTMLElement, word: string) => within(row).getByText(word);
++
++it("E-LB-04: an unverified run reads Unverified in the amber partial style, never Delivered", async () => {
++  render(<ReportLibrary />);
++  const box = await screen.findByRole("region", { name: "Library" });
++  const rowOf = (name: string) => within(box).getByText(name).closest("tr") as HTMLElement;
++  const partial = chipOf(rowOf("India Part"), "Partial");
++  for (const name of ["Foxtrot Unver", "Hotel Scope"]) {
++    const row = rowOf(name);
++    expect(within(row).queryByText("Delivered")).toBeNull();
++    const chip = chipOf(row, "Unverified");
++    expect(chip.className).toBe(partial.className);
++  }
++  expect(chipOf(rowOf("Alpha Verified"), "Delivered")).toBeInTheDocument();
++});
+diff --git a/web/src/pages/connected/libraryTable/useRowWindow.ts b/web/src/pages/connected/libraryTable/useRowWindow.ts
+index 0ab047d5c..96abb151e 100644
+--- a/web/src/pages/connected/libraryTable/useRowWindow.ts
++++ b/web/src/pages/connected/libraryTable/useRowWindow.ts
+@@ -16,7 +16,7 @@ export type RowWindowOptions = {
+ };
+ 
+ export type RowWindow = {
+-  /** Callback ref for the scroll box the caller owns, names and makes focusable. */
++  /** Callback ref for the scroll box the caller owns and names; the Library gives it no tabindex. */
+   scrollRef: (element: HTMLElement | null) => void;
+   /** Draw rows[start, end). */
+   start: number;
+diff --git a/web/src/pages/connected/session.audit.test.tsx b/web/src/pages/connected/session.audit.test.tsx
+new file mode 100644
+index 000000000..3a458f619
+--- /dev/null
++++ b/web/src/pages/connected/session.audit.test.tsx
+@@ -0,0 +1,113 @@
++// Audit E-SH-11: a 401 on a connected page's data request shows the session-ended card in the
++// page region, rail drawn, no load-error alert. Texts come from SPEC-targets.md (SH-067).
++import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { sessionEndedStore } from "./api";
++import { ConnectedApp } from "./ConnectedApp";
++
++const ENDED = { name: "Your session has ended" };
++
++/**
++ * The real service's answers once the session has ended: `/auth/me` is 401 as well as every other
++ * read (the gate refuses before routing), and local work-PC mode says so in the 401 body.
++ */
++function serve(options: { local?: boolean; status?: number; unreachable?: boolean } = {}) {
++  const refusal = { error: "sign in first", ...(options.local ? { mode: "local" } : {}) };
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((input: RequestInfo | URL) => {
++      const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
++      if (options.unreachable) return Promise.reject(new TypeError("Failed to fetch"));
++      if (path.startsWith("/connected/") || path === "/auth/me")
++        return Promise.resolve(Response.json(refusal, { status: options.status ?? 401 }));
++      return Promise.resolve(new Response(null, { status: 404 }));
++    }),
++  );
++  vi.spyOn(console, "warn").mockImplementation(() => undefined);
++}
++
++afterEach(() => {
++  cleanup();
++  sessionEndedStore.reset();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++const PAGES = [
++  "/",
++  "/coverage",
++  "/runs",
++  "/run/20261117-000000-01",
++  "/report/x",
++  "/settings",
++  "/admin",
++];
++
++describe("a 401 with sign-in on", () => {
++  it.each(PAGES)("%s shows the session-ended card with a link that exists", async (path) => {
++    serve();
++    render(<ConnectedApp path={path} mode="live" signIn />);
++    expect(await screen.findByRole("heading", ENDED)).toBeVisible();
++    expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute(
++      "href",
++      "/auth/start",
++    );
++    expect(screen.queryByRole("alert")).toBeNull();
++    expect(screen.getByRole("navigation", { name: "Areas" })).toBeVisible();
++  });
++
++  it.each(PAGES)("%s in local work-PC mode offers Reload, no link to /auth/start", async (path) => {
++    serve({ local: true });
++    render(<ConnectedApp path={path} mode="live" signIn />);
++    expect(await screen.findByRole("heading", ENDED)).toBeVisible();
++    expect(await screen.findByRole("button", { name: "Reload" })).toBeVisible();
++    expect(screen.getByText(/signs in automatically/)).toBeVisible();
++    expect(screen.queryByRole("link", { name: "Sign in again" })).toBeNull();
++    expect(document.querySelector('a[href="/auth/start"]')).toBeNull();
++    expect(screen.getByRole("navigation", { name: "Areas" })).toBeVisible();
++  });
++});
++
++describe("the flag after the session is valid again", () => {
++  it("clears when a restored page re-reads the account, so the card goes", async () => {
++    serve();
++    render(<ConnectedApp path="/runs" mode="live" signIn />);
++    expect(await screen.findByRole("heading", ENDED)).toBeVisible();
++    vi.stubGlobal(
++      "fetch",
++      vi.fn((input: RequestInfo | URL) => {
++        const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
++        return Promise.resolve(
++          path === "/auth/me"
++            ? Response.json({ account: { id: 7, display_name: "Ada L", profile_type: "admin" } })
++            : Response.json({ notifications: [], unread: 0 }),
++        );
++      }),
++    );
++    const restored = new Event("pageshow") as PageTransitionEvent;
++    Object.defineProperty(restored, "persisted", { value: true });
++    act(() => {
++      window.dispatchEvent(restored);
++    });
++    await waitFor(() => {
++      expect(screen.queryByRole("heading", ENDED)).toBeNull();
++    });
++  });
++});
++
++describe("what keeps its present handling", () => {
++  it.each([
++    ["a 401 with sign-in off", { status: 401 }, false],
++    ["a 403 reply", { status: 403 }, true],
++    ["a 404 reply", { status: 404 }, true],
++    ["a 500 reply", { status: 500 }, true],
++    ["a request that never reached the service", { unreachable: true }, true],
++  ])("%s shows the load-error alert, not the session-ended card", async (_name, answer, signIn) => {
++    serve(answer);
++    render(<ConnectedApp path="/runs" mode="live" signIn={signIn} />);
++    await waitFor(() => {
++      expect(screen.getByRole("alert")).toBeVisible();
++    });
++    expect(screen.queryByRole("heading", ENDED)).toBeNull();
++  });
++});
+diff --git a/web/src/pages/connected/shellFinalAudit.test.tsx b/web/src/pages/connected/shellFinalAudit.test.tsx
+index aa23353a8..3338ab09b 100644
+--- a/web/src/pages/connected/shellFinalAudit.test.tsx
++++ b/web/src/pages/connected/shellFinalAudit.test.tsx
+@@ -73,7 +73,7 @@ describe("Library batch findings", () => {
+     reply(library);
+     render(<ReportLibrary />);
+     const row = within(await screen.findByRole("row", { name: /Northbridge/ }));
+-    expect(row.getByText("Delivered")).toBeVisible();
++    expect(row.getByText("Unverified")).toBeVisible();
+     // G-19: the sector is the RV book's, not the run's; this reply carries no RV book.
+     expect(row.getByText("Sector not known")).toBeVisible();
+     expect(document.body).not.toHaveTextContent("raw-north-key");

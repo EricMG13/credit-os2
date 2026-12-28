@@ -1,0 +1,1081 @@
+diff --git a/web/src/pages/connected/ReportContent.tsx b/web/src/pages/connected/ReportContent.tsx
+index 7d18ee844..e3488fdfb 100644
+--- a/web/src/pages/connected/ReportContent.tsx
++++ b/web/src/pages/connected/ReportContent.tsx
+@@ -10,6 +10,7 @@ import { TraceDrawer } from "../library/parts/TraceDrawer";
+ import type { Trace, TreeNode } from "../library/slice";
+ import { moduleName, serviceText } from "./api";
+ import { traceKey } from "./reportView";
++import { writtenPlace } from "./drawnNames";
+ import { plainText, richParts } from "./richText";
+ import { card, heading } from "./layout";
+ import { drawnQualificationLines } from "./visuals/drawnQualifications";
+@@ -309,6 +310,7 @@ function buildTrace(
+   pathway?: string | null,
+   cleanSheet = false,
+ ): Trace {
++  ({ entry, section, block } = writtenPlace(entry, section, block));
+   const details = traceDetails(snapshot, entry, section, block, line, cleanSheet);
+   const { statement } = details;
+   const confidence = section.heading === CONFIDENCE_INPUTS;
+diff --git a/web/src/pages/connected/ReportLibrary.place.test.tsx b/web/src/pages/connected/ReportLibrary.place.test.tsx
+index 20e21c1d8..743e252e3 100644
+--- a/web/src/pages/connected/ReportLibrary.place.test.tsx
++++ b/web/src/pages/connected/ReportLibrary.place.test.tsx
+@@ -280,6 +280,42 @@ describe("report page changes", () => {
+   });
+ });
+ 
++// D216: the module page draws a name without its closing Bloomberg code; Evidence keeps it.
++describe("a closing market identifier", () => {
++  const peers = {
++    heading: "Peers",
++    level: 3,
++    line: 40,
++    blocks: [
++      {
++        type: "table",
++        line: 41,
++        headers: ["Comparator", "Size"],
++        rows: [{ line: 43, cells: ["Synthetic peer / BL1111111", "1871"] }],
++      },
++    ],
++  };
++
++  it("leaves the module page and stays on Evidence", async () => {
++    // An Evidence address needs a real-shaped hash.
++    const sha = "a".repeat(64);
++    const body = JSON.stringify(snapshot([peers])).replaceAll('"digest"', `"${sha}"`);
++    vi.stubGlobal(
++      "fetch",
++      vi.fn(() => Promise.resolve(Response.json(JSON.parse(body)))),
++    );
++    window.history.replaceState(null, "", "/report/northbridge-2026#modules/CP-1/records");
++    render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
++    expect(await screen.findAllByText("Synthetic peer", { exact: true })).not.toHaveLength(0);
++    expect(document.body.innerHTML).not.toContain("BL1111111");
++    act(() => {
++      const id = encodeURIComponent("northbridge-2026/outputs/CP-1.md");
++      window.location.hash = `#evidence/${id}~${sha}-43`;
++    });
++    expect(await screen.findAllByText(/Synthetic peer \/ BL1111111/)).not.toHaveLength(0);
++  }, 30_000);
++});
++
+ const STATEMENT = {
+   heading: "Financials and credit metrics",
+   level: 3,
+diff --git a/web/src/pages/connected/ReportLibrary.tsx b/web/src/pages/connected/ReportLibrary.tsx
+index 234ab0e57..d4adac470 100644
+--- a/web/src/pages/connected/ReportLibrary.tsx
++++ b/web/src/pages/connected/ReportLibrary.tsx
+@@ -36,6 +36,7 @@ import {
+ import { ReportEvidence } from "./report/Evidence";
+ import { getRun, moduleName, PATHWAYS, RequestError, type Mode, type ConnectedRun } from "./api";
+ import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
++import { writtenView } from "./drawnNames";
+ import { reportDate } from "./issuerEntry";
+ import { Calendar, buildCalendar } from "./report/Calendar";
+ import { ReportChanges, ComparisonTable } from "./report/Changes";
+@@ -407,8 +408,8 @@ const ReportPage = memo(function ReportPage({
+             <ReportEvidence
+               snapshot={snapshot}
+               run={run}
+-              entries={view.entries}
+-              view={view}
++              entries={writtenView(view).entries}
++              view={writtenView(view)}
+               models={view.models}
+               target={parts.join("/")}
+               mode={mode}
+diff --git a/web/src/pages/connected/drawnNames.test.ts b/web/src/pages/connected/drawnNames.test.ts
+new file mode 100644
+index 000000000..75d4f85a5
+--- /dev/null
++++ b/web/src/pages/connected/drawnNames.test.ts
+@@ -0,0 +1,108 @@
++// D216 (owner, D-WRP2-107): a closing Bloomberg code leaves every drawn name; Evidence and the
++// trace keep the written cell.
++import { expect, it } from "vitest";
++import { drawnEntry, withoutInstrumentCode, writtenEntry } from "./drawnNames";
++import type { OutputEntry } from "./publishedReport";
++import { entry, section, table } from "./report/overview/rows.fixture";
++
++it.each([
++  ["Synthetic peer B1 / BL4793859", "Synthetic peer B1"],
++  ["Synthetic loan index / I38940US", "Synthetic loan index"],
++  ["Synthetic loan index / I38940US Index", "Synthetic loan index"],
++  ["Synthetic peer K / BL522943 Corp", "Synthetic peer K"],
++  ["Synthetic label; Tranche J, BL466719 Corp", "Synthetic label; Tranche J"],
++  [
++    "Synthetic tranche J; provisional sheet BL466719 Corp",
++    "Synthetic tranche J; provisional sheet",
++  ],
++  ["**Synthetic peer B1 / BL4793859**", "**Synthetic peer B1**"],
++  ["1L TL B 2031 SOFR+250 / BL4793859", "1L TL B 2031 SOFR+250"],
++  ["Synthetic Class I / II notes", "Synthetic Class I / II notes"],
++  ["Synthetic BL2 holdings", "Synthetic BL2 holdings"],
++  ["1,871", "1,871"],
++  // A name that is only a code, or opens with one, or lists codes, stays as written.
++  ["BL466719 Corp", "BL466719 Corp"],
++  ["BL466719 Corp / J", "BL466719 Corp / J"],
++  ["BL466719 Corp, BL522943 Corp", "BL466719 Corp, BL522943 Corp"],
++])("draws %j as %j", (written, drawn) => {
++  expect(withoutInstrumentCode(written)).toBe(drawn);
++});
++
++const handoff = (rows: string[][]): OutputEntry =>
++  entry("CP-3", [], [section("Peers", 10, table(11, ["Comparator", "Size"], rows))]);
++const names = (output: OutputEntry) =>
++  output.sections.flatMap(({ blocks }) =>
++    blocks.flatMap((block) =>
++      block.type === "table" ? block.rows.map((row) => row.cells[0]) : [],
++    ),
++  );
++
++it("keeps the written handoff behind the drawn one", () => {
++  const written = handoff([["Peer A / BL1111111", "1,871"]]);
++  const drawn = drawnEntry(written);
++  expect(names(drawn)).toEqual(["Peer A"]);
++  expect(names(writtenEntry(drawn))).toEqual(["Peer A / BL1111111"]);
++  // A copy of the drawn entry still finds it, and drawing twice changes nothing.
++  expect(writtenEntry({ ...drawn })).toBe(written);
++  expect(drawnEntry(drawn)).toBe(drawn);
++});
++
++it("returns a handoff with no closing code as it is", () => {
++  const written = handoff([["Peer A", "1,871"]]);
++  expect(drawnEntry(written)).toBe(written);
++});
++
++it("tells apart two names that differ only by their code", () => {
++  const drawn = drawnEntry(
++    handoff([
++      ["Peer A / BL1111111", "1"],
++      ["Peer A / BL2222222", "2"],
++      ["Peer A / BL1111111 Corp", "3"],
++    ]),
++  );
++  expect(names(drawn)).toEqual(["Peer A", "Peer A · 2", "Peer A"]);
++});
++
++const cells = (output: OutputEntry) =>
++  output.sections.flatMap(({ blocks }) =>
++    blocks.flatMap((block) => (block.type === "table" ? block.rows.map((row) => row.cells) : [])),
++  );
++
++it("draws one written name one way across the handoff, so joins by name keep their row", () => {
++  const drawn = drawnEntry(
++    entry(
++      "CP-3",
++      [],
++      [
++        section("Peers", 10, table(11, ["Comparator"], [["Loan B / BL1111111"]])),
++        section("Data", 20, table(21, ["Instrument"], [["Loan B"], ["Loan B / BL1111111"]])),
++      ],
++    ),
++  );
++  expect(cells(drawn)).toEqual([["Loan B · 2"], ["Loan B"], ["Loan B · 2"]]);
++});
++
++it("never draws a coded name as a name the handoff writes or draws elsewhere", () => {
++  const drawn = drawnEntry(
++    handoff([
++      ["Peer A / BL1111111", "Peer A · 2"],
++      ["Peer A / BL2222222", "Peer A"],
++      ["Peer A · 2 / BL3333333", "–"],
++    ]),
++  );
++  expect(cells(drawn)).toEqual([
++    ["Peer A · 3", "Peer A · 2"],
++    ["Peer A · 4", "Peer A"],
++    ["Peer A · 2 · 2", "–"],
++  ]);
++});
++
++it("tells a coded name apart from the same name written without one in its column", () => {
++  const drawn = drawnEntry(
++    handoff([
++      ["Peer A", "1"],
++      ["Peer A / BL2222222", "2"],
++    ]),
++  );
++  expect(names(drawn)).toEqual(["Peer A", "Peer A · 2"]);
++});
+diff --git a/web/src/pages/connected/drawnNames.ts b/web/src/pages/connected/drawnNames.ts
+new file mode 100644
+index 000000000..fd8accac2
+--- /dev/null
++++ b/web/src/pages/connected/drawnNames.ts
+@@ -0,0 +1,143 @@
++/**
++ * The one rule for market identifiers in drawn names (owner, D216): a Bloomberg code closing a
++ * security or instrument name leaves every page; Evidence and the trace drawer keep the written
++ * cell. Pages read the drawn handoff, which carries the written one for those two.
++ */
++import type { Block, OutputEntry, Section, Table } from "./publishedReport";
++
++/** A code after "/" or "," ("StandardAero B1 / BL4793859", "… / I38940US Index", "Tranche J,
++ * BL466719 Corp"), or after "sheet" ("provisional sheet BL466719 Corp"); closing bold marks kept. */
++const CLOSING = [
++  /^(.*?\S)(?: \/ |, )(BL\d+(?: Corp)?|I\d+US(?: Index)?)(\*\*)?$/,
++  /^(.*\bsheet) (BL\d+ Corp)(\*\*)?$/,
++];
++/** A code standing in a name: what is left of such a name is no name without it. */
++const HOLDS_CODE = /\b(?:BL\d{4,}|I\d{4,}US)\b/;
++
++function closing(text: string) {
++  for (const pattern of CLOSING) {
++    const [, base = "", code = "", marks = ""] = pattern.exec(text) ?? [];
++    // A name that is only a code, or opens with one or lists them, stays as written.
++    if (code && !HOLDS_CODE.test(base))
++      return { base, code: code.replace(/ (?:Corp|Index)$/, ""), marks };
++  }
++  return null;
++}
++
++/** A name without the code that closes it; any other text as it is. */
++export function withoutInstrumentCode(text: string) {
++  const found = closing(text);
++  return found ? `${found.base}${found.marks}` : text;
++}
++
++const bare = (name: string) => name.replaceAll("**", "");
++
++const keyOf = (name: string, code: string) => JSON.stringify([bare(name), code]);
++
++/**
++ * The place (" · 2") each coded name is drawn with, decided over the whole handoff, so one written
++ * name draws one way in every table (joins by name keep their row) and no coded name draws as a
++ * name written or drawn elsewhere in it.
++ */
++function placesOf(tables: readonly Table[]) {
++  const texts = tables.flatMap(({ headers, rows }) => [
++    ...headers,
++    ...rows.flatMap(({ cells }) => cells),
++  ]);
++  const taken = new Set(texts.filter((text) => !closing(text)).map(bare));
++  const places = new Map<string, string>();
++  for (const text of texts) {
++    const found = closing(text);
++    if (!found || places.has(keyOf(found.base, found.code))) continue;
++    const name = bare(found.base);
++    let place = "";
++    for (let next = 2; taken.has(`${name}${place}`); next += 1) place = ` · ${String(next)}`;
++    taken.add(`${name}${place}`);
++    places.set(keyOf(found.base, found.code), place);
++  }
++  return places;
++}
++
++function drawnTable(table: Table, places: ReadonlyMap<string, string>): Table {
++  const draw = (text: string) => {
++    const found = closing(text);
++    if (!found) return text;
++    return `${found.base}${places.get(keyOf(found.base, found.code)) ?? ""}${found.marks}`;
++  };
++  return {
++    ...table,
++    headers: table.headers.map(draw),
++    rows: table.rows.map(({ line, cells }) => ({ line, cells: cells.map(draw) })),
++  };
++}
++
++const tablesOf = (sections: readonly Section[]) =>
++  sections.flatMap(({ blocks }) =>
++    blocks.filter((block): block is Table => block.type === "table"),
++  );
++
++const WRITTEN = Symbol("written handoff");
++type Drawn = OutputEntry & { [WRITTEN]?: OutputEntry };
++const drawnEntries = new WeakMap<OutputEntry, OutputEntry>();
++
++/** The handoff as it was written: what Evidence and the trace drawer read. */
++export const writtenEntry = (entry: OutputEntry) => (entry as Drawn)[WRITTEN] ?? entry;
++
++function read(entry: OutputEntry): OutputEntry {
++  const places = placesOf(tablesOf(entry.sections));
++  if (!places.size) return entry;
++  const sections = entry.sections.map((section) => ({
++    ...section,
++    blocks: section.blocks.map((block) =>
++      block.type === "table" ? drawnTable(block, places) : block,
++    ),
++  }));
++  const drawn: Drawn = { ...entry, sections, [WRITTEN]: entry };
++  return drawn;
++}
++
++/** The handoff as the pages draw it: the same object for a handoff already drawn or with no code. */
++export function drawnEntry(entry: OutputEntry): OutputEntry {
++  if (writtenEntry(entry) !== entry) return entry;
++  const known = drawnEntries.get(entry) ?? read(entry);
++  drawnEntries.set(entry, known);
++  return known;
++}
++
++/** A section and one of its blocks as written, by their handoff lines; rows keep their selection. */
++export function writtenPlace(entry: OutputEntry, section: Section, block: Block) {
++  const written = writtenEntry(entry);
++  if (written === entry) return { entry, section, block };
++  const tables = new Map(tablesOf(written.sections).map((table) => [table.line, table]));
++  const restore = (item: Block): Block => {
++    const source = item.type === "table" ? tables.get(item.line) : undefined;
++    if (item.type !== "table" || !source) return item;
++    const rows = new Map(source.rows.map((row) => [row.line, row]));
++    return { ...item, headers: source.headers, rows: item.rows.map((r) => rows.get(r.line) ?? r) };
++  };
++  return {
++    entry: written,
++    section: { ...section, blocks: section.blocks.map(restore) },
++    block: restore(block),
++  };
++}
++
++type Entries = {
++  entries: OutputEntry[];
++  modules: { outputs: OutputEntry[] }[];
++  lead?: OutputEntry | undefined;
++};
++
++/** A run's view with every handoff read through `read`. */
++function viewThrough<View extends Entries>(view: View, read: (entry: OutputEntry) => OutputEntry) {
++  if (view.entries.every((entry) => read(entry) === entry)) return view;
++  return {
++    ...view,
++    entries: view.entries.map(read),
++    modules: view.modules.map((module) => ({ ...module, outputs: module.outputs.map(read) })),
++    lead: view.lead && read(view.lead),
++  };
++}
++
++export const drawnView = <View extends Entries>(view: View) => viewThrough(view, drawnEntry);
++export const writtenView = <View extends Entries>(view: View) => viewThrough(view, writtenEntry);
+diff --git a/web/src/pages/connected/publishedReport.ts b/web/src/pages/connected/publishedReport.ts
+index aac797890..2b6f2e34e 100644
+--- a/web/src/pages/connected/publishedReport.ts
++++ b/web/src/pages/connected/publishedReport.ts
+@@ -3,6 +3,7 @@ import type { NumberContext } from "@/utils/displayNumber";
+ import { periodLabel } from "@/utils/periodLabel";
+ import { LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
+ import { moduleCodeName, pathwayName, RequestError, type SourceOrigin } from "./api";
++import { drawnEntry } from "./drawnNames";
+ import { asOfDate } from "./runFigures";
+ import { changeSign, changeText } from "./signal";
+ import { withUnit } from "./moneyUnits";
+@@ -393,14 +394,14 @@ export function outputEntries(
+       const output = snapshot.workspace.outputs[id];
+       return output && output.module === moduleId && (!output.run || output.run === routeKey)
+         ? [
+-            {
++            drawnEntry({
+               output,
+               sections: screeningSections(
+                 snapshot.workspace.handoffs[output.sha256] ?? [],
+                 run.pathway === "credit_screening" && moduleId === "CP-L10",
+               ),
+               selected: module.default === id,
+-            },
++            }),
+           ]
+         : [];
+     }),
+diff --git a/web/src/pages/connected/report/Modules.tsx b/web/src/pages/connected/report/Modules.tsx
+index aa2e5cae2..0b1432670 100644
+--- a/web/src/pages/connected/report/Modules.tsx
++++ b/web/src/pages/connected/report/Modules.tsx
+@@ -4,6 +4,7 @@ import { StageNav, type PageSection } from "@/pages/library/parts/ModuleNav";
+ import { RunContext } from "@/pages/library/parts/RunContext";
+ import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+ import type { Trace } from "@/pages/library/slice";
++import { drawnView } from "../drawnNames";
+ import { sectionTraces, traceForConfidence, traceForLine } from "../ReportContent";
+ import {
+   CONFIDENCE_INPUTS,
+@@ -505,7 +506,7 @@ function fixedRail(fixed: boolean) {
+ export function Modules({
+   snapshot,
+   run,
+-  view,
++  view: given,
+   module,
+   output,
+   records = false,
+@@ -523,6 +524,7 @@ export function Modules({
+ }) {
+   // G-28: re-read which following cards the chip leaves empty after each choice.
+   useKindChange();
++  const view = drawnView(given);
+   const current =
+     module === undefined
+       ? (view.modules.find(({ id }) => id === "CP-1") ?? view.modules[0])
+diff --git a/web/src/pages/connected/report/PublishedTrace.tsx b/web/src/pages/connected/report/PublishedTrace.tsx
+index 104e7098a..fc2228569 100644
+--- a/web/src/pages/connected/report/PublishedTrace.tsx
++++ b/web/src/pages/connected/report/PublishedTrace.tsx
+@@ -14,6 +14,7 @@ import { TraceButton } from "@/pages/library/parts/TraceControl";
+ import { TraceCitations, TraceMetadata } from "@/pages/library/parts/TraceCitations";
+ import { LocalTrace, TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+ import type { SourcedTrace } from "@/pages/library/parts/TraceParts";
++import { writtenEntry } from "../drawnNames";
+ import { handoffBlockAt, traceForLine } from "../ReportContent";
+ import { lineIsHidden } from "./evidenceDrawn";
+ import { citationsAt, lineTraceNotes } from "./traceCitations";
+@@ -281,8 +282,10 @@ export function PublishedTraceProvider({
+ function findTraceLocation(entries: OutputEntry[], token: string) {
+   const at = resolveEvidenceLocation(entries, token);
+   if (at?.line === undefined || lineIsHidden(at.entry, at.line)) return undefined;
+-  const found = handoffBlockAt(at.entry, at.line);
+-  return found ? { ...at, line: at.line, found } : undefined;
++  // The drawer reads the handoff as written, whichever form the page was handed.
++  const entry = writtenEntry(at.entry);
++  const found = handoffBlockAt(entry, at.line);
++  return found ? { ...at, entry, line: at.line, found } : undefined;
+ }
+ 
+ export function PublishedSource({
+diff --git a/web/src/pages/connected/report/Securities.ql-F-WRP2-070.test.tsx b/web/src/pages/connected/report/Securities.ql-F-WRP2-070.test.tsx
+new file mode 100644
+index 000000000..77eb77987
+--- /dev/null
++++ b/web/src/pages/connected/report/Securities.ql-F-WRP2-070.test.tsx
+@@ -0,0 +1,69 @@
++// T-WRP2-070-S01. A synthetic CP-3 peer table under "Descriptive peer and benchmark evidence" in
++// the shape leads/cp3.test.tsx replays: a comparator cell with an instrument code and a Source cell
++// naming a file.
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { evidenceHref, evidenceToken, type Snapshot } from "../publishedReport";
++import { entry, section, table } from "./overview/rows.fixture";
++import { PublishedTraceProvider } from "./PublishedTrace";
++import { PeerLevels, peerLevels } from "./Securities";
++
++afterEach(cleanup);
++
++const made = () => {
++  const output = entry(
++    "CP-3",
++    [],
++    [
++      section(
++        "Descriptive peer and benchmark evidence",
++        10,
++        table(
++          11,
++          ["Comparator and exact row identity", "Terms and metric", "Source"],
++          [["Synthetic peer B1 / BL4793859", "1L senior secured; YTM 5.6%", "x.md, page 1"]],
++        ),
++      ),
++    ],
++  );
++  output.output.sha256 = "a".repeat(64);
++  return output;
++};
++const snapshot = {
++  workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
++  chips: {},
++} as unknown as Snapshot;
++
++describe("F-WRP2-070", () => {
++  it("identifiers and file names stay off the comparables", () => {
++    const output = made();
++    const peers = peerLevels(output);
++    if (!peers) throw new Error("no peer table read");
++    const folder = output.output.id.split("/")[0] ?? "";
++    render(
++      <PublishedTraceProvider
++        snapshot={snapshot}
++        folder={folder}
++        entries={[output]}
++        route="modules"
++      >
++        <PeerLevels
++          peers={peers}
++          href={(line) => evidenceHref(folder, evidenceToken(output, line))}
++        />
++      </PublishedTraceProvider>,
++    );
++    const tile = screen.getByRole("region", { name: "Comparables" });
++    expect(tile).toHaveTextContent("Synthetic peer B1");
++    const drawn = tile.innerHTML;
++    const [control] = within(tile).getAllByRole("button", {
++      name: /^Show sources for Synthetic peer B1/,
++    });
++    if (!control) throw new Error("no row trace");
++    fireEvent.click(control);
++    const drawer = screen.getByRole("dialog");
++    expect(drawer).toHaveTextContent("BL4793859");
++    expect(drawer).toHaveTextContent("x.md, page 1");
++    expect(drawn).not.toMatch(/x\.md|BL4793859/);
++  });
++});
+diff --git a/web/src/pages/connected/report/Securities.tsx b/web/src/pages/connected/report/Securities.tsx
+index 32c590906..dfa81b8f3 100644
+--- a/web/src/pages/connected/report/Securities.tsx
++++ b/web/src/pages/connected/report/Securities.tsx
+@@ -16,6 +16,7 @@ import {
+   unitLabel,
+ } from "../publishedReport";
+ import { namedTable } from "../reportView";
++import { withoutInstrumentCode } from "../drawnNames";
+ import { amount, distinct } from "../visuals/visualData";
+ import { GapCell, KeyValues, LeadFigure, statedGap, TableOrCards, Trace } from "./leads/parts";
+ import { PublishedSource } from "./PublishedTrace";
+@@ -705,7 +706,8 @@ export function SecurityBasis({
+   );
+ }
+ 
+-/** Peer and benchmark levels against the instrument, the module's passage and table as written. */
++/** Peer and benchmark levels against the instrument, the module's passage and table as written; a
++ * market identifier closing a cell is left to the row's trace. */
+ export function PeerLevels({
+   peers,
+   href,
+@@ -714,7 +716,9 @@ export function PeerLevels({
+   href: EvidenceHref;
+ }) {
+   const label = "Comparables";
+-  const written = writtenTable(sourceOf(peers.table), href);
++  const source = sourceOf(peers.table);
++  const rows = source.rows.map((cells) => cells.map(withoutInstrumentCode));
++  const written = writtenTable({ ...source, rows }, href);
+   return (
+     <Tile
+       span={12}
+diff --git a/web/src/pages/connected/report/drawnNames.pages.test.tsx b/web/src/pages/connected/report/drawnNames.pages.test.tsx
+new file mode 100644
+index 000000000..541d3d5e5
+--- /dev/null
++++ b/web/src/pages/connected/report/drawnNames.pages.test.tsx
+@@ -0,0 +1,167 @@
++// D216: the pages draw no closing Bloomberg code; the trace drawer keeps the written cell.
++// Synthetic handoffs, and the retained CP-2H TDG replay for the comma form.
++import { readFileSync } from "node:fs";
++import path from "node:path";
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { outputEntries, type PublishedRun, type Snapshot } from "../publishedReport";
++import { markdownHandoff } from "./leads/lead.fixture";
++import { sectionsOf } from "./leads/markdown.fixture";
++import { securityPage } from "./leads/security.fixture";
++import { instrumentMatrix } from "./leads/securityMatrix";
++import { entry, section, table } from "./overview/rows.fixture";
++import { regionNamed } from "./regionQueries";
++
++afterEach(cleanup);
++
++/** Every string a page holds: its text and its attributes (names, labels, titles, chart points). */
++const drawnPage = () => document.body.innerHTML;
++const CODE = /\b(?:BL\d{4,}|I\d{4,}US)\b/;
++
++const comparator = (name: string, kind: string, dm: string) =>
++  `| ${name} | ${kind} | Reference loan / BL9999999 | First lien | B1 | B+ | – | 2031-12-31 | 525 | EUR million | 5.91 | ${dm} | 0 | 2025-03-31 | Test quote, line 7 |`;
++const COMPARISONS = `## Findings
++
++### Bottom line
++
++Requires more work.
++
++### Descriptive peer and benchmark evidence
++
++| Comparator | Kind | Reference | Rank | Moody's | S&P | Fitch | Mat | Size | Size unit | YTM | 3Y DM | Δ vs reference | Quote date | Source |
++|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
++${comparator("Reference loan / BL9999999", "Issuer", "260")}
++${comparator("Peer loan / BL1111111", "Peer", "260")}
++${comparator("Peer loan / BL2222222", "Peer", "260")}
++
++### Instrument data
++
++| Instrument | Period | DM | DM tenor | Quote date | Basis | Maturity |
++|---|---|---|---|---|---|---|
++| Reference loan / BL9999999 | 2025-03-31 | 260 | 3Y | 2025-03-31 | Bid | 2031-12-31 |
++`;
++
++it("draws typed comparables without codes, two alike names told apart on rows and chart", () => {
++  render(
++    securityPage(
++      markdownHandoff("CP-3", COMPARISONS, { sha256: "a".repeat(64) }),
++      "2025-03-31",
++      true,
++    ),
++  );
++  const table = screen.getByRole("table", { name: /issuer reference minus comparator/ });
++  expect(within(table).getByRole("rowheader", { name: /^Peer loan(?! ·)/ })).toBeInTheDocument();
++  expect(within(table).getByRole("rowheader", { name: /^Peer loan · 2/ })).toBeInTheDocument();
++  const figure = screen.getByRole("figure", { name: "3Y DM against maturity" });
++  fireEvent.click(within(figure).getByRole("button", { name: "Table" }));
++  expect(within(figure).getAllByRole("row")).toHaveLength(4);
++  expect(drawnPage()).not.toMatch(CODE);
++  fireEvent.click(within(table).getByRole("button", { name: /Show sources for Peer loan · 2/ }));
++  expect(screen.getByRole("dialog")).toHaveTextContent("Peer loan / BL2222222");
++});
++
++it("serves the report's pages the drawn names from the stored handoff", () => {
++  const sections = sectionsOf(
++    readFileSync(
++      path.resolve(import.meta.dirname, "leads", "fixtures", "cp2h_tdg_replay.md"),
++      "utf8",
++    ),
++  );
++  const [served] = outputEntries(
++    {
++      workspace: {
++        outputs: { "run/CP-2H": { id: "run/CP-2H", module: "CP-2H", sha256: "h" } },
++        handoffs: { h: sections },
++      },
++    } as unknown as Snapshot,
++    {
++      modules: { "CP-2H": { outputs: ["run/CP-2H"], default: "run/CP-2H" } },
++    } as unknown as PublishedRun,
++    "run",
++  );
++  const text = JSON.stringify(served?.sections);
++  expect(text).toContain("TransDigm label; Tranche J");
++  expect(text).not.toContain("Tranche J, BL466719");
++});
++
++it("keeps the module records free of codes", () => {
++  const text = `## Findings
++
++### Bottom line
++
++Requires more work.
++
++### Debt instruments
++
++| Instrument | Principal |
++|---|---|
++| Term loan K / BL522943 Corp | 1,699 |
++| Term loan L, BL475283 Corp | 1,500 |
++`;
++  render(securityPage(markdownHandoff("CP-3", text, { sha256: "a".repeat(64) })));
++  fireEvent.click(
++    within(regionNamed("Statements and records")).getByRole("button", { name: "Show records" }),
++  );
++  expect(document.body).toHaveTextContent("Term loan K");
++  expect(document.body).toHaveTextContent("1,699");
++  expect(drawnPage()).not.toMatch(CODE);
++});
++
++it("strips closing Bloomberg codes when instrumentMatrix is called directly on typed Instrument data", () => {
++  const headers = [
++    "Instrument",
++    "Fundamental",
++    "RV",
++    "Structural",
++    "Bucket",
++    "Rationale",
++    "Rank",
++    "Coupon",
++    "Margin",
++    "Margin index",
++    "Maturity",
++    "Size",
++    "Size unit",
++    "Price",
++    "Price basis",
++    "Yield",
++    "Yield basis",
++    "DM",
++    "DM tenor",
++    "Spread",
++    "Spread basis",
++    "Quote date",
++    "Moody's",
++    "S&P",
++    "Fitch",
++  ];
++  const row = [
++    "Reference loan / BL9999999",
++    "Supportive",
++    "Fair",
++    "Senior",
++    "Neutral",
++    "Carry matches.",
++    "1L",
++    "–",
++    "250",
++    "SOFR",
++    "2031-12-31",
++    "500",
++    "USD million",
++    "99.5",
++    "Bid",
++    "6.0",
++    "YTM",
++    "260",
++    "3Y",
++    "250",
++    "OAS",
++    "2025-03-31",
++    "B1",
++    "B+",
++    "–",
++  ];
++  const raw = entry("CP-3", [], [section("Instrument data", 10, table(11, headers, [row]))]);
++  expect(instrumentMatrix(raw, null)?.rows[0]?.name).toBe("Reference loan");
++});
+diff --git a/web/src/pages/connected/report/leads/cp3dReal.test.tsx b/web/src/pages/connected/report/leads/cp3dReal.test.tsx
+index 5d908f952..758790918 100644
+--- a/web/src/pages/connected/report/leads/cp3dReal.test.tsx
++++ b/web/src/pages/connected/report/leads/cp3dReal.test.tsx
+@@ -65,12 +65,15 @@ it("keeps the five transcribed records exact in the table and their original tra
+     ["N", "2033-02-10", "6.2", "248 bp three-year DM"],
+   ] as const;
+   for (const [instrument, ...cells] of expected) {
+-    const row = within(tile.getByRole("row", { name: new RegExp(`^TransDigm ${instrument} /`) }));
++    const row = within(
++      tile.getByRole("row", { name: new RegExp(`^TransDigm ${instrument} (?!/)`) }),
++    );
+     for (const name of cells) expect(row.getByRole("cell", { name })).toBeVisible();
+   }
+   fireEvent.click(tile.getByRole("button", { name: /sources for TransDigm L/ }));
+   const trace = screen.getByRole("dialog");
+   expect(trace).toHaveTextContent("Handoff line 46");
++  expect(trace).toHaveTextContent(/TransDigm L \/ BL\d+/);
+   expect(trace).toHaveTextContent(
+     "Maturity reproduced from sheet, whereas annual report states 2032-01-19",
+   );
+diff --git a/web/src/pages/connected/report/leads/securityComparables.tsx b/web/src/pages/connected/report/leads/securityComparables.tsx
+index 544a37065..122f28b30 100644
+--- a/web/src/pages/connected/report/leads/securityComparables.tsx
++++ b/web/src/pages/connected/report/leads/securityComparables.tsx
+@@ -6,6 +6,7 @@ import { cx } from "@/utils/cx";
+ import type { OutputEntry, Table } from "../../publishedReport";
+ import { namedRow, namedTable } from "../../reportView";
+ import { rangeTicks, ticks } from "../../visuals/visualData";
++import { withoutInstrumentCode } from "../../drawnNames";
+ import { SecurityBasis } from "../Securities";
+ import { difference, readCell } from "./kit/numbers";
+ import { CompactGap, GapCell, LeadTile, Trace, statedGap } from "./parts";
+@@ -173,7 +174,7 @@ function legacyRow(line: number, cells: string[]): Comparable {
+   return {
+     line,
+     fields: {
+-      Comparator: name.replace(/ \/ (?:BL\d+|I\d+US)$/, ""),
++      Comparator: withoutInstrumentCode(name),
+       Kind: basis.includes("aggregate, not a peer loan") ? "Benchmark" : "",
+       Reference: "",
+       Rank: rank === "Distinct 1L facility" ? "1L" : rank,
+diff --git a/web/src/pages/connected/report/leads/securityMatrix.tsx b/web/src/pages/connected/report/leads/securityMatrix.tsx
+index bab160be3..27e758cdf 100644
+--- a/web/src/pages/connected/report/leads/securityMatrix.tsx
++++ b/web/src/pages/connected/report/leads/securityMatrix.tsx
+@@ -4,6 +4,7 @@ import { StatusChip, recommendationRole, relativeValueRole } from "@/components/
+ import { periodLabel } from "@/utils/periodLabel";
+ import type { OutputEntry, Table } from "../../publishedReport";
+ import { namedTable } from "../../reportView";
++import { withoutInstrumentCode } from "../../drawnNames";
+ import { SecurityBasis } from "../Securities";
+ import { GapCell, LeadGap, LeadTile, Trace, statedGap } from "./parts";
+ import {
+@@ -126,8 +127,7 @@ function terms(table: Table, headers: readonly string[], cells: string[]) {
+ 
+ function instrumentRows(table: Table, indexes: number[], agencies?: string[]) {
+   return table.rows.map(({ line, cells }, at) => {
+-    const written = cell(cells, indexes[0]);
+-    const name = agencies ? written : written.replace(/(sheet) BL\d+ Corp$/, "$1");
++    const name = withoutInstrumentCode(cell(cells, indexes[0]));
+     return {
+       line,
+       name: rowName(readerCell(name), at),
+diff --git a/web/src/pages/connected/report/moduleRecordsModel.ql-F-WRP2-014.test.tsx b/web/src/pages/connected/report/moduleRecordsModel.ql-F-WRP2-014.test.tsx
+new file mode 100644
+index 000000000..5137cc9c5
+--- /dev/null
++++ b/web/src/pages/connected/report/moduleRecordsModel.ql-F-WRP2-014.test.tsx
+@@ -0,0 +1,52 @@
++// T-WRP2-014-S01. Synthetic module records in the shape ModuleRecords.test.tsx draws: a register
++// heading with its code, and cells carrying a module code, a register code and a file name.
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { RunContext } from "@/pages/library/parts/RunContext";
++import type { Snapshot } from "../publishedReport";
++import { sectionTraces } from "../ReportContent";
++import { ModuleRecords } from "./ModuleRecords";
++import { entry, section, table } from "./overview/rows.fixture";
++
++afterEach(cleanup);
++
++const made = () =>
++  entry(
++    "CP-2",
++    [],
++    [
++      { heading: "Findings", level: 2, line: 8, blocks: [] },
++      section(
++        "T4.18 Debt instruments",
++        10,
++        table(
++          11,
++          ["Instrument", "Principal", "Note"],
++          [
++            ["Term loan I", "1,871", "Taken from CP-1 balances"],
++            ["Term loan J", "3,742", "Maturity as set out (T4.18)"],
++            ["Revolver", "225", "Undrawn at close (filing.pdf p. 3)"],
++          ],
++        ),
++      ),
++    ],
++  );
++
++describe("F-WRP2-014", () => {
++  it("no machinery in record text", () => {
++    const output = made();
++    const traces = sectionTraces({ chips: {} } as Snapshot, output, output.sections);
++    render(
++      <RunContext.Provider value={{ traces, open: vi.fn() }}>
++        <ModuleRecords run={{ folder: "case" }} entry={output} />
++      </RunContext.Provider>,
++    );
++    fireEvent.click(screen.getByRole("button", { name: "Show records" }));
++    expect(document.body).toHaveTextContent("Term loan J");
++    expect(screen.getAllByText(/Debt instruments/)).not.toHaveLength(0);
++    const drawn = document.body.textContent;
++    expect(drawn).not.toContain("CP-1");
++    expect(drawn).not.toContain("T4.18");
++    expect(drawn).not.toContain("filing.pdf");
++  });
++});
+diff --git a/web/src/pages/connected/report/moduleRecordsModel.round3.test.ts b/web/src/pages/connected/report/moduleRecordsModel.round3.test.ts
+index e63371ebb..f0e4b6c41 100644
+--- a/web/src/pages/connected/report/moduleRecordsModel.round3.test.ts
++++ b/web/src/pages/connected/report/moduleRecordsModel.round3.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from "vitest";
+ import { containsReference, type Table } from "../publishedReport";
+-import { tableWithCellWords } from "./moduleRecordsModel";
++import { proseWithoutMachinery, tableWithCellWords } from "./moduleRecordsModel";
+ 
+ const one = (cell: string): Table => ({
+   type: "table",
+@@ -62,3 +62,51 @@ describe("C6-S: what round 1 and 2 drew stays", () => {
+     },
+   );
+ });
++
++describe("D-WRP2-108: a cited register code leaves a cell, its figures kept", () => {
++  it.each([
++    ["Maturity as set out (T4.18)", "Maturity as set out"],
++    ["1,871 (T4.18)", "1,871"],
++    ["Not supplied in T4.18", "Not supplied"],
++    ["Maturity as set out (T4.18) (filing.pdf p. 3)", "Maturity as set out"],
++    ["P2.5 billion", "P2.5 billion"],
++    ["(1,234)", "(1,234)"],
++    ["Term loan (restated)", "Term loan (restated)"],
++    // No clean words are left: the cell stays as written, never emptied.
++    ["(T4.18)", "(T4.18)"],
++    ["Per T4.18 the covenant is not met.", "Per T4.18 the covenant is not met."],
++    // A file reference or a qualification after the code.
++    ["Maturity as set out (T4.18, filing.pdf p. 3)", "Maturity as set out"],
++    ["Maturity as set out (filing.pdf p. 3) (T4.18)", "Maturity as set out"],
++    ["Not supplied in T4.18 (filing.pdf p. 3)", "Not supplied"],
++    ["1,871 per T4.18 (filing.pdf p. 3)", "1,871"],
++    ["1,871 per T4.18 (restated, filing.pdf p. 3)", "1,871 (restated)"],
++    ["Undrawn in T4.18 (restated)", "Undrawn (restated)"],
++    ["Undrawn in T4.18 (restated (IFRS 16)) (1,234)", "Undrawn (restated (IFRS 16)) (1,234)"],
++    // Parenthesized citations and code-plus-qualifier brackets strip cleanly without stray marks.
++    ["Term loan (per T4.18, restated)", "Term loan (restated)"],
++    ["Term loan (per T4.18 and T5.2, restated)", "Term loan (restated)"],
++    ["Term loan (see T4.18)", "Term loan"],
++    ["Term loan (T4.18, restated)", "Term loan (restated)"],
++    ["1,871 (T4.18, restated)", "1,871 (restated)"],
++    ["1,871 (restated, per T4.18)", "1,871 (restated)"],
++    ["Term loan (restated; T4.18)", "Term loan (restated)"],
++    ["Term loan (restated (T4.18))", "Term loan (restated)"],
++    ["Term loan; per T4.18, restated", "Term loan; restated"],
++    ["Term loan: per T4.18, restated", "Term loan: restated"],
++    ["Term loan - per T4.18, restated", "Term loan - restated"],
++    ["Term loan; per T4.18, per T5.2, restated", "Term loan; restated"],
++    ["(see T4.18)", "(see T4.18)"],
++    // Nothing but the code and the reference: the cell stays a reference, drawn "In Evidence".
++    ["(T4.18, filing.pdf p. 3)", "(T4.18, filing.pdf p. 3)"],
++    ["(see T4.18, filing.pdf p. 3)", "(see T4.18, filing.pdf p. 3)"],
++  ])("%s", (cell, expected) => {
++    expect(drawn(cell)).toBe(expected);
++  });
++
++  it("drops a dangling comma after a semicolon opener in prose", () => {
++    expect(proseWithoutMachinery("Leverage; per T4.18, restated figure.")).toBe(
++      "Leverage; restated figure.",
++    );
++  });
++});
+diff --git a/web/src/pages/connected/report/moduleRecordsModel.ts b/web/src/pages/connected/report/moduleRecordsModel.ts
+index 236a3862b..494b5e7a4 100644
+--- a/web/src/pages/connected/report/moduleRecordsModel.ts
++++ b/web/src/pages/connected/report/moduleRecordsModel.ts
+@@ -201,8 +201,10 @@ const LABEL_CODE = new RegExp(
+ );
+ /** A code read as a possessive ("T4.18's annex") leaves no sentence: it marks the cut unclean. */
+ const POSSESSIVE_CODE = new RegExp(String.raw`${DOTTED}['\u2019]s\b`, "g");
+-/** A bracket that holds nothing but codes: it goes whole. */
+-const CODE_BRACKET = new RegExp(String.raw`\s*\(\s*${CODES}\s*\)`, "g");
++/** A bracket that holds nothing but codes (or a citation of them): it goes whole. */
++const CODE_LIST = new RegExp(String.raw`^${CODES}$`);
++const CITE_CUE = /^(?:in|per|see|from|cf\.?|according to)\s+/i;
++const OPENER_BEFORE = /[(;:\u2013\u2014-]\s*$/;
+ /** A citation of codes by the word that governs it ("in T4.18", "per T4.18 and TDR.3", ", see
+  * T4.18,"), where the codes end the phrase; a code that names the rows after it goes alone. */
+ const CITATION = new RegExp(
+@@ -211,10 +213,11 @@ const CITATION = new RegExp(
+   "gi",
+ );
+ /** What a cut can leave that no sentence has: a dangling preposition or qualifier, a preposition
+- * before a conjunction or verb, an empty bracket, a space or a second mark after punctuation, a
+- * stray possessive, or a sentence that opens on punctuation. */
++ * before a conjunction or verb, an empty bracket, a bracket opening on punctuation or a joiner/verb,
++ * a space or a second mark after punctuation, a stray possessive, or a sentence that opens on
++ * punctuation. */
+ const UNCLEAN =
+-  /\b(?:in|per|see|from|of|by|at|to|and|or|with|on|under|cf|not|no|nor|only|both|than|unlike|excluding|including|because|between|is|are|was|were|be|been|has|have|had)\s*(?=[,;:.!?)]|$)|\b(?:in|per|see|from|of|by|at|to|with|on|under)\s+(?:and|or|but|so|is|are|was|were)\b|\(\s*\)|\s[,;:.!?]|[,;:]\s*[.;:!?]|(?:^|\s)['\u2019]|^[,;:.]/gi;
++  /\b(?:in|per|see|from|of|by|at|to|and|or|with|on|under|cf|not|no|nor|only|both|than|unlike|excluding|including|because|between|is|are|was|were|be|been|has|have|had)\s*(?=[,;:.!?)]|$)|\b(?:in|per|see|from|of|by|at|to|with|on|under)\s+(?:and|or|but|so|is|are|was|were)\b|\(\s*\)|\(\s*[,;:.]|\(\s*(?:and|or|but|so|is|are|was|were|has|have|had|which|that)\b|\s[,;:.!?]|[,;:]\s*[.,;:!?)]|[\u2013\u2014-]\s*,|(?:^|\s)['\u2019]|^[,;:.]/gi;
+ /** Whether the cut added a mark of a broken sentence the module's own text did not have. */
+ const brokenBy = (cut: string, text: string) =>
+   [...cut.matchAll(UNCLEAN)].length > [...text.matchAll(UNCLEAN)].length;
+@@ -223,21 +226,76 @@ const IN_OR_FROM = /^[,\s]*(?:in|from)\b/i;
+ /** Whether a text names a dotted register code. */
+ export const holdsCode = (text: string) => ANY_CODE.test(text);
+ 
++function bracketWithoutCodes(group: string, countInFrom: () => void): string {
++  if (!holdsCode(group)) return group;
++  const open = group.indexOf("(");
++  const split = topLevelParts(group.slice(open + 1, group.lastIndexOf(")")));
++  if (!split) return group;
++  let kept = "";
++  for (const [at, part] of split.parts.entries()) {
++    let words = part.trim();
++    if (holdsCode(words))
++      words = words.replace(BRACKET, (inner) => bracketWithoutCodes(inner, countInFrom)).trim();
++    if (words && CODE_LIST.test(words.replace(CITE_CUE, ""))) {
++      if (IN_OR_FROM.test(words)) countInFrom();
++      continue;
++    }
++    if (words) kept += kept ? `${split.marks[at - 1] ?? ", "}${words}` : words;
++  }
++  return kept ? `${group.slice(0, open)}(${kept})` : "";
++}
++
++function stripBracketsWithCodes(text: string, initialLocated = 0) {
++  let located = initialLocated;
++  const stripped = text.replace(BRACKET, (group) =>
++    bracketWithoutCodes(group, () => {
++      located += 1;
++    }),
++  );
++  return { text: stripped, located };
++}
++
++function withoutInlineCodes(text: string, initialLocated = 0) {
++  let located = initialLocated;
++  let codeless = "";
++  let cursor = 0;
++  const pattern = new RegExp(CITATION);
++  for (let hit = pattern.exec(text); hit !== null; hit = pattern.exec(text)) {
++    const [match = "", lead, trail] = hit;
++    const offset = hit.index;
++    if (IN_OR_FROM.test(match)) located += 1;
++    codeless += text.slice(cursor, offset);
++    let end = offset + match.length;
++    const afterOpener = OPENER_BEFORE.test(codeless);
++    if (!lead && !trail && afterOpener) {
++      const comma = /^\s*,/.exec(text.slice(end));
++      if (comma) end += comma[0].length;
++    }
++    const replacement = lead || !trail || afterOpener ? "" : ",";
++    const spacing =
++      replacement === "" && /^\s/.test(match) && /^[^\s.,;:!?)]/.test(text.slice(end)) ? " " : "";
++    codeless += replacement + spacing;
++    cursor = end;
++    pattern.lastIndex = end;
++  }
++  codeless = (codeless + text.slice(cursor)).replace(LABEL_CODE, "");
++  return located > 1 || holdsCode(codeless) ? null : codeless;
++}
++
++/** The text without the register codes it brackets, cites or uses to name rows; null where a code
++ * stays in it, or where more than one in/from citation would be cut. */
++function withoutCodes(text: string) {
++  const { text: bare, located } = stripBracketsWithCodes(text.replace(POSSESSIVE_CODE, "()"));
++  return withoutInlineCodes(bare, located);
++}
++
+ /** Prose as the page draws it: without the source it cites and the register codes it names, each
+  * with its bracket or the word that cites it. Empty, so the surface links to Evidence, where a
+  * code stands in the sentence itself, where more than one in/from citation is cut, or where the
+  * cut leaves no clean sentence. */
+ export function proseWithoutMachinery(text: string, pathway?: string | null) {
+-  let located = 0;
+-  const codeless = text
+-    .replace(POSSESSIVE_CODE, "()")
+-    .replace(CODE_BRACKET, "")
+-    .replace(CITATION, (match: string, lead?: string, trail?: string) => {
+-      if (IN_OR_FROM.test(match)) located += 1;
+-      return lead || !trail ? "" : ",";
+-    })
+-    .replace(LABEL_CODE, "");
+-  if (located > 1 || holdsCode(codeless)) return "";
++  const codeless = withoutCodes(text);
++  if (codeless === null) return "";
+   const { masked, unmask } = holdFigures(codeless);
+   const bare = withoutReference(masked)
+     .replace(/\s{2,}/g, " ")
+@@ -395,17 +453,52 @@ function cellWords(cell: string) {
+   return !inexact.length && !containsReference(bare) ? bare : "";
+ }
+ 
+-/** The table with each cell that cites a source inside words of its own holding those words alone,
+- * so the page draws them (the source is on the row's trace); a cell that is only a reference stays. */
++/** The brackets that close a cell: a code cited before them ends its phrase ("in T4.18 (restated)"). */
++const CLOSING_BRACKETS = /(?:\s*\((?:[^()]|\([^()]*\))*\))+$/;
++
++const hasOwnWords = (text: string) =>
++  !containsReference(text) || Boolean(withoutReferences(text) || cellWords(text));
++
++/** A cell without the register codes it cites, under the prose rule, its closing brackets kept; as
++ * written where that leaves no clean words, so a cell is never emptied or withheld for a code. */
++function cellWithoutCodes(cell: string) {
++  if (!holdsCode(cell)) return cell;
++  const { text: bare, located } = stripBracketsWithCodes(cell.replace(POSSESSIVE_CODE, "()"));
++  const trimmed = bare.trim();
++  const closing = CLOSING_BRACKETS.exec(trimmed)?.[0] ?? "";
++  // Brackets that name a code, or are all the cell holds, are read with the words.
++  const kept = holdsCode(closing) || closing === trimmed ? "" : closing;
++  const cut = withoutInlineCodes(trimmed.slice(0, trimmed.length - kept.length), located)
++    ?.replace(/\s{2,}/g, " ")
++    .trim();
++  const drawn = `${cut ?? ""}${kept}`.replace(/\s{2,}/g, " ");
++  return cut && !brokenBy(drawn, cell) && hasOwnWords(drawn) ? drawn : cell;
++}
++
++/** Whether a text is register codes and punctuation (or nothing but a citation of them), with no
++ * word or figure of its own. */
++const onlyCodes = (text: string) =>
++  holdsCode(text) &&
++  (!/[\p{L}\p{N}]/u.test(text.replace(new RegExp(DOTTED, "g"), "")) ||
++    withoutCodes(text)?.trim() === "");
++
++/** A cell that cites a source inside words of its own as those words; a cell that is only a
++ * reference, or a reference and register codes, stays as written. */
++function cellWithoutReference(cell: string) {
++  if (!containsReference(cell) || withoutReferences(cell)) return cell;
++  const words = cellWords(cell);
++  return words && !onlyCodes(words) ? words : cell;
++}
++
++/** The table with each cell that cites a source or a register code inside words of its own holding
++ * those words alone, so the page draws them (both are on the row's trace); a cell that is only a
++ * reference or a code stays. The reference is cut first: a code before it then ends its phrase. */
+ export function tableWithCellWords(table: Table): Table {
+   return {
+     ...table,
+     rows: table.rows.map((row) => ({
+       ...row,
+-      cells: row.cells.map((cell) => {
+-        if (!containsReference(cell) || withoutReferences(cell)) return cell;
+-        return cellWords(cell) || cell;
+-      }),
++      cells: row.cells.map((cell) => cellWithoutCodes(cellWithoutReference(cell))),
+     })),
+   };
+ }

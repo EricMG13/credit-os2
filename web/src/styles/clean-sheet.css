@@ -1,0 +1,551 @@
+/* --- Tokens & Limitations (PR-B0a) --- */
+:root {
+  --cs-canvas: var(--color-surface-canvas);
+  --cs-surface: var(--color-surface-card);
+  --cs-surface-muted: var(--color-surface-subtle);
+  --cs-surface-well: var(--color-surface-subtle);
+  --cs-ink: var(--color-text-primary);
+  --cs-ink-secondary: var(--color-text-secondary);
+  --cs-ink-muted: var(--color-text-tertiary);
+  --cs-ink-inverse: var(--color-white);
+  --cs-border: var(--color-border-subtle);
+  --cs-border-control: var(--color-border-control);
+  --cs-border-strong: var(--color-border-container);
+  --cs-accent: var(--color-pastel-blue-ink);
+  --cs-accent-soft: var(--color-action-subtle);
+  --cs-accent-edge: var(--color-brand-200);
+  --cs-shadow-card: var(--shadow-card);
+  --cs-edge-shade: color-mix(in srgb, var(--color-text-primary) 14%, transparent);
+  --cs-shadow-float: var(--shadow-2);
+  --cs-radius-card: var(--radius-ds-md);
+  --cs-radius-control: var(--radius-ds-sm);
+  --cs-radius-chip: var(--radius-ds-xs);
+  --cs-radius-pill: var(--radius-ds-full);
+  --cs-dir-better: var(--color-better-mark);
+  --cs-dir-worse: var(--color-worse-mark);
+  --cs-st-delivered: var(--color-action);
+  --cs-st-neutral: var(--color-category-8);
+  --cs-cash-ink: var(--cs-ink);
+  --cs-cash-surface: var(--cs-surface-muted);
+  /* D-24: one 4 px rhythm for the connected desk. */
+  --cs-grid: 4px;
+  --cs-gap: calc(2 * var(--cs-grid));
+  --cs-gap-label: calc(3 * var(--cs-grid));
+  --cs-pad-card: calc(4 * var(--cs-grid));
+  --cs-column-gap: calc(4 * var(--cs-grid));
+  --cs-gap-card: calc(6 * var(--cs-grid));
+  --cs-gap-section: calc(10 * var(--cs-grid));
+  --cs-row-h: calc(10 * var(--cs-grid));
+  --cs-row-h-compact: calc(8 * var(--cs-grid));
+  --cs-body-leading: 1.5;
+  --cs-measure: min(72ch, 32em);
+  --cs-code-font: var(--font-mono);
+  --cs-topbar-h: calc(12 * var(--cs-grid));
+  --cs-pad-main-y: var(--cs-gap-label);
+  --cs-pad-main-x: calc(8 * var(--cs-grid));
+  --cs-control-h: calc(8 * var(--cs-grid));
+  --cs-rail-narrow: 56px;
+  --cs-rail-wide: 240px;
+}
+:where([data-density="compact"]) {
+  --cs-row-h: var(--cs-row-h-compact);
+}
+@media (max-width: 1080px) {
+  :root {
+    --cs-pad-main-x: var(--cs-pad-card);
+  }
+}
+@layer components {
+  .cs-root {
+    @apply grid min-h-screen bg-[var(--cs-canvas)] font-body text-[var(--cs-ink)] caret-[var(--cs-accent)];
+    grid-template-columns: auto minmax(0, 1fr);
+    line-height: var(--cs-body-leading);
+    font-variant-numeric: tabular-nums lining-nums;
+    scrollbar-color: var(--cs-border-strong) transparent;
+  }
+}
+.cs-root [hidden]:not([hidden="until-found"]) {
+  display: none !important;
+}
+.cs-root ::selection {
+  background-color: var(--color-action-subtle-hover);
+  color: var(--cs-ink);
+}
+:where(.cs-root)
+  :is(a, button, input, select, textarea, summary, [tabindex]):not(
+    main[tabindex="-1"],
+    :where(#forecast-report-nav[tabindex="-1"], [data-focus-target-quiet]),
+    .cs-palette-input
+  ):focus-visible {
+  outline: 2px solid var(--cs-accent);
+  outline-offset: 2px;
+}
+:where(.cs-root) .cs-palette-input:focus-visible {
+  outline: none;
+}
+.cs-palette-search:has(.cs-palette-input:focus-visible) {
+  border-bottom-color: var(--cs-accent);
+  box-shadow: inset 0 -1px 0 0 var(--cs-accent);
+}
+@media (forced-colors: active) {
+  :where(.cs-root)
+    :is(a, button, input, select, textarea, summary, [tabindex]):not(
+      main[tabindex="-1"],
+      :where(#forecast-report-nav[tabindex="-1"], [data-focus-target-quiet]),
+      .cs-palette-input
+    ):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .cs-palette-search:has(.cs-palette-input:focus-visible) {
+    border-bottom: 2px solid Highlight;
+  }
+}
+.cs-root :is(.cs-num, .tabular-nums, svg text.font-mono) {
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.cs-root .cs-main {
+  --font-mono: var(--font-body);
+}
+.cs-root :is([data-report-tab="evidence"], .report-export-paper, code, pre, samp, kbd) {
+  --font-mono: var(--cs-code-font);
+}
+.cs-root :is(code, pre, samp, kbd) {
+  font-family: var(--cs-code-font);
+}
+.cs-heading {
+  text-wrap: balance;
+}
+.cs-root :is(.reading-copy, p.text-body):not(.report-export-paper *) {
+  max-inline-size: var(--cs-measure);
+  line-height: var(--cs-body-leading);
+  color: var(--cs-ink);
+  text-wrap: pretty;
+}
+.cs-narrative-body:not(.report-export-paper *),
+.cs-root :is(.cs-narrative-body, p.cs-narrative-body):not(.report-export-paper *) {
+  color: var(--cs-ink-secondary);
+  max-inline-size: 68ch;
+  line-height: var(--cs-body-leading);
+  text-wrap: pretty;
+}
+.cs-root :is(h3, h4) {
+  text-wrap: balance;
+}
+/* Unlayered house rhythm beats every Tailwind utility. Only the DataTable kit classes win: a row's
+   h-10, h-9, h-8 or h-auto, and a py-1 cell inside an h-9 or h-8 row. */
+.cs-root .cs-main table:not(.report-export-paper *) tr:not(.h-10, .h-9, .h-8, .h-auto) {
+  height: var(--cs-row-h);
+}
+.cs-root .cs-main table:not(.report-export-paper *) :is(th, td) {
+  padding-inline: calc(var(--cs-column-gap) / 2);
+}
+.cs-root .cs-main table:not(.report-export-paper *) tr:not(.h-9, .h-8) > :is(th, td),
+.cs-root .cs-main table:not(.report-export-paper *) :is(th, td):not(.py-1) {
+  padding-block: 0;
+}
+.cs-root .cs-main table:not(.report-export-paper *) :is(td, th):is(.text-right, .tabular-nums) {
+  text-align: end;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+/* A collapsed border would add 1 px to a row holding a 32 px source control. */
+.cs-root[data-density="compact"]
+  .cs-main
+  table.border-collapse:not(.report-export-paper *)
+  :is(tr, th, td) {
+  border-block-width: 0;
+}
+.cs-root[data-density="compact"]
+  .cs-main
+  table.border-collapse:not(.report-export-paper *)
+  tbody
+  tr
+  > :is(th, td) {
+  box-shadow: inset 0 1px var(--cs-border);
+}
+.cs-root :is(.cs-card-grid, .cs-bento, .cs-bento-list) {
+  gap: var(--cs-gap-card);
+}
+.cs-root :is(.cs-page-sections, .cs-ops-page) {
+  gap: var(--cs-gap-section);
+}
+.cs-standard-card {
+  gap: var(--cs-gap-label);
+  padding: var(--cs-pad-card);
+}
+.cs-util-btn {
+  @apply inline-flex min-h-[var(--cs-control-h)] min-w-8 cursor-pointer items-center justify-center rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] text-[13px] font-medium whitespace-nowrap text-[var(--cs-ink)] transition-[background-color,border-color,color] duration-150 hover:enabled:bg-[var(--cs-surface-well)] disabled:cursor-not-allowed disabled:opacity-60;
+  gap: var(--cs-gap);
+  padding-inline: var(--cs-gap-label);
+}
+.cs-util-btn[aria-pressed="true"] {
+  @apply border-[var(--cs-accent)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
+}
+.cs-limitation {
+  @apply flex items-start gap-2.5 rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3.5 py-2.5 text-[13px] leading-normal text-[var(--cs-ink-secondary)];
+}
+.cs-limitation.is-warning {
+  @apply border-[var(--color-warning-edge)] bg-[var(--color-warning-fill)] text-[var(--color-warning-text)];
+}
+.cs-limitation.is-warning .cs-limitation-icon {
+  color: var(--color-worse-mark);
+}
+.cs-empty {
+  @apply mx-auto my-6 flex max-w-[480px] flex-col items-center gap-3 rounded-[var(--radius-ds-lg)] border border-[var(--cs-border)] bg-[var(--cs-surface)] px-6 py-7 text-center shadow-[var(--cs-shadow-card)];
+}
+.cs-error {
+  @apply mx-auto my-4 flex w-full max-w-[640px] flex-col gap-1.5 rounded-[var(--radius-ds-lg)] border border-[var(--color-error-edge)] bg-[var(--color-error-fill)] px-[18px] py-4 text-[var(--color-error-text)] shadow-[var(--cs-shadow-card)];
+}
+/* --- Clean Shell & Command Palette (PR-B0b) --- */
+.cs-skip-link {
+  @apply fixed -left-[9999px] top-2 z-[60] rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] px-3.5 py-2 text-[13px] font-semibold text-[var(--cs-ink)] no-underline shadow-[var(--cs-shadow-card)] focus:left-3;
+}
+@layer components {
+  .cs-main {
+    @apply mx-auto w-full max-w-[1440px] min-w-0 flex-1;
+    padding: var(--cs-pad-main-y) var(--cs-pad-main-x) var(--cs-gap-section);
+  }
+  .cs-main-bleed {
+    max-width: none;
+    padding: 0;
+  }
+  :where(.cs-main):focus {
+    outline: none;
+  }
+  .cs-topbar {
+    @apply sticky top-0 z-30 flex min-h-[var(--cs-topbar-h)] items-center border-b border-[var(--cs-border)] bg-[var(--cs-surface)];
+    gap: var(--cs-gap-label);
+    padding-inline: var(--cs-pad-main-x);
+  }
+}
+.cs-workspace {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+.cs-topbar .cs-search {
+  @apply max-w-[28rem] min-w-32 justify-start sm:min-w-[20rem];
+  margin-inline: auto;
+}
+.cs-search .cs-keycaps {
+  margin-inline-start: auto;
+}
+.cs-rail {
+  position: sticky;
+  top: 0;
+  z-index: 31;
+  align-self: start;
+  inline-size: var(--cs-rail-narrow);
+  block-size: 100dvh;
+}
+/* Only the pinned rail widens its slot and pushes the page; hover, focus and the account menu
+   widen the content as an overlay inside the reserved narrow slot. */
+.cs-rail[data-pinned="true"] {
+  inline-size: var(--cs-rail-wide);
+}
+.cs-rail-content {
+  position: absolute;
+  isolation: isolate;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: var(--cs-rail-narrow);
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  gap: var(--cs-gap-label);
+  overflow: auto;
+  padding: var(--cs-gap);
+  background: var(--cs-surface);
+  border-inline-end: 1px solid var(--cs-border);
+}
+.cs-rail[data-expanded="true"] .cs-rail-content {
+  inline-size: var(--cs-rail-wide);
+}
+.cs-rail[data-expanded="true"][data-pinned="false"] .cs-rail-content {
+  box-shadow: var(--cs-shadow-float);
+}
+@media (min-width: 1024px) {
+  @media (prefers-reduced-motion: no-preference) {
+    .cs-rail-content {
+      transition-property: inline-size, box-shadow;
+      transition-duration: 200ms;
+      transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+      overflow-x: clip;
+    }
+    .cs-rail[data-pinned="true"] .cs-rail-content {
+      transition-property: box-shadow;
+    }
+  }
+}
+.cs-rail .cs-rail-list,
+.cs-rail-footer {
+  display: grid;
+  gap: var(--cs-grid);
+}
+.cs-rail-footer {
+  margin-block-start: auto;
+  padding-block-start: var(--cs-gap);
+  border-block-start: 1px solid var(--cs-border);
+}
+.cs-rail-item {
+  @apply relative flex w-full cursor-pointer items-center rounded-ds-sm text-left text-small font-medium whitespace-nowrap text-text-secondary no-underline hover:text-text-primary;
+  min-block-size: var(--cs-row-h);
+  gap: var(--cs-gap-label);
+  padding-inline: var(--cs-gap);
+}
+.cs-rail-item[aria-current="page"],
+.cs-rail-item[aria-pressed="true"] {
+  @apply bg-surface-selected text-text-link forced-colors:border forced-colors:border-[Highlight] print:border print:border-[var(--cs-ink)] print:bg-transparent;
+}
+.cs-rail-highlight {
+  @apply pointer-events-none absolute inset-0 -z-10 rounded-ds-sm bg-surface-subtle forced-colors:z-0 forced-colors:border forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none] print:z-0 print:border print:border-[var(--cs-ink)] print:bg-transparent;
+}
+.cs-rail[data-expanded="false"] .cs-rail-item {
+  justify-content: center;
+  padding-inline: 0;
+}
+.cs-rail[data-expanded="false"] .cs-rail-label {
+  display: none;
+}
+.cs-rail-logo {
+  @apply font-semibold text-text-primary;
+}
+/* The symbol is a near-black <img> and cannot take currentColor; invert it on the dark grounds. */
+:root[data-theme="dark"] .cs-rail-logo img,
+:root[data-theme="dim"] .cs-rail-logo img {
+  filter: invert(1);
+}
+.cs-account-popover,
+.cs-run-popover {
+  @apply rounded-ds-md border border-border-subtle bg-surface-card text-text-primary shadow-2;
+  z-index: 45;
+  max-inline-size: calc(100vw - var(--cs-pad-card) * 2);
+}
+.cs-account-popover {
+  inline-size: 288px;
+  padding: var(--cs-pad-card);
+}
+.cs-rail-account {
+  border-block-start: 1px solid var(--cs-border);
+  padding-block-start: var(--cs-gap-label);
+}
+.cs-rail-account > div {
+  display: grid;
+  justify-items: start;
+}
+.cs-rail-account #account-controls {
+  position: static;
+  width: auto;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+}
+.cs-rail-account #account-controls[hidden] {
+  display: none;
+}
+.cs-kbd {
+  @apply inline-flex min-w-5 items-center justify-center rounded-[var(--radius-ds-xs)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-1.5 py-px font-mono text-xs font-medium text-[var(--color-text-small-strong)];
+}
+.cs-keycaps {
+  @apply inline-flex shrink-0 items-center gap-1;
+}
+.cs-palette-heading {
+  @apply px-3 pt-3 pb-1 text-caption font-medium text-text-small-strong;
+}
+.cs-palette-detail {
+  @apply text-xs font-normal text-[var(--color-text-small-strong)];
+}
+.cs-palette-footer {
+  @apply flex items-center gap-4 border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3.5 py-2 text-xs text-[var(--color-text-small-strong)];
+}
+.cs-palette-hint {
+  @apply inline-flex items-center gap-1.5;
+}
+.cs-primary-cta {
+  @apply inline-flex min-h-[var(--cs-control-h)] min-w-8 items-center justify-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--color-action)] px-3.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--color-action-hover)];
+}
+.cs-dialog {
+  margin: 72px auto auto;
+  width: min(580px, calc(100vw - 32px));
+  max-height: min(520px, calc(100vh - 120px));
+  box-shadow: var(--cs-shadow-float);
+  @apply rounded-[var(--radius-ds-lg)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] p-0 text-[var(--cs-ink)];
+}
+.cs-dialog::backdrop {
+  background-color: color-mix(in srgb, var(--color-surface-inverse) 36%, transparent);
+  backdrop-filter: blur(2px);
+}
+.cs-palette-input {
+  @apply min-h-[34px] min-w-0 flex-1 border-none bg-transparent text-sm text-[var(--cs-ink)] outline-none placeholder:text-[var(--cs-ink-muted)];
+}
+.cs-palette-close {
+  @apply inline-flex size-8 cursor-pointer items-center justify-center rounded-[var(--cs-radius-chip)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] text-[var(--cs-ink-secondary)] hover:bg-[var(--cs-surface-well)] hover:text-[var(--cs-ink)];
+}
+.cs-palette-list {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  @apply isolate m-0 flex list-none flex-col gap-0.5 overflow-y-auto p-2;
+}
+.cs-palette-option {
+  @apply relative flex min-h-[38px] w-full items-center justify-between gap-3 rounded-[var(--cs-radius-control)] border border-transparent px-3 py-2 text-[13.5px] font-medium text-[var(--cs-ink)] no-underline forced-colors:border-[Canvas];
+}
+.cs-palette-option.is-active {
+  @apply text-[var(--cs-accent)];
+}
+.cs-palette-highlight {
+  @apply pointer-events-none absolute -inset-px -z-10 rounded-[inherit] bg-[var(--cs-accent-soft)] forced-colors:z-0 forced-colors:border forced-colors:border-[Highlight] forced-colors:bg-transparent forced-colors:[forced-color-adjust:none] print:z-0 print:border print:border-[var(--cs-ink)] print:bg-transparent;
+}
+/* --- S01 Library Bento Roster (PR-B1) --- */
+.cs-filter-bar {
+  @apply flex flex-wrap items-end gap-2 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-2 shadow-[var(--cs-shadow-card)];
+}
+.cs-filter-bar > div {
+  min-width: 11rem;
+}
+.cs-filter-bar > div > button,
+.cs-filter-input {
+  @apply h-9 max-[480px]:min-h-11;
+}
+.cs-filter-input {
+  @apply block w-full rounded-[var(--cs-radius-control)] border border-border-control bg-[var(--cs-surface-muted)] pr-3 pl-9 text-small text-text-primary placeholder:text-text-small-strong;
+}
+.cs-filter-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.cs-filter-select {
+  @apply min-h-[36px] max-w-[9.5rem] min-w-[4.75rem] cursor-pointer appearance-none truncate rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface)] py-1 pr-7 pl-2.5 text-[13px] font-medium text-[var(--cs-ink)] xl:max-w-[11rem] max-[480px]:min-h-11;
+}
+.cs-tint-swatch {
+  @apply inline-block size-3.5 rounded-[4px] border-[1.5px] border-[var(--cs-border-strong)];
+}
+.cs-tint-swatch[data-tint-swatch="better"] {
+  border-color: var(--color-better-mark);
+  background-color: var(--color-scale-better-2);
+}
+.cs-tint-swatch[data-tint-swatch="worse"] {
+  border-color: var(--color-worse-mark);
+  background-color: var(--color-scale-worse-2);
+}
+.cs-bento-row {
+  @apply rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)] transition-[background-color,border-color,color] duration-150 hover:border-[var(--cs-border-strong)];
+}
+.cs-bento-row-inner {
+  @apply flex flex-col;
+}
+.cs-bento-head {
+  @apply grid grid-cols-[minmax(0,1fr)_auto] items-center border-b border-[var(--cs-border)];
+  min-block-size: var(--cs-row-h);
+  column-gap: var(--cs-column-gap);
+  padding-inline: var(--cs-pad-card);
+}
+.cs-bento-row section[aria-label^="Runs,"] > ol {
+  gap: 0;
+}
+.cs-bento-row section[aria-label^="Runs,"] > ol > li {
+  min-block-size: var(--cs-row-h);
+  column-gap: var(--cs-column-gap);
+}
+.cs-quiet-link {
+  @apply inline-flex min-h-8 min-w-8 items-center text-left text-xs font-medium whitespace-normal text-[var(--cs-accent)] no-underline max-[480px]:min-h-11 max-[480px]:min-w-11;
+}
+.cs-inline-link {
+  @apply inline text-left text-xs font-medium whitespace-normal text-[var(--cs-accent)] no-underline;
+}
+.cs-quiet-link,
+.cs-inline-link,
+.cs-quiet-link [data-text],
+.cs-inline-link [data-text] {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--cs-accent) 38%, transparent);
+  text-underline-offset: 2px;
+}
+.cs-quiet-link:hover,
+.cs-inline-link:hover,
+.cs-quiet-link:hover [data-text],
+.cs-inline-link:hover [data-text] {
+  text-decoration-color: currentColor;
+}
+.cs-bento-grid {
+  gap: var(--cs-gap-label) var(--cs-column-gap);
+  padding: var(--cs-pad-card);
+}
+.cs-bento-foot {
+  @apply flex flex-wrap items-center gap-x-3 gap-y-1 rounded-b-[calc(var(--cs-radius-card)-1px)] border-t border-[var(--cs-border)] bg-[var(--cs-surface-muted)] text-xs;
+  padding: var(--cs-grid) var(--cs-pad-card);
+}
+.cs-sector-dot {
+  @apply mr-1.5 inline-block size-2 rounded-full align-middle;
+}
+.cs-sector-dot[data-sector-slot="3"] {
+  background-color: var(--color-category-3);
+}
+.cs-sector-dot[data-sector-slot="4"] {
+  background-color: var(--color-category-4);
+}
+.cs-sector-dot[data-sector-slot="5"] {
+  background-color: var(--color-category-5);
+}
+.cs-sector-dot[data-sector-slot="6"] {
+  background-color: var(--color-category-6);
+}
+.cs-sector-dot[data-sector-slot="8"] {
+  background-color: var(--color-category-8);
+}
+.cs-figure-cell {
+  @apply relative flex min-w-0 flex-col rounded-[var(--cs-radius-control)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)];
+  gap: var(--cs-gap-label);
+  padding: var(--cs-gap);
+}
+.cs-figure-cell[data-metric="cash"] {
+  background-color: var(--cs-cash-surface);
+  color: var(--cs-cash-ink);
+}
+.cs-figure-cell[data-tone="better"]:not([data-metric="cash"]) {
+  border-color: var(--color-scale-better-3);
+  background-color: var(--color-scale-better-2);
+}
+.cs-figure-cell[data-tone="worse"]:not([data-metric="cash"]) {
+  border-color: var(--color-scale-worse-3);
+  background-color: var(--color-scale-worse-2);
+}
+.cs-report-link {
+  @apply inline-flex min-h-9 items-center rounded-[var(--cs-radius-control)] border border-transparent bg-[var(--color-action)] px-3 py-1.5 text-[13px] font-semibold whitespace-nowrap text-[var(--cs-ink-inverse)] no-underline transition-[background-color,border-color,color] duration-150 hover:bg-[var(--color-action-hover)] hover:no-underline max-[480px]:min-h-11;
+}
+:where([data-density="compact"]) .cs-filter-bar {
+  padding: 6px;
+}
+
+/* Desktop work surfaces: the card shadow follows the theme (Light draws it, Dark and Dim do not). */
+@media (min-width: 1024px) {
+  .cs-root {
+    --cs-radius-card: 12px;
+  }
+  .cs-util-btn:not([aria-pressed="true"]) {
+    border-color: transparent;
+    background: transparent;
+    color: var(--cs-ink-secondary);
+  }
+  .cs-util-btn:enabled:hover {
+    background: var(--cs-surface-well);
+    color: var(--cs-ink);
+  }
+}
+
+.cs-library-action,
+.cs-library-related {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--cs-ink-secondary);
+}
+.cs-library-key {
+  position: relative;
+}
+.cs-library-key-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+}

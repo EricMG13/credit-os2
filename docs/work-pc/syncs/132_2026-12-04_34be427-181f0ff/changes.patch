@@ -1,0 +1,154 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 20af92a51..1e40be2f6 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-04 — Three flaky web tests made deterministic (C2-002, K7, C3-012; `claude/confident-elgamal-6d65d1`)
++
++- Scope: test-only, 3 files. Base `main` `3f5baf14a`. CI `web tests shard 2` failed at random on #332, #359, #360, #383, #387, #388 and #400. C3-012 (`report.auditFollowups`): `useReportTitle` writes the title in a passive effect; the test now awaits it as C1-014 does (reproduced 1/50 reading `Credit OS`). C2-002 (`ConnectedApp.leaving`): `useStepHistory` pushes a step's history entry in a passive effect, so Back could run first (reproduced 1/50, state `context` on the review sheet, CI's error); `atEntry(place)` waits for `history.state` before all ten Back/Forward calls. D231: test-side fix, no product change (the effect flushes long before a user can press Back). K7 (`ConnectedApp.options`): 5 s timeout, not a race; six whole-form label queries were ~1 s of ~2.7 s; scoped to the "Issuer market values" region, ~35% faster locally, same labels, values and expectation.
++- Gates: 50 repeats (`{ repeats: 49 }`, removed) of C3-012, both C2-002 tests and K7 pass at load average 80-250; the three files pass (102 tests); `npm --prefix web run lint`, `typecheck`, `format:check` 0. Reviews: `/advisor` (plan amended); `mx-precise` PASS (one Info: region scoping drops an incidental label-uniqueness check); pre-merge `mx-architect` (Fable 5.2, fallback review, skill not invocable) C3-012 and C2-002 PASS, one Medium on K7: the K/B group's shared setup still runs 2-4 s on CI (pre-fix B2 4.3 s, K4 4.2 s), so a timeout can move to a sibling. Fix round stopped with no change: the profile shows the shared cost is per-step render and fetch work, not query breadth (a scoped variant gave 4%, inside noise). Medium open to the owner; the evidence is this PR's shard 2 durations.
++- Ledger: `flaky C3-012: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; `flaky C2-002: agent=mx-feature fix-rounds=0 gates-first-pass=n` (first whole-file run hit an unrelated CleanShell timeout); `flaky K7: agent=mx-feature fix-rounds=0 gates-first-pass=y` (the stopped round fixed nothing, so it is not counted).
++- Parked (pre-existing, owner): `StartRun.history.test.tsx:86,95` Back without waiting for the entry; 60 ms `settle()` before "Forward does not move" in the leaving file can false-pass; synchronous title checks in `ConnectedApp.reportLoadingTitle.test.tsx:29,37` and `ConnectedApp.leaveReportTitle.test.tsx:34`; the leaving file's CleanShell keyboard test (10 s `findByText` in a 5 s test); `Notifications could not read /connected/activity` noise from `StartRun.auth.test.tsx`.
++- Not verified: CI shard timings on this PR; the full web suite; a real browser (no product change); `confidence-review` beyond the two reviews, `rewrite-tournament` (test-only tweaks) and `/sweep refactoring discover changed-update` were not run.
++
+ ## 2026-12-04 — Audit S5: run-start service entry point, local user, no-cost dates, unread documents (#390, `fix/audit-s5-start-service`)
+ 
+ - Scope: merge `27e3a7ff7` landed on `e51b4a872`, candidate `e51e4e249` as merged (branch point `2cb67cb4f`). `python -m deploy_workflow.run_start` stops on Ctrl-C with no traceback; `--local-user` with no analyst name prints one line and the server starts; a no-cost test defaults to a supported case date and its refusal names the supported dates and four walkthroughs; `/connected/admin/market` answers PATCH, PUT, HEAD and OPTIONS with 405 and `Allow: GET, POST`; the reading reply lists `unread` by the launcher's own extractor (owner D188). Errors fixed: E-ST-04 (service part), E-ST-06, E-ST-07, E-ST-11 (service part), E-CV-06, E-ST-14 (server half).
+diff --git a/web/src/pages/connected/ConnectedApp.leaving.test.tsx b/web/src/pages/connected/ConnectedApp.leaving.test.tsx
+index 9d55a86da..1871d4527 100644
+--- a/web/src/pages/connected/ConnectedApp.leaving.test.tsx
++++ b/web/src/pages/connected/ConnectedApp.leaving.test.tsx
+@@ -30,20 +30,30 @@ describe("connected run start: leaving the form without losing it (C2-002)", ()
+       await new Promise((resolve) => setTimeout(resolve, 60));
+     });
+ 
++  // A step's history entry is pushed by a passive effect, which can run after the commit the
++  // test just awaited; Back or Forward before it would move from the wrong entry.
++  const atEntry = (place: string) =>
++    waitFor(() => {
++      expect(window.history.state).toEqual({ startRun: place });
++    });
++
+   it("gives each step its own history entry, so Back and Forward move between steps", async () => {
+     testingFetch();
+     render(<ConnectedApp path="/start" mode="synthetic" />);
+     await fillInputs();
+     await advanceToPurpose();
++    await atEntry("purpose");
+     window.history.back();
+     expect(await screen.findByRole("heading", { name: "Documents" })).toHaveFocus();
+     expect(screen.getByLabelText("Issuer name")).toHaveValue("Synthetic Générale");
+     expect(screen.getByLabelText("Your name")).toHaveValue("Ana L");
+     expect(screen.getByRole("list", { name: "Documents added" })).toHaveTextContent(file.name);
++    await atEntry("documents");
+     window.history.forward();
+     expect(await screen.findByRole("heading", { name: "Purpose" })).toBeInTheDocument();
+     advanceToContext();
+     expect(await screen.findByRole("heading", { name: "More context" })).toBeInTheDocument();
++    await atEntry("context");
+     window.history.back();
+     expect(await screen.findByRole("heading", { name: "Purpose" })).toBeInTheDocument();
+   });
+@@ -57,6 +67,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", ()
+     await screen.findByRole("heading", { name: "More context" });
+     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+     await screen.findByRole("heading", { name: "Purpose" });
++    await atEntry("purpose");
+     window.history.back();
+     expect(await screen.findByRole("heading", { name: "More context" })).toBeInTheDocument();
+   });
+@@ -72,6 +83,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", ()
+     });
+     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+     await screen.findByRole("button", { name: "Submit run" });
++    await atEntry("review");
+     window.history.back();
+     expect(await screen.findByRole("heading", { name: "More context" })).toBeInTheDocument();
+     expect(screen.getByLabelText("Anything the analysis should know")).toHaveValue(
+@@ -79,6 +91,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", ()
+     );
+     expect(screen.queryByRole("button", { name: "Submit run" })).toBeNull();
+     // Forward does not rebuild a review the page no longer holds: it stays on More context.
++    await atEntry("context");
+     window.history.forward();
+     await settle();
+     expect(screen.getByRole("heading", { name: "More context" })).toBeInTheDocument();
+@@ -92,6 +105,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", ()
+     await screen.findByRole("button", { name: "Submit run" });
+     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
+     await screen.findByRole("heading", { name: "Documents" });
++    await atEntry("documents");
+     window.history.back();
+     expect(await screen.findByRole("heading", { name: "More context" })).toBeInTheDocument();
+   });
+@@ -101,10 +115,12 @@ describe("connected run start: leaving the form without losing it (C2-002)", ()
+     render(<ConnectedApp path="/start" mode="synthetic" />);
+     await fillInputs();
+     await advanceToPurpose();
++    await atEntry("purpose");
+     window.history.back();
+     await screen.findByRole("heading", { name: "Documents" });
+     const other = new File(["more"], "More facts.html", { type: "text/html" });
+     fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [other] } });
++    await atEntry("documents");
+     window.history.forward();
+     await settle();
+     expect(screen.getByRole("heading", { name: "Documents" })).toBeInTheDocument();
+@@ -213,6 +229,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", ()
+     render(<ConnectedApp path="/start" mode="synthetic" navigate={vi.fn()} />);
+     await review();
+     await screen.findByRole("button", { name: "Submit run" });
++    await atEntry("review");
+     window.history.back();
+     await screen.findByRole("heading", { name: "More context" });
+     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+diff --git a/web/src/pages/connected/ConnectedApp.options.test.tsx b/web/src/pages/connected/ConnectedApp.options.test.tsx
+index a737b661e..ce4cde330 100644
+--- a/web/src/pages/connected/ConnectedApp.options.test.tsx
++++ b/web/src/pages/connected/ConnectedApp.options.test.tsx
+@@ -85,6 +85,7 @@ describe("connected run start: Module options and Valuation as fields", () => {
+   };
+   const peers = () => screen.getByRole("region", { name: "Peers" });
+   const precedents = () => screen.getByRole("region", { name: "Precedents" });
++  const issuerMarket = () => screen.getByRole("region", { name: "Issuer market values" });
+ 
+   it("K1 sends the loaded values when nothing is touched", async () => {
+     const sent = await sentContext(await advancedStart());
+@@ -197,12 +198,13 @@ describe("connected run start: Module options and Valuation as fields", () => {
+     const fetchMock = await advancedStart();
+     expect(screen.queryByLabelText("Market cap (m)")).toBeNull();
+     pick("Valuation basis", "issuer_trading");
+-    pick("Market cap (m)", "3100");
+-    pick("Net debt (m)", "1900");
+-    pick("Enterprise value (m)", "5000");
+-    pick("EBITDA basis", "LTM");
+-    pick("Market data as-of", "2026-10-30");
+-    pick("Market data source", "Exchange close");
++    const market = issuerMarket();
++    typeIn(market, "Market cap (m)", "3100");
++    typeIn(market, "Net debt (m)", "1900");
++    typeIn(market, "Enterprise value (m)", "5000");
++    typeIn(market, "EBITDA basis", "LTM");
++    typeIn(market, "Market data as-of", "2026-10-30");
++    typeIn(market, "Market data source", "Exchange close");
+     const sent = await sentContext(fetchMock);
+     expect(sent.valuation.issuer_market).toEqual({
+       market_cap_m: "3100",
+diff --git a/web/src/pages/connected/report.auditFollowups.test.tsx b/web/src/pages/connected/report.auditFollowups.test.tsx
+index f78e15c20..53db38e82 100644
+--- a/web/src/pages/connected/report.auditFollowups.test.tsx
++++ b/web/src/pages/connected/report.auditFollowups.test.tsx
+@@ -142,7 +142,9 @@ it("C3-012 keeps an earlier comparison-module address on Changes", async () => {
+   const { snapshot } = fixture();
+   reader(snapshot, "#modules/CP-8");
+   await screen.findByRole("heading", { name: "Changes since the last run" });
+-  expect(document.title).toBe("Changes — Acme — Credit OS");
++  await waitFor(() => {
++    expect(document.title).toBe("Changes — Acme — Credit OS");
++  });
+   expect(screen.queryByRole("heading", { name: "Committee decision" })).toBeNull();
+ });
+ 

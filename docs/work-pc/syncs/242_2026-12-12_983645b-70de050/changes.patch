@@ -1,0 +1,213 @@
+diff --git a/tests/test_dev_observe.py b/tests/test_dev_observe.py
+index 37c7cbd59..e2bc12da8 100644
+--- a/tests/test_dev_observe.py
++++ b/tests/test_dev_observe.py
+@@ -28,6 +28,7 @@ from tools.dev_ledger import connect as connect_ledger
+ from tools.dev_ledger import decision_run, start_run
+ from tools.dev_observe import (
+     Cohort,
++    ObserverContext,
+     ReviewEvent,
+     RoutePolicy,
+     apply_completed_reviews,
+@@ -37,6 +38,7 @@ from tools.dev_observe import (
+     evidence_file,
+     ingest,
+     open_db,
++    process_trial_reviews,
+     recorded_route_policy,
+     trial_decision_prefix,
+     worker_facts,
+@@ -1384,6 +1386,34 @@ def test_k320_observer_holds_trial_without_its_pending_canary(tmp_path, seed):
+         assert notice_ids(db) == expected
+ 
+ 
++def test_process_trial_reviews_refuses_open_transaction_without_committing(tmp_path):
++    db = observer_fixture(tmp_path, "k319_registry")
++    reviews = prepare_trial(db, ("baseline",), "trial-1")
++    recorded = cli(observer_args(db, "record", reviews, policy=None))
++    assert recorded.returncode == 0, recorded
++    root = tmp_path / "evidence"
++    policy = RoutePolicy.model_validate_json(
++        (ROUTE_FIXTURES / "inputs" / f"route_policy_{LUNA_SOL}.json").read_bytes()
++    )
++    with closing(open_db(db)) as writer, held_reader(db) as reader:
++        context = ObserverContext(db, root, policy, approved_route_policy(writer, policy))
++        writer.execute("BEGIN")
++        writer.execute(
++            "INSERT INTO dev_route_notifications (decision_id, message) VALUES (?, ?)",
++            ("pending", "pending write"),
++        )
++        with pytest.raises(
++            ValueError, match="^process_trial_reviews needs an autocommit ledger connection$"
++        ):
++            process_trial_reviews(writer, context)
++        assert writer.in_transaction
++        pending = "SELECT message FROM dev_route_notifications WHERE decision_id='pending'"
++        assert writer.execute(pending).fetchone()[0] == "pending write"
++        assert reader.execute(pending).fetchone() is None
++        writer.rollback()
++        assert reader.execute(pending).fetchone() is None
++
++
+ @pytest.mark.parametrize(
+     "seed,overrun,applicable,registry_state",
+     [
+@@ -1420,7 +1450,10 @@ def test_export_reports_applicability_only_for_restores(
+         assert result["restore_applicable"] is applicable
+     if applicable is False:
+         assert result["warning"] == (
+-            "No pending canary start is recorded for this trial's decision, "
++            "The registry has no routing tables, so the manifest cannot authorise a restore; "
++            "check --registry."
++            if registry_state == "schemaless"
++            else "No pending canary start is recorded for this trial's decision, "
+             "so the manifest cannot authorise a restore."
+         )
+         binding = json.loads(manifest.read_bytes())
+@@ -1452,6 +1485,10 @@ def test_export_disqualifies_canary_review_without_claim_registry(tmp_path, regi
+     args[args.index("--registry") + 1] = str(registry)
+     exported = cli(args)
+     assert exported.returncode == 0, exported
++    assert json.loads(exported.stdout)["registry_warning"] == (
++        "No claim registry was found at --registry, so canary reviews are exported without "
++        "a qualifying claim."
++    )
+     [review] = json.loads(trial.read_bytes())["canary"]
+     assert review["route"] is None and review["gates"] is False
+     if registry_state == "missing":
+@@ -1568,7 +1605,7 @@ def test_observer_restores_canary_started_between_export_and_apply(tmp_path, mon
+     restore_digest = "7c533d481e2469a502677ac567bb76467242b9ec0f8b6764bd2662591c9c38ff"
+ 
+     def export_then_start(*args, **kwargs):
+-        trial, manifest, restore_applicable = export(*args, **kwargs)
++        trial, manifest, restore_status = export(*args, **kwargs)
+         start = trial | {"challenger_replay": [row.copy() for row in trial["challenger_replay"]]}
+         start["challenger_replay"][0]["cost_units"] = 0
+         start_bytes = (json.dumps(start, indent=2, sort_keys=True) + "\n").encode()
+@@ -1592,7 +1629,7 @@ def test_observer_restores_canary_started_between_export_and_apply(tmp_path, mon
+         )
+         assert started.returncode == 0, started
+         assert resolve_route(db, COHORT)["canary_decision_id"] == TRIAL_PREFIX + "-canary"
+-        return trial, manifest, restore_applicable
++        return trial, manifest, restore_status
+ 
+     monkeypatch.setattr(dev_observe, "export_trial", export_then_start)
+     monkeypatch.setattr(sys, "argv", observer_args(db, "record", reviews))
+diff --git a/tools/dev_observe.py b/tools/dev_observe.py
+index d471fb32a..abeb01533 100644
+--- a/tools/dev_observe.py
++++ b/tools/dev_observe.py
+@@ -397,6 +397,8 @@ def verified_merge(db: sqlite3.Connection, event: ReviewEvent) -> bool:
+ 
+ 
+ def open_registry_reader(registry: Path) -> sqlite3.Connection:
++    # WAL readers in mode=ro need the -shm file or a writable directory.
++    # Read-only directories are unsupported.
+     db = sqlite3.connect(f"{registry.resolve().as_uri()}?mode=ro", uri=True, timeout=10)
+     db.row_factory = sqlite3.Row
+     return db
+@@ -628,8 +630,8 @@ def export_trial(
+     evidence_root: Path,
+     registry: Path,
+     policy: EffectivePolicy,
+-) -> tuple[dict[str, object], dict[str, object], bool | None]:
+-    """Build the evaluator input, evidence manifest, and applicability for restores only."""
++) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
++    """Build the evaluator input, evidence manifest, and restore status for the CLI."""
+     rows = db.execute(
+         """WITH observations AS (
+             SELECT *, rowid AS ingestion_order,
+@@ -692,11 +694,12 @@ def export_trial(
+     }
+     manifest: dict[str, object] = {"files": files}
+     if assess_trial(Trial.model_validate(trial)) != "restore-incumbent":
+-        return trial, manifest, None
++        return trial, manifest, {}
+     with closing(open_registry_reader(registry)) as route_db:
++        has_routing_tables = registry_has_table(route_db, "active_routes")
+         binding = (
+             canary_restore_binding(route_db, policy.cohort, canary_decision)
+-            if registry_has_table(route_db, "active_routes")
++            if has_routing_tables
+             else None
+         )
+     # A start with the restore's own digest would already have applied these bytes.
+@@ -707,7 +710,16 @@ def export_trial(
+             "canary_trial_sha256": hashlib.sha256(trial_artifact_bytes(trial)).hexdigest(),
+         }
+     )
+-    return trial, manifest, binding is not None
++    restore_status: dict[str, object] = {"restore_applicable": binding is not None}
++    if binding is None:
++        restore_status["warning"] = (
++            "No pending canary start is recorded for this trial's decision, "
++            "so the manifest cannot authorise a restore."
++            if has_routing_tables
++            else "The registry has no routing tables, so the manifest cannot authorise a restore; "
++            "check --registry."
++        )
++    return trial, manifest, restore_status
+ 
+ 
+ def apply_completed_reviews(
+@@ -866,6 +878,9 @@ def process_trial_reviews(
+     ).fetchall()
+     if rows:
+         approved_route_policy(db, context.policy)
++        # The schema setup uses executescript, which would commit an open transaction.
++        if db.in_transaction:
++            raise ValueError("process_trial_reviews needs an autocommit ledger connection")
+         ensure_registry_schema(db)
+     for row in rows:
+         message = process_one_trial(db, context, row["trial_id"])
+@@ -1227,33 +1242,39 @@ def run_assess(args: argparse.Namespace, db: sqlite3.Connection) -> None:
+     print(json.dumps(assess(db, cohort, args.evidence_root), sort_keys=True))
+ 
+ 
++def has_claim_registry(registry: Path) -> bool:
++    if not registry.exists():
++        return False
++    with closing(open_registry_reader(registry)) as route_db:
++        return registry_has_table(route_db, "canary_claims")
++
++
+ def run_export(args: argparse.Namespace, db: sqlite3.Connection) -> None:
+     policy = RoutePolicy.model_validate_json(args.route_policy.read_bytes())
+     effective = approved_route_policy(db, policy)
+     if policy.run_id != args.run_id:
+         raise ValueError("route policy run does not match the requested export")
+-    trial, manifest, restore_applicable = export_trial(
++    trial, manifest, restore_status = export_trial(
+         db,
+         args.trial_id,
+         args.evidence_root,
+         args.registry,
+         effective,
+     )
+-    args.output.write_bytes(trial_artifact_bytes(trial))
+-    manifest["trial_sha256"] = hashlib.sha256(args.output.read_bytes()).hexdigest()
+-    args.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+     result: dict[str, object] = {
+         "ok": True,
+         "trial": str(args.output),
+         "manifest": str(args.manifest),
++        **restore_status,
+     }
+-    if restore_applicable is not None:
+-        result["restore_applicable"] = restore_applicable
+-    if restore_applicable is False:
+-        result["warning"] = (
+-            "No pending canary start is recorded for this trial's decision, "
+-            "so the manifest cannot authorise a restore."
++    if trial["canary"] and not has_claim_registry(args.registry):
++        result["registry_warning"] = (
++            "No claim registry was found at --registry, so canary reviews are exported without "
++            "a qualifying claim."
+         )
++    args.output.write_bytes(trial_artifact_bytes(trial))
++    manifest["trial_sha256"] = hashlib.sha256(args.output.read_bytes()).hexdigest()
++    args.manifest.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+     print(json.dumps(result))
+ 
+ 

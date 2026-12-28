@@ -1,0 +1,1522 @@
+diff --git a/.importlinter b/.importlinter
+index d614ea01c..19faf1f8e 100644
+--- a/.importlinter
++++ b/.importlinter
+@@ -38,7 +38,7 @@ layers =
+     owners.cpos_reader_run : owners.cpos_launch : owners.cpos_launch_host : owners.cpos_history : owners.cpos_custom : method_scripts_completeness : owners.cpos_reader : owners.cpos_launch_prompts : owners.cpos_launch_review : owners.cpos_launch_tables : owners.cpos_security_tables : owners.cpos : rv_history_pin
+     library_index : changes : changes_publication : changes_check : credit_os_catalogue : credit_os_chips : markdown_delivery : handoff_delivery : model_handoff_delivery : reader_summary : owners.cpos_cp1_check : credit_snapshot : credit_snapshot_formulas : credit_snapshot_workbook : credit_snapshot_template : credit_snapshot_trailing : credit_snapshot_model : credit_os : update_library : drawn_names
+     owner_workflow : earnings_workflow : earnings : financial_workflow : owners.cp0_attachments : owners.cp1a : owners.cp1b : owners.cp1c : owners.cp1d : owners.cp2 : owners.cp2a : owners.cp2d : owners.cp2e : owners.cp2g : owners.cp2h : owners.cp3 : owners.cp3c : owners.cp3d : owners.cp4 : owners.cp4c : owners.cp5 : owners.cp6 : owners.cp8 : owners.cpdr : owners.cpl10 : owners.cpos_forecast : owners.cpos_facilities : owners.cpos_periods : owners.blank : owners.page_unit : owners.valuation_basis : owners.period_basis : host : workflow : model : prompts : research : tools : run_inputs : run_events
+-    confidence : cp2_scorecard : derived : handoff_contract : handoff_schemas : method_specs : method_scripts : method_scripts_cp1 : method_scripts_cp1b : method_scripts_cp1c : method_scripts_cp1d : method_scripts_cp2e : method_scripts_cp2g : method_scripts_cp2h : method_scripts_cp3 : method_scripts_cp3_ev : method_scripts_cp3d : method_scripts_cp4 : method_scripts_cp4c : context : context_cites : context_periods : docx_text : pptx_text : html_text : http_base : inline_xbrl : pdf_headers : platform_io : calc_checks : prose_checks : run_expectations : run_scopes : statement_compose : statement_lines : unit_maps : trailing_period : financial_series : liquidity_series : restructuring_series : owners.pins : owners.cpos_cp1_statements : owners.cpos_launch_methods : portfolio_workbook : reference_portfolios : recommendation : sector_rv_refresh : public_origin
++    confidence : cp2_scorecard : derived : handoff_contract : handoff_schemas : method_specs : method_scripts : method_scripts_cp1 : method_scripts_cp1b : method_scripts_cp1c : method_scripts_cp1d : method_scripts_cp2e : method_scripts_cp2g : method_scripts_cp2h : method_scripts_cp3 : method_scripts_cp3_ev : method_scripts_cp3d : method_scripts_cp4 : method_scripts_cp4c : context : context_cites : context_periods : docx_text : pptx_text : html_text : http_base : inline_xbrl : pdf_headers : platform_io : calc_checks : prose_checks : run_expectations : run_scopes : statement_compose : statement_lines : unit_maps : trailing_period : financial_series : liquidity_series : restructuring_series : owners.pins : owners.cpos_cp1_statements : owners.cpos_launch_methods : portfolio_workbook : reference_portfolios : recommendation : sector_rv_refresh : public_origin : coverage_vocabulary
+ 
+ [importlinter:contract:core-never-imports-react-frontend]
+ name = deploy_vii and deploy_workflow never import react_frontend
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 9584ae68c..439aa3186 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-06 — #477 coverage vocabulary registry (T1)
++
++- **Scope:** Adds the standard-library-only `coverage_vocabulary` field registry at the bottom import layer and extends `.importlinter`. This is an additive registry with no production callers. Stacked PR #481 is its first consumer. The fixed answer key remains unchanged.
++- **Review:** `mx-precise` found one Medium (`legacy:` metric resolution), fixed and re-reviewed in round 1. The round-2 pre-merge review found two Mediums, fixed and re-reviewed, plus Low findings fixed in the same round. Basis-point units for `bench.*` follow ruling 1.5. The PR review also records first-round tests were not fully red-before-code.
++- **Historical evidence:** the earlier integrated tree `a29303b8947c085ef10666404726140e8e7f7777` against `40e845998c445eaea57a686cb2ac1647cfbbe3d9` had 247 targeted tests, five import contracts kept, and zero quality-gate findings. Its checks are not attributed to this candidate. CI had 16 successful checks on earlier candidate `862fdb55a`.
++- **Current integrated candidate:** base `f427fb37d4e02e3dc382188a48a04f631fc95d25`. Clean-environment targeted tests: 247 passed. `lint-imports`: 5 kept, 0 broken. Scoped quality gate: 0 findings in 24 changed files, 4,649 lines in scope.
++- **Ledger:** `agent=mx-feature fix-rounds=2 gates-first-pass=n`.
++- **Not verified:** CI on the integrated candidate; runtime use of the registry after stacked #481 lands; full test suite; browser behavior (no consumer/UI in this PR); `confidence-review`, `rewrite-tournament` and `/sweep` were not run in the earlier review.
++
+ ## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
+ 
+ - **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
+@@ -980,18 +989,3 @@ pass); prettier 0; gitleaks 0.
+ - T20b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (its forbidden `git checkout` was refused by the permission check; HEAD never moved).
+ - CI: `checks.yml` run 46890565730 on `5b2bee6ab`: success.
+ - Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome).
+-
+-## 2026-12-02 — Design grill T20 and D-7: check-render fixture status; plan amended for the L-S4b1 split (`956031c8d`)
+-
+-`design/base` `3a27adc57` → T20 (`5497fe031` test, `9eb0e1d1c` fix; coordinator landing fix, S6-Q39) and D-7 (docs,
+-`mx-architect`, Fable). T20: a `--fixture` function may carry `status(url, status)`, which sets each fulfilled `/connected/*`
+-response's status, so a render-check fixture can answer a designed 404 (`/connected/screens` on the proof server) with 200
+-and an empty list; no console allowance. Test first: with `status` returning 200 the console-error failure is gone (failed at
+-`3a27adc57`); without it the failure still shows (regression guard). Gates: `test:scripts` 0 (104 pass); prettier 0;
+-gitleaks 0. D-7: `03-plan.md` §4 splits L-S4b1 into L-S4b1a (landed) and L-S4b1b (T6, T5b), marks L-S4b1-T8 landed at
+-150,000 cells, adds L-S5c (S5-T5d), replaces the void L-S6c with L-S6c1 and L-S6c2, adds T15's row; §5 gives the two
+-`screens.py` files to S6 (PC-Q3) and `StaleMark.tsx` to S6 (PC-Q5); §11 records the owner's T8 rounds. Repo rules 0.
+-
+-- T20: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. D-7: agent=mx-architect (Fable) docs.
+-- CI: `checks.yml` run 46885343140 on `4addd67c1`: failure in `test:scripts` test 8: the spawned check-render called bare `chromium.launch()`, which needs Playwright's headless shell that CI does not install; test 9 passed vacuously. Fixed by T20b.
+-- Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it).
+diff --git a/src/deploy_workflow/coverage_vocabulary.py b/src/deploy_workflow/coverage_vocabulary.py
+new file mode 100644
+index 000000000..814775865
+--- /dev/null
++++ b/src/deploy_workflow/coverage_vocabulary.py
+@@ -0,0 +1,616 @@
++"""One vocabulary for Coverage: field ids, their aliases, units, row paths, supply and period ids.
++
++Standard library only. The saved-screen codec (`from_v1`/`to_v1`), the field resolver, the row
++reader and the two period-id grammars live here so that the screen store, the query engine and
++the export agree on one spelling of every field and period.
++
++`supply` says whether live rows carry the field: `live`; `gated:<Tn>`, `gated:W-02` or
++`gated:PR-3A` (named work that makes it live); or `not_supplied:<reason>` (it is never supplied).
++Each task flips only its own `gated:Tn` entries to `live`, in the commit that makes live rows
++carry the value.
++"""
++
++import re
++from collections.abc import Callable, Mapping
++from dataclasses import dataclass
++from typing import Any
++
++LEGACY = "legacy:"
++BOTH_MODES = ("issuers", "instruments")
++INSTRUMENTS = ("instruments",)
++NUMBER, INTEGER, STRING, DATE, FLAG = "number", "integer", "string", "date", "flag"
++LIVE = "live"
++
++
++class UnknownField(ValueError):
++    """A field id that names nothing in the vocabulary; the text is the value as sent."""
++
++
++class UnknownPeriod(ValueError):
++    """A period id in neither grammar of section 3.3; the text is the value as sent."""
++
++
++@dataclass(frozen=True)
++class FieldSpec:
++    id: str
++    kind: str
++    unit: str | None = None
++    display_places: int | None = None
++    source: str = ""
++    row_path: str = ""  # "" = on the row itself; else the mapping on the row that holds it
++    row_keys: tuple[str, ...] = ()  # the key live rows carry first, then the keys accepted on read
++    periodic: bool = False
++    aliases: tuple[str, ...] = ()
++    v1_filter: str | None = None
++    v1_column: str | None = (
++        None  # the stored column id, e.g. "fact:cp-1/coverage-data/net-leverage"
++    )
++    v1_same_measure: str | None = None
++    v1_basis: str | None = None  # the stored rating basis, e.g. "composite"
++    modes: tuple[str, ...] = BOTH_MODES
++    export: bool = True
++    tranche_bound: bool = False
++    supply: str = LIVE
++
++
++def _spec(field: str, kind: str, unit: str | None = None, **rest: Any) -> FieldSpec:
++    return FieldSpec(field, kind, unit, **rest)
++
++
++def _build() -> tuple[FieldSpec, ...]:
++    out: list[FieldSpec] = []
++    add = out.append
++
++    # Identity.
++    add(_spec("issuer.key", STRING, source="run", row_keys=("issuerKey", "key"), export=False))
++    for name in ("key", "identity"):
++        add(
++            _spec(
++                f"tranche.{name}",
++                STRING,
++                source="rv_book",
++                row_keys=(name,),
++                modes=INSTRUMENTS,
++                export=False,
++            )
++        )
++    # Run and issuer text.
++    add(_spec("issuer.name", STRING, source="run", row_keys=("name",)))
++    add(_spec("run.state", STRING, source="run", row_keys=("runState",), v1_filter="state"))
++    add(_spec("run.sector", STRING, source="run", row_keys=("runSector",), v1_filter="sector"))
++    add(_spec("run.pathway", STRING, source="run", row_keys=("pathway",), v1_filter="pathway"))
++    add(_spec("currency", STRING, source="run", row_keys=("currency",)))
++    for name, key in (
++        ("clearance.status", "clearanceStatus"),
++        ("posture.status", "postureStatus"),
++        ("qualitative.text", "qualitativeText"),
++    ):
++        add(_spec(name, STRING, source="run", row_keys=(key,)))
++    # Ratings, maturity, asset class (tranche-bound).
++    add(
++        _spec(
++            "rating.rank",
++            INTEGER,
++            "rank",
++            source="rv_book",
++            row_keys=("ratingRank",),
++            tranche_bound=True,
++        )
++    )
++    add(
++        _spec(
++            "rating.bucket",
++            STRING,
++            source="rv_book",
++            row_keys=("ratingBucket",),
++            v1_filter="rating",
++            v1_basis="composite",
++            tranche_bound=True,
++        )
++    )
++    for agency, key in (("moodys", "ratingMoodys"), ("sp", "ratingSp"), ("fitch", "ratingFitch")):
++        add(
++            _spec(
++                f"rating.{agency}",
++                STRING,
++                source="rv_book",
++                row_keys=(key,),
++                v1_basis=agency,
++                tranche_bound=True,
++                supply="gated:T4",
++            )
++        )
++    add(
++        _spec(
++            "maturity",
++            DATE,
++            source="rv_book",
++            row_keys=("maturity",),
++            tranche_bound=True,
++            supply="gated:T4",
++        )
++    )
++    add(
++        _spec(
++            "asset_class",
++            STRING,
++            source="rv_book",
++            row_keys=("assetClass",),
++            tranche_bound=True,
++            supply="gated:T4",
++        )
++    )
++    add(
++        _spec(
++            "trend.direction",
++            STRING,
++            source="signal",
++            row_keys=("trendDirection",),
++            supply="gated:PR-3A",
++        )
++    )
++    # CP-1 ratios.
++    for name in _CP1_PERCENT_RATIOS:
++        add(
++            _spec(
++                f"cp1.ratio.{name}",
++                NUMBER,
++                "%",
++                display_places=2,
++                source="cp1",
++                row_path="cp1.ratio",
++                row_keys=(name,),
++                periodic=True,
++            )
++        )
++    for short, stated, other, v1, same in (
++        (
++            "net_lev",
++            "net_debt_to_ebitda",
++            "net_leverage",
++            "net-leverage",
++            "leverage/net-debt-ebitda",
++        ),
++        (
++            "gross_lev",
++            "total_debt_to_ebitda",
++            "gross_leverage",
++            "gross-leverage",
++            "leverage/total-debt-ebitda",
++        ),
++        (
++            "int_cov",
++            "ebitda_to_cash_interest",
++            "interest_cover",
++            "interest-cover",
++            "interest-cover/ebitda-cash-interest",
++        ),
++    ):
++        add(
++            _spec(
++                f"cp1.ratio.{short}",
++                NUMBER,
++                "x",
++                display_places=2,
++                source="cp1 (stated only)",
++                row_path="cp1.ratio",
++                row_keys=(stated, short, other),
++                periodic=True,
++                aliases=(f"cp1.ratio.{stated}", f"cp1.ratio.{other}"),
++                v1_column=f"fact:cp-1/coverage-data/{v1}",
++                v1_same_measure=f"cp-1/{same}",
++            )
++        )
++    for factor in _CP2_FACTORS:
++        add(
++            _spec(
++                f"cp2.factor.{factor}",
++                INTEGER,
++                "level",
++                source="cp2",
++                row_path="factors",
++                row_keys=(factor,),
++            )
++        )
++    # Taxonomy.
++    for name, keys, filter_id in (
++        ("l1", ("l1",), "sectorL1"),
++        ("l2", ("l2",), "sectorL2"),
++        ("l3", ("l3",), None),
++        ("subGroup", ("sub_group", "subGroup"), None),
++        ("deskGroup", ("desk_group", "deskGroup"), None),
++    ):
++        add(
++            _spec(
++                f"taxonomy.{name}",
++                STRING,
++                source="taxonomy",
++                row_path="taxonomy",
++                row_keys=keys,
++                v1_filter=filter_id,
++            )
++        )
++    _add_rv(add)
++    for name in ("report", "forecast", "covenants", "market", "signal"):
++        add(
++            _spec(
++                f"completeness.{name}",
++                FLAG,
++                source="completeness",
++                row_path="completeness",
++                row_keys=(name,),
++            )
++        )
++    add(
++        _spec(
++            "completeness.signal_7d",
++            FLAG,
++            source="completeness",
++            row_path="completeness",
++            row_keys=("signal_7d",),
++            v1_filter="news7d",
++            supply="gated:T4",
++        )
++    )
++    # Gated and computed fields.
++    add(
++        _spec(
++            "rec.credit_score",
++            INTEGER,
++            source="recommendation",
++            row_keys=("creditScore",),
++            supply="gated:T11",
++        )
++    )
++    add(
++        _spec(
++            "rec.valuation_score",
++            INTEGER,
++            source="recommendation",
++            row_keys=("valuationScore",),
++            supply="gated:W-02",
++        )
++    )
++    add(
++        _spec(
++            "rec.final",
++            STRING,
++            source="recommendation",
++            row_keys=("finalRecommendation",),
++            supply="gated:W-02",
++        )
++    )
++    add(_spec("portfolio.weight", NUMBER, "%", source="portfolio", supply="gated:T7"))
++    add(
++        _spec(
++            "rv.bid_ask",
++            NUMBER,
++            "pts",
++            display_places=2,
++            source="computed",
++            tranche_bound=True,
++            supply="gated:T9",
++        )
++    )
++    for measure in _BENCH_MEASURES:
++        add(
++            _spec(
++                f"bench.{measure}",
++                NUMBER,
++                "bps",
++                display_places=1,
++                source="computed",
++                tranche_bound=True,
++                supply="gated:T9",
++            )
++        )
++    for measure in ("mid_3y_dm", "oas", "z_spread", "mid_ytm", "bid"):
++        add(
++            _spec(
++                f"hist.as_of_{measure}",
++                NUMBER,
++                _RV_UNITS[measure],
++                display_places=1 if _RV_UNITS[measure] == "bps" else 2,
++                source="computed",
++                tranche_bound=True,
++                supply="gated:T10",
++            )
++        )
++    add(
++        _spec(
++            f"{LEGACY}spread",
++            STRING,
++            source="v1",
++            aliases=(f"{LEGACY}mkt:spread",),
++            supply=(
++                "not_supplied:the RV book states OAS and Z-Spread separately and v1 spread "
++                "never carried a value"
++            ),
++        )
++    )
++    return tuple(out)
++
++
++_CP1_PERCENT_RATIOS = (
++    "gross_margin",
++    "ebit_margin",
++    "ebitda_margin",
++    "net_margin",
++    "sga_pct",
++    "rd_pct",
++    "capex_pct",
++    "fcf_margin",
++    "fcf_conversion",
++    "debt_to_cap",
++)
++_CP2_FACTORS = (
++    "Scale",
++    "Market position",
++    "Regulatory exposure",
++    "Technology",
++    "Barriers to entry",
++    "Leverage",
++    "Free cash flow",
++    "Liquidity",
++    "Rating trend",
++    "Geographic diversification",
++    "Product diversification",
++    "Market share",
++    "Customer concentration",
++    "Market access",
++    "Maturity profile",
++    "Interest cover",
++    "Financial policy",
++)
++_BENCH_MEASURES = ("mid_3y_dm", "oas", "z_spread", "mid_ytm", "ytw")
++_RV_UNITS = {
++    "bid": "pts",
++    "ask": "pts",
++    "mid_3y_dm": "bps",
++    "oas": "bps",
++    "z_spread": "bps",
++    "mid_ytm": "%",
++    "ytw": "%",
++}
++_SPANS = ("1D", "1W", "1M", "3M", "6M", "1YR", "YTD")
++# The text headers of `rv_book._ROW_COLUMNS` (a number or a field of its own is listed elsewhere).
++_RV_TEXT_HEADERS = (
++    "Company",
++    "Borrower Name",
++    "Core Business Description",
++    "Sub-Sector",
++    "Sub-Group",
++    "Public/Private",
++    "Loan Type",
++    "Ranking",
++    "Rating",
++    "Maturity",
++    "BICS_LEVEL_1_SECTOR_NAME",
++    "BICS_LEVEL_2_INDUSTRY_GROUP_NAME",
++    "Currency",
++    "Composite Rating",
++    "Group",
++    "Industry",
++    "Sector",
++    "Desk Group",
++    "Asset Class",
++    "Next Call Date",
++)
++
++
++def _add_rv(add: Callable[[FieldSpec], None]) -> None:
++    def rv(
++        name: str, kind: str, unit: str | None = None, keys: tuple[str, ...] = (), **rest: Any
++    ) -> None:
++        add(
++            _spec(
++                f"rv.{name}",
++                kind,
++                unit,
++                source="rv_book",
++                row_path="rv",
++                row_keys=keys or (name,),
++                tranche_bound=True,
++                **rest,
++            )
++        )
++
++    rv("bid", NUMBER, "pts")
++    rv("ask", NUMBER, "pts")
++    rv("Mid", NUMBER, "pts")
++    rv("mid_3y_dm", NUMBER, "bps", display_places=1, v1_column="mkt:dm")
++    rv("oas", NUMBER, "bps", display_places=1)
++    rv(
++        "z_spread",
++        NUMBER,
++        "bps",
++        ("z_spread", "zSpread"),
++        display_places=1,
++        aliases=("rv.zSpread",),
++    )
++    rv("mid_ytm", NUMBER, "%", v1_column="mkt:yield")
++    rv("ytw", NUMBER, "%")
++    for span in _SPANS:
++        rv(f"Δ{span}", NUMBER, "pts")
++    rv("Size", NUMBER, "money", ("Size", "size"), aliases=("rv.size",))
++    rv("Margin", NUMBER)
++    rv("Coupon", NUMBER)
++    rv("quoteDate", DATE, None, ("quoteDate", "quote_date"), aliases=("rv.quote_date",))
++    for header in _RV_TEXT_HEADERS:
++        kind = DATE if header in ("Maturity", "Next Call Date") else STRING
++        rv(header, kind, aliases=(f"rv.{header.lower()}",))
++    for header in ("Bloomberg", "FIGI"):
++        rv(
++            header,
++            STRING,
++            None,
++            (header, header.lower()),
++            aliases=(f"rv.{header.lower()}",),
++            modes=INSTRUMENTS,
++        )
++    rv("tenor_bucket", STRING, v1_filter="tenor", supply="gated:T4")
++    rv("seniority_group", STRING, supply="gated:T4")
++
++
++def _indexes(
++    specs: tuple[FieldSpec, ...],
++) -> tuple[dict[str, FieldSpec], dict[str, FieldSpec]]:
++    """Id and alias -> spec, and registered legacy id -> spec; a duplicate in either raises."""
++    index: dict[str, FieldSpec] = {}
++    legacy: dict[str, FieldSpec] = {}
++    for spec in specs:
++        for name in (spec.id, *spec.aliases):
++            if name in index:
++                raise RuntimeError(f"coverage_vocabulary: duplicate id {name!r}")
++            index[name] = spec
++        # v1 field ids and the older chart ids that carry the same measure: many-to-one.
++        column = spec.v1_column.partition(":")[2] if spec.v1_column else None
++        same = spec.v1_same_measure
++        # The column form of an older chart id is `fact:<id>`; a codec id's column form is the
++        # codec's, so only the same-measure ids gain one here.
++        for old in (column, same, f"fact:{same}" if same else None):
++            if old is None:
++                continue
++            if old in legacy:
++                raise RuntimeError(f"coverage_vocabulary: duplicate legacy id {old!r}")
++            legacy[old] = spec
++    return index, legacy
++
++
++_FIELDS = _build()
++_INDEX, _LEGACY_INDEX = _indexes(_FIELDS)
++# The stored-screen codec: exactly the five ids of the screen store, plain and column forms.
++_TO_V2 = {s.v1_column.partition(":")[2]: s.id for s in _FIELDS if s.v1_column}
++_TO_V2_COLUMN = {s.v1_column: s.id for s in _FIELDS if s.v1_column}
++_TO_V1 = {v2: v1 for v1, v2 in _TO_V2.items()}
++_TO_V1_COLUMN = {v2: v1 for v1, v2 in _TO_V2_COLUMN.items()}
++_RATIO_PREFIX = "cp1.ratio."
++
++
++def fields() -> tuple[FieldSpec, ...]:
++    return _FIELDS
++
++
++def resolve(field: str) -> FieldSpec:
++    """The spec for a canonical id, an alias or `legacy:<registered v1 id>`."""
++    if not isinstance(field, str):
++        raise UnknownField(str(field))
++    spec = _INDEX.get(field)
++    if spec is None and field.startswith(LEGACY):
++        spec = _LEGACY_INDEX.get(field.removeprefix(LEGACY))
++    if spec is None:
++        raise UnknownField(field)
++    return spec
++
++
++def resolve_metric(name: str) -> FieldSpec:
++    """As `resolve`, with a bare name read as `cp1.ratio.<name>`; only a CP-1 ratio is accepted."""
++    if not isinstance(name, str):
++        raise UnknownField(str(name))
++    spec: FieldSpec | None
++    try:
++        spec = resolve(name)
++    except UnknownField:
++        spec = None if "." in name else _INDEX.get(_RATIO_PREFIX + name)
++    if spec is None or not spec.id.startswith(_RATIO_PREFIX):
++        raise UnknownField(name)
++    return spec
++
++
++def from_v1(field: str, *, column: bool = False) -> str:
++    """A stored v1 field (or column) id as its v2 id; anything else is escaped with `legacy:`."""
++    return (_TO_V2_COLUMN if column else _TO_V2).get(field, LEGACY + field)
++
++
++def to_v1(field: str, *, column: bool = False) -> str:
++    """The exact inverse of `from_v1`.
++
++    A `legacy:` id is returned as written, unchecked: a caller that must refuse bad text
++    validates it itself (as `screens_v2._legacy_field` does).
++    """
++    if field.startswith(LEGACY):
++        return field.removeprefix(LEGACY)
++    return (_TO_V1_COLUMN if column else _TO_V1).get(field, field)
++
++
++# --- period ids (section 3.3) ---------------------------------------------------------------
++
++# Stored id kind -> engine key kind. `YTD`, `PYTD` and `PF` are in neither grammar.
++_KINDS = {"FY": "FY", "LTM": "LTM", "Q": "FQ", "H": "H", "9M": "9M"}
++_ENGINE_KINDS = {engine: stored for stored, engine in _KINDS.items()}
++_STORED = re.compile(r"(FY|LTM|Q|H|9M)/([0-9]{4})-Q([1-4])", re.ASCII)
++_ENGINE = re.compile(r"(FY|LTM|FQ|H|9M):([0-9]{4})-Q([1-4])", re.ASCII)
++
++
++def _parts(text: str) -> tuple[str, str, str]:
++    if not isinstance(text, str):
++        raise UnknownPeriod(str(text))
++    for pattern, kinds in ((_STORED, None), (_ENGINE, _ENGINE_KINDS)):
++        if (found := pattern.fullmatch(text)) is not None:
++            kind, year, quarter = found.groups()
++            return (kinds[kind] if kinds else kind), year, quarter
++    raise UnknownPeriod(text)
++
++
++def period_key(text: str) -> str:
++    """An id of either grammar as the engine key (`FY:2024-Q4`, `FQ:2024-Q3`)."""
++    kind, year, quarter = _parts(text)
++    return f"{_KINDS[kind]}:{year}-Q{quarter}"
++
++
++def group_id(text: str) -> str:
++    """An id of either grammar as the stored id (`FY/2024-Q4`, `Q/2024-Q3`)."""
++    kind, year, quarter = _parts(text)
++    return f"{kind}/{year}-Q{quarter}"
++
++
++# --- rows ---------------------------------------------------------------------------------------
++
++
++def _first(data: object, keys: tuple[str, ...]) -> object:
++    """The value under the first of `keys` the mapping carries (present, even if None)."""
++    if not isinstance(data, Mapping):
++        return None
++    return next((data[key] for key in keys if key in data), None)
++
++
++def _ratio_data(row: Mapping[str, Any], period: object) -> object:
++    ratios = row.get("ratios") or {}
++    if period in ratios:
++        return ratios[period]
++    cp1 = row.get("cp1")
++    if not isinstance(cp1, Mapping):
++        return None
++    if period in (None, ""):
++        return cp1.get("ratio")
++    periods = cp1.get("ratios")
++    return periods.get(period) if isinstance(periods, Mapping) else None
++
++
++def row_record(row: Mapping[str, Any], spec: FieldSpec, period: object) -> object | None:
++    """The value (or record) a row carries for `spec`, on the paths the query engine reads.
++
++    A periodic field reads `ratios[period]`, else `cp1.ratio` (latest) or `cp1.ratios[period]`. A
++    field with a row path reads that mapping under `spec.row_keys` in order; a row's own dotted
++    key (`rv.quote_date`) wins for the latest period. Fields computed per query or per tranche
++    (`bench.*`, `hist.*`, `portfolio.weight`, `rv.bid_ask`) are not on rows: None.
++
++    The engine's older fallback to `row[group][key]` for a field without a registered row path is
++    retired on purpose: an id that is not in the vocabulary raises `UnknownField` before any row is
++    read.
++    """
++    if not spec.row_keys:
++        return None
++    if spec.periodic:
++        nested = _first(_ratio_data(row, period), spec.row_keys)
++        if period not in (None, ""):
++            return nested
++    elif not spec.row_path:
++        return _first(row, spec.row_keys)
++    else:
++        nested = _first(row.get(spec.row_path), spec.row_keys)
++    for name in (spec.id, *spec.aliases):
++        if name in row:
++            own: object = row[name]
++            return own
++    return nested
+diff --git a/tests/test_coverage_vocabulary.py b/tests/test_coverage_vocabulary.py
+new file mode 100644
+index 000000000..92ea047b5
+--- /dev/null
++++ b/tests/test_coverage_vocabulary.py
+@@ -0,0 +1,539 @@
++"""Implementer tests for `deploy_workflow.coverage_vocabulary` (T1).
++
++The answer key is `tests/test_coverage_vocabulary_answer_key.py`. These tests hold the registry to
++its sources (the drift tests), the alias rows, the codec and the full supply table. Each task Tn
++that makes live rows carry a value flips its own `gated:Tn` entries here.
++"""
++
++from __future__ import annotations
++
++import dataclasses
++import re
++from collections.abc import Mapping
++from datetime import date
++
++import pytest
++
++from deploy_vii.inputs import portfolio_export as workbook
++from deploy_workflow import coverage_vocabulary as cv
++from deploy_workflow import cp2_scorecard, rv_book
++from deploy_workflow.accounts import screens_v2
++from deploy_workflow.accounts.screens import ScreenError
++from deploy_workflow.coverage_vocabulary import (
++    FieldSpec,
++    UnknownField,
++    UnknownPeriod,
++    fields,
++    from_v1,
++    group_id,
++    period_key,
++    resolve,
++    resolve_metric,
++    row_record,
++    to_v1,
++)
++from deploy_workflow.sector_taxonomy import TaxonomyClassification
++from react_frontend import screens as v1_screens
++from react_frontend.coverage_engine import query_engine, statements
++from react_frontend.coverage_typed import OLDER_CHART_TO_TYPED
++
++# --- alias rows of section 3.1 --------------------------------------------------
++
++ALIASES = [
++    ("cp1.ratio.net_debt_to_ebitda", "cp1.ratio.net_lev"),
++    ("cp1.ratio.net_leverage", "cp1.ratio.net_lev"),
++    ("cp1.ratio.total_debt_to_ebitda", "cp1.ratio.gross_lev"),
++    ("cp1.ratio.gross_leverage", "cp1.ratio.gross_lev"),
++    ("cp1.ratio.ebitda_to_cash_interest", "cp1.ratio.int_cov"),
++    ("cp1.ratio.interest_cover", "cp1.ratio.int_cov"),
++    ("rv.zSpread", "rv.z_spread"),
++    ("rv.size", "rv.Size"),
++    ("rv.quote_date", "rv.quoteDate"),
++    ("rv.bloomberg", "rv.Bloomberg"),
++    ("rv.figi", "rv.FIGI"),
++    ("rv.company", "rv.Company"),
++    ("rv.sub-sector", "rv.Sub-Sector"),
++    ("legacy:dm", "rv.mid_3y_dm"),
++    ("legacy:yield", "rv.mid_ytm"),
++    ("legacy:cp-1/coverage-data/net-leverage", "cp1.ratio.net_lev"),
++    ("legacy:cp-1/leverage/net-debt-ebitda", "cp1.ratio.net_lev"),
++    ("legacy:cp-1/coverage-data/gross-leverage", "cp1.ratio.gross_lev"),
++    ("legacy:cp-1/leverage/total-debt-ebitda", "cp1.ratio.gross_lev"),
++    ("legacy:cp-1/coverage-data/interest-cover", "cp1.ratio.int_cov"),
++    ("legacy:cp-1/interest-cover/ebitda-cash-interest", "cp1.ratio.int_cov"),
++]
++
++
++@pytest.mark.parametrize(("given", "canonical"), ALIASES)
++def test_alias_rows_resolve(given: str, canonical: str) -> None:
++    assert resolve(given).id == canonical
++
++
++def test_oas_and_z_spread_never_alias_each_other() -> None:
++    assert resolve("rv.oas").id == "rv.oas"
++    assert resolve("rv.z_spread").id == "rv.z_spread"
++    assert all("rv.oas" not in s.aliases for s in fields() if s.id == "rv.z_spread")
++    assert all("rv.z_spread" not in s.aliases for s in fields() if s.id == "rv.oas")
++
++
++def test_every_canonical_id_resolves_to_itself() -> None:
++    assert all(resolve(s.id) is s for s in fields())
++
++
++def test_ids_and_aliases_are_unique() -> None:
++    seen = [s.id for s in fields()] + [a for s in fields() for a in s.aliases]
++    assert len(seen) == len(set(seen))
++
++
++@pytest.mark.parametrize(
++    "text",
++    [
++        "cp1.ratio.nope",
++        "legacy:cp-1/coverage-data/revenue",
++        "",
++        "rv.",
++        "taxonomy.l9",
++        " issuer.key",
++        "cp2.factor.Nope",
++    ],
++)
++def test_unknown_field_carries_the_text(text: str) -> None:
++    with pytest.raises(UnknownField) as caught:
++        resolve(text)
++    assert isinstance(caught.value, ValueError)
++    assert str(caught.value) == text
++
++
++def test_resolve_metric_error_carries_the_text_as_sent() -> None:
++    with pytest.raises(UnknownField) as caught:
++        resolve_metric("gm")
++    assert str(caught.value) == "gm"
++    with pytest.raises(UnknownField) as caught:
++        resolve_metric("rv.oas")
++    assert str(caught.value) == "rv.oas"
++
++
++def test_resolve_metric_accepts_the_prefixed_form() -> None:
++    assert resolve_metric("cp1.ratio.gross_margin").id == "cp1.ratio.gross_margin"
++
++
++# --- codec ------------------------------------------------------------------------
++
++FIVE = ("cp-1/coverage-data/net-leverage", "cp-1/coverage-data/gross-leverage",
++        "cp-1/coverage-data/interest-cover", "dm", "yield")  # fmt: skip
++UNKNOWN = ("spread", "cp-1/coverage-data/revenue", "legacy:x")
++
++
++@pytest.mark.parametrize("column", [False, True])
++@pytest.mark.parametrize("v1", [*FIVE, *UNKNOWN])
++def test_codec_round_trip_from_v1(v1: str, column: bool) -> None:
++    assert to_v1(from_v1(v1, column=column), column=column) == v1
++
++
++@pytest.mark.parametrize("column", [False, True])
++def test_codec_round_trip_to_v1(column: bool) -> None:
++    table = screens_v2._COLUMNS if column else screens_v2._FIELDS
++    for v2 in (*table.values(), "legacy:spread"):
++        assert from_v1(to_v1(v2, column=column), column=column) == v2
++
++
++def test_codec_equals_screens_v2_tables() -> None:
++    for v1, v2 in screens_v2._FIELDS.items():
++        assert from_v1(v1) == v2
++    for v1, v2 in screens_v2._COLUMNS.items():
++        assert from_v1(v1, column=True) == v2
++    for v1 in (*UNKNOWN, "dm:x", "mkt:spread", "fact:dm"):
++        assert from_v1(v1) == screens_v2._field(v1)
++        assert from_v1(v1, column=True) == screens_v2._field(v1, column=True)
++
++
++def test_codec_is_exactly_the_five_ids() -> None:
++    mapped = {s.id for s in fields() if s.v1_column}
++    assert mapped == set(screens_v2._FIELDS.values())
++
++
++def test_codec_never_raises() -> None:
++    for text in ("", "   ", "legacy:", "Δ", "x" * 500):
++        assert to_v1(from_v1(text)) == text
++
++
++# --- drift against sources ----------------------------------------------------------
++
++RENAMES = {
++    "total_debt_to_ebitda": "gross_lev",
++    "net_debt_to_ebitda": "net_lev",
++    "ebitda_to_cash_interest": "int_cov",
++}
++
++
++def test_cp1_ratio_set_equals_statements() -> None:
++    expected = {RENAMES.get(metric, metric) for metric in statements._RATIOS}
++    assert {s.id.removeprefix("cp1.ratio.") for s in fields() if s.periodic} == expected
++
++
++def test_cp1_ratio_row_keys_start_with_the_statements_key() -> None:
++    for metric in statements._RATIOS:
++        spec = resolve(f"cp1.ratio.{RENAMES.get(metric, metric)}")
++        assert spec.row_keys[0] == metric
++        assert spec.unit == statements._RATIOS[metric][2]
++
++
++def test_cp1_stated_only_ratios_match_statements() -> None:
++    stated = {m for m in statements._RATIOS if m in statements._STATED_ONLY}
++    assert {RENAMES[m] for m in stated} == {
++        s.id.removeprefix("cp1.ratio.") for s in fields() if "stated only" in s.source
++    }
++
++
++def test_cp2_factors_equal_scorecard() -> None:
++    names = {s.id.removeprefix("cp2.factor.") for s in fields() if s.id.startswith("cp2.factor.")}
++    assert names == set(cp2_scorecard.FACTORS)
++    assert len(names) == len(cp2_scorecard.FACTORS)
++
++
++def _rv_key(header: str) -> str:
++    if header in rv_book.PRICING_HEADERS:
++        return header.lower().replace(" ", "_").replace("-", "_")
++    return {"Quote Date": "quoteDate"}.get(header, header)
++
++
++def test_rv_covers_row_columns_with_numbers_equal_to_numeric() -> None:
++    rv = {s.row_keys[0]: s for s in fields() if s.row_path == "rv"}
++    for header in rv_book._ROW_COLUMNS:
++        assert _rv_key(header) in rv, header
++    numeric = {_rv_key(h) for h in rv_book._ROW_COLUMNS if h in rv_book._NUMERIC}
++    assert {key for key, s in rv.items() if s.kind == "number"} == numeric
++
++
++def test_query_engine_aliases_are_row_keys_of_one_spec() -> None:
++    for key, alias in query_engine._ALIASES.items():
++        assert any(key in s.row_keys and alias in s.row_keys for s in fields()), (key, alias)
++
++
++def test_query_engine_rv_pricing_keys_match() -> None:
++    for header, key in query_engine._RV_PRICING.items():
++        assert resolve(f"rv.{key}").row_keys[0] == key, header
++
++
++def test_screens_v2_lists_equal_v1_filters() -> None:
++    expected = {**screens_v2._LISTS, "completeness.signal_7d": "news7d"}
++    assert {s.id: s.v1_filter for s in fields() if s.v1_filter} == expected
++
++
++def test_screens_v2_rating_basis_equals_v1_basis() -> None:
++    assert {s.id: s.v1_basis for s in fields() if s.v1_basis} == screens_v2._RATINGS
++
++
++def test_legacy_ids_are_registered_in_react_frontend() -> None:
++    same = {s.v1_same_measure for s in fields() if s.v1_same_measure}
++    assert same <= set(OLDER_CHART_TO_TYPED)
++    assert same <= v1_screens.ENDPOINT_RULE_FIELDS
++    plain = {s.v1_column.partition(":")[2] for s in fields() if s.v1_column}
++    assert {p for p in plain if p.startswith("cp-1/")} <= v1_screens.ENDPOINT_RULE_FIELDS
++    assert {"dm", "yield"} <= set(v1_screens.MARKET_MEASURES)
++    assert "spread" in v1_screens.MARKET_MEASURES
++
++
++def test_tranche_fields_are_every_rv_field_and_the_bound_columns() -> None:
++    bound = {s.id for s in fields() if s.tranche_bound}
++    assert {s.id for s in fields() if s.id.startswith("rv.")} <= bound
++    assert {"rating.rank", "rating.bucket", "rating.moodys", "rating.sp", "rating.fitch",
++            "maturity", "asset_class"} <= bound  # fmt: skip
++
++
++# --- row reading ---------------------------------------------------------------------
++
++
++def test_row_record_reads_the_first_key_present() -> None:
++    row = {"rv": {"zSpread": 5}}
++    assert row_record(row, resolve("rv.z_spread"), None) == 5
++    assert row_record({"rv": {"z_spread": 6, "zSpread": 5}}, resolve("rv.z_spread"), None) == 6
++
++
++def test_row_record_missing_is_none() -> None:
++    assert row_record({}, resolve("rv.bid"), None) is None
++    assert row_record({"rv": "text"}, resolve("rv.bid"), None) is None
++    assert row_record({}, resolve("issuer.name"), None) is None
++
++
++def test_row_record_size_reads_lower_case_key() -> None:
++    assert row_record({"rv": {"size": "7"}}, resolve("rv.Size"), None) == "7"
++
++
++def test_row_record_dotted_row_key_wins_like_query_engine() -> None:
++    row = {"rv.quote_date": "2026-11-01", "rv": {"quoteDate": "2020-01-01"}}
++    assert row_record(row, resolve("rv.quoteDate"), None) == "2026-11-01"
++
++
++def test_row_record_ratio_latest_and_periodic_paths() -> None:
++    spec = resolve("cp1.ratio.gross_margin")
++    latest = {"cp1": {"ratio": {"gross_margin": 1}, "ratios": {"FY:2024-Q4": {"gross_margin": 2}}}}
++    assert row_record(latest, spec, None) == 1
++    assert row_record(latest, spec, "") == 1
++    assert row_record(latest, spec, "FY:2024-Q4") == 2
++    assert row_record(latest, spec, "FY:2023-Q4") is None
++    assert row_record({"ratios": {"FY:2024-Q4": {"gross_margin": 3}}}, spec, "FY:2024-Q4") == 3
++    assert row_record({}, spec, None) is None
++    assert row_record({}, spec, "FY:2024-Q4") is None
++
++
++def test_row_record_factor_and_taxonomy_and_flags() -> None:
++    row = {"factors": {"Market position": 2}, "taxonomy": {"sub_group": "x"},
++           "completeness": {"report": True}}  # fmt: skip
++    assert row_record(row, resolve("cp2.factor.Market position"), None) == 2
++    assert row_record(row, resolve("taxonomy.subGroup"), None) == "x"
++    assert row_record(row, resolve("completeness.report"), None) is True
++
++
++def test_row_record_computed_fields_are_not_on_rows() -> None:
++    assert row_record({"x": 1}, resolve("bench.oas"), None) is None
++
++
++# --- period grammars ---------------------------------------------------------------
++
++
++def test_period_round_trip_over_every_kind() -> None:
++    for stored, key in (("FY", "FY"), ("LTM", "LTM"), ("Q", "FQ"), ("H", "H"), ("9M", "9M")):
++        assert period_key(f"{stored}/2025-Q2") == f"{key}:2025-Q2"
++        assert group_id(f"{key}:2025-Q2") == f"{stored}/2025-Q2"
++        assert group_id(f"{stored}/2025-Q2") == f"{stored}/2025-Q2"
++        assert period_key(f"{key}:2025-Q2") == f"{key}:2025-Q2"
++
++
++@pytest.mark.parametrize(
++    "text", ["FY/2024-Q4\n", "FY/２０２４-Q4", "Q1", "FY:2024-Q4 ", "fy/2024-Q4"]
++)
++def test_periods_refuse_near_misses(text: str) -> None:
++    for fn in (period_key, group_id):
++        with pytest.raises(UnknownPeriod) as caught:
++            fn(text)
++        assert str(caught.value) == text
++
++
++# --- units, display places, modes ------------------------------------------------------
++
++
++def test_units_and_places() -> None:
++    assert resolve("rv.oas").unit == "bps" and resolve("rv.oas").display_places == 1
++    assert resolve("cp1.ratio.gross_margin").unit == "%"
++    assert resolve("cp1.ratio.gross_margin").display_places == 2
++    assert resolve("rv.Size").unit == "money"
++    assert resolve("rv.Margin").unit is None and resolve("rv.Coupon").unit is None
++    assert resolve("cp2.factor.Scale").unit == "level"
++    assert resolve("rating.rank").unit == "rank"
++    for span in ("1D", "1W", "1M", "3M", "6M", "1YR", "YTD"):
++        assert resolve(f"rv.Δ{span}").unit == "pts"
++        assert resolve(f"rv.Δ{span}").kind == "number"
++
++
++def test_kinds() -> None:
++    assert resolve("rating.rank").kind == "integer"
++    assert resolve("rv.quoteDate").kind == "date"
++    assert resolve("maturity").kind == "date"
++    assert resolve("completeness.report").kind == "flag"
++    assert resolve("rec.credit_score").kind == "integer"
++    assert all(s.kind in ("number", "integer", "string", "date", "flag") for s in fields())
++    assert all(s.unit in (None, "%", "x", "bps", "pts", "money", "level", "rank") for s in fields())
++
++
++def test_modes_and_export() -> None:
++    instruments = {s.id for s in fields() if tuple(s.modes) == ("instruments",)}
++    assert instruments == {"tranche.key", "tranche.identity", "rv.Bloomberg", "rv.FIGI"}
++    assert {s.id for s in fields() if not s.export} == {
++        "issuer.key",
++        "tranche.key",
++        "tranche.identity",
++    }
++    assert all(tuple(s.modes) in (("issuers", "instruments"), ("instruments",)) for s in fields())
++
++
++def test_fields_is_a_tuple_of_specs() -> None:
++    assert isinstance(fields(), tuple) and all(isinstance(s, FieldSpec) for s in fields())
++    assert cv.fields() is cv.fields()
++
++
++# --- the full supply table ---------------------------------------------------------------
++
++GATED = {
++    "rating.moodys": "gated:T4",
++    "rating.sp": "gated:T4",
++    "rating.fitch": "gated:T4",
++    "maturity": "gated:T4",
++    "asset_class": "gated:T4",
++    "rv.tenor_bucket": "gated:T4",
++    "rv.seniority_group": "gated:T4",
++    "completeness.signal_7d": "gated:T4",
++    "rec.credit_score": "gated:T11",
++    "rec.valuation_score": "gated:W-02",
++    "rec.final": "gated:W-02",
++    "trend.direction": "gated:PR-3A",
++    "portfolio.weight": "gated:T7",
++    "rv.bid_ask": "gated:T9",
++    **{f"bench.{m}": "gated:T9" for m in ("mid_3y_dm", "oas", "z_spread", "mid_ytm", "ytw")},
++    **{f"hist.as_of_{m}": "gated:T10" for m in ("mid_3y_dm", "oas", "z_spread", "mid_ytm", "bid")},
++}
++
++
++def test_every_non_live_entry_is_in_the_table() -> None:
++    flagged = {s.id: s.supply for s in fields() if s.supply != "live"}
++    expected = {**GATED, "legacy:spread": flagged["legacy:spread"]}
++    assert flagged == expected
++    assert flagged["legacy:spread"].startswith("not_supplied:")
++
++
++def test_gated_entries_carry_their_flag() -> None:
++    for field, flag in GATED.items():
++        assert resolve(field).supply == flag, field
++
++
++def test_live_entries() -> None:
++    live = {
++        "issuer.key", "tranche.key", "tranche.identity", "issuer.name", "run.state", "run.sector",
++        "run.pathway", "currency", "clearance.status", "posture.status", "qualitative.text",
++        "rating.rank", "rating.bucket", "cp1.ratio.net_lev", "cp1.ratio.gross_margin",
++        "cp2.factor.Scale", "taxonomy.l1", "taxonomy.deskGroup", "rv.bid", "rv.ask", "rv.Mid",
++        "rv.mid_3y_dm", "rv.oas", "rv.z_spread", "rv.mid_ytm", "rv.ytw", "rv.Δ3M", "rv.Size",
++        "rv.Margin", "rv.Coupon", "rv.quoteDate", "rv.Company", "rv.Bloomberg", "rv.FIGI",
++        "completeness.report", "completeness.forecast", "completeness.covenants",
++        "completeness.market", "completeness.signal",
++    }  # fmt: skip
++    for field in live:
++        assert resolve(field).supply == "live", field
++
++
++def test_supply_flags_are_well_formed() -> None:
++    shape = re.compile(r"live|gated:(T\d+|W-02|PR-3A)|not_supplied:.+")
++    assert all(shape.fullmatch(s.supply) for s in fields())
++
++
++def test_tranche_bound_flags() -> None:
++    assert all(s.tranche_bound for s in fields() if s.id.startswith("rv."))
++    assert not any(s.tranche_bound for s in fields() if s.id.startswith(("cp1.", "cp2.", "run.")))
++
++
++def test_mapping_types_are_not_leaked() -> None:
++    assert isinstance(resolve("rv.bid").row_keys, tuple)
++    assert not isinstance(resolve("rv.bid").row_keys, Mapping)
++
++
++# --- fix round 1 -------------------------------------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    ("given", "canonical"),
++    [
++        ("legacy:cp-1/leverage/net-debt-ebitda", "cp1.ratio.net_lev"),
++        ("legacy:cp-1/coverage-data/net-leverage", "cp1.ratio.net_lev"),
++        ("cp1.ratio.net_leverage", "cp1.ratio.net_lev"),
++        ("net_debt_to_ebitda", "cp1.ratio.net_lev"),
++    ],
++)
++def test_resolve_metric_is_as_resolve(given: str, canonical: str) -> None:
++    assert resolve_metric(given).id == canonical
++
++
++@pytest.mark.parametrize("name", ["gm", "issuer.name", "legacy:dm", "legacy:spread", "nope.x"])
++def test_resolve_metric_still_refuses_non_ratios(name: str) -> None:
++    with pytest.raises(UnknownField) as caught:
++        resolve_metric(name)
++    assert str(caught.value) == name
++
++
++@pytest.mark.parametrize("measure", ["mid_3y_dm", "oas", "z_spread", "mid_ytm", "ytw"])
++def test_bench_is_bps_one_place_and_tranche_bound(measure: str) -> None:
++    spec = resolve(f"bench.{measure}")
++    assert (spec.unit, spec.display_places, spec.tranche_bound) == ("bps", 1, True)
++
++
++def test_computed_places_follow_ruling_1_7() -> None:
++    assert resolve("rv.bid_ask").display_places == 2
++    places = {
++        "mid_3y_dm": 1,
++        "oas": 1,
++        "z_spread": 1,
++        "mid_ytm": 2,
++        "bid": 2,
++    }
++    for measure, expected in places.items():
++        assert resolve(f"hist.as_of_{measure}").display_places == expected, measure
++
++
++def test_legacy_column_forms_are_registered_not_cross_family() -> None:
++    assert resolve("legacy:fact:cp-1/leverage/net-debt-ebitda").id == "cp1.ratio.net_lev"
++    assert resolve("legacy:mkt:spread").id == "legacy:spread"
++    for bad in ("legacy:fact:dm", "legacy:mkt:cp-1/leverage/net-debt-ebitda", "legacy:fact:spread"):
++        with pytest.raises(UnknownField):
++            resolve(bad)
++
++
++def test_codec_tables_are_still_the_five_ids() -> None:
++    assert from_v1("fact:cp-1/leverage/net-debt-ebitda", column=True) == (
++        "legacy:fact:cp-1/leverage/net-debt-ebitda"
++    )
++    assert from_v1("mkt:spread", column=True) == "legacy:mkt:spread"
++
++
++@pytest.mark.parametrize("bad", [None, 7, ("a",)])
++def test_resolve_refuses_non_text(bad: object) -> None:
++    for fn in (resolve, resolve_metric):
++        with pytest.raises(UnknownField) as caught:
++            fn(bad)  # type: ignore[arg-type]
++        assert str(caught.value) == str(bad)
++
++
++def test_taxonomy_first_row_keys_are_classification_fields() -> None:
++    names = {f.name for f in dataclasses.fields(TaxonomyClassification)}
++    for spec in fields():
++        if spec.row_path == "taxonomy":
++            assert spec.row_keys[0] in names, spec.id
++    assert resolve("taxonomy.subGroup").row_keys == ("sub_group", "subGroup")
++    assert resolve("taxonomy.deskGroup").row_keys == ("desk_group", "deskGroup")
++
++
++def test_date_kinds_equal_rv_book_dates() -> None:
++    cell = workbook.Cell("2024-01-31")
++    read = {h for h in rv_book._ROW_COLUMNS if isinstance(rv_book._value(h, cell).value, date)}
++    assert {_rv_key(h) for h in read} == {
++        s.row_keys[0] for s in fields() if s.row_path == "rv" and s.kind == "date"
++    }
++    assert read == {"Maturity", "Next Call Date", "Quote Date"}
++
++
++def test_index_build_leaks_no_loop_variables() -> None:
++    assert not [name for name in vars(cv) if name.startswith("_spec_") or name == "_legacy"]
++
++
++def test_duplicate_legacy_id_raises() -> None:
++    twin = FieldSpec("x.a", "string", v1_same_measure="cp-1/leverage/net-debt-ebitda")
++    with pytest.raises(RuntimeError):
++        cv._indexes((*fields(), twin))
++
++
++@pytest.mark.parametrize("bad", [None, 7, b"FY/2024-Q4", ("FY", 1)])
++def test_period_functions_refuse_non_text(bad: object) -> None:
++    for fn in (period_key, group_id):
++        with pytest.raises(UnknownPeriod) as caught:
++            fn(bad)  # type: ignore[arg-type]
++        assert str(caught.value) == str(bad)
++
++
++@pytest.mark.parametrize("v1", ["spread", "cp-1/coverage-data/revenue", "x" * 40, "a b"])
++def test_to_v1_legacy_matches_screens_v2(v1: str) -> None:
++    assert to_v1(from_v1(v1)) == screens_v2._legacy_field(from_v1(v1)) == v1
++
++
++def test_to_v1_leaves_text_validation_to_the_caller() -> None:
++    # screens_v2._legacy_field refuses an empty or over-long legacy id; this module is
++    # standard-library only and cannot raise ScreenError, so the caller keeps that check.
++    assert to_v1("legacy:") == ""
++    with pytest.raises(ScreenError, match="printable"):
++        screens_v2._legacy_field("legacy:")
++
++
++def test_unregistered_field_is_refused_not_read_from_the_row() -> None:
++    with pytest.raises(UnknownField):
++        resolve("rating.not_a_field")
++
++
++def test_computed_field_is_not_read_from_a_row_group() -> None:
++    assert row_record({"bench": {"oas": 3}}, resolve("bench.oas"), None) is None
+diff --git a/tests/test_coverage_vocabulary_answer_key.py b/tests/test_coverage_vocabulary_answer_key.py
+new file mode 100644
+index 000000000..2060455c9
+--- /dev/null
++++ b/tests/test_coverage_vocabulary_answer_key.py
+@@ -0,0 +1,297 @@
++"""T1 answer key: the Coverage vocabulary module (`deploy_workflow.coverage_vocabulary`).
++
++Every expected value is a literal taken from the plan, never from production code.
++Sources: spec 4.4 literal (the five stored-screen codec ids) and the coverage-wiring plan
++section 3.1 (one vocabulary) and section 3.3 (period ids), with the T1 "Answer key" list.
++The implementer does not edit this file. Only supply flags no task flips are pinned here;
++no `gated:Tn` flag is asserted.
++"""
++
++from __future__ import annotations
++
++import pytest
++
++from deploy_workflow.coverage_vocabulary import (
++    UnknownField,
++    UnknownPeriod,
++    from_v1,
++    group_id,
++    period_key,
++    resolve,
++    resolve_metric,
++    row_record,
++    to_v1,
++)
++
++# --- codec (spec 4.4 literal) -------------------------------------------------
++
++CODEC = [
++    ("cp-1/coverage-data/net-leverage", "cp1.ratio.net_lev"),
++    ("cp-1/coverage-data/gross-leverage", "cp1.ratio.gross_lev"),
++    ("cp-1/coverage-data/interest-cover", "cp1.ratio.int_cov"),
++    ("dm", "rv.mid_3y_dm"),
++    ("yield", "rv.mid_ytm"),
++]
++
++
++@pytest.mark.parametrize(("v1", "v2"), CODEC)
++def test_from_v1_and_back(v1: str, v2: str) -> None:
++    assert from_v1(v1) == v2
++    assert to_v1(v2) == v1
++
++
++@pytest.mark.parametrize(
++    ("column", "v2"),
++    [
++        ("fact:cp-1/coverage-data/net-leverage", "cp1.ratio.net_lev"),
++        ("mkt:dm", "rv.mid_3y_dm"),
++    ],
++)
++def test_from_v1_column_form(column: str, v2: str) -> None:
++    assert from_v1(column, column=True) == v2
++    assert to_v1(v2, column=True) == column
++
++
++def test_bare_dm_as_column_is_legacy() -> None:
++    assert from_v1("dm", column=True) == "legacy:dm"
++    assert to_v1("legacy:dm", column=True) == "dm"
++
++
++def test_spread_is_legacy() -> None:
++    assert from_v1("spread") == "legacy:spread"
++    assert to_v1("legacy:spread") == "spread"
++
++
++# --- resolver -----------------------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    ("given", "canonical"),
++    [
++        ("legacy:cp-1/leverage/net-debt-ebitda", "cp1.ratio.net_lev"),
++        ("cp1.ratio.net_debt_to_ebitda", "cp1.ratio.net_lev"),
++        ("rv.zSpread", "rv.z_spread"),
++        ("rv.oas", "rv.oas"),
++    ],
++)
++def test_resolve(given: str, canonical: str) -> None:
++    assert resolve(given).id == canonical
++
++
++@pytest.mark.parametrize(
++    ("given", "canonical"),
++    [
++        ("gross_margin", "cp1.ratio.gross_margin"),
++        ("net_leverage", "cp1.ratio.net_lev"),
++    ],
++)
++def test_resolve_metric(given: str, canonical: str) -> None:
++    assert resolve_metric(given).id == canonical
++
++
++@pytest.mark.parametrize("name", ["issuer.name", "gm"])
++def test_resolve_metric_refuses_non_ratio(name: str) -> None:
++    with pytest.raises(UnknownField):
++        resolve_metric(name)
++
++
++# --- periods (section 3.3) ----------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    ("given", "key"),
++    [
++        ("FY/2024-Q4", "FY:2024-Q4"),
++        ("Q/2024-Q3", "FQ:2024-Q3"),
++        ("H/2024-Q2", "H:2024-Q2"),
++        ("9M/2024-Q3", "9M:2024-Q3"),
++        ("LTM/2024-Q2", "LTM:2024-Q2"),
++        ("FQ:2026-Q3", "FQ:2026-Q3"),
++    ],
++)
++def test_period_key(given: str, key: str) -> None:
++    assert period_key(given) == key
++
++
++@pytest.mark.parametrize(
++    ("given", "stored"),
++    [
++        ("FQ:2026-Q3", "Q/2026-Q3"),
++        ("H:2024-Q2", "H/2024-Q2"),
++        ("FY/2024-Q4", "FY/2024-Q4"),
++    ],
++)
++def test_group_id(given: str, stored: str) -> None:
++    assert group_id(given) == stored
++
++
++BAD_PERIODS = [
++    "FY23",
++    "FY2025",
++    "Q:2024-Q3",
++    "FQ/2024-Q3",
++    "YTD/2024-Q3",
++    "PF:2024-Q4",
++    "FY/2024-Q5",
++    "FY/24-Q4",
++    " FY/2024-Q4",
++    "",
++]
++
++
++@pytest.mark.parametrize("text", BAD_PERIODS)
++def test_period_key_refuses(text: str) -> None:
++    with pytest.raises(UnknownPeriod):
++        period_key(text)
++
++
++@pytest.mark.parametrize("text", BAD_PERIODS)
++def test_group_id_refuses(text: str) -> None:
++    with pytest.raises(UnknownPeriod):
++        group_id(text)
++
++
++def test_unknown_errors_are_value_errors_carrying_the_text() -> None:
++    assert issubclass(UnknownPeriod, ValueError)
++    assert issubclass(UnknownField, ValueError)
++    with pytest.raises(UnknownPeriod) as period:
++        period_key("FY23")
++    assert "FY23" in str(period.value)
++    with pytest.raises(UnknownField) as field:
++        resolve("cp1.ratio.nope")
++    assert "cp1.ratio.nope" in str(field.value)
++
++
++# --- rows ---------------------------------------------------------------------
++
++
++def test_row_record_instrument_row_keys() -> None:
++    row = {"key": "figi:X", "issuerKey": "id:a"}
++    assert row_record(row, resolve("issuer.key"), None) == "id:a"
++    assert row_record(row, resolve("tranche.key"), None) == "figi:X"
++
++
++def test_row_record_issuer_row_falls_back_to_key() -> None:
++    assert row_record({"key": "id:a"}, resolve("issuer.key"), None) == "id:a"
++
++
++@pytest.mark.parametrize("present", ["net_debt_to_ebitda", "net_leverage"])
++def test_row_record_net_lev_reads_whichever_key_is_present(present: str) -> None:
++    row = {"ratios": {"FY:2024-Q4": {present: 3.4}}}
++    assert row_record(row, resolve("cp1.ratio.net_lev"), "FY:2024-Q4") == 3.4
++
++
++# --- units and flags ----------------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    ("field", "unit"),
++    [
++        ("rv.mid_3y_dm", "bps"),
++        ("rv.mid_ytm", "%"),
++        ("rv.bid", "pts"),
++        ("cp1.ratio.net_lev", "x"),
++    ],
++)
++def test_units(field: str, unit: str) -> None:
++    assert resolve(field).unit == unit
++
++
++def test_delta_3m_is_a_number() -> None:
++    assert resolve("rv.Δ3M").kind == "number"
++
++
++@pytest.mark.parametrize("field", ["issuer.key", "tranche.key"])
++def test_not_exportable(field: str) -> None:
++    assert resolve(field).export is False
++
++
++@pytest.mark.parametrize("field", ["rv.FIGI", "tranche.key"])
++def test_instruments_only(field: str) -> None:
++    assert tuple(resolve(field).modes) == ("instruments",)
++
++
++@pytest.mark.parametrize("field", ["rv.mid_3y_dm", "rating.bucket", "maturity"])
++def test_tranche_bound(field: str) -> None:
++    assert resolve(field).tranche_bound is True
++
++
++@pytest.mark.parametrize("field", ["cp1.ratio.net_lev", "run.state"])
++def test_not_tranche_bound(field: str) -> None:
++    assert resolve(field).tranche_bound is False
++
++
++# --- permanent supply flags (no gated:Tn asserted) ----------------------------
++
++
++@pytest.mark.parametrize(
++    ("field", "supply"),
++    [
++        ("rec.final", "gated:W-02"),
++        ("rec.valuation_score", "gated:W-02"),
++        ("trend.direction", "gated:PR-3A"),
++        ("issuer.name", "live"),
++        ("cp1.ratio.net_lev", "live"),
++        ("rv.mid_3y_dm", "live"),
++        ("tranche.key", "live"),
++    ],
++)
++def test_permanent_supply(field: str, supply: str) -> None:
++    assert resolve(field).supply == supply
++
++
++def test_legacy_spread_is_not_supplied() -> None:
++    assert resolve("legacy:spread").supply.startswith("not_supplied:")
++
++
++# --- bench units (ruling 2026-12-05 item 1.5; plan 3.1) ------------------------
++
++
++@pytest.mark.parametrize("measure", ["mid_3y_dm", "mid_ytm", "ytw", "oas", "z_spread"])
++def test_bench_output_is_bps_one_place(measure: str) -> None:
++    spec = resolve(f"bench.{measure}")
++    assert spec.unit == "bps"
++    assert spec.display_places == 1
++
++
++# --- column-form legacy ids (plan 3.1 same-measure ids) -------------------------
++
++
++@pytest.mark.parametrize(
++    ("given", "canonical"),
++    [
++        ("legacy:fact:cp-1/leverage/net-debt-ebitda", "cp1.ratio.net_lev"),
++        ("legacy:fact:cp-1/leverage/total-debt-ebitda", "cp1.ratio.gross_lev"),
++        ("legacy:fact:cp-1/interest-cover/ebitda-cash-interest", "cp1.ratio.int_cov"),
++        ("legacy:mkt:spread", "legacy:spread"),
++    ],
++)
++def test_resolve_column_form_legacy(given: str, canonical: str) -> None:
++    assert resolve(given).id == canonical
++
++
++def test_resolve_column_form_legacy_spread_is_not_supplied() -> None:
++    assert resolve("legacy:mkt:spread").supply.startswith("not_supplied:")
++
++
++@pytest.mark.parametrize(
++    "given",
++    ["legacy:fact:dm", "legacy:mkt:cp-1/leverage/net-debt-ebitda"],
++)
++def test_resolve_column_form_wrong_prefix_refused(given: str) -> None:
++    with pytest.raises(UnknownField):
++        resolve(given)
++
++
++# --- non-string input -----------------------------------------------------------
++
++
++@pytest.mark.parametrize("value", [None, 7])
++def test_resolve_refuses_non_string(value: object) -> None:
++    with pytest.raises(UnknownField):
++        resolve(value)  # type: ignore[arg-type]
++
++
++def test_resolve_metric_refuses_none() -> None:
++    with pytest.raises(UnknownField):
++        resolve_metric(None)  # type: ignore[arg-type]

@@ -1,0 +1,715 @@
+diff --git a/.importlinter b/.importlinter
+index 19faf1f8e..6c242c864 100644
+--- a/.importlinter
++++ b/.importlinter
+@@ -38,7 +38,7 @@ layers =
+     owners.cpos_reader_run : owners.cpos_launch : owners.cpos_launch_host : owners.cpos_history : owners.cpos_custom : method_scripts_completeness : owners.cpos_reader : owners.cpos_launch_prompts : owners.cpos_launch_review : owners.cpos_launch_tables : owners.cpos_security_tables : owners.cpos : rv_history_pin
+     library_index : changes : changes_publication : changes_check : credit_os_catalogue : credit_os_chips : markdown_delivery : handoff_delivery : model_handoff_delivery : reader_summary : owners.cpos_cp1_check : credit_snapshot : credit_snapshot_formulas : credit_snapshot_workbook : credit_snapshot_template : credit_snapshot_trailing : credit_snapshot_model : credit_os : update_library : drawn_names
+     owner_workflow : earnings_workflow : earnings : financial_workflow : owners.cp0_attachments : owners.cp1a : owners.cp1b : owners.cp1c : owners.cp1d : owners.cp2 : owners.cp2a : owners.cp2d : owners.cp2e : owners.cp2g : owners.cp2h : owners.cp3 : owners.cp3c : owners.cp3d : owners.cp4 : owners.cp4c : owners.cp5 : owners.cp6 : owners.cp8 : owners.cpdr : owners.cpl10 : owners.cpos_forecast : owners.cpos_facilities : owners.cpos_periods : owners.blank : owners.page_unit : owners.valuation_basis : owners.period_basis : host : workflow : model : prompts : research : tools : run_inputs : run_events
+-    confidence : cp2_scorecard : derived : handoff_contract : handoff_schemas : method_specs : method_scripts : method_scripts_cp1 : method_scripts_cp1b : method_scripts_cp1c : method_scripts_cp1d : method_scripts_cp2e : method_scripts_cp2g : method_scripts_cp2h : method_scripts_cp3 : method_scripts_cp3_ev : method_scripts_cp3d : method_scripts_cp4 : method_scripts_cp4c : context : context_cites : context_periods : docx_text : pptx_text : html_text : http_base : inline_xbrl : pdf_headers : platform_io : calc_checks : prose_checks : run_expectations : run_scopes : statement_compose : statement_lines : unit_maps : trailing_period : financial_series : liquidity_series : restructuring_series : owners.pins : owners.cpos_cp1_statements : owners.cpos_launch_methods : portfolio_workbook : reference_portfolios : recommendation : sector_rv_refresh : public_origin : coverage_vocabulary
++    confidence : cp2_scorecard : derived : handoff_contract : handoff_schemas : method_specs : method_scripts : method_scripts_cp1 : method_scripts_cp1b : method_scripts_cp1c : method_scripts_cp1d : method_scripts_cp2e : method_scripts_cp2g : method_scripts_cp2h : method_scripts_cp3 : method_scripts_cp3_ev : method_scripts_cp3d : method_scripts_cp4 : method_scripts_cp4c : context : context_cites : context_periods : docx_text : pptx_text : html_text : http_base : inline_xbrl : pdf_headers : platform_io : calc_checks : prose_checks : run_expectations : run_scopes : statement_compose : statement_lines : unit_maps : trailing_period : financial_series : liquidity_series : restructuring_series : owners.pins : owners.cpos_cp1_statements : owners.cpos_launch_methods : portfolio_workbook : reference_portfolios : recommendation : sector_rv_refresh : public_origin : coverage_vocabulary : intel
+ 
+ [importlinter:contract:core-never-imports-react-frontend]
+ name = deploy_vii and deploy_workflow never import react_frontend
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index e4150a328..6d212a805 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -28,6 +28,12 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
+ - **Current integrated candidate:** source head `44375070494960fd5faef04670fcda55a9aa76e9` merged with prospective #510 target `70ebaf73ce7548194dc5b7d4397115c644ac7306`; #510 is not recorded as merged here. `tests/test_repo_rules.py`: 33 passed on this candidate.
+ - **Not verified:** #510 hosted CI/merge status; full or slow tests, browser proof, provider execution, and implementation of later plan slices.
+ 
++## 2026-12-07 — S1.1a: calendar windows, fusion and entity grounding
++
++- **Historical provenance:** source PR head `807c88378082a6abca4295e7684ba10e3119542a` is based on `44375070494960fd5faef04670fcda55a9aa76e9`. The S1.1 ledger event `decision:s1-1-done` records the whole three-branch S1.1 slice (18/18 probes, all gates green); that umbrella history is not attributed as #512-specific candidate evidence. The reviewed staged payload includes the approved Unicode repair and D-PR-28/29 behavior and oracle additions.
++- **Tested code/oracle payload:** source head merged with prospective #511 target `28cfd7b8cd9bcadc05ca2318039fdd7e4db1cf52`; exact payload tree `926cac2375ea4f134adf4ba9c3aac6689927ea76`. This is a local preview, not a claim that #511 has merged. Target-to-payload scope is nine files, 627 changed lines. Tests: `tests/test_repo_rules.py` plus `tests/test_intel_math.py`, `tests/test_intel_fusion_mmr.py`, and `tests/test_intel_windows_same_day.py`: 45 passed. `lint-imports`: five contracts kept, zero broken. Scoped quality gate against the prospective target: zero findings in seven changed Python files (628 lines in scope).
++- **Not verified:** hosted CI or #511 merge status; full/slow tests, browser behavior, provider execution, and later S1.1 branches.
++
+ ## 2026-12-06 — PR #475 Lows fixed: unclosed-comment faults, gap words, launcher readers, linear regexes (PR #492)
+ 
+ - **Scope:** all three round-2 Lows of #475 and the four still-live pre-merge Lows (H5 vs launcher readers, gap words, two quadratic parser paths, parity BOM and split), test-first; base main `98841085`, merged with main `7a04db8b` (no overlap), candidate `d8783254`. Owner decisions left open: governance (`fallow` pin 3.8.1 in the audit bundle and ruling vs 3.51.0 in CI; no D-02/D-03 record behind `docs/TODO.md` #17) and H4a scope (`prior_metric` ±7-day fallback applies to every ISO-dated period).
+diff --git a/docs/superpowers/specs/2026-12-05-credit-intelligence-spec-plan.md b/docs/superpowers/specs/2026-12-05-credit-intelligence-spec-plan.md
+index dfad5eb3c..14c0b67bb 100644
+--- a/docs/superpowers/specs/2026-12-05-credit-intelligence-spec-plan.md
++++ b/docs/superpowers/specs/2026-12-05-credit-intelligence-spec-plan.md
+@@ -199,7 +199,7 @@ Every `store.py` creation helper explicitly sets `(shared_excerpt_permitted, ai_
+ - **Within-lane rank origin & ordering:** 1-based (`rank_l >= 1`), ordered deterministically within each lane by `(published_at_utc DESC, item_key ASC)`.
+ - **Weighted RRF score (`K = 60`):** $\text{score}(i) = \text{CATEGORY\_MULTIPLIER}[i.\text{event\_category}] \cdot \sum_{l \in \text{lanes}(i)} \frac{w_{\text{lane}}[l]}{60 + \text{rank}_l(i)}$ computed in `Decimal`, quantized to 6 d.p. (`ROUND_HALF_EVEN`).
+ - **Deterministic tie-break tuple:** `(-score, -published_at_utc_epoch, item_key_lex_asc)`.
+-- **MMR diversity clustering:** `lambda = Decimal("0.75")` over normalized token Jaccard similarity.
++- **MMR diversity clustering:** `lambda = Decimal("0.75")` over normalized token Jaccard similarity. For MMR ordering only, divide each relevance score by the highest relevance score in the candidate set (D-PR-28). When every relevance score is zero, the relevance term is zero. Keep the reported weighted RRF scores unchanged.
+ - **Independent Corroboration (Syndicated-Duplicate Safe):** Two items `a, b` count as independent corroborators **iff** `publisher_family(a) != publisher_family(b)` AND normalized-title token Jaccard `< 0.75` AND neither is folded under `story_duplicates` of the other. Two syndicated copies of one wire release count as **1** source.
+ - **Confidence Floor:** `confidence(i) = "solid"` iff `(independent_corroborators >= 2)` OR `(i.event_category in TIER1_SOLID_CATEGORIES)`; else `"not_solid"`. When no item is `"solid"`, return honest `nothing_solid` naming the single highest-scoring weak item AND distinguishing `searched (0 material)` from `truncated`/`unavailable` lanes.
+ - **Verifier-Owned Worked `Decimal` + Confidence Oracle (Verified in Python — Freezing BOTH `score` AND `confidence`):**
+@@ -332,7 +332,7 @@ Every `store.py` creation helper explicitly sets `(shared_excerpt_permitted, ai_
+ ### 3.4 Slice 2 — Sealed Pre-Submit News Pack, Parallel `CP-NEWS` & Report `News` Tab
+ 
+ #### 3.4.1 Free Sealed Pre-Submit News Pack (`run_start/news_pack.py`, `submissions.py`, `owners/cpos.py`, `StartRun.tsx` — PR `S2.1`, Closing `R2-C2`)
+-- Queries local Signal archive (`state='approved' AND kind != 'market'`, strictly `<= run as_of`, zero model calls) via `intel.grounding` over chosen lookback (`3M / 6M / 1Y [default] / 2Y / Since prior run`), preserving `#366` missing-Signal-DB path warning.
++- Queries local Signal archive (`state='approved' AND kind != 'market'`, strictly `<= run as_of`, zero model calls) via `intel.grounding` over chosen lookback (`3M / 6M / 1Y [default] / 2Y / Since prior run`), preserving `#366` missing-Signal-DB path warning. If the eligible prior has the same as-of date, include the full UTC day and disclose the same-date choice, including when revalidating the sealed pack (D-PR-29).
+ - Analyst previews matches, ticks/unticks items, and optionally attaches private run-local `.eml`/`.json` issuer emails (sanitized via `intel.sanitize`, **never written to shared `signal.db` or Coverage projection**).
+ - **Reserved Server-Owned Path, Atomic Seal & `CP-NEWS`-Only Model View (`R2-C2`):**
+   - Store canonical sorted-key UTF-8 JSON at reserved server-owned **`submission/files/_news_pack.json`** (`schema: "news_pack/1"`, `signal_store_id` [from `signal.db` `meta.store_id` whenever any Signal item is sealed], `as_of`, `lookback_preset`, `window_label`, `window_from`, `window_to`, `selected_items` [binding `(source_id, source_kind, source_url, ai_epoch, excerpt_epoch)` per Signal-backed item — Closing `R11-C3`!], `deselected_item_ids`, `run_local_attachments` with SHA-256s).
+diff --git a/src/deploy_workflow/intel/__init__.py b/src/deploy_workflow/intel/__init__.py
+new file mode 100644
+index 000000000..119bd3c6a
+--- /dev/null
++++ b/src/deploy_workflow/intel/__init__.py
+@@ -0,0 +1,7 @@
++"""Layer 5 stdlib-only shared credit intelligence core."""
++
++from __future__ import annotations
++
++from . import fusion, grounding, windows
++
++__all__ = ["fusion", "grounding", "windows"]
+diff --git a/src/deploy_workflow/intel/fusion.py b/src/deploy_workflow/intel/fusion.py
+new file mode 100644
+index 000000000..cd9c6a9ab
+--- /dev/null
++++ b/src/deploy_workflow/intel/fusion.py
+@@ -0,0 +1,179 @@
++"""Weighted RRF fusion, independent corroboration, and MMR diversity."""
++
++from __future__ import annotations
++
++import re
++import unicodedata
++from collections.abc import Mapping, Sequence
++from dataclasses import dataclass
++from datetime import UTC, datetime
++from decimal import ROUND_HALF_EVEN, Decimal
++from types import MappingProxyType
++
++
++def _dec_map(raw: str) -> Mapping[str, Decimal]:
++    return MappingProxyType({k: Decimal(v) for k, v in (pair.split("=") for pair in raw.split())})
++
++
++LANE_WEIGHTS = _dec_map(
++    "regulator=1.30 ratings=1.30 filing=1.25 vendor_email=1.15 "
++    "research=1.00 news=0.95 web_search=0.85"
++)
++CATEGORY_MULTIPLIER = _dec_map(
++    "rating_action=1.50 default_lme=1.50 regulator_decision=1.40 official_filing=1.40 "
++    "m_and_a=1.20 covenant=1.20 primary_issuance=1.15 earnings=1.10 commentary=0.80"
++)
++TIER1 = ("rating_action", "default_lme", "regulator_decision", "official_filing")
++TIER1_SOLID_CATEGORIES = frozenset(TIER1)
++RRF_K, MMR_LAMBDA, SYNDICATION_JACCARD = 60, Decimal("0.75"), Decimal("0.75")
++_TOK_RE, _QUANT = re.compile(r"[^\W_]+"), Decimal("0.000001")
++_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
++
++
++@dataclass(frozen=True)
++class LaneHit:
++    lane: str
++    rank: int
++
++
++@dataclass(frozen=True)
++class Corroborator:
++    item_key: str
++    publisher_family: str
++    title: str
++    folded_into: str | None = None
++
++
++@dataclass(frozen=True)
++class FusionItem:
++    item_key: str
++    title: str
++    event_category: str
++    publisher_family: str
++    published_at_utc: datetime
++    lane_hits: tuple[LaneHit, ...]
++    corroborators: tuple[Corroborator, ...] = ()
++
++
++@dataclass(frozen=True)
++class ScoredItem:
++    item_key: str
++    score: Decimal
++    confidence: str
++    independent_corroborators: int
++
++
++@dataclass(frozen=True)
++class FusionOutcome:
++    items: tuple[ScoredItem, ...]
++    nothing_solid: bool
++    closest_weak_item: str | None
++
++
++def title_jaccard(a: str, b: str) -> Decimal:
++    """Canonically normalized Unicode alphanumeric token Jaccard similarity."""
++    ta, tb = (
++        set(_TOK_RE.findall(unicodedata.normalize("NFC", text).casefold())) for text in (a, b)
++    )
++    return Decimal(len(ta & tb)) / Decimal(len(ta | tb)) if (ta and tb) else Decimal(0)
++
++
++def _same_src(a: tuple[str, str, str, str | None], b: tuple[str, str, str, str | None]) -> bool:
++    if a[1] == b[1] or (b[3] is not None and b[3] == a[0]):
++        return True
++    return (a[3] is not None and a[3] in (b[0], b[3])) or title_jaccard(
++        a[2], b[2]
++    ) >= SYNDICATION_JACCARD
++
++
++def count_independent_corroborators(item: FusionItem) -> int:
++    """Count distinct non-syndicated, non-folded publisher corroboration groups."""
++    nodes: list[tuple[str, str, str, str | None]] = [
++        (item.item_key, item.publisher_family.lower(), item.title, None)
++    ]
++    nodes.extend(
++        (c.item_key, c.publisher_family.lower(), c.title, c.folded_into) for c in item.corroborators
++    )
++    parent = list(range(len(nodes)))
++
++    def find(x: int) -> int:
++        while parent[x] != x:
++            parent[x] = parent[parent[x]]
++            x = parent[x]
++        return x
++
++    for i in range(len(nodes)):
++        for j in range(i + 1, len(nodes)):
++            if (ri := find(i)) != (rj := find(j)) and _same_src(nodes[i], nodes[j]):
++                parent[rj] = ri
++    return len({find(i) for i in range(len(nodes))})
++
++
++def score_item(item: FusionItem) -> ScoredItem:
++    """Compute exact Decimal Weighted RRF score and materiality confidence."""
++    if item.event_category not in CATEGORY_MULTIPLIER:
++        raise ValueError(f"Unknown event_category: {item.event_category}")
++    rrf_sum, seen_lanes = Decimal(0), set[str]()
++    for h in item.lane_hits:
++        if h.rank < 1 or h.lane not in LANE_WEIGHTS or h.lane in seen_lanes:
++            raise ValueError(f"Invalid or duplicate lane hit: {h}")
++        seen_lanes.add(h.lane)
++        rrf_sum += LANE_WEIGHTS[h.lane] / Decimal(RRF_K + h.rank)
++    score = (CATEGORY_MULTIPLIER[item.event_category] * rrf_sum).quantize(
++        _QUANT, rounding=ROUND_HALF_EVEN
++    )
++    indep = count_independent_corroborators(item)
++    solid = indep >= 2 or item.event_category in TIER1_SOLID_CATEGORIES
++    return ScoredItem(item.item_key, score, "solid" if solid else "not_solid", indep)
++
++
++def _utc_us(dt: datetime) -> int:
++    if dt.tzinfo is None or dt.utcoffset() is None:
++        raise ValueError("published_at_utc must be timezone-aware")
++    d = dt.astimezone(UTC) - _EPOCH
++    return (d.days * 86_400 + d.seconds) * 1_000_000 + d.microseconds
++
++
++def _mmr_rerank(ordered: list[tuple[ScoredItem, str]], target: int) -> list[ScoredItem]:
++    if target <= 0 or not ordered:
++        return []
++    chosen = [ordered[0][0]]
++    if target == 1 or len(ordered) == 1:
++        return chosen
++    rem, max_sim = list(range(1, len(ordered))), [Decimal(0)] * len(ordered)
++    last_title = ordered[0][1]
++    top_score = ordered[0][0].score or Decimal(1)
++    # Multiplying the adjusted score by top_score avoids rounding a division
++    # when comparing normalized relevance against title similarity.
++    diversity_weight = (Decimal(1) - MMR_LAMBDA) * top_score
++    while len(chosen) < target and rem:
++        for idx in rem:
++            max_sim[idx] = max(max_sim[idx], title_jaccard(ordered[idx][1], last_title))
++        best_pos = max(
++            range(len(rem)),
++            key=lambda p: (
++                MMR_LAMBDA * ordered[rem[p]][0].score - diversity_weight * max_sim[rem[p]]
++            ),
++        )
++        best = rem.pop(best_pos)
++        chosen.append(ordered[best][0])
++        last_title = ordered[best][1]
++    return chosen
++
++
++def fuse_items(
++    items: Sequence[FusionItem], *, apply_mmr: bool = False, limit: int | None = None
++) -> FusionOutcome:
++    """Score, rank deterministically, optionally MMR-rerank, and compute confidence floor."""
++    if limit is not None and limit < 0:
++        raise ValueError("limit must be non-negative")
++    rows = sorted(
++        [(score_item(it), _utc_us(it.published_at_utc), it.title) for it in items],
++        key=lambda r: (-r[0].score, -r[1], r[0].item_key),
++    )
++    all_scored = [s for s, _, _ in rows]
++    nothing_solid = not any(s.confidence == "solid" for s in all_scored)
++    closest_weak = all_scored[0].item_key if (nothing_solid and all_scored) else None
++    target = len(rows) if limit is None else min(limit, len(rows))
++    ranked = _mmr_rerank([(s, t) for s, _, t in rows], target) if apply_mmr else all_scored[:target]
++    return FusionOutcome(tuple(ranked), nothing_solid, closest_weak)
+diff --git a/src/deploy_workflow/intel/grounding.py b/src/deploy_workflow/intel/grounding.py
+new file mode 100644
+index 000000000..8bd4c0d3c
+--- /dev/null
++++ b/src/deploy_workflow/intel/grounding.py
+@@ -0,0 +1,66 @@
++"""Deterministic issuer entity grounding over public identifiers."""
++
++from __future__ import annotations
++
++import re
++import unicodedata
++from collections.abc import Sequence
++from dataclasses import dataclass
++
++_WS_RE = re.compile(r"\s+")
++_MC = r"\w\u0300-\u036f\u1dc0-\u1dff"
++
++
++@dataclass(frozen=True)
++class IssuerEntity:
++    issuer_id: str
++    canonical_name: str
++    aliases: tuple[str, ...] = ()
++    legal_borrower_names: tuple[str, ...] = ()
++    tickers: tuple[str, ...] = ()
++    cik: str | None = None
++    bloomberg_loan_ids: tuple[str, ...] = ()
++
++
++@dataclass(frozen=True)
++class GroundingMatch:
++    issuer_id: str
++    matched_field: str
++    matched_value: str
++
++
++def _has_phrase(text: str, val: str) -> bool:
++    c = _WS_RE.sub(" ", unicodedata.normalize("NFC", val).strip())
++    if not c:
++        return False
++    pat = rf"(?i)(?<![{_MC}])" + r"\s+".join(re.escape(p) for p in c.split(" ")) + rf"(?![{_MC}])"
++    return re.search(pat, text) is not None
++
++
++def _match_one(text: str, e: IssuerEntity) -> set[GroundingMatch]:
++    found: set[GroundingMatch] = set()
++    groups = (
++        ("canonical_name", (e.canonical_name,)),
++        ("aliases", e.aliases),
++        ("legal_borrower_names", e.legal_borrower_names),
++        ("bloomberg_loan_ids", e.bloomberg_loan_ids),
++    )
++    for field, vals in groups:
++        found.update(GroundingMatch(e.issuer_id, field, v) for v in vals if _has_phrase(text, v))
++    for tk in e.tickers:
++        t = unicodedata.normalize("NFC", tk).strip()
++        if t and re.search(rf"(?<![{_MC}$])\$?{re.escape(t)}(?![{_MC}])", text):
++            found.add(GroundingMatch(e.issuer_id, "tickers", tk))
++    digits = "".join(ch for ch in (e.cik or "") if ch.isdigit())
++    if digits:
++        n10, s = digits.zfill(10), digits.lstrip("0") or "0"
++        if re.search(rf"(?i)(?<![{_MC}])(?:{n10}|CIK[\s:#-]*0*{s})(?![{_MC}])", text):
++            found.add(GroundingMatch(e.issuer_id, "cik", n10))
++    return found
++
++
++def match_entities(text: str, entities: Sequence[IssuerEntity]) -> tuple[GroundingMatch, ...]:
++    """Return deterministic, sorted entity matches across text."""
++    ntext = unicodedata.normalize("NFC", text)
++    matches = {m for e in entities for m in _match_one(ntext, e)}
++    return tuple(sorted(matches, key=lambda m: (m.issuer_id, m.matched_field, m.matched_value)))
+diff --git a/src/deploy_workflow/intel/windows.py b/src/deploy_workflow/intel/windows.py
+new file mode 100644
+index 000000000..249b51e28
+--- /dev/null
++++ b/src/deploy_workflow/intel/windows.py
+@@ -0,0 +1,87 @@
++"""Calendar-month window math and UTC bounds for credit intelligence."""
++
++from __future__ import annotations
++
++import calendar
++from dataclasses import dataclass
++from datetime import UTC, date, datetime, time, timedelta
++
++_MONTHS = {"1M": 1, "3M": 3, "6M": 6, "1Y": 12, "2Y": 24}
++
++
++@dataclass(frozen=True)
++class DateWindow:
++    """Closed calendar-date window with an optional fallback disclosure."""
++
++    from_date: date
++    to_date: date
++    label: str
++    disclosure: str | None = None
++
++
++def subtract_calendar_months(day: date, months: int) -> date:
++    """Subtract exact calendar months, clamping to each target month's last day."""
++    if months < 0:
++        raise ValueError("months must be non-negative")
++    year, m0 = divmod(day.year * 12 + (day.month - 1) - months, 12)
++    return date(year, m0 + 1, min(day.day, calendar.monthrange(year, m0 + 1)[1]))
++
++
++def utc_bounds(window: DateWindow) -> tuple[datetime, datetime]:
++    """Return [start_utc, next_day_utc) covering the full final UTC day."""
++    return (
++        datetime.combine(window.from_date, time.min, tzinfo=UTC),
++        datetime.combine(window.to_date + timedelta(days=1), time.min, tzinfo=UTC),
++    )
++
++
++def in_window(published_at_utc: datetime, window: DateWindow) -> bool:
++    """True when an aware timestamp falls inside [start_utc, next_day_utc)."""
++    if published_at_utc.tzinfo is None or published_at_utc.utcoffset() is None:
++        raise ValueError("published_at_utc must be timezone-aware")
++    s, e = utc_bounds(window)
++    return s <= published_at_utc.astimezone(UTC) < e
++
++
++def resolve_window(
++    preset: str,
++    as_of: date,
++    *,
++    from_date: date | None = None,
++    to_date: date | None = None,
++    prior_as_of: date | None = None,
++) -> DateWindow:
++    """Resolve a preset, custom, or since-prior-run DateWindow anchored on as_of."""
++    if preset in _MONTHS:
++        s = subtract_calendar_months(as_of, _MONTHS[preset])
++        return DateWindow(s, as_of, f"Trailing {preset}")
++    if preset == "1W":
++        return DateWindow(as_of - timedelta(days=7), as_of, "Trailing 1W")
++    if preset == "YTD":
++        return DateWindow(date(as_of.year, 1, 1), as_of, "YTD")
++    if preset == "custom" and from_date and to_date and from_date <= to_date <= as_of:
++        return DateWindow(from_date, to_date, f"{from_date.isoformat()} to {to_date.isoformat()}")
++    if preset == "since_prior_run":
++        if prior_as_of is not None and prior_as_of <= as_of:
++            same_day = prior_as_of == as_of
++            start = prior_as_of if same_day else prior_as_of + timedelta(days=1)
++            disclosure = (
++                "The prior run has the same as-of date. Includes the full UTC day."
++                if same_day
++                else None
++            )
++            return DateWindow(start, as_of, f"Since {prior_as_of}", disclosure)
++        disc = "No eligible prior run — defaulted to Trailing 1Y"
++        return DateWindow(subtract_calendar_months(as_of, 12), as_of, "Trailing 1Y", disc)
++    raise ValueError(f"Invalid window preset/dates: {preset}")
++
++
++def market_baseline_date(latest: date, horizon: str) -> date:
++    """Return target comparison date for a market horizon relative to latest."""
++    if horizon == "1W":
++        return latest - timedelta(days=7)
++    if horizon in _MONTHS and horizon != "2Y":
++        return subtract_calendar_months(latest, _MONTHS[horizon])
++    if horizon == "YTD":
++        return date(latest.year - 1, 12, 31)
++    raise ValueError(f"Unsupported market horizon: {horizon}")
+diff --git a/tests/test_intel_fusion_mmr.py b/tests/test_intel_fusion_mmr.py
+new file mode 100644
+index 000000000..10c08e8bb
+--- /dev/null
++++ b/tests/test_intel_fusion_mmr.py
+@@ -0,0 +1,68 @@
++"""Independent ordering cases for the D-PR-28 scale used by Signal Briefings."""
++
++from datetime import UTC, datetime
++from decimal import Decimal
++
++from deploy_workflow.intel.fusion import Corroborator, FusionItem, LaneHit, fuse_items
++
++PUBLISHED = datetime(2026, 12, 1, 10, tzinfo=UTC)
++
++
++def test_mmr_compares_relevance_and_diversity_on_the_same_scale() -> None:
++    merger = FusionItem(
++        "B",
++        "Northbridge financing merger",
++        "m_and_a",
++        "vendor",
++        PUBLISHED,
++        (LaneHit("vendor_email", 1), LaneHit("news", 1)),
++        (Corroborator("B2", "wire", "Different transaction"),),
++    )
++    downgrade = FusionItem(
++        "D",
++        "Northbridge downgrade rating",
++        "rating_action",
++        "ratings",
++        PUBLISHED,
++        (LaneHit("ratings", 1),),
++    )
++    filing = FusionItem(
++        "A",
++        "Northbridge files results",
++        "official_filing",
++        "sec",
++        PUBLISHED,
++        (LaneHit("filing", 1),),
++    )
++    commentary = FusionItem(
++        "C",
++        "Latest broker commentary",
++        "commentary",
++        "news",
++        PUBLISHED,
++        (LaneHit("news", 2), LaneHit("web_search", 1)),
++    )
++
++    result = fuse_items((commentary, filing, downgrade, merger), apply_mmr=True, limit=2)
++
++    # The downgrade shares 1 of 5 distinct words with the merger. Its adjusted
++    # score is about 0.530, versus 0.471 for the filing and 0.425 for commentary.
++    assert [(item.item_key, item.score) for item in result.items] == [
++        ("B", Decimal("0.041311")),
++        ("D", Decimal("0.031967")),
++    ]
++
++
++def test_zero_relevance_still_allows_diversity_to_break_ties() -> None:
++    items = (
++        FusionItem("A", "Northbridge results", "commentary", "source-a", PUBLISHED, ()),
++        FusionItem("B", "Northbridge results", "commentary", "source-b", PUBLISHED, ()),
++        FusionItem("C", "Sector review", "commentary", "source-c", PUBLISHED, ()),
++    )
++
++    result = fuse_items(items, apply_mmr=True, limit=2)
++
++    assert [(item.item_key, item.score) for item in result.items] == [
++        ("A", Decimal(0)),
++        ("C", Decimal(0)),
++    ]
+diff --git a/tests/test_intel_math.py b/tests/test_intel_math.py
+new file mode 100644
+index 000000000..159611706
+--- /dev/null
++++ b/tests/test_intel_math.py
+@@ -0,0 +1,196 @@
++"""Math, windowing, entity grounding, and fusion tests for deploy_workflow.intel."""
++
++from __future__ import annotations
++
++import itertools
++from datetime import UTC, date, datetime, timedelta
++from decimal import Decimal
++
++import pytest
++from hypothesis import given
++from hypothesis import strategies as st
++
++from deploy_workflow.intel import fusion as f
++from deploy_workflow.intel import grounding as g
++from deploy_workflow.intel import windows as w
++
++
++def test_windows_calendar_utc_bounds_and_presets() -> None:
++    assert w.subtract_calendar_months(date(2026, 3, 31), 1) == date(2026, 2, 28)
++    assert w.subtract_calendar_months(date(2024, 2, 29), 12) == date(2023, 2, 28)
++    win = w.resolve_window("1M", date(2026, 3, 31))
++    assert (win.from_date, win.to_date) == (date(2026, 2, 28), date(2026, 3, 31))
++    assert w.in_window(datetime(2026, 3, 31, 23, 59, 59, 999999, tzinfo=UTC), win)
++    assert not w.in_window(datetime(2026, 4, 1, 0, 0, 0, tzinfo=UTC), win)
++    with pytest.raises(ValueError):
++        w.in_window(datetime(2026, 3, 31, 12, 0), win)
++    r_ok = w.resolve_window("since_prior_run", date(2026, 12, 1), prior_as_of=date(2026, 11, 1))
++    assert r_ok.from_date == date(2026, 11, 2)
++    assert w.resolve_window("since_prior_run", date(2026, 12, 1)).disclosure is not None
++    assert w.resolve_window("YTD", date(2026, 5, 1)).from_date == date(2026, 1, 1)
++    assert w.market_baseline_date(date(2026, 5, 1), "YTD") == date(2025, 12, 31)
++
++
++@given(day=st.dates(date(1950, 1, 1), date(2050, 12, 31)), months=st.integers(0, 60))
++def test_windows_hypothesis_clamping(day: date, months: int) -> None:
++    out = w.subtract_calendar_months(day, months)
++    assert out <= day and out.day <= day.day
++    win = w.DateWindow(out, day, "test")
++    st_u, end_u = w.utc_bounds(win)
++    assert w.in_window(end_u - timedelta(microseconds=1), win) and not w.in_window(end_u, win)
++    assert w.in_window(st_u, win)
++
++
++def test_grounding_identifiers_and_boundaries() -> None:
++    al, bl, tk = ("Northbridge",), ("NBH BV",), ("NBH",)
++    ent = g.IssuerEntity(
++        "nbh", "Northbridge Holdings Ltd", al, bl, tk, "0001234567", ("BL1234567",)
++    )
++    txt = "Northbridge Holdings Ltd aka Northbridge ($NBH nbh) CIK 1234567 BL1234567 NBH BV"
++    got = {(m.matched_field, m.matched_value) for m in g.match_entities(txt, (ent,))}
++    assert len(got) == 6 and ("cik", "0001234567") in got and ("tickers", "NBH") in got
++
++    ent2 = g.IssuerEntity("t1", "Acme Corp", tickers=("TICKER",), cik="0001234567")
++    noise = (
++        "FOO_BAR X_TICKER_Y $$TICKER FOO$TICKER REF0001234567X ABC0001234567 0001234567_X"
++        " éTICKERé é0001234567é"
++    )
++    assert g.match_entities(noise, (ent2,)) == ()
++    assert g.match_entities("éTICKERé é0001234567é", (ent2,)) == ()
++    hits = g.match_entities("Watch $TICKER and CIK: 1234567 or 0001234567", (ent2,))
++    assert {(m.matched_field, m.matched_value) for m in hits} == {
++        ("tickers", "TICKER"),
++        ("cik", "0001234567"),
++    }
++
++    ent3 = g.IssuerEntity(
++        "c1", "Caf\u00e9 Corp", aliases=("L'Ore\u0301al",), tickers=("NBH",), cik="1234567"
++    )
++    nfd_hits = g.match_entities("Cafe\u0301 Corp and L'Or\u00e9al update", (ent3,))
++    assert {(m.matched_field, m.matched_value) for m in nfd_hits} == {
++        ("canonical_name", "Caf\u00e9 Corp"),
++        ("aliases", "L'Ore\u0301al"),
++    }
++    cm = "NBH\u0301 x\u0301NBH $NBH\u0301 0001234567\u0301 x\u03010001234567 CIK 1234567\u0301"
++    assert g.match_entities(cm, (ent3,)) == ()
++
++
++def test_fusion_worked_rrf_oracle_and_syndication() -> None:
++    t = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
++    fi, lh, cr = f.FusionItem, f.LaneHit, f.Corroborator
++    lb, cb = (lh("vendor_email", 1), lh("news", 1)), (cr("B2", "reuters", "Different merger"),)
++    lc, cc = (lh("news", 2), lh("web_search", 1)), (cr("C2", "news_b", "NBH note"),)
++    ib = fi("B", "NBH M&A deal", "m_and_a", "vendor", t, lb, cb)
++    id_ = fi("D", "S&P downgrade", "rating_action", "sp", t, (lh("ratings", 1),))
++    ia = fi("A", "8-K filed", "official_filing", "sec", t, (lh("filing", 1),))
++    ic = fi("C", "NBH note", "commentary", "news_a", t, lc, cc)
++    out = f.fuse_items((ic, ia, id_, ib))
++    exp = [("B", "0.041311", "solid"), ("D", "0.031967", "solid"), ("A", "0.028689", "solid")]
++    assert [(x.item_key, x.score, x.confidence) for x in out.items] == [
++        *[(k, Decimal(sc), cf) for k, sc, cf in exp],
++        ("C", Decimal("0.023406"), "not_solid"),
++    ]
++    assert not out.nothing_solid and out.closest_weak_item is None
++    weak = f.fuse_items((ic,))
++    assert weak.nothing_solid and weak.closest_weak_item == "C"
++    assert len(f.fuse_items((ic, ia, id_, ib), apply_mmr=True, limit=2).items) == 2
++
++
++def test_fusion_unicode_syndicated_titles_are_one_source() -> None:
++    t = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
++    title = "債券格付け発表"
++    item = f.FusionItem(
++        "source-a",
++        title,
++        "commentary",
++        "publisher-a",
++        t,
++        (f.LaneHit("news", 2), f.LaneHit("web_search", 1)),
++        (f.Corroborator("source-b", "publisher-b", title),),
++    )
++
++    scored = f.score_item(item)
++    assert (scored.score, scored.confidence, scored.independent_corroborators) == (
++        Decimal("0.023406"),
++        "not_solid",
++        1,
++    )
++    assert f.title_jaccard("Caf\u00e9 lender update", "Cafe\u0301 lender update") == Decimal(1)
++
++
++def test_fusion_confidence_floor_before_limit() -> None:
++    t = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
++    fi, lh = f.FusionItem, f.LaneHit
++    w1 = fi("W1", "Rumor one", "commentary", "a", t, (lh("regulator", 1), lh("ratings", 1)))
++    w2 = fi("W2", "Rumor two", "commentary", "b", t, (lh("filing", 1), lh("vendor_email", 1)))
++    s3 = fi("S3", "Rating downgrade", "rating_action", "c", t, (lh("web_search", 5),))
++    out = f.fuse_items((w1, w2, s3), limit=2)
++    assert [x.item_key for x in out.items] == ["W1", "W2"]
++    assert not out.nothing_solid and out.closest_weak_item is None
++    out_zero = f.fuse_items((w1, w2), limit=0)
++    assert out_zero.items == () and out_zero.nothing_solid and out_zero.closest_weak_item == "W1"
++    empty = f.fuse_items(())
++    assert empty.nothing_solid and empty.closest_weak_item is None
++
++
++def test_fusion_rejects_duplicate_and_invalid_lanes() -> None:
++    t = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
++    fi, lh = f.FusionItem, f.LaneHit
++    dup = fi("X", "Dup lane", "commentary", "a", t, (lh("news", 1), lh("news", 2)))
++    with pytest.raises(ValueError):
++        f.score_item(dup)
++    with pytest.raises(ValueError):
++        f.score_item(fi("X", "Bad rank", "commentary", "a", t, (lh("news", 0),)))
++    with pytest.raises(ValueError):
++        f.score_item(fi("X", "Bad lane", "commentary", "a", t, (lh("bogus", 1),)))
++    with pytest.raises(ValueError):
++        f.score_item(fi("X", "Bad cat", "bogus_cat", "a", t, (lh("news", 1),)))
++    naive = fi("X", "Naive", "commentary", "a", datetime(2026, 12, 1, 10, 0), (lh("news", 1),))
++    with pytest.raises(ValueError):
++        f.fuse_items((naive,))
++
++
++def test_fusion_permutation_invariant_and_shared_folded_into() -> None:
++    t = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
++    corrs = [
++        f.Corroborator("C1", "f1", "Alpha wire story", folded_into="EXT_WIRE"),
++        f.Corroborator("C2", "f2", "Completely different headline", folded_into="EXT_WIRE"),
++        f.Corroborator("C3", "f3", "Third distinct angle on deal", folded_into=None),
++    ]
++    counts = {
++        f.count_independent_corroborators(
++            f.FusionItem("ROOT", "Root issuer filing", "commentary", "root_fam", t, (), perm)
++        )
++        for perm in itertools.permutations(corrs)
++    }
++    assert counts == {3}
++
++
++def test_fusion_mmr_incremental_and_early_stop(monkeypatch: pytest.MonkeyPatch) -> None:
++    t = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
++    items = [
++        f.FusionItem(
++            f"I{i}",
++            f"Issuer story topic {i}",
++            "commentary",
++            f"p{i}",
++            t,
++            (f.LaneHit("news", i + 1),),
++        )
++        for i in range(5)
++    ]
++    calls = 0
++    orig = f.title_jaccard
++
++    def tracked(a: str, b: str) -> Decimal:
++        nonlocal calls
++        calls += 1
++        return orig(a, b)
++
++    monkeypatch.setattr(f, "title_jaccard", tracked)
++    assert len(f.fuse_items(items, apply_mmr=True, limit=1).items) == 1
++    assert calls == 0
++    assert len(f.fuse_items(items, apply_mmr=True, limit=0).items) == 0
++    assert calls == 0
++    assert len(f.fuse_items(items, apply_mmr=True, limit=2).items) == 2
++    assert calls == 4
+diff --git a/tests/test_intel_windows_same_day.py b/tests/test_intel_windows_same_day.py
+new file mode 100644
+index 000000000..b91cbaa17
+--- /dev/null
++++ b/tests/test_intel_windows_same_day.py
+@@ -0,0 +1,18 @@
++"""D-PR-29 coverage of the full UTC day for a same-date prior."""
++
++from datetime import UTC, date, datetime
++
++from deploy_workflow.intel.windows import in_window, resolve_window
++
++
++def test_a_same_date_prior_keeps_exactly_the_as_of_utc_day() -> None:
++    day = date(2026, 12, 7)
++
++    window = resolve_window("since_prior_run", day, prior_as_of=day)
++
++    assert (window.from_date, window.to_date, window.label) == (day, day, "Since 2026-12-07")
++    assert window.disclosure == "The prior run has the same as-of date. Includes the full UTC day."
++    assert in_window(datetime(2026, 12, 7, tzinfo=UTC), window)
++    assert in_window(datetime(2026, 12, 7, 23, 59, 59, 999999, tzinfo=UTC), window)
++    assert not in_window(datetime(2026, 12, 6, 23, 59, 59, 999999, tzinfo=UTC), window)
++    assert not in_window(datetime(2026, 12, 8, tzinfo=UTC), window)

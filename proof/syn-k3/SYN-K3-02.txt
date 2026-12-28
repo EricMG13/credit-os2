@@ -1,0 +1,21 @@
+Synthetic test document. Alder Foods is not a real company.
+
+Alder Foods annual accounts
+
+11 May 2026
+
+We have audited the financial statements of Alder Foods for the years ended 31 December 2025 and 2024.
+
+Revenue was USD 1,105 million and EBITDA was USD 200 million in 2025.
+
+Revenue was USD 1,040 million and EBITDA was USD 190 million in 2024.
+
+Cash from operations was USD 90 million in 2025, after cash interest of USD 80 million, cash taxes of USD 22 million and a working capital outflow of USD 8 million. Capital expenditure of USD 40 million was the only investing flow, which left free cash flow of USD 50 million. Debt repayment of USD 35 million was the only financing flow. Cash was USD 75 million at the start of 2025 and USD 90 million at the end.
+
+Total assets were USD 1,500 million, total liabilities were USD 1,180 million and equity was USD 320 million at 31 December 2025.
+
+Total debt was USD 890 million at 31 December 2025.
+
+The debt is one first-lien term loan to Alder Foods, due in full on 30 June 2028. Its principal is USD 890 million, the same as its carrying value. An undrawn committed revolving facility of USD 100 million is available until 30 June 2028.
+
+Alder Foods makes packaged food in eight plants and sells it mainly to grocery chains. It is the second-largest supplier in its home market. New suppliers need food-safety licences and long customer trials. The board keeps net debt below 4.50 times EBITDA. The founding family owns all of the shares.

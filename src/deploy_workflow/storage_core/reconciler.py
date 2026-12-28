@@ -1,0 +1,100 @@
+"""Discard stale projections after an authority transition or isolated restore."""
+
+import sqlite3
+from collections.abc import Mapping
+from contextlib import closing
+from pathlib import Path
+
+from .external_authority import Authority, AuthorityUnavailableError
+from .fact_publisher import (
+    _authority_db,
+    _catalog_db,
+    _is_model,
+    _LiveRuns,
+    _note_is_current,
+    _signal_is_current,
+)
+from .host_private import purge_iq_retention
+from .protocols import TrustZone
+
+_RUN_SQL = {
+    "host_private": (
+        "SELECT rowid, issuer_id, run_folder, run_digest, module, lifecycle FROM private_lib_facts",
+        "DELETE FROM private_lib_facts WHERE rowid = ?",
+        "SELECT rowid, issuer_id, run_folder, run_digest FROM fts_private_passages",
+        "DELETE FROM fts_private_passages WHERE rowid = ?",
+    ),
+    "shared_catalog": (
+        "SELECT rowid, issuer_id, run_folder, run_digest, module, lifecycle FROM public_lib_facts",
+        "DELETE FROM public_lib_facts WHERE rowid = ?",
+        "SELECT rowid, issuer_id, run_folder, run_digest FROM fts_public_passages",
+        "DELETE FROM fts_public_passages WHERE rowid = ?",
+    ),
+}
+
+
+def _purge_search(db: sqlite3.Connection, files: Mapping[str, Path], zone: TrustZone) -> None:
+    if zone == "host_private":
+        authority, current = "iq.db", _note_is_current
+        select, delete = "SELECT rowid, * FROM fts_notes", "DELETE FROM fts_notes WHERE rowid = ?"
+    else:
+        authority, current = "signal.db", _signal_is_current
+        select = "SELECT rowid, source_id, ai_epoch, excerpt_epoch, kind, excerpt FROM fts_signal"
+        delete = "DELETE FROM fts_signal WHERE rowid = ?"
+    with closing(_authority_db(files, authority)) as live:
+        live.execute("BEGIN")
+        stale = [(row[0],) for row in db.execute(select) if not current(live, row)]
+    db.executemany(delete, stale)
+
+
+def _purge_run_rows(db: sqlite3.Connection, runs: _LiveRuns, zone: TrustZone) -> None:
+    facts, delete_fact, passages, delete_passage = _RUN_SQL[zone]
+    stale_facts = [
+        (row[0],)
+        for row in db.execute(facts)
+        if row["lifecycle"] not in ("published", "staged")
+        or not runs.allows(row, forecast_sensitive=_is_model(row["module"]))
+    ]
+    db.executemany(delete_fact, stale_facts)
+    stale = [
+        (row[0],) for row in db.execute(passages) if not runs.allows(row, forecast_sensitive=True)
+    ]
+    db.executemany(delete_passage, stale)
+
+
+def reconcile(
+    files: Mapping[str, Path], authority: Authority | None = None, *, restoring: bool = False
+) -> None:
+    """Recheck current authorities and, on restore, rebind the host to the new generation."""
+    zones: tuple[TrustZone, ...] = ("shared_catalog", "host_private")
+    for zone in zones:
+        with (
+            closing(_catalog_db(files, zone, read_only=False)) as db,
+            db,
+            closing(_authority_db(files, "library.db")) as library,
+        ):
+            db.execute("BEGIN IMMEDIATE")
+            library.execute("BEGIN")
+            _purge_search(db, files, zone)
+            _purge_run_rows(db, _LiveRuns(files, library), zone)
+            if zone == "host_private" and authority is not None:
+                _reconcile_restore(db, authority, restoring=restoring)
+
+
+def _reconcile_restore(db: sqlite3.Connection, auth: Authority, *, restoring: bool = False) -> None:
+    previous = db.execute("SELECT generation FROM host_restore_state").fetchone()
+    generation = -1 if previous is None else previous[0]
+    same_generation = generation == auth.generation
+    if auth.generation < generation or (restoring and same_generation):
+        raise AuthorityUnavailableError("The library cannot be read right now.")
+    db.executemany(
+        "DELETE FROM deal_entitlements WHERE user_id = ?"
+        " AND (issuer_id = ? OR issuer_id = 'id:' || ?)",
+        ((actor, issuer, issuer) for actor, issuer in auth.revoked_grants),
+    )
+    if not same_generation:
+        db.execute("DELETE FROM iq_starter_handles")
+        db.execute("DELETE FROM iq_operation_capabilities")
+    purge_iq_retention(db, auth.now)
+    sql = "INSERT OR REPLACE INTO host_restore_state VALUES (1, ?, ?)"
+    db.execute(sql, (auth.generation, auth.revision))

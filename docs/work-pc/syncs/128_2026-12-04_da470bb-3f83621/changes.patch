@@ -1,0 +1,745 @@
+diff --git a/react_frontend/run_activity.py b/react_frontend/run_activity.py
+index 1767da256..7f4522661 100644
+--- a/react_frontend/run_activity.py
++++ b/react_frontend/run_activity.py
+@@ -15,7 +15,7 @@ from deploy_workflow import http_base
+ from deploy_workflow.inbox import activity, runs
+ from deploy_workflow.inbox.layout import Layout
+ from deploy_workflow.inbox.plain_reason import plain_reason as _plain_reason
+-from deploy_workflow.library_index import Refused, read_inside
++from deploy_workflow.library_index import Refused, chain_execution, read_inside
+ from deploy_workflow.model.budget import BudgetError, exact_sum, read_reservation_snapshot
+ from deploy_workflow.model.pricing import money_text
+ from deploy_workflow.owners.cpos_launch import METHODS
+@@ -311,81 +311,6 @@ def _resume_fields_for_ended(
+     return fields
+ 
+ 
+-def _has_calls_file(run_dir: Path) -> bool:
+-    live = run_dir / "live"
+-    calls = live / "calls.jsonl"
+-    return not live.is_symlink() and calls.is_file() and not calls.is_symlink()
+-
+-
+-def _has_live_symlink(run_dir: Path) -> bool:
+-    live = run_dir / "live"
+-    return live.is_symlink() or (live / "calls.jsonl").is_symlink()
+-
+-
+-def _safe_run_dir(runs_root: Path, run_id: str) -> Path | None:
+-    if not run_id:
+-        return None
+-    candidate = runs_root / run_id
+-    if candidate.parent != runs_root or candidate.resolve() != candidate or not candidate.is_dir():
+-        return None
+-    if _has_live_symlink(candidate):
+-        return None
+-    return candidate
+-
+-
+-def _collect_ancestor_modes(
+-    runs_root: Path,
+-    record: runs.Record,
+-    by_id: Mapping[str, runs.Record],
+-    modes: set[str],
+-) -> bool:
+-    seen = {record.id}
+-    cur = record.resumed_from
+-    while cur:
+-        if cur in seen:
+-            return False
+-        seen.add(cur)
+-        parent = by_id.get(cur)
+-        if parent is None:
+-            return False
+-        parent_dir = _safe_run_dir(runs_root, parent.id)
+-        if parent_dir is None:
+-            return False
+-        manifest = _manifest(parent_dir)
+-        if (
+-            _has_calls_file(parent_dir)
+-            or not parent.resumed_from
+-            or manifest.get("execution") != "live-provider"
+-        ):
+-            parent_exec = execution(parent_dir, parent, manifest)
+-            if parent_exec is None:
+-                return False
+-            modes.add(parent_exec)
+-        cur = parent.resumed_from
+-    return True
+-
+-
+-def _execution_with_origin(
+-    layout: Layout,
+-    record: runs.Record,
+-    directory: Path,
+-    manifest: dict[str, Any],
+-    by_id: Mapping[str, runs.Record],
+-) -> str | None:
+-    """Resolve execution provenance across resumed chains, checking every ancestor."""
+-    direct = execution(directory, record, manifest)
+-    if not record.resumed_from or direct != "live-provider":
+-        return direct
+-    if _has_live_symlink(directory):
+-        return None
+-    modes: set[str] = {direct} if _has_calls_file(directory) else set()
+-    if not _collect_ancestor_modes(layout.runs.resolve(), record, by_id, modes):
+-        return None
+-    if len(modes) > 1:
+-        return None
+-    return next(iter(modes)) if len(modes) == 1 else direct
+-
+-
+ def listing(layout: Layout) -> http_base.Reply:
+     """The runs that are running or waiting, and the latest that ended without a report.
+ 
+@@ -479,7 +404,6 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
+     states = shown.get("modules", activity.module_states(record.pathway, [], record.modules))
+     manifest = _manifest(directory)
+     modules = _planned(manifest, states)
+-    by_id = {item.id: item for item in readable}
+     active = _active_resumes(readable)
+     finished = _finished_resumes(readable)
+     resume_fields = _resume_fields_for_ended(
+@@ -509,7 +433,9 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
+             "approved_summary_limits": record.approved_summary_limits,
+             "module_outputs": module_outputs(directory, record),
+             "library_admission": library_admission(layout, record),
+-            "execution": _execution_with_origin(layout, record, directory, manifest, by_id),
++            "execution": chain_execution(
++                directory, execution(directory, record, manifest), manifest.get("run")
++            ),
+             "cap": _cap(manifest, shown.get("cap")),
+             **usage,
+             **resume_fields,
+diff --git a/src/deploy_workflow/library_index.py b/src/deploy_workflow/library_index.py
+index 774f98dc3..9584e8e27 100644
+--- a/src/deploy_workflow/library_index.py
++++ b/src/deploy_workflow/library_index.py
+@@ -684,33 +684,166 @@ def synthetic_run(
+     return True
+ 
+ 
+-def displayed_execution(
+-    folder: Path, workflow: Mapping[str, Any], execution: Mapping[str, Any]
+-) -> dict[str, Any]:
+-    """The modules' execution as readers describe it. A run whose call log shows adapter calls only
+-    made no provider call: each module the files record as ``live-provider`` reads ``synthetic``,
+-    the one rule the app, the Library and the workbook share (`synthetic_run`). Nothing recorded is
+-    rewritten. A log that is missing leaves the record as it is; one that is unreadable or
+-    inconsistent does the same and is logged, never guessed at."""
+-    run, instructions = workflow.get("run"), workflow.get("instructions")
+-    if not isinstance(run, dict) or not os.path.lexists(folder / "live" / "calls.jsonl"):
+-        return dict(execution)
++def _has_calls_file(run_dir: Path) -> bool:
++    live = run_dir / "live"
++    calls = live / "calls.jsonl"
++    return not live.is_symlink() and calls.is_file() and not calls.is_symlink()
++
++
++def _has_live_symlink(run_dir: Path) -> bool:
++    live = run_dir / "live"
++    return live.is_symlink() or (live / "calls.jsonl").is_symlink()
++
++
++def _run_dir(runs_root: Path, run_id: str) -> Path | None:
++    """``runs_root/run_id`` when it is a real run folder directly below ``runs_root`` (not a link,
++    no linked ``live`` folder or call log), else None."""
++    if not run_id:
++        return None
++    candidate = runs_root / run_id
++    if candidate.parent != runs_root or candidate.resolve() != candidate or not candidate.is_dir():
++        return None
++    return None if _has_live_symlink(candidate) else candidate
++
++
++def _resumed_from(folder: Path) -> str:
++    """The run this one was resumed from, "" when it was not.
++
++    The only record of the link is the inbox's ``<engine>/state/<id>.json`` (no file in the run
++    folder names its parent). It is read here, not through ``inbox.runs``, which sits above this
++    module. A folder outside an engine ``runs`` folder, or one with no state record (a command-line
++    run), is not resumed. A record that is not this run's or names an odd parent raises ``Refused``.
++    """
++    if folder.parent.name != "runs":
++        return ""
++    state, name = folder.parent.resolve().parent / "state", f"{folder.name}.json"
++    if not os.path.lexists(state / name):
++        return ""
++    record = json_object(read_inside(state, name), name)
++    parent = record.get("resumed_from", "")
++    if record.get("id") != folder.name or not isinstance(parent, str):
++        raise Refused("the run's inbox record is not its own")
++    if parent and (Path(parent).name != parent or parent.startswith(".") or parent == folder.name):
++        raise Refused("the run's inbox record names a parent that is not a run id")
++    return parent
++
++
++def _log_execution(folder: Path, run: object, instructions: object) -> str | None:
++    """``synthetic`` when the folder's call log shows adapter calls only, else ``live-provider``
++    (no log, or a log with no mark). None, logged, when the log cannot be read as one or the
++    other."""
++    if not isinstance(run, dict):
++        return None
++    if not os.path.lexists(folder / "live" / "calls.jsonl"):
++        return "live-provider"
+     try:
+-        synthetic = synthetic_run(
++        marked = synthetic_run(
+             read_inside(folder, "live/calls.jsonl"),
+             run,
+             instructions if isinstance(instructions, dict) else (),
+         )
+     except (Refused, OSError, ValueError, RecursionError) as error:
+         _LOG.warning(
+-            "run %s: call log not read as synthetic: %s: %s",
+-            folder.name,
+-            type(error).__name__,
+-            error,
++            "run %s: call log not read as synthetic (%s)", folder.name, type(error).__name__
+         )
++        return None
++    return "synthetic" if marked else "live-provider"
++
++
++def _folder_execution(folder: Path, run: object) -> str | None:
++    """One ancestor's run kind from its own files, None when they cannot be read. The ancestor must
++    be the same run as ``run`` (the one being shown) whatever kind it records; a ``run`` that is
++    not a mapping names no run, so no ancestor can be shown to be it."""
++    try:
++        _, workflow, own = workflow_run(folder)
++        if not isinstance(run, dict):
++            _LOG.warning("run %s: the shown run's identity is not stated", folder.name)
++            return None
++        same_identity(own, run_identity(run), f"{folder.name}'s workflow.json")
++        mode = workflow.get("execution")
++        if mode not in _EXECUTION_MODES:
++            _LOG.warning("run %s: ancestor records no known execution", folder.name)
++            return None
++        if mode != "live-provider":
++            return str(mode)
++        return _log_execution(folder, own, workflow.get("instructions"))
++    except (Refused, OSError, ValueError, RecursionError) as error:
++        _LOG.warning("run %s: ancestor not read (%s)", folder.name, type(error).__name__)
++        return None
++
++
++def _ancestor_modes(folder: Path, run: object, modes: set[str]) -> set[str] | None:
++    """The run kinds of every run ``folder`` was resumed from, added to ``modes``; None when the
++    chain cannot be followed (a cycle, a missing or linked ancestor, an unreadable record)."""
++    runs_root = folder.parent.resolve()
++    seen, current = {folder.name}, _resumed_from(folder)
++    while current:
++        directory = _run_dir(runs_root, current)
++        if current in seen or directory is None:
++            _LOG.warning("run %s: resume chain not followed", folder.name)
++            return None
++        seen.add(current)
++        parent = _resumed_from(directory)
++        if (
++            _has_calls_file(directory)
++            or not parent
++            or workflow_run(directory)[1].get("execution") != "live-provider"
++        ):
++            found = _folder_execution(directory, run)
++            if found is None:
++                return None
++            modes.add(found)
++        current = parent
++    return modes
++
++
++def chain_execution(folder: Path, direct: str | None, run: object) -> str | None:
++    """The run kind of ``folder`` read across its resume chain, every ancestor checked.
++
++    ``direct`` is what the folder's own files show. A run resumed from another run may have no
++    call log of its own: its modules were then written by the runs it was resumed from, so it
++    reads the kind they show. Ancestors that disagree (mixed) or cannot be read give None and the
++    caller keeps the recorded value; each such case is logged. The one rule the app, the Library,
++    the workbook and the delivered words share (E-DL-08c)."""
++    if direct not in ("live-provider", "synthetic"):
++        return direct
++    try:
++        if not _resumed_from(folder):
++            return direct
++        if _has_live_symlink(folder):
++            return None
++        modes = _ancestor_modes(folder, run, {direct} if _has_calls_file(folder) else set())
++    except (Refused, OSError, ValueError, RecursionError) as error:
++        _LOG.warning("run %s: resume chain not read (%s)", folder.name, type(error).__name__)
++        return None
++    if modes is None or len(modes) > 1:
++        if modes is not None:
++            _LOG.warning("run %s: resume chain mixes run kinds", folder.name)
++        return None
++    return next(iter(modes)) if modes else direct
++
++
++def displayed_execution(
++    folder: Path, workflow: Mapping[str, Any], execution: Mapping[str, Any]
++) -> dict[str, Any]:
++    """The modules' execution as readers describe it. A run whose call log, or whose resume
++    chain's call logs, show adapter calls only made no provider call: each module the files record
++    as ``live-provider`` reads ``synthetic``, the one rule the app, the Library and the workbook
++    share (`synthetic_run`, `chain_execution`). Nothing recorded is rewritten. A log or chain that
++    is missing, unreadable, mixed or inconsistent leaves the record as it is and is logged, never
++    guessed at."""
++    run = workflow.get("run")
++    if not isinstance(run, dict):
++        return dict(execution)
++    direct = _log_execution(folder, run, workflow.get("instructions"))
++    if direct is None:
++        return dict(execution)
++    shown = chain_execution(folder, direct, run)
++    if shown is None:
++        _LOG.warning("run %s: recorded execution kept", folder.name)
+         return dict(execution)
+     return {
+-        module: "synthetic" if synthetic and how == "live-provider" else how
++        module: "synthetic" if shown == "synthetic" and how == "live-provider" else how
+         for module, how in execution.items()
+     }
+ 
+diff --git a/src/deploy_workflow/owners/cpos.py b/src/deploy_workflow/owners/cpos.py
+index 287511d3b..5706c88c3 100644
+--- a/src/deploy_workflow/owners/cpos.py
++++ b/src/deploy_workflow/owners/cpos.py
+@@ -1356,7 +1356,9 @@ def _delivered_execution(
+ ) -> dict[str, Any]:
+     """The words a delivered module carries: a run whose call log shows adapter calls only reads
+     ``synthetic`` where it recorded ``live-provider``, by the one rule the app, the Library and the
+-    workbook share (E-DL-08b). The completion record keeps the recorded value."""
++    workbook share (E-DL-08b). A run resumed from another run, with no call log of its own, reads
++    the kind its resume chain shows (E-DL-08c, `library_index.chain_execution`). The completion
++    record keeps the recorded value."""
+     workflow = {"run": request.run.model_dump(mode="json"), "instructions": request.instructions}
+     return displayed_execution(directory, workflow, execution)
+ 
+diff --git a/tests/test_audit_s9_chain.py b/tests/test_audit_s9_chain.py
+new file mode 100644
+index 000000000..f96c14ba3
+--- /dev/null
++++ b/tests/test_audit_s9_chain.py
+@@ -0,0 +1,422 @@
++"""E-DL-08c: a resumed run reads the run kind its resume chain shows, by one rule.
++
++The link is the inbox record ``state/<id>.json`` (``resumed_from``); the completion record keeps
++what the run recorded; mixed chains and unreadable ancestors keep it and are logged.
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++import shutil
++import tempfile
++from pathlib import Path
++
++import pytest
++from library_fixtures import make_run, method
++from test_audit_s9_delivery_words import LIVE, SYNTHETIC, fake, synthetic_marks  # noqa: F401
++from test_audit_s9_run_kind import synthetic_calls, write_calls
++from test_cpos_launch import RULING, answer, launch, main, prepare, provider  # noqa: F401
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow.inbox import runs
++from deploy_workflow.inbox.layout import ensure_layout
++from deploy_workflow.library_index import (
++    EXECUTION_WORDS,
++    build_library,
++    chain_execution,
++    displayed_execution,
++    workflow_run,
++)
++from deploy_workflow.owners import cpos
++
++LOGGER = "deploy_workflow.library_index"
++
++
++def state(workspace: Path, run_id: str, resumed_from: str = "") -> None:
++    (workspace / "state").mkdir(exist_ok=True)
++    record = {"id": run_id, "resumed_from": resumed_from}
++    (workspace / "state" / f"{run_id}.json").write_text(json.dumps(record))
++
++
++def kinds(workspace: Path) -> dict[str, list[str]]:
++    library = build_library(workspace, workspace / "library", method(""))
++    return {run["id"]: [m["execution"] for m in run["modules"]] for run in library.runs}
++
++
++def record_execution(folder: Path) -> None:
++    """The fixture's workflow.json states no ``execution``; a CP-OS launch always does."""
++    path = folder / "workflow.json"
++    path.write_text(json.dumps({**json.loads(path.read_text()), "execution": "live-provider"}))
++
++
++def pair(workspace: Path, *, parent_synthetic: bool = True, child_log: bool = False) -> None:
++    """Run a (parent) and run b (resumed from a, no call log of its own unless ``child_log``)."""
++    a = make_run(workspace, "run-a")
++    if parent_synthetic:
++        synthetic_calls(a)
++    b = make_run(workspace, "run-b")
++    record_execution(a)
++    record_execution(b)
++    if not child_log:
++        (b / "live" / "calls.jsonl").unlink()
++    state(workspace, "run-b", "run-a")
++
++
++def test_a_resumed_run_with_no_log_reads_its_synthetic_parents_kind(tmp_path):
++    pair(tmp_path)
++    assert kinds(tmp_path) == {"run-a": ["Synthetic test"] * 2, "run-b": ["Synthetic test"] * 2}
++    recorded = json.loads(next((tmp_path / "runs/run-b").glob("completed-*.json")).read_text())
++    assert set(recorded["module_execution"].values()) == {"live-provider"}  # not rewritten
++
++
++def test_a_real_chain_stays_model_provider_without_a_warning(tmp_path, caplog):
++    pair(tmp_path, parent_synthetic=False)
++    with caplog.at_level(logging.WARNING, logger=LOGGER):
++        assert kinds(tmp_path)["run-b"] == ["Model provider"] * 2
++    assert caplog.records == []
++
++
++def test_a_synthetic_parent_with_a_child_that_made_real_calls_keeps_the_record_and_logs(
++    tmp_path, caplog
++):
++    pair(tmp_path, child_log=True)  # run-b keeps the fixture's real-model calls
++    with caplog.at_level(logging.WARNING, logger=LOGGER):
++        assert kinds(tmp_path)["run-b"] == ["Model provider"] * 2
++    assert any("mixes run kinds" in r.getMessage() for r in caplog.records)
++
++
++def _break_unreadable_log(workspace: Path) -> None:
++    write_calls(workspace / "runs" / "run-a", ["{not json"])
++
++
++def _break_missing_folder(workspace: Path) -> None:
++    shutil.rmtree(workspace / "runs" / "run-a")
++
++
++def _break_linked_folder(workspace: Path) -> None:
++    a = workspace / "runs" / "run-a"
++    a.rename(workspace / "runs" / "run-a-real")
++    a.symlink_to(workspace / "runs" / "run-a-real")
++
++
++def _break_cycle(workspace: Path) -> None:
++    state(workspace, "run-a", "run-b")
++    (workspace / "runs" / "run-a" / "live" / "calls.jsonl").unlink()
++
++
++def _break_foreign_record(workspace: Path) -> None:
++    state(workspace, "run-b", "../run-a")
++
++
++def _break_other_run(workspace: Path) -> None:
++    path = workspace / "runs" / "run-a" / "workflow.json"
++    other = json.loads(path.read_text())
++    other["run"]["as_of"] = "2020-01-01"
++    path.write_text(json.dumps(other))
++
++
++@pytest.mark.parametrize(
++    "damage",
++    [
++        _break_unreadable_log,
++        _break_missing_folder,
++        _break_linked_folder,
++        _break_cycle,
++        _break_foreign_record,
++        _break_other_run,
++    ],
++)
++def test_an_unreadable_chain_keeps_the_record_and_logs(tmp_path, caplog, damage):
++    pair(tmp_path)
++    damage(tmp_path)
++    with caplog.at_level(logging.WARNING, logger=LOGGER):
++        assert kinds(tmp_path)["run-b"] == ["Model provider"] * 2
++    assert caplog.records
++
++
++def test_a_replay_module_is_not_remapped(tmp_path):
++    pair(tmp_path)
++    folder = tmp_path / "runs" / "run-b"
++    _, workflow, _ = workflow_run(folder)
++    held = {"CP-0": "live-provider", "CP-1": "retained-response-replay"}
++    assert displayed_execution(folder, workflow, held) == {
++        "CP-0": "synthetic",
++        "CP-1": "retained-response-replay",
++    }
++
++
++def test_a_run_outside_a_runs_folder_reads_as_today(tmp_path, caplog):
++    pair(tmp_path)
++    elsewhere = tmp_path / "elsewhere" / "run-b"
++    shutil.copytree(tmp_path / "runs" / "run-b", elsewhere)
++    _, workflow, _ = workflow_run(elsewhere)
++    held = {"CP-0": "live-provider", "CP-1": "live-provider"}
++    with caplog.at_level(logging.WARNING, logger=LOGGER):
++        assert displayed_execution(elsewhere, workflow, held) == held
++    assert caplog.records == []
++
++
++@pytest.fixture
++def short_root(request):
++    """A short root for socket-length paths, removed when the test ends."""
++    roots: list[Path] = []
++
++    def make() -> Path:
++        roots.append(Path(tempfile.mkdtemp(prefix="s95")))
++        return roots[-1]
++
++    request.addfinalizer(lambda: [shutil.rmtree(r, ignore_errors=True) for r in roots])
++    return make
++
++
++def test_a_delivery_only_resume_of_a_synthetic_run_delivers_the_synthetic_words(
++    tmp_path,
++    synthetic_marks,  # noqa: F811
++    monkeypatch,
++    short_root,
++):
++    """Adapted from the S9.4 adversary's probe_chain.py, which has no inbox record for B."""
++    real_deliver, failed = cpos.deliver, []
++
++    def deliver_once_fails(manifest, staging):
++        if not failed:
++            failed.append(True)
++            raise RuntimeError("delivery interrupted")
++        return real_deliver(manifest, staging)
++
++    monkeypatch.setattr(cpos, "deliver", deliver_once_fails)
++    layout = ensure_layout(short_root())
++    a, b = layout.runs / "run-a", layout.runs / "run-b"
++    argv = launch(tmp_path, "--live", "--ruling", str(RULING), pathway="lite_credit_assessment")
++    argv[argv.index("--out") + 1] = str(a)
++    routes = list(
++        prepare(
++            tmp_path / "context.json",
++            tmp_path / "issuer",
++            tmp_path / "preview",
++            config="sol-medium",
++            cap="15",
++        ).plan.layout.routes
++    )
++    synthetic_marks.answer = lambda context: answer(context, routes)
++    try:
++        main(argv)  # the launcher may report the interrupted delivery as a status, not raise
++    except RuntimeError:
++        pass
++    assert failed
++    assert (a / "live" / "calls.jsonl").exists() and not list(a.glob("completed-*.json"))
++    for rid, parent in (("run-a", ""), ("run-b", "run-a")):
++        runs.save(
++            layout,
++            runs.Record(
++                rid,
++                "lite_credit_assessment",
++                rid,
++                "failed",
++                "2026-11-29T00:00:00Z",
++                issuer_id="iss1",
++                issuer_name="Issuer 1",
++                as_of="2026-11-01",
++                model="gpt",
++                effort="balanced",
++                config="copilot-sol-medium",
++                resumed_from=parent,
++                retained_modules=("CP-0",) if parent else (),
++            ),
++        )
++    shutil.copytree(a / "requests", b / "requests")
++    argv_b = [str(b) if arg == str(a) else arg for arg in argv]
++    assert main(argv_b) == 0
++    assert not (b / "live" / "calls.jsonl").exists()
++
++    (delivery,) = (b / "deliveries").iterdir()
++    view = json.loads((delivery / "view.json").read_text())
++    words = {m["limitations"][0] for m in view["modules"]}
++    assert words == {SYNTHETIC}, words
++    completed = json.loads(next(b.glob("completed-*.json")).read_text())
++    assert set(completed["module_execution"].values()) == {"live-provider"}  # not rewritten
++
++    rows = {
++        m["execution"]
++        for m in build_library(layout.engine, layout.root / "lib").runs[-1]["modules"]
++    }
++    assert rows == {EXECUTION_WORDS["synthetic"]}, rows
++    assert set(snap.load_run(b, []).execution.values()) == {"synthetic"}
++    assert LIVE not in "".join(p.read_text() for p in delivery.rglob("*.md"))
++
++
++# --- S9.5 fix 1: every ancestor is the same run; mutation survivors killed (probe K1-K15) ---
++
++
++def set_mode(folder: Path, mode: str = "live-provider") -> None:
++    path = folder / "workflow.json"
++    path.write_text(json.dumps({**json.loads(path.read_text()), "execution": mode}))
++
++
++def run_of(folder: Path) -> dict:
++    return workflow_run(folder)[2]
++
++
++def chain(folder: Path, run: object = "own") -> str | None:
++    return chain_execution(folder, "live-provider", run_of(folder) if run == "own" else run)
++
++
++def synthetic_pair(workspace: Path, **parent_spec: str) -> tuple[Path, Path]:
++    """Parent a is marked synthetic (spec may make it another issuer's); b has no log."""
++    a = make_run(workspace, "run-a", **parent_spec)
++    synthetic_calls(a)
++    b = make_run(workspace, "run-b")
++    set_mode(a)
++    set_mode(b)
++    (b / "live" / "calls.jsonl").unlink()
++    state(workspace, "run-b", "run-a")
++    return a, b
++
++
++def test_k1_a_state_record_that_is_not_the_runs_own_keeps_the_record(tmp_path):
++    _, b = synthetic_pair(tmp_path)
++    (tmp_path / "state" / "run-b.json").write_text(
++        json.dumps({"id": "other", "resumed_from": "run-a"})
++    )
++    assert chain(b) is None
++
++
++@pytest.mark.parametrize("odd", [7, ["run-a"], {"x": 1}])
++def test_k2_a_non_string_resumed_from_refuses_without_raising(tmp_path, odd):
++    _, b = synthetic_pair(tmp_path)
++    (tmp_path / "state" / "run-b.json").write_text(json.dumps({"id": "run-b", "resumed_from": odd}))
++    assert chain(b) is None
++
++
++def test_k3_a_hidden_parent_name_keeps_the_record(tmp_path):
++    a, b = synthetic_pair(tmp_path)
++    shutil.copytree(a, tmp_path / "runs" / ".hidden")
++    state(tmp_path, "run-b", ".hidden")
++    assert chain(b) is None
++
++
++def test_k4_another_runs_marked_ancestor_keeps_the_record(tmp_path):
++    _, b = synthetic_pair(tmp_path, as_of="2020-01-01")
++    assert chain(b) is None
++
++
++def test_k5_a_garbage_ancestor_log_keeps_the_record(tmp_path):
++    a, b = synthetic_pair(tmp_path)
++    write_calls(a, ["{not json"])
++    assert chain(b) is None
++
++
++def test_k6_an_unknown_recorded_mode_keeps_the_record(tmp_path):
++    a, b = synthetic_pair(tmp_path)
++    set_mode(a, "weird")
++    assert chain(b) is None
++
++
++@pytest.mark.parametrize("run", ["own", None, "not a mapping"])
++def test_k7_k8_m1_a_foreign_ancestor_never_reads_synthetic(tmp_path, caplog, run):
++    """Another issuer's run, recorded synthetic or marked by its log, is not this run's ancestor;
++    with no shown run (the app passes ``manifest.get('run')``) none can be shown to be."""
++    a, b = synthetic_pair(tmp_path, issuer_id="zzz", issuer_name="Other")
++    set_mode(a, "synthetic")
++    (a / "live" / "calls.jsonl").unlink()
++    with caplog.at_level(logging.WARNING, logger=LOGGER):
++        assert chain(b, run) is None
++    assert caplog.records
++
++
++@pytest.mark.parametrize("run", ["own", None])
++def test_m1_a_foreign_marked_ancestor_never_reads_synthetic(tmp_path, run):
++    _, b = synthetic_pair(tmp_path, issuer_id="zzz", issuer_name="Other")
++    assert chain(b, run) is None
++
++
++def test_m1_the_same_runs_recorded_synthetic_ancestor_still_reads_synthetic(tmp_path):
++    a, b = synthetic_pair(tmp_path)
++    set_mode(a, "synthetic")
++    (a / "live" / "calls.jsonl").unlink()
++    assert chain(b) == "synthetic"
++
++
++def test_k9_a_synthetic_run_resumed_from_a_real_one_is_mixed(tmp_path):
++    parent, child = make_run(tmp_path, "run-a"), make_run(tmp_path, "run-b")
++    set_mode(parent)
++    set_mode(child)
++    synthetic_calls(child)
++    state(tmp_path, "run-b", "run-a")
++    assert chain_execution(child, "synthetic", run_of(child)) is None
++
++
++def test_k10_a_linked_live_folder_keeps_the_record(tmp_path):
++    _, b = synthetic_pair(tmp_path)
++    shutil.rmtree(b / "live")
++    (tmp_path / "elsewhere").mkdir()
++    (b / "live").symlink_to(tmp_path / "elsewhere")
++    assert chain(b) is None
++
++
++def _synthetic_root_chain(workspace: Path, names: list[str]) -> Path:
++    """names[0] made synthetic calls; every later run was resumed and made none."""
++    for index, name in enumerate(names):
++        folder = make_run(workspace, name)
++        set_mode(folder)
++        if index == 0:
++            synthetic_calls(folder)
++        else:
++            (folder / "live" / "calls.jsonl").unlink()
++            state(workspace, name, names[index - 1])
++    return workspace / "runs" / names[-1]
++
++
++def test_k11_a_real_root_without_a_log_under_a_synthetic_run_is_mixed(tmp_path):
++    root, middle, last = (make_run(tmp_path, n) for n in ("run-r", "run-s", "run-c"))
++    for folder in (root, middle, last):
++        set_mode(folder)
++    (root / "live" / "calls.jsonl").unlink()
++    synthetic_calls(middle)
++    (last / "live" / "calls.jsonl").unlink()
++    state(tmp_path, "run-s", "run-r")
++    state(tmp_path, "run-c", "run-s")
++    assert chain(last) is None
++
++
++def test_k12_a_three_hop_chain_to_a_synthetic_root_reads_synthetic(tmp_path):
++    last = _synthetic_root_chain(tmp_path, ["r0", "r1", "r2"])
++    assert chain(last) == "synthetic"
++
++
++def test_k13_a_real_grandparent_with_its_log_makes_the_chain_mixed(tmp_path):
++    grand, parent, child = (make_run(tmp_path, n) for n in ("r0", "r1", "r2"))
++    for folder in (grand, parent, child):
++        set_mode(folder)
++    synthetic_calls(parent)
++    (child / "live" / "calls.jsonl").unlink()
++    state(tmp_path, "r1", "r0")
++    state(tmp_path, "r2", "r1")
++    assert chain(child) is None
++
++
++def test_k14_a_cycle_keeps_the_record(tmp_path):
++    a, b = synthetic_pair(tmp_path)
++    (a / "live" / "calls.jsonl").unlink()
++    state(tmp_path, "run-a", "run-b")
++    assert chain(b) is None
++
++
++def test_k15_a_replay_ancestor_keeps_the_recorded_replay_kind(tmp_path):
++    a, b = synthetic_pair(tmp_path)
++    set_mode(a, "retained-response-replay")
++    (a / "live" / "calls.jsonl").unlink()
++    assert chain(b) == "retained-response-replay"
++
++
++def test_l1_warnings_carry_no_absolute_path(tmp_path, caplog):
++    a, b = synthetic_pair(tmp_path)
++    (a / "workflow.json").chmod(0)
++    try:
++        with caplog.at_level(logging.WARNING, logger=LOGGER):
++            assert chain(b) is None
++    finally:
++        (a / "workflow.json").chmod(0o600)
++    assert caplog.records
++    assert all(str(tmp_path) not in r.getMessage() for r in caplog.records)

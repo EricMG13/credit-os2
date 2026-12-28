@@ -1,0 +1,918 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 22c069b30..b781701e7 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-07 — Last items C-a (#576): issuer name opens the latest report (D362, D426)
++Gates: lint, typecheck 0; vitest workbench + libraryTable 44 files 339 passed; `proof:connected` Chrome 158 and Edge 158 pass at a93bb3b70 (Workbench row `/report/` link asserted); CI 20/20 at ea250758b. Reviews: mx-precise C1 PASS, C2 PASS; pre-merge (mx-architect, second account) FAIL M1 proof lookup, M2 Movers card → fixed, re-review PASS; /code-review 7 nits parked. CI fix: quality-loop harness strips the served `bics` key (main red since #574).
++- C1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. C2: agent=mx-feature fix-rounds=2 gates-first-pass=y (proof port; Movers card).
++- Not verified: Impeccable on the rendered pages (end of run); real Tab+Enter; Firefox/WebKit.
++
+ ## 2026-12-07 — Last items PR 0 (#573, docs) and A-a (#574): launcher identity fields, BICS list served, match loans
+ Gates: quality gate 0; targeted pytest (identity key, context, market match, react frontend) 0; web lint, typecheck, api.test 0. Reviews: mx-precise pass after round 1 (H1 `bics` stripped before post); confidence-review no defects; sweep R1 Low parked; mx-architect pre-merge (second account) pass; /code-review 0 High/Medium.
+ - PR0: agent=mx-architect fix-rounds=0 gates-first-pass=n/a. A-a: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+diff --git a/tests/quality_loop/test_harness.py b/tests/quality_loop/test_harness.py
+index f363ce622..e66667944 100644
+--- a/tests/quality_loop/test_harness.py
++++ b/tests/quality_loop/test_harness.py
+@@ -27,7 +27,7 @@ FEED = (
+     b"<pubDate>Fri, 13 Nov 2026 09:00:00 GMT</pubDate></item></channel></rss>"
+ )
+ # What ``/connected/context`` sends beside the context an analyst's answers carry.
+-NOT_CONTEXT = ("copilot_models", "submission_caps_usd", "run_access")
++NOT_CONTEXT = ("copilot_models", "submission_caps_usd", "run_access", "bics")
+ PARENT_KEYS = (
+     "OPENAI_API_KEY",
+     "OPENROUTER_API_KEY",
+diff --git a/web/scripts/connected-proof-coverage.test.mjs b/web/scripts/connected-proof-coverage.test.mjs
+index dd5e4312f..ec09743c1 100644
+--- a/web/scripts/connected-proof-coverage.test.mjs
++++ b/web/scripts/connected-proof-coverage.test.mjs
+@@ -51,6 +51,7 @@ function locator(nodes, window) {
+       locator(() => nodes().flatMap((node) => [...node.querySelectorAll(selector)]), window),
+     first: () => locator(() => nodes().slice(0, 1), window),
+     count: async () => nodes().length,
++    getAttribute: async (name) => one().getAttribute(name),
+     allTextContents: async () => nodes().map((node) => node.textContent),
+     click: async () => {
+       const node = one();
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index a481c65fd..69991d6af 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -2281,9 +2281,14 @@ export async function checkCoverageWorkbench(page, workbench) {
+   const table = workbench.getByRole("table", { name: "Monitor Summary Table", exact: true });
+   await table.locator("tbody tr").first().waitFor();
+   const rows = await table.locator("tbody tr").count();
+-  const opener = table.getByRole("rowheader").first().getByRole("button");
+-  const [issuer] = await opener.allTextContents();
++  const rowheader = table.getByRole("rowheader").first();
++  const opener = rowheader.getByRole("button", { name: /^Open details for / });
++  const openerName = await opener.getAttribute("aria-label");
++  const issuer = openerName?.replace(/^Open details for /, "");
+   assert.ok(issuer?.trim(), "the first summary row names its issuer");
++  // The proof's runs are published, so the issuer name links to its report.
++  const href = await rowheader.getByRole("link").first().getAttribute("href");
++  assert.ok(href?.startsWith("/report/"), `the first summary row links its report (href ${href})`);
+   await opener.click();
+   await page
+     .getByRole("dialog", { name: "Issuer inspector", exact: true })
+diff --git a/web/src/pages/connected/IssuerNameLink.tsx b/web/src/pages/connected/IssuerNameLink.tsx
+new file mode 100644
+index 000000000..e99c6fb4c
+--- /dev/null
++++ b/web/src/pages/connected/IssuerNameLink.tsx
+@@ -0,0 +1,38 @@
++import type { ReactNode } from "react";
++import { textLinkClass } from "@/pages/run/TextLink";
++import { reportPath } from "./publishedReport";
++
++/**
++ * An issuer name that opens the issuer's latest completed report (D362). With no completed
++ * report, or a folder that is not a single path segment (`.`, `..`), it is plain text followed
++ * by "No report yet".
++ */
++export function IssuerNameLink({
++  name,
++  folder,
++  children,
++}: {
++  name: string;
++  folder: string | null | undefined;
++  /** The label when it is more than the plain name (a search highlight); defaults to the name. */
++  children?: ReactNode;
++}) {
++  const usable = folder && folder !== "." && folder !== "..";
++  if (!usable) {
++    return (
++      <span className="inline-flex items-baseline gap-2">
++        <span title={name} className="max-w-[14rem] truncate">
++          {children ?? name}
++        </span>
++        <span className="text-text-tertiary">No report yet</span>
++      </span>
++    );
++  }
++  return (
++    <a href={reportPath(folder)} title={name} className={textLinkClass()}>
++      <span data-text className="max-w-[14rem] truncate">
++        {children ?? name}
++      </span>
++    </a>
++  );
++}
+diff --git a/web/src/pages/connected/libraryTable/LibraryTable.test.tsx b/web/src/pages/connected/libraryTable/LibraryTable.test.tsx
+index 73a0bf4ba..b3f08ad74 100644
+--- a/web/src/pages/connected/libraryTable/LibraryTable.test.tsx
++++ b/web/src/pages/connected/libraryTable/LibraryTable.test.tsx
+@@ -267,6 +267,49 @@ describe("fix round 1", () => {
+     },
+   });
+ 
++  const northbridge = (folder: string) => ({
++    catalogue: {
++      real: [
++        entryOf(
++          "northbridge-2026-11-30-full",
++          "Northbridge Holdings",
++          "Full credit assessment",
++          "2026-11-30",
++        ),
++        entryOf(
++          "northbridge-2026-12-05-full",
++          "Northbridge Holdings",
++          "Full credit assessment",
++          "2026-12-05",
++        ),
++        entryOf("quiet-full", "Quiet Issuer", "Full credit assessment", "2026-11-30"),
++      ],
++    },
++    workspace: { runs: { n1: runOf(folder, "northbridge", "credit_snapshot") } },
++  });
++
++  it("AK-X1: the issuer name links to the latest completed report", async () => {
++    serve(northbridge("northbridge-2026-11-30-full"));
++    render(<ReportLibrary />);
++    // A newer catalogue entry has no completed run, so the link still targets the 2026-11-30 run.
++    const rows = await screen.findAllByRole("row", { name: /Northbridge Holdings/ });
++    const links = rows.flatMap((r) =>
++      within(r).queryAllByRole("link", { name: "Northbridge Holdings" }),
++    );
++    expect(links.map((l) => l.getAttribute("href"))).toEqual([
++      "/report/northbridge-2026-11-30-full",
++    ]);
++  });
++
++  it("AK-X2: an issuer with no completed report is text with No report yet", async () => {
++    serve(northbridge("northbridge-2026-11-30-full"));
++    render(<ReportLibrary />);
++    const row = within(await screen.findByRole("row", { name: /Quiet Issuer/ }));
++    expect(row.queryByRole("link", { name: "Quiet Issuer" })).toBeNull();
++    expect(row.getByText("Quiet Issuer")).toBeVisible();
++    expect(row.getByText("No report yet")).toBeVisible();
++  });
++
+   it("H1: View in Coverage carries the bare issuer key", async () => {
+     serve(two());
+     render(<ReportLibrary />);
+diff --git a/web/src/pages/connected/libraryTable/LibraryTable.tsx b/web/src/pages/connected/libraryTable/LibraryTable.tsx
+index 22c4ac85c..5309ec26d 100644
+--- a/web/src/pages/connected/libraryTable/LibraryTable.tsx
++++ b/web/src/pages/connected/libraryTable/LibraryTable.tsx
+@@ -191,6 +191,7 @@ function cellRender(
+         <span aria-hidden="true">{display.expanded ? "▾" : "▸"}</span>
+       </button>
+     ),
++    reportFolder: (row) => groupFor(context, row).linked?.id ?? null,
+     open: (row) => <OpenLinks row={row} group={groupFor(context, row)} />,
+     trace: (figure, row) =>
+       figure.key === "secured_leverage" && !(figure.line !== undefined && figure.source) ? (
+diff --git a/web/src/pages/connected/libraryTable/columns.test.tsx b/web/src/pages/connected/libraryTable/columns.test.tsx
+index ae131eba6..289335d04 100644
+--- a/web/src/pages/connected/libraryTable/columns.test.tsx
++++ b/web/src/pages/connected/libraryTable/columns.test.tsx
+@@ -47,6 +47,36 @@ const issuerRow = (row: LibraryTableRow): LibraryDisplayRow => ({
+ 
+ const text = (node: unknown) => render(<>{node as never}</>).container.textContent;
+ 
++describe("issuer name link", () => {
++  const issuerCellText = (folder: string | null) => {
++    const delta = vi.fn<LibraryCellRender["delta"]>(() => <i>D</i>);
++    const state = vi.fn<LibraryCellRender["state"]>(() => <i>S</i>);
++    const expand = vi.fn<LibraryCellRender["expand"]>(() => <i>E</i>);
++    const open = vi.fn<LibraryCellRender["open"]>(() => <i>O</i>);
++    const columns = libraryColumns({ delta, state, expand, open, reportFolder: () => folder });
++    const issuer = columns.find((c) => c.key === "issuer");
++    if (!issuer) throw new Error("no issuer column");
++    return render(<>{issuer.cell(issuerRow(full)) as never}</>).container;
++  };
++
++  it("AK-X1: a folder makes the name a link to its report", () => {
++    const link = issuerCellText("northbridge-2026-11-30-full").querySelector("a");
++    expect(link?.getAttribute("href")).toBe("/report/northbridge-2026-11-30-full");
++    expect(link?.textContent).toBe("Acme");
++  });
++
++  it("AK-X2: no folder is text with No report yet", () => {
++    const cell = issuerCellText(null);
++    expect(cell.querySelector("a")).toBeNull();
++    expect(cell.textContent).toBe("EAcmeNo report yet");
++  });
++
++  it("AK-X7: the folder .. draws no link", () => {
++    expect(issuerCellText("..").querySelector("a")).toBeNull();
++    expect(issuerCellText(".").querySelector("a")).toBeNull();
++  });
++});
++
+ describe("libraryColumns cells", () => {
+   it("draws every column of a full issuer row", () => {
+     const { columns, delta, state, expand, open } = setup();
+diff --git a/web/src/pages/connected/libraryTable/columns.tsx b/web/src/pages/connected/libraryTable/columns.tsx
+index 415fabb76..f55761aa3 100644
+--- a/web/src/pages/connected/libraryTable/columns.tsx
++++ b/web/src/pages/connected/libraryTable/columns.tsx
+@@ -5,6 +5,7 @@ import { asOfDate } from "@/pages/connected/runFigures";
+ import { readDecimal } from "@/utils/decimalText";
+ import { displayNumber } from "@/utils/displayNumber";
+ import type { FigureCell, LibraryDisplayRow, LibraryTableRow } from "./model";
++import { IssuerNameLink } from "../IssuerNameLink";
+ import { qualifierSentences } from "./qualifiers";
+ 
+ export type LibraryCellRender = {
+@@ -16,6 +17,8 @@ export type LibraryCellRender = {
+   completeness?: (row: LibraryTableRow) => ReactNode;
+   /** The disclosure control: a button carrying aria-expanded. Gets the issuer display row. */
+   expand: (row: Extract<LibraryDisplayRow, { kind: "issuer" }>) => ReactNode;
++  /** The folder of the issuer's latest completed report, or null with none. Absent: the name is plain text. */
++  reportFolder?: (row: LibraryTableRow) => string | null;
+   /** The Open link and "View in Coverage" link. */
+   open: (row: LibraryTableRow) => ReactNode;
+   /** The figure's one source control. Optional: a caller without a source reader draws none. */
+@@ -112,9 +115,13 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
+       cell: issuerCell((display) => (
+         <span className="inline-flex items-center gap-2 whitespace-nowrap">
+           {render.expand(display)}
+-          <span title={display.row.issuer} className="max-w-[14rem] truncate">
+-            {display.row.issuer}
+-          </span>
++          {render.reportFolder ? (
++            <IssuerNameLink name={display.row.issuer} folder={render.reportFolder(display.row)} />
++          ) : (
++            <span title={display.row.issuer} className="max-w-[14rem] truncate">
++              {display.row.issuer}
++            </span>
++          )}
+         </span>
+       )),
+     },
+diff --git a/web/src/pages/connected/workbench/CoverageWorkbench.invariants.test.tsx b/web/src/pages/connected/workbench/CoverageWorkbench.invariants.test.tsx
+index 74bb9ba5b..077fb2db8 100644
+--- a/web/src/pages/connected/workbench/CoverageWorkbench.invariants.test.tsx
++++ b/web/src/pages/connected/workbench/CoverageWorkbench.invariants.test.tsx
+@@ -210,7 +210,7 @@ it("closes Trace before Inspector, then dismisses Filters without moving the Scr
+   const table = await screener();
+   const scroll = screen.getByRole("region", { name: "Screener table" });
+   scroll.scrollTop = 80;
+-  const issuer = table.getByRole("button", { name: "Acme" });
++  const issuer = table.getByRole("button", { name: "Open details for Acme" });
+   const inspector = await open(issuer, "Issuer inspector");
+   const traceTrigger = await within(inspector).findByRole("button", { name: "Trace" });
+   const trace = await open(traceTrigger, "Trace");
+diff --git a/web/src/pages/connected/workbench/CoverageWorkbench.shell.test.tsx b/web/src/pages/connected/workbench/CoverageWorkbench.shell.test.tsx
+index a759b83d8..851bc3eba 100644
+--- a/web/src/pages/connected/workbench/CoverageWorkbench.shell.test.tsx
++++ b/web/src/pages/connected/workbench/CoverageWorkbench.shell.test.tsx
+@@ -85,7 +85,7 @@ async function closeLinkedInspector() {
+ async function choose(label: RegExp, option: string) {
+   fireEvent.click(screen.getByRole("button", { name: label }));
+   fireEvent.click(await screen.findByRole("option", { name: option }));
+-  await screen.findByRole("rowheader", { name: issuer });
++  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
+ }
+ it.each([
+   ["lens=screener", "Credit score"],
+@@ -104,7 +104,7 @@ it.each([
+ it("opens an authorized palette watchlist in Monitor", async () => {
+   window.history.replaceState(null, "", "/coverage?watchlist=desk");
+   render(<Coverage />);
+-  await screen.findByRole("rowheader", { name: issuer });
++  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
+   expect(query().scope).toEqual({ kind: "watchlist", watchlistId: "desk" });
+ });
+ it("takes the preloaded metadata, highlights the linked issuer and draws reader-facing figures", async () => {
+@@ -133,7 +133,7 @@ it("applies scope, reference and period independently and clears all selections"
+   window.history.replaceState(null, "", "/coverage?issuer=a%2Fb");
+   render(<Coverage />);
+   await closeLinkedInspector();
+-  await screen.findByRole("rowheader", { name: issuer });
++  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
+   await choose(/Scope\*?$/, "Sector · Industrials");
+   fireEvent.click(screen.getByRole("button", { name: /Recommendation reference\*?$/ }));
+   expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+@@ -151,7 +151,7 @@ it("applies scope, reference and period independently and clears all selections"
+   });
+   expect(screen.getAllByRole("button", { name: /^Remove filter/ })).toHaveLength(4);
+   fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+-  await screen.findByRole("rowheader", { name: issuer });
++  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
+   expect(query()).toMatchObject({
+     scope: { kind: "all" },
+     recommendationReference: { kind: "none" },
+@@ -196,7 +196,7 @@ it("offers a retry after a busy response", async () => {
+   await screen.findByText("Coverage is busy");
+   expect(screen.queryByText("internal details")).not.toBeInTheDocument();
+   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+-  await screen.findByRole("rowheader", { name: issuer });
++  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
+   expect(query().filter).toBeNull();
+   expect(fetcher.mock.calls).toHaveLength(3);
+ });
+@@ -231,7 +231,7 @@ it("clears a scope with zero matches", async () => {
+   expect(screen.queryByRole("region", { name: "Scope summary" })).not.toBeInTheDocument();
+   expect(screen.queryByRole("link", { name: "Start a run" })).not.toBeInTheDocument();
+   fireEvent.click(within(empty).getByRole("button", { name: "Clear all" }));
+-  await screen.findByRole("rowheader", { name: issuer });
++  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
+   expect(query().filter).toBeNull();
+ });
+ 
+@@ -316,7 +316,7 @@ it("refreshes tranche names before pinning and traces exact deltas", async () =>
+   const set = (label: string, value: string) =>
+     fireEvent.change(screen.getByLabelText(label), { target: { value } });
+   render(<Coverage />);
+-  await screen.findByRole("rowheader", { name: issuer });
++  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
+   click("Charts & Compare");
+   fireEvent.click(screen.getByRole("tab", { name: "Side-by-Side Compare" }));
+   set("Entity type", "instruments");
+diff --git a/web/src/pages/connected/workbench/CoverageWorkbench.tsx b/web/src/pages/connected/workbench/CoverageWorkbench.tsx
+index d885888bf..3f3fc0485 100644
+--- a/web/src/pages/connected/workbench/CoverageWorkbench.tsx
++++ b/web/src/pages/connected/workbench/CoverageWorkbench.tsx
+@@ -14,6 +14,8 @@ import { useResource } from "../useResource";
+ import { ChartsCompareLens } from "./ChartsCompareLens";
+ import { CreditRiskLens } from "./CreditRiskLens";
+ import { filterAst, withoutField } from "./FilterDrawer";
++import { IssuerNameLink } from "../IssuerNameLink";
++import { IssuerDetailsButton } from "./IssuerDetailsButton";
+ import { IssuerInspector, TraceDrawer } from "./IssuerInspector";
+ import {
+   LinkBtn,
+@@ -166,7 +168,15 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
+                   />
+                 </td>
+                 <th scope="row" className="wrap-anywhere whitespace-normal">
+-                  <LinkBtn onPress={onIssuer.bind(null, row.key)}>{written(row.name)}</LinkBtn>
++                  <span className="inline-flex flex-wrap items-center gap-1">
++                    <IssuerNameLink name={written(row.name)} folder={row.runFolder} />
++                    <IssuerDetailsButton
++                      name={written(row.name)}
++                      onOpen={(e) => {
++                        onIssuer(row.key, { target: e.currentTarget });
++                      }}
++                    />
++                  </span>
+                 </th>
+                 <td>{serviceText(row.runAsOf || "–")}</td>
+                 <td>{written(row.composite === "NR" ? null : row.composite)}</td>
+diff --git a/web/src/pages/connected/workbench/CreditRiskLens.test.tsx b/web/src/pages/connected/workbench/CreditRiskLens.test.tsx
+index 313805e6b..3935e828c 100644
+--- a/web/src/pages/connected/workbench/CreditRiskLens.test.tsx
++++ b/web/src/pages/connected/workbench/CreditRiskLens.test.tsx
+@@ -130,7 +130,7 @@ it("renders X-axis maturities, partial/computed badges, covenants, G-5 suppressi
+   fireEvent.click(btn(rec, "Severe"));
+   expect(within(rec).getByText("Not supplied for Severe")).toBeVisible();
+   expect(container.textContent).not.toMatch(/\bCP-\d+[A-Z]?\b/);
+-  fireEvent.click(btn(matCard, "Northbridge Group"));
++  fireEvent.click(btn(matCard, "Open details for Northbridge Group"));
+   expect(await screen.findByRole("dialog", { name: "Issuer inspector" })).toBeVisible();
+ });
+ 
+diff --git a/web/src/pages/connected/workbench/DownsideRecoveryRow.tsx b/web/src/pages/connected/workbench/DownsideRecoveryRow.tsx
+index 8ae44bbd0..9573c6e2b 100644
+--- a/web/src/pages/connected/workbench/DownsideRecoveryRow.tsx
++++ b/web/src/pages/connected/workbench/DownsideRecoveryRow.tsx
+@@ -1,8 +1,10 @@
+ import { useState, type ReactNode } from "react";
+ import { serviceText } from "../api";
++import { IssuerNameLink } from "../IssuerNameLink";
++import { IssuerDetailsButton } from "./IssuerDetailsButton";
+ import { badge, fmtNum, numOf, safeUnit, traceBtn } from "./MaturityCovenantsCards";
+ import type { OnIss, OnTrc, Val } from "./MaturityCovenantsCards";
+-import { LinkBtn, written } from "./MonitorLens";
++import { written } from "./MonitorLens";
+ import { FOCUS } from "./ScreenerControls";
+ import { WorkbenchBentoCard, WorkbenchBentoRow } from "./WorkbenchBentoCard";
+ import type { QueryRow } from "./workbenchTypes";
+@@ -91,7 +93,13 @@ function renderRecClass(c: RecS["classes"][number], idx: number) {
+ const rowHead = (r: QueryRow, onIssuer: OnIss, right: ReactNode, extra?: ReactNode) => (
+   <div className="flex flex-wrap items-center justify-between gap-2">
+     <div className="flex flex-wrap items-center gap-2">
+-      <LinkBtn onPress={onIssuer.bind(null, r.issuerKey ?? r.key)}>{written(r.name)}</LinkBtn>
++      <IssuerNameLink name={written(r.name)} folder={r.runFolder} />
++      <IssuerDetailsButton
++        name={written(r.name)}
++        onOpen={(e) => {
++          onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
++        }}
++      />
+       {extra}
+     </div>
+     {right}
+diff --git a/web/src/pages/connected/workbench/InspectorAndTrace.test.tsx b/web/src/pages/connected/workbench/InspectorAndTrace.test.tsx
+index 2ebf9b49a..37e6bb205 100644
+--- a/web/src/pages/connected/workbench/InspectorAndTrace.test.tsx
++++ b/web/src/pages/connected/workbench/InspectorAndTrace.test.tsx
+@@ -94,7 +94,7 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
+   const f = mount();
+   await choose("Scope", "Sector · Industrials");
+   await choose("Recommendation reference", "Standing · CLO");
+-  const row = await screen.findByRole("button", { name: "Acme" });
++  const row = await screen.findByRole("button", { name: "Open details for Acme" });
+   press(row);
+   const inspector = await screen.findByRole("dialog", { name: "Issuer inspector" });
+   const d = within(inspector);
+diff --git a/web/src/pages/connected/workbench/IssuerDetailsButton.tsx b/web/src/pages/connected/workbench/IssuerDetailsButton.tsx
+new file mode 100644
+index 000000000..da0dabc50
+--- /dev/null
++++ b/web/src/pages/connected/workbench/IssuerDetailsButton.tsx
+@@ -0,0 +1,28 @@
++import { LayoutRight } from "@untitledui/icons";
++import { FOCUS } from "./ScreenerControls";
++
++const CLS = `inline-flex min-h-8 min-w-8 items-center justify-center rounded-ds-xs font-medium text-text-link hover:underline disabled:opacity-50 ${FOCUS}`;
++
++/** The icon button that opens the issuer inspector, so the drawer stays reachable by keyboard
++ *  now that the issuer name is a link to the report (D362). */
++export function IssuerDetailsButton({
++  name,
++  disabled,
++  onOpen,
++}: {
++  name: string;
++  disabled?: boolean;
++  onOpen: (event: { currentTarget: Element }) => void;
++}) {
++  return (
++    <button
++      type="button"
++      aria-label={`Open details for ${name}`}
++      className={CLS}
++      disabled={disabled}
++      onClick={onOpen}
++    >
++      <LayoutRight aria-hidden="true" className="size-4" />
++    </button>
++  );
++}
+diff --git a/web/src/pages/connected/workbench/MaturityCovenantsCards.tsx b/web/src/pages/connected/workbench/MaturityCovenantsCards.tsx
+index 71675aa01..1232a43f7 100644
+--- a/web/src/pages/connected/workbench/MaturityCovenantsCards.tsx
++++ b/web/src/pages/connected/workbench/MaturityCovenantsCards.tsx
+@@ -4,8 +4,10 @@ import { Button } from "@/components/base/buttons/button";
+ import { decimalText, readDecimal, tenTo } from "@/utils/decimalText";
+ import { displayNumber, type NumberContext } from "@/utils/displayNumber";
+ import { serviceText } from "../api";
++import { IssuerNameLink } from "../IssuerNameLink";
++import { IssuerDetailsButton } from "./IssuerDetailsButton";
+ import { scrollRegion } from "../report/overview/useFrameWidth";
+-import { LinkBtn, written } from "./MonitorLens";
++import { written } from "./MonitorLens";
+ import { WorkbenchBentoCard, WorkbenchBentoRow } from "./WorkbenchBentoCard";
+ import type { LocalTrace, QueryRow, TraceOperand } from "./workbenchTypes";
+ 
+@@ -178,7 +180,15 @@ const wrapTd = (a: ReactNode, b?: ReactNode, c?: ReactNode) => (
+ );
+ const linkTh = (r: QueryRow, onIssuer: OnIss) => (
+   <th scope="row" className="wrap-anywhere whitespace-normal">
+-    <LinkBtn onPress={onIssuer.bind(null, r.issuerKey ?? r.key)}>{written(r.name)}</LinkBtn>
++    <span className="inline-flex flex-wrap items-center gap-1">
++      <IssuerNameLink name={written(r.name)} folder={r.runFolder} />
++      <IssuerDetailsButton
++        name={written(r.name)}
++        onOpen={(e) => {
++          onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
++        }}
++      />
++    </span>
+   </th>
+ );
+ const riskTable = (label: string, hdr: string, body: ReactNode) => (
+diff --git a/web/src/pages/connected/workbench/MonitorBentoRow46.test.tsx b/web/src/pages/connected/workbench/MonitorBentoRow46.test.tsx
+index 68555215f..06eaff51b 100644
+--- a/web/src/pages/connected/workbench/MonitorBentoRow46.test.tsx
++++ b/web/src/pages/connected/workbench/MonitorBentoRow46.test.tsx
+@@ -141,13 +141,13 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
+   go(mov, "button", /Stored Spread/);
+   non(mov, "YtdOnly", "Bad");
+   tc(mov.getAllByRole("row")[1] ?? null, "SmallFirst");
+-  expect(mov.getByRole("button", { name: "BP" })).toHaveClass("min-w-8");
++  expect(mov.getByRole("button", { name: "Open details for BP" })).toHaveClass("min-w-8");
+   go(mov, "button", /Published Run/, "Changes since the last run: Leverage fell.");
+   vis(mov, "computed from stored RV history", "18bps (2026-11-15)", "No RV (2026-11-10)");
+   non(mov, /\bCP-8\b/);
+   go(mov, "button", /Workbook Price/);
+-  const t2 = mov.getByRole("button", { name: "Tech Two" });
+-  expect(t2).toHaveClass("min-w-8", "whitespace-normal!");
++  const t2 = mov.getByRole("button", { name: "Open details for Tech Two" });
++  expect(t2).toHaveClass("min-w-8");
+   fireEvent.click(t2);
+   expect(onIssuer).toHaveBeenCalledWith("t2", expect.anything());
+   rerender(lens(rows.slice(0, 3), { ratingTransitions: tr() }));
+diff --git a/web/src/pages/connected/workbench/MonitorLens.core.test.tsx b/web/src/pages/connected/workbench/MonitorLens.core.test.tsx
+index 0891245c9..ee00937d4 100644
+--- a/web/src/pages/connected/workbench/MonitorLens.core.test.tsx
++++ b/web/src/pages/connected/workbench/MonitorLens.core.test.tsx
+@@ -97,7 +97,7 @@ it("keeps holdings and rated counts separate, controls selection, and opens insp
+   fireEvent.click(screen.getByRole("button", { name: "Hide table" }));
+   expect(screen.getByRole("button", { name: "Show table" })).toBeVisible();
+   fireEvent.click(screen.getByRole("button", { name: "Show table" }));
+-  fireEvent.click(table.getByRole("button", { name: "Acme" }));
++  fireEvent.click(table.getByRole("button", { name: "Open details for Acme" }));
+   expect(await screen.findByRole("dialog", { name: "Issuer inspector" })).toBeVisible();
+ });
+ 
+diff --git a/web/src/pages/connected/workbench/MonitorMoversCard.tsx b/web/src/pages/connected/workbench/MonitorMoversCard.tsx
+index 889fb6b55..d3d10b50e 100644
+--- a/web/src/pages/connected/workbench/MonitorMoversCard.tsx
++++ b/web/src/pages/connected/workbench/MonitorMoversCard.tsx
+@@ -1,10 +1,11 @@
+ import { useState } from "react";
+ import { Badge } from "@/components/base/badges/badges";
+-import { Button } from "@/components/base/buttons/button";
+ import { displayMinus } from "@/utils/displayNumber";
+ import { serviceText } from "../api";
+ import { dec } from "../coverage/coverageMath";
+ import { Chips, fmtGrid, historyAvailability, WorkbenchTable } from "./MonitorSectorChartCard";
++import { IssuerNameLink } from "../IssuerNameLink";
++import { IssuerDetailsButton } from "./IssuerDetailsButton";
+ import { WorkbenchBentoCard } from "./WorkbenchBentoCard";
+ import { isEligibleRun } from "./workbenchApi";
+ import { MonitorTrace } from "./IssuerInspector";
+@@ -98,14 +99,11 @@ export function MonitorMoversCard(p: {
+   const trs = list.map(([r, , , , cs]) => (
+     <tr key={r.key}>
+       <th scope="row" className={WRAP}>
+-        <Button
+-          size="sm"
+-          color="link-gray"
+-          className="min-h-8 min-w-8 whitespace-normal! text-left"
+-          onPress={p.onIssuer?.bind(null, r.key)}
+-        >
+-          {serviceText(r.name || "–")}
+-        </Button>
++        <IssuerNameLink name={serviceText(r.name || "–")} folder={r.runFolder} />
++        <IssuerDetailsButton
++          name={serviceText(r.name || "–")}
++          onOpen={(e) => p.onIssuer?.(r.issuerKey ?? r.key, { target: e.currentTarget })}
++        />
+       </th>
+       {cs.map((v, i) => {
+         const field: StoredMeasure | undefined =
+diff --git a/web/src/pages/connected/workbench/MonitorMoversLink.test.tsx b/web/src/pages/connected/workbench/MonitorMoversLink.test.tsx
+new file mode 100644
+index 000000000..6974e0221
+--- /dev/null
++++ b/web/src/pages/connected/workbench/MonitorMoversLink.test.tsx
+@@ -0,0 +1,45 @@
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { MonitorMoversCard } from "./MonitorMoversCard";
++import type { QueryRow } from "./workbenchTypes";
++
++afterEach(cleanup);
++
++const NAME = "Northbridge Holdings";
++const FOLDER = "northbridge-2026-11-30-full";
++const row: QueryRow = {
++  key: "nb",
++  issuerKey: "nb",
++  name: NAME,
++  runFolder: FOLDER,
++  runState: "Delivered",
++  rv: { Δ1W: "1.5", Δ1M: "-2.5", ΔYTD: "0.5" },
++};
++
++function draw(rows: QueryRow[]) {
++  const onIssuer = vi.fn();
++  render(<MonitorMoversCard rows={rows} rvLoaded fullWidth onIssuer={onIssuer} />);
++  return onIssuer;
++}
++
++it("AK-C-M2: the Movers issuer name links to the report and does not open the inspector", () => {
++  const onIssuer = draw([row]);
++  const link = screen.getByRole("link", { name: NAME });
++  expect(link).toHaveAttribute("href", `/report/${FOLDER}`);
++  fireEvent.click(link);
++  expect(onIssuer).not.toHaveBeenCalled();
++});
++
++it("AK-C-M2: the Movers details button opens the inspector for that issuer", () => {
++  const onIssuer = draw([row]);
++  const rowheader = within(screen.getByRole("rowheader"));
++  fireEvent.click(rowheader.getByRole("button", { name: `Open details for ${NAME}` }));
++  expect(onIssuer).toHaveBeenCalledTimes(1);
++  expect(onIssuer.mock.calls[0]?.[0]).toBe("nb");
++});
++
++it("AK-C-M2: with no report the Movers name is text plus No report yet", () => {
++  draw([{ ...row, runFolder: null }]);
++  expect(screen.queryByRole("link", { name: NAME })).toBeNull();
++  expect(screen.getByText("No report yet")).toBeVisible();
++});
+diff --git a/web/src/pages/connected/workbench/QualitativeLens.test.tsx b/web/src/pages/connected/workbench/QualitativeLens.test.tsx
+index 0ed57305a..3a715d35a 100644
+--- a/web/src/pages/connected/workbench/QualitativeLens.test.tsx
++++ b/web/src/pages/connected/workbench/QualitativeLens.test.tsx
+@@ -103,7 +103,10 @@ it("scrubs CP-* methodology labels while keeping CP-10 and zero AI chrome", asyn
+   ])
+     expect(within(grid).getByText(new RegExp(s))).toBeVisible();
+   expect(container.textContent).not.toMatch(/\bCP-[0-8][A-Z]?\b/);
+-  expect(screen.queryByRole("button", { name: /ai|ask/i })).toBeNull();
++  const chrome = screen
++    .queryAllByRole("button", { name: /ai|ask/i })
++    .filter((b) => !(b.getAttribute("aria-label") ?? "").startsWith("Open details for"));
++  expect(chrome).toHaveLength(0);
+   expect(container.querySelectorAll("button[disabled]")).toHaveLength(0);
+ });
+ 
+@@ -145,7 +148,7 @@ it("opens WorkbenchTraceDrawer from Trace button and IssuerInspector from issuer
+   expect(await within(trace).findByText("Published handoffs")).toBeVisible();
+   fireEvent.click(within(trace).getByRole("button", { name: "Close" }));
+   const grid = screen.getByRole("region", { name: "Structured research grid" });
+-  fireEvent.click(within(grid).getByRole("button", { name: "CP-10 Holdings" }));
++  fireEvent.click(within(grid).getByRole("button", { name: "Open details for CP-10 Holdings" }));
+   const dlg = await screen.findByRole("dialog", { name: "Issuer inspector" });
+   expect(await within(dlg).findByRole("heading", { name: "CP-10 Holdings" })).toBeVisible();
+ });
+diff --git a/web/src/pages/connected/workbench/QualitativeLens.tsx b/web/src/pages/connected/workbench/QualitativeLens.tsx
+index 7f0e17e9d..545e95070 100644
+--- a/web/src/pages/connected/workbench/QualitativeLens.tsx
++++ b/web/src/pages/connected/workbench/QualitativeLens.tsx
+@@ -2,7 +2,9 @@ import { useId, useState, type ReactNode } from "react";
+ import { Alert } from "@/components/alert/Alert";
+ import { Badge } from "@/components/base/badges/badges";
+ import { Button } from "@/components/base/buttons/button";
++import { IssuerNameLink } from "../IssuerNameLink";
+ import { scrollRegion } from "../report/overview/useFrameWidth";
++import { IssuerDetailsButton } from "./IssuerDetailsButton";
+ import { buildQualitativeView, matchSpans, MAX_SEARCH } from "./qualitativeModel";
+ import type { QueryPayload } from "./workbenchTypes";
+ 
+@@ -15,11 +17,6 @@ const HDR = "flex flex-wrap items-center justify-between gap-2";
+ const H3 = "text-base font-semibold text-text-primary";
+ const MUTED = "text-small text-text-small-strong";
+ const MARK = "rounded-ds-xs bg-action-subtle-hover px-0.5 text-text-primary";
+-const LNK = {
+-  size: "sm" as const,
+-  color: "link-gray" as const,
+-  className: `${FOCUS} whitespace-normal! text-left`,
+-};
+ const TERT = { size: "sm" as const, color: "tertiary" as const, className: FOCUS };
+ const Dash = () => <span className="text-text-small-strong">–</span>;
+ 
+@@ -116,9 +113,17 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
+                     aria-current={e.key === selectedIssuer || undefined}
+                   >
+                     <th scope="row" className={WRAP}>
+-                      <Button {...LNK} onPress={onIssuer.bind(null, e.key)}>
+-                        <Highlight text={e.name} terms={terms} />
+-                      </Button>
++                      <span className="inline-flex flex-wrap items-center gap-1">
++                        <IssuerNameLink name={e.name} folder={e.runFolder}>
++                          <Highlight text={e.name} terms={terms} />
++                        </IssuerNameLink>
++                        <IssuerDetailsButton
++                          name={e.name}
++                          onOpen={(ev) => {
++                            onIssuer(e.key, { target: ev.currentTarget });
++                          }}
++                        />
++                      </span>
+                       {e.meta && (
+                         <div className="text-caption text-text-small-strong">
+                           <Highlight text={e.meta} terms={terms} />
+@@ -199,9 +204,15 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
+                 >
+                   {item.date}
+                 </time>
+-                <Button {...LNK} onPress={onIssuer.bind(null, item.issuerKey)}>
+-                  {item.issuerName}
+-                </Button>
++                <span className="inline-flex flex-wrap items-center gap-1">
++                  <IssuerNameLink name={item.issuerName} folder={item.runFolder} />
++                  <IssuerDetailsButton
++                    name={item.issuerName}
++                    onOpen={(ev) => {
++                      onIssuer(item.issuerKey, { target: ev.currentTarget });
++                    }}
++                  />
++                </span>
+                 <Badge size="sm" color="gray">
+                   {item.category}
+                 </Badge>
+diff --git a/web/src/pages/connected/workbench/ScreenerNameLink.test.tsx b/web/src/pages/connected/workbench/ScreenerNameLink.test.tsx
+new file mode 100644
+index 000000000..02660a76f
+--- /dev/null
++++ b/web/src/pages/connected/workbench/ScreenerNameLink.test.tsx
+@@ -0,0 +1,93 @@
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { ScreenerLens } from "./ScreenerLens";
++import type { QueryRow, SortSpec } from "./workbenchTypes";
++
++afterEach(cleanup);
++
++const NAME = "Northbridge Holdings";
++const FOLDER = "northbridge-2026-11-30-full";
++const props = {
++  sort: [{ field: "issuer.name", dir: "asc" }] satisfies SortSpec[],
++  columns: null,
++  onModeChange: () => {},
++  onViewStateChange: () => {},
++};
++const draw = (rows: QueryRow[], mode: "issuers" | "instruments" = "issuers") => {
++  const onIssuer = vi.fn();
++  render(
++    <ScreenerLens
++      {...props}
++      mode={mode}
++      rows={rows}
++      totalCount={rows.length}
++      onIssuer={onIssuer}
++    />,
++  );
++  return onIssuer;
++};
++const base: QueryRow = {
++  key: "nb",
++  issuerKey: "nb",
++  name: NAME,
++  runSector: "Industrials",
++  runFolder: FOLDER,
++};
++
++it("AK-X3: the name links to the report and the click does not open the drawer", () => {
++  const onIssuer = draw([base]);
++  const link = screen.getByRole("link", { name: NAME });
++  expect(link).toHaveAttribute("href", `/report/${FOLDER}`);
++  fireEvent.click(link);
++  expect(onIssuer).not.toHaveBeenCalled();
++});
++
++it("AK-X4: a click on the row's Sector cell opens the drawer for that issuer", () => {
++  const onIssuer = draw([base]);
++  fireEvent.click(screen.getByRole("cell", { name: "Industrials" }));
++  expect(onIssuer).toHaveBeenCalledTimes(1);
++  expect(onIssuer.mock.calls[0]?.[0]).toBe("nb");
++});
++
++it("AK-X5: the details button is reachable by name and opens the drawer", () => {
++  const onIssuer = draw([base]);
++  const button = screen.getByRole("button", { name: `Open details for ${NAME}` });
++  fireEvent.click(button);
++  expect(onIssuer).toHaveBeenCalledTimes(1);
++  expect(onIssuer.mock.calls[0]?.[0]).toBe("nb");
++});
++
++it("AK-X6: with no report the name is text plus No report yet and the row still opens the drawer", () => {
++  const onIssuer = draw([{ ...base, runFolder: undefined }]);
++  expect(screen.queryByRole("link", { name: NAME })).toBeNull();
++  const cell = screen.getByText(NAME).closest("td");
++  expect(cell).not.toBeNull();
++  expect(within(cell as HTMLElement).getByText("No report yet")).toBeVisible();
++  fireEvent.click(screen.getByRole("cell", { name: "Industrials" }));
++  expect(onIssuer).toHaveBeenCalledTimes(1);
++});
++
++it("AK-X8: in instruments mode two tranches of one issuer link to the same report", () => {
++  draw(
++    [
++      { ...base, key: "nb-gbp", currency: "GBP" },
++      { ...base, key: "nb-usd", currency: "USD" },
++    ],
++    "instruments",
++  );
++  const links = screen.getAllByRole("link", { name: NAME });
++  expect(links.map((l) => l.getAttribute("href"))).toEqual([
++    `/report/${FOLDER}`,
++    `/report/${FOLDER}`,
++  ]);
++});
++
++it("AK-L2: a row click with text selected does not open the drawer", () => {
++  const onIssuer = draw([base]);
++  const sel = vi.spyOn(window, "getSelection").mockReturnValue({
++    toString: () => "Industrials",
++  } as unknown as Selection);
++  fireEvent.click(screen.getByRole("cell", { name: "Industrials" }));
++  sel.mockRestore();
++  expect(onIssuer).not.toHaveBeenCalled();
++});
+diff --git a/web/src/pages/connected/workbench/ScreenerPreview.tsx b/web/src/pages/connected/workbench/ScreenerPreview.tsx
+index 8485cfcb0..a7cecf374 100644
+--- a/web/src/pages/connected/workbench/ScreenerPreview.tsx
++++ b/web/src/pages/connected/workbench/ScreenerPreview.tsx
+@@ -2,6 +2,8 @@ import { useContext, useState } from "react";
+ import { Alert } from "@/components/alert/Alert";
+ import { ReportBands } from "@/utils/creditColour";
+ import { serviceText } from "../api";
++import { IssuerNameLink } from "../IssuerNameLink";
++import { IssuerDetailsButton } from "./IssuerDetailsButton";
+ import { AgencyMark } from "../coverage/AgencyMark";
+ import { TemperatureDot } from "../coverage/TemperatureDot";
+ import { scrollRegion } from "../report/overview/useFrameWidth";
+@@ -14,7 +16,6 @@ import * as A from "./workbenchApi";
+ import type { QueryPayload, QueryRow, SortSpec } from "./workbenchTypes";
+ 
+ type Pending = { from: ScreenerMode; ids: string[]; issuers: string[] };
+-const LNK = `inline-flex min-h-8 min-w-8 items-center rounded-ds-xs font-medium text-text-link hover:underline ${FOCUS}`;
+ const TH = `inline-flex min-h-8 min-w-8 w-full items-center gap-1 rounded-ds-xs font-semibold ${FOCUS}`;
+ const ACT = `${BTN} border-border-control bg-surface-card text-text-primary hover:bg-surface-subtle disabled:opacity-50`;
+ const BAR = "flex items-center justify-between gap-2 rounded-ds-sm border px-3 text-small";
+@@ -253,9 +254,10 @@ export function ScreenerLens(
+       <td key={c.id} className={cls}>
+         {c.id === "issuer.name" ? (
+           <>
+-            <button type="button" className={LNK} disabled={off} onClick={go}>
+-              {text}
+-            </button>
++            <span className="inline-flex items-center gap-1">
++              <IssuerNameLink name={text} folder={r.runFolder} />
++              <IssuerDetailsButton name={text} disabled={off} onOpen={go} />
++            </span>
+             {p.mode === "instruments" && (
+               <span className="ml-2 text-caption whitespace-nowrap text-text-small-strong">
+                 {instrumentLabel(r)}
+@@ -397,7 +399,14 @@ export function ScreenerLens(
+                     style={{ height: 46 }}
+                     aria-rowindex={visibleStart + i + 2}
+                     aria-current={sel || undefined}
+-                    className={sel ? "bg-surface-selected" : undefined}
++                    className={sel ? "bg-surface-selected cursor-pointer" : "cursor-pointer"}
++                    onClick={(e) => {
++                      // The name link, the details button and the checkbox keep their own action.
++                      if (off || (e.target as Element).closest("a,button,input,label")) return;
++                      // A drag-select across the row is not a request to open the drawer.
++                      if (window.getSelection()?.toString()) return;
++                      p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
++                    }}
+                   >
+                     <td>
+                       {chk(
+diff --git a/web/src/pages/connected/workbench/WorkbenchRegressions.test.tsx b/web/src/pages/connected/workbench/WorkbenchRegressions.test.tsx
+index bd29c945d..85a70281e 100644
+--- a/web/src/pages/connected/workbench/WorkbenchRegressions.test.tsx
++++ b/web/src/pages/connected/workbench/WorkbenchRegressions.test.tsx
+@@ -35,16 +35,20 @@ it("shows each instrument's currency and its best available identifier in the na
+     onIssuer: () => {},
+   };
+   const view = render(<ScreenerLens {...props} mode="instruments" rows={rows} totalCount={3} />);
+-  const nameCells = screen.getAllByRole("button", { name }).map((button) => button.closest("td"));
++  const nameCells = screen
++    .getAllByRole("button", { name: `Open details for ${name}` })
++    .map((button) => button.closest("td"));
+   expect(nameCells.map((cell) => cell?.textContent)).toEqual([
+     expect.stringMatching(/EUR.*alder-eur/),
+-    expect.stringMatching(/^Alder Fabrication Inc\s*GBP · BBG000ALDGBP$/),
++    expect.stringMatching(/^Alder Fabrication Inc\s*No report yet\s*GBP · BBG000ALDGBP$/),
+     expect.stringMatching(/USD.*ALDER USD/),
+   ]);
+   view.rerender(
+     <ScreenerLens {...props} mode="issuers" rows={[{ ...rows[0], key: "alder" }]} totalCount={1} />,
+   );
+-  expect(screen.getByRole("cell", { name })).toHaveTextContent(/^Alder Fabrication Inc$/);
++  expect(screen.getByRole("cell", { name: new RegExp(`^${name}`) })).toHaveTextContent(
++    /^Alder Fabrication Inc\s*No report yet\s*$/,
++  );
+ });
+ 
+ it("shows each sector's own score and sample count in Fundamental credit", () => {
+diff --git a/web/src/pages/connected/workbench/qualitativeModel.ts b/web/src/pages/connected/workbench/qualitativeModel.ts
+index 0f5a7a0ca..aa402b8f2 100644
+--- a/web/src/pages/connected/workbench/qualitativeModel.ts
++++ b/web/src/pages/connected/workbench/qualitativeModel.ts
+@@ -103,7 +103,8 @@ function toEntry(row: QueryRow, showRec: boolean) {
+     row.traceId ?? null,
+     foldWithMap(fields.join("\n")).folded,
+   ];
+-  return { key, name, meta, unverified, tags, passages, fields, traceId, haystack };
++  const runFolder = row.runFolder ?? null;
++  return { key, name, runFolder, meta, unverified, tags, passages, fields, traceId, haystack };
+ }
+ 
+ function readEvent(ev: Record<string, unknown>) {
+@@ -114,7 +115,9 @@ function readEvent(ev: Record<string, unknown>) {
+   return { d, s, lbl, rel: rel || "Catalyst", skip: withheld || undated, withheld };
+ }
+ 
+-type Item = Record<"id" | "date" | "issuerKey" | "issuerName" | "category" | "summary", string>;
++type Item = Record<"id" | "date" | "issuerKey" | "issuerName" | "category" | "summary", string> & {
++  runFolder: string | null;
++};
+ 
+ function rowMilestones(
+   r: QueryRow,
+@@ -126,7 +129,15 @@ function rowMilestones(
+   const push = (id: string, dt: string | null | undefined, category: string, raw: string) => {
+     const [date, summary] = [clean(dt, pw), clean(raw, pw)];
+     if (date && !GAP_RE.test(date) && summary)
+-      out.push({ id: `${key}:${id}`, date, issuerKey: key, issuerName, category, summary });
++      out.push({
++        id: `${key}:${id}`,
++        date,
++        issuerKey: key,
++        issuerName,
++        runFolder: r.runFolder ?? null,
++        category,
++        summary,
++      });
+   };
+   const rec = showRec && r.status === "proposed" && r.finalRecommendation;
+   const dec = [

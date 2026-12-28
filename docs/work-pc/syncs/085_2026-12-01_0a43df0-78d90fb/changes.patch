@@ -1,0 +1,694 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 032b9f59..73aec389 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,25 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-01 — WPC-01 Bloomberg status and Windows PDF bounds
++
++- Tested against GitHub main `91e52d37a4075a8802e0e20a4bfa3bd7b67639a0`, with candidate source SHA-256
++  `4415347e8305358f64696197a75b9dece180c93050673503201552f064984bd9`. Active workspace files match the candidate.
++- Bound the Coverage check to the launch configuration. macOS Chrome 158 and Edge 158 passed all four status scenarios,
++  empty-root access, constant figures, no command execution or external request, and keyboard focus after the response.
++  Both also passed the full synthetic connected proof. Evidence is in the local WPC-01 run directory.
++- 198 Python and 46 frontend tests passed. Build, changed-file ESLint, formatting, import and quality gates passed.
++  Windows-targeted mypy passed. The two native Windows kernel cases skipped on macOS. No live provider or Bloomberg ran.
++- Confidence review fixed fresh-root access and keyboard focus, and checked denial before parsing and status/data separation.
++  Rewrite review retained kernel job enforcement over sampling and a GET status endpoint over using run context or invoking the runner.
++- The owner waived Impeccable. Windows service-account and licensed refresh evidence are pending the work-PC instructions.
++- PR integration rechecked on main `68443530b02868565e05f7e929f5ec2c20e0df59`, candidate source SHA-256
++  `ec58e64a7e300cebd97a46ab8bee9ae4f0e11291567c0ade481cf03682709d99`. The fix files were carried byte for byte.
++  Quality, import and Win32 type checks, focused lint and formatting, and Fallow passed. 256 Python and 87 frontend
++  tests passed, with two expected Windows skips. macOS Chrome and Edge each passed all four Bloomberg states
++  and the synthetic intake-to-published-report workflow on the integrated build.
++  The separately checksummed source handoff records the earlier tested base and remains local.
++
+ ## 2026-11-30 — Signal issuer-match check (offline)
+ 
+ - Base `06802c658`; tested code `2ec7a68ef`. 567 targeted Python tests with the React
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index 610d4715..af917b91 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -18,7 +18,7 @@ from typing import Any, NamedTuple
+ from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
+ 
+ from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+-from deploy_workflow import http_base, reference_fetch
++from deploy_workflow import http_base, reference_fetch, sector_rv_refresh
+ from deploy_workflow.accounts import store as account_store
+ from deploy_workflow.accounts.entra import (
+     ACCOUNTS_DIR_ENV,
+@@ -540,11 +540,16 @@ class _AppRoutes(NamedTuple):
+     context: dict[str, Any]
+     caps: Mapping[PathwayId, str]
+     signal: signal_host.SignalHost | None
++    rv_configured: bool | None
+ 
+ 
+ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+     path = url.path
+     handler._auth_get(url)
++    if path == "/connected/sector-rv/status":
++        if routes.rv_configured is None:
++            raise http_base.refuse(404, "Bloomberg runner status is unavailable")
++        raise http_base.Reply(200, {"configured": routes.rv_configured})
+     if path in auth_gate.LIBRARY_PATHS:
+         raise http_base.Reply(308, b"", {"Location": "/"})
+     if _app_page(path, signal=routes.signal is not None, sign_in=handler.accounts is not None):
+@@ -573,15 +578,11 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
+ 
+ 
+ def _handler(
+-    dist: Path,
+-    page: bytes,
+-    context: dict[str, Any],
++    routes: _AppRoutes,
+     *,
+     read_only: bool = False,
+-    signal: signal_host.SignalHost | None = None,
+ ) -> type[_SignalReplies]:
+-    caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
+-    routes = _AppRoutes(dist, page, context, caps, signal)
++    signal = routes.signal
+ 
+     class Handler(_SignalReplies):
+         hosted = signal
+@@ -874,7 +875,11 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+     context = _form_template(synthetic=synthetic)
+     scheduler = _connected_scheduler(root, launcher, copilot_models)
+     context["copilot_models"] = scheduler.model_choices
+-    handler = _handler(dist, page, context, read_only=read_only, signal=hosted)
++    caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
++    rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
++    handler = _handler(
++        _AppRoutes(dist, page, context, caps, hosted, rv_configured), read_only=read_only
++    )
+     handler.accounts = accounts
+     handler.local_user_id = local_user_id
+     handler.auth_config = auth_config
+diff --git a/src/deploy_workflow/research/pdf_extract.py b/src/deploy_workflow/research/pdf_extract.py
+index e55b5c0e..94147f27 100644
+--- a/src/deploy_workflow/research/pdf_extract.py
++++ b/src/deploy_workflow/research/pdf_extract.py
+@@ -19,6 +19,8 @@ from dataclasses import dataclass
+ from pathlib import Path
+ from typing import Protocol
+ 
++from . import pdf_windows
++
+ MAX_PDF_BYTES = 5_000_000
+ MAX_PDF_PAGES = 150
+ MAX_TEXT_CHARS = 2_000_000
+@@ -28,6 +30,7 @@ SUBPROCESS_MEMORY_BYTES = 512 * 1024 * 1024
+ SUBPROCESS_FSIZE_BYTES = 16 * 1024 * 1024
+ MAX_OUTPUT_BYTES = 16 * 1024 * 1024
+ EXIT_MEMORY_LIMIT = 42
++_WINDOWS = sys.platform == "win32"
+ 
+ _VALID_CODES = frozenset({"pdf_unreadable", "pdf_timeout", "pdf_memory_limit"})
+ _ENV_PASSTHROUGH = ("PATH", "PYTHONPATH", "VIRTUAL_ENV", "SYSTEMROOT")
+@@ -135,7 +138,7 @@ def _map_result(
+             "pdf_memory_limit", "pdf_memory_limit: PDF extractor exceeded memory limit"
+         )
+     sigxcpu = getattr(signal, "SIGXCPU", None)
+-    if sigxcpu is not None and returncode in (-sigxcpu, 128 + sigxcpu):
++    if _cpu_limited(returncode, sigxcpu):
+         return PdfExtractRefused("pdf_timeout", "pdf_timeout: PDF extractor exceeded CPU limit")
+     data = _read_output_json(out_path)
+     if data is None:
+@@ -149,6 +152,12 @@ def _map_result(
+     return PdfExtractRefused("pdf_unreadable", _NO_OUTPUT_REASON)
+ 
+ 
++def _cpu_limited(returncode: int, sigxcpu: int | None) -> bool:
++    if _WINDOWS:
++        return returncode == pdf_windows.CPU_LIMIT_EXIT
++    return sigxcpu is not None and returncode in (-sigxcpu, 128 + sigxcpu)
++
++
+ def _pre_spawn_problem(body: bytes, max_bytes: int) -> PdfExtractRefused | None:
+     if len(body) == 0:
+         return PdfExtractRefused("pdf_unreadable", "pdf_unreadable: PDF body is empty")
+@@ -379,7 +388,15 @@ def _worker_main(argv: Sequence[str] | None = None) -> int:
+     parser.add_argument("--max-chars", required=True, type=int)
+     parser.add_argument("--memory-bytes", required=True, type=int)
+     args = parser.parse_args(list(argv) if argv is not None else None)
+-    _apply_posix_limits(args.memory_bytes)
++    if _WINDOWS:
++        try:
++            pdf_windows.apply_job_limits(SUBPROCESS_CPU_LIMIT_S, args.memory_bytes)
++        except (OSError, ValueError):
++            return _write_error(
++                args.output, "pdf_unreadable", "pdf_unreadable: Windows PDF limits unavailable"
++            )
++    else:
++        _apply_posix_limits(args.memory_bytes)
+     try:
+         return _extract_with_pypdf(
+             args.input, args.output, args.max_pages, args.max_chars, args.memory_bytes
+diff --git a/src/deploy_workflow/research/pdf_windows.py b/src/deploy_workflow/research/pdf_windows.py
+new file mode 100644
+index 00000000..eb77e25c
+--- /dev/null
++++ b/src/deploy_workflow/research/pdf_windows.py
+@@ -0,0 +1,81 @@
++"""Apply kernel resource limits in the isolated Windows PDF worker."""
++
++import ctypes
++import sys
++
++# ERROR_NOT_ENOUGH_QUOTA is the default Job Object time-limit exit status.
++CPU_LIMIT_EXIT = 1816
++_EXTENDED_LIMIT_INFORMATION = 9
++_JOB_TIME = 0x00000004
++_ACTIVE_PROCESS = 0x00000008
++_JOB_MEMORY = 0x00000200
++_TICKS_PER_SECOND = 10_000_000
++
++
++class _BasicLimits(ctypes.Structure):
++    _fields_ = [
++        ("PerProcessUserTimeLimit", ctypes.c_int64),
++        ("PerJobUserTimeLimit", ctypes.c_int64),
++        ("LimitFlags", ctypes.c_uint32),
++        ("MinimumWorkingSetSize", ctypes.c_size_t),
++        ("MaximumWorkingSetSize", ctypes.c_size_t),
++        ("ActiveProcessLimit", ctypes.c_uint32),
++        ("Affinity", ctypes.c_size_t),
++        ("PriorityClass", ctypes.c_uint32),
++        ("SchedulingClass", ctypes.c_uint32),
++    ]
++
++
++class _ExtendedLimits(ctypes.Structure):
++    _fields_ = [
++        ("BasicLimitInformation", _BasicLimits),
++        ("IoInfo", ctypes.c_uint64 * 6),
++        ("ProcessMemoryLimit", ctypes.c_size_t),
++        ("JobMemoryLimit", ctypes.c_size_t),
++        ("PeakProcessMemoryUsed", ctypes.c_size_t),
++        ("PeakJobMemoryUsed", ctypes.c_size_t),
++    ]
++
++
++def apply_job_limits(cpu_seconds: int, memory_bytes: int) -> None:
++    """Assign this worker only. A parent job can impose tighter limits or refuse admission."""
++    if sys.platform != "win32":
++        raise OSError("Windows Job Objects are unavailable")
++    if not 0 < cpu_seconds <= ((1 << 63) - 1) // _TICKS_PER_SECOND:
++        raise ValueError("invalid PDF worker CPU limit")
++    if not 0 < memory_bytes <= ctypes.c_size_t(-1).value:
++        raise ValueError("invalid PDF worker memory limit")
++
++    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
++    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
++    kernel.CreateJobObjectW.restype = ctypes.c_void_p
++    kernel.SetInformationJobObject.argtypes = [
++        ctypes.c_void_p,
++        ctypes.c_uint32,
++        ctypes.c_void_p,
++        ctypes.c_uint32,
++    ]
++    kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
++    kernel.GetCurrentProcess.restype = ctypes.c_void_p
++    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
++
++    limits = _ExtendedLimits()
++    basic = limits.BasicLimitInformation
++    basic.LimitFlags = _JOB_TIME | _ACTIVE_PROCESS | _JOB_MEMORY
++    basic.PerJobUserTimeLimit = cpu_seconds * _TICKS_PER_SECOND
++    basic.ActiveProcessLimit = 1
++    limits.JobMemoryLimit = memory_bytes
++
++    job = kernel.CreateJobObjectW(None, None)
++    if not job:
++        raise ctypes.WinError(ctypes.get_last_error())
++    try:
++        if not kernel.SetInformationJobObject(
++            job, _EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
++        ):
++            raise ctypes.WinError(ctypes.get_last_error())
++        if not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
++            raise ctypes.WinError(ctypes.get_last_error())
++    finally:
++        # Without KILL_ON_JOB_CLOSE, the kernel retains the job while its worker runs.
++        kernel.CloseHandle(job)
+diff --git a/tests/test_cpdr_open_fetch_pdf.py b/tests/test_cpdr_open_fetch_pdf.py
+index 4d64b40f..eda86126 100644
+--- a/tests/test_cpdr_open_fetch_pdf.py
++++ b/tests/test_cpdr_open_fetch_pdf.py
+@@ -44,6 +44,76 @@ from deploy_workflow.research.contracts import ResearchError
+ from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, WebSearchClient
+ 
+ 
++def test_pdf_worker_extracts_exact_text_with_platform_limits() -> None:
++    extracted = pdf_extract.extract_pdf_text(_build_synthetic_pdf(["Resource limit control"]))
++    assert extracted == pdf_extract.PdfExtractResult("Resource limit control", 1, False)
++
++
++def test_windows_pdf_setup_denial_precedes_parser(
++    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    def deny(cpu: int, memory: int) -> None:
++        assert (cpu, memory) == (14, 512 * 1024 * 1024)
++        raise PermissionError("private parent job")
++
++    def parse(*args: object) -> int:
++        pytest.fail("parsing must not start if the job assignment was refused")
++
++    monkeypatch.setattr(pdf_extract, "_WINDOWS", True)
++    monkeypatch.setattr(pdf_extract.pdf_windows, "apply_job_limits", deny)
++    monkeypatch.setattr(pdf_extract, "_extract_with_pypdf", parse)
++    output = tmp_path / "out.json"
++    code = pdf_extract._worker_main(
++        [
++            "--input",
++            str(tmp_path / "unused.pdf"),
++            "--output",
++            str(output),
++            "--max-pages",
++            "150",
++            "--max-chars",
++            "2000000",
++            "--memory-bytes",
++            "536870912",
++        ]
++    )
++    assert pdf_extract._map_result(code, output, 150, 2_000_000) == pdf_extract.PdfExtractRefused(
++        "pdf_unreadable", "pdf_unreadable: Windows PDF limits unavailable"
++    )
++
++
++@pytest.mark.skipif(sys.platform != "win32", reason="requires a native Windows kernel Job Object")
++@pytest.mark.parametrize(
++    ("work", "exit_code", "outcome"),
++    [
++        ("while process_time() - started < 5: pass", 1816, "pdf_timeout"),
++        ("allocate()", 42, "pdf_memory_limit"),
++    ],
++)
++def test_windows_pdf_job_enforces_kernel_limits(
++    tmp_path: Path, work: str, exit_code: int, outcome: str
++) -> None:
++    code = f"""
++from time import process_time
++from deploy_workflow.research.pdf_windows import apply_job_limits
++
++def allocate():
++    try:
++        bytearray(80 * 1024 * 1024)
++    except MemoryError:
++        raise SystemExit(42)
++
++apply_job_limits(1 if {exit_code} == 1816 else 6, 48 * 1024 * 1024)
++started = process_time()
++{work}
++"""
++    done = subprocess.run([sys.executable, "-c", code], timeout=12, check=False)
++    assert done.returncode == exit_code
++    refused = pdf_extract._map_result(done.returncode, tmp_path / "absent.json", 150, 100)
++    assert isinstance(refused, pdf_extract.PdfExtractRefused)
++    assert refused.code == outcome
++
++
+ def _build_synthetic_pdf(pages: list[str]) -> bytes:
+     """Build a valid multi-page PDF 1.4 with embedded Helvetica text streams via pypdf."""
+     writer = pypdf.PdfWriter()
+diff --git a/tests/test_office_proxy_origin.py b/tests/test_office_proxy_origin.py
+index 02af94d2..4fdc78fc 100644
+--- a/tests/test_office_proxy_origin.py
++++ b/tests/test_office_proxy_origin.py
+@@ -287,6 +287,19 @@ def test_standalone_run_start_refuses_an_office_address() -> None:
+     assert service.main(["--root", ".", "--host", "192.0.2.56"]) == 2
+ 
+ 
++def test_bloomberg_status_requires_office_session(
++    root: Path, proxy_web: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    path = "/connected/sector-rv/status"
++    with _office_app(root, proxy_web, tmp_path, monkeypatch) as (server, provider, _):
++        assert _request_status(server, "GET", path, OFFICE) == 401
++        token, _, _ = _complete_oauth_login(server, provider)
++        status, _, body = _request(
++            server, "GET", path, headers=[("Cookie", f"__Host-credit_os_session={token}")]
++        )
++        assert (status, json.loads(body)) == (200, {"configured": False})
++
++
+ def test_https_proxy_full_oauth_flow_uses_host_cookies_and_ignores_plain_cookie(
+     root: Path, proxy_web: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+ ) -> None:
+diff --git a/tests/test_react_frontend_signal.py b/tests/test_react_frontend_signal.py
+index 607bf62c..61041f04 100644
+--- a/tests/test_react_frontend_signal.py
++++ b/tests/test_react_frontend_signal.py
+@@ -34,6 +34,7 @@ from signal_app import PAGE, Live, short_folder, start_serving
+ import react_frontend
+ from deploy_workflow.accounts import sessions as account_sessions
+ from deploy_workflow.accounts import store as account_store
++from deploy_workflow.sector_rv_refresh import REFRESH_CMD_ENV
+ from deploy_workflow.signal import ai_ledger, ai_run, digests, feedview, store, topics
+ from deploy_workflow.signal import service as signal_service
+ from deploy_workflow.signal.feeds import Entry
+@@ -183,6 +184,42 @@ def call(
+         connection.close()
+ 
+ 
++@pytest.mark.parametrize(
++    ("setting", "mode", "expected"),
++    [
++        (None, "live", False),
++        ("[", "live", False),
++        ("probe", "live", True),
++        ("probe", "preview", None),
++        ("probe", "synthetic", None),
++    ],
++)
++def test_bloomberg_runner_status_is_configuration_only(
++    root: Path,
++    web: Path,
++    setting: str | None,
++    mode: str,
++    expected: bool | None,
++) -> None:
++    marker = root / "runner-started"
++    program = f"from pathlib import Path; Path({str(marker)!r}).touch()"
++    env = {REFRESH_CMD_ENV: setting} if setting is not None else {}
++    if setting == "probe":
++        env[REFRESH_CMD_ENV] = json.dumps([sys.executable, "-c", program])
++    with react(
++        root, web, read_only=mode == "preview", synthetic=mode == "synthetic", environ=env
++    ) as server:
++        path = "/connected/sector-rv/status"
++        status, raw, headers = call(server, path)
++        assert dict(headers)["Cache-Control"] == "no-store"
++        if expected is None:
++            assert status == 404
++        else:
++            assert (status, json.loads(raw)) == (200, {"configured": expected})
++        assert call(server, path, "POST")[0] in (404, 405)
++    assert not marker.exists()
++
++
+ def raw_call(server: Server, data: bytes, *, half_close: bool = False) -> bytes:
+     """Whatever the server answers to these exact bytes."""
+     with socket.create_connection(("127.0.0.1", server.server_address[1]), timeout=10) as sock:
+diff --git a/web/src/pages/connected/Coverage.test.tsx b/web/src/pages/connected/Coverage.test.tsx
+index 08b747b2..b830297c 100644
+--- a/web/src/pages/connected/Coverage.test.tsx
++++ b/web/src/pages/connected/Coverage.test.tsx
+@@ -313,12 +313,24 @@ test("a retained test preview says so, as the Library does", async () => {
+   expect(await screen.findByText("Retained preview of one run.")).toBeInTheDocument();
+ });
+ 
+-test("nothing published is said plainly, with the one action that fixes it", async () => {
++test("nothing published is said plainly, with run and RV Book access", async () => {
+   answer(null);
+   render(<Coverage />);
+   expect(await screen.findByText("No published runs yet")).toBeInTheDocument();
+   expect(screen.getAllByRole("link", { name: "Start a run" })).toHaveLength(1);
+   expect(screen.getByRole("link", { name: "Start a run" })).toHaveAttribute("href", "/start");
++  expect(screen.getByRole("link", { name: "Open RV Book" })).toHaveAttribute(
++    "href",
++    "/coverage?view=rv-book",
++  );
++});
++
++test("a fresh workspace can open the RV Book runner check before any publication", async () => {
++  window.history.replaceState(null, "", "/coverage?view=rv-book");
++  answer(null);
++  render(<Coverage />);
++  expect(await screen.findByRole("button", { name: "Check Bloomberg runner" })).toBeVisible();
++  expect(screen.getByText("No RV book or market rows in this snapshot")).toBeVisible();
+ });
+ 
+ test("a read-only page with nothing published offers the Library, never a run", async () => {
+diff --git a/web/src/pages/connected/Coverage.tsx b/web/src/pages/connected/Coverage.tsx
+index 7abc2bb3..daf173e7 100644
+--- a/web/src/pages/connected/Coverage.tsx
++++ b/web/src/pages/connected/Coverage.tsx
+@@ -975,9 +975,12 @@ function Dashboard({ data: served }: { data: Data }) {
+   );
+ }
+ 
++const EMPTY_RV_DATA: Data = { columns: [], issuers: [], fields: [], facts: [] };
++
+ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
+   const { value, error, retry } = useResource(getCoverage);
+   const empty = value === null || value?.issuers.length === 0;
++  const showEmptyRvBook = empty && addressState().view === "rv-book";
+   // As on the Library: a run can be started from here unless the page is read-only or a preview.
+   const canStart = useCanStart(readOnly, Boolean(value?.preview));
+   return (
+@@ -996,7 +999,7 @@ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
+             <Skeleton lines={6} />
+           </div>
+         )}
+-        {empty && (
++        {empty && !showEmptyRvBook && (
+           <CleanEmptyState
+             title="No published runs yet"
+             description="Coverage fills in as runs are published to the Library."
+@@ -1008,6 +1011,16 @@ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
+             icon={BarChartSquare02}
+           />
+         )}
++        {empty && !showEmptyRvBook && (
++          <div>
++            <Button href="/coverage?view=rv-book" color="secondary" size="sm">
++              Open RV Book
++            </Button>
++          </div>
++        )}
++        {showEmptyRvBook && (
++          <RvBookHub data={EMPTY_RV_DATA} issuers={[]} selected={null} onSelect={() => undefined} />
++        )}
+         {value?.preview && <Callout title="Test preview">{value.preview.reason}</Callout>}
+         {value && !empty && <Dashboard data={value} />}
+       </section>
+diff --git a/web/src/pages/connected/coverage/RvBookAndPortfolio.test.tsx b/web/src/pages/connected/coverage/RvBookAndPortfolio.test.tsx
+index 157c767b..48c88ec9 100644
+--- a/web/src/pages/connected/coverage/RvBookAndPortfolio.test.tsx
++++ b/web/src/pages/connected/coverage/RvBookAndPortfolio.test.tsx
+@@ -138,14 +138,9 @@ afterEach(() => {
+ describe("RvBookHub (Page #4)", () => {
+   it("shows truthful CleanEmptyState when no RV market rows exist and never fakes a Bloomberg refresh", async () => {
+     const data = makeCoverage(false);
+-    const fetchMock = vi.fn((url: string) => {
+-      if (url.includes("/api/reference-portfolios")) {
+-        return Promise.resolve(new Response(JSON.stringify({ portfolios: [] }), { status: 200 }));
+-      }
+-      return Promise.resolve(
+-        new Response(JSON.stringify({ run: { pathway: "full" } }), { status: 200 }),
+-      );
+-    });
++    const fetchMock = vi.fn<(path: string, init: RequestInit) => Promise<Response>>(() =>
++      Promise.resolve(Response.json({ configured: false })),
++    );
+     vi.stubGlobal("fetch", fetchMock);
+ 
+     const { container } = render(
+@@ -166,15 +161,37 @@ describe("RvBookHub (Page #4)", () => {
+     });
+     expect(screen.getByText("> 3,000 subs warning")).toBeVisible();
+ 
+-    fireEvent.click(screen.getByRole("button", { name: "Refresh Bloomberg Formulas" }));
+-    expect(
+-      await screen.findByText(
+-        /CREDIT_OS_SECTOR_RV_REFRESH_CMD.*is not configured.*zero market figures were modified/i,
+-      ),
+-    ).toBeVisible();
++    fireEvent.click(screen.getByRole("button", { name: "Check Bloomberg runner" }));
++    expect(await screen.findByText("Bloomberg runner is not configured.")).toBeVisible();
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++    const [path, init] = fetchMock.mock.calls[0] ?? [];
++    expect(path).toBe("/connected/sector-rv/status");
++    expect(init?.method).toBeUndefined();
++    expect(init?.cache).toBe("no-store");
++    expect(init?.signal).toBeInstanceOf(AbortSignal);
+     expect(screen.getByText("No RV book or market rows in this snapshot")).toBeVisible();
+   });
+ 
++  it.each([
++    [200, { configured: true }, /Bloomberg runner is configured.*next authorized run/],
++    [200, { configured: "false" }, /Bloomberg runner status could not be checked/],
++    [404, { error: "unavailable" }, /Bloomberg runner status could not be checked/],
++  ])("reports endpoint status %i without changing RV rows", async (status, result, message) => {
++    const data = makeCoverage(true);
++    vi.stubGlobal(
++      "fetch",
++      vi.fn(() => Promise.resolve(Response.json(result, { status }))),
++    );
++    render(<RvBookHub data={data} issuers={data.issuers} selected={null} onSelect={vi.fn()} />);
++    const rows = screen.getByRole("table", {
++      name: "RV book instruments and identifier reconciliation",
++    });
++    const before = rows.textContent;
++    fireEvent.click(screen.getByRole("button", { name: "Check Bloomberg runner" }));
++    expect(await screen.findByText(message)).toBeVisible();
++    expect(rows.textContent).toBe(before);
++  });
++
+   it("renders RV instrument rows with FIGI/trace/links and inspects local CSV Bloomberg formulas", async () => {
+     const data = makeCoverage(true);
+     const { container } = render(
+diff --git a/web/src/pages/connected/coverage/RvBookHub.tsx b/web/src/pages/connected/coverage/RvBookHub.tsx
+index fc473cff..1d97b3e3 100644
+--- a/web/src/pages/connected/coverage/RvBookHub.tsx
++++ b/web/src/pages/connected/coverage/RvBookHub.tsx
+@@ -1,7 +1,7 @@
+ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+ import { BarChartSquare02, RefreshCw01, Upload01 } from "@untitledui/icons";
+ import { CleanEmptyState, InlineLimitation } from "../../../clean-sheet/Limitations";
+-import { getStandingPortfolios } from "../api";
++import { request } from "../api";
+ import {
+   evidenceLink,
+   factsOf,
+@@ -27,13 +27,36 @@ const MONTHLY_ID_LOW = 4_000;
+ const MONTHLY_ID_HIGH = 7_000;
+ 
+ type RefreshCadence = "manual" | "eod" | "2x" | "4x";
+-const CADENCE_META: Record<RefreshCadence, { label: string; runsPerDay: number; note: string }> = {
+-  manual: { label: "Manual only (on-demand)", runsPerDay: 1, note: "1 manual pull on demand" },
+-  eod: { label: "EOD (1×/day)", runsPerDay: 1, note: "Bounded end-of-day loop (1×/day)" },
+-  "2x": { label: "2×/day", runsPerDay: 2, note: "Bounded twice-daily loop" },
+-  "4x": { label: "4×/day", runsPerDay: 4, note: "Bounded 4× daily loop" },
++const CADENCE_META: Record<RefreshCadence, { label: string; runsPerDay: number }> = {
++  manual: { label: "Manual only (on-demand)", runsPerDay: 1 },
++  eod: { label: "EOD (1×/day)", runsPerDay: 1 },
++  "2x": { label: "2×/day", runsPerDay: 2 },
++  "4x": { label: "4×/day", runsPerDay: 4 },
+ };
+ 
++const RUNNER_STATUS = {
++  configured:
++    "Bloomberg runner is configured. The next authorized run using the maintained workbook performs the refresh.",
++  unconfigured: "Bloomberg runner is not configured.",
++  unavailable: "Bloomberg runner status could not be checked.",
++};
++type RunnerStatus = keyof typeof RUNNER_STATUS;
++
++async function getRunnerStatus(signal: AbortSignal): Promise<RunnerStatus> {
++  const status = await request<unknown>("/connected/sector-rv/status", { signal }).catch(
++    () => null,
++  );
++  if (
++    typeof status === "object" &&
++    status !== null &&
++    "configured" in status &&
++    typeof status.configured === "boolean"
++  ) {
++    return status.configured ? "configured" : "unconfigured";
++  }
++  return "unavailable";
++}
++
+ type RvRow = {
+   issuer: Issuer;
+   run: CoverageRun;
+@@ -186,11 +209,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
+   const [monthlyIds, setMonthlyIds] = useState(620);
+   const [inspection, setInspection] = useState<CsvInspection | null>(null);
+   const [checkingRefresh, setCheckingRefresh] = useState(false);
+-  const [refreshReport, setRefreshReport] = useState<{
+-    tone: "neutral" | "warning" | "breach";
+-    summary: string;
+-    detail: string;
+-  } | null>(null);
++  const [runnerStatus, setRunnerStatus] = useState<RunnerStatus | null>(null);
+   const refreshAbortRef = useRef<AbortController | null>(null);
+ 
+   useEffect(
+@@ -286,7 +305,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
+       realtimeBdpCells: null,
+       uniquePairs: null,
+       bloombergErrors: [],
+-      note: "XLSX workbook attached. Browser inspection reads file size only; export sheet as CSV for formula-cell counting or trigger Work PC runner via CREDIT_OS_SECTOR_RV_REFRESH_CMD.",
++      note: "XLSX workbook attached. Browser inspection reads file size only. Export the sheet as CSV to count formula cells.",
+     });
+   };
+ 
+@@ -296,29 +315,10 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
+     const controller = new AbortController();
+     refreshAbortRef.current = controller;
+     setCheckingRefresh(true);
++    setRunnerStatus(null);
+     try {
+-      const [contextRes, portfoliosRes] = await Promise.allSettled([
+-        fetch("/connected/context", { cache: "no-store", signal: controller.signal }),
+-        getStandingPortfolios(controller.signal),
+-      ]);
+-      if (controller.signal.aborted) return;
+-      const contextStatus =
+-        contextRes.status === "fulfilled"
+-          ? `HTTP ${String(contextRes.value.status)}`
+-          : "unreachable";
+-      const standingCount =
+-        portfoliosRes.status === "fulfilled" ? portfoliosRes.value.portfolios.length : null;
+-      if (contextRes.status === "rejected") {
+-        console.warn("RvBookHub context readiness check failed:", contextRes.reason);
+-      }
+-      if (portfoliosRes.status === "rejected") {
+-        console.warn("RvBookHub standing portfolio check failed:", portfoliosRes.reason);
+-      }
+-      setRefreshReport({
+-        tone: "warning",
+-        summary: `Work PC Bloomberg runner (CREDIT_OS_SECTOR_RV_REFRESH_CMD) is not configured on this web server — zero market figures were modified.`,
+-        detail: `Server check: /connected/context (${contextStatus}); standing portfolios (${standingCount !== null ? `${String(standingCount)} registered` : "unavailable"}). Planned loop (${meta.note}) requires ${plannedDailyHits.toLocaleString("en-US")} hits/day against the 500,000/day Desktop API limit.`,
+-      });
++      const status = await getRunnerStatus(controller.signal);
++      if (!controller.signal.aborted) setRunnerStatus(status);
+     } finally {
+       if (!controller.signal.aborted) setCheckingRefresh(false);
+     }
+@@ -439,8 +439,7 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
+             <p className="m-0 text-small text-[var(--cs-ink-secondary)]">
+               Recommended cadence:{" "}
+               <strong>on-demand manual refresh or bounded EOD / 1–4× daily loop</strong> with static
+-              Paste-Values snapshots. Runner env:{" "}
+-              <code className="font-mono text-caption">CREDIT_OS_SECTOR_RV_REFRESH_CMD</code>.
++              Paste-Values snapshots.
+             </p>
+           </div>
+           <div className="flex flex-wrap items-center gap-2">
+@@ -466,23 +465,25 @@ export function RvBookHub({ data, issuers, selected, onSelect }: Props) {
+               onClick={() => {
+                 void handleRefreshCheck();
+               }}
+-              disabled={checkingRefresh}
+-              className="cs-util-btn"
++              aria-disabled={checkingRefresh}
++              className="cs-util-btn aria-disabled:opacity-50"
+             >
+               <RefreshCw01 aria-hidden className="size-4" />
+-              <span>{checkingRefresh ? "Checking runner…" : "Refresh Bloomberg Formulas"}</span>
++              <span>{checkingRefresh ? "Checking runner…" : "Check Bloomberg runner"}</span>
+             </button>
+           </div>
+         </div>
+ 
+-        {refreshReport && (
+-          <InlineLimitation
+-            tone={refreshReport.tone === "neutral" ? "scope" : "warning"}
+-            label="Refresh status"
+-          >
+-            {refreshReport.summary} {refreshReport.detail}
+-          </InlineLimitation>
+-        )}
++        <div role="status">
++          {runnerStatus && (
++            <InlineLimitation
++              tone={runnerStatus === "configured" ? "scope" : "warning"}
++              label="Bloomberg runner status"
++            >
++              {RUNNER_STATUS[runnerStatus]}
++            </InlineLimitation>
++          )}
++        </div>
+ 
+         <div className="grid gap-3 md:grid-cols-3">
+           {quotaCards.map((card) => (

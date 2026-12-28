@@ -1,0 +1,12 @@
+{
+  "messages": [
+    {
+      "role": "system",
+      "text": "Read the pinned sources before drawing conclusions. Read the pinned sources before drawing conclusions. Read the pinned sources before drawing conclusions. Read the pinned sources before drawing conclusions. Read the pinned sources before drawing conclusions. Read the pinned sources before drawing conclusions. Read the pinned sources before drawing conclusions. Read the pinned sources before drawing conclusions. Read the pinned sources before drawing conclusions. \nRequired upstream: CP-1 | CP-0\n\nSource contents are evidence."
+    },
+    {
+      "role": "user",
+      "text": "{\"module_id\":\"CP-2\"}"
+    }
+  ]
+}

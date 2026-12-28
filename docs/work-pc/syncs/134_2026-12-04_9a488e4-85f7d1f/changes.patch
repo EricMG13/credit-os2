@@ -1,0 +1,310 @@
+diff --git a/web/src/pages/connected/report/Forecast.tsx b/web/src/pages/connected/report/Forecast.tsx
+index 6147d7881..bf73982b8 100644
+--- a/web/src/pages/connected/report/Forecast.tsx
++++ b/web/src/pages/connected/report/Forecast.tsx
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { MissingValue } from "@/components/gap/MissingValue";
+ import { moneyCode } from "@/utils/moneyNotation";
+ import { orderPeriods } from "@/utils/periodOrder";
+@@ -457,7 +458,7 @@ function basisItems(model: Model, group: string | undefined, units: string, case
+             label: "Forecast years",
+             value:
+               first && last
+-                ? `${first.label}${first.start ? ` (from ${first.start})` : ""} to ${last.label}${last.end ? ` (to ${last.end})` : ""}`
++                ? `${periodLabel(first.label)}${first.start ? ` (from ${first.start})` : ""} to ${periodLabel(last.label)}${last.end ? ` (to ${last.end})` : ""}`
+                 : "Not recorded",
+           },
+         ]
+diff --git a/web/src/pages/connected/report/overview/StructureRow.periodLabels.audit.test.tsx b/web/src/pages/connected/report/overview/StructureRow.periodLabels.audit.test.tsx
+new file mode 100644
+index 000000000..3a5f49ad9
+--- /dev/null
++++ b/web/src/pages/connected/report/overview/StructureRow.periodLabels.audit.test.tsx
+@@ -0,0 +1,61 @@
++// E-RP-08 (redo D-1): the maturity wall draws a compact period; the written label stays the key.
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { StructureRow } from "./StructureRow";
++import { entry, rowProps, section, table } from "./rows.fixture";
++
++afterEach(cleanup);
++
++const wallEntry = (rows: string[][]) =>
++  entry(
++    "CP-1",
++    [{ title: "Debt maturities", table: 10, unit: "US$m", columns: [1] }],
++    [
++      section(
++        "Chart data: debt maturities",
++        9,
++        table(10, ["Period", "Debt maturing", "Reporting unit", "Basis and limitation"], rows),
++      ),
++    ],
++  );
++
++const drawnTexts = (root: Element) =>
++  [...root.querySelectorAll("text, tspan")].map((node) => node.textContent.trim());
++
++it("draws the wall's years as FY26, FY27, FY28 and a later bucket as FY30+", () => {
++  render(
++    <StructureRow
++      {...rowProps([
++        wallEntry([
++          ["FY2026", "500", "US$m", ""],
++          ["FY2027", "Not supplied: the schedule stops here", "US$m", ""],
++          ["FY2028", "1,250", "US$m", ""],
++          ["FY2030 onward", "300", "US$m", ""],
++        ]),
++      ])}
++    />,
++  );
++  const wall = screen.getByRole("region", { name: "Maturity wall" });
++  const drawn = drawnTexts(wall);
++  expect(drawn).toEqual(expect.arrayContaining(["FY26", "FY27", "FY28", "FY30+"]));
++  expect(drawn.filter((text) => /^FY20\d\d/.test(text))).toEqual([]);
++  // The module's reason keeps the written period, as in the trace drawer.
++  expect(wall.textContent).toContain("FY2027: the schedule stops here.");
++  // The written period stays the mark's key (and so its trace), never changed by the display.
++  expect(wall.querySelector('[data-bar="FY2026"]')).not.toBeNull();
++});
++
++it("draws a label the formatter cannot parse as written", () => {
++  render(
++    <StructureRow
++      {...rowProps([
++        wallEntry([
++          ["FY2026", "500", "US$m", ""],
++          ["Thereafter", "300", "US$m", ""],
++        ]),
++      ])}
++    />,
++  );
++  const wall = screen.getByRole("region", { name: "Maturity wall" });
++  expect(drawnTexts(wall)).toEqual(expect.arrayContaining(["FY26", "Thereafter"]));
++});
+diff --git a/web/src/pages/connected/report/overview/StructureRow.test.tsx b/web/src/pages/connected/report/overview/StructureRow.test.tsx
+index 356088745..3d19eadba 100644
+--- a/web/src/pages/connected/report/overview/StructureRow.test.tsx
++++ b/web/src/pages/connected/report/overview/StructureRow.test.tsx
+@@ -87,7 +87,7 @@ it("draws each maturity bar in proportion to its amount and a stated gap as a ga
+   expect(within(wall).getByText("1,250")).toBeInTheDocument();
+   expect(within(wall).getByText("Unaudited.")).toBeVisible();
+   expect(within(wall).getByRole("img").getAttribute("aria-label")).toBe(
+-    "Debt maturing by period, $m: FY2026 500, FY2027 not supplied, FY2028 1,250.",
++    "Debt maturing by period, $m: FY26 500, FY27 not supplied, FY28 1,250.",
+   );
+   expect(container.querySelector("[data-axis-break]")).toBeNull();
+   expect(within(wall).getByRole("link", { name: "Source for the maturity wall" })).toHaveAttribute(
+@@ -243,7 +243,7 @@ it("draws a stated zero as a figure, never as the gap, and prints a leverage cel
+   expect(wall.querySelector('[data-bar="FY2027"]')).not.toBeNull();
+   expect(within(wall).getByText("0")).toBeInTheDocument();
+   expect(within(wall).getByRole("img").getAttribute("aria-label")).toBe(
+-    "Debt maturing by period, $m: FY2026 500, FY2027 0.",
++    "Debt maturing by period, $m: FY26 500, FY27 0.",
+   );
+   const tile = screen.getByRole("region", { name: "Capital structure by rank" });
+   expect(tile.querySelector('[data-gap="Revolver"]')).toBeNull();
+@@ -292,7 +292,7 @@ it("draws both rows the schedule gives for one year, with unique keys", () => {
+   expect(wall.querySelectorAll('[data-bar="FY2026"]')).toHaveLength(2);
+   expect(within(wall).getByText("700")).toBeInTheDocument();
+   expect(within(wall).getByRole("img").getAttribute("aria-label")).toBe(
+-    "Debt maturing by period, $m: FY2026 500, FY2026 700, FY2027 300.",
++    "Debt maturing by period, $m: FY26 500, FY26 700, FY27 300.",
+   );
+   const tile = screen.getByRole("region", { name: "Capital structure by rank" });
+   expect(tile.querySelectorAll('[data-segment="Notes"]')).toHaveLength(2);
+@@ -310,7 +310,7 @@ it("reads a year with no row as the label draws it, and a gap in the module's ow
+   expect(within(wall).getByText("Not calculated")).toBeInTheDocument();
+   expect(within(wall).queryByText("Not supplied")).toBeNull();
+   expect(within(wall).getByRole("img").getAttribute("aria-label")).toBe(
+-    "Debt maturing by period, $m: FY2026 500, FY2027 no row in the schedule, FY2028 not calculated.",
++    "Debt maturing by period, $m: FY26 500, FY27 no row in the schedule, FY28 not calculated.",
+   );
+ });
+ 
+@@ -323,7 +323,7 @@ it("draws a wall cell with no figure through the reader rule, on the mark and in
+   ]);
+   expect(wall).not.toHaveTextContent(/notes_2024|page 88/);
+   expect(within(wall).getByRole("img").getAttribute("aria-label")).toBe(
+-    "Debt maturing by period, $m: FY2026 500, FY2027 no figure.",
++    "Debt maturing by period, $m: FY26 500, FY27 no figure.",
+   );
+   expect(within(wall).getByText("No figure", { selector: "tspan" })).toBeInTheDocument();
+   expect(within(wall).getByRole("link", { name: "Read the reason in Evidence" })).toBeVisible();
+@@ -346,7 +346,7 @@ it("draws wall and stack labels, and basis notes, through the reader rule", () =
+     ],
+   );
+   expect(wall).not.toHaveTextContent(/credit_agreement|notes_2024|page 3|page 9/);
+-  expect(within(wall).getByText("FY2026")).toBeInTheDocument();
++  expect(within(wall).getByText("FY26")).toBeInTheDocument();
+   // A dated label stays on the year axis once its citation is set aside.
+   expect(wall.querySelector("[data-axis-break]")).toBeNull();
+   expect(within(wall).getByRole("link", { name: "Read the reason in Evidence" })).toBeVisible();
+diff --git a/web/src/pages/connected/report/overview/StructureRow.tsx b/web/src/pages/connected/report/overview/StructureRow.tsx
+index 74207e042..c27379e69 100644
+--- a/web/src/pages/connected/report/overview/StructureRow.tsx
++++ b/web/src/pages/connected/report/overview/StructureRow.tsx
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { AMOUNT, SECTOR, step } from "../../visuals/signal/scales";
+ import { evidencePath, unitLabel, type PublishedRun, type Snapshot } from "../../publishedReport";
+ import type { ReportView } from "../../reportView";
+@@ -177,7 +178,8 @@ function WallLabels({ mark, room }: { mark: WallMark; room: number }) {
+         </text>
+       )}
+       <CentredLines
+-        lines={wrapText(mark.label, room)}
++        // Redo D-1: the wall draws a compact period; `mark.label` stays the written key.
++        lines={wrapText(periodLabel(mark.label), room)}
+         x={mark.centre}
+         y={WALL.base + 24}
+         className="fill-text-secondary font-body"
+@@ -211,7 +213,7 @@ function slotReading(mark: WallMark) {
+ }
+ 
+ function wallReading(marks: WallMark[], unit: string) {
+-  const parts = marks.map((mark) => `${mark.label} ${slotReading(mark)}`);
++  const parts = marks.map((mark) => `${periodLabel(mark.label)} ${slotReading(mark)}`);
+   return `Debt maturing by period${unit ? `, ${unit}` : ""}: ${parts.join(", ")}.`;
+ }
+ 
+diff --git a/web/src/pages/connected/visuals/ForecastPath.span.audit.test.tsx b/web/src/pages/connected/visuals/ForecastPath.span.audit.test.tsx
+new file mode 100644
+index 000000000..de9537e61
+--- /dev/null
++++ b/web/src/pages/connected/visuals/ForecastPath.span.audit.test.tsx
+@@ -0,0 +1,93 @@
++// E-RP-08 (redo D-1): the Forecast header span draws compactly ("FY25 → FY28E"); the written
++// periods stay the axis keys. S8.1 round 3: each end of the span compacts on its own, so an end
++// with no parsable date ("LTM", "Thereafter") keeps its label.
++import { cleanup, render, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { forecastMeasure } from "../report/forecastData";
++import { LeveragePath } from "./ForecastPath";
++
++afterEach(cleanup);
++
++const value = (exact: string) => ({ status: "value", exact, display: `${exact}x` });
++const measure = (columns: { label: string; group: string }[]) =>
++  forecastMeasure(
++    {
++      cashflow: {
++        columns,
++        rows: [
++          {
++            label: "Net leverage (net debt / Adj EBITDA)",
++            band: "Leverage",
++            kind: "multiple",
++            total: false,
++            cells: columns.map(() => value("2")),
++          },
++        ],
++      },
++    },
++    /^Net leverage\b/,
++    /net debt \/ Adj EBITDA/,
++  );
++
++it("draws the header span as FY25 → FY28E, and FY25E–FY28E when both ends are forecast", () => {
++  const { rerender } = render(
++    <LeveragePath
++      measure={measure([
++        { label: "FY2025", group: "Fiscal year" },
++        ...["FY2026E", "FY2027E", "FY2028E"].map((label) => ({ label, group: "Base case" })),
++      ])}
++      group="Base case"
++      caseName="Base case"
++      schedule={{ years: [], offAxis: [] }}
++    />,
++  );
++  const tile = within(screen.getByRole("region", { name: "Net leverage path" }));
++  expect(tile.getByText("FY25 → FY28E")).toBeVisible();
++  rerender(
++    <LeveragePath
++      measure={measure(
++        ["FY2026E", "FY2027E", "FY2028E"].map((label) => ({ label, group: "Base case" })),
++      )}
++      group="Base case"
++      caseName="Base case"
++      schedule={{ years: [], offAxis: [] }}
++    />,
++  );
++  expect(tile.getByText("FY26E–FY28E")).toBeVisible();
++});
++
++describe("each end of the span compacts on its own", () => {
++  const forecastColumns = ["FY2026E", "FY2027E", "FY2028E"].map((label) => ({
++    label,
++    group: "Base case",
++  }));
++
++  const draw = (m: ReturnType<typeof measure>) => {
++    render(
++      <LeveragePath
++        measure={m}
++        group="Base case"
++        caseName="Base case"
++        schedule={{ years: [], offAxis: [] }}
++      />,
++    );
++    return within(screen.getByRole("region", { name: "Net leverage path" }));
++  };
++
++  it("draws an LTM first slot as LTM → FY28E", () => {
++    const tile = draw(measure([{ label: "LTM", group: "LTM" }, ...forecastColumns]));
++    expect(tile.getByText("LTM → FY28E")).toBeVisible();
++  });
++
++  it("draws a dated LTM first slot as LTM Sep-25 → FY28E", () => {
++    const tile = draw(measure([{ label: "LTM Sep-2025", group: "LTM" }, ...forecastColumns]));
++    expect(tile.getByText("LTM Sep-25 → FY28E")).toBeVisible();
++  });
++
++  it("draws a Thereafter first slot as Thereafter → FY28E", () => {
++    const m = measure([{ label: "LTM", group: "LTM" }, ...forecastColumns]);
++    if (!m) throw new Error("the measure was not built");
++    const tile = draw({ ...m, history: m.history.map((e) => ({ ...e, period: "Thereafter" })) });
++    expect(tile.getByText("Thereafter → FY28E")).toBeVisible();
++  });
++});
+diff --git a/web/src/pages/connected/visuals/ForecastPath.test.tsx b/web/src/pages/connected/visuals/ForecastPath.test.tsx
+index 82c2da7be..2f6227d98 100644
+--- a/web/src/pages/connected/visuals/ForecastPath.test.tsx
++++ b/web/src/pages/connected/visuals/ForecastPath.test.tsx
+@@ -322,7 +322,7 @@ it("draws only the selected case's own periods when the cases share none, and sa
+   expect(screen.queryByText(/No figure for/)).toBeNull();
+   const tile = within(screen.getByRole("region", { name: "Net leverage path" }));
+   expect(tile.getByRole("heading", { name: "Net leverage, Base case" })).toBeInTheDocument();
+-  expect(tile.getByText("FY2025E to FY2025E")).toBeInTheDocument();
++  expect(tile.getByText("FY25E–FY25E")).toBeInTheDocument();
+   expect(
+     screen.getByText("The cases publish no period in common, so no scenario comparison is drawn."),
+   ).toBeInTheDocument();
+@@ -514,9 +514,7 @@ it("puts LTM and PF after the fiscal years and before the forecast years on the
+   // Fiscal years are joined to the next fiscal year only; no line runs to YTD, LTM or PF.
+   expect(container.querySelectorAll('[data-segment="history"]')).toHaveLength(1);
+   expect(
+-    within(screen.getByRole("region", { name: "Net leverage path" })).getByText(
+-      "FY2023 to FY2026E",
+-    ),
++    within(screen.getByRole("region", { name: "Net leverage path" })).getByText("FY23 → FY26E"),
+   ).toBeVisible();
+   expect(screen.getByRole("img").getAttribute("aria-label")).toBe(
+     "Net leverage by period. Reported and pro forma: FY2023 6.10x, FY2024 5.50x, YTD Jun 2025 5.40x, LTM Jun 2025 5.20x, PF LTM Jun 2025 4.90x; Base case: FY2025E 4.60x, FY2026E 4.10x; Downside case: FY2025E 5.00x, FY2026E 5.30x.",
+diff --git a/web/src/pages/connected/visuals/ForecastPath.tsx b/web/src/pages/connected/visuals/ForecastPath.tsx
+index d55619a26..0f9c00398 100644
+--- a/web/src/pages/connected/visuals/ForecastPath.tsx
++++ b/web/src/pages/connected/visuals/ForecastPath.tsx
+@@ -1455,8 +1455,10 @@ export function LeveragePath({
+   const pageNotes = measure && selected ? notes(measure, drawn, slots, schedule) : [];
+   const noteControl = noteTrace && pageNotes.length > 0 ? noteTrace(pageNotes) : undefined;
+   // The axis runs from the first period drawn, reported or forecast, to the last forecast period.
++  // Each end compacts on its own: an end with no parsable date ("LTM", "Thereafter") keeps its label.
++  const first = slots[0];
+   const span = forecast.length
+-    ? `, ${slots[0]?.label ?? ""} to ${forecast.at(-1)?.label ?? ""}`
++    ? `, ${periodLabel(first?.label ?? "")}${first && isForecast(first) ? "–" : " → "}${periodLabel(forecast.at(-1)?.label ?? "")}`
+     : "";
+   return (
+     <Tile

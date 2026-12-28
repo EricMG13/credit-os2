@@ -1,0 +1,579 @@
+{
+  "cohort": {
+    "client": "codex",
+    "environment": "local",
+    "role": "builder",
+    "task_family": "parser-fixes",
+    "risk": "low",
+    "policy_epoch": "1",
+    "scoring_protocol": "frozen-oracle-1"
+  },
+  "incumbent": {
+    "model": "gpt-6-luna",
+    "effort": "medium"
+  },
+  "challenger": {
+    "model": "gpt-6.2-sol",
+    "effort": "high"
+  },
+  "max_trial_cost_units": 2000,
+  "attempt_deadline_seconds": 100,
+  "baseline": [
+    {
+      "task": "baseline-0",
+      "run": "run-1",
+      "attempt": "attempt-baseline-0",
+      "fixture": "baseline-0-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/baseline-0/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "M",
+      "cause": "implementation",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "baseline-1",
+      "run": "run-1",
+      "attempt": "attempt-baseline-1",
+      "fixture": "baseline-1-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/baseline-1/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "M",
+      "cause": "implementation",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "baseline-2",
+      "run": "run-1",
+      "attempt": "attempt-baseline-2",
+      "fixture": "baseline-2-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/baseline-2/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "M",
+      "cause": "implementation",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "baseline-3",
+      "run": "run-1",
+      "attempt": "attempt-baseline-3",
+      "fixture": "baseline-3-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/baseline-3/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "M",
+      "cause": "implementation",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "baseline-4",
+      "run": "run-1",
+      "attempt": "attempt-baseline-4",
+      "fixture": "baseline-4-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/baseline-4/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "baseline-5",
+      "run": "run-1",
+      "attempt": "attempt-baseline-5",
+      "fixture": "baseline-5-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/baseline-5/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "baseline-6",
+      "run": "run-1",
+      "attempt": "attempt-baseline-6",
+      "fixture": "baseline-6-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/baseline-6/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "baseline-7",
+      "run": "run-1",
+      "attempt": "attempt-baseline-7",
+      "fixture": "baseline-7-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/baseline-7/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "baseline-8",
+      "run": "run-1",
+      "attempt": "attempt-baseline-8",
+      "fixture": "baseline-8-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/baseline-8/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "baseline-9",
+      "run": "run-1",
+      "attempt": "attempt-baseline-9",
+      "fixture": "baseline-9-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/baseline-9/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    }
+  ],
+  "incumbent_replay": [
+    {
+      "task": "replay-0",
+      "run": "run-1",
+      "attempt": "attempt-replay-0",
+      "fixture": "replay-0-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-0/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "M",
+      "cause": "implementation",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "replay-1",
+      "run": "run-1",
+      "attempt": "attempt-replay-1",
+      "fixture": "replay-1-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-1/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "M",
+      "cause": "implementation",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "replay-2",
+      "run": "run-1",
+      "attempt": "attempt-replay-2",
+      "fixture": "replay-2-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-2/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "M",
+      "cause": "implementation",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "replay-3",
+      "run": "run-1",
+      "attempt": "attempt-replay-3",
+      "fixture": "replay-3-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-3/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "M",
+      "cause": "implementation",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "replay-4",
+      "run": "run-1",
+      "attempt": "attempt-replay-4",
+      "fixture": "replay-4-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-4/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "replay-5",
+      "run": "run-1",
+      "attempt": "attempt-replay-5",
+      "fixture": "replay-5-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-5/gpt-6-luna-medium",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    }
+  ],
+  "challenger_replay": [
+    {
+      "task": "replay-0",
+      "run": "run-1",
+      "attempt": "attempt-replay-0",
+      "fixture": "replay-0-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-0/gpt-6.2-sol-high",
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
+      "severity": "M",
+      "cause": "implementation",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "replay-1",
+      "run": "run-1",
+      "attempt": "attempt-replay-1",
+      "fixture": "replay-1-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-1/gpt-6.2-sol-high",
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "replay-2",
+      "run": "run-1",
+      "attempt": "attempt-replay-2",
+      "fixture": "replay-2-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-2/gpt-6.2-sol-high",
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "replay-3",
+      "run": "run-1",
+      "attempt": "attempt-replay-3",
+      "fixture": "replay-3-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-3/gpt-6.2-sol-high",
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "replay-4",
+      "run": "run-1",
+      "attempt": "attempt-replay-4",
+      "fixture": "replay-4-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-4/gpt-6.2-sol-high",
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    },
+    {
+      "task": "replay-5",
+      "run": "run-1",
+      "attempt": "attempt-replay-5",
+      "fixture": "replay-5-v1",
+      "cohort": {
+        "client": "codex",
+        "environment": "local",
+        "role": "builder",
+        "task_family": "parser-fixes",
+        "risk": "low",
+        "policy_epoch": "1",
+        "scoring_protocol": "frozen-oracle-1"
+      },
+      "evidence": "artifact/replay-5/gpt-6.2-sol-high",
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
+      "severity": "clear",
+      "cause": "clean",
+      "accepted_seconds": 60,
+      "gates": true,
+      "cost_units": 100
+    }
+  ],
+  "canary": [],
+  "high_escape": true
+}

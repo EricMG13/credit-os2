@@ -1,0 +1,1238 @@
+diff --git a/METHODOLOGY-REVIEW.md b/METHODOLOGY-REVIEW.md
+index d99883b25..d33bde821 100644
+--- a/METHODOLOGY-REVIEW.md
++++ b/METHODOLOGY-REVIEW.md
+@@ -93,7 +93,7 @@ write the factor scores; the roll-up, bands, table and caps are to be determinis
+ proposed recommendation is the one ruled exception to "Delivery adds no analysis" and is labelled
+ proposed until the analyst confirms; whether that exception's wording also covers the valuation
+ score and limit caps, which no module writes, is open in the ruling. The add-back split behind
+-House EBITDA is read from CP-1D, not re-derived. Scope: documentation only; CP-2's instruction is
++Adj. EBITDA is read from CP-1D, not re-derived. Scope: documentation only; CP-2's instruction is
+ unchanged. The owner closed the two rubric gaps on 2026-11-25 ("fix"); the valuation band
+ edges stay open in that document.
+ Not verified: any of it in code or in a run; the rubric text against the owner's image.
+diff --git a/docs/TODO.md b/docs/TODO.md
+index b50a6c299..fd84944df 100644
+--- a/docs/TODO.md
++++ b/docs/TODO.md
+@@ -76,7 +76,7 @@ the FIGI and the Bloomberg ID, merged in #124. The current deployment acceptance
+ 
+ | # | Item | Where it can be done | Status |
+ |---|---|---|---|
+-| 14 | **Bloomberg formulas in the Credit Snapshot workbook: the Bloomberg-fed cells (R4) filled by formulas keyed on each instrument's FIGI or Bloomberg ID cell** | Owner ruling, then Work PC if applicable | Parked. The current instructions scope Excel to analysis inputs. The earlier Snapshot exception remains in the shipped implementation and needs a durable product ruling before further workbook delivery work. |
++| 14 | **Bloomberg formulas in the Credit Snapshot workbook: the Bloomberg-fed cells (R4) filled by formulas keyed on each instrument's FIGI or Bloomberg ID cell** | Owner ruling, then Work PC if applicable | Parked. `AGENTS.md` permits the one Credit Snapshot workbook, and `docs/rulings/2026-12-03-credit-snapshot-redesign.md` is the ruling for its redesign; only the formulas stay work-PC work. The formulas must treat the placeholder word `FIGI` in a FIGI cell as blank (CS-R11). |
+ 
+ ## Bloomberg refresh for Sector RV inputs
+ 
+diff --git a/docs/rulings/2026-11-25-deliverables-and-recommendations.md b/docs/rulings/2026-11-25-deliverables-and-recommendations.md
+index 2dcac99ea..23dec9e7f 100644
+--- a/docs/rulings/2026-11-25-deliverables-and-recommendations.md
++++ b/docs/rulings/2026-11-25-deliverables-and-recommendations.md
+@@ -265,6 +265,8 @@ Owner's words are quoted; the rest is the coordinating session's or the PR's con
+   2026-11-25: "update it").
+ - Not amended: the deactivation of the short credit snapshot (`short_snapshot`). Credit Screening
+   (R12) is a new pathway; how it relates to that id is PR 6's to settle.
++- `2026-12-03-credit-snapshot-redesign.md` amends R2, R4, R9a and R10 and the 2026-11-26 lines on
++  market fields and the page (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`); no rule text above is rewritten.
+ 
+ ## Boundaries that stay
+ 
+diff --git a/docs/rulings/2026-12-03-credit-snapshot-redesign.md b/docs/rulings/2026-12-03-credit-snapshot-redesign.md
+new file mode 100644
+index 000000000..c73f2ecf8
+--- /dev/null
++++ b/docs/rulings/2026-12-03-credit-snapshot-redesign.md
+@@ -0,0 +1,500 @@
++# Credit Snapshot workbook redesign: the firm's template at full width
++
++by: user (decisions CS-1 to CS-12, as relayed by the coordinating session); the rulings CS-R1 to CS-R15 are the document author's (`mx-architect`) and are marked as such
++date: 2026-12-03
++
++This is a decision record. It does not lift the paid-run pause and carries no `lifts:` or
++`configs:` line. No provider was called in writing it, and nothing it describes is built: the
++build plan is `docs/superpowers/plans/2026-12-03-credit-snapshot-redesign.md`.
++
++The owner approved two mock-ups on 2026-12-03, one of the `Snapshot` sheet and one of the `Model`
++sheet (retained in the coordinating session's stage folder as `approved-snapshot.png` and
++`approved-model.png`). The mock-ups are HTML drawings. Their figures are invented; what is
++approved is structure, order, labels, styling and behaviour. Where this record and a mock-up
++figure disagree, this record governs.
++
++Revision 2 (2026-12-03) applies the coordinating session's rulings on the plan critique (H1 to H4,
++M1 to M12 and the low findings) and records the owner's approval of CS-R6 and CS-R7 (decision
++D44: "Approve CS-R6 and CS-R7 as drafted"). Rows and rules added after that approval are marked
++"coordinator, revision 2"; they use only the four kinds of arithmetic CS-R6 allows.
++
++The owner's own words are quoted in CS-8 and in the D44 line above only. Every other sentence is the recording session's
++wording of a decision the coordinating session relayed.
++
++The workbook stays the one generated workbook `AGENTS.md` permits, with its five sheets
++(`Snapshot`, `Model`, `Inputs`, `Matrix`, `Sources`). `docs/TODO.md` item 14 says the workbook
++exception "needs a durable product ruling before further workbook delivery work"; that line
++predates the current `AGENTS.md` Excel bullet, which names the Credit Snapshot workbook as the one
++permitted deliverable, and this record is the ruling for the redesign. The plan updates item 14's
++status.
++
++## Owner decisions (2026-12-03)
++
++| # | Decision | Replaces |
++| --- | --- | --- |
++| CS-1 | **Layout A-prime for the Snapshot.** The firm template's skeleton at full width, one landscape page. Order: title band; Company profile beside Recommendation; KPI strip; Transaction summary and new issues (full width); Capital structure (full width); two halves (left: Business description, Investment thesis, Credit summary, Historical performance, Catalysts and near-term events, EBITDA adjustments; right: Scorecard strip, Financials, Balance sheet and credit metrics, a native Excel chart); Peers and relative value (full width). Reason: the earlier sheet was long and did not use the width. | R2's "layout and design are new" (ruling `2026-11-25-deliverables-and-recommendations.md` line 23; spec section 1); the 18 bands of `LAYOUTS[0]` (`credit_snapshot_workbook.py` lines 132 to 157) |
++| CS-2 | **No yellow anywhere.** An analyst cell has no fill, a dotted blue bottom border and a grey italic placeholder. Forecast columns on the Model are tinted light blue `#F5F8FF`, not the template's yellow. | R4's "yellow FIGI input cells" (ruling line 25); spec section 2 legend ("analyst cell (yellow, blank)") and section 3 ("Pale yellow fill, the only yellow on the sheet"; "All yellow cells live here"); `ANALYST_FILL` and the `snap.ANALYST` look (`credit_snapshot_workbook.py` lines 79 and 250); both sheet notes that begin "Yellow cells are for the analyst" (lines 137 and 177) |
++| CS-3 | **The firm's logo** (State Street Investment Management) is drawn in the title band of the Snapshot and the Model, left of the issuer name (decision D37). Issuer logos are still not drawn. | R10's "no third-party logo" (ruling line 33); spec section 2's "Dropped: the logo, 'State Street' labels" (line 76) |
++| CS-4 | **"House EBITDA" is renamed "Adj. EBITDA"** everywhere. The measure is unchanged: Structuring EBITDA less unrealised add-backs. | The label in R9a and R10 (ruling lines 31 and 33); the row name in `credit_snapshot.py` lines 1966 and 1975 and `credit_snapshot_workbook.py` line 1986; the three answer keys |
++| CS-5 | **"House multiple" is renamed "Multiple"** (decision D38). "Structuring multiple" is unchanged. | The label in R10 (ruling line 33) |
++| CS-6 | **The Model follows the firm's Model template.** One header band of period groups (Quarterly, YTD and prior YTD, Historic, LTM, PF, Base, Downside), a frozen label column and two frozen header rows. Statement order: Income statement, Cash flow, Balance sheet, Credit metrics, Assumptions. EBIT and D&A are shown on the way to EBITDA. Subtotals bold, ratio rows italic, negatives in brackets, missing reads `–`. | Spec section 7's "Rows are data-driven, not a fixed template" and its block order (Operating KPIs first); the eight bands of `LAYOUTS[1]` (`credit_snapshot_workbook.py` lines 159 to 174) |
++| CS-7 | **Unrealised add-backs** (decision D40, taken by the coordinating session; the owner did not object). Adjustments and Adj. EBITDA carry realised add-backs only. Unrealised add-backs and Structuring EBITDA appear below them as grey memo rows. | Spec section 3's "Stepped rows (reported, adjustments indented, house, structuring)" |
++| CS-8 | **Credit metrics in every quarterly, YTD and prior-YTD column are on the trailing four quarters**, with an "LTM Adj. EBITDA" memo row as the base. Owner: "quarters have missing metrics figures despite there being enough quarters", "and YTD/PYTD". | The part-year rule of the app's history for this sheet only (`cpos_periods.PART_YEAR`: "a ratio to part-year earnings is not shown"); the Forecast page is unchanged |
++| CS-9 | **FIGI slots** on every capital-structure, transaction and peer or relative-value row and on the issuer. Market fields (bid, ask, mid, 1M and YTD change, 3Y DM) are Bloomberg formulas keyed on the FIGI and are drawn in blue text `#1E40AF`. The formulas themselves are added on the work PC (`docs/TODO.md` item 14). A FIGI from the RV book fills its slot when present. | The 2026-11-26 line "Market fields ... are analyst cells" (ruling lines 217 to 218) as to their look; their content is unchanged until item 14 |
++| CS-10 | **The Valuation KPI tile shows the score only** ("2"), no second line. | The Valuation tile's reading line (`credit_snapshot_formulas.py`, `_valuation_tile`) |
++| CS-11 | **Template fields the mock-ups added must be present.** Company row; transaction FIGI and tranche size; a finance leases row in the capital structure; Financials rows gross profit with YoY and margin, Adj. EBITDA YoY, leases, other, FFO, net change in cash; a Balance sheet and credit metrics block; on the Model, cash-flow other, acquisitions, equity issued and dividends; balance-sheet revolver size and margin, an unsecured block, receivables, inventories and payables; KPIs SG&A and D&A to revenue, DSO, DSI, DPO and cash tax rate. | Spec section 7's "A line the issuer does not report is absent, not blank or zero", as ruled in CS-R1 |
++| CS-12 | **xloop: no** for this work (decision D42). | n/a |
++
++## Rulings by the document author (not the owner's)
++
++Each is reversible in the build and is listed again under "For the owner" where it changes
++financial meaning.
++
++### CS-R1. Fixed template rows are always drawn; issuer-specific rows only when reported
++
++The template's fixed rows are drawn for every issuer, in the template's order, and read `–` when
++the run does not report them. Issuer-specific rows are drawn only when the run reports them:
++segment revenue rows, add-back rows, debt facility rows and operating KPI rows.
++
++Reason: the owner asked for the firm's fields (CS-11), and a portfolio manager reads the sheet by
++position; a row that moves or disappears between issuers defeats that. This amends one sentence
++of spec section 7 ("A line the issuer does not report is absent, not blank or zero") for fixed
++rows only. `–` is text, never the number zero, so missing and zero stay distinct.
++
++### CS-R2. How a missing figure is drawn
++
++On the Snapshot and the Model, a missing figure in a numeric grid is the en dash `–` in the gap
++ink, right-aligned, with no dashed box. Its reason ("not in handoff", "no row of this name", "a
++quarter of the four is missing") is on `Sources` in the cell's `Reason` row, and in the cell
++comment when the reason holds no module id, file name, hash or run code. A block that is wholly
++absent keeps its one-sentence gap line in reader words. `Inputs` and `Matrix` are unchanged.
++
++Reason: CS-6 ("missing reads `–`"), and the existing rule that a gap is explicit and never zero.
++
++### CS-R3. Where a fixed row's figure comes from
++
++A fixed row takes its figure from the first of these that applies, and from nothing else:
++
++1. the row the handoff itself names for that quantity in Financial foundation's machine-readable
++   forecast inputs (revenue, EBITDA, cash interest, cash taxes, working capital, capital
++   expenditure, free cash flow, total debt, cash, undrawn revolver);
++2. the method's fixed labels (`EBITDA (Reported)`, `EBITDA (Adjusted)`, `Net Cash from Operating
++   Activities`, `Net Cash Change`, `Cash Interest Paid`, `Total Debt`, `Cash & Equivalents`, the
++   six fixed calculation-register metrics, the net debt table);
++3. a statement row whose label equals one of the row's ruled labels in the table below, ignoring
++   case and spacing (the 2026-11-26 rule for free-label rows);
++4. the app's own model (history and forecast values in the calculation JSON), by its key.
++
++No synonym list beyond the table, no fuzzy match, no row picked by position. A second row
++matching the same label is the gap `stated twice`, as today. A ruled label is matched only in the
++statement its row belongs to: income-statement rows in the income statement, cash-flow rows in the
++cash flow statement, balance-sheet rows in the balance sheet. (The retained TransDigm handoff has
++a cash-flow movement row named `Inventories`; it must not fill the balance-sheet row.)
++
++**Signs (coordinator, revision 2).** A cell keeps the sign the handoff wrote. Nothing is flipped
++to fit the template; brackets are a number format and appear only where the written figure is
++negative. Handoffs differ on whether an outflow is written negative, so every ratio that reads an
++outflow takes that operand by magnitude (CS-R7).
++
++| Fixed row | Ruled labels (step 3) |
++| --- | --- |
++| Cost of sales | `COGS`, `Cost of sales`, `Cost of goods sold` |
++| Gross profit | `Gross profit` |
++| Operating expenses | `Operating expenses`, `OPEX` |
++| EBIT | `EBIT` |
++| D&A | `D&A`, `Depreciation and amortisation`, `Depreciation and amortization` |
++| Leases | `Leases`, `Lease payments` |
++| Cash taxes | `Cash taxes paid`, `Cash Taxes Paid` (after step 1) |
++| FFO | `FFO` |
++| Acquisitions | `Acquisitions` |
++| Debt issued (repaid) | `Debt issuance and repayment`, `Net debt issued (repaid)` |
++| Equity issued (repurchased) | `Equity issuance and buyback`, `Net equity issued (repurchased)` |
++| Dividends | `Dividends` |
++| Secured debt | `Senior Secured Debt`, `Senior debt`, `Secured debt` |
++| Unsecured debt | `Senior Unsecured Debt`, `Unsecured debt` |
++| Finance leases | `Finance leases`, `Finance lease liabilities` |
++| Net receivables | `Trade Receivables`, `Net receivables` |
++| Inventories | `Inventories` |
++| Payables | `Trade Payables`, `Payables` |
++| SG&A (operand only) | `SGA`, `SG&A` |
++
++"Other" rows (income statement, cash flow) have no ruled label and no residual is computed: they
++read `–` unless the handoff has a row named exactly `Other`. Delivery never plugs a balancing
++line.
++
++Reason: the handoff's statement rows carry the issuer's own captions (the retained TransDigm
++handoff writes `NET SALES`, `COST OF SALES`, `Trade accounts receivable—Net`). Mapping a caption
++to a template line is a judgement about the issuer's accounts; delivery adds no analysis. The
++labels above are the method's own line names (`REF_CP-1_STEPS.md`, steps 4 to 6) and the labels
++the existing writer already matches.
++
++The consequence is stated under "Data gaps": for most real handoffs, the rows of step 3 will read
++`–` until Financial foundation names its row for each template line. That instruction change is
++a separate piece of work for the owner to schedule (question Q2, with a count on the retained
++handoff).
++
++### CS-R4. Statement rows the template does not hold are kept
++
++Every row of Financial foundation's income statement, cash flow statement and balance sheet that
++no fixed row took is still drawn, once, as written, in an "As reported" block below Assumptions
++on the Model, on the same period columns and outside the print area. This is today's `Source
++financials` block, moved and renamed.
++
++Reason: without it the redesign would stop showing figures the workbook shows today; values are
++preserved across the delivery boundary (`AGENTS.md`). The mock-up does not draw this block, so
++the owner may remove it (question Q5).
++
++### CS-R5. Trailing-four-quarter metrics are written values, computed in the app
++
++The trailing-four-quarter figures of CS-8 are values the app computes with exact decimal
++arithmetic and writes into the cells, kind `computed`, each listed on `Sources` with the cells it
++used. They are not Excel formulas.
++
++Reasons. An Excel `SUM` over four cells silently skips a cell that reads `–` and returns a
++three-quarter total as if it were twelve months; the app can refuse instead. Forecast and
++historic cells are values by the owner's ruling of 2026-11-25 ("Values"), so the sheet stays one
++kind. A formula cell holds no cached value, so the fidelity check and any program that does not
++calculate would see it empty. The native chart must know at write time which periods hold
++numbers.
++
++The arithmetic (one new pure module, no workbook code in it):
++
++- **Window.** For a quarter column ending on date E, the four quarter columns whose end dates are
++  E and the three quarter ends before it, each a quarter of the Model's own quarterly group,
++  consecutive by the period dates Financial foundation prints (or by fiscal year and quarter
++  number when it dates none). For a YTD column, the window ending at the YTD's end date; for a
++  prior-YTD column, the window ending at the prior YTD's end date.
++- **Refusal.** If any of the four quarters is absent, is a gap, is in another unit, or the four
++  are not consecutive, the result is `–` with the reason. Nothing is annualised, interpolated or
++  scaled. A sum that cannot be added exactly is `–`.
++- **Flows.** LTM Adj. EBITDA, and the trailing sums of cash interest, free cash flow, revenue,
++  cost of sales and each other flow a ratio needs, are the exact sum of the four quarters.
++- **Balances.** Debt, net debt, cash, receivables, inventories and payables are the column's own
++  period-end figure, never summed.
++- **Ratios.** Per the definitions table in CS-R7, rounded for display only; the written value
++  is the division at 38 digits, rounded half-even to six decimals (the forward model's ratio
++  context and the six decimals the recommendation levels already use).
++- **Historic, LTM, PF and forecast columns are not recomputed.** They keep the figure the module
++  or the app's model wrote. Where a fiscal-year or LTM column has no written ratio and the
++  operands are on the sheet, CS-R7's single-column ratio applies.
++
++### CS-R6. Which ruling covers the arithmetic: a fourth exception to "delivery adds no analysis"
++
++Approved by the owner, 2026-12-03 (D44). In force.
++
++None of the three existing exceptions in `AGENTS.md` covers CS-8 or the template's ratio rows:
++the first is the proposed recommendation, the second is the Coverage page's five kinds of
++arithmetic, the third is display notation and fixed layouts. This record is the ruling. The
++exception, as approved:
++
++> A fourth exception (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`): the Credit Snapshot
++> workbook's Model sheet may draw four kinds of ruled arithmetic on figures written on that sheet
++> (the sum of four consecutive quarters, a ratio of two figures of one column, a change on the
++> same period a year earlier, and a sum of the rows above a subtotal), each labelled computed and
++> listed on Sources with the figures it used; a written figure is never replaced by a computed one.
++
++The exception is confined to the Model sheet; every other sheet shows those cells by reference
++(CS-R9). No figure is computed on the Snapshot.
++
++`AGENTS.md` is 199 lines and `tests/test_repo_rules.py::test_instruction_files_thin` caps it at
++200. The sentence is therefore folded into the delivery bullet in this shorter form, the bullet
++re-wrapped so the file stays at 200 lines or fewer, with this record holding the full text:
++
++> A fourth exception (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`): the Credit
++> Snapshot's Model sheet may draw four kinds of ruled arithmetic on its own figures (sum of four
++> consecutive quarters, ratio within a column, change on a year earlier, subtotal), each labelled
++> computed and listed on Sources; a written figure is never replaced.
++
++It is added in the same pull request as the Model code (PR C), so the rule and the code land
++together.
++
++### CS-R7. Definitions of the computed rows
++
++The table as first drafted was approved by the owner, 2026-12-03 (D44). The rows marked
++"coordinator, revision 2" were added afterwards on the plan critique.
++
++A computed cell is written only where the module wrote no figure for that row and column. Every
++operand is a cell on the Model in the same unit; one missing operand makes the result `–`.
++
++| Row | Definition | Columns |
++| --- | --- | --- |
++| YoY (revenue, segment, gross profit, Adj. EBITDA) | figure ÷ the figure of the same period one year earlier − 1; `–` when that column is not on the sheet or its figure is zero or negative | every column with a year-earlier column |
++| Margin (gross profit, Adj. EBITDA) | figure ÷ revenue of the same column | every column |
++| Adjustments | sum of the realised add-back rows above it | columns where every add-back is classified |
++| Adj. EBITDA | as today's rule for the bridge period (Structuring EBITDA less unrealised add-backs, unclassified never assumed realised); `EBITDA (Reported)` in every column when the issuer states no adjusted EBITDA; otherwise `–` (CS-R8) | per CS-R8 |
++| LTM Adj. EBITDA (memo) | CS-R5 window sum in quarterly, YTD and prior-YTD columns; the column's own Adj. EBITDA in fiscal-year, LTM, PF and forecast columns | every column |
++| Senior secured leverage | Secured debt ÷ LTM Adj. EBITDA | every column |
++| Total leverage | Total debt ÷ LTM Adj. EBITDA | every column |
++| Net leverage | (Total debt − cash) ÷ LTM Adj. EBITDA; the written net debt where the module wrote it | every column |
++| Interest cover | LTM Adj. EBITDA ÷ the magnitude of cash interest over the same window (the sum of four quarters; the column's own in annual columns) | every column |
++| FCF to debt | free cash flow over the same window, with its written sign, ÷ total debt | every column |
++| SG&A to revenue | SG&A ÷ revenue, same column | every column |
++| D&A to revenue | D&A ÷ revenue, same column | every column |
++| Capex to revenue | the magnitude of capital expenditure ÷ revenue, same column | every column |
++| DSO, days | net receivables ÷ revenue over the window × 365 | every column |
++| DSI, days | inventories ÷ the magnitude of cost of sales over the window × 365 | every column |
++| DPO, days | payables ÷ the magnitude of cost of sales over the window × 365 | every column |
++| LTM Structuring EBITDA (grey memo; coordinator, revision 2) | as LTM Adj. EBITDA, on the Structuring EBITDA row (`EBITDA (Adjusted)` as written; `EBITDA (Reported)` when the issuer states none) | every column |
++| Total leverage, Net leverage, Interest cover on Structuring EBITDA (grey memo; coordinator, revision 2) | the three definitions above with LTM Structuring EBITDA as the base | every column |
++| Total-debt Structuring multiple, Total-debt Multiple (grey memo; coordinator, revision 2) | Total debt ÷ Structuring EBITDA and ÷ Adj. EBITDA, LTM column only | LTM |
++| Undrawn revolver, Liquidity (grey memo; coordinator, revision 2) | not computed: the app model's own figures where it holds them, `–` elsewhere | columns the model fills |
++| Cash tax rate | **no definition is ruled.** Reads `–` unless the handoff writes a row named `Cash tax rate` | n/a |
++
++"By magnitude" means the absolute value of the written figure: the same ratio results whether
++the handoff writes an outflow as `-64.0` or `64.0`. A zero or negative denominator (after
++magnitude, a zero one) gives `–` with the reason, as the forward model already rules.
++Days use the period-end balance, not an average. The cash tax rate is left out because its
++denominator (pre-tax profit, or EBITDA less interest) is a choice of method.
++
++Three rules that keep the bases apart:
++
++- The credit-metric rows are on Adj. EBITDA only. A ratio the module wrote on another EBITDA
++  (Financial foundation's fixed metrics on reported EBITDA and on the issuer's adjusted EBITDA;
++  the app model's forecast ratios on the EBITDA the forecast inputs name) is never placed on
++  these rows unless that EBITDA is the Adj. EBITDA of that column under CS-R8.
++- Those module-written ratios are not lost: they stay in the "As reported" block (CS-R4) under
++  the module's own metric names.
++- The row label names its base once, in the block's sub-line ("on Adj. EBITDA; quarterly, YTD
++  and prior YTD on trailing four quarters").
++
++### CS-R8. Adj. EBITDA by period
++
++Adj. EBITDA for a column is known in three cases only:
++
++1. the issuer states no adjusted EBITDA (no `EBITDA (Adjusted)` row): there are no add-backs, so
++   Adj. EBITDA equals `EBITDA (Reported)` in every column that has it;
++2. the column is the EBITDA bridge's period and every add-back is classified by Earnings quality
++   (today's rule, unchanged);
++3. the handoff carries a bridge row per period with add-back ids (the perioded bridge register
++   the writer already reads) and every add-back of that column is classified.
++
++In every other column the Adj. EBITDA row, the LTM Adj. EBITDA memo and the credit-metric rows
++read `–`, with the reason `needs the add-back split for this period`. The Structuring EBITDA memo
++row still shows `EBITDA (Adjusted)` as written.
++
++Reason: R9a defines the measure; an unclassified add-back is never assumed realised (owner,
++2026-11-25, "fine"). Substituting the issuer's adjusted EBITDA under the label "Adj. EBITDA" would
++be a wrong figure.
++
++Left there, an issuer that states adjusted EBITDA and whose handoff holds one bridge period would
++show `–` in every quarterly credit metric, which is the owner's own complaint in CS-8. So
++(coordinator, revision 2; option (b) of Q3) the Credit metrics section also carries grey memo rows
++on Structuring EBITDA, which every period has: LTM Structuring EBITDA, Total leverage, Net
++leverage and Interest cover, each labelled "on Structuring EBITDA" (CS-R7). The Adj. EBITDA rows
++keep this ruling's `–`; the two bases are never mixed on one row.
++
++### CS-R9. The Snapshot's Financials, Balance sheet and credit metrics, and KPI tiles reference the Model
++
++Every figure in the Snapshot's Financials block and its Balance sheet and credit metrics block is
++a formula `=Model!$<column>$<row>` mirroring one Model cell, with that cell's number format. The
++leverage and cover KPI tiles mirror the Model's LTM column in the same way. The workbook has one
++set of numbers (spec section 7, as built for Financials today and extended to the new block).
++
++- The Snapshot's period columns are a selection of the Model's: the latest three fiscal years,
++  prior YTD, YTD, LTM and PF. A column the Model lacks is not drawn; the LTM column carries the
++  accent tint.
++- The Liquidity tile mirrors the Model's Liquidity memo row (the app model's accessible
++  liquidity, CS-R7) for the latest period; when that cell is `–` it mirrors the Cash row and its
++  second line says "cash only".
++- The capital structure's Structuring multiple and Multiple on the Total debt row mirror the
++  Model's two memo rows (CS-R7). Nothing is computed on the Snapshot.
++- The native chart reads Model cells directly, not the Snapshot's mirror formulas (CS-R12).
++
++### CS-R10. What each new Snapshot field holds
++
++| Field | Holds |
++| --- | --- |
++| Company | the issuer name, as in the title |
++| Shareholders | each row of the ownership register as written, `Owner / class` then `Economic interest`, one line per row in one wrapped cell; nothing summarised |
++| Ratings M / S / F | the issuer ratings entered at run start, by agency; an agency not entered is an analyst cell |
++| Issuer FIGI | analyst cell |
++| Recommendation tiles | unchanged formulas and dropdowns; the analyst name and date are analyst cells |
++| Transaction rows | one per deal term entered at run start. Instrument, use of proceeds, maturity as entered; tranche size as entered with its currency code (`USD 814`), under the header "Tranche size, m" (no conversion to dollars); Guidance and OID show the entered talk range when entered, else analyst cells; Borrower, FIGI, Debt type, Expected ratings, Covenant score and Commit date are analyst cells |
++| FIGI slots | a row the RV book matches (the existing exact join) shows the book's FIGI as a copied value; every other slot is an analyst cell with the placeholder |
++| Capital structure rows | one per debt instrument in the handoff's order, then the fixed rows Finance leases, Total debt, Cash, Equity (implied), Enterprise value. Facility ratings, bid and ask are market cells (CS-R11). Outstanding is the principal as written |
++| Structuring multiple, Multiple | on Total debt: mirrors of the Model's two memo rows (CS-R7, CS-R9). On Enterprise value: Excel formulas on the analyst's equity value or EV multiple, as today. **On each facility row: `–`** (cumulative leverage through a tranche needs a seniority order the handoff does not give as a number; question Q4) |
++| Catalysts and near-term events | the events timeline rows (date or window, event, credit relevance) and then the monitoring trigger rows (trigger, threshold or signal), each as written. An event is not paired with a trigger: the two tables share no key |
++| EBITDA adjustments | Reported EBITDA; each add-back, an unrealised one tagged; Structuring EBITDA; less unrealised add-backs; Adj. EBITDA. The mock-up's "pro forma" suffix is not drawn: the bridge is for the period Financial foundation states |
++| Scorecard strip | 17 cells with a fixed short label under each; the basis stays in the cell comment |
++| Peers and relative value | one table: the reference index row, the issuer's instruments, then each named peer. Name, FIGI, ratings, margin from the RV book where it has the row; mid, 1M change, YTD change and 3Y DM are market cells; Net leverage, EBITDA margin and "Position vs issuer" are `–` unless a peer module writes them under those names (gap G9) |
++
++### CS-R11. Three kinds of cell an analyst or a terminal fills
++
++| Kind | Look | Content |
++| --- | --- | --- |
++| Analyst cell | no fill; bottom border dotted, accent blue `#1D4ED8`; placeholder word in grey italic `#8E8E96` | blank on `Sources` (kind `analyst`). A placeholder word (`FIGI`, `bps`, `px`, `score`, `date`, `name`, `S&P`, `Fitch`) is written only in an analyst cell that no formula in the workbook reads; an analyst cell a formula reads (equity value, EV multiple, the `Inputs` levels and prices, the confirm cells) stays empty |
++| Market cell | no fill; same dotted border; text `#1E40AF` | empty until the Bloomberg formulas of `docs/TODO.md` item 14 are added on the work PC. No formula, no cached or static market value is written here. Kind `analyst`, look `market` |
++| Proposed value | the "proposed" tag, as today | unchanged |
++
++A placeholder must not be read as data: the plan pins with a test that no formula references a
++cell holding a placeholder word. The Bloomberg formulas of item 14 will key on FIGI cells, so
++they must treat the word `FIGI` as blank; that is recorded in item 14. The yellow tests are
++replaced by: no cell and no conditional format on any sheet is yellow; every analyst cell has the
++dotted bottom border and no fill.
++
++The RV book's own static columns (ratings, bid, ask, moves, 3Y DM) are still not copied into
++market cells: they are a dated replay, and the 2026-11-26 ruling stands.
++
++### CS-R12. The chart
++
++One native Excel line chart on the Snapshot: net leverage and interest cover by period, oldest
++first, then LTM, then PF. Its series reference Model cells. Only columns where both figures are
++numbers are plotted; a `–` is text, and Excel plots text as zero, so a series never includes a
++gap cell. Blank cells display as gaps. Series colours are DESIGN.md's series 1 (`#1D4ED8`) and
++series 3; no yellow. When fewer than two columns qualify, no chart is drawn and the block shows
++one gap line.
++
++### CS-R13. The logo, without a new dependency
++
++Pillow is not installed and openpyxl 3.1.5 needs it to read an image. No dependency is added.
++The writer embeds the PNG's bytes directly through a small subclass of openpyxl's `Image` that
++takes the bytes and the pixel size read from the PNG header with the standard library; a probe
++confirmed the saved file carries the image part beside a chart. The asset is
++`src/deploy_vii/assets/brand/ssim-logo-blue.png` (463 by 69 pixels, transparent, ink `#001AFF`),
++recorded in that folder's `provenance.json` as an owner-supplied brand asset under D37. It is
++drawn at 139 by 21 points on both sheets. The logo's blue is the firm's and is not a design
++token; nothing else uses it.
++
++### CS-R14. Print and panes
++
++| Sheet | Setting |
++| --- | --- |
++| Snapshot | A3 landscape; margins 0.25 in; centred horizontally; fit to one page wide and one page tall. The writer estimates the print scale from its own column widths and row heights; if fitting one page tall would take the scale below 60%, it fits one page wide only and lets the height run (page breaks only between full-width blocks), and logs that. Print area: the layout's grid. Title band frozen (`A3`) and repeated as print titles. Gridlines off. |
++| Model | A3 landscape; fit to one page wide, height free; print area from the title band to the last Assumptions row (the "As reported" block is outside it); print titles: the title band and two header rows, and the label column. Panes frozen below the two header rows and right of the label column; the title band above them is at most two short rows. Gridlines off. |
++
++Reason: CS-1 asks for one landscape page; the content is taller than it is wide, so on A4 or
++Letter a one-page fit would print at about half size. A3 keeps the estimated scale near 75% for a
++typical issuer. The 60% floor stops an issuer with many facilities (the retained TransDigm
++handoff has 18) from printing unreadably. The paper size is question Q6.
++
++### CS-R15. Blocks of today's Snapshot that the approved layout does not hold
++
++| Today's block | Where it goes |
++| --- | --- |
++| Equity value and EV multiple (analyst inputs the enterprise-value formulas read) | `Inputs`, as analyst cells; the formulas follow them |
++| Capital structure totals: debt, cash, net debt, leverage and cover by period | the Model's Balance sheet and Credit metrics, shown on the Snapshot by reference (CS-R9); pro forma interest and cover go to the PF column (G2) |
++| EBITDA measures | the Model's `EBITDA`, Structuring EBITDA and Adj. EBITDA rows |
++| Corporate ratings (rating, outlook, as-of per agency) | Ratings M / S / F: rating and outlook as entered in one cell (`B2 stable`); the as-of date stays on `Sources` |
++| Monitoring triggers | inside Catalysts and near-term events (CS-R10) |
++| Relative value: loans, Relative value: bonds, Peers | the one Peers and relative value table; a loan section and a bond section appear only when the issuer has that type (R9b stands) |
++| Assessments: Credit direction | the Credit score tile's second line ("17 factors · stable") |
++| Assessments: Management, Sector outlook, Sponsor quality | `Inputs`, as a copied block, until the owner answers Q8 |
++| Operating model | `Inputs`, as a copied block, until the owner answers Q8 |
++
++Reason: the approved mock-up is the content the owner chose for the Snapshot, and delivery
++selects and orders. The last two blocks have no place in it; they are kept on `Inputs` so the
++workbook loses nothing it shows today (coordinator, revision 2). Whether they leave the workbook
++is the owner's (question Q8).
++
++## Styling (from the approved mock-ups and `DESIGN.md`)
++
++Light palette only. Font Arial 9 (title 14, section heads 9 bold); the mock-ups are drawn in a
++plain sans and Arial is present wherever Excel is.
++
++| Element | Value |
++| --- | --- |
++| Accent: title rule, section-head underline, links, group heads | `#1D4ED8` |
++| Section head | bold ink on white with a 1-pixel ink bottom rule; no filled band |
++| Table header | grey `#6B6B74` text, hairline below |
++| Hairline | `#E4E4E7` |
++| Selected column (LTM on the Snapshot), recommendation tiles | `#EFF6FF` |
++| Forecast columns (Base, Downside) | `#F5F8FF` |
++| PF column | `#F4F4F5` |
++| Market text | `#1E40AF` |
++| Memo rows (unrealised add-backs, Structuring EBITDA, LTM Adj. EBITDA, revolver size and margin) | grey `#6B6B74` |
++| Gap `–` | `#52525B` |
++| Scorecard heat | unchanged: `#BFDBFE`, `#F4F4F5`, `#FDBA74` |
++| 1M and YTD change | green and red text for positive and negative; no fill |
++| Negative figures | brackets, by number format; the stored number stays negative |
++
++## Data gaps: what the handoffs do not carry
++
++Each is drawn as `–` with its reason on `Sources`, never derived beyond CS-R5 and CS-R7 and never
++invented. Mock-up figures in these places are illustrative.
++
++| # | Field | What exists | Gap |
++| --- | --- | --- | --- |
++| G1 | Quarterly, YTD and prior-YTD columns | Financial foundation prints a column per period it found (`Q3 2025`, `H1 2025`, `9M 2025`, `FY2024`); the app's history publishes up to 12 quarters, YTD, prior YTD, up to 8 fiscal years, LTM and prior LTM for 16 quantities | Present only when the sources hold interim periods. Neither existing fixture has an interim column (Northbridge: FY2025, FY2024; TransDigm: FY2024, FY2023), so no existing answer key exercises CS-8; the plan adds one |
++| G2 | PF column | the `Pro forma interest and cover` table (its `Reported EBITDA` row) and `Post-balance-sheet adjustments` (pro forma net debt and net leverage per event, each standalone) | The app's history puts nothing in PF by rule (`cpos_periods.NO_PF`). The PF column holds pro forma interest and cover only; every other PF cell reads `–`. Post-balance-sheet events are not summed into a pro forma balance sheet |
++| G3 | Base and Downside columns | the app's model: revenue, EBITDA, interest, capex, cash taxes and working capital combined, CFO, FCF, closing debt and cash, undrawn, liquidity, net debt, three ratios, FCF to debt; drivers: revenue growth, EBITDA margin, capex and tax-and-working-capital shares, interest rate, distributions, debt repayment, facility reference rates | No forecast of segments, cost of sales, gross profit, operating expenses, EBIT, D&A, add-backs, leases, FFO, acquisitions, equity, per-facility balances, receivables, inventories, payables, cost ratios or days. Cash taxes and working capital are one combined figure and are drawn on one row labelled as combined, not split. The model's EBITDA is the row the forecast inputs name, which is Adj. EBITDA only under CS-R8 |
++| G4 | Template lines with no named source | fixed rows and ten named operands | Cost of sales, gross profit, operating expenses, EBIT, D&A, leases, other, FFO, acquisitions, debt issued, equity issued, dividends, secured and unsecured debt, finance leases, receivables, inventories, payables: filled only on an exact ruled label (CS-R3) |
++| G5 | Segment revenue | the Segment schedule, one row per business unit and period, when the issuer discloses segments | Only the periods written; no forecast by segment |
++| G6 | D&A | a statement row under the issuer's caption when stated | Read only under a ruled label; so are SG&A to revenue and D&A to revenue |
++| G7 | Per-facility balances by period | the debt instrument table, at the latest balance-sheet date only | One column per facility holds a figure; earlier and forecast columns read `–` |
++| G8 | Revolver size and margin | the instrument table's `Commitment` and `Coupon or Margin` | Read only when exactly one instrument's `Type` is `Revolver`, `Revolving credit facility` or `RCF`; margin as written text |
++| G9 | Peer net leverage, EBITDA margin, position vs issuer | peer names (peer benchmark, deep research); the fixture's peer handoff holds the selection table only | No figure or position text per peer is read today; `–` |
++| G10 | Transaction borrower, FIGI, debt type, expected ratings | deal terms entered at run start: instrument, currency, size, maturity, use of proceeds, talk spread, talk OID | Analyst cells |
++| G11 | Adj. EBITDA outside the bridge period | one bridge period, classified by Earnings quality | CS-R8: the Adj. EBITDA metrics of an issuer with stated add-backs read `–` in quarterly columns; the Structuring EBITDA memo metrics fill them |
++| G12 | Cumulative multiples per facility | `Ranking` as free text; a partial debt-stack chart table on reported EBITDA | `–` (question Q4) |
++| G13 | Cash tax rate | none | no definition ruled (CS-R7) |
++| G14 | Bid, ask, mid, 1M and YTD change, 3Y DM, facility ratings | static columns in the RV book, not read | market cells, empty until `docs/TODO.md` item 14 |
++
++## Amends
++
++- `2026-11-25-deliverables-and-recommendations.md`: R2 (the layout now follows the firm's
++  template), R4 (no yellow; analyst and market cells per CS-R11), R9a (label "Adj. EBITDA"), R10
++  (the firm's logo is drawn; labels "Adj. EBITDA" and "Multiple"); the 2026-11-26 lines on market
++  fields (their look) and on the page ("one landscape page wide; its height follows the content"
++  becomes CS-R14).
++- `docs/superpowers/specs/2026-11-25-deliverables-credit-snapshot.md`: section 1 (R2, R4, R9a,
++  R10), section 2 (the legend's analyst cell; "Dropped: the logo"), section 3 (the Snapshot row
++  of the sheet table, the analyst-cell and EBITDA-bridge rows of the presentation table, the
++  Inputs row's "yellow"), section 7 (columns stay; rows become the fixed template of CS-6 with
++  CS-R1, CS-R3, CS-R4; "absent, not blank or zero" holds for issuer-specific rows only). The plan
++  amends the spec in place and points to this record.
++- `AGENTS.md`, the delivery bullet: the fourth exception of CS-R6 (approved, D44), in its short
++  form, in PR C.
++- `docs/TODO.md` item 14: status brought into step with `AGENTS.md` and this record; the formulas
++  stay work-PC work.
++- `Inputs` gains three blocks (CS-R15): the equity value and EV multiple inputs, the three
++  assessments and the operating model. Its other blocks are unchanged.
++- Not amended: the recommendation methodology, the 5×5 table, the valuation bands, `Matrix` and
++  `Sources` contents, the reader rule (no module ids, file names, hashes or run
++  codes off `Sources`), "nothing may require LibreOffice", and the Forecast page of the issuer
++  library, which keeps its part-year rule.
++
++## For the owner
++
++Decided:
++
++- **Q1.** Approved 2026-12-03 (D44): CS-R6 and CS-R7 as drafted.
++- **Q7.** CS-7 (D40) stands as logged; the owner may revert it.
++
++Open, none blocking. Each has a default the plan builds; the default is reversible.
++
++- **Q2.** Most template rows will read `–` for real issuers because statement rows carry the
++  issuer's captions (CS-R3, G4). Counted on the retained TransDigm handoff (109 statement rows):
++  of the 20 template rows that depend on a ruled label, 4 find one in their own statement (Cost
++  of sales, Gross profit, Cash taxes, Finance leases) and 16 read `–` (Operating expenses, EBIT,
++  D&A, Leases, Other, FFO, Acquisitions, Debt issued, Equity issued, Dividends, Secured debt,
++  Unsecured debt, Net receivables, Inventories, Payables, and SG&A as an operand). The handoff
++  does state most of them under its own captions (`SELLING AND ADMINISTRATIVE EXPENSES`,
++  `Trade accounts receivable—Net`, `Accounts payable`, `Depreciation and amortization expense`).
++  Schedule a Financial foundation instruction change so the module names its row for each
++  template line, as it already does for the ten forecast operands? It needs a proof run, which is
++  a separate paid action. Recommended: yes, as the next piece of work.
++- **Q3.** Quarterly credit metrics on Adj. EBITDA read `–` for an issuer that states adjusted
++  EBITDA unless each quarter's add-backs are classified (CS-R8, G11). Built: (b), grey memo
++  metrics on Structuring EBITDA in every column. Still open: (c), a bridge per period from
++  Financial foundation and Earnings quality, with Q2.
++- **Q4.** Structuring multiple and Multiple on each facility row need a seniority order. Built:
++  `–` on facility rows, figures on Total debt and Enterprise value. Alternative: a numeric rank
++  per instrument from Financial foundation, with Q2.
++- **Q5.** The "As reported" block below the Model's template (CS-R4), which the mock-up does not
++  show. Built: kept, outside the print area.
++- **Q6.** Paper size for the one-page print. Built: A3. Alternative: US Tabloid.
++- **Q8.** Operating model and three assessments have no place on the approved Snapshot (CS-R15).
++  Built: kept on `Inputs`. Alternative: removed from the workbook.
++
++Not verified: that Excel on Windows and on Mac renders the dotted bottom border, the data bars,
++the chart with a series that skips gap columns, the embedded logo and the one-page fit as
++described (no Excel, Numbers or LibreOffice is installed on the machine this was written on;
++only openpyxl's own round trip of an image beside a chart was probed); the estimated 75% print
++scale (arithmetic on the mock-up's proportions, not a print preview); peer benchmark,
++deep-research and relative-value handoffs beyond the fixture's peer selection table (G9 rests on
++the fixture and the writer's current readers, not on a reading of every peer register); whether
++the owner's printers take A3; the wording of CS-1 to CS-12, which is the coordinating session's
++relay of the owner's decisions except the two quotations in CS-8; the Q2 count beyond one
++handoff (it is a label match on the one retained TransDigm file, folded for case and spacing, not
++a run of the writer); that the short `AGENTS.md` sentence fits the 200-line cap once the bullet is
++re-wrapped (not tried).
+diff --git a/docs/superpowers/plans/2026-12-03-credit-snapshot-redesign.md b/docs/superpowers/plans/2026-12-03-credit-snapshot-redesign.md
+new file mode 100644
+index 000000000..2b3d352d8
+--- /dev/null
++++ b/docs/superpowers/plans/2026-12-03-credit-snapshot-redesign.md
+@@ -0,0 +1,297 @@
++# Credit Snapshot workbook redesign: build plan
++
++Revision 2 · 2026-12-03 · for
++[`../../rulings/2026-12-03-credit-snapshot-redesign.md`](../../rulings/2026-12-03-credit-snapshot-redesign.md)
++revision 2 (decisions CS-1 to CS-12, rulings CS-R1 to CS-R15, gaps G1 to G14) · base
++`origin/main` `930f567249b07567f03f48ef0c69762736ffe98c`.
++
++Revision 2 applies the coordinator's rulings on the plan critique (H1 to H4, M1 to M12, the low
++findings) and the owner's approval of CS-R6 and CS-R7 (D44). Nothing here is built. The plan
++writes no module instruction and runs no provider.
++
++## 1. How the work is run
++
++- **Coordinator:** the session that opened this plan. It writes each task's brief into
++  `.superpowers/sdd/credit-snapshot-redesign/`, dispatches `mx-*` agents, reviews each diff,
++  writes the shared records at merge, and writes no code. `/advisor` ran once on revision 1; it
++  runs again only if the plan changes beyond these rulings. xloop is off (CS-12).
++- **Ceiling.** Subscription routes only. No metered API route and no paid issuer run is part of
++  this plan.
++- **One session, four stacked PRs.** Every code task touches `credit_snapshot_workbook.py` or a
++  file another task reads, so no task is its own sub-session. Tasks run in the order given, one
++  writer at a time.
++- **Merge order.** PR A (records) merges on its own. **PR B, PR C and PR D merge together**, on
++  the owner's instruction, after the owner's Excel check of the combined candidate on the work PC
++  (section 8, tier 2). No intermediate state of the workbook reaches `main`.
++- **Agents.** `mx-scaffold` where the task row says the brief carries the complete change;
++  `mx-feature` otherwise. Task review by `mx-precise`. `mx-adversary` only on the tasks marked
++  **money** (C1, C3, D2). A re-review of a small fix goes to `mx-feature`.
++- **Fix limits.** Two Sonnet fix rounds per task (only a round fixing a High or Medium finding
++  counts); a third goes to `mx-autonomous` for a root cause and smallest fix plan, then a fresh
++  `mx-feature`; no fourth, the open findings go to the owner.
++- **Every brief and reviewer prompt states:** no stub or fake value standing in for real
++  behaviour; no catch-all hiding a failure unless documented and logged; the task's answer key,
++  which the implementer does not edit, and its comparison, which the implementer does not weaken;
++  the report ends with a `Not verified:` line. A fix for a defect starts with a test that fails
++  for the reported cause.
++- **Tests.** While working, each task runs the fast files and the `-k` selections its row names,
++  each run under five minutes: `timeout 300 uv run pytest ...` (on this Mac there is no `timeout`
++  binary: use the Bash tool's 300000 ms timeout). Four snapshot test files are marked `slow` at
++  this base (`test_credit_snapshot.py`, `_formulas.py`, `_workbook.py`, `_fidelity.py`); a task
++  never runs one whole. **Once per PR** the coordinator runs each of the four in full, one file
++  per command in parallel, and records each exit code in the PR body.
++- **Gate** for every code task: `uv run python tools/quality_gate.py` exits 0.
++  `tests/test_repo_rules.py` runs in every PR.
++- **References.** Briefs cite code by the string to find (a constant, a function name, a quoted
++  phrase), never by line number; the writer is edited often.
++
++## 2. Pre-flight
++
++Done (facts, with how each was checked):
++
++| Check | Result |
++| --- | --- |
++| Pillow | Not installed (`import PIL` fails in the project environment); not in `pyproject.toml`. No dependency is added (CS-R13) |
++| Logo without Pillow | A subclass of `openpyxl.drawing.image.Image` that stores the PNG bytes and the size from the PNG header saved a workbook holding `xl/media/image1.png` byte-identical to the input, beside a `LineChart`. openpyxl 3.1.5's writer reads only `path`, `_data()`, `_id`, `anchor`, `width`, `height`, `format`. Without Pillow, openpyxl drops images when it loads a file, so tests read the saved package with `zipfile` |
++| A renderer on this machine | No Excel, Numbers or LibreOffice in `/Applications`. Playwright 1.62.1 is a dev dependency of `web/` |
++| One writer rule | `tests/test_repo_rules.py` fails on an openpyxl `Workbook`, a `.save` after `load_workbook`, an `xlsxwriter` import or a write-mode `ZipFile` outside the one writer. New modules are pure and construct no workbook; `load_workbook` without `.save` is allowed |
++| `AGENTS.md` | 199 lines; `test_instruction_files_thin` caps it at 200 |
++| `VERIFICATION.md` | 979 lines against a cap of 1,000 |
++| Existing answer keys | keyed by `(sheet, block, row, column)` through `Sources`; they hold no Model cells; periods in both fixtures are fiscal years only (G1) |
++| Size of gap G4 on a real handoff | On the retained TransDigm Financial foundation handoff, 4 of the 20 label-dependent template rows find a ruled label in their own statement; 16 read `–` (the ruling's Q2 lists them). A cash-flow row named `Inventories` exists there and must not fill the balance-sheet row |
++
++Still to do by the coordinator, recorded in the task briefs:
++
++1. **Owner questions.** Q2 goes to the owner with the count above; it blocks nothing. Q3 to Q6
++   and Q8 are built at the defaults the ruling lists; section 9 says what a different answer
++   changes.
++2. **Prior art** (owner rule, 2026-11-25). Search this repository, the owner's other
++   repositories (the predecessor's `cp_model_v3/workbook.py` is read-only and may hold a Model
++   template renderer worth adapting) and public GitHub for (a) an openpyxl-to-HTML sheet preview
++   and (b) a fixed-template statement writer. Queries carry no issuer or firm detail. Record
++   queries, findings and the decision in the briefs of B4 and C4. Read a candidate's licence
++   before copying.
++3. **Library documentation** into the briefs of B3, C4, D4 and D5 (the implementers have no MCP
++   tools): openpyxl 3.1.5 `chart` (`LineChart`, `Reference`, `Series`, a series reference over
++   non-adjacent cells, `dispBlanksAs`), `worksheet.add_image` and anchors, `print_area`,
++   `print_title_rows` and `print_title_cols`, `page_setup.paperSize`, `page_margins`,
++   `print_options.horizontalCentered`, `row_breaks`, `Side(style="dotted")`. A call that compiles
++   is not evidence it exists in 3.1.5.
++4. **GitNexus**, if `gitnexus status` shows an index for this path: `impact` on `workbook_bytes`,
++   `_Book`, `LAYOUTS`, `_LOOKS`, `gather`, `_bridge_totals`, `extend`; the blast radius goes into
++   the briefs. `detect_changes` before each commit.
++
++## 3. Components and their contracts
++
++The boundary rule: reading and arithmetic are pure and know no cell address; the writer alone
++knows where a cell lands and is the only module that touches openpyxl. No figure is computed on
++the Snapshot: every figure there is a copied cell or a mirror of a Model cell.
++
++| Component | File | Contract |
++| --- | --- | --- |
++| Gather | `src/deploy_workflow/credit_snapshot.py` (exists) | `gather(run) -> Snapshot`: blocks of `SnapshotCell(sheet, block, row, column, kind, text, provenance)`. Unchanged shape. Knows no layout, no style, no period arithmetic |
++| Template | `src/deploy_workflow/credit_snapshot_template.py` (new) | Data only. The Model's sections and fixed rows in order, each with a key, a label, a style (`plain`, `subtotal`, `ratio`, `memo`, `indent`), the statement it belongs to, and its source rule from CS-R3 (operand name, fixed label, ruled labels, model key, or computed id from CS-R7). The Snapshot's Financials row list, its Balance sheet and credit metrics row list and its period selection (CS-R9), each row naming the Model row it mirrors. The scorecard short labels. The analyst placeholders. No functions beyond lookups, no I/O, no openpyxl |
++| Trailing arithmetic (**money**) | `src/deploy_workflow/credit_snapshot_trailing.py` (new) | Pure, `Decimal` only, never `float`. `window(quarters, end) -> four quarters or a reason`; `trailing_sum(values) -> Decimal or a reason`; `ratio(numerator, denominator) -> Decimal or a reason`; `magnitude(value)`; `change(figure, year_earlier) -> Decimal or a reason`; `days(balance, flow) -> Decimal or a reason`. A reason is a reader-words string from a closed tuple. Never raises on data, never returns a partial sum, never annualises (CS-R5). Reuses `cp2g`'s exact and ratio contexts |
++| Model projection (**money**) | `src/deploy_workflow/credit_snapshot_model.py` (new) | Pure. `project(found_model_blocks, axis, named_operands, classifications) -> blocks`: turns today's Model blocks (the cells the writer's existing readers already produce) into the template's blocks. For each fixed row and column: the first source of CS-R3, matched only in the row's own statement; else a computed cell per CS-R7 through the trailing module; else a gap with its reason. Signs are kept as written; ratios take outflow operands by magnitude. Emits issuer-specific rows only when cells exist, and the "As reported" block of every statement row no fixed row took (CS-R4). A written figure is never replaced by a computed one: a gap the app's history wrote for a part-year ratio is a gap, not a written figure, and the trailing figure is computed over it (CS-8). Every computed cell records the cells it used. Constructs no workbook |
++| Formulas | `src/deploy_workflow/credit_snapshot_formulas.py` (exists) | Still names cells by `(sheet, block, row, column)` and leaves addresses to the writer. Gains the mirror formulas of CS-R9 and the tiles of CS-10. Adds no arithmetic on figures: the Enterprise-value formulas on analyst inputs are today's, moved |
++| Writer | `src/deploy_workflow/credit_snapshot_workbook.py` (exists) | Layout, looks, logo, chart, print. Calls its existing Model readers, then `project`, then lays out. No source selection and no arithmetic on figures |
++| Preview (dev tool) | `tools/credit_snapshot_preview.py` (new) | Reads a saved workbook with `load_workbook` and the package with `zipfile`; writes one HTML file per reader sheet. Not imported by `src/`; imports nothing from `credit_snapshot*` |
++
++`credit_snapshot_model.py` receives the writer's blocks as an argument so it does not import the
++writer (no cycle). The writer's Model readers are not moved or rewritten by this plan.
++
++## 4. Answer keys
++
++Each PR starts with a key task (suffix 0). The key author is a different dispatch from every
++implementer of that PR and never runs the production code to obtain an expected value. Expected
++values are written by hand from the handoff text, the ruling's tables and the approved mock-ups,
++with the workings added to `tests/fixtures/credit_snapshot/expected_workings.md`; arithmetic is
++shown in fractions. The key tests are committed failing (or erroring on a missing module) before
++the implementers start. **Every edit to a test file or a fixture belongs to a key task**,
++renames included; an implementer's task lists `src/` and `tools/` files only. An implementer who
++believes a key is wrong reports BLOCKED with the reason; the coordinator rules.
++
++Existing tests that pin a superseded rule (yellow fill, the frozen blue banner, the old band
++order, "House EBITDA") are replaced in the key task of the PR that supersedes the rule, each
++replacement citing the CS number. No test is deleted without a replacement that pins the new
++rule.
++
++## 5. PR A: records (docs only; one batched `mx-feature` review)
++
++PR A carries the ruling and this plan themselves, plus:
++
++| Task | Agent | Files | Change | Check |
++| --- | --- | --- | --- | --- |
++| A1 | `mx-scaffold` | `docs/superpowers/specs/2026-11-25-deliverables-credit-snapshot.md` | Amend in place. **The brief carries the exact replacement text for every passage** (written by the coordinator from the ruling), each ending "(amended 2026-12-03, CS-n)": section 1 rows R2, R4, R9a, R10; section 2 legend and the "Dropped" sentence; section 3's Snapshot row, analyst-cell row, EBITDA-bridge row and Inputs row; section 7's rows paragraph and the "absent, not blank or zero" sentence; a pointer to the ruling at the top | links resolve; `uv run pytest tests/test_repo_rules.py -q` |
++| A2 | `mx-scaffold` | `docs/rulings/2026-11-25-deliverables-and-recommendations.md` | One line under "Amends" naming the rules the new record amends, with its path. No rule text is rewritten | same |
++| A3 | `mx-scaffold` | `docs/TODO.md`, `METHODOLOGY-REVIEW.md` | `docs/TODO.md` item 14: status brought into step with `AGENTS.md`, plus the note that the formulas treat the word `FIGI` as blank (CS-R11). `METHODOLOGY-REVIEW.md`: "House EBITDA" becomes "Adj. EBITDA". `AGENTS.md` is not touched here (it changes in PR C) | same |
++
++Not verified for PR A: no test applies to prose; the review reads each amended line against the
++ruling.
++
++## 6. PR B: look, labels, logo, preview (layout unchanged)
++
++After PR B the workbook has today's blocks in today's order with the new look, and the preview
++tool exists.
++
++| Task | Agent | Files | Change | Answer key | Tests to run |
++| --- | --- | --- | --- | --- | --- |
++| B0 key | `mx-feature` (key author) | `tests/fixtures/credit_snapshot/expected_cells*.json`, `expected_workings.md`, `tests/test_credit_snapshot_look.py` (new, fast), `tests/test_credit_snapshot_preview.py` (new, fast), and in the existing test files: every `House EBITDA` string (`test_credit_snapshot.py`, `test_credit_snapshot_reading.py` `BRIDGE_ROWS`, `test_credit_snapshot_workbook.py`), the yellow helpers and tests (`yellow_rgb`, `is_yellow`, `test_no_conditional_format_colour_is_yellow`, `test_yellow_fill_is_the_analyst_cells_and_nothing_else`, `test_with_no_scorecard_the_credit_score_is_a_yellow_cell_the_analyst_fills`, `test_each_proposal_has_a_yellow_confirm_cell_and_a_proposed_tag`, `test_the_investment_thesis_is_a_blank_yellow_analyst_cell`), and `test_snapshot_sheet_is_a_one_page_wide_landscape_page_with_a_frozen_title_band` | Keys: the row `House EBITDA` becomes `Adj. EBITDA` in the three files (values untouched). New tests, each citing its CS number: no cell fill and no conditional-format colour on any sheet is yellow; every `analyst` cell has no fill and a dotted bottom border in `1D4ED8`; a placeholder word appears only in the cells CS-R11 lists and no formula text references such a cell; a market cell's font colour is `1E40AF` and its value is empty; fonts are Arial; the title band has no fill. **Image tests read the saved bytes with `zipfile`, not `load_workbook`:** exactly one `xl/media/*.png` whose sha256 equals the asset's entry in `provenance.json`; the drawing relationship files of the Snapshot and the Model each point to it; each drawing's anchor is in the title band left of the issuer name's cell; no other sheet's drawing references an image. Preview tests: section 6's B4 row | written from the ruling's CS-R11, CS-R13 and Styling tables | `timeout 300 uv run pytest tests/test_credit_snapshot_look.py tests/test_credit_snapshot_preview.py -q` (fails before B1 to B4) |
++| B1 | `mx-scaffold` | `src/deploy_workflow/credit_snapshot.py`, `src/deploy_workflow/credit_snapshot_workbook.py` | Rename the row label `"House EBITDA"` to `"Adj. EBITDA"` at its three occurrences in `src/` (two in `_bridge_totals`, one in `_model_bridge_cells`). The arithmetic is not touched. No "House multiple" string exists in code (checked by search) | B0's three key files | `timeout 300 uv run pytest tests/test_credit_snapshot_reading.py -q`; `timeout 300 uv run pytest tests/test_credit_snapshot.py -k "bridge or unrealised or house or adj" -q` |
++| B2 | `mx-feature` | `credit_snapshot_workbook.py` (`ANALYST_FILL`, the colour constants beside it, `_font`, `_LOOKS`, the two layout notes beginning "Yellow cells are for the analyst", the title band in `_sheet` and `_set_up`, the docstring sentence "Analyst cells are blank, pale yellow"), `credit_snapshot_template.py` (new: placeholders only at this stage) | Remove `ANALYST_FILL`. Looks per the ruling's Styling table and CS-R11: analyst look (no fill, dotted `1D4ED8` bottom border, placeholder in `8E8E96` italic where CS-R11 allows one), a new `market` look, section heads as ink text with a bottom rule instead of filled bands, hairline `E4E4E7`, Arial. Title band: white, issuer name and sub-line, a `1D4ED8` bottom rule; the note line drops the word "Yellow". `Sources` rows keep kind `analyst` with empty text for a cell holding a placeholder | `tests/test_credit_snapshot_look.py`; the three key files | `timeout 300 uv run pytest tests/test_credit_snapshot_look.py -q`; `timeout 300 uv run pytest tests/test_credit_snapshot_workbook.py -k "analyst or thesis or heat or title or landscape" -q`; `timeout 300 uv run pytest tests/test_credit_snapshot_fidelity.py -k "yellow or analyst" -q` |
++| B3 | `mx-scaffold` | `src/deploy_vii/assets/brand/ssim-logo-blue.png` (copied from the stage folder's `inputs/`), `src/deploy_vii/assets/brand/provenance.json`, `credit_snapshot_workbook.py` | Add the asset and its provenance entry (source, sha256, bytes, "owner-supplied brand asset; D37"). In the writer: read the bytes with `importlib.resources`; check the 8-byte PNG signature and raise on anything else; width and height from `struct.unpack(">II", data[16:24])`; a subclass of openpyxl's `Image` whose `__init__` sets `ref`, the bytes, `width`, `height`, `format = "png"` and whose `_data()` returns the bytes; `add_image` at the title band's first cell on Snapshot and Model at 139 by 21 points; the issuer name starts right of it. Confirm the build backend ships the PNG in the wheel (the existing brand PNG is the pattern) | B0's image tests | `timeout 300 uv run pytest tests/test_credit_snapshot_look.py -k image -q` |
++| B4 | `mx-feature` | `tools/credit_snapshot_preview.py` (new) | Section 8's tool, to B0's tests. The tests build their sample through `workbook_bytes` on a small snapshot: merged ranges become `colspan` and `rowspan`; a fill, a dotted bottom border, an italic font and a bracketed negative survive; a `=Model!$C$7` mirror shows the Model cell's value; any other formula shows the marker `ƒ` and never a guessed value; an unknown number format raises; the logo is extracted from the package and placed at its anchor | `tests/test_credit_snapshot_preview.py` | `timeout 300 uv run pytest tests/test_credit_snapshot_preview.py -q` |
++
++PR B visual check: section 8, tier 1, on the `full` and `tdg_cp1` cases.
++
++## 7. PR C: the Model sheet (CS-6, CS-7, CS-8, CS-11)
++
++Not blocked: the owner approved CS-R6 and CS-R7 (D44).
++
++| Task | Agent | Files | Change | Answer key | Tests to run |
++| --- | --- | --- | --- | --- | --- |
++| C0 key | `mx-feature` (key author) | `tests/fixtures/credit_snapshot/handoffs/CP-1-interim.md`, `CP-1-interim-adjusted.md`, `CP-1D-interim.md` (new synthetic fixtures, each opening with the SYNTHETIC comment the others carry), `tests/fixtures/credit_snapshot/model_template_rows.json` (the ordered row list of the Model and of the Snapshot's two mirrored blocks, transcribed from the approved mock-ups and the ruling), `expected_model_interim.json`, `expected_model_interim_adjusted.json`, `expected_workings.md` (new section), `tests/credit_snapshot_case.py` (two cases), `tests/test_credit_snapshot_trailing.py`, `tests/test_credit_snapshot_model.py` (both new, fast), the Model assertions of the existing test files | Fixture `interim`: Northbridge, no `EBITDA (Adjusted)` row (CS-R8 case 1), statement columns `Q1 2024` to `Q4 2025`, `9M 2025`, `9M 2024`, `FY2023` to `FY2025`, period dates stated; rows under ruled labels for `COGS`, `Gross profit`, `D&A`, `EBIT`, `Trade Receivables`, `Trade Payables`, none for inventories in the balance sheet **and a cash-flow row named `Inventories`** (DSI must stay a gap); one row under an issuer caption no rule matches (must land in "As reported"); two segments; a revolver and two other instruments; one quarter's cash interest written `–` (cover refuses for the four windows that include it). **Signs:** capital expenditure written negative and cash interest written positive, with the expected cells keeping each sign as written and the expected ratios identical to the magnitude definitions (H2). **Part-year gap:** the case carries a calculation JSON whose history gives a quarter column's leverage as missing with the part-year reason; the expected Model cell is the computed trailing figure, kind `computed` (M8). Fixture `interim-adjusted`: the same with an `EBITDA (Adjusted)` row and a one-period bridge classified by the Earnings quality fixture: quarterly credit metrics on Adj. EBITDA are gaps with CS-R8's reason, the bridge period's are figures, and **the grey memo rows on Structuring EBITDA (LTM Structuring EBITDA, Total leverage, Net leverage, Interest cover) hold computed figures in every quarterly, YTD and prior-YTD column** (H1). Both expected files also hold the memo rows Total-debt Structuring multiple and Total-debt Multiple in the LTM column (H3) and Undrawn revolver and Liquidity from the calculation JSON, `–` elsewhere (M4). Expected files list every Model cell of the template: kind, value, and for a computed cell the cells used. Trailing-module tests: the cases above plus refusals (three quarters, a non-consecutive four, mixed units, zero denominators, an inexact sum) and `hypothesis` property tests: four quarters of one year sum to that year; permuting a window does not change the sum; flipping the sign of an outflow operand does not change a ratio defined by magnitude; no input yields a float; any missing input yields a reason. Projection tests: the two expected files; the row order equals `model_template_rows.json`; a written figure beats a computed one; a label matches only in its own statement; no "As reported" cell repeats a row a fixed row took; a second row matching one ruled label gives `stated twice`. Workbook assertion for the state after PR C: every figure cell of the Snapshot's Financials block is still a `=Model!` formula whose target exists (M6) | written from the fixtures by hand, never from the code | both new test files fail on import before C1 to C3 |
++| C1 **money** | `mx-feature`; review `mx-precise` and `mx-adversary` | `src/deploy_workflow/credit_snapshot_trailing.py` | The trailing module of section 3, exactly CS-R5 and the CS-R7 definitions, magnitude included. The reason strings are a closed tuple in the module | `tests/test_credit_snapshot_trailing.py`, `expected_workings.md` | `timeout 300 uv run pytest tests/test_credit_snapshot_trailing.py -q` |
++| C2 | `mx-scaffold` | `src/deploy_workflow/credit_snapshot_template.py` | The rows as data, in the order of `model_template_rows.json` (the brief points to that file; the implementer does not edit it). Model sections: Income statement (segment rows with YoY, Revenue, YoY, Cost of sales, Gross profit, Margin, Operating expenses, EBIT, D&A, EBITDA, realised add-back rows, Adjustments, Adj. EBITDA, Margin, YoY, memo: unrealised add-back rows, Structuring EBITDA); Cash flow (Adj. EBITDA, Cash interest, Leases, Cash taxes, Other, FFO, Change in working capital, CFO, Capex and intangibles, FCF, Acquisitions, Debt issued (repaid), Equity issued (repurchased), Dividends, Net cash flow); Balance sheet (Cash, memo Undrawn revolver, memo Liquidity, memo Revolver size, memo Revolver margin, facility rows, Finance leases, Secured debt, Unsecured debt, Total debt, Net debt, Net receivables, Inventories, Payables); Credit metrics (memo LTM Adj. EBITDA, Senior secured leverage, Total leverage, Net leverage, Interest cover, FCF to debt, SG&A to revenue, D&A to revenue, DSO, DSI, DPO, Cash tax rate, Capex to revenue; then the grey memo group "on Structuring EBITDA": LTM Structuring EBITDA, Total leverage, Net leverage, Interest cover; then memo Total-debt Structuring multiple and Total-debt Multiple); Assumptions (the drivers the app's model holds). In forecast columns the combined cash-taxes-and-working-capital figure sits on one row labelled as combined (G3). Also the Snapshot's Financials rows and Balance sheet and credit metrics rows, each naming the Model row it mirrors, and the Snapshot's period selection (M5) | the order test in `tests/test_credit_snapshot_model.py` against `model_template_rows.json` | `timeout 300 uv run pytest tests/test_credit_snapshot_model.py -k template -q` |
++| C3 **money** | `mx-feature`; review `mx-precise` and `mx-adversary` | `src/deploy_workflow/credit_snapshot_model.py` | `project` of section 3. Named operands come from the existing forecast-inputs reader in `owners/cpos_forecast.py`; no second parser. Source order CS-R3 with statement scoping; signs as written; Adj. EBITDA per CS-R8 using the classifications the snapshot already carries; the Structuring memo metrics in every column; base separation per CS-R7's three rules; the two multiple memo rows; Undrawn revolver and Liquidity from the app model only; G2, G7, G8. Each gap carries its reason; each computed cell its operands | the two expected Model files | `timeout 300 uv run pytest tests/test_credit_snapshot_model.py -q` |
++| C4 | `mx-feature` | `credit_snapshot_workbook.py` (`LAYOUTS` Model entry, `_model_layout`, `_set_up`, the Model path of `_sheet` and `_render`, `_link_financials_to_model`) | The Model sheet from the projected blocks: title band with logo; header row 1 the period groups (Quarterly, YTD, Historic, LTM, PF, Base, Downside), each a merged accent-ruled head over its columns, a group with no column not drawn; header row 2 the period labels in the compact notation the 2026-11-30 display ruling allows, the label as written kept on `Sources`; unit in the corner cell; label column frozen with the two header rows; styles by row style; brackets by number format where the stored number is negative; `–` per CS-R2; forecast columns `F5F8FF`, PF `F4F4F5`; the unrealised tag as text in the label; a legend row under the grid; print per CS-R14; the "As reported" block below, outside the print area. The existing Snapshot Financials block keeps resolving its `=Model!` mirrors until PR D replaces it | the expected Model files through `Sources`; C0's assertions for group heads and spans, freeze cell, print area, print titles, paper size, row fonts by style, fills by column group, no figure cell holding text other than `–`, and the M6 mirror assertion | `timeout 300 uv run pytest tests/test_credit_snapshot_workbook.py -k model -q`; `timeout 300 uv run pytest tests/test_credit_snapshot_fidelity.py -k "model or mirror" -q` |
++| C5 | `mx-scaffold` | `AGENTS.md` | The short form of the fourth exception, verbatim from CS-R6, folded into the delivery bullet after the third exception; the bullet re-wrapped so the file is 200 lines or fewer. The brief carries the bullet's full replacement text. If it cannot fit, report BLOCKED; do not shorten another rule | `uv run pytest tests/test_repo_rules.py -k "instruction_files_thin or repo" -q` | same |
++
++After C4 the `(sheet, block, row, column)` names of Model cells change (template blocks replace
++`Financials`, `Source financials`, `Segment data`, `EBITDA adjustments`, `Debt instruments` on the
++Model). C0 updates the Model assertions of the existing tests and lists each renamed block in
++`expected_workings.md`.
++
++PR C visual check: section 8, tier 1, on `interim`, `interim-adjusted` and `tdg_cp1`.
++
++## 8. The visual check (no LibreOffice)
++
++Two tiers; the record states which tier produced each statement.
++
++**Tier 1, automated, every PR from B on.**
++
++1. Build the case's workbook with `workbook_bytes` into the session scratch directory (never into
++   the repository: `tests/test_repo_rules.py` pins the tracked `.xlsx` files).
++2. `uv run python tools/credit_snapshot_preview.py <workbook> <out-dir>` writes `Snapshot.html`,
++   `Model.html` and `Inputs.html`: one HTML table per sheet from the saved file's own cells, with
++   column widths and row heights, merged ranges, fonts, fills, borders, alignment and number
++   formats; mirror formulas resolved to the Model cell's value; other formulas shown as `ƒ`; the
++   logo extracted from the package and placed at its anchor; a chart drawn as a labelled box
++   listing its series references and the values they resolve to (not a rendered chart);
++   conditional formats listed below the table, not applied. The page states at the top "Preview
++   of stored cells; not rendered by Excel".
++3. Screenshot each page at full page size with Playwright from `web/` (Chromium, device scale 2).
++4. The reviewer opens each screenshot beside the approved mock-up and checks, block by block:
++   order and side (CS-1, CS-6), labels, the looks of CS-R11, no yellow, brackets and `–`, column
++   tints, the logo. Then applies the Impeccable critique to the rendered state.
++5. The Deliverables page of the running app is opened in a real browser on the candidate revision
++   and the Credit Snapshot tile downloads the file; its sha256 equals the workbook built in step
++   1 for the same run (the page shows no contents, so this is the only browser assertion).
++
++Scope label for the record: "cell grid as stored, drawn by the repository's preview tool; charts,
++conditional formats, dropdowns, print scaling and Excel's own rendering not exercised".
++
++**Tier 2, Excel itself, by the owner, once, on the combined candidate of PR B, C and D, before
++any of the three merges.** No machine available to this plan has Excel. The PR D body carries the
++steps: open on the work PC; Snapshot print preview shows one A3 landscape page (or the logged
++fallback); the logo shows on both sheets and is sharp; analyst cells show the dotted blue
++underline; the chart shows two lines with no point at zero for a `–` period; data bars and
++recommendation chips colour; dropdowns list; a typed FIGI replaces the placeholder; the Model's
++panes freeze as CS-R14 says and its forecast columns are tinted. Until the owner reports it,
++completion is pending and all three PRs say so.
++
++## 9. PR D: the Snapshot sheet (CS-1, CS-9, CS-10, CS-11)
++
++| Task | Agent | Files | Change | Answer key | Tests to run |
++| --- | --- | --- | --- | --- | --- |
++| D0 key | `mx-feature` (key author) | `expected_cells*.json`, `expected_workings.md`, `tests/fixtures/credit_snapshot/expected_layout.json` (new), `tests/test_credit_snapshot_layout.py` (new, fast), the Snapshot and Inputs assertions of the existing workbook and formula tests | Keys for the blocks CS-R10 and CS-R15 change: Company; Shareholders as one cell of lines; Ratings M / S / F; Issuer FIGI; transaction rows (tranche size with its currency code, guidance and OID from the entered talk range, the analyst cells); capital-structure fixed rows; Catalysts order (events, then triggers); the EBITDA adjustments order of CS-7; the one Peers and relative value table. **FIGI slots (M11):** in the `full` case, each row the RV worksheet fixture joins shows that FIGI as a copied cell traced to the worksheet, and each row it does not join (including the fixture row whose FIGI reads `#N/A N/A`) is an analyst cell with the placeholder; in `no_scorecard`, with no worksheet, every slot is an analyst cell. **`Inputs` (M10):** the equity value and EV multiple analyst cells, the three assessments and the operating model as copied blocks, in `expected_cells*.json` under sheet `Inputs` and in `expected_layout.json`'s `Inputs` order. `expected_layout.json`: for each case, the Snapshot's blocks in reading order with their side (`full`, `left`, `right`) and which blocks stack in each half, from CS-1; the Snapshot's Financials rows, its Balance sheet and credit metrics rows and its period columns, equal to `model_template_rows.json` (M5); the `Inputs` band order; print settings (CS-R14). Layout tests assert geometry relative to the grid (a `left` block ends at or before the midpoint column, a `right` block starts after it, a `full` block spans the grid, reading order by top row), never absolute addresses. Chart tests, read from the package with `zipfile` where openpyxl does not reload them: one chart on the Snapshot; each series reference resolves only to numeric Model cells; categories match; blanks display as gaps; no chart and a gap line when fewer than two columns qualify. Mirror tests: every figure cell of Financials, of Balance sheet and credit metrics, the Total-debt Structuring multiple and Multiple, and the leverage, cover and liquidity tiles is `=Model!$col$row`, and the target's `Sources` row names the row and period `expected_layout.json` gives; **no Snapshot cell is kind `computed` except those `gather` already computes today** (H3). Tile tests: the Valuation tile has one value cell and no reading line; the Liquidity tile's second line says which row it mirrors. Scale tests: the estimate formula of D5 on two hand-made sheets, one above and one below the floor | by hand from the fixtures, the ruling and the approved Snapshot mock-up | new tests fail before D1 to D5 |
++| D1 | `mx-feature` | `src/deploy_workflow/credit_snapshot.py` (`_BLOCKS`, `_header`, `_ratings`, `_new_issue`, `_peers`, `_capital_structure`, the blocks CS-R15 moves) | The block changes of CS-R10 and CS-R15 at the gather level: Operating model, the three assessments and the equity inputs move to sheet `Inputs`. `_new_issue` adds the entered talk OID and joins nothing: low and high stay two entered cells; the writer draws the range. No figure is computed here | `expected_cells*.json` | `timeout 300 uv run pytest tests/test_credit_snapshot_reading.py -q`; `timeout 300 uv run pytest tests/test_credit_snapshot.py -k "header or rating or issue or peer or capital or operating or assessment" -q` |
++| D2 **money** | `mx-feature`; review `mx-precise` and `mx-adversary` | `src/deploy_workflow/credit_snapshot_formulas.py` (`key_figures`, `_tiles`, `_valuation_tile`, `capital_structure`, `_enterprise_value`, `relative_value`), `credit_snapshot_workbook.py` (`_link_financials_to_model`) | Mirror formulas onto the Model's template cells for Financials, Balance sheet and credit metrics, the two Total-debt multiples and the leverage, cover and liquidity tiles (CS-R9). Valuation tile: score only (CS-10). Enterprise-value formulas unchanged in text except for the address of the analyst inputs, now on `Inputs`; facility rows' multiples `–` (Q4 default). `% EV` and the proposal formulas are unchanged in meaning; every formula family keeps its exact-text test. No formula reads a placeholder cell. No new arithmetic | `expected_cells*.json`, D0's mirror and tile tests, the hand-evaluation rule of 2026-11-26 for any changed formula text | `timeout 300 uv run pytest tests/test_credit_snapshot_layout.py -k "mirror or tile" -q`; `timeout 300 uv run pytest tests/test_credit_snapshot_formulas.py -k "tile or key_figure or enterprise or capital or mirror" -q` |
++| D3 | `mx-feature` | `credit_snapshot_workbook.py` (`LAYOUTS` Snapshot and Inputs entries, `_Layout`, `_bands`, `_render` and the block renderers it calls) | Layout A-prime on a fixed grid of 48 equal columns (halves 24 and 24): the order of CS-1; the KPI strip as six tiles; the scorecard strip with short labels; facing strengths and weaknesses; the tables of CS-R10 with their headers; the LTM column tinted; market and analyst looks from PR B. A block's place is fixed whatever its handoff's shape; a block with no content shows its one gap line in place. **`Inputs`:** its existing bands, then the equity inputs, the assessments and the operating model, in `expected_layout.json`'s order | `expected_layout.json`, the three existing key files | `timeout 300 uv run pytest tests/test_credit_snapshot_layout.py -q`; `timeout 300 uv run pytest tests/test_credit_snapshot_workbook.py -k "snapshot or inputs or band or strip" -q` |
++| D4 | `mx-feature` | `credit_snapshot_workbook.py` | The chart of CS-R12 in the right half below the Balance sheet block: `LineChart`, two series referencing Model cells, columns filtered to those where both cells are numbers at write time, a non-adjacent reference when a gap column splits them, `dispBlanksAs = "gap"`, series colours from DESIGN.md, no title beyond the block head. Fewer than two qualifying columns: no chart, one gap line | D0's chart tests | `timeout 300 uv run pytest tests/test_credit_snapshot_layout.py -k chart -q` |
++| D5 | `mx-feature` | `credit_snapshot_workbook.py` (`_set_up`) | Print per CS-R14. Scale estimate: width in points = sum over columns of `(width × 7 + 5) × 0.75`; height = sum of row heights in points; printable A3 landscape with 0.25 in margins = 1154.6 by 805.9 points; scale = min(printable width ÷ width, printable height ÷ height, 1). At or above 0.60: `fitToWidth = 1`, `fitToHeight = 1`. Below: `fitToHeight = 0`, a row break before each full-width block that would straddle a page, and one warning logged with the estimate. Paper size, margins, horizontal centring, print area, print titles, frozen title band | D0's print and scale tests | `timeout 300 uv run pytest tests/test_credit_snapshot_layout.py -k "print or scale" -q` |
++
++The `-k` expressions for existing files select by the words in today's test names; the coordinator
++confirms each selects at least one test (`--collect-only -q`) when writing the brief and adjusts
++the words, never the scope.
++
++What a different owner answer changes:
++
++| Answer | Change |
++| --- | --- |
++| Q3 (c) | not in this plan (needs the module change of Q2) |
++| Q4 (b) | not in this plan (needs the module change of Q2) |
++| Q5 "remove" | C3 and C4 drop the "As reported" block; C0's "no figure lost" test is replaced by a list of the rows no longer drawn, for the fidelity record |
++| Q6 "Tabloid" | D5 and C4 use paper size 3 and its printable area (1188 by 756 points with the same margins); D0's expected values change |
++| Q8 "remove" | D0 moves the two blocks from `Inputs` to `absent_blocks`; D1 and D3 drop them |
++
++PR D visual check: section 8 tier 1 on `full`, `no_scorecard`, `tdg_cp1` and `interim`, then
++tier 2 on the combined candidate.
++
++## 10. Fidelity record and ledger (coordinator, at merge only)
++
++`AGENTS.md` requires a fidelity check for a presentation change, recorded in `VERIFICATION.md`
++with its scope. Because B, C and D merge together, one entry covers the three, written at the
++merge with the tasks' ledger lines and the trim of the oldest entries in the same commit (the
++file is at 979 of 1,000 lines; nothing is appended before merge):
++
++- base and candidate revisions;
++- the cases checked and what each is (synthetic Northbridge; synthetic interim; the retained
++  TransDigm Financial foundation handoff, scope its foundation blocks only);
++- the comparison: every copied, gap, computed and entered cell of the answer keys equal to the
++  workbook through `Sources`, read with the test file's own readers; counts of cells compared;
++- **scope of the Model check:** the three existing keys hold no Model cells; the Model is checked
++  against the two new interim keys only, and on the retained handoff by its `Sources` rows and
++  the count of template rows reading `–` (expected 16 of 20 label-dependent rows);
++- the computed cells checked against the hand workings;
++- the visual check's tier, its scope label from section 8, the screenshot paths, and the owner's
++  tier-2 result;
++- gaps and what was not exercised.
++
++Each task's ledger line is `agent=<name> fix-rounds=<n> gates-first-pass=<y|n|n/a>`; `y` only when
++the task's named tests ran and exited 0 first time. A PR without its lines is not ready to merge.
++
++## 11. Finish order for each code PR
++
++1. `uv run python tools/quality_gate.py`, the PR's targeted tests, `tests/test_repo_rules.py`,
++   and the four slow snapshot files in full, one per command, exit codes in the PR body.
++2. Coordinator: `confidence-review`, `rewrite-tournament` (post-edit mode, the non-trivial
++   changed functions) and `/sweep refactoring discover changed-update` on the branch diff; fixes
++   to `mx-feature`.
++3. Visual check tier 1 (section 8) and the scoped pre-merge checklist in the PR description.
++4. Pre-merge review: `mx-architect` running `adversarial-reviewer` on the PR diff, in a fresh
++   agent.
++5. `/code-review` on the PR; PR C and PR D touch money arithmetic, so also `/security-review`.
++   Neither adds a round: act only on a High or Medium finding.
++6. PR B, C and D: the owner's tier-2 check on the combined candidate, then merge of the three on
++   the owner's instruction. PR A: one batched `mx-feature` review, `/code-review`, merge on the
++   owner's instruction.
++
++## 12. Risks across tasks
++
++- **A wrong figure under a familiar label.** CS-R3's statement scoping and CS-R7's base rules are
++  the guard; the reviewers of C3 probe them first: a caption near a ruled label must not match; a
++  cash-flow row must not fill a balance-sheet row; a ratio on another EBITDA must not reach an
++  Adj. EBITDA row.
++- **Signs.** A flipped or double-flipped outflow changes cover and days silently. C0 pins one
++  outflow written each way.
++- **Partial windows.** The trailing module must refuse, never shrink.
++- **Text plotted as zero.** D4 must never hand the chart a `–`.
++- **Placeholders read as data.** B0's test that no formula references a placeholder cell stays
++  in force through PR D, where formulas move.
++- **Stacked PRs and moving names.** C4 renames Model blocks the Snapshot's mirrors point at; C0's
++  M6 assertion keeps them resolving until D2.
++- **Size.** The answer-key JSON is large. If a PR's changed lines pass the 800-line guide, the
++  coordinator splits it along task lines rather than trimming a key.
++- **An emptier sheet for real issuers.** 16 of 20 label-dependent rows read `–` on the retained
++  handoff. That is the honest state until Q2's module change; the owner has the count.
++
++Not verified: openpyxl 3.1.5 behaviour beyond the one probe (image subclass beside a `LineChart`,
++`paperSize`, `print_area`): the non-adjacent chart reference, `print_title_cols`, row breaks and
++dotted borders are to be confirmed from fetched documentation and by the owner's Excel check;
++that the preview tool's drawing matches Excel (it does not try to); that the short `AGENTS.md`
++sentence fits 200 lines once re-wrapped (C5 reports BLOCKED if not); the `-k` expressions for
++existing test files, written from a sample of today's test names and to be confirmed with
++`--collect-only`; the run time of each slow file in full; the prior-art searches and GitNexus
++impact, which are the coordinator's and not yet run; the predecessor repository's Model renderer,
++not read; the G4 count beyond the one retained handoff.
+diff --git a/docs/superpowers/specs/2026-11-25-deliverables-credit-snapshot.md b/docs/superpowers/specs/2026-11-25-deliverables-credit-snapshot.md
+index 4e27abf60..a491e0eb6 100644
+--- a/docs/superpowers/specs/2026-11-25-deliverables-credit-snapshot.md
++++ b/docs/superpowers/specs/2026-11-25-deliverables-credit-snapshot.md
+@@ -2,23 +2,24 @@
+ 
+ Status: approved by the owner 2026-11-25 ("Approve, start"). Nothing here is built yet.
+ Mock-up: `docs/superpowers/specs/2026-11-25-credit-snapshot-mockup.html`.
++Amended 2026-12-03 by `../../rulings/2026-12-03-credit-snapshot-redesign.md` (the firm's template at full width); each amended passage below is marked with its CS id.
+ 
+ ## 1. Owner rulings this design rests on (2026-11-25)
+ 
+ | # | Ruling |
+ |---|---|
+ | R1 | The Export PDF button is replaced by a Deliverables page inside an issuer's report. It lists files to download and does not display their contents (like Evidence does for handoffs). |
+-| R2 | First deliverable: Credit Snapshot, a one-page credit summary for portfolio managers, as an XLSX file. Same information as the owner's reference screenshots; layout and design are new ("look like an app but Excel canvas"). Investment Thesis is left blank for the analyst. |
++| R2 | First deliverable: Credit Snapshot, a one-page credit summary for portfolio managers, as an XLSX file. Same information as the owner's reference screenshots; layout and design follow the firm's template at full width, one landscape page (amended 2026-12-03, CS-1). Investment Thesis is left blank for the analyst. |
+ | R3 | The five purpose reports move into Deliverables as tiles that open the browser print dialog. The Credit Snapshot PDF is dropped in favour of the workbook. |
+-| R4 | Bloomberg-fed cells keep Bloomberg formulas and yellow FIGI input cells in the XLSX. Where the run supplies the value, the cell holds the value instead. |
++| R4 | Bloomberg-fed cells keep Bloomberg formulas and FIGI input cells in the XLSX; there is no yellow anywhere: an analyst cell has no fill, a dotted blue bottom border and a grey italic placeholder, and market fields drawn in blue text are Bloomberg formulas keyed on the FIGI, added on the work PC. Where the run supplies the value, the cell holds the value instead (amended 2026-12-03, CS-2, CS-9). |
+ | R5 | The app proposes recommendations; the analyst confirms (in the workbook). |
+ | R6 | Credit Score and Valuation combine through an owner-approved 5×5 table (section 4.3). |
+ | R7 | Valuation is computed when prices are supplied, otherwise blank for the analyst. |
+ | R8 | Portfolios differ by instrument, reference and limits; a limit breach caps that portfolio's recommendation at 3 - MW. |
+ | R9 | CP-2 writes a scorecard table using the owner's Risk Rubric: 17 factors (Probability of default dropped), each 1-5 with a one-line basis. Code averages them (section 4.2). |
+-| R9a | Structuring EBITDA is reported EBITDA plus all add-backs. House EBITDA is Structuring EBITDA less unrealised add-backs. |
++| R9a | Structuring EBITDA is reported EBITDA plus all add-backs. Adj. EBITDA is Structuring EBITDA less unrealised add-backs (amended 2026-12-03, CS-4). |
+ | R9b | The loan and bond relative value sections appear only when the issuer has loans, bonds or both. FIGI / Bloomberg IDs are extracted from the RV book and drive the other fields. |
+-| R10 | App styling, no third-party logo, neutral labels ("House EBITDA", "House multiple"). |
++| R10 | App styling; the firm's logo is drawn in the title band of the Snapshot and the Model, left of the issuer name, and issuer logos are still not drawn; labels "Adj. EBITDA" and "Multiple" ("Structuring multiple" unchanged) (amended 2026-12-03, CS-3, CS-4, CS-5). |
+ | R11 | Reference portfolios: the app fetches the SSGA daily holdings files or the analyst provides files. Analysis is not limited to the three named portfolios; a different portfolio can be supplied at the launcher. |
+ | R12 | New pathway Credit Screening: CP-0, CP-1, CP-L10 run with its original five screens (L10, L20, L23, L30, L40), plus CP-DR. |
+ | R13 | Custom routing: the analyst picks modules from the full list within handoff rules, and for a module with aliases chooses the full module or an alias phase, each with an explanation. Specialised presets are also built but appear only under Advanced. |
+@@ -30,7 +31,7 @@ module-written scores through an owner-approved table, always labelled proposed)
+ 
+ ## 2. Module input map
+ 
+-Every cell is one of: **M** module handoff (copied exactly), **A** analyst cell (yellow, blank),
++Every cell is one of: **M** module handoff (copied exactly), **A** analyst cell (no fill, dotted blue bottom border, grey italic placeholder; blank on Sources) (amended 2026-12-03, CS-2),
+ **B** Bloomberg formula keyed on a FIGI cell (value instead when the run supplies it), **C** computed
+ by ruled arithmetic, **R** reference portfolio file.
+ 
+@@ -56,7 +57,7 @@ by ruled arithmetic, **R** reference portfolio file.
+ | Capital structure | Senior, unsecured, total debt, cash, multiples | M | CP-1 T4.6 and T4.9, net debt data; senior and unsecured debt and leverage only from a row of that name, with its unit, else the gap `not in handoff` (PR 4) | Partly |
+ | Capital structure | Equity value or EV multiple, % EV | B or A, then C | Bloomberg equity value if listed; analyst multiple if not | n/a |
+ | Capital structure | Pro forma interest and cover | M | CP-1 `Pro forma interest and cover` table (PR 120), its `Reported EBITDA` row only, else `not in handoff` (PR 4); cash flow model output where the pathway holds it | Partly |
+-| EBITDA bridge | Reported EBITDA, each add-back, Structuring EBITDA (reported plus all add-backs), less unrealised add-backs, House EBITDA (structuring less unrealised add-backs) | M | Amounts: CP-1 T4.17 EBITDA bridge. Realised or unrealised: CP-1D T1D.1 add-back register and T1D.2 achievability ("Run-Rate Claimed" against "Realized To Date"), joined on Add-Back ID (owner, 2026-11-25: "add back are covered in cp-1d"); until CP-1D carries the ids, the split is the gap `needs add-back ids in the bridge` (PR 4) | Amounts yes; the split once CP-1D carries the ids; an add-back CP-1D marks Insufficient Information is shown unclassified, not assumed realised |
++| EBITDA bridge | Reported EBITDA, each add-back, Structuring EBITDA (reported plus all add-backs), less unrealised add-backs, Adj. EBITDA (structuring less unrealised add-backs) (amended 2026-12-03, CS-4) | M | Amounts: CP-1 T4.17 EBITDA bridge. Realised or unrealised: CP-1D T1D.1 add-back register and T1D.2 achievability ("Run-Rate Claimed" against "Realized To Date"), joined on Add-Back ID (owner, 2026-11-25: "add back are covered in cp-1d"); until CP-1D carries the ids, the split is the gap `needs add-back ids in the bridge` (PR 4) | Amounts yes; the split once CP-1D carries the ids; an add-back CP-1D marks Insufficient Information is shown unclassified, not assumed realised |
+ | Business | Description | M | CP-1A company and operating model | Yes |
+ | Thesis | Investment thesis | A | blank by ruling R2 | n/a |
+ | Thesis | Catalysts and near-term events | M | CP-1A `events_timeline`; CP-2 T2.12 monitoring triggers | Yes |
+@@ -73,8 +74,8 @@ by ruled arithmetic, **R** reference portfolio file.
+ | Relative value | Peer loans and bonds: names | M | CP-1C peers, CP-DR peer pack, CP-3 relative value | Yes once CP-1C is in every pathway |
+ | Relative value | Peer pricing | A (B later) | analyst cells, one row per named peer | n/a |
+ 
+-Kept from the original: every block above. Dropped: the logo, "State Street" labels, the
+-guidance notes column. Added: the 17-factor scorecard strip, proposed-versus-confirmed state on
++Kept from the original: every block above. Dropped: issuer logos, "State Street" labels, the
++guidance notes column; the firm's logo is drawn in the title band (amended 2026-12-03, CS-3). Added: the 17-factor scorecard strip, proposed-versus-confirmed state on
+ each recommendation, an as-of date for every reference portfolio, and a Sources sheet carrying the
+ trace for each M cell (source references stay off the Snapshot sheet, per the reader ruling).
+ 
+@@ -92,9 +93,9 @@ One file, five sheets. Sheet 1 fits one landscape page.
+ 
+ | Sheet | Contents |
+ |---|---|
+-| Snapshot | The one-pager (see mock-up). Gridlines off, frozen title band, cards built from bordered ranges. |
++| Snapshot | The one-pager at full width in the firm template's order (CS-1); one landscape page. Gridlines off, frozen title band, cards built from bordered ranges (amended 2026-12-03, CS-1). |
+ | Model | The full cash flow model (section 7). |
+-| Inputs | FIGI cells, analyst overrides, portfolio selection. All yellow cells live here or are mirrored from here. |
++| Inputs | FIGI cells, analyst overrides, portfolio selection. All analyst cells live here or are mirrored from here (amended 2026-12-03, CS-2). |
+ | Matrix | The 5×5 table, the rubric, valuation bands. The Snapshot's recommendation cells are lookups into it, so an analyst edit to a score re-derives the proposal in Excel. |
+ | Sources | One row per M cell: module, section, run, as-of. |
+ 
+@@ -108,10 +109,10 @@ Presentation by data type, so no component repeats for different information:
+ | Financials by period | Table, all periods; negative in brackets; missing shown as "–" |
+ | Leverage and cover over time | Native Excel line chart, periods on X |
+ | Capital structure | Table with data bars on % EV and a per-instrument recommendation dropdown |
+-| EBITDA bridge | Stepped rows (reported, adjustments indented, house, structuring) |
++| EBITDA bridge | Stepped rows (reported, realised add-backs indented, Adj. EBITDA); unrealised add-backs and Structuring EBITDA below them as grey memo rows (amended 2026-12-03, CS-7) |
+ | Strengths and weaknesses | Two facing columns with ▲ / ▼ glyphs in place of repeated words |
+ | 1M and YTD price moves | Green/red conditional fill |
+-| Analyst cells | Pale yellow fill, the only yellow on the sheet |
++| Analyst cells | No fill, dotted blue bottom border, grey italic placeholder; no yellow anywhere (amended 2026-12-03, CS-2) |
+ 
+ Built with `openpyxl` 3.1.5, already pinned; no new dependency. Prior art: the predecessor's
+ `cp_model_v3/workbook.py` `_render_snapshot` (cp-os, read-only) is adapted, not copied blind; its
+@@ -172,7 +173,7 @@ Quarterly (all supplied quarters) · YTD and prior YTD · Historic fiscal years
+ forecast · Downside forecast. The PF block is omitted when the issuer has no pro forma period.
+ Forecast blocks are omitted where the pathway holds no cash flow model.
+ 
+-Rows are data-driven, not a fixed template:
++Rows follow the firm's Model template: statement order Income statement, Cash flow, Balance sheet, Credit metrics, Assumptions; the template's fixed rows are drawn for every issuer and read `–` when the run does not report them, and issuer-specific rows (segment revenue, add-backs, debt facilities, operating KPIs) are drawn only when reported. Statement rows no fixed row took are kept in an "As reported" block below Assumptions. The table lists the sources; its block order is superseded (amended 2026-12-03, CS-6, CS-R1, CS-R4):
+ 
+ | Block | Rows | Source |
+ |---|---|---|
+@@ -184,7 +185,7 @@ Rows are data-driven, not a fixed template:
+ | Credit KPIs | Senior, total and net leverage, interest cover, FCF to debt, cost ratios, days, tax rate, capex to revenue | CP-1 T4.9 |
+ | Assumptions | Base rates and forecast drivers | calculation JSON |
+ 
+-A line the issuer does not report is absent, not blank or zero. Historic cells are values copied
++An issuer-specific line the issuer does not report is absent, not blank or zero; a fixed template row reads `–`, which is text and never the number zero (amended 2026-12-03, CS-R1). Historic cells are values copied
+ exactly. Forecast cells are values too, matching the app's model exactly (owner, 2026-11-25: "Values").
+ 
+ ## 8. Custom routing: full module or alias phase (proposal, PR 7)
+diff --git a/src/deploy_vii/live/prompts.py b/src/deploy_vii/live/prompts.py
+index 83535ce06..dc1d63db8 100644
+--- a/src/deploy_vii/live/prompts.py
++++ b/src/deploy_vii/live/prompts.py
+@@ -86,7 +86,8 @@ CITATION_RULE = (
+     "curly quotes or dashes in ASCII; every other character is copied exactly, and the quote "
+     "must be in the span its locator names. Copy a run that is contiguous in the SOURCE block "
+     "as printed; never reassemble a sentence across interleaved table text. Never continue a "
+-    "quote onto the next page."
++    "quote onto the next page. Start and end each quote at a word boundary; never begin or end "
++    "partway through a number and keep its sign or brackets (quote `4.50x`, not `50x`)."
+ )
+ # S13 A04: what `prose.bare_figures` refuses beyond a numeric token outside a label.
+ FIGURE_WORDS_RULE = (
+@@ -367,9 +368,10 @@ CP1A_CONFLICT_RULE = (
+ )
+ CP1A_PROHIBITED_RULE = (
+     "No peer ranking, no instrument recommendation and no recovery conclusion in any text "
+-    "field (for example: ranks above peers, top quartile, we recommend, the notes would "
+-    "recover, expected recovery); recovery prospects as a credit mechanic and an operating "
+-    "recovery (visitation will recover) are allowed, a recommendation only as a cited "
++    "field (for example: ranks above peers, top quartile, we recommend, buy the notes, "
++    "investors should hold, we would sell, we rate the notes a hold, recovery will be 40%, the "
++    "notes would recover, expected recoveries); recovery prospects as a credit mechanic and an "
++    "operating recovery (visitation will recover) are allowed, a recommendation only as a cited "
+     "Documentary Fact or Management Language row (the board's recommendation to holders), and "
+     "a peer claim such as best-in-class only as a cited Management Language row."
+ )
+@@ -595,7 +597,9 @@ CP2_RUN_TEXT_RULE = (
+ )
+ CP2_PROHIBITED_RULE = (
+     "No peer ranking, no instrument recommendation and no recovery conclusion in any text field "
+-    "(for example: ranks above peers, we recommend, the notes would recover): relative value "
++    "(for example: ranks above peers, we recommend, buy the notes, investors should hold, we "
++    "would sell, we rate the notes a hold, recovery will be 40%, the notes would recover, "
++    "expected recoveries): relative value "
+     "belongs to CP-3 and the action bias to CP-6; recovery prospects may appear as a credit "
+     "mechanic."
+ )
+@@ -630,7 +634,8 @@ CP4_METRIC_RULE = (
+ CP4_HEADROOM_RULE = (
+     "Python computes every headroom and every within-threshold result from the quoted threshold "
+     "and the CP-1 metric: never state compliance, a breach or an amount of headroom or cushion "
+-    "in any text."
++    "in any text, including negated or past forms (is not in compliance, has not breached, was "
++    "in breach)."
+ )
+ CP4_RUN_TEXT_RULE = (
+     "Every text field is nonblank run text: labels only (period, filing and section labels); a "
+@@ -694,9 +699,10 @@ CP3_RUN_TEXT_RULE = (
+ )
+ CP3_PROHIBITED_RULE = (
+     "No instrument action, peer ranking or recovery conclusion in any text field: never buy, "
+-    "sell, overweight, underweight, recommend or switch into or out of an instrument, never rank "
+-    "the issuer against peers and never state an expected recovery; an intra-issuer preference "
+-    "(preferred, prefer the term loan) is allowed."
++    "sell, overweight, underweight, recommend or switch into or out of an instrument (buy the "
++    "notes, we would sell), never rank the issuer against peers and never state an expected "
++    "recovery (recovery will be 40%, expected recoveries); an intra-issuer "
++    "preference (preferred, prefer the term loan) is allowed."
+ )
+ INTEGRITY_BLOCK_ID = "integrity-scope"
+ CP5_METHOD = _method("cp5.md")
+diff --git a/src/deploy_workflow/owners/cpos_launch_prompts.py b/src/deploy_workflow/owners/cpos_launch_prompts.py
+index 66b25a53b..1f52c78be 100644
+--- a/src/deploy_workflow/owners/cpos_launch_prompts.py
++++ b/src/deploy_workflow/owners/cpos_launch_prompts.py
+@@ -164,8 +164,8 @@ _VOICE_HEAD = (
+     "ratios, percentages, and decimal durations (`6.0x` "
+     "from `6.02x`, `16.3%` from `16.29%`, `3.8 years` from `3.75 years`), while full exact "
+     "figures stay in tables and `## Calculations` (never round a non-zero figure to zero).\n"
+-    "- In `## Calculations`, write one clean numeric expression per row (for example `Formula` "
+-    "`3,085 + 894`, `Result` `3,979`) so CP-OS can check arithmetic mechanically.\n"
++    "- In `## Calculations`, one expression per row: numbers, `+ - × /`, grouping brackets, "
++    "negatives as `-894`, no word operators, one `=` at most (`Formula` `3,085 + 894`).\n"
+     "- Single cutoff disclosure: `CP-0` (`Intake & scope` / Source readiness) owns the single "
+     "run-level retrospective / as-of-date cutoff note; later modules do not repeat the run-level "
+     "cutoff caveat unless a specific filing gap changes that module's own conclusion.\n"
+@@ -419,7 +419,7 @@ FORECAST_BLOCK = (
+     "Put separately stated forecast figures in `forecast_lines` with their own basis. "
+     "`currency` is the three-letter code of the currency CP-1's statement tables are printed in "
+     "(`USD`, `GBP`, `EUR`), and `scale` is `1` for millions and `1000` for thousands. Use that "
+-    "currency and unit for every amount in the block. Python publishes its own calculations "
++    "currency and unit for every amount in the block. Python publishes its calculations "
+     "in millions. Do not convert a CP-1 amount yourself. "
+     + UNIT_RULE
+     + '`base` holds exactly these ten operands, each `{"amount": "<decimal>", '
+@@ -487,7 +487,7 @@ FORECAST_BLOCK = (
+     "only the drivers that differ from base, in the same driver form (every other driver is "
+     "inherited from base), or null when you set no such case. "
+     "`facilities` is optional: state it when CP-1 prints the debt facilities' balances and rate "
+-    "terms, otherwise write null. Each row is "
++    "terms, otherwise null. Each row is "
+     '`{"name", "balance", "fixed_rate_pct", "spread_pct", "floor_pct", "reference_rate", '
+     '"annual_amortisation", "maturity"}`. `balance` is in the block\'s unit and `fixed_rate_pct`, '
+     "`spread_pct` and `floor_pct` are percents, each copied exactly as CP-1 prints it; CP-1 must "
+@@ -513,13 +513,13 @@ FORECAST_BLOCK = (
+     "`years` is three consecutive fiscal years, each "
+     '`{"year": <int>, "start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`. '
+     "`scope_limits` is a list of text limits. Set `schema_version` to "
+-    f"`{cpos_forecast.SCHEMA_VERSION}`.\n\n"
++    f"`{cpos_forecast.SCHEMA_VERSION}`. Write each key once per JSON object.\n\n"
+     # Live run tdg-forecast-001 (2026-11-10): with no command qualifier the method's entry protocol
+     # found no forecast horizon and blocked, and it named the helper scripts as a second gate.
+     "Entry values: this run's command is `Run CP-2G [forecast horizon: the three fiscal years "
+     "after the base period] [base period: the current period the context names] "
+-    "[cases: base/upside/downside]`. CP-OS has locked these: do not ask for them and do not block "
+-    "the forecast for them. The horizon is the block's `years`. The method's helper scripts "
++    "[cases: base/upside/downside]`. CP-OS has locked these: do not ask for them or block "
++    "the forecast on them. The horizon is the block's `years`. The method's helper scripts "
+     "(`prepare_invocation.py`, `validate_handoff.py`, the scoring script) cannot be run in this "
+     "transport: do each check yourself, with `calculate`, and do not mention the scripts in the "
+     "handoff. That, and the lack of an acceptance receipt for a handoff "
+@@ -669,7 +669,7 @@ LAYER1_FORECAST_BLOCK = (
+     "write the positive magnitude whatever sign the cell shows; for working capital write the "
+     "cell's value with its sign reversed (a cell printing (45), an investment, is 45; a cell "
+     "printing 45 or +45, a release, is -45). Print your tables as "
+-    "you normally would; add nothing for this block. A figure in prose, a basis line or the "
++    "usual; add nothing for this block. A figure in prose, a basis line or the "
+     "sources is not a cell. An amount your tables print only in the other unit is stated as "
+     "missing, with the reason. Where your tables print the amount under more than one column, "
+     "name a column headed by a reporting period. Name every flow (revenue, EBITDA, interest, "
+@@ -681,7 +681,7 @@ LAYER1_FORECAST_BLOCK = (
+     "quarter-end column "
+     "(`Q3 2025`, `H1 2025` or `9M 2025`). The Forecast page shows history only for a line "
+     "named under a period header. "
+-    "`base_drivers` is a run-rate base case and nothing more "
++    "`base_drivers` is a run-rate base case "
+     "(revenue_growth, ebitda_margin, capex_pct_revenue, tax_wc_pct_revenue, interest_rate, "
+     "dividends, debt_repayment; each with `values` for the three forecast years, `category`, "
+     "`rationale` and `limitation`). Anchor every driver to a figure you state: carry the latest "
+@@ -698,11 +698,11 @@ LAYER1_FORECAST_BLOCK = (
+     + DRIVER_NULL_RULE
+     + " "
+     "Set `downside_shock`, `upside_drivers` and "
+-    "`downside_drivers` to null: there are no cases and no shock in this forecast. `years` is "
++    "`downside_drivers` to null: there are no cases or shock in this forecast. `years` is "
+     'three consecutive fiscal years after the base period, each `{"year": <int>, "start": '
+     '"YYYY-MM-DD", "end": "YYYY-MM-DD"}`. `scope_limits` is a list of text limits. Set '
+-    f"`schema_version` to `{cpos_forecast.SCHEMA_VERSION}`. This block does not change your "
+-    "findings or any table.\n\n"
++    f"`schema_version` to `{cpos_forecast.SCHEMA_VERSION}`. Write each key once per JSON "
++    "object. This block changes no finding or table.\n\n"
+ )
+ 
+ 
+@@ -714,8 +714,11 @@ CP8_BLOCK = (
+     "registers exactly as the method says. CP-OS checks every issuer row that holds a figure "
+     "against the pack measure it names, every difference you print against the pack's, every "
+     "module and every limitation ref of the pack for exactly one row, and the fixed Status and "
+-    "Cause lists, and sends the handoff back if one fails. The earlier run's handoffs and the "
+-    "pack are evidence for this module alone.\n"
++    "Cause lists, and sends the handoff back if one fails. A difference stated without a "
++    "direction word keeps the pack's sign: a negative one a leading minus (`-30 US$m` or "
++    "`-30 EURm`, `-0.60x`), a positive one none; after a direction word (rose, fell, "
++    "increased, declined) it carries no sign. The earlier run's "
++    "handoffs and the pack are evidence for this module alone.\n"
+     "For this module the Basis item forms above are replaced by these three: `<plain module "
+     "name> (<code>)` for a handoff of this run, `<plain module name> (<code>), earlier run` for "
+     "a handoff of the earlier run, and `Run comparison` for the comparison pack, with no page "
+diff --git a/src/deploy_workflow/owners/cpos_launch_tables.py b/src/deploy_workflow/owners/cpos_launch_tables.py
+index 0ecbe64fe..1045eaa0c 100644
+--- a/src/deploy_workflow/owners/cpos_launch_tables.py
++++ b/src/deploy_workflow/owners/cpos_launch_tables.py
+@@ -202,12 +202,12 @@ def _coverage_fields(module: str, *, cash_bridge: bool = True) -> dict[str, str]
+ LEGAL_COVERAGE_PERIOD_RULE = (
+     "Use one Period for the current assessment. Name the tightest applicable test "
+     "with the exact Test label in Chart data: covenant headroom. Copy its Threshold, "
+-    "signed Headroom and Reporting unit. Use x for gap units if no test can be named. "
+-    "Copy the stated currently available restricted-payment and debt capacity. "
++    "Headroom (no `+`; a negative keeps `-`) and Reporting unit. Use x for gap units with no "
++    "named test. Copy the stated currently available restricted-payment and debt capacity. "
+     "For each known amount, record the Coverage Field as its exact Basket / Test label "
+     "on a T4C.5 summary row, with Remaining Capacity as amount and reporting unit "
+     "(e.g. 0 US$m). Give the method's overlap and usage basis. A floor, possible "
+-    "ratio route, or estimated ceiling is not available room. "
++    "ratio route or estimated ceiling is not available room. "
+     "Keep the MFN qualifier and status as written. Give explicit gaps for missing "
+     "evidence or out-of-scope work. If the source gate blocks analysis, all values "
+     "are gaps with the gate reason. "
+@@ -279,9 +279,9 @@ CASH_BRIDGE_RULE = (
+     "with exactly these Line item names, for every period column: `Cash Interest Paid` and "
+     "`Cash Taxes Paid` as positive amounts paid; `Change in Working Capital`, "
+     "`Other Operating Items` and `Capital Expenditures` signed as cash flows (an outflow "
+-    "negative); `Net Cash from Operating Activities`; and `Free Cash Flow` (after capital "
+-    "expenditures). Write `Not supplied: <reason>` for a step the sources do not state. Never "
+-    "compute a step or a residual to make the bridge add up. Write the Coverage data "
++    "as `-40`, not `(40)`); `Net Cash from Operating Activities`; and `Free Cash Flow` (after "
++    "capex). Write `Not supplied: <reason>` for an unstated step. Never "
++    "compute a step or residual to balance the bridge. Write the Coverage data "
+     "`working capital` field as the period's change in working capital as written.\n\n"
+ )
+ 
+diff --git a/src/deploy_workflow/owners/cpos_security_tables.py b/src/deploy_workflow/owners/cpos_security_tables.py
+index e74122e75..b292d90bf 100644
+--- a/src/deploy_workflow/owners/cpos_security_tables.py
++++ b/src/deploy_workflow/owners/cpos_security_tables.py
+@@ -84,19 +84,20 @@ MATRIX_COLUMNS = (
+ MONEY_UNIT = re.compile(r"([A-Z]{3}) (?:units?|thousand|million|billion)")
+ INSTRUCTIONS = (
+     f"In Findings write one `### {INSTRUMENTS}` table headed "
+-    f"`| {' | '.join(INSTRUMENT_COLUMNS)} |`. One row per individually identified issuer "
+-    "instrument, using the exact T3.6 name and its five decision cells. Use the assessment date "
+-    "as Period. Coupon and Yield are in %, Margin, DM and Spread in bp, Price in points. Write "
++    f"`| {' | '.join(INSTRUMENT_COLUMNS)} |`. One row per identified issuer "
++    "instrument, using the exact T3.6 name and its five decision cells. Period is the assessment "
++    "date. Coupon and Yield are in %, Margin, DM and Spread in bp, Price in points. Write "
+     "the contractual margin index, price basis, yield basis (YTM, YTW or stated basis), "
+     "DM tenor, spread basis and quote date in their own cells. No midpoint or quote "
+     "attribution from an unconfirmed identity. Keep native size with currency and scale "
+-    "(e.g. 500 with USD million); no par/carrying substitution. Append Rating (Agency) columns "
+-    "after Basis for other named agencies. Preserve the source and qualifications in Basis. "
++    "(500 with USD million); no par/carrying substitution. Append Rating (Agency) columns "
++    "after Basis for other agencies. Keep source and qualifications in Basis. "
+     f"Write one `### {COMPARABLES}` table headed `| {' | '.join(COMPARABLE_COLUMNS)} |`. "
+     "For each compared instrument group, name its Reference and give its Issuer row first, "
+     "then Peer and Benchmark rows. Keep YTM in %, 3Y DM and its written difference in bp. "
+-    "A contractual margin or other DM tenor is not 3Y DM. Keep the written difference sign "
+-    "and basis; do not create one. Never pool aggregates into the individual peers. Use "
++    "A contractual margin or other DM tenor is not 3Y DM. Keep the written difference, its "
++    "sign and basis, never created; a positive one needs no `+`. Never pool aggregates into "
++    "individual peers. Use "
+     f"`Not supplied: <reason>` for unstated values. If a table has no assessable rows, use "
+     f"one row named {NO_INSTRUMENT} or {NO_COMPARABLE}, with reasons as gaps except for "
+     "the assessment Period and the Basis or Source."
+diff --git a/tests/test_cpos_launch.py b/tests/test_cpos_launch.py
+index 11fef49f9..bdebf0721 100644
+--- a/tests/test_cpos_launch.py
++++ b/tests/test_cpos_launch.py
+@@ -2626,7 +2626,7 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
+ # measures d4d9969b... with that contract. R07 adds the covenant Coverage and basket rules
+ # and shortens the shared transport wording before METHOD_MARK. The constant keeps its name.
+ CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
+-    "07e012b2744713caff7505a4280c9ab85369dc4c7ef8fdf4776836c56d00c585"
++    "b644183ef007a02b007dc904d8cabc5e6d12ba812c316f88798aaf655e78d813"
+ )
+ 
+ 
+@@ -6056,7 +6056,7 @@ def test_the_forecast_instructions_lock_the_entry_values_the_method_would_ask_fo
+     assert "[forecast horizon: the three fiscal years after the base period]" in block
+     assert "[base period: the current period the context names]" in block
+     assert "[cases: base/upside/downside]" in block
+-    assert "do not ask for them and do not block the forecast for them" in block
++    assert "do not ask for them or block the forecast on them" in block
+     # The helper scripts are a transport mechanic here, not an analytical gate.
+     for script in ("prepare_invocation.py", "validate_handoff.py"):
+         assert script in block
+@@ -7946,7 +7946,7 @@ def test_a_refusal_that_mentions_base_later_in_its_text_is_not_an_operand_refusa
+ def test_both_forecast_instructions_ask_for_the_scale():
+     forward, layer1 = cpos_launch.FORECAST_BLOCK, cpos_launch.LAYER1_FORECAST_BLOCK
+     assert "`scale` is `1` for millions and `1000` for thousands" in forward
+-    assert "Python publishes its own calculations in millions" in forward
++    assert "Python publishes its calculations in millions" in forward
+     assert (
+         "block's stated currency and scale without rounding or shifting a decimal point" in forward
+     )
+@@ -11530,7 +11530,7 @@ def test_every_prose_module_carries_the_2026_11_28_institutional_voice_rules(tmp
+             "6.375%",
+             "MW, GW, tonnes",
+             "$250mm",
+-            "`## Calculations`, write one clean numeric expression per row",
++            "`## Calculations`, one expression per row: numbers, `+ - × /`, grouping brackets",
+             "Single cutoff disclosure:",
+         ):
+             assert phrase in head, (module, phrase)
+diff --git a/tests/test_credit_screening_pathway.py b/tests/test_credit_screening_pathway.py
+index c21b66304..7b5df82cc 100644
+--- a/tests/test_credit_screening_pathway.py
++++ b/tests/test_credit_screening_pathway.py
+@@ -155,11 +155,11 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
+ # block matches the immediate R07 base byte for byte. The preceding pins were
+ # from before the R06 metadata and Coverage contracts.
+ LITE_INSTRUCTIONS_AT_BASE = {
+-    "CP-0": (74872, "6b14bad8ec90dbda08b9fda4816c378002b36fc0552089ee208e50c67b24afe9"),
++    "CP-0": (74875, "016171d3f097d20eb1bc196c3a665c1c636f59a39b32d53b5d82315ab9ccf7f1"),
+     "CP-1": (
+-        65634,
+-        "6ffbe47b4af8f02f6440286445186d1279563f5ea07c33181dbe0861c8f5f55a",
+-    ),  # G-29, O-9
++        65613,
++        "b24ad3fd226638a873d18a6ed23310cb104d5b3a1142a9b713abddf9447ae9c8",
++    ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12)
+ }
+ 
+ 

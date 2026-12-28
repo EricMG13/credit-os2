@@ -1,0 +1,855 @@
+diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
+index 2214ac36..602d0896 100644
+--- a/.github/workflows/checks.yml
++++ b/.github/workflows/checks.yml
+@@ -104,7 +104,7 @@ jobs:
+         run: |
+           # Fallow's coverage-output ignore also matches the application's Coverage source.
+           npx --yes fallow@"$FALLOW_VERSION" list --root web --files --format json --quiet \
+-            | jq --exit-status '.files | index("src/pages/connected/coverage/shared.ts") != null'
++            | jq --exit-status '.files | index("src/pages/connected/coverage/model.ts") != null'
+           npx --yes fallow@"$FALLOW_VERSION" dead-code --root web
+       - run: npm --prefix web run duplication
+       - run: npm --prefix web test
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 70a699f0..129c0c5d 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,20 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-02 — CI fast tests as six shards (PR #314)
++
++Fast tests run as six crc32(nodeid) shards plus the aggregate "fast tests and page logic" check: 5m20s, against 16–23 min before. 15605 tests = 15601 + 4 new shard tests, with none skipped, moved or deleted. Exposed and fixed a test-isolation leak in tests/test_react_coverage.py. The newest-run key now follows R15-10 (PR manager's ruling after an independent review found an earlier attempt key-fitted).
++
++- ci-fast-tests shards (checks.yml, tests/conftest.py, tests/test_ci_shards.py, QUALITY-GATE.md): agent=mx-feature fix-rounds=1 gates-first-pass=n (inner-pytest re-sharding found in CI; fixed by popping the shard variables).
++- test_react_coverage isolation and R15-10 key: agent=mx-feature fix-rounds=1 gates-first-pass=n.
++
++## 2026-12-02 — Redo batch: dead Coverage data exports (`claude/batch-dead-exports`)
++
++Offline on main `4b1c2c2e7`, then main `fabff669a` and `931c3c9ac` merged; no provider ran; USD 0. Part of the redo plan's post-merge Low/Info batch (owner, 2026-12-02: "Checkpoint done, start"), split into its own PR for the 800-line cap.
++
++- L-f dead coverageData exports, `coverage/shared.ts`, and the Fallow guard re-pointed at `coverage/model.ts` (ruling L-f-1): agent=mx-scaffold fix-rounds=0 gates-first-pass=n (the unused-code check failed first on the orphaned `shared.ts`, ruled).
++- Review: mx-precise PASS (no production importer of any deleted symbol; live-function assertions kept; Fallow 3.51.0 list and dead-code exit 0). Gates: unused, lint, typecheck, format, duplication, build, 6,510 connected Vitest, quality gate exit 0. Dead-code removal has no failing test; the probe and knip are its evidence.
++
+ ## 2026-12-02 — Deferred #298 findings fixed on main (`claude/deferred-298-fixes`)
+ 
+ Owner: "fix earlier PRs". The lead coordinator's overlap ruling left the limitation Lead lines, the empty Refinancing grid, notes under charts, Overview tiles and Downside notation, and Overview FCF / debt to design-grill S1–S3. The owner left the net leverage label thinning to the redesign. `_PAST_RATING` was closed as no defect: `register_table` already strips `*` and backticks, and the rest of the difference is ruled (2026-12-01 three-state rule). Ruling: `docs/rulings/2026-12-01-forecast-grid-default-view.md`. Frozen helpers untouched.
+diff --git a/web/src/pages/connected/coverage/ciGuard.test.ts b/web/src/pages/connected/coverage/ciGuard.test.ts
+index 6ca8d983..ac214bd3 100644
+--- a/web/src/pages/connected/coverage/ciGuard.test.ts
++++ b/web/src/pages/connected/coverage/ciGuard.test.ts
+@@ -10,6 +10,6 @@ it("the Fallow guard in checks.yml names a Coverage source file that exists (R16
+   const named = [...workflow.matchAll(/index\("(src\/pages\/connected\/coverage\/[^"]+)"\)/gu)].map(
+     (match) => match[1] ?? "",
+   );
+-  expect(named).toEqual(["src/pages/connected/coverage/shared.ts"]);
++  expect(named).toEqual(["src/pages/connected/coverage/model.ts"]);
+   for (const file of named) expect(existsSync(path.join(repo, "web", file))).toBe(true);
+ });
+diff --git a/web/src/pages/connected/coverage/shared.ts b/web/src/pages/connected/coverage/shared.ts
+deleted file mode 100644
+index 7c6f41d2..00000000
+--- a/web/src/pages/connected/coverage/shared.ts
++++ /dev/null
+@@ -1,10 +0,0 @@
+-import { containsReference, methodNote, readerText } from "../publishedReport";
+-
+-/**
+- * Module prose for a working page, by the reader's own rule: Markdown marks dropped and module
+- * codes named; nothing when the text carries a source reference, which is read in Evidence.
+- */
+-export function prose(text: string | undefined): string | null {
+-  const plain = (text ?? "").replaceAll("**", "").replaceAll("`", "").trim();
+-  return plain === "" || methodNote(plain) || containsReference(plain) ? null : readerText(plain);
+-}
+diff --git a/web/src/pages/connected/coverageData.s21-1-3.test.ts b/web/src/pages/connected/coverageData.s21-1-3.test.ts
+deleted file mode 100644
+index 38c9b90f..00000000
+--- a/web/src/pages/connected/coverageData.s21-1-3.test.ts
++++ /dev/null
+@@ -1,57 +0,0 @@
+-import { expect, it } from "vitest";
+-// Probe S21-1-3: `commonPeriod` counts FACTS, not runs. coverageData.ts documents it as "the
+-// reported [period] most newest runs state a figure for, the later of equals". An issuer whose run
+-// states one period on two rows (a period the page never ranks) counts twice for it.
+-// Answer key (by hand): newest runs and the periods they state: A: FY2024 (two rows); B: FY2025;
+-// C: FY2025; D: FY2024. Runs stating FY2024 = {A, D} = 2; FY2025 = {B, C} = 2; a tie goes to the
+-// later period, FY2025. (FY2025 is also the period at which 2 issuers can be ranked; FY2024 ranks
+-// only D, because A states it twice.)
+-import { commonPeriod, type Coverage } from "./coverageData";
+-
+-const SHA = "a".repeat(64);
+-const issuer = (key: string) => ({
+-  key,
+-  name: key.toUpperCase(),
+-  sector: null,
+-  runs: [
+-    {
+-      key: `${key}1`,
+-      folder: `${key}-run`,
+-      asOf: "2026-03-31",
+-      pathway: null,
+-      pathwayTitle: null,
+-      cells: {},
+-      other: [],
+-    },
+-  ],
+-});
+-let line = 0;
+-const fact = (key: string, period: string, text: string) => ({
+-  field: "f",
+-  issuer: key,
+-  run: `${key}1`,
+-  period,
+-  row: null,
+-  text,
+-  at: Number(text),
+-  unit: "x",
+-  line: ++line,
+-  output: `${key}-run/CP-1.md`,
+-  sha256: SHA,
+-});
+-const data: Coverage = {
+-  columns: [],
+-  issuers: ["a", "b", "c", "d"].map(issuer),
+-  fields: [{ id: "f", module: "CP-1", group: "G", label: "L", kind: "number", series: "period" }],
+-  facts: [
+-    fact("a", "FY2024", "3.0"),
+-    fact("a", "FY2024", "3.1"),
+-    fact("b", "FY2025", "2.0"),
+-    fact("c", "FY2025", "2.5"),
+-    fact("d", "FY2024", "4.0"),
+-  ],
+-};
+-
+-it("opens on the period most runs state a figure for, the later of equals", () => {
+-  expect(commonPeriod(data, data.issuers, "f")).toBe("FY2025");
+-});
+diff --git a/web/src/pages/connected/coverageData.search.test.ts b/web/src/pages/connected/coverageData.search.test.ts
+deleted file mode 100644
+index 7c3c6ae4..00000000
+--- a/web/src/pages/connected/coverageData.search.test.ts
++++ /dev/null
+@@ -1,91 +0,0 @@
+-import { expect, it } from "vitest";
+-// Search matches the text the page draws, not the raw module text: a passage drawn as
+-// "Read this in Evidence." is not found by what is hidden, and Markdown marks and module codes
+-// are read as the page draws them.
+-import { matchIssuers, type Coverage, type Fact } from "./coverageData";
+-
+-// The open filters of `matchIssuers` (R16-30: coverageData no longer exports a second `NO_FILTERS`).
+-const NO_FILTERS: Parameters<typeof matchIssuers>[1] = {
+-  query: "",
+-  sector: "all",
+-  pathway: "all",
+-  module: "all",
+-  state: "all",
+-  choice: "all",
+-  word: "all",
+-  min: "",
+-  max: "",
+-};
+-
+-const SHA = "d".repeat(64);
+-const issuer = (key: string) => ({
+-  key,
+-  name: key.toUpperCase(),
+-  sector: null,
+-  runs: [
+-    {
+-      key: `${key}1`,
+-      folder: `${key}-run`,
+-      asOf: "2026-03-31",
+-      pathway: null,
+-      pathwayTitle: null,
+-      cells: {},
+-      other: [],
+-    },
+-  ],
+-});
+-let line = 0;
+-const passage = (key: string, text: string): Fact => ({
+-  field: "cp-2/finding",
+-  issuer: key,
+-  run: `${key}1`,
+-  period: null,
+-  row: null,
+-  text,
+-  at: null,
+-  line: ++line,
+-  output: `${key}-run/CP-2.md`,
+-  sha256: SHA,
+-});
+-const data: Coverage = {
+-  columns: [],
+-  issuers: ["a", "b", "c"].map(issuer),
+-  fields: [
+-    { id: "cp-2/finding", module: "CP-2", group: "Findings", label: "Finding", kind: "text" },
+-  ],
+-  facts: [
+-    passage("a", "Cash is held only in annual-report-2025.pdf page 45."),
+-    passage("b", "As CP-2 states, leverage is high."),
+-    passage("c", "The foo **bar** covenant is tight."),
+-  ],
+-};
+-const found = (query: string) =>
+-  matchIssuers(data, { ...NO_FILTERS, query }, null).map((item) => item.key);
+-
+-it("does not find a passage drawn as 'Read this in Evidence.' by its hidden file name", () => {
+-  expect(found("annual-report")).toEqual([]);
+-});
+-
+-it("finds a passage by the module name the page draws in place of its code", () => {
+-  expect(found("states, leverage")).toEqual(["b"]);
+-  expect(found("Fundamental credit states")).toEqual(["b"]);
+-});
+-
+-it("finds a passage across its Markdown marks", () => {
+-  expect(found("foo bar covenant")).toEqual(["c"]);
+-});
+-
+-it("does not match method notes or hidden impact references in search", () => {
+-  const withNotes: Coverage = {
+-    ...data,
+-    facts: [
+-      ...data.facts,
+-      { ...passage("a", "Module status: complete"), impact: "See calculation K1 for details." },
+-    ],
+-  };
+-  expect(matchIssuers(withNotes, { ...NO_FILTERS, query: "Module status" }, null)).toEqual([]);
+-  expect(matchIssuers(withNotes, { ...NO_FILTERS, query: "calculation K1" }, null)).toEqual([]);
+-  expect(matchIssuers(withNotes, { ...NO_FILTERS, query: "Read this in Evidence" }, null)).toEqual(
+-    [],
+-  );
+-});
+diff --git a/web/src/pages/connected/coverageData.test.ts b/web/src/pages/connected/coverageData.test.ts
+index fb01493d..94003e35 100644
+--- a/web/src/pages/connected/coverageData.test.ts
++++ b/web/src/pages/connected/coverageData.test.ts
+@@ -1,15 +1,7 @@
+ import {
+-  commonPeriod,
+   periodsOrdered,
+-  evidenceLink,
+-  factAt,
+   fieldUnits,
+-  figure,
+-  groupKey,
+-  matchIssuers,
+-  readBound,
+   periodsOf,
+-  rank,
+   trend,
+   type Coverage,
+   type CoverageRun,
+@@ -17,19 +9,6 @@ import {
+   type Issuer,
+ } from "./coverageData";
+ 
+-// The open filters of `matchIssuers` (R16-30: coverageData no longer exports a second `NO_FILTERS`).
+-const NO_FILTERS: Parameters<typeof matchIssuers>[1] = {
+-  query: "",
+-  sector: "all",
+-  pathway: "all",
+-  module: "all",
+-  state: "all",
+-  choice: "all",
+-  word: "all",
+-  min: "",
+-  max: "",
+-};
+-
+ const LEVERAGE = "cp-1/leverage/net";
+ const CONFIDENCE = "cp-2/reader-summary/confidence";
+ const FINDING = "cp-2/reader-summary/finding";
+@@ -123,86 +102,14 @@ const data: Coverage = {
+   ],
+ };
+ 
+-const names = (issuers: readonly { name: string }[]) => issuers.map((issuer) => issuer.name);
+-
+-test("periods are read as written, ordered by year, and the view opens on the most stated", () => {
++test("periods are read as written and ordered by year", () => {
+   expect(periodsOf(data, data.issuers, LEVERAGE)).toEqual(["FY2024", "FY2025"]);
+-  expect(commonPeriod(data, data.issuers, LEVERAGE)).toBe("FY2025");
+   // "Thereafter" cannot be ordered, so the module's own order stands.
+   expect(periodsOf(data, data.issuers, MATURITY)).toEqual([
+     "Thereafter",
+     "FY2027",
+     "FY2026 / 2026-09-30",
+   ]);
+-  expect(factAt(data, "a2", LEVERAGE, "FY2024")?.text).toBe("5.1");
+-  expect(factAt(data, "b1", LEVERAGE, "FY2024")).toBeUndefined();
+-  expect(commonPeriod(data, data.issuers, "no such field")).toBeNull();
+-});
+-
+-test("a rank reads one period, keeps units apart, keeps zero and lists missing separately", () => {
+-  const ranking = rank(data, data.issuers, LEVERAGE, "FY2025", "low");
+-  expect(
+-    ranking.units.map((u) => [u.unit, u.rows.map((r) => [r.issuer.name, r.fact.text])]),
+-  ).toEqual([
+-    [
+-      "x",
+-      [
+-        ["Beta", "0.0"],
+-        ["Alpha", "4.6"],
+-      ],
+-    ],
+-    ["US$m", [["Gamma", "1,250"]]],
+-  ]);
+-  expect(
+-    ranking.missing.map((m) => [m.issuer.name, m.fact?.text, m.stated, m.repeated.length]),
+-  ).toEqual([["Delta", "Not supplied: no cash", [], 0]]);
+-  const high = rank(data, data.issuers, LEVERAGE, "FY2025", "high").units[0]?.rows ?? [];
+-  expect(high.map((row) => row.issuer.name)).toEqual(["Alpha", "Beta"]);
+-});
+-
+-test("an issuer with no figure for the chosen period is never ranked on another period", () => {
+-  const ranking = rank(data, data.issuers, LEVERAGE, "FY2024", "high");
+-  expect(ranking.units.map((u) => u.rows.map((r) => [r.issuer.name, r.fact.text]))).toEqual([
+-    [["Alpha", "5.1"]],
+-  ]);
+-  expect(
+-    ranking.missing.map((m) => [m.issuer.name, m.fact?.text, m.stated, m.repeated.length]),
+-  ).toEqual([
+-    ["Beta", undefined, ["FY2025"], 0],
+-    ["Gamma", undefined, ["FY2025"], 0],
+-    ["Delta", undefined, [], 0],
+-  ]);
+-});
+-
+-test("filters read the newest run only, and a numeric bound never removes an issuer it did not compare", () => {
+-  const at = (filters: Partial<typeof NO_FILTERS>, period: string | null = "FY2025") =>
+-    names(matchIssuers(data, { ...NO_FILTERS, ...filters }, LEVERAGE, period));
+-  expect(at({})).toEqual(["Alpha", "Beta", "Gamma", "Delta"]);
+-  // Delta states no figure for FY2025, so no bound compares it: it stays, whatever the bound.
+-  expect(at({ max: "5" })).toEqual(["Alpha", "Beta", "Delta"]);
+-  expect(at({ min: "5" })).toEqual(["Gamma", "Delta"]);
+-  expect(at({ min: "0", max: "0" })).toEqual(["Beta", "Delta"]);
+-  // Only Alpha states a figure for FY2024; the others were not compared and stay.
+-  expect(at({ max: "5.1" }, "FY2024")).toEqual(["Alpha", "Beta", "Gamma", "Delta"]);
+-  expect(at({ max: "5" }, "FY2024")).toEqual(["Beta", "Gamma", "Delta"]);
+-  expect(at({ max: "5" }, null)).toHaveLength(4);
+-  expect(at({ sector: "Retail" })).toEqual(["Beta", "Delta"]);
+-  expect(at({ pathway: "Lite credit assessment" })).toEqual(["Gamma"]);
+-  expect(at({ choice: CONFIDENCE, word: "High" })).toEqual(["Alpha"]);
+-  expect(at({ query: "waiver" })).toEqual(["Alpha"]);
+-  expect(at({ query: "headroom IS thin" })).toEqual(["Alpha"]);
+-  expect(at({ module: "CP-6", state: "assessed" })).toEqual([]);
+-  expect(at({ module: "CP-6", state: "not-assessable" })).toHaveLength(4);
+-});
+-
+-test("groups are the delivered word, the sector or the pathway", () => {
+-  const [alpha, , gamma] = data.issuers;
+-  if (!alpha || !gamma) throw new Error("fixture");
+-  expect(groupKey(data, alpha, CONFIDENCE)).toBe("High");
+-  expect(groupKey(data, gamma, CONFIDENCE)).toBe("Not stated");
+-  expect(groupKey(data, gamma, "sector")).toBe("Sector not recorded");
+-  expect(groupKey(data, gamma, "pathway")).toBe("Lite credit assessment");
+-  expect(groupKey(data, alpha, "none")).toBe("");
+ });
+ 
+ test("a trend follows the module's periods, one line per issuer's newest run, in one unit", () => {
+@@ -217,18 +124,6 @@ test("a trend follows the module's periods, one line per issuer's newest run, in
+   ]);
+ });
+ 
+-test("a figure is drawn as written and links to its own line of evidence", () => {
+-  const [first, , , , money, gap] = data.facts;
+-  const [alpha] = data.issuers;
+-  if (!first || !money || !gap || !alpha?.runs[0]) throw new Error("fixture");
+-  expect(figure(first)).toBe("5.1x");
+-  expect(figure(money)).toBe("$1,250m");
+-  expect(figure(gap)).toBe("Not supplied: no cash");
+-  expect(evidenceLink(alpha.runs[0], first)).toBe(
+-    `/report/folder%20a2#evidence/a2%2FCP-1.md~${"a".repeat(64)}-1`,
+-  );
+-});
+-
+ test("a period of one form is put in time order whatever order the rows are in", () => {
+   const dated = (period: string) =>
+     fact("b1", "beta", "x", { period, text: "1", at: 1, unit: "x" });
+@@ -253,7 +148,7 @@ test("a period of one form is put in time order whatever order the rows are in",
+   expect(periodsOf(unread, unread.issuers, "x")).toEqual(["Second half", "First half"]);
+ });
+ 
+-test("a period stated twice has no one figure: it is not ranked, bounded or drawn", () => {
++test("a period stated twice has no one figure: it is not drawn", () => {
+   const twice: Coverage = {
+     ...data,
+     facts: [
+@@ -261,62 +156,10 @@ test("a period stated twice has no one figure: it is not ranked, bounded or draw
+       fact("a2", "alpha", LEVERAGE, { period: "FY2025", text: "4.1", at: 4.1, unit: "x" }),
+     ],
+   };
+-  expect(factAt(twice, "a2", LEVERAGE, "FY2025")).toBeUndefined();
+-  const ranking = rank(twice, twice.issuers, LEVERAGE, "FY2025", "high");
+-  expect(ranking.units[0]?.rows.map((row) => row.issuer.name)).toEqual(["Beta"]);
+-  const alpha = ranking.missing.find((item) => item.issuer.name === "Alpha");
+-  expect(alpha?.repeated.map((row) => row.text)).toEqual(["4.6", "4.1"]);
+-  // Alpha states the period twice (no one figure), Delta none: neither was compared, so both stay.
+-  expect(names(matchIssuers(twice, { ...NO_FILTERS, max: "5" }, LEVERAGE, "FY2025"))).toEqual([
+-    "Alpha",
+-    "Beta",
+-    "Delta",
+-  ]);
+   const [series] = trend(twice, twice.issuers, LEVERAGE, "x").series;
+   expect(series?.points.map((point) => point?.text ?? null)).toEqual(["5.1", null]);
+ });
+ 
+-test("a comma that is not a thousands group is invalid, never read as a different number", () => {
+-  for (const typed of ["1,0", "1,00", "12,34", "1,2345", ",5", "1,000,0"])
+-    expect(readBound(typed)).toEqual({ value: null, invalid: true });
+-  expect(readBound("1,000")).toEqual({ value: 1000, invalid: false });
+-  expect(readBound("1,234,567.5")).toEqual({ value: 1234567.5, invalid: false });
+-});
+-
+-test("a bound compares one reporting unit and never removes an issuer it did not compare", () => {
+-  const mixed: Coverage = {
+-    ...data,
+-    facts: [
+-      fact("a2", "alpha", LEVERAGE, { period: "FY2025", text: "4.6", at: 4.6, unit: "x" }),
+-      fact("b1", "beta", LEVERAGE, { period: "FY2025", text: "610", at: 610, unit: "%" }),
+-    ],
+-  };
+-  const bound = { ...NO_FILTERS, min: "5" };
+-  // Gamma and Delta state nothing for the period: not compared, so they stay.
+-  expect(names(matchIssuers(mixed, bound, LEVERAGE, "FY2025", "x"))).toEqual([
+-    "Beta",
+-    "Gamma",
+-    "Delta",
+-  ]);
+-  expect(names(matchIssuers(mixed, bound, LEVERAGE, "FY2025", "%"))).toEqual([
+-    "Alpha",
+-    "Beta",
+-    "Gamma",
+-    "Delta",
+-  ]);
+-});
+-
+-test("a bound may carry thousands separators; any other text is invalid, not ignored silently", () => {
+-  expect(readBound("")).toEqual({ value: null, invalid: false });
+-  expect(readBound(" 1,250 ")).toEqual({ value: 1250, invalid: false });
+-  expect(readBound("-0.5")).toEqual({ value: -0.5, invalid: false });
+-  expect(readBound("5x")).toEqual({ value: null, invalid: true });
+-  expect(names(matchIssuers(data, { ...NO_FILTERS, min: "1,000" }, LEVERAGE, "FY2025"))).toEqual([
+-    "Gamma",
+-    "Delta",
+-  ]);
+-});
+-
+ const ltm = (rows: [string, number][]): Coverage => ({
+   ...data,
+   issuers: [data.issuers[0] as Issuer],
+@@ -382,146 +225,22 @@ test("a trend puts last twelve months, quarters and forecasts in the one period
+   expect(one([["Second half", 1]]).ordered).toBe(true);
+ });
+ 
+-test("a period the rule cannot order is opened on the first stated, never on 'the later'", () => {
++test("periods the rule cannot order are reported as unordered", () => {
+   const unordered = ltm([
+     ["Second half", 4.0],
+     ["First half", 4.5],
+   ]);
+   expect(periodsOrdered(unordered, unordered.issuers, LEVERAGE)).toBe(false);
+-  expect(commonPeriod(unordered, unordered.issuers, LEVERAGE)).toBe("Second half");
+   const newestFirst = ltm([
+     ["LTM Jun 2026", 4.0],
+     ["LTM Dec 2025", 4.5],
+   ]);
+   expect(periodsOrdered(newestFirst, newestFirst.issuers, LEVERAGE)).toBe(true);
+-  expect(commonPeriod(newestFirst, newestFirst.issuers, LEVERAGE)).toBe("LTM Jun 2026");
+   const ordered = ltm([
+     ["FY2024", 4.0],
+     ["FY2025", 4.5],
+   ]);
+   expect(periodsOrdered(ordered, ordered.issuers, LEVERAGE)).toBe(true);
+-  expect(commonPeriod(ordered, ordered.issuers, LEVERAGE)).toBe("FY2025");
+-});
+-
+-// Review of 2026-11-25: Coverage opens on a reported period (an actual, a year to date or a last
+-// twelve months) where the newest runs state one, never on a pro forma or forecast period that
+-// happens to be stated as often.
+-test("the view opens on the most stated reported period, not a pro forma or forecast one", () => {
+-  const equal = ltm([
+-    ["FY2026E", 3.1],
+-    ["PF LTM Jun 2025", 3.9],
+-    ["FY2024", 4.5],
+-    ["LTM Jun 2025", 4.2],
+-  ]);
+-  expect(commonPeriod(equal, equal.issuers, LEVERAGE)).toBe("LTM Jun 2025");
+-  // A forecast stated by more runs than any reported period still does not open the view.
+-  const two: Coverage = {
+-    ...data,
+-    facts: [
+-      fact("a2", "alpha", LEVERAGE, { period: "FY2026E", text: "3.1", at: 3.1, unit: "x" }),
+-      fact("b1", "beta", LEVERAGE, { period: "FY2026E", text: "2.9", at: 2.9, unit: "x" }),
+-      fact("a2", "alpha", LEVERAGE, { period: "FY2024", text: "4.5", at: 4.5, unit: "x" }),
+-      fact("b1", "beta", LEVERAGE, { period: "FY2025", text: "4.0", at: 4.0, unit: "x" }),
+-    ],
+-  };
+-  expect(commonPeriod(two, two.issuers, LEVERAGE)).toBe("FY2025");
+-  // With no reported period stated, the most stated period of any class, the later of equals.
+-  const forward = ltm([
+-    ["FY2027E", 2.8],
+-    ["PF FY2025", 3.9],
+-    ["FY2026E", 3.1],
+-  ]);
+-  expect(commonPeriod(forward, forward.issuers, LEVERAGE)).toBe("FY2027E");
+-  // Where a label cannot be placed there is no "later": the first reported period as written.
+-  const unordered = ltm([
+-    ["FY2026E", 3.1],
+-    ["Run rate", 4.4],
+-    ["FY2024", 4.5],
+-    ["FY2023", 4.9],
+-  ]);
+-  expect(periodsOrdered(unordered, unordered.issuers, LEVERAGE)).toBe(false);
+-  expect(commonPeriod(unordered, unordered.issuers, LEVERAGE)).toBe("FY2024");
+-  // No figure stated for any period: still a reported period, the latest.
+-  const gaps: Coverage = {
+-    ...data,
+-    issuers: [data.issuers[0] as Issuer],
+-    facts: ["FY2026E", "FY2024", "FY2023"].map((period) =>
+-      fact("a2", "alpha", LEVERAGE, { period, text: "Not supplied", gap: true }),
+-    ),
+-  };
+-  expect(commonPeriod(gaps, gaps.issuers, LEVERAGE)).toBe("FY2024");
+-});
+-
+-it("a search does not keep an issuer on a decision module's passage", () => {
+-  const base = run("r1", "2026-03-31");
+-  const issuer: Issuer = { key: "a", name: "Alpha", sector: null, runs: [base] };
+-  const text = (module: string): Coverage["fields"][number] => ({
+-    id: `${module.toLowerCase()}/reader-summary/bottomline`,
+-    module,
+-    group: "Findings",
+-    label: "Bottom line",
+-    kind: "text",
+-  });
+-  const fact = (module: string, words: string): Fact => ({
+-    field: text(module).id,
+-    issuer: "a",
+-    run: "r1",
+-    period: null,
+-    row: null,
+-    text: words,
+-    at: null,
+-    line: 1,
+-    output: `f/${module}.md`,
+-    sha256: "a".repeat(64),
+-  });
+-  const data: Coverage = {
+-    columns: [],
+-    issuers: [issuer],
+-    fields: [text("CP-2"), text("CP-6")],
+-    facts: [fact("CP-2", "moderate leverage"), fact("CP-6", "add exposure")],
+-  };
+-  expect(matchIssuers(data, { ...NO_FILTERS, query: "moderate" }, null)).toHaveLength(1);
+-  expect(matchIssuers(data, { ...NO_FILTERS, query: "add exposure" }, null)).toHaveLength(0);
+-});
+-
+-test("commonPeriod ignores unrankable repeated rows when picking the most stated or first unordered period", () => {
+-  const repeated: Coverage = {
+-    columns: [],
+-    issuers: [
+-      { key: "a", name: "Alpha", sector: null, runs: [run("a1", "2026-03-31")] },
+-      { key: "b", name: "Beta", sector: null, runs: [run("b1", "2026-03-31")] },
+-    ],
+-    fields: [
+-      {
+-        id: LEVERAGE,
+-        module: "CP-1",
+-        group: "Leverage",
+-        label: "Net debt / EBITDA",
+-        kind: "number",
+-        series: "period",
+-      },
+-    ],
+-    facts: [
+-      fact("a1", "a", LEVERAGE, { period: "FY2023", text: "3.0", at: 3.0, unit: "x" }),
+-      fact("a1", "a", LEVERAGE, { period: "FY2024", text: "3.5", at: 3.5, unit: "x" }),
+-      fact("a1", "a", LEVERAGE, { period: "FY2024", text: "3.6", at: 3.6, unit: "x" }),
+-      fact("b1", "b", LEVERAGE, { period: "FY2023", text: "4.0", at: 4.0, unit: "x" }),
+-      fact("b1", "b", LEVERAGE, { period: "FY2024", text: "4.5", at: 4.5, unit: "x" }),
+-      fact("b1", "b", LEVERAGE, { period: "FY2024", text: "4.6", at: 4.6, unit: "x" }),
+-    ],
+-  };
+-  expect(commonPeriod(repeated, repeated.issuers, LEVERAGE)).toBe("FY2023");
+-
+-  const unorderedRepeated: Coverage = {
+-    ...repeated,
+-    issuers: [repeated.issuers[0] as Issuer],
+-    facts: [
+-      fact("a1", "a", LEVERAGE, { period: "First half", text: "3.1", at: 3.1, unit: "x" }),
+-      fact("a1", "a", LEVERAGE, { period: "First half", text: "3.2", at: 3.2, unit: "x" }),
+-      fact("a1", "a", LEVERAGE, { period: "Second half", text: "3.3", at: 3.3, unit: "x" }),
+-    ],
+-  };
+-  expect(commonPeriod(unorderedRepeated, unorderedRepeated.issuers, LEVERAGE)).toBe("Second half");
+ });
+ 
+ it("exports no second NO_FILTERS or Filters: the page's filters are coverage/model's (R16-30)", async () => {
+diff --git a/web/src/pages/connected/coverageData.ts b/web/src/pages/connected/coverageData.ts
+index 6e5900fd..78653b48 100644
+--- a/web/src/pages/connected/coverageData.ts
++++ b/web/src/pages/connected/coverageData.ts
+@@ -1,8 +1,5 @@
+ import { requestAhead } from "./ahead";
+ import { comparePeriodKeys, periodKey } from "@/utils/periodOrder";
+-import { writtenUnit } from "./moneyUnits";
+-import { prose } from "./coverage/shared";
+-import { DECISION_MODULES, periodPlace } from "./reportView";
+ 
+ /**
+  * Coverage's reply (`react_frontend/coverage.py`). Every `text` is the module's own; `at` only
+@@ -202,22 +199,6 @@ export async function getCoverage(signal: AbortSignal): Promise<Coverage | null>
+   return (await response.json()) as Coverage | null;
+ }
+ 
+-/** The filters `matchIssuers` reads. The page's own are `Filters` in coverage/model.ts (R16-30). */
+-type MatchFilters = {
+-  query: string;
+-  sector: string;
+-  pathway: string;
+-  /** A fixed column's code, or "all". */
+-  module: string;
+-  state: CellState | "all";
+-  /** A choice field's id and one of its delivered words, or "all". */
+-  choice: string;
+-  word: string;
+-  /** Bounds on the chosen number field, as typed; empty is open. */
+-  min: string;
+-  max: string;
+-};
+-
+ /** The run every view reads for an issuer: its newest. The reply carries facts for that run only. */
+ export function latestRun(issuer: Issuer): CoverageRun | undefined {
+   return issuer.runs[0];
+@@ -227,22 +208,6 @@ export function factsOf(data: Coverage, run: string, field?: string): Fact[] {
+   return data.facts.filter((fact) => fact.run === run && (!field || fact.field === field));
+ }
+ 
+-/** Every row the run states for one period of a field, as the module wrote them. */
+-function factsAt(data: Coverage, run: string, field: string, period: string): Fact[] {
+-  return factsOf(data, run, field).filter((fact) => fact.period === period);
+-}
+-
+-/** The run's one row for a period; nothing when it states none, or states the period twice. */
+-export function factAt(
+-  data: Coverage,
+-  run: string,
+-  field: string,
+-  period: string,
+-): Fact | undefined {
+-  const found = factsAt(data, run, field, period);
+-  return found.length === 1 ? found[0] : undefined;
+-}
+-
+ /**
+  * Period labels in the one period order (`periodKey`): fiscal years oldest first, then year to
+  * date, last twelve months, pro forma and forecast periods. `ordered` is true only when the rule
+@@ -278,186 +243,7 @@ export function periodsOrdered(data: Coverage, issuers: readonly Issuer[], field
+   return inOrder(newestFacts(data, issuers, field).flatMap((fact) => fact.period ?? [])).ordered;
+ }
+ 
+-/** The reported periods among these (an actual, a year to date or a last twelve months), as
+- * `periodPlace` reads them; every period where none is reported. */
+-function reportedFirst(periods: readonly string[]) {
+-  const reported = periods.filter((period) => periodPlace(period)?.reported);
+-  return reported.length ? reported : periods;
+-}
+-
+-/**
+- * The period a view opens on: the reported one most newest runs state a figure for, the later of
+- * equals; a pro forma or forecast period only where they state no reported one. Where the periods
+- * cannot be put in time order there is no "later": it opens on the first reported one as written.
+- * The reader sees it in the Period control and can change it.
+- */
+-export function commonPeriod(
+-  data: Coverage,
+-  issuers: readonly Issuer[],
+-  field: string,
+-): string | null {
+-  const periods = periodsOf(data, issuers, field);
+-  // A run counts for a period only when it states a single numeric row for it (rankable).
+-  const byPeriodRun = new Map<string, Map<string, Fact[]>>();
+-  for (const fact of newestFacts(data, issuers, field)) {
+-    if (fact.period === null) continue;
+-    let byRun = byPeriodRun.get(fact.period);
+-    if (!byRun) {
+-      byRun = new Map();
+-      byPeriodRun.set(fact.period, byRun);
+-    }
+-    const rows = byRun.get(fact.run);
+-    if (rows) rows.push(fact);
+-    else byRun.set(fact.run, [fact]);
+-  }
+-  const runs = new Map<string, Set<string>>();
+-  for (const [period, byRun] of byPeriodRun) {
+-    const rankable = new Set<string>();
+-    for (const [runKey, rows] of byRun) {
+-      if (rows.length === 1 && rows[0]?.at !== null) rankable.add(runKey);
+-    }
+-    if (rankable.size > 0) runs.set(period, rankable);
+-  }
+-  if (!periodsOrdered(data, issuers, field)) {
+-    const reported = reportedFirst(periods);
+-    return reported.find((period) => runs.has(period)) ?? reported[0] ?? null;
+-  }
+-  const counts = (period: string | null) => runs.get(period ?? "")?.size ?? 0;
+-  let best: string | null = null;
+-  for (const period of reportedFirst(periods.filter((stated) => runs.has(stated)))) {
+-    if (counts(period) >= counts(best)) best = period;
+-  }
+-  return best ?? reportedFirst(periods).at(-1) ?? null;
+-}
+-
+-/**
+- * A typed bound: empty is open; a number written with its decimal point, and optionally with
+- * comma thousands groups of three ("1,000"), is read as written; any other text, a comma used as a
+- * decimal point ("1,0") included, is invalid.
+- */
+-export function readBound(text: string): { value: number | null; invalid: boolean } {
+-  const typed = text.trim();
+-  if (typed === "") return { value: null, invalid: false };
+-  const plain = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(typed);
+-  return plain
+-    ? { value: Number(typed.replaceAll(",", "")), invalid: false }
+-    : { value: null, invalid: true };
+-}
+-
+-function within(fact: Fact | undefined, filters: MatchFilters, unit: string | null): boolean {
+-  const [min, max] = [readBound(filters.min).value, readBound(filters.max).value];
+-  if (min === null && max === null) return true;
+-  // A bound removes an issuer only after comparing its figure. A missing figure (never zero), a
+-  // stated gap and a period stated twice were not compared, so they stay: the page lists them.
+-  if (fact?.at === null || fact?.at === undefined) return true;
+-  // A bound compares figures in one reporting unit; a figure in another unit was not compared.
+-  if (unit !== null && (fact.unit ?? "") !== unit) return true;
+-  return (min === null || fact.at >= min) && (max === null || fact.at <= max);
+-}
+-
+-function says(data: Coverage, issuer: Issuer, run: CoverageRun, query: string): boolean {
+-  const wanted = query.trim().toLowerCase();
+-  if (!wanted) return true;
+-  const texts = [issuer.name, issuer.sector ?? "", run.pathwayTitle ?? ""];
+-  const withheld = new Set(
+-    data.fields.filter((item) => DECISION_MODULES.includes(item.module)).map((item) => item.id),
+-  );
+-  for (const fact of factsOf(data, run.key)) {
+-    if (fact.at === null && !withheld.has(fact.field))
+-      texts.push(prose(fact.text) ?? "", prose(fact.impact) ?? "");
+-  }
+-  return texts.some((text) => text.toLowerCase().includes(wanted));
+-}
+-
+-/** The issuers whose newest run passes every filter; the bounds read `field` at `period`. */
+-export function matchIssuers(
+-  data: Coverage,
+-  filters: MatchFilters,
+-  field: string | null,
+-  period: string | null = null,
+-  unit: string | null = null,
+-): Issuer[] {
+-  return data.issuers.filter((issuer) => {
+-    const run = latestRun(issuer);
+-    if (!run) return false;
+-    if (filters.sector !== "all" && issuer.sector !== filters.sector) return false;
+-    if (filters.pathway !== "all" && run.pathwayTitle !== filters.pathway) return false;
+-    if (filters.module !== "all" && filters.state !== "all") {
+-      if (run.cells[filters.module]?.state !== filters.state) return false;
+-    }
+-    if (filters.choice !== "all" && filters.word !== "all") {
+-      const said = factsOf(data, run.key, filters.choice).map((fact) => fact.text);
+-      if (!said.includes(filters.word)) return false;
+-    }
+-    if (field && period !== null && !within(factAt(data, run.key, field, period), filters, unit))
+-      return false;
+-    return says(data, issuer, run, filters.query);
+-  });
+-}
+-
+-type RankRow = { issuer: Issuer; run: CoverageRun; fact: Fact };
+-export type Ranking = {
+-  /** One list per reporting unit: figures in different units are never ranked together. */
+-  units: { unit: string; rows: RankRow[] }[];
+-  /**
+-   * Issuers whose newest run states no figure for the period: `fact` is the module's stated gap
+-   * when it wrote one, and `stated` the periods that run does state a figure for.
+-   */
+-  missing: {
+-    issuer: Issuer;
+-    run: CoverageRun;
+-    fact: Fact | undefined;
+-    stated: string[];
+-    /** The rows of a period the run states more than once: none of them is ranked. */
+-    repeated: Fact[];
+-  }[];
+-};
+-
+-/** Sort the delivered figures of one field at one period, newest run per issuer. */
+-export function rank(
+-  data: Coverage,
+-  issuers: readonly Issuer[],
+-  field: string,
+-  period: string,
+-  order: "high" | "low",
+-): Ranking {
+-  const units = new Map<string, RankRow[]>();
+-  const missing: Ranking["missing"] = [];
+-  for (const issuer of issuers) {
+-    const run = latestRun(issuer);
+-    if (!run) continue;
+-    const rows = factsAt(data, run.key, field, period);
+-    const fact = rows.length === 1 ? rows[0] : undefined;
+-    if (fact?.at === null || fact?.at === undefined) {
+-      const stated = factsOf(data, run.key, field)
+-        .filter((other) => other.at !== null)
+-        .flatMap((other) => other.period ?? []);
+-      missing.push({ issuer, run, fact, stated, repeated: rows.length > 1 ? rows : [] });
+-      continue;
+-    }
+-    const unit = fact.unit ?? "";
+-    units.set(unit, [...(units.get(unit) ?? []), { issuer, run, fact }]);
+-  }
+-  const sign = order === "high" ? -1 : 1;
+-  return {
+-    units: [...units].map(([unit, rows]) => ({
+-      unit,
+-      rows: rows.sort((a, b) => sign * ((a.fact.at ?? 0) - (b.fact.at ?? 0))),
+-    })),
+-    missing,
+-  };
+-}
+-
+-/** What a list is grouped by: nothing, sector, pathway, or a choice field's delivered word. */
+-export function groupKey(data: Coverage, issuer: Issuer, by: string): string {
+-  const run = latestRun(issuer);
+-  if (by === "sector") return issuer.sector ?? "Sector not recorded";
+-  if (by === "pathway") return run?.pathwayTitle ?? "Pathway not recorded";
+-  if (by === "none" || !run) return "";
+-  return factsOf(data, run.key, by)[0]?.text ?? "Not stated";
+-}
+-
+-export type TrendSeries = {
++type TrendSeries = {
+   /** The issuer's name; two issuers of one name are numbered. */
+   name: string;
+   run: CoverageRun;
+@@ -516,14 +302,3 @@ export function trend(
+     }),
+   };
+ }
+-
+-/** A figure as written, with its unit when the unit is not already part of the text. */
+-export function figure(fact: Fact): string {
+-  if (fact.at === null || !fact.unit) return fact.text;
+-  return writtenUnit(fact.text, fact.unit);
+-}
+-
+-/** Where a fact is read: its run's Evidence page, at the module's own line. */
+-export function evidenceLink(run: CoverageRun, fact: Fact): string {
+-  return `/report/${encodeURIComponent(run.folder)}#evidence/${encodeURIComponent(fact.output)}~${fact.sha256}-${String(fact.line)}`;
+-}

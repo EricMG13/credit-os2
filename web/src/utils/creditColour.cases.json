@@ -1,0 +1,20 @@
+[
+  ["netLeverage", "6.53", "warm"],
+  ["grossLeverage", "7.00", "hot"],
+  ["netLeverage", "5.49", "none"],
+  ["interestCover", "2.00", "warm"],
+  ["interestCover", "1.99", "hot"],
+  ["interestCover", "2.50", "none"],
+  ["interestCover", null, "none"],
+  ["grossLeverage", "5.5", "warm"],
+  ["grossLeverage", "6.999", "warm"],
+  ["fcfDebt", "0", "warm"],
+  ["fcfDebt", "-0.0001", "hot"],
+  ["fcfDebt", "5", "none"],
+  ["liquidityCoverage", "1.0", "warm"],
+  ["liquidityCoverage", "0.99", "hot"],
+  ["liquidityCoverage", "1.5", "none"],
+  ["covenantHeadroom", "5", "warm"],
+  ["covenantHeadroom", "4.99", "hot"],
+  ["covenantHeadroom", "15", "none"]
+]

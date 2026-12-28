@@ -1,0 +1,762 @@
+diff --git a/react_frontend/deliverables.py b/react_frontend/deliverables.py
+index ac96723be..3166b2de5 100644
+--- a/react_frontend/deliverables.py
++++ b/react_frontend/deliverables.py
+@@ -257,6 +257,18 @@ def _plain_folder(path: Path) -> bool:
+     return path.is_dir() and not path.is_symlink()
+ 
+ 
++_NAME_ID = re.compile(r"[a-z0-9-]+")
++_NAME_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
++
++
++def snapshot_filename(issuer_id: str, as_of: str) -> str:
++    """The download's name from the run's issuer ID and as-of date; the plain name when either is
++    absent or outside `[a-z0-9-]` / `YYYY-MM-DD`."""
++    if _NAME_ID.fullmatch(issuer_id) and _NAME_DATE.fullmatch(as_of):
++        return f"credit-snapshot-{issuer_id}-{as_of}.xlsx"
++    return "credit-snapshot.xlsx"
++
++
+ def reply(
+     match: re.Match[str],
+     layout: Layout,
+@@ -276,12 +288,23 @@ def reply(
+     except library_index.Refused as reason:
+         _LOG.warning("credit snapshot refused for run %r: %s", folder, reason)
+         raise http_base.refuse(404, "credit snapshot unavailable") from None
++    try:
++        issuer_id = library_index.workflow_run(path)[2].get("issuer_id")
++    except (library_index.Refused, OSError) as reason:
++        # The file name never costs the download: the workbook is verified and built, so a
++        # workflow.json that fails only now gives the plain name.
++        _LOG.warning(
++            "credit snapshot for run %r: the file name falls back to plain: %s", folder, reason
++        )
++        issuer_id = None
+     return http_base.Reply(
+         200,
+         data,
+         {
+             "Content-Type": XLSX,
+-            "Content-Disposition": 'attachment; filename="credit-snapshot.xlsx"',
++            "Content-Disposition": (
++                f'attachment; filename="{snapshot_filename(str(issuer_id or ""), run.as_of)}"'
++            ),
+             "Cache-Control": "no-store",
+         },
+     )
+diff --git a/src/deploy_workflow/credit_snapshot_workbook.py b/src/deploy_workflow/credit_snapshot_workbook.py
+index b3eac22a3..acb185eb6 100644
+--- a/src/deploy_workflow/credit_snapshot_workbook.py
++++ b/src/deploy_workflow/credit_snapshot_workbook.py
+@@ -17,8 +17,9 @@ holds them is drawn without them on the other sheets. A `Basis:` line is kept on
+ its paragraph and is never a cell of the four reader sheets; a scorecard row's own Basis cell is
+ the comment on its level cell.
+ 
+-A figure is stored as a number only when `credit_snapshot.figure` says so (the plain-decimal rule),
+-with the number format it returns, so the cell shows the handoff's digits; everything else is text.
++A computed figure is written as a number rounded to 15 significant digits (owner D144), with the
++number format `credit_snapshot.figure` returns, so the cell shows the handoff's digits; every other
++figure and all other cells are text, as before.
+ Analyst cells are blank, pale yellow, and the only cells filled yellow: no conditional format uses
+ yellow. A formula cell holds no cached value (openpyxl stores none), so a program that does not
+ calculate shows it empty; the plain values the app computed (Credit Score, medians) stay beside.
+@@ -40,10 +41,11 @@ import re
+ from collections import Counter
+ from collections.abc import Iterable, Mapping, Sequence
+ from dataclasses import dataclass, replace
+-from decimal import Decimal, localcontext
++from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
+ from typing import Any
+ 
+ from deploy_vii.period_order import PeriodClass, parse_period
++from deploy_workflow import credit_os_chips as chips
+ from deploy_workflow import credit_snapshot as snap
+ from deploy_workflow import credit_snapshot_formulas as fx
+ from deploy_workflow.cp2_scorecard import level_text
+@@ -300,6 +302,26 @@ def _lines(text: str, chars: float) -> int:
+     return sum(max(1, math.ceil(len(part) / max(chars, 1.0))) for part in text.split("\n"))
+ 
+ 
++def rounded_figure(text: str) -> snap.Figure | None:
++    """A plain decimal beyond `snap.MAX_DIGITS` significant digits as a number rounded half-even to
++    that many (owner D144): the figure a computed cell holds, its exact text kept on Sources. None
++    for text that is not a plain decimal or already fits (`snap.figure` takes those). Its number
++    format is General here; `_Page.settle` gives it its row's format."""
++    if snap._PLAIN.fullmatch(text) is None or snap.figure(text) is not None:
++        return None
++    plain = text.replace(",", "")
++    if plain.startswith("-") and not Decimal(plain):
++        return None
++    rounded = Context(prec=snap.MAX_DIGITS, rounding=ROUND_HALF_EVEN).plus(Decimal(plain))
++    exponent = int(rounded.as_tuple().exponent)
++    return snap.Figure(float(rounded) if exponent < 0 else int(rounded), "General")
++
++
++def _decimals(number_format: str) -> int:
++    """The decimals the first section of a number format shows."""
++    return len(number_format.split(";")[0].partition(".")[2])
++
++
+ def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | None:
+     if figure is not None:
+         return figure.value
+@@ -328,26 +350,37 @@ class _Page:
+         self.book, self.ws, self.layout = book, ws, layout
+         self.model_axis = axis
+         self.headers: Counter[str] = Counter()
++        self.rounded: list[tuple[Any, tuple[str, str]]] = []  # rounded cells, formatted by settle
++        self.numbers: dict[tuple[str, str], list[Any]] = {}  # the other number cells, by block, row
+ 
+     def put(self, row: int, col: int, span: int, spec: _Put) -> str:
+         """Write `spec` at (row, col), merged over `span` grid columns; return its address."""
+         item = spec.item
++        rounded = False
+         if spec.kind == RULE:
+             figure = snap.figure(spec.text)  # a constant is a number where it is one
+         else:
+             figure = item.figure if item is not None else None
++            if figure is None and item is not None and item.kind == snap.COMPUTED:
++                figure = rounded_figure(item.text)  # D144: a computed figure is a number
++                rounded = figure is not None
+         value = _cell_value(spec, figure)
+         first = self.ws.cell(row=row, column=col)
+         self._paint(row, col, span, spec, isinstance(value, int | float))
+         first.value = value
+         if isinstance(value, str):
+             first.data_type = "s"  # copied text is never a formula or an error value
+-        if figure is not None:
++        if figure is not None and not rounded:
+             fmt = figure.number_format
+             first.number_format = _bracketed(fmt) if spec.block == FINANCIALS else fmt
+         if item is not None and item.number_format is not None and figure is not None:
+             first.number_format = item.number_format
+-        self._height(row, "" if spec.kind == FORMULA else spec.text, span)
++        if rounded and item is not None and item.number_format is None:
++            self.rounded.append((first, (spec.block, spec.row)))
++        elif isinstance(value, int | float):
++            self.numbers.setdefault((spec.block, spec.row), []).append(first)
++        drawn = "" if rounded else spec.text  # a number is drawn on one line, whatever its text
++        self._height(row, "" if spec.kind == FORMULA else drawn, span)
+         if item is not None and item.written is not None:
+             self.book.add_written(item)
+         if item is not None and item.basis:
+@@ -391,6 +424,17 @@ class _Page:
+                 align,
+             )
+ 
++    def settle(self) -> None:
++        """Give each rounded cell the number format of its row (its block's row): the one with the
++        most decimals among the row's other number cells, else General. A percentage keeps its own
++        format."""
++        for cell, row in self.rounded:
++            formats = [
++                c.number_format for c in self.numbers.get(row, []) if c.number_format != "General"
++            ]
++            cell.number_format = max(formats, key=_decimals, default="General")
++        self.rounded.clear()
++
+     def _height(self, row: int, text: str, span: int) -> None:
+         chars = span * self.layout.column_width * CHARS_PER_UNIT
+         need = min(LINE_POINTS * _lines(text, chars) + 3, MAX_HEIGHT)
+@@ -2536,10 +2580,13 @@ def _model_assumptions(snapshot: snap.Snapshot) -> snap.Block | None:
+     _append_driver_assumptions(cells, units_added, base_scope)
+     _append_downside_assumptions(cells, units_added, forecast, outputs, base_scope)
+     _append_facility_assumptions(cells, forecast)
+-    _append_forecast_limits(cells, forecast)
++    names = chips.module_names(snapshot.pathway)
++    _append_forecast_limits(cells, forecast, names)
+     history = calculation.get("history")
+     if isinstance(history, dict):
+-        _append_scope_limits(cells, history.get("limits"), "History scope", "calculation.json")
++        _append_scope_limits(
++            cells, history.get("limits"), "History scope", "calculation.json", names
++        )
+     _append_downside_shock(cells, forecast)
+     if not cells:
+         return None
+@@ -2606,28 +2653,35 @@ def _append_downside_shock(cells: list[snap.SnapshotCell], forecast: dict[str, A
+                 )
+ 
+ 
+-def _append_forecast_limits(cells: list[snap.SnapshotCell], forecast: dict[str, Any]) -> None:
++def _append_forecast_limits(
++    cells: list[snap.SnapshotCell], forecast: dict[str, Any], names: Mapping[str, str]
++) -> None:
+     _append_scope_limits(
+-        cells, forecast.get("scope_limits"), "Forecast scope", "forecast_exact.json"
++        cells, forecast.get("scope_limits"), "Forecast scope", "forecast_exact.json", names
+     )
+ 
+ 
+ def _append_scope_limits(
+-    cells: list[snap.SnapshotCell], limits: Any, label: str, source: str
++    cells: list[snap.SnapshotCell], limits: Any, label: str, source: str, names: Mapping[str, str]
+ ) -> None:
++    """The scope limits a model file states, a module code drawn as the module's name (the cell is
++    then computed and `written` keeps the exact text for Sources, as `_Maker.copied` does)."""
+     if isinstance(limits, list) and len(limits) <= 100:
+         for index, limitation in enumerate(limits, start=1):
+             if isinstance(limitation, str) and limitation.strip():
++                shown = snap.drawn_text(limitation, names)
++                changed = shown != limitation
+                 cells.append(
+                     snap.SnapshotCell(
+                         MODEL,
+                         ASSUMPTIONS,
+                         f"{label} limit {index}",
+                         label,
+-                        snap.COPIED,
+-                        limitation,
++                        snap.COMPUTED if changed else snap.COPIED,
++                        shown,
+                         "Model output",
+                         source,
++                        written=limitation if changed else None,
+                     )
+                 )
+ 
+@@ -2849,7 +2903,8 @@ def _append_model_amount(
+                 FINANCIALS,
+                 row,
+                 output.period,
+-                snap.COPIED,
++                # The model computes these amounts: one beyond 15 digits is a computed number.
++                snap.COMPUTED if rounded_figure(output.amount) is not None else snap.COPIED,
+                 output.amount,
+                 "Model output",
+                 output.source,
+@@ -2941,6 +2996,7 @@ class _Book:
+                 layout = _model_layout(layout, self.plan.found, axis)
+             page = _Page(self, ws, layout, axis if layout.sheet == MODEL else None)
+             self._sheet(page, self.plan.found)
++            page.settle()
+         self._finish()
+         self._sources(self.workbook.create_sheet(SOURCES))
+         self.workbook.properties.creator = "Credit Snapshot"
+diff --git a/src/deploy_workflow/handoff_delivery.py b/src/deploy_workflow/handoff_delivery.py
+index a7f48ef7f..eece3b452 100644
+--- a/src/deploy_workflow/handoff_delivery.py
++++ b/src/deploy_workflow/handoff_delivery.py
+@@ -15,6 +15,7 @@ import argparse
+ import hashlib
+ import json
+ import re
++import sys
+ from collections.abc import Callable, Mapping
+ from datetime import date
+ from decimal import Decimal
+@@ -982,6 +983,9 @@ def main() -> None:
+     parser.add_argument("--manifest", type=Path, required=True)
+     parser.add_argument("--output", type=Path, required=True)
+     args = parser.parse_args()
++    if args.output.exists():
++        print(f"delivery_files: the output folder already exists: {args.output}", file=sys.stderr)
++        raise SystemExit(2)
+     print(deliver(args.manifest, args.output))
+ 
+ 
+diff --git a/tests/test_audit_s10_delivery.py b/tests/test_audit_s10_delivery.py
+new file mode 100644
+index 000000000..64b94fcce
+--- /dev/null
++++ b/tests/test_audit_s10_delivery.py
+@@ -0,0 +1,102 @@
++"""S10.1: E-DL-02 (download file name) and E-DL-06 (delivery CLI, existing output folder)."""
++
++from __future__ import annotations
++
++import hashlib
++import subprocess
++import sys
++from pathlib import Path
++
++import credit_snapshot_case as cs
++import pytest
++from test_cpos_launch import answer as cpos_answer
++from test_cpos_launch import good_task
++from test_react_frontend import SNAPSHOT_PATH, _publish_run, hosted, request, root, web
++
++from deploy_workflow import library_index as li
++from deploy_workflow.handoff_delivery import DeliveryRequest, HandoffInput
++from react_frontend import deliverables
++from react_frontend.deliverables import snapshot_filename
++
++__all__ = ["hosted", "root", "web"]  # fixtures hosted in test_react_frontend
++
++
++def test_snapshot_filename_uses_issuer_id_and_as_of() -> None:
++    assert (
++        snapshot_filename("northbridge", "2026-03-31")
++        == "credit-snapshot-northbridge-2026-03-31.xlsx"
++    )
++
++
++def test_snapshot_filename_falls_back_when_a_part_is_absent_or_unsafe() -> None:
++    assert snapshot_filename("", "2026-03-31") == "credit-snapshot.xlsx"
++    assert snapshot_filename("northbridge", "") == "credit-snapshot.xlsx"
++    assert snapshot_filename('a"b/../c', "2026-03-31") == "credit-snapshot.xlsx"
++    assert snapshot_filename("northbridge", "31 Mar 2026") == "credit-snapshot.xlsx"
++
++
++def _valid_manifest(tmp_path: Path) -> Path:
++    """A one-handoff manifest `delivery_files` accepts, built as the delivery tests build one."""
++    prepared, _, context = good_task(tmp_path, "CP-1", "credit_snapshot")
++    raw = cpos_answer(context, list(prepared.plan.layout.routes))
++    (tmp_path / "h.md").write_text(raw)
++    handoff = HandoffInput(path="h.md", sha256=hashlib.sha256(raw.encode()).hexdigest())
++    routes = tuple(r for r in prepared.layout.routes if r.module_id == "CP-1")
++    blocks = tuple(dict.fromkeys(r.block_id for r in routes))
++    own = prepared.layout.model_copy(update={"blocks": blocks, "routes": routes, "front": ()})
++    request_ = DeliveryRequest(run=prepared.plan.run, handoffs={"CP-1": handoff}, layout=own)
++    manifest = tmp_path / "m.json"
++    manifest.write_text(request_.model_dump_json())
++    return manifest
++
++
++@pytest.mark.parametrize("failure", [li.Refused("swapped"), OSError("gone")])
++def test_a_late_workflow_failure_never_costs_the_download(hosted, root, monkeypatch, failure):
++    built = cs.build_case(root / "_engine", cs.CASES["full"])
++    folder = built.case.run_id
++    _publish_run(root, folder)
++
++    class LateReadFails:
++        """`deliverables.library_index` with only its workflow read failing.
++
++        The patch sits on the deliverables module's own reference, so `load_run` (which reads
++        the workflow through `credit_snapshot`) still loads the run; only the late read fails.
++        """
++
++        def __getattr__(self, name: str) -> object:
++            return getattr(li, name)
++
++        def workflow_run(self, path: Path) -> None:
++            raise failure
++
++    monkeypatch.setattr(deliverables, "library_index", LateReadFails())
++    status, _, headers = request(hosted, SNAPSHOT_PATH.format(folder))
++    assert status == 200
++    assert headers["Content-Disposition"] == 'attachment; filename="credit-snapshot.xlsx"'
++
++
++def test_cli_reports_an_existing_output_folder_without_a_traceback(tmp_path: Path) -> None:
++    out = tmp_path / "existing"
++    out.mkdir()
++    (out / "keep.txt").write_text("x")
++    source = tmp_path / "source"
++    source.mkdir()
++    manifest = _valid_manifest(source)
++    done = subprocess.run(
++        [
++            sys.executable,
++            "-m",
++            "deploy_workflow.handoff_delivery",
++            "--manifest",
++            str(manifest),
++            "--output",
++            str(out),
++        ],
++        capture_output=True,
++        text=True,
++        check=False,
++    )
++    assert done.returncode == 2
++    assert done.stderr.strip() == f"delivery_files: the output folder already exists: {out}"
++    assert "Traceback" not in done.stderr
++    assert [p.name for p in out.iterdir()] == ["keep.txt"]
+diff --git a/tests/test_audit_s10_rounding.py b/tests/test_audit_s10_rounding.py
+new file mode 100644
+index 000000000..88e32362b
+--- /dev/null
++++ b/tests/test_audit_s10_rounding.py
+@@ -0,0 +1,181 @@
++"""S10.3: E-DL-04. A computed figure beyond 15 significant digits is a number rounded half-even to
++15 significant digits; Sources keeps the exact text. A copied figure beyond 15 digits stays text.
++Expected values are written by hand in this file from the inputs, never from the delivery code."""
++
++from __future__ import annotations
++
++import io
++import json
++from dataclasses import replace
++
++import credit_snapshot_case as cs
++import pytest
++from openpyxl import load_workbook
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow import credit_snapshot_workbook as writer
++
++# (exact text written by the model, the hand-rounded 15 significant digits)
++HISTORY = {
++    "total_leverage": ("8.333333333333333333333333333333333333", 8.33333333333333),
++    "net_leverage": ("0.1234567890123455", 0.123456789012346),  # a tie, the 15th digit odd: up
++    "coverage": ("0.1234567890123445", 0.123456789012344),  # a tie, the 15th digit even: stays
++    "closing_debt": ("487.5", 487.5),  # a number today: unchanged
++}
++# The ruling: a rounded cell takes the format with the most decimals among the same row's other
++# number cells (written by hand from the earlier periods below); the Financials block brackets it.
++EARLIER = {  # FY2023 and FY2024 values of each row, plain numbers whose formats the row offers
++    "total_leverage": ("7.5", "7.25"),  # 0.0 and 0.00: the row takes 0.00
++    "net_leverage": ("6.5", "6.5"),  # 0.0 only
++    "coverage": ("2.125", "2"),  # 0.000 and 0: the row takes 0.000
++    "closing_debt": ("480.25", "480.25"),
++    "fcf_to_debt": ("0.24", "0.24"),
++}
++FORMATS = {
++    "total_leverage": "0.00;(0.00)",
++    "net_leverage": "0.0;(0.0)",
++    "coverage": "0.000;(0.000)",
++    "closing_debt": "0.0;(0.0)",  # a number today: its own format, unchanged
++}
++NEGATIVE_ZERO = "-0.0000000000000000"  # 16 decimals of zero: text, never a number
++THOUSANDS = ("1,234,567,890,123,456.789", 1234567890123460)  # 19 digits, 15 kept
++PERCENT = ("0.08333333333333333333333333333333333333", 0.0833333333333333)
++
++
++@pytest.fixture(scope="module")
++def case(tmp_path_factory):
++    built = cs.build_case(tmp_path_factory.mktemp("rounding"), cs.CASES["full"])
++    shot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    values = {k: {"amount": text, "reason": None} for k, (text, _) in HISTORY.items()}
++    values["fcf_to_debt"] = {"amount": PERCENT[0], "reason": None}
++    values["interest"] = {"amount": NEGATIVE_ZERO, "reason": None}
++    values["ebitda"] = {"amount": THOUSANDS[0], "reason": None}
++    earlier = [
++        {
++            key: {"amount": pair[i], "reason": None}
++            for key, pair in EARLIER.items()
++            if key != "fcf_to_debt" or i == 0
++        }
++        for i in (0, 1)
++    ]
++    exact = json.dumps(
++        {
++            "schema_version": "cpos-forecast-exact/1",
++            "consumed": {"CP-1.md": shot.handoff_sha256["CP-1"]},
++            "scale": 1000,
++            "units": "USD millions",
++            "outputs": {},
++        }
++    ).encode()
++    calculation = {
++        "schema_version": "cpos-model/1",
++        "forecast_exact_file": "forecast_exact.json",
++        "forecast_exact_sha256": cs.sha256(exact),
++        "history": {
++            "schema_version": "cpos-history/1",
++            "columns": [
++                {
++                    "id": f"FY{2023 + i}",
++                    "label": f"FY{2023 + i}",
++                    "kind": "FY",
++                    "reason": None,
++                    "start": f"{2023 + i}-01-01",
++                    "end": f"{2023 + i}-12-31",
++                    "values": earlier[i],
++                }
++                for i in (0, 1)
++            ]
++            + [
++                {
++                    "id": "FY2025",
++                    "label": "FY2025",
++                    "kind": "FY",
++                    "reason": None,
++                    "start": "2025-01-01",
++                    "end": "2025-12-31",
++                    "values": values,
++                }
++            ],
++        },
++    }
++    files = {"forecast_exact.json": exact, "calculation.json": json.dumps(calculation).encode()}
++    shot = replace(
++        shot,
++        model_files=files,
++        source_sha256=shot.source_sha256 | {f"model:{n}": cs.sha256(r) for n, r in files.items()},
++    )
++    return load_workbook(io.BytesIO(writer.workbook_bytes(shot)))
++
++
++def _rows(book):
++    sheet = book["Sources"]
++    header = [c.value for c in sheet[1]]
++    return [
++        dict(zip(header, (c.value for c in r), strict=True)) for r in sheet.iter_rows(min_row=2)
++    ]
++
++
++def _at(book, text):
++    (row,) = [
++        r
++        for r in _rows(book)
++        if r["Sheet"] == "Model"
++        and r["Section"] == "calculation.json"
++        and r["Handoff text"] == text
++    ]
++    return row, book["Model"][row["Cell"]]
++
++
++@pytest.mark.parametrize("key", ["total_leverage", "net_leverage", "coverage", "closing_debt"])
++def test_a_computed_ratio_is_a_number_of_15_significant_digits(case, key):
++    text, wanted = HISTORY[key]
++    row, cell = _at(case, text)
++    assert cell.data_type == "n"
++    assert cell.value == wanted
++    assert cell.alignment.horizontal == "right"
++    assert cell.number_format == FORMATS[key]
++    assert row["Handoff text"] == text  # Sources keeps the exact text
++
++
++@pytest.mark.parametrize("key", ["total_leverage", "net_leverage", "coverage"])
++def test_a_rounded_cell_is_kind_computed_on_sources(case, key):
++    row, _ = _at(case, HISTORY[key][0])
++    assert row["Kind"] == "computed"
++
++
++def test_a_rounded_percentage_keeps_the_percentage_format(case):
++    row, cell = _at(case, PERCENT[0])
++    assert (cell.data_type, cell.value, cell.number_format) == ("n", PERCENT[1], "0.00%")
++    assert row["Kind"] == "computed"
++
++
++def test_a_copied_figure_beyond_15_digits_stays_exact_text(case):
++    (row,) = [
++        r
++        for r in _rows(case)
++        if r["Sheet"] == "Model" and r["Handoff text"] == "298.12345678901234567"
++    ]
++    cell = case["Model"][row["Cell"]]
++    assert (cell.data_type, cell.value, row["Kind"]) == ("s", "298.12345678901234567", "copied")
++
++
++def test_a_rounded_cell_with_no_other_number_in_its_row_is_general(case):
++    _, cell = _at(case, THOUSANDS[0])
++    assert (cell.data_type, cell.value, cell.number_format) == ("n", THOUSANDS[1], "General")
++
++
++def test_a_rounded_cell_is_a_whole_number_when_its_digits_end_before_the_point(case):
++    _, cell = _at(case, THOUSANDS[0])
++    assert isinstance(cell.value, int)
++
++
++def test_a_negative_zero_stays_exact_text(case):
++    _, cell = _at(case, NEGATIVE_ZERO)
++    assert (cell.data_type, cell.value) == ("s", NEGATIVE_ZERO)
++
++
++def test_a_rounded_cells_row_is_one_line_high(case):
++    # drawn: a number is one 12-point line (15 with its margin); the 25-character exact text of
++    # the EBITDA cell would need two lines (27) in its 12-wide column
++    _, cell = _at(case, THOUSANDS[0])
++    assert case["Model"].row_dimensions[cell.row].height == 15.0
+diff --git a/tests/test_audit_s10_scope_limits.py b/tests/test_audit_s10_scope_limits.py
+new file mode 100644
+index 000000000..8b2ea275a
+--- /dev/null
++++ b/tests/test_audit_s10_scope_limits.py
+@@ -0,0 +1,125 @@
++"""S10.2: E-DL-03 (scope limits follow the reader rule). The Model sheet's History and Forecast
++scope-limit rows draw module codes as module names; Sources keeps the text exactly as written."""
++
++from __future__ import annotations
++
++import hashlib
++import io
++import json
++from dataclasses import replace
++
++import credit_snapshot_case as cs
++import pytest
++from openpyxl import load_workbook
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow import credit_snapshot_workbook as writer
++from deploy_workflow.owners import cpos_periods
++
++WRITTEN_HISTORY = [
++    (
++        "Historical columns are built from the periods CP-1 labels; CP-1 dates no period table "
++        "for them, so the last twelve months are not checked for a short or changed fiscal year."
++    ),
++    "CP-1 column headers not read as periods: September 30, 2025.",
++]
++WRITTEN_FORECAST = ["CP-2G prints no downside driver, so CP-1 figures are shown unchanged."]
++
++
++@pytest.fixture(scope="module")
++def book(tmp_path_factory):
++    built = cs.build_case(tmp_path_factory.mktemp("limits"), cs.CASES["full"])
++    shot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    forecast = {
++        "schema_version": "cpos-forecast-exact/1",
++        "consumed": {"CP-1.md": shot.handoff_sha256["CP-1"]},
++        "units": "GBP millions",
++        "scale": "1000000",
++        "outputs": {
++            "REFERENCE": {"years": [{"year": 2026, "revenue": {"amount": "1300", "reason": None}}]}
++        },
++        "reference_drivers": {
++            "revenue_growth": {
++                "values": ["0.05"],
++                "category": "contractual",
++                "rationale": "Synthetic driver",
++                "limitation": None,
++            }
++        },
++        "scope_limits": WRITTEN_FORECAST,
++    }
++    forecast_bytes = json.dumps(forecast).encode()
++    calculation = {
++        "schema_version": "cpos-model/1",
++        "forecast_exact_file": "forecast_exact.json",
++        "forecast_exact_sha256": hashlib.sha256(forecast_bytes).hexdigest(),
++        "history": {"schema_version": "cpos-history/1", "columns": [], "limits": WRITTEN_HISTORY},
++    }
++    files = {
++        "calculation.json": json.dumps(calculation).encode(),
++        "forecast_exact.json": forecast_bytes,
++    }
++    shot = replace(
++        shot,
++        model_files=files,
++        source_sha256={
++            **shot.source_sha256,
++            **{f"model:{name}": cs.sha256(raw) for name, raw in files.items()},
++        },
++    )
++    return load_workbook(io.BytesIO(writer.workbook_bytes(shot)))
++
++
++def _limit_rows(book, label):
++    sheet = book["Sources"]
++    header = [c.value for c in sheet[1]]
++    rows = [
++        dict(zip(header, (c.value for c in r), strict=True)) for r in sheet.iter_rows(min_row=2)
++    ]
++    return [
++        r for r in rows if r["Sheet"] == "Model" and r["Column"] == label and r["Kind"] != "label"
++    ]
++
++
++@pytest.mark.parametrize(
++    ("label", "written"), [("History scope", WRITTEN_HISTORY), ("Forecast scope", WRITTEN_FORECAST)]
++)
++def test_scope_limit_cells_draw_module_names_and_sources_keeps_the_text(book, label, written):
++    rows = _limit_rows(book, label)
++    assert len(rows) == len(written)
++    for row, text in zip(rows, written, strict=True):
++        shown = book["Model"][row["Cell"]].value
++        assert "CP-" not in shown
++        assert "Financial foundation" in shown
++        assert row["Cell"] and text in {
++            r["Handoff text"]
++            for r in _source_rows(book)
++            if r["Row"] == row["Row"] and r["Column"] == "As written"
++        }
++
++
++def _source_rows(book):
++    sheet = book["Sources"]
++    header = [c.value for c in sheet[1]]
++    return [
++        dict(zip(header, (c.value for c in r), strict=True)) for r in sheet.iter_rows(min_row=2)
++    ]
++
++
++def test_no_model_cell_holds_a_module_code_or_the_run_id(book):
++    run_id = cs.CASES["full"].run_id
++    for sheet in ("Snapshot", "Model", "Inputs", "Matrix"):
++        for row in book[sheet].iter_rows():
++            for c in row:
++                if isinstance(c.value, str) and not c.value.startswith("="):
++                    assert "CP-" not in c.value and run_id not in c.value, (sheet, c.coordinate)
++
++
++def test_the_history_sentence_keeps_its_meaning_with_the_module_name(book):
++    assert WRITTEN_HISTORY[0] == cpos_periods.NOT_DATED  # the sentence the model writes today
++    first = _limit_rows(book, "History scope")[0]
++    assert book["Model"][first["Cell"]].value == (
++        "Historical columns are built from the periods Financial foundation labels; Financial "
++        "foundation dates no period table for them, so the last twelve months are not checked "
++        "for a short or changed fiscal year."
++    )
+diff --git a/tests/test_credit_snapshot_fidelity.py b/tests/test_credit_snapshot_fidelity.py
+index ed0a7c49b..0af7eb467 100644
+--- a/tests/test_credit_snapshot_fidelity.py
++++ b/tests/test_credit_snapshot_fidelity.py
+@@ -678,9 +678,10 @@ def _synthetic_bound_model(baseline, forecast, *, history=None):
+ 
+ def test_synthetic_model_displays_exact_percentages_outside_excel_numeric_precision(full):
+     """Synthetic Northbridge Holdings plc, 2026-03-31. Shift the written fraction two places."""
++    # D144 (E-DL-04): the model computes these; each is a number of 15 significant digits.
+     expected = (
+-        (2026, "0.1234567890123456789012345678", "12.34567890123456789012345678%"),
+-        (2027, "-0.00001234567890123456789012", "-0.001234567890123456789012%"),
++        (2026, "0.1234567890123456789012345678", 0.123456789012346),
++        (2027, "-0.00001234567890123456789012", -0.0000123456789012346),
+     )
+     years = [
+         {"year": year, "fcf_to_debt": {"amount": raw, "reason": None}} for year, raw, _ in expected
+@@ -694,7 +695,7 @@ def test_synthetic_model_displays_exact_percentages_outside_excel_numeric_precis
+         ]
+         assert origin["Handoff text"] == raw and origin["Handoff sha256"] == pin
+         cell = model[origin["Cell"]]
+-        assert (cell.data_type, cell.value) == ("s", shown)
++        assert (cell.data_type, cell.value, cell.number_format) == ("n", shown, "0.00%")
+ 
+ 
+ def test_synthetic_model_skips_absent_periods_and_traces_model_currency_to_exact_forecast(full):
+@@ -917,7 +918,7 @@ def test_synthetic_retained_model_formats_the_declared_fraction_on_every_measure
+     short = book["Model"][rows["FY2024"]["Cell"]]
+     exact = book["Model"][rows["FY2025"]["Cell"]]
+     assert (short.value, short.number_format) == (0.25, "0.00%")
+-    assert (exact.value, exact.data_type) == ("12.34567890123456789012345678%", "s")
++    assert (exact.value, exact.data_type, exact.number_format) == (0.123456789012346, "n", "0.00%")
+     assert rows["FY2025"]["Handoff text"] == fractions["FY2025"]
+ 
+ 
+diff --git a/tests/test_credit_snapshot_formulas.py b/tests/test_credit_snapshot_formulas.py
+index 23502f73e..082c1e327 100644
+--- a/tests/test_credit_snapshot_formulas.py
++++ b/tests/test_credit_snapshot_formulas.py
+@@ -1134,7 +1134,7 @@ def test_reference_role_rows_survive_own_instruments_named_index_and_peer(tmp_pa
+             assert cell_of(opened, block=block, row=reference["Row"], column="Price").value is None
+ 
+ 
+-def test_market_value_weight_keeps_all_28_digits_and_its_percentage_units(tmp_path):
++def test_market_value_weight_is_15_digit_number_and_sources_keeps_all_28_digits(tmp_path):
+     built = cs.build_case(tmp_path, cs.CASES["full"])
+     holdings = (
+         rp.Position(1, borrower=cs.ISSUER_NAME, market_value=D(1), market_value_currency="GBP"),
+@@ -1145,7 +1145,12 @@ def test_market_value_weight_keeps_all_28_digits_and_its_percentage_units(tmp_pa
+     # GBP 1 of GBP 3 = 33 and one third percent, to the mandated 28 significant digits.
+     expected = "33.33333333333333333333333333"
+     matrix = cell_of(book, sheet="Matrix", block="Issuer weight", row=CLO, column="Weight (%)")
+-    assert (matrix.data_type, matrix.value) == ("s", expected)
++    # D144: the weight is computed, so the cell is the number half-even to 15 significant digits
++    # (33.3333333333333, written by hand) and Sources keeps the 28 digits as text.
++    assert (matrix.data_type, matrix.value) == ("n", 33.3333333333333)
++    assert matrix.number_format == "General"  # no other number in its row: the ruling's General
++    (row,) = [r for r in sources(book) if (r["Sheet"], r["Cell"]) == ("Matrix", matrix.coordinate)]
++    assert row["Handoff text"] == expected and row["Kind"] == "computed"
+     assert text_of(book, "Snapshot", "Recommendation", CLO, "Weight (%)") == f"={absolute(matrix)}"
+ 
+ 
+diff --git a/tests/test_react_frontend.py b/tests/test_react_frontend.py
+index 618238584..9bd416011 100644
+--- a/tests/test_react_frontend.py
++++ b/tests/test_react_frontend.py
+@@ -957,7 +957,9 @@ def test_credit_snapshot_downloads_for_an_admitted_finished_run(
+     assert headers["Content-Type"] == (
+         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+     )
+-    assert headers["Content-Disposition"] == 'attachment; filename="credit-snapshot.xlsx"'
++    assert headers["Content-Disposition"] == (
++        f'attachment; filename="credit-snapshot-{built.case.issuer_id}-{built.case.as_of}.xlsx"'
++    )
+     assert headers["Cache-Control"] == "no-store"
+     assert load_workbook(io.BytesIO(body)).sheetnames == list(cs.SHEETS)
+     assert _tree(built.folder) == before

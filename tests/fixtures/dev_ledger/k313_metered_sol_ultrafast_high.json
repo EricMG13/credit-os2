@@ -1,0 +1,1 @@
+{"admission": "responses-v1", "approved_data": "synthetic-only", "client": "openchamber", "effort": "high", "input_usd_per_million": 2000, "max_input_tokens": 64000, "max_output_tokens": 4000, "model": "gpt-6.2-sol-ultrafast", "output_usd_per_million": 10000, "provider": "openai"}

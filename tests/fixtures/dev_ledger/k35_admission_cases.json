@@ -1,0 +1,350 @@
+{
+  "source": "PLAN.md rev 5, T1a items 1-2, L4, K3.5; SOURCE-PLAN-r5.md K3.5. Hand-written; no code was run to produce any value. R-F3-10 (ADDENDUM-post-approval.md): valid_route widens to Fable medium; admissible_route builds on valid_route.",
+  "admissible_route": [
+    {
+      "route": {
+        "model": "claude-fable-5-2",
+        "effort": "medium"
+      },
+      "expected": true
+    },
+    {
+      "route": {
+        "model": "claude-fable-5-2",
+        "effort": "high"
+      },
+      "expected": true
+    },
+    {
+      "route": {
+        "model": "claude-fable-5-2",
+        "effort": "low"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "claude-fable-5-2",
+        "effort": "xhigh"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "Fable",
+        "effort": "medium"
+      },
+      "expected": true
+    },
+    {
+      "route": {
+        "model": "Fable",
+        "effort": "max"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "medium"
+      },
+      "expected": true
+    },
+    {
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "high"
+      },
+      "expected": true
+    },
+    {
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "high",
+        "service_tier": "default"
+      },
+      "expected": true
+    },
+    {
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "low"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "xhigh"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "max"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "ultra"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "high",
+        "service_tier": "fast"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "high",
+        "service_tier": "ultrafast"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.2-astra",
+        "effort": "low"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.2-astra",
+        "effort": "medium"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.2-astra",
+        "effort": "high"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.2-astra",
+        "effort": "xhigh"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.2-astra",
+        "effort": "max"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.2-astra",
+        "effort": "ultra"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
+      "expected": true
+    },
+    {
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "service_tier": "default"
+      },
+      "expected": true
+    },
+    {
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "service_tier": "fast"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "service_tier": "ultrafast"
+      },
+      "expected": false
+    },
+    {
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "expected": true
+    },
+    {
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "low"
+      },
+      "expected": true
+    }
+  ],
+  "valid_route_still_true": [
+    {
+      "model": "gpt-6.2-astra",
+      "effort": "medium"
+    },
+    {
+      "model": "gpt-6.2-astra",
+      "effort": "high"
+    },
+    {
+      "model": "gpt-6.2-astra",
+      "effort": "high",
+      "service_tier": "default"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "effort": "high",
+      "service_tier": "ultrafast"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "effort": "high",
+      "service_tier": "fast"
+    },
+    {
+      "model": "claude-fable-5-2",
+      "effort": "high"
+    },
+    {
+      "model": "claude-fable-5-2",
+      "effort": "medium"
+    },
+    {
+      "model": "Fable",
+      "effort": "medium"
+    }
+  ],
+  "writer_route": [
+    {
+      "client": "codex",
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high"
+      },
+      "expected": true
+    },
+    {
+      "client": "codex",
+      "route": {
+        "model": "gpt-6-luna",
+        "effort": "medium"
+      },
+      "expected": true
+    },
+    {
+      "client": "codex",
+      "route": {
+        "model": "gpt-6.1-terra",
+        "effort": "medium"
+      },
+      "expected": true
+    },
+    {
+      "client": "codex",
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "medium"
+      },
+      "expected": false
+    },
+    {
+      "client": "codex",
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "high"
+      },
+      "expected": false
+    },
+    {
+      "client": "codex",
+      "route": {
+        "model": "gpt-6.2-luna",
+        "effort": "medium"
+      },
+      "expected": false
+    },
+    {
+      "client": "codex",
+      "route": {
+        "model": "gemini-4-neon",
+        "effort": "high"
+      },
+      "expected": false
+    },
+    {
+      "client": "codex",
+      "route": {
+        "model": "gpt-6.2-sol",
+        "effort": "high",
+        "service_tier": "ultrafast"
+      },
+      "expected": false
+    },
+    {
+      "client": "claude",
+      "route": {
+        "model": "claude-fable-5-2",
+        "effort": "medium"
+      },
+      "expected": true
+    },
+    {
+      "client": "claude",
+      "route": {
+        "model": "claude-fable-5-2",
+        "effort": "low"
+      },
+      "expected": false
+    },
+    {
+      "client": "claude",
+      "route": {
+        "model": "gpt-6.3-astra",
+        "effort": "high"
+      },
+      "expected": false
+    },
+    {
+      "client": "gemini",
+      "route": {
+        "model": "gemini-4-neon",
+        "effort": "high"
+      },
+      "expected": true
+    }
+  ],
+  "valid_route_false": [
+    {
+      "model": "claude-fable-5-2",
+      "effort": "low"
+    },
+    {
+      "model": "claude-fable-5-2",
+      "effort": "xhigh"
+    },
+    {
+      "model": "gpt-6.2-astra",
+      "effort": "low"
+    }
+  ]
+}

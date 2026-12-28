@@ -1,0 +1,43 @@
+{
+  "data": [
+    {
+      "id": "gpt-6-luna",
+      "model": "gpt-6-luna",
+      "displayName": "fixture gpt-6-luna",
+      "description": "fixture catalogue entry (T2 answer key)",
+      "hidden": false,
+      "isDefault": false,
+      "defaultReasoningEffort": "medium",
+      "supportedReasoningEfforts": [
+        {"reasoningEffort": "low", "description": "fixture"},
+        {"reasoningEffort": "medium", "description": "fixture"},
+        {"reasoningEffort": "high", "description": "fixture"}
+      ],
+      "additionalSpeedTiers": [],
+      "defaultServiceTier": null,
+      "serviceTiers": [
+        {"id": "priority", "name": "fixture priority", "description": "fixture tier entry"}
+      ]
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "model": "gpt-6.1-terra",
+      "displayName": "fixture gpt-6.1-terra",
+      "description": "fixture catalogue entry (T2 answer key)",
+      "hidden": false,
+      "isDefault": false,
+      "defaultReasoningEffort": "medium",
+      "supportedReasoningEfforts": [
+        {"reasoningEffort": "low", "description": "fixture"},
+        {"reasoningEffort": "medium", "description": "fixture"},
+        {"reasoningEffort": "high", "description": "fixture"}
+      ],
+      "additionalSpeedTiers": [],
+      "defaultServiceTier": null,
+      "serviceTiers": [
+        {"id": "priority", "name": "fixture priority", "description": "fixture tier entry"}
+      ]
+    }
+  ],
+  "nextCursor": null
+}

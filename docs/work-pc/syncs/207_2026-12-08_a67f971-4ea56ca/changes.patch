@@ -1,0 +1,34 @@
+diff --git a/src/deploy_workflow/rv_book.py b/src/deploy_workflow/rv_book.py
+index 97e15594b..ead9e6866 100644
+--- a/src/deploy_workflow/rv_book.py
++++ b/src/deploy_workflow/rv_book.py
+@@ -776,7 +776,7 @@ def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
+     is refused (R7, never a fall-through to the legacy reader); any other book is legacy (R9)."""
+     sheets = _workbook_rows(raw)
+     loans = _titled(sheets, LOANS_SHEET)
+-    if loans is None and _titled(sheets, "universe") is not None:
++    if loans is None and any(title.strip().casefold() == "universe" for title, _ in sheets):
+         raise MarketFileError(UNIVERSE_REFUSAL)
+     if loans is not None:
+         book = _parse_loans(sheets, loans, read_at)
+diff --git a/tests/test_rv_book_v3_answer_key.py b/tests/test_rv_book_v3_answer_key.py
+index 96f816d42..218935bc0 100644
+--- a/tests/test_rv_book_v3_answer_key.py
++++ b/tests/test_rv_book_v3_answer_key.py
+@@ -88,6 +88,16 @@ def test_ak_r6_a_universe_only_workbook_is_refused(tmp_path: Path) -> None:
+     assert str(refused.value) == R7_TEXT
+ 
+ 
++def test_r7_two_universe_sheets_get_the_layout_refusal(tmp_path: Path) -> None:
++    headers = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "OAS"]
++    row = ["Acme", "Acme Corp", "1L Sr. Secd", "B2 / B", date(2030, 1, 15), 425]
++    sheets = {"Universe": [headers, row], " universe ": [headers, row]}
++    path = write_sheets(tmp_path / "two_universe.xlsx", sheets)
++    with pytest.raises(MarketFileError) as refused:
++        read_rv_book(path, read_at=READ_AT)
++    assert str(refused.value) == R7_TEXT
++
++
+ def test_r7_with_both_sheets_loans_is_read_and_universe_is_ignored(tmp_path: Path) -> None:
+     sheets = {"Loans": loans_sheet([loan_row(0)]), "Universe": [["Company"], ["Acme"]]}
+     book = read_rv_book(write_sheets(tmp_path / "both.xlsx", sheets), read_at=READ_AT)
