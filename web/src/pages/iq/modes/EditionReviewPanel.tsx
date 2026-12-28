@@ -4,6 +4,8 @@ import { RequestError } from "../../connected/api";
 import {
   notesApi,
   type DispositionInput,
+  type DocPin,
+  type DocVersion,
   type NoteReviewsResponse,
   type ReviewEvent,
 } from "../../connected/api/notesApi";
@@ -220,7 +222,7 @@ function DraftBasis({ noteId, rev, onPinned }: Omit<BasisSelectorProps, "canEdit
   );
   const pins = useResource(loadPins);
   const current = pins.value?.pins.filter((pin) => pin.role === "current_basis") ?? [];
-  const basisFor = (doc: { issuerId: string; instrumentId: string }) =>
+  const basisFor = (doc: DocVersion): DocPin | undefined =>
     current.find((pin) => pin.issuerId === doc.issuerId && pin.instrumentId === doc.instrumentId);
   const candidates = pins.value?.availableDocuments.filter((doc) => {
     const basis = basisFor(doc);
