@@ -893,16 +893,95 @@ def _proof(iq: _DB, note: int, raw: str) -> dict[str, _Fields]:
     return {binding["event_id"]: binding for binding in bindings}
 
 
+def _checked_editions(iq: _DB, host: _DB, root: int) -> dict[int, str]:
+    editions = {e.note_id: e.status for e in lineage._receipted_editions(iq, host, root)}
+    for note, _, _, status, _ in lineage._lineage(iq, root, descendants=True):
+        if note in editions or status not in {"published", "superseded", "withdrawn"}:
+            continue
+        op = notes.publication_operation(iq, note)
+        if op is not None and op["status"] == "delivery_withheld":
+            if notes.has_publication_receipt(host, note):
+                raise ValueError("Withheld edition has a receipt")
+            continue
+        if status == "superseded" or (op is not None and op["status"] == "receipt_recorded"):
+            raise ValueError("Missing publication receipt")
+    return editions
+
+
+def _v2_withdrawal(iq: _DB, note: int) -> str:
+    if workbench_schema.has_table(iq, "pub_withdrawals"):
+        sql = "SELECT withdrawn_at FROM pub_withdrawals WHERE note_id=?"
+        if row := iq.execute(sql, (note,)).fetchone():
+            return str(row[0])
+    # Legacy notes.withdraw recorded the transition only on the note itself.
+    sql = "SELECT updated_at FROM research_notes WHERE idea_id=? AND status='withdrawn'"
+    return str(iq.execute(sql, (note,)).fetchone()[0])
+
+
+def _v2_receipts(iq: _DB, host: _DB, root: int) -> list[tuple[int, str]]:
+    sql = "SELECT 1 FROM schema_meta WHERE key GLOB 'v2_receipt:*' LIMIT 1"
+    if not host.execute(sql).fetchone():
+        return []
+    ids = json.dumps([row[0] for row in lineage._lineage(iq, root, descendants=True)])
+    sql = """SELECT p.note_id, p.published_at FROM note_publications p JOIN schema_meta m
+             ON m.key='v2_receipt:' || p.note_id AND m.value=p.published_at
+             WHERE p.note_id IN (SELECT value FROM json_each(?))
+             ORDER BY p.published_at, p.note_id"""
+    receipts: list[tuple[int, str]] = host.execute(sql, (ids,)).fetchall()
+    if not receipts:
+        return []
+    sql = """SELECT 1 FROM note_lineage_order WHERE lineage_root_id=?
+             OR note_id IN (SELECT value FROM json_each(?)) LIMIT 1"""
+    if lineage.lineage_root(iq, root) != root or host.execute(sql, (root, ids)).fetchone():
+        raise ValueError("Conflicting V2 lineage")
+    if workbench_schema.has_table(iq, "monitoring_publish_ops"):
+        sql = """SELECT 1 FROM monitoring_publish_ops WHERE addressed_event_ids_json != '[]'
+                 AND note_id IN (SELECT value FROM json_each(?)) LIMIT 1"""
+        if iq.execute(sql, (ids,)).fetchone():
+            raise ValueError("V2 receipts cannot prove addressed events")
+    return receipts
+
+
+def _backfill_v2(iq: _DB, host: _DB, root: int, *, check_only: bool = False) -> bool:
+    """Consume a complete V2 lineage once, before any V3 order can be appended."""
+    if not (receipts := _v2_receipts(iq, host, root)):
+        return False
+    editions = _checked_editions(iq, host, root)
+    if [n for n, _ in receipts] != list(editions):
+        raise ValueError("Unproven V2 lineage order")
+    pending: list[tuple[str, int, str, str]] = []
+    prior: int | None = None
+    for note, stamp in receipts:
+        if prior is not None and not lineage.is_ancestor(iq, prior, note):
+            raise ValueError("Unrelated V2 receipts")
+        prior = note
+        op = notes.publication_operation(iq, note)
+        key = op["operation_id"] if op is not None else f"legacy:{note}"
+        pending.append((stamp, note, "receipt", key))
+        if editions[note] == "withdrawn":
+            at = _v2_withdrawal(iq, note)
+            if at < stamp:
+                raise ValueError("Withdrawal predates V2 receipt")
+            pending.append((at, note, "withdrawal", f"withdraw:{note}:{at}"))
+    if not check_only:
+        sql = """INSERT INTO note_lineage_order
+                 (recorded_at, note_id, kind, operation_id, lineage_root_id) VALUES (?,?,?,?,?)"""
+        host.executemany(sql, ((*row, root) for row in sorted(pending)))
+        sql = "DELETE FROM schema_meta WHERE key='v2_receipt:' || ?"
+        host.executemany(sql, ((note,) for note in editions))
+    return True
+
+
 def _steps(iq: _DB, host: _DB, root: int) -> Iterator[_Step]:
     sql = """SELECT seq, note_id, kind, operation_id, recorded_at, event_verdicts_json
              FROM note_lineage_order WHERE lineage_root_id=? ORDER BY seq"""
     orders = cast("list[_Order]", list(map(tuple, host.execute(sql, (root,)))))
-    editions = {e.note_id: e.status for e in lineage._receipted_editions(iq, host, root)}
+    editions = _checked_editions(iq, host, root)
     unordered = editions.keys() - {n for _, n, kind, *_ in orders if kind == "receipt"}
     withdrawn = {n for _, n, kind, *_ in orders if kind == "withdrawal" and n in editions}
-    if len(unordered) > 1 or withdrawn != {n for n, s in editions.items() if s == "withdrawn"}:
+    if unordered or withdrawn != {n for n, s in editions.items() if s == "withdrawn"}:
         raise ValueError("Unproven lineage order")
-    tip = next(iter(unordered), None)
+    tip: int | None = None
     for order in orders:
         _, note, kind, key, _, raw = order
         if kind == "withdrawal":
@@ -989,6 +1068,11 @@ def project_lineage_chronology(iq: _DB, host: _DB, root_id: int) -> _Overlay:
         with read_transaction(iq):
             if not has_monitoring_tables(iq):
                 return {}
+            # A first read can precede the writer that assigns durable sequence numbers.
+            sql = "SELECT 1 FROM review_events WHERE lineage_root_id=? LIMIT 1"
+            pending = _backfill_v2(iq, host, root_id, check_only=True)
+            if pending and not iq.execute(sql, (root_id,)).fetchone():
+                return {}
             return _project(iq, root_id, list(_steps(iq, host, root_id)))
 
 
@@ -999,6 +1083,7 @@ def reconcile_lineage_chronology(iq: _DB, host: _DB, root_id: int, now: datetime
         if not has_monitoring_tables(iq) or not lineage.monitoring_writes_enabled(host):
             return True
         try:
+            _backfill_v2(iq, host, root_id)
             steps = list(_steps(iq, host, root_id))
             overlay = _project(iq, root_id, steps)
         except (KeyError, TypeError, ValueError):
@@ -1037,6 +1122,11 @@ def is_withdrawal_successor(iq: sqlite3.Connection, note: int, successor: int) -
 
 def repair_withdrawal_order(iq: _DB, host: _DB, root: int, *, check_only: bool = False) -> bool:
     """Sequence committed withdrawals after checking that each can be ordered."""
+    try:
+        if _backfill_v2(iq, host, root, check_only=check_only) and check_only:
+            return True
+    except ValueError:
+        return False
     if not workbench_schema.has_table(iq, "pub_withdrawals"):
         return True
     sql = "SELECT seq, note_id, kind FROM note_lineage_order WHERE lineage_root_id = ?"

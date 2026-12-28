@@ -228,7 +228,11 @@ _V3 = (
 _DDL += _V3
 _V3_TRIGGERS = frozenset(statement.split()[2] for statement in _V3[1:])
 _V2_TABLES = _TABLES | IQ_SELECTION_TABLES
-_MIGRATIONS = ((_TABLES, _TRIGGERS, _V2), (_V2_TABLES, _TRIGGERS, _V3))
+# Only the upgrade transaction can attest which immutable receipts predate V3.
+# IQ supplies the lineage and operation IDs when a writer first visits each root.
+_MARK_V2 = """INSERT INTO schema_meta (key, value)
+              SELECT 'v2_receipt:' || note_id, published_at FROM note_publications"""
+_MIGRATIONS = ((_TABLES, _TRIGGERS, _V2), (_V2_TABLES, _TRIGGERS, (*_V3, _MARK_V2)))
 
 
 def parse_iq_expiry(value: str) -> datetime | None:
