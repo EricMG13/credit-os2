@@ -66,12 +66,30 @@ h2 { font-size: 1.15rem; margin-top: 2rem; }
 p { overflow-wrap: anywhere; }
 .prose { white-space: pre-wrap; }
 table { border-collapse: collapse; width: 100%; }
+caption { text-align: left; font-weight: 600; }
+.comparison-scope { margin: 1.5rem 0 .5rem; font-weight: 600; }
+.comparison-scope + table caption {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 th, td { border-bottom: 1px solid #d1d7de; padding: .5rem; text-align: left; }
 th[scope="col"] { background: #eef3f8; }
+th:nth-last-child(2), td:nth-last-child(2) {
+  text-align: right; font-variant-numeric: tabular-nums; }
+tr.excluded { color: #495667; background: #f6f8fa; }
 .recall { background: #eef3f8; padding: .75rem 1rem; }
+.edition-verify { margin-top: 1.5rem; }
 summary { cursor: pointer; width: fit-content; }
-button { font: inherit; }
-#edition-modified-copy { color: #8e2516; }
+#edition-verify-button { margin: .75rem 0; padding: .4rem .75rem; font: inherit;
+  color: #24384e; background: white; border: 1px solid #66798c; border-radius: .375rem;
+  cursor: pointer; }
+#edition-verify-button:hover { background: #eef3f8; }
+#edition-verify-status { margin: 0; }
+#edition-verify-status:not(:empty) { width: fit-content; padding: .4rem .75rem;
+  color: #14532d; background: #ecf7ee; border: 1px solid #86b897; border-radius: .375rem;
+  font-weight: 600; }
+#edition-modified-copy { margin-bottom: 1.25rem; padding: .75rem 1rem; color: #8e2516;
+  background: #fff1ee; border: 1px solid #b73a28; border-radius: .375rem; font-weight: 700; }
+#edition-modified-copy:not([hidden]) { display: flex; align-items: flex-start; gap: .625rem; }
+#edition-modified-copy svg { flex: none; width: 1.25rem; height: 1.25rem; margin-top: .15em; }
 :focus-visible { outline: 2px solid #1d4ed8; outline-offset: 3px; }
 @media print {
   :root { background: white; color: black; }
@@ -207,6 +225,32 @@ def _cell(value: object) -> str:
     return html.escape(str(value)) if value is not None else ""
 
 
+def _humanize_metric(metric: str) -> str:
+    label = metric.replace("_", " ")
+    return label[:1].upper() + label[1:]
+
+
+def _shared_value(rows: list[dict[str, object]], key: str) -> str:
+    first = rows[0].get(key) if rows else None
+    if isinstance(first, str) and all(row.get(key) == first for row in rows):
+        return first
+    return ""
+
+
+def _comparison_row(row: dict[str, object], columns: list[tuple[str, str]]) -> str:
+    reason = row.get("exclusionReason")
+    exclusion = reason or "—"
+    if reason == row.get("display") == "Not recorded":
+        exclusion = "—"
+    display = row | {
+        "metric": _humanize_metric(str(row.get("metric") or "")),
+        "exclusionReason": exclusion,
+    }
+    opening = '<tr class="excluded">' if reason else "<tr>"
+    cells = "".join(f"<td>{_cell(display.get(key))}</td>" for key, _ in columns)
+    return f"{opening}{cells}</tr>"
+
+
 def _comparison_table(entry: dict[str, object]) -> str:
     typed = entry.get("typed_result")
     if not isinstance(typed, dict) or typed.get("kind") != "comparison":
@@ -217,26 +261,26 @@ def _comparison_table(entry: dict[str, object]) -> str:
     matrix = structured.get("comparison", structured)
     if not isinstance(matrix, dict) or not isinstance(matrix.get("rows"), list):
         return ""
-    rows = "".join(
-        "<tr>"
-        + "".join(
-            f"<td>{_cell(row.get(key))}</td>"
-            for key in (
-                "issuerName",
-                "metric",
-                "period",
-                "display",
-                "exclusionReason",
-            )
+    rows = cast(list[dict[str, object]], matrix["rows"])
+    shared = {key: _shared_value(rows, key) for key in ("metric", "period")}
+    scope = " · ".join(filter(None, (_humanize_metric(shared["metric"]), shared["period"])))
+    subhead = f'<p class="comparison-scope">{_cell(scope)}</p>' if scope else ""
+    columns = [
+        (key, label)
+        for key, label in (
+            ("issuerName", "Issuer"),
+            ("metric", "Metric"),
+            ("period", "Period"),
+            ("display", "Value"),
+            ("exclusionReason", "Exclusion"),
         )
-        + "</tr>"
-        for row in matrix["rows"]
-    )
+        if not shared.get(key)
+    ]
+    headings = "".join(f'<th scope="col">{label}</th>' for _, label in columns)
+    body = "".join(_comparison_row(row, columns) for row in rows)
     return (
-        "<table><caption>Kept comparison</caption><thead><tr>"
-        '<th scope="col">Issuer</th><th scope="col">Metric</th><th scope="col">Period</th>'
-        '<th scope="col">Value</th><th scope="col">Exclusion</th></tr></thead>'
-        f"<tbody>{rows}</tbody></table>"
+        f"{subhead}<table><caption>Kept comparison</caption><thead><tr>{headings}</tr></thead>"
+        f"<tbody>{body}</tbody></table>"
     )
 
 
@@ -282,16 +326,26 @@ def _reader_claims(claims: list[dict[str, object]]) -> str:
 def _reader_omissions(omissions: list[dict[str, object]]) -> str:
     if not omissions:
         return ""
-    rows = "".join(f"<li>{_cell(item['operation'])}</li>" for item in omissions)
-    return f"<section><h2>Omitted operations</h2><ul>{rows}</ul></section>"
+    rows = []
+    for item in omissions:
+        operation = str(item["operation"])
+        label = _cell(_humanize_metric(operation))
+        reason = " (outside v2 policy)" if operation == "median" else ""
+        rows.append(f"<li>{label} — omitted{reason}</li>")
+    return f"<section><h2>Omitted operations</h2><ul>{''.join(rows)}</ul></section>"
 
 
 _VERIFY_CONTROLS = """<details class="edition-verify"><summary>Verify</summary>
 <button id="edition-verify-button" type="button">Check embedded content</button>
 <p id="edition-verify-status" role="status"></p>
-</details>
-<p id="edition-modified-copy" role="alert" hidden>
-Modified copy — embedded content does not match the recorded digest.</p>"""
+</details>"""
+_TAMPER_ALERT = """<div id="edition-modified-copy" role="alert" hidden>
+<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+  stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3h.01"/>
+</svg>
+<strong>Modified copy — embedded content does not match the recorded digest.</strong>
+</div>"""
 
 
 class _RenderedText(HTMLParser):
@@ -333,7 +387,8 @@ def render(
 <title>{title}</title>
 <style>{fonts}{_STYLE}</style>
 </head>
-<body><main><div id="edition-rendered">{rendered}</div>{_VERIFY_CONTROLS}</main>
+<body><main>{_TAMPER_ALERT}
+<div id="edition-rendered">{rendered}</div>{_VERIFY_CONTROLS}</main>
 <script id="edition-payload" type="application/json">{escaped}</script>
 <script>{_VERIFY}</script>
 </body>

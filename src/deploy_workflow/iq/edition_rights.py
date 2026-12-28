@@ -387,18 +387,14 @@ def snapshot_access_allowed(
         return False
 
 
-def _edition_persisted_issuers(
-    iq: sqlite3.Connection, edition: Edition, operation: sqlite3.Row, recipient_id: int
-) -> set[str]:
-    _, claims_data, entries = _edition_material(iq, edition, operation)
-    if not isinstance(claims_data, list) or not isinstance(entries, list):
-        raise TypeError("Invalid edition evidence.")
-    issuers: set[str] = set()
-    for claim in claims_data:
-        if not isinstance(claim, dict):
-            raise TypeError("Invalid edition claim.")
-        if isinstance(issuer := claim.get("issuer_id") or claim.get("issuer"), str) and issuer:
-            issuers.add(issuer)
+def _claim_run_folder(claim: Mapping[str, Any]) -> str | None:
+    run = claim.get("run")
+    folder = run.get("run_id") if isinstance(run, dict) else None
+    folder = folder or claim.get("run_id") or claim.get("source_run")
+    return folder if isinstance(folder, str) and folder else None
+
+
+def _persisted_comparison_pins(entries: list[dict[str, Any]]) -> Iterable[tuple[str | None, str]]:
     for entry in entries:
         if not isinstance(entry, dict):
             raise TypeError("Invalid edition entry.")
@@ -406,14 +402,39 @@ def _edition_persisted_issuers(
         if result is None or result["kind"] != "comparison":
             continue
         for pin in result["sourcePins"]:
-            issuer = pin["issuerKey"]
+            if not isinstance(pin, dict):
+                raise TypeError("Invalid comparison run pin.")
+            folder, issuer = pin.get("folder"), pin["issuerKey"]
+            if folder is not None and not isinstance(folder, str):
+                raise ValueError("Invalid comparison run folder.")
             if not isinstance(issuer, str) or not issuer:
                 raise ValueError("Invalid comparison issuer.")
+            yield folder, issuer
+
+
+def _persisted_issuer_scope(
+    iq: sqlite3.Connection, edition: Edition, operation: sqlite3.Row, recipient_id: int
+) -> tuple[set[str], dict[str, set[str]]]:
+    _, claims_data, entries = _edition_material(iq, edition, operation)
+    if not isinstance(claims_data, list) or not isinstance(entries, list):
+        raise TypeError("Invalid edition evidence.")
+    issuers: set[str] = set()
+    run_issuers: dict[str, set[str]] = {}
+    for claim in claims_data:
+        if not isinstance(claim, dict):
+            raise TypeError("Invalid edition claim.")
+        if isinstance(issuer := claim.get("issuer_id") or claim.get("issuer"), str) and issuer:
             issuers.add(issuer)
+            if claim_folder := _claim_run_folder(claim):
+                run_issuers.setdefault(claim_folder, set()).add(issuer)
+    for folder, issuer in _persisted_comparison_pins(entries):
+        issuers.add(issuer)
+        if folder:
+            run_issuers.setdefault(folder, set()).add(issuer)
     scope = edition.version.issuers
-    if recipient_id == edition.note.owner_id:
+    if edition.note.mnpi_label != "public" and recipient_id == edition.note.owner_id:
         scope = notes._author_publication_issuers(edition.note, scope, operation)
-    return issuers.union(scope)
+    return issuers.union(scope), run_issuers
 
 
 def _governance_pins(operation: sqlite3.Row) -> list[tuple[str, str]]:
@@ -465,15 +486,17 @@ def private_runs_access_allowed(
     recipient_id: int,
 ) -> bool:
     """Check governance access independently of release seals and source licences."""
-    if edition.note.mnpi_label == "public" or operation is None:
+    if operation is None:
         return True
     try:
         pins = _governance_pins(operation)
-        if not pins:
-            return True
-        if evidence is None:
-            return False
+        if not pins or evidence is None:
+            return not pins
         iq, host = stores
+        authority = read_authority(outside=evidence.outside)
+        if edition.note.mnpi_label == "public":
+            persisted, _ = _persisted_issuer_scope(iq, edition, operation, recipient_id)
+            return not _revoked(authority, recipient_id, persisted)
         indexed = _indexed_pin_issuers(evidence, pins)
         checks = {
             (issuer, evidence.owner_of(folder))
@@ -481,13 +504,12 @@ def private_runs_access_allowed(
             if issuer is not None
         }
         if missing := set(pins).difference(indexed):
-            persisted = _edition_persisted_issuers(iq, edition, operation, recipient_id)
+            persisted, run_issuers = _persisted_issuer_scope(iq, edition, operation, recipient_id)
             if not persisted:
                 return False
             for folder, _ in missing:
                 owner = evidence.owner_of(folder)
-                checks.update((issuer, owner) for issuer in persisted)
-        authority = read_authority(outside=evidence.outside)
+                checks.update((issuer, owner) for issuer in run_issuers.get(folder, persisted))
         return all(
             evidence_resolver.private_readers(host, authority, issuer, owner, (recipient_id,))
             for issuer, owner in checks

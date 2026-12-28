@@ -16,6 +16,7 @@ from test_iq_40b_distribution_and_lineage import _comparison_audience, _get, _re
 
 from deploy_workflow.accounts import store
 from deploy_workflow.credit_snapshot_html import STANDALONE_CSP
+from deploy_workflow.iq.edition_export_html import _comparison_table
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
 
@@ -67,7 +68,9 @@ def _offline(wave, path, *, token=None):
     assert STANDALONE_CSP in html and "@media print" in html
     assert "Offline copies cannot be recalled" in html
     assert '<details class="edition-verify"><summary>Verify</summary>' in html
-    assert '<p id="edition-modified-copy"' in html
+    assert '<main><div id="edition-modified-copy" role="alert" hidden>' in html
+    assert html.index('id="edition-modified-copy"') < html.index('id="edition-rendered"')
+    assert html.index('id="edition-modified-copy"') < html.index("<header>")
     assert "data:font/woff2;base64," in html
     for forbidden in (
         "source_session_id",
@@ -173,6 +176,40 @@ def test_ex_40b_07_eligible_only_comparison_renders_rows_and_omits_median(wave, 
     assert "<caption>Kept comparison</caption>" in first["html"]
     assert "<td>4.2x</td>" in first["html"]
     assert payload["omittedOperations"] == edition["publicationReceipt"]["omittedOperations"]
+    assert "<li>Median — omitted (outside v2 policy)</li>" in first["html"]
+
+
+@pytest.mark.parametrize("mixed", [None, "metric", "period"])
+def test_d33_comparison_table_shows_shared_scope_and_humanized_metrics(mixed):
+    first = {
+        "issuerName": "Acme",
+        "metric": "net_leverage",
+        "period": "FY2025",
+        "display": "4.2x",
+        "exclusionReason": None,
+    }
+    missing = first | {
+        "issuerName": "Beacon",
+        "display": "Not recorded",
+        "exclusionReason": "Not recorded",
+    }
+    if mixed == "metric":
+        missing["metric"] = "gross_leverage"
+    if mixed == "period":
+        missing["period"] = "FY2024"
+    excluded = first | {"issuerName": "Cedar", "exclusionReason": "Definition mismatch"}
+    visible = _comparison_table(
+        {"typed_result": {"kind": "comparison", "structured": {"rows": [first, missing, excluded]}}}
+    )
+    assert "<td>4.2x</td>" in visible
+    assert "<td>Not recorded</td><td>—</td>" in visible
+    assert '<tr class="excluded">' in visible and "<td>Definition mismatch</td>" in visible
+    assert "Net leverage" in visible and "net_leverage" not in visible
+    assert first["metric"] == "net_leverage"
+    assert ('<th scope="col">Metric</th>' in visible) == (mixed == "metric")
+    assert ('<th scope="col">Period</th>' in visible) == (mixed == "period")
+    if mixed is None:
+        assert "Net leverage · FY2025" in visible
 
 
 def test_ex_40b_07_first_read_freezes_author_of_legacy_edition(wave, monkeypatch):

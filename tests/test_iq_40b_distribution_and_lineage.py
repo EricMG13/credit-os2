@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 
@@ -303,15 +304,15 @@ def _set_licences(wave, registry):
         )
 
 
-def _claim_draft(wave, catalog, **options):
-    digest, stamp = _seal(wave, "A1")
+def _index_claim_run(wave, db, folder, issuer, *, private=False):
+    digest, stamp = _seal(wave, folder)
     row = library_store.RunRow(
-        folder="A1",
-        run_key="A1",
-        issuer_key="id:acme",
-        issuer_id="acme",
-        issuer_name="Acme",
-        case_kind="public",
+        folder=folder,
+        run_key=folder,
+        issuer_key=f"id:{issuer.casefold()}",
+        issuer_id=issuer,
+        issuer_name="Acme" if issuer == "acme" else issuer,
+        case_kind="private" if private else "public",
         publication_verified=1,
         latest=1,
         delivery_sha256=_DELIVERY,
@@ -325,16 +326,30 @@ def _claim_draft(wave, catalog, **options):
         delivered_with_gaps_json="[]",
         updated_at=_AT,
     )
-    with _library(wave, create=True) as db:
+    with _library(wave, create=True) as library_db:
         library_store.upsert_runs_atomic(
-            db, upserts=[library_store.RunWrite(row, {})], remove_folders=[], meta_updates={}
+            library_db,
+            upserts=[library_store.RunWrite(row, {})],
+            remove_folders=[],
+            meta_updates={},
         )
-    pin = claims.PinnedRun("A1", digest)
+    pin = claims.PinnedRun(folder, digest)
+    _facts(db, pin, private=private)
+    statement = (
+        "UPDATE private_lib_facts SET issuer_id=? WHERE run_folder=?"
+        if private
+        else "UPDATE public_lib_facts SET issuer_id=? WHERE run_folder=?"
+    )
+    db.execute(statement, (issuer, folder))
+    return replace(_claims(pin)[0], issuer=issuer)
+
+
+def _claim_draft(wave, catalog, *, source_issuer="acme", **options):
     with closing(open_shared_catalog(catalog)) as db, db:
-        _facts(db, pin)
+        claim = _index_claim_run(wave, db, "A1", source_issuer)
     path, request = _create(wave, **(_NOTE | options))
-    _save(wave, path, _claims(pin)[:1])
-    return path, request, Layout(wave.root).runs / "A1" / f"delivery-{digest}.json"
+    _save(wave, path, (claim,))
+    return path, request, Layout(wave.root).runs / "A1" / f"delivery-{claim.run.digest}.json"
 
 
 def _lose_claim_source(wave, seal, fault):
@@ -629,6 +644,71 @@ def test_round_four_public_withdrawal_after_run_removed_from_index(wave, monkeyp
     withdrawn = wave.post(path + "/withdraw", {"rev": edition["rev"], "reason": "Run removed."})
     assert withdrawn["status"] == "withdrawn"
     assert _get(wave, path)["withdrawal"]["reason"] == "Run removed."
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+def test_round_five_public_governance_checks_persisted_claim_issuer(
+    wave, monkeypatch, tmp_path, revoked
+):
+    catalog = tmp_path / "catalog"
+    _activate(wave, monkeypatch, catalog=catalog)
+    path, request, _ = _claim_draft(wave, catalog, source_issuer="ISS-A", issuer_id=None)
+    edition = wave.post(path + "/publish", request)
+    assert edition["publicationStatus"] == "published"
+    assert edition["issuer_id"] is None
+    successor, request = _create(wave, supersedes_id=edition["id"])
+    assert wave.post(successor + "/publish", request)["publicationStatus"] == "published"
+
+    with _library(wave) as db:
+        library_store.upsert_runs_atomic(db, upserts=[], remove_folders=["A1"], meta_updates={})
+    current = _get(wave, path)
+    assert current["status"] == "superseded"
+    withdraw = {"rev": current["rev"]}
+    if revoked:
+        _revoke(wave, wave.owner.id, "id:iss-a")
+        assert _get(wave, path, status=404) == {"error": "not_found"}
+        assert wave.post(path + "/withdraw", withdraw, status=404) == {"error": "not_found"}
+        assert wave.rows("SELECT note_id FROM pub_withdrawals") == []
+    else:
+        assert wave.post(path + "/withdraw", withdraw)["status"] == "withdrawn"
+
+
+@pytest.mark.parametrize("index_state", ["row_removed", "digest_mismatch", "database_missing"])
+def test_round_five_private_pin_fallback_uses_each_runs_issuer(wave, monkeypatch, index_state):
+    _activate(wave, monkeypatch, include_other=False)
+    layout = Layout(wave.root)
+    runs.save(layout, runs.Record("A", "full", "A", "finished", _AT, account_id=wave.owner.id))
+    with _host(wave) as host, host:
+        first = _index_claim_run(wave, host, "A", "ISS-A", private=True)
+        second = replace(_index_claim_run(wave, host, "B", "ISS-B", private=True), id="b")
+        entitlements.grant_entitlement(
+            host, DealEntitlementDto("ISS-B", wave.owner.id, "private_read", wave.owner.id, _AT)
+        )
+        assert entitlements.get_entitlement_for_issuer(host, "ISS-A", wave.owner.id) is None
+    owner_of = admission.run_owner_lookup(layout)
+    assert (owner_of("A"), owner_of("B")) == (wave.owner.id, None)
+    path, request = _create(wave, mnpi_label="private")
+    _save(wave, path, (first, second))
+    edition = wave.post(path + "/publish", request)
+    assert edition["publicationStatus"] == "published"
+    pins = edition["publicationReceipt"]["trace"]["pins"]
+    assert {pin["run_id"] for pin in pins} == {"A", "B"}
+
+    if index_state == "database_missing":
+        library_store.db_path(layout.engine / "library").unlink()
+    elif index_state == "row_removed":
+        with _library(wave) as db:
+            library_store.upsert_runs_atomic(db, upserts=[], remove_folders=["B"], meta_updates={})
+    else:
+        with _library(wave) as db, db:
+            db.execute("UPDATE runs SET manifest_sha256=? WHERE folder='B'", ("f" * 64,))
+
+    withdrawn = wave.post(path + "/withdraw", {"rev": edition["rev"]})
+    assert withdrawn["status"] == "withdrawn"
+    assert _get(wave, path)["status"] == "withdrawn"
+    with _host(wave) as host, host:
+        entitlements.revoke_entitlement(host, "ISS-B", wave.owner.id)
+    assert _get(wave, path, status=404) == {"error": "not_found"}
 
 
 @pytest.mark.parametrize("index_state", ["row_removed", "database_missing"])
