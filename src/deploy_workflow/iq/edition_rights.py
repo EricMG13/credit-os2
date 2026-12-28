@@ -14,6 +14,7 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.iq import (
     claims,
     evidence_resolver,
+    inputs,
     note_assembly,
     notes,
     signal_carry,
@@ -380,6 +381,62 @@ def snapshot_access_allowed(
         )
     except (*_READ_ERRORS, ValueError) as error:
         _LOG.warning("Edition Snapshot access unavailable (%s).", type(error).__name__)
+        return False
+
+
+def _private_pinned_runs(
+    operation: sqlite3.Row, evidence: evidence_resolver.EvidenceConfig | None
+) -> list[tuple[str, int | None]] | None:
+    pins = json.loads(operation["pins_json"])
+    if not isinstance(pins, list):
+        return None
+    if not pins:
+        return []
+    if evidence is None:
+        return None
+    private: list[tuple[str, int | None]] = []
+    with (
+        closing(library_store.open_db(evidence.layout.engine / "library", read_only=True)) as db,
+        notes._read_snapshot(db),
+    ):
+        meta = library_store.read_meta(db)
+        marker = meta.get("case_kind_checked_by")
+        checked = bool(marker) and marker == meta.get("publisher_code_digest")
+        for pin in pins:
+            folder = pin["run_id"]
+            if not isinstance(folder, str) or not folder:
+                return None
+            record = library_store.get_run_row(db, folder)
+            if record is None:
+                return None
+            if inputs.label_for(record["case_kind"], checked=checked) == "private":
+                issuer = str(record["issuer_id"] or record["issuer_key"])
+                private.append((issuer, evidence.owner_of(folder)))
+    return private
+
+
+def private_runs_access_allowed(
+    host: sqlite3.Connection,
+    operation: sqlite3.Row | None,
+    evidence: evidence_resolver.EvidenceConfig | None,
+    recipient_id: int,
+) -> bool:
+    """Check governance access independently of release seals and source licences."""
+    if operation is None:
+        return True
+    try:
+        private = _private_pinned_runs(operation, evidence)
+        if not private:
+            return private is not None
+        if evidence is None:
+            return False
+        authority = read_authority(outside=evidence.outside)
+        return all(
+            evidence_resolver.private_readers(host, authority, issuer, owner, (recipient_id,))
+            for issuer, owner in private
+        )
+    except (*_READ_ERRORS, ValueError, KeyError, TypeError) as error:
+        _LOG.warning("Edition pinned-run access unavailable (%s).", type(error).__name__)
         return False
 
 

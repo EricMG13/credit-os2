@@ -231,10 +231,10 @@ def _plain_audience(wave, monkeypatch):
     return (reader, token), (peer, peer_token)
 
 
-def _comparison_audience(wave, monkeypatch, *, public=True):
+def _comparison_audience(wave, monkeypatch, *, public=True, variant="direct"):
     key = ProofKey()
     monkeypatch.setattr(authority_tests, "ProofKey", lambda: key)
-    path, note, saved, _ = _comparison_note(wave, monkeypatch, public=public)
+    path, note, saved, _ = _comparison_note(wave, monkeypatch, public=public, variant=variant)
     reader, token = _reader_account(wave, "Reader")
     peer, peer_token = _reader_account(wave, "Peer")
     wave.post(_ACTIVATION, key.envelope([wave.owner.id], [wave.owner.id, reader, peer]))
@@ -558,6 +558,57 @@ def test_round_two_governance_rechecks_private_snapshot_entitlement(wave, monkey
     }
 
 
+def _publish_private_run_note(wave, monkeypatch):
+    _activate(wave, monkeypatch, include_other=False)
+    pin = _indexed_run(wave, private=True)
+    assert admission.run_owner_lookup(Layout(wave.root))(pin.run_id) is None
+    with _host(wave) as host, host:
+        _facts(host, pin, private=True)
+    _deal(wave, wave.owner.id)
+    path, request = _create(wave, **_NOTE, mnpi_label="private")
+    _save(wave, path, _claims(pin))
+    edition = wave.post(path + "/publish", request)
+    assert edition["publicationStatus"] == "published"
+    return path, edition, Layout(wave.root).runs / pin.run_id / f"delivery-{pin.digest}.json"
+
+
+@pytest.mark.parametrize("status", ["published", "superseded", "withdrawn"])
+def test_round_three_governance_rechecks_private_run_entitlement(wave, monkeypatch, status):
+    path, edition, _ = _publish_private_run_note(wave, monkeypatch)
+    if status == "superseded":
+        successor, request = _create(wave, **_NOTE, supersedes_id=edition["id"])
+        assert wave.post(successor + "/publish", request)["publicationStatus"] == "published"
+    elif status == "withdrawn":
+        assert wave.post(path + "/withdraw", {"rev": edition["rev"]})["status"] == status
+    current = _get(wave, path)
+    assert current["status"] == status
+    assert edition["id"] in {note["id"] for note in _get(wave, "/notes")["notes"]}
+
+    with _host(wave) as host, host:
+        entitlements.revoke_entitlement(host, "acme", wave.owner.id)
+
+    assert _get(wave, path, status=404) == {"error": "not_found"}
+    assert wave.post(path + "/withdraw", {"rev": current["rev"]}, status=404) == {
+        "error": "not_found"
+    }
+    assert edition["id"] not in {note["id"] for note in _get(wave, "/notes")["notes"]}
+
+
+@pytest.mark.parametrize("fault", ["licence", "seal"])
+def test_round_three_private_run_source_loss_preserves_withdrawal(wave, monkeypatch, fault):
+    path, edition, seal = _publish_private_run_note(wave, monkeypatch)
+    assert _get(wave, path)["status"] == "published"
+    if fault == "licence":
+        _set_licences(wave, '{"run:P40A": {"revoked": true}}')
+    else:
+        seal.unlink()
+
+    assert _get(wave, path, status=404) == {"error": "not_found"}
+    withdrawn = wave.post(path + "/withdraw", {"rev": edition["rev"], "reason": "Source lost."})
+    assert withdrawn["status"] == "withdrawn"
+    assert _get(wave, path)["withdrawal"]["reason"] == "Source lost."
+
+
 @pytest.mark.parametrize("when", ["window_a", "after_receipt"])
 def test_round_one_committed_revocation_returns_four_field_reply(wave, monkeypatch, tmp_path, when):
     catalog = tmp_path / "catalog"
@@ -643,6 +694,24 @@ def _revoke(wave, recipient, issuer):
     authority = json.loads(wave.authority.read_text(encoding="utf-8"))
     authority["revoked_grants"].append({"actor_id": recipient, "issuer_id": issuer})
     wave.authority.write_text(json.dumps(authority), encoding="utf-8")
+
+
+def test_round_three_case_folded_grant_matches_private_delivery_and_reads(wave, monkeypatch):
+    (reader, token), _ = _plain_audience(wave, monkeypatch)
+    _deal(wave, reader)
+    path, request = _create(wave, issuer_id="ACME", mnpi_label="private")
+    edition = wave.post(path + "/publish", request | {"intended_audience": [reader]})
+    assert edition["publicationStatus"] == "published"
+    assert edition["issuer_id"] == "ACME"
+    assert _deliver(wave, path, "case-folded", reader)["deliveries"][0]["status"] == "delivered"
+    assert _get(wave, path, token=token)["id"] == edition["id"]
+    assert [note["id"] for note in _get(wave, "/notes", token=token)["notes"]] == [edition["id"]]
+
+    _revoke(wave, reader, "ACME")
+
+    denied = _deliver(wave, path, "case-folded-revoked", reader, status=403)
+    assert denied["error"] == "delivery_rights_denied"
+    assert _get(wave, path, token=token, status=404) == {"error": "not_found"}
 
 
 def test_ex_40b_03_mixed_recipient_decisions_and_ex_40b_04_live_revocation(wave, monkeypatch):

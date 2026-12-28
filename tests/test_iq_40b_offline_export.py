@@ -142,11 +142,19 @@ def test_ex_40b_07_normal_retained_entries_author_without_audience_and_frozen_la
     assert wave.post(
         path + "/export", _REQUEST | {"recall_limit_acknowledged": False}, status=409
     ) == {"error": "operation_conflict"}
+    reader_export, reader_payload = _offline(wave, path, token=wave.other)
+    reader_html = reader_export["html"]
+    assert [item["body"] for item in reader_payload["entries"]] == [retained]
+    assert discarded not in reader_html
+    assert "source_session_id" not in reader_html and "source_message_id" not in reader_html
 
 
 def test_ex_40b_07_eligible_only_comparison_renders_rows_and_omits_median(wave, monkeypatch):
-    path, note, _, _ = _comparison_note(wave, monkeypatch, variant="joint", public=True)
-    edition = wave.post(path + "/publish", {"rev": note["rev"], "eligible_rows_only": True})
+    path, _, _, request, (_, token), _ = _comparison_audience(wave, monkeypatch, variant="joint")
+    edition = wave.post(path + "/publish", request)
+    [entry] = _get(wave, path, token=token)["entries"]
+    assert entry["body"] == edition["entries"][0]["body"]
+    assert entry["source_session_id"] is None and entry["source_message_id"] is None
     first, payload = _offline(wave, path)
     assert payload["eligibleRowsOnly"] is True
     assert payload["text"] == edition["text"]

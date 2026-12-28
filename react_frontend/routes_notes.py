@@ -27,6 +27,7 @@ from deploy_workflow.iq import (
     edition_distribution,
     edition_rights,
     evidence,
+    evidence_resolver,
     file_classifier,
     files,
     install,
@@ -406,10 +407,17 @@ def _viewer_access(
     if not notes.publication_visible(stores.host, note, edition.version.issuers, reader, operation):
         return False, None
     if governance or operation is None:
-        snapshot_access = not governance or edition_rights.snapshot_access_allowed(
-            stores.host, note, actor_id, outside=reader.outside
+        venue = stores.publication
+        evidence_config = None if venue is None else venue.evidence
+        source_access = not governance or (
+            edition_rights.snapshot_access_allowed(
+                stores.host, note, actor_id, outside=reader.outside
+            )
+            and edition_rights.private_runs_access_allowed(
+                stores.host, operation, evidence_config, actor_id
+            )
         )
-        allowed = snapshot_access and _note_attachments_authorized(stores, note.idea_id, actor_id)
+        allowed = source_access and _note_attachments_authorized(stores, note.idea_id, actor_id)
         return allowed, None
     if stores.publication is None:
         allowed = edition_rights.source_independent(stores.iq, stores.host, note, operation)
@@ -451,14 +459,9 @@ def _reader(stores: NoteStores, actor: Account) -> notes.PublicationReader:
 
 
 def _has_scope_grants(db: sqlite3.Connection, actor: int, issuers: tuple[str, ...]) -> bool:
-    for key in issuers:
-        canonical = entitlements.canonical_issuer_id(key)
-        if canonical is None:
-            return False
-        grant = entitlements.get_entitlement_for_issuer(db, canonical, actor)
-        if grant is None or grant.issuer_id != canonical:
-            return False
-    return bool(issuers)
+    return bool(issuers) and all(
+        evidence_resolver.has_issuer_grant(db, key, actor) for key in issuers
+    )
 
 
 def handle_notes_list_get(

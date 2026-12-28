@@ -64,6 +64,17 @@ def period_kind(period: str) -> claims.PeriodKind | None:
     return "Q" if _QUARTER.fullmatch(period) else None
 
 
+def has_issuer_grant(host: sqlite3.Connection, issuer: str, reader: int) -> bool:
+    canonical = entitlements.canonical_issuer_id(issuer)
+    if canonical is None:
+        return False
+    key = issuer_grant_key(canonical)
+    return (
+        entitlements.get_entitlement_for_issuer(host, canonical, reader) is not None
+        or entitlements.get_entitlement_for_issuer(host, key, reader) is not None
+    )
+
+
 def private_readers(
     host: sqlite3.Connection,
     authority: Authority,
@@ -77,11 +88,7 @@ def private_readers(
     key = issuer_grant_key(canonical)
     return all(
         key not in authority.revoked_issuers(reader)
-        and (
-            reader == owner
-            or entitlements.get_entitlement_for_issuer(host, canonical, reader) is not None
-            or entitlements.get_entitlement_for_issuer(host, key, reader) is not None
-        )
+        and (reader == owner or has_issuer_grant(host, canonical, reader))
         for reader in readers
     )
 
