@@ -1,0 +1,36 @@
+name: IQ PR-2 verification
+on:
+  push:
+    branches: ['verify/iq-40de-4deb67c50']
+permissions:
+  contents: read
+jobs:
+  pr2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check out the exact product tree without the verification workflow
+        run: |
+          set -euo pipefail
+          git checkout --detach HEAD^
+          git log -2 --format='%H %T'
+          test "$(git rev-parse 'HEAD^{tree}')" = 75664b3a349392185a3de776040ef2f644c7f8a3
+          test "$(git rev-parse 'HEAD^^{tree}')" = 4bfc63c10c42ab04851d33370c18b2adf59749ff
+          git diff --check HEAD^ HEAD
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.12.5"
+          enable-cache: false
+      - name: Install locked environment
+        id: deps
+        run: uv sync --locked --group dev --extra work-pc
+      - name: PR-2 document versions, pins, and dual-withdrawal regressions
+        run: |
+          timeout 300 uv run --no-sync pytest -ra --strict-markers -p no:cacheprovider -m "not live and not browser and not slow" -- tests/test_iq_40d_docs_and_rights.py tests/test_iq_40d_schema_lineage.py tests/test_iq_40b_distribution_and_lineage.py
+      - name: Changed code and import contracts
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: timeout 300 uv run --no-sync python tools/quality_gate.py --checks all --base HEAD^
