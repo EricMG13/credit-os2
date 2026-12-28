@@ -174,6 +174,7 @@ type ResearchNote = EditorNote & {
   mnpiBlocked?: boolean;
   staleness?: Staleness | null;
 };
+type ReviewMetadata = Pick<Note, "id" | "rev" | "reviewStateToken" | "openReviewCount">;
 type ComparisonRevocation = {
   sessionId: string;
   resultIds: readonly string[];
@@ -1516,18 +1517,20 @@ export function IqChat({
     (noteWritesEnabled || visitedModes.has("note") || (workVisible && tab === "context"))
       ? noteId
       : null;
+  const noteRequestOrder = useRef(0);
   const noteResource = useResource(
     useCallback(
       async (signal: AbortSignal) => {
         if (requestedNoteId === null) return null;
         const epoch = revocationEpoch.current;
+        const order = ++noteRequestOrder.current;
         try {
           const value: ResearchNote = await notesApi.get(requestedNoteId, signal);
           if (signal.aborted || revokedNotes.current.has(requestedNoteId)) return null;
-          return { epoch, id: requestedNoteId, value };
+          return { epoch, order, id: requestedNoteId, value };
         } catch (error) {
           if (error instanceof RequestError && (error.status === 403 || error.status === 404))
-            return { epoch, id: requestedNoteId, value: null };
+            return { epoch, order, id: requestedNoteId, value: null };
           throw error;
         }
       },
@@ -1540,11 +1543,37 @@ export function IqChat({
   const [authorizedNote, setAuthorizedNote] = useState<ResearchNote>();
   if (authorizedNote && authorizedNote.id !== requestedNoteId) setAuthorizedNote(undefined);
   const fetchedNote = authorizedNote?.id === requestedNoteId ? authorizedNote : undefined;
-  const note = noteUnavailable
+  const selectedNote = noteUnavailable
     ? undefined
     : updatedNote?.id === requestedNoteId && updatedNote.rev >= (fetchedNote?.rev ?? 0)
       ? updatedNote
       : (fetchedNote ?? undefined);
+  const [reviewMetadata, setReviewMetadata] = useState<ReviewMetadata & { order: number }>();
+  const note = useMemo(() => {
+    if (
+      !selectedNote ||
+      reviewMetadata?.id !== selectedNote.id ||
+      reviewMetadata.rev !== selectedNote.rev ||
+      isRedactedReplay(selectedNote)
+    )
+      return selectedNote;
+    const { reviewStateToken, openReviewCount } = reviewMetadata;
+    return { ...selectedNote, reviewStateToken, openReviewCount };
+  }, [selectedNote, reviewMetadata]);
+
+  function acceptReviewMetadata(
+    { id, rev, reviewStateToken, openReviewCount }: Note,
+    order: number,
+  ) {
+    setReviewMetadata((current) => {
+      if (
+        current?.id === id &&
+        (current.rev > rev || (current.rev === rev && current.order > order))
+      )
+        return current;
+      return { id, rev, reviewStateToken, openReviewCount, order };
+    });
+  }
   const keptRevision = keepItems.reduce(
     (rev, item) =>
       item.status === "completed" && item.receipt.note.id === requestedNoteId
@@ -1633,7 +1662,7 @@ export function IqChat({
         if (displayed && (displayed.status === "published" || keptSources(displayed).length > 0)) {
           knownIds.add(displayed.id);
         }
-        const request = { epoch, knownIds };
+        const request = { epoch, knownIds, order: ++noteRequestOrder.current };
         try {
           return { ...request, list: await notesApi.listOptional(signal) };
         } catch (error) {
@@ -1965,6 +1994,7 @@ export function IqChat({
       return;
     }
     noteSources.current.set(reply.id, keptSources(value));
+    acceptReviewMetadata(value, reply.order);
     setAuthorizedNote(
       reconcileListedEdition(
         value,
@@ -2004,6 +2034,7 @@ export function IqChat({
     for (const item of authorized) noteSources.current.set(item.id, keptSources(item));
     const listedEdition = authorized.find((item) => item.id === requestedNoteId);
     if (listedEdition) {
+      acceptReviewMetadata(listedEdition, reply.order);
       setAuthorizedNote((current) => reconcileListedEdition(current, listedEdition));
       setUpdatedNote((current) => reconcileListedEdition(current, listedEdition));
     }

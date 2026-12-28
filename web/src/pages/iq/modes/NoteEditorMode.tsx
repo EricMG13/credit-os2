@@ -774,7 +774,7 @@ function NoteEdition({
   const [handledPromotion, setHandledPromotion] = useState<Promotion | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<PublishRefusal | null>(null);
+  const [lastRefusal, setRefusal] = useState<PublishRefusal | null>(null);
   const [recovery, setRecovery] = useState<{ latest: Note | null } | null>(null);
   const livePublishFlow = allowPublish !== false && publishPreviewEnabled === true;
   const [operation, setOperation] = useState(() =>
@@ -793,10 +793,13 @@ function NoteEdition({
   const [intendedAudience, setIntendedAudience] = useState<readonly number[]>();
   const [eligibleRowsOnly, setEligibleRowsOnly] = useState(false);
   const reviewToken = review?.summary?.reviewStateToken;
-  const [addressed, setAddressed] = useState<{ token?: string; ids: readonly string[] }>({
-    ids: [],
-  });
+  const [addressed, setAddressed] = useState({ token: reviewToken, ids: [] as readonly string[] });
   if (addressed.token !== reviewToken) setAddressed({ token: reviewToken, ids: [] });
+  const [rejectedSelection, setRejectedSelection] = useState<typeof addressed>();
+  const staleRefusal = lastRefusal === "executed_basis_required" && rejectedSelection !== addressed;
+  const refusal = staleRefusal ? null : lastRefusal;
+  const [basisSelected, setBasisSelected] = useState(false);
+  const writePending = pending !== null || (basisSelected && edition.status === "draft");
   const inFlight = useRef(false);
   const revocationGeneration = useRef(0);
   useLayoutEffect(
@@ -938,7 +941,7 @@ function NoteEdition({
   }
 
   async function act(action: Action, run: (generation: number) => Promise<unknown>) {
-    if (inFlight.current || !writesAllowed) return;
+    if (inFlight.current || writePending || !writesAllowed) return;
     const generation = revocationGeneration.current;
     inFlight.current = true;
     setError(null);
@@ -962,6 +965,7 @@ function NoteEdition({
       }
       const blocked = action === "publish" ? publishRefusal(failure, livePublishFlow) : null;
       if (blocked !== null) {
+        if (blocked === "executed_basis_required") setRejectedSelection(addressed);
         setRefusal(blocked);
       } else {
         console.warn("Research note action failed", failure);
@@ -1301,6 +1305,7 @@ function NoteEdition({
     redacted;
   const authorId = edition.author_id ?? edition.publicationReceipt?.authorId;
   const isAuthor = viewerId != null && viewerId === authorId;
+  const addressedReviews = edition.status === "draft" && isAuthor ? review?.summary?.openItems : [];
   const legacy = edition.rights === undefined && edition.lineage === undefined;
   const canManage =
     writesAllowed &&
@@ -1419,25 +1424,40 @@ function NoteEdition({
         draftNavigationBlocked={draftNavigationBlocked}
         withdrawalRecord={withdrawalRecord}
       />
-      {edition.status === "draft" && (
-        <DocumentBasisSelector
-          noteId={edition.id}
-          rev={edition.rev}
-          canEdit={editable && isAuthor && noteWritesEnabled === true && pending === null}
-          onPinned={(rev) => {
-            if (rev <= edition.rev) return;
-            const pinned = { ...edition, rev };
-            setEdition(pinned);
-            setRefusal(null);
-            setError(null);
-            onNoteUpdated?.(pinned);
+      {editable && isAuthor && noteWritesEnabled === true && pending === null && (
+        <div
+          onChangeCapture={({ target }) => {
+            if (target instanceof HTMLSelectElement) setBasisSelected(target.value !== "");
           }}
-        />
+        >
+          <DocumentBasisSelector
+            noteId={edition.id}
+            rev={edition.rev}
+            canEdit
+            onPinned={(rev) => {
+              setBasisSelected(false);
+              if (rev <= edition.rev) return;
+              const pinned = { ...edition, rev };
+              setEdition(pinned);
+              setRefusal(null);
+              setError(null);
+              onNoteUpdated?.(pinned);
+            }}
+          />
+          {basisSelected && <p>Pin the selected document or clear the selection.</p>}
+        </div>
       )}
       {review && !redacted && edition.id === note.id && (
         <>
-          {!review.requested && onAssessImpact && (
-            <Button size="sm" color="secondary" onPress={() => onAssessImpact(edition.id)}>
+          {onAssessImpact && (
+            <Button
+              size="sm"
+              color="secondary"
+              aria-disabled={review.requested || undefined}
+              onPress={() => {
+                if (!review.requested) onAssessImpact(edition.id);
+              }}
+            >
               {edition.status === "draft" ? "Choose addressed reviews" : "Assess impact in note"}
             </Button>
           )}
@@ -1463,29 +1483,26 @@ function NoteEdition({
               onDisposition={review.onRefresh}
             />
           )}
-          {review.summary &&
-            edition.status === "draft" &&
-            isAuthor &&
-            !!review.summary.openItems.length && (
-              <fieldset className="grid gap-2 text-small">
-                <legend className="font-medium">Reviews addressed by this edition</legend>
-                {review.summary.openItems.map(({ eventId, reasonSummary }) => (
-                  <label key={eventId} className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={addressed.ids.includes(eventId)}
-                      onChange={({ currentTarget: { checked } }) =>
-                        setAddressed(({ ids, token }) => ({
-                          token,
-                          ids: checked ? [...ids, eventId] : ids.filter((id) => id !== eventId),
-                        }))
-                      }
-                    />
-                    {reasonSummary}
-                  </label>
-                ))}
-              </fieldset>
-            )}
+          {!!addressedReviews?.length && (
+            <fieldset className="grid gap-2 text-small">
+              <legend className="font-medium">Reviews addressed by this edition</legend>
+              {addressedReviews.map(({ eventId, reasonSummary }) => (
+                <label key={eventId} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={addressed.ids.includes(eventId)}
+                    onChange={({ currentTarget: { checked } }) => {
+                      setAddressed(({ ids, token }) => ({
+                        token,
+                        ids: checked ? [...ids, eventId] : ids.filter((id) => id !== eventId),
+                      }));
+                    }}
+                  />
+                  {reasonSummary}
+                </label>
+              ))}
+            </fieldset>
+          )}
         </>
       )}
       {edition.status === "draft" && (editable || !edition.entries?.length) ? (
@@ -1512,7 +1529,7 @@ function NoteEdition({
                 size="sm"
                 color="secondary"
                 className="min-h-8 min-w-8"
-                isDisabled={!changed || text.trim() === "" || pending !== null || inReceiptRecovery}
+                isDisabled={!changed || text.trim() === "" || writePending || inReceiptRecovery}
                 onPress={() => {
                   void act("save", saveDraft);
                 }}
@@ -1567,11 +1584,9 @@ function NoteEdition({
             const data = new FormData(event.currentTarget);
             const title = String(data.get("title") ?? "").trim();
             const text = String(data.get("text") ?? "").trim();
-            if (!title || !text) {
-              setError("Enter a title and text for the replacement draft.");
-              return;
-            }
-            void act("revise", (generation) => revise(generation, { title, text }));
+            if (title && text)
+              void act("revise", (generation) => revise(generation, { title, text }));
+            else setError("Enter a title and text for the replacement draft.");
           }}
         >
           <label className="grid gap-1">
@@ -1673,7 +1688,7 @@ function NoteEdition({
           announcePolicyHold={refusal === "owner_decisions_pending"}
           policyHoldDisabled={policyHoldDisabled}
           canPublish={text.trim() !== ""}
-          busy={pending !== null || (!livePublishFlow && refusal === "owner_decisions_pending")}
+          busy={writePending || (!livePublishFlow && refusal === "owner_decisions_pending")}
           live={
             livePublishFlow
               ? {
@@ -1712,26 +1727,22 @@ function NoteEdition({
   );
 }
 
-function UnavailableEdition({ alert }: { alert: boolean }) {
-  const target = useRef<HTMLParagraphElement>(null);
-  useLayoutEffect(() => {
-    target.current?.focus();
-  }, []);
-  return (
-    <p ref={target} role={alert ? "alert" : "status"} tabIndex={-1} className="p-5">
-      {NOTE_UNAVAILABLE}
-    </p>
-  );
-}
-
 export default function NoteEditorMode(props: Props = {}) {
   const { note, noteWritesEnabled, unavailable } = props;
+  const focusUnavailable = useCallback((target: HTMLParagraphElement | null) => {
+    target?.focus();
+  }, []);
   const [unavailableEdition, setUnavailableEdition] = useState<{
     id: number;
     receiptError?: string;
   }>();
   if (unavailable || (note && unavailableEdition?.id === note.id)) {
-    return <UnavailableEdition alert={Boolean(unavailable || unavailableEdition?.receiptError)} />;
+    const role = unavailable || unavailableEdition?.receiptError ? "alert" : "status";
+    return (
+      <p ref={focusUnavailable} role={role} tabIndex={-1} className="p-5">
+        {NOTE_UNAVAILABLE}
+      </p>
+    );
   }
   if (note) {
     return (
