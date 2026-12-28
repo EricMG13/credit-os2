@@ -41,6 +41,7 @@ from deploy_workflow.storage_core.publications import (
 from react_frontend import admission, deliverables, make_server, routes_notes
 from tests.library_fixtures import make_run, rewrite_completion, rewrite_manifest, without_report
 from tests.test_iq_40a_publication_authority import ProofKey
+from tests.test_pdf_text import _make_pdf, _text_stream
 
 FOLDER, ISSUER = "P40E", "acme"
 FILES = ("tranche-a-preliminary.pdf", "tranche-a-executed.pdf")
@@ -55,8 +56,7 @@ PEOPLE = {
 
 def _seal_run(root: Path) -> tuple[Path, str]:
     layout = ensure_layout(root)
-    metadata = {"issuer_id": ISSUER, "issuer_name": "Acme Proof", "supplied": FILES}
-    run = make_run(layout.engine, FOLDER, **metadata)
+    run = make_run(layout.engine, FOLDER, issuer_id=ISSUER, issuer_name="Acme Proof")
     authority: dict[str, object] = {
         "schema": "signal_authority/1",
         "signal_store_id": None,
@@ -72,10 +72,14 @@ def _seal_run(root: Path) -> tuple[Path, str]:
     receipt.write_bytes(raw)
     workflow_path = run / "workflow.json"
     workflow = json.loads(workflow_path.read_bytes())
+    (run / "inputs").mkdir(exist_ok=True)
+    workflow["sources"] = {}
     for name, terms in zip(FILES, ("Preliminary: 340 bps.", "Executed: 385 bps."), strict=True):
-        pin = workflow["sources"][name]
-        (run / pin["path"]).write_text(terms, encoding="utf-8")
-        pin["sha256"] = sha256(terms.encode()).hexdigest()
+        pdf = _make_pdf([_text_stream(terms)])
+        pdf_sha = sha256(pdf).hexdigest()
+        path = f"inputs/{pdf_sha}"
+        (run / path).write_bytes(pdf)
+        workflow["sources"][name] = {"path": path, "sha256": pdf_sha}
     workflow_raw = json.dumps(workflow).encode()
     workflow_path.write_bytes(workflow_raw)
     hashes = {"delivery_sha256": sha256(raw).hexdigest()}
