@@ -275,26 +275,40 @@ async function verifyOfflineEdition(author, offline, seed, shot) {
   assert.equal(await article.innerText(), prose);
   await shot(offline, "edition-print-unchecked-prose", text(offline, unchecked));
   const { width, height } = offline.viewportSize();
-  const paperHeight = 768;
-  const options = { width: `${width}px`, height: `${paperHeight}px` };
-  await article.evaluate((prose, boundary) => {
-    const badge = prose.previousElementSibling;
+  const options = {
+    width: `${width}px`,
+    height: "768px",
+    margin: { top: "0px", right: "0px", bottom: "0px", left: "0px" },
+  };
+  // Find the actual PDF page break without the keep rule. Screen coordinates can differ.
+  const spacer = await article.evaluateHandle((el) => {
     const spacer = document.createElement("div");
-    spacer.style.height = "1px";
-    badge.before(spacer);
-    const gap = (badge.getBoundingClientRect().bottom + prose.getBoundingClientRect().top) / 2;
-    spacer.style.height = `${boundary + 1 - gap - scrollY}px`;
-  }, paperHeight);
+    el.previousElementSibling.before(spacer);
+    el.style.breakBefore = "auto";
+    return spacer;
+  });
+  let lo = 0;
+  let hi = 2400;
+  let split = false;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    await spacer.evaluate((el, px) => (el.style.height = `${px}px`), mid);
+    const [before = "", after = ""] = printPages(await offline.pdf(options));
+    split = before.includes(unchecked) && !before.includes(prose) && after.includes(prose);
+    if (split) break;
+    if (before.includes(prose)) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  assert.ok(split, `Expected badge on page 1 and prose on page 2 at ${width}px without keep`);
+  // Change only the keep rule at the same spacer height.
+  await article.evaluate((el) => el.style.removeProperty("break-before"));
   const pdf = await offline.pdf(options);
-  // Removing the keep rule must place the badge and prose on opposite pages.
-  await article.evaluate((el) => (el.style.breakBefore = "auto"));
-  const [before = "", after = ""] = printPages(await offline.pdf(options));
-  assert.ok(before.includes(unchecked) && !before.includes(prose) && after.includes(prose));
   const [first = "", second = ""] = printPages(pdf);
   assert.ok(!first.includes(unchecked) && second.includes(unchecked) && second.includes(prose));
   // The accepted claim has its own advisory after the prose.
   assert.ok(second.indexOf(unchecked) < second.indexOf(prose));
   await writeFile(path.join(directory, `${width}x${height}-edition-pagination.pdf`), pdf);
+  await spacer.evaluate((el) => el.remove());
   await offline.emulateMedia({ media: "screen" });
 }
 const pdfText = `import io, json, sys
