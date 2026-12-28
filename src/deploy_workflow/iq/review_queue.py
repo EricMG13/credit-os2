@@ -14,11 +14,11 @@ from pathlib import Path
 from typing import Any
 
 from deploy_workflow.accounts.store import utc_text, write_transaction
-from deploy_workflow.iq import edition_rights, evidence_resolver, monitoring_schema, notes
+from deploy_workflow.iq import edition_rights, evidence_resolver, monitoring_schema, notes, thesis
 from deploy_workflow.iq import monitoring_lineage as lineage
 from deploy_workflow.iq.monitoring_job import ChronologySync, _host_seq, story_digest_v1
 from deploy_workflow.iq.publication_authority import canonical_json
-from deploy_workflow.iq.publication_service import Refused, _digest
+from deploy_workflow.iq.publication_service import Edition, Refused, _digest
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.signal_carry import Carried, NoLongerPermitted, _sqlite_int, open_signal_ro
 from deploy_workflow.signal import ai_ledger, feeds
@@ -71,13 +71,11 @@ type ProjectedOverlay = Mapping[str, tuple[_Fields, _History]]
 
 def _verify_signal_event(database: Callable[[], _DB], event: _Fields) -> bool:
     saved = _evidence(event)
-    story, digest = saved.get("story_id"), saved.get("story_digest_v1")
-    carried = saved.get("carried_sources")
-    if not _sqlite_int(story) or not isinstance(carried, list) or not carried:
+    story, digest, carried = map(saved.get, ("story_id", "story_digest_v1", "carried_sources"))
+    valid_digest = isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+    if not (valid_digest and _sqlite_int(story) and isinstance(carried, list) and carried):
         return False
     try:
-        if not re.fullmatch(r"[0-9a-f]{64}", digest):
-            return False
         sources = tuple(Carried(**row) for row in carried)
     except (TypeError, ValueError):
         return False
@@ -133,12 +131,13 @@ def _evidence(event: _Fields) -> _Wire:
 
 
 def _doc_access(ctx: QueueContext, actor: int, event: _Fields) -> bool:
-    saved = _evidence(event)
+    if event["trigger_kind"] != "executed_terms":
+        return False
     sql = """SELECT * FROM doc_versions WHERE issuer_id = ? AND instrument_id = ? AND
              ((doc_id, stage, evidence_url) = (?, 'preliminary', ?)
              OR (doc_id, stage, evidence_url) = (?, 'executed', ?))"""
-    pins = "preliminary_doc_id preliminary_url executed_doc_id executed_url"
-    args = (event["issuer_id"], event["instrument_id"], *(saved.get(key) for key in pins.split()))
+    pins = ("preliminary_doc_id", "preliminary_url", "executed_doc_id", "executed_url")
+    args = (event["issuer_id"], event["instrument_id"], *map(_evidence(event).get, pins))
     try:
         docs = ctx.iq.execute(sql, args).fetchall()
         components = edition_rights._doc_components((ctx.host, ctx.evidence), docs, (actor,))
@@ -153,20 +152,28 @@ def _can_read(ctx: QueueContext, viewer: Viewer, note_id: int | None) -> bool:
     try:
         if note_id is None or not (note := notes._note(iq, note_id)):
             return False
-        received = notes.has_publication_receipt(host, note_id)
-        edition = edition_rights._listed_edition(iq, note)
-        if edition is None or not received or note.status in ("draft", "in_review"):
+        sql = """SELECT id, idea_id, n, text, issuers, created_at FROM thesis_versions
+                 WHERE idea_id = ? ORDER BY n DESC LIMIT 1"""
+        row = iq.execute(sql, (note_id,)).fetchone()
+        if row is None or not isinstance(scope := json.loads(row[4]), list):
             return False
+        idea = thesis.idea(iq, note_id)
+        issuers = thesis._issuer_list(scope) if scope else ()
+        edition = Edition(note, idea, thesis.ThesisVersion(*row[:4], issuers, row[5]))
         op = notes.publication_operation(iq, note_id)
         reader = notes.PublicationReader(actor, ctx.evidence.outside, viewer.is_admin)
-        issuers = edition.version.issuers
-        if not notes.publication_visible(host, note, issuers, reader, op):
+        if not (
+            note.owner_id == idea.owner_id
+            and note.status not in ("draft", "in_review")
+            and notes.has_publication_receipt(host, note_id)
+            and notes._can_read(host, note, edition.version, actor)
+            and notes.publication_visible(host, note, issuers, reader, op)
+        ):
             return False
         if op is None:
             authority = read_authority(outside=reader.outside)
-            allowed = notes._can_read(host, note, edition.version, actor)
             revoked = edition_rights._revoked(authority, actor, issuers)
-            return allowed and not revoked and ctx.attachments_authorized(note_id, actor)
+            return not revoked and ctx.attachments_authorized(note_id, actor)
         rights = edition_rights.RightsContext(iq, host, ctx.evidence, ctx.attachments_authorized)
         source = edition_rights.source_rights(rights, edition, op, recipient_id=actor)
         return op["status"] != "delivery_withheld" and source["display"]
@@ -182,24 +189,27 @@ def _fields(row: _Fields, keys: str) -> _Wire:
     }
 
 
+def _event_visible(event: _Fields | sqlite3.Row, access: _Access) -> bool:
+    keys = ("current_note_id",) if event["status"] == "open" else _LINKED[1:]
+    return any(access(event[key]) for key in keys)
+
+
 def _project(
     ctx: QueueContext, viewer: Viewer, event: _Fields, access: _Access, extra: _History
 ) -> _Wire:
     tip = lineage.effective_delivered_edition(ctx.iq, ctx.host, event["lineage_root_id"])
     current = bool(tip and access(tip.note_id))
     author = bool(tip and current and tip.owner_id == viewer.actor_id)
-    event_id = event["event_id"]
     sql = "SELECT * FROM review_event_history WHERE event_id = ? ORDER BY id"
-    history = (*map(dict, ctx.iq.execute(sql, (event_id,))), *extra)
+    history = (*map(dict, ctx.iq.execute(sql, (event["event_id"],))), *extra)
     keys = "story_id published_at observation_date before_bps after_bps delta_bps source_ref"
     if event["trigger_kind"] == "executed_terms":
         keys = "replacement_id preliminary_doc_id executed_doc_id"
         keys += " bound_claim_id preliminary_url executed_url"
-    public = "event_id event_rev trigger_kind issuer_id instrument_id scope_level"
-    public += " status reason_summary opened_at"
+    public = "event_id event_rev trigger_kind issuer_id instrument_id scope_level status opened_at"
     links = {key: event[key] if access(event[key]) else None for key in _LINKED}
     closed = access(event["disposition_note_id"] or event["current_note_id"])
-    return _fields(dict(event) | links, public + " " + " ".join(_LINKED)) | {
+    return _fields(dict(event) | links, public + " reason_summary " + " ".join(_LINKED)) | {
         "evidence": _fields(_evidence(event), keys + " summary"),
         "closedAt": event["closed_at"] if closed else None,
         "closedByLabel": "You" if closed and event["closed_by"] == viewer.actor_id else None,
@@ -228,21 +238,19 @@ def _read(ctx: QueueContext, viewer: Viewer, note: int | None, overlay: _Overlay
     tip_for = cache(partial(lineage.effective_delivered_edition, ctx.iq, ctx.host))
     selected = []
     for row in ctx.iq.execute(sql, (root, root)):
-        event = dict(row)
-        event.update(overlay.get(row["event_id"], ({}, ()))[0])
-        current, origin, disposition = (event[key] for key in _LINKED[1:])
+        event = {**dict(row), **overlay.get(row["event_id"], ({}, ()))[0]}
         if event["status"] == "open":
             tip = tip_for(event["lineage_root_id"])
-            if tip and current == tip.note_id and note in (None, current) and access(current):
-                selected.append(event)
-        elif note is not None and any(map(access, (origin, current, disposition))):
+            listed = tip and event["current_note_id"] == tip.note_id and note in (None, tip.note_id)
+        else:
+            listed = note is not None
+        if listed and _event_visible(event, access):
             selected.append(event)
     signal = _signal_access(ctx, selected) or set()
     return [
         _project(ctx, viewer, event, access, overlay.get(event["event_id"], ({}, ()))[1])
         for event in selected
-        if event["event_id"] in signal
-        or (event["trigger_kind"] == "executed_terms" and _doc_access(ctx, viewer.actor_id, event))
+        if event["event_id"] in signal or _doc_access(ctx, viewer.actor_id, event)
     ]
 
 
@@ -252,10 +260,9 @@ def list_note_reviews(
     with read_transaction(ctx.iq):
         items = _read(ctx, viewer, note_id, projected_overlay)
     opened = [item for item in items if item["status"] == "open"]
-    history = [item for item in items if item["status"] != "open"]
     result = {"noteId": note_id, "openCount": len(opened), "openItems": opened}
-    result |= {"historyItems": history, "feedsAllowlistEmpty": not feeds.LIVE_FEEDS}
-    result["manualFallback"] = _FALLBACK
+    result["historyItems"] = [item for item in items if item["status"] != "open"]
+    result |= {"feedsAllowlistEmpty": not feeds.LIVE_FEEDS, "manualFallback": _FALLBACK}
     return result | {"reviewStateToken": _digest(result)[:16]} if items else result
 
 
@@ -287,11 +294,10 @@ def _guard(ctx: QueueContext, viewer: Viewer, event: _Fields, data: DispositionI
         if not author:
             raise Refused(403, "author_confirmation_required")
         saved = _evidence(event)
-        origin, kind = event["origin_note_id"], event["trigger_kind"]
-        scope = (origin, kind, event["issuer_id"], event["instrument_id"])
+        scope = (event["origin_note_id"], event["trigger_kind"], event["issuer_id"])
         pins = (saved.get("executed_doc_id"), saved.get("preliminary_doc_id"))
         target = (saved.get("bound_claim_id"), data.successor_note_id or 0, viewer.actor_id)
-        check = lineage.RevisionCheck(*scope, *pins, *target)
+        check = lineage.RevisionCheck(*scope, event["instrument_id"], *pins, *target)
         ok, reason = lineage.is_eligible_revised_successor(ctx.iq, ctx.host, check)
         if not ok:
             status = 403 if reason == "author_confirmation_required" else 422
@@ -316,9 +322,8 @@ def _close(ctx: QueueContext, event: _Fields, data: DispositionInput, op: _Op, a
     ctx.iq.execute(sql, (*op, data.disposition, rev, at))
     seq = _host_seq(ctx.host, event["lineage_root_id"])
     detail = {"prev_rev": rev - 1, "new_rev": rev, "host_seq": seq}
-    sql = """INSERT INTO review_event_history
-             (event_id, from_status, to_status, note_id, actor_id, detail_json, recorded_at)
-             VALUES (?, 'open', ?, ?, ?, ?, ?)"""
+    sql = """INSERT INTO review_event_history (event_id, from_status, to_status, note_id, actor_id,
+             detail_json, recorded_at) VALUES (?, 'open', ?, ?, ?, ?, ?)"""
     ctx.iq.execute(sql, (data.event_id, data.disposition, note, op[1], canonical_json(detail), at))
     return updated
 
@@ -334,7 +339,7 @@ def record_disposition(ctx: QueueContext, viewer: Viewer, data: DispositionInput
         sql = "SELECT * FROM review_events WHERE event_id = ? AND lineage_root_id = ?"
         root = lineage.lineage_root(iq, data.note_id)
         key = (data.event_id, root)
-        if iq.execute(sql, key).fetchone() is None:
+        if (row := iq.execute(sql, key).fetchone()) is None or not _event_visible(row, access):
             raise Refused(404, "not_found")
         if data.disposition not in ("no_change", "revised") or not data.operation_id.strip():
             raise Refused(400, "invalid_request")
@@ -344,26 +349,22 @@ def record_disposition(ctx: QueueContext, viewer: Viewer, data: DispositionInput
         now = ctx.now()
         if ctx.chronology_sync is not None and not ctx.chronology_sync(iq, host, root, now):
             raise Refused(409, "lineage_reconciliation_required")
-        if (row := iq.execute(sql, key).fetchone()) is None:
+        if (row := iq.execute(sql, key).fetchone()) is None or not _event_visible(row, access):
             raise Refused(404, "not_found")
         event = dict(row)
         signal = _signal_access(ctx, [event])
         if signal is None:
             raise Refused(503, "signal_unavailable")
-        if data.event_id not in signal and not (
-            event["trigger_kind"] == "executed_terms" and _doc_access(ctx, viewer.actor_id, event)
-        ):
+        if data.event_id not in signal and not _doc_access(ctx, viewer.actor_id, event):
             raise Refused(404, "not_found")
         digest = _digest((data.note_id, data.disposition, data.reason, data.successor_note_id))
         op = (data.event_id, viewer.actor_id, data.operation_id, digest)
         replay_sql = """SELECT payload_digest FROM review_disposition_ops
                         WHERE event_id = ? AND actor_id = ? AND operation_id = ?"""
         replay = iq.execute(replay_sql, op[:3]).fetchone()
-        if replay is not None:
-            if replay[0] != digest:
-                raise Refused(409, "operation_conflict")
-        else:
+        if replay is None:
             _guard(ctx, viewer, event, data)
             event = _close(ctx, event, data, op, utc_text(now))
-        result = _project(ctx, viewer, event, access, ())
-        return {"replayed": replay is not None, "event": result}
+        elif replay[0] != digest:
+            raise Refused(409, "operation_conflict")
+        return {"replayed": replay is not None, "event": _project(ctx, viewer, event, access, ())}

@@ -57,7 +57,6 @@ def case(wave: Wave, dbs: tuple[sqlite3.Connection, sqlite3.Connection]) -> Iter
     evidence = publication_evidence(Layout(wave.root), None, (wave.root,))
     access = documents._context(dbs, evidence).attachments_authorized
     ctx = queue.QueueContext(iq, host, evidence, wave.root, access, lambda: _NOW)
-    capture = jobs.MonitoringContext(iq, host, wave.root, ctx.now)
     sql = """INSERT INTO sources
              (id, name, kind, url, state, proposed_by, created_at, ai_permitted,
               shared_excerpt_permitted, ai_epoch, excerpt_epoch)
@@ -65,16 +64,15 @@ def case(wave: Wave, dbs: tuple[sqlite3.Connection, sqlite3.Connection]) -> Iter
     with closing(store.open_db(wave.root)) as signal:
         with signal:
             signal.execute(sql, (_SOURCE, _PUBLISHED))
-        result = Case(ctx, signal, capture, wave)
+        result = Case(ctx, signal, jobs.MonitoringContext(iq, host, wave.root, ctx.now), wave)
         _deliver(result, 1)
         yield result
 
 
-def _capture(case: Case, story: int = 1) -> queue.DispositionInput:
-    _story(case.signal, story)
+def _capture(case: Case, story: int = 1, *, published: str = _PUBLISHED) -> queue.DispositionInput:
+    _story(case.signal, story, published=published)
     assert jobs.run_signal_spread_scan(case.jobs) == 1
-    sql = """SELECT event_id FROM review_events
-             WHERE json_extract(evidence_json, '$.story_id') = ?"""
+    sql = "SELECT event_id FROM review_events WHERE evidence_json ->> 'story_id' = ?"
     event = case.ctx.iq.execute(sql, (story,)).fetchone()[0]
     return queue.DispositionInput(1, event, "no_change", 1, "ack", "  Retain the thesis.  ")
 
@@ -91,8 +89,15 @@ def _damage(case: Case, sql: str, parameters: tuple[object, ...] = ()) -> None:
         case.ctx.iq.execute(sql, parameters)
 
 
+def test_note_reviews_without_issuer_scope(case: Case) -> None:
+    _damage(case, "UPDATE thesis_versions SET issuers = '[]' WHERE idea_id = 1 AND n = 2")
+    result = queue.list_note_reviews(case.ctx, 1, _READER)
+    assert result["openCount"] == 0 and "reviewStateToken" not in result
+    assert result["openItems"] == result["historyItems"] == []
+
+
 _SIGNAL_FAULTS = (
-    "regrant vendor_without_excerpt non_vendor_excerpt url unlinked summary "
+    "regrant vendor_without_excerpt non_vendor_excerpt url unlinked summary summary_control "
     "store_id empty malformed non_native missing_digest missing corrupt"
 )
 
@@ -113,6 +118,7 @@ def test_frozen_signal_disclosure(case: Case, fault: str) -> None:
         "sourceRef": "Signal",
         "summary": "Spread moved from 340 to 385 bps.",
     }
+    untouched = [_capture(case, 2).event_id] if fault == "summary_control" else []
     if fault in ("regrant", "vendor_without_excerpt", "non_vendor_excerpt"):
         if fault == "vendor_without_excerpt":
             _change_evidence(case, "$.carried_sources[0].used_excerpt", "false")
@@ -132,18 +138,17 @@ def test_frozen_signal_disclosure(case: Case, fault: str) -> None:
     elif fault in ("empty", "malformed", "non_native", "missing_digest"):
         _bad_evidence(case, fault)
     else:
-        _change_signal(case, fault)
-    assert _active(case.ctx) == []
-    assert "reviewStateToken" not in queue.list_note_reviews(case.ctx, 1, _READER)
+        _change_signal(case, fault.removesuffix("_control"))
+    assert [item["eventId"] for item in _active(case.ctx)] == untouched
+    assert ("reviewStateToken" in queue.list_note_reviews(case.ctx, 1, _READER)) == bool(untouched)
     sql = "SELECT event_rev FROM review_events WHERE event_id = ?"
     assert case.ctx.iq.execute(sql, (data.event_id,)).fetchone()[0] == 1
 
 
 def _bad_evidence(case: Case, fault: str) -> None:
     if fault == "missing_digest":
-        sql = """UPDATE review_events
-                 SET evidence_json = json_remove(evidence_json, '$.story_digest_v1')"""
-        _damage(case, sql)
+        sql = "UPDATE review_events SET evidence_json = json_remove(evidence_json, ?)"
+        _damage(case, sql, ("$.story_digest_v1",))
     else:
         path, value = {
             "empty": ("$.carried_sources", "[]"),
@@ -165,7 +170,8 @@ def _change_signal(case: Case, fault: str) -> None:
         elif fault == "unlinked":
             case.signal.execute("DELETE FROM issuer_stories")
         elif fault == "summary":
-            case.signal.execute("UPDATE stories SET summary = replace(summary, '385', '360')")
+            sql = "UPDATE stories SET summary = replace(summary, '385', '360') WHERE id = 1"
+            case.signal.execute(sql)
         else:
             store.set_meta(case.signal, "store_id", "0123456789abcdef")
 
@@ -208,17 +214,19 @@ def test_read_only_overlay(case: Case, iq_path: Path, monkeypatch: pytest.Monkey
     assert opening.call_count == 2
 
 
+def _refuse(case: Case, data: queue.DispositionInput, status: int, err: str, viewer=_OWNER) -> None:
+    with documents._refuses(status, err):
+        queue.record_disposition(case.ctx, viewer, data)
+
+
 def test_disposition_order_replay_and_receipt_sequence(case: Case) -> None:
     data = _capture(case)
     with case.ctx.host:
         case.ctx.host.execute("CREATE TABLE note_lineage_order (seq, lineage_root_id)")
         case.ctx.host.execute("INSERT INTO note_lineage_order VALUES (4, 1), (9, 99), (5, 1)")
-    with documents._refuses(422, "reason_required"):
-        queue.record_disposition(case.ctx, _OWNER, replace(data, reason=" "))
-    with documents._refuses(409, "revision_conflict"):
-        queue.record_disposition(case.ctx, _OWNER, replace(data, expected_event_rev=2))
-    with documents._refuses(403, "forbidden"):
-        queue.record_disposition(case.ctx, _READER, data)
+    _refuse(case, replace(data, reason=" "), 422, "reason_required")
+    _refuse(case, replace(data, expected_event_rev=2), 409, "revision_conflict")
+    _refuse(case, data, 403, "forbidden", _READER)
     receipt = queue.record_disposition(case.ctx, _OWNER, data)
     assert not receipt["replayed"]
     assert receipt["event"]["status"] == "no_change"
@@ -233,11 +241,9 @@ def test_disposition_order_replay_and_receipt_sequence(case: Case) -> None:
     _deliver(case, 2, parent=1)
     replay = replace(data, expected_event_rev=99, reason="Retain the thesis.")
     assert queue.record_disposition(case.ctx, _OWNER, replay) == receipt | {"replayed": True}
-    with documents._refuses(409, "operation_conflict"):
-        queue.record_disposition(case.ctx, _OWNER, replace(data, reason="Different"))
+    _refuse(case, replace(data, reason="Different"), 409, "operation_conflict")
     _damage(case, "UPDATE review_events SET current_note_id = 2")
-    with documents._refuses(409, "already_resolved"):
-        queue.record_disposition(case.ctx, _OWNER, replace(data, note_id=2, operation_id="new"))
+    _refuse(case, replace(data, note_id=2, operation_id="new"), 409, "already_resolved")
 
 
 @pytest.mark.parametrize(
@@ -250,8 +256,7 @@ def test_replay_requires_live_signal(case: Case, outage: bool, status: int, code
         _signal_outage(case)
     else:
         store.set_source_policy(case.signal, 1, ai_permitted=False)
-    with documents._refuses(status, code):
-        queue.record_disposition(case.ctx, _OWNER, data)
+    _refuse(case, data, status, code)
     assert case.ctx.iq.execute("SELECT count(*) FROM review_disposition_ops").fetchone()[0] == 1
 
 
@@ -260,8 +265,7 @@ def test_superseded_fresh_action_and_unresolved_hold(case: Case) -> None:
     _deliver(case, 2, parent=1)
     _damage(case, "UPDATE review_events SET current_note_id = 2, event_rev = 2")
     for revision in (1, 2):
-        with documents._refuses(409, "revision_conflict"):
-            queue.record_disposition(case.ctx, _OWNER, replace(data, expected_event_rev=revision))
+        _refuse(case, replace(data, expected_event_rev=revision), 409, "revision_conflict")
 
     def hold(iq: sqlite3.Connection, host: sqlite3.Connection, root: int, now: object) -> bool:
         assert iq.in_transaction and host is case.ctx.host and root == 1 and now == _NOW
@@ -278,8 +282,7 @@ def test_superseded_fresh_action_and_unresolved_hold(case: Case) -> None:
     with case.ctx.host:
         sql = "INSERT INTO adm_settings VALUES (?, 'false', NULL, ?)"
         case.ctx.host.execute(sql, (lineage.WRITES_ENABLED_KEY, _PUBLISHED))
-    with documents._refuses(503, "monitoring_writes_disabled"):
-        queue.record_disposition(case.ctx, _OWNER, action)
+    _refuse(case, action, 503, "monitoring_writes_disabled")
     assert _active(case.ctx)[0]["eventRev"] == 2
 
 
@@ -288,8 +291,7 @@ def test_role_flags_history_isolation_and_full_token(case: Case) -> None:
     flags = ("canNoChange", "canMarkRevised", "canRevise")
     assert tuple(_active(case.ctx)[0][key] for key in flags) == (False, False, False)
     assert tuple(_active(case.ctx, _ADMIN)[0][key] for key in flags) == (True, False, False)
-    with documents._refuses(403, "author_confirmation_required"):
-        queue.record_disposition(case.ctx, _ADMIN, replace(data, disposition="revised"))
+    _refuse(case, replace(data, disposition="revised"), 403, "author_confirmation_required", _ADMIN)
     _deliver(case, 2, parent=1)
     _damage(case, "UPDATE review_events SET current_note_id = 2, event_rev = 2")
     request = replace(
@@ -307,13 +309,13 @@ def test_role_flags_history_isolation_and_full_token(case: Case) -> None:
     item = after["historyItems"][0]
     assert item["currentNoteId"] is item["dispositionNoteId"] is None
     assert [row["noteId"] for row in item["history"]] == [1]
-    expected = json.dumps(
-        {key: val for key, val in after.items() if key != "reviewStateToken"},
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    assert before["reviewStateToken"] != after["reviewStateToken"]
-    assert after["reviewStateToken"] == hashlib.sha256(expected.encode()).hexdigest()[:16]
+    token = after.pop("reviewStateToken")
+    expected = json.dumps(after, sort_keys=True, separators=(",", ":"))
+    assert before["reviewStateToken"] != token
+    assert token == hashlib.sha256(expected.encode()).hexdigest()[:16]
+    hidden = _capture(case, 2, published="2026-12-12T09:01:00Z")
+    assert [item["eventId"] for item in _active(case.ctx, _ADMIN)] == [hidden.event_id]
+    _refuse(case, hidden, 404, "not_found", _READER)
 
 
 def _terms(case: Case, *, private: bool = False) -> tuple[str, str]:
@@ -378,7 +380,6 @@ def test_revised_executed_basis_must_match_claim(case: Case) -> None:
     for invalid in (pin, pin._replace(role="current_basis", claim_id="other")):
         sql = "UPDATE monitoring_publish_ops SET doc_pins_json = ? WHERE note_id = 2"
         _damage(case, sql, (_frozen(invalid),))
-        with documents._refuses(422, "executed_basis_required"):
-            queue.record_disposition(case.ctx, _OWNER, action)
+        _refuse(case, action, 422, "executed_basis_required")
     _damage(case, sql, (_frozen(pin._replace(role="current_basis")),))
     assert queue.record_disposition(case.ctx, _OWNER, action)["event"]["status"] == "revised"
