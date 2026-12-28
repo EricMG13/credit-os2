@@ -673,6 +673,83 @@ def test_round_five_public_governance_checks_persisted_claim_issuer(
         assert wave.post(path + "/withdraw", withdraw)["status"] == "withdrawn"
 
 
+@pytest.mark.parametrize("authority", ["intact", "revoked", "unavailable"])
+def test_stage_seven_public_window_a_governance_rechecks_authority(wave, monkeypatch, authority):
+    _activate(wave, monkeypatch, include_other=False)
+    path, request = _create(wave, **_NOTE)
+    _interrupt(wave, monkeypatch, path, request, window="A")
+    assert wave.rows("SELECT pins_json FROM pub_operations") == [("[]",)]
+    pending = _get(wave, path)
+    assert pending["publicationStatus"] == "publication_recorded_delivery_pending"
+    withdraw = {"rev": pending["rev"]}
+
+    if authority == "intact":
+        assert _deliver(wave, path, "window-a-link", wave.owner.id, status=409) == {
+            "error": "revision_conflict"
+        }
+        assert wave.post(path + "/export", _EXPORT, status=409) == {"error": "revision_conflict"}
+        assert wave.post(path + "/withdraw", withdraw)["status"] == "withdrawn"
+        assert _get(wave, path)["status"] == "withdrawn"
+        assert _get(wave, path + "/deliveries") == {"deliveries": []}
+        _revoke(wave, wave.owner.id, "id:acme")
+        assert _get(wave, path, status=404) == {"error": "not_found"}
+        assert _get(wave, path + "/deliveries", status=404) == {"error": "not_found"}
+        return
+    if authority == "revoked":
+        _revoke(wave, wave.owner.id, "id:acme")
+    else:
+        wave.authority.unlink()
+    assert wave.post(path + "/withdraw", withdraw, status=404) == {"error": "not_found"}
+    assert _get(wave, path, status=404) == {"error": "not_found"}
+    assert wave.rows("SELECT note_id FROM pub_withdrawals") == []
+
+
+@pytest.mark.parametrize("revoke_before_withdrawal", [False, True])
+def test_stage_seven_missing_snapshot_row_preserves_per_run_issuer_scope(
+    wave, monkeypatch, revoke_before_withdrawal
+):
+    _activate(wave, monkeypatch, include_other=False)
+    layout = Layout(wave.root)
+    author, snapshot_owner = wave.owner.id, _other_id(wave)
+    runs.save(layout, runs.Record("A", "full", "A", "finished", _AT, account_id=author))
+    runs.save(layout, runs.Record("B", "full", "B", "finished", _AT, account_id=snapshot_owner))
+    digest = "f" * 64
+    with _host(wave) as host, host:
+        claim = _index_claim_run(wave, host, "A", "ISS-A", private=True)
+        _index_claim_run(wave, host, "B", "ISS-B", private=True)
+        entitlements.grant_entitlement(
+            host, DealEntitlementDto("ISS-B", author, "private_read", snapshot_owner, _AT)
+        )
+        assert entitlements.get_entitlement_for_issuer(host, "ISS-A", author) is None
+        host.execute(
+            """INSERT INTO deliv_revisions VALUES
+               ('1', 'ISS-B', 'B', ?, ?, 'private', 'issuer', 'published',
+                0, 1, NULL, '{}', ?, ?)""",
+            (_DELIVERY, snapshot_owner, digest, _AT),
+        )
+    path, request = _create(
+        wave, mnpi_label="private", snapshot_revision_id=1, snapshot_html_sha256=digest
+    )
+    _save(wave, path, (claim,))
+    edition = wave.post(path + "/publish", request)
+    assert edition["publicationStatus"] == "published"
+    assert {pin["run_id"] for pin in edition["publicationReceipt"]["trace"]["pins"]} == {"A", "B"}
+    withdraw = {"rev": edition["rev"]}
+
+    with _library(wave) as db:
+        library_store.upsert_runs_atomic(db, upserts=[], remove_folders=["B"], meta_updates={})
+    if not revoke_before_withdrawal:
+        assert wave.post(path + "/withdraw", withdraw)["status"] == "withdrawn"
+        assert _get(wave, path)["status"] == "withdrawn"
+    with _host(wave) as host, host:
+        entitlements.revoke_entitlement(host, "ISS-B", author)
+    assert wave.post(path + "/withdraw", withdraw, status=404) == {"error": "not_found"}
+    assert _get(wave, path, status=404) == {"error": "not_found"}
+    assert wave.rows("SELECT reason FROM pub_withdrawals") == (
+        [] if revoke_before_withdrawal else [("Withdrawn by author.",)]
+    )
+
+
 @pytest.mark.parametrize("index_state", ["row_removed", "digest_mismatch", "database_missing"])
 def test_round_five_private_pin_fallback_uses_each_runs_issuer(wave, monkeypatch, index_state):
     _activate(wave, monkeypatch, include_other=False)

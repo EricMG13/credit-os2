@@ -321,9 +321,9 @@ def publication_visible(
     if withdrawn_for_reader or operation is None or actor_id is None:
         return not withdrawn_for_reader and operation is None
     delivery = publication_delivery(host, note.idea_id, operation)
-    # An author can recover a pending receipt, but historical reads use live authority.
-    if delivery != "published" and (actor_id != note.owner_id or note.status != "superseded"):
-        return actor_id == note.owner_id
+    # Only the author can access an edition before delivery, subject to live authority.
+    if delivery != "published" and actor_id != note.owner_id:
+        return False
     if actor_id != note.owner_id and actor_id not in json.loads(operation["audience_json"]):
         return False
     try:

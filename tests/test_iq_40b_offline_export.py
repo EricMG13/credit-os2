@@ -11,12 +11,21 @@ from hashlib import sha256
 import pytest
 from test_iq_10d_http_and_10c_return import _answer, _enable
 from test_iq_40a_publication_authority import _create
-from test_iq_40a_resolver_and_publish import _activate, _comparison_note, _other_id
+from test_iq_40a_resolver_and_publish import (
+    _activate,
+    _claims,
+    _comparison_note,
+    _facts,
+    _indexed_run,
+    _other_id,
+)
 from test_iq_40b_distribution_and_lineage import _comparison_audience, _get, _revoke, _set_licences
 
 from deploy_workflow.accounts import store
 from deploy_workflow.credit_snapshot_html import STANDALONE_CSP
+from deploy_workflow.iq import claims, theme_claims, theme_evidence
 from deploy_workflow.iq.edition_export_html import _comparison_table
+from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
 
@@ -346,6 +355,75 @@ def _verify(script, text, digest, rendered, rendered_digest):
 
 _VERIFIED = {"status": "Verified — embedded content matches recorded digest.", "hidden": True}
 _MODIFIED = {"status": "", "hidden": False}
+
+
+@pytest.mark.parametrize(
+    ("title", "text", "unchecked"),
+    [
+        ("Credit view", "Capital spend: £40m in FY25", True),
+        ("Capital spend: £40m in FY25", "Maturities staggered.", True),
+        ("Credit view", "Maturities staggered.", False),
+    ],
+)
+def test_stage_seven_offline_prose_preserves_quantity_warning(
+    wave, monkeypatch, title, text, unchecked
+):
+    _activate(wave, monkeypatch, include_other=False)
+    path, publish = _create(wave, title=title, text=text)
+    wave.post(path + "/publish", publish)
+    result, _ = _offline(wave, path)
+    rendered = _RENDERED.search(result["html"])
+    assert rendered
+    badge = '<p class="advisory-badge">Analyst prose — unchecked</p>'
+    assert (badge in rendered[1]) is unchecked
+    if unchecked:
+        assert rendered[1].index(badge) < rendered[1].index('<article class="prose">')
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is required for the JS verifier")
+def test_stage_seven_offline_verifier_protects_prose_and_claim_classifications(
+    wave, monkeypatch, tmp_path
+):
+    catalog = tmp_path / "catalog"
+    _activate(wave, monkeypatch, catalog=catalog, include_other=False)
+    pin = _indexed_run(wave)
+    with closing(open_shared_catalog(catalog)) as db, db:
+        _facts(db, pin)
+    path, publish = _create(wave, issuer_id="acme", text="Capital spend: £40m in FY25")
+    statement = "Management expects a further reduction."
+    sourced_and_derived = tuple(
+        theme_evidence.ThemeClaim(claim, "id:acme", None, None, None) for claim in _claims(pin)
+    )
+    accepted = theme_evidence.ThemeClaim(
+        claims.Accepted("override", statement, wave.owner.id),
+        "id:acme",
+        metric="net_leverage",
+        period_kind=None,
+        period_end=None,
+    )
+    saved = (*sourced_and_derived, accepted)
+    with wave.deps.store.write() as db:
+        version_id = db.execute(
+            "SELECT id FROM thesis_versions WHERE idea_id=?", (int(path.rsplit("/", 1)[1]),)
+        ).fetchone()[0]
+        theme_claims.save(db, version_id, saved)
+        assert theme_claims.read(db, version_id) == saved
+    wave.post(path + "/publish", publish)
+    result, _ = _offline(wave, path)
+    html = result["html"]
+    rendered = _RENDERED.search(html)
+    assert rendered
+    for label in ("Cited", "Derived", "Analyst"):
+        assert f">{label}</span>" in rendered[1]
+    assert statement in rendered[1]
+    assert "row-1" not in rendered[1] and "override" not in rendered[1]
+    assert _verify_html(html) == _VERIFIED
+    for label in ("Analyst prose — unchecked", "Analyst prose — unchecked · advisory"):
+        original = f">{label}</p>"
+        assert original in rendered[1]
+        altered = html.replace(original, ">Checked figure</p>", 1)
+        assert altered != html and _json(altered) == _json(html)
+        assert _verify_html(altered) == _MODIFIED
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is required for the JS verifier")

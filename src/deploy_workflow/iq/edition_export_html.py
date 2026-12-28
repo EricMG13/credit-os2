@@ -10,6 +10,7 @@ from html.parser import HTMLParser
 from typing import cast
 
 from deploy_workflow import credit_snapshot_html as snapshot
+from deploy_workflow.iq import claims, claims_policy
 from deploy_workflow.iq.edition_rights import ComponentRights, EditionContent
 from deploy_workflow.iq.publication_service import Edition
 from deploy_workflow.platform_io import runtime_asset_dir
@@ -55,6 +56,8 @@ _ENTRY_FIELDS = {
     "created_at",
     "typed_result",
 }
+_UNCHECKED_PROSE = claims_policy.SHIPPED_V2.unchecked_prose_label
+_CLAIM_LABELS = {"sourced": "Cited", "derived": "Derived"}
 _STYLE = """
 :root { color-scheme: light; font: 16px/1.55 Geist, system-ui, sans-serif;
   background: #f4f5f6; color: #182029; }
@@ -65,6 +68,13 @@ h1 { font: 600 clamp(1.8rem, 4vw, 2.8rem)/1.1 "Schibsted Grotesk", Geist, sans-s
 h2 { font-size: 1.15rem; margin-top: 2rem; }
 p { overflow-wrap: anywhere; }
 .prose { white-space: pre-wrap; }
+.advisory-badge, .claim-pill { width: fit-content; padding: .125rem .5rem;
+  border: 1px solid; border-radius: .375rem; font-size: .875rem; font-weight: 600; }
+.advisory-badge, .claim-pill.analyst { color: #713f12; background: #fff4db;
+  border-color: #b78a47; }
+.advisory-badge { margin: .75rem 0 .5rem; }
+.claim-pill { display: inline-block; margin-inline-end: .25rem; color: #24384e;
+  background: #eef3f8; border-color: #66798c; }
 table { border-collapse: collapse; width: 100%; }
 caption { text-align: left; font-weight: 600; }
 .comparison-scope { margin: 1.5rem 0 .5rem; font-weight: 600; }
@@ -96,7 +106,8 @@ summary { cursor: pointer; width: fit-content; }
   body, main { margin: 0; padding: 0; max-width: none; }
   .edition-verify { display: none; }
   h1, h2 { break-after: avoid; }
-  tr { break-inside: avoid; }
+  .advisory-badge + .prose { break-before: avoid; }
+  tr, li { break-inside: avoid; }
 }
 """
 
@@ -295,31 +306,46 @@ def _reader_content(payload: Mapping[str, object]) -> str:
     edition_type = "Eligible rows only" if payload["eligibleRowsOnly"] else "Published edition"
     author = html.escape(str(payload["authorLabel"]))
     date = html.escape(_published_time(str(payload["publishedAt"])))
-    title = html.escape(str(payload["title"]))
-    text = html.escape(str(payload["text"]))
+    title, text = str(payload["title"]), str(payload["text"])
+    unchecked = any(
+        claims.quantities_in(line, claims_policy.DRAFT_QUANTITY_WORDS)
+        for prose in (title, text)
+        for line in prose.splitlines()
+    )
+    badge = f'<p class="advisory-badge">{_UNCHECKED_PROSE}</p>' if unchecked else ""
     entries = cast(list[dict[str, object]], payload["entries"])
     comparisons = "".join(_comparison_table(entry) for entry in entries)
     return f"""<header><p>{edition_type} · {author} · <time>{date}</time></p>
-<h1>{title}</h1></header>
+<h1>{html.escape(title)}</h1></header>
 <p class="recall">Offline copies cannot be recalled after withdrawal or access revocation.</p>
-<article class="prose">{text}</article>
+{badge}<article class="prose">{html.escape(text)}</article>
 {comparisons}
 {_reader_claims(cast(list[dict[str, object]], payload["claims"]))}
 {_reader_omissions(cast(list[dict[str, object]], payload["omittedOperations"]))}"""
 
 
-def _reader_claims(claims: list[dict[str, object]]) -> str:
-    if not claims:
+def _reader_claims(items: list[dict[str, object]]) -> str:
+    if not items:
         return ""
     rows = []
-    for claim in claims:
-        if claim["kind"] == "accepted":
-            rows.append(f"<li>{_cell(claim['statement'])}</li>")
+    for claim in items:
+        kind = claim["kind"]
+        if kind == "accepted":
+            rows.append(
+                f'<li><span class="claim-pill analyst">Analyst</span> {_cell(claim["statement"])}'
+                f'<p class="advisory-badge">{_UNCHECKED_PROSE} · advisory</p></li>'
+            )
             continue
+        label = _CLAIM_LABELS.get(str(kind))
+        if label is None:
+            raise ValueError("Unknown edition claim kind.")
         value = claim.get("display_text") or claim.get("value", claim.get("result"))
         periods = cast(list[str], claim.get("periods", []))
         period = claim.get("period") or ", ".join(periods)
-        rows.append(f"<li>{_cell(claim['metric'])} · {_cell(period)} · {_cell(value)}</li>")
+        rows.append(
+            f'<li><span class="claim-pill">{label}</span> '
+            f"{_cell(claim['metric'])} · {_cell(period)} · {_cell(value)}</li>"
+        )
     return f"<section><h2>Claims</h2><ul>{''.join(rows)}</ul></section>"
 
 

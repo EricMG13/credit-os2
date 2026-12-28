@@ -95,10 +95,12 @@ def _require_edition(
     if edition is None or (manager and not ctx.manages(edition)):
         raise publication.Refused(404, "not_found")
     operation = notes.publication_operation(ctx.iq, note_id)
-    if (
-        operation is None
-        or notes.publication_delivery(ctx.rights.host, note_id, operation) != "published"
-        or (live and edition.note.status != "published")
+    if operation is None or (
+        live
+        and (
+            edition.note.status != "published"
+            or notes.publication_delivery(ctx.rights.host, note_id, operation) != "published"
+        )
     ):
         if ctx.manages(edition):
             raise publication.Refused(409, "revision_conflict")

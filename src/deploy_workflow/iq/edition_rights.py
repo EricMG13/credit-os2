@@ -413,7 +413,11 @@ def _persisted_comparison_pins(entries: list[dict[str, Any]]) -> Iterable[tuple[
 
 
 def _persisted_issuer_scope(
-    iq: sqlite3.Connection, edition: Edition, operation: sqlite3.Row, recipient_id: int
+    iq: sqlite3.Connection,
+    host: sqlite3.Connection,
+    edition: Edition,
+    operation: sqlite3.Row,
+    recipient_id: int,
 ) -> tuple[set[str], dict[str, set[str]]]:
     _, claims_data, entries = _edition_material(iq, edition, operation)
     if not isinstance(claims_data, list) or not isinstance(entries, list):
@@ -431,6 +435,13 @@ def _persisted_issuer_scope(
         issuers.add(issuer)
         if folder:
             run_issuers.setdefault(folder, set()).add(issuer)
+    if edition.note.snapshot_revision_id is not None:
+        revision = _linked_snapshot(host, edition.note)
+        if revision is None:
+            raise ValueError("Linked snapshot unavailable.")
+        issuers.add(revision.issuer_id)
+        if revision.run_folder:
+            run_issuers.setdefault(revision.run_folder, set()).add(revision.issuer_id)
     scope = edition.version.issuers
     if edition.note.mnpi_label != "public" and recipient_id == edition.note.owner_id:
         scope = notes._author_publication_issuers(edition.note, scope, operation)
@@ -490,21 +501,23 @@ def private_runs_access_allowed(
         return True
     try:
         pins = _governance_pins(operation)
-        if not pins or evidence is None:
-            return not pins
+        if evidence is None:
+            return False
         iq, host = stores
         authority = read_authority(outside=evidence.outside)
         if edition.note.mnpi_label == "public":
-            persisted, _ = _persisted_issuer_scope(iq, edition, operation, recipient_id)
+            persisted, _ = _persisted_issuer_scope(iq, host, edition, operation, recipient_id)
             return not _revoked(authority, recipient_id, persisted)
-        indexed = _indexed_pin_issuers(evidence, pins)
+        indexed = _indexed_pin_issuers(evidence, pins) if pins else {}
         checks = {
             (issuer, evidence.owner_of(folder))
             for (folder, _), issuer in indexed.items()
             if issuer is not None
         }
         if missing := set(pins).difference(indexed):
-            persisted, run_issuers = _persisted_issuer_scope(iq, edition, operation, recipient_id)
+            persisted, run_issuers = _persisted_issuer_scope(
+                iq, host, edition, operation, recipient_id
+            )
             if not persisted:
                 return False
             for folder, _ in missing:
