@@ -190,17 +190,26 @@ type Revocation = {
   sticky?: boolean;
 };
 
+function withReviewMetadata<T extends ReviewMetadata>(item: T, metadata?: ReviewMetadata): T {
+  if (metadata?.id !== item.id || metadata.rev !== item.rev) return item;
+  const { reviewStateToken, openReviewCount } = metadata;
+  return { ...item, reviewStateToken, openReviewCount };
+}
+
 function reconcileListedEdition(current: ResearchNote | undefined, listed?: Note) {
   if (
     !listed ||
     current?.id !== listed.id ||
     listed.rev < current.rev ||
-    isRedactedReplay(current) ||
-    !TERMINAL_EDITION_STATUSES.has(current.status) ||
-    !TERMINAL_EDITION_STATUSES.has(listed.status)
+    isRedactedReplay(current)
   ) {
     return current;
   }
+  if (
+    !TERMINAL_EDITION_STATUSES.has(current.status) ||
+    !TERMINAL_EDITION_STATUSES.has(listed.status)
+  )
+    return withReviewMetadata(current, listed);
   return listed.rev === current.rev ? { ...current, ...editionGovernance(listed) } : listed;
 }
 
@@ -1023,9 +1032,15 @@ export function IqChat({
   const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
   const [boundNoteDirty, setBoundNoteDirty] = useState(false);
   const boundNoteDirtyRef = useRef(false);
+  const [basisLocked, setBasisLocked] = useState(false);
+  const basisLockRef = useRef(false);
   const handleBoundNoteDirtyChange = useCallback((dirty: boolean) => {
     boundNoteDirtyRef.current = dirty;
     setBoundNoteDirty(dirty);
+  }, []);
+  const handleBasisLockChange = useCallback((basisLock: boolean) => {
+    basisLockRef.current = basisLock;
+    setBasisLocked(basisLock);
   }, []);
   const routeQuery = new URLSearchParams(search ?? window.location.search);
   const resumeDraft = Boolean(
@@ -1543,36 +1558,20 @@ export function IqChat({
   const [authorizedNote, setAuthorizedNote] = useState<ResearchNote>();
   if (authorizedNote && authorizedNote.id !== requestedNoteId) setAuthorizedNote(undefined);
   const fetchedNote = authorizedNote?.id === requestedNoteId ? authorizedNote : undefined;
-  const selectedNote = noteUnavailable
+  const note = noteUnavailable
     ? undefined
     : updatedNote?.id === requestedNoteId && updatedNote.rev >= (fetchedNote?.rev ?? 0)
       ? updatedNote
       : (fetchedNote ?? undefined);
-  const [reviewMetadata, setReviewMetadata] = useState<ReviewMetadata & { order: number }>();
-  const note = useMemo(() => {
-    if (
-      !selectedNote ||
-      reviewMetadata?.id !== selectedNote.id ||
-      reviewMetadata.rev !== selectedNote.rev ||
-      isRedactedReplay(selectedNote)
-    )
-      return selectedNote;
-    const { reviewStateToken, openReviewCount } = reviewMetadata;
-    return { ...selectedNote, reviewStateToken, openReviewCount };
-  }, [selectedNote, reviewMetadata]);
+  const reviewMetadata = useRef(new Map<number, ReviewMetadata & { order: number }>());
 
-  function acceptReviewMetadata(
-    { id, rev, reviewStateToken, openReviewCount }: Note,
-    order: number,
-  ) {
-    setReviewMetadata((current) => {
-      if (
-        current?.id === id &&
-        (current.rev > rev || (current.rev === rev && current.order > order))
-      )
-        return current;
-      return { id, rev, reviewStateToken, openReviewCount, order };
-    });
+  function acceptReviewMetadata(item: Note, order: number) {
+    const { id, rev, reviewStateToken, openReviewCount } = item;
+    const previous = reviewMetadata.current.get(id);
+    if (previous?.rev === rev && previous.order > order) return withReviewMetadata(item, previous);
+    if (!previous || rev >= previous.rev)
+      reviewMetadata.current.set(id, { id, rev, reviewStateToken, openReviewCount, order });
+    return item;
   }
   const keptRevision = keepItems.reduce(
     (rev, item) =>
@@ -1676,6 +1675,12 @@ export function IqChat({
   );
   const retryNotes = notesResource.retry;
   const [notesList, setNotesList] = useState<Awaited<ReturnType<typeof notesApi.listOptional>>>();
+  function acceptDetailReviewMetadata(detail: Note, order: number) {
+    const merged = acceptReviewMetadata(detail, order);
+    const apply = (item: Note) => withReviewMetadata(item, merged);
+    setNotesList((list) => list && { ...list, notes: list.notes.map(apply) });
+    return merged;
+  }
 
   function invalidateRevocation({
     sources = [],
@@ -1753,6 +1758,7 @@ export function IqChat({
       revokedNotes.current.add(id);
       publishedLineage.current.delete(id);
       noteSources.current.delete(id);
+      reviewMetadata.current.delete(id);
       KeepQueue.clearKeepForNote(id);
     }
     if (affectedNotes.size) {
@@ -1994,12 +2000,11 @@ export function IqChat({
       return;
     }
     noteSources.current.set(reply.id, keptSources(value));
-    acceptReviewMetadata(value, reply.order);
-    setAuthorizedNote(
-      reconcileListedEdition(
-        value,
-        notesList?.notes.find((item) => item.id === value.id),
-      ),
+    const detail = acceptDetailReviewMetadata(value, reply.order);
+    const listed = notesList?.notes.find((item) => item.id === value.id);
+    setAuthorizedNote(reconcileListedEdition(detail, listed && withReviewMetadata(listed, detail)));
+    setUpdatedNote((current) =>
+      current && !isRedactedReplay(current) ? withReviewMetadata(current, detail) : current,
     );
   });
   const acceptNotes = useEffectEvent((reply: NonNullable<typeof notesResource.value>) => {
@@ -2032,14 +2037,14 @@ export function IqChat({
           !hasDeniedNoteSource(item, resultsRef.current, deniedComparisons.current),
       ) ?? [];
     for (const item of authorized) noteSources.current.set(item.id, keptSources(item));
-    const listedEdition = authorized.find((item) => item.id === requestedNoteId);
+    const merged = authorized.map((item) => acceptReviewMetadata(item, reply.order));
+    const listedEdition = merged.find((item) => item.id === requestedNoteId);
     if (listedEdition) {
-      acceptReviewMetadata(listedEdition, reply.order);
       setAuthorizedNote((current) => reconcileListedEdition(current, listedEdition));
       setUpdatedNote((current) => reconcileListedEdition(current, listedEdition));
     }
     listedNoteIds.current = authorized.map((item) => item.id);
-    setNotesList(list === null ? undefined : { ...list, notes: authorized });
+    setNotesList(list === null ? undefined : { ...list, notes: merged });
   });
   const revokeKeep = useEffectEvent(
     (event: Parameters<Parameters<typeof KeepQueue.subscribeRevocations>[0]>[0]) => {
@@ -3765,11 +3770,12 @@ export function IqChat({
     selectMode("ask");
     navigate(`/iq/s/${encodeURIComponent(boundSessionId)}?mode=ask&noteId=${String(targetNoteId)}`);
   }
-  const canKeep = noteWritesEnabled && session !== null && (noteId === null || note !== undefined);
+  const hasKeepDestination = noteId === null || note !== undefined;
+  const canKeep = !basisLocked && noteWritesEnabled && session !== null && hasKeepDestination;
   const keepTarget =
     note?.status === "draft" ? { id: note.id, rev: Math.max(note.rev, keptRevision) } : undefined;
   function keepComparison(result: V2.TypedComparisonItem, sid = comparisonSessionId) {
-    if (!canKeep || !sid || sid !== activeSessionRef.current) return;
+    if (!canKeep || basisLockRef.current || !sid || sid !== activeSessionRef.current) return;
     const denied = resultsRef.current.get(sid);
     if (
       denied?.withheldIds.has(result.resultId) ||
@@ -3788,7 +3794,7 @@ export function IqChat({
     );
   }
   async function keepMessage(messageId: number) {
-    if (!canKeep) return;
+    if (!canKeep || basisLockRef.current) return;
     const sid = session.id;
     const message = session.messages.find(
       (entry) => !isRefusedTurn(entry) && entry.id === messageId,
@@ -3807,6 +3813,8 @@ export function IqChat({
         if (
           epoch === revocationEpoch.current &&
           activeSessionRef.current === sid &&
+          displayedNote.current?.id === note?.id &&
+          displayedNote.current?.rev === note?.rev &&
           detail.resultId === transcriptResult.resultId &&
           detail.messageId === messageId &&
           V2.isCompletedComparison(detail)
@@ -4952,6 +4960,7 @@ export function IqChat({
                               );
                             } else {
                               noteSources.current.set(edition.id, keptSources(edition));
+                              acceptDetailReviewMetadata(edition, ++noteRequestOrder.current);
                               if (TERMINAL_EDITION_STATUSES.has(edition.status) && loadNotes) {
                                 revocationEpoch.current += 1;
                                 retryNotes();
@@ -4969,6 +4978,7 @@ export function IqChat({
                           });
                         }}
                         onDirtyChange={handleBoundNoteDirtyChange}
+                        onBasisLockChange={handleBasisLockChange}
                         issuerId={note?.issuer_id ?? undefined}
                         issuerNames={issuerNames}
                         claims={note?.claims}
