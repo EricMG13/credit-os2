@@ -14,7 +14,7 @@ from deploy_workflow.storage_core import _check_database_paths, _checked_local_f
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
 HOST_PRIVATE_FILE: Final = "host_private.db"
-HOST_PRIVATE_SCHEMA_VERSION: Final = 2
+HOST_PRIVATE_SCHEMA_VERSION: Final = 3
 
 _TABLES = frozenset(
     {
@@ -207,6 +207,28 @@ _V2 = (
         authority_revision TEXT NOT NULL)""",
 )
 IQ_SELECTION_TABLES = frozenset(statement.split()[2] for statement in _V2)
+_V3 = (
+    """CREATE TABLE IF NOT EXISTS note_lineage_order (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        lineage_root_id INTEGER NOT NULL, note_id INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('receipt', 'withdrawal')),
+        operation_id TEXT NOT NULL,
+        event_verdicts_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(event_verdicts_json)),
+        recorded_at TEXT NOT NULL, UNIQUE (note_id, kind)
+    )""",
+    """CREATE TRIGGER note_lineage_order_no_update BEFORE UPDATE ON note_lineage_order
+       BEGIN SELECT RAISE(ABORT, 'Note lineage order is append-only'); END""",
+    """CREATE TRIGGER note_lineage_order_no_delete BEFORE DELETE ON note_lineage_order
+       BEGIN SELECT RAISE(ABORT, 'Note lineage order is append-only'); END""",
+    """CREATE TRIGGER note_lineage_order_no_replace BEFORE INSERT ON note_lineage_order
+       WHEN EXISTS (SELECT 1 FROM note_lineage_order
+                    WHERE seq = NEW.seq OR (note_id, kind) = (NEW.note_id, NEW.kind))
+       BEGIN SELECT RAISE(ABORT, 'Note lineage order is append-only'); END""",
+)
+_DDL += _V3
+_V3_TRIGGERS = frozenset(statement.split()[2] for statement in _V3[1:])
+_V2_TABLES = _TABLES | IQ_SELECTION_TABLES
+_MIGRATIONS = ((_TABLES, _TRIGGERS, _V2), (_V2_TABLES, _TRIGGERS, _V3))
 
 
 def parse_iq_expiry(value: str) -> datetime | None:
@@ -364,8 +386,8 @@ def open_host_private(
         _check_private_file(path)
     return _open_sqlite(
         path,
-        (HOST_PRIVATE_SCHEMA_VERSION, _DDL + _V2, (_TABLES, _V2)),
-        _TABLES | IQ_SELECTION_TABLES,
-        triggers=_TRIGGERS,
+        (HOST_PRIVATE_SCHEMA_VERSION, _DDL + _V2, _MIGRATIONS),
+        _V2_TABLES | {"note_lineage_order"},
+        triggers=_TRIGGERS | _V3_TRIGGERS,
         read_only=read_only,
     )

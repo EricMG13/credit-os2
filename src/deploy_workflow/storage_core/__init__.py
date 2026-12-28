@@ -84,7 +84,7 @@ def _retry_locked[T](action: Callable[[], T]) -> T:
             time.sleep(0.02)
 
 
-_Migration = tuple[frozenset[str], tuple[str, ...]]
+_Migration = tuple[tuple[frozenset[str], frozenset[str], tuple[str, ...]], ...]
 
 
 def _open_sqlite(
@@ -103,7 +103,7 @@ def _open_sqlite(
             db.execute("PRAGMA foreign_keys = ON")
             if len(versioned_ddl) == 3 and not read_only:
                 migration = versioned_ddl[2]
-                _retry_locked(lambda: _upgrade_v1(db, version, triggers, *migration))
+                _retry_locked(lambda: _upgrade_schema(db, version, triggers, tables, migration))
             initialized = _retry_locked(lambda: _inspect_schema(db, version, tables, triggers))
             if read_only:
                 if not initialized:
@@ -124,24 +124,27 @@ def _open_sqlite(
     return db
 
 
-def _upgrade_v1(
+def _upgrade_schema(
     db: sqlite3.Connection,
     version: int,
     triggers: frozenset[str],
-    old_tables: frozenset[str],
-    statements: tuple[str, ...],
+    tables: frozenset[str],
+    migrations: _Migration,
 ) -> None:
-    if db.execute("PRAGMA user_version").fetchone() != (1,):
+    if not 0 < db.execute("PRAGMA user_version").fetchone()[0] < version:
         return
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if db.execute("PRAGMA user_version").fetchone() == (1,):
-            _inspect_schema(db, 1, old_tables, triggers)
+        current = db.execute("PRAGMA user_version").fetchone()[0]
+        for target in range(current + 1, version + 1):
+            old_tables, old_triggers, statements = migrations[target - 2]
+            _inspect_schema(db, target - 1, old_tables, old_triggers)
             for statement in statements:
                 db.execute(statement)
             sql = "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'"
-            db.execute(sql, (str(version),))
-            db.execute(f"PRAGMA user_version = {version:d}")
+            db.execute(sql, (str(target),))
+            db.execute(f"PRAGMA user_version = {target:d}")
+        _inspect_schema(db, version, tables, triggers)
 
 
 def _inspect_schema(

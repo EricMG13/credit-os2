@@ -25,6 +25,7 @@ from deploy_workflow.iq import (
     thesis,
     workbench_schema,
 )
+from deploy_workflow.iq import monitoring_lineage as lineage
 from deploy_workflow.iq import publication_authority as authority
 from deploy_workflow.storage_core.external_authority import (
     AuthorityUnavailableError,
@@ -852,6 +853,90 @@ def _project_text(edition: Edition, projection: Mapping[str, Any]) -> thesis.The
     return replace(edition.version, text=projection.get("text", edition.version.text))
 
 
+def record_withdrawal_order(host: sqlite3.Connection, root: int, note: int, stamp: str) -> None:
+    sql = """INSERT INTO note_lineage_order (lineage_root_id, note_id, kind, operation_id,
+             recorded_at) VALUES (?, ?, 'withdrawal', ?, ?)"""
+    host.execute(sql, (root, note, f"withdraw:{note}:{stamp}", stamp))
+
+
+def is_withdrawal_successor(iq: sqlite3.Connection, note: int, successor: int) -> bool:
+    try:
+        return lineage.is_ancestor(iq, note, successor)
+    except ValueError:
+        return False
+
+
+def repair_withdrawal_order(iq: sqlite3.Connection, host: sqlite3.Connection, root: int) -> bool:
+    """Complete an already-committed 40B withdrawal while both writer locks are held."""
+    if not workbench_schema.has_table(iq, "pub_withdrawals"):
+        return True
+    sql = "SELECT seq, note_id, kind FROM note_lineage_order WHERE lineage_root_id = ?"
+    ordered = {(note, kind): seq for seq, note, kind in host.execute(sql, (root,))}
+    latest = max(ordered.values(), default=0)
+    pending: list[tuple[int, str]] = []
+    for note, _, _, status, _ in lineage._lineage(iq, root, descendants=True):
+        if status != "withdrawn" or (note, "withdrawal") in ordered:
+            continue
+        sql = "SELECT withdrawn_at FROM pub_withdrawals WHERE note_id = ?"
+        if (row := iq.execute(sql, (note,)).fetchone()) is None:
+            continue
+        if ordered.get((note, "receipt")) != latest or pending:
+            return False
+        pending.append((note, row[0]))
+    for note, stamp in pending:
+        record_withdrawal_order(host, root, note, stamp)
+    return True
+
+
+def publication_pins(
+    iq: sqlite3.Connection, host: sqlite3.Connection, note_id: int
+) -> list[dict[str, Any]]:
+    if not workbench_schema.has_table(iq, "note_doc_pins"):
+        return []
+    sql = """SELECT doc_id, issuer_id, instrument_id, role, claim_id FROM note_doc_pins
+             WHERE note_id = ? ORDER BY issuer_id, instrument_id, role, doc_id"""
+    cursor = iq.cursor()
+    cursor.row_factory = sqlite3.Row
+    pins = [dict(row) for row in cursor.execute(sql, (note_id,))]
+    if pins and not lineage.monitoring_writes_enabled(host):
+        raise Refused(503, "monitoring_writes_disabled")
+    return pins
+
+
+def _freeze_doc_pins(
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    edition: Edition,
+    check: Preview,
+    venue: Venue,
+    publication: tuple[list[dict[str, Any]], str, str],
+) -> None:
+    from deploy_workflow.iq import edition_rights
+
+    pins, key, stamp = publication
+    if not pins:
+        return
+    iq, host = stores
+    note = edition.note
+    if check.candidate.projection:
+        kept = {item.id for item in check.candidate.saved} | {None}
+        pins = [pin for pin in pins if pin["claim_id"] in kept]
+    frozen = authority.canonical_json(pins)
+    # A draft can have a staged pin snapshot before its first publication operation.
+    sql = """INSERT INTO monitoring_publish_ops VALUES (?, ?, '[]', ?, 0, ?, ?)
+             ON CONFLICT(note_id) DO UPDATE SET operation_id = excluded.operation_id,
+                 doc_pins_json = excluded.doc_pins_json, updated_at = excluded.updated_at
+             WHERE monitoring_publish_ops.handover_completed = 0
+               AND monitoring_publish_ops.addressed_event_ids_json = '[]'
+               AND NOT EXISTS (SELECT 1 FROM pub_operations WHERE note_id = excluded.note_id)"""
+    if iq.execute(sql, (note.idea_id, key, frozen, stamp, stamp)).rowcount != 1:
+        raise Refused(409, "lineage_reconciliation_required")
+    ok, docs = edition_rights._load_frozen_doc_pins(iq, note.idea_id)
+    readers = (note.owner_id, *check.audience)
+    rights = edition_rights._doc_components((host, venue.evidence), docs, readers)
+    if not ok or not all(component["display"] for component in rights):
+        raise Refused(422, "source_access_revoked")
+
+
 def _write_edition(
     iq: sqlite3.Connection,
     edition: Edition,
@@ -939,23 +1024,23 @@ def _recover(
     operation: sqlite3.Row,
     venue: Venue,
     stamp: str,
-) -> bool:
+) -> tuple[bool, notes.PublicationReceiptInput | None]:
     iq, host = stores
     status, key = operation["status"], operation["operation_id"]
-    if status != "committed_iq":
-        return False
+    if status != "committed_iq" or notes.has_publication_receipt(host, edition.note.idea_id):
+        return False, None
     if edition.note.status != "published":
         _set_operation_status(iq, key, "delivery_withheld", stamp)
-        return True
-    if notes.has_publication_receipt(host, edition.note.idea_id):
-        return False
+        return True, None
+    publication_pins(iq, host, edition.note.idea_id)
     if not _recoverable(iq, host, edition, operation, venue):
         _set_operation_status(iq, key, "delivery_withheld", stamp)
-        return False
+        return False, None
     version = _project_text(edition, json.loads(operation["projection_json"]))
-    notes._record_publication(host, edition.note, edition.idea, version, operation["published_at"])
-    # Leave status committed_iq until the host transaction is durable.
-    return False
+    root = lineage.lineage_root(iq, edition.note.idea_id)
+    return False, notes.PublicationReceiptInput(
+        edition.note, edition.idea, version, operation["published_at"], root, key
+    )
 
 
 def _existing_operation(
@@ -977,6 +1062,7 @@ def _commit_new(
     request: Request,
     venue: Venue,
 ) -> tuple[str, thesis.ThesisVersion]:
+    pins = publication_pins(iq, host, edition.note.idea_id)
     check = preview((iq, host), edition, request, venue)
     if not check.body["eligible"]:
         code = check.body["blockingReasons"][0]["code"]
@@ -997,6 +1083,7 @@ def _commit_new(
         raise Refused(409, "preview_conflict")
     stamp = utc_text(now)
     label = account_label(venue, edition.note.owner_id, default="Author")
+    _freeze_doc_pins((iq, host), edition, check, venue, (pins, request.key(edition), stamp))
     _write_edition(iq, edition, request, check, (stamp, label))
     return stamp, _project_text(edition, check.candidate.projection)
 
@@ -1037,17 +1124,27 @@ def publish(
                     raise Refused(404, "not_found")
             if existing is not None and not matches:
                 raise Refused(409, "operation_conflict")
+            root = lineage.lineage_root(iq, edition.note.idea_id)
+            if not repair_withdrawal_order(iq, host, root):
+                raise Refused(409, "lineage_reconciliation_required")
+            note_id = edition.note.idea_id
+            if not notes.has_publication_receipt(host, note_id) and notes._has_withdrawal_order(
+                host, note_id
+            ):
+                raise Refused(409, "revision_conflict")
             if existing is None:
                 key = request.key(edition)
                 stamp, version = _commit_new(iq, host, edition, request, venue)
+                receipt = notes.PublicationReceiptInput(
+                    edition.note, edition.idea, version, stamp, root, key
+                )
                 conflict = False
             else:
                 key = existing["operation_id"]
                 stamp = utc_text(venue.clock())
-                version = edition.version
-                conflict = _recover((iq, host), edition, existing, venue, stamp)
-        if existing is None:
-            notes._record_publication(host, edition.note, edition.idea, version, stamp)
+                conflict, receipt = _recover((iq, host), edition, existing, venue, stamp)
+        if receipt is not None:
+            notes.record_publication_receipt(host, receipt)
     if conflict:
         raise Refused(409, "revision_conflict")
     if notes.has_publication_receipt(host, edition.note.idea_id):

@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.iq import edition_export_html, edition_rights, notes
+from deploy_workflow.iq import monitoring_lineage as lineage
 from deploy_workflow.iq import publication_authority as authority
 from deploy_workflow.iq import publication_service as publication
 
@@ -342,21 +343,6 @@ def edition_lineage(
     return result
 
 
-def _descends_from(iq: sqlite3.Connection, cursor: int, prior: int) -> bool:
-    visited: set[int] = set()
-    for _ in range(1000):
-        if cursor in visited:
-            return False
-        visited.add(cursor)
-        note = notes._note(iq, cursor)
-        if note is None or note.supersedes_id is None:
-            return False
-        if note.supersedes_id == prior:
-            return True
-        cursor = note.supersedes_id
-    return False
-
-
 @dataclass(frozen=True)
 class Withdrawal:
     actor_id: int
@@ -376,7 +362,7 @@ def record_withdrawal(
             successor is None
             or successor.note.status != "published"
             or successor.note.owner_id != edition.note.owner_id
-            or not _descends_from(iq, successor_id, note_id)
+            or not publication.is_withdrawal_successor(iq, note_id, successor_id)
         ):
             raise publication.Refused(422, "invalid_successor")
     iq.execute(
@@ -384,3 +370,20 @@ def record_withdrawal(
         (note_id, request.actor_id, request.reason, request.successor_id, request.stamp),
     )
     notes._set_status(iq, note_id, "withdrawn", request.stamp)
+
+
+def withdraw_edition(
+    ctx: Distribution, request: Withdrawal, load: Callable[[], publication.Edition]
+) -> None:
+    iq, host = ctx.iq, ctx.rights.host
+    with ExitStack() as host_lock:
+        with write_transaction(iq):
+            host_lock.enter_context(write_transaction(host))
+            edition = load()
+            root = lineage.lineage_root(iq, edition.note.idea_id)
+            if not publication.repair_withdrawal_order(iq, host, root):
+                raise publication.Refused(409, "lineage_reconciliation_required")
+            if edition.note.status == "withdrawn":
+                return
+            record_withdrawal(iq, edition, request, ctx.viewer)
+        publication.record_withdrawal_order(host, root, edition.note.idea_id, request.stamp)

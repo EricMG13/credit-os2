@@ -6,7 +6,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -203,6 +203,36 @@ def _record_publication(
     )
 
 
+@dataclass(frozen=True)
+class PublicationReceiptInput:
+    note: ResearchNoteDto
+    idea: thesis.Idea
+    version: thesis.ThesisVersion
+    stamp: str
+    lineage_root_id: int
+    operation_id: str
+    event_verdicts_json: str = "[]"
+
+
+def _has_withdrawal_order(host_db: sqlite3.Connection, note_id: int) -> bool:
+    sql = "SELECT 1 FROM note_lineage_order WHERE note_id = ? AND kind = 'withdrawal'"
+    return host_db.execute(sql, (note_id,)).fetchone() is not None
+
+
+def record_publication_receipt(
+    host_db: sqlite3.Connection, receipt: PublicationReceiptInput
+) -> None:
+    note, stamp = receipt.note, receipt.stamp
+    if note.status == "withdrawn" or _has_withdrawal_order(host_db, note.idea_id):
+        raise thesis.InvalidTransition("A withdrawn note cannot receive publication.")
+    if not has_publication_receipt(host_db, note.idea_id):
+        _record_publication(host_db, note, receipt.idea, receipt.version, stamp)
+        sql = """INSERT INTO note_lineage_order (lineage_root_id, note_id, kind, operation_id,
+                 event_verdicts_json, recorded_at) VALUES (?, ?, 'receipt', ?, ?, ?)"""
+        data = (receipt.lineage_root_id, note.idea_id, receipt.operation_id)
+        host_db.execute(sql, (*data, receipt.event_verdicts_json, stamp))
+
+
 def publish(
     iq_db: sqlite3.Connection,
     host_db: sqlite3.Connection,
@@ -230,7 +260,11 @@ def publish(
     stamp = utc_text(action["now"])
     # The host receipt and index become visible only after the IQ authority is durable.
     # If the host commit fails after that point, a retry projects the same edition and time.
-    with write_transaction(iq_db):
+    from deploy_workflow.iq import monitoring_lineage, publication_service
+
+    with ExitStack() as locks, ExitStack() as iq_lock:
+        iq_lock.enter_context(write_transaction(iq_db))
+        locks.enter_context(write_transaction(host_db))
         note = _owned_note(iq_db, idea_id, actor_id)
         if note.status not in ("draft", "in_review", "published"):
             raise thesis.InvalidTransition("Only a draft or in-review note can be published.")
@@ -238,13 +272,21 @@ def publish(
         version = thesis.latest_version(iq_db, idea_id)
         if version is None:
             raise thesis.NoVersion("Publishing requires a thesis version.")
+        root = monitoring_lineage.lineage_root(iq_db, idea_id)
+        if not publication_service.repair_withdrawal_order(iq_db, host_db, root):
+            raise PublishRefused((("lineage_reconciliation_required", ""),))
+        if _has_withdrawal_order(host_db, idea_id):
+            raise thesis.InvalidTransition("A withdrawn note cannot receive publication.")
+        if publication_service.publication_pins(iq_db, host_db, idea_id):
+            raise PublishRefused((("monitored_publish_required", ""),))
         if note.status == "published":
             stamp = idea.updated_at
         else:
             _supersede(iq_db, note, stamp)
             _set_status(iq_db, idea_id, "published", stamp)
-    with write_transaction(host_db):
-        _record_publication(host_db, note, idea, version, stamp)
+        iq_lock.close()
+        receipt = PublicationReceiptInput(note, idea, version, stamp, root, f"legacy:{idea_id}")
+        record_publication_receipt(host_db, receipt)
 
 
 def withdraw(iq_db: sqlite3.Connection, idea_id: int, *, actor_id: int, now: datetime) -> None:
