@@ -130,8 +130,7 @@ def _save_alias(iq: Db, ref: str, doc_id: str | None, digest: str, stamp: str) -
             raise Refused(409, "alias_conflict")
         return True
     if doc_id is not None:
-        sql = "INSERT INTO doc_version_aliases VALUES (?, ?, ?, ?)"
-        iq.execute(sql, (ref, doc_id, digest, stamp))
+        iq.execute("INSERT INTO doc_version_aliases VALUES (?,?,?,?)", (ref, doc_id, digest, stamp))
     return False
 
 
@@ -147,7 +146,6 @@ def _save_version(iq: Db, data: VersionInput, release: str, run: Run, url: str) 
         if not row["identical"]:
             raise Refused(409, "doc_key_conflict")
         return {"doc_id": row["doc_id"], "evidence_url": row["evidence_url"], "replayed": True}
-
     alias = f"{issuer}|{data.instrument_id}|{data.stage}|{data.canonical_doc_key}"
     sql = """SELECT doc_id, evidence_url FROM doc_versions
              WHERE issuer_id = ? AND instrument_id = ? AND stage = ? AND doc_sha256 = ?"""
@@ -156,7 +154,6 @@ def _save_version(iq: Db, data: VersionInput, release: str, run: Run, url: str) 
     _save_alias(iq, alias, None if match is None else match[0], data.doc_sha256, stamp)
     if match is not None:
         return {"doc_id": match[0], "evidence_url": match[1], "deduplicated": True}
-
     doc_id = uuid4().hex
     fields.update(doc_id=doc_id, raw_issuer=run.issuer, url=url, owner=run.owner_id)
     fields.update(label="private" if run.private else "public", stamp=stamp)
@@ -174,7 +171,7 @@ def _save_version(iq: Db, data: VersionInput, release: str, run: Run, url: str) 
 def register_version(
     stores: Stores, evidence: EvidenceConfig, data: VersionInput
 ) -> dict[str, Any]:
-    iq = _writable_iq(stores)
+    _writable_iq(stores)
     required = (data.canonical_doc_key, data.instrument_id, data.source_ref, data.title)
     if data.stage not in ("preliminary", "executed") or not all(map(str.strip, required)):
         raise Refused(400, "invalid_request")
@@ -184,11 +181,11 @@ def register_version(
     if not _DIGEST.fullmatch(data.doc_sha256):
         raise Refused(422, "unverified_document_ref")
     with _verified_run(evidence, data.run_folder, data.run_digest) as (db, run):
-        label = "private" if run.private else "public"
-        if data.declared_mnpi_label is not None and data.declared_mnpi_label != label:
+        if data.declared_mnpi_label not in (None, "private" if run.private else "public"):
             raise Refused(422, "mnpi_label_mismatch")
         url = _source_url(db, data)
-    with write_transaction(iq):
+    with write_transaction(stores[0]):
+        iq = _writable_iq(stores)
         return _save_version(iq, data, release_at, run, url)
 
 
@@ -201,8 +198,8 @@ def _document(iq: Db, doc_id: str) -> sqlite3.Row:
 
 
 def register_alias(stores: Stores, data: AliasInput) -> dict[str, Any]:
-    iq = _writable_iq(stores)
-    with write_transaction(iq):
+    with write_transaction(stores[0]):
+        iq = _writable_iq(stores)
         if _document(iq, data.doc_id)["doc_sha256"] != data.doc_sha256:
             raise Refused(422, "unverified_document_ref")
         replayed = _save_alias(iq, data.alias_ref, data.doc_id, data.doc_sha256, utc_text(data.now))
@@ -210,8 +207,8 @@ def register_alias(stores: Stores, data: AliasInput) -> dict[str, Any]:
 
 
 def register_replacement(stores: Stores, data: ReplacementInput) -> dict[str, Any]:
-    iq = _writable_iq(stores)
-    with write_transaction(iq):
+    with write_transaction(stores[0]):
+        iq = _writable_iq(stores)
         pre = _document(iq, data.preliminary_doc_id)
         exe = _document(iq, data.executed_doc_id)
         scope = (pre["issuer_id"], pre["instrument_id"])
@@ -237,7 +234,10 @@ def register_replacement(stores: Stores, data: ReplacementInput) -> dict[str, An
 
 
 def _validate_binding(iq: Db, data: PinInput, doc: sqlite3.Row) -> None:
-    version = thesis.latest_version(iq, data.note_id)
+    try:
+        version = thesis.latest_version(iq, data.note_id)
+    except thesis.InvalidValue as error:
+        raise Refused(422, "issuer_scope_mismatch") from error
     issuer_key = authority_store.issuer_grant_key
     if version is None or doc["issuer_id"] not in set(map(issuer_key, version.issuers)):
         raise Refused(422, "issuer_scope_mismatch")
@@ -246,7 +246,7 @@ def _validate_binding(iq: Db, data: PinInput, doc: sqlite3.Row) -> None:
             saved = theme_claims.read(iq, version.id)
         except ValueError as error:
             raise Refused(422, "invalid_claim_binding") from error
-        if not any(item.claim.claim_id == data.claim_id for item in saved):
+        if not any(item.claim.id == data.claim_id for item in saved):
             raise Refused(422, "invalid_claim_binding")
 
 
@@ -284,8 +284,8 @@ def _save_pin(iq: Db, data: PinInput, doc: sqlite3.Row, *, promote: bool) -> Non
 
 
 def pin_note_document(stores: Stores, evidence: EvidenceConfig, data: PinInput) -> dict[str, Any]:
-    iq = _writable_iq(stores)
-    with write_transaction(iq):
+    with write_transaction(stores[0]):
+        iq = _writable_iq(stores)
         note = notes._note(iq, data.note_id)
         if note is None or note.owner_id != data.actor_id:
             raise Refused(404, "not_found")

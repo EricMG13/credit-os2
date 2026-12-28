@@ -601,10 +601,10 @@ def private_runs_access_allowed(
         pins = _governance_pins(operation)
         authority = read_authority(outside=evidence.outside)
         keys = [(doc["run_folder"], doc["run_digest"]) for doc in docs]
-        doc_index = _indexed_pin_issuers(evidence, keys) if docs else {}
-        source = (host, evidence)
+        doc_index = _indexed_pin_issuers(evidence, keys) if keys else {}
+        public = {key for key, issuer in doc_index.items() if issuer is None}
         if not all(
-            _doc_access(source, authority, doc, (recipient_id,), doc_index.get(key) is not None)
+            _doc_access((host, evidence), authority, doc, (recipient_id,), key not in public)
             for doc, key in zip(docs, keys, strict=True)
         ):
             return False
