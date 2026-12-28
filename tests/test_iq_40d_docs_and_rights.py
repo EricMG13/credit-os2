@@ -167,13 +167,12 @@ def _outage(_folder: str) -> bool:
 
 def _draft(case: Case, *, private: bool = False) -> tuple[str, dict[str, Any], docs.PinInput]:
     wave, evidence = case
-    path, request = _create(wave, **proof._NOTE)
+    path, req = _create(wave, **proof._NOTE)
     with _stores(wave) as stores:
         doc_id = docs.register_version(stores, evidence, _index(wave, private=private))["doc_id"]
     note_id = int(path.rsplit("/", 1)[1])
-    return path, request, docs.PinInput(
-        note_id, doc_id, "current_basis", request["rev"], "pin", wave.owner.id, _NOW
-    )
+    pin = docs.PinInput(note_id, doc_id, "current_basis", req["rev"], "pin", wave.owner.id, _NOW)
+    return path, req, pin
 
 
 def test_pin_scope_replay_and_private_switch(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -268,14 +267,14 @@ def test_doc_only_edition_rights(case: Case, fault: str, monkeypatch: pytest.Mon
     wave, evidence = case
     fault, _, window = fault.partition(".")
     path, request, pin = _draft(case, private=fault == "stored")
-    admin = proof._other_id(wave)
-    for reader in (wave.owner.id, admin):
+    owner, admin = wave.owner.id, proof._other_id(wave)
+    for reader in (owner, admin):
         proof._deal(wave, reader)
     with _stores(wave) as stores:
         rev = docs.pin_note_document(stores, evidence, pin)["rev"]
         ctx = _context(stores, evidence)
         assert rights.draft_doc_pin_rights(ctx, pin.note_id, (admin,))["display"]
-    request |= {"rev": rev, "intended_audience": [wave.owner.id, admin]}
+    request |= {"rev": rev, "intended_audience": [admin] if fault == "owner" else [owner, admin]}
     _freeze(wave, pin)
     if window:
         proof._interrupt(wave, monkeypatch, path, request, window="A")

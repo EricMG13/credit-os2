@@ -11,8 +11,7 @@ from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.credit_os import library_store
-from deploy_workflow.iq import chat, claims, evidence_resolver, notes, theme_claims, thesis
-from deploy_workflow.iq.edition_rights import _READ_ERRORS, _doc_access, _library_snapshot
+from deploy_workflow.iq import chat, edition_rights, notes, theme_claims, thesis
 from deploy_workflow.iq.evidence_resolver import EvidenceConfig, Run
 from deploy_workflow.iq.monitoring_lineage import monitoring_writes_enabled
 from deploy_workflow.iq.publication_service import _DIGEST, Refused, _digest
@@ -87,12 +86,12 @@ def _verified_run(
     evidence: EvidenceConfig, folder: str, digest: str
 ) -> Iterator[tuple[sqlite3.Connection, Run]]:
     try:
-        with _library_snapshot(evidence) as db:
-            run = evidence_resolver._live_run(evidence, db, claims.PinnedRun(folder, digest))
+        with edition_rights._library_snapshot(evidence) as db:
+            run = edition_rights._live_doc_run(evidence, db, (folder, digest))
             if run is None:
                 raise Refused(422, "unverified_source_pin")
             yield db, run
-    except _READ_ERRORS as error:
+    except edition_rights._READ_ERRORS as error:
         raise Refused(503, "library_unavailable") from error
 
 
@@ -257,7 +256,7 @@ def _pin_is_private(host: Db, evidence: EvidenceConfig, doc: sqlite3.Row, actor:
         authority = authority_store.read_authority(outside=evidence.outside)
     except authority_store.AuthorityUnavailableError as error:
         raise Refused(503, "authority_unavailable") from error
-    if not _doc_access((host, evidence), authority, doc, (actor,), private):
+    if not edition_rights._doc_access((host, evidence), authority, doc, (actor,), private):
         raise Refused(403, "source_access_denied")
     return private
 

@@ -4,7 +4,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict, cast
@@ -22,6 +22,7 @@ from deploy_workflow.iq import (
     theme_claims,
     thesis,
 )
+from deploy_workflow.iq.evidence_resolver import EvidenceConfig, Run
 from deploy_workflow.iq.publication_service import Edition, Refused, _entry_rows
 from deploy_workflow.storage_core.external_authority import (
     Authority,
@@ -204,6 +205,12 @@ def _library_snapshot(evidence: evidence_resolver.EvidenceConfig) -> Iterator[sq
     directory = evidence.layout.engine / "library"
     with closing(library_store.open_db(directory, read_only=True)) as db, notes._read_snapshot(db):
         yield db
+
+
+def _live_doc_run(cfg: EvidenceConfig, db: sqlite3.Connection, key: tuple[str, str]) -> Run | None:
+    with suppress(FileNotFoundError):
+        return evidence_resolver._live_run(cfg, db, claims.PinnedRun(*key))
+    return None
 
 
 def _run_components(
@@ -549,15 +556,12 @@ def _doc_components(
         return
     host, evidence = source
     authority = authority or read_authority(outside=evidence.outside)
+    keys = [(doc["run_folder"], doc["run_digest"]) for doc in docs]
     with _library_snapshot(evidence) as db:
-        runs = {
-            key: evidence_resolver._live_run(evidence, db, claims.PinnedRun(*key))
-            for key in {(doc["run_folder"], doc["run_digest"]) for doc in docs}
-        }
+        runs = {key: _live_doc_run(evidence, db, key) for key in set(keys)}
     registry = _registry(host)
-    for doc in docs:
-        folder = doc["run_folder"]
-        run = runs[folder, doc["run_digest"]]
+    for doc, (folder, digest) in zip(docs, keys, strict=True):
+        run = runs[folder, digest]
         key = f"run:{folder}"
         if run is None:
             yield _component(key, "pinned_run", "source_seal_unavailable")
@@ -594,11 +598,13 @@ def private_runs_access_allowed(
 ) -> bool:
     """Check governance access independently of release seals and source licences."""
     try:
-        iq, host = stores
-        ok, docs = _load_frozen_doc_pins(iq, edition.note.idea_id)
-        if evidence is None or operation is None or not ok:
-            return operation is None and ok and not docs
+        ok, docs = _load_frozen_doc_pins(stores[0], edition.note.idea_id)
+        if operation is None or not ok:
+            return ok and not docs
         pins = _governance_pins(operation)
+        if evidence is None:
+            return False
+        iq, host = stores
         authority = read_authority(outside=evidence.outside)
         keys = [(doc["run_folder"], doc["run_digest"]) for doc in docs]
         doc_index = _indexed_pin_issuers(evidence, keys) if keys else {}
