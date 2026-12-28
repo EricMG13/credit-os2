@@ -13,15 +13,18 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, BinaryIO, get_args
 
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq.evidence_resolver import EvidenceConfig
 from deploy_workflow.platform_io import flags as flag_bits
 from deploy_workflow.platform_io import regular_open
 from deploy_workflow.run_start import submissions
+from deploy_workflow.storage_core.protocols import StoreError
 
 _LOG = logging.getLogger(__name__)
 _CHUNK_SIZE = 512 * 1024
@@ -65,6 +68,25 @@ def clear_admission_cache() -> None:
     """Discard the cached stat tokens and parsed scheduler records."""
     with _ADMISSION_LOCK:
         _admission_cache.clear()
+
+
+def _publication_run_hidden(layout: Layout, folder: str) -> bool:
+    state = admitted_filter(layout)
+    if state.state_blocked or runs.name_key(folder) in state.unreadable_stems:
+        raise StoreError("Publication run admission is unavailable.")
+    return state.is_hidden(folder)
+
+
+def publication_evidence(
+    layout: Layout, catalog_dir: Path | None, outside: tuple[Path, ...]
+) -> EvidenceConfig:
+    return EvidenceConfig(
+        layout,
+        catalog_dir,
+        outside,
+        partial(_publication_run_hidden, layout),
+        lambda folder: run_owner_lookup(layout)(folder),
+    )
 
 
 def _stat_token(info: os.stat_result) -> _StatToken:

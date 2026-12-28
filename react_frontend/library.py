@@ -12,9 +12,10 @@ import sys
 import threading
 import zlib
 from collections import OrderedDict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
+from functools import cache, partial
 from itertools import batched
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
@@ -31,7 +32,7 @@ from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE, UNVERIFIED_DEAL
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import install, notes
+from deploy_workflow.iq import edition_rights, install, note_assembly, notes
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
@@ -232,6 +233,8 @@ class LibraryContext:
     accounts_dir: Path | None = None
     viewer_user_id: int | None = None
     viewer_is_admin: bool = False
+    shared_catalog_dir: Path | None = None
+    note_comparison_access: Callable[[int], note_assembly.ComparisonAccess] | None = None
 
 
 def check_principal(principal: authz_mod.Principal) -> None:
@@ -956,9 +959,11 @@ def _note_editions(
     actor: int | None,
     *,
     outside: tuple[Path, ...] = (),
+    source_check: notes.SourceCheck | None = None,
 ) -> Iterator[_PublishedEdition]:
     if not has_table(iq, "research_notes"):
         return
+    reader = notes.PublicationReader(actor, outside, source_check=source_check)
     rows = iq.execute(
         """SELECT n.idea_id, n.owner_id, n.mnpi_label, n.updated_at, v.n, v.issuers
            FROM research_notes n JOIN ideas i ON i.id = n.idea_id AND i.owner_id = n.owner_id
@@ -988,7 +993,7 @@ def _note_editions(
         if (operation := notes.publication_operation(iq, note_id)) is not None:
             note = notes._note(iq, note_id)
             if note is None or not notes.publication_listed(
-                host, note, issuers, notes.PublicationReader(actor, outside), operation
+                (iq, host), note, issuers, reader, operation
             ):
                 continue
         receipt = host.execute(
@@ -1044,10 +1049,34 @@ def _iq_editions(
     )
     with install.connect(path, mode="ro", preserve_wal=True) as iq, iq:
         iq.execute("BEGIN")
+        check = _note_source_check(ctx, iq, host, shared_root, outside)
         return [
-            *_note_editions(iq, host, ctx.viewer_user_id, outside=outside),
+            *_note_editions(iq, host, ctx.viewer_user_id, outside=outside, source_check=check),
             *_desk_editions(iq, host, ctx.viewer_user_id, folders),
         ]
+
+
+def _note_source_check(
+    ctx: LibraryContext,
+    iq: sqlite3.Connection,
+    host: sqlite3.Connection,
+    shared_root: Path,
+    outside: tuple[Path, ...],
+) -> notes.SourceCheck:
+    actor = ctx.viewer_user_id
+    comparison = (
+        cache(partial(ctx.note_comparison_access, actor))
+        if actor is not None and ctx.note_comparison_access is not None
+        else None
+    )
+    policy = note_assembly.AccessPolicy(comparison_access=comparison)
+    rights = edition_rights.RightsContext(
+        iq,
+        host,
+        admission.publication_evidence(Layout(shared_root), ctx.shared_catalog_dir, outside),
+        partial(edition_rights.attachments_authorized, iq, host, policy=policy),
+    )
+    return partial(edition_rights.listed_source_display, rights, actor)
 
 
 def _author_names(folder: Path | None) -> dict[int, str]:
