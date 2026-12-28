@@ -100,6 +100,15 @@ export function ReaderVerifyChrome({
     () => publishedBaseline !== null && analystSignature(analyst, asOf) !== publishedBaseline,
     [analyst, asOf, publishedBaseline],
   );
+  useEffect(() => {
+    const banner = document.getElementById("snapshot-modified-copy");
+    if (banner === null) return;
+    banner.hidden = !modified;
+    return () => {
+      banner.hidden = true;
+    };
+  }, [modified]);
+
   const rows = open ? [...overrideRows(model, analyst?.manualOverrides ?? {})] : [];
   const notice = status === null ? null : SAVE_NOTICE[status];
   const alert = status !== null && !SAVE_PROGRESS.has(status);

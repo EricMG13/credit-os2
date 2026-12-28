@@ -178,7 +178,10 @@ function mergeReceipts(current: readonly DeliveryReceipt[], received: readonly D
 const isAborted = (controller: AbortController) => controller.signal.aborted;
 
 type Props = {
-  edition: Pick<Note, "id" | "publicationReceipt">;
+  edition: Pick<Note, "id" | "publicationReceipt"> & {
+    snapshot_revision_id?: string | number | null;
+    snapshot_html_sha256?: string | null;
+  };
   rights: ComponentRights;
   isAuthor: boolean;
   onUnavailable: () => void;
@@ -213,6 +216,8 @@ export default function EditionDistributionPanel({
   const title = useId();
   const blocked = useId();
   const effectiveRights = exportRefusal ?? rights;
+  const snapshotRevision = String(edition.snapshot_revision_id ?? "");
+  const snapshotDigest = edition.snapshot_html_sha256;
 
   useLayoutEffect(() => {
     const active = new AbortController();
@@ -400,6 +405,19 @@ export default function EditionDistributionPanel({
       <h2 id={title} className="text-body font-medium">
         Edition distribution
       </h2>
+      {snapshotRevision.trim() !== "" && (
+        <div className="grid min-w-0 gap-1">
+          <p className="text-text-secondary">Snapshot revision {snapshotRevision}</p>
+          {snapshotDigest && (
+            <details className="min-w-0 text-text-secondary">
+              <summary className="min-h-8 cursor-pointer py-1 font-medium">Snapshot trace</summary>
+              <dl>
+                <TraceValue label="Snapshot HTML SHA-256" value={snapshotDigest} />
+              </dl>
+            </details>
+          )}
+        </div>
+      )}
       {isAuthor && (
         <div className="grid justify-items-start gap-2">
           <fieldset disabled={action !== undefined} className="grid gap-1">

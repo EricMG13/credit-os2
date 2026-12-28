@@ -210,7 +210,7 @@ def _portable(value: object) -> object:
 def _payload(
     edition: Edition, content: EditionContent, trace: Mapping[str, object], rights: ComponentRights
 ) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         "noteId": edition.note.idea_id,
         "title": edition.idea.title,
         "authorLabel": content["authorLabel"],
@@ -230,6 +230,12 @@ def _payload(
         "contentDigest": trace["content_digest"],
         "rights": rights,
     }
+    revision_id = edition.note.snapshot_revision_id
+    snapshot_sha256 = edition.note.snapshot_html_sha256
+    if revision_id is not None and snapshot_sha256 is not None:
+        payload["snapshotRevisionId"] = str(revision_id)
+        payload["snapshotHtmlSha256"] = snapshot_sha256
+    return payload
 
 
 def _cell(value: object) -> str:
@@ -315,8 +321,12 @@ def _reader_content(payload: Mapping[str, object]) -> str:
     badge = f'<p class="advisory-badge">{_UNCHECKED_PROSE}</p>' if unchecked else ""
     entries = cast(list[dict[str, object]], payload["entries"])
     comparisons = "".join(_comparison_table(entry) for entry in entries)
+    revision = payload.get("snapshotRevisionId")
+    linked_snapshot = (
+        f"\n<p>Linked Snapshot revision: {_cell(revision)}</p>" if revision is not None else ""
+    )
     return f"""<header><p>{edition_type} · {author} · <time>{date}</time></p>
-<h1>{html.escape(title)}</h1></header>
+<h1>{html.escape(title)}</h1></header>{linked_snapshot}
 <p class="recall">Offline copies cannot be recalled after withdrawal or access revocation.</p>
 {badge}<article class="prose">{html.escape(text)}</article>
 {comparisons}
