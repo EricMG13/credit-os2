@@ -140,6 +140,36 @@ def test_v2_legacy_withdrawal_precedes_first_v3_publication(
             assert service.reconcile_lineage_chronology(iq, host, root, _NOW)
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_projection_error_rolls_back_v2_backfill(
+    dbs: doc_versions.Stores, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested: bool
+) -> None:
+    iq, original = dbs
+    root = _new_draft(iq)
+    notes.publish(iq, original, root, verdict=_verdict(), actor_id=7, now=_NOW)
+    folder = tmp_path / "legacy"
+    folder.mkdir(mode=0o700)
+    stamp = _NOW.isoformat()
+    _v2_host(folder / host_private.HOST_PRIVATE_FILE, [(root, stamp)])
+
+    def fail_projection(*_args: object) -> None:
+        assert host.execute(_ORDER, (root,)).fetchall() == [(1, root, "receipt", f"legacy:{root}")]
+        assert host.execute(_MARKERS).fetchall() == []
+        raise sqlite3.OperationalError("boom")
+
+    monkeypatch.setattr(service, "_project", fail_projection)
+    with closing(host_private.open_host_private(folder)) as host, write_transaction(iq):
+        with write_transaction(host) if nested else nullcontext():
+            with pytest.raises(sqlite3.OperationalError, match="^boom$"):
+                service.reconcile_lineage_chronology(iq, host, root, _NOW)
+            assert host.in_transaction == nested
+            if nested:
+                with pytest.raises(sqlite3.OperationalError, match="no such savepoint"):
+                    host.execute("RELEASE v2_reconcile")
+        assert host.execute("SELECT * FROM note_lineage_order").fetchall() == []
+        assert host.execute(_MARKERS).fetchall() == [(f"v2_receipt:{root}", stamp)]
+
+
 @pytest.mark.parametrize("case", ["disabled", "withdrawal", "newer", "superseded"])
 def test_legacy_successor_and_interrupted_withdrawal_order(dbs, iq_path, monkeypatch, case):
     iq, host = dbs
