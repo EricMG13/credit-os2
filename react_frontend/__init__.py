@@ -51,6 +51,7 @@ from deploy_workflow.iq import forks as iq_forks
 from deploy_workflow.iq import holds as iq_holds
 from deploy_workflow.iq import (
     install,
+    monitoring_job,
     monitoring_schema,
     notes_schema,
     outbound_policy,
@@ -1421,6 +1422,19 @@ def _hosted_signal(
     local_account: account_store.Account | None,
     coverage_service: CoverageService,
 ) -> Iterator[signal_host.SignalHost | None]:
+    def monitor() -> None:
+        if accounts is None or (private := scheduler.settings.host_private_dir) is None:
+            return
+        root, iq_path = scheduler.layout.root, accounts / iq_store.FILE
+        if not iq_path.is_file() or not (private / HOST_PRIVATE_FILE).is_file():
+            return
+        with (
+            install.connect(iq_path) as iq,
+            closing(open_host_private(private, shared_root=root, read_only=True)) as db,
+        ):
+            context = monitoring_job.MonitoringContext(iq, db, root, iq_routes._now)
+            monitoring_job.on_signal_updated(context)
+
     portfolio_store = reference_portfolios.Store(
         reference_portfolio.standing_root(scheduler.layout)
     )
@@ -1434,6 +1448,7 @@ def _hosted_signal(
         run_owner_lookup=scheduler.run_account_id,
         principal_lookup=_principal_lookup(accounts, local_account),
         local_user_id=local_account.id if local_account is not None else None,
+        on_pass_hook=monitor,
     )
     with nullcontext() if host is None else closing(host):
         yield host
