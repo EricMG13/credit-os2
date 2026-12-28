@@ -11,8 +11,9 @@ from test_iq_40a_publication_authority import _create, _host
 from test_iq_40a_resolver_and_publish import _activate, _deal, _other_id, _save
 from test_iq_40b_distribution_and_lineage import _reader_account, _set_licences
 from test_iq_40d_docs_and_rights import _draft, _executed, _index, _stores
-from test_iq_40d_handover_recovery import _interrupt_edition, _open_reviews, _publish_root
+from test_iq_40d_handover_recovery import _interrupt_edition, _open_reviews, _set_switch
 from test_iq_40d_monitoring_signal import _PUBLISHED
+from test_p4_01c_notes_evidence_routes import _POLICY
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.inbox.layout import Layout
@@ -37,20 +38,17 @@ def _register_pair(wave):
     _deal(wave, wave.owner.id)
     pre = _index(wave)
     first = wave.post(_DOCS, _version(pre) | {"actor_id": -1})["doc_id"]
-    second = wave.post(_DOCS, _version(_executed(pre)))["doc_id"]
+    executed = _executed(pre, release_at="2026-12-01T14:00:00+01:00")
+    second = wave.post(_DOCS, _version(executed))["doc_id"]
     assert wave.rows("SELECT DISTINCT verified_by FROM doc_versions") == [(wave.owner.id,)]
     alias = {"alias_ref": "alternate-terms", "doc_id": first, "doc_sha256": pre.doc_sha256}
-    replacement = {
-        "preliminary_doc_id": first,
-        "executed_doc_id": second,
-        "summary": "Final terms filed.",
-    }
+    replacement = dict(preliminary_doc_id=first, executed_doc_id=second, summary="Final terms.")
     return pre, alias, replacement
 
 
 def test_mounted_document_routes_and_monitoring_controls(wave, monkeypatch):
     _activate(wave, monkeypatch)
-    _, alias, replacement = _register_pair(wave)
+    pre, alias, replacement = _register_pair(wave)
     assert wave.post(_ALIASES, alias | {"actor_id": -1})["doc_id"] == alias["doc_id"]
     assert wave.call("GET", "/iq" + _ADMIN) == {"jobs": []}
     for action, paused in (("pause", 1), ("resume", 0), ("run", 0)):
@@ -58,56 +56,74 @@ def test_mounted_document_routes_and_monitoring_controls(wave, monkeypatch):
         assert wave.post(_ADMIN, body)["jobs"][0]["paused"] == paused
     path, request = _create(wave, issuer_id="acme")
     pins_path = path + "/doc-pins"
-    pin = {
-        "doc_id": alias["doc_id"],
-        "role": "current_basis",
-        "expected_rev": request["rev"],
-        "operation_id": "pin",
+    pin = dict(doc_id=alias["doc_id"], role="current_basis", expected_rev=request["rev"])
+    pin["operation_id"] = "pin"
+    rev = wave.post(pins_path, pin)["rev"]
+    common = {"issuerId": "acme", "instrumentId": "TRANCHE-A", "title": "Terms"}
+    base = f"/report/{pre.run_folder}#evidence/sources/-/file-"
+    docs = [
+        common | dict(docId=replacement[f"{stage}_doc_id"], stage=stage, evidenceUrl=f"{base}{i}")
+        for i, stage in enumerate(("preliminary", "executed"))
+    ]
+    assert wave.call("GET", "/iq" + pins_path) == {
+        "noteId": int(path.rsplit("/", 1)[1]),
+        "availableDocuments": docs,
+        "pins": [docs[0] | {"role": "current_basis", "claimId": None}],
     }
-    pinned = wave.post(pins_path, pin)
-    shown = wave.call("GET", "/iq" + pins_path)
-    assert [row["doc_id"] for row in shown["pins"]] == [alias["doc_id"]]
-    assert len(shown["availableDocuments"]) == 2
     assert wave.call("GET", "/iq" + pins_path, token=wave.other, status=404)
     wave.post(pins_path, pin, token=wave.other, status=404)
-    edition = wave.post(path + "/publish", request | {"rev": pinned["rev"]})
+    edition = wave.post(path + "/publish", request | {"rev": rev})
     replaced = wave.post(_REPLACEMENTS, replacement | {"actor_id": -1})
     assert wave.rows("SELECT replacement_id, verified_by FROM doc_replacements") == [
         (replaced["replacement_id"], wave.owner.id)
     ]
-    shown = wave.call("GET", "/iq" + path + "/reviews")
-    [event] = shown["openItems"]
+    [event] = _assert_review_metadata(wave, path, 1)["openItems"]
     assert event["triggerKind"] == "executed_terms"
-    for edition_view in (wave.call("GET", "/iq" + path), wave.call("GET", "/iq/notes")["notes"][0]):
-        assert edition_view["openReviewCount"] == 1
-        assert edition_view["reviewStateToken"] == shown["reviewStateToken"]
-    action = {
-        "disposition": "no_change",
-        "reason": "Terms had no credit impact.",
-        "expected_event_rev": event["eventRev"],
-        "operation_id": "disposition",
-    }
+    action = dict(disposition="no_change", reason="Terms had no credit impact.")
+    action.update(expected_event_rev=event["eventRev"], operation_id="disposition")
     url = f"{path}/reviews/{event['eventId']}/disposition"
     assert wave.post(url, action)["event"]["status"] == "no_change"
     assert wave.post(url, action)["replayed"]
     assert wave.call("GET", "/iq/review-queue")["items"] == []
-    assert shown["noteId"] == edition["id"]
+    withdrawn = wave.post(path + "/withdraw", {"rev": edition["rev"]})
+    assert (withdrawn["id"], withdrawn["status"]) == (edition["id"], "withdrawn")
+    _assert_review_metadata(wave, path, 0)
 
 
-@pytest.mark.parametrize("revoked", [False, True])
-def test_document_mutations_reject_wrong_issuer_or_revoked_actor(wave, monkeypatch, revoked):
+def _assert_review_metadata(wave, path, count):
+    reviews = wave.call("GET", "/iq" + path + "/reviews")
+    for view in (wave.call("GET", "/iq" + path), wave.call("GET", "/iq/notes")["notes"][0]):
+        assert view["openReviewCount"] == count
+        assert view["reviewStateToken"] == reviews["reviewStateToken"]
+    return reviews
+
+
+@pytest.mark.parametrize("denied", ["issuer", "revoked", "preliminary_doc_id", "executed_doc_id"])
+def test_document_mutations_reject_wrong_issuer_or_revoked_actor(wave, monkeypatch, denied):
     _activate(wave, monkeypatch)
     pre, alias, replacement = _register_pair(wave)
     other = _other_id(wave)
-    if revoked:
-        _deal(wave, other)
-        document = json.loads(wave.authority.read_text())
-        document["revoked_grants"] = [{"actor_id": other, "issuer_id": "acme"}]
-        wave.authority.write_text(json.dumps(document))
-    else:
+    targets = ((_DOCS, _version(pre)), (_ALIASES, alias), (_REPLACEMENTS, replacement))
+    if denied == "issuer":
         with _host(wave) as host, host:
             grant = DealEntitlementDto("other", other, "private_read", wave.owner.id, _PUBLISHED)
             entitlements.grant_entitlement(host, grant)
+    else:
+        _deal(wave, other)
+        if denied == "revoked":
+            authority = json.loads(wave.authority.read_text())
+            authority["revoked_grants"] = [{"actor_id": other, "issuer_id": "acme"}]
+            wave.authority.write_text(json.dumps(authority))
+        else:
+            # Simulate loss of one document's source access while leaving the other live.
+            allowed = routes_notes._document_allowed
+            denied_doc = replacement[denied]
+
+            def document_allowed(stores, doc, actor):
+                return doc["doc_id"] != denied_doc and allowed(stores, doc, actor)
+
+            monkeypatch.setattr(routes_notes, "_document_allowed", document_allowed)
+            targets = targets[-1:]
     evaluate = Mock(wraps=monitoring_job.evaluate_executed_terms)
     monkeypatch.setattr(monitoring_job, "evaluate_executed_terms", evaluate)
     saved = (
@@ -117,7 +133,7 @@ def test_document_mutations_reject_wrong_issuer_or_revoked_actor(wave, monkeypat
         "SELECT * FROM monitoring_jobs",
     )
     before = [wave.rows(sql) for sql in saved]
-    for path, payload in ((_DOCS, _version(pre)), (_ALIASES, alias), (_REPLACEMENTS, replacement)):
+    for path, payload in targets:
         body = payload | {"actor_id": wave.owner.id}
         assert wave.post(path, body, token=wave.other, status=404)["error"] == "not_found"
     assert [wave.rows(sql) for sql in saved] == before
@@ -176,6 +192,23 @@ def test_publish_rejects_invalid_addressed_event_selection(wave, monkeypatch, se
     assert wave.rows("SELECT * FROM pub_operations") == []
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_legacy_publish_checks_monitoring_switch_before_refusing_events(wave, monkeypatch, enabled):
+    _activate(wave, monkeypatch)
+    path, request = _create(wave, issuer_id="acme")
+    note = int(path.rsplit("/", 1)[1])
+    with _stores(wave) as (iq, host), pytest.raises(routes_notes.Reply) as refusal:
+        _set_switch(host, enabled)
+        payload = request | {"addressed_event_ids": ["event"]}
+        stores = routes_notes.NoteStores(iq, host)
+        routes_notes.handle_note_publish_post(
+            wave.owner, note, stores=stores, payload=payload, policy=_POLICY
+        )
+    error = "monitored_publish_required" if enabled else "monitoring_writes_disabled"
+    assert refusal.value.status == (422 if enabled else 503)
+    assert refusal.value.body == {"error": error}
+
+
 @pytest.mark.parametrize("eligible", [False, True])
 @pytest.mark.parametrize("bound", [False, True])
 def test_revision_inherits_only_delivered_claims_and_pins(wave, monkeypatch, eligible, bound):
@@ -186,13 +219,8 @@ def test_revision_inherits_only_delivered_claims_and_pins(wave, monkeypatch, eli
     omitted = claims.Derived("median", "median", (), "id:acme", "leverage", ("FY26",), "x", "4.2")
     _save(wave, path, (accepted, omitted) if eligible else (accepted,))
     claim_id = ("median" if eligible else "judgement") if bound else None
-    pin = {
-        "doc_id": alias["doc_id"],
-        "claim_id": claim_id,
-        "role": "current_basis",
-        "expected_rev": publish["rev"],
-        "operation_id": "pin",
-    }
+    pin = dict(doc_id=alias["doc_id"], claim_id=claim_id, role="current_basis", operation_id="pin")
+    pin["expected_rev"] = publish["rev"]
     rev = wave.post(path + "/doc-pins", pin)["rev"]
     prior = wave.post(path + "/publish", publish | {"rev": rev, "eligible_rows_only": eligible})
     successor_path, _ = _create(wave, supersedes_id=prior["id"], issuer_id="acme")
@@ -209,14 +237,10 @@ def test_revision_inherits_only_delivered_claims_and_pins(wave, monkeypatch, eli
 @pytest.mark.parametrize("inaccessible", [False, True])
 def test_clean_replacement_skips_all_inheritance(wave, monkeypatch, status, inaccessible):
     _activate(wave, monkeypatch)
-    case = (
-        wave,
-        routes_notes.admission.publication_evidence(
-            Layout(wave.root), None, (wave.accounts, wave.root, wave.host)
-        ),
-    )
+    outside = (wave.accounts, wave.root, wave.host)
+    evidence = routes_notes.admission.publication_evidence(Layout(wave.root), None, outside)
     _deal(wave, wave.owner.id)
-    path, publish, pin = _draft(case)
+    path, publish, pin = _draft((wave, evidence))
     note = pin.note_id
     _save(wave, path, (claims.Accepted("judgement", "Credit view.", wave.owner.id),))
     with _stores(wave) as (iq, _), iq:
@@ -225,9 +249,7 @@ def test_clean_replacement_skips_all_inheritance(wave, monkeypatch, status, inac
                  SELECT idea_id,id,?,'public','unchecked','Acme refinancing outlook.',?
                  FROM thesis_versions WHERE idea_id=?"""
         iq.execute(sql, (wave.owner.id, _PUBLISHED, note))
-    pin_request = {key: value for key, value in asdict(pin).items() if key != "now"}
-    rev = wave.post(path + "/doc-pins", pin_request)["rev"]
-    publish["rev"] = rev
+    publish["rev"] = wave.post(path + "/doc-pins", _version(pin))["rev"]
     if status == "withdrawn":
         edition = wave.post(path + "/publish", publish)
         wave.post(path + "/withdraw", {"rev": edition["rev"]})
@@ -242,8 +264,8 @@ def test_clean_replacement_skips_all_inheritance(wave, monkeypatch, status, inac
         _set_licences(wave, '{"run:P40A": {"revoked": true}}')
         app = wave.server.RequestHandlerClass._routes
         with _stores(wave) as (iq, host):
-            stores = routes_notes._note_stores(iq, host, app, wave.owner.id)
-            stores = stores._replace(outside=(wave.accounts, wave.root, wave.host))
+            actor = wave.owner.id
+            stores = routes_notes._note_stores(iq, host, app, actor)._replace(outside=outside)
             stores = routes_notes._with_publication(stores, app, app.iq, wave.owner.id, ro=False)
             reader = routes_notes._reader(stores, wave.owner)
             ordinary = routes_notes.viewer_can_read_edition(
@@ -268,67 +290,64 @@ def test_clean_replacement_skips_all_inheritance(wave, monkeypatch, status, inac
 def test_withdrawal_iq_commit_precedes_host_receipt_and_retry_is_ordered(wave, monkeypatch):
     _activate(wave, monkeypatch)
     path, publish = _create(wave, issuer_id="acme")
-    edition = wave.post(path + "/publish", publish)
-    note = edition["id"]
-    write_order = publication_service.record_withdrawal_order
+    note = int(path.rsplit("/", 1)[1])
+    with _stores(wave) as connections:
+        stores = routes_notes.NoteStores(*connections)
+        _, edition = routes_notes.handle_note_publish_post(
+            wave.owner, note, stores=stores, payload=publish, policy=_POLICY
+        )
     with install.connect(wave.accounts / FILE, "rw") as peer, _host(wave) as host:
         host.execute("PRAGMA busy_timeout = 0")
 
         def interrupt(_host_db, root, note_id, _stamp):
             assert (root, note_id) == (note, note)
-            peer.execute("BEGIN IMMEDIATE")
-            try:
-                assert (
-                    peer.execute(
-                        "SELECT status FROM research_notes WHERE idea_id=?", (note,)
-                    ).fetchone()[0]
-                    == "withdrawn"
-                )
+            with peer:
+                peer.execute("BEGIN IMMEDIATE")
+                sql = "SELECT status FROM research_notes WHERE idea_id=?"
+                assert peer.execute(sql, (note,)).fetchone()[0] == "withdrawn"
+                sql = "SELECT reason FROM pub_withdrawals WHERE note_id=?"
+                assert peer.execute(sql, (note,)).fetchone()[0] == "Retired."
                 with pytest.raises(sqlite3.OperationalError, match="locked"):
                     host.execute("BEGIN IMMEDIATE")
-            finally:
-                peer.execute("ROLLBACK")
             raise OSError("interrupted before host commit")
 
         body = {"rev": edition["rev"], "reason": "Retired."}
         with monkeypatch.context() as patch:
+            patch.setattr(routes_notes, "_with_publication", lambda stores, *_, **__: stores)
             patch.setattr(publication_service, "record_withdrawal_order", interrupt)
             assert wave.post(path + "/withdraw", body, status=503)["error"] == "notes_unavailable"
-        assert publication_service.record_withdrawal_order is write_order
         rows = host.execute("SELECT kind FROM note_lineage_order ORDER BY seq")
         assert list(map(tuple, rows)) == [("receipt",)]
-        successor = _publish_root(wave, parent=note)
-        assert wave.post(path + "/withdraw", body)["status"] == "withdrawn"
+        successor_path, request = _create(wave, issuer_id="acme", supersedes_id=note)
+        successor = wave.post(successor_path + "/publish", request)["id"]
+        assert wave.post(path + "/withdraw", body)["rev"] == edition["rev"] + 1
         rows = host.execute("SELECT kind,note_id FROM note_lineage_order ORDER BY seq")
-        assert list(map(tuple, rows)) == [
-            ("receipt", note),
-            ("withdrawal", note),
-            ("receipt", successor),
-        ]
+        expected = [("receipt", note), ("withdrawal", note), ("receipt", successor)]
+        assert list(map(tuple, rows)) == expected
 
 
-def test_ex_40d_04_both_read_routes_project_interrupted_receipt(wave, monkeypatch):
-    _activate(wave, monkeypatch)
-    first = _publish_root(wave)
+@pytest.mark.parametrize("unresolved", [False, True])
+def test_ex_40d_04_both_read_routes_project_interrupted_receipt(wave, monkeypatch, unresolved):
+    _activate(wave, monkeypatch, include_other=False)
+    path, request = _create(wave, issuer_id="acme")
+    first = wave.post(path + "/publish", request)["id"]
     revised, carried = _open_reviews(wave, first)
     second_path, request = _create(wave, supersedes_id=first, issuer_id="acme")
     second = int(second_path.split("/")[-1])
     request["addressed_event_ids"] = [revised]
-    update_status = publication_service._set_operation_status
-
-    def interrupt_after_receipt(iq, key, status, stamp):
-        operation = iq.execute(
-            "SELECT note_id FROM pub_operations WHERE operation_id = ?", (key,)
-        ).fetchone()
-        if operation and operation[0] == second:
-            raise OSError("interrupted before edition two finalization")
-        update_status(iq, key, status, stamp)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(publication_service, "_set_operation_status", interrupt_after_receipt)
-        assert wave.post(second_path + "/publish", request, status=503)["error"] == (
-            "notes_unavailable"
-        )
+    _interrupt_edition(wave, monkeypatch, second_path, request, False)
+    if unresolved:
+        with _stores(wave) as (iq, _), iq:
+            sql = "UPDATE review_event_history SET detail_json='{}' WHERE event_id=?"
+            iq.execute(sql, (carried,))
+        assert wave.call("GET", "/iq/review-queue")["items"] == []
+        assert wave.call("GET", "/iq/review-queue", token=wave.other)["items"] == []
+        assert wave.call("GET", "/iq" + second_path + "/reviews", token=wave.other, status=404)
+        response = wave.call("GET", "/iq" + second_path + "/reviews", status=409)
+        assert response["error"] == "lineage_reconciliation_required"
+        [second_view, _] = wave.call("GET", "/iq/notes")["notes"]
+        assert second_view["id"] == second and "reviewStateToken" not in second_view
+        return
     with _host(wave) as host:
         receipt = host.execute("SELECT kind FROM note_lineage_order WHERE note_id=?", (second,))
         assert list(map(tuple, receipt)) == [("receipt",)]
@@ -354,11 +373,8 @@ def test_ex_40d_04_both_read_routes_project_interrupted_receipt(wave, monkeypatc
     assert queue["items"][0]["eventId"] == carried
     assert queue["items"][0]["currentNoteId"] == second
     [closed] = response["historyItems"]
-    assert (closed["eventId"], closed["status"], closed["dispositionNoteId"]) == (
-        revised,
-        "revised",
-        second,
-    )
+    fields = ("eventId", "status", "dispositionNoteId")
+    assert tuple(closed[key] for key in fields) == (revised, "revised", second)
     assert [(entry["noteId"], entry["toStatus"]) for entry in closed["history"]] == [
         (first, "open"),
         (second, "revised"),
@@ -373,9 +389,7 @@ def test_ex_40d_04_both_read_routes_project_interrupted_receipt(wave, monkeypatc
     ]
     assert wave.post(second_path + "/publish", request)["replayed"]
     assert wave.post(third_path + "/publish", third_request)["replayed"]
-    for replay in (
-        request | {"operation_id": "fresh-old-edition"},
-        request | {"addressed_event_ids": [carried]},
-    ):
-        wave.post(second_path + "/publish", replay, status=409)
+    publish = second_path + "/publish"
+    wave.post(publish, request | {"operation_id": "fresh-old-edition"}, status=409)
+    wave.post(publish, request | {"addressed_event_ids": [carried]}, status=409)
     assert set(wave.rows(_FIELDS)) == {(revised, "revised", second, 2), (carried, "open", third, 3)}

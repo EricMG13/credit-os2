@@ -292,10 +292,14 @@ def _edition_governance(
     note = edition.note
     actor = cast(int, reader.actor_id)
     result["canCreateReplacement"] = bool(_replacement_allowed(stores, edition, actor))
-    if stores.publication and note.status in ("published", "superseded"):
-        ctx, viewer = _queue_context(stores), review_queue.Viewer(actor, reader.admin)
-        if review_queue._can_read(ctx, viewer, note.idea_id):
-            reviews = _review_result(ctx, viewer, note.idea_id)
+    if stores.publication and note.status in ("published", "superseded", "withdrawn"):
+        ctx, reviewer = _queue_context(stores), review_queue.Viewer(actor, reader.admin)
+        try:
+            reviews = _review_result(ctx, reviewer, note.idea_id)
+        except publication_service.Refused as error:
+            if error.status not in (404, 409):
+                raise
+        else:
             result["openReviewCount"] = reviews["openCount"]
             if token := reviews.get("reviewStateToken"):
                 result["reviewStateToken"] = token
@@ -629,19 +633,19 @@ def _copy_basis(stores: NoteStores, prior: _Edition, note: int, version: int, st
     saved = theme_claims.read(iq, prior.version.id)
     if operation and operation["eligible_rows_only"]:
         encode = publication_authority.canonical_json
-        retained = {encode(claim) for claim in _projection(operation)["claims"]}
-        saved = tuple(row for row in saved if encode(claims._claim_body_v2(row.claim)) in retained)
+        bodies = {encode(claim) for claim in _projection(operation)["claims"]}
+        saved = tuple(row for row in saved if encode(claims._claim_body_v2(row.claim)) in bodies)
     if saved:
         theme_claims.save(iq, version, saved)
     if not workbench_schema.has_table(iq, "monitoring_publish_ops"):
         return
     sql = "SELECT doc_pins_json FROM monitoring_publish_ops WHERE note_id = ?"
     (raw,) = next(iq.execute(sql, (prior.note.idea_id,)), ("[]",))
-    retained = {None, *(item.claim.id for item in saved)}
+    claim_ids: set[str | None] = {None, *(item.claim.id for item in saved)}
     sql = "INSERT INTO note_doc_pins VALUES (?, ?, ?, ?, ?, ?, ?)"
     for pin in monitoring_lineage.parse_frozen_doc_pins(raw) or ():
         doc = doc_versions._document(iq, pin.doc_id)
-        if pin.claim_id in retained and _document_allowed(stores, doc, prior.note.owner_id):
+        if pin.claim_id in claim_ids and _document_allowed(stores, doc, prior.note.owner_id):
             iq.execute(sql, (note, *pin, stamp))
 
 
@@ -845,6 +849,9 @@ def _legacy_publish(
             expected = edition.idea.rev - 1 if status == "published" else edition.idea.rev
             if _id(payload.get("rev")) != expected or status in ("superseded", "withdrawn"):
                 raise refuse(409, "revision_conflict")
+            addressed = bool(payload.get("addressed_event_ids"))
+            if addressed and not monitoring_lineage.monitoring_writes_enabled(stores.host):
+                raise refuse(503, "monitoring_writes_disabled")
             verdict = _verdict(stores, edition, policy)
             if isinstance(verdict, claims.Refused):
                 raise notes.PublishRefused(verdict.reasons)
@@ -855,8 +862,7 @@ def _legacy_publish(
             root = monitoring_lineage.lineage_root(stores.iq, note_id)
             if not publication_service.repair_withdrawal_order(stores.iq, stores.host, root):
                 raise refuse(409, "lineage_reconciliation_required")
-            pins = publication_service.publication_pins(stores.iq, stores.host, note_id)
-            if payload.get("addressed_event_ids") or pins:
+            if addressed or publication_service.publication_pins(stores.iq, stores.host, note_id):
                 raise refuse(422, "monitored_publish_required")
             if notes._has_withdrawal_order(stores.host, note_id):
                 raise refuse(409, "revision_conflict")
@@ -1106,16 +1112,15 @@ def _record_withdrawal(
     value = payload.get("successor_note_id")
     successor = _id(value) if value is not None else None
     stamp = utc_text(iq_routes._now())
-    if stores.publication is None:
+    if stores.publication is None and not workbench_schema.has_table(stores.iq, "pub_withdrawals"):
         with write_transaction(stores.iq):
-            notes._set_status(stores.iq, load().note.idea_id, "withdrawn", stamp)
+            note = load().note
+            if note.status != "withdrawn":
+                notes._set_status(stores.iq, note.idea_id, "withdrawn", stamp)
         return
     request = edition_distribution.Withdrawal(actor.id, reason.strip(), successor, stamp)
     viewer = partial(_view_withdrawal_successor, stores, reader=reader)
-    context = edition_distribution.Distribution(
-        _rights_context(stores), stores.publication, actor.id, viewer
-    )
-    edition_distribution.withdraw_edition(context, request, load)
+    edition_distribution.withdraw_edition((stores.iq, stores.host), request, load, viewer)
 
 
 def _view_withdrawal_successor(
@@ -1692,19 +1697,29 @@ def _review_result(
     with read_transaction(iq), read_transaction(host):
         if note is not None and not review_queue._can_read(ctx, viewer, note):
             raise publication_service.Refused(404, "not_found")
-        target = monitoring_lineage.lineage_root(iq, note) if note else None
-        sql = """SELECT DISTINCT lineage_root_id FROM review_events
-                 WHERE lineage_root_id = ? OR (? IS NULL AND status = 'open')"""
+        target = monitoring_lineage.lineage_root(iq, note) if note is not None else None
+        sql = """SELECT lineage_root_id, count(*) FROM review_events
+                 WHERE lineage_root_id = ? OR (? IS NULL AND status = 'open') GROUP BY 1"""
+        roots = iq.execute(sql, (target, target)).fetchall()
         overlay: dict[str, Any] = {}
-        try:
-            for (root,) in iq.execute(sql, (target, target)):
+        for root, _ in roots:
+            if note is None:
+                tip = monitoring_lineage.effective_delivered_edition(iq, host, root)
+                if tip is None or not review_queue._can_read(ctx, viewer, tip.note_id):
+                    continue
+            try:
                 overlay.update(publication_service.project_lineage_chronology(iq, host, root))
-        except (KeyError, TypeError, ValueError) as error:
-            raise publication_service.Refused(409, "lineage_reconciliation_required") from error
+            except (KeyError, TypeError, ValueError) as error:
+                if note is not None:
+                    code = "lineage_reconciliation_required"
+                    raise publication_service.Refused(409, code) from error
+                _LOG.warning("Skipping unresolved review lineage (%s).", type(error).__name__)
         if note is not None:
             return review_queue.list_note_reviews(ctx, note, viewer, projected_overlay=overlay)
-        queue = review_queue.list_review_queue
-        return queue(ctx, viewer, limit=len(overlay), projected_overlay=overlay)
+        count = sum(row[1] for row in roots)
+        queue = review_queue.list_review_queue(ctx, viewer, limit=count, projected_overlay=overlay)
+        items = [item for item in queue["items"] if item["eventId"] in overlay]
+        return queue | dict(items=items, openCount=len(items), total=len(items))
 
 
 def _document_allowed(stores: NoteStores, document: sqlite3.Row, actor: int) -> bool:
@@ -1719,14 +1734,19 @@ def _doc_pin_list(stores: NoteStores, actor: Account, note: int) -> dict[str, ob
         raise refuse(404, "not_found")
     scope = set(map(issuer_grant_key, edition.version.issuers))
     sql = "SELECT * FROM doc_versions ORDER BY issuer_id, instrument_id, release_at, doc_id"
-    scoped = (doc for doc in stores.iq.execute(sql) if doc["issuer_id"] in scope)
-    docs = [doc for doc in scoped if _document_allowed(stores, doc, actor.id)]
     keys = ("doc_id", "issuer_id", "instrument_id", "stage", "title", "evidence_url")
-    ids = {doc["doc_id"] for doc in docs}
-    sql = "SELECT doc_id,issuer_id,instrument_id,role,claim_id FROM note_doc_pins WHERE note_id=?"
-    pins = [dict(row) for row in stores.iq.execute(sql, (note,)) if row["doc_id"] in ids]
-    available = [{key: doc[key] for key in keys} for doc in docs]
-    return {"noteId": note, "pins": pins, "availableDocuments": available}
+    wire = ("docId", "issuerId", "instrumentId", "stage", "title", "evidenceUrl")
+    docs = {
+        doc["doc_id"]: {name: doc[key] for name, key in zip(wire, keys, strict=True)}
+        for doc in stores.iq.execute(sql)
+        if doc["issuer_id"] in scope and _document_allowed(stores, doc, actor.id)
+    }
+    sql = "SELECT doc_id, role, claim_id FROM note_doc_pins WHERE note_id=?"
+    pins = []
+    for doc_id, role, claim_id in stores.iq.execute(sql, (note,)):
+        if doc_id in docs:
+            pins.append(docs[doc_id] | {"role": role, "claimId": claim_id})
+    return {"noteId": note, "pins": pins, "availableDocuments": list(docs.values())}
 
 
 def _register_document(
