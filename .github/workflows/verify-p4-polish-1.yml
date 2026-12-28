@@ -1,0 +1,523 @@
+name: P4-POLISH-1 verification
+on:
+  push:
+    branches: ['verify/p4-polish-1-8ac090c85']
+permissions:
+  contents: read
+jobs:
+  polish-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Check out exact P4-POLISH-1 product tree without verification workflow
+        id: tree
+        run: |
+          set -euo pipefail
+          git checkout --detach HEAD^
+          git log -2 --format='%H %T'
+          test "$(git rev-parse 'HEAD^{tree}')" = 79d57c67c0dc4ea5b2910f62549d09dfc9f1efe3
+          test "$(git rev-parse 'HEAD^^{tree}')" = 636f5d6f4c4e6965fea30d9385658aa987ac5173
+          git diff --check HEAD^ HEAD
+          changed_files="$(git diff --name-only HEAD^ HEAD | sort)"
+          expected_files="$(printf '%s\n' \
+            'web/src/pages/connected/forecast/DatedLiquidityCard.tsx' \
+            'web/src/pages/connected/forecast/ScenarioCheckpointTransfer.test.tsx')"
+          test "$changed_files" = "$expected_files"
+          total_lines="$(git diff --numstat HEAD^ HEAD | awk '{s+=$1+$2} END {print s+0}')"
+          echo "Changed lines: $total_lines"
+          test "$total_lines" -le 80
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: ${{ !cancelled() && steps.tree.outcome == 'success' }}
+        with:
+          node-version: 24
+      - name: Install locked frontend dependencies
+        id: web
+        if: ${{ !cancelled() && steps.tree.outcome == 'success' }}
+        run: timeout 300 npm --prefix web ci
+      - name: ScenarioCheckpointTransfer component tests
+        id: vitest
+        if: ${{ !cancelled() && steps.web.outcome == 'success' }}
+        working-directory: web
+        run: timeout 300 npx --no-install vitest run src/pages/connected/forecast/ScenarioCheckpointTransfer.test.tsx
+      - name: TypeScript typecheck
+        id: typecheck
+        if: ${{ !cancelled() && steps.web.outcome == 'success' }}
+        run: timeout 300 npm --prefix web run typecheck
+      - name: Changed UI files ESLint and Prettier
+        id: lint
+        if: ${{ !cancelled() && steps.web.outcome == 'success' }}
+        working-directory: web
+        run: |
+          files=(src/pages/connected/forecast/DatedLiquidityCard.tsx src/pages/connected/forecast/ScenarioCheckpointTransfer.test.tsx)
+          timeout 300 npx --no-install eslint --max-warnings=0 "${files[@]}"
+          timeout 300 npx --no-install prettier --check "${files[@]}"
+      - name: Unused exports and files (knip)
+        id: knip
+        if: ${{ !cancelled() && steps.web.outcome == 'success' }}
+        run: timeout 300 npm --prefix web run unused
+      - name: Install Playwright Chromium for rendered DOM verification
+        id: pw
+        if: ${{ !cancelled() && steps.web.outcome == 'success' }}
+        working-directory: web
+        run: timeout 300 ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Rendered DOM height/clipping check and screenshots
+        id: render
+        if: ${{ !cancelled() && steps.pw.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p polish-artifacts web/polish-verify-ephemeral
+          cat <<'EOF' > web/polish-verify-ephemeral/index.html
+          <!doctype html>
+          <html lang="en" data-theme="light">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <title>P4-POLISH-1 DatedLiquidityCard Verification</title>
+            </head>
+            <body>
+              <div id="root"></div>
+              <script type="module" src="/polish-verify-ephemeral/main.tsx"></script>
+            </body>
+          </html>
+          EOF
+          cat <<'EOF' > web/polish-verify-ephemeral/main.tsx
+          import { StrictMode, useMemo, useState } from "react";
+          import { createRoot } from "react-dom/client";
+          import "@/index.css";
+          import { MotionRoot } from "@/motion/MotionRoot";
+          import {
+            DatedLiquidityCard,
+            ScenarioCheckpointPanel,
+          } from "@/pages/connected/forecast/DatedLiquidityCard";
+          import { Bento } from "@/pages/connected/report/overview/Tile";
+          import {
+            evaluateDatedLiquidity,
+            type DatedCapex,
+            type DatedLiquidityInput,
+          } from "@/snapshot/engines/datedRunway";
+
+          const BASE_INPUT: DatedLiquidityInput = {
+            currency: "USD",
+            unit: "millions",
+            openingCash: "120",
+            revolverAvailable: "50",
+            revolverRate: "0.06",
+            minimumCash: "30",
+            quarterlyFcf: [
+              { date: "2027-03-31", amount: "15" },
+              { date: "2027-06-30", amount: "10" },
+              { date: "2027-09-30", amount: "5" },
+            ],
+            maturities: [{ date: "2027-09-15", amount: "150", label: "Maturity" }],
+            datedCapex: [],
+            undatedReceipts: [],
+          };
+
+          const INITIAL_CAPEX: DatedCapex[] = [
+            { date: "2027-06-30", amount: "10", unit: "USD millions" },
+            { date: "2027-09-01", amount: "10", unit: "USD millions" },
+          ];
+
+          function Harness() {
+            const [datedCapex, setDatedCapex] = useState<DatedCapex[]>(INITIAL_CAPEX);
+            const liquidity = useMemo(
+              () => ({
+                baseline: evaluateDatedLiquidity(BASE_INPUT),
+                scenario: evaluateDatedLiquidity({
+                  ...BASE_INPUT,
+                  datedCapex: [...BASE_INPUT.datedCapex, ...datedCapex],
+                }),
+              }),
+              [datedCapex],
+            );
+            const checkpoint = useMemo(
+              () => ({
+                id: "a".repeat(32),
+                revision: 1,
+                title: "Northbridge scenario checkpoint",
+                issuerId: "northbridge-internal-id",
+                issuerName: "Northbridge Credit",
+                baseline: { runFolder: "synthetic-ae7", edition: 1, runDigest: "1".repeat(64) },
+                assumptions: { dated_capex: datedCapex },
+                datedLiquidity: liquidity.scenario,
+              }),
+              [datedCapex, liquidity.scenario],
+            );
+            const sandbox = {
+              mode: "sandbox",
+              liquidity,
+              schedule: BASE_INPUT,
+              datedCapex,
+              savedCheckpoint: checkpoint,
+              transfer: { status: "idle" },
+              error: "",
+              unitError: "",
+              busy: false,
+              reportBaselineStale: false,
+              canUndo: true,
+              canSaveCheckpoint: true,
+              canTransfer: true,
+              canRetryTransfer: false,
+              putCapex(next: DatedCapex, idx?: number) {
+                setDatedCapex((prev) =>
+                  idx === undefined
+                    ? [...prev, next]
+                    : prev.map((item, pos) => (pos === idx ? next : item)),
+                );
+              },
+              removeCapex(idx: number) {
+                setDatedCapex((prev) => prev.filter((_, pos) => pos !== idx));
+              },
+              finishDriverEdit() {},
+              undo() {},
+              async save() {},
+              async send() {},
+              async checkTransfer() {},
+              declineRebase() {},
+            };
+            return (
+              <main className="mx-auto w-full max-w-[96rem] p-6">
+                <Bento>
+                  <DatedLiquidityCard sandbox={sandbox as never} />
+                  <ScenarioCheckpointPanel sandbox={sandbox as never} />
+                </Bento>
+              </main>
+            );
+          }
+
+          const container = document.getElementById("root");
+          if (!container) throw new Error("Missing #root");
+          createRoot(container).render(
+            <StrictMode>
+              <MotionRoot>
+                <Harness />
+              </MotionRoot>
+            </StrictMode>,
+          );
+          EOF
+          cat <<'EOF' > web/polish-verify-ephemeral/run.mjs
+          import { mkdir, rm, writeFile } from "node:fs/promises";
+          import path from "node:path";
+          import { createServer } from "vite";
+          import react from "@vitejs/plugin-react";
+          import tailwindcss from "@tailwindcss/vite";
+          import { chromium } from "playwright";
+
+          const webDir = path.resolve("web");
+          const outDir = path.resolve("polish-artifacts");
+          await mkdir(outDir, { recursive: true });
+
+          const server = await createServer({
+            root: webDir,
+            configFile: false,
+            resolve: { alias: { "@": path.join(webDir, "src") } },
+            plugins: [react(), tailwindcss()],
+            server: { host: "127.0.0.1", port: 0, strictPort: false },
+            logLevel: "error",
+          });
+
+          const report = {
+            scope: "isolated Vite mount of real DatedLiquidityCard + ScenarioCheckpointPanel with project CSS and Geist fonts (no backend server)",
+            candidate: "8ac090c8541d7fd583a25c71fd60ea2f5619d056",
+            tree: "79d57c67c0dc4ea5b2910f62549d09dfc9f1efe3",
+            viewports: [],
+            editState: null,
+            fontsLoaded: [],
+            consoleErrors: [],
+            pageErrors: [],
+            httpErrors: [],
+            blockedExternalRequests: [],
+            failures: [],
+          };
+
+          let browser;
+          try {
+            await server.listen();
+            const address = server.httpServer.address();
+            const baseUrl = `http://127.0.0.1:${address.port}`;
+            const targetUrl = `${baseUrl}/polish-verify-ephemeral/index.html`;
+
+            browser = await chromium.launch({ headless: true });
+            const matrix = [
+              { theme: "light", width: 1440, height: 900, saveCrops: true },
+              { theme: "dark", width: 1440, height: 900, saveCrops: true },
+              { theme: "dim", width: 1440, height: 900, saveCrops: false },
+              { theme: "light", width: 1024, height: 900, saveCrops: false },
+            ];
+
+            async function measureState(page) {
+              return page.evaluate(() => {
+                const metricsOf = (el) => {
+                  const r = el.getBoundingClientRect();
+                  const cs = getComputedStyle(el);
+                  const before = getComputedStyle(el, "::before");
+                  return {
+                    tag: el.tagName,
+                    type: el.getAttribute("type"),
+                    text: (el.textContent || "").trim().slice(0, 120),
+                    rect: {
+                      x: Number(r.x.toFixed(2)),
+                      y: Number(r.y.toFixed(2)),
+                      width: Number(r.width.toFixed(2)),
+                      height: Number(r.height.toFixed(2)),
+                      top: Number(r.top.toFixed(2)),
+                      bottom: Number(r.bottom.toFixed(2)),
+                    },
+                    clientWidth: el.clientWidth,
+                    clientHeight: el.clientHeight,
+                    scrollWidth: el.scrollWidth,
+                    scrollHeight: el.scrollHeight,
+                    computedHeight: cs.height,
+                    lineHeight: cs.lineHeight,
+                    fontSize: cs.fontSize,
+                    fontFamily: cs.fontFamily,
+                    fontWeight: cs.fontWeight,
+                    fontVariantNumeric: cs.fontVariantNumeric,
+                    color: cs.color,
+                    backgroundColor: cs.backgroundColor,
+                    padding: `${cs.paddingTop} ${cs.paddingRight} ${cs.paddingBottom} ${cs.paddingLeft}`,
+                    borderWidth: `${cs.borderTopWidth} ${cs.borderRightWidth} ${cs.borderBottomWidth} ${cs.borderLeftWidth}`,
+                    borderColor: cs.borderTopColor,
+                    borderRadius: cs.borderRadius,
+                    beforeBorderWidth: before.borderTopWidth,
+                    beforeBorderColor: before.borderTopColor,
+                    beforeBorderStyle: before.borderTopStyle,
+                    overflow: `${cs.overflowX}/${cs.overflowY}`,
+                    boxSizing: cs.boxSizing,
+                  };
+                };
+
+                const findByLabel = (text) => {
+                  for (const label of document.querySelectorAll("label")) {
+                    if (label.textContent?.trim().startsWith(text)) {
+                      return label.querySelector("input, select");
+                    }
+                  }
+                  return null;
+                };
+
+                const controls = {
+                  capexDate: findByLabel("Capex date") ? metricsOf(findByLabel("Capex date")) : null,
+                  capexAmount: findByLabel("Capex amount") ? metricsOf(findByLabel("Capex amount")) : null,
+                  capexUnit: findByLabel("Capex unit") ? metricsOf(findByLabel("Capex unit")) : null,
+                };
+
+                const paragraphs = [...document.querySelectorAll("p")];
+                const datedTrough = paragraphs.find((p) => p.textContent?.includes("Dated trough ·"));
+                const firstShortfall = paragraphs.find((p) => p.textContent?.includes("First shortfall ·"));
+                const revisionStatus = paragraphs.find((p) => p.textContent?.includes("Northbridge scenario checkpoint"));
+                const tableDates = [...document.querySelectorAll("table tbody th[scope='row']")].map(metricsOf);
+                const capexRows = [...document.querySelectorAll("form ul li")].map((li) => ({
+                  li: metricsOf(li),
+                  span: li.querySelector("span") ? metricsOf(li.querySelector("span")) : null,
+                  buttons: [...li.querySelectorAll("button")].map(metricsOf),
+                }));
+
+                const bodyOverflow =
+                  Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) >
+                  window.innerWidth;
+
+                const main = document.querySelector("main");
+                const mainRect = main ? main.getBoundingClientRect() : null;
+                const clipped = [];
+                for (const key of ["capexDate", "capexAmount", "capexUnit"]) {
+                  const m = controls[key];
+                  if (m && (m.scrollHeight > m.clientHeight + 1 || m.scrollWidth > m.clientWidth + 1)) {
+                    clipped.push({ element: key, scrollHeight: m.scrollHeight, clientHeight: m.clientHeight, scrollWidth: m.scrollWidth, clientWidth: m.clientWidth });
+                  }
+                }
+                const submitBtn = document.querySelector("form button[type='submit']");
+                return {
+                  controls,
+                  submitButton: submitBtn ? metricsOf(submitBtn) : null,
+                  datedTrough: datedTrough ? metricsOf(datedTrough) : null,
+                  firstShortfall: firstShortfall ? metricsOf(firstShortfall) : null,
+                  revisionStatus: revisionStatus ? metricsOf(revisionStatus) : null,
+                  tableDates,
+                  capexRows,
+                  bodyOverflow,
+                  clipped,
+                  mainWidth: mainRect ? Number(mainRect.width.toFixed(2)) : null,
+                };
+              });
+            }
+
+            function validateMetrics(label, m) {
+              const { capexDate, capexAmount, capexUnit } = m.controls;
+              if (!capexDate || !capexAmount || !capexUnit) {
+                report.failures.push(`${label}: missing one or more Capex controls`);
+                return;
+              }
+              const heights = [capexDate.rect.height, capexAmount.rect.height, capexUnit.rect.height];
+              const tops = [capexDate.rect.top, capexAmount.rect.top, capexUnit.rect.top];
+              const computedHeights = [capexDate.computedHeight, capexAmount.computedHeight, capexUnit.computedHeight];
+              if (Math.max(...heights) - Math.min(...heights) > 0.5) {
+                report.failures.push(`${label}: Capex control rect heights differ: ${JSON.stringify(heights)}`);
+              }
+              if (new Set(computedHeights).size !== 1) {
+                report.failures.push(`${label}: Capex control computed heights differ: ${JSON.stringify(computedHeights)}`);
+              }
+              if (Math.max(...tops) - Math.min(...tops) > 0.5) {
+                report.failures.push(`${label}: Capex control tops misaligned: ${JSON.stringify(tops)}`);
+              }
+              if (m.clipped.length > 0) {
+                report.failures.push(`${label}: Capex control clipping detected: ${JSON.stringify(m.clipped)}`);
+              }
+              if (m.bodyOverflow) {
+                report.failures.push(`${label}: horizontal document overflow`);
+              }
+              if (!m.datedTrough?.fontVariantNumeric.includes("tabular-nums")) {
+                report.failures.push(`${label}: Dated trough missing tabular-nums (${m.datedTrough?.fontVariantNumeric})`);
+              }
+              if (!m.firstShortfall?.fontVariantNumeric.includes("tabular-nums")) {
+                report.failures.push(`${label}: First shortfall missing tabular-nums (${m.firstShortfall?.fontVariantNumeric})`);
+              }
+              if (m.revisionStatus?.text !== "Northbridge scenario checkpoint · Revision 1") {
+                report.failures.push(`${label}: Unexpected revision status text: ${JSON.stringify(m.revisionStatus?.text)}`);
+              }
+              if (m.capexRows.length !== 2) {
+                report.failures.push(`${label}: Expected 2 capex rows, got ${m.capexRows.length}`);
+              }
+              for (const row of m.capexRows) {
+                if (row.buttons.length !== 2) {
+                  report.failures.push(`${label}: Expected 2 buttons per capex row`);
+                }
+                for (const btn of row.buttons) {
+                  const transparent =
+                    btn.beforeBorderColor === "rgba(0, 0, 0, 0)" ||
+                    btn.beforeBorderColor === "transparent";
+                  if (btn.beforeBorderWidth !== "1px" || transparent) {
+                    report.failures.push(`${label}: Button ${btn.text} missing secondary ::before border (${btn.beforeBorderWidth} ${btn.beforeBorderColor})`);
+                  }
+                }
+              }
+            }
+
+            for (const { theme, width, height, saveCrops } of matrix) {
+              const context = await browser.newContext({
+                viewport: { width, height },
+                deviceScaleFactor: 2,
+              });
+              await context.route("**/*", (route) => {
+                const reqUrl = route.request().url();
+                if (reqUrl.startsWith(baseUrl) || reqUrl.startsWith("data:")) {
+                  return route.continue();
+                }
+                report.blockedExternalRequests.push(reqUrl);
+                return route.abort();
+              });
+              const page = await context.newPage();
+              page.on("console", (msg) => {
+                if (msg.type() === "error") report.consoleErrors.push(`${theme}-${width}: ${msg.text()}`);
+              });
+              page.on("pageerror", (err) => {
+                report.pageErrors.push(`${theme}-${width}: ${err.message}`);
+              });
+              page.on("response", (res) => {
+                if (res.status() >= 400) report.httpErrors.push(`${theme}-${width}: ${res.status()} ${res.url()}`);
+              });
+              await page.goto(targetUrl, { waitUntil: "networkidle" });
+              await page.evaluate((t) => {
+                document.documentElement.setAttribute("data-theme", t);
+              }, theme);
+              await page.evaluate(async () => {
+                await document.fonts.ready;
+                await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+              });
+              if (report.fontsLoaded.length === 0) {
+                report.fontsLoaded = await page.evaluate(() =>
+                  [...document.fonts]
+                    .filter((f) => f.status === "loaded")
+                    .map((f) => `${f.family}:${f.weight}:${f.status}`),
+                );
+              }
+              const metrics = await measureState(page);
+              report.viewports.push({ theme, width, height, metrics });
+              validateMetrics(`${theme}-${width}`, metrics);
+
+              await page.screenshot({
+                path: path.join(outDir, `dated-liquidity-${theme}-${width}.png`),
+                fullPage: true,
+                animations: "disabled",
+              });
+
+              if (saveCrops) {
+                const formGrid = page.locator("form > div").first();
+                await formGrid.screenshot({
+                  path: path.join(outDir, `capex-controls-crop-${theme}-${width}.png`),
+                  animations: "disabled",
+                });
+                const capexList = page.locator("form ul").first();
+                await capexList.screenshot({
+                  path: path.join(outDir, `capex-rows-crop-${theme}-${width}.png`),
+                  animations: "disabled",
+                });
+              }
+
+              if (theme === "light" && width === 1440) {
+                await page.getByRole("button", { name: "Edit capex on 2027-06-30" }).click();
+                await page.getByRole("button", { name: "Apply capex edit" }).waitFor();
+                await page.evaluate(
+                  () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+                );
+                const editMetrics = await measureState(page);
+                report.editState = editMetrics;
+                validateMetrics("edit-light-1440", editMetrics);
+                await page.screenshot({
+                  path: path.join(outDir, "dated-liquidity-edit-light-1440.png"),
+                  fullPage: true,
+                  animations: "disabled",
+                });
+                const editGrid = page.locator("form > div").first();
+                await editGrid.screenshot({
+                  path: path.join(outDir, "capex-controls-edit-crop-light-1440.png"),
+                  animations: "disabled",
+                });
+              }
+              await context.close();
+            }
+
+            if (!report.fontsLoaded.some((f) => f.startsWith("Geist:"))) {
+              report.failures.push(`Geist font not loaded: ${JSON.stringify(report.fontsLoaded)}`);
+            }
+            if (report.consoleErrors.length > 0) {
+              report.failures.push(`consoleErrors: ${JSON.stringify(report.consoleErrors)}`);
+            }
+            if (report.pageErrors.length > 0) {
+              report.failures.push(`pageErrors: ${JSON.stringify(report.pageErrors)}`);
+            }
+            if (report.httpErrors.length > 0) {
+              report.failures.push(`httpErrors: ${JSON.stringify(report.httpErrors)}`);
+            }
+            if (report.blockedExternalRequests.length > 0) {
+              report.failures.push(`blockedExternalRequests: ${JSON.stringify(report.blockedExternalRequests)}`);
+            }
+          } finally {
+            await writeFile(path.join(outDir, "dom-metrics.json"), JSON.stringify(report, null, 2) + "\n");
+            if (browser) await browser.close();
+            await server.close();
+            await rm(path.join(webDir, "polish-verify-ephemeral"), { recursive: true, force: true });
+          }
+
+          console.log(JSON.stringify({
+            viewports: report.viewports.length,
+            fontsLoaded: report.fontsLoaded,
+            failures: report.failures,
+          }, null, 2));
+          if (report.failures.length > 0) {
+            process.exitCode = 1;
+          }
+          EOF
+          timeout 300 node web/polish-verify-ephemeral/run.mjs
+      - name: Upload rendered verification artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p4-polish-1-rendered-evidence
+          path: polish-artifacts/
+          retention-days: 7
+          if-no-files-found: error
