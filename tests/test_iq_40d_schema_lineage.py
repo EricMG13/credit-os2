@@ -1,0 +1,283 @@
+"""Frozen 40D-E comparisons against the IQ store and durable host receipts."""
+
+import json
+import sqlite3
+from collections.abc import Iterator
+from contextlib import closing
+from dataclasses import replace
+from inspect import signature
+from pathlib import Path
+
+import pytest
+
+from deploy_workflow.iq import install, monitoring_schema, notes_schema, publications_schema, store
+from deploy_workflow.iq import monitoring_lineage as lineage
+from deploy_workflow.iq import thesis
+from deploy_workflow.storage_core.host_private import open_host_private
+
+_PIN = lineage.FrozenDocPin("exec", "acme", "bond", "current_basis", "claim")
+_CHECK = lineage.RevisionCheck(1, "signal_spread", "acme", "bond", "exec", "pre", "claim", 2, 7)
+_INVALID = (False, "invalid_successor")
+type _Dbs = tuple[sqlite3.Connection, sqlite3.Connection]
+
+
+@pytest.fixture
+def iq_path(tmp_path: Path) -> Path:
+    tmp_path.chmod(0o700)
+    store.Store(tmp_path)
+    for family in (thesis.FAMILY, notes_schema.FAMILY, publications_schema.FAMILY):
+        install.ensure(tmp_path, family)
+    return tmp_path / store.FILE
+
+
+@pytest.fixture
+def dbs(iq_path: Path) -> Iterator[_Dbs]:
+    install.ensure(iq_path.parent, monitoring_schema.FAMILY)
+    host_dir = iq_path.parent / "host"
+    with install.connect(iq_path) as iq, closing(open_host_private(host_dir)) as host:
+        yield iq, host
+
+
+def _edition(iq: sqlite3.Connection, note: int, parent: int | None, status: str) -> None:
+    iq.execute("INSERT INTO ideas VALUES (?, 7, 'Terms', '[]', 'draft', 1, 't', 't')", (note,))
+    iq.execute(
+        """INSERT INTO research_notes
+           (idea_id, note_kind, mnpi_label, owner_id, status, supersedes_id, created_at, updated_at)
+           VALUES (?, 'note', 'public', 7, ?, ?, 'draft', 'edit')""",
+        (note, status, parent),
+    )
+    iq.executemany(
+        "INSERT INTO thesis_versions VALUES (NULL, ?, ?, 'Terms', '[\"acme\"]', ?)",
+        [(note, 1, "2026-12-05"), (note, 2, "2026-12-02")],
+    )
+
+
+def _receipt(host: sqlite3.Connection, note: int) -> None:
+    host.execute("INSERT INTO note_publications VALUES (?, '2026-12-04')", (note,))
+
+
+def _pub(iq: sqlite3.Connection, status: str) -> None:
+    iq.execute(
+        """INSERT INTO pub_operations VALUES
+           ('op', 2, 7, 1, '[]', 0, 'policy', 'content', 'payload', '[]', '{}', '[]', ?,
+            '2026-12-03', 'created', 'updated')""",
+        (status,),
+    )
+
+
+def test_monitoring_install(iq_path: Path) -> None:
+    with install.connect(iq_path) as iq:
+        assert not monitoring_schema.has_monitoring_tables(iq)
+    install.ensure(iq_path.parent, monitoring_schema.FAMILY)
+    with install.connect(iq_path) as iq:
+        assert monitoring_schema.has_monitoring_tables(iq)
+        iq.execute("DROP TABLE monitoring_jobs")
+        assert not monitoring_schema.has_monitoring_tables(iq)
+
+
+def _doc(iq: sqlite3.Connection, doc: str | None = "exec", **changes: object) -> None:
+    fields = dict(stage="executed", mnpi_label="public", raw_issuer="ACME")
+    digests = dict(run_digest="a" * 64, doc_sha256="b" * 64)
+    iq.execute(
+        """INSERT INTO doc_versions VALUES
+           (:id, :id, 'acme', :raw_issuer, 'bond', :stage, 'release', 'run', :run_digest,
+            :doc_sha256, '/evidence', :mnpi_label, NULL, 'source', 'Terms', 7, 'verified')""",
+        fields | digests | changes | {"id": doc},
+    )
+
+
+@pytest.mark.parametrize("field", "doc stage run_digest doc_sha256 mnpi_label raw_issuer".split())
+def test_doc_columns(dbs: _Dbs, field: str) -> None:
+    iq, _ = dbs
+    invalid = (None, "a" * 63, "B" * 64) if field in ("run_digest", "doc_sha256") else (None,)
+    for value in invalid:
+        with pytest.raises(sqlite3.IntegrityError, match="NOT NULL" if value is None else "CHECK"):
+            _doc(iq, **{field: value})
+
+
+def test_doc_identity_and_current_basis(dbs: _Dbs) -> None:
+    iq, _ = dbs
+    _edition(iq, 1, None, "published")
+    _doc(iq)
+    with pytest.raises(sqlite3.IntegrityError, match="doc_versions.stage, doc_versions.doc_sha256"):
+        _doc(iq, "copy")
+    _doc(iq, "pre", stage="preliminary")
+    link = "INSERT INTO doc_replacements VALUES ('r','acme','bond','exec','exec','s',7,'t')"
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        iq.execute(link)
+    sql = "INSERT INTO note_doc_pins VALUES (1, ?, 'acme', 'bond', ?, NULL, 'pinned')"
+    iq.execute(sql, ("exec", "current_basis"))
+    with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
+        iq.execute(sql, ("pre", "current_basis"))
+    iq.execute(sql, ("pre", "historical_comparison"))
+
+
+@pytest.mark.parametrize(
+    ("event", "status", "error"), [(None, "open", "NOT NULL"), ("e", "revised", "CHECK")]
+)
+def test_review_constraints(dbs: _Dbs, event: str | None, status: str, error: str) -> None:
+    iq, _ = dbs
+    _edition(iq, 1, None, "published")
+    with pytest.raises(sqlite3.IntegrityError, match=error):
+        iq.execute(
+            """INSERT INTO review_events
+               (event_id, lineage_root_id, origin_note_id, current_note_id, trigger_kind,
+                idempotency_key, issuer_id, scope_level, status, reason_summary, evidence_json,
+                opened_at, updated_at) VALUES (?, 1, 1, 1, 'signal_spread', 'k', 'acme', 'issuer',
+                ?, 'Spread moved', '{}', 'open', 'update')""",
+            (event, status),
+        )
+
+
+@pytest.mark.parametrize("raw", [None, "true", "false", '"true"', "1", "null", "{", "closed"])
+def test_writes_flag(dbs: _Dbs, caplog: pytest.LogCaptureFixture, raw: str | None) -> None:
+    _, host = dbs
+    if raw == "closed":
+        host.close()
+    elif raw is not None:
+        host.execute("PRAGMA ignore_check_constraints = ON")
+        sql = "INSERT INTO adm_settings VALUES (?, ?, NULL, 'now')"
+        host.execute(sql, (lineage.WRITES_ENABLED_KEY, raw))
+    assert lineage.monitoring_writes_enabled(host) is (raw in (None, "true"))
+    assert bool(caplog.records) is (raw not in (None, "true", "false"))
+
+
+@pytest.mark.parametrize("raw", ["{", "{}", "[1]", "[{}]", "[]", json.dumps([_PIN._asdict()])])
+def test_pin_json_shape(raw: str) -> None:
+    expected = {"[]": (), json.dumps([_PIN._asdict()]): (_PIN,)}
+    assert lineage.parse_frozen_doc_pins(raw) == expected.get(raw)
+
+
+@pytest.mark.parametrize("issuer", ["id:acme", "ACME"])
+def test_pin_json_fields(issuer: str) -> None:
+    bad_fields = dict(extra=True, role="other", doc_id=1, claim_id="", issuer_id=issuer)
+    for key, value in bad_fields.items():
+        assert lineage.parse_frozen_doc_pins(json.dumps([_PIN._asdict() | {key: value}])) is None
+
+
+@pytest.mark.parametrize("second", ["pending", "withheld", "withdrawn", "delivered"])
+def test_delivery_windows(dbs: _Dbs, second: str) -> None:
+    iq, host = dbs
+    _edition(iq, 1, None, "superseded")
+    _edition(iq, 2, 1, "withdrawn" if second == "withdrawn" else "published")
+    assert lineage.effective_delivered_edition(iq, host, 1) is None
+    assert lineage.delivered_chain(iq, host, 1) == ()
+    _receipt(host, 1)
+    if second != "pending":
+        _receipt(host, 2)
+    _pub(iq, "delivery_withheld" if second == "withheld" else "committed_iq")
+    first = lineage.DeliveredEdition(1, 7, "superseded", "2026-12-02", "2026-12-04")
+    next_edition = lineage.DeliveredEdition(2, 7, "published", "2026-12-02", "2026-12-03")
+    assert lineage.effective_delivered_edition(iq, host, 1) == {
+        "pending": first,
+        "withheld": first,
+        "withdrawn": None,
+        "delivered": next_edition,
+    }[second]
+    _edition(iq, 3, 2, "published")
+    _receipt(host, 3)
+    third = lineage.DeliveredEdition(3, 7, "published", "2026-12-02", "2026-12-04")
+    expected = (first, next_edition, third) if second == "delivered" else (first, third)
+    assert lineage.delivered_chain(iq, host, 1) == expected
+    assert lineage.effective_delivered_edition(iq, host, 1) == third
+
+
+def test_lineage_bounds(dbs: _Dbs, monkeypatch: pytest.MonkeyPatch) -> None:
+    iq, host = dbs
+    monkeypatch.setattr(lineage, "_MAX_HOPS", 4)
+    for note in range(1, 7):
+        _edition(iq, note, note - 1 if note > 1 else None, "published")
+    assert not lineage.is_ancestor(iq, 1, 1)
+    assert not lineage.is_ancestor(iq, 1, 99)
+    assert lineage.lineage_root(iq, 5) == 1
+    assert lineage.is_ancestor(iq, 1, 5)
+    with pytest.raises(ValueError):
+        lineage.lineage_root(iq, 99)
+    for successor in (6, 2):
+        if successor == 2:
+            iq.execute("UPDATE research_notes SET supersedes_id = 2 WHERE idea_id = 1")
+        with pytest.raises(ValueError):
+            lineage.lineage_root(iq, successor)
+        with pytest.raises(ValueError):
+            lineage.is_ancestor(iq, 1, successor)
+        check = replace(_CHECK, successor_id=successor)
+        assert lineage.is_eligible_revised_successor(iq, host, check) == _INVALID
+
+
+@pytest.mark.parametrize(
+    "case",
+    """missing draft in_review withdrawn pending withheld empty unrelated self
+       old_tip no_tip non_author valid""".split(),
+)
+def test_current_successor(dbs: _Dbs, case: str) -> None:
+    iq, host = dbs
+    _edition(iq, 1, None, "superseded")
+    if case != "empty":
+        _receipt(host, 1)
+    if case != "missing":
+        status = case if case in ("draft", "in_review", "withdrawn") else "published"
+        _edition(iq, 2, None if case == "unrelated" else 1, status)
+        if case not in ("empty", "pending"):
+            _receipt(host, 2)
+    if case in ("old_tip", "no_tip"):
+        iq.execute("UPDATE research_notes SET status = 'superseded' WHERE idea_id = 2")
+        _edition(iq, 3, 2, "withdrawn" if case == "no_tip" else "published")
+        _receipt(host, 3)
+    if case in ("pending", "withheld"):
+        _pub(iq, "delivery_withheld" if case == "withheld" else "committed_iq")
+    actor = 8 if case == "non_author" else 7
+    check = replace(_CHECK, actor_id=actor, successor_id=1 if case == "self" else 2)
+    expected = {"valid": (True, None), "non_author": (False, "author_confirmation_required")}
+    assert "require_latest_tip" not in signature(lineage.RevisionCheck).parameters
+    assert lineage.is_eligible_revised_successor(iq, host, check) == expected.get(case, _INVALID)
+
+
+@pytest.mark.parametrize("broken", [0, 1], ids=["iq", "host"])
+def test_storage_failure(dbs: _Dbs, caplog: pytest.LogCaptureFixture, broken: int) -> None:
+    iq, host = dbs
+    _edition(iq, 1, None, "superseded")
+    dbs[broken].close()
+    with pytest.raises(lineage.MonitoringStorageUnavailable, match="storage is unavailable"):
+        lineage.is_eligible_revised_successor(iq, host, _CHECK)
+    assert caplog.messages == ["Monitoring storage could not be read."]
+
+
+def _frozen(*pins: lineage.FrozenDocPin) -> str:
+    return json.dumps([pin._asdict() for pin in pins])
+
+
+@pytest.mark.parametrize(
+    ("raw", "issuer", "claim", "eligible"),
+    [
+        (None, "acme", "claim", False),
+        ("[", "acme", "claim", False),
+        (_frozen(_PIN._replace(issuer_id="id:acme")), "acme", "claim", False),
+        (_frozen(_PIN._replace(issuer_id="other")), "acme", "claim", False),
+        (_frozen(_PIN._replace(instrument_id="other")), "acme", "claim", False),
+        (_frozen(_PIN._replace(role="historical_comparison")), "acme", "claim", False),
+        (_frozen(_PIN, _PIN._replace(doc_id="pre")), "acme", "claim", False),
+        (_frozen(_PIN), "acme", "other", False),
+        (_frozen(_PIN), "acme", "claim", True),
+        (_frozen(_PIN), "id:acme", "claim", True),
+        (_frozen(_PIN), "ACME", None, True),
+    ],
+)
+def test_frozen_basis(
+    dbs: _Dbs, raw: str | None, issuer: str, claim: str | None, eligible: bool
+) -> None:
+    iq, host = dbs
+    _edition(iq, 1, None, "superseded")
+    _edition(iq, 2, 1, "published")
+    _receipt(host, 2)
+    _doc(iq)
+    iq.execute("INSERT INTO note_doc_pins VALUES (2,'exec','acme','bond','current_basis',NULL,'t')")
+    if raw is not None:
+        iq.execute("PRAGMA ignore_check_constraints = ON")
+        iq.execute(
+            "INSERT INTO monitoring_publish_ops VALUES (2,'op','[\"sig\",\"terms\"]',?,0,'c','u')",
+            (raw,),
+        )
+    check = replace(_CHECK, event_trigger="executed_terms", issuer_id=issuer, bound_claim_id=claim)
+    expected = (True, None) if eligible else (False, "executed_basis_required")
+    assert lineage.is_eligible_revised_successor(iq, host, check) == expected
+    assert lineage.is_eligible_revised_successor(iq, host, _CHECK) == (True, None)
