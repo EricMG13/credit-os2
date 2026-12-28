@@ -21,7 +21,7 @@ import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
 import { RequestError } from "../connected/api";
-import { notesApi, type NoteOperationReceipt } from "../connected/api/notesApi";
+import { isRedactedReplay, notesApi, type NoteOperationReceipt } from "../connected/api/notesApi";
 import { retryableLazy, TabLoadBoundary } from "../connected/retryableLazy";
 import { selectionReturnDestination } from "../connected/selectionReturn";
 import { useWide } from "../signal/parts/useWide";
@@ -212,14 +212,6 @@ function keptSources(note: ResearchNote): ComparisonRevocation[] {
         return [];
       return [comparisonSource(entry.source_session_id, linked?.resultId, entry.source_message_id)];
     }) ?? []
-  );
-}
-
-function isRedactedWithheld(note: ResearchNote) {
-  return (
-    note.publicationStatus === "publication_recorded_delivery_withheld" &&
-    !note.entries?.length &&
-    !note.publicationReceipt
   );
 }
 
@@ -1465,8 +1457,7 @@ export function IqChat({
   );
   const [updatedNote, setUpdatedNote] = useState<ResearchNote>();
   if (updatedNote && updatedNote.id !== requestedNoteId) setUpdatedNote(undefined);
-  const withheldNoteId =
-    updatedNote && isRedactedWithheld(updatedNote) ? updatedNote.id : undefined;
+  const redactedNoteId = updatedNote && isRedactedReplay(updatedNote) ? updatedNote.id : undefined;
   const [authorizedNote, setAuthorizedNote] = useState<ResearchNote>();
   if (authorizedNote && authorizedNote.id !== requestedNoteId) setAuthorizedNote(undefined);
   const fetchedNote = authorizedNote?.id === requestedNoteId ? authorizedNote : undefined;
@@ -1843,7 +1834,7 @@ export function IqChat({
       return;
     }
     // Rechecking access can revoke the note without restoring its redacted content.
-    if (reply.id === withheldNoteId) return;
+    if (reply.id === redactedNoteId) return;
     const { value } = reply;
     const deniedSources = deniedNoteSources(value, resultsRef.current, deniedComparisons.current);
     if (deniedSources.length) {
@@ -1877,7 +1868,7 @@ export function IqChat({
     const authorized =
       list?.notes.filter(
         (item) =>
-          item.id !== withheldNoteId &&
+          item.id !== redactedNoteId &&
           !revokedNotes.current.has(item.id) &&
           !hasDeniedNoteSource(item, resultsRef.current, deniedComparisons.current),
       ) ?? [];
@@ -1943,7 +1934,7 @@ export function IqChat({
   }, [notesResource.value]);
   useEffect(() => {
     const refresh = () => {
-      if (withheldNoteId !== undefined) retryNote();
+      if (redactedNoteId !== undefined) retryNote();
       if (comparisonSessionId) retryComparisons();
       if (loadNotes) retryNotes();
     };
@@ -1951,7 +1942,7 @@ export function IqChat({
     return () => {
       window.removeEventListener("focus", refresh);
     };
-  }, [withheldNoteId, retryNote, comparisonSessionId, retryComparisons, loadNotes, retryNotes]);
+  }, [redactedNoteId, retryNote, comparisonSessionId, retryComparisons, loadNotes, retryNotes]);
 
   const notesError = notesResource.error;
   useEffect(() => {
@@ -3541,6 +3532,18 @@ export function IqChat({
     setReloadReq((previous) => ({ id: boundId, nonce: (previous?.nonce ?? 0) + 1 }));
     navigate(`/iq/s/${encodeURIComponent(boundId)}?mode=note&noteId=${String(note.id)}`);
   }
+  function selectEdition(id: number) {
+    setPromotion(null);
+    setSelectedNoteId(id);
+    selectMode("note");
+    const path = activeId ? `/iq/s/${encodeURIComponent(activeId)}` : "/iq";
+    navigate(`${path}?mode=note&noteId=${String(id)}`);
+  }
+  function backToPublished() {
+    selectMode("published");
+    const path = activeId ? `/iq/s/${encodeURIComponent(activeId)}` : "/iq";
+    navigate(`${path}?mode=published`);
+  }
   function backToSession(boundSessionId: string, targetNoteId: number) {
     returnFocusSession.current = boundSessionId;
     setSelectedNoteId(targetNoteId);
@@ -4693,6 +4696,8 @@ export function IqChat({
                         boundSessionId={activeId}
                         onBoundNoteCreated={openBoundNote}
                         onBackToSession={workspace ? backToSession : undefined}
+                        onBackToPublished={backToPublished}
+                        onSelectNote={selectEdition}
                         onNoteUpdated={(edition) => {
                           if (revokedNotes.current.has(edition.id)) return;
                           if (
@@ -4704,7 +4709,7 @@ export function IqChat({
                           ) {
                             invalidateRevocation({ noteIds: [edition.id], sticky: true });
                           } else {
-                            if (isRedactedWithheld(edition)) {
+                            if (isRedactedReplay(edition)) {
                               const existing =
                                 authorizedNote?.id === edition.id
                                   ? keptSources(authorizedNote)
@@ -4841,6 +4846,7 @@ export function IqChat({
                 )}
                 {id === "published" && (
                   <PublishedModeChunk.Loaded
+                    viewerId={viewerId}
                     listing={{
                       notes,
                       unavailable:
@@ -4849,13 +4855,7 @@ export function IqChat({
                         notesResource.value?.list === null ||
                         Boolean(notesError),
                     }}
-                    onSelectNote={(id) => {
-                      setPromotion(null);
-                      setSelectedNoteId(id);
-                      selectMode("note");
-                      const path = activeId ? `/iq/s/${encodeURIComponent(activeId)}` : "/iq";
-                      navigate(`${path}?mode=note&noteId=${String(id)}`);
-                    }}
+                    onSelectNote={selectEdition}
                   />
                 )}
                 {id === "published" && notesError && (
