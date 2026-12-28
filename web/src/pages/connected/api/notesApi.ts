@@ -409,7 +409,8 @@ export function loadPendingPublish(noteId: number): PendingPublishOperation | nu
       new Set(value.intendedAudience).size !== value.intendedAudience.length ||
       (addressedEventIds !== undefined &&
         (!Array.isArray(addressedEventIds) ||
-          !addressedEventIds.every((id: unknown) => typeof id === "string" && id.trim() !== "")))
+          !addressedEventIds.every((id: unknown) => typeof id === "string" && id.trim() !== "") ||
+          new Set(addressedEventIds).size !== addressedEventIds.length))
     ) {
       return null;
     }

@@ -125,7 +125,11 @@ function ReviewRow({
               />
             </div>
           )}
-          {error && <p id={errorId} role="alert">{error}</p>}
+          {error && (
+            <p id={errorId} role="alert">
+              {error}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             {event.canNoChange && (
               <Button {...buttonProps} onPress={() => void record("no_change")}>
@@ -211,11 +215,8 @@ function DraftBasis({ noteId, rev, onPinned }: Omit<BasisSelectorProps, "canEdit
   );
   const pins = useResource(loadPins);
   const current = pins.value?.pins.filter((pin) => pin.role === "current_basis") ?? [];
-  function basisFor(doc: { issuerId: string; instrumentId: string }) {
-    return current.find(
-      (pin) => pin.issuerId === doc.issuerId && pin.instrumentId === doc.instrumentId,
-    );
-  }
+  const basisFor = (doc: { issuerId: string; instrumentId: string }) =>
+    current.find((pin) => pin.issuerId === doc.issuerId && pin.instrumentId === doc.instrumentId);
   const candidates = pins.value?.availableDocuments.filter((doc) => {
     const basis = basisFor(doc);
     return !basis || (doc.stage === "executed" && doc.docId !== basis.docId);

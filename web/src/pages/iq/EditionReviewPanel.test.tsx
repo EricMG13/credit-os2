@@ -205,31 +205,33 @@ it("loads the inherited basis and preserves its claim on an executed pin", async
   });
 });
 
-it.each([{ ids: undefined }, { ids: [] }, { ids: ["spread-60", "terms/25"] }])(
-  "preserves the pending publish selection %j through wire serialization",
-  async ({ ids: addressedEventIds }) => {
-    const pending = {
-      noteId: 25,
-      expectedRev: 7,
-      operationId: OPERATION,
-      eligibleRowsOnly: false,
-      intendedAudience: [9],
-      previewDigest: "preview-digest",
-      ...(addressedEventIds === undefined ? {} : { addressedEventIds }),
-    };
-    expect(savePendingPublish(pending)).toBe(true);
-    const recovered = loadPendingPublish(25);
-    expect(recovered).toStrictEqual(pending);
-    if (!recovered) throw new Error("Missing pending publication");
-    fetchMock.mockResolvedValue(Response.json({ id: 25, status: "published", rev: 8 }));
-    await notesApi.publish(25, recovered.expectedRev, recovered);
-    expectPost("/publish", {
-      rev: 7,
-      operation_id: OPERATION,
-      intended_audience: [9],
-      eligible_rows_only: false,
-      preview_digest: "preview-digest",
-      ...(addressedEventIds === undefined ? {} : { addressed_event_ids: addressedEventIds }),
-    });
-  },
-);
+it.each([
+  { ids: undefined },
+  { ids: [] },
+  { ids: ["spread-60", "terms/25"] },
+  { ids: ["spread-60", "spread-60"], rejected: true },
+])("validates pending publish selection %j", async ({ ids: addressedEventIds, rejected }) => {
+  const pending = {
+    noteId: 25,
+    expectedRev: 7,
+    operationId: OPERATION,
+    eligibleRowsOnly: false,
+    intendedAudience: [9],
+    previewDigest: "preview-digest",
+    ...(addressedEventIds === undefined ? {} : { addressedEventIds }),
+  };
+  expect(savePendingPublish(pending)).toBe(true);
+  const recovered = loadPendingPublish(25);
+  expect(recovered).toStrictEqual(rejected ? null : pending);
+  if (!recovered) return;
+  fetchMock.mockResolvedValue(Response.json({ id: 25, status: "published", rev: 8 }));
+  await notesApi.publish(25, recovered.expectedRev, recovered);
+  expectPost("/publish", {
+    rev: 7,
+    operation_id: OPERATION,
+    intended_audience: [9],
+    eligible_rows_only: false,
+    preview_digest: "preview-digest",
+    ...(addressedEventIds === undefined ? {} : { addressed_event_ids: addressedEventIds }),
+  });
+});
