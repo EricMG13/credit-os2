@@ -7,17 +7,20 @@ import {
   useMemo,
   useRef,
   useState,
+  type RefObject,
   type SubmitEvent,
 } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { RequestError } from "../../connected/api";
 import {
   clearPendingPublish,
+  editionGovernance,
   isRedactedPublicationReply,
   isRedactedReplay,
   loadPendingPublish,
   notesApi,
   savePendingPublish,
+  TERMINAL_EDITION_STATUSES,
   type NoteOperationReceipt,
   type PendingPublishOperation,
 } from "../../connected/api/notesApi";
@@ -119,7 +122,6 @@ const DELIVERY_WITHHELD = "Publication recorded — delivery withheld due to cha
 const EDITION_CONTENT_UNAVAILABLE =
   "Published edition — content unavailable until source records recover.";
 const RECEIPT_RETRY = "Could not complete the publication receipt. Try again.";
-const TERMINAL_EDITION_STATUSES = new Set<Note["status"]>(["published", "superseded", "withdrawn"]);
 const ALL_EDITION_STATUSES = new Set<Note["status"]>([
   "draft",
   "in_review",
@@ -546,10 +548,12 @@ function EditionGovernance({
   edition,
   onSelectNote,
   draftNavigationBlocked,
+  withdrawalRecord,
 }: {
   edition: Note;
   onSelectNote?: Props["onSelectNote"];
   draftNavigationBlocked: boolean;
+  withdrawalRecord: RefObject<HTMLElement | null>;
 }) {
   const { lineage, withdrawal } = edition;
   const prior = lineage?.priorEditionId;
@@ -582,6 +586,8 @@ function EditionGovernance({
       )}
       {withdrawal && (
         <section
+          ref={withdrawalRecord}
+          tabIndex={-1}
           aria-label="Withdrawal record"
           className="grid justify-items-start gap-2 rounded-lg border border-border-hairline bg-surface-subtle p-3 text-small"
         >
@@ -609,11 +615,13 @@ function WithdrawalControl({
   busy,
   legacy,
   successorNoteId,
+  reasonInput,
   onWithdraw,
 }: {
   busy: boolean;
   legacy: boolean;
   successorNoteId?: number | null;
+  reasonInput: RefObject<HTMLTextAreaElement | null>;
   onWithdraw: (reason?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -621,7 +629,6 @@ function WithdrawalControl({
   const [invalid, setInvalid] = useState(false);
   const reasonId = useId();
   const errorId = useId();
-  const reasonInput = useRef<HTMLTextAreaElement>(null);
   const withdrawButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   useLayoutEffect(() => {
@@ -630,13 +637,14 @@ function WithdrawalControl({
       restoreFocus.current = false;
       withdrawButton.current?.focus();
     }
-  }, [open]);
+  }, [open, reasonInput]);
 
   function confirm(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     if (reason !== "" && reason.trim() === "") {
       setInvalid(true);
+      reasonInput.current?.focus();
       return;
     }
     onWithdraw(reason.trim() || undefined);
@@ -743,6 +751,7 @@ function NoteEdition({
   onLocalUnavailable: (receiptError?: string) => void;
 }) {
   const [edition, setEdition] = useState<Note & { publishedAnalystOverride?: boolean }>(note);
+  const [previousNote, setPreviousNote] = useState(note);
   const redacted = isRedactedReplay(edition);
   const [text, setText] = useState(note.text);
   const [handledPromotion, setHandledPromotion] = useState<Promotion | null>(null);
@@ -776,6 +785,14 @@ function NoteEdition({
   );
   const publishLabel = useRef<Note["mnpi_label"] | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const withdrawalReason = useRef<HTMLTextAreaElement>(null);
+  const withdrawalRecord = useRef<HTMLElement>(null);
+  const [withdrawalFocus, setWithdrawalFocus] = useState<{
+    target: RefObject<HTMLElement | null>;
+  }>();
+  useLayoutEffect(() => {
+    withdrawalFocus?.target.current?.focus();
+  }, [withdrawalFocus]);
   const textId = useId();
   const returnHintId = useId();
   const writesAllowed = !policyHoldDisabled || noteWritesEnabled === true;
@@ -800,6 +817,18 @@ function NoteEdition({
     if (promotionAllowed) textareaRef.current?.focus();
   }, [handledPromotion, onPromotionApplied, pendingPromotion, promotionAllowed]);
   const isDirty = text !== edition.text;
+  if (note !== previousNote) {
+    setPreviousNote(note);
+    if (
+      !redacted &&
+      note.id === edition.id &&
+      note.rev === edition.rev &&
+      TERMINAL_EDITION_STATUSES.has(edition.status) &&
+      TERMINAL_EDITION_STATUSES.has(note.status)
+    ) {
+      setEdition({ ...edition, ...editionGovernance(note) });
+    }
+  }
   if (!redacted && note.id === edition.id && note.rev > edition.rev && pending === null) {
     if (!isDirty) {
       setEdition(note);
@@ -911,6 +940,7 @@ function NoteEdition({
       } else {
         console.warn("Research note action failed", failure);
         setError(actionError(failure, action));
+        if (action === "withdraw") setWithdrawalFocus({ target: withdrawalReason });
       }
     } finally {
       if (generation === revocationGeneration.current) {
@@ -1202,6 +1232,7 @@ function NoteEdition({
     }
     setEdition(withdrawn);
     setText(withdrawn.text);
+    if (withdrawn.withdrawal) setWithdrawalFocus({ target: withdrawalRecord });
     onNoteUpdated?.(withdrawn);
   }
 
@@ -1352,6 +1383,7 @@ function NoteEdition({
         edition={edition}
         onSelectNote={onSelectNote}
         draftNavigationBlocked={draftNavigationBlocked}
+        withdrawalRecord={withdrawalRecord}
       />
       {edition.status === "draft" && (editable || !edition.entries?.length) ? (
         <div className="grid gap-2">
@@ -1416,6 +1448,7 @@ function NoteEdition({
               busy={pending !== null}
               legacy={legacy}
               successorNoteId={successorNoteId}
+              reasonInput={withdrawalReason}
               onWithdraw={(reason) => {
                 void act("withdraw", (generation) => withdraw(generation, reason));
               }}

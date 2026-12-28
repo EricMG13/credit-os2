@@ -21,7 +21,14 @@ import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
 import { RequestError } from "../connected/api";
-import { isRedactedReplay, notesApi, type NoteOperationReceipt } from "../connected/api/notesApi";
+import {
+  editionGovernance,
+  isRedactedReplay,
+  notesApi,
+  TERMINAL_EDITION_STATUSES,
+  type Note,
+  type NoteOperationReceipt,
+} from "../connected/api/notesApi";
 import { retryableLazy, TabLoadBoundary } from "../connected/retryableLazy";
 import { selectionReturnDestination } from "../connected/selectionReturn";
 import { useWide } from "../signal/parts/useWide";
@@ -178,8 +185,22 @@ type Revocation = {
   noteIds?: readonly number[];
   expandInitialNotes?: boolean;
   confirmedNotes?: ReadonlySet<number>;
+  directNoteDenial?: boolean;
   sticky?: boolean;
 };
+
+function reconcileListedEdition(current: ResearchNote | undefined, listed: Note) {
+  if (
+    current?.id !== listed.id ||
+    listed.rev < current.rev ||
+    isRedactedReplay(current) ||
+    !TERMINAL_EDITION_STATUSES.has(current.status) ||
+    !TERMINAL_EDITION_STATUSES.has(listed.status)
+  ) {
+    return current;
+  }
+  return listed.rev === current.rev ? { ...current, ...editionGovernance(listed) } : listed;
+}
 
 function comparisonSource(
   sessionId: string,
@@ -267,11 +288,11 @@ function inferComparisonRevocations(
   noteLinks: ReadonlyMap<number, readonly ComparisonRevocation[]>,
   revisions: ReadonlyMap<number, number>,
   isComparison: (link: ComparisonRevocation) => boolean,
-  confirmedNotes?: ReadonlySet<number>,
+  confirmedNotes: ReadonlySet<number> | undefined,
+  ambiguousPredecessors: ReadonlySet<number | undefined>,
 ) {
   const inferred: ComparisonRevocation[] = [];
   const unexpandedLinks: ComparisonRevocation[] = [];
-  const confirmedPredecessors = new Set([...(confirmedNotes ?? [])].map((id) => revisions.get(id)));
   const comparisonMessages = new Set<string>();
   for (const links of noteLinks.values()) {
     for (const link of links) {
@@ -281,8 +302,8 @@ function inferComparisonRevocations(
   }
   for (const id of initialNotes) {
     const prior = revisions.get(id);
-    const confirmedRelative =
-      confirmedPredecessors.has(id) || (prior !== undefined && confirmedNotes?.has(prior));
+    const accessAmbiguous =
+      ambiguousPredecessors.has(id) || (prior !== undefined && confirmedNotes?.has(prior));
     const distinctLinks = new Map<string, ComparisonRevocation>();
     for (const link of noteLinks.get(id) ?? []) {
       if (
@@ -293,9 +314,9 @@ function inferComparisonRevocations(
         distinctLinks.set(key, link);
       }
     }
-    // A confirmed relative makes the omission ambiguous. Recheck its sources.
+    // With a visible relative, recheck whether the denial extends to the shared source.
     for (const link of distinctLinks.values()) {
-      if (distinctLinks.size === 1 && !confirmedRelative) inferred.push(link);
+      if (distinctLinks.size === 1 && !accessAmbiguous) inferred.push(link);
       else unexpandedLinks.push(link);
     }
   }
@@ -308,11 +329,29 @@ function linkedRevocations(
   noteLinks: ReadonlyMap<number, readonly ComparisonRevocation[]>,
   revisions: ReadonlyMap<number, number>,
   isComparison: (link: ComparisonRevocation) => boolean,
-  expandInitialNotes = !initialSources.length,
-  confirmedNotes?: ReadonlySet<number>,
+  {
+    expandInitialNotes = !initialSources.length,
+    confirmedNotes,
+    publishedSuccessors,
+  }: Pick<Revocation, "expandInitialNotes" | "confirmedNotes"> & {
+    publishedSuccessors?: ReadonlySet<number>;
+  },
 ) {
+  // A direct denial leaves a cached successor's access unresolved. Recheck shared sources.
+  const ambiguousPredecessors = new Set(
+    publishedSuccessors
+      ? revisions.values()
+      : [...(confirmedNotes ?? [])].map((id) => revisions.get(id)),
+  );
   const { inferred, unexpandedLinks } = expandInitialNotes
-    ? inferComparisonRevocations(initialNotes, noteLinks, revisions, isComparison, confirmedNotes)
+    ? inferComparisonRevocations(
+        initialNotes,
+        noteLinks,
+        revisions,
+        isComparison,
+        confirmedNotes,
+        ambiguousPredecessors,
+      )
     : { inferred: [], unexpandedLinks: [] };
   const sources = new Set([...initialSources, ...inferred]);
   const notes = new Set(initialNotes);
@@ -331,13 +370,14 @@ function linkedRevocations(
       notes.add(id);
     }
   }
-  // A fresh listing can confirm a revision when its predecessor is omitted.
-  // Follow the remaining revisions without treating them as evidence against more sources.
+  // A predecessor's detail denial is ambiguous for any published successors.
+  // A fresh listing can confirm access to either side of the revision link.
+  const protectedSuccessors = confirmedNotes ?? publishedSuccessors;
   for (const id of notes) {
     const prior = revisions.get(id);
     if (prior !== undefined && !confirmedNotes?.has(prior)) notes.add(prior);
     for (const [successor, predecessor] of revisions) {
-      if (predecessor === id && !confirmedNotes?.has(successor)) notes.add(successor);
+      if (predecessor === id && !protectedSuccessors?.has(successor)) notes.add(successor);
     }
   }
   return { sources, notes, unexpandedLinks };
@@ -1563,19 +1603,31 @@ export function IqChat({
     // In-flight sends cannot restore a Web choice after availability drops.
     if (!webAvailable) webAvailabilityVersion.current += 1;
   }, [webAvailable]);
+  const [deniedPredecessor, setDeniedPredecessor] = useState<number>();
   const loadNotes =
-    !readOnly && (sidebarOpen || visitedModes.has("published") || note !== undefined);
+    !readOnly &&
+    (sidebarOpen ||
+      visitedModes.has("published") ||
+      note !== undefined ||
+      noteId === deniedPredecessor);
   const listedNoteIds = useRef<readonly number[]>([]);
   const displayedNote = useRef<ResearchNote | undefined>(undefined);
+  const publishedLineage = useRef(new Map<number, number>());
   useLayoutEffect(() => {
     displayedNote.current = note;
+    // Retain a viewed link while navigation clears the old detail and cancels its list request.
+    if (note?.status === "published" && note.supersedes_id != null) {
+      publishedLineage.current.set(note.id, note.supersedes_id);
+    } else if (note) {
+      publishedLineage.current.delete(note.id);
+    }
   }, [note]);
   const notesResource = useResource(
     useCallback(
       async (signal: AbortSignal) => {
         if (!loadNotes) return null;
         const epoch = revocationEpoch.current;
-        const knownIds = new Set(listedNoteIds.current);
+        const knownIds = new Set([...listedNoteIds.current, ...publishedLineage.current.keys()]);
         const displayed = displayedNote.current;
         if (displayed && (displayed.status === "published" || keptSources(displayed).length > 0)) {
           knownIds.add(displayed.id);
@@ -1600,6 +1652,7 @@ export function IqChat({
     noteIds = [],
     expandInitialNotes,
     confirmedNotes,
+    directNoteDenial = false,
     sticky = false,
   }: Revocation) {
     const queuedKeeps = KeepQueue.getItems();
@@ -1610,7 +1663,8 @@ export function IqChat({
       ...queuedKeeps.flatMap((item) => (item.status === "completed" ? [item.receipt.note] : [])),
     ];
     const knownSources = new Map(noteSources.current);
-    const revisions = new Map(revisedFrom.current);
+    const revisions = new Map([...publishedLineage.current, ...revisedFrom.current]);
+    const publishedSuccessors = new Set(publishedLineage.current.keys());
     for (const candidate of candidates) {
       if (!candidate) continue;
       const links = keptSources(candidate);
@@ -1619,6 +1673,7 @@ export function IqChat({
       }
       if (candidate.supersedes_id != null) {
         revisions.set(candidate.id, candidate.supersedes_id);
+        if (candidate.status === "published") publishedSuccessors.add(candidate.id);
       }
     }
     for (const item of queuedKeeps) {
@@ -1640,11 +1695,21 @@ export function IqChat({
       knownSources,
       revisions,
       (link) => isComparisonLink(link, resultsRef.current, comparisonIndex.current),
-      expandInitialNotes,
-      confirmedNotes,
+      {
+        expandInitialNotes,
+        confirmedNotes,
+        publishedSuccessors: directNoteDenial ? publishedSuccessors : undefined,
+      },
     );
 
     revocationEpoch.current += 1;
+    const deniedPrior = directNoteDenial
+      ? [...revisions.values()].find((prior) => noteIds.includes(prior))
+      : undefined;
+    if (deniedPrior !== undefined) {
+      setDeniedPredecessor(deniedPrior);
+      if (loadNotes) retryNotes();
+    }
     const recheckSessions = new Set<string>();
     for (const link of unexpandedLinks) {
       const pending = pendingReconcileLinks.current.get(link.sessionId) ?? [];
@@ -1656,6 +1721,7 @@ export function IqChat({
     if (recheckSessions.size) refreshLinkedComparisons.current?.(recheckSessions);
     for (const id of affectedNotes) {
       revokedNotes.current.add(id);
+      publishedLineage.current.delete(id);
       noteSources.current.delete(id);
       KeepQueue.clearKeepForNote(id);
     }
@@ -1870,7 +1936,7 @@ export function IqChat({
   const acceptNote = useEffectEvent((reply: NonNullable<typeof noteResource.value>) => {
     if (reply.id !== requestedNoteId || revokedNotes.current.has(reply.id)) return;
     if (reply.value === null) {
-      invalidateRevocation({ noteIds: [reply.id], sticky: true });
+      invalidateRevocation({ noteIds: [reply.id], directNoteDenial: true, sticky: true });
       return;
     }
     // Rechecking access can revoke the note without restoring its redacted content.
@@ -1919,6 +1985,11 @@ export function IqChat({
           !hasDeniedNoteSource(item, resultsRef.current, deniedComparisons.current),
       ) ?? [];
     for (const item of authorized) noteSources.current.set(item.id, keptSources(item));
+    const listedEdition = authorized.find((item) => item.id === requestedNoteId);
+    if (listedEdition) {
+      setAuthorizedNote((current) => reconcileListedEdition(current, listedEdition));
+      setUpdatedNote((current) => reconcileListedEdition(current, listedEdition));
+    }
     listedNoteIds.current = authorized.map((item) => item.id);
     setNotesList(list === null ? undefined : { ...list, notes: authorized });
   });
@@ -4782,7 +4853,11 @@ export function IqChat({
                         }}
                         onNoteRevised={adoptNoteRevision}
                         onNoteUnavailable={(id) => {
-                          revokeFromEditor.current?.({ noteIds: [id], sticky: true });
+                          revokeFromEditor.current?.({
+                            noteIds: [id],
+                            directNoteDenial: true,
+                            sticky: true,
+                          });
                         }}
                         onDirtyChange={handleBoundNoteDirtyChange}
                         issuerId={note?.issuer_id ?? undefined}

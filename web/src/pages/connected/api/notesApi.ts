@@ -173,6 +173,35 @@ export type Note = DraftContent & {
   replayed?: boolean;
 };
 
+export const TERMINAL_EDITION_STATUSES = new Set<Note["status"]>([
+  "published",
+  "superseded",
+  "withdrawn",
+]);
+
+export function editionGovernance({
+  supersedes_id,
+  lineage,
+  withdrawal,
+  rights,
+  status,
+  publicationStatus,
+  publicationReceipt,
+}: Pick<
+  Note,
+  "lineage" | "withdrawal" | "rights" | "status" | "publicationStatus" | "publicationReceipt"
+> & { supersedes_id?: number | null }) {
+  return {
+    supersedes_id,
+    lineage,
+    withdrawal,
+    rights,
+    status,
+    publicationStatus,
+    publicationReceipt,
+  };
+}
+
 type RedactedPublicationReply = Pick<Note, "id" | "status"> & {
   publicationStatus: "published" | "publication_recorded_delivery_withheld";
   replayed: boolean;

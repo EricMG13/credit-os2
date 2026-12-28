@@ -527,6 +527,90 @@ it("keeps a successor accessible when the refreshed reader list omits its withdr
   expect(screen.queryByText("This note is unavailable.")).toBeNull();
 });
 
+const priorEdition: Note = {
+  ...edition,
+  id: 22,
+  title: "Previous leverage outlook",
+  status: "superseded",
+  rights: undefined,
+};
+const linkedEdition: Note = {
+  ...edition,
+  supersedes_id: 22,
+  lineage: {
+    ...lineage,
+    priorEditionId: 22,
+    priorEditionTitle: priorEdition.title,
+    priorEditionStatus: "superseded",
+  },
+};
+const priorLink = "Supersedes edition #22";
+
+it("clears withdrawn predecessor lineage on the open successor at the same revision", async () => {
+  let withdrawn = false;
+  const list = vi.fn(() =>
+    H.jsonReply({ notes: withdrawn ? [edition] : [priorEdition, linkedEdition] }),
+  );
+  const detail = vi.fn(() => H.jsonReply(linkedEdition));
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === NOTES + "?optional=1") return list();
+    return path === DETAIL ? detail() : H.pendingResponse();
+  });
+  render(<RoutedIq initialSearch="?mode=note&noteId=24" />);
+  expect(await screen.findByRole("link", { name: priorLink })).toBeVisible();
+  await waitFor(() => {
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  withdrawn = true;
+  await act(() => Promise.resolve(window.dispatchEvent(new Event("focus"))));
+  await waitFor(() => {
+    expect(screen.queryByRole("link", { name: priorLink })).toBeNull();
+  });
+  expect(detail).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("Current IQ query")).toHaveTextContent("?mode=note&noteId=24");
+  expect(screen.getByText(edition.text)).toBeVisible();
+});
+
+it.each(["loaded", "pending"] as const)(
+  "keeps the successor after a stale predecessor link returns 404 with the initial list %s",
+  async (initialList) => {
+    let predecessorDenied = false;
+    const refreshedList = vi.fn(() => H.jsonReply({ notes: [edition] }));
+    H.mockFetch((input) => {
+      const path = H.urlOf(input);
+      if (path === NOTES + "/22") {
+        predecessorDenied = true;
+        return H.jsonReply({ error: "not_found" }, 404);
+      }
+      if (path === NOTES + "?optional=1") {
+        if (predecessorDenied) return refreshedList();
+        return initialList === "loaded"
+          ? H.jsonReply({ notes: [priorEdition, linkedEdition] })
+          : H.pendingResponse();
+      }
+      return path === DETAIL
+        ? H.jsonReply(predecessorDenied ? edition : linkedEdition)
+        : H.pendingResponse();
+    });
+    render(<RoutedIq initialSearch="?mode=note&noteId=24" />);
+    fireEvent.click(await screen.findByRole("link", { name: priorLink }));
+    expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+    await waitFor(() => {
+      expect(refreshedList).toHaveBeenCalled();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Published" }));
+    expect(await screen.findByRole("heading", { name: edition.title })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: priorEdition.title })).toBeNull();
+    click("Open edition");
+    expect(await screen.findByText(edition.text)).toBeVisible();
+    expect(screen.queryByRole("link", { name: priorLink })).toBeNull();
+    expect(screen.queryByText("This note is unavailable.")).toBeNull();
+  },
+);
+
 it("validates the optional reason and records withdrawal of a superseded edition with a successor", async () => {
   const historical: Note = {
     ...edition,
@@ -539,7 +623,7 @@ it("validates the optional reason and records withdrawal of a superseded edition
       successorEditionStatus: "published",
     },
   };
-  let successorEligible = false;
+  let attempt = 0;
   H.mockFetch((input, init) => {
     expect(H.urlOf(input)).toBe(DETAIL + "/withdraw");
     expect(H.parseRequestBody(init)).toEqual({
@@ -547,7 +631,9 @@ it("validates the optional reason and records withdrawal of a superseded edition
       successor_note_id: 25,
       reason: "Replaced by the covenant update.",
     });
-    if (!successorEligible) return H.jsonReply({ error: "invalid_successor" }, 422);
+    attempt += 1;
+    if (attempt === 1) return H.jsonReply({ error: "invalid_successor" }, 422);
+    if (attempt === 2) return Promise.reject(new TypeError("Failed to fetch"));
     return H.jsonReply({
       ...historical,
       rev: 5,
@@ -576,14 +662,24 @@ it("validates the optional reason and records withdrawal of a superseded edition
   expect(reason).toHaveAccessibleDescription("Enter a reason or leave the field empty.");
   expect(fetch).not.toHaveBeenCalled();
   fireEvent.change(reason, { target: { value: " Replaced by the covenant update. " } });
+  button("Confirm withdrawal").focus();
   click("Confirm withdrawal");
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "The linked successor edition is no longer eligible. Reopen the edition to refresh its lineage.",
   );
-  successorEligible = true;
+  expect(reason).toHaveFocus();
+  button("Confirm withdrawal").focus();
+  click("Confirm withdrawal");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The research note action failed. Try again.",
+  );
+  expect(reason).toHaveFocus();
+  button("Confirm withdrawal").focus();
   click("Confirm withdrawal");
   expect(await screen.findByRole("heading", { name: "Withdrawn edition" })).toBeVisible();
-  const record = within(screen.getByRole("region", { name: "Withdrawal record" }));
+  const region = screen.getByRole("region", { name: "Withdrawal record" });
+  expect(region).toHaveFocus();
+  const record = within(region);
   expect(record.getByText("Replaced by the covenant update.")).toBeVisible();
   expect(record.getByText(UTC)).toBeVisible();
   expect(record.getByRole("link", { name: "Superseded by edition #25" })).toBeVisible();
