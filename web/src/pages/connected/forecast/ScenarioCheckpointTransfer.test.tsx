@@ -278,6 +278,9 @@ it("EX-K4-12..16 and EX-K4-18 saves an immutable checkpoint with explicit units 
   const date = dated.getByLabelText("Capex date");
   const amount = dated.getByLabelText("Capex amount");
   const unit = dated.getByRole("combobox", { name: "Capex unit" });
+  expect(date).toHaveClass("h-9");
+  expect(amount).toHaveClass("h-9");
+  expect(unit).toHaveClass("h-9");
   fireEvent.change(date, { target: { value: "2027-06-30" } });
   fireEvent.change(amount, { target: { value: "10" } });
   click("Add dated capex");
@@ -291,6 +294,14 @@ it("EX-K4-12..16 and EX-K4-18 saves an immutable checkpoint with explicit units 
   click("Add dated capex");
   expect(june).toHaveTextContent("135.0000");
   expect(dated.getByText("First shortfall · 2027-09-15")).toBeVisible();
+  expect(dated.getByText("First shortfall · 2027-09-15")).toHaveClass("tabular-nums");
+  expect(dated.getByText("Dated trough · 2027-09-15")).toHaveClass("tabular-nums");
+  for (const name of ["Edit capex on 2027-06-30", "Remove capex on 2027-06-30"]) {
+    expect(dated.getByRole("button", { name })).toHaveClass(
+      "bg-primary",
+      "before:border-border-control",
+    );
+  }
   expect(dated.getByText("55.0000")).toBeVisible();
   expect(dated.getByText("-25.0000")).toBeVisible();
   expect(dated.getByText("-5.0000")).toBeVisible();
@@ -299,7 +310,7 @@ it("EX-K4-12..16 and EX-K4-18 saves an immutable checkpoint with explicit units 
   const save = await screen.findByRole("button", { name: "Save checkpoint" });
   fireEvent.click(save);
   fireEvent.click(save);
-  await screen.findByText("Northbridge scenario checkpoint · revision 1");
+  await screen.findByText("Northbridge scenario checkpoint · Revision 1");
   expect(screen.getByText("Saved to checkpoint")).toBeVisible();
   expect(saves).toHaveLength(1);
   expect(saves[0]).toMatchObject({
@@ -321,7 +332,7 @@ it("EX-K4-12..16 and EX-K4-18 saves an immutable checkpoint with explicit units 
       .getAllByRole("cell")
       .map((cell) => cell.textContent),
   ).toEqual(["145.0000", "145.0000", "0.0000"]);
-  expect(screen.getByText("Northbridge scenario checkpoint · revision 1")).toBeVisible();
+  expect(screen.getByText("Northbridge scenario checkpoint · Revision 1")).toBeVisible();
   expect(saves).toHaveLength(1);
 });
 
@@ -765,14 +776,14 @@ it.each(["reload", "reopen"])("keeps CHK-1 dismissed after CHK-2 (%s)", async (n
 
   const reopened = mountForecast();
   await enterSandbox();
-  await screen.findByText(`${CHECKPOINT.title} · revision 1`);
+  await screen.findByText(`${CHECKPOINT.title} · Revision 1`);
   const saveNew = await screen.findByRole("button", { name: "Save checkpoint" });
   expect(saveNew).toBeEnabled();
   expect(paths).toContain(`${COLLECTION}/${CHECKPOINT_ID}`);
   expect(screen.queryByText("Only the checkpoint is saved.")).toBeNull();
   expect(screen.queryByRole("button", { name: "Retry transfer" })).toBeNull();
   fireEvent.click(saveNew);
-  expect(await screen.findByText(`${next.title} · revision 1`)).toBeVisible();
+  expect(await screen.findByText(`${next.title} · Revision 1`)).toBeVisible();
   expect(saves).toHaveLength(1);
   expect(saves[0]).toMatchObject({ edition: BL2.edition, run_digest: BL2.runDigest });
   reopened.unmount();
@@ -787,7 +798,7 @@ it.each(["reload", "reopen"])("keeps CHK-1 dismissed after CHK-2 (%s)", async (n
   mountForecast();
   await enterSandbox();
   const selected = navigation === "reopen" ? CHECKPOINT : next;
-  expect(await screen.findByText(`${selected.title} · revision 1`)).toBeVisible();
+  expect(await screen.findByText(`${selected.title} · Revision 1`)).toBeVisible();
   expect(await screen.findByRole("button", { name: "Transfer to Snapshot" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Save checkpoint" })).toBeEnabled();
   expect(screen.queryByText("Only the checkpoint is saved.")).toBeNull();
@@ -897,7 +908,7 @@ it("refuses stale annual drivers after remounting Forecast on the same report", 
     driver_deltas: [],
     outputs: { tax_wc: null, annualComparison: [], annualComparisonUnavailable: true },
   });
-  expect(await screen.findByText("Northbridge scenario checkpoint · revision 1")).toBeVisible();
+  expect(await screen.findByText("Northbridge scenario checkpoint · Revision 1")).toBeVisible();
 });
 
 it("discloses omitted annual figures when first opening a stale Forecast without a schedule", async () => {
@@ -929,7 +940,7 @@ it("discloses omitted annual figures when first opening a stale Forecast without
     driver_deltas: [],
     outputs: { tax_wc: null, annualComparison: [], annualComparisonUnavailable: true },
   });
-  expect(await panel.findByText("Northbridge scenario checkpoint · revision 1")).toBeVisible();
+  expect(await panel.findByText("Northbridge scenario checkpoint · Revision 1")).toBeVisible();
 });
 
 it("refuses annual driver saves when the report delivery digest is explicitly null", async () => {
@@ -1059,7 +1070,7 @@ it("EX-R2-03..05 preserves the checkpoint and never retries a version conflict a
       "Snapshot changed since you opened it. Manual reconciliation is required.",
     ),
   ).toBeVisible();
-  expect(screen.getByText("Northbridge scenario checkpoint · revision 1")).toBeVisible();
+  expect(screen.getByText("Northbridge scenario checkpoint · Revision 1")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Retry transfer" })).toBeNull();
   expect(server.paths.some((path) => path.startsWith(`${SNAPSHOTS}/`))).toBe(false);
   expect(server.writes).toHaveLength(1);
@@ -1113,7 +1124,7 @@ it.each(["listed", "fetched", "different run", "not found"])(
     mountForecast();
     await enterSandbox();
     const selected = source === "listed" || source === "fetched" ? OLDER_CHECKPOINT : CHECKPOINT;
-    expect(await screen.findByText(`${selected.title} · revision 1`)).toBeVisible();
+    expect(await screen.findByText(`${selected.title} · Revision 1`)).toBeVisible();
     expect(readCheckpoint).toHaveBeenCalledTimes(source === "listed" ? 0 : 1);
   },
 );
