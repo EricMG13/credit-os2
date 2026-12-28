@@ -189,8 +189,9 @@ type Revocation = {
   sticky?: boolean;
 };
 
-function reconcileListedEdition(current: ResearchNote | undefined, listed: Note) {
+function reconcileListedEdition(current: ResearchNote | undefined, listed?: Note) {
   if (
+    !listed ||
     current?.id !== listed.id ||
     listed.rev < current.rev ||
     isRedactedReplay(current) ||
@@ -1525,7 +1526,7 @@ export function IqChat({
           if (signal.aborted || revokedNotes.current.has(requestedNoteId)) return null;
           return { epoch, id: requestedNoteId, value };
         } catch (error) {
-          if (error instanceof RequestError && error.status === 404)
+          if (error instanceof RequestError && (error.status === 403 || error.status === 404))
             return { epoch, id: requestedNoteId, value: null };
           throw error;
         }
@@ -1939,8 +1940,6 @@ export function IqChat({
       invalidateRevocation({ noteIds: [reply.id], directNoteDenial: true, sticky: true });
       return;
     }
-    // Rechecking access can revoke the note without restoring its redacted content.
-    if (reply.id === redactedNoteId) return;
     const { value } = reply;
     const deniedSources = deniedNoteSources(value, resultsRef.current, deniedComparisons.current);
     if (deniedSources.length) {
@@ -1952,8 +1951,26 @@ export function IqChat({
       retryNote();
       return;
     }
+    if (reply.id === redactedNoteId) {
+      // A confirmed replacement permission does not restore redacted edition content.
+      setUpdatedNote((current) =>
+        current?.id === reply.id && current.canCreateReplacement !== value.canCreateReplacement
+          ? {
+              ...current,
+              author_id: value.author_id,
+              canCreateReplacement: value.canCreateReplacement,
+            }
+          : current,
+      );
+      return;
+    }
     noteSources.current.set(reply.id, keptSources(value));
-    setAuthorizedNote(value);
+    setAuthorizedNote(
+      reconcileListedEdition(
+        value,
+        notesList?.notes.find((item) => item.id === value.id),
+      ),
+    );
   });
   const acceptNotes = useEffectEvent((reply: NonNullable<typeof notesResource.value>) => {
     const stale = reply.epoch !== revocationEpoch.current;
@@ -2066,6 +2083,56 @@ export function IqChat({
     if (notesError) console.warn("Failed to load Research Notes", notesError);
   }, [notesError]);
   const notes = notesList?.available === true ? notesList.notes : undefined;
+  const [reviewedEdition, setReviewedEdition] = useState<number>();
+  if (reviewedEdition !== undefined && reviewedEdition !== noteId) setReviewedEdition(undefined);
+  const reviewPredecessor =
+    note?.status === "draft"
+      ? notes?.find(
+          (item) =>
+            item.id === note.supersedes_id &&
+            (item.status === "published" || item.status === "superseded") &&
+            item.publicationStatus === "published",
+        )
+      : undefined;
+  const reviewSubject =
+    note?.status === "draft"
+      ? reviewPredecessor
+      : note && !isRedactedReplay(note)
+        ? note
+        : undefined;
+  const reviewToken = notesList?.available !== false ? reviewSubject?.reviewStateToken : undefined;
+  const reviewId = reviewedEdition === noteId && reviewToken ? reviewSubject?.id : undefined;
+  const [reviewAttempt, setReviewAttempt] = useState(0);
+  const reviewGeneration = useRef(0);
+  useLayoutEffect(() => {
+    reviewGeneration.current += 1;
+    return () => {
+      reviewGeneration.current += 1;
+    };
+  }, [reviewId, reviewToken, reviewAttempt]);
+  const reviews = useResource(
+    useCallback(
+      async (signal: AbortSignal) => {
+        if (reviewId === undefined) return null;
+        const generation = ++reviewGeneration.current;
+        try {
+          const summary = await notesApi.listReviews(reviewId, signal);
+          if (signal.aborted || generation !== reviewGeneration.current) return null;
+          if (summary.noteId !== reviewId || summary.reviewStateToken !== reviewToken)
+            throw new Error("Edition reviews changed. Refresh to see the current reviews.");
+          return { summary, attempt: reviewAttempt };
+        } catch (error) {
+          if (signal.aborted || generation !== reviewGeneration.current) return null;
+          throw error;
+        }
+      },
+      [reviewAttempt, reviewId, reviewToken],
+    ),
+  );
+  function refreshReviews() {
+    setReviewAttempt((current) => current + 1);
+    retryNotes();
+  }
   const sidebarNotes = useMemo(() => {
     if (readOnly) return undefined;
     return notes?.map(({ id, title, status }) => ({ id, title, status }));
@@ -3751,7 +3818,8 @@ export function IqChat({
     }
     // Discard list snapshots taken before the new edition existed.
     revocationEpoch.current += 1;
-    setSelectedNoteId(successor.id);
+    selectEdition(successor.id);
+    if (reviewedEdition === successor.supersedes_id) setReviewedEdition(successor.id);
     setUpdatedNote(successor);
     setNotesList((list) => ({
       available: true,
@@ -3771,6 +3839,10 @@ export function IqChat({
     selectMode("note");
   }
   function assessImpact() {
+    if (note && reviewToken) {
+      setReviewedEdition(note.id);
+      return;
+    }
     if (!noteStaleness) return;
     setComposerText((text) =>
       [text, `Assess how this update affects the note’s conclusions: ${noteStaleness.summary}`]
@@ -4802,10 +4874,11 @@ export function IqChat({
               >
                 {id === "note" && (
                   <>
-                    {(note || noteId === null) && (
+                    {(note || noteId === null || (noteUnavailable && noteMode === "note")) && (
                       <NoteModeChunk.Loaded
                         key={noteId ?? activeId}
                         note={note}
+                        unavailable={noteUnavailable && noteMode === "note"}
                         viewerId={viewerId}
                         noteWritesEnabled={noteWritesEnabled}
                         publishPreviewEnabled={noteWritesEnabled}
@@ -4848,6 +4921,10 @@ export function IqChat({
                               );
                             } else {
                               noteSources.current.set(edition.id, keptSources(edition));
+                              if (TERMINAL_EDITION_STATUSES.has(edition.status) && loadNotes) {
+                                revocationEpoch.current += 1;
+                                retryNotes();
+                              }
                             }
                             setUpdatedNote(edition);
                           }
@@ -4871,16 +4948,29 @@ export function IqChat({
                         onPromotionApplied={clearPromotion}
                         staleness={noteStaleness ?? undefined}
                         onAssessImpact={
-                          isLinkedToSession || note?.mnpi_label === "public"
+                          reviewToken || isLinkedToSession || note?.mnpi_label === "public"
                             ? assessImpact
+                            : undefined
+                        }
+                        review={
+                          reviewToken
+                            ? {
+                                summary:
+                                  reviews.value?.attempt === reviewAttempt
+                                    ? reviews.value.summary
+                                    : undefined,
+                                requested: reviewId !== undefined,
+                                error: reviews.error,
+                                onRefresh: refreshReviews,
+                              }
                             : undefined
                         }
                       />
                     )}
-                    {!note && noteId !== null && !noteResource.error && (
-                      <p role={noteUnavailable ? "alert" : "status"}>{noteStatus}</p>
+                    {!note && noteId !== null && !noteUnavailable && !noteResource.error && (
+                      <p role="status">{noteStatus}</p>
                     )}
-                    {noteResource.error && (
+                    {!noteUnavailable && noteResource.error && (
                       <button type="button" className={PANE_CONTROL} onClick={noteResource.retry}>
                         Could not load note. Retry
                       </button>

@@ -30,6 +30,7 @@ function EditionRows({
   return (
     <ul className="grid gap-2">
       {notes.map((note) => {
+        const count = note.openReviewCount ?? 0;
         const receipt = note.publicationReceipt;
         const publishedAt = receipt?.publishedAt;
         const historicalLabel =
@@ -74,6 +75,11 @@ function EditionRows({
               {receipt?.eligibleRowsOnly && (
                 <span className="rounded-md bg-surface-subtle px-2 py-1 font-medium">
                   Eligible rows only
+                </span>
+              )}
+              {count > 0 && (
+                <span className="rounded-md bg-surface-subtle px-2 py-1 font-medium tabular-nums">
+                  {count} {count === 1 ? "review open" : "reviews open"}
                 </span>
               )}
               {publishedAt && <time dateTime={publishedAt}>{formatUtcTimestamp(publishedAt)}</time>}

@@ -22,6 +22,7 @@ import {
   savePendingPublish,
   TERMINAL_EDITION_STATUSES,
   type NoteOperationReceipt,
+  type NoteReviewsResponse,
   type PendingPublishOperation,
 } from "../../connected/api/notesApi";
 import { useResource } from "../../connected/useResource";
@@ -36,6 +37,7 @@ import type { ClaimCheck } from "../PrePublishInspector";
 import { useBoundNote } from "./useBoundNote";
 import { KeptComparison } from "./CompareMatrixMode";
 import EditionDistributionPanel from "./EditionDistributionPanel";
+import { DocumentBasisSelector, EditionReviewPanel } from "./EditionReviewPanel";
 import NoteModeFrame from "./NoteModeFrame";
 
 export type EditorNote = Pick<
@@ -55,6 +57,9 @@ export type EditorNote = Pick<
   | "lineage"
   | "withdrawal"
   | "rights"
+  | "canCreateReplacement"
+  | "openReviewCount"
+  | "reviewStateToken"
 > & { supersedes_id?: number | null };
 
 type Note = EditorNote;
@@ -76,6 +81,7 @@ function confirmsEdition(received: Note, status: Note["status"], mnpiLabel: Note
 
 type Props = {
   note?: Note;
+  unavailable?: boolean;
   viewerId?: number;
   issuerId?: string;
   issuerNames?: Readonly<Record<string, string>>;
@@ -100,6 +106,12 @@ type Props = {
   onPromotionApplied?: (applied: Promotion) => void;
   staleness?: { deltaBps: string; summary: string };
   onAssessImpact?: (noteId: number) => void;
+  review?: {
+    summary?: NoteReviewsResponse;
+    requested: boolean;
+    error: string;
+    onRefresh: () => void;
+  };
 };
 
 const ACTION_LABELS = {
@@ -129,6 +141,8 @@ const ALL_EDITION_STATUSES = new Set<Note["status"]>([
 ]);
 
 const PUBLISH_REFUSALS = {
+  executed_basis_required:
+    "Pin the executed document as the current basis for the bound claim before publishing.",
   provenance_mismatch:
     "The server found a cited or derived claim that disagrees with its evidence.",
   mnpi_breach:
@@ -140,6 +154,7 @@ const PUBLISH_REFUSALS = {
 type PublishRefusal = keyof typeof PUBLISH_REFUSALS | "owner_decisions_pending";
 
 const CLEARABLE_DRAFT_REFUSALS = new Set([
+  "executed_basis_required",
   "owner_decisions_pending",
   "audience_not_in_grant",
   "unresolved_recipient",
@@ -200,6 +215,7 @@ function publishRefusal(error: unknown, live: boolean): PublishRefusal | null {
   if (error.status === 403) return "forbidden";
   if (error.status !== 422) return null;
   if (error.message === "owner_decisions_pending") return error.message;
+  if (error.message === "executed_basis_required") return error.message;
   return error.message === "provenance_mismatch" || error.message === "mnpi_breach"
     ? error.message
     : "rejected";
@@ -746,6 +762,7 @@ function NoteEdition({
   onSelectNote,
   staleness,
   onAssessImpact,
+  review,
 }: Props & {
   note: Note;
   onLocalUnavailable: (receiptError?: string) => void;
@@ -775,6 +792,11 @@ function NoteEdition({
   }, [edition.id, edition.publicationReceipt, edition.publicationStatus, livePublishFlow]);
   const [intendedAudience, setIntendedAudience] = useState<readonly number[]>();
   const [eligibleRowsOnly, setEligibleRowsOnly] = useState(false);
+  const reviewToken = review?.summary?.reviewStateToken;
+  const [addressed, setAddressed] = useState<{ token?: string; ids: readonly string[] }>({
+    ids: [],
+  });
+  if (addressed.token !== reviewToken) setAddressed({ token: reviewToken, ids: [] });
   const inFlight = useRef(false);
   const revocationGeneration = useRef(0);
   useLayoutEffect(
@@ -820,13 +842,17 @@ function NoteEdition({
   if (note !== previousNote) {
     setPreviousNote(note);
     if (
-      !redacted &&
+      (!redacted || isRedactedReplay(note)) &&
       note.id === edition.id &&
       note.rev === edition.rev &&
       TERMINAL_EDITION_STATUSES.has(edition.status) &&
       TERMINAL_EDITION_STATUSES.has(note.status)
     ) {
-      setEdition({ ...edition, ...editionGovernance(note) });
+      setEdition({
+        ...edition,
+        ...editionGovernance(note),
+        author_id: note.author_id ?? edition.author_id,
+      });
     }
   }
   if (!redacted && note.id === edition.id && note.rev > edition.rev && pending === null) {
@@ -1076,7 +1102,9 @@ function NoteEdition({
       setError(
         failure.status === 403
           ? PUBLISH_REFUSALS.forbidden
-          : "Publication was refused. Review the refreshed pre-publish checks.",
+          : failure.message === "executed_basis_required"
+            ? PUBLISH_REFUSALS.executed_basis_required
+            : "Publication was refused. Review the refreshed pre-publish checks.",
       );
       return;
     }
@@ -1210,6 +1238,7 @@ function NoteEdition({
       intendedAudience: preview.intendedAudience,
       eligibleRowsOnly,
       previewDigest: preview.previewDigest,
+      addressedEventIds: addressed.ids.length ? [...addressed.ids] : undefined,
     };
     if (!savePendingPublish(input)) {
       setError("Publication needs session storage to recover a receipt. Enable it and try again.");
@@ -1236,11 +1265,11 @@ function NoteEdition({
     onNoteUpdated?.(withdrawn);
   }
 
-  async function revise(generation: number) {
+  async function revise(generation: number, content?: Pick<Note, "title" | "text">) {
     const draft = await notesApi.createDraft({
       issuer_id: issuerId,
-      title: edition.title,
-      text: edition.text,
+      title: content?.title ?? edition.title,
+      text: content?.text ?? edition.text,
       mnpi_label: mnpiLabel,
       supersedes_id: edition.id,
     });
@@ -1279,6 +1308,11 @@ function NoteEdition({
     (isAuthor || (legacy && (viewerId == null || authorId == null)));
   const canRevise =
     canManage && edition.status === "published" && Boolean(issuerId || noteWritesEnabled);
+  const canReplace =
+    writesAllowed &&
+    isAuthor &&
+    edition.canCreateReplacement === true &&
+    (deliveryWithheld || edition.status === "withdrawn");
   const canWithdraw =
     canManage &&
     noteWritesEnabled &&
@@ -1334,7 +1368,7 @@ function NoteEdition({
           )}
         </div>
       )}
-      {!redacted && staleness && signedDelta && edition.id === note.id && (
+      {!review && !redacted && staleness && signedDelta && edition.id === note.id && (
         <section className="grid gap-2 rounded-lg border border-border-hairline bg-surface-subtle p-3">
           <h2 className="text-body font-medium text-text-primary tabular-nums">
             Review suggested ({signedDelta} bps)
@@ -1385,6 +1419,75 @@ function NoteEdition({
         draftNavigationBlocked={draftNavigationBlocked}
         withdrawalRecord={withdrawalRecord}
       />
+      {edition.status === "draft" && (
+        <DocumentBasisSelector
+          noteId={edition.id}
+          rev={edition.rev}
+          canEdit={editable && isAuthor && noteWritesEnabled === true && pending === null}
+          onPinned={(rev) => {
+            if (rev <= edition.rev) return;
+            const pinned = { ...edition, rev };
+            setEdition(pinned);
+            setRefusal(null);
+            setError(null);
+            onNoteUpdated?.(pinned);
+          }}
+        />
+      )}
+      {review && !redacted && edition.id === note.id && (
+        <>
+          {!review.requested && onAssessImpact && (
+            <Button size="sm" color="secondary" onPress={() => onAssessImpact(edition.id)}>
+              {edition.status === "draft" ? "Choose addressed reviews" : "Assess impact in note"}
+            </Button>
+          )}
+          {review.requested && review.error && (
+            <div role="alert">
+              <p>Edition reviews could not be loaded.</p>
+              <Button size="sm" color="secondary" onPress={review.onRefresh}>
+                Retry reviews
+              </Button>
+            </div>
+          )}
+          {review.requested && !review.summary && !review.error && (
+            <p role="status">Loading edition reviews…</p>
+          )}
+          {review.summary && edition.status !== "draft" && review.summary.noteId === edition.id && (
+            <EditionReviewPanel
+              key={reviewToken}
+              summary={review.summary}
+              successorNoteId={successorNoteId}
+              onStartRevision={(event) => {
+                if (canManage && isAuthor && event.canRevise) void act("revise", revise);
+              }}
+              onDisposition={review.onRefresh}
+            />
+          )}
+          {review.summary &&
+            edition.status === "draft" &&
+            isAuthor &&
+            !!review.summary.openItems.length && (
+              <fieldset className="grid gap-2 text-small">
+                <legend className="font-medium">Reviews addressed by this edition</legend>
+                {review.summary.openItems.map(({ eventId, reasonSummary }) => (
+                  <label key={eventId} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={addressed.ids.includes(eventId)}
+                      onChange={({ currentTarget: { checked } }) =>
+                        setAddressed(({ ids, token }) => ({
+                          token,
+                          ids: checked ? [...ids, eventId] : ids.filter((id) => id !== eventId),
+                        }))
+                      }
+                    />
+                    {reasonSummary}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+        </>
+      )}
       {edition.status === "draft" && (editable || !edition.entries?.length) ? (
         <div className="grid gap-2">
           <label htmlFor={textId} className="text-small font-medium text-text-primary">
@@ -1455,6 +1558,34 @@ function NoteEdition({
             />
           )}
         </div>
+      )}
+      {canReplace && (
+        <form
+          className="grid gap-2 text-small"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const data = new FormData(event.currentTarget);
+            const title = String(data.get("title") ?? "").trim();
+            const text = String(data.get("text") ?? "").trim();
+            if (!title || !text) {
+              setError("Enter a title and text for the replacement draft.");
+              return;
+            }
+            void act("revise", (generation) => revise(generation, { title, text }));
+          }}
+        >
+          <label className="grid gap-1">
+            Replacement title
+            <input name="title" required maxLength={200} className="rounded-md border p-2" />
+          </label>
+          <label className="grid gap-1">
+            Replacement text
+            <textarea name="text" required maxLength={20000} className="rounded-md border p-2" />
+          </label>
+          <Button type="submit" size="sm" color="secondary" isDisabled={pending !== null}>
+            Create replacement draft
+          </Button>
+        </form>
       )}
       {pending && (
         <p role="status" className="text-small text-text-secondary">
@@ -1581,18 +1712,26 @@ function NoteEdition({
   );
 }
 
+function UnavailableEdition({ alert }: { alert: boolean }) {
+  const target = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    target.current?.focus();
+  }, []);
+  return (
+    <p ref={target} role={alert ? "alert" : "status"} tabIndex={-1} className="p-5">
+      {NOTE_UNAVAILABLE}
+    </p>
+  );
+}
+
 export default function NoteEditorMode(props: Props = {}) {
-  const { note, noteWritesEnabled } = props;
+  const { note, noteWritesEnabled, unavailable } = props;
   const [unavailableEdition, setUnavailableEdition] = useState<{
     id: number;
     receiptError?: string;
   }>();
-  if (note && unavailableEdition?.id === note.id) {
-    return (
-      <p role={unavailableEdition.receiptError ? "alert" : "status"} className="p-5">
-        {unavailableEdition.receiptError ?? NOTE_UNAVAILABLE}
-      </p>
-    );
+  if (unavailable || (note && unavailableEdition?.id === note.id)) {
+    return <UnavailableEdition alert={Boolean(unavailable || unavailableEdition?.receiptError)} />;
   }
   if (note) {
     return (
