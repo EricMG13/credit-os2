@@ -125,7 +125,35 @@ def _sqlite_objects(pattern: str) -> set[tuple[str, str]]:
 
 
 def test_append_only_triggers_match_sqlite() -> None:
-    sqlite_tables = _sqlite_objects(r"CREATE TRIGGER.*BEFORE UPDATE ON (\w+)\n")
+    guards: dict[str, set[tuple[str, str]]] = {"update": set(), "delete": set()}
+    conditional = set()
+    for schema, ddl in _SQLITE_DDL.items():
+        for statement in ddl:
+            sql = " ".join(statement.lower().split())
+            if not sql.startswith("create trigger "):
+                continue
+            match = re.match(
+                r"create trigger (?:if not exists )?(\w+) before (update|delete|insert) "
+                r"on (\w+) (when|begin)\b",
+                sql,
+            )
+            assert match, (schema, sql)
+            name, action, table, clause = match.groups()
+            if clause == "when":
+                conditional.add((schema, table, action, name))
+            else:
+                assert action in guards, (schema, sql)
+                guards[action].add((schema, table))
+
+    sqlite_tables = guards["update"]
+    assert sqlite_tables == guards["delete"]
+    replacements = {
+        (schema, table, "insert", f"{table}_no_replace") for schema, table in sqlite_tables
+    }
+    assert conditional == replacements | {
+        ("host_private", "schema_meta", "insert", "v2_receipt_no_insert"),
+        ("host_private", "schema_meta", "update", "v2_receipt_no_update"),
+    }
     pg_tables = re.findall(
         r"^CREATE TRIGGER \w+\s+BEFORE UPDATE OR DELETE ON (\w+)\.(\w+)\s+"
         r"FOR EACH ROW EXECUTE FUNCTION host_private\.reject_append_only_mutation\(\);",
