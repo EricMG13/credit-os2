@@ -18,7 +18,7 @@ from test_iq_40d_monitoring_signal import _NOW, _PUBLISHED, _SOURCE, _story
 from test_p2_14b1_notes_leading import _new_draft, _verdict
 
 from deploy_workflow.accounts.store import write_transaction
-from deploy_workflow.iq import claims, doc_versions, edition_distribution, install, notes
+from deploy_workflow.iq import claims, doc_versions, edition_distribution, install, notes, thesis
 from deploy_workflow.iq import monitoring_job as jobs
 from deploy_workflow.iq import publication_service as service
 from deploy_workflow.iq import review_queue as queue
@@ -58,8 +58,8 @@ def test_v2_restore_upgrades_without_replacing_receipts(tmp_path):
             db.execute("DELETE FROM note_publications")
 
 
-@pytest.mark.parametrize("case", ["disabled", "withdrawal", "newer"])
-def test_legacy_successor_and_interrupted_withdrawal_order(dbs, monkeypatch, case):
+@pytest.mark.parametrize("case", ["disabled", "withdrawal", "newer", "superseded"])
+def test_legacy_successor_and_interrupted_withdrawal_order(dbs, iq_path, monkeypatch, case):
     iq, host = dbs
     _set_switch(host, case != "disabled")
     publish = partial(notes.publish, *dbs, verdict=_verdict(), actor_id=7, now=_NOW)
@@ -69,21 +69,36 @@ def test_legacy_successor_and_interrupted_withdrawal_order(dbs, monkeypatch, cas
     order = [(1, first, "receipt", f"legacy:{first}")]
     if case == "newer":
         publish(second)
-    if case != "disabled":
+    if case in {"newer", "withdrawal"}:
         _withdraw(dbs, first, monkeypatch)
-    if case == "newer":
+    if case == "superseded":
+        host_path = iq_path.parent / "host" / host_private.HOST_PRIVATE_FILE
+
+        def begin(db):
+            if db is host:
+                with install.connect(iq_path) as peer, closing(sqlite3.connect(host_path)) as sink:
+                    third = _new_draft(peer, supersedes_id=second)
+                    order.append((2, third, "receipt", f"legacy:{third}"))
+                    notes.publish(peer, sink, third, verdict=_verdict(), actor_id=7, now=_NOW)
+            return write_transaction(db)
+
+        monkeypatch.setattr(notes, "write_transaction", begin)
+        with pytest.raises(thesis.InvalidTransition, match="superseded"):
+            publish(second)
+        assert not notes.has_publication_receipt(host, second)
+    elif case == "newer":
         third = _new_draft(iq, supersedes_id=second)
         sql = "SELECT status FROM research_notes ORDER BY idea_id"
         changes = iq.total_changes
-        with pytest.raises(notes.PublishRefused):
-            publish(third)
+        pytest.raises(notes.PublishRefused, publish, third)
         assert iq.total_changes == changes
-        assert iq.execute(sql).fetchall() == [("withdrawn",), ("published",), ("draft",)]
+        assert list(map(tuple, iq.execute(sql))) == [("withdrawn",), ("published",), ("draft",)]
     else:
         publish(second)
     if case == "withdrawal":
         order.append((2, first, "withdrawal", f"withdraw:{first}:{_PUBLISHED}"))
-    order.append((len(order) + 1, second, "receipt", f"legacy:{second}"))
+    if case != "superseded":
+        order.append((len(order) + 1, second, "receipt", f"legacy:{second}"))
     assert host.execute(_ORDER, (first,)).fetchall() == order
 
 
@@ -96,14 +111,13 @@ def test_document_pin_switch_and_frozen_projection(case, variant):
         claim = claims.Derived("median", "median", (), "id:acme", "leverage", ("FY26",), "x", "4.2")
         _save(wave, path, (claim,))
         pin = replace(pin, claim_id="median")
+    publish = path + "/publish"
+    code, error = (422, "unsupported_operation") if omitted else (503, "monitoring_writes_disabled")
     with _stores(wave) as stores:
         request["rev"] = doc_versions.pin_note_document(stores, evidence, pin)["rev"]
         _set_switch(stores[1], omitted)
-    publish = path + "/publish"
-    code, error = (422, "unsupported_operation") if omitted else (503, "monitoring_writes_disabled")
-    assert wave.post(publish, request, status=code)["error"] == error
-    with _host(wave) as host:
-        _set_switch(host, True)
+        assert wave.post(publish, request, status=code)["error"] == error
+        _set_switch(stores[1], True)
     wave.post(publish, request | {"eligible_rows_only": variant != "ordinary"})
     [(raw,)] = wave.rows("SELECT doc_pins_json FROM monitoring_publish_ops")
     kept = dict(doc_id=pin.doc_id, issuer_id="acme", instrument_id="TRANCHE-A")
@@ -111,7 +125,11 @@ def test_document_pin_switch_and_frozen_projection(case, variant):
     assert json.loads(raw) == ([] if omitted else [kept])
 
 
-def _open_reviews(wave, root: int) -> list[str]:
+@pytest.fixture
+def handover(case):
+    wave, evidence = case
+    path, request = _create(wave, issuer_id="acme")
+    root = wave.post(path + "/publish", request)["id"]
     with closing(store.open_db(wave.root)) as signal, signal:
         sql = """INSERT INTO sources (id,name,kind,url,state,proposed_by,created_at,
                   ai_permitted,shared_excerpt_permitted,ai_epoch,excerpt_epoch)
@@ -123,15 +141,7 @@ def _open_reviews(wave, root: int) -> list[str]:
         context = jobs.MonitoringContext(*stores, wave.root, partial(datetime.now, UTC))
         assert jobs.run_signal_spread_scan(context) == 2
     sql = "SELECT event_id FROM review_events WHERE lineage_root_id=? ORDER BY idempotency_key"
-    return [row[0] for row in wave.rows(sql, root)]
-
-
-@pytest.fixture
-def handover(case):
-    wave, evidence = case
-    path, request = _create(wave, issuer_id="acme")
-    root = wave.post(path + "/publish", request)["id"]
-    events = _open_reviews(wave, root)
+    events = [row[0] for row in wave.rows(sql, root)]
     path, request = _create(wave, supersedes_id=root, issuer_id="acme")
     return wave, evidence, root, int(path.rsplit("/", 1)[1]), path, request, events
 
@@ -142,8 +152,7 @@ def handover(case):
 def test_interrupted_receipt_projects_carried_events(handover, monkeypatch, variant):
     wave, evidence, root, note, path, request, (first, other) = handover
     closed, revised = variant == "no_change", variant == "revoked_after"
-    before = closed or variant == "revoked_before"
-    if before or revised:
+    if (before := variant in {"no_change", "revoked_before"}) or revised:
         request["addressed_event_ids"] = [first]
     _interrupt_edition(wave, monkeypatch, path, request, before)
     if variant == "missing_seq":
@@ -164,19 +173,17 @@ def test_interrupted_receipt_projects_carried_events(handover, monkeypatch, vari
             store.set_source_policy(signal, 1, shared_excerpt_permitted=False)
     if before:
         _interrupt_edition(wave, monkeypatch, path, request, False)
-    uri = (wave.host / host_private.HOST_PRIVATE_FILE).as_uri() + "?mode=ro"
-    with install.connect(wave.accounts / FILE, "ro") as iq:
-        with closing(sqlite3.connect(uri, uri=True)) as host:
-            overlay = service.project_lineage_chronology(iq, host, root)
+    open_ro = partial(host_private.open_host_private, wave.host, read_only=True)
+    with install.connect(wave.accounts / FILE, "ro") as iq, closing(open_ro()) as host:
+        overlay = service.project_lineage_chronology(iq, host, root)
     for event, status in ((first, "revised" if revised else "open"), (other, "open")):
-        patch, [row] = overlay[event]
+        edit, [row] = overlay[event]
         detail = json.loads(row["detail_json"])
         assert detail["host_seq"] == 2
         if closed and event == first:
-            assert not patch and detail["outcome"] == "skipped_mismatch"
+            assert not edit and detail["outcome"] == "skipped_mismatch"
         else:
-            assert patch["status"] == status
-            assert (patch["current_note_id"], patch["event_rev"]) == (note, 2)
+            assert (edit["status"], edit["current_note_id"], edit["event_rev"]) == (status, note, 2)
     if variant == "carry":
         legacy = request | {"audience": None, "eligible_only": False, "preview_digest": None}
         body = json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()
@@ -199,15 +206,13 @@ def test_withdrawal_handover(handover, monkeypatch, variant):
     withheld = variant == "withheld"
     _interrupt_edition(wave, monkeypatch, path, request, withheld)
     target = root if variant == "prior" else note
-    with _stores(wave) as stores:
-        iq, host = stores
+    with _stores(wave) as (iq, host):
         if withheld:
             with iq:
-                iq.execute(
-                    "UPDATE pub_operations SET status='delivery_withheld' WHERE note_id=?", (note,)
-                )
-            _withdraw(stores, target, monkeypatch)
-        _withdraw(stores, target)
+                sql = "UPDATE pub_operations SET status='delivery_withheld' WHERE note_id=?"
+                iq.execute(sql, (note,))
+            _withdraw((iq, host), target, monkeypatch)
+        _withdraw((iq, host), target)
         assert notes._has_withdrawal_order(host, target)
         with write_transaction(iq):
             assert service.reconcile_lineage_chronology(iq, host, root, _NOW)
@@ -220,20 +225,15 @@ def _withdraw(stores, note, monkeypatch=None):
         return service.Edition(*_read_edition(stores[0], note))
 
     request = edition_distribution.Withdrawal(load().note.owner_id, "Retired", None, _PUBLISHED)
-    withdraw = partial(edition_distribution.withdraw_edition, stores, request, load)
-    if monkeypatch is not None:
-        failure = Mock(side_effect=OSError("interrupted"))
-        with monkeypatch.context() as patch, pytest.raises(OSError, match="interrupted"):
-            patch.setattr(service, "record_withdrawal_order", failure)
-            withdraw()
-        return
-    withdraw()
+    if monkeypatch is None:
+        return edition_distribution.withdraw_edition(stores, request, load)
+    with monkeypatch.context() as patch, pytest.raises(OSError, match="interrupted"):
+        patch.setattr(service, "record_withdrawal_order", Mock(side_effect=OSError("interrupted")))
+        edition_distribution.withdraw_edition(stores, request, load)
 
 
 def _interrupt_edition(wave, monkeypatch, path, request, before):
-    update = service._set_operation_status
-
-    def fail_current(iq, key, status, stamp):
+    def fail_current(iq, key, status, stamp, update=service._set_operation_status):
         if key.rpartition(service._KEY_SEPARATOR)[2] == request["operation_id"]:
             raise OSError("interrupted")
         update(iq, key, status, stamp)

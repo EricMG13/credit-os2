@@ -226,6 +226,8 @@ def record_publication_receipt(
     if note.status == "withdrawn" or _has_withdrawal_order(host_db, note.idea_id):
         raise thesis.InvalidTransition("A withdrawn note cannot receive publication.")
     if not has_publication_receipt(host_db, note.idea_id):
+        if note.status == "superseded":
+            raise thesis.InvalidTransition("A superseded note cannot receive publication.")
         _record_publication(host_db, note, receipt.idea, receipt.version, stamp)
         sql = """INSERT INTO note_lineage_order (lineage_root_id, note_id, kind, operation_id,
                  event_verdicts_json, recorded_at) VALUES (?, ?, 'receipt', ?, ?, ?)"""
