@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   savePendingPublish,
@@ -11,6 +13,7 @@ import * as H from "./iqTestHelpers";
 import { formatUtcTimestamp, PublicationTrace } from "./PrePublishInspector";
 import NoteEditorMode, { type EditorNote } from "./modes/NoteEditorMode";
 import PublishedMode from "./modes/PublishedMode";
+import type { WorkspaceFlagsReply } from "./selectionTypes";
 H.installIqTestCleanup();
 afterEach(() => {
   sessionStorage.removeItem("credit-os:note-publish:24");
@@ -19,7 +22,8 @@ const NOTES = "/connected/iq/notes";
 const DETAIL = NOTES + "/24";
 const PUBLISHED_AT = "2026-12-27T18:44:31+02:00";
 const UTC = "2026-12-27 16:44 UTC";
-const EXPORT_DIGEST = "e".repeat(64);
+const EXPORT_HTML = "<!doctype html><title>Edition 24</title>";
+const EXPORT_DIGEST = createHash("sha256").update(EXPORT_HTML).digest("hex");
 const UNAVAILABLE = "Published edition — content unavailable until source records recover.";
 function componentRights(...reasons: string[]): ComponentRights {
   const permitted = reasons.length === 0;
@@ -191,55 +195,119 @@ it("shows the all-denied refusal separately from historical delivery receipts", 
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it("requires acknowledgement, downloads the HTML payload and discloses the SHA-256 in Export trace", async () => {
-  const html = "<!doctype html><title>Edition 24</title>";
-  const createObjectURL = vi.fn<(blob: Blob) => string>().mockReturnValue("blob:edition");
-  const revokeObjectURL = vi.fn();
-  vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
-  const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue(undefined);
-  H.mockFetch((input, init) => {
-    expect(H.urlOf(input)).toBe(DETAIL + "/export");
-    expect(init?.method).toBe("POST");
-    expect(H.parseRequestBody(init)).toEqual({
-      operation_id: expect.any(String) as unknown,
-      recall_limit_acknowledged: true,
-      format: "html",
+it.each([EXPORT_HTML, `${EXPORT_HTML}\n<p>${"Crédit, 債券, and 📈 ".repeat(4)}</p>`])(
+  "downloads acknowledged HTML and discloses its verified SHA-256",
+  async (html) => {
+    const digest = createHash("sha256").update(html).digest("hex");
+    const createObjectURL = vi.fn<(blob: Blob) => string>().mockReturnValue("blob:edition");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue(undefined);
+    H.mockFetch((input, init) => {
+      expect(H.urlOf(input)).toBe(DETAIL + "/export");
+      expect(init?.method).toBe("POST");
+      expect(H.parseRequestBody(init)).toEqual({
+        operation_id: expect.any(String) as unknown,
+        recall_limit_acknowledged: true,
+        format: "html",
+      });
+      return H.jsonReply({
+        replayed: false,
+        filename: "edition-24.html",
+        exportSha256: digest,
+        payloadSha256: "f".repeat(64),
+        html,
+        delivery: {
+          ...receipt,
+          channel: "offline_html",
+          editionUrl: null,
+          exportSha256: digest,
+          recallLimitAcknowledged: true,
+        },
+      });
     });
-    return H.jsonReply({
-      replayed: false,
-      filename: "edition-24.html",
-      exportSha256: EXPORT_DIGEST,
-      payloadSha256: "f".repeat(64),
-      html,
-      delivery: {
-        ...receipt,
-        channel: "offline_html",
-        editionUrl: null,
+    editor(edition, 9);
+    expect(button("Download offline HTML")).toBeDisabled();
+    expect(fetch).not.toHaveBeenCalled();
+    acknowledgeRecall();
+    click("Download offline HTML");
+    expect(await screen.findByText("Offline HTML download started.")).toBeVisible();
+    expect(download.mock.contexts).toMatchObject([
+      { download: "edition-24.html", href: "blob:edition" },
+    ]);
+    const blob = createObjectURL.mock.calls[0]?.[0];
+    expect(blob?.type).toBe("text/html;charset=utf-8");
+    expect(blob?.size).toBe(Buffer.byteLength(html, "utf8"));
+    await waitFor(() => {
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:edition");
+    });
+    expect(disclosure("Export trace")).not.toHaveAttribute("open");
+    expect(screen.getByText(digest)).not.toBeVisible();
+    fireEvent.click(screen.getByText("Export trace"));
+    expect(screen.getByText(digest)).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each(["document", "receipt"])(
+  "cancels an offline download when the %s digest disagrees",
+  async (mismatch) => {
+    const createObjectURL = vi.fn();
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL }));
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue(undefined);
+    H.mockFetch(() =>
+      H.jsonReply({
+        replayed: false,
+        filename: "edition-24.html",
         exportSha256: EXPORT_DIGEST,
-        recallLimitAcknowledged: true,
-      },
-    });
+        payloadSha256: "f".repeat(64),
+        html: mismatch === "document" ? EXPORT_HTML + "changed" : EXPORT_HTML,
+        delivery: {
+          ...receipt,
+          channel: "offline_html",
+          exportSha256: mismatch === "receipt" ? "e".repeat(64) : EXPORT_DIGEST,
+          recallLimitAcknowledged: true,
+        },
+      }),
+    );
+    editor(edition, 9);
+    acknowledgeRecall();
+    click("Download offline HTML");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Offline HTML integrity check failed. Download cancelled.",
+    );
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
+    expect(screen.queryByText("Export trace")).toBeNull();
+  },
+);
+
+it("uses returned audience labels before the first delivery and falls back for invalid labels", async () => {
+  const labeled = {
+    ...edition,
+    publicationReceipt: {
+      ...edition.publicationReceipt,
+      intendedAudience: [7, 9, 13],
+      audienceLabels: [
+        { id: 7, label: "Mina Patel" },
+        { id: 9, label: "Owen Cole" },
+        null,
+        { id: "13", label: "Invalid recipient" },
+        { id: 13, label: " " },
+      ],
+    },
+  };
+  H.mockFetch((input) => {
+    if (H.urlOf(input) === DETAIL) return H.jsonReply(labeled);
+    if (H.urlOf(input) === NOTES + "?optional=1") return H.jsonReply({ notes: [labeled] });
+    return H.pendingResponse();
   });
-  editor(edition, 9);
-  expect(button("Download offline HTML")).toBeDisabled();
-  expect(fetch).not.toHaveBeenCalled();
-  acknowledgeRecall();
-  click("Download offline HTML");
-  expect(await screen.findByText("Offline HTML download started.")).toBeVisible();
-  expect(download.mock.contexts).toMatchObject([
-    { download: "edition-24.html", href: "blob:edition" },
-  ]);
-  const blob = createObjectURL.mock.calls[0]?.[0];
-  expect(blob?.type).toBe("text/html;charset=utf-8");
-  expect(blob?.size).toBe(html.length);
-  await waitFor(() => {
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:edition");
-  });
-  expect(disclosure("Export trace")).not.toHaveAttribute("open");
-  expect(screen.getByText(EXPORT_DIGEST)).not.toBeVisible();
-  fireEvent.click(screen.getByText("Export trace"));
-  expect(screen.getByText(EXPORT_DIGEST)).toBeVisible();
-  expect(fetch).toHaveBeenCalledTimes(1);
+  render(<RoutedIq initialSearch="?mode=note&noteId=24" viewerId={7} />);
+  expect(await screen.findByRole("checkbox", { name: "Mina Patel" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Owen Cole" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Recipient 13" })).toBeChecked();
+  expect(screen.queryByRole("checkbox", { name: "Invalid recipient" })).toBeNull();
+  expect(fetch).not.toHaveBeenCalledWith(DETAIL + "/deliver", expect.anything());
 });
 
 it("explains a private edition's export restriction while preserving edition-link delivery", () => {
@@ -255,6 +323,25 @@ it("explains a private edition's export restriction while preserving edition-lin
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("hides link delivery for an author whose note writes are disabled", () => {
+  render(
+    <NoteEditorMode note={edition} viewerId={7} policyHoldDisabled noteWritesEnabled={false} />,
+  );
+  expect(screen.queryByRole("button", { name: "Deliver edition link" })).toBeNull();
+  expect(button("Download offline HTML")).toBeVisible();
+});
+
+it.each([
+  [409, "This edition has changed. Reopen it to refresh its status."],
+  [401, "This action could not be completed. Reopen the edition to check its status."],
+  [422, "This action could not be completed. Reopen the edition to check its status."],
+] as const)("gives a reopen instruction for delivery refusal %i", async (status, message) => {
+  H.mockFetch(() => H.jsonReply({ error: "refused" }, status));
+  editor();
+  click("Deliver edition link");
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+});
+
 it("blocks download if the export endpoint reports a live licence restriction", async () => {
   const denied = {
     error: "export_not_permitted",
@@ -264,7 +351,9 @@ it("blocks download if the export endpoint reports a live licence restriction", 
   editor(edition, 9);
   acknowledgeRecall();
   click("Download offline HTML");
-  expect(await screen.findByText(/A source licence does not allow offline export/u)).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "A source licence does not allow offline export.",
+  );
   expect(button("Download offline HTML")).toBeDisabled();
   expect(screen.queryByText("Offline HTML download started.")).toBeNull();
 });
@@ -282,7 +371,10 @@ it("renders structured, copyable trace rows and formats offset timestamps in UTC
     contentDigest: "b".repeat(64),
     buildSha: "f".repeat(40),
     venue: "d04a-isolated-proof",
-    pins: [{ run_id: "A1", digest: "c".repeat(64) }],
+    pins: [
+      { run_id: "A1", issuerKey: "issuer-a", digest: "c".repeat(64) },
+      { folder: "B2", issuerKey: "issuer-b", digest: "d".repeat(64) },
+    ],
   };
   render(<PublicationTrace trace={trace} />);
   expect(disclosure("Publication trace")).not.toHaveAttribute("open");
@@ -290,6 +382,11 @@ it("renders structured, copyable trace rows and formats offset timestamps in UTC
   expect(screen.getByText("A1").closest("dl")).toBeVisible();
   expect(screen.getByText(trace.buildSha)).toBeVisible();
   expect(screen.getByText(trace.venue)).toBeVisible();
+  for (const run of ["A1", "B2"]) {
+    expect(button(`Copy run ${run}`)).toBeVisible();
+    expect(button(`Copy issuer for ${run}`)).toBeVisible();
+    expect(button(`Copy run digest for ${run}`)).toBeVisible();
+  }
   click("Copy content digest");
   expect(await screen.findByText("Content digest copied.")).toHaveAttribute("role", "status");
   expect(writeText).toHaveBeenCalledExactlyOnceWith(trace.contentDigest);
@@ -323,6 +420,113 @@ it("shows only authorized lineage links and keeps a route back to Published note
   expect(onBackToPublished).toHaveBeenCalledOnce();
 });
 
+it("blocks draft lineage navigation while edits are unsaved", () => {
+  H.mockFetch(H.pendingResponse);
+  editor({
+    ...oldDraft,
+    lineage: { ...lineage, priorEditionId: 22, priorEditionStatus: "published" },
+  });
+  expect(screen.getByRole("link", { name: "Supersedes edition #22" })).toBeVisible();
+  fireEvent.change(screen.getByRole("textbox", { name: "Note text" }), {
+    target: { value: "Unsaved analyst edit" },
+  });
+  expect(screen.queryByRole("link", { name: "Supersedes edition #22" })).toBeNull();
+  expect(screen.getByText("Supersedes edition #22")).toBeVisible();
+  expect(screen.getByText("Save or copy your edits before leaving.")).toBeVisible();
+});
+
+const workspaceFlags: WorkspaceFlagsReply = {
+  workspacePreview: true,
+  previewSendEnabled: false,
+  selectionWritesEnabled: false,
+  activeModel: {
+    id: "copilot-luna-xhigh",
+    label: "Luna · Extra high",
+    vendor: "OpenAI",
+    family: "GPT-6 Luna",
+    route: "via Copilot",
+    thinking: "Extra high",
+  },
+  catalogAlternatives: [],
+};
+
+function RoutedIq({
+  initialSearch = "",
+  viewerId = 9,
+}: {
+  initialSearch?: string;
+  viewerId?: number;
+}) {
+  const [search, setSearch] = useState(initialSearch);
+  return (
+    <>
+      <output aria-label="Current IQ query">{search}</output>
+      <IqChat
+        search={search}
+        navigate={(path) => {
+          setSearch(new URL(path, "https://example.test").search);
+        }}
+        iqNoteWritesEnabled
+        viewerId={viewerId}
+        flags={workspaceFlags}
+      />
+    </>
+  );
+}
+
+it("returns to Published through the edition's back link after URL reconciliation", async () => {
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === NOTES + "?optional=1") return H.jsonReply({ notes: [edition] });
+    return path === DETAIL ? H.jsonReply(edition) : H.pendingResponse();
+  });
+  render(<RoutedIq />);
+  fireEvent.click(screen.getByRole("tab", { name: "Published" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open edition" }));
+  expect(screen.getByLabelText("Current IQ query")).toHaveTextContent("?mode=note&noteId=24");
+  fireEvent.click(await screen.findByRole("link", { name: "Back to Published notes" }));
+  expect(screen.getByLabelText("Current IQ query")).toHaveTextContent("?mode=published");
+  expect(screen.getByRole("tab", { name: "Published" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByRole("heading", { name: edition.title })).toBeVisible();
+});
+
+it("opens Published directly from its URL", async () => {
+  H.mockFetch((input) =>
+    H.urlOf(input) === NOTES + "?optional=1"
+      ? H.jsonReply({ notes: [edition] })
+      : H.pendingResponse(),
+  );
+  render(<RoutedIq initialSearch="?mode=published" />);
+  expect(screen.getByRole("tab", { name: "Published" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByRole("heading", { name: edition.title })).toBeVisible();
+});
+
+it("keeps a successor accessible when the refreshed reader list omits its withdrawn predecessor", async () => {
+  const prior = { ...edition, id: 22, title: "Previous leverage outlook" };
+  const successor = { ...edition, supersedes_id: 22 };
+  let withdrawn = false;
+  H.mockFetch((input) => {
+    const path = H.urlOf(input);
+    if (path === NOTES + "?optional=1") {
+      return H.jsonReply({ notes: withdrawn ? [edition] : [prior, successor] });
+    }
+    return path === DETAIL && withdrawn ? H.jsonReply(edition) : H.pendingResponse();
+  });
+  render(<RoutedIq />);
+  fireEvent.click(screen.getByRole("tab", { name: "Published" }));
+  expect(await screen.findByRole("heading", { name: prior.title })).toBeVisible();
+  expect(screen.getByRole("heading", { name: successor.title })).toBeVisible();
+  withdrawn = true;
+  await act(() => Promise.resolve(window.dispatchEvent(new Event("focus"))));
+  await waitFor(() => {
+    expect(screen.queryByRole("heading", { name: prior.title })).toBeNull();
+  });
+  expect(screen.getByRole("heading", { name: successor.title })).toBeVisible();
+  click("Open edition");
+  expect(await screen.findByText(successor.text)).toBeVisible();
+  expect(screen.queryByText("This note is unavailable.")).toBeNull();
+});
+
 it("validates the optional reason and records withdrawal of a superseded edition with a successor", async () => {
   const historical: Note = {
     ...edition,
@@ -335,6 +539,7 @@ it("validates the optional reason and records withdrawal of a superseded edition
       successorEditionStatus: "published",
     },
   };
+  let successorEligible = false;
   H.mockFetch((input, init) => {
     expect(H.urlOf(input)).toBe(DETAIL + "/withdraw");
     expect(H.parseRequestBody(init)).toEqual({
@@ -342,6 +547,7 @@ it("validates the optional reason and records withdrawal of a superseded edition
       successor_note_id: 25,
       reason: "Replaced by the covenant update.",
     });
+    if (!successorEligible) return H.jsonReply({ error: "invalid_successor" }, 422);
     return H.jsonReply({
       ...historical,
       rev: 5,
@@ -357,12 +563,24 @@ it("validates the optional reason and records withdrawal of a superseded edition
   editor(historical);
   expect(screen.queryByRole("button", { name: "Download offline HTML" })).toBeNull();
   click("Withdraw");
+  expect(screen.getByRole("textbox", { name: "Withdrawal reason (optional)" })).toHaveFocus();
+  click("Cancel");
+  expect(button("Withdraw")).toHaveFocus();
+  click("Withdraw");
   const reason = screen.getByRole("textbox", { name: "Withdrawal reason (optional)" });
+  expect(
+    screen.getByText("This will record published edition #25 as the successor."),
+  ).toBeVisible();
   fireEvent.change(reason, { target: { value: "  " } });
   click("Confirm withdrawal");
   expect(reason).toHaveAccessibleDescription("Enter a reason or leave the field empty.");
   expect(fetch).not.toHaveBeenCalled();
   fireEvent.change(reason, { target: { value: " Replaced by the covenant update. " } });
+  click("Confirm withdrawal");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The linked successor edition is no longer eligible. Reopen the edition to refresh its lineage.",
+  );
+  successorEligible = true;
   click("Confirm withdrawal");
   expect(await screen.findByRole("heading", { name: "Withdrawn edition" })).toBeVisible();
   const record = within(screen.getByRole("region", { name: "Withdrawal record" }));
@@ -490,20 +708,7 @@ it("clears the IqChat note cache and honors later revocation after a four-field 
       search="?mode=note&noteId=24"
       iqNoteWritesEnabled
       viewerId={7}
-      flags={{
-        workspacePreview: true,
-        previewSendEnabled: false,
-        selectionWritesEnabled: false,
-        activeModel: {
-          id: "copilot-luna-xhigh",
-          label: "Luna · Extra high",
-          vendor: "OpenAI",
-          family: "GPT-6 Luna",
-          route: "via Copilot",
-          thinking: "Extra high",
-        },
-        catalogAlternatives: [],
-      }}
+      flags={workspaceFlags}
     />,
   );
   expect(await screen.findByRole("list", { name: "Kept passages" })).toBeVisible();
