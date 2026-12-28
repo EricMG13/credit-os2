@@ -352,12 +352,12 @@ class Withdrawal:
 
 
 def record_withdrawal(
-    iq: sqlite3.Connection, edition: publication.Edition, request: Withdrawal, viewer: Viewer
+    iq: sqlite3.Connection, edition: publication.Edition, request: Withdrawal, viewer: Viewer | None
 ) -> None:
     """Validate the successor and update the edition under the caller's write lock."""
     note_id = edition.note.idea_id
     if (successor_id := request.successor_id) is not None:
-        successor = viewer(successor_id) if successor_id != note_id else None
+        successor = viewer(successor_id) if viewer is not None and successor_id != note_id else None
         if (
             successor is None
             or successor.note.status != "published"
@@ -373,9 +373,12 @@ def record_withdrawal(
 
 
 def withdraw_edition(
-    ctx: Distribution, request: Withdrawal, load: Callable[[], publication.Edition]
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    request: Withdrawal,
+    load: Callable[[], publication.Edition],
+    viewer: Viewer | None = None,
 ) -> None:
-    iq, host = ctx.iq, ctx.rights.host
+    iq, host = stores
     with ExitStack() as host_lock:
         with write_transaction(iq):
             host_lock.enter_context(write_transaction(host))
@@ -385,5 +388,5 @@ def withdraw_edition(
                 raise publication.Refused(409, "lineage_reconciliation_required")
             if edition.note.status == "withdrawn":
                 return
-            record_withdrawal(iq, edition, request, ctx.viewer)
+            record_withdrawal(iq, edition, request, viewer)
         publication.record_withdrawal_order(host, root, edition.note.idea_id, request.stamp)

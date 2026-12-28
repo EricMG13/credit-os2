@@ -264,13 +264,17 @@ def publish(
 
     with write_transaction(iq_db):
         note = _owned_note(iq_db, idea_id, actor_id)
-        if note.status not in ("draft", "in_review", "published"):
+        if note.status not in ("draft", "in_review", "published") or _has_withdrawal_order(
+            host_db, idea_id
+        ):
             raise thesis.InvalidTransition("Only a draft or in-review note can be published.")
         idea = thesis.idea(iq_db, idea_id)
         version = thesis.latest_version(iq_db, idea_id)
         if version is None:
             raise thesis.NoVersion("Publishing requires a thesis version.")
         root = monitoring_lineage.lineage_root(iq_db, idea_id)
+        if not publication_service.repair_withdrawal_order(iq_db, host_db, root, check_only=True):
+            raise PublishRefused((("lineage_reconciliation_required", ""),))
         if publication_service.publication_pins(iq_db, host_db, idea_id):
             raise PublishRefused((("monitored_publish_required", ""),))
         if note.status == "published":
@@ -281,8 +285,7 @@ def publish(
     with write_transaction(host_db):
         if not publication_service.repair_withdrawal_order(iq_db, host_db, root):
             raise PublishRefused((("lineage_reconciliation_required", ""),))
-        if _owned_note(iq_db, idea_id, actor_id).status == "withdrawn":
-            raise thesis.InvalidTransition("A withdrawn note cannot receive publication.")
+        note = _owned_note(iq_db, idea_id, actor_id)
         receipt = PublicationReceiptInput(note, idea, version, stamp, root, f"legacy:{idea_id}")
         record_publication_receipt(host_db, receipt)
 
