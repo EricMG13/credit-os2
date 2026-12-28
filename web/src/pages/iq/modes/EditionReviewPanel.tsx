@@ -142,7 +142,12 @@ function ReviewRow({
               </Button>
             )}
             {event.canRevise && (
-              <Button {...buttonProps} onPress={() => onStartRevision(event)}>
+              <Button
+                {...buttonProps}
+                onPress={() => {
+                  onStartRevision(event);
+                }}
+              >
                 Start linked revision
               </Button>
             )}
@@ -279,7 +284,9 @@ function DraftBasis({ noteId, rev, onPinned }: Omit<BasisSelectorProps, "canEdit
             className={`min-w-0 ${FIELD}`}
             value={selectedId}
             disabled={busy}
-            onChange={(change) => setSelectedId(change.target.value)}
+            onChange={(change) => {
+              setSelectedId(change.target.value);
+            }}
           >
             <option value="">Select a document</option>
             {candidates.map((doc) => (

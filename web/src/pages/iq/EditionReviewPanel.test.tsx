@@ -140,7 +140,9 @@ it("requires a reason and posts the exact No change disposition", async () => {
 
   fireEvent.change(reason(), { target: { value: "  No change to the thesis.  " } });
   fireEvent.click(button("Record No change"));
-  await waitFor(() => expect(onDisposition).toHaveBeenCalledWith(closed));
+  await waitFor(() => {
+    expect(onDisposition).toHaveBeenCalledWith(closed);
+  });
   expectPost("/reviews/spread-60/disposition", {
     disposition: "no_change",
     expected_event_rev: 4,
@@ -187,15 +189,16 @@ it("loads the inherited basis and preserves its claim on an executed pin", async
   const preliminary = await screen.findByRole("link", { name: "Preliminary terms" });
   expect(preliminary).toHaveAttribute("href", PRELIMINARY);
   expect(screen.getByText(/Claim claim-acme-42/)).toBeVisible();
-  expect(fetchMock).toHaveBeenLastCalledWith(ROOT + "/doc-pins", {
-    cache: "no-store",
-    signal: expect.any(AbortSignal),
-  });
+  const signal: AbortSignal | null | undefined = fetchMock.mock.lastCall?.[1]?.signal;
+  expect(signal).toBeInstanceOf(AbortSignal);
+  expect(fetchMock).toHaveBeenLastCalledWith(ROOT + "/doc-pins", { cache: "no-store", signal });
   fireEvent.change(screen.getByRole("combobox", { name: "Document to pin" }), {
     target: { value: "exec-a" },
   });
   fireEvent.click(button("Pin current basis"));
-  await waitFor(() => expect(onPinned).toHaveBeenCalledWith(8));
+  await waitFor(() => {
+    expect(onPinned).toHaveBeenCalledWith(8);
+  });
   expectPost("/doc-pins", {
     doc_id: "exec-a",
     role: "current_basis",
