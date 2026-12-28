@@ -9,46 +9,44 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { proofRevision } from "./iq-proof-harness.mjs";
-import { park } from "./iq-proof-steps.mjs";
+import { button, park } from "./iq-proof-steps.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 import { assertManifestMatches, builtBundleHashes } from "./source-provenance.mjs";
 
 const project = path.resolve(import.meta.dirname, "../..");
 const python = path.join(project, ".venv/bin/python");
+const seedScript = path.join(import.meta.dirname, "iq-proof-p4-w3-40e-seed.py");
+const seedEnv = { PATH: process.env.PATH, PYTHONPATH: `${project}:${project}/src` };
 const dimensions = ["1440x900", "1360x768", "1280x800", "1024x768"];
 const roles = ["author", "reader", "outside", "admin"];
 const notes = "/connected/iq/notes";
 const title = "Acme refinancing outlook";
 const prose = "The refinancing spread is 340 bps. Maturities remain staggered.";
-const manual = "No external live market feeds configured — use What changed for manual comparison.";
+const k15 = "No external live market feeds configured — use What changed for manual comparison.";
 const hold =
   "Publication is on hold until an owner-signed publication policy and activation record apply.";
 const recall = "Offline copies cannot be recalled after withdrawal or access revocation.";
+const unchecked = "Analyst prose — unchecked";
 const replacement = "Executed TRANCHE-A terms replace the preliminary basis.";
 const reason = "The wider observation does not change the core view.";
 const claim = "tranche-a-basis";
 const files = ["tranche-a-preliminary.pdf", "tranche-a-executed.pdf"];
-const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const text = (scope, value) => scope.getByText(value, { exact: true });
 const heading = (page, name) => page.getByRole("heading", { name, exact: true });
 const basis = (page) => page.getByRole("region", { name: "Document basis", exact: true });
 const reviews = (page) => page.getByRole("region", { name: "Edition reviews", exact: true });
-const row = (panel, label) => panel.getByRole("listitem").filter({ has: text(panel, label) });
+const row = (page, label) => reviews(page).getByRole("listitem").filter({ has: text(page, label) });
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const safeId = (id) => Number.isSafeInteger(id) && id > 0;
-
 async function startSeed(resources, revision, held = false) {
   const workspace = await mkdtemp(path.join(tmpdir(), "iq-40e-"));
   resources.defer(() => rm(workspace, { recursive: true, force: true }));
-  const args = [path.join(import.meta.dirname, "iq-proof-p4-w3-40e-seed.py"), workspace, revision];
-  if (held) args.push("--held");
-  const env = { PATH: process.env.PATH, PYTHONPATH: `${project}:${project}/src` };
-  const child = spawn(python, args, { cwd: project, env, stdio: ["ignore", "pipe", "inherit"] });
+  const args = [seedScript, workspace, revision, ...(held ? ["--held"] : [])];
+  const child = spawn(python, args, { env: seedEnv, stdio: ["ignore", "pipe", "inherit"] });
   const exited = once(child, "close");
   resources.defer(async () => {
-    if (child.exitCode === null && child.signalCode === null) child.kill();
-    const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-    await exited.finally(() => clearTimeout(timer));
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exited;
   });
   const lines = createInterface({ input: child.stdout });
   try {
@@ -67,7 +65,6 @@ async function startSeed(resources, revision, held = false) {
     assert.ok(
       /^http:\/\/127\.0\.0\.1:\d+\/$/u.test(seed?.endpoint) &&
         roles.every((role) => /^[\w-]{43}$/u.test(seed.tokens?.[role])) &&
-        safeId(seed.note) &&
         safeId(seed.snapshotRevision) &&
         /^[a-f0-9]{64}$/u.test(seed.snapshotDigest) &&
         seed.docIds?.length === 2,
@@ -79,7 +76,6 @@ async function startSeed(resources, revision, held = false) {
     child.stdout.resume();
   }
 }
-
 async function actor(resources, browser, seed, viewport, role) {
   const context = await browser.newContext({ viewport, serviceWorkers: "block", offline: !role });
   resources.defer(() => context.close());
@@ -100,7 +96,6 @@ async function actor(resources, browser, seed, viewport, role) {
   });
   return { context, page, errors, expected, guard };
 }
-
 const ihdr = [
   "import pathlib, struct, sys",
   "with pathlib.Path(sys.argv[1]).open('rb') as png:",
@@ -108,7 +103,6 @@ const ihdr = [
   "assert header[:16] == b'\\x89PNG\\r\\n\\x1a\\n\\x00\\x00\\x00\\rIHDR'",
   "assert struct.unpack('>II', header[16:24]) == tuple(map(int, sys.argv[2:]))",
 ].join("\n");
-
 function captures(directory, viewport, screenshots) {
   return async (page, name, anchor) => {
     await park(page);
@@ -122,60 +116,58 @@ function captures(directory, viewport, screenshots) {
     screenshots.push(filename);
   };
 }
-
-async function open(page, seed, noteId) {
-  const query = noteId === null ? "mode=published" : `mode=note&noteId=${noteId}`;
-  assert.equal((await page.goto(new URL(`/iq?${query}`, seed.endpoint)))?.status(), 200);
+async function open(page, seed, noteId = null) {
+  const url = new URL(noteId === null ? "/iq?mode=published" : "/iq?mode=note", seed.endpoint);
+  if (safeId(noteId)) url.searchParams.set("noteId", noteId);
+  assert.equal((await page.goto(url.href))?.status(), 200);
   await park(page);
 }
-
 async function post(context, seed, route, data) {
   const url = new URL(route, seed.endpoint);
-  const response = await context.request.post(url.href, { data, headers: { Origin: url.origin } });
-  assert.equal(response.status(), 200, route);
+  const reply = await context.request.post(url.href, { data, headers: { Origin: url.origin } });
+  assert.equal(reply.status(), 200, route);
 }
-
-async function action(page, route, label, status = 200, scope = page) {
+async function action(page, route, label, status = 200, scope = page, method = "POST") {
   const [reply] = await Promise.all([
-    page.waitForResponse((res) => res.request().method() === "POST" && matches(res, route)),
+    page.waitForResponse(
+      (res) => res.request().method() === method && new URL(res.url()).pathname === route,
+    ),
     button(scope, label).click(),
   ]);
   assert.equal(reply.status(), status, label);
   return reply;
 }
-
-function matches(response, route) {
-  const pathname = new URL(response.url()).pathname;
-  return typeof route === "string" ? pathname === route : route.test(pathname);
+async function createDraft(page, seed) {
+  await open(page, seed);
+  await page.getByRole("tab", { name: "Note", exact: true }).click();
+  await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
+  const created = await action(page, `${notes}/bound`, "Start a bound note", 201);
+  const { id, title: savedTitle } = (await created.json()).note;
+  assert.ok(safeId(id) && savedTitle === title);
+  await page.getByRole("textbox", { name: "Note text", exact: true }).fill(prose);
+  await action(page, `${notes}/${id}`, "Save draft", 200, page, "PATCH");
+  return id;
 }
-
 async function pin(page, id, docId, stage) {
   await basis(page).getByLabel("Document to pin", { exact: true }).selectOption(docId);
   const reply = await action(page, `${notes}/${id}/doc-pins`, "Pin current basis");
   await text(basis(page), `TRANCHE-A ${stage} terms`).waitFor();
   return reply;
 }
-
 async function publish(page, id, status = 200) {
   const reply = await action(page, `${notes}/${id}/publish`, "Publish", status);
   if (status === 200) await heading(page, "Published edition").waitFor();
   return reply;
 }
-
-async function chooseReader(page) {
-  const reader = page.getByRole("checkbox", { name: "Proof Reader", exact: true });
-  if (!(await reader.isChecked())) await reader.check();
-}
-
-async function activeReviews(page) {
-  await button(page, "Assess impact in note").click();
-  await reviews(page).waitFor();
-  return reviews(page);
-}
-
-async function evidenceLinks(page, seed, panel, shot) {
+const chooseReader = (page) =>
+  page.getByRole("checkbox", { name: "Proof Reader", exact: true }).check();
+const boundClaim = (page) => basis(page).getByText(/Claim tranche-a-basis/u).waitFor();
+const recallAck = (page) =>
+  page.getByRole("checkbox", { name: /offline HTML copies cannot be recalled/u });
+const activeReviews = (page) => button(page, "Assess impact in note").click();
+async function evidenceLinks(page, seed, e1, shot) {
   for (const [index, name] of ["Preliminary document", "Executed document"].entries()) {
-    const link = panel.getByRole("link", { name, exact: true });
+    const link = reviews(page).getByRole("link", { name, exact: true });
     const route = `/report/P40E#evidence/sources/-/file-${index}`;
     assert.equal(await link.getAttribute("href"), route);
     await link.click();
@@ -183,31 +175,22 @@ async function evidenceLinks(page, seed, panel, shot) {
     const selected = page.locator(`#evidence-source-${index}[aria-current="true"]`);
     await text(selected, files[index]).waitFor();
     await shot(page, `evidence-${index}`, selected);
-    await open(page, seed, seed.note);
+    await open(page, seed, e1);
     await activeReviews(page);
   }
 }
-
 async function openFromList(page, seed, count) {
-  await open(page, seed, null);
+  await open(page, seed);
   const edition = page.getByRole("listitem").filter({ has: text(page, count) });
-  await heading(edition, title).waitFor();
   await button(edition, "Open edition").click();
-  await heading(page, "Published edition").waitFor();
 }
-
-const disposition = (page, id, label, scope) =>
-  action(page, new RegExp(`^${notes}/${id}/reviews/.+/disposition$`, "u"), label, 200, scope);
-
 async function verifyOfflineEdition(author, offline, seed, shot) {
-  const ack = author.getByRole("checkbox", { name: /offline HTML copies cannot be recalled/u });
+  const ack = recallAck(author);
   const downloadButton = button(author, "Download offline HTML");
   assert.equal(await ack.isChecked(), false);
-  assert.equal(await ack.isEnabled(), true);
   assert.equal(await downloadButton.isDisabled(), true);
   await shot(author, "edition-acknowledgement", ack);
   await ack.check();
-  assert.equal(await downloadButton.isEnabled(), true);
   const [download] = await Promise.all([author.waitForEvent("download"), downloadButton.click()]);
   const file = path.join(seed.workspace, "edition.html");
   await download.saveAs(file);
@@ -216,21 +199,40 @@ async function verifyOfflineEdition(author, offline, seed, shot) {
   await offline.goto(pathToFileURL(file).href);
   await text(offline, recall).waitFor();
   await text(offline, `Linked Snapshot revision: ${seed.snapshotRevision}`).waitFor();
-  assert.equal(
-    JSON.parse(await offline.locator("#edition-payload").textContent()).snapshotHtmlSha256,
-    seed.snapshotDigest,
-  );
+  const payload = JSON.parse(await offline.locator("#edition-payload").textContent());
+  assert.equal(payload.snapshotHtmlSha256, seed.snapshotDigest);
   await offline.emulateMedia({ media: "print" });
   await offline.locator(".edition-verify").waitFor({ state: "hidden" });
-  const warning = offline.locator(".advisory-badge:has(+ article.prose)");
-  await warning.filter({ hasText: /^Analyst prose — unchecked$/u }).waitFor();
   const article = offline.locator(".advisory-badge + article.prose");
   assert.equal(await article.innerText(), prose);
-  assert.equal(await article.evaluate((el) => getComputedStyle(el).breakBefore), "avoid");
-  await shot(offline, "edition-print-unchecked-prose", warning);
+  await shot(offline, "edition-print-unchecked-prose", text(offline, unchecked));
+  const { width, height } = offline.viewportSize();
+  const paperHeight = 768;
+  const options = { width: `${width}px`, height: `${paperHeight}px` };
+  await article.evaluate((prose, boundary) => {
+    const badge = prose.previousElementSibling;
+    const spacer = document.createElement("div");
+    spacer.style.height = "1px";
+    badge.before(spacer);
+    const gap = (badge.getBoundingClientRect().bottom + prose.getBoundingClientRect().top) / 2;
+    spacer.style.height = `${boundary + 1 - gap - scrollY}px`;
+  }, paperHeight);
+  const pdf = await offline.pdf(options);
+  // Removing the keep rule must place the badge and prose on opposite pages.
+  await article.evaluate((el) => (el.style.breakBefore = "auto"));
+  const [before = "", after = ""] = printPages(await offline.pdf(options));
+  assert.ok(before.includes(unchecked) && !before.includes(prose) && after.includes(prose));
+  const [first = "", second = ""] = printPages(pdf);
+  assert.ok(!first.includes(unchecked) && second.includes(unchecked) && second.includes(prose));
+  await writeFile(path.join(directory, `${width}x${height}-edition-pagination.pdf`), pdf);
   await offline.emulateMedia({ media: "screen" });
 }
-
+const pdfText = `import io, json, sys
+from pypdf import PdfReader
+pdf = PdfReader(io.BytesIO(sys.stdin.buffer.read()))
+print(json.dumps([" ".join(page.extract_text().split()) for page in pdf.pages]))
+`;
+const printPages = (input) => JSON.parse(execFileSync(python, ["-c", pdfText], { input }));
 async function verifySnapshot(page, seed, shot) {
   const file = path.join(seed.workspace, "credit-snapshot.html");
   const bytes = await readFile(file);
@@ -269,7 +271,6 @@ async function verifySnapshot(page, seed, shot) {
   assert.equal(await company.inputValue(), original);
   await shot(page, "snapshot-reset", chrome);
 }
-
 async function unavailable(outsider, seed, e2, shot) {
   const snapshots = [];
   for (const id of [e2, 999999]) {
@@ -286,13 +287,14 @@ async function unavailable(outsider, seed, e2, shot) {
   }
   assert.equal(snapshots[0], snapshots[1], "D17 accessibility tree");
 }
-
 async function journey(resources, browser, seed, viewport, shot) {
-  const [author, reader, outside, admin, offline] = await Promise.all(
-    [...roles, null].map((role) => actor(resources, browser, seed, viewport, role)),
-  );
+  const connect = (role) => actor(resources, browser, seed, viewport, role);
+  const actors = await Promise.all([...roles, null].map(connect));
+  const [author, reader, outside, admin, offline] = actors;
   const page = author.page;
-  const e1 = seed.note;
+  const e1 = await createDraft(page, seed);
+  const prepare = [seedScript, "--prepare-draft", seed.workspace, String(e1)];
+  execFileSync(python, prepare, { env: seedEnv });
   await open(page, seed, e1);
   await text(page, "Controlled proof (D04a)").waitFor();
   const first = await pin(page, e1, seed.docIds[0], "preliminary");
@@ -305,24 +307,17 @@ async function journey(resources, browser, seed, viewport, shot) {
     operation_id: "bind-fixture-claim",
   });
   await open(page, seed, e1);
-  await basis(page)
-    .getByText(/Claim tranche-a-basis/u)
-    .waitFor();
+  await boundClaim(page);
   await chooseReader(page);
   await shot(page, "e1-preliminary-basis", basis(page));
   await publish(page, e1);
-
   await open(reader.page, seed, e1);
   await text(reader.page, prose).waitFor();
   await text(reader.page, `Snapshot revision ${seed.snapshotRevision}`).waitFor();
-  const recallAck = reader.page.getByRole("checkbox", {
-    name: /offline HTML copies cannot be recalled/u,
-  });
-  assert.equal(await recallAck.isChecked(), false);
+  assert.equal(await recallAck(reader.page).isChecked(), false);
   assert.equal(await button(reader.page, "Download offline HTML").isDisabled(), true);
-  await shot(reader.page, "reader-e1", recallAck);
+  await shot(reader.page, "reader-e1", recallAck(reader.page));
   await verifyOfflineEdition(page, offline.page, seed, shot);
-
   await post(admin.context, seed, "/connected/iq/doc-replacements", {
     preliminary_doc_id: seed.docIds[0],
     executed_doc_id: seed.docIds[1],
@@ -333,71 +328,78 @@ async function journey(resources, browser, seed, viewport, shot) {
     job_name: "signal_spread",
   });
   await openFromList(page, seed, "3 reviews open");
-  const panel = await activeReviews(page);
-  await text(panel, manual).waitFor();
-  await text(panel, "+45 bps").waitFor();
-  await text(panel, "+60 bps").waitFor();
+  const [reviewReply] = await Promise.all([
+    page.waitForResponse(new URL(`${notes}/${e1}/reviews`, seed.endpoint).href),
+    activeReviews(page),
+  ]);
+  const panel = reviews(page);
+  const { openItems } = await reviewReply.json();
+  const { eventId: executedId } = openItems.find((event) => event.triggerKind === "executed_terms");
+  await text(panel, k15).waitFor();
+  for (const delta of ["+45 bps", "+60 bps"]) await text(panel, delta).waitFor();
   assert.equal(await panel.getByRole("listitem").count(), 3);
   await shot(page, "three-reviews", panel);
-  await evidenceLinks(page, seed, panel, shot);
-
-  const spread = row(panel, "+60 bps");
+  await evidenceLinks(page, seed, e1, shot);
+  const spread = row(page, "+60 bps");
   await button(spread, "Record No change").click();
   await text(spread, "Enter a reason for recording No change.").waitFor();
   await spread.getByRole("textbox", { name: "Reason for No change" }).fill(reason);
-  await disposition(page, e1, "Record No change", spread);
+  const spreadId = openItems.find((event) => event.evidence.deltaBps === "60").eventId;
+  const disposition = `${notes}/${e1}/reviews/${spreadId}/disposition`;
+  await action(page, disposition, "Record No change", 200, spread);
   await text(panel, "Review history").click();
   await text(panel, reason).waitFor();
-  const created = await action(page, notes, "Start linked revision", 201, row(panel, replacement));
+  const created = await action(page, notes, "Start linked revision", 201, row(page, replacement));
   const { id: e2, supersedes_id: prior } = await created.json();
   assert.ok(safeId(e2) && prior === e1);
   await open(page, seed, e2);
-  await basis(page)
-    .getByText(/Claim tranche-a-basis/u)
-    .waitFor();
+  await boundClaim(page);
   await text(basis(page), "TRANCHE-A preliminary terms").waitFor();
   await button(page, "Choose addressed reviews").click();
   const addressed = page.getByRole("checkbox", { name: replacement, exact: true });
-  await addressed.waitFor();
   assert.equal(await addressed.isChecked(), false);
   await chooseReader(page);
   await addressed.check();
   author.expected.set(new URL(`${notes}/${e2}/publish`, seed.endpoint).href, 422);
   assert.equal((await (await publish(page, e2, 422)).json()).error, "executed_basis_required");
-  await text(page, /Pin the executed document as the current basis/u)
-    .first()
-    .waitFor();
+  const basisRequired = text(page, /Pin the executed document as the current basis/u);
+  await basisRequired.first().waitFor();
   await addressed.uncheck();
   const switched = await pin(page, e2, seed.docIds[1], "executed");
   assert.equal(switched.request().postDataJSON().claim_id, claim);
-  await basis(page)
-    .getByText(/Claim tranche-a-basis/u)
-    .waitFor();
+  await boundClaim(page);
+  await addressed.check();
   await shot(page, "e2-executed-basis", basis(page));
-  await publish(page, e2);
-  await open(page, seed, e2);
-  await activeReviews(page);
-  await disposition(page, e2, "Mark Revised", row(panel, replacement));
+  const published = await publish(page, e2);
+  assert.deepEqual(published.request().postDataJSON().addressed_event_ids, [executedId]);
   await openFromList(page, seed, "1 review open");
   await activeReviews(page);
-  assert.equal(await text(panel, "+45 bps").count(), 1);
-
+  await text(panel, "+45 bps").waitFor();
+  await text(panel, "Review history").click();
+  await text(row(page, replacement), "Revised").waitFor();
   await open(page, seed, e1);
   await heading(page, "Superseded edition").waitFor();
   await activeReviews(page);
   await text(panel, "Review history").click();
   await text(panel, reason).waitFor();
-  await text(panel, "Revised").waitFor();
+  await text(row(page, replacement), "Revised").waitFor();
   await shot(page, "e1-history", text(panel, "Review history"));
+  const successor = page.getByRole("link", { name: `Superseded by edition #${e2}`, exact: true });
+  const e2Route = `/iq?mode=note&noteId=${e2}`;
+  assert.equal(await successor.getAttribute("href"), e2Route);
+  await successor.click();
+  await page.waitForURL(new URL(e2Route, seed.endpoint).href);
+  await heading(page, "Published edition").waitFor();
   await open(reader.page, seed, e2);
-  const readPanel = await activeReviews(reader.page);
+  await activeReviews(reader.page);
+  const readPanel = reviews(reader.page);
   await text(readPanel, "+45 bps").waitFor();
   for (const label of ["Record No change", "Mark Revised", "Start linked revision"])
     assert.equal(await button(readPanel, label).count(), 0);
   await shot(reader.page, "reader-e2", readPanel);
   await unavailable(outside, seed, e2, shot);
   await verifySnapshot(offline.page, seed, shot);
-  for (const role of [author, reader, outside, admin, offline]) {
+  for (const role of actors) {
     assert.deepEqual(role.errors, []);
     role.guard.assertOffline();
   }
@@ -414,10 +416,8 @@ const manifest = JSON.parse(await readFile(path.join(assets, "source-provenance.
 assert.equal(manifest.git_commit, revision);
 assert.equal(manifest.git_clean, true);
 assertManifestMatches(await builtBundleHashes(assets), manifest.built_bundles);
-const base = path.resolve(
-  project,
-  process.env.CREDIT_OS_IQ_PROOF_OUT || "proof-artifacts/iq-proof",
-);
+const output = process.env.CREDIT_OS_IQ_PROOF_OUT || "proof-artifacts/iq-proof";
+const base = path.resolve(project, output);
 assert.ok(base.startsWith(path.join(project, "proof-artifacts") + path.sep));
 await mkdir(base, { recursive: true });
 const directory = await mkdtemp(path.join(base, "p4-40e-"));
@@ -434,7 +434,7 @@ for (const size of dimensions) {
   const shot = captures(directory, viewport, screenshots);
   const held = await startSeed(cell, revision, true);
   const production = await actor(cell, browser, held, viewport, "author");
-  await open(production.page, held, held.note);
+  await createDraft(production.page, held);
   await text(production.page, hold).waitFor();
   assert.equal(await button(production.page, "Publish").isDisabled(), true);
   await shot(production.page, "production-held", text(production.page, hold));

@@ -69,9 +69,8 @@ def _seal_run(root: Path) -> tuple[Path, str]:
     hashes = {"delivery_sha256": sha256(raw).hexdigest()}
     hashes["workflow_sha256"] = sha256(workflow_raw).hexdigest()
     rewrite_completion(run, lambda record: record.update(hashes))
-    assert not update_library.update_library(layout.engine).excluded, (
-        "Library excluded the proof run"
-    )
+    library = update_library.update_library(layout.engine)
+    assert not library.excluded, "Library excluded the proof run"
     digest: str = library_index.report_completion(run)["delivery_manifest_sha256"]
     assert release.run_sources(run, digest) == ()
     return run, digest
@@ -106,8 +105,9 @@ def _enable(
         for actor in (author, reader, actors["outside"].id):
             grant = UserFeatureGrantDto(actor, "iq_workspace_preview", True, admin, stamp)
             entitlements.grant_feature(host, grant)
-        deal = DealEntitlementDto(ISSUER, admin, "private_read", admin, stamp)
-        entitlements.grant_entitlement(host, deal)
+        for actor in (author, reader, admin):
+            deal = DealEntitlementDto(ISSUER, actor, "private_read", admin, stamp)
+            entitlements.grant_entitlement(host, deal)
     make_key: Callable[[], ProofKey] = ProofKey
     key = make_key()
     base: publication_authority.PublicationConfig = key.config
@@ -163,54 +163,54 @@ def _documents(
     return ids
 
 
-def _draft(
-    iq: sqlite3.Connection, host: sqlite3.Connection, actor: store.Account, link: tuple[int, str]
-) -> int:
-    revision, digest = link
-    payload = {
-        "title": "Acme refinancing outlook",
-        "text": "The refinancing spread is 340 bps. Maturities remain staggered.",
-        "issuer_id": ISSUER,
-        "snapshot_revision_id": revision,
-        "snapshot_html_sha256": digest,
-    }
-    stores = routes_notes.NoteStores(iq, host)
-    status, note = routes_notes.handle_notes_create_post(actor, stores=stores, payload=payload)
-    note_id = note["id"]
-    assert status == 201 and type(note_id) is int
-    version = thesis.latest_version(iq, note_id)
-    assert version is not None
-    claim = claims.Accepted(CLAIM, "The preliminary tranche basis is provisional.", actor.id)
-    row = theme_evidence.ThemeClaim(claim, "id:acme", None, None, None)
-    with store.write_transaction(iq):
-        theme_claims.save(iq, version.id, (row,))
-    return note_id
+def _prepare_draft(workspace: Path, note_id: int) -> None:
+    """Attach fixture evidence to the saved draft created by the browser."""
+    root = workspace / "root"
+    digest = library_index.report_completion(Layout(root).runs / FOLDER)["delivery_manifest_sha256"]
+    with (
+        closing(open_host_private(workspace / "host-private", shared_root=root)) as host,
+        install.connect(workspace / "accounts" / iq_store.FILE) as iq,
+        store.write_transaction(iq),
+    ):
+        snapshot = entitlements.latest(host, digest)
+        assert snapshot is not None and snapshot.state == "published"
+        version = thesis.latest_version(iq, note_id)
+        assert version is not None and version.text and not version.issuers
+        sql = """UPDATE research_notes SET snapshot_revision_id = ?, snapshot_html_sha256 = ?
+                 WHERE idea_id = ? AND owner_id = ? AND status = 'draft'"""
+        linked = iq.execute(sql, (snapshot.id, snapshot.html_sha256, note_id, snapshot.owner_id))
+        assert linked.rowcount == 1
+        issuers = (snapshot.issuer_id,)
+        topics = json.dumps(routes_notes._topic_ids(iq, issuers))
+        iq.execute("UPDATE ideas SET topic_ids=?, rev=rev+1 WHERE id=?", (topics, note_id))
+        idea = thesis.idea(iq, note_id)
+        version_id = routes_notes._append_version(iq, idea, version.text, issuers)
+        claim = claims.Accepted(CLAIM, "The preliminary basis is provisional.", snapshot.owner_id)
+        row = theme_evidence.ThemeClaim(claim, "id:acme", None, None, None)
+        theme_claims.save(iq, version_id, (row,))
+    # Spread capture considers only stories within the saved note version's window.
+    _signal(root)
 
 
 def _signal(root: Path) -> None:
     at = store.utc_text(datetime.now(UTC))
     with closing(signal_store.open_db(root)) as db, db:
-        db.execute(
-            """INSERT INTO sources (id, name, kind, url, state, proposed_by, created_at,
+        source = """INSERT INTO sources (id, name, kind, url, state, proposed_by, created_at,
                    ai_permitted, shared_excerpt_permitted, ai_epoch, excerpt_epoch)
                VALUES (1, 'Fixture wire', 'news', 'https://proof.invalid/feed', 'approved',
-                       'proof', ?, 1, 1, 1, 1)""",
-            (at,),
-        )
-        db.execute(
-            """INSERT INTO issuers (id, name, aliases, library_key, created_by, created_at)
-               VALUES (1, 'Acme Proof', '[]', 'id:acme', 'proof', ?)""",
-            (at,),
-        )
+                       'proof', ?, 1, 1, 1, 1)"""
+        db.execute(source, (at,))
+        issuer = """INSERT INTO issuers (id, name, aliases, library_key, created_by, created_at)
+                    VALUES (1, 'Acme Proof', '[]', 'id:acme', 'proof', ?)"""
+        db.execute(issuer, (at,))
         sql = """INSERT INTO stories (id, source_id, title, link, link_key, title_key,
                     published_at, fetched_at, summary, fetch_eligible)
                  VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, 1)"""
         for index, after in enumerate(("385", "400", "365.00"), 1):
             key = str(index)
             link = f"https://proof.invalid/{key}"
-            db.execute(
-                sql, (index, f"Spread story {key}", link, key, key, at, at, f"340 -> {after} bps")
-            )
+            story = (index, f"Spread story {key}", link, key, key, at, at, f"340 -> {after} bps")
+            db.execute(sql, story)
             db.execute("INSERT INTO issuer_stories VALUES (1, ?)", (index,))
 
 
@@ -232,16 +232,9 @@ def _serve(workspace: Path, sha: str, *, held: bool) -> None:
     os.environ[AUTHORITY_ENV] = str(authority)
     actors, cookies = _mint(accounts, now)
     run, digest = _seal_run(root)
-    iq_store.Store(accounts)
-    with (
-        closing(open_host_private(private, shared_root=root)) as host,
-        install.connect(accounts / iq_store.FILE) as iq,
-    ):
+    with closing(open_host_private(private, shared_root=root)) as host:
         config = _enable(host, actors, sha, now)
         link = _snapshot(private, host, run, digest, actors["author"].id)
-        doc_ids = _documents(Layout(root), digest, (iq, host), actors["admin"].id, now)
-        note_id = _draft(iq, host, actors["author"], link)
-    _signal(root)
     with make_server(
         root,
         accounts_dir=accounts,
@@ -251,10 +244,14 @@ def _serve(workspace: Path, sha: str, *, held: bool) -> None:
         environ={},
         publication_config=None if held else config,
     ) as server:
+        with (
+            closing(open_host_private(private, shared_root=root)) as host,
+            install.connect(accounts / iq_store.FILE) as iq,
+        ):
+            doc_ids = _documents(Layout(root), digest, (iq, host), actors["admin"].id, now)
         announcement = {
             "endpoint": f"http://127.0.0.1:{server.server_address[1]}/",
             "tokens": cookies,
-            "note": note_id,
             "docIds": doc_ids,
             "snapshotRevision": link[0],
             "snapshotDigest": link[1],
@@ -266,6 +263,9 @@ def _serve(workspace: Path, sha: str, *, held: bool) -> None:
 def main() -> None:
     """Accept only a fresh directory and a full candidate SHA."""
     args = sys.argv[1:]
+    if len(args) == 3 and args[0] == "--prepare-draft":
+        _prepare_draft(Path(args[1]).resolve(strict=True), int(args[2]))
+        return
     if len(args) not in (2, 3) or (len(args) == 3 and args[2] != "--held"):
         raise SystemExit("usage: iq-proof-p4-w3-40e-seed.py WORKSPACE SHA [--held]")
     workspace, sha = Path(args[0]).resolve(strict=True), args[1]
