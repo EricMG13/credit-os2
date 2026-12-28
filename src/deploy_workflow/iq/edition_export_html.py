@@ -1,0 +1,267 @@
+"""Render portable editions with embedded evidence and an offline checksum verifier."""
+
+import hashlib
+import html
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import cast
+
+from deploy_workflow import credit_snapshot_html as snapshot
+from deploy_workflow.iq.edition_rights import ComponentRights, EditionContent
+from deploy_workflow.iq.publication_service import Edition
+from deploy_workflow.platform_io import runtime_asset_dir
+
+_PRIVATE_TEXT = re.compile(
+    r"/Users/|/tmp/|host_private|accounts\.db|https?://|"
+    r"(?:[A-Z]:[\\/](?:Users|Temp)[\\/])|"
+    r"\b(?:csrf[_-]?token|session[_-]?token|credit_os_session)\s*[:=]",
+    re.IGNORECASE,
+)
+_PRIVATE_KEYS = snapshot._NON_PORTABLE_STATE_KEYS | {
+    "session_id",
+    "sessionid",
+    "message_id",
+    "messageid",
+    "source_session_id",
+    "sourcesessionid",
+    "source_message_id",
+    "sourcemessageid",
+}
+_ENTRY_FIELDS = {
+    "id",
+    "author_id",
+    "source_label",
+    "verification_state",
+    "body",
+    "created_at",
+    "typed_result",
+}
+_STYLE = """
+:root { color-scheme: light; font: 16px/1.55 Geist, system-ui, sans-serif;
+  background: #f4f5f6; color: #182029; }
+body { margin: 0; padding: clamp(1rem, 5vw, 4rem); }
+main { max-width: 72ch; margin: auto; background: white; padding: clamp(1rem, 5vw, 4rem); }
+header { border-bottom: 1px solid #d1d7de; padding-bottom: 1rem; }
+h1 { font: 600 clamp(1.8rem, 4vw, 2.8rem)/1.1 "Schibsted Grotesk", Geist, sans-serif; }
+h2 { font-size: 1.15rem; margin-top: 2rem; }
+p { overflow-wrap: anywhere; }
+.prose { white-space: pre-wrap; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid #d1d7de; padding: .5rem; text-align: left; }
+th[scope="col"] { background: #eef3f8; }
+.recall { background: #eef3f8; padding: .75rem 1rem; }
+summary { cursor: pointer; width: fit-content; }
+button { font: inherit; }
+#edition-modified-copy { color: #8e2516; }
+:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 3px; }
+@media print {
+  :root { background: white; color: black; }
+  body, main { margin: 0; padding: 0; max-width: none; }
+  .edition-verify { display: none; }
+  h1, h2 { break-after: avoid; }
+  tr { break-inside: avoid; }
+}
+"""
+
+# SHA-256 compression and padding per FIPS 180-4. The verifier hashes the
+# script element's UTF-8 text, including its JSON escapes.
+_VERIFY = """
+(() => {
+  const constants = [
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ];
+  const rotate = (word, count) => (word >>> count) | (word << (32 - count));
+  const sha256 = (text) => {
+    const input = new TextEncoder().encode(text);
+    const bitLength = input.length * 8;
+    const padded = new Uint8Array(Math.ceil((input.length + 9) / 64) * 64);
+    padded.set(input);
+    padded[input.length] = 0x80;
+    const view = new DataView(padded.buffer);
+    view.setUint32(padded.length - 8, Math.floor(bitLength / 0x100000000));
+    view.setUint32(padded.length - 4, bitLength);
+    const hash = new Uint32Array([
+      0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19
+    ]);
+    const words = new Uint32Array(64);
+    for (let block = 0; block < padded.length; block += 64) {
+      for (let i = 0; i < 16; i++) words[i] = view.getUint32(block + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const x = words[i - 15], y = words[i - 2];
+        const s0 = rotate(x, 7) ^ rotate(x, 18) ^ (x >>> 3);
+        const s1 = rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10);
+        words[i] = words[i - 16] + s0 + words[i - 7] + s1;
+      }
+      let [a, b, c, d, e, f, g, h] = hash;
+      for (let i = 0; i < 64; i++) {
+        const sigma1 = rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25);
+        const choose = (e & f) ^ (~e & g);
+        const t1 = h + sigma1 + choose + constants[i] + words[i];
+        const sigma0 = rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22);
+        const majority = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = sigma0 + majority;
+        [a, b, c, d, e, f, g, h] = [(t1 + t2) | 0, a, b, c, (d + t1) | 0, e, f, g];
+      }
+      [a, b, c, d, e, f, g, h].forEach((word, i) => { hash[i] += word; });
+    }
+    return Array.from(hash, (word) => word.toString(16).padStart(8, "0")).join("");
+  };
+  const payload = document.getElementById("edition-payload");
+  const status = document.getElementById("edition-verify-status");
+  const modified = document.getElementById("edition-modified-copy");
+  const verify = () => {
+    const recorded = document.querySelector('meta[name="edition-payload-sha256"]').content;
+    const matches = sha256(payload.textContent) === recorded;
+    modified.hidden = matches;
+    status.textContent = matches ? "Verified — embedded content matches recorded digest." : "";
+  };
+  document.getElementById("edition-verify-button").addEventListener("click", verify);
+  verify();
+})();
+"""
+
+
+@dataclass(frozen=True)
+class OfflineHtml:
+    html: str
+    payload_sha256: str
+    export_sha256: str
+
+
+class NonPortableContent(ValueError):
+    """An embedded value would disclose information outside the portable contract."""
+
+
+def _portable(value: object) -> object:
+    if isinstance(value, dict):
+        result: dict[str, object] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise NonPortableContent("Edition contains a non-portable field.")
+            if key.casefold() not in _PRIVATE_KEYS:
+                _portable(key)
+                result[key] = _portable(item)
+        return result
+    if isinstance(value, (list, tuple)):
+        return [_portable(item) for item in value]
+    if isinstance(value, str) and _PRIVATE_TEXT.search(value):
+        raise NonPortableContent("Edition contains a non-portable value.")
+    return value
+
+
+def _payload(
+    edition: Edition, content: EditionContent, trace: Mapping[str, object], rights: ComponentRights
+) -> dict[str, object]:
+    return {
+        "noteId": edition.note.idea_id,
+        "title": edition.idea.title,
+        "authorLabel": content["authorLabel"],
+        "publishedAt": trace["published_at"],
+        "status": edition.note.status,
+        "mnpiLabel": edition.note.mnpi_label,
+        "eligibleRowsOnly": bool(trace["eligible_rows_only"]),
+        "text": content["text"],
+        "claims": content["claims"],
+        "entries": [
+            {key: value for key, value in entry.items() if key in _ENTRY_FIELDS}
+            for entry in content["entries"]
+        ],
+        "omittedOperations": content["omittedOperations"],
+        "pins": content["pins"],
+        "policyDigest": trace["policy_digest"],
+        "contentDigest": trace["content_digest"],
+        "rights": rights,
+    }
+
+
+def _cell(value: object) -> str:
+    return html.escape(str(value)) if value is not None else ""
+
+
+def _comparison_table(entry: dict[str, object]) -> str:
+    typed = entry.get("typed_result")
+    if not isinstance(typed, dict) or typed.get("kind") != "comparison":
+        return ""
+    structured = typed.get("structured")
+    if not isinstance(structured, dict):
+        return ""
+    matrix = structured.get("comparison", structured)
+    if not isinstance(matrix, dict) or not isinstance(matrix.get("rows"), list):
+        return ""
+    rows = "".join(
+        "<tr>"
+        + "".join(
+            f"<td>{_cell(row.get(key))}</td>"
+            for key in (
+                "issuerName",
+                "metric",
+                "period",
+                "display",
+                "exclusionReason",
+            )
+        )
+        + "</tr>"
+        for row in matrix["rows"]
+    )
+    return (
+        "<table><caption>Kept comparison</caption><thead><tr>"
+        '<th scope="col">Issuer</th><th scope="col">Metric</th><th scope="col">Period</th>'
+        '<th scope="col">Value</th><th scope="col">Exclusion</th></tr></thead>'
+        f"<tbody>{rows}</tbody></table>"
+    )
+
+
+def _reader(payload: Mapping[str, object]) -> str:
+    edition_type = "Eligible rows only" if payload["eligibleRowsOnly"] else "Published edition"
+    author = html.escape(str(payload["authorLabel"]))
+    date = html.escape(str(payload["publishedAt"]))
+    title = html.escape(str(payload["title"]))
+    text = html.escape(str(payload["text"]))
+    entries = cast(list[dict[str, object]], payload["entries"])
+    comparisons = "".join(_comparison_table(entry) for entry in entries)
+    return f"""<header><p>{edition_type} · {author} · <time>{date}</time></p>
+<h1>{title}</h1></header>
+<p class="recall">Offline copies cannot be recalled after withdrawal or access revocation.</p>
+<article class="prose">{text}</article>
+{comparisons}
+<details class="edition-verify"><summary>Verify</summary>
+<button id="edition-verify-button" type="button">Check embedded content</button>
+<p id="edition-verify-status" role="status"></p>
+</details>
+<p id="edition-modified-copy" role="alert" hidden>
+Modified copy — embedded content does not match the recorded digest.</p>"""
+
+
+def render(
+    edition: Edition, content: EditionContent, trace: Mapping[str, object], rights: ComponentRights
+) -> OfflineHtml:
+    payload = cast(dict[str, object], _portable(_payload(edition, content, trace, rights)))
+    escaped = snapshot.safe_json_for_script(payload, sort_keys=True)
+    digest = hashlib.sha256(escaped.encode("utf-8")).hexdigest()
+    public = runtime_asset_dir("web/public", root=snapshot.default_project_root())
+    fonts = snapshot._font_faces(public)
+    title = _cell(payload["title"])
+    document = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{snapshot.STANDALONE_CSP}">
+<meta name="edition-payload-sha256" content="{digest}">
+<title>{title}</title>
+<style>{fonts}{_STYLE}</style>
+</head>
+<body><main>{_reader(payload)}</main>
+<script id="edition-payload" type="application/json">{escaped}</script>
+<script>{_VERIFY}</script>
+</body>
+</html>"""
+    return OfflineHtml(document, digest, hashlib.sha256(document.encode("utf-8")).hexdigest())
