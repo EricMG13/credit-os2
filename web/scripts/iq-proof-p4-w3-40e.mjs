@@ -78,7 +78,7 @@ async function startSeed(resources, revision, held = false) {
     child.stdout.resume();
   }
 }
-async function useAdminShell(page, admin, seed) {
+async function attachAdminShell(page, admin, seed) {
   // IQ navigation and workspace flags are Admin-only on this revision. Use the
   // non-author Admin's real responses only for bootstrap. All note and review
   // requests go directly to the server with the viewer's own analyst cookie.
@@ -380,8 +380,8 @@ async function journey(resources, browser, seed, viewport, shot) {
   const connect = (role) => actor(resources, browser, seed, viewport, role);
   const actors = await Promise.all([...roles, null].map(connect));
   const [author, reader, outside, admin, offline] = actors;
-  await useAdminShell(reader.page, admin.context, seed);
-  await useAdminShell(outside.page, admin.context, seed);
+  await attachAdminShell(reader.page, admin.context, seed);
+  await attachAdminShell(outside.page, admin.context, seed);
   const page = author.page;
   const e1 = await createDraft(page, seed);
   const prepare = [seedScript, "--prepare-draft", seed.workspace, String(e1)];
