@@ -1082,12 +1082,19 @@ def reconcile_lineage_chronology(iq: _DB, host: _DB, root_id: int, now: datetime
     with nullcontext() if host.in_transaction else write_transaction(host):
         if not has_monitoring_tables(iq) or not lineage.monitoring_writes_enabled(host):
             return True
+        host.execute("SAVEPOINT v2_reconcile")
         try:
             _backfill_v2(iq, host, root_id)
             steps = list(_steps(iq, host, root_id))
             overlay = _project(iq, root_id, steps)
-        except (KeyError, TypeError, ValueError):
-            return False
+        except BaseException as error:
+            if host.in_transaction:
+                host.execute("ROLLBACK TO v2_reconcile")
+                host.execute("RELEASE v2_reconcile")
+            if isinstance(error, (KeyError, TypeError, ValueError)):
+                return False
+            raise
+        host.execute("RELEASE v2_reconcile")
         sql = "UPDATE monitoring_publish_ops SET handover_completed=1 WHERE note_id=?"
         receipts = [order for order, _, _ in steps if order[2] == "receipt"]
         iq.executemany(sql, ((note,) for _, note, *_ in receipts))
