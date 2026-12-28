@@ -1762,27 +1762,34 @@ def _register_document(
         metadata = (*instrument, field("release_at"), *source, *document)
         label = _optional_text(body.get("declared_mnpi_label", body.get("mnpi_label")))
         data = doc_versions.VersionInput(*metadata, actor, now, label)
-        with doc_versions._verified_run(evidence, *source) as (_, run):
-            authority = read_authority(outside=evidence.outside)
-            licence = (edition_rights._registry(stores.host) or {}).get(f"run:{data.run_folder}")
-            if not evidence_resolver.private_readers(
-                stores.host, authority, run.issuer, None, (actor,)
-            ) or edition_rights._is_revoked(licence):
-                raise refuse(404, "not_found")
-        return doc_versions.register_version(dbs, evidence, data)
+
+        def authorize_version() -> None:
+            with doc_versions._verified_run(evidence, *source) as (_, run):
+                authority = read_authority(outside=evidence.outside)
+                registry = edition_rights._registry(stores.host) or {}
+                if not evidence_resolver.private_readers(
+                    stores.host, authority, run.issuer, None, (actor,)
+                ) or edition_rights._is_revoked(registry.get(f"run:{data.run_folder}")):
+                    raise refuse(404, "not_found")
+
+        return doc_versions.register_version(dbs, evidence, data, authorize=authorize_version)
     aliasing = action == "doc-versions/aliases"
     keys = ("doc_id",) if aliasing else ("preliminary_doc_id", "executed_doc_id")
-    for doc_id in map(field, keys):
-        doc = doc_versions._document(stores.iq, doc_id)
-        granted = evidence_resolver.has_issuer_grant(stores.host, doc["raw_issuer"], actor)
-        if not granted or not _document_allowed(stores, doc, actor):
-            raise refuse(404, "not_found")
+
+    def authorize_documents() -> None:
+        for doc_id in map(field, keys):
+            doc = doc_versions._document(stores.iq, doc_id)
+            granted = evidence_resolver.has_issuer_grant(stores.host, doc["raw_issuer"], actor)
+            if not granted or not _document_allowed(stores, doc, actor):
+                raise refuse(404, "not_found")
+
     if aliasing:
         alias = (field("alias_ref"), field("doc_id"), field("doc_sha256"))
-        return doc_versions.register_alias(dbs, doc_versions.AliasInput(*alias, actor, now))
+        record = doc_versions.AliasInput(*alias, actor, now)
+        return doc_versions.register_alias(dbs, record, authorize=authorize_documents)
     pair = (field("preliminary_doc_id"), field("executed_doc_id"))
     replacement = doc_versions.ReplacementInput(*pair, field("summary"), actor, now)
-    result = doc_versions.register_replacement(dbs, replacement)
+    result = doc_versions.register_replacement(dbs, replacement, authorize=authorize_documents)
     ctx = _job_context(stores)
     monitoring_job.evaluate_executed_terms(ctx, replacement_id=result["replacement_id"])
     return result

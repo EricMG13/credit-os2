@@ -1,8 +1,8 @@
 """Register verified document versions and bind them to draft Research Notes."""
 
 import sqlite3
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
@@ -20,6 +20,7 @@ from deploy_workflow.storage_core.protocols import StoreError
 
 type Db = sqlite3.Connection
 type Stores = tuple[Db, Db]
+type Authorize = Callable[[], None] | None
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,15 @@ def _writable_iq(stores: Stores) -> Db:
     if not monitoring_writes_enabled(stores[1]):
         raise Refused(503, "monitoring_writes_disabled")
     return stores[0]
+
+
+@contextmanager
+def _write_lock(stores: Stores, authorize: Authorize) -> Iterator[Db]:
+    with ExitStack() as host_lock, write_transaction(stores[0]):
+        if authorize is not None:
+            host_lock.enter_context(write_transaction(stores[1]))
+            authorize()
+        yield _writable_iq(stores)
 
 
 def _timestamp(value: str) -> str:
@@ -168,7 +178,7 @@ def _save_version(iq: Db, data: VersionInput, release: str, run: Run, url: str) 
 
 
 def register_version(
-    stores: Stores, evidence: EvidenceConfig, data: VersionInput
+    stores: Stores, evidence: EvidenceConfig, data: VersionInput, *, authorize: Authorize = None
 ) -> dict[str, Any]:
     _writable_iq(stores)
     required = (data.canonical_doc_key, data.instrument_id, data.source_ref, data.title)
@@ -183,8 +193,7 @@ def register_version(
         if data.declared_mnpi_label not in (None, "private" if run.private else "public"):
             raise Refused(422, "mnpi_label_mismatch")
         url = _source_url(db, data)
-    with write_transaction(stores[0]):
-        iq = _writable_iq(stores)
+    with _write_lock(stores, authorize) as iq:
         return _save_version(iq, data, release_at, run, url)
 
 
@@ -196,18 +205,20 @@ def _document(iq: Db, doc_id: str) -> sqlite3.Row:
     return row
 
 
-def register_alias(stores: Stores, data: AliasInput) -> dict[str, Any]:
-    with write_transaction(stores[0]):
-        iq = _writable_iq(stores)
+def register_alias(
+    stores: Stores, data: AliasInput, *, authorize: Authorize = None
+) -> dict[str, Any]:
+    with _write_lock(stores, authorize) as iq:
         if _document(iq, data.doc_id)["doc_sha256"] != data.doc_sha256:
             raise Refused(422, "unverified_document_ref")
         replayed = _save_alias(iq, data.alias_ref, data.doc_id, data.doc_sha256, utc_text(data.now))
         return {"doc_id": data.doc_id, "alias_ref": data.alias_ref, "replayed": replayed}
 
 
-def register_replacement(stores: Stores, data: ReplacementInput) -> dict[str, Any]:
-    with write_transaction(stores[0]):
-        iq = _writable_iq(stores)
+def register_replacement(
+    stores: Stores, data: ReplacementInput, *, authorize: Authorize = None
+) -> dict[str, Any]:
+    with _write_lock(stores, authorize) as iq:
         pre = _document(iq, data.preliminary_doc_id)
         exe = _document(iq, data.executed_doc_id)
         scope = (pre["issuer_id"], pre["instrument_id"])
