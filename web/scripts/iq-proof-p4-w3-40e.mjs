@@ -35,7 +35,10 @@ const text = (scope, value) => scope.getByText(value, { exact: true });
 const heading = (page, name) => page.getByRole("heading", { name, exact: true });
 const basis = (page) => page.getByRole("region", { name: "Document basis", exact: true });
 const reviews = (page) => page.getByRole("region", { name: "Edition reviews", exact: true });
-const row = (page, label) => reviews(page).getByRole("listitem").filter({ has: text(page, label) });
+const row = (page, label) =>
+  reviews(page)
+    .getByRole("listitem")
+    .filter({ has: text(page, label) });
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const safeId = (id) => Number.isSafeInteger(id) && id > 0;
 async function startSeed(resources, revision, held = false) {
@@ -216,7 +219,10 @@ async function publish(page, seed, id, status = 200) {
 }
 const chooseReader = (page) =>
   page.getByRole("checkbox", { name: "Proof Reader", exact: true }).check();
-const boundClaim = (page) => basis(page).getByText(/Claim tranche-a-basis/u).waitFor();
+const boundClaim = (page) =>
+  basis(page)
+    .getByText(/Claim tranche-a-basis/u)
+    .waitFor();
 const recallAck = (page) =>
   page.getByRole("checkbox", { name: /offline HTML copies cannot be recalled/u });
 const activeReviews = (page) => button(page, "Assess impact in note").click();
@@ -281,27 +287,57 @@ async function verifyOfflineEdition(author, offline, seed, shot) {
     margin: { top: "0px", right: "0px", bottom: "0px", left: "0px" },
   };
   // Find the actual PDF page break without the keep rule. Screen coordinates can differ.
+  const disabled = await article.evaluate((el) => {
+    el.style.breakBefore = "auto";
+    el.style.pageBreakBefore = "auto";
+    return getComputedStyle(el).breakBefore;
+  });
+  assert.equal(disabled, "auto");
+  const basePages = printPages(await offline.pdf(options));
+  const baseFirst = basePages[0] ?? "";
+  assert.ok(
+    baseFirst.includes(unchecked) && baseFirst.includes(prose),
+    `Expected badge and prose on page 1 before spacing at ${width}px: ${JSON.stringify(basePages)}`,
+  );
   const spacer = await article.evaluateHandle((el) => {
     const spacer = document.createElement("div");
+    spacer.style.display = "block";
+    spacer.style.fontSize = "0";
+    spacer.style.lineHeight = "0";
     el.previousElementSibling.before(spacer);
-    el.style.breakBefore = "auto";
     return spacer;
   });
   let lo = 0;
   let hi = 2400;
   let split = false;
+  let lastMid = 0;
+  let lastPages = basePages;
   while (lo <= hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    await spacer.evaluate((el, px) => (el.style.height = `${px}px`), mid);
-    const [before = "", after = ""] = printPages(await offline.pdf(options));
-    split = before.includes(unchecked) && !before.includes(prose) && after.includes(prose);
-    if (split) break;
-    if (before.includes(prose)) lo = mid + 1;
-    else hi = mid - 1;
+    lastMid = Math.floor((lo + hi) / 2);
+    await spacer.evaluate((el, px) => (el.style.height = `${px}px`), lastMid);
+    lastPages = printPages(await offline.pdf(options));
+    const [before = "", after = ""] = lastPages;
+    if (before.includes(prose)) {
+      lo = lastMid + 1;
+    } else if (!before.includes(unchecked)) {
+      hi = lastMid - 1;
+    } else {
+      split = after.includes(prose);
+      break;
+    }
   }
-  assert.ok(split, `Expected badge on page 1 and prose on page 2 at ${width}px without keep`);
+  const diagnostic = JSON.stringify({ lastMid, lastPages });
+  assert.ok(
+    split,
+    `Expected badge on page 1 and prose on page 2 at ${width}px without keep: ${diagnostic}`,
+  );
   // Change only the keep rule at the same spacer height.
-  await article.evaluate((el) => el.style.removeProperty("break-before"));
+  const restored = await article.evaluate((el) => {
+    el.style.removeProperty("break-before");
+    el.style.removeProperty("page-break-before");
+    return getComputedStyle(el).breakBefore;
+  });
+  assert.equal(restored, "avoid");
   const pdf = await offline.pdf(options);
   const [first = "", second = ""] = printPages(pdf);
   assert.ok(!first.includes(unchecked) && second.includes(unchecked) && second.includes(prose));
@@ -311,10 +347,11 @@ async function verifyOfflineEdition(author, offline, seed, shot) {
   await spacer.evaluate((el) => el.remove());
   await offline.emulateMedia({ media: "screen" });
 }
-const pdfText = `import io, json, sys
+const pdfText = `import io, json, sys, unicodedata
 from pypdf import PdfReader
 pdf = PdfReader(io.BytesIO(sys.stdin.buffer.read()))
-print(json.dumps([" ".join(page.extract_text().split()) for page in pdf.pages]))
+pages = (unicodedata.normalize("NFKC", page.extract_text() or "") for page in pdf.pages)
+print(json.dumps([" ".join(text.split()) for text in pages]))
 `;
 const printPages = (input) => JSON.parse(execFileSync(python, ["-c", pdfText], { input }));
 async function verifySnapshot(page, seed, shot) {
