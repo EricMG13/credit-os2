@@ -31,7 +31,7 @@ function DatedMinimum({ minimum }: { minimum: Minimum }) {
   ];
   return (
     <div className="grid gap-2 rounded-ds-md border border-border-hairline bg-surface-subtle p-3">
-      <p className="text-small font-semibold text-text-primary">
+      <p className="text-small font-semibold text-text-primary tabular-nums">
         Dated trough · {minimum.eventDate}
       </p>
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -125,7 +125,7 @@ function CapexEditor({ sandbox, label }: { sandbox: Sandbox; label: string }) {
         <label className="grid gap-1 text-small text-text-small-strong">
           Capex date
           <input
-            className={field}
+            className={`${field} h-9`}
             type="date"
             value={edit.date}
             onChange={(event) => {
@@ -136,7 +136,7 @@ function CapexEditor({ sandbox, label }: { sandbox: Sandbox; label: string }) {
         <label className="grid gap-1 text-small text-text-small-strong">
           Capex amount
           <input
-            className={field}
+            className={`${field} h-9`}
             inputMode="decimal"
             value={edit.amount}
             onChange={(event) => {
@@ -147,7 +147,7 @@ function CapexEditor({ sandbox, label }: { sandbox: Sandbox; label: string }) {
         <label className="grid gap-1 text-small text-text-small-strong">
           Capex unit
           <select
-            className={field}
+            className={`${field} h-9`}
             value={edit.unit}
             onChange={(event) => {
               setEdit({ ...edit, unit: event.currentTarget.value });
@@ -172,7 +172,7 @@ function CapexEditor({ sandbox, label }: { sandbox: Sandbox; label: string }) {
               </span>
               <Button
                 size="sm"
-                color="link-gray"
+                color="secondary"
                 onPress={() => {
                   setEdit({ date: capex.date ?? "", amount: capex.amount, unit: capex.unit });
                   setIndex(position);
@@ -182,7 +182,7 @@ function CapexEditor({ sandbox, label }: { sandbox: Sandbox; label: string }) {
               </Button>
               <Button
                 size="sm"
-                color="link-gray"
+                color="secondary"
                 onPress={() => {
                   sandbox.removeCapex(position);
                 }}
@@ -238,7 +238,9 @@ export function DatedLiquidityCard({ sandbox }: { sandbox: Sandbox }) {
         <p key={message}>{message}</p>
       ))}
       <DatedMinimum minimum={projection.datedMinimum} />
-      {projection.firstBreachDate && <p>First shortfall · {projection.firstBreachDate}</p>}
+      {projection.firstBreachDate && (
+        <p className="tabular-nums">First shortfall · {projection.firstBreachDate}</p>
+      )}
       {projection.shortfallAmount === null && !projection.disclosures.length && (
         <p className="text-small text-text-small-strong">No shortfall in the dated forecast.</p>
       )}
@@ -274,7 +276,7 @@ export function ScenarioCheckpointPanel({ sandbox }: { sandbox: Sandbox }) {
         )}
       {checkpoint && (
         <p role="status">
-          {checkpoint.title} · revision {checkpoint.revision}
+          {checkpoint.title} · Revision {checkpoint.revision}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
