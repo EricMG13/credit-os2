@@ -14,12 +14,11 @@ from pathlib import Path
 from typing import Literal, Unpack
 from unicodedata import category
 
-from deploy_workflow.iq import notes, signal_carry, workbench_schema
+from deploy_workflow.iq import evidence_resolver, notes, signal_carry, workbench_schema
 from deploy_workflow.iq.outbound import Label, is_session_id
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.signal_carry import Holder
 from deploy_workflow.storage_core.fts import sanitize_fts5_query
-from deploy_workflow.storage_core.publications import DealEntitlementDto, can_read_private
 
 MAX_TEXT = 2000
 _MAX_LOAD_BYTES = 8192
@@ -527,18 +526,6 @@ class RecallHit:
     body: str
 
 
-def _read_entitlements(
-    host_db: sqlite3.Connection, encoded_issuers: str, actor_id: int
-) -> dict[str, DealEntitlementDto]:
-    rows = host_db.execute(
-        """SELECT issuer_id, user_id, clearance, granted_by, updated_at
-           FROM deal_entitlements
-           WHERE user_id = ? AND issuer_id IN (SELECT value FROM json_each(?))""",
-        (actor_id, encoded_issuers),
-    )
-    return {row[0]: DealEntitlementDto(*row) for row in rows}
-
-
 def _can_recall(
     iq_db: sqlite3.Connection,
     host_db: sqlite3.Connection,
@@ -571,25 +558,11 @@ def _can_recall(
             (iq_db, host_db), note, tuple(issuers), reader, operation
         ):
             return False
-    if can_read_private(
-        mnpi_label=label,
-        issuer_id=issuer_id,
-        owner_id=owner_id,
-        actor_id=actor_id,
-        entitlement=None,
-    ):
+    if label == "public" or (label == "private" and owner_id == actor_id):
         return True
     # A whole Note can include private information about every issuer in its current edition.
-    grants = _read_entitlements(host_db, encoded_issuers, actor_id)
-    return all(
-        isinstance(key, str)
-        and can_read_private(
-            mnpi_label=label,
-            issuer_id=key,
-            owner_id=owner_id,
-            actor_id=actor_id,
-            entitlement=grants.get(key),
-        )
+    return label == "private" and all(
+        isinstance(key, str) and evidence_resolver.has_issuer_grant(host_db, key, actor_id)
         for key in issuers
     )
 

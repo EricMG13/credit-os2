@@ -344,6 +344,14 @@ def _lose_claim_source(wave, seal, fault):
         seal.unlink()
 
 
+def _lose_indexed_run(wave, seal):
+    seal.unlink()
+    with _library(wave) as db:
+        library_store.upsert_runs_atomic(
+            db, upserts=[], remove_folders=[seal.parent.name], meta_updates={}
+        )
+
+
 def _assert_source_listings(wave, catalog, note_id, *, visible, query="refinancing"):
     actor = wave.owner.id
     outside = (wave.accounts, wave.root, wave.host)
@@ -609,6 +617,66 @@ def test_round_three_private_run_source_loss_preserves_withdrawal(wave, monkeypa
     assert _get(wave, path)["withdrawal"]["reason"] == "Source lost."
 
 
+def test_round_four_public_withdrawal_after_run_removed_from_index(wave, monkeypatch, tmp_path):
+    catalog = tmp_path / "catalog"
+    _activate(wave, monkeypatch, catalog=catalog)
+    path, request, seal = _claim_draft(wave, catalog)
+    edition = wave.post(path + "/publish", request)
+    assert _get(wave, path)["status"] == "published"
+
+    _lose_indexed_run(wave, seal)
+
+    withdrawn = wave.post(path + "/withdraw", {"rev": edition["rev"], "reason": "Run removed."})
+    assert withdrawn["status"] == "withdrawn"
+    assert _get(wave, path)["withdrawal"]["reason"] == "Run removed."
+
+
+@pytest.mark.parametrize("index_state", ["row_removed", "database_missing"])
+def test_round_four_private_withdrawal_after_library_loss(wave, monkeypatch, index_state):
+    path, edition, seal = _publish_private_run_note(wave, monkeypatch)
+    assert _get(wave, path)["status"] == "published"
+
+    if index_state == "row_removed":
+        _lose_indexed_run(wave, seal)
+    else:
+        seal.unlink()
+        library_store.db_path(Layout(wave.root).engine / "library").unlink()
+
+    withdrawn = wave.post(path + "/withdraw", {"rev": edition["rev"], "reason": "Run removed."})
+    assert withdrawn["status"] == "withdrawn"
+    assert _get(wave, path)["withdrawal"]["reason"] == "Run removed."
+
+    with _host(wave) as host, host:
+        entitlements.revoke_entitlement(host, "acme", wave.owner.id)
+    assert _get(wave, path, status=404) == {"error": "not_found"}
+    assert wave.post(path + "/withdraw", {"rev": withdrawn["rev"]}, status=404) == {
+        "error": "not_found"
+    }
+
+
+def test_round_four_replacement_run_cannot_grant_private_governance_access(wave, monkeypatch):
+    path, edition, seal = _publish_private_run_note(wave, monkeypatch)
+    successor, request = _create(wave, **_NOTE, supersedes_id=edition["id"])
+    assert wave.post(successor + "/publish", request)["publicationStatus"] == "published"
+    current = _get(wave, path)
+    assert current["status"] == "superseded"
+
+    with _library(wave) as db, db:
+        db.execute(
+            "UPDATE runs SET manifest_sha256=?, case_kind='public', "
+            "issuer_id='OTHER', issuer_key='id:OTHER' WHERE folder=?",
+            ("f" * 64, seal.parent.name),
+        )
+    assert _get(wave, path)["status"] == "superseded"
+    with _host(wave) as host, host:
+        entitlements.revoke_entitlement(host, "acme", wave.owner.id)
+
+    assert _get(wave, path, status=404) == {"error": "not_found"}
+    assert wave.post(path + "/withdraw", {"rev": current["rev"]}, status=404) == {
+        "error": "not_found"
+    }
+
+
 @pytest.mark.parametrize("when", ["window_a", "after_receipt"])
 def test_round_one_committed_revocation_returns_four_field_reply(wave, monkeypatch, tmp_path, when):
     catalog = tmp_path / "catalog"
@@ -706,6 +774,11 @@ def test_round_three_case_folded_grant_matches_private_delivery_and_reads(wave, 
     assert _deliver(wave, path, "case-folded", reader)["deliveries"][0]["status"] == "delivered"
     assert _get(wave, path, token=token)["id"] == edition["id"]
     assert [note["id"] for note in _get(wave, "/notes", token=token)["notes"]] == [edition["id"]]
+    with install.connect(wave.accounts / iq_store.FILE, "ro") as iq, _host(wave) as host:
+        options = {"actor_id": reader, "outside": (wave.accounts, wave.root, wave.host)}
+        for find in (notes.search, memory.institutional_recall):
+            hits = find(iq, host, "maturities", **options)
+            assert [hit.idea_id for hit in hits] == [edition["id"]]
 
     _revoke(wave, reader, "ACME")
 

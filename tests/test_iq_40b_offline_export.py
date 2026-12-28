@@ -129,6 +129,13 @@ def test_ex_40b_07_normal_retained_entries_author_without_audience_and_frozen_la
         db.execute("UPDATE accounts SET display_name='Renamed author' WHERE id=?", (wave.owner.id,))
     first, payload = _offline(wave, path)
     assert payload["authorLabel"] == owner_name
+    published_at = edition["publicationReceipt"]["publishedAt"]
+    assert payload["publishedAt"] == published_at
+    visible_time = published_at[:16].replace("T", " ") + " UTC"
+    assert f"<time>{visible_time}</time>" in first["html"]
+    rendered_digest = _RENDERED_DIGEST.search(first["html"])
+    expected_digest = sha256(_rendered_text(first["html"]).encode("utf-8")).hexdigest()
+    assert rendered_digest and rendered_digest[1] == expected_digest
     assert payload["eligibleRowsOnly"] is False and payload["text"] == retained
     assert [item["body"] for item in payload["entries"]] == [retained]
     assert discarded not in first["html"] and "Renamed author" not in first["html"]

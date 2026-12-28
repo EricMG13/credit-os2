@@ -12,7 +12,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TypedDict, Unpack
 
-from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.iq import claims, claims_policy, evidence_resolver, thesis
 from deploy_workflow.storage_core.external_authority import (
@@ -26,7 +25,6 @@ from deploy_workflow.storage_core.publications import (
     NoteKind,
     NoteStatus,
     ResearchNoteDto,
-    can_read_private,
     derived_idea_state,
 )
 
@@ -263,21 +261,9 @@ def _can_read(
 ) -> bool:
     if note.mnpi_label == "public" or actor_id == note.owner_id:
         return True
-    if not version.issuers:
-        return False
-    for issuer in version.issuers:
-        canonical = entitlements.canonical_issuer_id(issuer)
-        if canonical is None:
-            return False
-        if not can_read_private(
-            mnpi_label=note.mnpi_label,
-            issuer_id=canonical,
-            owner_id=note.owner_id,
-            actor_id=actor_id,
-            entitlement=entitlements.get_entitlement_for_issuer(host_db, canonical, actor_id),
-        ):
-            return False
-    return True
+    return bool(version.issuers) and all(
+        evidence_resolver.has_issuer_grant(host_db, issuer, actor_id) for issuer in version.issuers
+    )
 
 
 def publication_operation(

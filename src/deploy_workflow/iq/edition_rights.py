@@ -94,19 +94,22 @@ def attachments_authorized(
     return True
 
 
+def _edition_material(
+    iq: sqlite3.Connection, edition: Edition, operation: sqlite3.Row
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+    if operation["eligible_rows_only"]:
+        projection = json.loads(operation["projection_json"])
+        return projection["text"], projection["claims"], projection["entries"]
+    claims_data = [
+        claims._claim_body_v2(saved.claim) for saved in theme_claims.read(iq, edition.version.id)
+    ]
+    return edition.version.text, claims_data, _entry_rows(iq, edition)
+
+
 def edition_content(
     iq: sqlite3.Connection, edition: Edition, operation: sqlite3.Row, author_label: str
 ) -> EditionContent:
-    if operation["eligible_rows_only"]:
-        projection = json.loads(operation["projection_json"])
-        text, claims_data, entries = projection["text"], projection["claims"], projection["entries"]
-    else:
-        text = edition.version.text
-        claims_data = [
-            claims._claim_body_v2(saved.claim)
-            for saved in theme_claims.read(iq, edition.version.id)
-        ]
-        entries = _entry_rows(iq, edition)
+    text, claims_data, entries = _edition_material(iq, edition, operation)
     return {
         "text": text,
         "claims": claims_data,
@@ -384,56 +387,110 @@ def snapshot_access_allowed(
         return False
 
 
-def _private_pinned_runs(
-    operation: sqlite3.Row, evidence: evidence_resolver.EvidenceConfig | None
-) -> list[tuple[str, int | None]] | None:
-    pins = json.loads(operation["pins_json"])
-    if not isinstance(pins, list):
-        return None
-    if not pins:
-        return []
-    if evidence is None:
-        return None
-    private: list[tuple[str, int | None]] = []
-    with (
-        closing(library_store.open_db(evidence.layout.engine / "library", read_only=True)) as db,
-        notes._read_snapshot(db),
-    ):
-        meta = library_store.read_meta(db)
-        marker = meta.get("case_kind_checked_by")
-        checked = bool(marker) and marker == meta.get("publisher_code_digest")
-        for pin in pins:
-            folder = pin["run_id"]
-            if not isinstance(folder, str) or not folder:
-                return None
-            record = library_store.get_run_row(db, folder)
-            if record is None:
-                return None
-            if inputs.label_for(record["case_kind"], checked=checked) == "private":
-                issuer = str(record["issuer_id"] or record["issuer_key"])
-                private.append((issuer, evidence.owner_of(folder)))
-    return private
+def _edition_persisted_issuers(
+    iq: sqlite3.Connection, edition: Edition, operation: sqlite3.Row, recipient_id: int
+) -> set[str]:
+    _, claims_data, entries = _edition_material(iq, edition, operation)
+    if not isinstance(claims_data, list) or not isinstance(entries, list):
+        raise TypeError("Invalid edition evidence.")
+    issuers: set[str] = set()
+    for claim in claims_data:
+        if not isinstance(claim, dict):
+            raise TypeError("Invalid edition claim.")
+        if isinstance(issuer := claim.get("issuer_id") or claim.get("issuer"), str) and issuer:
+            issuers.add(issuer)
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise TypeError("Invalid edition entry.")
+        result = entry.get("typed_result")
+        if result is None or result["kind"] != "comparison":
+            continue
+        for pin in result["sourcePins"]:
+            issuer = pin["issuerKey"]
+            if not isinstance(issuer, str) or not issuer:
+                raise ValueError("Invalid comparison issuer.")
+            issuers.add(issuer)
+    scope = edition.version.issuers
+    if recipient_id == edition.note.owner_id:
+        scope = notes._author_publication_issuers(edition.note, scope, operation)
+    return issuers.union(scope)
+
+
+def _governance_pins(operation: sqlite3.Row) -> list[tuple[str, str]]:
+    raw = json.loads(operation["pins_json"])
+    if not isinstance(raw, list):
+        raise TypeError("Invalid edition run pins.")
+    pins = []
+    for pin in raw:
+        folder, digest = pin["run_id"], pin["digest"]
+        if not isinstance(folder, str) or not folder or not isinstance(digest, str) or not digest:
+            raise ValueError("Invalid edition run pin.")
+        pins.append((folder, digest))
+    return pins
+
+
+def _indexed_pin_issuers(
+    evidence: evidence_resolver.EvidenceConfig, pins: Sequence[tuple[str, str]]
+) -> dict[tuple[str, str], str | None]:
+    """Return digest-matched pins, with None for verified public runs."""
+    indexed: dict[tuple[str, str], str | None] = {}
+    directory = evidence.layout.engine / "library"
+    try:
+        with (
+            closing(library_store.open_db(directory, read_only=True)) as db,
+            notes._read_snapshot(db),
+        ):
+            meta = library_store.read_meta(db)
+            marker = meta.get("case_kind_checked_by")
+            checked = bool(marker) and marker == meta.get("publisher_code_digest")
+            for folder, digest in pins:
+                record = library_store.get_run_row(db, folder)
+                if record is None or record["manifest_sha256"] != digest:
+                    continue
+                private = inputs.label_for(record["case_kind"], checked=checked) == "private"
+                indexed[folder, digest] = (
+                    str(record["issuer_id"] or record["issuer_key"]) if private else None
+                )
+    except _READ_ERRORS as error:
+        _LOG.warning("Edition library index unavailable for governance (%s).", type(error).__name__)
+        return {}
+    return indexed
 
 
 def private_runs_access_allowed(
-    host: sqlite3.Connection,
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    edition: Edition,
     operation: sqlite3.Row | None,
     evidence: evidence_resolver.EvidenceConfig | None,
     recipient_id: int,
 ) -> bool:
     """Check governance access independently of release seals and source licences."""
-    if operation is None:
+    if edition.note.mnpi_label == "public" or operation is None:
         return True
     try:
-        private = _private_pinned_runs(operation, evidence)
-        if not private:
-            return private is not None
+        pins = _governance_pins(operation)
+        if not pins:
+            return True
         if evidence is None:
             return False
+        iq, host = stores
+        indexed = _indexed_pin_issuers(evidence, pins)
+        checks = {
+            (issuer, evidence.owner_of(folder))
+            for (folder, _), issuer in indexed.items()
+            if issuer is not None
+        }
+        if missing := set(pins).difference(indexed):
+            persisted = _edition_persisted_issuers(iq, edition, operation, recipient_id)
+            if not persisted:
+                return False
+            for folder, _ in missing:
+                owner = evidence.owner_of(folder)
+                checks.update((issuer, owner) for issuer in persisted)
         authority = read_authority(outside=evidence.outside)
         return all(
             evidence_resolver.private_readers(host, authority, issuer, owner, (recipient_id,))
-            for issuer, owner in private
+            for issuer, owner in checks
         )
     except (*_READ_ERRORS, ValueError, KeyError, TypeError) as error:
         _LOG.warning("Edition pinned-run access unavailable (%s).", type(error).__name__)

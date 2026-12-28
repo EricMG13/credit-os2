@@ -414,7 +414,11 @@ def _viewer_access(
                 stores.host, note, actor_id, outside=reader.outside
             )
             and edition_rights.private_runs_access_allowed(
-                stores.host, operation, evidence_config, actor_id
+                (stores.iq, stores.host),
+                publication_service.Edition(*edition),
+                operation,
+                evidence_config,
+                actor_id,
             )
         )
         allowed = source_access and _note_attachments_authorized(stores, note.idea_id, actor_id)

@@ -5,6 +5,7 @@ import html
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from typing import cast
 
@@ -239,10 +240,17 @@ def _comparison_table(entry: dict[str, object]) -> str:
     )
 
 
+def _published_time(iso: str) -> str:
+    try:
+        return datetime.fromisoformat(iso).astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    except ValueError:
+        return iso
+
+
 def _reader_content(payload: Mapping[str, object]) -> str:
     edition_type = "Eligible rows only" if payload["eligibleRowsOnly"] else "Published edition"
     author = html.escape(str(payload["authorLabel"]))
-    date = html.escape(str(payload["publishedAt"]))
+    date = html.escape(_published_time(str(payload["publishedAt"])))
     title = html.escape(str(payload["title"]))
     text = html.escape(str(payload["text"]))
     entries = cast(list[dict[str, object]], payload["entries"])
