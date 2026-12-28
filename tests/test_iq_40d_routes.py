@@ -151,6 +151,19 @@ def _assert_review_metadata(wave, path, count):
     return reviews
 
 
+def test_document_registration_requires_admin_even_with_issuer_access(live):
+    pre, alias, replacement = _register_pair(live)
+    reader, token = _reader_account(live, "Monitor")
+    _deal(live, reader)
+    version = _version(pre) | {"instrument_id": "TRANCHE-B"}
+    for path, payload in ((_DOCS, version), (_ALIASES, alias), (_REPLACEMENTS, replacement)):
+        body = payload | {"actor_id": live.owner.id}
+        assert live.post(path, body, token=token, status=403) == {"error": "forbidden"}
+    assert live.rows("SELECT COUNT(*) FROM doc_versions") == [(2,)]
+    assert live.rows("SELECT * FROM doc_version_aliases") == []
+    assert live.rows("SELECT * FROM doc_replacements") == []
+
+
 @pytest.mark.parametrize("denied", _DENIALS)
 def test_document_mutations_reject_wrong_issuer_or_revoked_actor(live, monkeypatch, denied):
     pre, alias, replacement = _register_pair(live)
@@ -346,6 +359,31 @@ def test_revision_inherits_only_delivered_claims_and_pins(live, eligible, bound)
     assert live.rows(sql, new_id) == [("judgement",)]
     sql = "SELECT doc_id,claim_id FROM note_doc_pins WHERE note_id=?"
     assert live.rows(sql, new_id) == ([] if eligible and bound else [(alias["doc_id"], claim_id)])
+
+
+def test_suspended_monitoring_keeps_linked_revision_publishable_without_pins(live):
+    _, alias, _ = _register_pair(live)
+    path, publish = _create(live, issuer_id="acme")
+    note = int(path.rsplit("/", 1)[1])
+    _save_judgement(live, note, "Maturities staggered.")
+    pin = {"doc_id": alias["doc_id"], "role": "current_basis", "operation_id": "pin"}
+    rev = live.post(path + "/doc-pins", pin | {"expected_rev": publish["rev"]})["rev"]
+    live.post(path + "/publish", publish | {"rev": rev})
+    frozen = "SELECT note_id, doc_pins_json FROM monitoring_publish_ops"
+    [(prior, raw)] = live.rows(frozen)
+    assert prior == note
+    assert [item["doc_id"] for item in json.loads(raw)] == [alias["doc_id"]]
+    with _host(live) as host:
+        _set_switch(host, False)
+
+    successor, request = _create(live, supersedes_id=note, issuer_id="acme")
+    assert live.rows("SELECT note_id, doc_id FROM note_doc_pins") == [(note, alias["doc_id"])]
+    claims_sql = """SELECT claim_id FROM theme_claims JOIN thesis_versions
+                    ON thesis_versions.id = theme_claims.version_id WHERE idea_id=?"""
+    assert live.rows(claims_sql, int(successor.rsplit("/", 1)[1])) == [("judgement",)]
+    edition = live.post(successor + "/publish", request)
+    assert (edition["supersedes_id"], edition["publicationStatus"]) == (note, "published")
+    assert live.rows(frozen) == [(note, raw)]
 
 
 @pytest.mark.parametrize("status", ["withdrawn", "delivery_withheld"])
