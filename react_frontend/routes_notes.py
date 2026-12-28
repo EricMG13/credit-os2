@@ -131,7 +131,7 @@ def _iq_request(
             allow = "GET, POST"
         if handler.command not in allow.split(", "):
             raise iq_routes._method_not_allowed(allow)
-        if action == _MONITOR_ADMIN and actor.profile_type != "admin":
+        if action not in {"review-queue", "reviews", "doc-pins"} and actor.profile_type != "admin":
             raise refuse(403, "forbidden")
         _note_request(handler, url, routes, monitor)
     note_path = _NOTE_PATH.fullmatch(url.path)
@@ -639,6 +639,8 @@ def _copy_basis(stores: NoteStores, prior: _Edition, note: int, version: int, st
         theme_claims.save(iq, version, saved)
     if not workbench_schema.has_table(iq, "monitoring_publish_ops"):
         return
+    if not monitoring_lineage.monitoring_writes_enabled(stores.host):
+        return
     sql = "SELECT doc_pins_json FROM monitoring_publish_ops WHERE note_id = ?"
     (raw,) = next(iq.execute(sql, (prior.note.idea_id,)), ("[]",))
     claim_ids: set[str | None] = {None, *(item.claim.id for item in saved)}
@@ -659,7 +661,7 @@ def handle_notes_create_post(
     issuer = _optional_text(payload.get("issuer_id"))
     snapshot = payload.get("snapshot_revision_id")
     stamp = utc_text(iq_routes._now())
-    with write_transaction(stores.iq):
+    with ExitStack() as host_lock, write_transaction(stores.iq):
         predecessor = payload.get("supersedes_id")
         prior, clean = _revision_predecessor(stores, predecessor, actor)
         link = _snapshot_link(
@@ -690,6 +692,8 @@ def handle_notes_create_post(
         version_id = _append_version(stores.iq, thesis.idea(stores.iq, note_id), text, issuers)
         if prior is not None and not clean:
             _copy_edition_entries(stores.iq, prior, note_id, version_id)
+            # Keep the host's monitoring setting stable through the IQ commit.
+            host_lock.enter_context(write_transaction(stores.host))
             _copy_basis(stores, prior, note_id, version_id, stamp)
         return 201, _read_edition(stores.iq, note_id).dto(stores, actor_id=actor.id)
 

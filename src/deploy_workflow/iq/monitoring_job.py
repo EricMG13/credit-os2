@@ -22,17 +22,6 @@ from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.storage_core.external_authority import issuer_grant_key
 
 ChronologySync = Callable[[sqlite3.Connection, sqlite3.Connection, int, datetime], bool]
-MONITORING_ERRORS = (
-    sqlite3.Error,
-    signal_carry.NoLongerPermitted,
-    OSError,
-    RuntimeError,
-    LookupError,
-    ValueError,
-    TypeError,
-    AttributeError,
-    ArithmeticError,
-)
 _SPREAD = "signal_spread"
 _TERMS = "executed_terms"
 _FORWARD = "forward"
@@ -120,7 +109,7 @@ def _run_job(
         iq.execute("SAVEPOINT capture")
         try:
             count = run(now)
-        except MONITORING_ERRORS as caught:
+        except Exception as caught:  # noqa: BLE001 - fail-open: roll back and record retry
             iq.execute("ROLLBACK TO capture")
             error = caught
         iq.execute("RELEASE capture")
