@@ -370,6 +370,17 @@ def test_real_signal_pass_and_redacted_failure(
         assert len(_events(ctx)) == 1
         assert case.signal.execute("SELECT count(*) FROM ai_usage").fetchone()[0] == 0
 
+        scan = Mock(side_effect=AssertionError("SECRET-MONITORING-SENTINEL"))
+        monkeypatch.setattr(jobs, "_scan", scan)
+        for retries in range(1, 4):
+            host.loop.on_pass()
+            [row] = jobs.job_status(ctx.iq)
+            assert (row["retry_count"], row["last_error"]) == (retries, "AssertionError")
+        host.loop.on_pass()
+        assert scan.call_count == 3
+        assert "Monitoring on-pass hook: AssertionError" in caplog.text
+        assert "SECRET-MONITORING-SENTINEL" not in caplog.text
+
         def fail(_ctx: jobs.MonitoringContext) -> Never:
             raise RuntimeError("https://secret.example/pass /private/sentinel")
 
