@@ -987,6 +987,54 @@ def test_window_a_attachment_revocation_withholds_receipt_without_content(wave, 
     assert wave.post(path + "/publish", request) == held
 
 
+@pytest.mark.parametrize("bad_payload", ["[]", "{"])
+def test_delivery_withheld_replay_ignores_later_corrupt_linked_payload(
+    wave, monkeypatch, bad_payload
+):
+    path, note, saved, _ = _comparison_note(wave, monkeypatch, variant="joint", public=True)
+    _migrate_message_keep(wave, note, saved, _SYNTHESIS)
+    request = {"rev": note["rev"], "operation_id": "withheld-joint", "eligible_rows_only": True}
+    _interrupt(wave, monkeypatch, path, request, window="A")
+    wave.grants("ISS-D")
+    expected = {
+        "id": note["id"],
+        "status": "published",
+        "publicationStatus": "publication_recorded_delivery_withheld",
+        "replayed": True,
+    }
+    assert wave.post(path + "/publish", request) == expected
+    assert wave.rows("SELECT status FROM pub_operations") == [("delivery_withheld",)]
+
+    with wave.deps.store.write() as db:
+        db.execute("PRAGMA ignore_check_constraints=ON")
+        db.execute(
+            "UPDATE typed_results SET payload_json=? WHERE id=?", (bad_payload, saved["resultId"])
+        )
+    assert wave.post(path + "/publish", request) == expected
+
+
+@pytest.mark.parametrize("bad_payload", ["[]", "{"])
+def test_receipt_recorded_replay_acknowledges_edition_with_corrupt_linked_payload(
+    wave, monkeypatch, bad_payload
+):
+    path, note, saved, _ = _comparison_note(wave, monkeypatch, variant="joint", public=True)
+    request = {"rev": note["rev"], "operation_id": "delivered-joint", "eligible_rows_only": True}
+    assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
+    assert wave.rows("SELECT status FROM pub_operations") == [("receipt_recorded",)]
+
+    with wave.deps.store.write() as db:
+        db.execute("PRAGMA ignore_check_constraints=ON")
+        db.execute(
+            "UPDATE typed_results SET payload_json=? WHERE id=?", (bad_payload, saved["resultId"])
+        )
+    assert wave.post(path + "/publish", request) == {
+        "id": note["id"],
+        "status": "published",
+        "publicationStatus": "published",
+        "replayed": True,
+    }
+
+
 @pytest.mark.parametrize("failure", ["authority", "state", "library", "attachment_read"])
 def test_window_a_message_only_keeps_retry_after_store_recovery(wave, monkeypatch, failure):
     from test_iq_10d_http_and_10c_return import _answer
@@ -1078,7 +1126,7 @@ def test_window_a_message_only_unreadable_record_preserves_committed_iq(wave, mo
     assert wave.rows("SELECT status FROM pub_operations") == [("receipt_recorded",)]
 
 
-def _interrupt_pinned_comparison(wave, monkeypatch):
+def _pinned_comparison(wave, monkeypatch):
     path, note, saved, _ = _comparison_note(wave, monkeypatch)
     [(pins,)] = wave.rows(
         "SELECT source_pins_json FROM note_entry_results WHERE result_id=?", saved["resultId"]
@@ -1088,9 +1136,73 @@ def _interrupt_pinned_comparison(wave, monkeypatch):
     layout.state.mkdir(parents=True, exist_ok=True)
     runs.save(layout, runs.Record("A1", "full", "A1", "finished", _AT))
     request = {"rev": note["rev"], "operation_id": "pinned-comparison", "eligible_rows_only": True}
+    admission.clear_admission_cache()
+    return layout, path, request
+
+
+def _interrupt_pinned_comparison(wave, monkeypatch):
+    layout, path, request = _pinned_comparison(wave, monkeypatch)
     _interrupt(wave, monkeypatch, path, request, window="A")
     admission.clear_admission_cache()
     return layout, path, request
+
+
+def _break_scheduler_record(record, patch, fault):
+    if fault == "corrupt_json":
+        stamp = record.stat()
+        record.write_text("{", encoding="utf-8")
+        os.utime(record, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 2_000_000_000))
+        return
+
+    regular_open = admission.regular_open
+
+    def deny_record(path, flags):
+        if path == record:
+            raise PermissionError("scheduler record temporarily unreadable")
+        return regular_open(path, flags)
+
+    patch.setattr(admission, "regular_open", deny_record)
+
+
+@pytest.mark.parametrize("fault", ["permission_error", "corrupt_json"])
+def test_initial_preview_and_publish_report_resolver_unavailable_on_unreadable_sole_run(
+    wave, monkeypatch, fault
+):
+    layout, path, request = _pinned_comparison(wave, monkeypatch)
+    with _library(wave) as db:
+        folders = db.execute("SELECT folder FROM runs WHERE issuer_id='ISS-A'")
+        assert [row["folder"] for row in folders] == ["A1"]
+    preview = path + "/publish-preview"
+    query = f"rev={request['rev']}&eligible_rows_only=1"
+    get_preview = f"/iq{preview}?{query}"
+    assert wave.call("GET", get_preview)["eligible"] is True
+
+    with monkeypatch.context() as patch:
+        _break_scheduler_record(layout.state / "A1.json", patch, fault)
+        admission.clear_admission_cache()
+        flt = admission.admitted_filter(layout)
+        assert not flt.state_blocked and "a1" in flt.unreadable_stems
+        for response in (wave.call("GET", get_preview), wave.post(preview, request)):
+            assert response["resolverStatus"] == "unavailable"
+            assert response["eligible"] is False
+            assert "resolver_unavailable" in [item["code"] for item in response["blockingReasons"]]
+            assert response["claims"] == []
+            assert response["omittedOperations"] == []
+            assert response["trace"]["contentDigest"] is None
+            assert response["trace"]["pins"] == []
+        assert wave.post(path + "/publish", request, status=422) == {
+            "error": "resolver_unavailable"
+        }
+    assert wave.rows("SELECT status FROM pub_operations") == []
+
+    runs.save(layout, runs.Record("A1", "full", "A1", "running", _AT))
+    admission.clear_admission_cache()
+    flt = admission.admitted_filter(layout)
+    assert "A1" in flt.unfinished and "a1" not in flt.unreadable_stems
+    assert wave.call("GET", get_preview, status=404) == {"error": "not_found"}
+    assert wave.post(preview, request, status=404) == {"error": "not_found"}
+    assert wave.post(path + "/publish", request, status=404) == {"error": "not_found"}
+    assert wave.rows("SELECT status FROM pub_operations") == []
 
 
 @pytest.mark.parametrize("fault", ["permission_error", "corrupt_json"])
@@ -1099,20 +1211,11 @@ def test_window_a_pinned_typed_comparison_unreadable_record_returns_resolver_una
 ):
     layout, path, request = _interrupt_pinned_comparison(wave, monkeypatch)
     record = layout.state / "A1.json"
-    original, stamp = record.read_bytes(), record.stat()
-    regular_open = admission.regular_open
-
-    def deny_record(path, flags):
-        if path == record:
-            raise PermissionError("scheduler record temporarily unreadable")
-        return regular_open(path, flags)
+    original = record.read_bytes()
 
     with monkeypatch.context() as patch:
-        if fault == "permission_error":
-            patch.setattr(admission, "regular_open", deny_record)
-        else:
-            record.write_text("{", encoding="utf-8")
-            os.utime(record, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 2_000_000_000))
+        _break_scheduler_record(record, patch, fault)
+        admission.clear_admission_cache()
         flt = admission.admitted_filter(layout)
         assert not flt.state_blocked and "a1" in flt.unreadable_stems
         response = wave.post(path + "/publish", request, status=422)

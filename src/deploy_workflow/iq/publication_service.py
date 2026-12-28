@@ -68,6 +68,7 @@ class Venue:
     clock: Callable[[], datetime]
     attachment_access: Callable[[int], bool]
     recovery_attachment_access: Callable[[int], bool]
+    initial_attachment_access: Callable[[int], bool]
 
 
 @dataclass(frozen=True)
@@ -622,12 +623,14 @@ def _evaluate(
 
 
 def preview(
-    iq: sqlite3.Connection,
-    host: sqlite3.Connection,
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
     edition: Edition,
     request: Request,
     venue: Venue,
+    *,
+    evidence_unavailable: bool = False,
 ) -> Preview:
+    iq, host = stores
     if request.rev != edition.idea.rev or edition.note.status not in ("draft", "in_review"):
         raise Refused(409, "revision_conflict")
     grant = authority.active_grant(host, config=venue.config, now=venue.clock())
@@ -638,9 +641,22 @@ def preview(
         raise Refused(422, "provenance_mismatch") from None
     result = Evaluation((), [_issue(authority.HELD)], [], None, [], "empty")
     if active and grant is not None:
-        with evidence_resolver.resolve(venue.evidence, host, edition.note, intended) as resolver:
-            result = _evaluate(iq, edition, candidate, grant.policy, resolver)
-    return _preview_body(result, (edition, request), candidate, venue, (grant, intended, active))
+        if evidence_unavailable:
+            result = Evaluation(
+                (), [_issue("resolver_unavailable", "evidence")], [], None, [], "unavailable"
+            )
+        else:
+            with evidence_resolver.resolve(
+                venue.evidence, host, edition.note, intended
+            ) as resolver:
+                result = _evaluate(iq, edition, candidate, grant.policy, resolver)
+    return _preview_body(
+        result,
+        (edition, request, evidence_unavailable),
+        candidate,
+        venue,
+        (grant, intended, active),
+    )
 
 
 def _bound_digest(
@@ -667,12 +683,12 @@ def _bound_digest(
 
 def _preview_body(
     result: Evaluation,
-    draft: tuple[Edition, Request],
+    draft: tuple[Edition, Request, bool],
     candidate: Candidate,
     venue: Venue,
     scope: tuple[authority.Grant | None, tuple[int, ...], bool],
 ) -> Preview:
-    edition, request = draft
+    edition, request, evidence_unavailable = draft
     grant, intended, active = scope
     config = venue.config
     blockers = result.blockers.copy()
@@ -690,7 +706,16 @@ def _preview_body(
             len(blockers),
         )
         blockers.insert(index, _issue("unsupported_operation"))
-    omitted = candidate.omissions if request.eligible_only else []
+    # Report operation kinds without disclosing kept passages before attachment access is known.
+    unsupported = [
+        item
+        | {
+            "reason": "unsupported_operation",
+            "label": item["operation"] if evidence_unavailable else item["label"],
+        }
+        for item in candidate.omissions
+    ]
+    omitted = candidate.omissions if request.eligible_only and not evidence_unavailable else []
     content = (
         None
         if result.digest is None or blockers
@@ -704,9 +729,7 @@ def _preview_body(
         "eligible": not blockers,
         "blockingReasons": blockers,
         "claims": [_claim_display(item) for item in result.inventory],
-        "unsupportedOperations": [
-            item | {"reason": "unsupported_operation"} for item in candidate.omissions
-        ],
+        "unsupportedOperations": unsupported,
         "omittedOperations": omitted,
         "canPreviewEligibleRowsOnly": bool(candidate.omissions),
         "advisories": result.advisories,
@@ -806,6 +829,7 @@ def _recoverable(
     operation: sqlite3.Row,
     venue: Venue,
 ) -> bool:
+    validate_linked_payloads(iq, edition.note.idea_id)
     audience = json.loads(operation["audience_json"])
     try:
         candidate = _candidate(iq, edition, bool(operation["eligible_rows_only"]))
@@ -876,7 +900,7 @@ def _commit_new(
     request: Request,
     venue: Venue,
 ) -> tuple[str, thesis.ThesisVersion]:
-    check = preview(iq, host, edition, request, venue)
+    check = preview((iq, host), edition, request, venue)
     now = venue.clock()
     if check.body["eligible"] and check.expires_at is not None and now >= check.expires_at:
         raise Refused(422, authority.HELD)
@@ -917,7 +941,7 @@ def publish(
             host_lock.enter_context(write_transaction(host))
             if not matches:
                 validate_linked_payloads(iq, edition.note.idea_id)
-                if not venue.attachment_access(edition.note.idea_id):
+                if not venue.initial_attachment_access(edition.note.idea_id):
                     raise Refused(404, "not_found")
             if existing is not None and not matches:
                 raise Refused(409, "operation_conflict")

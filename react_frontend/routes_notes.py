@@ -684,6 +684,36 @@ def _preview_query_payload(query: str) -> dict[str, object]:
     return payload
 
 
+def _preview_evidence_unavailable(
+    iq: sqlite3.Connection, note_id: int, venue: publication_service.Venue
+) -> bool:
+    publication_service.validate_linked_payloads(iq, note_id)
+    try:
+        authorized = venue.initial_attachment_access(note_id)
+    except publication_service.Refused as error:
+        if error.status == 422 and error.body.get("error") == "resolver_unavailable":
+            return True
+        raise
+    if not authorized:
+        raise refuse(404, "not_found")
+    return False
+
+
+def _redacted_publication_status(stores: NoteStores, note_id: int, replayed: bool) -> str | None:
+    operation = notes.publication_operation(stores.iq, note_id)
+    if operation is None:
+        return None
+    if operation["status"] == "delivery_withheld":
+        return "publication_recorded_delivery_withheld"
+    if replayed and operation["status"] == "receipt_recorded":
+        try:
+            publication_service.validate_linked_payloads(stores.iq, note_id)
+        except publication_service.Refused:
+            # A damaged attachment cannot be rendered, but the receipt is already durable.
+            return "published"
+    return None
+
+
 def _publication_action(
     principal: Account | None,
     note_id: int,
@@ -700,22 +730,28 @@ def _publication_action(
     load = partial(_publication_load, stores, note_id, actor)
     edition = load()
     try:
-        publication_service.validate_linked_payloads(stores.iq, note_id)
+        evidence_unavailable = False
         if preview_only:
-            _require_attachment_access(stores, note_id, actor.id)
+            evidence_unavailable = _preview_evidence_unavailable(stores.iq, note_id, venue)
         if isinstance(payload, str):
             payload = _preview_query_payload(payload)
         request = publication_service.Request.parse(payload, _id(payload.get("rev")))
         if preview_only:
-            check = publication_service.preview(stores.iq, stores.host, edition, request, venue)
+            check = publication_service.preview(
+                (stores.iq, stores.host),
+                edition,
+                request,
+                venue,
+                evidence_unavailable=evidence_unavailable,
+            )
             return 200, check.body
         replayed = publication_service.publish(stores.iq, stores.host, request, venue, load)
-        operation = notes.publication_operation(stores.iq, note_id)
-        if operation is not None and operation["status"] == "delivery_withheld":
+        redacted_status = _redacted_publication_status(stores, note_id, replayed)
+        if redacted_status is not None:
             return 200, {
                 "id": note_id,
                 "status": edition.note.status,
-                "publicationStatus": "publication_recorded_delivery_withheld",
+                "publicationStatus": redacted_status,
                 "replayed": replayed,
             }
         _require_attachment_access(stores, note_id, actor.id)
@@ -1094,6 +1130,25 @@ def _audience_names(account_dir: Path, ids: Sequence[int]) -> list[dict[str, obj
     ]
 
 
+def _initial_attachment_access(
+    stores: NoteStores, layout: Layout, actor_id: int, note_id: int
+) -> bool:
+    linked = note_assembly._linked_results(stores.iq, note_id)
+    if not any(row["kind"] == "comparison" for row in linked):
+        return _note_attachments_authorized(stores, note_id, actor_id)
+    try:
+        read_authority(outside=stores.outside)
+        if admission.has_library_db(layout):
+            admitted = admission.admitted_filter(layout)
+            if not admitted.state_blocked and admitted.unreadable_stems:
+                with closing(admission.open_library_ro(layout)) as db, notes._read_snapshot(db):
+                    if library_store.has_unreadable_runs(db, admitted.unreadable_stems):
+                        raise publication_service.Refused(422, "resolver_unavailable")
+    except _RECOVERY_READ_ERRORS as error:
+        _LOG.warning("Initial publication evidence check unavailable (%s).", type(error).__name__)
+    return _note_attachments_authorized(stores, note_id, actor_id)
+
+
 def _recovery_library(layout: Layout, outside: tuple[Path, ...]) -> iq_routes.Library:
     try:
         read_authority(outside=outside)
@@ -1180,6 +1235,7 @@ def _publication_venue(
         iq_routes._now,
         lambda note_id: _note_attachments_authorized(stores, note_id, actor_id),
         partial(_recovery_attachment_access, stores, routes, deps.layout, actor_id),
+        partial(_initial_attachment_access, stores, deps.layout, actor_id),
     )
 
 
