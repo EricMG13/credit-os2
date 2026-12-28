@@ -24,6 +24,7 @@ from deploy_workflow.storage_core.external_authority import issuer_grant_key
 ChronologySync = Callable[[sqlite3.Connection, sqlite3.Connection, int, datetime], bool]
 _SPREAD = "signal_spread"
 _TERMS = "executed_terms"
+type _Dbs = tuple[sqlite3.Connection, sqlite3.Connection]
 type _Scope = tuple[int, int, int, str, str | None]
 type _Window = tuple[int, int, int, datetime, datetime | None]
 
@@ -89,9 +90,8 @@ def _run_job(
     ctx: MonitoringContext, name: str, run: Callable[[datetime], int], *, background: bool = False
 ) -> int:
     error: Exception | None = None
-    count = 0
-    iq = ctx.iq
-    with write_transaction(iq):
+    count, iq = 0, ctx.iq
+    with write_transaction(iq), write_transaction(ctx.host):
         if not lineage.monitoring_writes_enabled(ctx.host):
             if background:
                 return 0
@@ -133,23 +133,27 @@ def _roots(ctx: MonitoringContext, now: datetime, note_id: int | None = None) ->
             yield root
 
 
-def _insert(
-    iq: sqlite3.Connection, key: str, scope: _Scope, evidence: dict[str, object], at: str
-) -> int:
+def _host_seq(host: sqlite3.Connection, root_id: int) -> int:
+    table = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_lineage_order'"
+    sql = "SELECT COALESCE(MAX(seq), 0) FROM note_lineage_order WHERE lineage_root_id = ?"
+    return int(host.execute(sql, (root_id,)).fetchone()[0]) if host.execute(table).fetchone() else 0
+
+
+def _insert(dbs: _Dbs, key: str, scope: _Scope, evidence: dict[str, object], at: str) -> int:
+    iq, host = dbs
     event_id = uuid4().hex
     values = (event_id, *scope[:3], key.partition(":")[0], key, *scope[3:])
-    sql = """INSERT OR IGNORE INTO review_events
-             (event_id, lineage_root_id, origin_note_id, current_note_id, trigger_kind,
-              idempotency_key, issuer_id, instrument_id, scope_level, status, reason_summary,
-              evidence_json, opened_at, updated_at)
+    sql = """INSERT OR IGNORE INTO review_events(event_id, lineage_root_id, origin_note_id,
+             current_note_id, trigger_kind, idempotency_key, issuer_id, instrument_id,
+             scope_level, status, reason_summary, evidence_json, opened_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)"""
     level = "issuer" if scope[4] is None else "instrument"
     inserted = iq.execute(sql, (*values, level, evidence["summary"], json.dumps(evidence), at, at))
     if inserted.rowcount:
-        sql = """INSERT INTO review_event_history
-                   (event_id, to_status, note_id, detail_json, recorded_at)
-                 VALUES (?, 'open', ?, '{}', ?)"""
-        iq.execute(sql, (event_id, scope[2], at))
+        sql = """INSERT INTO review_event_history(event_id, to_status, note_id, detail_json,
+                                                  recorded_at) VALUES (?, 'open', ?, ?, ?)"""
+        detail = {"prev_rev": 0, "new_rev": 1, "host_seq": _host_seq(host, scope[0])}
+        iq.execute(sql, (event_id, scope[2], json.dumps(detail, separators=(",", ":")), at))
     return inserted.rowcount
 
 
@@ -239,18 +243,17 @@ def _capture(
     threshold, windows = staleness._threshold(ctx.host), _windows(ctx, now)
     count, at = 0, utc_text(now)
     for row in db.execute(sql, (ids,)):
-        raw = row["library_key"]
         story_at = staleness._aware_timestamp(row["published_at"])
-        if not raw or not raw.strip() or story_at is None:
+        if not (raw := row["library_key"]) or not raw.strip() or story_at is None:
             continue
         issuer = issuer_grant_key(raw)
-        evidence = _spread(row, threshold, identity, issuer) if issuer in windows else {}
-        if not evidence:
+        if issuer not in windows or not (evidence := _spread(row, threshold, identity, issuer)):
             continue
         for root, origin, current, start, end in windows[issuer]:
             if start <= story_at and (end is None or story_at <= end):
                 key = f"signal_spread:{root}:{issuer}:{identity}:{row['id']}"
-                count += _insert(ctx.iq, key, (root, origin, current, issuer, None), evidence, at)
+                scope = (root, origin, current, issuer, None)
+                count += _insert((ctx.iq, ctx.host), key, scope, evidence, at)
     return count
 
 
@@ -271,8 +274,7 @@ def _scan(ctx: MonitoringContext, now: datetime, limit: int) -> int:
             instant = staleness._aware_timestamp(stamp)
             if instant is not None and (latest is None or instant > latest):
                 latest, cursor.max_published_at = instant, stamp
-        with read_transaction(ctx.host):
-            count = _capture(ctx, db, ids, identity, now)
+        count = _capture(ctx, db, ids, identity, now)
     sql = "UPDATE monitoring_jobs SET cursor_json = ? WHERE job_name = 'signal_spread'"
     iq.execute(sql, (json.dumps(asdict(cursor)),))
     return count
@@ -315,7 +317,7 @@ def evaluate_executed_terms_in_tx(
         for row in iq.execute(sql, (*pin[:3], replacement_id)):
             key = f"executed_terms:{root_id}:{row['replacement_id']}"
             evidence = dict(row) | {"bound_claim_id": pin.claim_id}
-            count += _insert(iq, key, scope, evidence, at)
+            count += _insert((iq, host), key, scope, evidence, at)
     return count
 
 
@@ -323,12 +325,11 @@ def evaluate_executed_terms(
     ctx: MonitoringContext, *, replacement_id: str | None = None, note_id: int | None = None
 ) -> int:
     def run(now: datetime) -> int:
-        with read_transaction(ctx.host):
-            return sum(
-                evaluate_executed_terms_in_tx(
-                    ctx.iq, ctx.host, root_id=root, now=now, replacement_id=replacement_id
-                )
-                for root in _roots(ctx, now, note_id)
+        return sum(
+            evaluate_executed_terms_in_tx(
+                ctx.iq, ctx.host, root_id=root, now=now, replacement_id=replacement_id
             )
+            for root in _roots(ctx, now, note_id)
+        )
 
     return _run_job(ctx, _TERMS, run)

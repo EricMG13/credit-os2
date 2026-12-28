@@ -1430,7 +1430,7 @@ def _hosted_signal(
             return
         with (
             install.connect(iq_path) as iq,
-            closing(open_host_private(private, shared_root=root, read_only=True)) as db,
+            closing(open_host_private(private, shared_root=root)) as db,
         ):
             context = monitoring_job.MonitoringContext(iq, db, root, iq_routes._now)
             monitoring_job.on_signal_updated(context)

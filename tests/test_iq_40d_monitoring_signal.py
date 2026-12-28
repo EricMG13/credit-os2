@@ -149,9 +149,8 @@ def test_source_permissions_and_evidence(case: Case, kind: str, ai: int, excerpt
     assert len(events) == expected
     if not events:
         return
-    [event] = events
-    assert (event["scope_level"], event["instrument_id"]) == ("issuer", None)
-    assert event["status"] == "open"
+    [row] = events
+    assert (row["scope_level"], row["instrument_id"], row["status"]) == ("issuer", None, "open")
     identity = store.get_meta(case.signal, "store_id")
     link = "https://item.example/1"
     fields = [identity, "acme", 1, 1, "Écart", link, "1", "écart", _PUBLISHED, _PUBLISHED]
@@ -159,9 +158,9 @@ def test_source_permissions_and_evidence(case: Case, kind: str, ai: int, excerpt
     digest = hashlib.sha256(json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode())
     source = {"source_id": 1, "source_kind": kind, "source_url": _SOURCE, "used_excerpt": True}
     epochs = {"ai_epoch": 3, "excerpt_epoch": 4, "store_id": identity}
-    assert event["idempotency_key"] == f"signal_spread:1:acme:{identity}:1"
-    assert link not in event["evidence_json"]
-    assert json.loads(event["evidence_json"]) == {
+    assert row["idempotency_key"] == f"signal_spread:1:acme:{identity}:1"
+    assert link not in row["evidence_json"]
+    assert json.loads(row["evidence_json"]) == {
         "story_id": 1,
         "published_at": _PUBLISHED,
         "observation_date": "2026-12-08",
@@ -181,8 +180,7 @@ def test_single_story_batch_preserves_all_issuer_links(case: Case) -> None:
     for story in (1, 2, 3):
         _story(case.signal, story, "No spread change")
     _story(case.signal, 4, issuers=("ACME", "ID:acme", "beta", None, ""))
-    for _ in range(5):
-        assert jobs.run_signal_spread_scan(case.ctx, batch_limit=1) == 0
+    assert [jobs.run_signal_spread_scan(case.ctx, batch_limit=1) for _ in range(5)] == [0] * 5
     assert _cursor(case.ctx.iq)["last_scan_story_id"] == 3
     assert [jobs.run_signal_spread_scan(case.ctx, batch_limit=1) for _ in range(2)] == [0, 2]
     assert [row["issuer_id"] for row in _events(case.ctx)] == ["acme", "beta"]
@@ -200,8 +198,7 @@ def test_backfill_wraps_under_continuous_forward_arrivals(case: Case, batch_limi
         cursor = _cursor(iq)
         if cursor["backfill_after_id"] == 2:
             break
-    assert cursor["backfill_after_id"] == 2
-    assert cursor["backfill_upper_id"] >= 3
+    assert cursor["backfill_after_id"] == 2 and cursor["backfill_upper_id"] >= 3
     _story(case.signal, 1, published="2026-12-12T10:00:00+02:00")
     for story in range(8, 30):
         _story(case.signal, story)
@@ -215,30 +212,31 @@ def test_backfill_wraps_under_continuous_forward_arrivals(case: Case, batch_limi
 
 
 @pytest.mark.parametrize("during_scan", [False, True])
-def test_spread_handover(case: Case, during_scan: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spread_handover(case: Case, during_scan: bool) -> None:
     ctx = case.ctx
     _note(ctx, 1)
     _note(ctx, 3)
-    _note(ctx, 2, parent=1, delivered=not during_scan)
+    _note(ctx, 2, parent=1, delivered=False)
     _story(case.signal, 1, published="2026-12-11T12:00:00Z")
-    choose = jobs._story_ids
 
-    def select(db: sqlite3.Connection, cursor: jobs._Cursor, limit: int) -> list[int]:
-        ids = choose(db, cursor, limit)
-        if during_scan:
-            with ctx.host:
-                ctx.host.execute("INSERT INTO note_publications VALUES (2, ?)", (_PUBLISHED,))
-        return ids
+    def finish_receipt(sql: str) -> None:
+        # A deferred reader reaches this receipt read with its snapshot already pinned.
+        if sql == "BEGIN IMMEDIATE" or "FROM note_publications" in sql:
+            writer.commit()
 
-    def sync(iq: sqlite3.Connection, _host: sqlite3.Connection, root: int, _at: datetime) -> bool:
-        assert iq.in_transaction
-        return root != 3
-
-    with monkeypatch.context() as patch:
-        patch.setattr(jobs, "_story_ids", select)
-        assert jobs.run_signal_spread_scan(replace(ctx, chronology_sync=sync)) == 1
+    scan = replace(ctx, chronology_sync=lambda iq, _, root, _at: iq.in_transaction and root != 3)
+    path = case.accounts / "host" / "host_private.db"
+    with closing(sqlite3.connect(path, autocommit=not during_scan)) as writer:
+        writer.execute("CREATE TABLE note_lineage_order(lineage_root_id INTEGER, seq INTEGER)")
+        writer.execute("INSERT INTO note_lineage_order VALUES (1, 1), (1, 2), (3, 9)")
+        writer.execute("INSERT INTO note_publications VALUES (2, ?)", (_PUBLISHED,))
+        ctx.host.set_trace_callback(finish_receipt)
+        assert jobs.run_signal_spread_scan(scan) == 1
+        ctx.host.set_trace_callback(None)
     [event] = _events(ctx)
     assert (event["origin_note_id"], event["current_note_id"]) == (1, 2)
+    detail = ctx.iq.execute("SELECT detail_json FROM review_event_history").fetchone()[0]
+    assert json.loads(detail) == {"prev_rev": 0, "new_rev": 1, "host_seq": 2}
     assert jobs.run_signal_spread_scan(ctx) == 1
     assert [row["lineage_root_id"] for row in _events(ctx)] == [1, 3]
 
@@ -290,6 +288,8 @@ def test_executed_terms_uses_frozen_basis(case: Case, pre_existing: bool) -> Non
         "summary": "Final terms changed",
     }
     assert jobs.evaluate_executed_terms(ctx) == 0
+    detail = ctx.iq.execute("SELECT detail_json FROM review_event_history").fetchone()[0]
+    assert json.loads(detail) == {"prev_rev": 0, "new_rev": 1, "host_seq": 0}
 
 
 def test_pause_retry_cap_and_rollback(case: Case) -> None:
