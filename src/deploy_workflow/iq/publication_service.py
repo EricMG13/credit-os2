@@ -291,17 +291,54 @@ def _project_entry(entry: dict[str, Any], omitted: list[str]) -> dict[str, Any] 
     }
 
 
+def _find_occurrences(text: str, body: str) -> list[tuple[int, int]]:
+    occurrences: list[tuple[int, int]] = []
+    if not body:
+        return occurrences
+    offset = 0
+    for _ in range(1000):
+        start = text.find(body, offset)
+        if start == -1:
+            break
+        occurrences.append((start, start + len(body)))
+        offset = start + 1
+    return occurrences
+
+
 def _replace_spans(text: str, replacements: Sequence[tuple[str, str]]) -> str:
-    """Match each kept passage against the original edition text."""
+    """Assign every kept passage a disjoint span in the original edition text."""
+    if not replacements:
+        return text
+
+    occurrences = [_find_occurrences(text, body) for body, _ in replacements]
+    if not all(occurrences):
+        raise ValueError("Kept passage could not be matched cleanly for redaction.")
+    order = sorted(
+        range(len(replacements)),
+        key=lambda idx: (len(occurrences[idx]), -len(replacements[idx][0]), idx),
+    )
     spans: list[tuple[int, int, str]] = []
-    for body, replacement in replacements:
-        start = text.find(body)
-        while start != -1:
-            end = start + len(body)
-            if not any(start < right and left < end for left, right, _ in spans):
-                spans.append((start, end, replacement))
-                break
-            start = text.find(body, start + 1)
+    budget = [256]
+
+    def assign(position: int) -> bool:
+        if position == len(order):
+            return True
+        idx = order[position]
+        for start, end in occurrences[idx]:
+            if not budget[0]:
+                return False
+            budget[0] -= 1
+            if any(start < right and left < end for left, right, _ in spans):
+                continue
+            spans.append((start, end, replacements[idx][1]))
+            if assign(position + 1):
+                return True
+            spans.pop()
+        return False
+
+    if not assign(0):
+        raise ValueError("Kept passage could not be matched cleanly for redaction.")
+
     parts: list[str] = []
     cursor = 0
     for start, end, replacement in sorted(spans):
@@ -848,6 +885,19 @@ def _commit_new(
     return stamp, _project_text(edition, check.candidate.projection)
 
 
+def validate_linked_payloads(db: sqlite3.Connection, note_id: int) -> None:
+    for row in note_assembly._linked_results(db, note_id):
+        raw = row["payload_json"]
+        if raw is None:
+            continue
+        try:
+            payload = json.loads(raw)
+        except (ValueError, TypeError):
+            raise Refused(422, "provenance_mismatch") from None
+        if not isinstance(payload, dict):
+            raise Refused(422, "provenance_mismatch") from None
+
+
 def publish(
     iq: sqlite3.Connection,
     host: sqlite3.Connection,
@@ -865,8 +915,10 @@ def publish(
                 and existing["payload_digest"] == _digest(asdict(request))
             )
             host_lock.enter_context(write_transaction(host))
-            if not matches and not venue.attachment_access(edition.note.idea_id):
-                raise Refused(404, "not_found")
+            if not matches:
+                validate_linked_payloads(iq, edition.note.idea_id)
+                if not venue.attachment_access(edition.note.idea_id):
+                    raise Refused(404, "not_found")
             if existing is not None and not matches:
                 raise Refused(409, "operation_conflict")
             if existing is None:

@@ -601,6 +601,68 @@ def test_migrated_joint_message_keep_guards_spans_pending_and_corrupt_payload(
 
 
 @pytest.mark.parametrize(
+    ("case", "endpoint"),
+    [
+        ("reordered_overlap", "publish"),
+        ("unmatchable_span", "publish-preview"),
+        ("unmatchable_span", "publish"),
+    ],
+)
+def test_migrated_joint_overlapping_spans_assign_completely_or_fail_closed(
+    wave, monkeypatch, case, endpoint
+):
+    path, note, saved, _ = _comparison_note(
+        wave, monkeypatch, variant="joint_without_comparison", public=True
+    )
+    if case == "reordered_overlap":
+        passages = ("cohort", "cohort median 4.35x")
+        text = "cohort median 4.35x and cohort"
+    else:
+        passages = ("cohort median", "median 4.35x")
+        text = "cohort median 4.35x"
+    _migrate_message_keep(wave, note, saved, *passages, text=text)
+    request = {"rev": note["rev"], "operation_id": "overlapping-spans", "eligible_rows_only": True}
+
+    if case == "unmatchable_span":
+        response = wave.post(f"{path}/{endpoint}", request, status=422)
+        assert response == {"error": "provenance_mismatch"}
+        assert wave.rows("SELECT status FROM pub_operations") == []
+        return
+
+    published = wave.post(f"{path}/{endpoint}", request)
+    [(projection,)] = wave.rows("SELECT projection_json FROM pub_operations")
+    expected = f"{_SYNTHESIS_OMISSION} and {_SYNTHESIS_OMISSION}"
+    assert published["text"] == json.loads(projection)["text"] == expected
+    assert all("median 4.35x" not in body for body in (published["text"], projection))
+
+
+@pytest.mark.parametrize("bad_payload", ["[]", "{"])
+@pytest.mark.parametrize("endpoint", ["get-preview", "post-preview", "publish"])
+def test_initial_preview_and_publish_fail_closed_on_corrupt_wj_payload(
+    wave, monkeypatch, bad_payload, endpoint
+):
+    path, note, saved, _ = _comparison_note(
+        wave, monkeypatch, variant="joint_without_comparison", public=True
+    )
+    _migrate_message_keep(wave, note, saved, _SYNTHESIS)
+    with wave.deps.store.write() as db:
+        db.execute("PRAGMA ignore_check_constraints=ON")
+        db.execute(
+            "UPDATE typed_results SET payload_json=? WHERE id=?", (bad_payload, saved["resultId"])
+        )
+
+    request = {"rev": note["rev"], "operation_id": "corrupt-wj", "eligible_rows_only": False}
+    if endpoint == "get-preview":
+        query = f"rev={note['rev']}&eligible_rows_only=false"
+        response = wave.call("GET", f"/iq{path}/publish-preview?{query}", status=422)
+    else:
+        action = "publish-preview" if endpoint == "post-preview" else "publish"
+        response = wave.post(f"{path}/{action}", request, status=422)
+    assert response == {"error": "provenance_mismatch"}
+    assert wave.rows("SELECT status FROM pub_operations") == []
+
+
+@pytest.mark.parametrize(
     ("basis", "eligible"),
     [
         ({"currency": "USD", "scale": "thousands"}, False),
@@ -1014,6 +1076,63 @@ def test_window_a_message_only_unreadable_record_preserves_committed_iq(wave, mo
     admission.clear_admission_cache()
     assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
     assert wave.rows("SELECT status FROM pub_operations") == [("receipt_recorded",)]
+
+
+def _interrupt_pinned_comparison(wave, monkeypatch):
+    path, note, saved, _ = _comparison_note(wave, monkeypatch)
+    [(pins,)] = wave.rows(
+        "SELECT source_pins_json FROM note_entry_results WHERE result_id=?", saved["resultId"]
+    )
+    assert any(pin["folder"] == "A1" for pin in json.loads(pins))
+    layout = Layout(wave.root)
+    layout.state.mkdir(parents=True, exist_ok=True)
+    runs.save(layout, runs.Record("A1", "full", "A1", "finished", _AT))
+    request = {"rev": note["rev"], "operation_id": "pinned-comparison", "eligible_rows_only": True}
+    _interrupt(wave, monkeypatch, path, request, window="A")
+    admission.clear_admission_cache()
+    return layout, path, request
+
+
+@pytest.mark.parametrize("fault", ["permission_error", "corrupt_json"])
+def test_window_a_pinned_typed_comparison_unreadable_record_returns_resolver_unavailable(
+    wave, monkeypatch, fault
+):
+    layout, path, request = _interrupt_pinned_comparison(wave, monkeypatch)
+    record = layout.state / "A1.json"
+    original, stamp = record.read_bytes(), record.stat()
+    regular_open = admission.regular_open
+
+    def deny_record(path, flags):
+        if path == record:
+            raise PermissionError("scheduler record temporarily unreadable")
+        return regular_open(path, flags)
+
+    with monkeypatch.context() as patch:
+        if fault == "permission_error":
+            patch.setattr(admission, "regular_open", deny_record)
+        else:
+            record.write_text("{", encoding="utf-8")
+            os.utime(record, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 2_000_000_000))
+        flt = admission.admitted_filter(layout)
+        assert not flt.state_blocked and "a1" in flt.unreadable_stems
+        response = wave.post(path + "/publish", request, status=422)
+        assert response == {"error": "resolver_unavailable"}
+        assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
+
+    record.write_bytes(original)
+    admission.clear_admission_cache()
+    assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
+    assert wave.rows("SELECT status FROM pub_operations") == [("receipt_recorded",)]
+
+
+def test_window_a_pinned_comparison_with_readable_running_record_is_hidden(wave, monkeypatch):
+    layout, path, request = _interrupt_pinned_comparison(wave, monkeypatch)
+    runs.save(layout, runs.Record("A1", "full", "A1", "running", _AT))
+    flt = admission.admitted_filter(layout)
+    assert not flt.state_blocked and "a1" not in flt.unreadable_stems
+    assert "A1" in flt.unfinished and flt.is_hidden("A1")
+    assert wave.post(path + "/publish", request, status=422) == {"error": "provenance_mismatch"}
+    assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
 
 
 @pytest.mark.parametrize("case", ["snapshot", "running", "unindexed"])

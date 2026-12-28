@@ -19,6 +19,7 @@ from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import Account, utc_text, write_transaction
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.http_base import Reply, refuse
+from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
     chat,
@@ -698,11 +699,12 @@ def _publication_action(
         raise refuse(503, "notes_unavailable")
     load = partial(_publication_load, stores, note_id, actor)
     edition = load()
-    if preview_only:
-        _require_attachment_access(stores, note_id, actor.id)
-    if isinstance(payload, str):
-        payload = _preview_query_payload(payload)
     try:
+        publication_service.validate_linked_payloads(stores.iq, note_id)
+        if preview_only:
+            _require_attachment_access(stores, note_id, actor.id)
+        if isinstance(payload, str):
+            payload = _preview_query_payload(payload)
         request = publication_service.Request.parse(payload, _id(payload.get("rev")))
         if preview_only:
             check = publication_service.preview(stores.iq, stores.host, edition, request, venue)
@@ -1183,7 +1185,7 @@ def _publication_venue(
 
 def _publication_run_hidden(layout: Layout, folder: str) -> bool:
     state = admission.admitted_filter(layout)
-    if state.state_blocked:
+    if state.state_blocked or runs.name_key(folder) in state.unreadable_stems:
         raise StoreError("Publication run admission is unavailable.")
     return state.is_hidden(folder)
 
