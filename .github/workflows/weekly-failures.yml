@@ -1,0 +1,65 @@
+name: Weekly failure root causes
+on:
+  push: { branches: ["ci/weekly-failures-*"] }
+permissions: { contents: read }
+jobs:
+  history:
+    name: ${{ matrix.n }} at ${{ matrix.at }} expects ${{ matrix.want }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: catalogue, at: "edb64b0c9~1", want: 0, t: "tests/test_credit_os_catalogue.py::test_an_unreadable_handoff_issue_names_the_error_kind_not_the_path" }
+          - { n: catalogue, at: "edb64b0c9", want: 1, t: "tests/test_credit_os_catalogue.py::test_an_unreadable_handoff_issue_names_the_error_kind_not_the_path" }
+          - { n: snapshot, at: "19acf94a8~1", want: 0, t: "tests/test_credit_snapshot.py::test_a_source_that_is_not_a_worksheet_is_skipped_with_a_logged_reason" }
+          - { n: snapshot, at: "19acf94a8", want: 1, t: "tests/test_credit_snapshot.py::test_a_source_that_is_not_a_worksheet_is_skipped_with_a_logged_reason" }
+          - { n: linked, at: "2c404bef6^2", want: 0, t: "tests/test_host_cp8_signal_authority_hardening.py -k test_seal_refuses_linked_ancestor" }
+          - { n: linked, at: "2c404bef6", want: 1, t: "tests/test_host_cp8_signal_authority_hardening.py -k test_seal_refuses_linked_ancestor" }
+          - { n: startup, at: "a59057eaf", want: 1, t: "tests/test_merged_pr_fixes_b.py::test_env_var_sign_in_is_announced_at_startup" }
+          - { n: header, at: "01e9c8f5e", want: 1, t: "tests/test_merged_pr_fixes_e.py -k test_non_notes_or_invalid_period_headers" }
+          - { n: retired, at: "20063ff39~1", want: 0, t: "tests/test_retired_identity_removal.py -k K6.4" }
+          - { n: retired, at: "20063ff39", want: 1, t: "tests/test_retired_identity_removal.py -k K6.4" }
+          - { n: signal, at: "643263670^1", want: 0, web: 1, t: "tests/test_signal_formats.py::test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap" }
+          - { n: signal, at: "643263670", want: 1, web: 1, t: "tests/test_signal_formats.py::test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap" }
+          - { n: signal, at: "dc2f2c089~1", want: 0, web: 1, t: "tests/test_signal_formats.py::test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap" }
+          - { n: signal, at: "dc2f2c089", want: 1, web: 1, t: "tests/test_signal_formats.py::test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: git checkout -q "$AT" && git log -1 --format='%H %ad %s'
+        env: { AT: "${{ matrix.at }}" }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: { version: "0.12.5" }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: matrix.web
+        with: { node-version: 24 }
+      - if: matrix.web
+        run: npm --prefix web ci
+      - run: uv sync --locked --group dev --extra work-pc
+      - name: run the test
+        shell: bash --noprofile --norc {0}
+        env: { T: "${{ matrix.t }}", WANT: "${{ matrix.want }}" }
+        run: |
+          uv run --locked pytest -q $T; code=$?
+          echo "RESULT ${{ matrix.n }} at ${{ matrix.at }}: exit $code, expected $WANT"
+          test "$code" = "$WANT"
+  probe:
+    name: probe ${{ matrix.f }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: { f: [app, linked, signal] }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with: { version: "0.12.5" }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24 }
+      - if: matrix.f == 'signal'
+        run: npm --prefix web ci
+      - run: uv sync --locked --group dev --extra work-pc
+      - run: uv run --locked pytest -q -s -rA tests/test_probe_${{ matrix.f }}.py
