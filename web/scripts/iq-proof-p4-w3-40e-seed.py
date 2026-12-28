@@ -19,9 +19,17 @@ from deploy_workflow.accounts import entitlements, invites, sessions, store
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.handoff_contract import SIGNAL_AUTHORITY_NOTE
 from deploy_workflow.inbox.layout import Layout, ensure_layout
-from deploy_workflow.iq import claims, doc_versions, install, publication_authority, release
+from deploy_workflow.iq import (
+    claims,
+    doc_versions,
+    install,
+    publication_authority,
+    release,
+    theme_claims,
+    theme_evidence,
+    thesis,
+)
 from deploy_workflow.iq import store as iq_store
-from deploy_workflow.iq import theme_claims, theme_evidence, thesis
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.host_private import open_host_private
@@ -49,7 +57,11 @@ def _seal_run(root: Path) -> tuple[Path, str]:
     layout = ensure_layout(root)
     metadata = {"issuer_id": ISSUER, "issuer_name": "Acme Proof", "supplied": FILES}
     run = make_run(layout.engine, FOLDER, **metadata)
-    authority = {"schema": "signal_authority/1", "signal_store_id": None, "items": []}
+    authority: dict[str, object] = {
+        "schema": "signal_authority/1",
+        "signal_store_id": None,
+        "items": [],
+    }
     seal = {"signal_authority_schema": "signal_authority/1", "signal_authority": authority}
     for response in run.glob("requests/*/*/*.response.md"):
         sidecar = response.name.removesuffix(".response.md") + SIGNAL_AUTHORITY_NOTE
