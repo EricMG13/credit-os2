@@ -5,7 +5,8 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from sqlite3 import Connection as Db, Error
+from sqlite3 import Connection as Db
+from sqlite3 import Error
 from typing import Final, Literal, NamedTuple
 
 from deploy_workflow.iq import notes, outbound
@@ -87,8 +88,7 @@ def _lineage(iq: Db, note_id: int, *, descendants: bool = False) -> list[_Lineag
         FROM path JOIN research_notes note ON CASE WHEN ?3 THEN note.supersedes_id = path.id
             ELSE note.idea_id = path.parent END WHERE path.depth < ?2
     ) SELECT id, parent, owner, status, depth = ?2 AND ?3 AND EXISTS (
-        SELECT 1 FROM research_notes WHERE supersedes_id = path.id
-    ) FROM path ORDER BY depth, id"""
+        SELECT 1 FROM research_notes WHERE supersedes_id = path.id) FROM path ORDER BY depth, id"""
     rows: list[_LineageRow] = iq.execute(sql, (note_id, _MAX_HOPS, descendants)).fetchall()
     if any(row[4] for row in rows) or (rows and not descendants and rows[-1][1] is not None):
         raise ValueError("Invalid or excessively deep note lineage.")

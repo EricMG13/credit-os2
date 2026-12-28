@@ -105,7 +105,7 @@ def test_doc_identity_and_current_basis(dbs: _Dbs) -> None:
         _doc(iq, "copy")
     _doc(iq, "pre", stage="preliminary")
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
-        iq.execute("INSERT INTO doc_replacements VALUES ('r','acme','bond','exec','exec','s',7,'t')")
+        iq.execute("INSERT INTO doc_replacements VALUES('r','acme','bond','exec','exec','s',7,'t')")
     sql = "INSERT INTO note_doc_pins VALUES (1, ?, 'acme', 'bond', ?, NULL, 'pinned')"
     iq.execute(sql, ("exec", "current_basis"))
     with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
