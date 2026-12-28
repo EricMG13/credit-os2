@@ -14,16 +14,29 @@ from pathlib import Path
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text, write_transaction
-from deploy_workflow.iq import monitoring_schema, signal_carry, staleness, thesis
 from deploy_workflow.iq import monitoring_lineage as lineage
+from deploy_workflow.iq import monitoring_schema, signal_carry, staleness, thesis
 from deploy_workflow.iq.publication_service import Refused
 from deploy_workflow.signal import store
 from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.storage_core.external_authority import issuer_grant_key
 
 ChronologySync = Callable[[sqlite3.Connection, sqlite3.Connection, int, datetime], bool]
+MONITORING_ERRORS = (
+    sqlite3.Error,
+    signal_carry.NoLongerPermitted,
+    OSError,
+    RuntimeError,
+    LookupError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    ArithmeticError,
+)
 _SPREAD = "signal_spread"
 _TERMS = "executed_terms"
+_FORWARD = "forward"
+_BACKFILL = "backfill"
 type _Dbs = tuple[sqlite3.Connection, sqlite3.Connection]
 type _Scope = tuple[int, int, int, str, str | None]
 type _Window = tuple[int, int, int, datetime, datetime | None]
@@ -44,7 +57,7 @@ class _Cursor:
     max_published_at: str | None = None
     backfill_after_id: int = 0
     backfill_upper_id: int = 0
-    next_pass: str = "forward"
+    next_pass: str = _FORWARD
 
 
 def story_digest_v1(store_id: str, canonical_issuer: str, row: sqlite3.Row) -> str:
@@ -107,7 +120,7 @@ def _run_job(
         iq.execute("SAVEPOINT capture")
         try:
             count = run(now)
-        except Exception as caught:
+        except MONITORING_ERRORS as caught:
             iq.execute("ROLLBACK TO capture")
             error = caught
         iq.execute("RELEASE capture")
@@ -167,16 +180,16 @@ def _story_ids(db: sqlite3.Connection, cursor: _Cursor, limit: int) -> list[int]
     bounds = (cursor.last_scan_story_id, forward_limit)
     forward = [row[0] for row in db.execute(forward_sql, bounds)]
     if limit == 1 and forward and backfill:
-        if cursor.next_pass == "forward":
+        if cursor.next_pass == _FORWARD:
             backfill = []
         else:
             forward = []
     if forward:
         cursor.last_scan_story_id = forward[-1]
-        cursor.next_pass = "backfill"
+        cursor.next_pass = _BACKFILL
     if backfill:
         after = backfill[-1]
-        cursor.next_pass = "forward"
+        cursor.next_pass = _FORWARD
     if not db.execute(sql, (after, upper, 1)).fetchone():
         after, upper = 0, cursor.last_scan_story_id
     cursor.backfill_after_id, cursor.backfill_upper_id = after, upper

@@ -599,11 +599,9 @@ def private_runs_access_allowed(
     """Check governance access independently of release seals and source licences."""
     try:
         ok, docs = _load_frozen_doc_pins(stores[0], edition.note.idea_id)
-        if operation is None or not ok:
-            return ok and not docs
-        pins = _governance_pins(operation)
-        if evidence is None:
-            return False
+        pins = _governance_pins(operation) if operation is not None and ok else None
+        if operation is None or pins is None or evidence is None:
+            return operation is None and ok and not docs
         iq, host = stores
         authority = read_authority(outside=evidence.outside)
         keys = [(doc["run_folder"], doc["run_digest"]) for doc in docs]
