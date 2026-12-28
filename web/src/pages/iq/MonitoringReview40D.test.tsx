@@ -3,12 +3,10 @@ import { afterEach, expect, it } from "vitest";
 import type * as Notes from "../connected/api/notesApi";
 import { IqChat } from "./IqChat";
 import * as H from "./iqTestHelpers";
-import { setKeepQueueActor } from "./modes/keepQueue";
+import { enqueueKeep, setKeepQueueActor } from "./modes/keepQueue";
 H.installIqTestCleanup();
-afterEach(() => {
-  sessionStorage.clear();
-  setKeepQueueActor(null);
-});
+afterEach(sessionStorage.clear.bind(sessionStorage));
+afterEach(setKeepQueueActor.bind(undefined, null));
 const NOTES = ["", "connected", "iq", "notes"].join("/");
 const CLAIM = "claim-lev-1";
 const MANUAL = "No external live market feeds configured — use What changed for manual comparison.";
@@ -24,7 +22,7 @@ const editor = {
 const content = { title: "Acme credit", text: "Liquidity covers the next maturity." };
 const ownership = { author_id: 7, issuer_id: "acme", mnpi_label: "public" } as const;
 const links = { supersedes_id: null, snapshot_revision_id: null, snapshot_html_sha256: null };
-const first: Notes.Note = { id: 1, rev: 1, status: "draft", ...content, ...ownership, ...links };
+const first: Notes.Note = { id: 1, rev: 2, status: "draft", ...content, ...ownership, ...links };
 const doc = (docId: string, stage: Notes.DocVersion["stage"], title: string, file: number) => {
   const evidenceUrl = `/report/acme#evidence/sources/-/file-${String(file)}`;
   return { docId, stage, title, evidenceUrl, issuerId: "acme", instrumentId: "TRANCHE-A" };
@@ -55,28 +53,24 @@ const controls = { canNoChange: true, canRevise: true, canMarkRevised: true };
 const grant = { display: true, process: true, quote: true, redistribute: true, export: true };
 const digest = (rev: string) => rev.padStart(64, "0");
 const audience = { intendedAudience: [9], availableAudience: [{ id: 9, label: "Reader" }] };
-const checks = { blockingReasons: [], claims: [], unsupportedOperations: [] };
+const checks = { eligible: true, blockingReasons: [], claims: [], unsupportedOperations: [] };
 const preview = {
   authorityState: "d04a_controlled_proof",
   resolverStatus: "ready",
-  eligible: true,
   ...checks,
   ...audience,
   trace: { policyDigest: "a".repeat(64), contentDigest: "b".repeat(64), pins: [] },
 };
 const publishedAt = "2026-12-28T12:00:00Z";
 const receipt = { authorId: 7, publishedAt, eligibleRowsOnly: false, omittedOperations: [] };
-const answer = "Liquidity remains adequate.";
+const answer = H.makeMessage({ body: "Liquidity remains adequate." });
 const button = (name: string) => screen.getByRole("button", { name });
 const press = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
 const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 const focus = () => fireEvent(window, new Event("focus"));
-const publish = async () => {
-  await waitFor(() => expect(button("Publish")).toBeEnabled());
-  await press("Publish");
-};
-const fill = (control: HTMLElement, value: string) =>
-  fireEvent.change(control, { target: { value } });
+const readyToPublish = () => waitFor(() => expect(button("Publish")).toBeEnabled());
+const publish = () => readyToPublish().then(() => press("Publish"));
+const fill = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 const workspace = (id: number | null, viewerId: number, key: string, navigationNonce?: number) => {
   const search = id === null ? "?mode=published" : `?mode=note&noteId=${String(id)}`;
   const sessionId = key === "draft" ? H.TEST_SID : undefined;
@@ -95,10 +89,8 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
   const reviews = new Map<number, { token?: string; open: Finding[]; history: Finding[] }>();
   const attempts: unknown[] = [];
   const keeps: unknown[] = [];
-  const pinPending = H.makeDeferred();
-  const previewPending = H.makeDeferred();
-  const replacing = H.makeDeferred();
-  const late = H.makeDeferred();
+  const [pinPending, previewPending] = [H.makeDeferred(), H.makeDeferred()];
+  const [replacing, late] = [H.makeDeferred(), H.makeDeferred()];
   const listResponses: Promise<Response>[] = [];
   let reviewRequests = 0;
   const project = (id: number, token: string | undefined, open: Finding[], ...history: Finding[]) =>
@@ -107,11 +99,11 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
     const reply = reviews.get(note.id);
     return { ...note, openReviewCount: reply?.open.length, reviewStateToken: reply?.token };
   }
-  async function refresh(token: string, open: Finding[], ...history: Finding[]) {
+  async function refresh(token: string | undefined, open: Finding[], ...history: Finding[]) {
     const before = reviewRequests;
     project(2, token, open, ...history);
     focus();
-    await waitFor(() => expect(reviewRequests).toBeGreaterThan(before));
+    if (token !== undefined) await waitFor(() => expect(reviewRequests).toBeGreaterThan(before));
   }
   H.mockFetch(async (input, init) => {
     const url = new URL(H.urlOf(input), "https://example.test");
@@ -123,7 +115,7 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
       const body = H.parseRequestBody(init) as Pick<Notes.Note, "title" | "text" | "supersedes_id">;
       const prior = notes.get(body.supersedes_id ?? 0);
       if (!prior) throw new Error("Missing predecessor.");
-      const draft = { ...first, ...body, id: notes.size + 1 };
+      const draft = { ...first, ...body, id: notes.size + 1, rev: 1 };
       const basis = pins.get(prior.id);
       if (basis && prior.status === "published") pins.set(draft.id, basis);
       if (draft.id === 2) listResponses.push(H.pendingResponse());
@@ -131,7 +123,7 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
       return H.jsonReply(draft, 201);
     }
     if (url.pathname.endsWith(H.TEST_SID))
-      return H.jsonReply(H.makeSession({ messages: [H.makeMessage({ body: answer })] }));
+      return H.jsonReply(H.makeSession({ messages: [answer] }));
     if (!url.pathname.startsWith(NOTES + "/")) return H.pendingResponse();
     const [rawId, action, eventId] = url.pathname.slice(NOTES.length + 1).split("/");
     const id = Number(rawId);
@@ -139,7 +131,9 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
     if (!note || viewer === 10) return H.jsonReply({ error: "not_found" }, 404);
     if (action === "keep") {
       keeps.push(H.parseRequestBody(init));
-      return H.pendingResponse();
+      const latest = { current_rev: note.rev, current_text: note.text };
+      if (keeps.length === 1) return H.jsonReply({ error: "revision_conflict", ...latest }, 409);
+      return keeps.length === 2 ? H.jsonReply({}, 503) : H.pendingResponse();
     }
     if (action === "doc-pins" && init?.method !== "POST") {
       const pin = pins.get(id);
@@ -168,10 +162,8 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
       const open = { eventRev: 1, originNoteId: 1, status: "open" };
       const permissions = viewer === 7 ? { ...open, ...controls } : open;
       const counts = { noteId: id, reviewStateToken: reply.token, openCount: reply.open.length };
-      const events = {
-        openItems: reply.open.map((event) => ({ ...event, ...permissions })),
-        historyItems: reply.history,
-      };
+      const openItems = reply.open.map((event) => ({ ...event, ...permissions }));
+      const events = { openItems, historyItems: reply.history };
       const fallback = { feedsAllowlistEmpty: true, manualFallback: MANUAL };
       const response = H.jsonReply({ ...counts, ...events, ...fallback });
       if (reply.token === "same-count") await replacing.promise;
@@ -180,8 +172,8 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
     }
     if (action === "publish-preview") {
       const rev = url.searchParams.get("rev") ?? "";
-      const reply = H.jsonReply({ ...preview, previewDigest: digest(rev) });
-      return id === 1 && rev === "2" ? previewPending.promise.then(() => reply) : reply;
+      if (id === 1 && rev === "3") await previewPending.promise;
+      return H.jsonReply({ ...preview, previewDigest: digest(rev) });
     }
     if (action === "publish") {
       const body = H.parseRequestBody(init) as PublishRequest;
@@ -210,6 +202,9 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
     return H.jsonReply(metadata(note));
   });
   setKeepQueueActor(viewer);
+  const source = { sourceSessionId: H.TEST_SID, sourceMessageId: answer.id, targetNoteId: 1 };
+  for (const expectedRev of [1, first.rev])
+    await enqueueKeep({ ...source, operationId: crypto.randomUUID(), expectedRev }, true);
   const view = render(workspace(1, viewer, "draft"));
   function open(id: number | null, actor: number, key: string, nonce?: number) {
     viewer = actor;
@@ -220,16 +215,22 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
       deferred.resolve(response);
       return deferred.promise;
     });
-  await waitFor(() => expect(button("Publish")).toBeEnabled());
+  await readyToPublish();
   fill(await screen.findByLabelText("Document to pin"), "pre");
   await press("Pin current basis");
   expect(button("Publish")).toBeDisabled();
   tab("Ask");
-  await screen.findByText(answer);
+  await screen.findByText(answer.body);
   expect(screen.queryByRole("button", { name: "Keep to note" })).toBeNull();
+  const recovery = ["Retry Keep", "Keep to latest revision", "Keep to a new note"];
+  for (const name of recovery) expect(button(name)).toBeDisabled();
+  for (const name of recovery) fireEvent.click(button(name));
+  expect(keeps).toHaveLength(2);
   await resolve(pinPending);
+  for (const name of recovery) expect(button(name)).toBeEnabled();
+  screen.getAllByRole("button", { name: "Dismiss" }).forEach((control) => fireEvent.click(control));
   await press("Keep to note");
-  await waitFor(() => expect(keeps).toMatchObject([{ expected_rev: 2 }]));
+  await waitFor(() => expect(keeps.slice(2)).toMatchObject([{ expected_rev: 3 }]));
   tab("Note");
   expect(await screen.findByRole("link", { name: pre.title })).toBeVisible();
   expect(button("Publish")).toBeDisabled();
@@ -282,7 +283,7 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
   await publish();
   expect(await screen.findByText(/Pin the executed document as the current basis/u)).toBeVisible();
   fireEvent.click(addressed());
-  await waitFor(() => expect(button("Publish")).toBeEnabled());
+  await readyToPublish();
   fireEvent.click(addressed());
   fill(await screen.findByLabelText("Document to pin"), "exec");
   await press("Pin current basis");
@@ -314,8 +315,7 @@ it("EX-40E-01 publishes a claim-bound successor, preserves history and evicts st
   expect(await screen.findByText(terms.evidence.summary)).toBeVisible();
   await resolve(late);
   expect(screen.getByText(terms.evidence.summary)).toBeVisible();
-  project(2, undefined, []);
-  focus();
+  await refresh(undefined, []);
   await waitFor(() => expect(screen.queryByLabelText("Edition reviews")).toBeNull());
   const prior = notes.get(2);
   if (!prior) throw new Error("Missing published edition.");

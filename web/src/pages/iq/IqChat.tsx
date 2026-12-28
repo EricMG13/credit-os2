@@ -4840,7 +4840,7 @@ export function IqChat({
       {workspace && (
         <KeepNotices
           items={keepItems}
-          enabled={noteWritesEnabled}
+          enabled={noteWritesEnabled && !basisLocked}
           openNoteId={noteMode === "note" ? noteId : null}
         />
       )}
