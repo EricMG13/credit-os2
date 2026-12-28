@@ -65,15 +65,32 @@ async function startSeed(resources, revision, held = false) {
     assert.ok(
       /^http:\/\/127\.0\.0\.1:\d+\/$/u.test(seed?.endpoint) &&
         roles.every((role) => /^[\w-]{43}$/u.test(seed.tokens?.[role])) &&
+        roles.every((role) => safeId(seed.actorIds?.[role])) &&
+        new Set(roles.map((role) => seed.actorIds[role])).size === roles.length &&
         safeId(seed.snapshotRevision) &&
         /^[a-f0-9]{64}$/u.test(seed.snapshotDigest) &&
         seed.docIds?.length === 2,
       "Invalid 40E seed metadata",
     );
-    return { ...seed, workspace };
+    return { ...seed, workspace, held };
   } finally {
     lines.close();
     child.stdout.resume();
+  }
+}
+async function useAdminShell(page, admin, seed) {
+  // IQ navigation and workspace flags are Admin-only on this revision. Use the
+  // non-author Admin's real responses only for bootstrap. All note and review
+  // requests go directly to the server with the viewer's own analyst cookie.
+  for (const path of ["/auth/me", "/connected/iq/workspace-flags"]) {
+    const url = new URL(path, seed.endpoint).href;
+    await page.route(url, async (route) => {
+      assert.equal(route.request().method(), "GET");
+      const response = await admin.request.get(url, { maxRedirects: 0 });
+      assert.equal(response.status(), 200, path);
+      assert.ok(!("set-cookie" in response.headers()), "Shell response must not set cookies");
+      await route.fulfill({ response });
+    });
   }
 }
 async function actor(resources, browser, seed, viewport, role) {
@@ -85,6 +102,14 @@ async function actor(resources, browser, seed, viewport, role) {
       { name: "credit_os_session", value: seed.tokens[role], url: seed.endpoint, httpOnly: true },
     ]);
   const page = await context.newPage();
+  if (role) {
+    const me = await context.request.get(new URL("/auth/me", seed.endpoint).href);
+    assert.equal(me.status(), 200);
+    const { account } = await me.json();
+    assert.equal(account.id, seed.actorIds[role]);
+    const analyst = role === "reader" || role === "outside";
+    assert.equal(account.profile_type, analyst ? "analyst" : "admin");
+  }
   const errors = [];
   const expected = new Map();
   page.on("pageerror", () => errors.push("Unhandled page error"));
@@ -120,6 +145,7 @@ async function open(page, seed, noteId = null) {
   const url = new URL(noteId === null ? "/iq?mode=published" : "/iq?mode=note", seed.endpoint);
   if (safeId(noteId)) url.searchParams.set("noteId", noteId);
   assert.equal((await page.goto(url.href))?.status(), 200);
+  assert.equal(page.url(), url.href);
   await park(page);
 }
 async function post(context, seed, route, data) {
@@ -139,24 +165,53 @@ async function action(page, route, label, status = 200, scope = page, method = "
 }
 async function createDraft(page, seed) {
   await open(page, seed);
-  await page.getByRole("tab", { name: "Note", exact: true }).click();
+  const modes = page.getByRole("tablist", { name: "Research Notes modes", exact: true });
+  await modes.getByRole("tab", { name: "Note", exact: true }).click();
   await page.getByRole("textbox", { name: "Note title", exact: true }).fill(title);
+  if (!seed.held) {
+    // The form has no classification picker. Request a public synthetic draft at
+    // creation so the real export policy applies. Never relabel an existing note.
+    await page.route(
+      new URL(`${notes}/bound`, seed.endpoint).href,
+      async (route) => {
+        const body = route.request().postDataJSON();
+        assert.equal(body.title, title);
+        assert.equal(body.session_id, undefined);
+        assert.equal(body.mnpi_label, undefined);
+        await route.continue({ postData: JSON.stringify({ ...body, mnpi_label: "public" }) });
+      },
+      { times: 1 },
+    );
+  }
   const created = await action(page, `${notes}/bound`, "Start a bound note", 201);
-  const { id, title: savedTitle } = (await created.json()).note;
+  const { id, title: savedTitle, mnpi_label: label } = (await created.json()).note;
   assert.ok(safeId(id) && savedTitle === title);
+  assert.equal(label, seed.held ? "private" : "public");
+  const preview = text(page, seed.held ? hold : "Controlled proof (D04a)");
+  await preview.waitFor();
   await page.getByRole("textbox", { name: "Note text", exact: true }).fill(prose);
-  await action(page, `${notes}/${id}`, "Save draft", 200, page, "PATCH");
+  const saved = await action(page, `${notes}/${id}`, "Save draft", 200, page, "PATCH");
+  assert.equal((await saved.json()).text, prose);
+  await preview.waitFor();
   return id;
 }
 async function pin(page, id, docId, stage) {
   await basis(page).getByLabel("Document to pin", { exact: true }).selectOption(docId);
   const reply = await action(page, `${notes}/${id}/doc-pins`, "Pin current basis");
   await text(basis(page), `TRANCHE-A ${stage} terms`).waitFor();
+  await text(page, "Controlled proof (D04a)").waitFor();
   return reply;
 }
-async function publish(page, id, status = 200) {
+async function publish(page, seed, id, status = 200) {
   const reply = await action(page, `${notes}/${id}/publish`, "Publish", status);
-  if (status === 200) await heading(page, "Published edition").waitFor();
+  const audience = [seed.actorIds.author, seed.actorIds.reader];
+  assert.deepEqual(reply.request().postDataJSON().intended_audience, audience);
+  if (status === 200) {
+    const edition = await reply.json();
+    assert.equal(edition.publicationStatus, "published");
+    assert.deepEqual(edition.publicationReceipt.intendedAudience, audience);
+    await heading(page, "Published edition").waitFor();
+  }
   return reply;
 }
 const chooseReader = (page) =>
@@ -165,6 +220,16 @@ const boundClaim = (page) => basis(page).getByText(/Claim tranche-a-basis/u).wai
 const recallAck = (page) =>
   page.getByRole("checkbox", { name: /offline HTML copies cannot be recalled/u });
 const activeReviews = (page) => button(page, "Assess impact in note").click();
+async function openReviews(page, seed, id) {
+  const [reply] = await Promise.all([
+    page.waitForResponse(new URL(`${notes}/${id}/reviews`, seed.endpoint).href),
+    activeReviews(page),
+  ]);
+  assert.equal(reply.status(), 200);
+  const summary = await reply.json();
+  assert.equal(summary.noteId, id);
+  return summary.openItems;
+}
 async function evidenceLinks(page, seed, e1, shot) {
   for (const [index, name] of ["Preliminary document", "Executed document"].entries()) {
     const link = reviews(page).getByRole("link", { name, exact: true });
@@ -187,6 +252,7 @@ async function openFromList(page, seed, count) {
 async function verifyOfflineEdition(author, offline, seed, shot) {
   const ack = recallAck(author);
   const downloadButton = button(author, "Download offline HTML");
+  assert.ok(await ack.isEnabled(), "Export requires a public edition and public sources");
   assert.equal(await ack.isChecked(), false);
   assert.equal(await downloadButton.isDisabled(), true);
   await shot(author, "edition-acknowledgement", ack);
@@ -200,8 +266,10 @@ async function verifyOfflineEdition(author, offline, seed, shot) {
   await text(offline, recall).waitFor();
   await text(offline, `Linked Snapshot revision: ${seed.snapshotRevision}`).waitFor();
   const payload = JSON.parse(await offline.locator("#edition-payload").textContent());
+  assert.equal(payload.snapshotRevisionId, String(seed.snapshotRevision));
   assert.equal(payload.snapshotHtmlSha256, seed.snapshotDigest);
   await offline.emulateMedia({ media: "print" });
+  await offline.evaluate(() => document.fonts.ready);
   await offline.locator(".edition-verify").waitFor({ state: "hidden" });
   const article = offline.locator(".advisory-badge + article.prose");
   assert.equal(await article.innerText(), prose);
@@ -224,6 +292,8 @@ async function verifyOfflineEdition(author, offline, seed, shot) {
   assert.ok(before.includes(unchecked) && !before.includes(prose) && after.includes(prose));
   const [first = "", second = ""] = printPages(pdf);
   assert.ok(!first.includes(unchecked) && second.includes(unchecked) && second.includes(prose));
+  // The accepted claim has its own advisory after the prose.
+  assert.ok(second.indexOf(unchecked) < second.indexOf(prose));
   await writeFile(path.join(directory, `${width}x${height}-edition-pagination.pdf`), pdf);
   await offline.emulateMedia({ media: "screen" });
 }
@@ -239,14 +309,18 @@ async function verifySnapshot(page, seed, shot) {
   assert.equal(digest(bytes), seed.snapshotDigest);
   assert.ok(roles.every((role) => !bytes.includes(seed.tokens[role])));
   await page.goto(pathToFileURL(file).href);
-  const chrome = page.getByRole("region", { name: "Snapshot verification", exact: true });
+  await page.getByRole("region", { name: "Snapshot verification", exact: true }).waitFor();
+  const chrome = page.locator('section[aria-label="Snapshot verification"]');
   const banner = page.locator("#snapshot-modified-copy");
   const verification = page.locator(".snapshot-verify");
   const modified = text(chrome, "Modified copy");
-  await button(chrome, "Verify").click();
+  const verify = button(chrome, "Verify");
+  await verify.click();
+  assert.equal(await verify.getAttribute("aria-pressed"), "true");
   assert.equal(await verification.count(), 1);
   assert.equal(await banner.count(), 1);
   await page.emulateMedia({ media: "print" });
+  await chrome.waitFor({ state: "hidden" });
   await banner.waitFor({ state: "hidden" });
   await verification.waitFor({ state: "hidden" });
   await shot(page, "snapshot-clean-print");
@@ -268,6 +342,7 @@ async function verifySnapshot(page, seed, shot) {
   await button(page, "Reset text edits (1)").click();
   await button(page, "Confirm reset?").click();
   await modified.waitFor({ state: "hidden" });
+  await page.locator("#snapshot-modified-copy[hidden]").waitFor({ state: "attached" });
   assert.equal(await company.inputValue(), original);
   await shot(page, "snapshot-reset", chrome);
 }
@@ -279,7 +354,7 @@ async function unavailable(outsider, seed, e2, shot) {
     expected.set(url, 404);
     const [denied] = await Promise.all([page.waitForResponse(url), open(page, seed, id)]);
     assert.equal(denied.status(), 404);
-    const alert = text(page.getByRole("alert"), "This note is unavailable.");
+    const alert = page.getByRole("alert").and(text(page, "This note is unavailable."));
     await alert.waitFor();
     assert.ok(await alert.evaluate((el) => el === document.activeElement));
     snapshots.push(await alert.locator("xpath=ancestor::*[@role='tabpanel'][1]").ariaSnapshot());
@@ -291,6 +366,8 @@ async function journey(resources, browser, seed, viewport, shot) {
   const connect = (role) => actor(resources, browser, seed, viewport, role);
   const actors = await Promise.all([...roles, null].map(connect));
   const [author, reader, outside, admin, offline] = actors;
+  await useAdminShell(reader.page, admin.context, seed);
+  await useAdminShell(outside.page, admin.context, seed);
   const page = author.page;
   const e1 = await createDraft(page, seed);
   const prepare = [seedScript, "--prepare-draft", seed.workspace, String(e1)];
@@ -310,7 +387,7 @@ async function journey(resources, browser, seed, viewport, shot) {
   await boundClaim(page);
   await chooseReader(page);
   await shot(page, "e1-preliminary-basis", basis(page));
-  await publish(page, e1);
+  await publish(page, seed, e1);
   await open(reader.page, seed, e1);
   await text(reader.page, prose).waitFor();
   await text(reader.page, `Snapshot revision ${seed.snapshotRevision}`).waitFor();
@@ -328,13 +405,11 @@ async function journey(resources, browser, seed, viewport, shot) {
     job_name: "signal_spread",
   });
   await openFromList(page, seed, "3 reviews open");
-  const [reviewReply] = await Promise.all([
-    page.waitForResponse(new URL(`${notes}/${e1}/reviews`, seed.endpoint).href),
-    activeReviews(page),
-  ]);
+  const openItems = await openReviews(page, seed, e1);
   const panel = reviews(page);
-  const { openItems } = await reviewReply.json();
-  const { eventId: executedId } = openItems.find((event) => event.triggerKind === "executed_terms");
+  const executed = openItems.find((event) => event.triggerKind === "executed_terms");
+  const executedId = executed.eventId;
+  assert.equal(executed.evidence.boundClaimId, claim);
   await text(panel, k15).waitFor();
   for (const delta of ["+45 bps", "+60 bps"]) await text(panel, delta).waitFor();
   assert.equal(await panel.getByRole("listitem").count(), 3);
@@ -361,7 +436,8 @@ async function journey(resources, browser, seed, viewport, shot) {
   await chooseReader(page);
   await addressed.check();
   author.expected.set(new URL(`${notes}/${e2}/publish`, seed.endpoint).href, 422);
-  assert.equal((await (await publish(page, e2, 422)).json()).error, "executed_basis_required");
+  const rejected = await publish(page, seed, e2, 422);
+  assert.equal((await rejected.json()).error, "executed_basis_required");
   const basisRequired = text(page, /Pin the executed document as the current basis/u);
   await basisRequired.first().waitFor();
   await addressed.uncheck();
@@ -370,7 +446,7 @@ async function journey(resources, browser, seed, viewport, shot) {
   await boundClaim(page);
   await addressed.check();
   await shot(page, "e2-executed-basis", basis(page));
-  const published = await publish(page, e2);
+  const published = await publish(page, seed, e2);
   assert.deepEqual(published.request().postDataJSON().addressed_event_ids, [executedId]);
   await openFromList(page, seed, "1 review open");
   await activeReviews(page);
@@ -391,7 +467,11 @@ async function journey(resources, browser, seed, viewport, shot) {
   await page.waitForURL(new URL(e2Route, seed.endpoint).href);
   await heading(page, "Published edition").waitFor();
   await open(reader.page, seed, e2);
-  await activeReviews(reader.page);
+  const remaining = await openReviews(reader.page, seed, e2);
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].canNoChange, false);
+  assert.equal(remaining[0].canMarkRevised, false);
+  assert.equal(remaining[0].canRevise, false);
   const readPanel = reviews(reader.page);
   await text(readPanel, "+45 bps").waitFor();
   for (const label of ["Record No change", "Mark Revised", "Start linked revision"])
@@ -452,7 +532,13 @@ const evidence = {
   browser: { channel, version: browser.version() },
   viewports: dimensions,
   screenshots,
-  scope: ["EX-40E-01 steps 1–6", "40C-G2"],
+  scope: [
+    "EX-40E-01 Admin author UI journey. Proof adds public classification to D04a bound POST",
+    "Reader and outsider use Admin shell bootstrap and their own analyst sessions for notes",
+    "Seeded Snapshot link and accepted claim. API claim binding after the UI pin",
+    "40C-G1 UI link creation excluded",
+    "40C-G2 offline edition pagination and Snapshot print states",
+  ],
   horizontalOverflow: 0,
   unexpectedConsoleErrors: 0,
   pageErrors: 0,

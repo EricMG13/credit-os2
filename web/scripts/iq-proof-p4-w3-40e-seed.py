@@ -93,7 +93,7 @@ def _mint(accounts: Path, now: datetime) -> tuple[dict[str, store.Account], dict
     cookies: dict[str, str] = {}
     with closing(store.open_db(accounts)) as db:
         for role, name in PEOPLE.items():
-            profile = "admin" if role == "admin" else "analyst"
+            profile = "admin" if role in ("author", "admin") else "analyst"
             email = f"{role}@example.test"
             actor, _ = invites.create_account(
                 db, name=name, email=email, profile_type=profile, now=now
@@ -114,7 +114,7 @@ def _enable(
         host.execute(sql, (admin, stamp))
         research_grant = UserFeatureGrantDto(author, "iq_research_notes", True, admin, stamp)
         entitlements.grant_feature(host, research_grant)
-        for actor in (author, reader, actors["outside"].id):
+        for actor in (author, reader, actors["outside"].id, admin):
             grant = UserFeatureGrantDto(actor, "iq_workspace_preview", True, admin, stamp)
             entitlements.grant_feature(host, grant)
         for actor in (author, reader, admin):
@@ -132,11 +132,11 @@ def _enable(
     return config
 
 
-def _snapshot(
-    private: Path, host: sqlite3.Connection, run: Path, digest: str, author: int
-) -> tuple[int, str]:
+def _snapshot(private: Path, host: sqlite3.Connection, run: Path, author: int) -> tuple[int, str]:
     state = json.dumps({"analystName": AUTHOR, "thesis": "Maturities remain staggered."})
-    identity = (None, ISSUER, FOLDER, digest, author)
+    # Snapshot revisions bind delivery.json. Document versions bind its source manifest.
+    delivery: str = library_index.report_completion(run)["delivery_sha256"]
+    identity = (None, ISSUER, FOLDER, delivery, author)
     stamp = store.utc_text(datetime.now(UTC))
     draft = DelivRevisionDto(*identity, "public", "issuer", "draft", 0, 1, None, state, "", stamp)
     snapshot = credit_snapshot.load_run(run, ())
@@ -178,15 +178,17 @@ def _documents(
 def _prepare_draft(workspace: Path, note_id: int) -> None:
     """Attach fixture evidence to the saved draft created by the browser."""
     root = workspace / "root"
-    digest = library_index.report_completion(Layout(root).runs / FOLDER)["delivery_manifest_sha256"]
+    delivery = library_index.report_completion(Layout(root).runs / FOLDER)["delivery_sha256"]
     with (
         closing(open_host_private(workspace / "host-private", shared_root=root)) as host,
         install.connect(workspace / "accounts" / iq_store.FILE) as iq,
         store.write_transaction(iq),
     ):
-        snapshot = entitlements.latest(host, digest)
+        snapshot = entitlements.latest(host, delivery)
         assert snapshot is not None and snapshot.state == "published"
-        version = routes_notes._read_edition(iq, note_id).version
+        edition = routes_notes._read_edition(iq, note_id)
+        assert edition.note.mnpi_label == snapshot.mnpi_label == "public"
+        version = edition.version
         assert version.text and not version.issuers
         sql = """UPDATE research_notes SET snapshot_revision_id = ?, snapshot_html_sha256 = ?
                  WHERE idea_id = ? AND owner_id = ? AND status = 'draft'"""
@@ -198,8 +200,9 @@ def _prepare_draft(workspace: Path, note_id: int) -> None:
         idea = thesis.idea(iq, note_id)
         version_id = routes_notes._append_version(iq, idea, version.text, issuers)
         claim = claims.Accepted(CLAIM, "The preliminary basis is provisional.", snapshot.owner_id)
-        row = theme_evidence.ThemeClaim(claim, "id:acme", None, None, None)
+        row = theme_evidence.ThemeClaim(claim, f"id:{ISSUER}", "credit_view", None, None)
         theme_claims.save(iq, version_id, (row,))
+        assert theme_claims.read(iq, version_id) == (row,)
     # Spread capture considers only stories within the saved note version's window.
     _signal(root)
 
@@ -246,7 +249,7 @@ def _serve(workspace: Path, sha: str, *, held: bool) -> None:
     run, digest = _seal_run(root)
     with closing(open_host_private(private, shared_root=root)) as host:
         config = _enable(host, actors, sha, now)
-        link = _snapshot(private, host, run, digest, actors["author"].id)
+        link = _snapshot(private, host, run, actors["author"].id)
     with make_server(
         root,
         accounts_dir=accounts,
@@ -264,6 +267,7 @@ def _serve(workspace: Path, sha: str, *, held: bool) -> None:
         announcement = {
             "endpoint": f"http://127.0.0.1:{server.server_address[1]}/",
             "tokens": cookies,
+            "actorIds": {role: actor.id for role, actor in actors.items()},
             "docIds": doc_ids,
             "snapshotRevision": link[0],
             "snapshotDigest": link[1],
