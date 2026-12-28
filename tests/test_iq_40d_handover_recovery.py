@@ -25,6 +25,7 @@ from deploy_workflow.iq import review_queue as queue
 from deploy_workflow.iq.store import FILE
 from deploy_workflow.signal import store
 from deploy_workflow.storage_core import _open_sqlite, host_private
+from react_frontend import admission
 from react_frontend.routes_notes import _read_edition
 from tools.backup_stores import backup, restore
 
@@ -54,8 +55,9 @@ def test_v2_restore_upgrades_without_replacing_receipts(tmp_path):
     with closing(host_private.open_host_private(target.private_dir)) as db:
         assert db.execute("PRAGMA user_version").fetchone() == (3,)
         assert db.execute("SELECT * FROM note_publications").fetchall() == [(41, "original")]
-        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        with pytest.raises(sqlite3.IntegrityError, match="^note publication is immutable$"):
             db.execute("DELETE FROM note_publications")
+        assert db.execute("SELECT * FROM note_publications").fetchall() == [(41, "original")]
 
 
 @pytest.mark.parametrize("case", ["disabled", "withdrawal", "newer", "superseded"])
@@ -120,8 +122,13 @@ def test_document_pin_switch_and_frozen_projection(case, variant):
         _set_switch(stores[1], True)
     wave.post(publish, request | {"eligible_rows_only": variant != "ordinary"})
     [(raw,)] = wave.rows("SELECT doc_pins_json FROM monitoring_publish_ops")
-    kept = dict(doc_id=pin.doc_id, issuer_id="acme", instrument_id="TRANCHE-A")
-    kept.update(role="current_basis", claim_id=None)
+    kept = {
+        "doc_id": pin.doc_id,
+        "issuer_id": "acme",
+        "instrument_id": "TRANCHE-A",
+        "role": "current_basis",
+        "claim_id": None,
+    }
     assert json.loads(raw) == ([] if omitted else [kept])
 
 
@@ -151,6 +158,7 @@ def handover(case):
 )
 def test_interrupted_receipt_projects_carried_events(handover, monkeypatch, variant):
     wave, evidence, root, note, path, request, (first, other) = handover
+    assert not admission.has_library_db(evidence.layout)
     closed, revised = variant == "no_change", variant == "revoked_after"
     if (before := variant in {"no_change", "revoked_before"}) or revised:
         request["addressed_event_ids"] = [first]

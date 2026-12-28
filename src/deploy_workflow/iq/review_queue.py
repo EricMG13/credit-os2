@@ -73,8 +73,13 @@ type ProjectedOverlay = Mapping[str, tuple[_Fields, _History]]  # Event ID -> pa
 def _verify_signal_event(database: Callable[[], _DB], event: _Fields) -> bool:
     saved = _evidence(event)
     story, digest, carried = map(saved.get, ("story_id", "story_digest_v1", "carried_sources"))
-    valid_digest = isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
-    if not (valid_digest and _sqlite_int(story) and isinstance(carried, list) and carried):
+    if not (
+        isinstance(digest, str)
+        and re.fullmatch(r"[0-9a-f]{64}", digest)
+        and _sqlite_int(story)
+        and isinstance(carried, list)
+        and carried
+    ):
         return False
     try:
         sources = tuple(Carried(**row) for row in carried)
@@ -102,7 +107,8 @@ def _verify_signal_event(database: Callable[[], _DB], event: _Fields) -> bool:
         row["source_id"] in carried_ids
         and isinstance(row["library_key"], str)
         and issuer_grant_key(row["library_key"]) == issuer
-        and hmac.compare_digest(story_digest_v1(store_id, issuer, row), digest)
+        and isinstance(current := story_digest_v1(store_id, issuer, row), str)
+        and hmac.compare_digest(current, digest)
         for row in db.execute(sql, (story,))
     )
 
@@ -110,6 +116,7 @@ def _verify_signal_event(database: Callable[[], _DB], event: _Fields) -> bool:
 def _signal_access(ctx: QueueContext, events: Sequence[_Fields]) -> set[str] | None:
     try:
         with ExitStack() as stack:
+
             @cache
             def database() -> _DB:
                 db = stack.enter_context(closing(open_signal_ro(ctx.signal_root)))
@@ -160,7 +167,8 @@ def _can_read(ctx: QueueContext, viewer: Viewer, note_id: int | None) -> bool:
             return False
         idea = thesis.idea(iq, note_id)
         issuers = thesis._issuer_list(scope) if scope else ()
-        edition = Edition(note, idea, thesis.ThesisVersion(*row[:4], issuers, row[5]))
+        version = thesis.ThesisVersion(row[0], row[1], row[2], row[3], issuers, row[5])
+        edition = Edition(note, idea, version)
         op = notes.publication_operation(iq, note_id)
         reader = notes.PublicationReader(actor, ctx.evidence.outside, viewer.is_admin)
         if not (
@@ -298,10 +306,20 @@ def _guard(ctx: QueueContext, viewer: Viewer, event: _Fields, data: DispositionI
         if not author:
             raise Refused(403, "author_confirmation_required")
         saved = _evidence(event)
-        scope = (event["origin_note_id"], event["trigger_kind"], event["issuer_id"])
-        pins = (saved.get("executed_doc_id"), saved.get("preliminary_doc_id"))
-        target = (saved.get("bound_claim_id"), data.successor_note_id or 0, viewer.actor_id)
-        check = lineage.RevisionCheck(*scope, event["instrument_id"], *pins, *target)
+        bound_claim_id: str | None = saved.get("bound_claim_id")
+        successor_id: int = data.successor_note_id or 0
+        actor_id: int = viewer.actor_id
+        check = lineage.RevisionCheck(
+            origin_note_id=event["origin_note_id"],
+            event_trigger=event["trigger_kind"],
+            issuer_id=event["issuer_id"],
+            instrument_id=event["instrument_id"],
+            executed_doc_id=saved.get("executed_doc_id"),
+            preliminary_doc_id=saved.get("preliminary_doc_id"),
+            bound_claim_id=bound_claim_id,
+            successor_id=successor_id,
+            actor_id=actor_id,
+        )
         ok, reason = lineage.is_eligible_revised_successor(ctx.iq, ctx.host, check)
         if not ok:
             status = 403 if reason == "author_confirmation_required" else 422

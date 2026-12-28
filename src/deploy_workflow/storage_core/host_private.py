@@ -45,7 +45,7 @@ _TRIGGERS = frozenset(
 )
 _ACL_ATTRIBUTES = {"system.posix_acl_access", "system.posix_acl_default"}
 
-_DDL = (
+_DDL: tuple[str, ...] = (
     """CREATE TABLE IF NOT EXISTS adm_settings (
         key TEXT PRIMARY KEY,
         value_json TEXT NOT NULL CHECK (json_valid(value_json)),
