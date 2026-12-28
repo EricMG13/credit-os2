@@ -51,6 +51,7 @@ from deploy_workflow.iq import forks as iq_forks
 from deploy_workflow.iq import holds as iq_holds
 from deploy_workflow.iq import (
     install,
+    monitoring_schema,
     notes_schema,
     outbound_policy,
     publications_schema,
@@ -1501,6 +1502,7 @@ def _open_iq(
         install.ensure(accounts, step_holds_schema.FAMILY)
         install.ensure(accounts, notes_schema.FAMILY)
         install.ensure(accounts, publications_schema.FAMILY)
+        install.ensure(accounts, monitoring_schema.FAMILY)
         install.ensure(accounts, scenarios_schema.FAMILY)
         deps = iq_routes.Deps(store, layout, accounts, desk, host_private_dir=host_private_dir)
         return deps, chat_store
