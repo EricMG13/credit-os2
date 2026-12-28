@@ -13,7 +13,7 @@ from functools import cache, partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
-from urllib.parse import SplitResult, parse_qs
+from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import Account, utc_text, write_transaction
@@ -71,7 +71,7 @@ _NOTE_PATH = re.compile(
 _MONITOR_PATH = re.compile(
     rf"{iq_routes.PREFIX}/(?:(doc-versions(?:/aliases)?|doc-replacements|review-queue|"
     r"admin/monitoring/status)|notes/([1-9][0-9]{0,15})/"
-    r"(doc-pins(?=$)|reviews)(?:/([A-Za-z0-9_-]+)/disposition)?)"
+    r"(doc-pins(?=$)|reviews)(?:/((?:[\w.!~*'():/-]|%[0-9A-Fa-f]{2})+)/disposition)?)"
 )
 _MONITOR_ADMIN = "admin/monitoring/status"
 _ACTIVATION = iq_routes.PREFIX + "/admin/publication-activation"
@@ -1836,6 +1836,9 @@ def _monitor_route(
     target = body.get("successor_note_id")
     outcome = (_optional_text(body.get("reason")), _id(target) if target is not None else None)
     operation = (_id(body.get("expected_event_rev")), field("operation_id"))
+    event = unquote(event or "", errors="surrogateescape")
+    if not event.isprintable() or "\\" in event or {"", ".", ".."}.intersection(event.split("/")):
+        raise refuse(404, "not_found")
     selection = (note, event, field("disposition"))
     disposition = review_queue.DispositionInput(*selection, *operation, *outcome)
     return 200, review_queue.record_disposition(_queue_context(stores), viewer, disposition)

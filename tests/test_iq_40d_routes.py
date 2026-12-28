@@ -5,6 +5,7 @@ import sqlite3
 from dataclasses import asdict
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import quote
 
 import pytest
 from test_iq_40a_publication_authority import _create, _host
@@ -73,6 +74,7 @@ def test_mounted_document_routes_and_monitoring_controls(wave, monkeypatch):
     assert wave.call("GET", "/iq" + pins_path, token=wave.other, status=404)
     wave.post(pins_path, pin, token=wave.other, status=404)
     edition = wave.post(path + "/publish", request | {"rev": rev})
+    monkeypatch.setattr(monitoring_job, "uuid4", lambda: SimpleNamespace(hex="terms:E1/final%"))
     replaced = wave.post(_REPLACEMENTS, replacement | {"actor_id": -1})
     assert wave.rows("SELECT replacement_id, verified_by FROM doc_replacements") == [
         (replaced["replacement_id"], wave.owner.id)
@@ -81,9 +83,14 @@ def test_mounted_document_routes_and_monitoring_controls(wave, monkeypatch):
     assert event["triggerKind"] == "executed_terms"
     action = dict(disposition="no_change", reason="Terms had no credit impact.")
     action.update(expected_event_rev=event["eventRev"], operation_id="disposition")
-    url = f"{path}/reviews/{event['eventId']}/disposition"
+    url = f"{path}/reviews/{quote(event['eventId'], safe='')}/disposition"
+    with monkeypatch.context() as patch:
+        disposition = Mock()
+        patch.setattr(routes_notes.review_queue, "record_disposition", disposition)
+        wave.post(f"{path}/reviews/terms%2F%2E%2E%2Ffinal/disposition", action, status=404)
+        disposition.assert_not_called()
     assert wave.post(url, action)["event"]["status"] == "no_change"
-    assert wave.post(url, action)["replayed"]
+    assert wave.post(f"{path}/reviews/terms:E1/final%25/disposition", action)["replayed"]
     assert wave.call("GET", "/iq/review-queue")["items"] == []
     withdrawn = wave.post(path + "/withdraw", {"rev": edition["rev"]})
     assert (withdrawn["id"], withdrawn["status"]) == (edition["id"], "withdrawn")
@@ -98,12 +105,15 @@ def _assert_review_metadata(wave, path, count):
     return reviews
 
 
-@pytest.mark.parametrize("denied", ["issuer", "revoked", "preliminary_doc_id", "executed_doc_id"])
+@pytest.mark.parametrize(
+    "denied", ["issuer", "revoked", "before_lock", "preliminary_doc_id", "executed_doc_id"]
+)
 def test_document_mutations_reject_wrong_issuer_or_revoked_actor(wave, monkeypatch, denied):
     _activate(wave, monkeypatch)
     pre, alias, replacement = _register_pair(wave)
     other = _other_id(wave)
-    targets = ((_DOCS, _version(pre)), (_ALIASES, alias), (_REPLACEMENTS, replacement))
+    fresh = _version(pre) | {"canonical_doc_key": "fresh-terms"}
+    targets = ((_DOCS, fresh), (_ALIASES, alias), (_REPLACEMENTS, replacement))
     if denied == "issuer":
         with _host(wave) as host, host:
             grant = DealEntitlementDto("other", other, "private_read", wave.owner.id, _PUBLISHED)
@@ -114,6 +124,13 @@ def test_document_mutations_reject_wrong_issuer_or_revoked_actor(wave, monkeypat
             authority = json.loads(wave.authority.read_text())
             authority["revoked_grants"] = [{"actor_id": other, "issuer_id": "acme"}]
             wave.authority.write_text(json.dumps(authority))
+        elif denied == "before_lock":
+
+            def revoke_before_lock(db):
+                _set_licences(wave, '{"run:P40A":{"revoked":true}}')
+                return routes_notes.write_transaction(db)
+
+            monkeypatch.setattr(routes_notes.doc_versions, "write_transaction", revoke_before_lock)
         else:
             # Simulate loss of one document's source access while leaving the other live.
             allowed = routes_notes._document_allowed
@@ -134,6 +151,8 @@ def test_document_mutations_reject_wrong_issuer_or_revoked_actor(wave, monkeypat
     )
     before = [wave.rows(sql) for sql in saved]
     for path, payload in targets:
+        if denied == "before_lock":
+            _set_licences(wave, "{}")
         body = payload | {"actor_id": wave.owner.id}
         assert wave.post(path, body, token=wave.other, status=404)["error"] == "not_found"
     assert [wave.rows(sql) for sql in saved] == before
