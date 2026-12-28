@@ -1698,16 +1698,15 @@ def _review_result(
         if note is not None and not review_queue._can_read(ctx, viewer, note):
             raise publication_service.Refused(404, "not_found")
         target = monitoring_lineage.lineage_root(iq, note) if note is not None else None
-        sql = """SELECT lineage_root_id, count(*) FROM review_events
-                 WHERE lineage_root_id = ? OR (? IS NULL AND status = 'open') GROUP BY 1"""
-        roots = iq.execute(sql, (target, target)).fetchall()
+        sql = """SELECT DISTINCT lineage_root_id FROM review_events
+                 WHERE lineage_root_id = ? OR (? IS NULL AND status = 'open')"""
         overlay: dict[str, Any] = {}
-        for root, _ in roots:
-            if note is None:
-                tip = monitoring_lineage.effective_delivered_edition(iq, host, root)
-                if tip is None or not review_queue._can_read(ctx, viewer, tip.note_id):
-                    continue
+        for (root,) in iq.execute(sql, (target, target)):
             try:
+                if note is None:
+                    tip = monitoring_lineage.effective_delivered_edition(iq, host, root)
+                    if tip is None or not review_queue._can_read(ctx, viewer, tip.note_id):
+                        continue
                 overlay.update(publication_service.project_lineage_chronology(iq, host, root))
             except (KeyError, TypeError, ValueError) as error:
                 if note is not None:
@@ -1716,10 +1715,10 @@ def _review_result(
                 _LOG.warning("Skipping unresolved review lineage (%s).", type(error).__name__)
         if note is not None:
             return review_queue.list_note_reviews(ctx, note, viewer, projected_overlay=overlay)
-        count = sum(row[1] for row in roots)
-        queue = review_queue.list_review_queue(ctx, viewer, limit=count, projected_overlay=overlay)
-        items = [item for item in queue["items"] if item["eventId"] in overlay]
-        return queue | dict(items=items, openCount=len(items), total=len(items))
+        scoped = replace(ctx, allowed_event_ids=frozenset(overlay))
+        return review_queue.list_review_queue(
+            scoped, viewer, limit=len(overlay), projected_overlay=overlay
+        )
 
 
 def _document_allowed(stores: NoteStores, document: sqlite3.Row, actor: int) -> bool:
@@ -1755,6 +1754,12 @@ def _register_document(
     dbs = (stores.iq, stores.host)
     evidence = _rights_context(stores).evidence
     now, field = iq_routes._now(), partial(_draft_text, body, limit=2000)
+
+    def check_doc(doc: sqlite3.Row) -> None:
+        granted = evidence_resolver.has_issuer_grant(stores.host, doc["raw_issuer"], actor)
+        if not granted or not _document_allowed(stores, doc, actor):
+            raise refuse(404, "not_found")
+
     if action == "doc-versions":
         instrument = (field("canonical_doc_key"), field("instrument_id"), field("stage"))
         source = (field("run_folder"), field("run_digest"))
@@ -1772,16 +1777,13 @@ def _register_document(
                 ) or edition_rights._is_revoked(registry.get(f"run:{data.run_folder}")):
                     raise refuse(404, "not_found")
 
-        return doc_versions.register_version(dbs, evidence, data, authorize=authorize_version)
+        return doc_versions.register_version(dbs, evidence, data, (authorize_version, check_doc))
     aliasing = action == "doc-versions/aliases"
     keys = ("doc_id",) if aliasing else ("preliminary_doc_id", "executed_doc_id")
 
     def authorize_documents() -> None:
         for doc_id in map(field, keys):
-            doc = doc_versions._document(stores.iq, doc_id)
-            granted = evidence_resolver.has_issuer_grant(stores.host, doc["raw_issuer"], actor)
-            if not granted or not _document_allowed(stores, doc, actor):
-                raise refuse(404, "not_found")
+            check_doc(doc_versions._document(stores.iq, doc_id))
 
     if aliasing:
         alias = (field("alias_ref"), field("doc_id"), field("doc_sha256"))

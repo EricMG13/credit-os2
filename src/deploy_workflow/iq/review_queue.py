@@ -47,6 +47,7 @@ class QueueContext:
     attachments_authorized: Callable[[int, int], bool]
     now: Callable[[], datetime]
     chronology_sync: ChronologySync | None = None
+    allowed_event_ids: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -237,7 +238,10 @@ def _read(ctx: QueueContext, viewer: Viewer, note: int | None, overlay: _Overlay
              ORDER BY opened_at DESC, event_id"""
     tip_for = cache(partial(lineage.effective_delivered_edition, ctx.iq, ctx.host))
     selected = []
+    allowed = ctx.allowed_event_ids
     for row in ctx.iq.execute(sql, (root, root)):
+        if allowed is not None and row["event_id"] not in allowed:
+            continue
         event = {**dict(row), **overlay.get(row["event_id"], ({}, ()))[0]}
         if event["status"] == "open":
             tip = tip_for(event["lineage_root_id"])

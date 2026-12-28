@@ -3,27 +3,29 @@
 import json
 import sqlite3
 from dataclasses import asdict
+from shutil import copytree
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.parse import quote
 
 import pytest
 from test_iq_40a_publication_authority import _create, _host
-from test_iq_40a_resolver_and_publish import _activate, _deal, _other_id, _save
+from test_iq_40a_resolver_and_publish import _activate, _deal, _library, _other_id, _save
 from test_iq_40b_distribution_and_lineage import _reader_account, _set_licences
 from test_iq_40d_docs_and_rights import _draft, _executed, _index, _stores
-from test_iq_40d_handover_recovery import _interrupt_edition, _open_reviews, _set_switch
+from test_iq_40d_handover_recovery import _interrupt_edition, _set_switch
 from test_iq_40d_monitoring_signal import _PUBLISHED
 from test_p4_01c_notes_evidence_routes import _POLICY
 
 from deploy_workflow.accounts import entitlements
+from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import claims, install, monitoring_job, publication_service
 from deploy_workflow.iq.store import FILE
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from react_frontend import routes_notes
 
-pytest_plugins = ["test_iq_10b_e2e_controls"]
+pytest_plugins = ["test_iq_40d_handover_recovery"]
 _FIELDS = "SELECT event_id,status,current_note_id,event_rev FROM review_events ORDER BY event_id"
 _ADMIN = "/admin/monitoring/status"
 _DOCS = "/doc-versions"
@@ -163,6 +165,58 @@ def test_document_mutations_reject_wrong_issuer_or_revoked_actor(live, monkeypat
         assert live.post(path, body, token=live.other, status=404)["error"] == "not_found"
     assert [live.rows(sql) for sql in saved] == before
     evaluate.assert_not_called()
+
+
+def test_duplicate_document_requires_live_access_to_original_run(live):
+    _deal(live, live.owner.id)
+    pre = _index(live)
+    original = live.post(_DOCS, _version(pre))
+    runs = Layout(live.root).runs
+    copytree(runs / pre.run_folder, runs / "P40B")
+    with _library(live) as db:
+        row = library_store.get_run_row(db, pre.run_folder)
+        payload = library_store.get_run_payload(db, pre.run_folder)
+        assert row is not None and payload is not None
+        doc = library_store.EvidenceDocument(
+            pre.source_ref, "Terms", "Uploaded", "read", "", sha256=pre.doc_sha256
+        )
+        write = library_store.RunWrite(row | dict(folder="P40B", run_key="P40B"), payload, [doc])
+        library_store.upsert_runs_atomic(db, upserts=[write], remove_folders=[], meta_updates={})
+    body = _version(pre) | {"run_folder": "P40B", "canonical_doc_key": "K3"}
+    aliases = "SELECT alias_ref,doc_id FROM doc_version_aliases"
+    _set_licences(live, '{"run:P40A":{"revoked":true}}')
+    assert live.post(_DOCS, body, status=404) == {"error": "not_found"}
+    assert live.rows(aliases) == []
+    _set_licences(live, "{}")
+    assert live.post(_DOCS, body) == original | {"deduplicated": True}
+
+
+def test_incomplete_receipted_lineage_leaves_healthy_queue_intact(live, caplog):
+    _, alias, replacement = _register_pair(live)
+    editions = []
+    for key in ("healthy", "incomplete"):
+        path, request = _create(live, issuer_id="acme")
+        pin = dict(doc_id=alias["doc_id"], role="current_basis", operation_id=key)
+        rev = live.post(path + "/doc-pins", pin | {"expected_rev": request["rev"]})["rev"]
+        editions.append(live.post(path + "/publish", request | {"rev": rev})["id"])
+    live.post(_REPLACEMENTS, replacement)
+    healthy, incomplete = editions
+    baseline = live.call("GET", f"/iq/notes/{healthy}/reviews")
+    assert live.call("GET", "/iq/review-queue")["openCount"] == 2
+    with _stores(live) as (iq, host), iq:
+        sql = "SELECT 1 FROM note_lineage_order WHERE note_id=? AND kind='receipt'"
+        assert host.execute(sql, (incomplete,)).fetchone() is not None
+        sql = """DELETE FROM thesis_version_topics WHERE version_id IN
+                 (SELECT id FROM thesis_versions WHERE idea_id=?)"""
+        iq.execute(sql, (incomplete,))
+        iq.execute("DELETE FROM thesis_versions WHERE idea_id=?", (incomplete,))
+    with _stores(live) as dbs:
+        before = [list(db.iterdump()) for db in dbs]
+        queue = live.call("GET", "/iq/review-queue")
+        assert [list(db.iterdump()) for db in dbs] == before
+    assert queue["items"] == baseline["openItems"]
+    assert queue["openCount"] == queue["total"] == 1
+    assert "Skipping unresolved review lineage (ValueError)." in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -326,13 +380,8 @@ def test_withdrawal_iq_commit_precedes_host_receipt_and_retry_is_ordered(live, m
 
 
 @pytest.mark.parametrize("unresolved", [False, True])
-def test_ex_40d_04_both_read_routes_project_interrupted_receipt(wave, monkeypatch, unresolved):
-    _activate(wave, monkeypatch, include_other=False)
-    path, request = _create(wave, issuer_id="acme")
-    first = wave.post(path + "/publish", request)["id"]
-    revised, carried = _open_reviews(wave, first)
-    second_path, request = _create(wave, supersedes_id=first, issuer_id="acme")
-    second = int(second_path.split("/")[-1])
+def test_ex_40d_04_both_read_routes_project_interrupted_receipt(handover, monkeypatch, unresolved):
+    wave, _, first, second, second_path, request, (revised, carried) = handover
     request["addressed_event_ids"] = [revised]
     _interrupt_edition(wave, monkeypatch, second_path, request, False)
     reviews_url = f"/iq{second_path}/reviews"

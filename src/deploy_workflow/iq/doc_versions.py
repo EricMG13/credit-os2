@@ -21,6 +21,8 @@ from deploy_workflow.storage_core.protocols import StoreError
 type Db = sqlite3.Connection
 type Stores = tuple[Db, Db]
 type Authorize = Callable[[], None] | None
+type CheckDoc = Callable[[sqlite3.Row], None]
+type VersionAuth = tuple[Callable[[], None], CheckDoc]
 
 
 @dataclass(frozen=True)
@@ -143,10 +145,13 @@ def _save_alias(iq: Db, ref: str, doc_id: str | None, digest: str, stamp: str) -
     return False
 
 
-def _save_version(iq: Db, data: VersionInput, release: str, run: Run, url: str) -> dict[str, Any]:
+def _save_version(
+    iq: Db, data: VersionInput, release: str, source: tuple[Run, str], check_doc: CheckDoc | None
+) -> dict[str, Any]:
+    run, url = source
     issuer = authority_store.issuer_grant_key(run.issuer)
     fields = asdict(data) | {"issuer": issuer, "release_at": release}
-    sql = """SELECT doc_id, evidence_url, stage = :stage AND doc_sha256 = :doc_sha256
+    sql = """SELECT *, stage = :stage AND doc_sha256 = :doc_sha256
              AND release_at = :release_at AND run_folder = :run_folder AND run_digest = :run_digest
              AND source_ref = :source_ref AND title = :title AS identical FROM doc_versions
              WHERE issuer_id = :issuer AND instrument_id = :instrument_id
@@ -154,15 +159,19 @@ def _save_version(iq: Db, data: VersionInput, release: str, run: Run, url: str) 
     if (row := iq.execute(sql, fields).fetchone()) is not None:
         if not row["identical"]:
             raise Refused(409, "doc_key_conflict")
+        if check_doc is not None:
+            check_doc(row)
         return {"doc_id": row["doc_id"], "evidence_url": row["evidence_url"], "replayed": True}
     alias = f"{issuer}|{data.instrument_id}|{data.stage}|{data.canonical_doc_key}"
-    sql = """SELECT doc_id, evidence_url FROM doc_versions
+    sql = """SELECT * FROM doc_versions
              WHERE issuer_id = ? AND instrument_id = ? AND stage = ? AND doc_sha256 = ?"""
     match = iq.execute(sql, (issuer, data.instrument_id, data.stage, data.doc_sha256)).fetchone()
     stamp = utc_text(data.now)
-    _save_alias(iq, alias, None if match is None else match[0], data.doc_sha256, stamp)
+    if match is not None and check_doc is not None:
+        check_doc(match)
+    _save_alias(iq, alias, None if match is None else match["doc_id"], data.doc_sha256, stamp)
     if match is not None:
-        return {"doc_id": match[0], "evidence_url": match[1], "deduplicated": True}
+        return dict(doc_id=match["doc_id"], evidence_url=match["evidence_url"], deduplicated=True)
     doc_id = uuid4().hex
     fields.update(doc_id=doc_id, raw_issuer=run.issuer, url=url, owner=run.owner_id)
     fields.update(label="private" if run.private else "public", stamp=stamp)
@@ -178,7 +187,7 @@ def _save_version(iq: Db, data: VersionInput, release: str, run: Run, url: str) 
 
 
 def register_version(
-    stores: Stores, evidence: EvidenceConfig, data: VersionInput, *, authorize: Authorize = None
+    stores: Stores, evidence: EvidenceConfig, data: VersionInput, checks: VersionAuth | None = None
 ) -> dict[str, Any]:
     _writable_iq(stores)
     required = (data.canonical_doc_key, data.instrument_id, data.source_ref, data.title)
@@ -193,8 +202,9 @@ def register_version(
         if data.declared_mnpi_label not in (None, "private" if run.private else "public"):
             raise Refused(422, "mnpi_label_mismatch")
         url = _source_url(db, data)
+    authorize, check_doc = checks if checks is not None else (None, None)
     with _write_lock(stores, authorize) as iq:
-        return _save_version(iq, data, release_at, run, url)
+        return _save_version(iq, data, release_at, (run, url), check_doc)
 
 
 def _document(iq: Db, doc_id: str) -> sqlite3.Row:
