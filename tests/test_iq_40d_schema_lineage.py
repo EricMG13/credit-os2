@@ -20,6 +20,7 @@ _CHECK = lineage.RevisionCheck(1, "signal_spread", "acme", "bond", "exec", "pre"
 _INVALID = (False, "invalid_successor")
 _DOC_DIGESTS = {"run_digest": "a" * 64, "doc_sha256": "b" * 64}
 type _Dbs = tuple[sqlite3.Connection, sqlite3.Connection]
+type _Pins = tuple[lineage.FrozenDocPin, ...]
 
 
 @pytest.fixture
@@ -103,9 +104,8 @@ def test_doc_identity_and_current_basis(dbs: _Dbs) -> None:
     with pytest.raises(sqlite3.IntegrityError, match="doc_versions.stage, doc_versions.doc_sha256"):
         _doc(iq, "copy")
     _doc(iq, "pre", stage="preliminary")
-    link = "INSERT INTO doc_replacements VALUES ('r','acme','bond','exec','exec','s',7,'t')"
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
-        iq.execute(link)
+        iq.execute("INSERT INTO doc_replacements VALUES ('r','acme','bond','exec','exec','s',7,'t')")
     sql = "INSERT INTO note_doc_pins VALUES (1, ?, 'acme', 'bond', ?, NULL, 'pinned')"
     iq.execute(sql, ("exec", "current_basis"))
     with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
@@ -143,16 +143,13 @@ def test_writes_flag(dbs: _Dbs, caplog: pytest.LogCaptureFixture, raw: str | Non
     assert bool(caplog.records) is (raw not in (None, "true", "false"))
 
 
-@pytest.mark.parametrize("raw", ["{", "{}", "[1]", "[{}]", "[]", json.dumps([_PIN._asdict()])])
-def test_pin_json_shape(raw: str) -> None:
-    expected = {"[]": (), json.dumps([_PIN._asdict()]): (_PIN,)}
-    assert lineage.parse_frozen_doc_pins(raw) == expected.get(raw)
-
-
-@pytest.mark.parametrize("issuer", ["id:acme", "ACME"])
-def test_pin_json_fields(issuer: str) -> None:
-    bad_fields = {"extra": True, "role": "other", "doc_id": 1, "claim_id": "", "issuer_id": issuer}
-    for key, value in bad_fields.items():
+def test_pin_json_shape_and_fields() -> None:
+    for raw in ("{", "{}", "[1]", "[{}]"):
+        assert lineage.parse_frozen_doc_pins(raw) is None
+    assert lineage.parse_frozen_doc_pins("[]") == ()
+    assert lineage.parse_frozen_doc_pins(_frozen(_PIN)) == (_PIN,)
+    bad_fields = [("extra", True), ("role", "other"), ("doc_id", 1), ("claim_id", "")]
+    for key, value in [*bad_fields, ("issuer_id", "id:acme"), ("issuer_id", "ACME")]:
         assert lineage.parse_frozen_doc_pins(json.dumps([_PIN._asdict() | {key: value}])) is None
 
 
@@ -169,17 +166,13 @@ def test_delivery_windows(dbs: _Dbs, second: str) -> None:
     _pub(iq, "delivery_withheld" if second == "withheld" else "committed_iq")
     first = lineage.DeliveredEdition(1, 7, "superseded", "2026-12-02", "2026-12-04")
     next_edition = lineage.DeliveredEdition(2, 7, "published", "2026-12-02", "2026-12-03")
-    assert lineage.effective_delivered_edition(iq, host, 1) == {
-        "pending": first,
-        "withheld": first,
-        "withdrawn": None,
-        "delivered": next_edition,
-    }[second]
+    expected = (first, next_edition) if second == "delivered" else (first,)
+    tip = None if second == "withdrawn" else expected[-1]
+    assert lineage.effective_delivered_edition(iq, host, 1) == tip
     _edition(iq, 3, 2, "published")
     _receipt(host, 3)
     third = lineage.DeliveredEdition(3, 7, "published", "2026-12-02", "2026-12-04")
-    expected = (first, next_edition, third) if second == "delivered" else (first, third)
-    assert lineage.delivered_chain(iq, host, 1) == expected
+    assert lineage.delivered_chain(iq, host, 1) == (*expected, third)
     assert lineage.effective_delivered_edition(iq, host, 1) == third
 
 
@@ -208,14 +201,14 @@ def test_lineage_bounds(dbs: _Dbs, monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     "case",
     ("missing", "draft", "in_review", "withdrawn", "pending", "withheld", "empty")
-    + ("unrelated", "self", "old_tip", "no_tip", "non_author", "valid"),
+    + ("oversized", "unrelated", "self", "old_tip", "no_tip", "non_author", "valid"),
 )
 def test_current_successor(dbs: _Dbs, case: str) -> None:
     iq, host = dbs
     _edition(iq, 1, None, "superseded")
     if case != "empty":
         _receipt(host, 1)
-    if case not in ("missing", "self"):
+    if case not in ("missing", "oversized", "self"):
         status = case if case in ("draft", "in_review", "withdrawn") else "published"
         _edition(iq, 2, None if case == "unrelated" else 1, status)
         if case not in ("empty", "pending"):
@@ -226,8 +219,8 @@ def test_current_successor(dbs: _Dbs, case: str) -> None:
         _receipt(host, 3)
     if case in ("pending", "withheld"):
         _pub(iq, "delivery_withheld" if case == "withheld" else "committed_iq")
-    actor = 8 if case == "non_author" else 7
-    check = replace(_CHECK, actor_id=actor, successor_id=1 if case == "self" else 2)
+    successor = {"self": 1, "oversized": 2**63}.get(case, 2)
+    check = replace(_CHECK, actor_id=8 if case == "non_author" else 7, successor_id=successor)
     expected = {"valid": (True, None), "non_author": (False, "author_confirmation_required")}
     assert "require_latest_tip" not in signature(lineage.RevisionCheck).parameters
     assert lineage.is_eligible_revised_successor(iq, host, check) == expected.get(case, _INVALID)
@@ -248,7 +241,7 @@ def _frozen(*pins: lineage.FrozenDocPin) -> str:
 
 
 @pytest.mark.parametrize(
-    ("raw", "issuer", "claim", "eligible"),
+    ("snapshot", "issuer", "claim", "eligible"),
     [
         (None, "acme", "claim", False),
         ("[", "acme", "claim", False),
@@ -259,6 +252,10 @@ def _frozen(*pins: lineage.FrozenDocPin) -> str:
         (_frozen(_PIN._replace(instrument_id="other")), "acme", "claim", False),
         (_frozen(_PIN._replace(role="historical_comparison")), "acme", "claim", False),
         (_frozen(_PIN, _PIN._replace(doc_id="pre")), "acme", "claim", False),
+        ((_PIN, _PIN._replace(doc_id="other")), "acme", "claim", False),
+        ((_PIN._replace(claim_id="other"), _PIN), "acme", "claim", False),
+        ((_PIN, _PIN._replace(role="historical_comparison")), "acme", "claim", False),
+        ((_PIN, _PIN._replace(doc_id="pre", role="historical_comparison")), "acme", "claim", True),
         (_frozen(_PIN), "acme", "other", False),
         (_frozen(_PIN), "acme", "claim", True),
         (_frozen(_PIN), "id:acme", "claim", True),
@@ -266,7 +263,7 @@ def _frozen(*pins: lineage.FrozenDocPin) -> str:
     ],
 )
 def test_frozen_basis(
-    dbs: _Dbs, raw: str | None, issuer: str, claim: str | None, eligible: bool
+    dbs: _Dbs, snapshot: str | _Pins | None, issuer: str, claim: str | None, eligible: bool
 ) -> None:
     iq, host = dbs
     _edition(iq, 1, None, "superseded")
@@ -275,6 +272,7 @@ def test_frozen_basis(
     _doc(iq)
     sql = "INSERT INTO note_doc_pins VALUES (2,'exec','acme','bond','current_basis','claim','t')"
     iq.execute(sql)
+    raw = _frozen(*snapshot) if isinstance(snapshot, tuple) else snapshot
     if raw is not None:
         iq.execute("PRAGMA ignore_check_constraints = ON")
         sql = """INSERT INTO monitoring_publish_ops VALUES (2,'op','["sig","terms"]',?,0,'c','u')"""
@@ -283,3 +281,5 @@ def test_frozen_basis(
     expected = (True, None) if eligible else (False, "executed_basis_required")
     assert lineage.is_eligible_revised_successor(iq, host, check) == expected
     assert lineage.is_eligible_revised_successor(iq, host, _CHECK) == (True, None)
+    if isinstance(snapshot, tuple):
+        assert lineage.parse_frozen_doc_pins(_frozen(*snapshot)) == (snapshot if eligible else None)

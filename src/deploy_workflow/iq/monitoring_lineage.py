@@ -5,8 +5,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from sqlite3 import Connection as Db
-from sqlite3 import Error
+from sqlite3 import Connection as Db, Error
 from typing import Final, Literal, NamedTuple
 
 from deploy_workflow.iq import notes, outbound
@@ -55,19 +54,20 @@ class FrozenDocPin(NamedTuple):
 def parse_frozen_doc_pins(raw_json: str) -> tuple[FrozenDocPin, ...] | None:
     try:
         raw = json.loads(raw_json, object_pairs_hook=outbound.unique_json_object)
-        if isinstance(raw, list):
-            pins = tuple(FrozenDocPin(**item) for item in raw)
-            if all(
-                all(isinstance(value, str) and value for value in pin[:3])
-                and pin.issuer_id == issuer_grant_key(pin.issuer_id)
-                and pin.role in ("current_basis", "historical_comparison")
-                and (pin.claim_id is None or isinstance(pin.claim_id, str) and pin.claim_id)
-                for pin in pins
-            ):
-                return pins
+        pins = tuple(FrozenDocPin(**item) for item in raw) if isinstance(raw, list) else None
     except (ValueError, TypeError, RecursionError):
-        pass
-    return None
+        return None
+    if pins is None or not all(
+        all(isinstance(value, str) and value for value in pin[:3])
+        and pin.issuer_id == issuer_grant_key(pin.issuer_id)
+        and pin.role in ("current_basis", "historical_comparison")
+        and (pin.claim_id is None or isinstance(pin.claim_id, str) and pin.claim_id)
+        for pin in pins
+    ):
+        return None
+    doc_ids = {pin.doc_id for pin in pins}
+    bases = [(pin.issuer_id, pin.instrument_id) for pin in pins if pin.role == "current_basis"]
+    return pins if len(doc_ids) == len(pins) and len(set(bases)) == len(bases) else None
 
 
 class DeliveredEdition(NamedTuple):
@@ -163,7 +163,7 @@ def is_eligible_revised_successor(
 ) -> tuple[bool, str | None]:
     try:
         tip = effective_delivered_edition(iq, host, lineage_root(iq, check.origin_note_id))
-        related = is_ancestor(iq, check.origin_note_id, check.successor_id)
+        related = tip is not None and is_ancestor(iq, check.origin_note_id, tip.note_id)
     except ValueError:
         return False, "invalid_successor"
     if tip is None or tip.note_id != check.successor_id or not related:
