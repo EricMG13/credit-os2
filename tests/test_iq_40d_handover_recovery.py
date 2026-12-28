@@ -1,46 +1,44 @@
 """Independent 40D comparisons at the IQ and host commit boundaries."""
 
-import hashlib
 import json
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
-from pathlib import Path
+from functools import partial
+from hashlib import sha256
+from unittest.mock import Mock
 
 import pytest
-import test_iq_40d_docs_and_rights as document_fixtures
 from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
 from test_iq_40a_publication_authority import _create, _host
-from test_iq_40a_resolver_and_publish import _activate, _interrupt, _save
+from test_iq_40a_resolver_and_publish import _activate, _save
+from test_iq_40d_docs_and_rights import _draft, _executed, _index, _stores
 from test_iq_40d_monitoring_signal import _NOW, _PUBLISHED, _SOURCE, _story
 from test_p2_14b1_notes_leading import _new_draft, _verdict
 
 from deploy_workflow.accounts.store import write_transaction
-from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import claims, doc_versions, edition_distribution, install, notes, thesis
+from deploy_workflow.iq import claims, doc_versions, edition_distribution, install, notes
 from deploy_workflow.iq import monitoring_job as jobs
 from deploy_workflow.iq import publication_service as service
 from deploy_workflow.iq.store import FILE
 from deploy_workflow.signal import store
 from deploy_workflow.storage_core import _open_sqlite, host_private
-from react_frontend.admission import publication_evidence
+from react_frontend.routes_notes import _read_edition
 from tools.backup_stores import backup, restore
 
-pytest_plugins = ["test_iq_10b_e2e_controls", "test_iq_40d_schema_lineage"]
-_ORDER = (
-    "SELECT seq, note_id, kind, operation_id FROM note_lineage_order "
-    "WHERE lineage_root_id = ? ORDER BY seq"
-)
+pytest_plugins = ["test_iq_40d_docs_and_rights", "test_iq_40d_schema_lineage"]
+_ORDER = """SELECT seq,note_id,kind,operation_id FROM note_lineage_order
+            WHERE lineage_root_id=? ORDER BY seq"""
 
 
 def _set_switch(host: sqlite3.Connection, enabled: bool) -> None:
-    sql = "INSERT OR REPLACE INTO adm_settings VALUES ('iq_monitoring_writes_enabled', ?, 7, ?)"
+    sql = "REPLACE INTO adm_settings VALUES (?, ?, 7, ?)"
     with host:
-        host.execute(sql, (json.dumps(enabled), _PUBLISHED))
+        host.execute(sql, ("iq_monitoring_writes_enabled", json.dumps(enabled), _PUBLISHED))
 
 
-def test_v2_restore_upgrades_without_replacing_receipts(tmp_path: Path) -> None:
+def test_v2_restore_upgrades_without_replacing_receipts(tmp_path):
     live = _make_nine(tmp_path / "live")
     path = live.files()[host_private.HOST_PRIVATE_FILE]
     path.unlink()
@@ -55,86 +53,91 @@ def test_v2_restore_upgrades_without_replacing_receipts(tmp_path: Path) -> None:
         assert db.execute("PRAGMA user_version").fetchone() == (3,)
         assert db.execute("SELECT * FROM note_publications").fetchall() == [(41, "original")]
         assert db.execute(_ORDER, (41,)).fetchall() == []
-        sql = """INSERT INTO note_lineage_order
-                 (lineage_root_id, note_id, kind, operation_id, recorded_at)
-                 VALUES (41, 42, 'receipt', 'publish:42', 'later')"""
-        db.execute(sql)
+        db.execute("INSERT INTO note_lineage_order VALUES (1,41,42,'receipt','p','[]','t')")
         for sql in (
             "DELETE FROM note_publications",
             "UPDATE note_lineage_order SET event_verdicts_json = '[true]'",
             "DELETE FROM note_lineage_order",
-            """INSERT OR REPLACE INTO note_lineage_order
-               (seq, lineage_root_id, note_id, kind, operation_id, recorded_at)
-               VALUES (1, 41, 99, 'receipt', 'wrong', 'later')""",
+            "INSERT OR REPLACE INTO note_lineage_order VALUES (1,41,99,'receipt','wrong','[]','t')",
         ):
             with pytest.raises(sqlite3.IntegrityError, match="append-only"):
                 db.execute(sql)
 
 
-def _legacy(iq: sqlite3.Connection, host: sqlite3.Connection, note: int) -> None:
-    notes.publish(iq, host, note, _verdict(), actor_id=7, now=_NOW)
-
-
-def test_disabled_legacy_successor_has_common_order(dbs) -> None:
+@pytest.mark.parametrize("case", ["disabled", "withdrawal", "newer"])
+def test_legacy_successor_and_interrupted_withdrawal_order(dbs, case):
     iq, host = dbs
-    _set_switch(host, False)
+    _set_switch(host, case != "disabled")
+    publish = partial(notes.publish, *dbs, verdict=_verdict(), actor_id=7, now=_NOW)
     first = _new_draft(iq)
-    _legacy(iq, host, first)
+    publish(first)
     second = _new_draft(iq, supersedes_id=first)
-    _legacy(iq, host, second)
-    assert host.execute(_ORDER, (first,)).fetchall() == [
-        (1, first, "receipt", f"legacy:{first}"),
-        (2, second, "receipt", f"legacy:{second}"),
-    ]
-    assert iq.execute("SELECT * FROM monitoring_publish_ops").fetchall() == []
-
-
-@pytest.mark.parametrize("newer", [False, True])
-def test_iq_committed_withdrawal_orders_before_successor(dbs, newer: bool) -> None:
-    iq, host = dbs
-    first = _new_draft(iq)
-    _legacy(iq, host, first)
-    second = _new_draft(iq, supersedes_id=first)
-    if newer:
-        _legacy(iq, host, second)
-    with write_transaction(iq):
-        note, version = notes._note(iq, first), thesis.latest_version(iq, first)
-        assert note and version
-        edition = service.Edition(note, thesis.idea(iq, first), version)
-        request = edition_distribution.Withdrawal(7, "Retired", None, _PUBLISHED)
-        edition_distribution.record_withdrawal(iq, edition, request, lambda _: None)
-    expected = [(1, first, "receipt", f"legacy:{first}")]
-    if newer:
+    order = [(1, first, "receipt", f"legacy:{first}")]
+    if case != "disabled":
+        if case == "newer":
+            publish(second)
+        edition = service.Edition(*_read_edition(iq, first))
+        withdrawal = edition_distribution.Withdrawal(7, "Retired", None, _PUBLISHED)
+        with write_transaction(iq):
+            edition_distribution.record_withdrawal(iq, edition, withdrawal, lambda _: None)
+    if case == "newer":
         with pytest.raises(notes.PublishRefused):
-            _legacy(iq, host, _new_draft(iq, supersedes_id=second))
+            publish(_new_draft(iq, supersedes_id=second))
     else:
-        _legacy(iq, host, second)
-        _legacy(iq, host, second)
-        expected.append((2, first, "withdrawal", f"withdraw:{first}:{_PUBLISHED}"))
-    assert host.execute(_ORDER, (first,)).fetchall() == [
-        *expected, (2 if newer else 3, second, "receipt", f"legacy:{second}")
-    ]
+        for _ in range(2 if case == "withdrawal" else 1):
+            publish(second)
+        if case == "withdrawal":
+            order.append((2, first, "withdrawal", f"withdraw:{first}:{_PUBLISHED}"))
+    order.append((len(order) + 1, second, "receipt", f"legacy:{second}"))
+    assert host.execute(_ORDER, (first,)).fetchall() == order
+    assert iq.execute("SELECT 1 FROM monitoring_publish_ops").fetchone() is None
 
 
-def _check_service_commit_failure(wave, monkeypatch, deny: str) -> None:
+@pytest.mark.parametrize("failure", ["iq", "host", "A", "B"])
+def test_service_commit_failure_and_receipt_replay(wave, monkeypatch, failure):
     _activate(wave, monkeypatch)
-    path, request = _create(wave)
+    path, request = _create(wave, issuer_id="acme")
     note = int(path.rsplit("/", 1)[1])
-    observed, connections = [], {}
+    if failure in ("A", "B"):
+        _interrupt_edition(wave, monkeypatch, path, request, failure == "A")
+        assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
+    else:
+        _deny_commit(wave, monkeypatch, path, request, failure)
+        state = "draft" if failure == "iq" else "published"
+        assert wave.rows("SELECT status FROM research_notes") == [(state,)]
+    with _host(wave) as host:
+        rows = host.execute(_ORDER, (note,)).fetchall()
+        assert len(list(host.execute("SELECT * FROM note_publications"))) == (failure == "B")
+        _set_switch(host, failure != "B")
+    for replayed in (failure != "iq", True):
+        assert wave.post(path + "/publish", request)["replayed"] == replayed
+    sql = "SELECT operation_id,published_at,payload_digest FROM pub_operations"
+    [(key, stamp, digest)] = wave.rows(sql)
+    legacy = request | {"audience": None, "eligible_only": False, "preview_digest": None}
+    body = json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()
+    assert digest == sha256(body).hexdigest()
+    order = [(1, note, "receipt", key)]
+    assert rows == (order if failure == "B" else [])
+    with _host(wave) as host:
+        assert host.execute(_ORDER, (note,)).fetchall() == order
+        assert host.execute("SELECT * FROM note_publications").fetchall() == [(note, stamp)]
+
+
+def _deny_commit(wave, monkeypatch, path, request, deny):
+    observed, connections = [], []
 
     @contextmanager
     def probe(db):
-        name = "iq" if not connections else "host"
-        connections[name] = db
+        name = "host" if connections else "iq"
+        connections.append(db)
 
-        def authorize(action, argument, *_):
-            if action == sqlite3.SQLITE_TRANSACTION and argument == "COMMIT":
-                iq, host = connections["iq"], connections["host"]
-                status = iq.execute("SELECT status FROM research_notes").fetchone()[0]
-                observed.append((name, iq.in_transaction, host.in_transaction, status))
-                if name == deny:
-                    return sqlite3.SQLITE_DENY
-            return sqlite3.SQLITE_OK
+        def authorize(action, arg, *_):
+            if (action, arg) != (sqlite3.SQLITE_TRANSACTION, "COMMIT"):
+                return sqlite3.SQLITE_OK
+            iq, host = connections
+            (status,) = iq.execute("SELECT status FROM research_notes").fetchone()
+            observed.append((name, iq.in_transaction, host.in_transaction, status))
+            return sqlite3.SQLITE_DENY if name == deny else sqlite3.SQLITE_OK
 
         db.set_authorizer(authorize)
         with write_transaction(db):
@@ -143,188 +146,135 @@ def _check_service_commit_failure(wave, monkeypatch, deny: str) -> None:
     with monkeypatch.context() as patch:
         patch.setattr(service, "write_transaction", probe)
         assert wave.post(path + "/publish", request, status=503)["error"] == "notes_unavailable"
-    expected = [("iq", True, True, "published")]
-    if deny == "host":
-        expected.append(("host", False, True, "published"))
-    assert observed == expected
-    with _host(wave) as host:
-        assert list(host.execute(_ORDER, (note,))) == []
-        assert list(host.execute("SELECT * FROM note_publications")) == []
-    state = "draft" if deny == "iq" else "published"
-    assert wave.rows("SELECT status FROM research_notes") == [(state,)]
-    assert wave.post(path + "/publish", request)["replayed"] == (deny == "host")
+    expected = [("iq", True, True, "published"), ("host", False, True, "published")]
+    assert observed == (expected[:1] if deny == "iq" else expected)
 
 
-def test_host_write_lock_spans_iq_commit(wave, monkeypatch) -> None:
-    _check_service_commit_failure(wave, monkeypatch, "host")
-
-
-def test_iq_rollback_leaves_no_host_receipt(wave, monkeypatch) -> None:
-    _check_service_commit_failure(wave, monkeypatch, "iq")
-
-
-@pytest.mark.parametrize("window", ["A", "B"])
-def test_service_receipt_replay_records_common_order_once(wave, monkeypatch, window) -> None:
-    _activate(wave, monkeypatch)
-    path, request = _create(wave, issuer_id="acme")
-    _interrupt(wave, monkeypatch, path, request, window=window)
-    note = int(path.rsplit("/", 1)[1])
-    sql = "SELECT operation_id, published_at, payload_digest FROM pub_operations"
-    [(operation, stamp, digest)] = wave.rows(sql)
-    legacy = request | {"audience": None, "eligible_only": False, "preview_digest": None}
-    frozen = json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()
-    assert digest == hashlib.sha256(frozen).hexdigest()
-    with _host(wave) as host:
-        assert host.execute(_ORDER, (note,)).fetchall() == (
-            [(1, note, "receipt", operation)] if window == "B" else []
-        )
-        if window == "B":
-            _set_switch(host, False)
-    for _ in range(2):
-        assert wave.post(path + "/publish", request)["replayed"] is True
-    with _host(wave) as host:
-        assert host.execute(_ORDER, (note,)).fetchall() == [(1, note, "receipt", operation)]
-        assert host.execute("SELECT * FROM note_publications").fetchall() == [(note, stamp)]
-
-
-@pytest.mark.parametrize("eligible_only", [False, True])
-def test_document_pin_switch_preserves_ordinary_publication(
-    wave, monkeypatch, eligible_only: bool
-) -> None:
-    _activate(wave, monkeypatch)
-    outside = (wave.accounts, wave.root, wave.host)
-    evidence = publication_evidence(Layout(wave.root), None, outside)
-    path, request, pin = document_fixtures._draft((wave, evidence))
-    with document_fixtures._stores(wave) as stores:
-        rev = doc_versions.pin_note_document(stores, evidence, pin)["rev"]
-        _set_switch(stores[1], False)
-    request |= {"rev": rev, "eligible_rows_only": eligible_only}
-    assert wave.post(path + "/publish", request, status=503) == {
-        "error": "monitoring_writes_disabled"
-    }
-    assert wave.rows("SELECT * FROM monitoring_publish_ops") == []
-    ordinary_path, ordinary_request = _create(wave)
-    wave.post(ordinary_path + "/publish", ordinary_request)
-    assert wave.rows("SELECT projection_json FROM pub_operations") == [("{}",)]
-    with _host(wave) as host:
-        _set_switch(host, True)
-    wave.post(path + "/publish", request)
+@pytest.mark.parametrize("variant", ["ordinary", "eligible", "omitted"])
+def test_document_pin_switch_and_frozen_projection(case, variant):
+    wave, evidence = case
+    path, request, pin = _draft(case)
+    omitted = variant == "omitted"
+    if omitted:
+        claim = claims.Derived("median", "median", (), "id:acme", "leverage", ("FY26",), "x", "4.2")
+        _save(wave, path, (claim,))
+        pin = replace(pin, claim_id="median")
+    with _stores(wave) as stores:
+        request["rev"] = doc_versions.pin_note_document(stores, evidence, pin)["rev"]
+        _set_switch(stores[1], omitted)
+    publish = path + "/publish"
+    request["eligible_rows_only"] = variant == "eligible"
+    code, error = (422, "unsupported_operation") if omitted else (503, "monitoring_writes_disabled")
+    assert wave.post(publish, request, status=code)["error"] == error
+    assert not wave.rows("SELECT * FROM monitoring_publish_ops")
+    if not omitted:
+        path, ordinary = _create(wave)
+        wave.post(path + "/publish", ordinary)
+        assert wave.rows("SELECT projection_json FROM pub_operations") == [("{}",)]
+        with _host(wave) as host:
+            _set_switch(host, True)
+    wave.post(publish, request | {"eligible_rows_only": variant != "ordinary"})
     [(raw,)] = wave.rows("SELECT doc_pins_json FROM monitoring_publish_ops")
-    assert json.loads(raw) == [
-        {
-            "doc_id": pin.doc_id,
-            "issuer_id": "acme",
-            "instrument_id": "TRANCHE-A",
-            "role": "current_basis",
-            "claim_id": None,
-        },
-    ]
+    expected = dict(doc_id=pin.doc_id, issuer_id="acme", instrument_id="TRANCHE-A")
+    kept = dict(expected, role="current_basis", claim_id=None)
+    assert json.loads(raw) == ([] if omitted else [kept])
+    assert wave.rows("SELECT claim_id FROM note_doc_pins") == [("median" if omitted else None,)]
 
 
-def test_eligible_only_drops_pin_bound_to_omitted_claim(wave, monkeypatch) -> None:
-    _activate(wave, monkeypatch)
-    evidence = publication_evidence(Layout(wave.root), None, (wave.accounts, wave.root, wave.host))
-    path, request, pin = document_fixtures._draft((wave, evidence))
-    claim = claims.Derived("median", "median", (), "id:acme", "leverage", ("FY26",), "x", "4.2")
-    _save(wave, path, (claim,))
-    with document_fixtures._stores(wave) as stores:
-        bound = replace(pin, claim_id="median")
-        request["rev"] = doc_versions.pin_note_document(stores, evidence, bound)["rev"]
-    assert wave.post(path + "/publish", request, status=422)["error"] == "unsupported_operation"
-    assert wave.rows("SELECT * FROM monitoring_publish_ops") == []
-    wave.post(path + "/publish", request | {"eligible_rows_only": True})
-    assert wave.rows("SELECT doc_pins_json FROM monitoring_publish_ops") == [("[]",)]
-    assert wave.rows("SELECT claim_id FROM note_doc_pins") == [("median",)]
-
-
-def _open_reviews(wave, root: int) -> tuple[str, str]:
+def _open_reviews(wave, root: int) -> list[str]:
     with closing(store.open_db(wave.root)) as signal, signal:
         sql = """INSERT INTO sources (id,name,kind,url,state,proposed_by,created_at,
                   ai_permitted,shared_excerpt_permitted,ai_epoch,excerpt_epoch)
                  VALUES (1,'Wire','vendor_email',?,'approved','owner',?,1,1,3,4)"""
         signal.execute(sql, (_SOURCE, _PUBLISHED))
-        for story, summary in ((1, "340 -> 385 bps"), (2, "340 -> 400 bps")):
-            _story(signal, story, summary, datetime.now(UTC).isoformat())
-    with document_fixtures._stores(wave) as (iq, host):
-        context = jobs.MonitoringContext(iq, host, wave.root, lambda: datetime.now(UTC))
+        for story, price in enumerate((385, 400), 1):
+            _story(signal, story, f"340 -> {price} bps", datetime.now(UTC).isoformat())
+    with _stores(wave) as stores:
+        context = jobs.MonitoringContext(*stores, wave.root, partial(datetime.now, UTC))
         assert jobs.run_signal_spread_scan(context) == 2
-    [(first,), (second,)] = wave.rows(
-        "SELECT event_id FROM review_events WHERE lineage_root_id = ? "
-        "ORDER BY json_extract(evidence_json, '$.story_id')", root,
-    )
-    return first, second
+    sql = "SELECT event_id FROM review_events WHERE lineage_root_id=? ORDER BY idempotency_key"
+    return [row[0] for row in wave.rows(sql, root)]
 
 
-@pytest.mark.parametrize("missing_seq", [False, True])
-def test_interrupted_receipt_projects_carried_events(wave, monkeypatch, missing_seq: bool) -> None:
+@pytest.mark.parametrize("variant", ["carry", "missing_seq", "revoked_before", "revoked_after"])
+def test_interrupted_receipt_projects_carried_events(wave, monkeypatch, variant):
     _activate(wave, monkeypatch)
-    first, initial = _create(wave, issuer_id="acme")
-    root = int(first.rsplit("/", 1)[1])
-    wave.post(first + "/publish", initial)
+    root = _publish_root(wave)
     events = _open_reviews(wave, root)
-    fields = "SELECT status, current_note_id, event_rev FROM review_events"
+    fields = "SELECT status,current_note_id,event_rev FROM review_events ORDER BY idempotency_key"
     second, request = _create(wave, supersedes_id=root, issuer_id="acme")
     note = int(second.rsplit("/", 1)[1])
-
-    def interrupt(*_):
-        raise OSError("interrupted publication")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(service, "_set_operation_status", interrupt)
-        wave.post(second + "/publish", request, status=503)
-    if missing_seq:
-        with document_fixtures._stores(wave) as (iq, host), write_transaction(iq):
+    before, revised = variant == "revoked_before", variant == "revoked_after"
+    if addressed := before or revised:
+        request["addressed_event_ids"] = [events[0]]
+    _interrupt_edition(wave, monkeypatch, second, request, before)
+    if variant == "missing_seq":
+        with _stores(wave) as (iq, host), write_transaction(iq):
             iq.execute("UPDATE review_event_history SET detail_json = '{}'")
-            assert service.reconcile_lineage_chronology(iq, host, root, _NOW) is False
+            assert not service.reconcile_lineage_chronology(iq, host, root, _NOW)
         assert wave.rows(fields) == [("open", root, 1)] * 2
         return
+    if addressed:
+        with closing(store.open_db(wave.root)) as signal, signal:
+            signal.execute("UPDATE sources SET shared_excerpt_permitted = 0")
+        if before:
+            _interrupt_edition(wave, monkeypatch, second, request, False)
     with install.connect(wave.accounts / FILE, "ro") as iq, _host(wave) as host:
+        if addressed:
+            _assert_event_proof((iq, host), (events[0], root, note), revised)
         overlay = service.project_lineage_chronology(iq, host, root)
-        for event in events:
-            patch, history = overlay[event]
-            assert (patch["current_note_id"], patch["event_rev"]) == (note, 2)
-            assert [json.loads(row["detail_json"])["host_seq"] for row in history] == [2]
+    for event, status in zip(events, ("revised" if revised else "open", "open"), strict=True):
+        patch, history = overlay[event]
+        assert (patch["status"], patch["current_note_id"], patch["event_rev"]) == (status, note, 2)
+        assert [json.loads(row["detail_json"])["host_seq"] for row in history] == [2]
     assert wave.rows(fields) == [("open", root, 1)] * 2
-    third, following = _create(wave, supersedes_id=note, issuer_id="acme")
-    wave.post(third + "/publish", following)
+    latest = ("open", _publish_root(wave, parent=note), 3)
     assert wave.rows("SELECT status FROM pub_operations") == [("receipt_recorded",)] * 3
     assert wave.post(second + "/publish", request)["replayed"]
-    newest = int(third.rsplit("/", 1)[1])
-    assert wave.rows(fields) == [("open", newest, 3)] * 2
+    assert wave.rows(fields) == [("revised", note, 2) if revised else latest, latest]
 
 
-@pytest.mark.parametrize("allowed", [False, True])
-def test_projection_uses_frozen_receipt_verdict(dbs, iq_path: Path, allowed: bool) -> None:
-    iq, host = dbs
-    first = _new_draft(iq)
-    _legacy(iq, host, first)
-    second = _new_draft(iq, supersedes_id=first)
-    note, version = notes._note(iq, second), thesis.latest_version(iq, second)
-    assert note and version
-    with write_transaction(iq):
-        scope = (first, first, first, "xp", None)
-        for change in ("45", "60"):
-            key = f"signal_spread:{change}"
-            jobs._insert((iq, host), key, scope, {"summary": change}, _PUBLISHED)
-        sql = "SELECT event_id, evidence_json FROM review_events ORDER BY idempotency_key"
-        event, raw = iq.execute(sql).fetchone()
-        digest = hashlib.sha256(raw.encode()).hexdigest()
-        verdict = dict(event_id=event, expected_rev=1, evidence_digest=digest,
-                       pin_digest=hashlib.sha256(b"[]").hexdigest())
-        binding = verdict | dict(origin_note_id=first, predecessor_id=first,
-                                 trigger_kind="signal_spread", authorized_at_preflight=True)
-        sql = "INSERT INTO monitoring_publish_ops VALUES (?, 'receipt', ?, '[]', 0, ?, ?)"
-        iq.execute(sql, (second, json.dumps([binding]), _PUBLISHED, _PUBLISHED))
-        notes._supersede(iq, note, _PUBLISHED)
-        notes._set_status(iq, second, "published", _PUBLISHED)
-    receipt = notes.PublicationReceiptInput(
-        note, thesis.idea(iq, second), version, _PUBLISHED, first, "receipt",
-        json.dumps([verdict | {"authorized_at_receipt": allowed}]),
-    )
-    with write_transaction(host):
-        notes.record_publication_receipt(host, receipt)
-    with install.connect(iq_path, "ro") as reader:
-        overlay = service.project_lineage_chronology(reader, host, first)
-    assert sorted(patch["status"] for patch, _ in overlay.values()) == [
-        "open", "revised" if allowed else "open"
-    ]
+def _interrupt_edition(wave, monkeypatch, path, request, before):
+    seam = (notes, "_record_publication") if before else (service, "_set_operation_status")
+    with monkeypatch.context() as patch:
+        patch.setattr(*seam, Mock(side_effect=OSError("interrupted publication")))
+        assert wave.post(path + "/publish", request, status=503)["error"] == "notes_unavailable"
+
+
+def _assert_event_proof(stores, ids, allowed):
+    iq, host = stores
+    eid, root, note = ids
+    (raw,) = next(iq.execute("SELECT evidence_json FROM review_events WHERE event_id=?", (eid,)))
+    proof = dict(event_id=eid, expected_rev=1, pin_digest=sha256(b"[]").hexdigest())
+    proof["evidence_digest"] = sha256(raw.encode()).hexdigest()
+    binding = dict(proof, origin_note_id=root, predecessor_id=root, trigger_kind="signal_spread")
+    (bound,) = iq.execute("SELECT addressed_event_ids_json FROM monitoring_publish_ops").fetchone()
+    assert json.loads(bound) == [dict(binding, authorized_at_preflight=True)]
+    sql = "SELECT event_verdicts_json FROM note_lineage_order WHERE note_id=?"
+    proof["authorized_at_receipt"] = allowed
+    assert json.loads(host.execute(sql, (note,)).fetchone()[0]) == [proof]
+
+
+def test_addressed_executed_terms_requires_bound_current_basis(case):
+    wave, evidence = case
+    root = _publish_root(wave)
+    second, request = _create(wave, issuer_id="acme", supersedes_id=root)
+    with _stores(wave) as stores:
+        preliminary = _index(wave)
+        event = dict(bound_claim_id="claim", summary="Final terms")
+        for version in (preliminary, _executed(preliminary)):
+            doc = doc_versions.register_version(stores, evidence, version)
+            event[f"{version.stage}_doc_id"] = doc["doc_id"]
+            event[f"{version.stage}_url"] = doc["evidence_url"]
+        with stores[0]:
+            scope = (root, root, root, "acme", "TRANCHE-A")
+            jobs._insert(stores, "executed_terms:replacement", scope, event, _PUBLISHED)
+    [(identity,)] = wave.rows("SELECT event_id FROM review_events")
+    request["addressed_event_ids"] = [identity]
+    assert wave.post(second + "/publish", request, status=422)["error"] == "executed_basis_required"
+    assert not wave.rows("SELECT * FROM monitoring_publish_ops")
+
+
+def _publish_root(wave, *, parent=None):
+    path, request = _create(wave, issuer_id="acme", supersedes_id=parent)
+    return wave.post(path + "/publish", request)["id"]

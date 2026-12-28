@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import Any, NamedTuple, cast
 
 from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.iq import (
@@ -34,9 +34,6 @@ from deploy_workflow.storage_core.external_authority import (
     issuer_grant_key,
 )
 from deploy_workflow.storage_core.publications import ResearchNoteDto
-
-if TYPE_CHECKING:
-    from deploy_workflow.iq.review_queue import ProjectedOverlay
 
 _OMIT = "Omitted from eligible-rows-only publication (median is outside v2 policy)"
 _OMIT_SYNTHESIS = (
@@ -105,11 +102,13 @@ class Request:
     eligible_only: bool
     operation_id: str | None
     preview_digest: str | None
+    addressed_event_ids: tuple[str, ...] | None = None
 
     @classmethod
     def parse(cls, payload: Mapping[str, object], rev: int) -> "Request":
         eligible = payload.get("eligible_rows_only", False)
-        operation, digest = payload.get("operation_id"), payload.get("preview_digest")
+        operation = cast("str | None", payload.get("operation_id"))
+        digest = cast("str | None", payload.get("preview_digest"))
         if not isinstance(eligible, bool) or not _valid_token(operation, _OPERATION_ID):
             raise Refused(400, "invalid_request")
         if isinstance(operation, str) and operation.startswith(_LEGACY_PREFIX):
@@ -124,7 +123,18 @@ class Request:
             )
         except authority.ActivationRefused:
             raise Refused(422, "audience_not_in_grant") from None
-        return cls(rev, intended, eligible, cast(str | None, operation), cast(str | None, digest))
+        ids = payload.get("addressed_event_ids")
+        if ids is not None and (
+            not isinstance(ids, list) or any(not isinstance(v, str) or not v.strip() for v in ids)
+        ):
+            raise Refused(400, "invalid_request")
+        return cls(rev, intended, eligible, operation, digest, None if ids is None else tuple(ids))
+
+    def payload_digest(self) -> str:
+        payload = asdict(self)
+        if self.addressed_event_ids is None:
+            del payload["addressed_event_ids"]
+        return _digest(payload)
 
     def client_id(self, edition: Edition) -> str:
         if self.operation_id is not None:
@@ -860,26 +870,26 @@ def _project_text(edition: Edition, projection: Mapping[str, Any]) -> thesis.The
 
 type _DB = sqlite3.Connection
 type _Fields = dict[str, Any]
+type _Selection = tuple[tuple[str, ...], list[_Fields]]
 type _Order = tuple[int, int, str, str, str, str]
 type _Overlay = dict[str, tuple[_Fields, list[_Fields]]]
 type _Step = tuple[_Order, int | None, dict[str, _Fields]]
+_VERDICT_KEYS = ("event_id", "expected_rev", "evidence_digest", "pin_digest")
+_BINDINGS = "SELECT addressed_event_ids_json FROM monitoring_publish_ops WHERE note_id = ?"
 
 
 def _proof(iq: _DB, note: int, raw: str) -> dict[str, _Fields]:
-    sql = "SELECT addressed_event_ids_json FROM monitoring_publish_ops WHERE note_id = ?"
-    bindings = json.loads(next(iq.execute(sql, (note,)), ("[]",))[0])
+    bindings = json.loads(next(iq.execute(_BINDINGS, (note,)), ("[]",))[0])
     verdicts = json.loads(raw)
     if not isinstance(verdicts, list) or not isinstance(bindings, list):
         raise ValueError("Malformed receipt verdicts")
-    result: dict[str, _Fields] = {}
-    keys = ("event_id", "expected_rev", "evidence_digest", "pin_digest")
     for binding, verdict in zip(bindings, verdicts, strict=True):
         allowed = verdict["authorized_at_receipt"]
-        expected = {k: binding[k] for k in keys} | {"authorized_at_receipt": allowed}
+        expected = {k: binding[k] for k in _VERDICT_KEYS} | {"authorized_at_receipt": allowed}
         if type(allowed) is not bool or verdict != expected:
             raise ValueError("Mismatched receipt verdict")
-        result[binding["event_id"]] = binding | verdict
-    return result
+        binding.update(verdict)
+    return {binding["event_id"]: binding for binding in bindings}
 
 
 def _steps(iq: _DB, host: _DB, root: int) -> Iterator[_Step]:
@@ -897,14 +907,14 @@ def _steps(iq: _DB, host: _DB, root: int) -> Iterator[_Step]:
         if kind == "withdrawal":
             yield order, note, {}
             tip = None if tip == note else tip
-        elif note in editions and (tip is None or lineage.is_ancestor(iq, tip, note)):
-            op = notes.publication_operation(iq, note)
-            if op is not None and op["operation_id"] != order[3]:
-                raise ValueError("Mismatched receipt operation")
-            yield order, tip, _proof(iq, note, raw)
-            tip = note
-        else:
+            continue
+        if note not in editions or (tip is not None and not lineage.is_ancestor(iq, tip, note)):
             raise ValueError("Unproven publication order")
+        op = notes.publication_operation(iq, note)
+        if op is not None and op["operation_id"] != order[3]:
+            raise ValueError("Mismatched receipt operation")
+        yield order, tip, _proof(iq, note, raw)
+        tip = note
 
 
 def _event_projection(iq: _DB, identity: str, steps: list[_Step]) -> tuple[_Fields, list[_Fields]]:
@@ -915,7 +925,7 @@ def _event_projection(iq: _DB, identity: str, steps: list[_Step]) -> tuple[_Fiel
     facts = list(map(dict, iq.execute(sql, (identity,))))
     if not facts or any(type(h["seq"]) is not int or type(h["rev"]) is not int for h in facts):
         raise ValueError("Unordered review history")
-    latest, applied = facts[-1]["rev"], {row["step"] for row in facts}
+    latest, applied = max(row["rev"] for row in facts), {row["step"] for row in facts}
     patch, extra = {}, []
     for (seq, note, kind, key, stamp, _), predecessor, proofs in steps:
         step = f"{kind}:{seq}:{note}"
@@ -931,35 +941,27 @@ def _event_projection(iq: _DB, identity: str, steps: list[_Step]) -> tuple[_Fiel
         moved = status == "open" and prior["note_id"] == predecessor
         if not moved and not proof:
             continue
-        revised = moved and _matches(proof, predecessor, rev)
+        allowed = proof.get("authorized_at_receipt")
+        expected = proof.get("expected_rev")
+        revised = (
+            moved and allowed is True and (expected, proof["predecessor_id"]) == (rev, predecessor)
+        )
         target = "withdrawn" if kind == "withdrawal" else "revised" if revised else status
         outcome = "skipped_mismatch" if proof and not revised else "carried"
-        detail = {
-            "transition_key": step, "host_seq": seq, "operation_id": key,
-            "outcome": target if target != status else outcome, "prev_rev": rev,
-            "observed_rev_at_receipt": rev, "new_rev": rev + int(moved),
-            "expected_rev": proof.get("expected_rev"),
-            "authorized_at_receipt": proof.get("authorized_at_receipt"),
-        }
-        row = {
-            "from_status": status, "to_status": target, "note_id": note, "recorded_at": stamp,
-            "detail_json": authority.canonical_json(detail),
-        }
-        extra.append(row)
+        detail: _Fields = dict(transition_key=step, host_seq=seq, operation_id=key)
+        detail.update(prev_rev=rev, new_rev=rev + int(moved), observed_rev_at_receipt=rev)
+        detail.update(expected_rev=expected, authorized_at_receipt=allowed)
+        detail["outcome"] = target if target != status else outcome
+        row = dict(from_status=status, to_status=target, note_id=note, recorded_at=stamp)
+        extra.append(row | {"detail_json": authority.canonical_json(detail)})
         if moved:
             facts.append(row | {"seq": seq, "rev": rev + 1})
-            if rev >= latest:
-                patch = {
-                    "status": target, "current_note_id": note, "event_rev": rev + 1,
-                    "updated_at": stamp, "closed_at": None if target == "open" else stamp,
-                    "disposition_note_id": None if target == "open" else note,
-                }
+        if moved and rev >= latest:
+            closed = target != "open"
+            patch = dict(status=target, current_note_id=note, event_rev=rev + 1, updated_at=stamp)
+            patch["closed_at"] = stamp if closed else None
+            patch["disposition_note_id"] = note if closed else None
     return patch, extra
-
-
-def _matches(proof: _Fields, predecessor: int | None, rev: int) -> bool:
-    return (proof.get("authorized_at_receipt") is True and proof.get("expected_rev") == rev
-            and proof.get("predecessor_id") == predecessor)
 
 
 def _project(iq: _DB, root: int, steps: list[_Step]) -> _Overlay:
@@ -967,11 +969,11 @@ def _project(iq: _DB, root: int, steps: list[_Step]) -> _Overlay:
     return {eid: _event_projection(iq, eid, steps) for (eid,) in iq.execute(sql, (root,))}
 
 
-def project_lineage_chronology(iq: _DB, host: _DB, root_id: int) -> "ProjectedOverlay":
+def project_lineage_chronology(iq: _DB, host: _DB, root_id: int) -> _Overlay:
     with read_transaction(iq), read_transaction(host):
-        if has_monitoring_tables(iq):
-            return _project(iq, root_id, list(_steps(iq, host, root_id)))
-    return {}
+        if not has_monitoring_tables(iq):
+            return {}
+        return _project(iq, root_id, list(_steps(iq, host, root_id)))
 
 
 def reconcile_lineage_chronology(iq: _DB, host: _DB, root_id: int, now: datetime) -> bool:
@@ -984,11 +986,11 @@ def reconcile_lineage_chronology(iq: _DB, host: _DB, root_id: int, now: datetime
         overlay = _project(iq, root_id, steps)
     except (KeyError, TypeError, ValueError):
         return False
-    for (_, note, kind, key, stamp, _), _, _ in steps:
-        if kind == "receipt":
-            _set_operation_status(iq, key, "receipt_recorded", stamp)
-            sql = "UPDATE monitoring_publish_ops SET handover_completed=1 WHERE note_id=?"
-            iq.execute(sql, (note,))
+    sql = "UPDATE monitoring_publish_ops SET handover_completed=1 WHERE note_id=?"
+    receipts = [order for order, _, _ in steps if order[2] == "receipt"]
+    iq.executemany(sql, ((note,) for _, note, *_ in receipts))
+    for _, _, _, key, stamp, _ in receipts:
+        _set_operation_status(iq, key, "receipt_recorded", stamp)
     for event, (patch, extra) in overlay.items():
         if patch:
             sql = """UPDATE review_events SET status=:status, current_note_id=:current_note_id,
@@ -1023,7 +1025,7 @@ def repair_withdrawal_order(iq: sqlite3.Connection, host: sqlite3.Connection, ro
     sql = "SELECT seq, note_id, kind FROM note_lineage_order WHERE lineage_root_id = ?"
     ordered = {(note, kind): seq for seq, note, kind in host.execute(sql, (root,))}
     latest = max(ordered.values(), default=0)
-    pending: list[tuple[int, str]] = []
+    pending: tuple[int, str] | None = None
     for note, _, _, status, _ in lineage._lineage(iq, root, descendants=True):
         if status != "withdrawn" or (note, "withdrawal") in ordered:
             continue
@@ -1032,9 +1034,9 @@ def repair_withdrawal_order(iq: sqlite3.Connection, host: sqlite3.Connection, ro
             continue
         if ordered.get((note, "receipt")) != latest or pending:
             return False
-        pending.append((note, row[0]))
-    for note, stamp in pending:
-        record_withdrawal_order(host, root, note, stamp)
+        pending = (note, row[0])
+    if pending:
+        record_withdrawal_order(host, root, *pending)
     return True
 
 
@@ -1047,7 +1049,7 @@ def publication_pins(
              WHERE note_id = ? ORDER BY issuer_id, instrument_id, role, doc_id"""
     cursor = iq.cursor()
     cursor.row_factory = sqlite3.Row
-    pins = [dict(row) for row in cursor.execute(sql, (note_id,))]
+    pins = list(map(dict, cursor.execute(sql, (note_id,))))
     if pins and not lineage.monitoring_writes_enabled(host):
         raise Refused(503, "monitoring_writes_disabled")
     return pins
@@ -1058,33 +1060,109 @@ def _freeze_doc_pins(
     edition: Edition,
     check: Preview,
     venue: Venue,
-    publication: tuple[list[dict[str, Any]], str, str],
+    publication: tuple[list[_Fields], Request, str],
 ) -> None:
     from deploy_workflow.iq import edition_rights
 
-    pins, key, stamp = publication
-    if not pins:
+    pins, request, stamp = publication
+    ids = request.addressed_event_ids
+    if not pins and not ids:
         return
     iq, host = stores
     note = edition.note
-    if check.candidate.projection:
-        kept = {item.id for item in check.candidate.saved} | {None}
-        pins = [pin for pin in pins if pin["claim_id"] in kept]
-    frozen = authority.canonical_json(pins)
-    # A draft can have a staged pin snapshot before its first publication operation.
-    sql = """INSERT INTO monitoring_publish_ops VALUES (?, ?, '[]', ?, 0, ?, ?)
+    if request.eligible_only:
+        claims_kept = {item.id for item in check.candidate.saved}
+        pins = [pin for pin in pins if pin["claim_id"] in claims_kept or pin["claim_id"] is None]
+    bindings = _bind_events(stores, venue, note, (ids, pins)) if ids else []
+    sql = """INSERT INTO monitoring_publish_ops VALUES (?, ?, ?, ?, 0, ?, ?)
              ON CONFLICT(note_id) DO UPDATE SET operation_id = excluded.operation_id,
+                 addressed_event_ids_json = excluded.addressed_event_ids_json,
                  doc_pins_json = excluded.doc_pins_json, updated_at = excluded.updated_at
              WHERE monitoring_publish_ops.handover_completed = 0
                AND monitoring_publish_ops.addressed_event_ids_json = '[]'
                AND NOT EXISTS (SELECT 1 FROM pub_operations WHERE note_id = excluded.note_id)"""
-    if iq.execute(sql, (note.idea_id, key, frozen, stamp, stamp)).rowcount != 1:
+    saved = map(authority.canonical_json, (bindings, pins))
+    if iq.execute(sql, (note.idea_id, request.key(edition), *saved, stamp, stamp)).rowcount != 1:
         raise Refused(409, "lineage_reconciliation_required")
     ok, docs = edition_rights._load_frozen_doc_pins(iq, note.idea_id)
     readers = (note.owner_id, *check.audience)
     rights = edition_rights._doc_components((host, venue.evidence), docs, readers)
     if not ok or not all(component["display"] for component in rights):
         raise Refused(422, "source_access_revoked")
+
+
+def _review_access(
+    stores: tuple[_DB, _DB], venue: Venue, owner: int, predecessor: int, events: list[_Fields]
+) -> set[str]:
+    from deploy_workflow.iq import review_queue as queue
+
+    env = (*stores, venue.evidence, venue.evidence.layout.root)
+    ctx = queue.QueueContext(*env, lambda n, _: venue.recovery_attachment_access(n), venue.clock)
+    if not events or not queue._can_read(ctx, queue.Viewer(owner, False), predecessor):
+        return set()
+    signal = queue._signal_access(ctx, events)
+    if signal is None:
+        raise Refused(503, "signal_unavailable")
+    return signal | {row["event_id"] for row in events if queue._doc_access(ctx, owner, row)}
+
+
+def _review_events(
+    iq: _DB, ids: Sequence[str], scope: tuple[int, int] | None = None
+) -> list[_Fields]:
+    sql = """SELECT *, event_rev AS expected_rev, current_note_id AS predecessor_id
+             FROM review_events WHERE event_id IN (SELECT value FROM json_each(?))
+             AND (?2 IS NULL OR (current_note_id=?2 AND lineage_root_id=?3 AND status='open'))
+             ORDER BY event_id"""
+    args = (authority.canonical_json(ids), *(scope or (None, None)))
+    events = list(map(dict, iq.execute(sql, args)))
+    for event in events:
+        event["evidence_digest"] = hashlib.sha256(event["evidence_json"].encode()).hexdigest()
+    return events
+
+
+def _bind_events(
+    stores: tuple[_DB, _DB], venue: Venue, note: ResearchNoteDto, selection: _Selection
+) -> list[_Fields]:
+    identities, pins = selection
+    iq, host = stores
+    root = lineage.lineage_root(iq, note.idea_id)
+    if not reconcile_lineage_chronology(iq, host, root, venue.clock()):
+        raise Refused(409, "lineage_reconciliation_required")
+    tip = lineage.effective_delivered_edition(iq, host, root)
+    owner = note.owner_id
+    if not tip or tip.owner_id != owner or not lineage.is_ancestor(iq, tip.note_id, note.idea_id):
+        raise Refused(404, "not_found")
+    events = _review_events(iq, identities, (tip.note_id, root))
+    allowed = _review_access(stores, venue, owner, tip.note_id, events)
+    if len(allowed) != len(identities):
+        raise Refused(404, "not_found")
+    return [_bind_event(event, pins) for event in events]
+
+
+def _bind_event(event: _Fields, pins: list[_Fields]) -> _Fields:
+    if event["trigger_kind"] == "executed_terms":
+        saved = json.loads(event["evidence_json"])
+        executed = saved["executed_doc_id"]
+        matching = (p for p in pins if (p["role"], p["doc_id"]) == ("current_basis", executed))
+        if not any(saved.get("bound_claim_id") in (None, p["claim_id"]) for p in matching):
+            raise Refused(422, "executed_basis_required")
+    keys = ("event_id", "expected_rev", "origin_note_id", "trigger_kind", "predecessor_id")
+    proof = {key: event[key] for key in keys}
+    proof.update(evidence_digest=event["evidence_digest"], pin_digest=_digest(pins))
+    return dict(proof, authorized_at_preflight=True)
+
+
+def _receipt_verdicts(stores: tuple[_DB, _DB], venue: Venue, note: ResearchNoteDto) -> str:
+    (raw,) = stores[0].execute(_BINDINGS, (note.idea_id,)).fetchone()
+    bindings = json.loads(raw)
+    evidence = {b["event_id"]: b["evidence_digest"] for b in bindings}
+    events = _review_events(stores[0], tuple(evidence))
+    unchanged = [e for e in events if e["evidence_digest"] == evidence[e["event_id"]]]
+    allowed = _review_access(stores, venue, note.owner_id, bindings[0]["predecessor_id"], unchanged)
+    verdicts = [{k: b[k] for k in _VERDICT_KEYS} for b in bindings]
+    for verdict in verdicts:
+        verdict["authorized_at_receipt"] = verdict["event_id"] in allowed
+    return authority.canonical_json(verdicts)
 
 
 def _write_edition(
@@ -1117,7 +1195,7 @@ def _write_edition(
             int(request.eligible_only),
             trace["policyDigest"],
             trace["contentDigest"],
-            _digest(asdict(request)),
+            request.payload_digest(),
             authority.canonical_json(check.body["omittedOperations"]),
             authority.canonical_json(check.candidate.projection),
             authority.canonical_json(trace["pins"]),
@@ -1188,9 +1266,8 @@ def _recover(
         return False, None
     version = _project_text(edition, json.loads(operation["projection_json"]))
     root = lineage.lineage_root(iq, edition.note.idea_id)
-    return False, notes.PublicationReceiptInput(
-        edition.note, edition.idea, version, operation["published_at"], root, key
-    )
+    data = (operation["published_at"], root, key)
+    return False, notes.PublicationReceiptInput(edition.note, edition.idea, version, *data)
 
 
 def _existing_operation(
@@ -1233,7 +1310,7 @@ def _commit_new(
         raise Refused(409, "preview_conflict")
     stamp = utc_text(now)
     label = account_label(venue, edition.note.owner_id, default="Author")
-    _freeze_doc_pins((iq, host), edition, check, venue, (pins, request.key(edition), stamp))
+    _freeze_doc_pins((iq, host), edition, check, venue, (pins, request, stamp))
     _write_edition(iq, edition, request, check, (stamp, label))
     return stamp, _project_text(edition, check.candidate.projection)
 
@@ -1265,7 +1342,7 @@ def publish(
             existing = _existing_operation(iq, edition, request)
             matches = existing is not None and (
                 existing["note_id"] == edition.note.idea_id
-                and existing["payload_digest"] == _digest(asdict(request))
+                and existing["payload_digest"] == request.payload_digest()
             )
             host_lock.enter_context(write_transaction(host))
             if not matches:
@@ -1274,14 +1351,15 @@ def publish(
                     raise Refused(404, "not_found")
             if existing is not None and not matches:
                 raise Refused(409, "operation_conflict")
-            root = lineage.lineage_root(iq, edition.note.idea_id)
+            note_id = edition.note.idea_id
+            root = lineage.lineage_root(iq, note_id)
             if not repair_withdrawal_order(iq, host, root):
                 raise Refused(409, "lineage_reconciliation_required")
-            note_id = edition.note.idea_id
-            if not notes.has_publication_receipt(host, note_id) and notes._has_withdrawal_order(
-                host, note_id
-            ):
-                raise Refused(409, "revision_conflict")
+            if not notes.has_publication_receipt(host, note_id):
+                if request.addressed_event_ids and not lineage.monitoring_writes_enabled(host):
+                    raise Refused(503, "monitoring_writes_disabled")
+                if notes._has_withdrawal_order(host, note_id):
+                    raise Refused(409, "revision_conflict")
             if existing is None:
                 key = request.key(edition)
                 stamp, version = _commit_new(iq, host, edition, request, venue)
@@ -1294,7 +1372,9 @@ def publish(
                 stamp = utc_text(venue.clock())
                 conflict, receipt = _recover((iq, host), edition, existing, venue, stamp)
         if receipt is not None:
-            notes.record_publication_receipt(host, receipt)
+            scope = ((iq, host), venue, edition.note)
+            verdicts = _receipt_verdicts(*scope) if request.addressed_event_ids else "[]"
+            notes.record_publication_receipt(host, replace(receipt, event_verdicts_json=verdicts))
     if conflict:
         raise Refused(409, "revision_conflict")
     if notes.has_publication_receipt(host, edition.note.idea_id):
