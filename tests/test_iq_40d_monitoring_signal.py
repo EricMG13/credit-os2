@@ -227,9 +227,13 @@ def test_spread_handover(case: Case, during_scan: bool) -> None:
     scan = replace(ctx, chronology_sync=lambda iq, _, root, _at: iq.in_transaction and root != 3)
     path = case.accounts / "host" / "host_private.db"
     with closing(sqlite3.connect(path, autocommit=not during_scan)) as writer:
-        writer.execute("CREATE TABLE note_lineage_order(lineage_root_id INTEGER, seq INTEGER)")
-        writer.execute("INSERT INTO note_lineage_order VALUES (1, 1), (1, 2), (3, 9)")
         writer.execute("INSERT INTO note_publications VALUES (2, ?)", (_PUBLISHED,))
+        sql = """INSERT INTO note_lineage_order
+                 (seq, lineage_root_id, note_id, kind, operation_id, recorded_at)
+                 SELECT ?, ?, note_id, 'receipt', ?, published_at FROM note_publications
+                 WHERE note_id = ?"""
+        orders = [(1, 1, "pub-1", 1), (2, 1, "pub-2", 2), (9, 3, "pub-3", 3)]
+        writer.executemany(sql, orders)
         ctx.host.set_trace_callback(finish_receipt)
         assert jobs.run_signal_spread_scan(scan) == 1
         ctx.host.set_trace_callback(None)
