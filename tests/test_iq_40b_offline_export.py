@@ -112,9 +112,8 @@ def test_ex_40b_07_normal_retained_entries_author_without_audience_and_frozen_la
     reader = _other_id(wave)
     edition = wave.post(path + "/publish", {"rev": updated["rev"], "intended_audience": [reader]})
     assert edition["publicationReceipt"]["intendedAudience"] == [reader]
-    [entry] = _get(wave, path, token=wave.other)["entries"]
-    assert entry["body"] == retained
-    assert entry["source_session_id"] is None and entry["source_message_id"] is None
+    assert [entry["body"] for entry in _get(wave, path)["entries"]] == [retained]
+    assert _get(wave, path, token=wave.other)["entries"] == []
 
     assert wave.post(path + "/export", _REQUEST | {"format": "xlsx"}, status=400) == {
         "error": "unsupported_export_format"
@@ -201,6 +200,8 @@ def test_ex_40b_07_export_replay_rechecks_restriction_and_revocation(wave, monke
         "https://example.test/file",
         '{"session_token":"example-value"}',
         '{"cost_usd": 5}',
+        "cost_usd=5",
+        '{"spend": 12}',
         "api_key=example-value",
         "'authorization': 'example-value'",
     ],
@@ -211,6 +212,19 @@ def test_ex_40b_07_refuses_nonportable_text_without_recording_export(wave, monke
     wave.post(path + "/publish", request)
     assert wave.post(path + "/export", _REQUEST, status=422) == {"error": "non_portable_edition"}
     assert wave.rows("SELECT COUNT(*) FROM pub_deliveries") == [(0,)]
+
+
+def test_round_two_credit_prose_with_plain_policy_words_exports(wave, monkeypatch):
+    _activate(wave, monkeypatch, include_other=False)
+    text = (
+        "Capital spend: £40m in FY25. Growth capex spend = 4% of sales. "
+        "Prior authorization: required."
+    )
+    path, request = _create(wave, text=text)
+    wave.post(path + "/publish", request)
+    result, payload = _offline(wave, path)
+    assert payload["text"] == text
+    assert wave.rows("SELECT export_sha256 FROM pub_deliveries") == [(result["exportSha256"],)]
 
 
 _NODE_VERIFY = """

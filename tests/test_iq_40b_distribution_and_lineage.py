@@ -4,11 +4,11 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
-from functools import partial
 from hashlib import sha256
 
 import pytest
 import test_iq_40a_publication_authority as authority_tests
+from test_iq_10d_http_and_10c_return import _enable
 from test_iq_40a_publication_authority import _ACTIVATION, ProofKey, _create, _host, configure
 from test_iq_40a_resolver_and_publish import (
     _AT,
@@ -20,6 +20,7 @@ from test_iq_40a_resolver_and_publish import (
     _comparison_note,
     _deal,
     _facts,
+    _indexed_run,
     _interrupt,
     _library,
     _migrate_message_keep,
@@ -28,15 +29,15 @@ from test_iq_40a_resolver_and_publish import (
     _save,
     _seal,
 )
+from test_iq_signal_carry import _admit as _admit_signal
 
-from deploy_workflow.accounts import invites, sessions, store
+from deploy_workflow.accounts import entitlements, invites, sessions, store
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
     claims,
-    edition_rights,
     install,
     memory,
     notes,
@@ -48,9 +49,11 @@ from deploy_workflow.iq import (
 )
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.owners import cpos_history
+from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
+from deploy_workflow.storage_core.publications import DealEntitlementDto, UserFeatureGrantDto
 from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
-from react_frontend import admission, library, routes_notes
+from react_frontend import admission, iq_chat, library, routes_notes
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
 
@@ -228,10 +231,10 @@ def _plain_audience(wave, monkeypatch):
     return (reader, token), (peer, peer_token)
 
 
-def _comparison_audience(wave, monkeypatch):
+def _comparison_audience(wave, monkeypatch, *, public=True):
     key = ProofKey()
     monkeypatch.setattr(authority_tests, "ProofKey", lambda: key)
-    path, note, saved, _ = _comparison_note(wave, monkeypatch, public=True)
+    path, note, saved, _ = _comparison_note(wave, monkeypatch, public=public)
     reader, token = _reader_account(wave, "Reader")
     peer, peer_token = _reader_account(wave, "Peer")
     wave.post(_ACTIVATION, key.envelope([wave.owner.id], [wave.owner.id, reader, peer]))
@@ -329,7 +332,7 @@ def _claim_draft(wave, catalog, **options):
     pin = claims.PinnedRun("A1", digest)
     with closing(open_shared_catalog(catalog)) as db, db:
         _facts(db, pin)
-    path, request = _create(wave, **_NOTE, **options)
+    path, request = _create(wave, **(_NOTE | options))
     _save(wave, path, _claims(pin)[:1])
     return path, request, Layout(wave.root).runs / "A1" / f"delivery-{digest}.json"
 
@@ -341,7 +344,7 @@ def _lose_claim_source(wave, seal, fault):
         seal.unlink()
 
 
-def _assert_claim_listings(wave, catalog, note_id, *, visible, host_only=False):
+def _assert_source_listings(wave, catalog, note_id, *, visible, query="refinancing"):
     actor = wave.owner.id
     outside = (wave.accounts, wave.root, wave.host)
     library_context = library.LibraryContext(
@@ -350,29 +353,26 @@ def _assert_claim_listings(wave, catalog, note_id, *, visible, host_only=False):
         accounts_dir=wave.accounts,
         viewer_user_id=actor,
         shared_catalog_dir=catalog,
+        note_comparison_access=routes_notes.note_comparison_policy(
+            wave.server.RequestHandlerClass._routes
+        ),
     )
     with install.connect(wave.accounts / iq_store.FILE, "ro") as iq, _host(wave) as host:
         note = notes._note(iq, note_id)
         operation = notes.publication_operation(iq, note_id)
         version = thesis.latest_version(iq, note_id)
         assert note is not None and operation is not None and version is not None
-        if host_only:
-            check = None
-        else:
-            config = admission.publication_evidence(Layout(wave.root), catalog, outside)
-            stores = routes_notes.NoteStores(iq, host)
-            ctx = edition_rights.RightsContext(
-                iq, host, config, partial(routes_notes._note_attachments_authorized, stores)
-            )
-            check = partial(edition_rights.listed_source_display, ctx, actor)
+        check = library._note_source_check(library_context, iq, host, wave.root, outside)
         reader = notes.PublicationReader(actor, outside, source_check=check)
         listed = notes.publication_listed((iq, host), note, version.issuers, reader, operation)
         assert listed is visible
-        for search in (notes.search, memory.institutional_recall):
-            hits = search(
-                iq, host, "refinancing", actor_id=actor, outside=outside, source_check=check
-            )
-            assert bool(hits) is visible
+        assert notes.search(iq, host, query, actor_id=actor, outside=outside) == ()
+        assert memory.institutional_recall(iq, host, query, actor_id=actor, outside=outside) == ()
+        options = {"actor_id": actor, "outside": outside, "source_check": check}
+        expected = {note_id} if visible else set()
+        assert {hit.idea_id for hit in notes.search(iq, host, query, **options)} == expected
+        recalled = memory.institutional_recall(iq, host, query, **options)
+        assert {hit.idea_id for hit in recalled} == expected
         assert bool(library._iq_editions(library_context, host, {}, wave.root)) is visible
 
 
@@ -399,13 +399,11 @@ def test_round_one_source_loss_suppresses_all_listings_and_preserves_governance(
     assert "audienceLabels" not in _get(wave, path, token=reader_token)["publicationReceipt"]
     assert _get(wave, path)["id"] == edition["id"]
     assert [note["id"] for note in _get(wave, "/notes")["notes"]] == [edition["id"]]
-    _assert_claim_listings(wave, catalog, edition["id"], visible=True)
+    _assert_source_listings(wave, catalog, edition["id"], visible=True)
     _lose_claim_source(wave, seal, fault)
     assert _get(wave, path, status=404) == {"error": "not_found"}
     assert _get(wave, "/notes") == {"notes": []}
-    _assert_claim_listings(wave, catalog, edition["id"], visible=False)
-    if fault == "licence":
-        _assert_claim_listings(wave, catalog, edition["id"], visible=False, host_only=True)
+    _assert_source_listings(wave, catalog, edition["id"], visible=False)
     withdrawn = wave.post(
         path + "/withdraw",
         {"rev": edition["rev"], "reason": "Source lost."},
@@ -468,19 +466,96 @@ def _assert_precommit_refusal(wave, path, request):
     assert wave.post(path + "/publish", request, status=422) == {"error": "source_access_revoked"}
 
 
-def test_round_one_blocks_revoked_run_before_supersession(wave, monkeypatch, tmp_path):
+@pytest.mark.parametrize("fault", ["licence", "authority"])
+def test_round_one_blocks_revoked_run_before_supersession(wave, monkeypatch, tmp_path, fault):
     catalog = tmp_path / "catalog"
     _activate(wave, monkeypatch, catalog=catalog)
     prior_path, prior_request = _create(wave, **_NOTE)
     prior = wave.post(prior_path + "/publish", prior_request)
     path, request, seal = _claim_draft(wave, catalog, supersedes_id=prior["id"])
     assert wave.post(path + "/publish-preview", request)["eligible"]
-    _lose_claim_source(wave, seal, "licence")
+    if fault == "licence":
+        _lose_claim_source(wave, seal, fault)
+    else:
+        _revoke(wave, wave.owner.id, "acme")
     _assert_precommit_refusal(wave, path, request)
     assert wave.rows("SELECT note_id FROM pub_operations") == [(prior["id"],)]
     with _host(wave) as host:
         assert host.execute("SELECT note_id FROM note_publications").fetchall() == [(prior["id"],)]
-    assert _get(wave, prior_path)["status"] == "published"
+    if fault == "licence":
+        assert _get(wave, prior_path)["status"] == "published"
+    assert wave.rows("SELECT status FROM research_notes ORDER BY idea_id") == [
+        ("published",),
+        ("draft",),
+    ]
+
+
+@pytest.mark.parametrize("issuer", ["acme", None])
+def test_round_two_public_claim_revocation_blocks_publication(wave, monkeypatch, tmp_path, issuer):
+    catalog = tmp_path / "catalog"
+    _activate(wave, monkeypatch, catalog=catalog)
+    path, request, _ = _claim_draft(wave, catalog, issuer_id=issuer)
+    assert wave.post(path + "/publish-preview", request)["eligible"]
+
+    _revoke(wave, wave.owner.id, "id:ACME")
+    _assert_precommit_refusal(wave, path, request)
+    assert wave.rows("SELECT status FROM research_notes") == [("draft",)]
+    assert wave.rows("SELECT operation_id FROM pub_operations") == []
+    assert wave.rows("SELECT note_id FROM pub_edition_meta") == []
+    with _host(wave) as host:
+        assert host.execute("SELECT COUNT(*) FROM note_publications").fetchone() == (0,)
+
+
+def test_round_two_commit_rechecks_authority_after_resolving_claim(wave, monkeypatch, tmp_path):
+    catalog = tmp_path / "catalog"
+    _activate(wave, monkeypatch, catalog=catalog)
+    path, request, _ = _claim_draft(wave, catalog)
+    assert wave.post(path + "/publish-preview", request)["eligible"]
+    evaluate = publication_service._evaluate
+
+    def revoke_after_evaluation(*args):
+        result = evaluate(*args)
+        _revoke(wave, wave.owner.id, "acme")
+        return result
+
+    monkeypatch.setattr(publication_service, "_evaluate", revoke_after_evaluation)
+    assert wave.post(path + "/publish", request, status=422) == {"error": "source_access_revoked"}
+    assert wave.rows("SELECT operation_id FROM pub_operations") == []
+    with _host(wave) as host:
+        assert host.execute("SELECT COUNT(*) FROM note_publications").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("status", ["published", "superseded", "withdrawn"])
+def test_round_two_governance_rechecks_private_snapshot_entitlement(wave, monkeypatch, status):
+    _activate(wave, monkeypatch, include_other=False)
+    pin = _indexed_run(wave)
+    _deal(wave, wave.owner.id)
+    digest = "f" * 64
+    with _host(wave) as host, host:
+        host.execute(
+            """INSERT INTO deliv_revisions VALUES
+               ('1', 'acme', ?, ?, ?, 'private', 'issuer', 'published', 0, 1, NULL, '{}', ?, ?)""",
+            (pin.run_id, _DELIVERY, _other_id(wave), digest, _AT),
+        )
+    path, request = _create(wave, **_NOTE, snapshot_revision_id=1, snapshot_html_sha256=digest)
+    edition = wave.post(path + "/publish", request)
+    if status == "superseded":
+        successor, next_request = _create(wave, **_NOTE, supersedes_id=edition["id"])
+        wave.post(successor + "/publish", next_request)
+    elif status == "withdrawn":
+        wave.post(path + "/withdraw", {"rev": edition["rev"]})
+    if status != "published":
+        seal = Layout(wave.root).runs / pin.run_id / f"delivery-{pin.digest}.json"
+        seal.unlink()
+    current = _get(wave, path)
+    assert current["status"] == status
+
+    with _host(wave) as host, host:
+        entitlements.revoke_entitlement(host, "acme", wave.owner.id)
+    assert _get(wave, path, status=404) == {"error": "not_found"}
+    assert wave.post(path + "/withdraw", {"rev": current["rev"]}, status=404) == {
+        "error": "not_found"
+    }
 
 
 @pytest.mark.parametrize("when", ["window_a", "after_receipt"])
@@ -598,6 +673,39 @@ def test_ex_40b_03_mixed_recipient_decisions_and_ex_40b_04_live_revocation(wave,
     assert sorted(wave.rows("SELECT status FROM pub_deliveries")) == [("delivered",), ("withheld",)]
 
 
+def test_round_two_private_delivery_uses_readers_full_issuer_scope(wave, monkeypatch):
+    path, note, _, request, (reader, token), _ = _comparison_audience(
+        wave, monkeypatch, public=False
+    )
+    extra = "scope-only"
+    with wave.deps.store.write() as iq:
+        version = thesis.latest_version(iq, note["id"])
+        assert version is not None
+        scope = (*version.issuers, extra)
+        iq.execute(
+            "UPDATE thesis_versions SET issuers=? WHERE id=?", (json.dumps(scope), version.id)
+        )
+    [entry] = note["entries"]
+    pinned = {pin["issuerKey"] for pin in entry["typed_result"]["sourcePins"]}
+    with _host(wave) as host, host:
+        for issuer in {*scope, *pinned}:
+            canonical = entitlements.canonical_issuer_id(issuer)
+            assert canonical is not None
+            for key in {issuer, canonical}:
+                grant = DealEntitlementDto(key, reader, "private_read", wave.owner.id, _AT)
+                entitlements.grant_entitlement(host, grant)
+    wave.post(path + "/publish", request | {"intended_audience": [wave.owner.id, reader]})
+    assert _get(wave, path, token=token)["id"] == note["id"]
+
+    with _host(wave) as host, host:
+        entitlements.revoke_entitlement(host, extra, reader)
+    assert _get(wave, path, status=404, token=token) == {"error": "not_found"}
+    refused = _deliver(wave, path, "private-scope", reader, status=403)
+    assert refused["error"] == "delivery_rights_denied"
+    [receipt] = refused["deliveries"]
+    assert not receipt["rights"]["display"]
+
+
 def _replace_seal(wave, folder, pins):
     run = Layout(wave.root).runs / folder
     admitted = AdmittedSignalSet(
@@ -640,6 +748,69 @@ def _carry_session_source(wave, draft):
     with wave.deps.store.write() as db:
         holder = signal_carry.Holder("session", draft["entries"][0]["source_session_id"])
         signal_carry.carry(db, holder, (_SOURCE,), now=datetime.now(UTC))
+
+
+def _signal_note(wave, monkeypatch):
+    _activate(wave, monkeypatch, include_other=False)
+    _enable(wave)
+    note = wave.post(
+        "/notes/bound",
+        _NOTE | {"operation_id": "bound-signal", "mnpi_label": "public"},
+        status=201,
+    )["note"]
+    with closing(signal_store.open_db(wave.root)) as db:
+        source = _admit_signal(db)
+    with wave.deps.store.write() as db:
+        holder = signal_carry.Holder("session", note["session_id"])
+        signal_carry.carry(db, holder, (source,), now=datetime.now(UTC))
+    request = {"rev": note["rev"], "operation_id": "publish-signal"}
+    return f"/notes/{note['id']}", request, source
+
+
+def test_round_two_signal_source_controls_library_search_and_recall(wave, monkeypatch):
+    path, request, source = _signal_note(wave, monkeypatch)
+    edition = wave.post(path + "/publish", request)
+    assert edition["publicationReceipt"]["trace"]["pins"] == []
+    _assert_source_listings(wave, None, edition["id"], visible=True)
+
+    with closing(signal_store.open_db(wave.root)) as db:
+        signal_store.set_source_policy(db, source.source_id, ai_permitted=False)
+    _assert_source_listings(wave, None, edition["id"], visible=False)
+
+
+def test_round_two_comparison_is_listed_with_live_comparison_access(wave, monkeypatch):
+    path, note, _, catalog = _comparison_note(wave, monkeypatch, public=True)
+    request = {"rev": note["rev"], "operation_id": "list-comparison", "eligible_rows_only": True}
+    wave.post(path + "/publish", request)
+    _assert_source_listings(wave, catalog, note["id"], visible=True, query="cohort")
+
+
+@pytest.mark.parametrize("fault", ["unreadable", "missing", "revoked"])
+def test_round_two_signal_recovery_distinguishes_read_failure_from_revocation(
+    wave, monkeypatch, fault
+):
+    path, request, source = _signal_note(wave, monkeypatch)
+    _interrupt(wave, monkeypatch, path, request, window="A")
+    if fault == "revoked":
+        with closing(signal_store.open_db(wave.root)) as db:
+            signal_store.set_source_policy(db, source.source_id, ai_permitted=False)
+        withheld = wave.post(path + "/publish", request)
+        assert withheld["publicationStatus"] == "publication_recorded_delivery_withheld"
+        assert wave.rows("SELECT status FROM pub_operations") == [("delivery_withheld",)]
+    else:
+        signal = wave.root / "signal" / "signal.db"
+        backup = signal.with_suffix(".saved")
+        signal.rename(backup)
+        if fault == "unreadable":
+            signal.write_text("unreadable", encoding="utf-8")
+        assert wave.post(path + "/publish", request, status=422) == {
+            "error": "resolver_unavailable"
+        }
+        assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
+        with _host(wave) as host:
+            assert host.execute("SELECT COUNT(*) FROM note_publications").fetchone() == (0,)
+        backup.replace(signal)
+        assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
 
 
 @pytest.mark.parametrize("fault", ["source_id", "source_kind", "unavailable_signal_store"])
@@ -747,6 +918,19 @@ def test_ex_40b_05_lifecycle_patch_precedence_and_lineage_visibility(wave, monke
         assert wave.post(prior_path + "/export", _EXPORT, status=409, token=token) == {
             "error": "revision_conflict"
         }
+    assert wave.call("PATCH", "/iq" + next_path, {"rev": 1}, status=403, token=both_token) == {
+        "error": "forbidden"
+    }
+    admin = _other_id(wave)
+    reader = next(
+        account_id
+        for account_id in prior["publicationReceipt"]["intendedAudience"]
+        if account_id != admin
+    )
+    with _host(wave) as host, host:
+        entitlements.grant_feature(
+            host, UserFeatureGrantDto(reader, "iq_research_notes", True, wave.owner.id, _AT)
+        )
     for token in (wave.other, both_token):
         assert wave.call("PATCH", "/iq" + next_path, {"rev": 1}, status=404, token=token) == {
             "error": "not_found"
@@ -768,6 +952,22 @@ def test_ex_40b_05_lifecycle_patch_precedence_and_lineage_visibility(wave, monke
     last_path, request = _create(wave, **_NOTE, supersedes_id=current["id"])
     wave.post(last_path + "/publish", request | {"intended_audience": [wave.owner.id]})
     assert _get(wave, next_path, token=both_token)["lineage"]["successorEditionId"] is None
+
+
+def test_round_two_note_list_reads_account_labels_once(wave, monkeypatch):
+    _two_editions(wave, monkeypatch)
+    accounts_ro = iq_chat._accounts_ro
+    reads = []
+
+    def count_read(path):
+        reads.append(path)
+        return accounts_ro(path)
+
+    monkeypatch.setattr(iq_chat, "_accounts_ro", count_read)
+    listed = _get(wave, "/notes")["notes"]
+    assert len(listed) == 2
+    assert all(edition["publicationReceipt"]["audienceLabels"] for edition in listed)
+    assert reads == [wave.accounts]
 
 
 def test_ex_40b_06_withdraws_superseded_and_live_editions(wave, monkeypatch):
