@@ -2,7 +2,8 @@ import type { CohortComparisonPayload, JointComparisonPayload } from "../../iq/a
 import type { ClaimCheck } from "../../iq/PrePublishInspector";
 import { postJson, request, RequestError } from "../api";
 
-const NOTES = "/connected/iq/notes";
+const IQ = "/connected/iq";
+const NOTES = `${IQ}/notes`;
 const notePath = (id: number) => `${NOTES}/${String(id)}`;
 
 type DraftContent = {
@@ -153,6 +154,108 @@ export class DistributionError extends RequestError {
   }
 }
 
+type ReviewStatus = "open" | "no_change" | "revised" | "withdrawn";
+export type ReviewEventHistory = {
+  noteId: number;
+  fromStatus: string | null;
+  toStatus: string;
+  recordedAt: string;
+};
+export type ReviewEvent = {
+  eventId: string;
+  eventRev: number;
+  issuerId: string;
+  instrumentId: string | null;
+  scopeLevel: "issuer" | "instrument";
+  status: ReviewStatus;
+  reasonSummary: string;
+  openedAt: string;
+  lineageRootId: number | null;
+  originNoteId: number | null;
+  currentNoteId: number | null;
+  dispositionNoteId: number | null;
+  closedAt: string | null;
+  closedByLabel: string | null;
+  dispositionReason: string | null;
+  canNoChange: boolean;
+  canMarkRevised: boolean;
+  canRevise: boolean;
+  history: readonly ReviewEventHistory[];
+} & (
+  | {
+      triggerKind: "signal_spread";
+      evidence: {
+        storyId: number;
+        publishedAt: string;
+        observationDate: string | null;
+        beforeBps: string;
+        afterBps: string;
+        deltaBps: string;
+        sourceRef: string;
+        summary: string;
+      };
+    }
+  | {
+      triggerKind: "executed_terms";
+      evidence: {
+        replacementId: string;
+        preliminaryDocId: string;
+        executedDocId: string;
+        boundClaimId: string | null;
+        preliminaryUrl: string;
+        executedUrl: string;
+        summary: string;
+      };
+    }
+);
+export type NoteReviewsResponse = {
+  noteId: number;
+  openCount: number;
+  openItems: readonly ReviewEvent[];
+  historyItems: readonly ReviewEvent[];
+  reviewStateToken?: string;
+  feedsAllowlistEmpty: boolean;
+  manualFallback: string;
+};
+export type ReviewQueueResponse = {
+  items: readonly ReviewEvent[];
+  openCount: number;
+  total: number;
+  feedsAllowlistEmpty: boolean;
+};
+export type DispositionInput = {
+  disposition: "no_change" | "revised";
+  expected_event_rev: number;
+  operation_id: string;
+  reason?: string;
+  successor_note_id?: number;
+};
+
+export type DocVersion = {
+  docId: string;
+  issuerId: string;
+  instrumentId: string;
+  evidenceUrl: string;
+  title: string;
+  stage: "preliminary" | "executed";
+};
+export type DocPin = DocVersion & {
+  role: "current_basis" | "historical_comparison";
+  claimId: string | null;
+};
+export type DocPinsReply = {
+  noteId: number;
+  pins: readonly DocPin[];
+  availableDocuments: readonly DocVersion[];
+};
+export type DocPinInput = {
+  doc_id: string;
+  role: DocPin["role"];
+  expected_rev: number;
+  operation_id: string;
+  claim_id?: string | null;
+};
+
 export type Note = DraftContent & {
   id: number;
   issuer_id?: string | null;
@@ -170,6 +273,10 @@ export type Note = DraftContent & {
   lineage?: EditionLineage;
   withdrawal?: EditionWithdrawal;
   rights?: ComponentRights;
+  canCreateReplacement?: boolean;
+  openReviewCount?: number;
+  reviewStateToken?: string;
+  reviewSummary?: NoteReviewsResponse;
   replayed?: boolean;
 };
 
@@ -187,9 +294,20 @@ export function editionGovernance({
   status,
   publicationStatus,
   publicationReceipt,
+  canCreateReplacement,
+  openReviewCount,
+  reviewStateToken,
 }: Pick<
   Note,
-  "lineage" | "withdrawal" | "rights" | "status" | "publicationStatus" | "publicationReceipt"
+  | "lineage"
+  | "withdrawal"
+  | "rights"
+  | "status"
+  | "publicationStatus"
+  | "publicationReceipt"
+  | "canCreateReplacement"
+  | "openReviewCount"
+  | "reviewStateToken"
 > & { supersedes_id?: number | null }) {
   return {
     supersedes_id,
@@ -199,6 +317,9 @@ export function editionGovernance({
     status,
     publicationStatus,
     publicationReceipt,
+    canCreateReplacement,
+    openReviewCount,
+    reviewStateToken,
   };
 }
 
@@ -240,8 +361,10 @@ type PreviewInput = {
 type PublishOptions = Omit<PreviewInput, "rev"> & {
   operationId?: string;
   previewDigest?: string;
+  addressedEventIds?: readonly string[];
 };
-export type PendingPublishOperation = Required<PublishOptions> & {
+export type PendingPublishOperation = Required<Omit<PublishOptions, "addressedEventIds">> & {
+  addressedEventIds?: readonly string[];
   noteId: number;
   expectedRev: number;
 };
@@ -271,6 +394,7 @@ export function loadPendingPublish(noteId: number): PendingPublishOperation | nu
   if (raw === null) return null;
   try {
     const value = JSON.parse(raw) as Partial<PendingPublishOperation> | null;
+    const addressedEventIds = value?.addressedEventIds;
     if (
       value?.noteId !== noteId ||
       !positiveId(value.expectedRev) ||
@@ -282,7 +406,10 @@ export function loadPendingPublish(noteId: number): PendingPublishOperation | nu
       !Array.isArray(value.intendedAudience) ||
       value.intendedAudience.length === 0 ||
       !value.intendedAudience.every(positiveId) ||
-      new Set(value.intendedAudience).size !== value.intendedAudience.length
+      new Set(value.intendedAudience).size !== value.intendedAudience.length ||
+      (addressedEventIds !== undefined &&
+        (!Array.isArray(addressedEventIds) ||
+          !addressedEventIds.every((id: unknown) => typeof id === "string" && id.trim() !== "")))
     ) {
       return null;
     }
@@ -293,6 +420,7 @@ export function loadPendingPublish(noteId: number): PendingPublishOperation | nu
       previewDigest: value.previewDigest,
       eligibleRowsOnly: value.eligibleRowsOnly,
       intendedAudience: value.intendedAudience,
+      ...(addressedEventIds === undefined ? {} : { addressedEventIds }),
     };
   } catch {
     return null;
@@ -512,17 +640,16 @@ function publishNote(id: number, rev: number): Promise<Note>;
 function publishNote(id: number, rev: number, options: PublishOptions): Promise<PublicationReply>;
 async function publishNote(id: number, rev: number, options?: PublishOptions) {
   const path = `${notePath(id)}/publish`;
-  if (options === undefined) return requestNote(path, postJson({ rev }));
-  const reply = await request<PublicationReply>(
-    path,
-    postJson({
-      rev,
-      operation_id: options.operationId,
-      intended_audience: options.intendedAudience,
-      eligible_rows_only: options.eligibleRowsOnly,
-      preview_digest: options.previewDigest,
-    }),
-  );
+  const init = postJson({
+    rev,
+    operation_id: options?.operationId,
+    intended_audience: options?.intendedAudience,
+    eligible_rows_only: options?.eligibleRowsOnly,
+    preview_digest: options?.previewDigest,
+    addressed_event_ids: options?.addressedEventIds,
+  });
+  if (options === undefined) return requestNote(path, init);
+  const reply = await request<PublicationReply>(path, init);
   return isRedactedPublicationReply(reply) ? reply : normalizeNote(reply);
 }
 
@@ -542,6 +669,25 @@ export const notesApi = {
     return { available: true, notes: wire.notes.map(normalizeNote) };
   },
   get: (id: number, signal?: AbortSignal) => requestNote(notePath(id), { signal }),
+  listDocPins: (noteId: number, signal?: AbortSignal) =>
+    request<DocPinsReply>(`${notePath(noteId)}/doc-pins`, { signal }),
+  pinDocument: (noteId: number, input: DocPinInput) =>
+    request<{ rev: number; doc_id: string; replayed: boolean }>(
+      `${notePath(noteId)}/doc-pins`,
+      postJson(input),
+    ),
+  listReviews: (noteId: number, signal?: AbortSignal) =>
+    request<NoteReviewsResponse>(`${notePath(noteId)}/reviews`, { signal }),
+  listReviewQueue: (signal?: AbortSignal) =>
+    request<ReviewQueueResponse>(`${IQ}/review-queue`, { signal }),
+  recordDisposition: (noteId: number, eventId: string, input: DispositionInput) =>
+    request<{ event: ReviewEvent; replayed: boolean }>(
+      `${notePath(noteId)}/reviews/${encodeURIComponent(eventId)}/disposition`,
+      postJson({
+        ...input,
+        successor_note_id: input.disposition === "revised" ? input.successor_note_id : undefined,
+      }),
+    ),
   createDraft: (draft: DraftInput) => requestNote(NOTES, postJson(draft)),
   saveDraft: (id: number, draft: DraftContent & { rev: number }) =>
     requestNote(notePath(id), { ...postJson(draft), method: "PATCH" }),
