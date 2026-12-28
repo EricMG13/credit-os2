@@ -1,0 +1,820 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 1d16013c..40515094 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-02 — Screens survive a Signal-store outage and a corrupt market store (`claude/owner-items-ef`)
++
++Offline from main `0d7d1d869`; no provider ran; USD 0. The PR manager's ruling, following the owner's precedent for #317 ("Fix after #316", "Same"); the owner may override: a Signal-store outage and a corrupt market-store row must not halt the screens evaluator; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-17–OI-22 and the /advisor rulings in the plan: a Signal outage also skips market screens (their issuer identities need Signal's links); any malformed part of a stored market read makes the whole read an outage, never a partial read (a dropped row could change a composite rating and invent a notification); a corrupt Signal alias list is a StoreError.
++
++- T-E Signal-store outage: probe and inputs fail open with a stated fingerprint value; Signal-dependent screens skipped with a stated WARNING reason; corrupt alias list raises StoreError: agent=mx-feature fix-rounds=0 gates-first-pass=n (quality gate flagged format and imports first).
++- T-F corrupt market store (`MarketStoreCorrupt`): a bad read time, rows, entry or options row is an outage, caught where the store errors are: agent=mx-feature fix-rounds=0 gates-first-pass=n (quality gate flagged TRY004 first).
++- Review Lows (Library read outside the Signal guard, newsError copy test, E-K5 recovery assertions, tournament rewrite of probe, inputs docstring): agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
++
++Gates at `4ad9de134`: 291 targeted pytest passed, quality gate exit 0; 29 of the 30 new tests fail on main for their cause (the 30th fails on the branch before its fix). Task reviews (mx-precise) PASS; branch confidence review, rewrite tournament and sweep discover: no High/Medium (sweep rows SW-1, SW-2 to the next phase sweep). Pre-merge (mx-architect on opus at xhigh, Fable limited) at `4ad9de134`: PASS, 2 Low, 4 Info. Fidelity: Coverage in Playwright Chromium at 1440 and 1280 on a disposable two-issuer root with the stored read time set to "not a time": main answers `/connected/coverage` with 500 and "Coverage could not be loaded"; the candidate answers 200, draws "market data unavailable" and blanks the market columns; handoff figures unchanged. Owner items: the market refresh thread still ends on a corrupt options row and the Admin market page cannot repair it (OI-21); a missing `signal.db` on a hosted root still reads as "no Signal" (OI-22); Index rtg draws "NR" for every issuer while market data is unavailable (also on main); a locked Signal store can stretch one tick to about two minutes; deeply nested stored JSON (RecursionError) is not caught.
++
++Not verified: a live server with a real locked or failing store over time (outages made on disposable stores); the evaluator's own thread (tests call `tick`); stores written by unmerged branches; 1024 wide; browsers other than Chromium.
++
+ ## 2026-12-02 — #316 owner items: evaluator survives, one traceback per outage, Signal names, market outage (`claude/owner-items-316`)
+ 
+ Offline from main `f3512ed08`; no provider ran; USD 0. Owner (via the PR manager): fix #316's three owner items, then the market-store outage, in one PR; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-1–OI-16 in the plan: the Signal fix makes the page read names the way the store does (no reply change); a failed pass keeps no fingerprint; one failure streak per screen; skip lines once per screen and reason, WARNING only for an unreadable market store.
+@@ -956,28 +968,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
+ - Reviews: plan critique and pre-merge review on Opus while Fable is rate-limited (owner: "Use Opus meanwhile"); task reviews with fix rounds; confidence review and rewrite tournament found no confirmed defect; sweep 2 Low fixed, 9 structural rows to the next phase sweep; pre-merge pass with 3 Low and 3 Info.
+ - Not verified: any real custom run; whether a run completes within its cap; the USD 50 ceiling binding on a real selection; a rendered page; Windows; parallel width above 1.
+ 
+-## 2026-11-26 — Money units drawn as currency symbols ($m, £m, €m) (branch `claude/module-currency-labels-34fdbf`)
+-
+-- Scope: presentation only, web reader (`docs/rulings/2026-11-26-money-unit-symbols.md`). No handoff, prompt, method, check, stored value or Python output changed; no provider call. Owner: all reader pages and the printed purpose reports; the Model page keeps `US$m`.
+-- Built: `moneyUnits.ts` draws a money unit as its en-US `Intl` symbol (`$m`, `£m`, `€m`, `CA$m`, `¥m`; `CHFm` where none) and figures as `$1,250m`, `−$25m`, `CHF 300m`; Unit columns, unit fields, basis lines, chart Table views, captions and Coverage labels convert where drawn. Stored and matching values, Evidence's Unit cells and source text, the trace drawer and module prose keep the written unit.
+-- Fidelity check: answer keys `moneyUnits.cases.json` and `signal.cases.json` (coordinator-written); a Modules-page test on the retained CP-1 TransDigm fixture and a replay test over eight retained handoffs find no `USD millions` or `US$m` outside module prose; an Evidence test keeps the raw cells. Rendered check on the synthetic run (`check-render.cjs`, 1440/1280/1024, Overview, Modules, Forecast, Changes, Coverage): 15 of 15 pass; page text shows no raw unit except module-written Forecast wording ("Stressed FCF (USD millions)"). Chromium and Node give the same symbols for 18 currencies.
+-- Reviews: advisor (Opus 5.5 xhigh, Fable exhausted) 2 High, 5 Medium ruled into the plan; task reviews pass (task B: 1 Medium fixed); confidence review and rewrite tournament (one shared helper adopted); sweep discover 4 Lows, fixed in one batch; pre-merge review (mx-architect on Opus 5.5 xhigh) 1 Medium (chart Table views) fixed and re-reviewed, Lows taken.
+-- Gates: CI `checks` run 45760301029 on `0580f154` (web: lint, format, types, unused, duplication, tests with coverage, build, scripts; fast tests; changed code; gitleaks) pass on attempt 2; attempt 1 failed one test this branch does not touch (`runLayout.test.tsx` tab title, read before its effect runs; passes 3 of 3 locally). Locally: `npm audit --omit=dev` exit 0; the browser file check passed 2 of 3 runs (the first failed in `checkRoutes`).
+-- Not verified: Safari and Firefox symbol output (their Playwright builds are not installed); printed purpose reports in a real print dialog; a real non-USD run; the merge with `main` at `932e252c` (only this file conflicted).
+-
+-## 2026-11-26 — Offline replay: open items from the entry below resolved (branch `claude/replay-open-items`)
+-
+-- Scope: branch cut from `main` at `5e4f9aee` (PR 97 merged). Same real TDG Deep replay `20261125-162721-01` (USD 0, no provider call), viewed from the same copy of its root. No paid run; the build ran no provider.
+-- Earnings label: the cash flow history says "EBITDA", not "Adj EBITDA" (`cashflow.py` labels and notes); the web readers accept both forms, so libraries published before this still read. `NET_LEVERAGE` is defined once.
+-- Forward credit model downside (the handoff item, ruled by the coordinator: the tables and the machine block must describe one case): the launcher now recomputes the downside from the machine block and refuses a handoff whose stated downside net leverage differs from it, with a repair request naming the two ways to agree (a pre-shock downside interest rate, or no shock and full downside drivers); the instruction says the same. Tested on the real handoff: it is refused as written (7.39x stated, 6.81x / 6.29x / 5.82x computed) and both repairs pass. The check fails open, logged, where either side cannot be read.
+-- Reader: the Forward credit model lead draws the upside case; Validation no longer reports an unread contradictions list where the module wrote a map, fills "Affects" and states its clearance note; Forecast states the module's case rationale, a stated zero funding gap as stated, and "no quarter column that can be read"; Ratings keeps the note under its register and states its notice once; Market-implied risk says "Not drawn." with the module's reason; a cell holding both a reference and a limitation keeps the limitation; "Stated, not drawn" replaces "No figure" for the stated FCF / debt fractions.
+-- Evidence and trace: "Escalation consequence" columns are shown (seen on the real page: Downside, handoff line 214); "Downstream module affected" only where every cell is within this analysis; a Basis line after a list covers the items before it; the Forecast gap horizon is read from the Years column; Evidence links name the table. Chips (Python): a row's own source id, web keys, an n–n page range as one page, upstream chips in reader words, and list-form `## Sources` read into the inventory (this run: issuer-page chips 0 before, 1,524 computed after); a heading and its table-id tag count as one register.
+-- Signal accent (left unchecked on PR 97): the hosted Signal pages use the theme's tokens and are already blue; no change.
+-- Whole-branch adversarial review (independent, on the diff): 0 High, 2 Medium, both fixed with the reviewer's probes run: the downside repair request could not converge (its remedies are now ones that pass both checks, tested), and the chips fix had no effect on the real run because its inventory was empty (list-form sources are now read). Three Lows taken. The fixes had no second review.
+-- Final state: rendered check 75 of 75 at 1440, 1280 and 1024 on the final build; tsc, build, eslint, prettier, knip, duplication exit 0; web tests 8,963 of 8,965 in a loaded run, the two that failed (`ReportLibrary.design` filter, `case-choice` S5-010) pass alone (26 of 26); CI's Python set 2,267 pass and 1 fails (`test_actual_adapter_classification…`, the macOS temp-root limit, as before); launcher tests 1,094 pass, 1 skipped; quality gate 0 findings.
+-- Open: five modules' bottom-line paragraphs carry no Basis of their own (handoff content; not invented here); 191 chips cite a page without a source key and the peer module's web key is not in the inventory (55 chips, labelled); `ForecastRecord.tsx` still keys only "Adj EBITDA"; the model's block is named "Downside shock" where the reader says "Downside case"; the committee challenge ledger's presentation; four review Lows.
+-- Not verified: the replay copy's published library was not regenerated, so the chip fixes, the "EBITDA" label and the reworded quarter-column message are proved by tests on the real handoffs, not seen on the replay pages; that a module follows the new downside instruction (needs a paid run); no confidence-review or rewrite-tournament of the diff; trace drawers beyond the cases above; widths below 1024; any run but this replay.
+-
+ ## 2026-12-01 — Redo report header and pinned Changes
+ 
+ - Main base `6e3d952d71914d8c3102d63231730f9fdf847eb1`. Tested local code revisions are switcher
+diff --git a/react_frontend/coverage.py b/react_frontend/coverage.py
+index 6de1f491..9922eccf 100644
+--- a/react_frontend/coverage.py
++++ b/react_frontend/coverage.py
+@@ -616,7 +616,7 @@ def _market(
+             start,
+             unread,
+         )
+-    except (sqlite3.Error, OSError, StoreError) as error:
++    except (sqlite3.Error, OSError, StoreError, market_desk.MarketStoreCorrupt) as error:
+         streak.failed(error, "Coverage: the market store could not be read")
+         return None, MARKET_UNAVAILABLE
+     streak.succeeded("Coverage: the market store is readable again")
+diff --git a/react_frontend/market.py b/react_frontend/market.py
+index 166d5ac5..c5029fc1 100644
+--- a/react_frontend/market.py
++++ b/react_frontend/market.py
+@@ -21,6 +21,7 @@ from deploy_workflow.accounts import store as account_store
+ from deploy_workflow.market_file import (
+     MarketFileError,
+     MarketIssuer,
++    REQUIRED_COLUMNS,
+     MarketRow,
+     match_market_rows,
+     read_market_file,
+@@ -116,17 +117,38 @@ def parse_options(value: object) -> Options:
+     return Options(path, interval, enabled, {key: _band(key, bands[key]) for key in DEFAULT_BANDS})
+ 
+ 
++class MarketStoreCorrupt(Exception):
++    """A stored market row (options or retained read) is malformed. Any malformed part makes the
++    whole read an outage, never a partial one; the parse error is chained as the cause."""
++
++
+ def _read_options(db: sqlite3.Connection) -> Options:
+     found = db.execute("SELECT value FROM options WHERE id = 1").fetchone()
+     if found is None:
+         return Options()
+-    raw = json.loads(found["value"])
+-    return Options(
+-        raw["path"],
+-        raw["interval_minutes"],
+-        raw["enabled"],
+-        {key: tuple(value) for key, value in raw["bands"].items()},
+-    )
++    try:
++        return parse_options(json.loads(found["value"]))
++    except (ValueError, TypeError, MarketFileError) as error:  # MarketFileError is a ValueError
++        raise MarketStoreCorrupt("The stored market options are malformed.") from error
++
++
++def _stored_rows(rows_json: str) -> tuple[MarketRow, ...]:
++    entries = json.loads(rows_json)
++    if not isinstance(entries, list):
++        raise TypeError("the stored rows are not a list")
++    rows: list[MarketRow] = []
++    for position, entry in enumerate(entries):
++        if not isinstance(entry, dict) or type(entry.get("line")) is not int:
++            raise ValueError(f"stored row {position} has no integer line")
++        values = entry.get("values")
++        if (
++            not isinstance(values, dict)
++            or not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items())
++            or not REQUIRED_COLUMNS <= values.keys()
++        ):
++            raise ValueError(f"stored row {position} has no complete string values")
++        rows.append(MarketRow(entry["line"], MappingProxyType(values)))
++    return tuple(rows)
+ 
+ 
+ def _retained(
+@@ -135,14 +157,15 @@ def _retained(
+     found = db.execute("SELECT path, read_at, rows_json FROM retained WHERE id = 1").fetchone()
+     if found is None:
+         return Snapshot(None, False)
+-    expired = now >= datetime.fromisoformat(found["read_at"]) + timedelta(
+-        minutes=options.interval_minutes
+-    )
++    try:
++        read_at = datetime.fromisoformat(found["read_at"])
++        if read_at.tzinfo is None:
++            raise ValueError("the stored read time has no time zone")
++        rows = _stored_rows(found["rows_json"])
++    except (ValueError, TypeError) as error:
++        raise MarketStoreCorrupt("The stored market read is malformed.") from error
++    expired = now >= read_at + timedelta(minutes=options.interval_minutes)
+     stale = expired or found["path"] != options.path or bool(previous and previous["error"])
+-    rows = tuple(
+-        MarketRow(entry["line"], MappingProxyType(entry["values"]))
+-        for entry in json.loads(found["rows_json"])
+-    )
+     return Snapshot(found["read_at"], stale, rows)
+ 
+ 
+diff --git a/react_frontend/screens.py b/react_frontend/screens.py
+index 1fc3a3cb..caf2171c 100644
+--- a/react_frontend/screens.py
++++ b/react_frontend/screens.py
+@@ -37,6 +37,7 @@ from deploy_workflow.signal.store import StoreError
+ 
+ from . import coverage_typed
+ from .failure_streak import FailureStreak
++from .market import MarketStoreCorrupt
+ from .screen_periods import change_label
+ 
+ if TYPE_CHECKING:
+@@ -574,11 +575,21 @@ def _log_skip(
+     if _needs_market(filters) and _no_market(reply):
+         if reply.get("marketError"):
+             level = logging.WARNING
+-            reasons.append("it needs market data; the market store could not be read")
++            # A Signal outage also stops the market read (its identities need Signal): then the
++            # market store is not the cause, so the reason does not blame it.
++            reasons.append(
++                "it needs market data; market data could not be read"
++                if reply.get("newsError")
++                else "it needs market data; the market store could not be read"
++            )
+         else:
+             reasons.append("it needs market data; no market read is available")
+     if (filters["news7d"] or notify["news"]) and news is None:
+-        reasons.append("it needs Signal news; none is available")
++        if reply.get("newsError"):
++            level = logging.WARNING
++            reasons.append("it needs Signal news; the Signal store could not be read")
++        else:
++            reasons.append("it needs Signal news; none is available")
+     reason = "; ".join(reasons)
+     if told is not None:
+         if told.get(screen_id) == reason:
+@@ -704,12 +715,43 @@ class Sources:
+ 
+ 
+ def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+-    """The coverage reply and the News by Library key, as a signed-in page reads them."""
+-    news = signal_news(sources.signal_root, sources.library(), datetime.now(UTC))
++    """The coverage reply and the News by Library key, as a signed-in page reads them. When its
++    own Signal read fails, News is None and, if the reply is not None, `newsError`
++    (`coverage.NEWS_UNAVAILABLE`) is added to a copy of the reply; `_log_skip` relies on this for
++    its WARNING wording. The failure is logged through the desk's `news_failures` streak, or at
++    DEBUG with no desk."""
++    news: dict[str, Any] | None
++    news_unread = False
++    library = sources.library()
++    try:
++        news = signal_news(sources.signal_root, library, datetime.now(UTC))
++    except (sqlite3.Error, OSError, StoreError) as error:
++        news, news_unread = None, True
++        _news_unreadable(sources, error)
+     reply = sources.coverage(sources.scope(), desk=sources.desk, signal_root=sources.signal_root)
++    if news_unread and reply is not None:
++        from . import coverage  # deferred: coverage imports this module
++
++        reply = {**reply, "newsError": coverage.NEWS_UNAVAILABLE}
+     return reply, news
+ 
+ 
++def _news_unreadable(sources: Sources, error: BaseException) -> None:
++    """Log a Signal store that could not be read for the News (a documented fail-open: the pass
++    runs with no News and the screens that need it are skipped, stated). With a desk the failure
++    goes through the desk's `news_failures` streak, the one `coverage` uses, so a store that
++    keeps failing logs one traceback; without one (preview) it is logged at DEBUG."""
++    if sources.desk is None:
++        _LOGGER.debug("The Signal store could not be read for News: %r", error)
++        return
++    from . import coverage  # deferred: coverage imports this module
++
++    coverage._streak(sources.desk, "news_failures").failed(
++        error, "Screens: the Signal store could not be read for News"
++    )
++
++
++SIGNAL_UNREADABLE = "signal store unreadable"  # a stated fingerprint value: not None, not a count
+ MARKET_UNREADABLE = "market store unreadable"  # a stated fingerprint value: not None, not a time
+ 
+ 
+@@ -721,7 +763,7 @@ def _market_read_at(sources: Sources) -> str | None:
+     read the pass makes, once per failure streak."""
+     try:
+         return sources.read_at()
+-    except (sqlite3.Error, OSError, StoreError) as error:
++    except (sqlite3.Error, OSError, StoreError, MarketStoreCorrupt) as error:
+         _LOGGER.debug("The market read time could not be read: %r", error)
+         return MARKET_UNREADABLE
+ 
+@@ -734,12 +776,18 @@ def probe(sources: Sources) -> str:
+     published = [run["id"] for run in scope["catalogue"]["real"]] if scope else None
+     raw = http_base.read_regular(sources.publication)
+     digest = None if raw is None else hashlib.sha256(raw).hexdigest()
+-    stories: int | None = None
++    stories: int | str | None = None
+     links: list[Any] = []
+     if sources.signal_root is not None and (sources.signal_root / "signal" / "signal.db").is_file():
+-        with closing(signal_store.open_db(sources.signal_root)) as db:
+-            stories = db.execute("SELECT MAX(id) FROM stories").fetchone()[0]
+-            links = [dataclasses.astuple(one) for one in issuers.every(db)]
++        try:
++            with closing(signal_store.open_db(sources.signal_root)) as db:
++                stories = db.execute("SELECT MAX(id) FROM stories").fetchone()[0]
++                links = [dataclasses.astuple(one) for one in issuers.every(db)]
++        except (sqlite3.Error, OSError, StoreError) as error:
++            # Documented fail-open: the outage is a fingerprint value, so the pass still runs and
++            # recovery changes it. The pass's own read logs the failure once per streak.
++            _LOGGER.debug("The Signal store could not be read for the fingerprint: %r", error)
++            stories, links = SIGNAL_UNREADABLE, []
+     library = [dataclasses.astuple(one) for one in sources.library()]
+     return fingerprint(
+         digest,
+diff --git a/src/deploy_workflow/market_file.py b/src/deploy_workflow/market_file.py
+index ede1dfbc..adfba950 100644
+--- a/src/deploy_workflow/market_file.py
++++ b/src/deploy_workflow/market_file.py
+@@ -55,6 +55,7 @@ _COLUMNS = {label.casefold(): key for label, key in _HEADER_LABELS.items()}
+ _TITLES = {key: label for label, key in _HEADER_LABELS.items()}
+ _IDENTITY = {"ticker", "cik"}
+ _REQUIRED = set(_COLUMNS.values()) - _IDENTITY
++REQUIRED_COLUMNS: frozenset[str] = frozenset(_REQUIRED)  # a stored row carries every one
+ _READ_FLAGS = os.O_RDONLY | flags("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC", "O_BINARY")
+ 
+ 
+diff --git a/src/deploy_workflow/signal/issuers.py b/src/deploy_workflow/signal/issuers.py
+index 6048cd6c..178c1569 100644
+--- a/src/deploy_workflow/signal/issuers.py
++++ b/src/deploy_workflow/signal/issuers.py
+@@ -170,11 +170,23 @@ def clean(form: Form) -> Form:
+     return Form(name, _aliases(name, form.aliases), _cik(form.cik), _key(form.library_key))
+ 
+ 
++def _stored_aliases(row: sqlite3.Row) -> tuple[str, ...]:
++    """The issuer's stored aliases; StoreError naming the issuer when the column is not a JSON
++    array of strings (a corrupt row), with the cause chained."""
++    try:
++        found = json.loads(row["aliases"])
++        if not isinstance(found, list) or not all(isinstance(one, str) for one in found):
++            raise ValueError("aliases are not a list of text")
++    except (ValueError, TypeError) as error:
++        raise StoreError(f"issuer {row['id']} has unreadable stored aliases ({error})") from error
++    return tuple(found)
++
++
+ def _issuer(row: sqlite3.Row) -> Issuer:
+     return Issuer(
+         int(row["id"]),
+         str(row["name"]),
+-        tuple(json.loads(row["aliases"])),
++        _stored_aliases(row),
+         row["cik"],
+         row["library_key"],
+         row["source_id"],
+diff --git a/tests/test_market_store_corrupt.py b/tests/test_market_store_corrupt.py
+new file mode 100644
+index 00000000..e2eed45f
+--- /dev/null
++++ b/tests/test_market_store_corrupt.py
+@@ -0,0 +1,189 @@
++"""A corrupt market-store row must not stop the screens evaluator (owner items F-K1 to F-K5').
++
++The wiring is real: a `market.Desk` over a real market file whose stored `retained` and `options`
++rows are then damaged with sqlite3 directly, the real `screens.probe` / `inputs`, and the real
++`coverage.coverage`. Any malformed part of a stored read is an outage (no partial read); the
++expected messages and counts are written by hand from the owner items' answer key."""
++
++from __future__ import annotations
++
++import json
++import logging
++import sqlite3
++from contextlib import closing
++from pathlib import Path
++from typing import Any
++
++import pytest
++from test_screens_signal_outage import _skips, _World
++
++from react_frontend import coverage, market, screens
++
++RETAINED = "retained"
++OPTIONS = "options"
++MARKET_STORE_LINE = "the market store could not be read"
++
++
++def _retained_row(world: _World) -> tuple[str, str, str]:
++    with closing(sqlite3.connect(world.desk._store)) as db:
++        path, read_at, rows_json = db.execute(
++            "SELECT path, read_at, rows_json FROM retained"
++        ).fetchone()
++    return str(path), str(read_at), str(rows_json)
++
++
++def _set_retained(world: _World, read_at: str | None = None, rows_json: str | None = None) -> None:
++    path, good_at, good_rows = _retained_row(world)
++    with closing(sqlite3.connect(world.desk._store)) as db, db:
++        db.execute(
++            "INSERT OR REPLACE INTO retained (id, path, read_at, rows_json) VALUES (1, ?, ?, ?)",
++            (path, read_at or good_at, rows_json or good_rows),
++        )
++
++
++def _set_options(world: _World, change: dict[str, Any] | str) -> None:
++    with closing(sqlite3.connect(world.desk._store)) as db, db:
++        (value,) = db.execute("SELECT value FROM options").fetchone()
++        new = change if isinstance(change, str) else json.dumps({**json.loads(value), **change})
++        db.execute("UPDATE options SET value = ? WHERE id = 1", (new,))
++
++
++def _entries(world: _World) -> list[dict[str, Any]]:
++    entries: list[dict[str, Any]] = json.loads(_retained_row(world)[2])
++    return entries
++
++
++def _without(entry: dict[str, Any], key: str) -> dict[str, Any]:
++    return {**entry, "values": {k: v for k, v in entry["values"].items() if k != key}}
++
++
++def _damage(world: _World, shape: str) -> None:
++    rows = _entries(world)
++    damaged: dict[str, Any] = {
++        "bad read_at": lambda: _set_retained(world, read_at="not a time"),
++        "naive read_at": lambda: _set_retained(world, read_at="2026-12-01T12:00:00"),
++        "rows not json": lambda: _set_retained(world, rows_json="{"),
++        "rows object": lambda: _set_retained(world, rows_json="{}"),
++        "rows null": lambda: _set_retained(world, rows_json="null"),
++        "rows string": lambda: _set_retained(world, rows_json='"abc"'),
++        "rows hold a non-dict": lambda: _set_retained(world, rows_json=json.dumps([*rows, 5])),
++        "entry lacks values": lambda: _set_retained(
++            world, rows_json=json.dumps([rows[0], {"line": 7}, *rows[1:]])
++        ),
++        "entry lacks line": lambda: _set_retained(
++            world, rows_json=json.dumps([{"values": rows[0]["values"]}, *rows[1:]])
++        ),
++        "entry lacks issuer": lambda: _set_retained(
++            world, rows_json=json.dumps([_without(rows[0], "issuer"), *rows[1:]])
++        ),
++        "entry lacks instrument": lambda: _set_retained(
++            world, rows_json=json.dumps([_without(rows[0], "instrument"), *rows[1:]])
++        ),
++        "entry value not a string": lambda: _set_retained(
++            world,
++            rows_json=json.dumps([{**rows[0], "values": {**rows[0]["values"], "price": 5}}]),
++        ),
++        "options not json": lambda: _set_options(world, "{"),
++        "options bands a list": lambda: _set_options(world, {"bands": [1, 2]}),
++        "options interval a string": lambda: _set_options(world, {"interval_minutes": "60"}),
++    }
++    damaged[shape]()
++
++
++SHAPES = [
++    "bad read_at",
++    "naive read_at",
++    "rows not json",
++    "rows object",
++    "rows null",
++    "rows string",
++    "rows hold a non-dict",
++    "entry lacks values",
++    "entry lacks line",
++    "entry lacks issuer",
++    "entry lacks instrument",
++    "entry value not a string",
++    "options not json",
++    "options bands a list",
++    "options interval a string",
++]
++
++
++def _healthy(world: _World, caplog: pytest.LogCaptureFixture) -> dict[str, Any]:
++    world.evaluator.tick()  # baselines for P, N and M
++    rows = world.baseline_rows()
++    assert len(rows) == 3
++    caplog.set_level(logging.DEBUG)
++    caplog.clear()
++    return rows
++
++
++@pytest.mark.parametrize("shape", SHAPES)
++def test_a_corrupt_stored_market_read_is_an_outage_not_a_halt(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, shape: str
++) -> None:
++    """F-K1 to F-K3 and the M2 shapes. The probe returns a string, P is evaluated, M is skipped
++    with a stated reason and its baseline row is byte-identical, the Coverage reply says the
++    market is unavailable, and three ticks log at most one traceback and nothing after the first."""
++    world = _World(tmp_path, monkeypatch)
++    before = _healthy(world, caplog)
++    _damage(world, shape)
++    assert isinstance(screens.probe(world.sources), str)
++    reply = coverage.coverage(world.publication, desk=world.desk, signal_root=world.root)
++    assert reply["market"] is None and reply["marketError"] == "market data unavailable"
++    world.add_viasat()  # P is the screen that shows the pass ran: a member joins in the outage
++    assert world.evaluator.tick() == 1
++    assert world.messages() == ["VIASAT INC entered P"]
++    after = world.baseline_rows()
++    assert after[world.ids["M"]] == before[world.ids["M"]]
++    assert after[world.ids["P"]] != before[world.ids["P"]]
++    skip = _skips(caplog, world.ids["M"])
++    assert len(skip) == 1 and skip[0].levelno == logging.WARNING
++    assert MARKET_STORE_LINE in skip[0].getMessage()
++    assert not _skips(caplog, world.ids["P"])
++    assert not [r for r in caplog.records if r.name == "react_frontend.screens" and r.levelno > 30]
++    first = len(caplog.records)
++    assert world.evaluator.tick() == 0 and world.evaluator.tick() == 0  # ticks 2 and 3
++    assert not [r for r in caplog.records[first:] if r.levelno >= logging.INFO]
++    traced = [r for r in caplog.records if MARKET_STORE_LINE in r.getMessage() and r.exc_info]
++    assert len(traced) <= 1  # one traceback per desk streak, not one per tick or per read
++
++
++@pytest.mark.parametrize("read", ["snapshot", "bands"])
++def test_the_desk_names_a_corrupt_store_with_its_cause(tmp_path: Path, read: str) -> None:
++    """The desk's reads raise one named error, never a bare ValueError/KeyError, cause chained."""
++    from test_coverage_service import _desk
++
++    desk = _desk(tmp_path, read=True)
++    with closing(sqlite3.connect(desk._store)) as db, db:
++        db.execute("UPDATE options SET value = '{'")
++        db.execute("UPDATE retained SET rows_json = '{'")
++    with pytest.raises(market.MarketStoreCorrupt) as raised:
++        getattr(desk, read)()
++    assert raised.value.__cause__ is not None
++    assert not isinstance(raised.value, (OSError, sqlite3.Error, ValueError))
++
++
++def test_a_market_crossing_during_the_outage_is_told_once_on_recovery(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
++) -> None:
++    """F-K5': the outage ticks raise nothing and P is evaluated during them (H4); once a valid
++    retained row is back, the crossing that M's members made meanwhile is told exactly once."""
++    world = _World(tmp_path, monkeypatch)
++    _, good_at, real = _retained_row(world)  # the file's own ratings are B: nobody is in M (BB) yet
++    upgraded = json.dumps(
++        [
++            {**entry, "values": {**entry["values"], "moodys": "Ba2", "sp": "BB", "fitch": ""}}
++            for entry in json.loads(real)
++        ]
++    )
++    before = _healthy(world, caplog)
++    _set_retained(world, read_at="not a time")
++    world.add_viasat()
++    assert world.evaluator.tick() == 1 and world.messages() == ["VIASAT INC entered P"]
++    assert world.baseline_rows()[world.ids["M"]] == before[world.ids["M"]]
++    _set_retained(world, read_at=good_at, rows_json=upgraded)  # valid again: members rate BB
++    told_now = world.evaluator.tick()
++    told = [m for m in world.messages() if m.endswith("entered M")]
++    assert told_now == len(told) >= 1 and len(set(told)) == len(told)
++    assert world.evaluator.tick() == 0 and len(world.messages()) == 1 + len(told)  # not twice
+diff --git a/tests/test_screens_signal_outage.py b/tests/test_screens_signal_outage.py
+new file mode 100644
+index 00000000..86ea432f
+--- /dev/null
++++ b/tests/test_screens_signal_outage.py
+@@ -0,0 +1,318 @@
++"""A Signal-store outage must not halt the screens evaluator (owner items E-K1 to E-K5).
++
++The wiring is real: `screens.probe`, `screens.inputs`, `coverage.coverage`, a `market.Desk` over a
++real market file and unpatched Signal reads over a real `signal.db`. The outage is a store that is
++really unreadable (64 bytes of "x", or one issuer whose stored aliases are not JSON). The expected
++messages and log lines are written by hand from the owner items' answer key."""
++
++from __future__ import annotations
++
++import dataclasses
++import logging
++import sqlite3
++from contextlib import closing
++from datetime import timedelta
++from pathlib import Path
++from typing import Any
++
++import pytest
++from test_coverage_service import _desk, _publication
++from test_r17b_news_join import _signal, _story
++from test_screens_membership import LEV, NOW, _Hour, _market_screen, _news_screen, _screen
++
++from deploy_workflow.accounts.screens import Store
++from deploy_workflow.signal import issuers, store
++from react_frontend import coverage, market, screens
++
++CORRUPT = b"x" * 64
++NEWS_LINE = "the Signal store could not be read"
++MARKET_LINE = "it needs market data; market data could not be read"
++VIASAT_JOINS = "VIASAT INC entered P"
++
++
++class _World:
++    """The evaluator over real inputs. `publication` holds the Northbridge run only until
++    `add_viasat`; Signal holds one issuer linked to Northbridge by name."""
++
++    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++        monkeypatch.setattr(screens, "datetime", _Hour)  # the hour cannot change the print
++        self.root = tmp_path / "signal-root"
++        self.root.mkdir()
++        self.publication = _publication()
++        self._viasat = (
++            self.publication["catalogue"]["real"].pop(),
++            self.publication["workspace"]["runs"].pop("vs1"),
++        )
++        self.desk = _desk(tmp_path / "desk", read=True)
++        self.issuer = _signal(self.root, "Northbridge Synthetic Group")
++        self.db_path = self.root / "signal" / "signal.db"
++        accounts = tmp_path / "accounts"
++        accounts.mkdir()
++        self.store = Store(accounts)
++        self.sources = screens.Sources(
++            scope=lambda: self.publication,
++            library=lambda: screens.library_issuers(
++                market.issuer_identities(self.publication, None)
++            ),
++            coverage=coverage.coverage,
++            desk=self.desk,
++            read_at=lambda: self.desk.snapshot().read_at,
++            signal_root=self.root,
++            publication=tmp_path / "data.js",
++        )
++        self.evaluator = screens.Evaluator(
++            self.store,
++            lambda: screens.probe(self.sources),
++            lambda: screens.inputs(self.sources),
++            lambda: NOW,
++        )
++        self.ids = {
++            "P": self.add("P", _plain_screen()),
++            "N": self.add("N", _news_screen()),
++            "M": self.add("M", _market_screen()),
++        }
++
++    def add(self, name: str, screen: dict[str, Any]) -> str:
++        record = {**screen, "name": name, "view": "grid", "columns": ["a"], "sort": None}
++        return str(
++            self.store.create(1, admin=False, record={**record, "shared": False}, now=NOW)["id"]
++        )
++
++    def add_viasat(self) -> None:
++        self.publication["catalogue"]["real"].append(self._viasat[0])
++        self.publication["workspace"]["runs"]["vs1"] = self._viasat[1]
++
++    def story(self, title: str) -> None:
++        """A story linked to the issuer; the first one also makes the source."""
++        at = (NOW - timedelta(minutes=10)).isoformat()
++        with closing(store.open_db(self.root)) as db, db:
++            found = db.execute("SELECT max(id) FROM sources").fetchone()[0]
++            if found is None:
++                _story(self.root, self.issuer, title, NOW - timedelta(minutes=10))
++                return
++            cur = db.execute(
++                "INSERT INTO stories(source_id, title, link, link_key, title_key, published_at,"
++                " fetched_at, summary) VALUES(?, ?, ?, ?, ?, ?, ?, '')",
++                (found, title, f"https://x.example/{title}", title, title, at, at),
++            )
++            db.execute(
++                "INSERT INTO issuer_stories(issuer_id, story_id) VALUES(?, ?)",
++                (self.issuer, int(cur.lastrowid or 0)),
++            )
++
++    def corrupt_file(self) -> bytes:
++        good = self.db_path.read_bytes()
++        self.db_path.write_bytes(CORRUPT)
++        return good
++
++    def corrupt_aliases(self) -> bytes:
++        good = self.db_path.read_bytes()
++        with closing(store.open_db(self.root)) as db, db:
++            db.execute("UPDATE issuers SET aliases = '{' WHERE id = ?", (self.issuer,))
++        return good
++
++    def baseline_rows(self) -> dict[str, Any]:
++        with sqlite3.connect(self.store._path) as db:
++            return {r[0]: tuple(r) for r in db.execute("SELECT * FROM baselines")}
++
++    def messages(self) -> list[str]:
++        return sorted(n["message"] for n in self.store.notifications(1))
++
++
++def _plain_screen() -> dict[str, Any]:
++    """P: no market, no news; a membership and a level notification on a fact measure."""
++    screen = _screen()
++    screen["notify"] = {
++        "membership": True,
++        "levels": [{"field": LEV, "op": "below", "level": "4.0"}],
++        "news": False,
++    }
++    return screen
++
++
++def _skips(caplog: pytest.LogCaptureFixture, screen_id: str) -> list[logging.LogRecord]:
++    return [
++        r
++        for r in caplog.records
++        if screen_id in r.getMessage() and "was not evaluated" in r.getMessage()
++    ]
++
++
++def _healthy(world: _World, caplog: pytest.LogCaptureFixture) -> dict[str, Any]:
++    world.story("first")
++    world.evaluator.tick()  # baselines for P, N and M: N holds story 1 for Northbridge
++    rows = world.baseline_rows()
++    assert len(rows) == 3
++    caplog.set_level(logging.DEBUG)
++    caplog.clear()
++    return rows
++
++
++def _unreadable(world: _World, how: str) -> None:
++    {"bytes": world.corrupt_file, "aliases": world.corrupt_aliases}[how]()
++
++
++@pytest.mark.parametrize("how", ["bytes", "aliases"])
++def test_a_signal_outage_still_evaluates_the_screens_that_need_no_signal(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, how: str
++) -> None:
++    """E-K1 (a corrupt `signal.db`) and E-K4 (one issuer's aliases are not JSON), and E-K3 (the
++    market skip's reason is true when Signal is down too)."""
++    world = _World(tmp_path, monkeypatch)
++    before = _healthy(world, caplog)
++    _unreadable(world, how)
++    world.add_viasat()  # P is the screen that shows the pass ran: a member joins during the outage
++    assert world.evaluator.tick() == 1  # nothing raises; only P's notification
++    assert world.messages() == [VIASAT_JOINS]
++    after = world.baseline_rows()
++    assert after[world.ids["N"]] == before[world.ids["N"]]  # byte-identical rows
++    assert after[world.ids["M"]] == before[world.ids["M"]]
++    assert after[world.ids["P"]] != before[world.ids["P"]]
++    news_skip, market_skip = _skips(caplog, world.ids["N"]), _skips(caplog, world.ids["M"])
++    assert len(news_skip) == len(market_skip) == 1 and not _skips(caplog, world.ids["P"])
++    assert news_skip[0].levelno == market_skip[0].levelno == logging.WARNING
++    assert NEWS_LINE in news_skip[0].getMessage()
++    assert MARKET_LINE in market_skip[0].getMessage()
++    assert not [r for r in caplog.records if r.name == "react_frontend.screens" and r.levelno > 30]
++    first = len(caplog.records)
++    assert world.evaluator.tick() == 0 and world.evaluator.tick() == 0  # ticks 2 and 3
++    assert not [r for r in caplog.records[first:] if r.levelno >= logging.INFO]
++    assert len(_skips(caplog, world.ids["N"])) == len(_skips(caplog, world.ids["M"])) == 1
++    for text in ("market store could not be read", "Signal store could not be read for News"):
++        traced = [r for r in caplog.records if text in r.getMessage() and r.exc_info]
++        assert len(traced) <= 1  # one traceback per desk streak, not one per tick
++
++
++def test_the_fingerprint_states_the_outage_and_recovery_changes_it(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
++) -> None:
++    world = _World(tmp_path, monkeypatch)
++    _healthy(world, caplog)
++    well = screens.probe(world.sources)
++    good = world.corrupt_file()
++    down = screens.probe(world.sources)
++    assert isinstance(down, str) and down != well
++    world.db_path.write_bytes(good)
++    assert screens.probe(world.sources) == well
++
++
++def test_a_story_published_during_the_outage_is_told_once_on_recovery(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
++) -> None:
++    """E-K2: the outage ticks raise nothing and P is evaluated during them (H4); on recovery N
++    tells the story of the outage once and not story 1, which its baseline holds."""
++    world = _World(tmp_path, monkeypatch)
++    before = _healthy(world, caplog)
++    world.story("second")
++    saved = world.db_path.read_bytes()  # the store with story 2 in it
++    world.db_path.write_bytes(CORRUPT)
++    world.add_viasat()
++    assert world.evaluator.tick() == 1 and world.messages() == [VIASAT_JOINS]
++    assert world.evaluator.tick() == 0
++    assert world.baseline_rows()[world.ids["N"]] == before[world.ids["N"]]
++    world.db_path.write_bytes(saved)
++    assert world.evaluator.tick() == 1
++    told = [m for m in world.messages() if "new Signal story" in m]
++    assert told == ["Northbridge Synthetic Group has a new Signal story: second"]
++    assert world.messages().count(VIASAT_JOINS) == 1
++    assert world.evaluator.tick() == 0 and len(world.messages()) == 2  # nothing told twice
++
++
++def test_a_news_screen_created_during_the_outage_logs_its_skip_once(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
++) -> None:
++    """E-K5: no baseline, so every tick builds the inputs; ticks 2 and 3 log nothing at INFO or
++    above, and recovery baselines the screen without inventing a notification."""
++    world = _World(tmp_path, monkeypatch)
++    _healthy(world, caplog)
++    good = world.corrupt_file()
++    world.evaluator.tick()
++    n2 = world.add("N2", _news_screen())
++    caplog.clear()
++    world.evaluator.tick()  # the first pass over N2: its skip is logged here
++    (skip,) = _skips(caplog, n2)
++    assert skip.levelno == logging.WARNING and NEWS_LINE in skip.getMessage()
++    caplog.clear()
++    world.evaluator.tick()
++    world.evaluator.tick()
++    assert not [r for r in caplog.records if r.levelno >= logging.INFO]
++    assert world.messages() == []
++    world.db_path.write_bytes(good)
++    world.evaluator.tick()
++    assert n2 in world.baseline_rows()  # baselined on recovery
++    assert world.messages() == []  # with no notification invented
++
++
++def test_the_skip_wording_follows_which_errors_the_reply_carries(
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    """OI-18: only a reply with both errors changes the market reason; the T-D wording stays."""
++    caplog.set_level(logging.DEBUG)
++    both = {"market": None, "marketError": "market data unavailable", "newsError": "x"}
++    only_market = {"market": None, "marketError": "market data unavailable"}
++    only_news = {"market": None, "newsError": "news unavailable"}
++    cases = [
++        ("a", _market_screen(), both, None, MARKET_LINE),
++        ("b", _market_screen(), only_market, {}, "it needs market data; the market store could"),
++        ("c", _news_screen(), only_news, None, "it needs Signal news; " + NEWS_LINE),
++        ("d", _news_screen(), {"market": None}, None, "it needs Signal news; none is available"),
++    ]
++    for screen_id, screen, reply, found, _ in cases:
++        screens._log_skip(screen_id, screen, reply, found)
++    for screen_id, _, _, _, want in cases:
++        (record,) = [r for r in caplog.records if r.getMessage().startswith(f"Screen {screen_id} ")]
++        assert want in record.getMessage()
++    levels = {r.getMessage()[7]: r.levelno for r in caplog.records}
++    assert levels == {"a": 30, "b": 30, "c": 30, "d": 20}
++
++
++@pytest.mark.parametrize("aliases", ["{", '"abc"', "[1]", "null"])
++def test_a_stored_alias_list_that_is_not_a_json_array_of_strings_is_a_store_error(
++    tmp_path: Path, aliases: str
++) -> None:
++    with closing(store.open_db(tmp_path)) as db, db:
++        one = issuers.add_issuer(db, issuers.Form("Acme Holdings Inc"), "Mara L")
++        db.execute("UPDATE issuers SET aliases = ? WHERE id = ?", (aliases, one))
++        for read in (lambda: issuers.get(db, one), lambda: issuers.every(db)):
++            with pytest.raises(store.StoreError) as raised:
++                read()
++            assert f"issuer {one}" in str(raised.value)
++            assert raised.value.__cause__ is not None
++
++
++def test_a_library_read_failure_is_not_taken_for_a_signal_outage(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """L1: `library()` is read outside the Signal guard, so its OSError reaches the caller."""
++    world = _World(tmp_path, monkeypatch)
++
++    def broken() -> list[issuers.LibraryIssuer]:
++        raise OSError("library unreadable")
++
++    sources = dataclasses.replace(world.sources, library=broken)
++    with pytest.raises(OSError, match="library unreadable"):
++        screens.inputs(sources)
++
++
++def test_a_signal_outage_adds_news_error_to_a_reply_that_lacks_it(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    """L2: whatever the coverage reply carries, an unreadable Signal store makes the reply state
++    `newsError`, and the reply the coverage reader returned is not changed."""
++    world = _World(tmp_path, monkeypatch)
++    given: list[dict[str, Any]] = []
++
++    def without_news_error(scope: Any, /, **kwargs: Any) -> dict[str, Any] | None:
++        reply = coverage.coverage(scope, **kwargs)
++        assert reply is not None
++        reply = {k: v for k, v in reply.items() if k != "newsError"}
++        given.append(reply)
++        return reply
++
++    sources = dataclasses.replace(world.sources, coverage=without_news_error)
++    world.corrupt_file()
++    reply, news = screens.inputs(sources)
++    assert news is None and reply is not None
++    assert reply["newsError"] == coverage.NEWS_UNAVAILABLE
++    assert "newsError" not in given[0]
++    assert reply is not given[0]

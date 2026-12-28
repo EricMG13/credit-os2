@@ -1,0 +1,543 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index ea265006d..e21b5f647 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -74,7 +74,7 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
+   the shape of its handoff; Coverage may also read the desk's RV book workbook as saved, map its
+   sector tabs to BICS by an admin-edited table, and record OpenFIGI flags without changing any
+   identifier, group periods by the calendar quarter they end in, and draw a composite rating
+-  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its tests, labelled as not the tested ratio. A fourth exception (`docs/rulings/2026-11-11-reader-and-issuer-report.md`, D203 and D230): CP-2G's forecast inputs section is searched on Evidence and drawn raw there when the address targets it, its lines can open in the trace drawer, and the Forecast views draw the recorded assumptions parsed from it. A fifth (the same file, D216): in handoff tables as the issuer library draws them outside Evidence and the trace drawer, a Bloomberg code closing a name is left off, and names that share a base are numbered after the name. A sixth exception (`docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md`): on Coverage only, delivery may read all physical `Financial foundation` statement and calculation rows (`T4.4`, `T4.5`, `T4.6`, `T4.9`), qualified multi-row collections, non-withheld published forecasts, `recommendation.py` proposals labelled `proposed`, written `Portfolio decision` / `Validation & review` posture and clearance, published `Run changes` summaries, `reference_portfolios.Store` holdings and 4-state mandate limits, Bloomberg `Industry`/`Sector` classifications, the standardized 2-tab (`Universe` + `Index Statistics`) and legacy peer-layout RV Book sheets, and Admin-controlled daily deduplicated RV Book snapshot history in `_engine/market.sqlite`, and may compute the explicitly enumerated deterministic statement ratios, indexed/`% change` overlays, weighted and scorecard subfactor averages (`n >= 3`), dated 24M liquidity coverage, `Bid–Ask` spreads, `D-13`-matched peer-issuer spread/yield differentials, and stored-history market deltas and rating transitions — each visibly labelled `computed` with paginated exact operands in the trace drawer. A seventh exception: the Credit Snapshot Model sheet's ruled arithmetic (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`, CS-R6).
++  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its tests, labelled as not the tested ratio. A fourth exception (`docs/rulings/2026-11-11-reader-and-issuer-report.md`, D203 and D230): CP-2G's forecast inputs section is searched on Evidence and drawn raw there when the address targets it, its lines can open in the trace drawer, and the Forecast views draw the recorded assumptions parsed from it. A fifth (the same file, D216): in handoff tables as the issuer library draws them outside Evidence and the trace drawer, a Bloomberg code closing a name is left off, and names that share a base are numbered after the name. A sixth exception (`docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md`): on Coverage only, delivery may read all physical `Financial foundation` statement and calculation rows (`T4.4`, `T4.5`, `T4.6`, `T4.9`), qualified multi-row collections, non-withheld published forecasts, `recommendation.py` proposals labelled `proposed`, written `Portfolio decision` / `Validation & review` posture and clearance, published `Run changes` summaries, `reference_portfolios.Store` holdings and 4-state mandate limits, Bloomberg `Industry`/`Sector` classifications, the standardized 2-tab (`Universe` + `Index Statistics`) and legacy peer-layout RV Book sheets, and Admin-controlled daily deduplicated RV Book snapshot history in `_engine/market.sqlite`, and may compute the explicitly enumerated deterministic statement ratios, indexed/`% change` overlays, weighted and scorecard subfactor averages (`n >= 3`), dated 24M liquidity coverage, `Bid–Ask` spreads, `D-13`-matched peer-issuer spread/yield differentials, and stored-history market deltas and rating transitions — each visibly labelled `computed` with paginated exact operands in the trace drawer. A seventh exception: the Credit Snapshot Model sheet's ruled arithmetic (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`, CS-R6). An eighth exception (`docs/rulings/2026-12-05-cpnews-issuer-news-module.md`): strictly inside the issuer library's Trace drawer and Evidence page for `CP-NEWS` citations, delivery may resolve an opaque `news_pack:<id>` reference against the run's immutable `<run>/inputs/news_pack_sealed.json` to render its sanitized `https://` approved-portal `display_only_url` (badged `Vendor login`, `fetch_eligible = 0`) as a clickable external link so analysts open articles under their own vendor seat; raw URLs remain excluded from News, Overview, Calendar, Purpose Reports, all LLM prompts, and every model-readable `run_comparison()` source.
+ - Completion requires the issuer library's Overview, Changes, Modules, Forecast and Evidence
+   pages for the run populated from its actual module handoffs and checked against
+   them, not just successful handoff generation. Once the Deliverables page is built,
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index c8265c033..911649768 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -13,6 +13,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
+ - **Ledger:** `agent=mx-feature fix-rounds=2 gates-first-pass=n`.
+ - **Not verified:** CI on the integrated candidate; runtime use of the registry after stacked #481 lands; full test suite; browser behavior (no consumer/UI in this PR); `confidence-review`, `rewrite-tournament` and `/sweep` were not run in the earlier review.
+ 
++## 2026-12-07 — S1.0a: Credit Intelligence ruling installation and #510 handoff
++
++- **Historical completion:** commit `99c485f2730a6e4c41212e0b72b998f9c00744a6` on `feat/ci-s1-0a-rulings` installed the approved Credit Intelligence rulings/draft and added the seventh delivery exception (one modified `AGENTS.md` line). Primary `.superpowers/dev.sqlite`, run `credit-intelligence-2026-12-05-f9668188`, event `decision:s1-0a-done` linked to `s1-0a-review`: `mx-scaffold` build, `mx-feature` review, zero fix rounds, gates first-pass, 493 changed lines and 82 post-commit tests passed; both attempts settled at zero.
++- **Current policy:** `AGENTS.md` keeps Credit Snapshot as the seventh delivery exception and adds CP-NEWS as the eighth.
++- **Historical integration only:** 16 hosted checks passed on older merge `2efd8fcf` (parents `f427fb37` and `1916729f`). Those checks are not attributed to this current-main integration.
++- **Current integrated candidate:** PR head `1916729f527d258f39d83ae5224a485f7233f918` merged with live main `c00d75676639a373d7c1eae81ba9cfa701fc3498` as `df2fccaa4200b97ada7b7fcd386e4ad95bc5ba02`, tree `a36117237b1c12e9f8a1d03f936e0141a0168a05`. `tests/test_repo_rules.py`: 33 passed.
++- **Not verified:** hosted CI on this integration; full/slow tests, browser proof, and provider execution.
++
+ ## 2026-12-06 — PR #475 Lows fixed: unclosed-comment faults, gap words, launcher readers, linear regexes (PR #492)
+ 
+ - **Scope:** all three round-2 Lows of #475 and the four still-live pre-merge Lows (H5 vs launcher readers, gap words, two quadratic parser paths, parity BOM and split), test-first; base main `98841085`, merged with main `7a04db8b` (no overlap), candidate `d8783254`. Owner decisions left open: governance (`fallow` pin 3.8.1 in the audit bundle and ruling vs 3.51.0 in CI; no D-02/D-03 record behind `docs/TODO.md` #17) and H4a scope (`prior_metric` ±7-day fallback applies to every ISO-dated period).
+diff --git a/docs/rulings/2026-12-05-cpnews-issuer-news-module.md b/docs/rulings/2026-12-05-cpnews-issuer-news-module.md
+new file mode 100644
+index 000000000..98f9f4b07
+--- /dev/null
++++ b/docs/rulings/2026-12-05-cpnews-issuer-news-module.md
+@@ -0,0 +1,233 @@
++# Ruling: Sealed Pre-Submit News Pack, `CP-NEWS` Issuer News module, and Report `News` tab
++
++by: user
++date: 2026-12-05
++
++This is a decision record. It carries no `lifts:` or `configs:` line, does not lift the paid-run
++pause, and changes no pathway or custom spend cap rule.
++
++## 1. Free Sealed Pre-Submit News Pack (parallel to `2026-11-30-public-filings-at-run-start.md`)
++
++1. Before Submit, an Analyst or Admin may preview matched local Signal + approved vendor-email
++   items for the issuer over a chosen lookback window (`3M`, `6M`, `1Y` [default], `2Y`, or `Since
++   prior run`, strictly `<= run as_of`), tick/untick items, and optionally attach private run-local
++   `.eml` or `.json` emails.
++2. Canonical bytes live at the reserved server-owned path `submission/files/_news_pack.json`
++   (binding `signal_store_id` from `signal.db` `meta.store_id` plus per-item `(source_id,
++   source_kind, source_url)` for every Signal-backed item, refused as a user upload filename in
++   `submissions.py`, excluded from "Start from earlier run" ordinary file carry in
++   `submissions.py:listing()` so ordinary issuer files carry cleanly while a fresh pack is generated
++   for the new run, hashed directly into `folder_digest()`, and atomically sealed with
++   `submission/files -> submission/sealed/_news_pack.json` on `seal()`). Any edit — including
++   ticking/unticking a single story, changing lookback, rolling `as_of` back, or changing a
++   run-local email — changes `folder_digest()` and invalidates any approved summary.
++3. `owners/cpos_launch.py:_issuer_files()`, `owners/cpos.py:_dispatch()`, and
++   `run_start/submissions.py:_module_task_inputs()` (both fresh launch AND resume fingerprinting)
++   share one helper that strictly excludes `_news_pack.json` from all non-`CP-NEWS` modules
++   (`CP-0`, `CP-DR`, etc.). On launch and resume, CP-OS preserves `<run>/inputs/news_pack_sealed.json`
++   immutably (for Delivery's Trace/Evidence resolver and approval-digest verification) and derives
++   `CP-NEWS`-only `<run>/inputs/news_pack_view.json` after verifying live `signal.db`
++   `meta.store_id == sealed_pack.signal_store_id` AND every Signal-backed item's
++   `sources(id, state, kind, url, ai_permitted, shared_excerpt_permitted)`:
++   - **Run-local analyst attachments (`run_local_email`):** independent of `signal.db`; always
++     retained across fresh dispatch and resume regardless of `signal.db` availability or store
++     identity.
++   - **Signal-backed `vendor_email` items (strict fail-closed):** if `signal.db` is absent/unreadable
++     (`vendor_db_unavailable`), `meta.store_id` mismatches (`vendor_store_mismatch` — replacement
++     store with colliding integer `source_id`), the source row is paused/deleted/changed `(kind,
++     url)` (`vendor_source_revoked`), or `ai_permitted == 0` (`vendor_ai_disabled`), the item is
++     **stripped completely** from `news_pack_view.json` (recording reader-safe `omitted_counts` and
++     logging `news_pack_item_revoked`). If `ai_permitted == 1` while `shared_excerpt_permitted == 0`,
++     the item retains headline/metadata ONLY with **`summary = ""`** (zero excerpt prose, recording
++     `redacted_excerpt_counts["vendor_excerpt_disabled"]`).
++   - **Signal-backed non-vendor public items (`regulator`, `news`, `ratings`, `research`, `filing`):**
++     on a matching readable store (`live_meta.store_id == sealed_pack.signal_store_id`), verifies
++     `state == 'approved'`, matching `(kind, url)`, and `(kind == 'filing' or ai_permitted == 1)`,
++     emitting empty `summary = ""` for `filing` metadata and omitting revoked/paused/AI-disabled
++     sources (`signal_source_revoked` / `signal_ai_disabled`). On a **missing/unreadable
++     `signal.db`** (`signal_db_unavailable`) or **replacement store** (`signal_store_mismatch`),
++     fails closed uniformly across ALL Signal-backed items — NEVER borrowing permissions from a
++     replacement store — omitting unverified Signal-backed non-vendor items (`omitted_counts`,
++     logging `news_pack_item_revoked`, and surfacing the reader-safe omission count in
++     `news_pack_view.json`) while keeping run-local analyst attachments and public web/SEC search
++     intact across fresh dispatch and resume. `news_pack_view.json` strips deselected items and ALL
++     `display_only_url` fields.
++   - **Mid-run per-turn (`T_turn`), content-persistence (`T_reply`/`T_draft`/`T_accept`), publication (`T_publish`), transitive, `RetainedHandoff`, historical `CP-8` & `run_comparison()` Signal-authority enforcement:**
++     Whenever ANY module session has one or more admitted Signal-backed items — covering **ALL
++     admitted Signal sources** (`vendor_email` AND non-filing open feeds `news`, `regulator`,
++     `ratings`, `research`, while preserving the `filing` metadata exception where `ai_permitted`
++     stays `0` and `summary == ""`!), whether directly (`CP-NEWS` from `news_pack_view.json`,
++     `CP-DR` from `signal_search`), via `HandoffPlan.retained_handoffs`, transitively through an
++     accepted current-run upstream handoff's persisted `<attempt>.signal_authority.json` sidecar
++     (`CP-2`, `CP-2H`, `CP-3C`, `CP-5`, `CP-6`, `CP-8`), historically through prior-run
++     Markdown/snapshots loaded for `CP-8` (`owners/cpos_history.py`, without mutating historical
++     runs!), OR through `owners/cpos.py:run_comparison()`'s live bundle entry point (which ALSO
++     enforces exact `case_kind` agreement across `request`, `prior`, and `current` in
++     `_check_comparison_pair()`!) — CP-OS injects a Layer-2 read-only verifier checked across five
++     explicit ordering points:
++     - *Site A (loop entry in `_run_module()`, BEFORE writing `<index>.request.json`, BEFORE budget
++       hold or `turn` event):* raises primary **`SignalAuthorityRevoked(RuntimeError)`** (defined in
++       Layer 5 `handoff_contract.py` — NEVER subclassing Layer-2 `ModuleHalted`, which parallel
++       `_report()`/`_failure()` ignore!), sending 0 bytes, taking 0 hold, emitting 0 `turn` or
++       `turn_not_sent` events, and releasing the session (`adapter.release(digest)`).
++     - *Site B (exclusively inside `_dispatch_look()` AFTER the `turn` event and immediately BEFORE
++       `adapter.complete()` — NOT inside `_hold()`'s pre-`turn` `_last_look()`!):* performs an
++       atomic SQLite WAL snapshot (`T_turn`, strictly ordered with `store._write_transaction()`
++       revocation commits). Revocations committed before `T_turn` raise primary
++       **`SignalAuthorityRevoked(RuntimeError)`**, releasing the open budget hold, emitting
++       `turn_not_sent`, sending 0 bytes, and releasing the session.
++     - *Content-persistence & publication ordering (`T_reply`, `T_draft`, `T_accept`, `T_publish`):*
++       If a revocation commits strictly after `T_turn` while that single authorized turn is in
++       flight, `_turn()` settles spend honestly FIRST and then verifies live authority (`T_reply`)
++       **BEFORE** calling `self.log.write_raw(...)` or writing turn/tool-argument content to
++       `<index>.response.json` (recording ONLY non-content audit metadata
++       `{"kind": "revoked_after_dispatch", "reservation_id": call_id, "error_class": "signal_authority_revoked"}`
++       and raising `SignalAuthorityRevoked` with 0 draft or response bytes written!). Live authority
++       is re-checked again at the very top of `write_handoff()` **AHEAD of `_depth_pushback()`**
++       (`T_draft`, preventing `depth_pushback.draft.md` or `<n>.draft.md` writes!), before
++       `owners/cpos.py:_handoff()` writes outer attempt files (`T_accept`), and at the Delivery
++       publication gate (`T_publish`) immediately before publishing `delivery.json` / report HTML
++       into the issuer library. Any revocation between `T_reply` and `T_publish` aborts publication
++       with `SignalAuthorityRevoked`, purges/unlinks ALL unpublished revoked-module content bound to
++       the affected invocation digests and current-run copies across `live/modules/<module>/`,
++       `live/modules/<invocation-digest>/invocation.json`, `live/raw/` (`CallLog` transcripts),
++       outer `requests/<module>/<fp>/`, current-run `inputs/<sha>` (retained & comparison copies),
++       AND `pending-deliveries/<uuid>/` before final rename (preserving original completed bundles,
++       spend settlement, non-content audit events, and any clean sibling module's accepted handoff
++       intact!), and publishes 0 bytes to the issuer library or downstream modules; any revocation
++       strictly after `T_publish` leaves that already-published completed historical run immutable
++       on disk (per `AGENTS.md`) and permanently blocks all future `CP-8`, `run_comparison()`,
++       `RetainedHandoff`, and Resume consumption via monotonic per-source `(ai_epoch, excerpt_epoch)`
++       (even if the source's permission is later re-enabled `1 -> 0 -> 1`).
++     - **Unconditional provenance binding before acceptance, common-origin `RetainedHandoff` & canonical Resume verification:**
++       For EVERY new response, `owners/cpos.py:_handoff()` writes `<attempt>.signal_authority.json`
++       (`schema: "signal_authority/1"`, binding per-item `(ai_epoch, excerpt_epoch)`, empty
++       `"items": []` or non-empty) BEFORE `<attempt>.response.md` and seals its SHA-256 into
++       `<attempt>.review.json` (`"signal_authority_sha256"`) BEFORE acceptance, and seals aggregate
++       `"signal_authority"` into signed `delivery.json`. `HandoffPlan.retained_handoffs`
++       (`RetainedHandoff`) carries the originating `review` (binding BOTH `response_sha256` and
++       `signal_authority_sha256` to one common originating attempt!) alongside `signal_authority`,
++       refusing mismatched pairs or unverifiable retained inputs and copying verified originating
++       sidecar bytes verbatim; any legacy pre-feature exemption requires independently verifiable
++       pre-feature run origin evidence (e.g., signed pre-feature `delivery.json` lacking
++       `signal_authority_schema`, `CP-NEWS`, and any module `signal_authority_sha256` — NEVER a bare
++       detached path+hash pair!). Resume preview (`submissions.py:2382`), `_stage_accepted_handoffs()`,
++       AND `_read_staged_handoff()` / `resume_digest_for_staged()` (`inbox/scheduler.py:322`) share
++       ONE canonical digest tuple (9 elements when `signal_authority_sha256` is present, falling
++       back to the exact legacy 7/8-element cash-bridge rule when absent!), hash-verifying and
++       copying `1.signal_authority.json` inside `requests/<module>/<fp>/` and refusing missing,
++       tampered, or spurious sidecars. Any post-`S1.3a-2` run (or `CP-NEWS` bundle) with a missing,
++       truncated, or tampered sidecar fails closed; genuine pre-feature runs (verifiably completed
++       before `S1.3a-2`, lacking `signal_authority_schema`, `CP-NEWS`, and any module
++       `signal_authority_sha256`) are admitted as legacy empty provenance.
++     In both serial and parallel (`module_width > 1`) runs, CP-OS records `SignalAuthorityRevoked`
++     as the primary run failure with closed-list stop reason `signal_authority_revoked` (`#404`/`R15`),
++     leaving historical run directories and comparison bundles 100% untouched.
++   - **Dispatch-level `signal_search`, prompt & `DepthTracker` isolation:** `CP-NEWS` uses dedicated
++     `CPNEWS_HOST_WEB_SEARCH_RULES` in `_module_system()` (never mentioning `signal_search` or
++     `write_research_plan`), excludes `signal_search` and `write_research_plan`/`DepthTracker` from
++     `_module_tools()` and `_init_module_tools()` (preserving `CP-DR`'s existing prompt and
++     `DepthTracker` unchanged), constructs its `WebLookup(scope, runtime)` with
++     `dataclasses.replace(lookup_runtime, signal_search=None)` (so `lookup.runtime.signal_search is
++     None`), and passes `allow_signal_search=False` to `ModuleTools` with an explicit
++     `(name == "signal_search" and not self.allow_signal_search)` refusal branch in
++     `ModuleTools._dispatch()` (BEFORE `offered` / `unknown tool`) and in
++     `ModuleTools.signal_search()`, returning `ERROR: signal_search is not offered to this module`
++     with zero callback invocations while normal `write_handoff()` passes all applicable checks once
++     registered. Preview and freezing are free (zero model calls). **Private `run_local_email`
++     boundary:** raw `_news_pack.json` and raw private `run_local_email` files never enter shared
++     Signal, Coverage projection, or any non-`CP-NEWS` module's `task.sources`; `CP-NEWS`'s
++     synthesized Markdown handoff (analytical findings + opaque `news_pack:<id>` Basis citations,
++     with zero verbatim raw email body dumps per `SKILL.md`) flows optionally to downstream modules
++     within the run and eligible same-issuer/same-`case_kind` `CP-8` runs identically to handoffs
++     derived from analyst-attached run PDFs.
++
++## 2. `CP-NEWS` (`Issuer news`) module, parallel web budget & Custom pricing
++
++1. `CP-NEWS` joins Layer 1 (running in parallel with `CP-DR`) in every preset pathway that runs
++   `CP-DR`: `lite_credit_assessment`, `credit_snapshot` (Full), `deep_credit_assessment`, all five
++   Purpose pathways, and `credit_screening`, and is explicitly selectable in `custom` (leaving
++   `custom`'s minimal default `("CP-0", "CP-1")` unchanged). `short_snapshot` stays deactivated.
++2. Pathway spend caps stay unchanged (`Lite USD 20`, `Full 30`, `Deep 50`, Purpose `20`, Screening
++   `10`, Custom `<= 50`). Per `2026-11-26-custom-routing.md`, unmeasured `CP-NEWS` takes the ruled
++   fallback estimate **`USD 0.51` medium / `USD 0.67` high (`measured=False`)** in
++   `src/deploy_vii/contracts.py:_MODULE_ESTIMATE_USD` until live measured runs justify an update.
++   Host-search tool eligibility (`model/handoff.py:host_web_search_offered`), launcher disclosures
++   (`cpos_launch.py`), and Run Start disclosure (`submissions.py:1449`) all check
++   `WEB_LOOKUP_MODULES = ("CP-DR", "CP-NEWS")` consistently (keeping legacy OpenAI provider-hosted
++   `web_search` grant separate on `CP-DR`).
++3. Amends `2026-11-29-cpdr-host-web-search-and-pdf.md` (and Dec 4 D169–D213, merged in `#430`):
++   `WEB_LOOKUP_MODULES` becomes `("CP-DR", "CP-NEWS")`. Per-module search limits (`16` for `CP-DR`,
++   `12` for `CP-NEWS`) are durably initialized to zero counts in `<run>/web/search_counts.json` at
++   run start whenever any planned module is in `WEB_LOOKUP_MODULES` (and incremented BEFORE each
++   search dispatch), with `"web_search_accounting": "search_counts/1"` stamped into post-`S2.2` run
++   metadata outside `live/web/` so SEC-only zero-search runs resume cleanly while EITHER a missing
++   `search_counts.json` OR deletion of the entire `live/web/` directory fails closed instead of
++   resetting allowance to 0. `fetch_page()` enforces each calling module's discovery provenance
++   BEFORE returning any shared cached row and `_register_retained()` registers strictly the rows
++   qualified by that module (so `CP-NEWS` cannot inherit a `CP-DR`-only `signal_search` page from
++   shared cache or paging tools, while shared SHA-256 body storage is preserved and independent
++   qualification by both modules records each module's own `index.jsonl` row and `RunWebBudget`
++   charge). `weblookup.Retained` records `pdf_text_sha256` at PDF retention (omitted when `None`
++   for legacy rows, which are verified by reproducing `weblookup.py:960-966`'s exact
++   `extractor -> neutralise -> _bound_pdf_text` pipeline on the SHA-verified `.pdf` bytes). BOTH
++   `_read_web_dir_hashes()` and `_verify_live_web_folder()`
++   (`submissions.py:1920-1960`) are updated to admit validated `search_counts.json` AND
++   digest-verified paired `<sha>.pdf.txt` text sidecars bound strictly to indexed `.pdf` rows while
++   strictly refusing unexpected files, tampered/orphan `.pdf.txt` sidecars, symlinks, missing
++   required post-`S2.2` counters (including whole-directory loss), or malformed counters, and Resume
++   invokes that verification **independently of `_collect_accepted_prefix()`'s early exits** (so
++   interrupted searches prior to handoff acceptance are never lost on resume). Shared atomic
++   `RunWebBudget` enforces run-wide `40` pages / `40 MB` per distinct `(module, fetch_key(url))`
++   across concurrent threads and resume (body files deduplicated on disk by SHA-256), with
++   nonce-suffixed temp files and one shared thread-safe `_SecPacer`.
++   - *Standing grant (`2026-11-29-cpdr-host-web-search-and-pdf.md` L32–L34, verbatim):*
++     "`fetch_page` may fetch public HTTPS URLs discovered in the current run by `web_search`,
++     `sec_*`, or `signal_search`, plus hosts on `web_allowlist.json` and declared `--web-host` IR
++     hosts."
++   - *Proposed amendment by this ruling:* (a) `vendor_email` portal URLs (`stories.display_only_url`,
++     `fetch_eligible = 0`) are never returned as discovered URLs by `signal_search` and are always
++     refused by `fetch_page`; and (b) `CP-NEWS` is excluded from `signal_search`, so `CP-NEWS`'s
++     `fetch_page` origins are public HTTPS URLs discovered by `web_search` or `sec_*`, plus hosts on
++     `web_allowlist.json` and declared `--web-host` IR hosts.
++4. `CP-NEWS` outbound Brave/Tavily search queries are 100% host-constructed from
++   `(declared_issuer_name, approved_public_aliases, closed_credit_pillar_keywords, date_window)` —
++   private run-local `.eml` prose can never enter constructed search queries. For BOTH `CP-DR` and
++   `CP-NEWS`, every model-invoked outbound tool (`web_search`, `sec_company_search`,
++   `sec_efts_search`, `sec_filing_list`, `sec_concept_facts`, `fetch_page`) passes `#430`
++   `check_outgoing_query` (covering run-local `.eml` filenames, stems, figures, private markers, AND
++   figures from any `vendor_email` or `run_local_email` text admitted via `signal_search` or
++   `news_pack_view.json`) PLUS Layer-5 `intel/leak_guard.py` screening over unified
++   `_protected_prose_texts` (BOTH admitted `vendor_email` prose AND private `run_local_email` prose,
++   plus `BL#######` and vendor portal hosts) + `webfetch.check_url` + `display_only_url` rejection,
++   preventing admitted vendor or private run-local prose from leaving through any outbound tool
++   while preserving valid public queries.
++5. `CP-NEWS` handoffs pass the real `cpos_launch.checker()`, `prose_checks` (H1, `Lead:`,
++   `figure_issues`, `gap_severity_issues`), `web_source_issues`, and `weblookup.web_handoff_issues`:
++   `## Sources` is a Markdown table listing `news_pack_view.json` with its exact SHA-256 (zero
++   `display_only_url`s in model-authored `## Sources`!) and retained `web-<12 hex>` rows with
++   `Source type` cells; `## Findings` opens with exact 4 H3s (`### Bottom line`, `### Key findings`,
++   `### Contrary evidence and what would change the view`, `### Limitations`), followed by
++   `### Credit event timeline`, `### Events: Issuer news catalysts` (exact `EVENT_HEADERS` +
++   `EVENT_STATUS` + distinct physical row line numbers for `Calendar.tsx:identifiesEachRow()`), and
++   `### Source coverage and gaps`. `CP-2`, `CP-2H`, `CP-3C`, `CP-5`, `CP-6`, and `CP-8` consume
++   `CP-NEWS` optionally without mutating prior runs. Checker refusals emit closed-list reader-safe
++   reasons (`R15`).
++
++## 3. Report `News` tab, dynamic window label, `Overview` strip & Trace vendor hyperlinks
++
++1. The Issuer Report adds a top-level `News` tab (`Overview | Changes | News | Modules | Forecast |
++   Evidence | Deliverables | Calendar`), carrying the **actual approved lookback label** (e.g.,
++   `Trailing 1Y`, `Trailing 3M`, `Trailing 2Y`, `Since prior run`), a compact frozen 3-item
++   `Overview` highlight strip (strictly `<= as_of`, distinct from any live Signal strip), and
++   `Events: Issuer news catalysts` on `Calendar`. Runs omitting `CP-NEWS` (e.g., `Custom` without
++   `CP-NEWS`) show a designed gap state on `News`.
++2. Zero module codes (`CP-NEWS`), register/row IDs, closing Bloomberg codes (`D216`), raw URLs, or
++   email headers appear on `News`, `Overview`, `Calendar`, or Purpose Reports.
++3. **Trace-drawer & Evidence vendor-hyperlink exception (8th `AGENTS.md` delivery exception, following Coverage PR 0A `#433` on `main`, amending `2026-11-11-reader-and-issuer-report.md` for `CP-NEWS` provenance only):** Inside the Trace drawer and `Evidence`, Delivery resolves
++   opaque `news_pack:<id>` citations against `<run>/inputs/news_pack_sealed.json` to render the
++   verified `display_only_url` (`https://`-only, approved portal host, tracking params stripped,
++   `fetch_eligible=0`, badged `Vendor login`) as a clickable external link so colleagues open
++   articles under their own vendor seat. Resolved `display_only_url` metadata stays strictly outside
++   `run_comparison()`'s model-readable comparison sources (`cpos.py:1864`) and outside all Markdown
++   handoffs and pages `CP-8` can request.
+diff --git a/docs/rulings/2026-12-05-vendor-email-corpus-and-signal-briefings.md b/docs/rulings/2026-12-05-vendor-email-corpus-and-signal-briefings.md
+new file mode 100644
+index 000000000..fd239df67
+--- /dev/null
++++ b/docs/rulings/2026-12-05-vendor-email-corpus-and-signal-briefings.md
+@@ -0,0 +1,190 @@
++# Ruling: Vendor-email corpus, EU/US regulator expansion, multi-horizon market backdrop, and Signal Briefings
++
++by: user
++date: 2026-12-05
++
++This is a decision record. It carries no `lifts:` or `configs:` line and authorizes no paid model
++call. Live Signal AI remains governed strictly by `signal/ai_gate.py` and the newest signed
++`docs/rulings/YYYY-MM-DD-signal-ai-pass.md` file (with `CREDIT_OS_SIGNAL_AI=1` required for the
++hosted application loop and page display, while the owner's `signal ai pass` CLI remains governed
++directly by `signal/ai_gate.py` without that switch, per `2026-11-25-signal-ai-pass.md`).
++
++## 1. Vendor-email local ingestion, provenance binding & entitlement controls (amending `2026-11-28-offline-local-work-pc-signal.md`)
++
++1. Signal adds a local-only source kind `vendor_email` created exclusively by an Admin (`role ==
++   "owner"`) via `signal sources add-vendor-email --domain <domain> --name <label>` (setting unique
++   canonical `url = vendor-email://<domain>`, `state = 'approved'`, `shared_excerpt_permitted = 0`,
++   `ai_permitted = 0`, using `fresh_id`/`retire_id` per `D-SIG-064`). `vendor_email` sources are
++   refused on legacy RSS/Atom `/import` (`_validate_import_source`), excluded from scheduled network
++   polling (`_plans`), excluded from `format=1` snapshots (`format=2` only), and excluded from
++   favicon/logo fetches.
++2. Shared desk `vendor_email` ingest enforces explicit per-transport Admin authority: HTTP
++   `POST /api/sources/{ID}/import-email` verifies `req.person.role == "owner"` (Admin) BEFORE
++   reading body bytes (deferred raw body in `signal_host.py`, 404 in `read_only`/`synthetic`);
++   CLI (`signal import-email`) and `--email-drop-dir` operate under the local Admin OS-user
++   boundary (`0700` `--root` and `<drop_dir>/incoming/<domain>/` subdirectories owned by the
++   service OS user; startup refuses group/world-writable drop directories on POSIX and requires
++   current-user-only ACL on Windows). Inside the SQLite write transaction, ingest verifies
++   `kind == 'vendor_email'`, `state == 'approved'`, AND that the parsed email's verified
++   `From:`/`Sender:`/`Return-Path:` domain matches the destination source's bound
++   `vendor-email://<domain>`.
++3. Shared desk ingest accepts attested `import_envelope/1` JSON wrappers carrying `mailbox_folder`
++   (in the approved whitelist excluding `SyndTrak`) and `raw_eml_b64` (exact RFC 5322 bytes parsed
++   uniformly across CLI, HTTP, and drop-dir). Size limits are strictly bounded: encoded HTTP/file
++   envelope `<= 2,097,152` bytes (2 MiB) and decoded RFC 5322 `.eml` `<= 1,500,000` bytes
++   (`2,000,000` base64 chars, leaving `97,152` bytes for JSON metadata). Binary Outlook `.msg`
++   files (`D0 CF 11 E0` or `.msg`) are refused cleanly; unattested bare `.eml` files are refused
++   from shared Signal and permitted only as private run-local attachments in Run Start's News Pack.
++4. Only the 11 Admin-approved sending domains across the 10 vendor families from the 2026-12-05
++   Work PC inventory may be bound (`creditsightsmail.com`, `spglobal.com`, `moodys.com`,
++   `fitchsolutions.com`, `fitchratings.com`, `bloomberg.net`, `rbccm.com`, `morganstanley.com`,
++   `ubs.com`, `bnpparibas.com`, `mail.marquee.gs.com`).
++5. `--email-drop-dir` acquires an exclusive non-blocking OS lock (`<drop_dir>/.watcher.lock`:
++   `flock(LOCK_EX | LOCK_NB)` on POSIX; `CreateFileW(dwShareMode=0)` on Windows) BEFORE startup
++   cleanup or polling so a second watcher never interferes with an active claim. On locked startup,
++   any orphaned `.claim` file in `.claiming/` from a prior crash is immediately unlinked and logged
++   as `RECOVERED_INTERRUPTED_CLAIM`. For each incoming file in `<drop_dir>/incoming/<domain>/`, the
++   watcher takes exclusive ownership BEFORE inspection into private `0700` `.claiming/<uuid>.claim`
++   (`dir_fd` + `O_NOFOLLOW` + `os.rename` on POSIX; single exclusive handle with
++   `FILE_FLAG_OPEN_REPARSE_POINT`, `dwShareMode=0`, handle-based
++   `SetFileInformationByHandle(FileRenameInfo)` and `FileDispositionInfo` on Windows) and unlinks
++   rejected/quarantined claimed files immediately (zero `quarantined/` disk copy). Hard
++   zero-persistence quarantine writes 0 content rows (`stories`/`story_duplicates`/`stories_fts`)
++   and 0 raw text in logs/UI/Coverage projection. Rejections inside a known bound
++   `incoming/<domain>/` directory (including `REJECT_MALFORMED_ENVELOPE`, `REJECT_BINARY_MSG`,
++   `REJECT_OVERSIZE_*`, `QUARANTINE_*`) are attributed to that domain's `source_id` in BOTH
++   `source_checks` AND `email_ingest_audit`; rejections outside a known bound domain directory
++   (unknown domain dir, top-level stray file, symlink, startup orphan) are recorded with
++   `source_id = NULL` in `email_ingest_audit`:
++   - Private-side markers (`\bDebtdomain\b`, `\bdesk is private\b`, case-sensitive `\bLOR\b`,
++     `\bMNPI\b`, `\bPrivate investor\b`);
++   - `SyndTrak` folder, `From:`/`Sender:`/`Return-Path:` mismatch against the destination source's
++     bound domain, nested `message/rfc822`, or `FW:`/`Fwd:`/inline forward referencing a
++     non-allowlisted domain (intra-MS `@morganstanley.com`-only chains permitted for MS Special Sits).
++6. Sanitization strips `To`/`Cc`/`Bcc`/`Reply-To`, S&P watchlist echoes, Bloomberg `Alert:` echoes,
++   `[EXTERNAL CONTENT]` banners, salesperson PII, desk rosters, and MAR/legal footers. Attachments
++   (`.blp`, PDFs, `.xlsx`) are omitted in v1 and logged as integer counts only.
++7. **Per-source entitlement & data-use controls (default OFF for `vendor_email`, enforced at ingest,
++   search matching, entitlement-isolated batches, final-payload serialization, stored reads, and
++   atomic dispatch linearization so revocation `1 -> 0` takes effect immediately):**
++   - `shared_excerpt_permitted` (default `0`): when `0`, Signal feed/snapshot APIs, UI, Coverage
++     projection, News Pack, AND ALL authorized LLM consumers emit empty summary prose (`summary = ""`,
++     headline + metadata + portal link only — zero excerpt prose anywhere!) AND suppress any
++     excerpt-derived `story_ai.why` line (`why = None`, tracked via `story_ai.used_vendor_excerpt`).
++     Flipping `shared_excerpt_permitted: 1 -> 0` atomically (inside `_write_transaction(db)`) scrubs
++     `stories.summary = ''` for that source (firing `stories_au` to remove withdrawn tokens from
++     `stories_fts`), invalidates excerpt-derived `story_ai` AND `issuer_story_ai` rows, increments
++     monotonic `sources.excerpt_epoch` (preventing `1 -> 0 -> 1` resurrection of revoked historical
++     artifacts!), and bumps `meta.policy_epoch`;
++     defense-in-depth title-only FTS/LIKE matching prevents withdrawn summaries (or SEC `filing`
++     summaries) from matching search queries across `feedview.py`, `cpos.py`, `briefings.py`, and
++     `news_pack.py`. When `1`, sanitized summary up to **300 characters** (`feeds.SUMMARY_LIMIT`).
++   - `ai_permitted` (default `0`): when `0`, `vendor_email` stories are strictly excluded from ALL
++     LLM destinations (`ai_pass`, `ai_digest`, `ai_briefing`, `CP-DR` archive, and `CP-NEWS` model
++     view); when `1`, title + metadata enter authorized LLM calls, and <= 300-char summary prose
++     (and excerpt-derived `story_ai.why`) enters ONLY when `shared_excerpt_permitted == 1` as well.
++     Flipping `ai_permitted: 1 -> 0` while `shared_excerpt_permitted == 1` **preserves stored
++     `stories.summary` and `stories_fts` (keeping authorized Feed display intact)** while atomically
++     deleting/invalidating BOTH vendor `story_ai` AND derived `issuer_story_ai` verdicts (preventing
++     stale checked/doubted issuer matches and allowing clean reprocessing if permission returns!),
++     incrementing monotonic `sources.ai_epoch`, and advancing `meta.policy_epoch` + `meta.signal_generation`
++     (so warmed Coverage caches fail closed on stale vendor `why` lines).
++   - **Entitlement-isolated `ai_pass` batches:** `ai_pass.batches()` partitions strictly by
++     `(attempts, entitlement_bucket)` — public stories (`("public",)`) NEVER share a prompt with any
++     `vendor_email` story, and each vendor batch covers ONE exact `(source_id, shared_excerpt_permitted)`
++     so vendor prose can never contaminate a public story's `story_ai.why`.
++   - **Atomic dispatch linearization (`T_auth`), post-call persistence gate & stored-output withdrawal:**
++     `ai_pass`, `ai_digest`, and `ai_briefing` enforce their purpose-specific live `sources`
++     predicate (preserving approved SEC `filing` metadata with `summary == ""` in
++     `purpose = "briefing"`!) pre-prompt AND **atomically inside `ai_ledger.reserve()`'s single
++     `BEGIN IMMEDIATE` transaction (`T_auth`)** serialized with `store._write_transaction()`
++     revocations via SQLite's write lock: revocations committed before `T_auth` raise
++     `ai_ledger.SourceRevoked` (0 `ai_usage` row/hold, 0 provider calls, `ai_switched_off = 0`, 0
++     daily quota charged); if revocation commits strictly after `T_auth` while a single authorized
++     call is in flight, that single call settles honestly, 0 follow-up calls are dispatched, and the
++     post-call `BEGIN IMMEDIATE` persistence transaction re-checks live `sources` and discards/withholds
++     revoked outputs so 0 revoked bytes reach any reader. Every stored digest issue
++     (`digest_issue_vendor_refs`, withholding saved `lead`/`body` on both feed cards and digest
++     detail) and stored `briefing_runs.result_json` (`briefing_run_vendor_refs`) binds its admitted
++     `vendor_email` source provenance (without cascading deletes from `sources`) and withholds
++     generated prose on read whenever any bound vendor source is revoked, paused, deleted, replaced,
++     or loses `shared_excerpt_permitted` when `used_excerpt == 1` (while non-vendor stored issues
++     and briefings remain intact).
++   - Full vendor articles and raw bank axe tables are NEVER stored, redistributed, or sent to any LLM.
++8. Multi-story vendor digests split into atomic stories with deterministic content-sensitive
++   `item_key`s (`urn:credit-os:email:<sha16>:<idx>`, decoupled from optional `display_only_url`).
++   Portal URLs are SafeLinks-unwrapped locally, stripped of tracking/personalized query params,
++   restricted strictly to **`https://`** on the Admin-approved vendor portal-host allowlist, and
++   stored in `stories.display_only_url` (`fetch_eligible = 0`, `stories.link = ''`; clickable under
++   colleague's own seat, NEVER fetched by server or admitted to `weblookup.py` discovery or prompts).
++9. **Signal → Coverage projection, cache & Signal-owned freshness boundary (amending `2026-12-05-coverage-workbench-and-rv-book.md` §4 item 4):**
++   `signal/store.py` increments durable monotonic `meta.signal_generation` and `meta.policy_epoch`
++   atomically on desk-wide writes (**`policy_epoch` advances on ANY downward entitlement or
++   visibility change: `shared_excerpt_permitted: 1 -> 0`, `ai_permitted: 1 -> 0`, source pause,
++   or source delete!**); `react_frontend/signal_host.py` remains the sole serialized
++   Coverage Signal projection publisher (zero reverse `.importlinter` imports). Coverage
++   (`react_frontend/coverage*.py` and `coverage_engine/`) STILL performs **zero SQLite opens,
++   writes, or WAL sidecar creations** on `signal.db`. Instead, **ONLY when** a published read-only
++   Coverage Signal projection, warmed `SnapshotRevision` ring entry, endpoint-response cache entry,
++   or timeout-fallback payload contains one or more `vendor_email` items (`hasVendorEmail == true`),
++   Coverage delegates a bounded freshness check (`SignalHost.verify_projection_freshness(store_id,
++   policy_epoch)`) to **Signal's own host boundary (`react_frontend/signal_host.py`)** inside
++   Coverage's existing `200 ms` internal / `<= 250 ms` monotonic caller deadline (never bypassing
++   freshness verification on a cache hit or timeout fallback!). Inside `signal_host.py` (never
++   creating a DB file when absent), a bounded `< 1 ms` read-only (`?mode=ro`, `PRAGMA query_only =
++   ON`) query checks `meta(store_id, signal_generation, policy_epoch)`: if `SignalHost` is absent,
++   `signal.db` is missing/unreadable, the check times out (`> 200 ms`), or `(store_id, policy_epoch)`
++   mismatches and one bounded republish does not reconcile within budget, Coverage **fails closed
++   by stripping all `vendor_email` rows** (zero revoked headlines and zero revoked summaries,
++   evicting/redacting vendor-stale cached entries) with `signalState: "stale"`. Publishing
++   `vendor_email` rows into Coverage remains disabled by default until Coverage PR 2C lands and
++   integrated `EX-1` verifies Coverage 2C's real ring, endpoint cache, and timeout fallback. When
++   `hasVendorEmail == false` (including fresh/disconnected Work PCs), zero SQLite opens occur in
++   either Coverage or `SignalHost`.
++
++## 2. Multi-horizon market backdrop & EU/US regulator feeds
++
++1. `signal/market.py` widens `LOOKBACK` from 45 days to 400 days (amending `2026-12-02` for ECB and
++   BoE series) and computes exact `Decimal` deltas on Signal's single existing Market Backdrop post
++   for `Previous`, `1W`, `1M`, `3M`, `6M`, `YTD` (against latest observation `<= Dec 31` of prior
++   year), and `1Y` (using `subtract_calendar_months()` clamping and latest-on-or-before baseline
++   lookup), preserving backward compatibility with historical 3-column `market_posts` rows. `T10Y2Y`
++   is added to `DEFAULTS` with explicit attribution `"Federal Reserve Bank of St. Louis, via FRED"`.
++   `ICE_NOTICE`, `ECB_BACKDROP_NOTICE`, and `BOE_SONIA_NOTICE` stay verbatim.
++2. **Owner opt-in clause (6th ICE BofA series — `BAMLC0A0CM`, US Corporate IG OAS):**
++   - [ ] Keep OFF in `DEFAULTS` (default — preserves exact 5-series scope of `2026-12-02-ice-bofa-series-kept.md`).
++   - [ ] Approve adding `BAMLC0A0CM` after verifying firm/ICE license terms (same single-surface
++         Market Backdrop restriction and non-LLM isolation).
++3. **Hard ICE/FRED isolation (unchanged from `2026-12-02-ice-bofa-series-kept.md`):** The 5 ICE
++   BofA series appear **ONLY** on Signal's single existing Market Backdrop post (NOT re-displayed on
++   `Briefings`), are NEVER sent to any LLM (locked by SQL CHECK `kind != 'market' OR ai_permitted = 0`),
++   and are excluded by SQL predicate from `CP-DR`/`CP-NEWS` archive searches (`cpos.py`).
++4. `signal/feeds.py` adds DTD-safe RSS 1.0 (`rdf:RDF` + `<dc:date>`) parsing (unlocking BIS) and
++   safe date-fallback parsing (unlocking ESMA and Bundesnetzagentur). Newly added EU/US
++   competition, financial, and sector regulator candidates in `docs/signal/sources.json` remain
++   `candidate_unverified` until live-probed via `sources check` and individually approved by owner.
++
++## 3. Signal Briefings (`Pulse` Discovery & `Focused Research`), Authorization & Opt-In Web Search
++
++1. Signal adds backward-compatible server-side `?view=latest&window=&from=&to=&market=` filtering
++   on `GET /api/feed` (preserving the required `view` parameter and `{cards, next_before, newest}`
++   response keys with additive `{total_matching, truncated, lanes_status}`) and a `Briefings`
++   workspace (`Pulse` Discovery + `Focused Research`) over `1W–1Y` / custom windows. Existing
++   scheduled `Digests` remain unchanged.
++2. Briefings enforce full Principal × Action × Object authorization over the shared Watchlists
++   store and `Role × Action` `ScopeProvider` authorizer (Coverage Wave 2D prerequisite;
++   `docs/superpowers/specs/2026-12-05-coverage-workbench.md` §4.2 & §8 PR 2D) plus
++   `reference_portfolios.Store`: private briefings and private Watchlist/Fund scopes are accessible
++   only to their owner (even Admin receives `404`, zero titles/counts leaked); `GET /api/briefings`,
++   `GET /api/briefings/{ID}`, `POST /api/briefings/{ID}/share`, and `POST /api/briefings/{ID}/run`
++   all enforce `ScopeProvider.can_read`; sharing a private-scoped briefing is refused (`400`);
++   background runs re-authorize **`triggered_by`** (the calling principal) against the live shared
++   authorizer before reading stories or reserving spend (revocation between queue and execution
++   cancels cleanly with `cancelled_auth_revoked` and zero ledger debit).
++3. Opt-in `Include public web search` (default OFF, requires `CREDIT_OS_SEARCH_API_KEY`, <= 8 calls)
++   enforces explicit outbound contracts: `Pulse` is 100% host-constructed from closed public
++   taxonomy labels + dates; `Focused Research` accepts structured public query fields screened by
++   `intel/leak_guard.py` (blocking private watchlist/fund names, `BL#######`, email addresses,
++   private markers, and stored local vendor title/summary matches, with explicit UI warning not to
++   type uncatalogued private deal code names). All displayed links/citations resolve solely from the
++   frozen admitted source set via Pydantic output validation (model never supplies raw URLs).
+diff --git a/docs/superpowers/specs/2026-12-05-signal-ai-pass-draft.md b/docs/superpowers/specs/2026-12-05-signal-ai-pass-draft.md
+new file mode 100644
+index 000000000..4bc631427
+--- /dev/null
++++ b/docs/superpowers/specs/2026-12-05-signal-ai-pass-draft.md
+@@ -0,0 +1,70 @@
++# Standing ruling amendment: Signal AI pass adds Multi-Horizon Briefings on copilot-luna-xhigh
++
++lifts: live-provider-pause
++by: user
++date: YYYY-MM-DD
++configs: copilot-luna-xhigh
++cap_usd: 25
++purposes: stories, digest, briefing
++
++This draft becomes operative only through a dated, owner-approved ruling in `docs/rulings/`.
++
++Amends `docs/rulings/2026-11-25-signal-ai-pass.md` (and its 2026-11-25 and 2026-11-27 amendments).
++
++Scope: adds Signal `Briefings` (`purpose = "briefing"` — `Pulse` Discovery and `Focused Research`)
++alongside `"stories"` and `"digest"` inside `react_frontend`'s hosted Signal loop and the owner's
++`signal ai pass` command. No model call is made on a page view or in a request handler.
++
++Standing grants carried forward from `2026-11-25-signal-ai-pass.md` (and its 2026-11-25 and
++2026-11-27 amendments):
++- For `"stories"` and `"digest"`: each call sends stories' stored titles and feed summaries (at
++  most 300 characters) and, for a digest, the AI lines, sources, dates and links of the stories in
++  scope and the digest's own brief; no article text, no run file, no issuer-library content.
++- Hosted loop vs owner CLI precondition (`2026-11-25` amendment L75–L78, unchanged): the hosted
++  application's background loop (`python -m react_frontend`) requires `CREDIT_OS_SIGNAL_AI=1` in
++  its launching environment; the owner's `signal ai pass` command runs without that hosted-loop
++  switch, governed by the standing ruling, monthly cap, and credentials.
++
++New purpose grant (`purpose = "briefing"`):
++- Sends only bounded story titles and summaries (at most 300 characters, strictly for approved
++  sources with `ai_permitted = 1` — and for `vendor_email` sources with `shared_excerpt_permitted =
++  1` as well, otherwise emitting empty summary prose `""` — plus SEC filing title/date/form
++  metadata only without summary prose), source labels, dates, opaque story IDs, and the
++  canonicalized public scope label — never raw vendor articles, attachments, `display_only_url`
++  values, private watchlist/fund names, ICE BofA/FRED `market.py` rows, run files, or issuer-library
++  content.
++
++Additional source-entitlement restrictions applying across all purposes (`stories`, `digest`,
++`briefing`):
++- `vendor_email` sources default to `shared_excerpt_permitted = 0` and `ai_permitted = 0`: they
++  enter no model call until the owner enables `ai_permitted = 1`; `ai_pass` isolates batches by
++  entitlement bucket so vendor inputs never mix with public stories in one prompt; whenever
++  `shared_excerpt_permitted = 0`, ALL final outbound payloads emit empty summary prose `""`,
++  withdrawn summaries are scrubbed from `stories`/`stories_fts` and excluded from FTS/LIKE search
++  matching, and excerpt-derived `story_ai.why` lines are suppressed (`why = None`, while non-vendor
++  public-batch stories retain their `why` lines per `2026-11-25-signal-ai-pass.md`); already-stored
++  digest issues (`digest_issue_vendor_refs`, covering feed cards and digest detail) and
++  `briefing_runs.result_json` (`briefing_run_vendor_refs`) withhold affected generated prose on read
++  after revocation; purpose-specific live `sources` entitlements (preserving approved SEC `filing`
++  metadata with `summary == ""` in `purpose = "briefing"`) are verified atomically inside
++  `ai_ledger.reserve()`'s `BEGIN IMMEDIATE` transaction (`T_auth`, raising `SourceRevoked` with 0
++  hold and 0 model calls for pre-`T_auth` revocations, while post-`T_auth` in-flight revocations are
++  enforced at the post-call `BEGIN IMMEDIATE` persistence gate so 0 revoked bytes become visible);
++  `display_only_url` values are never sent in any prompt (`link = ""` for `vendor_email`);
++  `market` rows remain permanently excluded (`ai_permitted = 0`).
++
++Configuration and cap: `copilot-luna-xhigh` only, sharing the unchanged **USD 25 / UTC calendar
++month** cap per Signal store. Removing only this newer amendment leaves the legacy
++`2026-11-25-signal-ai-pass.md` active for `stories` and `digest` (while turning `briefing` off);
++withdrawing all Signal AI rulings disables all three purposes.
++
++Briefing quotas (checked atomically in `ai_usage` via one-time conditional `BriefingClaim` binding
++in `ai_ledger.reserve()` enforcing the usage-ledger `owner == triggered_by` and `ai_usage_id IS NULL`, routed through
++`ai_call.call()`):
++- `ai_briefings_per_name`: default 5 paid calls per UTC day per account (owner-configurable 0..1,000);
++- `ai_briefings_per_day`: default 50 paid calls per UTC day service-wide (owner-configurable 0..1,000);
++- per pass: at most 10 briefing calls per loop tick.
++
++All reservation, settlement, unknown-cost switch-off, claim-loss, and crash-recovery rules of
++`2026-11-25-signal-ai-pass.md` apply identically to `purpose = "briefing"`. Legacy rulings lacking
++the `purposes:` header authorize `stories` and `digest` only and never `briefing`.

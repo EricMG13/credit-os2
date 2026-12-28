@@ -1,0 +1,46 @@
+.activity-skel {
+  min-height: 0.875rem;
+  height: 0.875rem;
+  border-radius: var(--radius-ds-xs);
+  background-color: var(--color-surface-subtle);
+}
+
+.run-step-marker::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    0 0 0 2px var(--color-surface-card),
+    0 0 0 4px var(--color-action);
+  opacity: 0;
+  pointer-events: none;
+  content: "";
+}
+
+.run-step-marker-active::after {
+  opacity: 1;
+}
+
+/* The running ring hands off between the existing rows as their states update. */
+@media (prefers-reduced-motion: no-preference) {
+  .run-step-marker::after {
+    transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .run-step-marker {
+    transition-property: background-color, color, box-shadow;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  @keyframes feed-entry-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+
+  .feed-entry-new {
+    animation: feed-entry-in 200ms cubic-bezier(0.2, 0, 0, 1);
+  }
+}

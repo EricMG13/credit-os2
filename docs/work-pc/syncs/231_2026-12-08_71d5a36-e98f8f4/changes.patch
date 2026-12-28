@@ -1,0 +1,149 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index de6ba0f69..5cca5e1ed 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-08 — Lows batch: G2 Python analysis and tests
++
++- Gates (exit 0): `tests/test_cpos_cp1_check.py` (261), `tests/test_run_expectations*.py` (130), probes `probe_cp1_gross_profit`, `probe_cp1_gp_retained`, `probe_cp1_gross_profit_ordinary`, `601-amendments-name`; `quality_gate.py --base origin/main` and `--checks security` (0 findings).
++- #593 Low (gross-profit skip too broad: `_OTHER_COST_LINE`/`_OTHER_REVENUE_TOTAL` now skip on any other `cost of ...` or `total revenue...` row, exempting metric and finance rows): agent=mx-feature fix-rounds=1 gates-first-pass=y
++- #601 L1 (`_AMENDMENT_WORD` now `amendments?|amending`): agent=mx-feature fix-rounds=0 gates-first-pass=y
++- #598 Low (`gc.unfreeze` is global; Python offers no selective unfreeze): not fixed, reported.
++- Not verified: `601-amendments-name-base.py` (needs a scratch copy of the base module); other cost-of nouns beyond the listed allowlist are not treated as ambiguity.
++
+ ## 2026-12-08 — Lows batch: docs (G4)
+ Docs only. Checks: `quality_gate.py --base origin/main` and `--checks security` (exit codes in the commit report), link check on the edited files.
+ - #597 Custom cap in the go-live prompt and the old per-module matrix carried into R27, R28, L12, S16, P36: agent=mx-feature fix-rounds=0 gates-first-pass=n/a
+@@ -968,25 +976,3 @@ mx-feature PASS; E7 mx-feature PASS.
+ - Pre-existing flake: `coverage/FilterChips.test.tsx` "S6-C9a: a saved spread range keeps its bounds read-only" (two "Dismiss" popovers open, "Remove filter 3Y spread" not found): 10/12 alone at `2f7c42813`, 12/12 at `91947a667`; fixed separately.
+ - Not verified: the cause of the CI `ConnectedApp` timeouts; E1's row in dark and dim; the end-of-run reviews.
+ - CI: run 47001645895 on `c5396e305`, 14 of 16 jobs success; web shard 2 failed twice on K4-12 (E9 above).
+-
+-## 2026-12-02 — Design grill L-S6c2: the RV book on Coverage, sector levels in screens (`387278202`)
+-
+-`design/base` `548c62acb` → `387278202`. S6's 79 commits (`38e20394a`..`a5d9010a2`; S6's ready line named the last 42 and left out the
+-37 key and reader commits before them, which the tree comparison caught). One conflict, `membership.cases.json` (base's T15 cases
+-and S6's l to v both kept, 32, equal to S6's tip); the tree equals S6's tip apart from L-S5c's files. Coverage: L1/L2, Δ 1M and YTM columns
+-(fifteen defaults), the Sector averages and Index statistics cards, "RV book · read", desk states and stale marks, the Sector chip (L1,
+-L2, run sector), the disabled 3Y spread range (C-S4-T5b-L3), no inferred currency (C3-Q2), "Unclassified" in the Sector cell (C3-Q1).
+-Screens (C9s): `filters.sectorL1` and `sectorL2` in the validator and evaluator, matched members re-checked on their known inputs (S6r2-Q2),
+-the Admin desk mark on a pre-C9s screen (S6r2-Q1), no silent first read on a sector-only screen. No answer key shares a commit with product code
+-(one key and fixture rename for Fallow, `c27563e95`); the C9-K and C12-K corrections follow §3.5 rule 2, §3.6 rule 5, G-5 and the stored record's shape. Gates on
+-`387278202`: 67 affected Python test files 1,657 passed, 1 skipped (APFS); `test_react_performance.py` 0; quality gate `--base 548c62acb` 0, security 0, imports 0;
+-`lint-imports` 0; gitleaks 0; repo rules 0; compare_1_9 0; web gates 0 (920 files, 12,985 tests); audit, unused, duplication, build, test:scripts,
+-test:file:gates 0; Fallow 0; `proof:connected` 0 (Chrome and Edge). Render: `/coverage` on the fixture with `--stress` in light, dark and dim at 1440/1280/1024, 0;
+-K1-B 0, K4-B 0, K-N-B 0 live on two loopback viewers with synthetic RV books (items 1 to 9, the last-good-read state included; a first
+-K-N-B run never reached its viewers, a scratch script's PATH, and was re-run).
+-Reviews (S6): C9s mx-precise, mx-invariants and mx-adversary PASS; C6 to C11 and C9 mx-precise PASS/PASS; C12 audit mx-precise; no open High or Medium.
+-
+-- S6-C6: agent=mx-feature fix-rounds=3 gates-first-pass=n (round 3: mx-autonomous plan, then a fresh mx-feature). S6-C7: agent=mx-feature fix-rounds=1 gates-first-pass=n/a. S6-C8: agent=mx-feature fix-rounds=1 gates-first-pass=n/a. S6-C9a: agent=mx-scaffold fix-rounds=1 gates-first-pass=n. S6-C9s: agent=mx-feature fix-rounds=1 gates-first-pass=n/a. S6-C9: agent=mx-feature fix-rounds=0 gates-first-pass=n. S6-C10: agent=mx-feature fix-rounds=1 gates-first-pass=n. S6-C11: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C4 (reader): no ledger line or review verdict recorded by the stopped session (its review L1 is fixed in `1d18cc2d0`).
+-- Known limits (final PR): `casefold()` against `toLowerCase()`; rule 9's silence on mixed sector and rating screens (S6r2-Q3); a pre-C9s screen's first re-save raises its revision and drops its baseline once; no currency inferred.
+-- Not verified: `/security-review` and the whole-branch review (once, at the end of the run); Impeccable, confidence-review, rewrite-tournament and sweep (end of run); a real RV book.
+-- CI: run 46987345894 on `b83c2f0d8`, all 16 jobs success.
+diff --git a/src/deploy_workflow/owners/cpos_cp1_check.py b/src/deploy_workflow/owners/cpos_cp1_check.py
+index 258f6736e..e4c5ad3b6 100644
+--- a/src/deploy_workflow/owners/cpos_cp1_check.py
++++ b/src/deploy_workflow/owners/cpos_cp1_check.py
+@@ -1211,6 +1211,17 @@ def _income_row(income: Statement, aliases: Sequence[str]) -> str | None:
+     return next((by_name[name] for name in aliases if name in by_name), None)
+ 
+ 
++# Any other `cost of ...` row or other `total revenue...` row leaves the identity ambiguous, so the
++# check is skipped; metric rows (growth, %, margin, ratio, per ...) and finance or non-operating
++# terms ("Cost of debt", "Cost of living adjustment", "Total revenue growth (%)") are not cost or
++# revenue lines and leave it checkable.
++_OTHER_COST_LINE = re.compile(r"(?:total )?costs? of\b")
++_OTHER_REVENUE_TOTAL = re.compile(r"total (?:net )?revenues?\b")
++_NOT_A_COST_OR_REVENUE_LINE = re.compile(
++    r"%|\b(?:growth|margin|ratio|per|debt|capital|borrowings?|funds|living|equity|financing)\b"
++)
++
++
+ def _gross_profit_ambiguous(income: Statement, rev_label: str, cost_label: str) -> bool:
+     """True when the statement carries another cost line or another revenue total than the two
+     rows picked, so Revenue minus the one picked cost row is not the identity it states."""
+@@ -1218,9 +1229,13 @@ def _gross_profit_ambiguous(income: Statement, rev_label: str, cost_label: str)
+     for label, name in names.items():
+         if label == cost_label:
+             continue
+-        if name.startswith(("cost of", "total cost of")) or name in _COST_ROWS:
++        if name in _COST_ROWS:
++            return True
++        if _NOT_A_COST_OR_REVENUE_LINE.search(name):
++            continue
++        if _OTHER_COST_LINE.match(name):
+             return True
+-        if name.startswith(("total revenue", "total net revenue")) and label != rev_label:
++        if _OTHER_REVENUE_TOTAL.match(name) and label != rev_label:
+             return True
+     return False
+ 
+diff --git a/src/deploy_workflow/run_expectations.py b/src/deploy_workflow/run_expectations.py
+index 55d778b25..1a758823e 100644
+--- a/src/deploy_workflow/run_expectations.py
++++ b/src/deploy_workflow/run_expectations.py
+@@ -157,7 +157,7 @@ _NOT_PRIMARY = _rx(
+     r"\b(?:summary|memo\w*|certificate|compliance|comparison|redline|blackline|schedule|exhibit"
+     r"|term sheet|presentation)\b"
+ )
+-_AMENDMENT_WORD = _rx(r"\bamendment\b")
++_AMENDMENT_WORD = _rx(r"\b(?:amendments?|amending)\b")
+ _CONFORMED_AGREEMENT_NAME = _rx(r"\b(?:conformed|as\s+amended|through\s+amendment)\b")
+ _PRIMARY_AGREEMENT_WORD = _rx(r"\b(?:credit agreement|indenture)\b")
+ _AMENDMENT_TO = _rx(r"\bamendment(?:\s+no\.? ?\d+|\s+\d+)?\s+to\b")
+diff --git a/tests/test_cpos_cp1_check.py b/tests/test_cpos_cp1_check.py
+index 665ff84d6..1e7c2cd8c 100644
+--- a/tests/test_cpos_cp1_check.py
++++ b/tests/test_cpos_cp1_check.py
+@@ -2322,6 +2322,18 @@ def _gross_profit_refusals(rows: list[tuple[str, str, str]]) -> list[str]:
+             ("Cost of services", "496", "447"),
+             ("Gross profit", "1,529", "1,463"),
+         ],
++        [  # a second cost line outside any fixed vocabulary
++            ("Net sales", "3,225", "3,010"),
++            ("Cost of sales", "1,200", "1,100"),
++            ("Cost of operations", "496", "447"),
++            ("Gross profit", "1,529", "1,463"),
++        ],
++        [  # a revenue total phrased beyond "Total revenues"
++            ("Revenue", "3,000", "2,800"),
++            ("Total revenues and other income", "3,225", "3,010"),
++            ("Cost of sales", "1,696", "1,547"),
++            ("Gross profit", "1,529", "1,463"),
++        ],
+         [  # a component cost row before the total
+             ("Revenue", "3,225", "3,010"),
+             ("Cost of goods sold", "1,200", "1,100"),
+@@ -2349,3 +2361,16 @@ def test_a_transposed_gross_profit_on_plain_rows_is_still_refused():
+         ("Gross profit", "1,529", "1,463"),
+     ]
+     assert _gross_profit_refusals(rows)
++
++
++@pytest.mark.parametrize(
++    "extra", ["Cost of debt", "Cost of sales growth (%)", "Total revenue growth (%)"]
++)
++def test_an_unrelated_cost_or_revenue_row_does_not_skip_the_gross_profit_check(extra):
++    rows = [
++        ("Net sales", "3,225", "3,010"),
++        ("Cost of sales", "1,547", "1,547"),
++        ("Gross profit", "1,529", "1,463"),
++        (extra, "5", "5"),
++    ]
++    assert len(_gross_profit_refusals(rows)) == 1
+diff --git a/tests/test_run_expectations_documents.py b/tests/test_run_expectations_documents.py
+index d11192968..5d65361ec 100644
+--- a/tests/test_run_expectations_documents.py
++++ b/tests/test_run_expectations_documents.py
+@@ -107,6 +107,8 @@ def test_a_workbook_finding_is_unchanged() -> None:
+         "Amendment_1_to_Credit_Agreement.pdf",  # BASE: unrecognised
+         "TDG_Second_Amendment_Credit_Agreement_executed.pdf",  # BASE: unrecognised
+         "TDG_Credit_Agreement_blackline.pdf",  # BASE: unrecognised
++        "Amendments-to-Credit-Agreement.pdf",  # BASE: unrecognised
++        "Amending-Agreement-to-Credit-Agreement.pdf",  # BASE: unrecognised
+     ],
+ )
+ def test_a_file_name_with_a_summary_or_amendment_word_is_not_a_primary_agreement(

@@ -1,0 +1,1250 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 40515094..f3840c20 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,20 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-02 — Refactoring sweep, changed-update since `7ec20130b` (`claude/sweep-prepare-30b072`)
++
++Offline from main `0a5bc8ffc`; no provider ran; USD 0. Owner: "Run discover", then "Launch them" (R-02–R-08). Register: `docs/sweeps/refactoring/runs/2026-12-02/register.md`.
++
++- T1 R-02 gate keeps a ruff finding whose range covers a changed line (I001 missed on #318): agent=mx-feature fix-rounds=0 gates-first-pass=y.
++- T2 R-03/R-05/R-08 six gate findings, shared `_strip_comments`, dead `_first_failure`: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
++- T3 R-04 one `_live_binding` for both CP-OS entries (spend-cap binding): agent=mx-feature fix-rounds=0 gates-first-pass=y.
++- T4 R-06/R-07 shared chart-gap tile and paragraph list in report leads: agent=mx-feature fix-rounds=0 gates-first-pass=y.
++- T5 R-09 four import blocks the old gate could not see: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. T6 review Lows (accept-path and gap-branch tests): agent=mx-feature fix-rounds=0 gates-first-pass=y. T7 /code-review fixes (R-10 meter `TypeError` now a refusal; gate exits 2 without `end_location`): agent=mx-feature fix-rounds=0 gates-first-pass=y. T8 second-review nits (non-str tool type; ruff row without `location`): agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
++
++Fidelity (R-06/R-07, presentation scope: CP-1A, CP-2D, CP-2G, CP-3C, CP-4 leads): 85 test renders byte-identical base vs candidate, every gap branch included; proof:connected Chrome and Edge at `d1508a92c`; Impeccable on the five module pages of one synthetic run, base and candidate builds: identical findings (7, all pre-existing). Gates: quality gate code/imports/security and the whole-range gate exit 0; 2,076 targeted pytest; Vitest 11,291 in 8 shards; lint, format, types, unused, Fallow 3.51.0, duplication, build, scripts, file gates, gitleaks exit 0. Pre-merge `mx-architect` (Fable 5.2, fallback review: skill not loadable) PASS.
++
++Not verified: weekly full pytest; Vitest coverage threshold (shards ran without coverage); a live provider run; ruff ranges for codes other than I001 under the real tool; GitNexus re-index (fails on invalid UTF-8). Owner items: R-01 (merge before CI), `run_comparison` live accept path untested at base.
++
+ ## 2026-12-02 — Screens survive a Signal-store outage and a corrupt market store (`claude/owner-items-ef`)
+ 
+ Offline from main `0d7d1d869`; no provider ran; USD 0. The PR manager's ruling, following the owner's precedent for #317 ("Fix after #316", "Same"); the owner may override: a Signal-store outage and a corrupt market-store row must not halt the screens evaluator; each fix starts with a test that fails for the reported cause. Coordinator rulings OI-17–OI-22 and the /advisor rulings in the plan: a Signal outage also skips market screens (their issuer identities need Signal's links); any malformed part of a stored market read makes the whole read an outage, never a partial read (a dropped row could change a composite rating and invent a notification); a corrupt Signal alias list is a StoreError.
+@@ -958,16 +972,6 @@ focus and blur. The marker and row still receive their own activation callbacks.
+ - Reviews: task reviews with fix rounds (Task 3b's third through an `mx-autonomous` plan); confidence review 2 Medium fixed; rewrite tournament six simplifications, output identical over 61,755 cells; sweep one defect fixed, structural rows to the next phase sweep; pre-merge review on Opus while Fable is rate-limited (owner: "Use Opus meanwhile"), 6 Medium, then 2, fixed, then pass. 18 Lows parked for the end batch.
+ - Not verified: Excel's own evaluation and rendering on Windows and Mac (hand-check steps in the PR body); a real run with a scorecard; real handoffs other than CP-1; an RV worksheet with real Bloomberg cached values; reading CP-1's `Asset type` (follow-up); the realised and unrealised split until CP-1D carries the Add-Back IDs; the weekly full suite.
+ 
+-## 2026-11-26 — Custom selection with whole modules: run type, handoff rules, estimate and cap, CP-8 base, run start picker (PR #121)
+-
+-- Scope: offline only. No provider call and no paid run; no real custom run exists. Rulings: `docs/rulings/2026-11-26-custom-routing.md` (owner: "Yes, whole modules first", "Approve the cap").
+-- Built: pathway `custom` ("Custom selection") at the Advanced level, GPT only; the analyst's whole modules completed by the registry with a reason per added module; the Deep block list, a module with no block reading "No report section of its own"; cap = min(USD 50, ceiling(sum of per-module estimates + the USD 7.17 hold)); CP-8 compares only with an earlier custom run of the same issuer and completed modules; three Advanced presets as starting selections.
+-- Presentation change and its fidelity check: the custom selection page's picker, presets, running sum, hold and cap equal the hand-worked `answer-key-caps.md` for three presets at three efforts (rows without CP-8); the summary's server estimate replaces the page's; the web copy is pinned by `tests/test_custom_selection_web.py`. Scope: jsdom only, no rendered browser page.
+-- Other pathways: requests byte for byte against `main` `3cfcc52f` (170 prepare and 40 service cases); a custom run's instructions equal Deep's apart from pathway lines.
+-- Coordinator's own check at `7647979c`: the estimate code and its answer key read as ruled (Governance and ESG at fast effort 1.92 + 7.17 → USD 10); the custom, pathway and repo-rules tests 328 passed. The label commit `0e8e4aaa` was read.
+-- Reviews: plan critique and pre-merge review on Opus while Fable is rate-limited (owner: "Use Opus meanwhile"); task reviews with fix rounds; confidence review and rewrite tournament found no confirmed defect; sweep 2 Low fixed, 9 structural rows to the next phase sweep; pre-merge pass with 3 Low and 3 Info.
+-- Not verified: any real custom run; whether a run completes within its cap; the USD 50 ceiling binding on a real selection; a rendered page; Windows; parallel width above 1.
+-
+ ## 2026-12-01 — Redo report header and pinned Changes
+ 
+ - Main base `6e3d952d71914d8c3102d63231730f9fdf847eb1`. Tested local code revisions are switcher
+diff --git a/docs/sweeps/refactoring/CONTRACT.md b/docs/sweeps/refactoring/CONTRACT.md
+new file mode 100644
+index 00000000..79e5a96e
+--- /dev/null
++++ b/docs/sweeps/refactoring/CONTRACT.md
+@@ -0,0 +1,71 @@
++# Refactoring sweep contract · changed-update · prepared 2 December 2026
++
++Kind `refactoring`, scope `changed-update`. Prepared only: no discovery or launch is authorized by this file.
++Gate commands, protected assets and owner decisions are reused from the
++[final audit sweep contract](../final-audit-sweep/CONTRACT.md) (`OD-1`–`OD-6`, §2, §3) and are not repeated here.
++
++## Authority
++
++`AGENTS.md`, `CLAUDE.md`, `~/.claude/CLAUDE.md` (§1, §3, §7; the `~/Documents/credit-os` amendments do not apply to this repo),
++`docs/QUALITY-GATE.md`, `docs/rulings/*`, `tests/test_repo_rules.py`, `.github/workflows/checks.yml`.
++Retained: confidence-review on every modification; the §7 pre-merge review. Merges on the owner's instruction only.
++
++## Base and comparison
++
++| Identity | Value |
++|---|---|
++| Start commit | `0a5bc8ffc2f8863241cfe3370c3557b9c467eb9d` (= `origin/main` locally, not fetched), tree `3a51ba7cd3a5128970b2913f33f06773cd8d3e6c` |
++| Comparison base | `7ec20130b432394e216e0f86f97cf44c09cf5da9` (tree `6883a906a…`), base of the 30 November final audit sweep |
++| Why | Last audited base; its candidate `a1faf4d3e` is merged into the start commit. Range = 649 commits of unswept work. |
++| Dirty inputs | None at prepare (`git status --short` empty) |
++| Changed-file manifest | `.superpowers/sdd/sweep-refactoring-2026-12-02/changed-files.txt`, sha256 `c096333b…f67a`, 368 non-test code files (621 incl. tests; +63,560/−27,157) |
++
++Manifest excludes Signal news (`OD-1`), JSON, Markdown and fixtures. Recompute both at launch; a different start commit voids this table.
++
++## Scope and ownership
++
++- In: manifest files plus callers/importers found by GitNexus `impact` (re-index first; check `gitnexus status`) or search.
++  Heaviest areas: `web/src/pages/connected/{report,coverage,start,visuals}`, `src/deploy_workflow`, `react_frontend`, `web/src/clean-sheet`, `web/src/components/chart`, `tools`.
++- Out: Signal news (`OD-1`), predecessor repos, historical run dirs, `docs/sweeps/**` and `docs/audit/**` records, lockfiles.
++- Carried rows from the 30 November register, re-checked at base before reuse: REF-005, REF-006, REF-007, PERF-001 (deferred); REF-008, REF-009 (environment).
++- Writers: one isolated worktree per task; no shared checkout. Other sessions' worktrees are not touched.
++
++## Decisions and permissions
++
++- Spend: none. No `--live`, no provider calls (`OD-3`).
++- No new dependency, pin or lockfile change (`OD-5`). No behaviour change to figures, periods, units, missing-vs-zero or provenance.
++- No removal of public routes or visible controls without an owner decision (`OD-4`).
++- PR ≤ 800 changed lines excluding lockfiles (global §3); target `main`; never auto-merge.
++- Open: none blocking discover.
++
++## Targets (measured only)
++
++Discover records before-values; launch acts only on rows with a measured cost in this range:
++- `ruff` gate C901 > 15 / PLR09xx in changed functions (`uv run ruff check --config tools/ruff-gate.toml`).
++- Duplication ≥ 3% in touched modules (`npm --prefix web run duplication`; jscpd for Python per final contract §3).
++- Unused exports/files (`npm --prefix web run unused`, `npx --yes fallow@3.51.0 dead-code --root web`, the CI pin; the final contract's 3.8.1 is stale), each confirmed by reading every caller.
++- Reproduced defects (causal failing test first).
++Taste-only refactors do not qualify.
++
++## Runtime
++
++Claude controller writes no code. `mx-scaffold`/`mx-feature` implement; `mx-precise` reviews per task; `mx-adversary` only on money, ordering, security, secrets code; `mx-architect` (Opus/xhigh while Fable is limited) pre-merge. No goal runner used.
++
++## Stop conditions
++
++Max 25 register rows; max 12 rows launched. Two Sonnet fix rounds per task, a third via `mx-autonomous` plan, no fourth.
++Launch wall-time cap 8 hours; on exhaustion remaining rows become `deferred`. Probes loop ≤ 1,000 iterations.
++
++## State and evidence
++
++| File | Path |
++|---|---|
++| Contract, goal | `docs/sweeps/refactoring/CONTRACT.md`, `goal.txt` |
++| Register, progress, knowledge, report | `docs/sweeps/refactoring/runs/<YYYY-MM-DD>/` |
++| Raw logs, probes, manifest | `.superpowers/sdd/sweep-refactoring-2026-12-02/` (gitignored) |
++
++## Completion
++
++All final-contract §3 gates plus `uv run python tools/quality_gate.py --checks security` exit 0 on the final tree; every register row has a status;
++protected assets unchanged (sha256 on `docs/reuse/selected-methods/`, tracked `.xlsx`); browser + Impeccable proof for display-affecting diffs;
++`VERIFICATION.md` < 1,000 lines (985 at prepare); report ends with `Not verified:`.
+diff --git a/docs/sweeps/refactoring/goal.txt b/docs/sweeps/refactoring/goal.txt
+new file mode 100644
+index 00000000..293dc135
+--- /dev/null
++++ b/docs/sweeps/refactoring/goal.txt
+@@ -0,0 +1,5 @@
++GOAL: Bounded refactoring sweep of code changed on main between 7ec20130b (30 Nov sweep base) and 0a5bc8ffc, per docs/sweeps/refactoring/CONTRACT.md.
++BOUNDS: <=25 register rows, <=12 launched, 2 fix rounds (+1 mx-autonomous), 8h launch cap, zero spend, no deps, PR <=800 lines, owner merges.
++SCOPE: .superpowers/sdd/sweep-refactoring-2026-12-02/changed-files.txt (sha256 c096333b...f67a) plus callers; Signal news excluded.
++DONE: final-audit-sweep §3 gates + quality_gate --checks security exit 0; every row dispositioned; protected hashes unchanged; report ends with Not verified:.
++RESUME: docs/sweeps/refactoring/runs/<date>/progress.md and register.md; recheck start commit and manifest hash first.
+diff --git a/docs/sweeps/refactoring/runs/2026-12-02/knowledge.md b/docs/sweeps/refactoring/runs/2026-12-02/knowledge.md
+new file mode 100644
+index 00000000..ee30d46b
+--- /dev/null
++++ b/docs/sweeps/refactoring/runs/2026-12-02/knowledge.md
+@@ -0,0 +1,8 @@
++# Knowledge
++
++- CI pins Fallow `3.51.0` (`.github/workflows/checks.yml`); the final-audit-sweep contract's `3.8.1` is stale and gives false positives.
++- `tools/quality_gate.py` diffs against `git merge-base <base> HEAD`. When a PR's commits are already in `origin/main` at CI time, scope is empty and the job passes. A green "changed code" check is only meaningful if it reports a non-zero scope.
++- Ruff `I001` is anchored at the first line of an import block, so a changed line inside an unchanged block's header escapes changed-line attribution.
++- jscpd's JSON reporter gives basenames only; use `--reporters console --absolute` to map clones to paths.
++- GitNexus index built for this worktree (77,844 nodes); `.gitnexus/` added to `info/exclude`.
++- `web/node_modules` installed by `npm --prefix web ci` (locked) for the measurements.
+diff --git a/docs/sweeps/refactoring/runs/2026-12-02/progress.md b/docs/sweeps/refactoring/runs/2026-12-02/progress.md
+new file mode 100644
+index 00000000..02238619
+--- /dev/null
++++ b/docs/sweeps/refactoring/runs/2026-12-02/progress.md
+@@ -0,0 +1,24 @@
++# Progress
++
++| Step | State | Identity |
++|---|---|---|
++| prepare | done | start `0a5bc8ffc`, base `7ec20130b`, manifest `c096333b…f67a` |
++| discover | done 2026-12-02 | same identities rechecked; tree clean except `docs/sweeps/refactoring/` (owned, uncommitted) |
++| launch | done 2026-12-02 | owner: "Launch them" (R-02–R-08); final `d1508a92c` + records |
++
++Measurements (start commit):
++- `quality_gate.py --checks code --base 7ec20130b`: exit 1, 6 findings, 165 files, 38,642 lines in scope. Ruff gate on changed non-test Python: PLR0915 ×1, PLR0911 ×2.
++- jscpd web: 2.85% total (tsx 3.02% lines); 27 clones / 272 lines touch changed non-test files. Python: 17 clones / 185 lines. knip exit 0. Fallow 3.51.0 exit 0.
++
++## Launch (2026-12-02)
++
++| Task | Rows | Agent | Commit on branch | Review | Ledger |
++|---|---|---|---|---|---|
++| T1 | R-02 | mx-feature | `ba68a3363` (from `eb2680335`) | mx-precise PASS, no findings | agent=mx-feature fix-rounds=0 gates-first-pass=y |
++| T4 | R-06, R-07 | mx-feature | `685ac4097` (from `f36779b6a`) | mx-precise PASS; Low: answer key renders only cp3c's traced gap path (cp2d, cp4 and no-trace equal by reading) | agent=mx-feature fix-rounds=0 gates-first-pass=y |
++| T3 | R-04 | mx-feature | `97325e47a`, `faab3ab76` (from `a862a39b1`, `2e067a2f2`) | mx-precise PASS; mx-adversary PASS (refusal mutants all killed at both entries). Low: no accept-path case (4 over-strict mutants survive, fail-closed). Low: step-1 test file edited in step 2 (equivalent). Info→owner: run_comparison live accept path untested at base. | agent=mx-feature fix-rounds=0 gates-first-pass=y |
++| T5 | R-09 | mx-scaffold | `53f708dad` (from `9bdc916ff`) | mx-precise PASS (batched with T2), AST probe: imports identical | agent=mx-scaffold fix-rounds=0 gates-first-pass=y |
++| T2 | R-03, R-05, R-08 | mx-scaffold | `88209356a` (from `40eefd8f9`) | mx-precise PASS (Info: calc_checks docstring, fixed in T6); mx-adversary PASS (1,000-body differential, 0 differences; pre-existing TypeError → R-10). Slow tests by coordinator: test_financial_workflow 31 passed, consumers 713 passed. | agent=mx-scaffold fix-rounds=0 gates-first-pass=y |
++| T6 | Low batch | mx-feature | `1cc8e993e`..`fe6eee17c` | Coordinator verified: T3 mutation probe (t6 copy, baselines 7/7) exit 0, no survivors; T4 gap coverage `unexercised: []`; new gap tests pass on base leads (51) and base-vs-candidate renders identical (85). | agent=mx-feature fix-rounds=0 gates-first-pass=y |
++
++Owner items: R-01, T3 Info (run_comparison live accept path untested at base). T7 (`efb67f05a`, owner "Apply these 5 code-review findings"): R-10 fixed, gate fails loudly without `end_location`, test comment, VERIFICATION trim, `kit/LeadParagraphs.tsx`: agent=mx-feature fix-rounds=0 gates-first-pass=y. T8 (`06a80e070`, `e3771a5c2`): any non-str tool type refused; `_range_end` message survives a missing `location`: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+diff --git a/docs/sweeps/refactoring/runs/2026-12-02/register.md b/docs/sweeps/refactoring/runs/2026-12-02/register.md
+new file mode 100644
+index 00000000..6aaf1cb4
+--- /dev/null
++++ b/docs/sweeps/refactoring/runs/2026-12-02/register.md
+@@ -0,0 +1,25 @@
++# Register · refactoring sweep · discover 2 December 2026
++
++Start `0a5bc8ffc`, comparison base `7ec20130b`, manifest sha256 `c096333b…f67a` (rechecked, unchanged). Raw outputs: `.superpowers/sdd/sweep-refactoring-2026-12-02/`.
++18 rows (cap 25). Fixed 9 · Decision 1 · Deferred 6 · Not-a-defect 2. Fix commits and checks: progress.md, VERIFICATION.md.
++
++| ID | Sev | Status | Root cause and evidence | Owned paths | Launch note |
++|---|---|---|---|---|---|
++| R-01 | Medium | decision | PRs #258, #262, #264 and #266 merged 5–8 s after creation. CI ran afterwards against an `origin/main` that already held their commits, so the code gate reported `0 changed file(s), 0 line(s) in scope` and passed. Local rerun of #266 at its own head (`557bd6fc5` vs parent `be21ffb90`) gives 6 findings. Logs: `qg-per-commit.txt`; CI run 46556061801. | `.github/workflows/checks.yml`, `tools/quality_gate.py` (if a guard is chosen) | Owner: (a) require checks before merge in GitHub, (b) gate fails when a PR's scope is empty because HEAD is already in base. (a) is a GitHub setting, not code. |
++| R-02 | Medium | fixed | Gate attribution defect. PR #318 added `REQUIRED_COLUMNS` inside an existing `from … import (…)` block; Ruff reports `I001` on the block's first line (3), which is unchanged, so the changed-line gate passed (`qg-pr318.txt`: 0 findings; range run: `react_frontend/market.py:3 I001`). Sibling: any block-level rule anchored before the changed line. | `tools/quality_gate.py`, `tests/test_quality_gate*.py` | Causal test first: changed line inside an import block must surface `I001`. |
++| R-03 | Low | fixed | Six gate findings live on `main` over the range: `react_frontend/market.py:3 I001`; `tools/dev_ledger.py:891 PLR0915 (57>50)`; `tools/dev_meter_gateway.py:106,131 PLR0911 (7>6)`; `tests/test_dev_meter_gateway.py:57,464 E501`. Mostly carried in by R-01 merges. `quality-gate-range.txt`. | those files | `dev_meter_gateway.py` holds spend-cap reservation code: `mx-adversary` on that diff. Behaviour unchanged; split by return-shape, no logic change. |
++| R-04 | Medium | fixed | Live-run binding checks copied in `owners/cpos.py` `run_cpos` (≈993–1014) and `run_comparison` (≈1712–1733): 23 identical lines enforcing executor mode, live route, provider cap, state dir and checker. Two sources of truth for a spend-cap guard. jscpd. | `src/deploy_workflow/owners/cpos.py` | Extract one private helper; both error codes and messages byte-identical. Money path: `mx-adversary`. Existing tests on both error codes must pass unchanged. |
++| R-05 | Low | fixed | `_strip_comments` duplicated byte-for-byte in `calc_checks.py:128` and `prose_checks.py:168` (17 lines). Same family as REF-005. jscpd. | `src/deploy_workflow/{calc_checks,prose_checks}.py` | One copy, imported by the other; respect `.importlinter` layers. |
++| R-06 | Low | fixed | Chart-gap tile block copied in `report/leads/cp2d.tsx:76`, `cp3c.tsx:283`, `cp4.tsx:19` (13–19 lines each): `chartGaps` lookup → `LeadGap` tile with trace. | those three + `report/leads/kit/` | Display-affecting: browser + Impeccable proof required at launch. Rendered DOM must be identical. |
++| R-07 | Low | fixed | Paragraph-list body copied in `cp1a.tsx:18–45`, `cp2g.tsx:73–98`, partly `cp2a.tsx:158` and duplicating `kit/slotContent.tsx` `slotPassages`. `cp1a` and `cp2g` compute `sectionLines` differently (all-text sections vs paragraph lines). | those files | Divergence not reproduced as a wrong output: evidence gap. Launch must first establish whether the difference is intended before unifying. |
++| R-08 | Info | fixed | `_first_failure` in `src/deploy_workflow/financial_workflow.py:819` has no caller anywhere (src, tests, tools, apps, proof, react_frontend). Carried REF-006, still present. | `financial_workflow.py` | Delete; nothing else changes. |
++| R-09 | Low | fixed | Found at launch by the R-02 gate fix (`quality-gate-range-t1.txt`): `I001` at `src/deploy_workflow/owners/cpos_launch.py:13`, `run_start/submissions.py:8`, `tests/test_cpos_launch.py:3`, `tests/test_credit_os_chips.py:4`. Same root cause as R-02 (block-start anchor). | those four files | T5, `mx-scaffold`, import order only. |
++| R-10 | Low | fixed | Pre-existing (same at base and candidate): in `tools/dev_meter_gateway.py`, a request tool whose `type` is a JSON list or dict raises `TypeError` at the `in HOSTED_TOOL_TYPES` check; `do_POST` catches only `ValueError`, so the request fails with an unhandled error instead of a refusal. Found by `mx-adversary` on T2 (`probes/review-T2-adversary-refusal-diff.py`). | — | Owner: predates this sweep; global rules send pre-existing findings to the owner, not into the task. |
++| D-01 | Info | deferred | Branch-diff discover (register only): `cp1a.tsx:18` ~ `cp2g.tsx:73`, 7-line paragraph collection; left by the R-07 ruling (sectionLines differ). | — | Next phase sweep, with the sectionLines question. |
++| D-02 | Info | deferred | Branch-diff discover: T6's new tests `cp2d.test.tsx:272` ~ `cp3c.test.tsx:312`, 16-line gap-render setup. Test-only; touched files 1.03% duplicated. | — | Next phase sweep. |
++| REF-005 | Low | deferred | Physical-line splitting `replace("\r\n", "\n")` now in 21 places across 14 non-Signal modules (was five algorithms). Cross-layer move; no divergence reproduced. | — | Too wide for the 800-line PR with R-02–R-08. Next phase sweep. |
++| REF-007 | Low | deferred | Coverage chart extrema/percent clone not found by jscpd at start commit; original paths were not recorded. No fix evidence. | — | Evidence gap; closes only with the original path. |
++| PERF-001 | Info | deferred | Coverage date grouping read count. Optimization kind, outside this refactoring sweep. | — | Optimization sweep. |
++| REF-008/009 | Info | deferred | macOS `TMPDIR` path length and Vitest 300 s timeouts: environment, not code. Not re-run in discover. | — | Platform-only; re-observe at launch gates. |
++| N-01 | — | not-a-defect | Fallow 3.8.1 (old contract) reports 4 unused exports; CI's pinned 3.51.0 reports none (`fallow-3.51.txt`, exit 0). `font-mono` is a `:global` class. The other three are exported but used only in their own file. | — | Contract corrected to 3.51.0. |
++| N-02 | — | not-a-defect | Destructuring/JSX clones: `StartRun.tsx` 167~514 (27 lines, a state hook's return and its destructure), Coverage `<select>` blocks, CSS token blocks. No shared logic. | — | — |
+diff --git a/docs/sweeps/refactoring/runs/2026-12-02/report.md b/docs/sweeps/refactoring/runs/2026-12-02/report.md
+new file mode 100644
+index 00000000..75bdfedd
+--- /dev/null
++++ b/docs/sweeps/refactoring/runs/2026-12-02/report.md
+@@ -0,0 +1,14 @@
++# Refactoring sweep report · 2 December 2026
++
++| Item / Check | Scope / Identity | Result |
++|---|---|---|
++| Base and tree | `0a5bc8ffc` (= origin/main) → `claude/sweep-prepare-30b072` | Comparison base `7ec20130b`, 649 commits unswept |
++| Rows | [register.md](register.md) | Fixed 9 (R-02–R-10; R-10 from /code-review). Decision 1 (R-01). Deferred 6. Not-a-defect 2 |
++| Whole-range gate | `quality_gate.py --checks code --base 7ec20130b` | 6 findings at start (10 once R-02 sees ranges) → 0 |
++| Gates | candidate | Quality gate code/imports/security, 2,076 targeted pytest, Vitest 11,291 (8 shards), web lint/format/types/unused/Fallow 3.51.0/duplication/build/scripts/file gates, gitleaks: all exit 0 |
++| Fidelity | CP-1A, CP-2D, CP-2G, CP-3C, CP-4 leads | 85 renders identical base vs candidate; proof:connected Chrome + Edge; Impeccable identical base vs candidate (7 pre-existing) |
++| Reviews | per task | `mx-precise` PASS ×5; `mx-adversary` PASS on spend code (T2, T3); pre-merge `mx-architect` (Fable 5.2) PASS, 3 Low fixed |
++
++Each task's ledger line is in `VERIFICATION.md`. Probes and logs: `.superpowers/sdd/sweep-refactoring-2026-12-02/` (gitignored).
++
++Not verified: weekly full pytest; Vitest coverage threshold; live provider runs; ruff ranges other than I001 under the real tool; GitNexus re-index (invalid UTF-8); the `adversarial-reviewer` personas (skill not loadable in the reviewer).
+diff --git a/react_frontend/market.py b/react_frontend/market.py
+index c5029fc1..94748798 100644
+--- a/react_frontend/market.py
++++ b/react_frontend/market.py
+@@ -19,9 +19,9 @@ from urllib.parse import SplitResult
+ from deploy_workflow import http_base
+ from deploy_workflow.accounts import store as account_store
+ from deploy_workflow.market_file import (
++    REQUIRED_COLUMNS,
+     MarketFileError,
+     MarketIssuer,
+-    REQUIRED_COLUMNS,
+     MarketRow,
+     match_market_rows,
+     read_market_file,
+diff --git a/src/deploy_workflow/calc_checks.py b/src/deploy_workflow/calc_checks.py
+index 158bb58d..75120b8c 100644
+--- a/src/deploy_workflow/calc_checks.py
++++ b/src/deploy_workflow/calc_checks.py
+@@ -1,9 +1,9 @@
+ """Deterministic arithmetic verifier for ``## Calculations`` pipe tables.
+ 
+-Pure stdlib module: zero I/O, zero ``eval()`` or ``exec()``. Numeric literals are replaced with
+-fresh placeholder names (``_n0``, ``_n1``, ...) bound to exact ``Decimal`` values and evaluated over
+-a strictly whitelisted ``ast.parse(..., mode="eval")`` tree inside a dynamically sized ``Decimal``
+-``localcontext``.
++Pure module (stdlib only, transitively): zero I/O, zero ``eval()`` or ``exec()``. Numeric
++literals are replaced with fresh placeholder names (``_n0``, ``_n1``, ...) bound to exact
++``Decimal`` values and evaluated over a strictly whitelisted ``ast.parse(..., mode="eval")``
++tree inside a dynamically sized ``Decimal`` ``localcontext``.
+ """
+ 
+ from __future__ import annotations
+@@ -24,6 +24,8 @@ from decimal import (
+ )
+ from typing import NamedTuple
+ 
++from deploy_workflow.prose_checks import _strip_comments
++
+ FENCE = "```"
+ HEADING = re.compile(r"(#{1,6}) +(.*?)\s*")
+ _DELIM_CELL_RE = re.compile(r"^:?-+:?$")
+@@ -125,25 +127,6 @@ def _physical_lines(text: str) -> list[str]:
+     return lines
+ 
+ 
+-def _strip_comments(line: str, in_comment: bool) -> tuple[str, bool]:
+-    kept: list[str] = []
+-    rest = line
+-    while rest:
+-        if in_comment:
+-            end = rest.find("-->")
+-            if end < 0:
+-                return "".join(kept), True
+-            rest, in_comment = rest[end + 3 :], False
+-        else:
+-            start = rest.find("<!--")
+-            if start < 0:
+-                kept.append(rest)
+-                break
+-            kept.append(rest[:start])
+-            rest, in_comment = rest[start + 4 :], True
+-    return "".join(kept), in_comment
+-
+-
+ def _visible_lines(text: str) -> list[tuple[int, str, bool]]:
+     out: list[tuple[int, str, bool]] = []
+     fenced = in_comment = False
+diff --git a/src/deploy_workflow/financial_workflow.py b/src/deploy_workflow/financial_workflow.py
+index fa3d68e5..5784e34e 100644
+--- a/src/deploy_workflow/financial_workflow.py
++++ b/src/deploy_workflow/financial_workflow.py
+@@ -816,14 +816,6 @@ def _column_failure(  # noqa: PLR0911, PLR0913 - pre-existing (9 returns, 7 argu
+     return None
+ 
+ 
+-def _first_failure(
+-    book: Any, table: Any, extracted: Any, statement: str | None, column: tuple[Any, Any]
+-) -> int | None:
+-    """The index in `_COVERAGE_CHECKS` of `_column_failure`, or None."""
+-    failure = _column_failure(book, table, extracted, statement, column)
+-    return None if failure is None else failure[0]
+-
+-
+ _Rows = frozenset[tuple[str, str]]
+ # a unit's own rows, and its peers: for each, its rows and its own printed header (CP1H-R23.27.2)
+ _Unit = tuple[_Rows, tuple[tuple[_Rows, tuple[str, ...]], ...]]
+diff --git a/src/deploy_workflow/owners/cpos.py b/src/deploy_workflow/owners/cpos.py
+index cd8f8c00..c3ed4286 100644
+--- a/src/deploy_workflow/owners/cpos.py
++++ b/src/deploy_workflow/owners/cpos.py
+@@ -991,27 +991,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
+         raise ValueError(f"cpos_width: between 1 and {MAX_MODULE_WIDTH} modules at once")
+     workflow_raw = manifest.read_bytes()
+     request = HandoffPlan.model_validate_json(workflow_raw)
+-    from deploy_workflow.model.adapter import LiveAdapter
+-    from deploy_workflow.model.copilot_adapter import CopilotAdapter
+-    from deploy_workflow.model.handoff import HandoffExecutor
+-
+-    live = isinstance(execute, HandoffExecutor) and isinstance(
+-        execute.adapter, LiveAdapter | CopilotAdapter
+-    )
+-    if (request.execution == "live-provider") != live:
+-        raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
+-    if live and isinstance(execute, HandoffExecutor):
+-        _require_live_route(execute.adapter.config_id)
+-    if (
+-        live
+-        and isinstance(execute, HandoffExecutor)
+-        and (
+-            execute.budget.cap_usd != request.provider_cap_usd
+-            or execute.directory.resolve() != (directory / "live").resolve()
+-            or execute.check is not check
+-        )
+-    ):
+-        raise ValueError("cpos_live_binding: executor must share this run's cap, state and checker")
++    live = _live_binding(request, execute, directory, check)
+     if request.execution == "live-provider" and request.layout is None:
+         raise ValueError("cpos_layout: a live-provider run needs a delivery layout")
+     if request.layout is None and (
+@@ -1287,6 +1267,38 @@ def _require_live_route(config: str) -> None:
+         raise ValueError("live CP-OS runs require a Copilot configuration")
+ 
+ 
++def _live_binding(
++    request: "HandoffPlan | ComparisonPlan",
++    execute: Callable[[HandoffTask], bytes],
++    directory: Path,
++    check: Callable[[HandoffTask, bytes], tuple[str, ...]],
++) -> bool:
++    """Whether this run is live; refuse a live manifest or executor that is not the bounded
++    live executor sharing this run's cap, state folder and checker."""
++    from deploy_workflow.model.adapter import LiveAdapter
++    from deploy_workflow.model.copilot_adapter import CopilotAdapter
++    from deploy_workflow.model.handoff import HandoffExecutor
++
++    live = isinstance(execute, HandoffExecutor) and isinstance(
++        execute.adapter, LiveAdapter | CopilotAdapter
++    )
++    if (request.execution == "live-provider") != live:
++        raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
++    if live and isinstance(execute, HandoffExecutor):
++        _require_live_route(execute.adapter.config_id)
++    if (
++        live
++        and isinstance(execute, HandoffExecutor)
++        and (
++            execute.budget.cap_usd != request.provider_cap_usd
++            or execute.directory.resolve() != (directory / "live").resolve()
++            or execute.check is not check
++        )
++    ):
++        raise ValueError("cpos_live_binding: executor must share this run's cap, state and checker")
++    return live
++
++
+ def live_adapter_for(
+     selected: "ModelConfig", ruling: Path, environ: Mapping[str, str], rulings_root: Path | None
+ ) -> "LiveAdapter | CopilotAdapter":
+@@ -1710,27 +1722,7 @@ def run_comparison(
+ ) -> Path:
+     """CP-OS: verify both deliveries, request/check CP-8, publish its actual handoff."""
+     request = ComparisonPlan.model_validate_json(manifest.read_bytes())
+-    from deploy_workflow.model.adapter import LiveAdapter
+-    from deploy_workflow.model.copilot_adapter import CopilotAdapter
+-    from deploy_workflow.model.handoff import HandoffExecutor
+-
+-    live = isinstance(execute, HandoffExecutor) and isinstance(
+-        execute.adapter, LiveAdapter | CopilotAdapter
+-    )
+-    if (request.execution == "live-provider") != live:
+-        raise ValueError("cpos_execution_mode: live mode requires the bounded live executor")
+-    if live and isinstance(execute, HandoffExecutor):
+-        _require_live_route(execute.adapter.config_id)
+-    if (
+-        live
+-        and isinstance(execute, HandoffExecutor)
+-        and (
+-            execute.budget.cap_usd != request.provider_cap_usd
+-            or execute.directory.resolve() != (directory / "live").resolve()
+-            or execute.check is not check
+-        )
+-    ):
+-        raise ValueError("cpos_live_binding: executor must share this run's cap, state and checker")
++    live = _live_binding(request, execute, directory, check)
+     if request.run.requested_modules != ("CP-8",) or request.run.pathway != "credit_snapshot":
+         raise ValueError("cp8_scope: select CP-8 deliverable comparison on the snapshot shell")
+     prior_view, prior = _comparison_bundle(manifest.parent, request.prior)
+diff --git a/src/deploy_workflow/owners/cpos_launch.py b/src/deploy_workflow/owners/cpos_launch.py
+index 31168a4f..9b962915 100644
+--- a/src/deploy_workflow/owners/cpos_launch.py
++++ b/src/deploy_workflow/owners/cpos_launch.py
+@@ -130,8 +130,8 @@ from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
+ from deploy_workflow.owners import (
+     cp2g,
+     cpos_custom,
+-    cpos_history,
+     cpos_forecast,
++    cpos_history,
+     cpos_launch_methods,
+     cpos_periods,
+     cpos_reader,
+diff --git a/src/deploy_workflow/run_start/submissions.py b/src/deploy_workflow/run_start/submissions.py
+index 5f9d557b..4ef872d3 100644
+--- a/src/deploy_workflow/run_start/submissions.py
++++ b/src/deploy_workflow/run_start/submissions.py
+@@ -29,7 +29,8 @@ from types import MappingProxyType
+ from typing import Any, BinaryIO, Literal, NotRequired, TypedDict, cast
+ 
+ from deploy_vii.contracts import MODULE_ESTIMATE_USD, PATHWAY_CAP_USD, PathwayId
+-from deploy_vii.registry import dependencies, plan as plan_modules
++from deploy_vii.registry import dependencies
++from deploy_vii.registry import plan as plan_modules
+ from deploy_workflow import changes, method_scripts, public_origin
+ from deploy_workflow import sector_rv_refresh as srv
+ from deploy_workflow.accounts.analyst_names import (
+diff --git a/tests/test_cpos_launch.py b/tests/test_cpos_launch.py
+index 8f3087c3..6690b956 100644
+--- a/tests/test_cpos_launch.py
++++ b/tests/test_cpos_launch.py
+@@ -38,7 +38,6 @@ from deploy_workflow.model.providers import build
+ from deploy_workflow.model.turn import Compaction, ModelSpec, ToolCall, Turn, Usage, hosted_kind
+ from deploy_workflow.owners import cpos, cpos_forecast, cpos_launch
+ from deploy_workflow.owners import cpos_cp1_check as cp1_check
+-from deploy_workflow.owners.cpos_launch_prompts import FORECAST_LINES_RULE
+ from deploy_workflow.owners.cpos import (
+     HandoffPlan,
+     HandoffTask,
+@@ -56,6 +55,7 @@ from deploy_workflow.owners.cpos_launch import (
+     refuse_deactivated,
+     without_for,
+ )
++from deploy_workflow.owners.cpos_launch_prompts import FORECAST_LINES_RULE
+ from deploy_workflow.run_events import read_events
+ from deploy_workflow.run_expectations import RULES, Item
+ 
+diff --git a/tests/test_cpos_live_binding.py b/tests/test_cpos_live_binding.py
+new file mode 100644
+index 00000000..86652a18
+--- /dev/null
++++ b/tests/test_cpos_live_binding.py
+@@ -0,0 +1,123 @@
++"""CP-OS refuses a run whose executor is not the bounded live executor bound to that run.
++
++Both entry points, ``run_handoffs`` and ``run_comparison``, raise before any dispatch. No provider
++is called and no credential is read: the only adapters are the two fakes below, subclasses of the
++real adapter classes created without running their constructors, so that ``isinstance`` holds
++and ``HandoffExecutor`` can be built (it reads ``config_id`` and ``ruling`` only).
++"""
++
++import json
++from decimal import Decimal
++from pathlib import Path
++
++import pytest
++from test_cpos_parallel import Case
++
++from deploy_workflow.model.adapter import LiveAdapter
++from deploy_workflow.model.copilot_adapter import CopilotAdapter
++from deploy_workflow.model.handoff import HandoffExecutor
++from deploy_workflow.owners.cpos import run_comparison, run_handoffs
++
++MODE = "cpos_execution_mode: live mode requires the bounded live executor"
++BINDING = "cpos_live_binding: executor must share this run's cap, state and checker"
++ROUTE = "live CP-OS runs require a Copilot configuration"
++CAP = Decimal(25)
++
++
++class _FakeCopilot(CopilotAdapter):
++    config_id = "copilot-sol-medium"
++    ruling = None
++
++    def __init__(self) -> None:  # the real constructor runs the live gate
++        pass
++
++
++class _FakeOpenAI(LiveAdapter):
++    config_id = "sol-medium"
++    ruling = None
++
++    def __init__(self) -> None:  # the real constructor runs the live gate
++        pass
++
++
++@pytest.fixture(scope="module")
++def case(tmp_path_factory) -> Case:
++    return Case(tmp_path_factory.mktemp("live-binding"))
++
++
++def _manifest(case: Case, entry: str, execution: str) -> Path:
++    plan = json.loads(case.manifest.read_text())
++    live = execution == "live-provider"
++    if entry == "comparison":
++        ref = {"path": "x", "sha256": "0" * 64}
++        plan = {
++            "run": plan["run"],
++            "prior": ref,
++            "current": ref,
++            "instructions": ref,
++            "max_attempts": 1 if live else 2,
++        }
++    plan["execution"] = execution
++    plan["provider_cap_usd"] = str(CAP) if live else "0"
++    manifest = case.root / f"{entry}-{execution}.json"
++    manifest.write_text(json.dumps(plan))
++    return manifest
++
++
++def _plain(task):
++    raise AssertionError("no module may be dispatched")
++
++
++@pytest.mark.parametrize("entry", ["handoffs", "comparison"])
++@pytest.mark.parametrize(
++    ("executor", "message"),
++    [
++        ("plain", MODE),
++        ("live", MODE),
++        ("cap", BINDING),
++        ("directory", BINDING),
++        ("check", BINDING),
++        ("route", ROUTE),
++    ],
++)
++def test_a_run_not_bound_to_its_live_executor_is_refused(case, tmp_path, entry, executor, message):
++    directory = tmp_path / "run"
++    check = case.check
++    if executor == "plain":
++        execute = _plain
++    else:
++        execute = HandoffExecutor(
++            tmp_path / "elsewhere" if executor == "directory" else directory / "live",
++            adapter=_FakeOpenAI() if executor == "route" else _FakeCopilot(),
++            cap_usd=CAP + 1 if executor == "cap" else CAP,
++            check=(lambda task, raw: ()) if executor == "check" else check,
++        )
++    run = run_handoffs if entry == "handoffs" else run_comparison
++    manifest = _manifest(case, entry, "synthetic" if executor == "live" else "live-provider")
++    with pytest.raises(ValueError) as refused:
++        run(manifest, directory, execute=execute, check=check)
++    assert str(refused.value) == message
++
++
++# The run_handoffs case proves acceptance by reaching the next failure (_pinned_inputs opening
++# northbridge-filing.txt); reordering the post-binding steps changes this, not the binding.
++@pytest.mark.parametrize(
++    ("entry", "later"),
++    [
++        ("handoffs", (FileNotFoundError, "northbridge-filing.txt")),
++        ("comparison", (ValueError, "cp8_scope: select CP-8 deliverable comparison")),
++    ],
++)
++def test_a_correctly_bound_live_executor_passes_the_binding_checks(case, tmp_path, entry, later):
++    """The bound executor is accepted: the run reaches its next named failure, past the binding."""
++    kind, text = later
++    directory = tmp_path / "run"
++    execute = HandoffExecutor(
++        directory / "live", adapter=_FakeCopilot(), cap_usd=CAP, check=case.check
++    )
++    run = run_handoffs if entry == "handoffs" else run_comparison
++    manifest = _manifest(case, entry, "live-provider")
++    with pytest.raises(kind) as refused:
++        run(manifest, directory, execute=execute, check=case.check)
++    assert text in str(refused.value)
++    assert not any(m in str(refused.value) for m in (MODE, BINDING, ROUTE))
+diff --git a/tests/test_credit_os_chips.py b/tests/test_credit_os_chips.py
+index f1790334..13a882dd 100644
+--- a/tests/test_credit_os_chips.py
++++ b/tests/test_credit_os_chips.py
+@@ -27,8 +27,8 @@ from deploy_workflow import update_library
+ from deploy_workflow.credit_os.store import workspace_store
+ from deploy_workflow.credit_os_catalogue import catalogue
+ from deploy_workflow.credit_os_chips import (
+-    chips,
+     basis_locators,
++    chips,
+     chips_for_output,
+     inventory,
+     inventory_alternates,
+diff --git a/tests/test_dev_meter_gateway.py b/tests/test_dev_meter_gateway.py
+index ede76414..113274a1 100644
+--- a/tests/test_dev_meter_gateway.py
++++ b/tests/test_dev_meter_gateway.py
+@@ -11,7 +11,7 @@ from pathlib import Path
+ 
+ import pytest
+ 
+-from tools.dev_meter_gateway import GatewayConfig, handle_responses
++from tools.dev_meter_gateway import GatewayConfig, _refusal, handle_responses
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ LEDGER = ROOT / "tools" / "dev_ledger.py"
+@@ -54,7 +54,8 @@ def ledgers(db: Path) -> list[dict[str, object]]:
+     conn = sqlite3.connect(db)
+     conn.row_factory = sqlite3.Row
+     rows = conn.execute(
+-        "SELECT request_id, max_cost, actual, accounted_for FROM metered_requests ORDER BY request_id"
++        "SELECT request_id, max_cost, actual, accounted_for "
++        "FROM metered_requests ORDER BY request_id"
+     ).fetchall()
+     conn.close()
+     return [dict(row) for row in rows]
+@@ -461,7 +462,8 @@ def test_streaming_is_settled_from_the_completed_event(tmp_path: Path) -> None:
+ 
+     sse = (
+         b'data: {"type":"response.created","response":{"id":"r1"}}\n\n'
+-        b'data: {"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":50000,"output_tokens":0}}}\n\n'
++        b'data: {"type":"response.completed","response":{"id":"r1",'
++        b'"usage":{"input_tokens":50000,"output_tokens":0}}}\n\n'
+         b"data: [DONE]\n\n"
+     )
+ 
+@@ -633,6 +635,21 @@ def test_hosted_tools_and_remote_media_are_refused(tmp_path: Path, extra: object
+     assert ledgers(db) == []
+ 
+ 
++@pytest.mark.parametrize(
++    ("tool", "message"),
++    [
++        ({"type": ["function"]}, "tool type ['function'] is not an approved local function"),
++        ({"type": {"a": 1}}, "tool type {'a': 1} is not an approved local function"),
++        ({"type": bytearray(b"f")}, "tool type bytearray(b'f') is not an approved local function"),
++        ({"name": "f"}, "tool type None is not an approved local function"),
++    ],
++)
++def test_a_non_string_tool_type_is_refused_not_a_crash(
++    tool: dict[str, object], message: str
++) -> None:
++    assert _refusal({"tools": [tool], "input": "x"}) == message
++
++
+ def test_loopback_forward_requires_flag_and_loopback_host(monkeypatch: pytest.MonkeyPatch) -> None:
+     from deploy_workflow.model.transport import TransportError
+     from tools.dev_meter_gateway import _https_forward
+diff --git a/tests/test_quality_gate.py b/tests/test_quality_gate.py
+index 69fe35cb..00b3e33b 100644
+--- a/tests/test_quality_gate.py
++++ b/tests/test_quality_gate.py
+@@ -1215,3 +1215,32 @@ def test_an_unusable_lockfile_is_a_gate_error(tmp_path, content):
+         (tmp_path / "web/package-lock.json").write_text(content, encoding="utf-8")
+     with pytest.raises(quality_gate.GateError):
+         quality_gate.npm_lock_count(tmp_path)
++
++
++_SORTED_IMPORT = "from os import (\n    getcwd,\n    path,\n)\n\nprint(getcwd, path)\n"
++
++
++def _import_findings(repo: Path, after: str, before: str = _SORTED_IMPORT) -> list[str]:
++    (repo / "m.py").write_text(before, encoding="utf-8")
++    _git(repo, "add", ".")
++    _git(repo, "commit", "-q", "-m", "base")
++    (repo / "m.py").write_text(after, encoding="utf-8")
++    result = quality_gate.code_gate(repo, "HEAD")
++    return [f"{f.line}:{f.code}" for f in result.findings if f.code == "I001"]
++
++
++def test_a_name_added_inside_an_import_block_reports_the_block_finding(tmp_path):
++    # Ruff reports I001 at the block's first line; the changed line is inside its range.
++    after = _SORTED_IMPORT.replace("    getcwd,\n", "    getcwd,\n    environ,\n")
++    assert _import_findings(_repo(tmp_path), after) == ["1:I001"]
++
++
++def test_an_unsorted_import_block_with_no_changed_line_in_it_stays_out_of_scope(tmp_path):
++    unsorted = "from os import (\n    path,\n    getcwd,\n)\n\nprint(getcwd, path)\n"
++    after = unsorted + "print(1)\n"
++    assert _import_findings(_repo(tmp_path), after, before=unsorted) == []
++
++
++def test_a_ruff_row_without_an_end_row_fails_loudly() -> None:
++    with pytest.raises(quality_gate.GateError, match="ruff"):
++        quality_gate._range_end({"filename": "x.py"})
+diff --git a/tools/dev_ledger.py b/tools/dev_ledger.py
+index ac93adb9..f71fa621 100644
+--- a/tools/dev_ledger.py
++++ b/tools/dev_ledger.py
+@@ -888,6 +888,26 @@ def add_approval_commands(sub: argparse._SubParsersAction[argparse.ArgumentParse
+     approve.add_argument("shown_plan", help="SHA-256 in the approved spec and plan card")
+ 
+ 
++def add_settlement_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
++    settle = sub.add_parser("settle")
++    settle.add_argument("run")
++    settle.add_argument("id")
++    settle.add_argument("actual", type=int)
++    reconcile = sub.add_parser("reconcile")
++    reconcile.add_argument("run")
++    reconcile.add_argument("id")
++    reconcile.add_argument("actual", type=int)
++    reconcile.add_argument("reason")
++    accept = sub.add_parser("accept")
++    accept.add_argument("run")
++    accept.add_argument("id")
++    accept.add_argument("expected_revision", type=int)
++    accept.add_argument("--candidate")
++    merged = sub.add_parser("merged")
++    for field in ("run", "id", "candidate", "merged_sha", "target"):
++        merged.add_argument(field)
++
++
+ def arguments() -> argparse.Namespace:
+     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+     parser.add_argument("--db", type=Path)
+@@ -918,23 +938,7 @@ def arguments() -> argparse.Namespace:
+     status = sub.add_parser("status")
+     status.add_argument("run")
+     status.add_argument("--text", action="store_true")
+-    settle = sub.add_parser("settle")
+-    settle.add_argument("run")
+-    settle.add_argument("id")
+-    settle.add_argument("actual", type=int)
+-    reconcile = sub.add_parser("reconcile")
+-    reconcile.add_argument("run")
+-    reconcile.add_argument("id")
+-    reconcile.add_argument("actual", type=int)
+-    reconcile.add_argument("reason")
+-    accept = sub.add_parser("accept")
+-    accept.add_argument("run")
+-    accept.add_argument("id")
+-    accept.add_argument("expected_revision", type=int)
+-    accept.add_argument("--candidate")
+-    merged = sub.add_parser("merged")
+-    for field in ("run", "id", "candidate", "merged_sha", "target"):
+-        merged.add_argument(field)
++    add_settlement_commands(sub)
+     metered = sub.add_parser("metered-policy")
+     metered.add_argument("run")
+     metered.add_argument("policy", type=Path)
+diff --git a/tools/dev_meter_gateway.py b/tools/dev_meter_gateway.py
+index 39a44136..fd4a0ce1 100644
+--- a/tools/dev_meter_gateway.py
++++ b/tools/dev_meter_gateway.py
+@@ -110,10 +110,24 @@ def _refusal(body: dict[str, Any]) -> str | None:
+     settled from the ``response.completed`` event. Only context the pinned price plainly
+     cannot cover is refused before any upstream byte.
+     """
+-    if body.get("conversation") is not None:
+-        return "conversation carry is not priced by the approved metered policy"
+-    if body.get("previous_response_id") is not None:
+-        return "previous_response_id is not priced by the approved metered policy"
++    return (
++        _option_refusal(body)
++        or _tool_refusal(body.get("tools"))
++        or _input_refusal(body.get("input"))
++    )
++
++
++def _option_refusal(body: dict[str, Any]) -> str | None:
++    """The first body option the approved policy does not price, or ``None``."""
++    for key, reason in (
++        ("conversation", "conversation carry is not priced by the approved metered policy"),
++        (
++            "previous_response_id",
++            "previous_response_id is not priced by the approved metered policy",
++        ),
++    ):
++        if body.get(key) is not None:
++            return reason
+     include = body.get("include")
+     if include and include != ["reasoning.encrypted_content"]:
+         return "include requests an unsupported or unpriced output field"
+@@ -125,7 +139,7 @@ def _refusal(body: dict[str, Any]) -> str | None:
+     tier = body.get("service_tier")
+     if tier is not None and tier != "default":
+         return "service_tier is not the approved Standard tier"
+-    return _tool_refusal(body.get("tools")) or _input_refusal(body.get("input"))
++    return None
+ 
+ 
+ def _tool_refusal(tools: object) -> str | None:
+@@ -134,18 +148,26 @@ def _tool_refusal(tools: object) -> str | None:
+     if not isinstance(tools, list):
+         return "tools must be a list"
+     for tool in tools:
+-        if not isinstance(tool, dict):
+-            return "each tool must be an object"
+-        if tool.get("type") == "function":
+-            if not isinstance(tool.get("name"), str) or not tool["name"]:
+-                return "function tools must carry a name"
+-            continue
+-        if tool.get("type") in HOSTED_TOOL_TYPES:
+-            return "hosted tools are not approved by the metered policy"
+-        return f"tool type {tool.get('type')!r} is not an approved local function"
++        reason = _single_tool_refusal(tool)
++        if reason is not None:
++            return reason
+     return None
+ 
+ 
++def _single_tool_refusal(tool: object) -> str | None:
++    if not isinstance(tool, dict):
++        return "each tool must be an object"
++    if not isinstance(tool.get("type"), str):
++        return f"tool type {tool.get('type')!r} is not an approved local function"
++    if tool.get("type") == "function":
++        if not isinstance(tool.get("name"), str) or not tool["name"]:
++            return "function tools must carry a name"
++        return None
++    if tool.get("type") in HOSTED_TOOL_TYPES:
++        return "hosted tools are not approved by the metered policy"
++    return f"tool type {tool.get('type')!r} is not an approved local function"
++
++
+ def _input_refusal(input_field: object) -> str | None:
+     def scan(value: object) -> str | None:
+         if isinstance(value, dict):
+diff --git a/tools/quality_gate.py b/tools/quality_gate.py
+index 4970ba87..30c486e8 100644
+--- a/tools/quality_gate.py
++++ b/tools/quality_gate.py
+@@ -70,6 +70,7 @@ class Finding:
+     line: int
+     code: str
+     message: str
++    end_line: int = 0  # last line of a ruff finding's range; 0 or below ``line`` means one line
+ 
+     def __str__(self) -> str:
+         return f"{self.path}:{self.line}: {self.tool} {self.code} {self.message}"
+@@ -321,7 +322,9 @@ def in_scope(finding: Finding, owned: dict[str, set[int]], context: dict[str, se
+     file_level = finding.line <= 0 or (finding.tool == "ruff" and finding.code in FILE_LEVEL_CODES)
+     if file_level and owned.get(finding.path):
+         return True
+-    if finding.line in owned.get(finding.path, set()):
++    mine = owned.get(finding.path, set())
++    last = finding.end_line if finding.tool == "ruff" else 0
++    if any(line in mine for line in range(finding.line, max(last, finding.line) + 1)):
+         return True
+     unresolved = finding.tool == "ruff" and finding.code.startswith("F")
+     return unresolved and finding.line in context.get(finding.path, set())
+@@ -379,11 +382,24 @@ def ruff_findings(root: Path, python: str, files: list[str]) -> list[Finding]:
+             row["location"]["row"],
+             row.get("code") or "syntax",
+             row["message"],
++            _range_end(row),
+         )
+         for row in json.loads(done.stdout)
+     ]
+ 
+ 
++def _range_end(row: dict[str, Any]) -> int:
++    """Last line a ruff finding covers; a range ending at column 1 stops on the line before."""
++    end = row.get("end_location") or {}
++    if not end.get("row"):
++        where = f"{row.get('filename')} line {row.get('location', {}).get('row')}"
++        raise GateError(f"ruff row for {where} has no end_location.row")
++    last = int(end["row"])
++    if last > row["location"]["row"] and end.get("column") == 1:
++        last -= 1
++    return last
++
++
+ def format_lines(root: Path, python: str, path: str) -> set[int]:
+     """Current line numbers ``ruff format`` would change in ``path``."""
+     command = [python, "-m", "ruff", "format", "--config", str(GATE_CONFIG), "--diff", path]
+diff --git a/web/src/pages/connected/report/leads/cp1a.tsx b/web/src/pages/connected/report/leads/cp1a.tsx
+index 117f180a..f00342c6 100644
+--- a/web/src/pages/connected/report/leads/cp1a.tsx
++++ b/web/src/pages/connected/report/leads/cp1a.tsx
+@@ -1,6 +1,5 @@
+-import { FindingParagraph, findingBlocks } from "../../ReportContent";
+-import { classifySections, evidencePath, type Section } from "../../publishedReport";
+-import { traceKey } from "../../reportView";
++import { findingBlocks } from "../../ReportContent";
++import { classifySections, type Section } from "../../publishedReport";
+ import { FixedSlot } from "../ModuleProse";
+ import { Bento } from "../overview/Tile";
+ import { BusinessCapitalTimeline } from "./BusinessCapitalTimeline";
+@@ -11,11 +10,12 @@ import { businessMixTable } from "./businessMix";
+ import { businessStructure } from "./businessStructureData";
+ import { withDraws } from "./draws";
+ import { slotSections } from "./foundation/financialSlots";
++import { LeadParagraphs } from "./kit/LeadParagraphs";
+ import { drawsNothing, eventsOf, leadHref, mapOf } from "./read";
+ import type { LeadProps, ModuleSlot } from "./types";
+ 
+ function writtenSections(lead: LeadProps, sections: Section[]) {
+-  const { entry, run } = lead;
++  const { entry } = lead;
+   const paragraphs = sections.flatMap(({ blocks, heading }) =>
+     blocks.flatMap((block) => (block.type === "text" ? [{ block, heading }] : [])),
+   );
+@@ -27,20 +27,7 @@ function writtenSections(lead: LeadProps, sections: Section[]) {
+         ? [line]
+         : [],
+     ),
+-    content: (
+-      <div className="grid min-w-0 gap-2">
+-        {paragraphs.map(({ block, heading }) => (
+-          <FindingParagraph
+-            key={block.line}
+-            block={block}
+-            trace={traceKey(entry, block.line)}
+-            href={evidencePath(run.folder, entry, block.line)}
+-            pathway={run.pathway}
+-            disclosure={heading}
+-          />
+-        ))}
+-      </div>
+-    ),
++    content: <LeadParagraphs lead={lead} paragraphs={paragraphs} className="grid min-w-0 gap-2" />,
+   };
+ }
+ 
+diff --git a/web/src/pages/connected/report/leads/cp2d.test.tsx b/web/src/pages/connected/report/leads/cp2d.test.tsx
+index 80f39630..3b75c6e1 100644
+--- a/web/src/pages/connected/report/leads/cp2d.test.tsx
++++ b/web/src/pages/connected/report/leads/cp2d.test.tsx
+@@ -450,3 +450,22 @@ it("holds ambiguous and wrong-unit runway rows without borrowing an older amount
+   expect(runway().getByText("Value not available")).toBeVisible();
+   expect(runway().queryByText(/8 months|10 months/)).toBeNull();
+ });
++
++// A published gap for the bridge itself: the module's reason in the tile, traced to its table line
++// when the gap names one and untraced when it does not.
++it.each([
++  ["with a gap table line", 22, true],
++  ["without a gap table line", undefined, false],
++])("draws the liquidity bridge as a stated gap %s", (_name, line, traced) => {
++  const made = liquidity(BRIDGE, [EVENTS]);
++  made.output.charts = [];
++  made.output.chartGaps = [
++    { title: "Liquidity bridge", table: line as number, gap: "no opening liquidity supplied" },
++  ];
++  render(liquidityPage(made));
++  const tile = screen.getByRole("region", { name: "Liquidity bridge" });
++  expect(within(tile).getByText("No opening liquidity supplied")).toBeVisible();
++  const trace = within(tile).queryByRole("link", { name: "Source for Liquidity bridge" });
++  if (traced) expect(trace).toHaveAttribute("href", expect.stringContaining("#evidence/"));
++  else expect(trace).toBeNull();
++});
+diff --git a/web/src/pages/connected/report/leads/cp2d.tsx b/web/src/pages/connected/report/leads/cp2d.tsx
+index 6363033b..212724b8 100644
+--- a/web/src/pages/connected/report/leads/cp2d.tsx
++++ b/web/src/pages/connected/report/leads/cp2d.tsx
+@@ -3,9 +3,10 @@ import { Bridge, BridgeLegend, bridgeOf, stepTable, type Step } from "./bridge";
+ import { withDraws } from "./draws";
+ import { rowBasis } from "./written";
+ import { slotSections } from "./foundation/financialSlots";
++import { chartGapTile } from "./kit/chartGap";
+ import { datedSlot, slotPassages } from "./kit/slotContent";
+ import { RUNWAY, runwaySlot } from "./liquidityRunway";
+-import { CompactGap, LeadFigure, LeadGap, Trace, type LeadTable } from "./parts";
++import { CompactGap, LeadFigure, Trace, type LeadTable } from "./parts";
+ import { chartOf, leadHref, drawsNothing } from "./read";
+ import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
+ 
+@@ -69,21 +70,7 @@ function bridgeSlot(lead: LeadProps): ModuleSlotContent | null {
+   if (chart.state === "absent") return slotPassages(lead, ["chart data: liquidity bridge"]);
+   const href = leadHref(lead);
+   if (chart.state === "gap") {
+-    const line = lead.entry.output.chartGaps?.find((gap) => gap.title === TITLE)?.table;
+-    return {
+-      presentation: "tile",
+-      indicator: "gap",
+-      sectionLines: slotSections(lead.entry, [line]),
+-      content: (
+-        <LeadGap
+-          span={12}
+-          label={TITLE}
+-          title={TITLE}
+-          reason={chart.reason}
+-          trace={line === undefined ? undefined : <Trace href={href(line)} name={TITLE} />}
+-        />
+-      ),
+-    };
++    return chartGapTile(lead.entry, TITLE, chart.reason, href);
+   }
+   const read = bridgeOf(chart);
+   return read
+diff --git a/web/src/pages/connected/report/leads/cp2g.tsx b/web/src/pages/connected/report/leads/cp2g.tsx
+index e8873399..27b97914 100644
+--- a/web/src/pages/connected/report/leads/cp2g.tsx
++++ b/web/src/pages/connected/report/leads/cp2g.tsx
+@@ -1,12 +1,11 @@
+-import { FindingParagraph, findingBlocks } from "../../ReportContent";
+-import { evidencePath } from "../../publishedReport";
+-import { traceKey } from "../../reportView";
++import { findingBlocks } from "../../ReportContent";
+ import { ForwardForecast } from "../Forecast";
+ import { forecastInput } from "../ForecastRecord";
+ import { forecastMeasure } from "../forecastData";
+ import { forwardPath, NET_LEVERAGE, unbased } from "../overview/stressData";
+ import { withDraws } from "./draws";
+ import { slotSections } from "./foundation/financialSlots";
++import { LeadParagraphs } from "./kit/LeadParagraphs";
+ import { drawsNothing } from "./read";
+ import type { LeadProps, ModuleSlot } from "./types";
+ 
+@@ -65,7 +64,8 @@ function forwardWorkspace({ entry, view, run }: LeadProps) {
+   return <ForwardForecast key={key} entry={entry} view={view} run={run} />;
+ }
+ 
+-function findings({ entry, run }: LeadProps) {
++function findings(lead: LeadProps) {
++  const { entry } = lead;
+   const sections = findingBlocks(entry.sections, entry).filter(({ heading }) =>
+     /^(?:Key findings|Against the view|What would change it|Contrary evidence and what would change the view)$/iu.test(
+       heading,
+@@ -80,20 +80,7 @@ function findings({ entry, run }: LeadProps) {
+       entry,
+       paragraphs.map(({ block }) => block.line),
+     ),
+-    content: (
+-      <div className="grid gap-2">
+-        {paragraphs.map(({ block, heading }) => (
+-          <FindingParagraph
+-            key={block.line}
+-            block={block}
+-            trace={traceKey(entry, block.line)}
+-            href={evidencePath(run.folder, entry, block.line)}
+-            pathway={run.pathway}
+-            disclosure={heading}
+-          />
+-        ))}
+-      </div>
+-    ),
++    content: <LeadParagraphs lead={lead} paragraphs={paragraphs} className="grid gap-2" />,
+   };
+ }
+ 
+diff --git a/web/src/pages/connected/report/leads/cp3c.test.tsx b/web/src/pages/connected/report/leads/cp3c.test.tsx
+index bfa79341..82cd6a13 100644
+--- a/web/src/pages/connected/report/leads/cp3c.test.tsx
++++ b/web/src/pages/connected/report/leads/cp3c.test.tsx
+@@ -370,3 +370,25 @@ it("keeps an explicitly stated zero distinct from a missing commitment", () => {
+   expect(within(tile).getByText("$0m")).toBeInTheDocument();
+   expect(tile.querySelectorAll("[data-gap]")).toHaveLength(1);
+ });
++
++// The stated gap tile traces to the gap's table line when it names one, and has no trace without.
++it.each([
++  ["with a gap table line", 9, true],
++  ["without a gap table line", undefined, false],
++])("draws the refinancing need as a stated gap %s", (_name, line, traced) => {
++  const gap = handoff("## Findings\n\n### Bottom line\n\nThin.\n", {
++    chartGaps: [
++      {
++        title: "Refinancing need",
++        table: line as number,
++        gap: "no maturity schedule in the files",
++      },
++    ],
++  });
++  render(refinancingPage(gap));
++  const tile = screen.getByRole("region", { name: "Refinancing need" });
++  expect(within(tile).getByText("No maturity schedule in the files")).toBeVisible();
++  const trace = within(tile).queryByRole("link", { name: "Source for Refinancing need" });
++  if (traced) expect(trace).toHaveAttribute("href", expect.stringContaining("#evidence/"));
++  else expect(trace).toBeNull();
++});
+diff --git a/web/src/pages/connected/report/leads/cp3c.tsx b/web/src/pages/connected/report/leads/cp3c.tsx
+index 8ca72bed..76b54272 100644
+--- a/web/src/pages/connected/report/leads/cp3c.tsx
++++ b/web/src/pages/connected/report/leads/cp3c.tsx
+@@ -12,8 +12,9 @@ import { PublishedSource } from "../PublishedTrace";
+ import { withDraws } from "./draws";
+ import { slotSections } from "./foundation/financialSlots";
+ import { readCell } from "./kit/numbers";
++import { chartGapTile } from "./kit/chartGap";
+ import { datedSlot, slotPassages } from "./kit/slotContent";
+-import { CompactGap, KeyValues, LeadFigure, LeadGap, statedGap, Trace } from "./parts";
++import { CompactGap, KeyValues, LeadFigure, statedGap, Trace } from "./parts";
+ import {
+   chartOf,
+   drawsNothing,
+@@ -282,21 +283,7 @@ function needSlot(lead: LeadProps): ModuleSlotContent | null {
+   const href = leadHref(lead);
+   if (chart.state === "absent") return slotPassages(lead, ["chart data: refinancing need"]);
+   if (chart.state === "gap") {
+-    const line = entry.output.chartGaps?.find(({ title }) => title === TITLE)?.table;
+-    return {
+-      presentation: "tile",
+-      indicator: "gap",
+-      sectionLines: slotSections(entry, [line]),
+-      content: (
+-        <LeadGap
+-          span={12}
+-          label={TITLE}
+-          title={TITLE}
+-          reason={chart.reason}
+-          trace={line === undefined ? undefined : <Trace href={href(line)} name={TITLE} />}
+-        />
+-      ),
+-    };
++    return chartGapTile(entry, TITLE, chart.reason, href);
+   }
+   const rows = chart.state === "ready" ? needRows(chart.table) : null;
+   const sectionLines = slotSections(entry, [chart.table.line]);
+diff --git a/web/src/pages/connected/report/leads/cp4.test.tsx b/web/src/pages/connected/report/leads/cp4.test.tsx
+index dfb5d183..266e2280 100644
+--- a/web/src/pages/connected/report/leads/cp4.test.tsx
++++ b/web/src/pages/connected/report/leads/cp4.test.tsx
+@@ -330,3 +330,25 @@ it("keys a map of several edge types with a legend of their words, in name order
+     .querySelectorAll('[data-part="legend"] li');
+   expect([...legend].map((item) => item.textContent)).toEqual(["Payment rank", "Security rank"]);
+ });
++
++// The stated gap tile traces to the gap's table line when it names one, and has no trace without.
++it.each([
++  ["with a gap table line", true],
++  ["without a gap table line", false],
++])("draws covenant headroom as a stated gap %s", (_name, traced) => {
++  const made = handoff(SYNTHETIC, {
++    chartGaps: [
++      {
++        title: "Covenant headroom",
++        table: traced ? lineOf(SYNTHETIC, "Chart data: covenant headroom") : undefined,
++        gap: "no executed governing document available",
++      },
++    ],
++  });
++  render(legalPage(made));
++  const tile = region("Covenant headroom");
++  expect(tile.getByText("No executed governing document available")).toBeVisible();
++  const trace = tile.queryByRole("link", { name: "Source for Covenant headroom" });
++  if (traced) expect(trace).toHaveAttribute("href", expect.stringContaining("#evidence/"));
++  else expect(trace).toBeNull();
++});
+diff --git a/web/src/pages/connected/report/leads/cp4.tsx b/web/src/pages/connected/report/leads/cp4.tsx
+index ce599036..0760fe45 100644
+--- a/web/src/pages/connected/report/leads/cp4.tsx
++++ b/web/src/pages/connected/report/leads/cp4.tsx
+@@ -4,8 +4,9 @@ import { covenantBaskets } from "./covenantBaskets";
+ import { CovenantLadder, reportedMark } from "./covenantLadder";
+ import { withDraws } from "./draws";
+ import { slotSections } from "./foundation/financialSlots";
++import { chartGapTile } from "./kit/chartGap";
+ import { datedSlot, slotPassages } from "./kit/slotContent";
+-import { LeadFigure, LeadGap, MapTile, Trace } from "./parts";
++import { LeadFigure, MapTile } from "./parts";
+ import { chartOf, drawsNothing, leadHref, mapOf, sectionParagraphs } from "./read";
+ import type { LeadProps, ModuleSlot, ModuleSlotContent } from "./types";
+ import { ChartGap, writtenTable } from "./written";
+@@ -18,21 +19,7 @@ function headroom(lead: LeadProps): ModuleSlotContent | null {
+   if (chart.state === "absent") return slotPassages(lead, ["chart data: covenant headroom"]);
+   const href = leadHref(lead);
+   if (chart.state === "gap") {
+-    const line = entry.output.chartGaps?.find(({ title }) => title === TITLE)?.table;
+-    return {
+-      presentation: "tile",
+-      indicator: "gap",
+-      sectionLines: slotSections(entry, [line]),
+-      content: (
+-        <LeadGap
+-          span={12}
+-          label={TITLE}
+-          title={TITLE}
+-          reason={chart.reason}
+-          trace={line === undefined ? undefined : <Trace href={href(line)} name={TITLE} />}
+-        />
+-      ),
+-    };
++    return chartGapTile(entry, TITLE, chart.reason, href);
+   }
+   const tests = chart.state === "ready" ? leadTests(chart.table, chart.descriptor) : null;
+   if (chart.state !== "ready" || !tests?.length)
+diff --git a/web/src/pages/connected/report/leads/kit/LeadParagraphs.tsx b/web/src/pages/connected/report/leads/kit/LeadParagraphs.tsx
+new file mode 100644
+index 00000000..faec32ec
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/kit/LeadParagraphs.tsx
+@@ -0,0 +1,30 @@
++import { FindingParagraph } from "../../../ReportContent";
++import { evidencePath, type Block } from "../../../publishedReport";
++import { traceKey } from "../../../reportView";
++import type { LeadProps } from "../types";
++
++/** The written paragraphs of a lead, each with its trace and the heading it discloses under. */
++export function LeadParagraphs({
++  lead: { entry, run },
++  paragraphs,
++  className,
++}: {
++  lead: LeadProps;
++  paragraphs: readonly { block: Extract<Block, { type: "text" }>; heading: string }[];
++  className: string;
++}) {
++  return (
++    <div className={className}>
++      {paragraphs.map(({ block, heading }) => (
++        <FindingParagraph
++          key={block.line}
++          block={block}
++          trace={traceKey(entry, block.line)}
++          href={evidencePath(run.folder, entry, block.line)}
++          pathway={run.pathway}
++          disclosure={heading}
++        />
++      ))}
++    </div>
++  );
++}
+diff --git a/web/src/pages/connected/report/leads/kit/chartGap.tsx b/web/src/pages/connected/report/leads/kit/chartGap.tsx
+new file mode 100644
+index 00000000..796d3069
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/kit/chartGap.tsx
+@@ -0,0 +1,28 @@
++import type { OutputEntry } from "../../../publishedReport";
++import { slotSections } from "../foundation/financialSlots";
++import { LeadGap, Trace } from "../parts";
++import type { ModuleSlotContent } from "../types";
++
++/** The tile a lead shows when its chart is a published gap: the module's reason and a trace to its table. */
++export function chartGapTile(
++  entry: OutputEntry,
++  title: string,
++  reason: string,
++  href: (line?: number) => string,
++): ModuleSlotContent {
++  const line = entry.output.chartGaps?.find((gap) => gap.title === title)?.table;
++  return {
++    presentation: "tile",
++    indicator: "gap",
++    sectionLines: slotSections(entry, [line]),
++    content: (
++      <LeadGap
++        span={12}
++        label={title}
++        title={title}
++        reason={reason}
++        trace={line === undefined ? undefined : <Trace href={href(line)} name={title} />}
++      />
++    ),
++  };
++}

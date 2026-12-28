@@ -1,0 +1,676 @@
+diff --git a/react_frontend/coverage_engine/statements.py b/react_frontend/coverage_engine/statements.py
+index 86140b74e..1611e81a9 100644
+--- a/react_frontend/coverage_engine/statements.py
++++ b/react_frontend/coverage_engine/statements.py
+@@ -51,8 +51,8 @@ fcf_margin|fcf|revenue|%|fcf margin|fcf / revenue
+ fcf_conversion|fcf|ebitda_reported|%|fcf conversion|fcf / ebitda|free cash flow conversion
+ revenue_growth|||%|revenue growth|revenue yoy growth|revenue year-over-year growth
+ debt_to_cap|total_debt|total_equity|%|debt / cap|debt to capital
+-total_debt_to_ebitda|total_debt|ebitda_reported|x|total debt / ebitda
+-net_debt_to_ebitda|net_debt|ebitda_reported|x|net debt / ebitda
++total_debt_to_ebitda|total_debt|ebitda_reported|x|total debt / ebitda|gross leverage
++net_debt_to_ebitda|net_debt|ebitda_reported|x|net debt / ebitda|net leverage
+ ebitda_to_cash_interest|ebitda_reported|cash_interest|x|ebitda / cash interest""".splitlines()
+ _RATIOS = {
+     metric: (numerator, denominator, unit, names)
+@@ -65,6 +65,8 @@ _STATED_ONLY = frozenset({"total_debt_to_ebitda", "net_debt_to_ebitda", "ebitda_
+ _STATED_ONLY_GAP = "Not stated in the calculation register"
+ _RATIO_BY_NAME = {name: metric for metric, (_, _, _, names) in _RATIOS.items() for name in names}
+ _RATIO_BY_NAME["revenue growth yoy"] = "revenue_growth"
++_RATIO_BY_NAME["interest cover"] = "ebitda_to_cash_interest"
++_RATIO_BY_NAME["interest coverage"] = "ebitda_to_cash_interest"
+ _STATEMENTS = {
+     "t4.4 income statement": "T4.4",
+     "t4.5 cash flow statement": "T4.5",
+@@ -87,6 +89,13 @@ _NUMBER = re.compile(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[+-]?\.\d+")
+ _FRACTION = r"\b(?:fraction|ratio)\b"
+ _PERCENT = r"\bpercent(?:age)?\b|%"
+ _NEGATED = re.compile(rf"\bnot\b[^.;,\n]{{0,30}}?(?:{_FRACTION}|{_PERCENT})")
++_LTM_HINT = re.compile(r"\bLTM\b", re.IGNORECASE)
++_LTM_QUARTER_PHRASE = re.compile(r"\bLTM\s+Q[1-4](?:\s+\d{4})?(?![A-Za-z])", re.IGNORECASE)
++_PRO_FORMA_HINT = re.compile(r"\bPF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
++_NON_LTM_PERIOD_HINT = re.compile(
++    r"\b(?:9M|PYTD|YTD|PF|FY|Q[1-4]|H[12])(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE
++)
++_STOCK_NUMERATOR_RATIOS = frozenset({"total_debt_to_ebitda", "net_debt_to_ebitda", "debt_to_cap"})
+ _CENT = Decimal("0.01")
+ _Cohort = tuple[str, str, str, str, str | None]
+ _Fields = Mapping[str, str]
+@@ -399,6 +408,40 @@ def _stated(cell: PhysicalCell, wording: str, column_unit: str) -> tuple[str, De
+     )
+ 
+ 
++def _ltm_period_for_date(
++    kind: str,
++    heading: str,
++    fields: _Fields,
++    written_period: str,
++    periods: Mapping[str, ResolvedPeriod],
++) -> str | None:
++    if kind != "T4.9" or not valid_date(written_period):
++        return None
++    matches = [
++        label
++        for label, period in periods.items()
++        if period.period_kind == "LTM" and period.period_end.isoformat() == written_period
++    ]
++    if len(matches) != 1:
++        return None
++    base_hints = (
++        heading,
++        fields.get("formula", ""),
++        fields.get("denominator", ""),
++        fields.get("denominator source", ""),
++    )
++    num_hints = (fields.get("numerator", ""), fields.get("numerator source", ""))
++    if any(_PRO_FORMA_HINT.search(text) for text in (*base_hints, *num_hints)):
++        return None
++    metric = _ratio_metric(heading)
++    checked_hints = base_hints if metric in _STOCK_NUMERATOR_RATIOS else (*base_hints, *num_hints)
++    if any(
++        _NON_LTM_PERIOD_HINT.search(_LTM_QUARTER_PHRASE.sub("", text)) for text in checked_hints
++    ):
++        return None
++    return matches[0] if any(_LTM_HINT.search(text) for text in base_hints) else None
++
++
+ class _StatementSource(TypedDict, total=False):
+     markdown: str | None
+     sections: Sequence[Mapping[str, Any]] | None
+@@ -455,7 +498,11 @@ def extract_statements(
+             )
+             ratio_cell = kind in _RATIO_COLUMNS or unit[0] in {"percent", "multiple"}
+             for heading, written_period, raw, declaration in _observations(kind, fields, written):
+-                label = match_label(written_period, ends) or written_period
++                label = (
++                    match_label(written_period, ends)
++                    or _ltm_period_for_date(kind, heading, fields, written_period, periods)
++                    or written_period
++                )
+                 account = kind == "Coverage data" and _name(heading) in _ACCOUNT_BY_NAME
+                 value = None if rejected else _amount(raw, ratio_cell=ratio_cell and not account)
+                 gap = None if value is not None else ((status if rejected else raw) or "Blank cell")
+diff --git a/tests/test_coverage_statements.py b/tests/test_coverage_statements.py
+index 498b3d56f..3a1da08be 100644
+--- a/tests/test_coverage_statements.py
++++ b/tests/test_coverage_statements.py
+@@ -205,3 +205,136 @@ def test_prose_only_fraction_above_one_is_an_ambiguous_scale_gap() -> None:
+     ratio = extract_statements(**RUN, markdown=DATES + register).ratio("gross_margin", PERIOD)
+     assert (ratio.origin, ratio.value) == ("missing", None)
+     assert ratio.gap_reason and "Ambiguous scale" in ratio.gap_reason
++
++
++def test_alsn_ltm_t49_and_coverage_data_bind_without_violating_stated_only() -> None:
++    """ALSN T4.9 rows dated 2026-09-30 with LTM formula/denominator bind to LTM Q3 2026."""
++    periods = """### Period table
++| Period | Start | End |
++| --- | --- | --- |
++| FY2025 | 2025-01-01 | 2025-12-31 |
++| Q3 2026 | 2026-07-01 | 2026-09-30 |
++| 9M 2026 | 2026-01-01 | 2026-09-30 |
++| LTM Q3 2026 | 2025-10-01 | 2026-09-30 |
++"""
++    coverage_data = """### Coverage data
++| Field | Period | Value | Unit | Basis |
++| --- | --- | --- | --- | --- |
++| revenue | LTM Q3 2026 | 5243 | US$m | Calculation K16 |
++| gross leverage | LTM Q3 2026 | 3.31 | x | Calculation K67 |
++| net leverage | LTM Q3 2026 | 2.90 | x | Calculation K68 |
++| interest cover | LTM Q3 2026 | 6.55 | x | Calculation K69 |
++"""
++    t49 = (
++        "### T4.9 Calculation register\n"
++        "| Metric Name | Formula | Numerator Value | Numerator Source"
++        " | Denominator Value | Denominator Source | Period | Currency"
++        " | Unit | Calculated Value | Calculation Status | Evidence Quality Tier"
++        " | Limitations |\n" + "| --- " * 13 + "|\n"
++        "| Total debt / EBITDA | Total debt / LTM EBITDA (Reported) | 4012"
++        " | T4.6 Total Debt 9M 2026 | 1211 | T4.8 LTM EBITDA (Reported)"
++        " | 2026-09-30 | USD | US$m | 3.31 | Calculated | Tier 2b"
++        " | Nine months of Off-Highway in EBITDA |\n"
++        "| Net debt / EBITDA | Net debt / LTM EBITDA (Reported) | 3515"
++        " | Net debt data 2026-09-30 | 1211 | T4.8 LTM EBITDA (Reported)"
++        " | 2026-09-30 | USD | US$m | 2.90 | Calculated | Tier 2b"
++        " | Nine months of Off-Highway in EBITDA |\n"
++        "| EBITDA / cash interest | LTM EBITDA (Reported) / LTM Cash Interest Paid | 1211"
++        " | T4.8 | 185 | T4.8 LTM cash interest paid"
++        " | 2026-09-30 | USD | US$m | 6.55 | Calculated | Tier 2b"
++        " | One pre-acquisition quarter of interest |\n"
++        "| Net debt / FY2026 guidance midpoint adjusted EBITDA"
++        " | Net debt / guidance midpoint | 3515 | Net debt data 2026-09-30"
++        " | 1555 | Earnings release | 2026-09-30 | USD | x | 2.26"
++        " | Estimated | Tier 2c | Management guidance |\n"
++        "| Off-Highway share of nine-month sales"
++        " | Off-Highway net sales / consolidated net sales | 2032"
++        " | Segment schedule 9M 2026 | 4506 | T4.4 9M 2026"
++        " | 2026-09-30 | USD | fraction | 0.4510 | Calculated | Tier 2b | None |\n"
++    )
++    expected = {
++        "total_debt_to_ebitda": Decimal("3.31"),
++        "net_debt_to_ebitda": Decimal("2.90"),
++        "ebitda_to_cash_interest": Decimal("6.55"),
++    }
++    for md in (periods + t49 + coverage_data, periods + t49, periods + coverage_data):
++        res = extract_statements(
++            issuer_key="alsn", run_folder="r1", run_as_of="2026-09-30", markdown=md
++        )
++        for metric, val in expected.items():
++            ratio = res.ratio(metric, "LTM Q3 2026")
++            assert (ratio.origin, ratio.value, ratio.unit) == ("stated", val, "x"), metric
++            assert ratio.cohort_key == ("LTM", "2026-Q3", "consolidated", "multiple", "USD")
++            if t49 in md:
++                assert ratio.physical_cell is not None
++                assert ratio.physical_cell.statement_kind == "T4.9"
++
++    # Non-LTM T4.9 rows dated 2026-09-30 and ambiguous multi-LTM periods must never bind.
++    non_ltm = t49.replace("Total debt / LTM EBITDA (Reported)", "Total debt / 9M EBITDA")
++    non_ltm = non_ltm.replace("T4.8 LTM EBITDA (Reported)", "T4.4 9M EBITDA")
++    res_non_ltm = extract_statements(
++        issuer_key="alsn", run_folder="r2", run_as_of="2026-09-30", markdown=periods + non_ltm
++    )
++    assert res_non_ltm.ratio("total_debt_to_ebitda", "LTM Q3 2026").value is None
++
++    two_ltms = periods + "| LTM Q3 2026 pro forma | 2025-10-01 | 2026-09-30 |\n"
++    res_ambig = extract_statements(
++        issuer_key="alsn", run_folder="r3", run_as_of="2026-09-30", markdown=two_ltms + t49
++    )
++    assert res_ambig.ratio("net_debt_to_ebitda", "LTM Q3 2026").value is None
++
++
++def test_t49_ltm_date_binding_rejects_pro_forma_and_hybrid_9m_while_allowing_ltm_q_labels() -> None:
++    """Reject pro-forma LTM and 9M/LTM flow hybrids; allow explicit 'LTM Q3 2026' hints."""
++    periods = """### Period table
++| Period | Start | End |
++| --- | --- | --- |
++| LTM Q3 2026 | 2025-10-01 | 2026-09-30 |
++"""
++    hdr = (
++        "### T4.9 Calculation register\n"
++        "| Metric Name | Formula | Numerator Value | Numerator Source"
++        " | Denominator Value | Denominator Source | Period | Currency"
++        " | Unit | Calculated Value | Calculation Status | Evidence Quality Tier"
++        " | Limitations |\n" + "| --- " * 13 + "|\n"
++    )
++    pro_forma_row = (
++        "| Net debt / EBITDA | Net debt / pro forma LTM EBITDA | 3515"
++        " | Net debt data 2026-09-30 | 1400 | Pro forma LTM EBITDA"
++        " | 2026-09-30 | USD | US$m | 2.51 | Calculated | Tier 2b | Pro forma |\n"
++    )
++    hybrid_flow_row = (
++        "| EBITDA / cash interest | EBITDA / LTM cash interest | 1007"
++        " | T4.4 9M 2026 | 185 | T4.8 LTM cash interest paid"
++        " | 2026-09-30 | USD | US$m | 5.44 | Calculated | Tier 2b | Hybrid |\n"
++    )
++    explicit_ltm_q_row = (
++        "| Net debt / EBITDA | Net debt / LTM Q3 2026 EBITDA (Reported) | 3515"
++        " | Net debt data 2026-09-30 | 1211 | T4.8 LTM Q3 2026 EBITDA"
++        " | 2026-09-30 | USD | US$m | 2.90 | Calculated | Tier 2b | None |\n"
++    )
++
++    pf_res = extract_statements(
++        issuer_key="alsn",
++        run_folder="pf",
++        run_as_of="2026-09-30",
++        markdown=periods + hdr + pro_forma_row,
++    )
++    assert pf_res.ratio("net_debt_to_ebitda", "LTM Q3 2026").value is None
++
++    hy_res = extract_statements(
++        issuer_key="alsn",
++        run_folder="hy",
++        run_as_of="2026-09-30",
++        markdown=periods + hdr + hybrid_flow_row,
++    )
++    assert hy_res.ratio("ebitda_to_cash_interest", "LTM Q3 2026").value is None
++
++    ok_res = extract_statements(
++        issuer_key="alsn",
++        run_folder="ok",
++        run_as_of="2026-09-30",
++        markdown=periods + hdr + explicit_ltm_q_row,
++    )
++    ratio = ok_res.ratio("net_debt_to_ebitda", "LTM Q3 2026")
++    assert (ratio.origin, ratio.value, ratio.unit) == ("stated", Decimal("2.90"), "x")
+diff --git a/web/src/pages/connected/workbench/CreditRiskLens.test.tsx b/web/src/pages/connected/workbench/CreditRiskLens.test.tsx
+index 3935e828c..ad69232d8 100644
+--- a/web/src/pages/connected/workbench/CreditRiskLens.test.tsx
++++ b/web/src/pages/connected/workbench/CreditRiskLens.test.tsx
+@@ -180,3 +180,34 @@ it("renders Base → Downside dumbbells, null domain math, chart negatives, Trac
+   fireEvent.click(btn(card, "Trace Northbridge Group"));
+   expect(onTrace).toHaveBeenCalledWith("issuer-north", "rev", expect.any(Element));
+ });
++
++it("formats raw covenant gap_reason snake_case tokens into human-readable prose", () => {
++  const gapRows: QueryRow[] = [
++    {
++      key: "alsn",
++      name: "Allison Transmission",
++      runState: "Delivered",
++      covenants: {
++        tests: [
++          cov("First-lien net leverage", "x", "4.66", {
++            bullet_eligible: false,
++            applies: null,
++            test_date: null,
++            waiver_status: null,
++            gap_reason: "test_date; waiver_status; applies",
++          }),
++        ],
++      },
++    },
++  ];
++  render(
++    <CreditRiskLens snapshotRevision="rev" onIssuer={vi.fn()} onTrace={vi.fn()} rows={gapRows} />,
++  );
++  const covCard = reg("Covenants & headroom");
++  expect(
++    within(covCard).getByText(
++      "test date not stated; waiver status not stated; applicability not stated",
++    ),
++  ).toBeVisible();
++  expect(covCard.textContent).not.toMatch(/test_date|waiver_status/);
++});
+diff --git a/web/src/pages/connected/workbench/MaturityCovenantsCards.tsx b/web/src/pages/connected/workbench/MaturityCovenantsCards.tsx
+index 1232a43f7..cc31c2928 100644
+--- a/web/src/pages/connected/workbench/MaturityCovenantsCards.tsx
++++ b/web/src/pages/connected/workbench/MaturityCovenantsCards.tsx
+@@ -247,10 +247,35 @@ const C_GRP = "flex flex-wrap items-center gap-2 text-caption font-semibold text
+ const C_UL = "flex min-w-max items-end gap-3 px-1 py-1 text-caption tabular-nums";
+ const W_SCR = scrollRegion(true, "Maturity wall chart");
+ 
++const COV_GAP_LABELS: Record<string, string> = {
++  direction: "direction not stated",
++  threshold: "threshold not stated",
++  current: "current level not stated",
++  unit: "unit not stated",
++  test_date: "test date not stated",
++  waiver_status: "waiver status not stated",
++  applies: "applicability not stated",
++};
++
++function formatCovGap(raw: string): string {
++  return raw
++    .split(";")
++    .map((part) => {
++      const token = part.trim();
++      return COV_GAP_LABELS[token] ?? token;
++    })
++    .filter(Boolean)
++    .join("; ");
++}
++
+ function covRowEl(row: QueryRow, t: CovTest, i: number, onIssuer: OnIss, onTrace?: OnTrc) {
+   const mk = reportedLeverage(row, t);
+   const gap = t.applies !== true || (t.bullet_eligible === false && Boolean(t.gap_reason));
+-  const msg = t.gap_reason || (t.applies === false ? "Does not apply" : "Not assessed");
++  const msg = t.gap_reason
++    ? formatCovGap(t.gap_reason)
++    : t.applies === false
++      ? "Does not apply"
++      : "Not assessed";
+   const wv = serviceText([t.waiver_status, t.test_date].filter(Boolean).join(" · ") || "–");
+   const tLbl = `Trace ${written(row.name)} ${serviceText(t.name || "covenant")}`;
+   return (
+diff --git a/web/src/pages/connected/workbench/QualitativeLens.test.tsx b/web/src/pages/connected/workbench/QualitativeLens.test.tsx
+index 3a715d35a..ecf48f8ee 100644
+--- a/web/src/pages/connected/workbench/QualitativeLens.test.tsx
++++ b/web/src/pages/connected/workbench/QualitativeLens.test.tsx
+@@ -247,3 +247,74 @@ it("keeps live events with mid-sentence 'excluded' on the timeline", () => {
+   ).toBeVisible();
+   expect(within(tl).queryByRole("alert")).toBeNull();
+ });
++
++it("caps unsearched passages at 5 with accessible toggle, strips **bold**, and avoids wrap-anywhere on issuer header", () => {
++  const passages = [
++    "**We view Allison Transmission** as cash-generative.",
++    "Passage two with **strong** margins.",
++    "Passage three liquidity.",
++    "Passage four leverage.",
++    "Passage five maturity.",
++    "Passage six hidden initially.",
++    "Passage seven also hidden with targetkeyword.",
++  ];
++  renderLens([
++    {
++      key: "alsn",
++      name: "Allison Transmission Holdings, Inc.",
++      runAsOf: "2026-09-30",
++      qualitativeText: passages.join("\n"),
++    },
++  ]);
++  const grid = screen.getByRole("region", { name: "Structured research grid" });
++  expect(within(grid).getByText("1 issuer · 7 passages")).toBeVisible();
++  const issuerTh = within(grid).getByText("Allison Transmission Holdings, Inc.").closest("th");
++  expect(issuerTh).not.toBeNull();
++  expect(issuerTh).toHaveClass("break-words", "min-w-36");
++  expect(issuerTh).not.toHaveClass("wrap-anywhere");
++  expect(grid.textContent).not.toContain("**");
++  expect(within(grid).getByText("We view Allison Transmission as cash-generative.")).toBeVisible();
++  expect(within(grid).getByText("Passage five maturity.")).toBeVisible();
++  expect(within(grid).queryByText("Passage six hidden initially.")).toBeNull();
++  expect(within(grid).queryByText("Passage seven also hidden with targetkeyword.")).toBeNull();
++
++  const toggle = within(grid).getByRole("button", { name: "Show all 7 passages" });
++  expect(toggle).toHaveAttribute("aria-expanded", "false");
++  fireEvent.click(toggle);
++  expect(within(grid).getByText("Passage six hidden initially.")).toBeVisible();
++  expect(within(grid).getByText("Passage seven also hidden with targetkeyword.")).toBeVisible();
++  const collapse = within(grid).getByRole("button", { name: "Show fewer passages" });
++  expect(collapse).toHaveAttribute("aria-expanded", "true");
++  fireEvent.click(collapse);
++  expect(within(grid).queryByText("Passage six hidden initially.")).toBeNull();
++
++  fireEvent.change(screen.getByLabelText("Search passages"), {
++    target: { value: "targetkeyword" },
++  });
++  expect(
++    within(grid).getByText(
++      (_, el) =>
++        el?.tagName === "P" && el.textContent === "Passage seven also hidden with targetkeyword.",
++    ),
++  ).toBeVisible();
++  expect(grid.querySelector("mark")).toHaveTextContent("targetkeyword");
++});
++
++it("strips inline markdown in search haystack so terms spanning bold boundaries match", () => {
++  renderLens([
++    {
++      key: "alsn",
++      name: "ALSN",
++      runAsOf: "2026-09-30",
++      qualitativeText: "**We view** **Alli**son as cash-generative.",
++    },
++  ]);
++  const grid = screen.getByRole("region", { name: "Structured research grid" });
++  const input = screen.getByLabelText("Search passages");
++  fireEvent.change(input, { target: { value: "view Allison" } });
++  expect(within(grid).getByText("1 of 1 issuers · 2 literal matches")).toBeVisible();
++  expect(Array.from(grid.querySelectorAll("mark"), (m) => m.textContent)).toEqual([
++    "view",
++    "Allison",
++  ]);
++});
+diff --git a/web/src/pages/connected/workbench/QualitativeLens.tsx b/web/src/pages/connected/workbench/QualitativeLens.tsx
+index 545e95070..014b8e70c 100644
+--- a/web/src/pages/connected/workbench/QualitativeLens.tsx
++++ b/web/src/pages/connected/workbench/QualitativeLens.tsx
+@@ -3,6 +3,7 @@ import { Alert } from "@/components/alert/Alert";
+ import { Badge } from "@/components/base/badges/badges";
+ import { Button } from "@/components/base/buttons/button";
+ import { IssuerNameLink } from "../IssuerNameLink";
++import { plainText } from "../richText";
+ import { scrollRegion } from "../report/overview/useFrameWidth";
+ import { IssuerDetailsButton } from "./IssuerDetailsButton";
+ import { buildQualitativeView, matchSpans, MAX_SEARCH } from "./qualitativeModel";
+@@ -12,6 +13,8 @@ const FOCUS =
+   "min-h-8 min-w-8 outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
+ const INPUT = `flex-1 min-w-64 rounded-ds-sm border border-border-control bg-surface-card px-3 text-small text-text-primary placeholder:text-text-small-strong ${FOCUS}`;
+ const WRAP = "align-top wrap-anywhere whitespace-normal py-2";
++const TH_WRAP = "align-top min-w-36 break-words whitespace-normal py-2";
++const PASSAGE_CAP = 5;
+ const CARD = "cs-cov-card col-span-12 grid min-w-0 gap-4";
+ const HDR = "flex flex-wrap items-center justify-between gap-2";
+ const H3 = "text-base font-semibold text-text-primary";
+@@ -48,6 +51,7 @@ type Props = {
+ 
+ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTrace }: Props) {
+   const [search, setSearch] = useState("");
++  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+   const searchId = useId();
+   const { terms, shown, status, items, disclosures, milestoneCount } = buildQualitativeView(
+     data,
+@@ -106,75 +110,106 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
+                 </tr>
+               </thead>
+               <tbody>
+-                {shown.map(({ entry: e }) => (
+-                  <tr
+-                    key={e.key}
+-                    className={e.key === selectedIssuer ? "bg-surface-selected" : undefined}
+-                    aria-current={e.key === selectedIssuer || undefined}
+-                  >
+-                    <th scope="row" className={WRAP}>
+-                      <span className="inline-flex flex-wrap items-center gap-1">
+-                        <IssuerNameLink name={e.name} folder={e.runFolder}>
+-                          <Highlight text={e.name} terms={terms} />
+-                        </IssuerNameLink>
+-                        <IssuerDetailsButton
+-                          name={e.name}
+-                          onOpen={(ev) => {
+-                            onIssuer(e.key, { target: ev.currentTarget });
+-                          }}
+-                        />
+-                      </span>
+-                      {e.meta && (
+-                        <div className="text-caption text-text-small-strong">
+-                          <Highlight text={e.meta} terms={terms} />
+-                        </div>
+-                      )}
+-                      {e.unverified && (
+-                        <Badge size="sm" color="warning" className="mt-1">
+-                          <Highlight text="Unverified" terms={terms} />
+-                        </Badge>
+-                      )}
+-                    </th>
+-                    <td className={WRAP}>
+-                      {e.tags.length ? (
+-                        e.tags.map(([l, v]) => (
+-                          <p key={l} className="mt-1 first:mt-0">
+-                            <span className="font-medium">{l}: </span>
+-                            <Highlight text={v} terms={terms} />
+-                          </p>
+-                        ))
+-                      ) : (
+-                        <Dash />
+-                      )}
+-                    </td>
+-                    <td className={WRAP}>
+-                      {e.passages.length ? (
+-                        e.passages.map((p, i) => (
+-                          <p key={i} className="mt-2 first:mt-0 text-small text-text-primary">
+-                            <Highlight text={p} terms={terms} />
+-                          </p>
+-                        ))
+-                      ) : (
+-                        <span className="text-text-small-strong">
+-                          No qualitative passages supplied
++                {shown.map(({ entry: e }) => {
++                  const isSearching = terms.length > 0;
++                  const isExpanded = Boolean(expanded[e.key]);
++                  const plainPassages = e.passages.map((p) => plainText(p));
++                  const matchingPassages = isSearching
++                    ? plainPassages.filter((p) => matchSpans(p, terms).length > 0)
++                    : [];
++                  const useMatches = isSearching && matchingPassages.length > 0;
++                  const visiblePassages = useMatches
++                    ? matchingPassages
++                    : isExpanded
++                      ? plainPassages
++                      : plainPassages.slice(0, PASSAGE_CAP);
++                  const showToggle = !useMatches && plainPassages.length > PASSAGE_CAP;
++                  return (
++                    <tr
++                      key={e.key}
++                      className={e.key === selectedIssuer ? "bg-surface-selected" : undefined}
++                      aria-current={e.key === selectedIssuer || undefined}
++                    >
++                      <th scope="row" className={TH_WRAP}>
++                        <span className="inline-flex flex-wrap items-center gap-1">
++                          <IssuerNameLink name={e.name} folder={e.runFolder}>
++                            <Highlight text={e.name} terms={terms} />
++                          </IssuerNameLink>
++                          <IssuerDetailsButton
++                            name={e.name}
++                            onOpen={(ev) => {
++                              onIssuer(e.key, { target: ev.currentTarget });
++                            }}
++                          />
+                         </span>
+-                      )}
+-                    </td>
+-                    <td className="align-top">
+-                      {e.traceId ? (
+-                        <Button
+-                          {...TERT}
+-                          aria-label={`Trace ${e.name}`}
+-                          onPress={onTrace.bind(null, e.traceId)}
+-                        >
+-                          Trace
+-                        </Button>
+-                      ) : (
+-                        <Dash />
+-                      )}
+-                    </td>
+-                  </tr>
+-                ))}
++                        {e.meta && (
++                          <div className="text-caption text-text-small-strong">
++                            <Highlight text={e.meta} terms={terms} />
++                          </div>
++                        )}
++                        {e.unverified && (
++                          <Badge size="sm" color="warning" className="mt-1">
++                            <Highlight text="Unverified" terms={terms} />
++                          </Badge>
++                        )}
++                      </th>
++                      <td className={WRAP}>
++                        {e.tags.length ? (
++                          e.tags.map(([l, v]) => (
++                            <p key={l} className="mt-1 first:mt-0">
++                              <span className="font-medium">{l}: </span>
++                              <Highlight text={v} terms={terms} />
++                            </p>
++                          ))
++                        ) : (
++                          <Dash />
++                        )}
++                      </td>
++                      <td className={WRAP}>
++                        {visiblePassages.length ? (
++                          <>
++                            {visiblePassages.map((p, i) => (
++                              <p key={i} className="mt-2 first:mt-0 text-small text-text-primary">
++                                <Highlight text={p} terms={terms} />
++                              </p>
++                            ))}
++                            {showToggle && (
++                              <Button
++                                {...TERT}
++                                className={`${FOCUS} mt-2`}
++                                aria-expanded={isExpanded}
++                                onPress={() => {
++                                  setExpanded((prev) => ({ ...prev, [e.key]: !prev[e.key] }));
++                                }}
++                              >
++                                {isExpanded
++                                  ? "Show fewer passages"
++                                  : `Show all ${String(plainPassages.length)} passages`}
++                              </Button>
++                            )}
++                          </>
++                        ) : (
++                          <span className="text-text-small-strong">
++                            No qualitative passages supplied
++                          </span>
++                        )}
++                      </td>
++                      <td className="align-top">
++                        {e.traceId ? (
++                          <Button
++                            {...TERT}
++                            aria-label={`Trace ${e.name}`}
++                            onPress={onTrace.bind(null, e.traceId)}
++                          >
++                            Trace
++                          </Button>
++                        ) : (
++                          <Dash />
++                        )}
++                      </td>
++                    </tr>
++                  );
++                })}
+               </tbody>
+             </table>
+           </div>
+diff --git a/web/src/pages/connected/workbench/ScreenerControls.test.tsx b/web/src/pages/connected/workbench/ScreenerControls.test.tsx
+new file mode 100644
+index 000000000..d2877d0f6
+--- /dev/null
++++ b/web/src/pages/connected/workbench/ScreenerControls.test.tsx
+@@ -0,0 +1,30 @@
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { ScreenerControls } from "./ScreenerControls";
++
++afterEach(cleanup);
++
++it("uses singular issuer/instrument when totalCount is 1 and plural for 0 or >= 2", () => {
++  const cases = [
++    [0, "issuers", "0 issuers"],
++    [1, "issuers", "1 issuer"],
++    [2, "issuers", "2 issuers"],
++    [0, "instruments", "0 instruments"],
++    [1, "instruments", "1 instrument"],
++    [3, "instruments", "3 instruments"],
++  ] as const;
++
++  for (const [totalCount, mode, expected] of cases) {
++    render(
++      <ScreenerControls
++        totalCount={totalCount}
++        mode={mode}
++        activeIds={["issuer.name"]}
++        onMode={vi.fn()}
++        onToggleCol={vi.fn()}
++      />,
++    );
++    expect(screen.getByText(expected)).toBeVisible();
++    cleanup();
++  }
++});
+diff --git a/web/src/pages/connected/workbench/ScreenerControls.tsx b/web/src/pages/connected/workbench/ScreenerControls.tsx
+index f1b3e32bf..577dbd29b 100644
+--- a/web/src/pages/connected/workbench/ScreenerControls.tsx
++++ b/web/src/pages/connected/workbench/ScreenerControls.tsx
+@@ -25,7 +25,8 @@ export function ScreenerControls(p: {
+     <div className="flex flex-wrap items-center justify-between gap-2">
+       <div role="group" aria-label="Screener mode" className="flex flex-wrap items-center gap-2">
+         <span className="text-small font-semibold text-text-primary tabular-nums">
+-          {p.totalCount} {p.mode}
++          {p.totalCount}{" "}
++          {p.totalCount === 1 ? (p.mode === "issuers" ? "issuer" : "instrument") : p.mode}
+         </span>
+         {(["issuers", "instruments"] as const).map((m) => (
+           <button
+diff --git a/web/src/pages/connected/workbench/qualitativeModel.ts b/web/src/pages/connected/workbench/qualitativeModel.ts
+index aa402b8f2..68802ccad 100644
+--- a/web/src/pages/connected/workbench/qualitativeModel.ts
++++ b/web/src/pages/connected/workbench/qualitativeModel.ts
+@@ -1,4 +1,5 @@
+ import { serviceText } from "../api";
++import { plainText } from "../richText";
+ import type { QueryPayload, QueryRow } from "./workbenchTypes";
+ 
+ export const MAX_SEARCH = 200;
+@@ -73,7 +74,7 @@ function toEntry(row: QueryRow, showRec: boolean) {
+   const passages: string[] = [];
+   const seen = new Set<string>();
+   const add = (raw: string | null | undefined) => {
+-    const v = clean(raw, pw);
++    const v = plainText(clean(raw, pw)).trim();
+     if (v && !seen.has(v)) {
+       seen.add(v);
+       passages.push(v);
+@@ -97,7 +98,9 @@ function toEntry(row: QueryRow, showRec: boolean) {
+   const stateLabel = clean(row.runState, pw);
+   const meta = [sec, unverified ? "" : stateLabel].filter(Boolean).join(" · ");
+   const name = clean(row.name, pw) || "–";
+-  const fields = [name, sec, stateLabel, ...tags.map(([, v]) => v), ...passages].filter(Boolean);
++  const fields = [name, sec, stateLabel, ...tags.map(([, v]) => v), ...passages]
++    .filter(Boolean)
++    .map(plainText);
+   const [key, traceId, haystack] = [
+     row.issuerKey ?? row.key,
+     row.traceId ?? null,

@@ -1,0 +1,1035 @@
+diff --git a/src/deploy_workflow/handoff_delivery.py b/src/deploy_workflow/handoff_delivery.py
+index 4d99e00c6..508fd91f9 100644
+--- a/src/deploy_workflow/handoff_delivery.py
++++ b/src/deploy_workflow/handoff_delivery.py
+@@ -971,14 +971,16 @@ def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[
+ 
+ 
+ def deliver(manifest: Path, destination: Path) -> Path:
+-    """Write a new publication. One of CP-2G's forecast is refused where `delivery_files` would
+-    still re-derive it for an earlier delivery (`cpos_forecast.require_stated_scale`)."""
++    """Write a new publication. A forecast (CP-2G's, or CP-1's layer-1 block) is refused where
++    `delivery_files` would still re-derive it for an earlier delivery
++    (`cpos_forecast.require_stated_scale`)."""
+     request = DeliveryRequest.model_validate_json(manifest.read_bytes())
+     files = delivery_files(manifest)
+-    if request.forecast and "CP-2G" in request.handoffs:
++    if request.forecast:
+         from deploy_workflow.owners.cpos_forecast import require_stated_scale
+ 
+-        require_stated_scale(files["CP-1.md"], files["CP-2G.md"])
++        source = "CP-2G" if "CP-2G" in request.handoffs else "CP-1"
++        require_stated_scale(files["CP-1.md"], files[f"{source}.md"], source)
+     destination.mkdir(parents=True, exist_ok=False)
+     for name, raw in files.items():
+         (destination / name).write_bytes(raw)
+diff --git a/src/deploy_workflow/library_index.py b/src/deploy_workflow/library_index.py
+index 3e194988a..6e0ea399e 100644
+--- a/src/deploy_workflow/library_index.py
++++ b/src/deploy_workflow/library_index.py
+@@ -225,9 +225,10 @@ FORECAST_FIGURES = ("forecast_exact.json", "calculation.json")
+ 
+ def withheld_model(folder: Path, relative: str, files: Mapping[str, str]) -> str | None:
+     """Why the forecast model a delivery holds is not published (D256): it was computed from a
+-    CP-2G block that states no `scale` over a CP-1 in another unit than millions. None when it is
+-    published or the delivery holds no such model. The delivery is read, never rewritten."""
+-    if not {"forecast_exact.json", "CP-1.md", "CP-2G.md"} <= set(files):
++    forecast block (CP-2G's, or CP-1's own layer-1 one) that states no `scale` over a CP-1 in
++    another unit than millions. None when it is published or the delivery holds no such model. The
++    delivery is read, never rewritten."""
++    if not {"forecast_exact.json", "CP-1.md"} <= set(files):
+         return None
+ 
+     def held(name: str) -> bytes:
+@@ -237,13 +238,15 @@ def withheld_model(folder: Path, relative: str, files: Mapping[str, str]) -> str
+     consumed = exact.get("consumed")
+     if "scale" in exact or not isinstance(consumed, dict):
+         return None
+-    if consumed.get("CP-2G.md") != files["CP-2G.md"]:  # Not computed from this CP-2G block.
++    source = "CP-2G" if "CP-2G.md" in consumed else "CP-1"
++    name = f"{source}.md"
++    if consumed.get(name) is None or consumed[name] != files.get(name):  # Not from this block.
+         return None
+-    cp1, cp2g = held("CP-1.md"), held("CP-2G.md")
++    cp1, block = held("CP-1.md"), held(name)
+     from deploy_workflow.owners.cpos_forecast import require_stated_scale
+ 
+     try:
+-        require_stated_scale(cp1, cp2g)
++        require_stated_scale(cp1, block, source)
+     except ValueError as error:
+         # Fail closed: a block that cannot be read now states no readable scale either. The model
+         # is left out of what is published, with the reason logged and carried on the delivery.
+diff --git a/src/deploy_workflow/method_scripts.py b/src/deploy_workflow/method_scripts.py
+index 492b49efe..7c8c4b366 100644
+--- a/src/deploy_workflow/method_scripts.py
++++ b/src/deploy_workflow/method_scripts.py
+@@ -225,13 +225,24 @@ def _table_after(
+ 
+ def _one_start_each(lines: list[str], starts: list[int]) -> list[int]:
+     """A register's heading and its `<!-- table-id: ... -->` tag, with no table or other heading
+-    between them, are one start (the heading's); a start after a table or a heading is another."""
++    between them, are one start (the heading's, whichever comes first, so the table is looked for
++    after it); a start after a table, a heading, or another start of the same kind is another."""
+     kept: list[int] = []
++    paired = False
+     for at in starts:
+         between = lines[kept[-1] + 1 : at] if kept else []
+-        if kept and not any(_HEADING.match(x) or x.lstrip().startswith("|") for x in between):
++        if (
++            kept
++            and not paired
++            and bool(_HEADING.match(lines[kept[-1]])) != bool(_HEADING.match(lines[at]))
++            and not any(_HEADING.match(x) or x.lstrip().startswith("|") for x in between)
++        ):
++            if _HEADING.match(lines[at]):
++                kept[-1] = at
++            paired = True
+             continue
+         kept.append(at)
++        paired = False
+     return kept
+ 
+ 
+diff --git a/src/deploy_workflow/owners/cpos_forecast.py b/src/deploy_workflow/owners/cpos_forecast.py
+index 8a96f400d..eea6c6415 100644
+--- a/src/deploy_workflow/owners/cpos_forecast.py
++++ b/src/deploy_workflow/owners/cpos_forecast.py
+@@ -581,13 +581,13 @@ def unscaled_other_unit(inputs: ForecastInputs, cp1_text: str) -> bool:
+     )
+ 
+ 
+-def require_stated_scale(cp1: bytes, handoff: bytes) -> None:
+-    """A publication of CP-2G's block refuses one that states no `scale` over a CP-1 in another
+-    unit than millions (D256): accepted before acceptance asked, its amounts would read as
+-    millions. Not part of `parse` or `model_files`: a delivery already made from such a block still
+-    re-derives, so it can be read and its model left unpublished. ValueError, as for any
+-    unreadable block."""
+-    inputs, _ = _stated_block(handoff.decode("utf-8"), "CP-2G", False)
++def require_stated_scale(cp1: bytes, handoff: bytes, source: str = "CP-2G") -> None:
++    """Refuses `source`'s forecast block (CP-2G's, or CP-1's own layer-1 one) when it states no
++    `scale` over a CP-1 in another unit than millions (D256): accepted unasked, its amounts would
++    read as millions. New publications ask it of CP-2G's block, the library of either. Not part of
++    `parse` or `model_files`: a delivery already made from such a block still re-derives, so it can
++    be read and its model left unpublished. ValueError, as for any unreadable block."""
++    inputs, _ = _stated_block(handoff.decode("utf-8"), source, False)
+     if unscaled_other_unit(inputs, cp1.decode("utf-8")):
+         raise ValueError(
+             "the forecast inputs state no `scale`, and the financial statements are in a unit "
+diff --git a/src/deploy_workflow/owners/cpos_launch.py b/src/deploy_workflow/owners/cpos_launch.py
+index 033fc2f64..1b39b2a9b 100644
+--- a/src/deploy_workflow/owners/cpos_launch.py
++++ b/src/deploy_workflow/owners/cpos_launch.py
+@@ -27,7 +27,7 @@ from datetime import date
+ from decimal import Decimal, InvalidOperation
+ from pathlib import Path
+ from types import MappingProxyType
+-from typing import Any
++from typing import Any, cast
+ 
+ from deploy_vii.contracts import (
+     DEACTIVATED_MESSAGE,
+@@ -61,7 +61,7 @@ from deploy_workflow.changes_check import cp8_issues
+ from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
+ from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
+ from deploy_workflow.cp2_scorecard import scorecard_faults
+-from deploy_workflow.credit_os_chips import MODULE_NAMES
++from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
+ from deploy_workflow.docx_text import docx_text
+ from deploy_workflow.handoff_delivery import (
+     BLANK_SPLITS,
+@@ -136,6 +136,7 @@ from deploy_workflow.owners import (
+     cpos_launch_methods,
+     cpos_periods,
+     cpos_reader,
++    pins,
+ )
+ from deploy_workflow.owners.cpos import (
+     MAX_MODULE_WIDTH,
+@@ -174,6 +175,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
+     CP0_BLOCK,
+     CP1_CHECK_BLOCK,
+     CP2_PROSE_SCOPE_BLOCK,
++    CP2A_SCENARIOS_PIN,
+     CP3_DESK_VIEW_BLOCK,
+     CP3_MODE_BLOCK,
+     CP3_MODE_LABELS,
+@@ -211,6 +213,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
+     _none_rule,
+     _selector,
+     cp2_scorecard_block,
++    cp2a_pinned_block,
+     voice_rules,
+ )
+ from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
+@@ -1079,7 +1082,8 @@ def _has_register(text: str, ident: str) -> bool:
+     lead = rf"{wrap}{token}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
+     heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
+     tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
+-    return any(re.search(p, text, re.MULTILINE) for p in (tag, heading))
++    body = "\n".join(method_scripts._unfenced(text))
++    return any(re.search(p, body, re.MULTILINE) for p in (tag, heading))
+ 
+ 
+ def _register_text(text: str, module: str) -> str:
+@@ -1593,6 +1597,40 @@ def _with_test_scope(
+ # The screen-test changes `prepare` accepts; each needs its own grant on a ruling (`main`).
+ TEST_ADAPTATIONS = (TEST_DISTRESS_GRANT,)
+ 
++# Each context pin slice, the module it is for and what it pins, in the analyst's words.
++_PIN_SLICES = (
++    ("cp2a", "CP-2A", "downside scenarios"),
++    ("cp2d", "CP-2D", "liquidity horizon and minimum cash"),
++    ("cp2e", "CP-2E", "rate shocks, FX shocks and hedge ratio"),
++    ("cp3c", "CP-3C", "repricing step-up"),
++    ("cp3d", "CP-3D", "recovery rate"),
++    ("cp4c", "CP-4C", "EV multiple"),
++)
++
++
++def _refuse_unenforced_pins(settings: RunContext, ordered: Sequence[str]) -> None:
++    """Refuse a context that pins a value no check will hold a handoff to (owner decision D157):
++    only CP-2A's scenarios are held (`_pinned_scenario_issues`), and only on a run that includes
++    CP-2A. One `<json.path>: <message>` problem per slice, joined as `ContextRefused` joins them,
++    which the run start form reads."""
++    names = module_names(settings.run.pathway)
++    problems = []
++    for key, module, what in _PIN_SLICES:
++        if getattr(settings.assumptions, key) is None or (key == "cp2a" and module in ordered):
++            continue
++        why = (
++            f"this run does not include {names[module]}, so it cannot enforce the pinned {what}."
++            if key == "cp2a"
++            else f"this run cannot enforce the pinned {what}: the {names[module]} report is not "
++            "checked against the pin."
++        )
++        problems.append(
++            f"assumptions.{key}: {why} Untick Pin {names[module]} under Scenario assumptions "
++            "(in a context file, set this entry to null) and try again."
++        )
++    if problems:
++        raise LaunchRefused("; ".join(problems))
++
+ 
+ def prepare(  # noqa: PLR0913 - one keyword per run setting
+     context: Path,
+@@ -1842,6 +1880,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+     requested = requested or ordered
+     if unknown := [m for m in ordered if m not in METHODS]:
+         raise LaunchRefused(f"--modules: no launchable method for {', '.join(unknown)}")
++    _refuse_unenforced_pins(settings, ordered)  # before anything is refreshed or written
+     recorded_lookup = recorded_web_lookup(directory / "live" / "loop.json")
+     effective_lookup = settled_web_lookup(
+         web_lookup, ordered, settings.run.case_kind, recorded_lookup
+@@ -1897,6 +1936,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
+         ("CP-5", upstream_scope_note(ordered, phase_selection), True),
+         ("CP-2A", STRESS_BLOCK, True),
++        ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins
+         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
+         ("CP-DR", CPDR_PRIVATE_PEERS_BLOCK, peer_pack and settings.run.case_kind == "private"),
+         (
+@@ -2254,6 +2294,7 @@ def checker(layout: MarkdownLayout) -> Check:
+         issues += screen_issues(task.module_id, text, task.run.pathway)
+         issues += scorecard_issues(task.module_id, text)
+         issues += _method_issues(task, text)
++        issues += _pinned_scenario_issues(task, text)
+         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
+         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
+         forecast = _forecast_issues(
+@@ -2522,6 +2563,61 @@ def _cp2a_scenarios(cp2a: str) -> tuple[tuple[str, str], ...]:
+     return tuple(pairs)
+ 
+ 
++def _written_shocks(text: str) -> list[dict[str, str]] | str:
++    """T2DS.1's rows as `pins` compares them, or why they are not read. The columns are found by
++    `_t2ds_columns`, the second also as `interest rate increase`. A cell `_share` does not read is
++    passed on as typed: a plain decimal equal to the pin (`0.20000`) is accepted, anything else
++    is a mismatch."""
++    table = method_scripts.register_table(text, "T2DS.1")
++    if isinstance(table, str):
++        return table
++    header, rows = table
++    columns = _t2ds_columns([c.lower().replace("interest rate", "interest") for c in header])
++    if columns is None:
++        return "the header lacks exactly one EBITDA decline and one interest increase column"
++    keys = ("ebitda_decline", "interest_increase")
++    return [
++        {k: _share(row[at]) or row[at] for k, at in zip(keys, columns, strict=True)} for row in rows
++    ]
++
++
++def _is_control(row: dict[str, str]) -> bool:
++    return all(_share(cell) == cell and Decimal(cell) == 0 for cell in row.values())
++
++
++def _pinned_scenario_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
++    """CP-2A's T2DS.1 shocks equal the analyst's pinned scenarios (D-ORC-008). Asked only where
++    the instructions state the pins, so a run prepared without them keeps its verdicts. Unlike
++    `_cp2a_scenarios` this fails closed: an unread table would leave the pins unenforced. A module
++    blocked at its gate that writes no T2DS.1 states no scenario."""
++    instructions = task.instructions.partition(METHOD_MARK.encode())[0]
++    if task.module_id != "CP-2A" or f"\n\n{CP2A_SCENARIOS_PIN}.".encode() not in instructions:
++        return ()
++    if _blocked_at_gate(text) and not _has_register(text, "T2DS.1"):
++        return ()
++    context = load_context(task.sources[CONTEXT_SOURCE_ID])
++    rows = _written_shocks(text)
++    if isinstance(rows, str):
++        form = pins.form_from_context("CP-2A", context)
++        pinned = cast("list[dict[str, str]]", form["scenarios"] if form else [])
++        listed = "; ".join(f"{r['ebitda_decline']} / {r['interest_increase']}" for r in pinned)
++        issue = (
++            f"Pinned scenarios: table T2DS.1 cannot be compared with them ({rows}). Write it as "
++            "the pinned scenarios section states. Pinned (EBITDA decline / cash-interest "
++            f"increase): {listed}."
++        )
++        return (issue,)
++    piece = context.assumptions.cp2a
++    if piece is not None and len(rows) == len(piece.scenarios) + 1:
++        control = next((i for i, row in enumerate(rows) if _is_control(row)), None)
++        if control is not None:
++            del rows[control]  # the unstressed control is not one of the analyst's scenarios
++    return tuple(
++        f"Pinned scenarios (CP-2A table T2DS.1): {line}."
++        for line in pins.pin_issues_from_context("CP-2A", context, {"scenarios": rows})
++    )
++
++
+ def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
+     """The block's `downside_shock` must be one of CP-2A's stated scenarios (owner ruling
+     2026-11-13). Documented fail-open, logged at WARNING with its reason (`_cp2a_scenarios`): when
+diff --git a/src/deploy_workflow/owners/cpos_launch_prompts.py b/src/deploy_workflow/owners/cpos_launch_prompts.py
+index 1f52c78be..1a866e6c5 100644
+--- a/src/deploy_workflow/owners/cpos_launch_prompts.py
++++ b/src/deploy_workflow/owners/cpos_launch_prompts.py
+@@ -5,15 +5,16 @@ launcher re-exports every name.
+ 
+ import functools
+ from collections.abc import Sequence
+-from typing import get_args
++from typing import cast, get_args
+ 
+ from deploy_vii.business_context import Category
+ from deploy_workflow import confidence
+ from deploy_workflow import cp2_scorecard as scorecard
++from deploy_workflow.context import RunContext
+ from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
+ from deploy_workflow.handoff_delivery import MarkdownRoute
+ from deploy_workflow.method_specs import METHOD_MARK
+-from deploy_workflow.owners import cp2g, cpos_forecast
++from deploy_workflow.owners import cp2g, cpos_forecast, pins
+ from deploy_workflow.owners import cpos_cp1_check as cp1_check
+ from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
+ from deploy_workflow.owners.cpos_launch_tables import (
+@@ -310,6 +311,42 @@ STRESS_BLOCK = (
+     "one scenario as a pair, an EBITDA decline and a cash-interest rate increase, each a fraction "
+     "from 0 to 1 with at most four decimal places, so a forward model can apply it.\n\n"
+ )
++# CP-2A only, after STRESS_BLOCK and only when the context pins scenarios (D-ORC-008). The checker
++# compares T2DS.1 with the pins only where the instructions carry this marker.
++CP2A_SCENARIOS_PIN = "CP-2A pinned scenarios contract v1"
++
++
++def cp2a_pinned_block(context: RunContext) -> str:
++    """The analyst's pinned scenarios as CP-2A is told them; empty when none are pinned."""
++    piece = context.assumptions.cp2a
++    form = pins.form_from_context("CP-2A", context)
++    if piece is None or form is None:
++        return ""
++    rows = cast("list[dict[str, str]]", form["scenarios"])
++    listed = "".join(
++        f"- scenario {number}: EBITDA decline `{row['ebitda_decline']}` "
++        f"({typed.ebitda_decline_pct}%), cash-interest rate increase "
++        f"`{row['interest_increase']}` ({typed.interest_increase_pct}%)\n"
++        for number, (row, typed) in enumerate(zip(rows, piece.scenarios, strict=True), 1)
++    )
++    return (
++        f"{CP2A_SCENARIOS_PIN}. The analyst pinned the stress scenarios in the run settings "
++        "(assumptions.cp2a). This governs over any text above or in the method sections that "
++        "leaves the scenarios or shock sizes to you; the base period and the watch levels stay "
++        "yours. Run exactly these scenarios, in this order, and no other besides the unstressed "
++        f"control:\n{listed}"
++        "They are the analyst's user-supplied assumptions: label them so, not as your own "
++        "judgement or issuer evidence. Write table T2DS.1 once, under the heading "
++        "`T2DS.1 Scenarios`, with `<!-- table-id: T2DS.1 -->` on its own line between that "
++        "heading and the table, and exactly these columns, in this order: "
++        "`Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor | "
++        "What the assumption leaves out | Category | Confidence`. Write one row per pinned "
++        "scenario in the order above (the control row, both shocks 0, may come first), each "
++        "shock cell holding the fraction as listed. A handoff whose T2DS.1 shocks differ from "
++        "these is rejected.\n\n"
++    )
++
++
+ # CP-0 only. The skill's preparation phase assumes a runtime that lists and hashes the sources
+ # itself; here the launcher did, before the call. The two rules after it are the later Deploy V
+ # corrections in the caos-databricks copy of the skill (D31 V4, G1-18); the skill sent is older.
+diff --git a/tests/quality_loop/test_d_orc_008_pins.py b/tests/quality_loop/test_d_orc_008_pins.py
+new file mode 100644
+index 000000000..6caf9f8bb
+--- /dev/null
++++ b/tests/quality_loop/test_d_orc_008_pins.py
+@@ -0,0 +1,229 @@
++"""D-ORC-008: the CP-2A instructions state the pinned scenarios and acceptance holds them."""
++
++import json
++import re
++from dataclasses import replace
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.method_scripts import register_table
++from deploy_workflow.method_specs import METHOD_MARK
++from deploy_workflow.owners.cpos import HandoffTask
++from deploy_workflow.owners.cpos_launch import Prepared, checker, prepare
++from tests.test_cpos_launch import context_file, issuer_folder
++
++ROOT = Path(__file__).resolve().parents[2]
++
++# SYNTHETIC pins: two scenarios. The expected fractions are the percentages over 100, by hand.
++PINS = {
++    "scenarios": [
++        {"ebitda_decline_pct": "20", "interest_increase_pct": "10"},
++        {"ebitda_decline_pct": "35", "interest_increase_pct": "12.5"},
++    ],
++    "rationale": "Committee stress cases",
++}
++MARKER = "CP-2A pinned scenarios contract v1"
++CONTROL = "s00 | 0 | 0"
++FIRST = "s01 | 0.20 | 0.10"
++SECOND = "s02 | 0.35 | 0.125"
++
++
++def _prepared(tmp_path: Path, pins: object) -> tuple[Prepared, bytes]:
++    settings = context_file(tmp_path, "lite_credit_assessment")
++    data = json.loads(settings.read_text())
++    data["assumptions"]["cp2a"] = pins
++    settings.write_text(json.dumps(data))
++    prepared = prepare(
++        settings, issuer_folder(tmp_path), tmp_path / "out", config="sol-medium", cap="20"
++    )
++    return prepared, settings.read_bytes()
++
++
++def _instructions(prepared: Prepared, module: str) -> str:
++    return (prepared.directory / prepared.plan.instructions[module].path).read_text()
++
++
++def _pin_issues(prepared: Prepared, context: bytes, text: str, instructions: str = "") -> list[str]:
++    """The pin lines among the checker's issues for a CP-2A answer (the rest are other rules')."""
++    task = HandoffTask(
++        prepared.plan.run,
++        "CP-2A",
++        (instructions or _instructions(prepared, "CP-2A")).encode(),
++        {"annual.txt": b"Net sales", "context": context},
++        {},
++        1,
++        (),
++    )
++    issues = checker(prepared.layout)(task, text.encode())
++    return [issue for issue in issues if issue.startswith("Pinned scenarios")]
++
++
++def _answer(*rows: str, header: str = "Case | EBITDA decline | Cash-interest rate increase") -> str:
++    table = f"<!-- table-id: T2DS.1 -->\n| {header} |\n|{'---|' * (header.count('|') + 1)}\n"
++    return "## Findings\n\n" + table + "".join(f"| {row} |\n" for row in rows)
++
++
++def test_the_cp_2a_instructions_state_each_pinned_scenario(tmp_path: Path) -> None:
++    prepared, _ = _prepared(tmp_path, PINS)
++    head = _instructions(prepared, "CP-2A").partition(METHOD_MARK)[0]
++    assert f"\n\n{MARKER}." in head
++    assert "scenario 1: EBITDA decline `0.2` (20%), cash-interest rate increase `0.1` (10%)" in head
++    assert "scenario 2: EBITDA decline `0.35` (35%), cash-interest rate increase `0.125`" in head
++    assert "<!-- table-id: T2DS.1 -->" in head
++    assert head.index("Stress design:") < head.index(MARKER)  # the pins govern what precedes
++    assert "Committee stress cases" not in head
++    assert all(MARKER not in _instructions(prepared, m) for m in prepared.ordered if m != "CP-2A")
++
++
++def test_a_run_without_pins_is_told_and_asked_nothing_new(tmp_path: Path) -> None:
++    prepared, context = _prepared(tmp_path, None)
++    assert MARKER not in _instructions(prepared, "CP-2A")
++    assert _pin_issues(prepared, context, _answer("s01 | 0.30 | 0.10")) == []
++    assert _pin_issues(prepared, context, "## Findings\n") == []
++
++
++def test_a_run_prepared_before_the_pins_were_stated_keeps_its_verdict(tmp_path: Path) -> None:
++    prepared, context = _prepared(tmp_path, PINS)
++    old = f"# CP-2A\n\n{METHOD_MARK}method\n"
++    assert _pin_issues(prepared, context, _answer("s01 | 0.30 | 0.10"), old) == []
++
++
++@pytest.mark.parametrize(
++    "rows", [(FIRST, SECOND), (CONTROL, FIRST, SECOND)], ids=["pins only", "with the control"]
++)
++def test_the_pinned_scenarios_are_accepted(tmp_path: Path, rows: tuple[str, ...]) -> None:
++    prepared, context = _prepared(tmp_path, PINS)
++    assert _pin_issues(prepared, context, _answer(*rows)) == []
++
++
++@pytest.mark.parametrize(
++    ("rows", "named"),
++    [
++        ((FIRST, "s02 | 0.35 | 0.13"), "scenarios[1].interest_increase_pct: pinned 0.125 (12.5%)"),
++        (("s01 | 20% | 0.10", SECOND), "pinned 0.2 (20%); submitted 20%"),
++        ((SECOND, FIRST), "scenarios[0].ebitda_decline_pct: pinned 0.2 (20%); submitted 0.35"),
++        ((CONTROL, FIRST), "scenarios[0].ebitda_decline_pct: pinned 0.2 (20%); submitted 0"),
++        ((FIRST,), "assumptions.cp2a.scenarios: pinned 2 scenarios; submitted 1"),
++        ((FIRST, SECOND, "s03 | 0.50 | 0.10"), "pinned 2 scenarios; submitted 3"),
++    ],
++    ids=["one shock", "percent cell", "reordered", "control for a pin", "missing", "extra"],
++)
++def test_other_scenarios_are_sent_back(tmp_path: Path, rows: tuple[str, ...], named: str) -> None:
++    prepared, context = _prepared(tmp_path, PINS)
++    issues = _pin_issues(prepared, context, _answer(*rows))
++    assert any(named in issue for issue in issues), issues
++
++
++@pytest.mark.parametrize(
++    ("text", "why"),
++    [
++        ("## Findings\n", "the handoff has no T2DS.1 register"),
++        (_answer("s01 | x", header="Case | Name"), "EBITDA decline"),
++        (_answer(FIRST) + "\n### T2DS.1 Again\n\n| A |\n|---|\n| b |\n", "2 T2DS.1 registers"),
++    ],
++    ids=["no table", "no shock columns", "two tables"],
++)
++def test_a_table_python_cannot_read_is_sent_back(tmp_path: Path, text: str, why: str) -> None:
++    prepared, context = _prepared(tmp_path, PINS)
++    (issue,) = _pin_issues(prepared, context, text)
++    assert why in issue
++    assert "0.2 / 0.1; 0.35 / 0.125" in issue
++
++
++def test_a_module_blocked_at_its_gate_without_scenarios_is_not_sent_back(tmp_path: Path) -> None:
++    prepared, context = _prepared(tmp_path, PINS)
++    blocked = "---\nmodule_status: Blocked\n---\n## Findings\n"
++    assert _pin_issues(prepared, context, blocked) == []
++    differing = "---\nmodule_status: Blocked\n---\n" + _answer("s01 | 0.30 | 0.10", SECOND)
++    assert _pin_issues(prepared, context, differing)
++
++
++def test_only_cp_2a_is_compared(tmp_path: Path) -> None:
++    prepared, context = _prepared(tmp_path, PINS)
++    instructions = _instructions(prepared, "CP-2A").encode()
++    task = HandoffTask(prepared.plan.run, "CP-2A", instructions, {"context": context}, {}, 1, ())
++    other = replace(task, module_id="CP-2")
++    issues = checker(prepared.layout)(other, b"## Findings\n")
++    assert not [issue for issue in issues if issue.startswith("Pinned scenarios")]
++
++
++@pytest.mark.parametrize(
++    "opening",
++    [
++        "<!-- table-id: T2DS.1 -->\n\n#### T2DS.1 Scenarios\n\n",
++        "#### T2DS.1 Scenarios\n\n<!-- table-id: T2DS.1 -->\n\n",
++    ],
++    ids=["tag then heading", "heading then tag"],
++)
++def test_the_tag_and_the_heading_in_either_order_open_one_table(opening: str) -> None:
++    table = register_table(f"## Findings\n\n{opening}| A |\n|---|\n| b |\n", "T2DS.1")
++    assert table == (["A"], [["b"]])
++
++
++@pytest.mark.parametrize(
++    "opening",
++    [
++        "### T2DS.1 First\n\nProse without a table.\n\n### T2DS.1 Second\n\n",
++        "<!-- table-id: T2DS.1 -->\n\n<!-- table-id: T2DS.1 -->\n\n",
++        "<!-- table-id: T2DS.1 -->\n\n### T2DS.1 First\n\n<!-- table-id: T2DS.1 -->\n\n",
++        "### T2DS.1 First\n\n<!-- table-id: T2DS.1 -->\n\n### T2DS.1 Second\n\n",
++    ],
++    ids=["two headings", "two tags", "tag heading tag", "heading tag heading"],
++)
++def test_repeated_starts_of_the_same_register_without_a_table_between_are_two_registers(
++    tmp_path: Path, opening: str
++) -> None:
++    body = (
++        f"## Findings\n\n{opening}"
++        "| Case | EBITDA decline | Cash-interest rate increase |\n"
++        f"|---|---|---|\n| {FIRST} |\n| {SECOND} |\n"
++    )
++    assert register_table(body, "T2DS.1") == "the handoff has 2 T2DS.1 registers"
++    prepared, context = _prepared(tmp_path, PINS)
++    (issue,) = _pin_issues(prepared, context, body)
++    assert "2 T2DS.1 registers" in issue
++
++
++def test_a_blocked_handoff_quoting_t2ds_1_inside_a_code_fence_is_not_sent_back(
++    tmp_path: Path,
++) -> None:
++    prepared, context = _prepared(tmp_path, PINS)
++    blocked = "---\nmodule_status: Blocked\n---\n## Findings\n\n```markdown\n### T2DS.1\n```\n"
++    assert _pin_issues(prepared, context, blocked) == []
++
++
++def test_the_proof_handoff_with_its_own_scenarios_pinned_is_accepted(tmp_path: Path) -> None:
++    # Answer key: proof/handoffs/CP-2A.md writes s01 10% / 0 and s02 20% / 5% beside the control.
++    pins = {
++        "scenarios": [
++            {"ebitda_decline_pct": "10", "interest_increase_pct": "0"},
++            {"ebitda_decline_pct": "20", "interest_increase_pct": "5"},
++        ],
++        "rationale": "Committee stress cases",
++    }
++    prepared, context = _prepared(tmp_path, pins)
++    proof = (ROOT / "proof/handoffs/CP-2A.md").read_text(encoding="utf-8")
++    assert _pin_issues(prepared, context, proof) == []
++
++
++def _page_list(path: str, name: str) -> list[str]:
++    """The strings of the page's `const <name> = [...]`."""
++    page = (ROOT / path).read_text(encoding="utf-8")
++    found = re.search(rf"^const {name} = \[(.*?)\]", page, re.MULTILINE | re.DOTALL)
++    assert found is not None, name
++    return re.findall(r'"([^"]+)"', found[1])
++
++
++def test_the_pinned_table_is_headed_as_the_library_pages_read_it(tmp_path: Path) -> None:
++    """The Overview reads `SHOCKS` (overview/stressData.ts) and the Downside page the whole of
++    `SCENARIOS` (Downside.tsx) by exact header; the block and the pages are held together here."""
++    prepared, context = _prepared(tmp_path, PINS)
++    block = _instructions(prepared, "CP-2A").partition(METHOD_MARK)[0].partition(MARKER)[2]
++    shocks = _page_list("web/src/pages/connected/report/overview/stressData.ts", "SHOCKS")
++    columns = _page_list("web/src/pages/connected/report/Downside.tsx", "SCENARIOS")
++    assert len(shocks) == 2 and set(shocks) <= set(columns)
++    assert f"`{' | '.join(columns)}`" in block
++    assert "heading `T2DS.1 Scenarios`" in block
++    rows = ("s01 | n | 0.20 | 0.10 | a | b | c | d", "s02 | n | 0.35 | 0.125 | a | b | c | d")
++    assert _pin_issues(prepared, context, _answer(*rows, header=" | ".join(columns))) == []
+diff --git a/tests/quality_loop/test_d_orc_008_refusal.py b/tests/quality_loop/test_d_orc_008_refusal.py
+new file mode 100644
+index 000000000..65563afe4
+--- /dev/null
++++ b/tests/quality_loop/test_d_orc_008_refusal.py
+@@ -0,0 +1,130 @@
++"""D-ORC-008, owner decision D157: preparation refuses a context carrying pins the run cannot
++enforce, naming each, before it writes anything."""
++
++import json
++import tempfile
++from collections.abc import Iterator
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.inbox.layout import Layout, ensure_layout
++from deploy_workflow.owners.cpos_launch import LaunchRefused, main, prepare
++from deploy_workflow.run_start.submissions import summary
++from tests.test_cpos_launch import context_file, issuer_folder
++from tests.test_run_start_submissions import answers_for, upload_issuer
++
++# SYNTHETIC pins, valid by `context.py`'s own limits.
++UNHELD = {
++    "cp2d": {"horizon_months": "18", "minimum_cash_m": "50", "rationale": "r"},
++    "cp2e": {
++        "rate_shocks_bps": ["100"],
++        "fx_shocks_pct": ["10"],
++        "hedge_ratio_pct": "",
++        "rationale": "r",
++    },
++    "cp3c": {"repricing_bps": "50", "rationale": "r"},
++    "cp3d": {"recovery_pct": "65", "rationale": "r"},
++    "cp4c": {"ev_multiple": "8.5", "rationale": "r"},
++}
++SCENARIOS = {
++    "scenarios": [{"ebitda_decline_pct": "20", "interest_increase_pct": "10"}],
++    "rationale": "r",
++}
++# The words an analyst reads for each pin, with the module's reader name.
++WORDS = {
++    "cp2d": ("the pinned liquidity horizon and minimum cash", "Liquidity"),
++    "cp2e": ("the pinned rate shocks, FX shocks and hedge ratio", "Rates, FX & hedging"),
++    "cp3c": ("the pinned repricing step-up", "Refinancing & LME"),
++    "cp3d": ("the pinned recovery rate", "Market-implied risk"),
++    "cp4c": ("the pinned EV multiple", "Recovery & fulcrum"),
++}
++
++
++def _context(tmp_path: Path, pins: dict[str, object], pathway: str) -> Path:
++    path = context_file(tmp_path, pathway)
++    data = json.loads(path.read_text())
++    data["assumptions"].update(pins)
++    path.write_text(json.dumps(data))
++    return path
++
++
++def _refusal(context: Path, sources: Path, out: Path, **change: object) -> str:
++    with pytest.raises(LaunchRefused) as refused:
++        prepare(context, sources, out, config="sol-medium", cap="20", **change)  # type: ignore[arg-type]
++    return str(refused.value)
++
++
++@pytest.mark.parametrize("key", sorted(UNHELD))
++def test_a_pin_no_check_holds_is_refused_by_name_and_nothing_is_written(
++    tmp_path: Path, key: str
++) -> None:
++    context = _context(tmp_path, {key: UNHELD[key]}, "lite_credit_assessment")
++    message = _refusal(context, issuer_folder(tmp_path), tmp_path / "out")
++    words, name = WORDS[key]
++    assert message.startswith(f"assumptions.{key}: ")
++    assert words in message and f"Untick Pin {name}" in message
++    assert not (tmp_path / "out").exists()
++
++
++def test_every_unheld_pin_is_named_and_the_held_scenarios_are_not(tmp_path: Path) -> None:
++    context = _context(tmp_path, {**UNHELD, "cp2a": SCENARIOS}, "covenant_refinancing")
++    message = _refusal(context, issuer_folder(tmp_path), tmp_path / "out")
++    assert [key for key in UNHELD if f"assumptions.{key}: " in message] == list(UNHELD)
++    assert "assumptions.cp2a" not in message
++    assert message.count("; assumptions.") == len(UNHELD) - 1  # one problem each, as the form reads
++
++
++@pytest.mark.parametrize(
++    ("pathway", "modules"),
++    [("earnings_update", None), ("lite_credit_assessment", ["CP-0", "CP-1"])],
++    ids=["preset without the downside module", "chosen modules without it"],
++)
++def test_pinned_scenarios_on_a_run_without_cp_2a_are_refused(
++    tmp_path: Path, pathway: str, modules: list[str] | None
++) -> None:
++    context = _context(tmp_path, {"cp2a": SCENARIOS}, pathway)
++    message = _refusal(context, issuer_folder(tmp_path), tmp_path / "out", modules=modules)
++    assert message.startswith("assumptions.cp2a: this run does not include Downside,")
++    assert "pinned downside scenarios" in message
++    assert not (tmp_path / "out").exists()
++
++
++def test_an_existing_run_folder_is_left_as_it_was(tmp_path: Path) -> None:
++    context = _context(tmp_path, {}, "lite_credit_assessment")
++    sources, out = issuer_folder(tmp_path), tmp_path / "out"
++    prepare(context, sources, out, config="sol-medium", cap="20")
++    before = {p: p.read_bytes() for p in out.rglob("*") if p.is_file()}
++    _context(tmp_path, {"cp3c": UNHELD["cp3c"]}, "lite_credit_assessment")
++    assert "assumptions.cp3c" in _refusal(context, sources, out)
++    assert {p: p.read_bytes() for p in out.rglob("*") if p.is_file()} == before
++
++
++def test_the_command_line_refuses_before_any_provider_call(
++    tmp_path: Path, capsys: pytest.CaptureFixture[str]
++) -> None:
++    context = _context(tmp_path, {"cp4c": UNHELD["cp4c"]}, "lite_credit_assessment")
++    argv = ["--context", str(context), "--sources", str(issuer_folder(tmp_path))]
++    argv += ["--out", str(tmp_path / "out"), "--config", "sol-medium", "--cap", "20"]
++    assert main(argv) == 2
++    assert "the pinned EV multiple" in capsys.readouterr().err
++    assert not (tmp_path / "out").exists()
++
++
++@pytest.fixture
++def layout() -> Iterator[Layout]:
++    # pytest's tmp_path is longer than the 80-character root limit on macOS.
++    with tempfile.TemporaryDirectory(prefix="ib", dir="/tmp") as short:
++        yield ensure_layout(Path(short))
++
++
++def test_the_run_start_summary_refuses_and_issues_no_approval(
++    layout: Layout, tmp_path: Path
++) -> None:
++    sid, _ = upload_issuer(layout, tmp_path)
++    answers = answers_for(tmp_path)
++    answers["context"]["assumptions"]["cp3d"] = UNHELD["cp3d"]  # type: ignore[index]
++    result = summary(layout, sid, answers)
++    assert result["error"].startswith("assumptions.cp3d: this run cannot enforce")
++    assert "the pinned recovery rate" in result["error"]
++    assert not result.get("digest")
+diff --git a/tests/quality_loop/test_f_orc_040.py b/tests/quality_loop/test_f_orc_040.py
+new file mode 100644
+index 000000000..aa0eb4b4f
+--- /dev/null
++++ b/tests/quality_loop/test_f_orc_040.py
+@@ -0,0 +1,58 @@
++"""D-ORC-008 / T-ORC-040-E06: assumptions pinned in the context are held on a CP-OS launch."""
++
++import hashlib
++import json
++from pathlib import Path
++
++from deploy_workflow.owners.cpos import HandoffTask, _checked_handoff
++from deploy_workflow.owners.cpos_launch import LaunchRefused, checker, prepare
++from tests.test_cpos_launch import UPSTREAM, answer, context_file, issuer_folder
++
++# SYNTHETIC: the user pins one scenario, EBITDA down 20% and cash interest up 10%.
++PINS = {
++    "scenarios": [{"ebitda_decline_pct": "20", "interest_increase_pct": "10"}],
++    "rationale": "Committee stress case",
++}
++SCENARIOS = (
++    "\n### T2DS.1 Scenarios\n\n| Case | EBITDA decline | Cash-interest rate increase |\n"
++    "| --- | --- | --- |\n| s01 Repricing | 0.30 | 0.10 |\n"
++    "\n### Coverage data\n\n| Field | Period | Value | Unit | Basis |\n"
++    "| --- | --- | --- | --- | --- |\n"
++    "| stressed net leverage (s01 Repricing) | FY2026 | Not supplied: synthetic | x | T2DS.1 |\n"
++    "| interest cover (s01 Repricing) | FY2026 | Not supplied: synthetic | x | T2DS.1 |\n"
++    "| FCF / debt (s01 Repricing) | FY2026 | Not supplied: synthetic | fraction | T2DS.1 |\n"
++)
++
++
++def test_defect_a_pinned_assumption_is_enforced_by_the_cp_os_checker(tmp_path: Path) -> None:
++    settings = context_file(tmp_path, "lite_credit_assessment")
++    data = json.loads(settings.read_text())
++    data["assumptions"]["cp2a"] = PINS
++    settings.write_text(json.dumps(data))
++    try:
++        prepared = prepare(
++            settings, issuer_folder(tmp_path), tmp_path / "out", config="sol-medium", cap="20"
++        )
++    except LaunchRefused as refused:  # the other expected outcome: the pins are refused outright
++        assert "pin" in str(refused).lower() or "assumptions.cp2a" in str(refused), str(refused)
++        return
++    context = {
++        "module_id": "CP-2A",
++        "sources": {"annual.txt": hashlib.sha256(b"Net sales").hexdigest()},
++        "handoffs": {"CP-1": {"sha256": hashlib.sha256(UPSTREAM).hexdigest()}},
++    }
++    task = HandoffTask(
++        prepared.plan.run,
++        "CP-2A",
++        (prepared.directory / prepared.plan.instructions["CP-2A"].path).read_bytes(),
++        {"annual.txt": b"Net sales", "context": settings.read_bytes()},
++        {"CP-1": UPSTREAM},
++        1,
++        (),
++    )
++    text = answer(context, list(prepared.plan.layout.routes))
++    raw = text.replace("\n## Calculations", SCENARIOS + "\n## Calculations", 1).encode()
++    assert SCENARIOS.encode() in raw
++    issues = _checked_handoff(task, raw, checker(prepared.layout))
++    named = [i for i in issues if "pin" in i.lower() and "20" in i and "30" in i]
++    assert named, issues
+diff --git a/tests/test_cpos_unscaled_forecast.py b/tests/test_cpos_unscaled_forecast.py
+index c7ab610b1..e0a28121b 100644
+--- a/tests/test_cpos_unscaled_forecast.py
++++ b/tests/test_cpos_unscaled_forecast.py
+@@ -1,6 +1,6 @@
+-"""D-ORC-302 (D256): a run holding an accepted CP-2G block with no `scale` over a CP-1 in a unit
+-other than millions publishes no forecast model, and says the scale is missing. Synthetic: the fake
+-provider proves wiring only."""
++"""D-ORC-302 (D256): a run holding an accepted forecast block (CP-2G's, or CP-1's own layer-1 one)
++with no `scale` over a CP-1 in a unit other than millions publishes no forecast model, and says the
++scale is missing. Synthetic: the fake provider proves wiring only."""
+ 
+ import hashlib
+ import json
+@@ -9,7 +9,15 @@ from pathlib import Path
+ 
+ import pytest
+ import test_cpos_launch as launcher
+-from test_cpos_launch import BASE, RULING, forecast_run, named_forecast_block, printed, provider
++from test_cpos_launch import (
++    BASE,
++    RULING,
++    forecast_run,
++    layer1_block,
++    named_forecast_block,
++    printed,
++    provider,
++)
+ from test_update_library import data_of
+ 
+ from deploy_workflow import credit_snapshot, update_library
+@@ -64,9 +72,8 @@ def _delivery(out: Path) -> Path:
+     return folder
+ 
+ 
+-def _again(tmp_path: Path, out: Path) -> list[str]:
++def _again(tmp_path: Path, out: Path, pathway: str = "distressed_restructuring") -> list[str]:
+     """`forecast_run`'s launch once more, over the files it already wrote."""
+-    pathway = "distressed_restructuring"
+     return [
+         *("--context", str(tmp_path / "context.json"), "--sources", str(tmp_path / "issuer")),
+         *("--config", "sol-medium", "--cap", launcher.LAUNCH_CAP.get(pathway, "15")),
+@@ -211,6 +218,113 @@ def test_an_all_null_block_keeps_its_own_reason(tmp_path, provider, capsys, monk
+     assert "gives no forecast drivers" in _completion(out)["forecast_failure"]
+ 
+ 
++LAYER1, LAYER1_PATHWAY = ("CP-1", "CP-MODEL"), "covenant_refinancing"
++
++
++def _layer1_run(tmp_path, provider, capsys, **changes):
++    """A run whose forecast is CP-1's own layer-1 block: no CP-2G."""
++    code, out, seen = forecast_run(
++        *(tmp_path, provider, capsys, None),
++        modules=LAYER1,
++        cp1_block=layer1_block(**changes),
++        pathway=LAYER1_PATHWAY,
++    )
++    assert code == 0, seen.err
++    assert not (_delivery(out) / "CP-2G.md").exists()
++    return out
++
++
++def _layer1_completed(tmp_path, provider, capsys, monkeypatch, unit: str, **changes) -> Path:
++    """A completed layer-1 run whose delivery holds its model, as runs made before D256 do."""
++    _cp1_in(monkeypatch, unit)
++    with monkeypatch.context() as earlier:
++        # Absent here; a tree that also withholds every new unscaled layer-1 block has it.
++        earlier.setattr(cpos_forecast, "require_layer1_scale", lambda *_: None, raising=False)
++        earlier.setattr(cpos_forecast, "require_stated_scale", lambda *_: None, raising=False)
++        out = _layer1_run(tmp_path, provider, capsys, **changes)
++    assert FIGURES <= {p.name for p in _delivery(out).iterdir()}
++    assert _completion(out)["cp_forecast_published"] is True
++    return out
++
++
++def test_the_library_publishes_no_layer1_model_of_a_completed_run(
++    tmp_path, provider, capsys, monkeypatch
++):
++    out = _layer1_completed(tmp_path, provider, capsys, monkeypatch, "US$ thousands")
++    before = _files(out)
++    update_library.update_library(tmp_path)
++    data = data_of(tmp_path)
++    assert data["workspace"]["models"] == []
++    (run,) = (r for r in data["workspace"]["runs"].values() if r["folder"] == out.name)
++    assert MISSING in run["forecastWithheld"]
++    assert run["evidence"]["downloads"] == []
++    (listed,) = (r for r in data["catalogue"]["real"] if r["id"] == out.name)
++    assert [a["kind"] for a in listed["artifacts"]] == ["report"]
++    assert not [f for f in listed["files"] if Path(f["name"]).name in FIGURES]
++    assert not FIGURES & set(credit_snapshot.load_run(out, []).model_files)
++    assert _files(out) == before
++    manifest = next(out.glob("delivery-*.json"))
++    assert verify_delivery(manifest, _delivery(out)) == _delivery(out) / "delivery.json"
++
++
++def test_a_new_publication_from_an_earlier_layer1_manifest_is_refused(
++    tmp_path, provider, capsys, monkeypatch
++):
++    out = _layer1_completed(tmp_path, provider, capsys, monkeypatch, "US$ thousands")
++    manifest = next(out.glob("delivery-*.json"))
++    with pytest.raises(ValueError, match=MISSING):
++        deliver(manifest, out / "again")
++    assert not (out / "again").exists()
++    assert not (out / "again" / "forecast_exact.json").exists()
++
++
++def test_deliver_leaves_no_forecast_layer1_manifest_untouched(
++    tmp_path, provider, capsys, monkeypatch
++):
++    out = _layer1_completed(tmp_path, provider, capsys, monkeypatch, "US$ thousands")
++    manifest = next(out.glob("delivery-*.json"))
++    payload = json.loads(manifest.read_text())
++    payload["forecast"] = False
++    no_forecast = out / "delivery-no-forecast.json"
++    no_forecast.write_text(json.dumps(payload))
++    receipt = deliver(no_forecast, out / "again-no-forecast")
++    assert receipt.is_file()
++    assert not (out / "again-no-forecast" / "forecast_exact.json").exists()
++
++
++def test_running_a_completed_layer1_folder_again_says_the_model_is_withheld(
++    tmp_path, provider, capsys, monkeypatch
++):
++    out = _layer1_completed(tmp_path, provider, capsys, monkeypatch, "US$ thousands")
++    before = _files(out)
++    calls = len(provider.calls)
++    argv = _again(tmp_path, out, LAYER1_PATHWAY)
++    argv[argv.index("--modules") + 1 :] = LAYER1
++    assert cpos_launch.main(argv) == 0
++    seen = capsys.readouterr()
++    assert "Forecast model withheld" in seen.err and MISSING in seen.err
++    assert len(provider.calls) == calls
++    assert _files(out) == before
++
++
++@pytest.mark.parametrize("case", UNAFFECTED.values(), ids=UNAFFECTED)
++def test_other_completed_layer1_blocks_stay_published(
++    tmp_path, provider, capsys, monkeypatch, case
++):
++    unit, changes = case
++    out = _layer1_completed(tmp_path, provider, capsys, monkeypatch, unit, **changes)
++    assert _completion(out)["forecast_failure"] is None
++    update_library.update_library(tmp_path)
++    data = data_of(tmp_path)
++    (model,) = data["workspace"]["models"]
++    assert model["cashflow"] is not None
++    (run,) = (r for r in data["workspace"]["runs"].values() if r["folder"] == out.name)
++    assert "forecastWithheld" not in run
++    assert FIGURES <= set(credit_snapshot.load_run(out, []).model_files)
++    again = deliver(next(out.glob("delivery-*.json")), out / "again")
++    assert FIGURES <= {p.name for p in again.parent.iterdir()}
++
++
+ def test_cp2g_with_scale_publishes_even_when_cp1_layer1_lacks_scale(
+     tmp_path, provider, capsys, monkeypatch
+ ):
+@@ -290,3 +404,46 @@ def test_library_keeps_both_withheld_paths_across_runs(tmp_path, provider, capsy
+     l1_completion = _completion(l1_copy)
+     assert l1_completion["cp_forecast_published"] is False
+     assert by_folder[l1_copy.name]["forecastWithheld"] == l1_completion["forecast_failure"]
++
++
++def test_library_and_deliver_compose_358_427_428(tmp_path, provider, capsys, monkeypatch):
++    """#358 + #427 + #428: new unscaled Layer-1 (#358), older unscaled CP-2G (#427), and older
++    unscaled Layer-1 (#428) runs all withhold figures and preserve distinct `forecastWithheld`
++    reasons in one library build, while `deliver()` refuses both older manifests."""
++    ws = tmp_path / "ws"
++    ws.mkdir()
++    with monkeypatch.context() as c427:
++        out_427 = _completed_before(ws, provider, capsys, c427)
++
++    ws_428 = tmp_path / "ws_428"
++    ws_428.mkdir()
++    with monkeypatch.context() as c428:
++        c428.setattr(launcher, "AS_OF", "2025-06-30")
++        out_428_src = _layer1_completed(ws_428, provider, capsys, c428, "US$ thousands")
++    out_428 = ws / "runs" / "older-layer1"
++    shutil.copytree(out_428_src, out_428)
++
++    ws_358 = tmp_path / "ws_358"
++    ws_358.mkdir()
++    with monkeypatch.context() as c358_mp:
++        c358_mp.setattr(launcher, "AS_OF", "2025-12-31")
++        _cp1_in(c358_mp, "US$ thousands")
++        out_358_src = _layer1_run(ws_358, provider, capsys)
++    out_358 = ws / "runs" / "new-layer1"
++    shutil.copytree(out_358_src, out_358)
++
++    assert update_library.update_library(ws).excluded == []
++    data = data_of(ws)
++    assert data["workspace"]["models"] == []
++    by_folder = {r["folder"]: r for r in data["workspace"]["runs"].values()}
++    assert MISSING in by_folder[out_427.name]["forecastWithheld"]
++    assert MISSING in by_folder[out_428.name]["forecastWithheld"]
++    c358 = _completion(out_358)
++    assert c358["cp_forecast_published"] is False
++    assert by_folder[out_358.name]["forecastWithheld"] == c358["forecast_failure"]
++
++    for old_dir in (out_427, out_428):
++        manifest = next(old_dir.glob("delivery-*.json"))
++        with pytest.raises(ValueError, match=MISSING):
++            deliver(manifest, old_dir / "republish")
++        assert not (old_dir / "republish").exists()
+diff --git a/web/src/pages/connected/start/plain.ql-d-orc-008.test.ts b/web/src/pages/connected/start/plain.ql-d-orc-008.test.ts
+new file mode 100644
+index 000000000..77914484c
+--- /dev/null
++++ b/web/src/pages/connected/start/plain.ql-d-orc-008.test.ts
+@@ -0,0 +1,24 @@
++import { refusalProblems } from "./plain";
++
++// The service's refusal of pins no check holds (D-ORC-008, owner decision D157), as it is sent:
++// tests/quality_loop/test_d_orc_008_refusal.py pins the same wording on the service side.
++const unheld =
++  "assumptions.cp3c: this run cannot enforce the pinned repricing step-up: the Refinancing & LME " +
++  "report is not checked against the pin. Untick Pin Refinancing & LME under Scenario assumptions " +
++  "(in a context file, set this entry to null) and try again.";
++const absent =
++  "assumptions.cp2a: this run does not include Downside, so it cannot enforce the pinned " +
++  "downside scenarios. Untick Pin Downside under Scenario assumptions (in a context file, set " +
++  "this entry to null) and try again.";
++
++test("a refused pin reads under its assumption group and lands on that section", () => {
++  const [first, second] = refusalProblems(`${absent}; ${unheld}`, ["CP-3C"]);
++  expect(first?.line).toBe(
++    `Scenario assumptions · Downside: ${absent.slice("assumptions.cp2a: ".length)}`,
++  );
++  expect(first?.field).toBeUndefined(); // the run has no Downside control; the line still shows
++  expect(second?.line).toBe(
++    `Scenario assumptions · Refinancing & LME: ${unheld.slice("assumptions.cp3c: ".length)}`,
++  );
++  expect(second?.field).toBe("assumptions");
++});

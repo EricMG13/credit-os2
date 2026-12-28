@@ -1,0 +1,673 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index b781701e7..e9e5f8c6f 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-07 — Last items A-b1 (#577) and A-b2 (#578): launcher sector selects, sponsors, tickers, loan checklist (D352–D355, D381, D427–D429)
++Gates: lint, typecheck 0; vitest start + api + ConnectedApp 1088 (A-b1) / 1093 (A-b2) passed; goldens unchanged; A-b1 800 lines (D427 split); `proof:connected` Chrome 158 and Edge 158 pass at 99527a25f and addbf99fb. Reviews: mx-precise FAIL (listed_equity, AK-L11 on Private) → round 1 PASS; pre-merge (mx-architect, second account) FAIL (carried sector shown not sent; carried loans replaced) → round 2 (D428, D429) PASS; /code-review important (rename on a copied run erased sector / loans) → mx-autonomous root cause, round 3 PASS. Lows parked.
++- A3: agent=mx-feature fix-rounds=3 gates-first-pass=y (round 3 via mx-autonomous plan).
++- Not verified: Impeccable on the rendered Issuer details (end of run); live RV Book; AK-L12 server refusal by construction only.
++
+ ## 2026-12-07 — Last items C-a (#576): issuer name opens the latest report (D362, D426)
+ Gates: lint, typecheck 0; vitest workbench + libraryTable 44 files 339 passed; `proof:connected` Chrome 158 and Edge 158 pass at a93bb3b70 (Workbench row `/report/` link asserted); CI 20/20 at ea250758b. Reviews: mx-precise C1 PASS, C2 PASS; pre-merge (mx-architect, second account) FAIL M1 proof lookup, M2 Movers card → fixed, re-review PASS; /code-review 7 nits parked. CI fix: quality-loop harness strips the served `bics` key (main red since #574).
+ - C1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. C2: agent=mx-feature fix-rounds=2 gates-first-pass=y (proof port; Movers card).
+diff --git a/web/src/pages/connected/ConnectedApp.sheet.test.tsx b/web/src/pages/connected/ConnectedApp.sheet.test.tsx
+index 6eeafaa71..1bc3d005b 100644
+--- a/web/src/pages/connected/ConnectedApp.sheet.test.tsx
++++ b/web/src/pages/connected/ConnectedApp.sheet.test.tsx
+@@ -381,7 +381,7 @@ describe("connected run start: the review sheet shows every input Submit sends",
+     const details = part(sheet, "Issuer details");
+     // With nothing given the sheet names every box once, under one "Not given".
+     expect(details).toHaveTextContent(
+-      "Not given: Borrower (legal entity), Parent, Sector level 1, Sector level 2, Country, Sponsors, Other names in the filings, Guarantors",
++      "Not given: Borrower (legal entity), Parent, Sector level 1, Sector level 2, Country, Sponsors, Other names in the filings, Guarantors, Issuer's loans in the RV Book",
+     );
+     expect(details).not.toHaveTextContent(/ticker/);
+   });
+diff --git a/web/src/pages/connected/StartRun.tsx b/web/src/pages/connected/StartRun.tsx
+index 90a65c6db..27d892258 100644
+--- a/web/src/pages/connected/StartRun.tsx
++++ b/web/src/pages/connected/StartRun.tsx
+@@ -22,6 +22,7 @@ import {
+   type Answers,
+   type BicsList,
+   type Context,
++  type LoanId,
+   type RunAccess,
+   type PriorInputs,
+   type Reading,
+@@ -30,7 +31,14 @@ import {
+ import { fileRoles, selectedRunPair } from "./start/contextSummary";
+ import { PINS, readAssumptions, sendableAssumptions } from "./start/assumptions";
+ import { checkQuestionFocus, runModules } from "./start/focus";
+-import { dropKeys, NO_BICS, sectorFields, type SectorPair } from "./start/sector";
++import {
++  dropKeys,
++  loanIdsOf,
++  loanKey,
++  NO_BICS,
++  sectorFields,
++  type SectorPair,
++} from "./start/sector";
+ import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start/rows";
+ import { sendableModuleOptions, sendableValuation } from "./start/valuation";
+ import { Breadcrumb } from "./layout";
+@@ -638,6 +646,8 @@ function IntakeForm({
+     run.as_of,
+   );
+   const hasNewsPack = runModules(run.pathway, requested, modules).includes("CP-NEWS");
++  const carriedLoans = (copy?.prior.context ?? template).identity.loan_ids ?? [];
++  const carriedKeys = new Set(carriedLoans.map(loanKey));
+   const manualSectorRef = useRef(Boolean(initial?.prior.context?.identity.sector_l1));
+   const { rvMatch, clearRvMatch, markSectorOverridden } = useRvMatchPrefill(
+     mode === "live" && step === "context" && review === undefined && busy === undefined,
+@@ -646,13 +656,18 @@ function IntakeForm({
+     bics,
+     (match) => {
+       const sector = match.suggested && !match.overridden ? sectorFields(match.suggested) : {};
+-      if (!Object.keys(sector).length) return;
++      // Every loan of a unique match starts ticked only when the context carries none; carried
++      // loans stay as carried and the matched ones are listed unticked. A stale match ticks none.
++      const carried = carriedLoans.length > 0;
++      const loans = match.matchState === "unique" && !carried ? loanIdsOf(match.loans) : [];
++      if (!Object.keys(sector).length && !loans.length) return;
+       invalidateReview();
+       setContext((previous) => ({
+         ...previous,
+         identity: {
+           ...previous.identity,
+           ...(match.matchState === "unique" || match.matchState === "stale" ? sector : {}),
++          ...(loans.length ? { loan_ids: loans } : {}),
+         },
+       }));
+     },
+@@ -741,14 +756,22 @@ function IntakeForm({
+     }
+     const clearSector = issuerChanged && !manualSectorRef.current && Boolean(identity.sector_l1);
+     setContext((previous) => {
+-      // A name change clears only a sector the old name's RV Book match filled.
++      // A name change clears only what the old name's RV Book match supplied: a sector it filled
++      // and loans ticked from its list. Loans the context was opened with stay.
+       const kept = issuerChanged
+-        ? dropKeys(previous.identity, clearSector ? ["sector_l1", "sector_l2"] : [])
++        ? dropKeys(previous.identity, [
++            "loan_ids",
++            ...(clearSector ? (["sector_l1", "sector_l2"] as const) : []),
++          ])
+         : previous.identity;
++      const carriedKept = issuerChanged
++        ? (previous.identity.loan_ids ?? []).filter((loan) => carriedKeys.has(loanKey(loan)))
++        : [];
+       return {
+         ...previous,
+         identity: {
+           ...kept,
++          ...(carriedKept.length ? { loan_ids: carriedKept } : {}),
+           [key]: value,
+           ...(clearSector ? { sector: "" } : {}),
+           // Names replace an earlier run's single sponsor: the legacy field stays empty.
+@@ -769,6 +792,14 @@ function IntakeForm({
+     }));
+   }
+ 
++  function changeLoanIds(ids: LoanId[]) {
++    invalidateReview();
++    setContext((previous) => {
++      const rest = dropKeys(previous.identity, ["loan_ids"]);
++      return { ...previous, identity: { ...rest, ...(ids.length ? { loan_ids: ids } : {}) } };
++    });
++  }
++
+   async function withDraft(
+     action: "review" | "documents" | "copy" | "submit",
+     work: () => Promise<void>,
+@@ -1724,6 +1755,7 @@ function IntakeForm({
+     changeIdentity,
+     bics,
+     changeSector,
++    changeLoanIds,
+     changeRun: (key, value) => {
+       if (key === "cutoff" || key === "as_of") clearProblem("cutoff");
+       changeRun(key, value);
+diff --git a/web/src/pages/connected/api.ts b/web/src/pages/connected/api.ts
+index 83063acaf..813626522 100644
+--- a/web/src/pages/connected/api.ts
++++ b/web/src/pages/connected/api.ts
+@@ -30,6 +30,7 @@ export type Context = {
+     sponsor?: string;
+     sponsors?: string[];
+     bloomberg_ticker?: string;
++    loan_ids?: LoanId[];
+   };
+   attachments?: {
+     legal_documents: string;
+@@ -38,6 +39,8 @@ export type Context = {
+     prior_case: boolean;
+   };
+ };
++/** One RV Book loan as written: either id may be empty, never both. */
++export type LoanId = { bloomberg_id: string; figi: string };
+ export type RunAccess = { can_prepare: boolean; analyst_name: string | null };
+ const PRIVATE_RUN_CONTEXT_FIELDS = new Set([
+   "account",
+diff --git a/web/src/pages/connected/start/ContextStep.rvPrefill.test.tsx b/web/src/pages/connected/start/ContextStep.rvPrefill.test.tsx
+index 70428ca36..77e5c367d 100644
+--- a/web/src/pages/connected/start/ContextStep.rvPrefill.test.tsx
++++ b/web/src/pages/connected/start/ContextStep.rvPrefill.test.tsx
+@@ -1,4 +1,4 @@
+-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+ import { expect, it, vi } from "vitest";
+ import { ConnectedApp } from "../ConnectedApp";
+ import {
+@@ -99,6 +99,7 @@ const level1 = () => screen.getByLabelText("Sector level 1");
+ const level2 = () => screen.getByLabelText("Sector level 2");
+ const optionsOf = (select: HTMLElement) =>
+   [...select.querySelectorAll("option")].map((node) => node.textContent);
++const loan = (id: string) => screen.getByRole("checkbox", { name: new RegExp(id) });
+ 
+ it(
+   "prefills unique match, syncs L1/L2, preserves manual edit & invalidates review",
+@@ -156,6 +157,8 @@ it("discards superseded responses and fills the sector of a stale match, with it
+     await screen.findByText("RV Book is stale — confirm or enter sector manually"),
+   ).toBeVisible();
+   await waitFor(() => expect(level2()).toHaveValue(software));
++  // A stale match lists its loans, none ticked: the analyst confirms.
++  expect(loan("BL4471234")).not.toBeChecked();
+ }, 15_000);
+ 
+ it("says so when the RV Book sector is not in the BICS list, and leaves the selects blank", async () => {
+@@ -175,6 +178,7 @@ it("says so when the RV Book sector is not in the BICS list, and leaves the sele
+     ),
+   ).toBeVisible();
+   expect(level1()).toHaveValue("");
++  expect(screen.getByText("The matched RV Book rows carry no loan id.")).toBeVisible();
+ });
+ 
+ it("AK-L8: level 1 lists the eleven BICS names when the match is unavailable", async () => {
+@@ -212,6 +216,71 @@ it("AK-L9: level 2 lists the names under Technology", async () => {
+   ]);
+ });
+ 
++it("AK-L10: the request carries only the ticked loan, ids as written", async () => {
++  const urls = mockFetch(() => reply(telecom));
++  render(<ConnectedApp path="/start" mode="live" />);
++  await enterContext("Acme");
++  openDetails();
++  await waitFor(() => expect(loan("BL4471234")).toBeChecked());
++  expect(loan("BL4471235")).toBeChecked();
++  fireEvent.click(loan("BL4471235"));
++  click("Review run");
++  await screen.findByRole("checkbox", { name: /Approve:/ });
++  expect(urls.summaries.at(-1)).toMatchObject({
++    identity: { loan_ids: [{ bloomberg_id: "BL4471234", figi: "BBG00NB1TLB1" }] },
++  });
++});
++
++it("D429: a unique match ticks every loan only when the carried context has none; carried ones stay as carried", async () => {
++  const urls = mockFetch(() => reply(telecom), {
++    issuer_name: "Acme",
++    loan_ids: [{ bloomberg_id: " BL4471235 ", figi: "BBG00NB1TLB2" }],
++  });
++  render(<ConnectedApp path="/start" mode="live" />);
++  await enterContext();
++  openDetails();
++  await waitFor(() => expect(level2()).toHaveValue(telecom));
++  expect(loan("BL4471235")).toBeChecked();
++  expect(loan("BL4471234")).not.toBeChecked();
++  click("Review run");
++  await screen.findByRole("checkbox", { name: /Approve:/ });
++  const sent = urls.summaries.at(-1) as { identity: { loan_ids: unknown[] } };
++  expect(sent.identity.loan_ids).toHaveLength(1);
++  expect(sent.identity.loan_ids[0]).toMatchObject({ figi: "BBG00NB1TLB2" });
++});
++
++it("words the empty loan line by the match: nothing while pending, no match, or no loan id", async () => {
++  mockFetch(() => json({ matchState: "unmatched", classification: null, loans: [] }));
++  render(<ConnectedApp path="/start" mode="live" />);
++  await enterContext("Acme");
++  openDetails();
++  expect(screen.queryByText(/No RV Book match|carry no loan id/)).toBeNull();
++  expect(await screen.findByText("No RV Book match.")).toBeVisible();
++});
++
++it("lists only loans with an id, once each, and no free-text entry", async () => {
++  mockFetch(() =>
++    json({
++      matchState: "unique",
++      classification: null,
++      loans: [
++        LOANS[0],
++        LOANS[0],
++        { bloombergId: { missing: true }, figi: { missing: true }, loanType: cell("Term Loan A") },
++        { bloombergId: { missing: true }, figi: cell(" BBG00NB1TLB9 ") },
++      ],
++    }),
++  );
++  render(<ConnectedApp path="/start" mode="live" />);
++  await enterContext("Acme");
++  openDetails();
++  await waitFor(() => expect(loan("BL4471234")).toBeChecked());
++  const group = screen.getByRole("group", { name: "Issuer's loans in the RV Book" });
++  expect(within(group).getAllByRole("checkbox")).toHaveLength(2);
++  expect(within(group).queryByRole("textbox")).toBeNull();
++  expect(loan("BBG00NB1TLB9")).toBeChecked();
++});
++
+ it("AK-L11: the equity ticker box is there for a private case and no checkbox is", async () => {
+   mockFetch(() => json({ matchState: "unavailable", classification: null, loans: [] }));
+   render(<ConnectedApp path="/start" mode="live" />);
+diff --git a/web/src/pages/connected/start/ContextStep.test.tsx b/web/src/pages/connected/start/ContextStep.test.tsx
+index 27e245954..6149d1111 100644
+--- a/web/src/pages/connected/start/ContextStep.test.tsx
++++ b/web/src/pages/connected/start/ContextStep.test.tsx
+@@ -143,6 +143,7 @@ describe("the More context step sections", () => {
+       "Guarantors",
+     ])
+       expect(issuer.getByLabelText(name)).toBeInTheDocument();
++    expect(issuer.getByText("Issuer's loans in the RV Book")).toBeInTheDocument();
+     expect(issuer.queryByLabelText("Sector")).toBeNull();
+     expect(issuer.queryByRole("checkbox", { name: "Listed equity" })).toBeNull();
+   });
+diff --git a/web/src/pages/connected/start/ContextStep.tsx b/web/src/pages/connected/start/ContextStep.tsx
+index 73dd9591b..d02a3e94a 100644
+--- a/web/src/pages/connected/start/ContextStep.tsx
++++ b/web/src/pages/connected/start/ContextStep.tsx
+@@ -42,6 +42,7 @@ import {
+   SECTOR_L2,
+ } from "./plain";
+ import type { IntakeView } from "./intake";
++import { LoanChecklist } from "./LoanChecklist";
+ import { shownSector, sponsorNames } from "./sector";
+ import { problemAttrs, FieldMessage, SelectField } from "./fields";
+ 
+@@ -367,6 +368,12 @@ function IssuerDetailsFields({ view }: { view: IntakeView }) {
+           />
+         </label>
+       ))}
++      <LoanChecklist
++        loans={rvMatch?.loans ?? []}
++        matchState={rvMatch?.matchState}
++        ticked={identity.loan_ids ?? []}
++        onChange={view.changeLoanIds}
++      />
+     </>
+   );
+ }
+diff --git a/web/src/pages/connected/start/LoanChecklist.tsx b/web/src/pages/connected/start/LoanChecklist.tsx
+new file mode 100644
+index 000000000..bc3fd2928
+--- /dev/null
++++ b/web/src/pages/connected/start/LoanChecklist.tsx
+@@ -0,0 +1,76 @@
++import type { LoanId } from "../api";
++import { useId } from "react";
++import { LOANS_TITLE } from "./plain";
++import type { RvMatchView } from "./intake";
++import { loanKey, type LoanRow } from "./sector";
++
++const CHECK = "flex items-center gap-2 text-small text-text-primary max-[480px]:min-h-11";
++
++/** One row's words: loan type, ranking, maturity, then the two ids as written. */
++const words = (loan: LoanRow | LoanId) =>
++  [
++    "loanType" in loan && loan.loanType,
++    "ranking" in loan && loan.ranking,
++    "maturity" in loan && loan.maturity,
++    loan.bloomberg_id && `Bloomberg ID ${loan.bloomberg_id}`,
++    loan.figi && `FIGI ${loan.figi}`,
++  ]
++    .filter(Boolean)
++    .join(" · ");
++
++/**
++ * The issuer's loans from the RV Book match, each ticked or not, no free-text entry. A loan the
++ * context holds that the match did not list (an earlier run's) is drawn too, so it can be unticked.
++ */
++export function LoanChecklist({
++  loans,
++  matchState,
++  ticked,
++  onChange,
++}: {
++  loans: readonly LoanRow[];
++  /** The lookup's answer; undefined while it is pending. */
++  matchState?: RvMatchView["matchState"];
++  ticked: readonly LoanId[];
++  onChange: (ids: LoanId[]) => void;
++}) {
++  const titleId = useId();
++  const listed = new Set(loans.map(loanKey));
++  const rows: (LoanRow | LoanId)[] = [
++    ...loans,
++    ...ticked.filter((loan) => !listed.has(loanKey(loan))),
++  ];
++  const held = new Set(ticked.map(loanKey));
++  const toggle = (loan: LoanRow | LoanId, on: boolean) => {
++    const key = loanKey(loan);
++    const next = rows.filter((row) => (loanKey(row) === key ? on : held.has(loanKey(row))));
++    onChange(next.map(({ bloomberg_id, figi }) => ({ bloomberg_id, figi })));
++  };
++  return (
++    <div role="group" aria-labelledby={titleId} className="col-span-full grid min-w-0 gap-1">
++      <p id={titleId} className="mb-1 text-small font-medium text-text-primary">
++        {LOANS_TITLE}
++      </p>
++      {rows.length === 0
++        ? matchState !== undefined && (
++            <p className="text-caption text-text-secondary">
++              {matchState === "unique" || matchState === "stale"
++                ? "The matched RV Book rows carry no loan id."
++                : "No RV Book match."}
++            </p>
++          )
++        : rows.map((loan) => (
++            <label key={loanKey(loan)} className={CHECK}>
++              <input
++                type="checkbox"
++                checked={held.has(loanKey(loan))}
++                onChange={(event) => {
++                  toggle(loan, event.target.checked);
++                }}
++              />
++              {words(loan)}
++            </label>
++          ))}
++    </div>
++  );
++}
+diff --git a/web/src/pages/connected/start/carry.sent.test.tsx b/web/src/pages/connected/start/carry.sent.test.tsx
+index eb4a65c2b..5cc453ff9 100644
+--- a/web/src/pages/connected/start/carry.sent.test.tsx
++++ b/web/src/pages/connected/start/carry.sent.test.tsx
+@@ -272,3 +272,42 @@ it("D428 the RV Book match fills the selects of a run carrying only free-text se
+   });
+   expect(identity).toMatchObject({ sector_l1: "Communications", sector_l2: "Telecommunications" });
+ });
++
++it("D429 loans a copied run carried stay as carried through a name change; the match does not tick its own", async () => {
++  const cell = (text: string) => ({ text, kind: "text" });
++  const carried = [{ bloomberg_id: "BL4471235", figi: "BBG00NB1TLB2" }];
++  const run = { as_of: "2024-12-31", pathway: "lite_credit_assessment", case_kind: "public" };
++  const match = {
++    matchState: "unique",
++    classification: null,
++    loans: [
++      {
++        bloombergId: cell("BL4471234"),
++        figi: cell("BBG00NB1TLB1"),
++        loanType: cell("Term Loan B"),
++        ranking: cell("First Lien"),
++        maturity: { text: "2029-06-30", kind: "date" },
++        size: { text: "500", kind: "number" },
++      },
++    ],
++  };
++  const bodies = service(
++    { identity: { ...base.identity, loan_ids: carried }, run },
++    "basic",
++    match,
++  );
++  await openContext("Northbridge Holdings");
++  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
++  await screen.findByRole("heading", { name: "More context" });
++  fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
++  const row = await screen.findByRole("checkbox", { name: /BL4471234/ });
++  expect(row).not.toBeChecked();
++  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
++  await waitFor(() => {
++    expect(bodies.length).toBeGreaterThan(0);
++  });
++  expect((bodies[0] as Body).context.identity).toMatchObject({ loan_ids: carried });
++  expect(((bodies[0] as Body).context.identity as { loan_ids: unknown[] }).loan_ids).toHaveLength(
++    1,
++  );
++});
+diff --git a/web/src/pages/connected/start/contextSummary.test.ts b/web/src/pages/connected/start/contextSummary.test.ts
+index cacc9c846..13b8f3216 100644
+--- a/web/src/pages/connected/start/contextSummary.test.ts
++++ b/web/src/pages/connected/start/contextSummary.test.ts
+@@ -231,9 +231,12 @@ describe("the one-line summaries", () => {
+           sponsors: ["Harbour Peak Capital", "Calder Partners"],
+           aliases: ["NB"],
+           guarantors: ["A", "B"],
++          loan_ids: [{ bloomberg_id: "BL4471234", figi: "BBG00NB1TLB1" }],
+         }),
+       }),
+-    ).toBe("Borrower, sector and country given · 2 sponsors · 1 other name · 2 guarantors");
++    ).toBe(
++      "Borrower, sector and country given · 2 sponsors · 1 other name · 2 guarantors · 1 loan",
++    );
+   });
+ 
+   it("says the peer source and valuation basis, with the rows each adds", () => {
+diff --git a/web/src/pages/connected/start/contextSummary.ts b/web/src/pages/connected/start/contextSummary.ts
+index d9b7bda55..19b6e6292 100644
+--- a/web/src/pages/connected/start/contextSummary.ts
++++ b/web/src/pages/connected/start/contextSummary.ts
+@@ -239,8 +239,13 @@ export function issuerSummary(view: Pick<IntakeView, "identity">) {
+   )
+     .filter(([, n]) => n > 0)
+     .map(([key, n]) => count(n, ...LIST_WORDS[key]));
+-  if (!named.length && !lists.length) return NOT_GIVEN;
+-  return line([named.length > 0 && `${wordList(named)} given`, ...lists]);
++  const loans = count(identity.loan_ids?.length ?? 0, "loan", "loans");
++  if (!named.length && !lists.length && !identity.loan_ids?.length) return NOT_GIVEN;
++  return line([
++    named.length > 0 && `${wordList(named)} given`,
++    ...lists,
++    Boolean(identity.loan_ids?.length) && loans,
++  ]);
+ }
+ 
+ function optionLabel(item: RowField, value: string) {
+diff --git a/web/src/pages/connected/start/intake.ts b/web/src/pages/connected/start/intake.ts
+index 1d2fda7f9..2d672c967 100644
+--- a/web/src/pages/connected/start/intake.ts
++++ b/web/src/pages/connected/start/intake.ts
+@@ -12,12 +12,13 @@ import {
+   type BicsList,
+   type Context,
+   type DocumentRecord,
++  type LoanId,
+   type PriorInputs,
+   type ReadinessItem,
+   type Reading,
+   type Summary,
+ } from "../api";
+-import type { SectorPair } from "./sector";
++import type { LoanRow, SectorPair } from "./sector";
+ import type { ComparisonView } from "./referencePortfolio";
+ import type { StandingView } from "./standingPortfoliosModel";
+ import type { PublicFilingsView } from "./publicFilingsModel";
+@@ -270,6 +271,7 @@ export type RvMatchView = {
+   /** `rvPair` as the BICS list spells it; undefined when the list does not hold it. */
+   suggested?: SectorPair;
+   overridden: boolean;
++  loans: LoanRow[];
+ };
+ 
+ export type IntakeView = {
+@@ -348,6 +350,8 @@ export type IntakeView = {
+   /** Level 1 and 2 of the BICS list, as the service serves them. */
+   bics: BicsList;
+   changeSector: (pair: SectorPair) => void;
++  /** The loans ticked in the checklist, in the order the RV Book lists them. */
++  changeLoanIds: (ids: LoanId[]) => void;
+   changeRun: (key: keyof Context["run"], value: string) => void;
+   changeIssuerId: (value: string) => void;
+   changeSubmittedBy: (value: string) => void;
+diff --git a/web/src/pages/connected/start/intakeHooks.ts b/web/src/pages/connected/start/intakeHooks.ts
+index 59b6700d1..6c8b54ffa 100644
+--- a/web/src/pages/connected/start/intakeHooks.ts
++++ b/web/src/pages/connected/start/intakeHooks.ts
+@@ -1,6 +1,6 @@
+ import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+ import { getLatestIssuerRun, type BicsList } from "../api";
+-import { pairInList } from "./sector";
++import { loanRows, pairInList } from "./sector";
+ import { type Place, type IntakeView, type RvMatchView, accessibleText, placeOf } from "./intake";
+ import { focusField } from "./fields";
+ 
+@@ -134,6 +134,7 @@ function parseRvMatch(raw: unknown, bics: BicsList): RvMatchView | undefined {
+   const d = raw as {
+     matchState?: unknown;
+     classification?: Record<string, unknown> | null;
++    loans?: unknown;
+   };
+   if (!["unique", "stale", "ambiguous", "unmatched", "unavailable"].includes(String(d.matchState)))
+     return undefined;
+@@ -152,6 +153,7 @@ function parseRvMatch(raw: unknown, bics: BicsList): RvMatchView | undefined {
+     rvPair: pair,
+     suggested: pair && pairInList(bics, pair.l1, pair.l2),
+     overridden: false,
++    loans: loanRows(d.loans),
+   };
+ }
+ 
+diff --git a/web/src/pages/connected/start/plain.test.ts b/web/src/pages/connected/start/plain.test.ts
+index 91cbbe953..6cf677033 100644
+--- a/web/src/pages/connected/start/plain.test.ts
++++ b/web/src/pages/connected/start/plain.test.ts
+@@ -227,6 +227,9 @@ it("names a list item's line in the box it belongs to", () => {
+   expect(refusalLines("identity.aliases[0]: list items must not be empty.")).toEqual([
+     "Issuer details · Other names in the filings · entry 1: list items must not be empty.",
+   ]);
++  expect(refusalLines("identity.loan_ids[0].figi: must not be empty.")).toEqual([
++    "Issuer details · Issuer's loans in the RV Book: must not be empty.",
++  ]);
+ });
+ 
+ it("shows the box's own option value by its label, whole words only", () => {
+diff --git a/web/src/pages/connected/start/plain.ts b/web/src/pages/connected/start/plain.ts
+index 423fef476..e6b02c046 100644
+--- a/web/src/pages/connected/start/plain.ts
++++ b/web/src/pages/connected/start/plain.ts
+@@ -134,6 +134,7 @@ export function comparisonLine(portfolio: ReferencePortfolio) {
+ 
+ export const SECTOR_L1 = "Sector level 1";
+ export const SECTOR_L2 = "Sector level 2";
++export const LOANS_TITLE = "Issuer's loans in the RV Book";
+ export const CONTEXT_DETAILS = "Context details";
+ /** The Focus module choice that names no module. */
+ export const ANY_FOCUS = "Any";
+@@ -275,6 +276,7 @@ const PLAIN_BOXES: Readonly<Record<string, readonly [section: string, label: str
+   "identity.sector_l1": [ISSUER_DETAILS, SECTOR_L1],
+   "identity.sector_l2": [ISSUER_DETAILS, SECTOR_L2],
+   "identity.sponsor": [ISSUER_DETAILS, "Sponsors"],
++  "identity.loan_ids": [ISSUER_DETAILS, LOANS_TITLE],
+   "attachments.legal_documents": ["", LEGAL_DOCUMENTS],
+   "module_options.cp6_deep_debate": [MODULE_OPTIONS_TITLE, DEEP_DEBATE],
+ };
+@@ -293,7 +295,8 @@ function pathParts(path: string): Resolved | null {
+     token?.startsWith("[") ? Number(token.slice(1, -1)) : undefined;
+   const plain = PLAIN_BOXES[path];
+   if (plain) return { parts: plain[0] ? [plain[0], plain[1]] : [plain[1]] };
+-  const item = /^identity\.(sponsors|aliases|guarantors)\[(\d+)\]$/.exec(path);
++  const item = /^identity\.(sponsors|aliases|guarantors|loan_ids)\[(\d+)\](?:\.\w+)?$/.exec(path);
++  if (item?.[1] === "loan_ids") return { parts: [ISSUER_DETAILS, LOANS_TITLE] };
+   const list = ISSUER_LIST_BOXES.find(([key]) => key === item?.[1]);
+   if (list && item?.[2])
+     return { parts: [ISSUER_DETAILS, list[1], `entry ${String(Number(item[2]) + 1)}`] };
+diff --git a/web/src/pages/connected/start/reviewInputs.ts b/web/src/pages/connected/start/reviewInputs.ts
+index 8c9a8e48f..efc02e188 100644
+--- a/web/src/pages/connected/start/reviewInputs.ts
++++ b/web/src/pages/connected/start/reviewInputs.ts
+@@ -10,6 +10,7 @@ import {
+   ISSUER_TEXT_BOXES,
+   LEGAL_CHOICES,
+   LEGAL_DOCUMENTS,
++  LOANS_TITLE,
+   SECTOR_L1,
+   SECTOR_L2,
+ } from "./plain";
+@@ -111,7 +112,7 @@ export function attachmentFacts(
+   ];
+ }
+ 
+-/** The Issuer details boxes, the sector as its two levels. */
++/** The Issuer details boxes, the sector as its two levels, the loans as their id pairs. */
+ export function issuerDetails({ identity }: Context): InputGroup {
+   // A ticker is drawn only when given, as the equity ticker was before the checkbox went.
+   const tickers = ["ticker", "bloomberg_ticker"];
+@@ -132,6 +133,14 @@ export function issuerDetails({ identity }: Context): InputGroup {
+         title,
+         given(key === "sponsors" ? sponsorNames(identity) : identity[key]),
+       ]),
++      [
++        LOANS_TITLE,
++        given(
++          (identity.loan_ids ?? []).map((loan) =>
++            [loan.bloomberg_id, loan.figi].filter(Boolean).join(" / "),
++          ),
++        ),
++      ],
+     ],
+     groups: [],
+   };
+diff --git a/web/src/pages/connected/start/sector.ts b/web/src/pages/connected/start/sector.ts
+index ae10fe624..110e969df 100644
+--- a/web/src/pages/connected/start/sector.ts
++++ b/web/src/pages/connected/start/sector.ts
+@@ -1,4 +1,4 @@
+-import type { BicsList, Context } from "../api";
++import type { BicsList, Context, LoanId } from "../api";
+ 
+ /** A BICS level 1 name and, when chosen, a level 2 name under it. */
+ export type SectorPair = { l1: string; l2: string };
+@@ -27,6 +27,41 @@ export function sectorFields({
+   return { sector: l2 || l1, sector_l1: l1, sector_l2: l2 };
+ }
+ 
++/** One RV Book loan of the matched issuer, as written, for the checklist. */
++export type LoanRow = LoanId & { loanType: string; ranking: string; maturity: string };
++
++export const loanKey = (loan: LoanId) => `${loan.bloomberg_id.trim()}\u0000${loan.figi.trim()}`;
++
++/** A reply cell as text: the service sends `{text, kind}`, or `{missing: true}` for a blank. */
++function cellText(cell: unknown): string {
++  const text = (cell as { text?: unknown } | null | undefined)?.text;
++  return typeof text === "string" ? text.trim() : "";
++}
++
++/**
++ * The match reply's loans. A row with neither id is not a loan and a repeated pair is listed once
++ * (the service already does both; the context refuses a repeat, so the page holds the same line).
++ */
++export function loanRows(raw: unknown): LoanRow[] {
++  if (!Array.isArray(raw)) return [];
++  const seen = new Set<string>();
++  const rows: LoanRow[] = [];
++  for (const item of raw as Record<string, unknown>[]) {
++    const loan: LoanRow = {
++      bloomberg_id: cellText(item.bloombergId),
++      figi: cellText(item.figi),
++      loanType: cellText(item.loanType),
++      ranking: cellText(item.ranking),
++      maturity: cellText(item.maturity),
++    };
++    const key = loanKey(loan);
++    if ((!loan.bloomberg_id && !loan.figi) || seen.has(key)) continue;
++    seen.add(key);
++    rows.push(loan);
++  }
++  return rows;
++}
++
+ /** The sponsors the box shows: the names, else an earlier run's single sponsor. */
+ export function sponsorNames(identity: Context["identity"]): string[] {
+   if (identity.sponsors?.length) return identity.sponsors;
+@@ -36,6 +71,10 @@ export function sponsorNames(identity: Context["identity"]): string[] {
+ /** The served list when the service sent none: the selects are then empty, not invented. */
+ export const NO_BICS: BicsList = { l1: [], l2ByL1: {} };
+ 
++/** The ids of the loans, as the context carries them. */
++export const loanIdsOf = (loans: readonly LoanRow[]): LoanId[] =>
++  loans.map(({ bloomberg_id, figi }) => ({ bloomberg_id, figi }));
++
+ /** The identity without the named keys (a key left out, not set to a blank). */
+ export function dropKeys(
+   identity: Context["identity"],

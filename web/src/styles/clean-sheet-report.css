@@ -1,0 +1,415 @@
+/* --- Issuer Report Workspace Clean-Sheet Styles (PR-B2) --- */
+@layer components {
+  .cs-root .cs-report-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "crumbs utilities"
+      "identity identity"
+      "facts facts"
+      "sections sections";
+    align-items: center;
+    gap: var(--cs-gap-label);
+    border-radius: var(--cs-radius-card);
+    border: 1px solid var(--cs-border);
+    background-color: var(--cs-surface);
+    padding: var(--cs-pad-card);
+    box-shadow: var(--cs-shadow-card);
+  }
+
+  .cs-report-crumbs {
+    grid-area: crumbs;
+  }
+  .cs-report-identity {
+    grid-area: identity;
+  }
+  .cs-report-facts {
+    grid-area: facts;
+    display: grid;
+    min-width: 0;
+    gap: var(--cs-gap);
+  }
+  .cs-report-sections {
+    grid-area: sections;
+    min-width: 0;
+  }
+  .cs-report-utilities {
+    grid-area: utilities;
+  }
+
+  /* The report-section control is the Segmented kit piece: its own utilities set the frame, the item
+     radius and the current item's border, ground and text. Only the current item's card shadow is
+     drawn from here (the inset underline below replaces it from 1024px). */
+  .cs-root .cs-report-nav a[aria-current="page"] {
+    box-shadow: var(--cs-shadow-card);
+  }
+
+  .cs-root .cs-cal-status,
+  .cs-root .cs-cal-kind {
+    display: inline-flex;
+    align-items: center;
+    border-radius: var(--cs-radius-chip);
+    background-color: var(--cs-surface-muted);
+    padding: 1px 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--color-text-small-strong);
+  }
+
+  /* U17-08: one framed chip per register row. The status chip keeps its frame; the relevance reads
+     as a filled tag with no border of its own. */
+  .cs-root .cs-cal-status {
+    border: 1px solid var(--cs-border);
+  }
+
+  .cs-root .cs-cal-status[data-lane="Scheduled"] {
+    border-color: var(--cs-accent-edge);
+    background-color: var(--cs-accent-soft);
+    color: var(--cs-accent);
+  }
+
+  .cs-root .cs-cal-status[data-lane="Scenario"] {
+    border-color: var(--color-warning-edge);
+    background-color: var(--color-warning-fill);
+    color: var(--color-warning-text);
+  }
+
+  .cs-root .cs-comparison-table div:has(> table) {
+    max-height: 70vh;
+    overflow-y: auto;
+    border-radius: var(--cs-radius-control);
+    border-color: var(--cs-border);
+  }
+
+  .cs-root .cs-comparison-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background-color: var(--cs-surface-muted);
+  }
+
+  .cs-root .cs-comparison-table thead th:first-child {
+    z-index: 20;
+  }
+
+  .cs-root .cs-history-row {
+    border-bottom: 1px solid var(--cs-border);
+    padding-bottom: var(--cs-pad-card);
+  }
+
+  .cs-root .cs-history-row:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  @media screen {
+    .cs-root .report-export-controls,
+    .cs-root .report-export-paper {
+      border-radius: var(--cs-radius-card);
+      border-color: var(--cs-border);
+      box-shadow: var(--cs-shadow-card);
+    }
+
+    .cs-root .report-export-controls {
+      background-color: var(--cs-surface);
+    }
+  }
+}
+
+.cs-run-picker {
+  @apply inline-flex min-w-0 cursor-pointer items-center rounded-ds-sm border border-border-container bg-surface-card text-left text-small font-semibold text-text-primary hover:border-border-control hover:bg-surface-subtle;
+  min-height: var(--cs-control-h);
+  padding-inline: var(--cs-gap-label);
+  gap: var(--cs-gap);
+}
+.cs-run-picker[aria-expanded="true"],
+.cs-run-picker:focus-visible {
+  border-color: var(--cs-accent);
+}
+.cs-run-popover {
+  padding: var(--cs-grid);
+}
+.cs-run-menu {
+  overflow-y: auto;
+  min-width: min(320px, calc(100vw - var(--cs-gap-section)));
+  max-height: min(480px, var(--available-height));
+  outline: 0;
+}
+.cs-run-menu-heading {
+  padding: var(--cs-gap) var(--cs-gap-label);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--color-text-small-strong);
+}
+.cs-run-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  min-height: var(--cs-row-h);
+  padding: var(--cs-gap) var(--cs-gap-label);
+  column-gap: var(--cs-column-gap);
+  border-radius: var(--cs-radius-chip);
+  font-size: var(--text-small);
+  cursor: pointer;
+  text-decoration: none;
+}
+.cs-run-option[data-focused],
+.cs-run-option[data-hovered],
+.cs-run-option[aria-expanded="true"] {
+  color: var(--cs-accent);
+  background: var(--cs-accent-soft);
+  outline: none;
+}
+.cs-run-choice-date,
+.cs-run-choice-state {
+  font-size: var(--text-caption);
+  color: var(--color-text-small-strong);
+}
+.cs-run-choice-date {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.cs-run-choice-state {
+  grid-column: 1 / -1;
+}
+.cs-run-menu-actions {
+  margin-block-start: var(--cs-grid);
+  padding-block-start: var(--cs-grid);
+  border-block-start: 1px solid var(--cs-border);
+}
+.cs-run-option-action {
+  align-items: center;
+  font-weight: 500;
+}
+.cs-root :is(.cs-report-tile, .cs-headline-tile, .cs-deliverable-tile),
+.cs-root .cs-report-card > section {
+  padding: var(--cs-pad-card);
+}
+.cs-root .cs-bento > :has(> .cs-report-card) {
+  gap: var(--cs-gap-card);
+}
+
+/* A fixed slot can supply its own title or let its tile draw the heading and controls. */
+[data-bento-expandable] > button + :not([id^="module-slot-"]),
+[data-bento-expandable] > [id^="module-slot-"] > :first-child:not(.cs-report-tile),
+[data-bento-expandable] > [id^="module-slot-"] > .cs-report-tile:first-child > :first-child {
+  @apply pr-10;
+}
+[data-bento-expandable] > button + :not([id^="module-slot-"]) > :not(button),
+[data-bento-expandable] > * > .cs-report-tile:first-child > :first-child > :not(button) {
+  min-width: 0;
+  max-width: 100%;
+}
+[data-bento-expandable] > button + :not([id^="module-slot-"]) > .min-w-48,
+[data-bento-expandable] > * > .cs-report-tile:first-child > :first-child > .min-w-48 {
+  flex-basis: min(12rem, 100%);
+}
+[data-bento-expandable] > button + :not([id^="module-slot-"]) > div:not(:first-child),
+[data-bento-expandable] > * > .cs-report-tile:first-child > :first-child > div:not(:first-child) {
+  flex-wrap: wrap;
+}
+
+/* Pair the narrative tiles only when each has room for the full contrary heading. */
+.cs-bento:has(> .cs-mod-findings-pair) {
+  container-type: inline-size;
+}
+
+@media (width >= 64rem) {
+  @container (width >= 61rem) {
+    .cs-bento > .cs-mod-findings-pair {
+      grid-column: span 6 / span 6;
+    }
+  }
+}
+
+/* Five gauges fit as one row or as three above two equal-width tiles. */
+@container (width >= 34rem) and (width < 56rem) {
+  .cs-credit-gauges:has(> :nth-child(5):last-child) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .cs-credit-gauges:has(> :nth-child(5):last-child) > * {
+    grid-column: span 2;
+  }
+
+  .cs-credit-gauges:has(> :nth-child(5):last-child) > :nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+
+@container (width >= 56rem) {
+  .cs-credit-gauges:has(> :nth-child(5):last-child) {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@container (width >= 34rem) and (width < 67rem) {
+  .cs-credit-gauges:has(> :nth-child(6):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (width >= 67rem) {
+  .cs-credit-gauges:has(> :nth-child(6):last-child) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@layer utilities {
+  .cs-root .cs-report-chip {
+    color: var(--color-text-small-strong);
+  }
+
+  .cs-root .cs-report-chip + .cs-report-chip::before {
+    margin-inline-end: 0.5rem;
+    content: "·" / "";
+  }
+
+  .cs-root .cs-report-tile {
+    border-radius: var(--cs-radius-card);
+    box-shadow: var(--cs-shadow-card);
+    transition:
+      border-color 150ms ease,
+      box-shadow 150ms ease;
+  }
+
+  .cs-root .cs-report-tile[data-tone="plain"] {
+    background-color: var(--cs-surface);
+    border-color: var(--cs-border);
+  }
+
+  .cs-root .cs-report-tile[data-tone="plain"]:hover {
+    border-color: var(--cs-border-strong);
+  }
+
+  .cs-root .cs-report-tile[data-tone="counter"] {
+    background-color: var(--cs-surface-well);
+    border-color: var(--cs-border);
+    background-image: linear-gradient(var(--cs-ink-secondary), var(--cs-ink-secondary));
+    background-repeat: no-repeat;
+    background-position: left center;
+    background-size: 3px calc(100% - var(--cs-radius-card) * 2);
+  }
+
+  .cs-root .cs-report-tile[data-tone="gap"] {
+    background-color: var(--cs-surface-muted);
+    border-style: solid;
+    border-color: var(--cs-border-strong);
+  }
+
+  .cs-root .cs-report-card,
+  .cs-root .cs-headline-tile,
+  .cs-root .cs-deliverable-tile {
+    border-radius: var(--cs-radius-card);
+    border-color: var(--cs-border);
+    background-color: var(--cs-surface);
+    box-shadow: var(--cs-shadow-card);
+    transition:
+      border-color 150ms ease,
+      box-shadow 150ms ease,
+      background-color 150ms ease;
+  }
+
+  .cs-root .cs-headline-tile:hover {
+    border-color: var(--cs-border-strong);
+  }
+
+  .cs-root .cs-deliverable-tile:hover {
+    border-color: var(--cs-accent-edge);
+    background-color: var(--cs-surface-muted);
+  }
+
+  .cs-root .cs-report-gap-note {
+    border: 0;
+    border-radius: var(--cs-radius-control);
+    background-color: var(--cs-surface-muted);
+  }
+
+  .cs-root .cs-history-list {
+    border-color: var(--cs-border-strong);
+  }
+
+  .cs-root [id^="overview-"],
+  .cs-root #forecast-report-nav,
+  .cs-root #evidence-run-charts,
+  .cs-root [id^="module-"],
+  .cs-root #records {
+    scroll-margin-top: calc(var(--cs-topbar-h) + var(--cs-gap-label));
+  }
+}
+
+/* OD-03: retire diagonal hatched stripes inside clean-sheet report screens (unlayered to beat theme.css). */
+.cs-root .gap-hatch,
+html[data-cs-drawer="true"] [role="dialog"] .gap-hatch {
+  background-image: none;
+  background-color: var(--cs-surface-muted);
+  border: 0;
+}
+
+.cs-root .cs-report-gap-note > span {
+  background-color: transparent;
+}
+
+@media (min-width: 1024px) {
+  .cs-root .cs-report-header {
+    border-inline: 0;
+    border-top: 0;
+    border-radius: 0;
+  }
+  .cs-root .cs-report-nav a[aria-current="page"] {
+    box-shadow: inset 0 -2px var(--cs-accent);
+  }
+}
+
+.report-nav-marker {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -2px;
+  height: 2px;
+  border-bottom: 2px solid var(--color-pastel-blue-ink);
+  pointer-events: none;
+}
+@media (forced-colors: active) {
+  .report-nav > a {
+    border-bottom-color: Canvas;
+  }
+
+  .report-nav-marker {
+    border-color: Highlight;
+    forced-color-adjust: none;
+  }
+}
+
+[data-trace-item]:has([aria-expanded="true"]) {
+  background-color: var(--color-action-subtle);
+}
+
+/* A disclosure can live inside a trace item. A nested trace has its own owner. */
+[data-trace-item]:has([aria-expanded="true"]):not(
+    :has([data-trace-state][aria-haspopup="dialog"][aria-expanded="true"])
+  ),
+[data-trace-item]:has(
+  [data-trace-item] [data-trace-state][aria-haspopup="dialog"][aria-expanded="true"]
+) {
+  background-color: revert-layer;
+}
+
+@media (min-width: 1024px) {
+  @media (prefers-reduced-motion: no-preference) {
+    /* Let components with their own motion keep it. */
+    @layer base {
+      [data-trace-item] {
+        transition: background-color 200ms cubic-bezier(0.2, 0, 0, 1);
+      }
+    }
+
+    @layer utilities {
+      .cs-root :is(.cs-report-tile, .cs-report-card, .cs-headline-tile)[data-trace-item] {
+        transition:
+          border-color 150ms ease,
+          box-shadow 150ms ease,
+          background-color 200ms cubic-bezier(0.2, 0, 0, 1);
+      }
+    }
+  }
+}

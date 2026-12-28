@@ -1,0 +1,19 @@
+{
+ "signIn": {"heading": "Credit OS", "lead": "Sign in to your credit workspace.", "fields": ["Work email", "Passcode"], "button": "Sign in", "switch": "I have an invite", "waiting": "Signing in…"},
+ "invite": {"heading": "Set up your account", "lead": "Enter the code your administrator gave you, then choose a passcode.", "fields": ["Work email", "Invite code", "New passcode"], "codePlaceholder": "XXXX-XXXX-XXXX", "passcodeHint": "At least 12 characters.", "showPasscode": "Show passcode", "button": "Create account", "switch": "Back to sign in", "waiting": "Creating account…"},
+ "messages": {
+  "emailEmpty": "Enter your work email.",
+  "passcodeEmpty": "Enter your passcode.",
+  "codeEmpty": "Enter your invite code.",
+  "passcodeShort": "Choose a passcode of at least 12 characters.",
+  "passcodeLong": "That passcode is too long. Use at most 1,024 characters.",
+  "signIn401": "That email and passcode do not match. If you were given an invite code, choose “I have an invite”.",
+  "invite401": "That email and invite code do not match a current invite. A code lasts 7 days and works once. Ask your administrator for a new one.",
+  "locked429": "Too many attempts. Wait an hour, or ask your administrator for a new invite.",
+  "busy429": "Sign-in is busy. Try again in a minute.",
+  "forbidden403": "Open Credit OS at its own address and try again.",
+  "unreachable": "Credit OS could not be reached. Check your connection and try again.",
+  "cookieNotKept": "Your browser did not keep the sign-in. Allow cookies for this address, then try again.",
+  "noscript": "Credit OS needs JavaScript to sign in."
+ }
+}

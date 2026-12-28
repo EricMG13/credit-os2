@@ -1,0 +1,133 @@
+diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
+index aa0c8e0e3..3b6bde0d6 100644
+--- a/.github/workflows/checks.yml
++++ b/.github/workflows/checks.yml
+@@ -4,6 +4,11 @@ on:
+   pull_request:
+   workflow_dispatch:
+ 
++# A new push to the same ref cancels the run it replaces.
++concurrency:
++  group: checks-${{ github.ref }}
++  cancel-in-progress: true
++
+ jobs:
+   changed-code:
+     name: changed code passes ruff, format, complexity and mypy
+@@ -68,8 +73,8 @@ jobs:
+           echo "fast-tests-shard result: $SHARDS"
+           [[ "$SHARDS" == "success" ]]
+ 
+-  web:
+-    name: connected application (lint, types, tests, build)
++  web-checks:
++    name: connected application checks (lint, types, build, browser)
+     runs-on: ubuntu-latest
+     timeout-minutes: 45
+     steps:
+@@ -107,7 +112,6 @@ jobs:
+             | jq --exit-status '.files | index("src/pages/connected/coverage/model.ts") != null'
+           npx --yes fallow@"$FALLOW_VERSION" dead-code --root web
+       - run: npm --prefix web run duplication
+-      - run: npm --prefix web test
+       - run: npm --prefix web run build
+       - run: npm --prefix web run test:scripts
+ 
+@@ -142,6 +146,66 @@ jobs:
+           if-no-files-found: warn
+           retention-days: 7
+ 
++  web-tests:
++    name: web tests shard ${{ matrix.shard }}
++    runs-on: ubuntu-latest
++    timeout-minutes: 30
++    strategy:
++      fail-fast: false
++      matrix:
++        shard: [1, 2, 3, 4]
++    steps:
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
++        with:
++          fetch-depth: 0
++      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
++        with:
++          node-version: 24
++          cache: npm
++          cache-dependency-path: web/package-lock.json
++      - run: npm --prefix web ci
++      # The coverage threshold applies to the merged report in the `web` job, not to one shard.
++      - run: npm --prefix web test -- --coverage.thresholds.lines=0 --shard=${{ matrix.shard }}/4 --reporter=default --reporter=blob
++      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
++        with:
++          name: web-test-blob-${{ matrix.shard }}
++          path: web/.vitest-reports
++          include-hidden-files: true
++          if-no-files-found: error
++          retention-days: 1
++          overwrite: true
++
++  web:
++    name: connected application (lint, types, tests, build)
++    needs: [web-checks, web-tests]
++    if: ${{ always() }}
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++    steps:
++      - name: checks and every test shard passed
++        env:
++          CHECKS: ${{ needs.web-checks.result }}
++          SHARDS: ${{ needs.web-tests.result }}
++        run: |
++          echo "web-checks: $CHECKS, web-tests: $SHARDS"
++          [[ "$CHECKS" == "success" && "$SHARDS" == "success" ]]
++      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
++        with:
++          fetch-depth: 0
++      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
++        with:
++          node-version: 24
++          cache: npm
++          cache-dependency-path: web/package-lock.json
++      - run: npm --prefix web ci
++      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
++        with:
++          pattern: web-test-blob-*
++          path: web/.vitest-reports
++          merge-multiple: true
++      - name: merged test report and coverage threshold
++        run: npm --prefix web test -- --merge-reports
++
+   secrets:
+     name: gitleaks over tracked files
+     runs-on: ubuntu-latest
+diff --git a/.gitignore b/.gitignore
+index a54431e2f..8029ab46d 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -30,6 +30,7 @@ private/
+ /web/node_modules/
+ /web/dist/
+ /web/coverage/
++/web/.vitest-reports/
+ /proof-artifacts/
+ /delivery/
+ .claude/settings.local.json
+diff --git a/docs/QUALITY-GATE.md b/docs/QUALITY-GATE.md
+index 625e6f406..48ac825c5 100644
+--- a/docs/QUALITY-GATE.md
++++ b/docs/QUALITY-GATE.md
+@@ -186,9 +186,11 @@ npm --prefix web test
+   synthetic end-to-end run (`proof/test_launcher.py`). The Signal backend's tests
+   (`tests/test_signal_*.py`) run there with the web dependencies installed (`npm --prefix web ci`),
+   because each snapshot they build is read by the real React reader; under `CI=true` a missing
+-  reader fails the test instead of skipping it. A `web` job runs the connected
+-  application's gates from `web/package.json`: lint, format, types, unused code, duplication,
+-  the component tests, the build and the script tests. The pinned Fallow check verifies that
++  reader fails the test instead of skipping it. The connected
++  application's gates from `web/package.json` run in `web-checks` (lint, format, types, unused code,
++  duplication, the build, the script tests, the browser proof) and in four parallel `web-tests`
++  shards (the component tests). The `web` job, "connected application (lint, types, tests, build)",
++  passes only when all of them did and the merged coverage meets the threshold. The pinned Fallow check verifies that
+   the Coverage source is in its file list before running `dead-code --root web`.
+   Its configuration keeps type exports used in their declaring file and accounts for `jscpd`'s
+   direct invocation via `web/scripts/duplication.mjs`. `npm audit --omit=dev` runs in the

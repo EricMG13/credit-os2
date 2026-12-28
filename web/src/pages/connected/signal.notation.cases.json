@@ -1,0 +1,116 @@
+[
+  {
+    "change": "0.26",
+    "unit": "x",
+    "priorPeriod": "FY2023",
+    "currentPeriod": "FY2024",
+    "priorValue": "6.27",
+    "expected": "+0.26x YoY"
+  },
+  {
+    "change": "0.217051",
+    "unit": "%",
+    "priorPeriod": "FY2023",
+    "currentPeriod": "FY2024",
+    "priorValue": "47.805619",
+    "expected": "+22bps YoY"
+  },
+  {
+    "change": "1.0",
+    "unit": "%",
+    "priorPeriod": "FY2023",
+    "currentPeriod": "FY2024",
+    "priorValue": "51.6",
+    "expected": "+100bps YoY"
+  },
+  {
+    "change": "1355",
+    "unit": "US$m",
+    "priorPeriod": "FY2023",
+    "currentPeriod": "FY2024",
+    "priorValue": "6585",
+    "expected": "+20.6% YoY"
+  },
+  {
+    "change": "0.26",
+    "unit": "x",
+    "priorPeriod": "Q4 2024",
+    "currentPeriod": "Q1 2025",
+    "priorValue": "6.27",
+    "expected": "+0.26x QoQ"
+  },
+  {
+    "change": "0.26",
+    "unit": "x",
+    "priorPeriod": "FY2022",
+    "currentPeriod": "FY2024",
+    "priorValue": "6.27",
+    "expected": "+0.26x vs FY22"
+  },
+  {
+    "change": "0.26",
+    "unit": "x",
+    "currentPeriod": "FY2024",
+    "priorValue": "6.27",
+    "expected": null
+  },
+  {
+    "change": "-0.00025",
+    "unit": "fraction",
+    "priorPeriod": "FY2023",
+    "currentPeriod": "FY2024",
+    "expected": "–3bps YoY"
+  },
+  {
+    "change": "-250",
+    "unit": "USD millions",
+    "priorPeriod": "FY2023",
+    "currentPeriod": "FY2024",
+    "priorValue": "2200",
+    "expected": "–11.4% YoY"
+  },
+  {
+    "change": "8",
+    "unit": "USD millions",
+    "priorPeriod": "FY2023",
+    "currentPeriod": "FY2024",
+    "priorValue": "0",
+    "expected": null
+  },
+  {
+    "change": "8",
+    "unit": "USD millions",
+    "priorPeriod": "FY2023",
+    "currentPeriod": "FY2024",
+    "priorValue": "-4",
+    "expected": null
+  },
+  {
+    "change": "+1.25 pp",
+    "unit": "%",
+    "priorPeriod": "FY2023",
+    "currentPeriod": "FY2024",
+    "expected": "+1.25 pp"
+  },
+  {
+    "change": "0.26",
+    "unit": "x",
+    "priorPeriod": "FY2023 / 2023-09-30",
+    "currentPeriod": "FY2024 / 2024-09-30",
+    "expected": "+0.26x YoY"
+  },
+  {
+    "change": "0.26",
+    "unit": "x",
+    "priorPeriod": "2024-Q2",
+    "currentPeriod": "2024-Q3",
+    "expected": "+0.26x QoQ"
+  },
+  {
+    "change": "0.26",
+    "unit": "x",
+    "priorPeriod": "Q2 2024",
+    "currentPeriod": "LTM Q3 2024",
+    "expected": "+0.26x vs Q2-24"
+  }
+]

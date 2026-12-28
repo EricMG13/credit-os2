@@ -1,0 +1,683 @@
+diff --git a/src/deploy_workflow/library_index.py b/src/deploy_workflow/library_index.py
+index 92a006994..b01ad5977 100644
+--- a/src/deploy_workflow/library_index.py
++++ b/src/deploy_workflow/library_index.py
+@@ -607,6 +607,15 @@ def run_execution_mode(completion: Mapping[str, Any]) -> str | None:
+     return execution if isinstance(execution, str) and execution in _EXECUTION_MODES else None
+ 
+ 
++def withheld_forecast(completion: Mapping[str, Any]) -> dict[str, str]:
++    """``forecastWithheld``: why the run withheld a forward model it set out to publish, in its
++    completion record's words; no key when the record states no withholding."""
++    reason = completion.get("forecast_failure")
++    if completion.get("cp_forecast_published") is False and isinstance(reason, str) and reason:
++        return {"forecastWithheld": reason}
++    return {}
++
++
+ def workflow_run(folder: Path) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
+     """The folder's workflow.json bytes, its object and its run object, or ``Refused``."""
+     raw = read_inside(folder, "workflow.json")
+@@ -921,6 +930,7 @@ def admit_run(
+         "execution": execution_record(folder),
+         "method_changes": method_changes,
+         "changes": changes_record(delivered, completion),
++        **withheld_forecast(completion),
+     }
+     if deliveries is not None:  # Only a run that is listed is kept.
+         deliveries[folder.name] = {
+diff --git a/src/deploy_workflow/owners/cpos.py b/src/deploy_workflow/owners/cpos.py
+index dcd1cc1d8..e99677812 100644
+--- a/src/deploy_workflow/owners/cpos.py
++++ b/src/deploy_workflow/owners/cpos.py
+@@ -1230,6 +1230,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
+             try:
+                 source = "CP-2G" if "CP-2G" in handoffs else "CP-1"
+                 cpos_forecast.model_files(handoffs["CP-1"], handoffs[source], source, history=True)
++                if source == "CP-1":
++                    cpos_forecast.require_layer1_scale(handoffs["CP-1"])
+             except ValueError as error:
+                 # Fail-open, by design and only for ValueError (the inputs block is missing or
+                 # invalid): the report is complete without the forecast, so the run still
+diff --git a/src/deploy_workflow/owners/cpos_forecast.py b/src/deploy_workflow/owners/cpos_forecast.py
+index f2f113c7d..18db7cdf1 100644
+--- a/src/deploy_workflow/owners/cpos_forecast.py
++++ b/src/deploy_workflow/owners/cpos_forecast.py
+@@ -56,7 +56,8 @@ SOURCES = ("CP-2G", "CP-1")
+ # A block that predates `currency` states none and is read as USD, the only currency the field's
+ # absence ever meant. A block that states `scale` without `currency` is refused at acceptance when
+ # CP-2G writes it (`cpos_launch._unstated_currency`) and withheld in `parse` when it is a layer-1
+-# block; a retained CP-2G block that skipped acceptance still reads USD millions.
++# block; a retained CP-2G block that skipped acceptance still reads USD millions. A layer-1 block
++# that states neither is withheld from a new publication (`require_layer1_scale`).
+ UNSTATED_CURRENCY = "USD"
+ CURRENCY_CODE = re.compile(r"[A-Z]{3}")
+ 
+@@ -1301,6 +1302,19 @@ def calculated_cases(text: str) -> dict[str, list[dict[str, dict[str, str | None
+     return {case: [_published(y) for y in result.years] for case, result in results.items()}
+ 
+ 
++def require_layer1_scale(cp1: bytes) -> None:
++    """A run deciding whether to publish CP-1's layer-1 block refuses one that states no
++    `scale`: no acceptance check reads that block and no unit is inferred, so published, its
++    thousands would read as millions. Not part of `parse` or `model_files`: a delivery already
++    made from such a block still re-derives. ValueError, as for any unreadable block."""
++    inputs, _ = _stated_block(cp1.decode("utf-8"), "CP-1", False)
++    if inputs.scale is None:
++        raise ValueError(
++            "the forecast inputs state no `scale` or `currency`, so it is unknown whether their "
++            "amounts are millions or thousands"
++        )
++
++
+ def model_files(
+     cp1: bytes, handoff: bytes, source: str = "CP-2G", *, history: bool = False
+ ) -> dict[str, bytes]:
+diff --git a/src/deploy_workflow/owners/cpos_launch.py b/src/deploy_workflow/owners/cpos_launch.py
+index 1dc09c02c..033fc2f64 100644
+--- a/src/deploy_workflow/owners/cpos_launch.py
++++ b/src/deploy_workflow/owners/cpos_launch.py
+@@ -566,6 +566,23 @@ def _has_readable_text(pages: Sequence[str]) -> bool:
+     return any(ch.isprintable() and not ch.isspace() for page in pages for ch in page)
+ 
+ 
++def _folder_entries(folder: Path) -> list[Path]:
++    """Everything under ``folder`` in name order. Refuses, naming each, any entry whose resolved
++    path leaves the resolved ``folder``, whether or not the launcher would read it."""
++    root = Path(os.path.realpath(folder))
++    entries = sorted(folder.rglob("*"))
++    if outside := [
++        path.relative_to(folder).as_posix()
++        for path in entries
++        if not Path(os.path.realpath(path)).is_relative_to(root)
++    ]:
++        raise LaunchRefused(
++            f"--sources: {', '.join(outside)}: a link leads outside the sources folder; remove "
++            "the link, or put a copy of what it points to in the folder"
++        )
++    return entries
++
++
+ def _issuer_files(
+     folder: Path, context: Path, directory: Path, *, cover_only: bool = False
+ ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
+@@ -580,7 +597,7 @@ def _issuer_files(
+     ignored: list[str] = []
+     origins: dict[str, str] = {}
+     covers: dict[str, Cover] = {}
+-    for path in sorted(folder.rglob("*")):
++    for path in _folder_entries(folder):
+         name = path.relative_to(folder).as_posix()
+         parts = path.relative_to(folder).parts
+         if any(part.startswith(".") for part in parts) or not path.is_file() or path == context:
+diff --git a/src/deploy_workflow/update_library.py b/src/deploy_workflow/update_library.py
+index a151aa3d5..4351c2416 100644
+--- a/src/deploy_workflow/update_library.py
++++ b/src/deploy_workflow/update_library.py
+@@ -285,6 +285,8 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
+             run["executionMode"] = "host-session"
+         else:
+             run.pop("executionMode", None)
++        if "forecastWithheld" in record:
++            run["forecastWithheld"] = record["forecastWithheld"]
+         delivered = library.deliveries.get(folder)
+         if delivered is not None and (
+             holds := action_treatment(workspace / "runs" / folder, store, key, delivered)
+diff --git a/tests/quality_loop/test_d_orc_300_edges.py b/tests/quality_loop/test_d_orc_300_edges.py
+new file mode 100644
+index 000000000..7cd922fea
+--- /dev/null
++++ b/tests/quality_loop/test_d_orc_300_edges.py
+@@ -0,0 +1,87 @@
++"""D-ORC-300 edges: links under the sources folder. SYNTHETIC files; offline preparation."""
++
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.owners.cpos_launch import LaunchRefused, Prepared, prepare, read_documents
++from tests.test_cpos_launch import context_file, issuer_folder
++
++
++def _prepare(tmp_path: Path, folder: Path) -> Prepared:
++    return prepare(context_file(tmp_path), folder, tmp_path / "out", config="sol-medium", cap="15")
++
++
++def _outside(tmp_path: Path) -> Path:
++    outside = tmp_path / "outside"
++    outside.mkdir()
++    (outside / "other.txt").write_text("Not an issuer file.")
++    return outside
++
++
++def test_every_link_that_leaves_the_folder_is_named_and_nothing_is_written(
++    tmp_path: Path,
++) -> None:
++    outside = _outside(tmp_path)
++    folder = issuer_folder(tmp_path)
++    (folder / "leak.txt").symlink_to(outside / "other.txt")
++    (folder / "filings/second.md").symlink_to(Path("../../outside/other.txt"))
++    # A link left unread by its name or type still leaves the folder.
++    (folder / "_skipped.bin").symlink_to(outside / "other.txt")
++    # A link to a link that stays inside, whose end is outside.
++    (folder / "chain.txt").symlink_to(folder / "leak.txt")
++
++    with pytest.raises(LaunchRefused) as prepared:
++        _prepare(tmp_path, folder)
++    with pytest.raises(LaunchRefused) as read:
++        read_documents(folder)
++
++    for refused in (str(prepared.value), str(read.value)):
++        for name in ("leak.txt", "filings/second.md", "_skipped.bin", "chain.txt"):
++            assert name in refused
++        assert "outside/other.txt" not in refused
++    assert not (tmp_path / "out").exists()
++
++
++def test_a_linked_folder_that_leaves_the_folder_is_refused(tmp_path: Path) -> None:
++    folder = issuer_folder(tmp_path)
++    (folder / "filings/elsewhere").symlink_to(_outside(tmp_path), target_is_directory=True)
++
++    with pytest.raises(LaunchRefused, match="filings/elsewhere"):
++        _prepare(tmp_path, folder)
++    with pytest.raises(LaunchRefused, match="filings/elsewhere"):
++        read_documents(folder)
++
++
++def test_a_prepared_run_is_not_resumed_once_a_link_leaves_the_folder(tmp_path: Path) -> None:
++    folder = issuer_folder(tmp_path)
++    first = _prepare(tmp_path, folder)
++    held = first.manifest.read_bytes()
++    (folder / "leak.txt").symlink_to(_outside(tmp_path) / "other.txt")
++
++    with pytest.raises(LaunchRefused, match="leak.txt"):
++        _prepare(tmp_path, folder)
++    assert first.manifest.read_bytes() == held
++
++
++def test_links_that_stay_inside_the_folder_keep_working(tmp_path: Path) -> None:
++    folder = issuer_folder(tmp_path)
++    (folder / "copy.txt").symlink_to(Path("annual.txt"))
++    (folder / "again").symlink_to(folder / "filings", target_is_directory=True)
++
++    sources = _prepare(tmp_path, folder).plan.sources
++
++    assert sources["copy.txt"].sha256 == sources["annual.txt"].sha256
++    assert "filings/notes.md" in sources
++
++
++def test_a_sources_folder_reached_through_a_link_keeps_working(tmp_path: Path) -> None:
++    folder = issuer_folder(tmp_path)
++    (folder / "copy.txt").symlink_to(folder.resolve() / "annual.txt")
++    alias = tmp_path / "alias"
++    alias.symlink_to(folder, target_is_directory=True)
++
++    prepared = _prepare(tmp_path, alias)
++
++    assert {"annual.txt", "copy.txt", "filings/notes.md"} <= set(prepared.plan.sources)
++    assert read_documents(alias).documents
+diff --git a/tests/quality_loop/test_f_orc_010.py b/tests/quality_loop/test_f_orc_010.py
+new file mode 100644
+index 000000000..30db312a4
+--- /dev/null
++++ b/tests/quality_loop/test_f_orc_010.py
+@@ -0,0 +1,27 @@
++"""Quality loop F-ORC-010: issuer source intake and links. SYNTHETIC files; offline preparation."""
++
++from pathlib import Path
++
++from deploy_workflow.owners.cpos_launch import LaunchRefused, prepare
++from tests.test_cpos_launch import context_file, issuer_folder
++
++
++def test_a_symlink_out_of_the_sources_folder_is_not_silently_pinned(tmp_path: Path) -> None:
++    outside = tmp_path / "outside" / "secret.txt"
++    outside.parent.mkdir()
++    outside.write_text("SECRET")
++    folder = issuer_folder(tmp_path)
++    (folder / "leak.txt").symlink_to(outside)
++
++    try:
++        prepared = prepare(
++            context_file(tmp_path), folder, tmp_path / "out", config="sol-medium", cap="15"
++        )
++    except LaunchRefused as refused:
++        assert "leak.txt" in str(refused)
++        return
++
++    pinned = {name: (tmp_path / "out" / pin.path).resolve() for name, pin in
++              prepared.plan.sources.items()}  # fmt: skip
++    assert outside.resolve() not in pinned.values(), pinned
++    assert "leak.txt" in prepared.ignored
+diff --git a/tests/quality_loop/test_f_orc_034.py b/tests/quality_loop/test_f_orc_034.py
+new file mode 100644
+index 000000000..8463ab448
+--- /dev/null
++++ b/tests/quality_loop/test_f_orc_034.py
+@@ -0,0 +1,209 @@
++"""F-ORC-034, the unit of a forecast block. T-ORC-034-E08 (D-ORC-016): the synthetic CP-1
++answer shrunk tenfold, its statements in USD thousands, with a layer-1 block over those cells,
++run through the real acceptance checker and the real delivery."""
++
++import hashlib
++import json
++from decimal import Decimal
++from pathlib import Path
++
++import pytest
++from test_cpos_launch import answer, context_file, forecast_block, issuer_folder
++
++from deploy_workflow import library_index, update_library
++from deploy_workflow.owners import cpos_launch
++from deploy_workflow.owners.cpos import HandoffTask, run_handoffs
++
++# The helper's rows -> the same issuer a tenth the size (`old>new`, one a line, `~` a new row);
++# each must be found exactly once.
++_SWAPS = """
++| FY2026 | 500 |>| FY2026 | 50 |
++| FY2028 | 1,250 |>| FY2028 | 125 |
++| FY2023 | 300 | 450 |>| FY2023 | 30 | 45 |
++| FY2024 | 275 | 400 |>| FY2024 | 27.5 | 40 |
++| FY2023 | 1500 | 300 | 1200 |>| FY2023 | 150 | 30 | 120 |
++| FY2024 | 1400 | 275 | 1125 |>| FY2024 | 140 | 27.5 | 112.5 |
++| EBITDA (Reported) | 400 | 500 | USD millions |>\
++| Revenue | 210000 | 225000 | USD thousands | Synthetic. | annual.txt |~\
++| EBITDA (Reported) | 40000 | 50000 | USD thousands |
++| Cash Interest Paid | 125 | 125 | USD millions |>\
++| Cash Taxes Paid | 4500 | 6000 | USD thousands | Synthetic. | annual.txt |~\
++| Change in Working Capital | 2000 | (4000) | USD thousands | Synthetic. | annual.txt |~\
++| Capital Expenditures | (8000) | (9000) | USD thousands | Synthetic. | annual.txt |~\
++| Cash Interest Paid | 12500 | 12500 | USD thousands |
++| Total Debt | 1500 | 1400 | USD millions |>| Total Debt | 150000 | 140000 | USD thousands |
++| Cash & Equivalents | 300 | 275 | USD millions |>\
++| Cash & Equivalents | 30000 | 27500 | USD thousands |
++| Total debt / EBITDA | n / d | 1500 | annual.txt | 400 |>\
++| Total debt / EBITDA | n / d | 150 | annual.txt | 40 |
++| Total debt / EBITDA | n / d | 1400 | annual.txt | 500 |>\
++| Total debt / EBITDA | n / d | 140 | annual.txt | 50 |
++| Net debt / EBITDA | n / d | 1200 | annual.txt | 400 |>\
++| Net debt / EBITDA | n / d | 120 | annual.txt | 40 |
++| Net debt / EBITDA | n / d | 1125 | annual.txt | 500 |>\
++| Net debt / EBITDA | n / d | 112.5 | annual.txt | 50 |
++| EBITDA / cash interest | n / d | 400 | annual.txt | 125 |>\
++| EBITDA / cash interest | n / d | 40 | annual.txt | 12.5 |
++| EBITDA / cash interest | n / d | 500 | annual.txt | 125 |>\
++| EBITDA / cash interest | n / d | 50 | annual.txt | 12.5 |
++| FY2024 | Not supplied: synthetic | Not supplied: synthetic | 1400 |>\
++| FY2024 | Not supplied: synthetic | Not supplied: synthetic | 140 |
++| FY2023 | 2,100 | 410 |>| FY2023 | 210 | 41 |
++| FY2024 | 2,250 | Not supplied>| FY2024 | 225 | Not supplied
++| Senior secured term loan | 1 | Yes | 1,200 |>| Senior secured term loan | 1 | Yes | 120 |
++| Senior notes | 2 | No | 800 |>| Senior notes | 2 | No | 80 |
++| Reported EBITDA | 410 |>| Reported EBITDA | 41 |
++| Restructuring add-back | 30 |>| Restructuring add-back | 3 |
++| Disposal | -10 |>| Disposal | -1 |
++| Issuer-adjusted EBITDA | 430 |>| Issuer-adjusted EBITDA | 43 |
++"""
++# Coverage rows, "metric period amount" (spaces in a metric written as `_`).
++_COVERAGE = """revenue FY2023 210;EBITDA_reported FY2023 40;EBITDA_adjusted FY2023 41;
++capex FY2023 8;FCF FY2023 17;working_capital FY2023 2;total_debt FY2023 150;
++net_debt FY2023 120;cash FY2023 30;undrawn_committed_facilities FY2023 45;
++revenue FY2024 225;EBITDA_reported FY2024 50;capex FY2024 9;FCF FY2024 18.5;
++working_capital FY2024 -4;total_debt FY2024 140;net_debt FY2024 112.5;cash FY2024 27.5;
++undrawn_committed_facilities FY2024 40"""
++_OPERANDS = {
++    "revenue": ("225000", "Revenue"),
++    "ebitda": ("50000", "EBITDA (Reported)"),
++    "interest": ("12500", "Cash Interest Paid"),
++    "taxes": ("6000", "Cash Taxes Paid"),
++    "wc": ("4000", "Change in Working Capital"),
++    "capex": ("9000", "Capital Expenditures"),
++    "debt": ("140000", "Total Debt"),
++    "cash": ("27500", "Cash & Equivalents"),
++}
++_RATIOS = {
++    "revenue_growth": "0.0714",
++    "ebitda_margin": "0.2222",
++    "capex_pct_revenue": "0.04",
++    "tax_wc_pct_revenue": "0.0444",
++    "interest_rate": "0.0893",
++    "dividends": "0",
++    "debt_repayment": "0",
++}
++
++
++def _thousands_cp1(context: dict, routes: list, unit: dict) -> str:
++    text = answer(context, routes)
++    for line in _SWAPS.strip().splitlines():
++        old, new = line.replace("~", "\n").split(">")
++        assert text.count(old) == 1, old
++        text = text.replace(old, new)
++    amounts = {}
++    for entry in _COVERAGE.replace("\n", "").split(";"):
++        metric, period, amount = entry.split()
++        amounts[metric.replace("_", " "), period] = amount
++    lines = text.split("\n")
++    for at, line in enumerate(lines):
++        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
++        if len(cells) == 5 and cells[3] == "US$m" and (cells[0], cells[1]) in amounts:
++            cells[2] = amounts.pop((cells[0], cells[1]))
++            lines[at] = "| " + " | ".join(cells) + " |"
++    assert not amounts, amounts
++    base = {
++        key: {"amount": amount, "reason": None, "row": row, "period": "FY2024"}
++        for key, (amount, row) in _OPERANDS.items()
++    }
++    base |= {key: {"amount": None, "reason": "Not stated."} for key in ("fcf", "undrawn")}
++    drivers = {
++        name: {
++            "values": [value] * 3,
++            "category": "Analyst Interpretation",
++            "rationale": "Synthetic.",
++            "limitation": None,
++        }
++        for name, value in _RATIOS.items()
++    }
++    years = [
++        {"year": y, "start": f"{y - 1}-10-01", "end": f"{y}-09-30"} for y in (2025, 2026, 2027)
++    ]
++    block = forecast_block(
++        base=base, base_drivers=drivers, downside_shock=None, years=years, **unit
++    )
++    return "\n".join(lines).replace("## Calculations", f"{block}\n## Calculations", 1)
++
++
++def _delivered(tmp_path: Path, unit: dict, run: Path | None = None) -> tuple[Path, dict]:
++    """``run``: one folder both prepared and delivered into, as the service's runs are."""
++    prepared = cpos_launch.prepare(
++        context_file(tmp_path, "covenant_refinancing"),
++        issuer_folder(tmp_path),
++        run or tmp_path / "prepared",
++        config="sol-medium",
++        cap="15",
++        modules=("CP-1", "CP-MODEL"),
++        prior="none",
++    )
++    plan = json.loads(prepared.manifest.read_text())
++    plan.update(execution="synthetic", provider_cap_usd="0")
++    manifest = prepared.directory / "synthetic.json"
++    manifest.write_text(json.dumps(plan))
++    routes = list(prepared.layout.routes)
++
++    def execute(task: HandoffTask) -> bytes:
++        context = {
++            "module_id": task.module_id,
++            "sources": {k: hashlib.sha256(v).hexdigest() for k, v in task.sources.items()},
++            "handoffs": {
++                k: {"sha256": hashlib.sha256(v).hexdigest()} for k, v in task.handoffs.items()
++            },
++        }
++        if task.module_id != "CP-1":
++            return answer(context, routes).encode()
++        assert cpos_launch.LAYER1_FORECAST_BLOCK.encode() in task.instructions
++        return _thousands_cp1(context, routes, unit).encode()
++
++    out = run or tmp_path / "out"
++    delivery = run_handoffs(
++        manifest, out, execute=execute, check=cpos_launch.checker(prepared.layout), events=out
++    )
++    (completed,) = out.glob("completed-*.json")
++    return delivery.parent, json.loads(completed.read_text())
++
++
++def _assert_published_in_millions(folder: Path) -> None:
++    exact = json.loads((folder / "forecast_exact.json").read_text())
++    base = exact["base"]["revenue"]["amount"]
++    first = exact["outputs"]["REFERENCE"]["years"][0]["revenue"]["amount"]
++    assert (exact.get("units"), base) == ("USD millions", "225"), (exact.get("units"), base, first)
++    assert Decimal(first) == Decimal("241.065")
++
++
++def test_defect_a_layer1_block_without_scale_over_thousands_is_not_published_unscaled(
++    tmp_path: Path,
++) -> None:
++    folder, completion = _delivered(tmp_path, {})
++    if completion["cp_forecast_published"]:
++        _assert_published_in_millions(folder)
++        return
++    assert "scale" in completion["forecast_failure"]
++    assert not (folder / "forecast_exact.json").exists()
++
++
++def test_the_same_block_with_its_scale_is_published_in_millions(tmp_path: Path) -> None:
++    folder, completion = _delivered(tmp_path, {"scale": 1000, "currency": "USD"})
++    assert completion["cp_forecast_published"] is True, completion["forecast_failure"]
++    _assert_published_in_millions(folder)
++
++
++@pytest.mark.parametrize("unit", [{}, {"scale": 1000, "currency": "USD"}], ids=["none", "stated"])
++def test_the_library_run_states_why_its_model_was_withheld(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unit: dict
++) -> None:
++    """D-ORC-016: the Forecast page can name the missing scale only if the published run carries
++    the reason the completion record states; a run whose model was published carries none."""
++    monkeypatch.setattr(library_index, "ANSWERED", library_index.ANSWERED | {"synthetic"})
++    engine = tmp_path / "engine"
++    (engine / "runs").mkdir(parents=True)
++    _, completion = _delivered(tmp_path, unit, engine / "runs" / "20250401-090000-01")
++    assert update_library.update_library(engine).excluded == []
++    data = (engine / "library" / "data.js").read_text(encoding="utf-8")
++    payload = data.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";")
++    (run,) = json.loads(payload)["workspace"]["runs"].values()
++    if unit:
++        assert "forecastWithheld" not in run
++    else:
++        assert "scale" in completion["forecast_failure"]
++        assert run["forecastWithheld"] == completion["forecast_failure"]
+diff --git a/tests/test_cpos_launch.py b/tests/test_cpos_launch.py
+index bdebf0721..1dabc7d45 100644
+--- a/tests/test_cpos_launch.py
++++ b/tests/test_cpos_launch.py
+@@ -5510,7 +5510,8 @@ def test_cp_model_without_cp2g_publishes_a_model_from_cp1s_block(tmp_path, provi
+         capsys,
+         None,
+         modules=modules,
+-        cp1_block=layer1_block(),
++        # A new publication needs the block's unit (D-ORC-016); CP-1 prints `US$m`.
++        cp1_block=layer1_block(scale=1, currency="USD"),
+         pathway="covenant_refinancing",
+     )
+     assert code == 0, seen.err
+@@ -5575,6 +5576,8 @@ def test_cp2gs_block_wins_when_both_modules_state_one(tmp_path, provider, capsys
+             ),
+             "CP-1: base revenue 1234 is not CP-1's cell at row `revenue`, period `FY2025`",
+         ),
++        # D-ORC-016, over millions statements: no unit is inferred, so none is published.
++        (layer1_block(), "the forecast inputs state no `scale` or `currency`"),
+     ],
+ )
+ def test_a_bad_layer1_block_withholds_the_model_and_never_rejects_cp1(
+diff --git a/web/src/pages/connected/publishedReport.ts b/web/src/pages/connected/publishedReport.ts
+index afb098850..aac797890 100644
+--- a/web/src/pages/connected/publishedReport.ts
++++ b/web/src/pages/connected/publishedReport.ts
+@@ -250,6 +250,8 @@ export type PublishedRun = {
+   executionMode?:
+     "host-session" | "retained-response-replay" | "synthetic" | "live-provider" | null;
+   forecastReplay?: ForecastReplay;
++  /** Why the run withheld its forward model, as its completion record states it. */
++  forecastWithheld?: string;
+   actionTreatment?: Partial<Record<"CP-6" | "CP-3", ActionTreatment>>;
+   folder: string;
+   issuer: string;
+diff --git a/web/src/pages/connected/report/Forecast.tsx b/web/src/pages/connected/report/Forecast.tsx
+index bf73982b8..c43f9715b 100644
+--- a/web/src/pages/connected/report/Forecast.tsx
++++ b/web/src/pages/connected/report/Forecast.tsx
+@@ -86,6 +86,7 @@ import {
+ import { SourcesAndUses } from "./ForecastCash";
+ import { PublishedModelTile, ScopeTile } from "./ForecastScopeTile";
+ import { Bento, GapNote, Tile } from "./overview/Tile";
++import { readerReason } from "./overview/reason";
+ 
+ type Model = ReturnType<typeof buildReportView>["models"][number];
+ type Replay = NonNullable<ReturnType<typeof buildReportView>["previewForecast"]>;
+@@ -420,6 +421,22 @@ function CaseTile({
+   );
+ }
+ 
++/** Why the page has no model. A model the run withheld is said to be, with the reason the run
++ * recorded; a reason of many lines (a validation report) or one the reader rule keeps off a
++ * working page is said not to be shown. */
++function NoModel({ withheld }: { withheld: string | undefined }) {
++  if (!withheld)
++    return <InlineLimitation>No forecast model was published for this run.</InlineLimitation>;
++  const reason = withheld.includes("\n") ? null : readerReason(withheld);
++  return (
++    <InlineLimitation tone="warning">
++      {reason === null
++        ? "The forward model was withheld from this run. Its recorded reason cannot be shown here."
++        : `The forward model was withheld from this run: ${reason.replace(/\.$/u, "")}.`}
++    </InlineLimitation>
++  );
++}
++
+ function modelUnits(model: ForecastResult, input: ForecastInput, view: View) {
+   const published = word(record(model.cashflow).units);
+   if (published || !input) return published;
+@@ -992,9 +1009,7 @@ export function Forecast({
+             ) : undefined
+           }
+         >
+-          {!model && !replay && (
+-            <InlineLimitation>No forecast model was published for this run.</InlineLimitation>
+-          )}
++          {!model && !replay && <NoModel withheld={run.forecastWithheld} />}
+           {model && !input && (
+             <InlineLimitation tone="warning">
+               The model could not be matched to a single readable record of its inputs. Check
+diff --git a/web/src/pages/connected/report/Forecast.withheld.test.tsx b/web/src/pages/connected/report/Forecast.withheld.test.tsx
+new file mode 100644
+index 000000000..8422a4388
+--- /dev/null
++++ b/web/src/pages/connected/report/Forecast.withheld.test.tsx
+@@ -0,0 +1,73 @@
++import { render, screen, within } from "@testing-library/react";
++import { describe, expect, it } from "vitest";
++import type { PublishedRun, Snapshot } from "../publishedReport";
++import { buildReportView } from "../reportView";
++import { Forecast } from "./Forecast";
++import { entry } from "./fixtures/chartEntry";
++
++// D-ORC-016: the words the run records when it withholds a layer-1 model for a missing scale
++// (`require_layer1_scale`, cpos_forecast.py), and the same words as a page draws them.
++const RECORDED =
++  "the forecast inputs state no `scale` or `currency`, so it is unknown whether their " +
++  "amounts are millions or thousands";
++const DRAWN =
++  "the forecast inputs state no scale or currency, so it is unknown whether their " +
++  "amounts are millions or thousands";
++
++function drawn(forecastWithheld: string | undefined, forward = false) {
++  const source = entry("CP-2G", "forecast");
++  const run = {
++    folder: "current",
++    modules: forward ? { "CP-2G": { default: source.output.id, outputs: [source.output.id] } } : {},
++    ...(forecastWithheld === undefined ? {} : { forecastWithheld }),
++  } as unknown as PublishedRun;
++  const snapshot: Snapshot = {
++    catalogue: { real: [] },
++    workspace: {
++      runs: { current: run },
++      outputs: forward ? { [source.output.id]: source.output } : {},
++      handoffs: forward ? { [source.output.sha256]: source.sections } : {},
++      models: [],
++    },
++    chips: {},
++  };
++  render(<Forecast view={buildReportView(snapshot, "current", run)} run={run} />);
++  return screen.getByRole("region", { name: "Forecast" });
++}
++
++describe("a run that withheld its forward model", () => {
++  it.each([
++    ["without the forward module", false],
++    ["with the forward module", true],
++  ])("says so once, with the recorded reason, %s", (_, forward) => {
++    const header = drawn(RECORDED, forward);
++    expect(
++      within(header).getAllByText(`The forward model was withheld from this run: ${DRAWN}.`),
++    ).toHaveLength(1);
++    expect(header).toHaveTextContent("Forward model withheld");
++    expect(header).not.toHaveTextContent(/did not run in this run/u);
++    expect(header).not.toHaveTextContent(/No forecast model was published|`/u);
++  });
++
++  it("keeps a reason that cites a file off the page and still says the model was withheld", () => {
++    const header = drawn("the inputs in annual-report.pdf page 4 could not be read");
++    expect(header).toHaveTextContent(
++      "The forward model was withheld from this run. Its recorded reason cannot be shown here.",
++    );
++    expect(header).not.toHaveTextContent(/annual-report/u);
++  });
++
++  it("draws a many-line validation report as a reason that cannot be shown", () => {
++    const header = drawn("1 validation error for Inputs\nbase.cash\n  Field required");
++    expect(header).toHaveTextContent("Its recorded reason cannot be shown here.");
++    expect(header).not.toHaveTextContent(/validation error/u);
++  });
++
++  it("leaves a run that records no withholding as it was", () => {
++    const header = drawn(undefined);
++    expect(header).toHaveTextContent("No forward model in this run");
++    expect(header).toHaveTextContent("Forward credit model did not run in this run.");
++    expect(header).toHaveTextContent("No forecast model was published for this run.");
++    expect(header).not.toHaveTextContent(/withheld/u);
++  });
++});
+diff --git a/web/src/pages/connected/report/ForecastHeader.tsx b/web/src/pages/connected/report/ForecastHeader.tsx
+index 248aafc8b..fdf35af48 100644
+--- a/web/src/pages/connected/report/ForecastHeader.tsx
++++ b/web/src/pages/connected/report/ForecastHeader.tsx
+@@ -167,10 +167,12 @@ function BottomLine({
+   view,
+   handoff,
+   folder,
++  withheld,
+ }: {
+   view: ReportView;
+   handoff: OutputEntry | undefined;
+   folder: string;
++  withheld: boolean;
+ }) {
+   const name = moduleName("CP-2G");
+   // The page's matched handoff, read the same way every tile reads a module: unreadable and
+@@ -181,6 +183,9 @@ function BottomLine({
+       ? { entry: handoff, reason: `${name}'s output could not be read; it is in Evidence.` }
+       : { entry: handoff, reason: blocked(handoff) ? blockedReason(handoff) : undefined }
+     : source;
++  // A withheld model is the reason there is nothing here, and the page states it below: that
++  // the forward module is not among the run's modules would read as the cause.
++  if (!found.entry && withheld) return null;
+   if (!found.entry || found.reason)
+     return (
+       <ModuleGap entry={found.entry}>
+@@ -295,9 +300,11 @@ export function ForecastHeader({
+             {preview && " · Test preview"}
+             {hasModel
+               ? ` · ${module}, the cases it publishes`
+-              : preview
+-                ? " · No published forward model"
+-                : " · No forward model in this run"}
++              : run.forecastWithheld
++                ? " · Forward model withheld"
++                : preview
++                  ? " · No published forward model"
++                  : " · No forward model in this run"}
+           </p>
+           {hasModel && <PageIndex />}
+         </div>
+@@ -331,7 +338,12 @@ export function ForecastHeader({
+           {caseFigure}
+         </div>
+       </div>
+-      <BottomLine view={view} handoff={handoff} folder={run.folder} />
++      <BottomLine
++        view={view}
++        handoff={handoff}
++        folder={run.folder}
++        withheld={!hasModel && Boolean(run.forecastWithheld)}
++      />
+       {children}
+       {/* The basis, stated once: each fact on the line with its label, so the row is one line
+           where the facts fit and the lead chart sits higher on the first screen. */}

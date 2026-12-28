@@ -1,0 +1,226 @@
+/* Shared Coverage Workbench styles */
+
+@layer components {
+  .cs-cov-card {
+    @apply rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] shadow-[var(--cs-shadow-card)];
+    padding: var(--cs-pad-card);
+  }
+
+  .cs-cov-field {
+    @apply flex min-w-0 flex-col gap-1 text-caption text-text-small-strong;
+  }
+
+  .cs-cov-chooser {
+    @apply relative text-small;
+  }
+
+  .cs-cov-chooser button {
+    @apply inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-ds-sm border border-border-hairline bg-surface-card px-2.5 py-1 font-medium whitespace-nowrap text-text-primary hover:bg-surface-subtle;
+  }
+
+  .cs-cov-chooser ul {
+    @apply mt-1 max-h-80 w-64 overflow-y-auto rounded-ds-sm border border-border-hairline bg-surface-raised p-2 shadow-2;
+  }
+
+  .cs-cov-chooser li label {
+    @apply flex min-h-8 items-center gap-2;
+  }
+
+  .cs-cov-table-wrap {
+    @apply relative min-w-0 overflow-x-auto bg-[var(--cs-surface)];
+    /*
+     * R16-39: bounded to the viewport (the side column's pattern, minus the bar twice so the page's own bar and
+     * the box's gap clear), so the box scrolls down and the sticky header holds. No scroll-padding (R16-43):
+     * Chromium applies it to the sticky cells too; the grid's body rows and cells carry a scroll-margin-top below instead.
+     */
+    max-height: calc(100vh - 2 * var(--cs-topbar-h) - 16px);
+    /* A4.4: an edge shade where more columns are cut off. The cover gradients scroll with the content ("local") and
+       hide the fixed shades ("scroll") once the box is scrolled to that edge; no script. */
+    background-image:
+      linear-gradient(to right, var(--cs-surface), var(--cs-surface)),
+      linear-gradient(to left, var(--cs-surface), var(--cs-surface)),
+      linear-gradient(to right, var(--cs-edge-shade), transparent),
+      linear-gradient(to left, var(--cs-edge-shade), transparent);
+    background-position:
+      left center,
+      right center,
+      left center,
+      right center;
+    background-repeat: no-repeat;
+    background-size:
+      24px 100%,
+      24px 100%,
+      16px 100%,
+      16px 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
+
+  .cs-cov-table-wrap:focus-visible {
+    @apply outline-2 outline-offset-2 outline-focus-ring;
+  }
+
+  .cs-cov-table {
+    @apply w-full border-collapse text-left text-small;
+  }
+
+  .cs-cov-table thead th {
+    @apply sticky top-0 z-10 border-b border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-3 py-1 text-caption font-semibold text-text-small-strong;
+  }
+
+  /* Pin the two Monitor rows together, including when a heading wraps. */
+  .cs-cov-summary thead {
+    @apply sticky top-0 z-10;
+  }
+
+  .cs-cov-summary thead th {
+    @apply static border-0;
+    box-shadow: inset 0 -1px var(--cs-border);
+  }
+
+  /* Columns 5–8 are financial ratios and market figures in both recommendation modes. */
+  .cs-cov-summary :is(thead tr:last-child, tbody tr) > :nth-child(n + 5):nth-child(-n + 8) {
+    @apply text-right;
+  }
+
+  .cs-cov-table tbody tr {
+    @apply border-t border-[var(--cs-border)] transition-colors duration-100 hover:bg-[var(--cs-surface-muted)];
+    height: 40px;
+  }
+
+  /* Keep keyboard-focused rows and cells clear of the top bar and the sticky header. */
+  .cs-cov-table-wrap tbody :is(tr, td, th) {
+    scroll-margin-top: calc(var(--cs-topbar-h) + var(--cs-row-h));
+  }
+
+  .cs-cov-table tbody td,
+  .cs-cov-table tbody th {
+    @apply px-3 py-1.5 align-middle;
+    font-variant-numeric: tabular-nums lining-nums;
+    /* Figures, changes, dates and agency marks never wrap (R16-24). */
+    white-space: nowrap;
+  }
+
+  .cs-cov-div-grid {
+    @apply grid w-max min-w-full text-left text-small;
+  }
+
+  /* Share the column tracks through both groups while keeping a box for each row. */
+  .cs-cov-div-grid :is([role="rowgroup"], [role="row"]) {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+  }
+
+  .cs-cov-div-grid-head {
+    @apply sticky top-0 z-10 bg-[var(--cs-surface-muted)] text-caption font-semibold text-text-small-strong;
+  }
+
+  .cs-cov-div-grid-head [role="columnheader"] {
+    @apply border-b border-[var(--cs-border)] px-3 py-1;
+    align-content: center;
+  }
+
+  .cs-cov-div-grid-body [role="row"] {
+    @apply border-t border-[var(--cs-border)];
+  }
+
+  .cs-cov-div-grid-body > [role="row"]:first-child {
+    border-top-width: 0;
+  }
+
+  .cs-cov-div-grid-body [role="row"]:not([aria-current]):hover {
+    @apply bg-[var(--cs-surface-muted)];
+  }
+
+  .cs-cov-div-grid-body :is([role="row"], [role="cell"], [role="rowheader"], [role="gridcell"]) {
+    scroll-margin-top: calc(var(--cs-topbar-h) + var(--cs-row-h));
+  }
+
+  .cs-cov-div-grid-body :is([role="cell"], [role="rowheader"], [role="gridcell"]) {
+    @apply px-3 py-1.5 whitespace-nowrap;
+    align-content: center;
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+
+  @media print, (forced-colors: active) {
+    .cs-cov-div-grid-head [role="columnheader"],
+    .cs-cov-div-grid-body [role="row"] {
+      border-color: CanvasText;
+    }
+
+    .cs-cov-div-grid-body [aria-current="true"] {
+      outline: 2px solid CanvasText;
+      outline-offset: -2px;
+    }
+  }
+
+  @media print {
+    .cs-cov-div-grid-head,
+    .cs-cov-div-grid-body [role="row"][aria-current="true"],
+    .cs-cov-div-grid-body
+      :is([role="cell"], [role="gridcell"]):is(
+        .bg-pastel-red-fill,
+        .bg-pastel-red-soft-fill,
+        .bg-pastel-amber-fill,
+        .bg-pastel-green-fill,
+        .bg-pastel-green-soft-fill,
+        .bg-pastel-blue-fill,
+        [data-heatmap]
+      ) {
+      print-color-adjust: exact;
+    }
+  }
+
+  .cs-cov-flag,
+  .cs-cov-computed {
+    @apply rounded-[var(--cs-radius-chip)] border px-1.5 text-caption font-medium whitespace-nowrap;
+  }
+
+  .cs-cov-flag {
+    @apply border-[var(--cs-border)] text-text-small-strong;
+  }
+
+  .cs-cov-computed {
+    @apply border-[var(--cs-accent-edge)] bg-[var(--cs-accent-soft)] text-[var(--cs-accent)];
+  }
+
+  .cs-cov-watch {
+    @apply rounded-[var(--cs-radius-chip)] border px-1 text-caption font-medium whitespace-nowrap;
+    border-color: var(--color-warning-edge);
+    color: var(--color-warning-text);
+  }
+
+  .cs-cov-position {
+    @apply text-caption text-text-small-strong;
+  }
+
+  .cs-cov-grid {
+    stroke: var(--cs-border);
+    stroke-width: 1;
+  }
+
+  .cs-cov-axis {
+    font-size: 12px;
+    fill: var(--color-text-small-strong);
+  }
+
+  .cs-cov-fit {
+    stroke: var(--cs-accent);
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+    fill: none;
+  }
+
+  .cs-cov-dot {
+    fill: var(--cs-accent);
+    stroke: var(--cs-surface);
+    stroke-width: 1.5;
+  }
+
+  /* A reported measure over its periods is a solid line; only the computed fitted line is dashed (R16-21). */
+  .cs-cov-trend {
+    stroke: var(--cs-accent);
+    stroke-width: 2;
+    fill: none;
+  }
+}

@@ -1,0 +1,16 @@
+# Final audit sweep register · 30 November 2026
+
+Comparison and discovery base `7ec20130b432394e216e0f86f97cf44c09cf5da9`. Discovery and skeptic evidence live in the run's ignored raw directory. IDs below are assigned by the coordinator.
+
+| ID | Severity | Disposition | Root cause and evidence | Owned paths |
+|---|---|---|---|---|
+| REF-001 | Medium | Fixed (25d6bee80 + 36f78e276 + 7fb40772ad) | Gitleaks directory mode read zero bytes from nine tracked TypeScript files. The independent staged-source check read all 21,099 bytes with repo-relative path identity. Preserve archive recursion and path allowlists. TOOL-001 / baseline B-04. | `tools/gitleaks_tracked.sh`, `tests/test_gitleaks_tracked.py` |
+| REF-002 | Low | Fixed (68e7e2714) | Ruff format hunk replacement attributes the added text to the following unchanged input line. Both discovery and skeptic reproduced false attribution in `format_lines`. TOOL-002. | `tools/quality_gate.py`, `tests/test_quality_gate.py` |
+| REF-003 | Low | Fixed (dadb47a5a) | Credit Snapshot and sector refresh own the same nine-column RV schema and a 17-line recognizer clone. Preserve column positions, case and whitespace canonicalization, and duplicate and missing-header behavior. PY-01. | `src/deploy_workflow/credit_snapshot.py`, `src/deploy_workflow/sector_rv_refresh.py` |
+| REF-004 | Low | Fixed (f2064243d) | Three Forecast charts duplicate whole-pixel resize measurement and subscription cleanup. Two measured clone matches cover 21 lines. Preserve independent initial widths and floors, first paint, ongoing updates and cleanup. WEB-01. | `web/src/pages/connected/report/ForecastCash.tsx`, `web/src/pages/connected/report/ForecastBreaks.tsx`, `web/src/pages/connected/visuals/ForecastPath.tsx`, `web/src/pages/connected/visuals/useForecastWidth.ts` and its focused test if necessary |
+| REF-005 | Low | Deferred | Five algorithms agree on Markdown physical-line splitting. A cross-layer move spans multiple active call sites and stable exports with no current divergence. PY-02. | — |
+| REF-006 | Info | Deferred | A six-line private financial-workflow wrapper has no repository caller. Its removal has lower impact than the selected changes. PY-03. | — |
+| REF-007 | Low | Deferred | Coverage chart extrema and percent coordinate functions form a 17-line clone. Preserve the independently pinned exact-decimal rules. This sweep prioritizes the documented defects and the Forecast resize extraction. WEB-02. | — |
+| REF-008 | Low | Platform only | macOS temporary paths exceed the deliberate 80-character workspace root limit in five fixtures. All five pass with a short `TMPDIR`. TOOL-003 / baseline B-01. | — |
+| REF-009 | Info | Runtime observation | Unsharded Vitest exceeded 300 seconds on the shared host and four baseline tests timed out. All four passed targeted reruns. The candidate completed 10,636 tests in eight bounded shards with 98.42% merged line coverage under the existing test timeouts. Baseline B-02 and B-03. | — |
+| PERF-001 | Info | Deferred and reverted | Coverage date grouping performs 1,312 as-of reads on a repeated 24-run fixture. Deterministic guard at least 15% lower. Score 2.0. Exact output and stable tie order required. | `react_frontend/coverage.py`, `tests/test_react_coverage.py` |

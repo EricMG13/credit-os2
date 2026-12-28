@@ -1,0 +1,1609 @@
+diff --git a/.importlinter b/.importlinter
+index 6153d3c55..e4021900b 100644
+--- a/.importlinter
++++ b/.importlinter
+@@ -36,7 +36,7 @@ exhaustive_ignores =
+ layers =
+     run_start : inbox : signal : reference_fetch : accounts : market_file : rv_book : bics_sectors : rv_matching : openfigi_check
+     owners.cpos_reader_run : owners.cpos_launch : owners.cpos_history : owners.cpos_custom : method_scripts_completeness : owners.cpos_reader : owners.cpos_launch_prompts : owners.cpos_launch_review : owners.cpos_launch_tables : owners.cpos_security_tables : owners.cpos
+-    library_index : changes : changes_publication : changes_check : credit_os_catalogue : credit_os_chips : markdown_delivery : handoff_delivery : model_handoff_delivery : reader_summary : owners.cpos_cp1_check : credit_snapshot : credit_snapshot_formulas : credit_snapshot_workbook : credit_os : update_library
++    library_index : changes : changes_publication : changes_check : credit_os_catalogue : credit_os_chips : markdown_delivery : handoff_delivery : model_handoff_delivery : reader_summary : owners.cpos_cp1_check : credit_snapshot : credit_snapshot_formulas : credit_snapshot_workbook : credit_os : update_library : drawn_names
+     owner_workflow : earnings_workflow : earnings : financial_workflow : owners.cp0_attachments : owners.cp1a : owners.cp1b : owners.cp1c : owners.cp1d : owners.cp2 : owners.cp2a : owners.cp2d : owners.cp2e : owners.cp2g : owners.cp2h : owners.cp3 : owners.cp3c : owners.cp3d : owners.cp4 : owners.cp4c : owners.cp5 : owners.cp6 : owners.cp8 : owners.cpdr : owners.cpl10 : owners.cpos_forecast : owners.cpos_facilities : owners.cpos_periods : owners.blank : owners.page_unit : owners.valuation_basis : owners.period_basis : host : workflow : model : prompts : research : tools : run_inputs : run_events
+     confidence : cp2_scorecard : derived : handoff_contract : method_specs : method_scripts : method_scripts_cp1 : method_scripts_cp1b : method_scripts_cp1c : method_scripts_cp1d : method_scripts_cp2e : method_scripts_cp2g : method_scripts_cp2h : method_scripts_cp3 : method_scripts_cp3_ev : method_scripts_cp3d : method_scripts_cp4 : method_scripts_cp4c : context : context_cites : context_periods : docx_text : pptx_text : html_text : http_base : inline_xbrl : pdf_headers : platform_io : calc_checks : prose_checks : run_expectations : run_scopes : statement_compose : statement_lines : unit_maps : trailing_period : financial_series : liquidity_series : restructuring_series : owners.pins : owners.cpos_cp1_statements : owners.cpos_launch_methods : portfolio_workbook : reference_portfolios : recommendation : sector_rv_refresh : public_origin
+ 
+diff --git a/src/deploy_workflow/credit_snapshot.py b/src/deploy_workflow/credit_snapshot.py
+index 08f91dda9..bc2b78038 100644
+--- a/src/deploy_workflow/credit_snapshot.py
++++ b/src/deploy_workflow/credit_snapshot.py
+@@ -52,6 +52,7 @@ from deploy_vii.context import ContextRefused, RunContext, load_context
+ from deploy_vii.inputs import portfolio_export as pe
+ from deploy_vii.inputs.csv_text import decode_csv_text
+ from deploy_workflow import credit_os_chips as chips
++from deploy_workflow import drawn_names as dn
+ from deploy_workflow import handoff_delivery as hd
+ from deploy_workflow import library_index as li
+ from deploy_workflow import recommendation as rec
+@@ -349,6 +350,7 @@ class SnapshotCell:
+     written: str | None = None
+     number_format: str | None = None
+     row_key: _RowKey | None = None
++    row_suffix: str = field(default="", compare=False, repr=False)
+ 
+     @property
+     def figure(self) -> Figure | None:
+@@ -508,6 +510,8 @@ class Snapshot:
+     model_files: Mapping[str, bytes] = field(default_factory=dict)
+     model_handoffs: Mapping[str, bytes] = field(default_factory=dict)
+     bridge_classifications: Mapping[str, _BridgeClassification] = field(default_factory=dict)
++    # Each handoff's table cells, CP-1 first: what the writer numbers drawn names from (D216).
++    handoff_names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+ 
+     def cells(self) -> Sequence[SnapshotCell]:
+         return tuple(cell for block in self.blocks for cell in block.cells)
+@@ -781,7 +785,13 @@ def _numbered(cells: list[SnapshotCell]) -> list[SnapshotCell]:
+         taken.update((f"{label} ({count})", column) for column in used)
+         numbers[(label, index)] = count
+     return [
+-        cell if index == 0 else replace(cell, row=f"{cell.row} ({numbers[(cell.row, index)]})")
++        cell
++        if index == 0
++        else replace(
++            cell,
++            row=f"{cell.row} ({numbers[(cell.row, index)]})",
++            row_suffix=f"{cell.row_suffix} ({numbers[(cell.row, index)]})",
++        )
+         for cell, index in zip(cells, which, strict=True)
+     ]
+ 
+@@ -2509,6 +2519,10 @@ def gather(run: SnapshotRun) -> Snapshot:
+         model_files=run.model_files,
+         model_handoffs={"CP-1": run.handoffs["CP-1"]} if "CP-1" in run.handoffs else {},
+         bridge_classifications=state.bridge_classifications,
++        handoff_names={
++            module: dn.table_texts(state.docs[module].lines)
++            for module in sorted(state.docs, key=lambda module: module != "CP-1")
++        },
+     )
+ 
+ 
+diff --git a/src/deploy_workflow/credit_snapshot_workbook.py b/src/deploy_workflow/credit_snapshot_workbook.py
+index effa97bd5..8af6ae72e 100644
+--- a/src/deploy_workflow/credit_snapshot_workbook.py
++++ b/src/deploy_workflow/credit_snapshot_workbook.py
+@@ -49,6 +49,7 @@ from deploy_vii.period_order import PeriodClass, parse_period
+ from deploy_workflow import credit_os_chips as chips
+ from deploy_workflow import credit_snapshot as snap
+ from deploy_workflow import credit_snapshot_formulas as fx
++from deploy_workflow import drawn_names as dn
+ from deploy_workflow.cp2_scorecard import level_text
+ from deploy_workflow.credit_os import cashflow as _cashflow
+ from deploy_workflow.credit_os_catalogue import cp1_currency, period_order
+@@ -99,6 +100,7 @@ SOURCE_FINANCIALS, BRIDGE = "Source financials", "EBITDA bridge"
+ ADJUSTMENTS = "EBITDA adjustments"
+ DEBT_FACILITIES, ASSUMPTIONS = "Debt instruments", "Assumptions"
+ HEADER_BLOCK, NEW_ISSUE, INSTRUMENTS = "Header", "New issue", "Instruments"
++AS_WRITTEN_COLUMNS = (*snap.IDENTIFIERS, "Facility id")  # never redrawn
+ CONFIRMATION, REFERENCE_UNIT, RUBRIC = "Confirmation", "Reference unit", "Risk rubric"
+ INSTRUMENT_INPUTS = (
+     *("Type", "Rating bucket", "Level (bp)", "Price", "FIGI", "Bloomberg ID", "Facility rating"),
+@@ -279,6 +281,9 @@ class _Put:
+     text: str
+     look: str
+     item: snap.SnapshotCell | None = None
++    source: str | None = None
++    written: str | None = None
++    suffix: str = ""
+ 
+ 
+ @dataclass(frozen=True)
+@@ -357,7 +362,8 @@ class _Page:
+         self.numbers: dict[tuple[str, str], list[Any]] = {}  # the other number cells, by block, row
+ 
+     def put(self, row: int, col: int, span: int, spec: _Put) -> str:
+-        """Write `spec` at (row, col), merged over `span` grid columns; return its address."""
++        """Write `spec` at (row, col), merged over `span` grid columns; return its address. A
++        name is drawn without its closing code (D216); Sources lists `spec` as written."""
+         item = spec.item
+         rounded = False
+         if spec.kind == RULE:
+@@ -368,6 +374,8 @@ class _Page:
+                 figure = rounded_figure(item.text)  # D144: a computed figure is a number
+                 rounded = figure is not None
+         value = _cell_value(spec, figure)
++        if isinstance(value, str):
++            value = self.book.drawn(spec, value)
+         first = self.ws.cell(row=row, column=col)
+         self._paint(row, col, span, spec, isinstance(value, int | float))
+         first.value = value
+@@ -679,7 +687,45 @@ def _with_row_unit(page: _Page, spec: _Put) -> _Put:
+     """An EBITDA measures row name with its unit; every other row name as it is."""
+     if spec.block != fx.MEASURES:
+         return spec
+-    return replace(spec, text=page.book.measure_captions.get(spec.row, spec.text))
++    text = page.book.measure_captions.get(spec.row, spec.text)
++    extra = text[len(spec.row) :] if text.startswith(spec.row) else ""
++    return replace(spec, text=text, suffix=f"{spec.suffix}{extra}")
++
++
++def _row_suffix(label: str, present: Sequence[snap.SnapshotCell]) -> str:
++    for cell in present:
++        if cell.row_suffix and label.endswith(cell.row_suffix):
++            return cell.row_suffix
++    if present:
++        first = present[0]
++        if label.startswith(first.row) and len(label) > len(first.row):
++            extra = label[len(first.row) :]
++            if first.row_suffix and first.row.endswith(first.row_suffix):
++                return f"{first.row_suffix}{extra}"
++            return extra
++    return ""
++
++
++def _row_provenance(
++    page: _Page, label: str, cells: Sequence[snap.SnapshotCell | None]
++) -> tuple[str | None, str | None, str]:
++    present = [cell for cell in cells if cell is not None]
++    handoffs = page.book.snapshot.handoff_names
++    source = next(
++        (cell.module for cell in present if cell.module in handoffs),
++        next((cell.module for cell in present if cell.module is not None), None),
++    )
++    suffix = _row_suffix(label, present)
++    base = label[: -len(suffix)] if suffix and label.endswith(suffix) else label
++    written = next(
++        (
++            cell.written
++            for cell in present
++            if cell.kind == snap.COPIED and cell.written is not None and cell.text == base
++        ),
++        None,
++    )
++    return source, written, suffix
+ 
+ 
+ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = None) -> int:
+@@ -698,7 +744,18 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
+                 if block == fx.EQUITY
+                 else fx.RULE_CAPTIONS.get((block, label), label)
+             )
+-            spec = _Put(block, label, "Row label", LABEL, caption, LABEL)
++            source, written, suffix = _row_provenance(page, label, cells)
++            spec = _Put(
++                block,
++                label,
++                "Row label",
++                LABEL,
++                caption,
++                LABEL,
++                source=source,
++                written=written,
++                suffix=suffix,
++            )
+             page.put(row, col, spans[0], _with_row_unit(page, spec))
+             col, offset = col + spans[0], 1
+         for i, span in zip(part.indexes, spans[offset:], strict=True):
+@@ -744,7 +801,19 @@ def _strip(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> in
+             cell = cells[i]
+             col = frame.left + position
+             page.put(
+-                row, col, 1, _Put(cell.block, cell.row, "Factor name", LABEL, cell.row, "header")
++                row,
++                col,
++                1,
++                _Put(
++                    cell.block,
++                    cell.row,
++                    "Factor name",
++                    LABEL,
++                    cell.row,
++                    "header",
++                    source=cell.module,
++                    suffix=cell.row_suffix,
++                ),
+             )
+             page.put(row + 1, col, 1, _as_put(cell))
+         page.height_for(row, 40)
+@@ -1420,11 +1489,18 @@ def _merged_source_rows(cells: Sequence[snap.SnapshotCell]) -> list[snap.Snapsho
+             name = f"{cell.row} ({cell.text})"
+         elif cell.column in fx.TAIL_COLUMNS and held.setdefault(name, own) != own:
+             continue  # another line's unit or currency does not label this row's figures
+-        unique.setdefault((name, cell.column), replace(cell, row=name))
++        added = name[len(cell.row) :] if name != cell.row else ""
++        unique.setdefault(
++            (name, cell.column),
++            replace(cell, row=name, row_suffix=f"{cell.row_suffix}{added}"),
++        )
+         # a row set apart keeps the unit and currency its own source row writes
+         if name != cell.row and held.setdefault(name, own) == own:
+             for tail in tails.get((cell.row, cell.section, cell.line), []):
+-                unique.setdefault((name, tail.column), replace(tail, row=name))
++                unique.setdefault(
++                    (name, tail.column),
++                    replace(tail, row=name, row_suffix=f"{tail.row_suffix}{added}"),
++                )
+     return list(unique.values())
+ 
+ 
+@@ -2238,7 +2314,7 @@ def _dated_debt_cells(
+     names = _dated_debt_names(table, indexes, name_field)
+     cells: list[snap.SnapshotCell] = []
+     dates_seen: set[str] = set()
+-    for row, name in zip(table.rows, names, strict=True):
++    for row, (name, suffix) in zip(table.rows, names, strict=True):
+         if not name:
+             continue
+         period_id = _period_field(row, indexes, "periodid")
+@@ -2256,17 +2332,20 @@ def _dated_debt_cells(
+                     table.section,
+                     row.line,
+                     written=f"T4.14 did not map {period_id}",
++                    row_suffix=suffix,
+                 )
+             )
+             continue
+         if period.label not in dates_seen:
+             cells.extend(_registered_dates(period, DEBT_FACILITIES))
+             dates_seen.add(period.label)
+-        cells.extend(_dated_debt_terms(table, row, name, period.label, columns))
++        cells.extend(_dated_debt_terms(table, row, (name, suffix), period.label, columns))
+     return cells
+ 
+ 
+-def _dated_debt_names(table: snap._Table, indexes: dict[str, int], name_field: str) -> list[str]:
++def _dated_debt_names(
++    table: snap._Table, indexes: dict[str, int], name_field: str
++) -> list[tuple[str, str]]:
+     labels = snap._instrument_labels(table, indexes[name_field])
+     ids = [_period_field(row, indexes, "facilityid") for row in table.rows]
+     names: dict[str, str] = {}
+@@ -2279,30 +2358,32 @@ def _dated_debt_names(table: snap._Table, indexes: dict[str, int], name_field: s
+             names.setdefault(facility_id, label)
+     counts = Counter(names.values())
+     occupied = set(labels) | set(names.values())
+-    resolved = {}
++    resolved: dict[str, tuple[str, str]] = {}
+     for facility_id, name in names.items():
++        suffix = ""
+         if counts[name] > 1:
+             identity = facility_id if not snap.ILLEGAL.search(facility_id) else "facility"
+-            candidate = f"{name} ({identity})"
+-            suffix = 2
+-            while candidate in occupied:
+-                candidate = f"{name} ({identity}, {suffix})"
+-                suffix += 1
+-            name = candidate
+-            occupied.add(name)
+-        resolved[facility_id] = name
++            suffix = f" ({identity})"
++            extra = 2
++            while f"{name}{suffix}" in occupied:
++                suffix = f" ({identity}, {extra})"
++                extra += 1
++            occupied.add(f"{name}{suffix}")
++        resolved[facility_id] = (f"{name}{suffix}", suffix)
+     return [
+-        resolved.get(facility_id, label) for facility_id, label in zip(ids, labels, strict=True)
++        resolved.get(facility_id, (label, ""))
++        for facility_id, label in zip(ids, labels, strict=True)
+     ]
+ 
+ 
+ def _dated_debt_terms(
+     table: snap._Table,
+     row: snap._Row,
+-    name: str,
++    facility: tuple[str, str],
+     period: str,
+     columns: _DatedDebtColumns,
+ ) -> list[snap.SnapshotCell]:
++    name, suffix = facility
+     cells = []
+     source = table.module, table.section, row.line
+     for header, index in columns.properties:
+@@ -2312,11 +2393,20 @@ def _dated_debt_terms(
+         if index == columns.amount:
+             column = period
+             cells.append(
+-                snap.SnapshotCell(MODEL, DEBT_FACILITIES, name, "Amount basis", LABEL, header)
++                snap.SnapshotCell(
++                    MODEL, DEBT_FACILITIES, name, "Amount basis", LABEL, header, row_suffix=suffix
++                )
+             )
+         cells.append(
+             snap.SnapshotCell(
+-                MODEL, DEBT_FACILITIES, name, column, snap.COPIED, row.cells[index], *source
++                MODEL,
++                DEBT_FACILITIES,
++                name,
++                column,
++                snap.COPIED,
++                row.cells[index],
++                *source,
++                row_suffix=suffix,
+             )
+         )
+     return cells
+@@ -3025,14 +3115,15 @@ def _append_facility_reference_rates(
+             rates = [rates]
+         if not isinstance(rates, list) or len(rates) > 20:
+             continue
+-        label = f"{facility['name']} reference rate"
++        suffix = " reference rate"
++        label = f"{facility['name']}{suffix}"
+         added = False
+         for year, rate in zip(years, rates, strict=False):
+             if isinstance(rate, str) and _is_fraction(rate):
+-                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate)
++                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate, suffix)
+                 added = True
+         if added:
+-            _append_facility_unit(cells, label)
++            _append_facility_unit(cells, label, suffix)
+ 
+ 
+ def _append_facility_year_rates(
+@@ -3044,21 +3135,22 @@ def _append_facility_year_rates(
+         years = facility.get(key)
+         if not isinstance(years, list) or len(years) > 20:
+             continue
+-        label = f"{facility['name']} interest rate"
++        suffix = " interest rate"
++        label = f"{facility['name']}{suffix}"
+         added = False
+         for year in years:
+             if not isinstance(year, dict) or not isinstance(year.get("year"), int):
+                 continue
+             rate = year.get("rate")
+             if isinstance(rate, str):
+-                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate)
++                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate, suffix)
+                 added = True
+         if added:
+-            _append_facility_unit(cells, label)
++            _append_facility_unit(cells, label, suffix)
+ 
+ 
+ def _append_facility_rate(
+-    cells: list[snap.SnapshotCell], label: str, period: str, rate: str
++    cells: list[snap.SnapshotCell], label: str, period: str, rate: str, row_suffix: str = ""
+ ) -> None:
+     cells.append(
+         snap.SnapshotCell(
+@@ -3071,11 +3163,12 @@ def _append_facility_rate(
+             "Model output",
+             "forecast_exact.json",
+             number_format="0.00%",
++            row_suffix=row_suffix,
+         )
+     )
+ 
+ 
+-def _append_facility_unit(cells: list[snap.SnapshotCell], label: str) -> None:
++def _append_facility_unit(cells: list[snap.SnapshotCell], label: str, row_suffix: str = "") -> None:
+     cells.append(
+         snap.SnapshotCell(
+             MODEL,
+@@ -3086,6 +3179,7 @@ def _append_facility_unit(cells: list[snap.SnapshotCell], label: str) -> None:
+             "percent",
+             "Model output",
+             "forecast_exact.json",
++            row_suffix=row_suffix,
+         )
+     )
+ 
+@@ -3275,6 +3369,27 @@ def _bands(
+ # --- The book -------------------------------------------------------------------------------------
+ 
+ 
++def _base_row(cell: snap.SnapshotCell) -> str:
++    if cell.row_suffix and cell.row.endswith(cell.row_suffix):
++        return cell.row[: -len(cell.row_suffix)]
++    return cell.row
++
++
++def _drawn_names(snapshot: snap.Snapshot, blocks: Iterable[snap.Block]) -> dn.Names:
++    """Each handoff numbers its own names, as its page does. A name no handoff's table writes (a
++    deal term entered at run start, a forecast facility) is numbered over all of them and then the
++    workbook's own rows, so it never takes a handoff name's drawn form."""
++    shown = [
++        text
++        for block in blocks
++        for cell in block.cells
++        for text in (_base_row(cell), cell.row, cell.written or cell.text)
++    ]
++    handoffs = snapshot.handoff_names
++    every = [text for texts in handoffs.values() for text in texts]
++    return dn.Names({**handoffs, "workbook": (*every, *shown)})
++
++
+ class _Book:
+     def __init__(self, snapshot: snap.Snapshot) -> None:
+         self.snapshot = snapshot
+@@ -3287,6 +3402,21 @@ class _Book:
+         self.plan = fx.Plan({}, (), (), ())
+         self.formula_text: dict[tuple[str, str], str] = {}
+         self.places: dict[tuple[str, str, str, str], str] = {}  # cells with no Sources row
++        self.names = dn.Names({})
++
++    def drawn(self, spec: _Put, text: str) -> str:
++        """`text` of `spec` as its sheet draws it. Identifier cells, the market sheet's own rows
++        and prose paragraphs are drawn as written."""
++        item = spec.item
++        if spec.column in AS_WRITTEN_COLUMNS or spec.block in snap._PROSE_BLOCKS:
++            return text
++        if item is None:
++            if spec.source == snap.RV_MODULE:
++                return text
++            return self.names.label(text, spec.source, spec.written, suffix=spec.suffix)
++        if item.module == snap.RV_MODULE:
++            return text
++        return self.names.draw(text, item.module, item.written)
+ 
+     def add_source(self, sheet: str, cell: str, spec: _Put) -> None:
+         self.sources.append((sheet, cell, spec))
+@@ -3299,6 +3429,7 @@ class _Book:
+ 
+     def build(self) -> bytes:
+         self.plan = fx.extend(self.snapshot, _blocks(self.snapshot))
++        self.names = _drawn_names(self.snapshot, self.plan.found.values())
+         self._link_financials_to_model()
+         axis = _model_periods(self.plan.found)
+         self.debt_captions = _debt_captions(self.snapshot, self.plan.found, axis)
+diff --git a/src/deploy_workflow/drawn_names.py b/src/deploy_workflow/drawn_names.py
+new file mode 100644
+index 000000000..45fb57ce7
+--- /dev/null
++++ b/src/deploy_workflow/drawn_names.py
+@@ -0,0 +1,122 @@
++"""Market identifiers in drawn names (owner, D216): a Bloomberg code closing a security or
++instrument name leaves the deliverables. The pages draw the same rule
++(`web/src/pages/connected/drawnNames.ts`).
++
++Only the drawing changes. Keys, joins, calculations, identifier cells, retained handoffs, Sources
++and trace text keep the written name.
++
++Drawn forms are decided once over a source (a handoff), as the pages decide them: each name and
++code has one form, however it is spelled (`X / BL1`, `X / BL1 Corp`, `X, BL1`), numbered in the
++order first written (`· 2`, `· 3`) past any text the source writes and any form another pair has.
++"""
++
++from __future__ import annotations
++
++import re
++from collections.abc import Iterable, Mapping, Sequence
++
++from deploy_workflow.credit_os.source import source_table_cells, table_row
++
++# What the pages' patterns mean by `.` and `\S` (JavaScript's, which differ from Python's): any
++# character but a line break, and any character but white space, a byte order mark included.
++_ANY = r"[^\n\r\u2028\u2029]"
++_NOT_SPACE = r"[^\t\n\x0b\x0c\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
++# A code after "/" or "," (`StandardAero B1 / BL4793859`, `... / I38940US Index`,
++# `Tranche J, BL466719 Corp`), or after "sheet" (`provisional sheet BL466719 Corp`); closing bold
++# marks are kept.
++_CLOSING = (
++    re.compile(
++        rf"({_ANY}*?{_NOT_SPACE})(?: / |, )(BL[0-9]+(?: Corp)?|I[0-9]+US(?: Index)?)(\*\*)?"
++    ),
++    re.compile(rf"({_ANY}*\bsheet) (BL[0-9]+ Corp)(\*\*)?", re.ASCII),
++)
++# A code standing in a name: what is left of such a name is no name without it.
++_HOLDS_CODE = re.compile(r"\b(?:BL[0-9]{4,}|I[0-9]{4,}US)\b", re.ASCII)
++# A forecast facility rate row label: the facility's name, then its rate caption.
++_RATE_LABEL = re.compile(r"(.*?)( (?:reference|interest) rate)", re.DOTALL)
++
++
++def _closing(text: str) -> tuple[str, str, str] | None:
++    """(the name without its closing code, the code, closing bold marks), or None for any other
++    text. A name that is only a code, opens with one or lists them stays as written."""
++    for pattern in _CLOSING:
++        found = pattern.fullmatch(text)
++        if found and not _HOLDS_CODE.search(found[1]):
++            code = found[2].removesuffix(" Corp").removesuffix(" Index")
++            return found[1], code, found[3] or ""
++    return None
++
++
++def _bare(text: str) -> str:
++    return text.replace("**", "")
++
++
++def _key(found: tuple[str, str, str]) -> tuple[str, str]:
++    """(the name without bold marks, the code) of what `_closing` found."""
++    return _bare(found[0]), found[1]
++
++
++def _places(texts: Iterable[str]) -> dict[tuple[str, str], str]:
++    """Each (name, code) `texts` writes -> what its drawn name takes after it ("" or ` · 2`)."""
++    read = [(text, _closing(text)) for text in texts]  # tested as written, bold marks and all
++    taken = {_bare(text) for text, found in read if found is None}
++    places: dict[tuple[str, str], str] = {}
++    for _, found in read:
++        if found is None or (key := _key(found)) in places:
++            continue
++        name, place = key[0], 1
++        drawn = name
++        while drawn in taken:
++            place += 1
++            drawn = f"{name} · {place}"
++        taken.add(drawn)
++        places[key] = drawn[len(name) :]
++    return places
++
++
++def table_texts(lines: Sequence[str]) -> tuple[str, ...]:
++    """Every cell of every pipe-table row of a handoff's lines, in the order written."""
++    return tuple(
++        cell.replace(r"\|", "|")
++        for line in lines
++        if (row := table_row(line)) is not None
++        for cell in source_table_cells(row)
++    )
++
++
++class Names:
++    """The drawn names of some sources: each source's texts in the order it writes them. A name is
++    numbered by the source asked for, else by the first source that writes it."""
++
++    def __init__(self, sources: Mapping[str, Sequence[str]]) -> None:
++        self._places = {source: _places(texts) for source, texts in sources.items()}
++
++    def draw(self, text: str, source: str | None = None, written: str | None = None) -> str:
++        """`text` as drawn; any text with no closing code is returned as it is. `written` is the
++        handoff's own text when `text` already differs from it."""
++        found = _closing(text)
++        if found is None:
++            return text
++        own = _closing(written or text)
++        key = _key(own) if own else None
++        ordered = (self._places.get(source or "", {}), *self._places.values())
++        place = next((places[key] for places in ordered if key in places), "")
++        return f"{found[0]}{place}{found[2]}"
++
++    def label(
++        self,
++        label: str,
++        source: str | None = None,
++        written: str | None = None,
++        *,
++        suffix: str = "",
++    ) -> str:
++        """A row label as drawn: the name in it drawn in `source`, any synthesized `suffix`
++        (or a facility rate caption) kept. Arbitrary parentheticals in the name itself stay."""
++        if suffix and label.endswith(suffix):
++            base = label[: -len(suffix)]
++            return self.draw(base, source, written) + suffix
++        found = _RATE_LABEL.fullmatch(label)
++        if found is not None:
++            return self.draw(found[1], source, written) + found[2]
++        return self.draw(label, source, written)
+diff --git a/src/deploy_workflow/markdown_delivery.py b/src/deploy_workflow/markdown_delivery.py
+index b0024592e..33655c216 100644
+--- a/src/deploy_workflow/markdown_delivery.py
++++ b/src/deploy_workflow/markdown_delivery.py
+@@ -52,6 +52,7 @@ from deploy_vii.report_view import (
+     build_index,
+     pathways,
+ )
++from deploy_workflow.drawn_names import Names, table_texts
+ from deploy_workflow.handoff_delivery import (
+     CODE_OR_COMMENT,
+     FENCE,
+@@ -464,10 +465,19 @@ def _portfolio_call(
+     )
+ 
+ 
++def _handoff_names(module_id: str, raw: bytes | None) -> Names:
++    """The names a module's handoff writes in its tables; none for a module without one."""
++    if raw is None:
++        return Names({})
++    lines = hide_comments(physical_lines(raw.decode()), module_id)
++    return Names({module_id: table_texts(hide_fenced(lines))})
++
++
+ def _yield_observations(
+-    module: ModuleView, table: ReportTable, as_of: date
++    module: ModuleView, table: ReportTable, as_of: date, names: Names
+ ) -> tuple[ModuleView, tuple[str, ...], tuple[_ChartPoint, ...]]:
+-    """Type explicit yield cells for the existing figure; retain the literal table unchanged."""
++    """Type explicit yield cells for the existing figure; retain the literal table unchanged. The
++    figure and its table draw each instrument without a closing code (D216); facts keep it."""
+     if (
+         module.module_id not in {"CP-3", "CP-3D"}
+         or table.row_header != "Instrument"
+@@ -533,7 +543,7 @@ def _yield_observations(
+                 value_class="source",
+             )
+         )
+-        category = f"{maturity.text} · {row.label}"
++        category = f"{maturity.text} · {names.draw(row.label)}"
+         rows.append(
+             TableRow(row_id=f"r{index}", label=f"{category} · {basis.text}", fact_ids=(fact_id,))
+         )
+@@ -737,9 +747,15 @@ def _handoff_money(raw: bytes | None) -> str | None:
+ 
+ 
+ def _numeric_observations(
+-    module: ModuleView, table: ReportTable, route: MarkdownRoute, money: str | None = None
++    module: ModuleView,
++    table: ReportTable,
++    route: MarkdownRoute,
++    money: str | None = None,
++    names: Names | None = None,
+ ) -> tuple[ModuleView, tuple[str, ...], tuple[_ChartPoint, ...], str]:
+-    """Copy explicitly selected cells into the existing charts without calculating finance."""
++    """Copy explicitly selected cells into the existing charts without calculating finance. With
++    `names`, series and categories are drawn without a closing code (D216); selectors, facts and
++    ordering use the written text."""
+     columns = [column.label for column in table.columns]
+     labels = [row.label for row in table.rows]
+     if (
+@@ -760,6 +776,7 @@ def _numeric_observations(
+     values: list[Fact] = []
+     rows: list[TableRow] = []
+     points: list[_ChartPoint] = []
++    draw = (names or Names({})).draw
+     for row in selected:
+         for column in route.value_columns:
+             source = facts[row.fact_ids[columns.index(column)]]
+@@ -831,14 +848,16 @@ def _numeric_observations(
+                     denominator=source.denominator,
+                 )
+             )
+-            rows.append(
+-                TableRow(row_id=f"r{len(rows)}", label=f"{series} · {category}", fact_ids=(fid,))
+-            )
++            label = f"{draw(series)} · {draw(category)}"
++            rows.append(TableRow(row_id=f"r{len(rows)}", label=label, fact_ids=(fid,)))
+             points.append(_ChartPoint(series=series, category=category, fact_id=fid))
+     if not points:
+         raise ValueError("markdown_chart: no selected observations")
+-    all_series = tuple(dict.fromkeys(p.series for p in points))
+-    chronological = _chronological(tuple(points))
++    chronological = tuple(
++        replace(p, series=draw(p.series), category=draw(p.category))
++        for p in _chronological(tuple(points))
++    )
++    all_series = tuple(dict.fromkeys(draw(p.series) for p in points))
+     if module.module_id == "CP-MODEL":
+         return module, all_series, chronological, label_unit
+     typed = ReportTable(
+@@ -1144,7 +1163,10 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
+             money = (
+                 _handoff_money(files.get(module.module_id + ".md")) if _is_money(route) else None
+             )
+-            updated, series, points, label_unit = _numeric_observations(module, table, route, money)
++            names = _handoff_names(module.module_id, files.get(module.module_id + ".md"))
++            updated, series, points, label_unit = _numeric_observations(
++                module, table, route, money, names
++            )
+             if module.module_id != "CP-MODEL":
+                 module_views[module_views.index(module)] = updated
+                 typed = updated.tables[-1]
+@@ -1171,7 +1193,8 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
+         if route.block_id == "yield-against-maturity":
+             if route.kind != "table" or route.block_id in yield_charts:
+                 raise ValueError("markdown_yield: exactly one complete source table required")
+-            updated, series, points = _yield_observations(module, table, request.run.as_of)
++            names = _handoff_names(module.module_id, files.get(module.module_id + ".md"))
++            updated, series, points = _yield_observations(module, table, request.run.as_of, names)
+             module_views[module_views.index(module)] = updated
+             typed = updated.tables[-1]
+             source_of[(module.module_id, typed.table_id)] = table.table_id
+diff --git a/src/deploy_workflow/owners/cpos.py b/src/deploy_workflow/owners/cpos.py
+index 752e260ba..591864261 100644
+--- a/src/deploy_workflow/owners/cpos.py
++++ b/src/deploy_workflow/owners/cpos.py
+@@ -1553,6 +1553,9 @@ def _signal_rows_from_db(
+     db_path: Path, query: str, cutoff: date, limit: int
+ ) -> list[dict[str, Any]]:
+     if not db_path.is_file():
++        # Documented fail-open, as for a bad database below: the research loop goes on without the
++        # archive, and the log names the path, so a mistyped --signal-root is not read as no news.
++        log.warning("signal_search found no Signal database at %s; returning no stories", db_path)
+         return []
+     tokens = _SIGNAL_TOKEN_RE.findall(query)[:6]
+     if not tokens:
+diff --git a/src/deploy_workflow/owners/cpos_launch.py b/src/deploy_workflow/owners/cpos_launch.py
+index 1b39b2a9b..f813e25fd 100644
+--- a/src/deploy_workflow/owners/cpos_launch.py
++++ b/src/deploy_workflow/owners/cpos_launch.py
+@@ -1647,6 +1647,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
+     test_adaptations: Sequence[str] = (),
+     reading_notes: Path | None = None,
+     high_modules: Sequence[str] = (),
++    named_high: Sequence[str] = (),
+     refresh_rv: bool = False,
+     rv_refresher: srv.SectorRvRefresher | None = None,
+     web_lookup: str = "default",
+@@ -1673,7 +1674,11 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
+     A custom run (``cap`` None, or exactly its computed cap) is completed by the registry's rules
+     (`cpos_custom.complete`), priced with the modules in ``high_modules`` at high effort (all of
+     them on a config whose own effort is high), and launched at the cap that estimate gives; any
+-    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``."""
++    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``.
++
++    ``named_high`` is the operator's own ``--high-modules``: a name outside the planned run is
++    refused. ``high_modules`` only prices the run and drops such a name, as the balanced map's
++    modules outside a run are meant to be dropped."""
+     if unknown := [t for t in test_adaptations if t not in TEST_ADAPTATIONS]:
+         raise LaunchRefused(f"test adaptation {', '.join(unknown)}: not one of {TEST_ADAPTATIONS}")
+     if prior is not None and prior != NO_PRIOR and not _RUN_NAME.fullmatch(prior):
+@@ -1705,6 +1710,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
+             test_adaptations=tuple(test_adaptations),
+             reading_notes=reading_notes,
+             high_modules=tuple(high_modules),
++            named_high=tuple(named_high),
+             refresh_rv=refresh_rv,
+             rv_refresher=rv_refresher,
+             _rv_cache=rv_cache,
+@@ -1820,6 +1826,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+     test_adaptations: tuple[str, ...],
+     reading_notes: Path | None = None,
+     high_modules: tuple[str, ...] = (),
++    named_high: tuple[str, ...] = (),
+     refresh_rv: bool = False,
+     rv_refresher: srv.SectorRvRefresher | None = None,
+     _rv_cache: list[srv.SectorRvCheck] | None = None,
+@@ -1878,6 +1885,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
+     planned = plan((*requested, *(("CP-MODEL",) if model_wanted else ())))  # Refuses unknowns.
+     ordered = tuple(m for m in planned if m != "CP-MODEL")
+     requested = requested or ordered
++    _refuse_stray_high(named_high, ordered)  # before the Sector RV refresh and any write
+     if unknown := [m for m in ordered if m not in METHODS]:
+         raise LaunchRefused(f"--modules: no launchable method for {', '.join(unknown)}")
+     _refuse_unenforced_pins(settings, ordered)  # before anything is refreshed or written
+@@ -3000,10 +3008,14 @@ BALANCED_HIGH_MODULES = (
+ )
+ 
+ 
++def _refuse_stray_high(modules: Sequence[str], ordered: Sequence[str]) -> None:
++    if stray := [m for m in modules if m not in ordered]:
++        raise LaunchRefused(f"--high-modules names modules outside this run: {', '.join(stray)}")
++
++
+ def _high_efforts(
+     config: str,
+     modules: Sequence[str],
+-    ordered: Sequence[str] | None = None,
+     flag: str = "--high-modules",
+ ) -> dict[str, str]:
+     """The per-module effort map for ``flag``; refuses what the model cannot run."""
+@@ -3012,8 +3024,6 @@ def _high_efforts(
+         raise LaunchRefused(
+             f"{flag} needs a config whose model allows high and runs another effort, not {config}"
+         )
+-    if ordered is not None and (stray := [m for m in modules if m not in ordered]):
+-        raise LaunchRefused(f"--high-modules names modules outside this run: {', '.join(stray)}")
+     return {m: "high" for m in modules}
+ 
+ 
+@@ -3186,6 +3196,20 @@ def _record_own_pid() -> None:
+     platform_io.write_atomic(Path(target), str(os.getpid()), sync=True)
+ 
+ 
++def _offline_hint(prepared: Prepared) -> str:
++    """What an offline launch says next. A formula-bearing Sector RV workbook it left unrefreshed
++    (``not_applicable``) makes `_resume_sector_rv` refuse --live on this folder, for every case
++    kind that --live refreshes (all but synthetic)."""
++    unrefreshed = any(r.status == "not_applicable" for r in prepared.sector_rv.workbooks)
++    if unrefreshed and prepared.plan.run.case_kind != "synthetic":
++        return (
++            "No provider was called. --live will refuse this folder: its formula-bearing Sector RV "
++            "workbook was not refreshed. Start the paid run with --live --ruling <file> and a "
++            "new --out."
++        )
++    return "No provider was called. Add --live --ruling <file> to start the paid run."
++
++
+ def _check_cli_route(config: str, live: bool, ruling: Path | None) -> None:
+     if live:
+         _require_live_route(config)
+@@ -3259,6 +3283,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
+             test_adaptations=adaptations,
+             reading_notes=args.reading_notes,
+             high_modules=BALANCED_HIGH_MODULES if args.balanced else tuple(args.high_modules),
++            named_high=tuple(args.high_modules),
+             refresh_rv=bool(args.live),
+             web_lookup=args.web_lookup,
+         )
+@@ -3269,7 +3294,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
+                 flag="--balanced",
+             )
+             if args.balanced
+-            else _high_efforts(args.config, args.high_modules, prepared.ordered)
++            else _high_efforts(args.config, args.high_modules)
+             if args.high_modules
+             else {}
+         )
+@@ -3292,7 +3317,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
+             flush=True,
+         )
+     if not args.live:
+-        print("No provider was called. Add --live --ruling <file> to start the paid run.")
++        print(_offline_hint(prepared))
+         return 0
+     if width > 1:
+         print(parallel_line(width, bool(prepared.plan.retained_handoffs)), flush=True)
+diff --git a/tests/quality_loop/test_d_orc_006_edges.py b/tests/quality_loop/test_d_orc_006_edges.py
+new file mode 100644
+index 000000000..41665a691
+--- /dev/null
++++ b/tests/quality_loop/test_d_orc_006_edges.py
+@@ -0,0 +1,48 @@
++"""D-ORC-006 edges: refusal comes before the Sector RV refresh, and only named modules refuse."""
++
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from deploy_workflow.owners import cpos_launch
++from tests.test_cpos_launch import issuer_folder
++from tests.test_sector_rv_refresh import _context_file, _formula_rv_bytes
++
++
++def test_a_stray_named_module_refuses_before_the_refresh_and_any_folder(tmp_path: Path) -> None:
++    folder = issuer_folder(tmp_path)
++    (folder / "sector_rv.xlsx").write_bytes(_formula_rv_bytes())  # SYNTHETIC formula workbook
++    asked: list[Any] = []
++
++    class Refresher:
++        def refresh(self, request: Any, output_path: Path) -> Any:
++            asked.append(request)
++            raise AssertionError("the run was refused: nothing may be refreshed")
++
++    out = tmp_path / "out"
++    with pytest.raises(cpos_launch.LaunchRefused, match="outside this run: NOT-A-MODULE"):
++        cpos_launch.prepare(
++            _context_file(tmp_path, "credit_snapshot", case_kind="private"),
++            folder,
++            out,
++            config="sol-medium",
++            cap="30",
++            named_high=("NOT-A-MODULE",),
++            refresh_rv=True,
++            rv_refresher=Refresher(),
++        )
++    assert (asked, out.exists()) == ([], False)
++
++
++def test_pricing_alone_still_drops_a_module_outside_the_run(tmp_path: Path) -> None:
++    # The run start service and --balanced price with the whole balanced map.
++    prepared = cpos_launch.prepare(
++        _context_file(tmp_path, "credit_snapshot", case_kind="private"),
++        issuer_folder(tmp_path),
++        tmp_path / "out",
++        config="sol-medium",
++        cap="30",
++        high_modules=("NOT-A-MODULE",),
++    )
++    assert prepared.manifest.is_file()
+diff --git a/tests/quality_loop/test_d_orc_007_edges.py b/tests/quality_loop/test_d_orc_007_edges.py
+new file mode 100644
+index 000000000..1ac7c61e9
+--- /dev/null
++++ b/tests/quality_loop/test_d_orc_007_edges.py
+@@ -0,0 +1,32 @@
++"""D-ORC-007 edges: a folder that live accepts keeps the hint to add --live."""
++
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.owners import cpos_launch
++from tests.test_cpos_launch import issuer_folder
++from tests.test_sector_rv_refresh import _context_file, _formula_rv_bytes, _refreshed_rv_bytes
++
++
++@pytest.mark.parametrize(
++    ("case_kind", "workbook"),
++    [
++        ("synthetic", _formula_rv_bytes()),  # --live does not refresh a synthetic case
++        ("private", _refreshed_rv_bytes()),  # no formulas: nothing to refresh
++        ("private", None),
++    ],
++)
++def test_the_offline_hint_still_says_add_live(
++    tmp_path: Path, capsys: pytest.CaptureFixture[str], case_kind: str, workbook: bytes | None
++) -> None:
++    folder = issuer_folder(tmp_path)
++    if workbook is not None:
++        (folder / "sector_rv.xlsx").write_bytes(workbook)  # SYNTHETIC workbook
++    context = _context_file(tmp_path, "credit_snapshot", case_kind=case_kind)
++    argv = [
++        *("--context", str(context), "--sources", str(folder)),
++        *("--config", "sol-medium", "--cap", "30", "--out", str(tmp_path / "out")),
++    ]
++    assert cpos_launch.main(argv) == 0
++    assert "Add --live --ruling <file> to start the paid run." in capsys.readouterr().out
+diff --git a/tests/quality_loop/test_d_orc_011_edges.py b/tests/quality_loop/test_d_orc_011_edges.py
+new file mode 100644
+index 000000000..835481fa3
+--- /dev/null
++++ b/tests/quality_loop/test_d_orc_011_edges.py
+@@ -0,0 +1,23 @@
++"""D-ORC-011 / D-MRS-009 edge: an archive that is there but matches nothing logs no warning."""
++
++import logging
++from contextlib import closing
++from datetime import date
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.owners.cpos import make_signal_story_search
++from deploy_workflow.signal import store
++
++
++def test_an_empty_signal_archive_is_not_warned_about(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    with closing(store.open_db(tmp_path)):
++        pass  # a real, empty store at <root>/signal/signal.db
++    search = make_signal_story_search(tmp_path)
++    assert search is not None
++    with caplog.at_level(logging.WARNING):
++        assert search("Northbridge", date(2025, 6, 30), 5) == []
++    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
+diff --git a/tests/quality_loop/test_f_mrs_019.py b/tests/quality_loop/test_f_mrs_019.py
+new file mode 100644
+index 000000000..ff157915d
+--- /dev/null
++++ b/tests/quality_loop/test_f_mrs_019.py
+@@ -0,0 +1,18 @@
++"""D-MRS-009 / T-MRS-019-E03: a configured Signal root without a database is logged."""
++
++import logging
++from datetime import date
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.owners.cpos import make_signal_story_search
++
++
++def test_missing_database_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
++    search = make_signal_story_search(tmp_path)
++    assert search is not None
++    with caplog.at_level(logging.WARNING):
++        assert search("Northbridge", date(2025, 6, 30), 5) == []
++    warned = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
++    assert any("signal.db" in message for message in warned), warned
+diff --git a/tests/quality_loop/test_f_orc_014.py b/tests/quality_loop/test_f_orc_014.py
+new file mode 100644
+index 000000000..fb7f3e8f5
+--- /dev/null
++++ b/tests/quality_loop/test_f_orc_014.py
+@@ -0,0 +1,27 @@
++"""D-ORC-006 / T-ORC-014-E05: a --high-modules name outside the run writes no run folder."""
++
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.owners.cpos_launch import main
++from tests.test_cpos_launch import context_file, issuer_folder
++
++
++def test_defect_high_modules_outside_the_run_are_refused_before_writing(
++    tmp_path: Path, capsys: pytest.CaptureFixture[str]
++) -> None:
++    # SYNTHETIC custom context (CP-0 and CP-1), prepared offline: no --live.
++    out = tmp_path / "out"
++    argv = [
++        *("--context", str(context_file(tmp_path, "custom"))),
++        *("--sources", str(issuer_folder(tmp_path))),
++        *("--config", "copilot-sol-medium", "--out", str(out), "--high-modules"),
++    ]
++    code = main([*argv, "CP-4"])
++    said = capsys.readouterr().err
++    written = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
++    again = main([*argv, "CP-1"])
++    retry = capsys.readouterr().err
++    seen = (code, "CP-4" in said, written, again)
++    assert seen == (2, True, [], 0), (seen, said, retry)
+diff --git a/tests/quality_loop/test_f_orc_017.py b/tests/quality_loop/test_f_orc_017.py
+new file mode 100644
+index 000000000..27bcd830b
+--- /dev/null
++++ b/tests/quality_loop/test_f_orc_017.py
+@@ -0,0 +1,22 @@
++"""D-ORC-011 / T-ORC-017-E04: a --signal-root that does not exist is logged, not silent."""
++
++import logging
++from datetime import date
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.owners.cpos import make_signal_story_search
++
++
++def test_defect_a_missing_signal_database_is_logged(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    root = tmp_path / "mistyped-root"
++    search = make_signal_story_search(root)
++    assert search is not None
++    with caplog.at_level(logging.WARNING):
++        assert search("Northbridge", date(2025, 6, 30), 5) == []
++    warned = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
++    missing = str(Path("signal") / "signal.db")
++    assert any(missing in message for message in warned), warned
+diff --git a/tests/quality_loop/test_f_orc_029.py b/tests/quality_loop/test_f_orc_029.py
+new file mode 100644
+index 000000000..b39c9471c
+--- /dev/null
++++ b/tests/quality_loop/test_f_orc_029.py
+@@ -0,0 +1,39 @@
++"""D-ORC-007 / T-ORC-029-E07: the offline hint to add --live names a folder that live accepts."""
++
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from deploy_workflow.owners import cpos_launch
++from tests.test_cpos_launch import RULING, issuer_folder
++from tests.test_sector_rv_refresh import _context_file, _formula_rv_bytes
++
++
++def test_defect_the_offline_hint_is_one_live_accepts(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
++) -> None:
++    folder = issuer_folder(tmp_path)
++    (folder / "sector_rv.xlsx").write_bytes(_formula_rv_bytes())  # SYNTHETIC formula workbook
++    argv = [
++        *("--context", str(_context_file(tmp_path, "credit_snapshot", case_kind="private"))),
++        *("--sources", str(folder), "--config", "sol-medium", "--cap", "30"),
++        *("--out", str(tmp_path / "out")),
++    ]
++    assert cpos_launch.main(argv) == 0
++    offline = capsys.readouterr().out
++
++    reached: list[Any] = []
++
++    def no_provider(manifest: Path, *_args: Any, **_kwargs: Any) -> None:
++        reached.append(manifest)
++        raise RuntimeError("stand-in: the live relaunch was accepted; no provider is called")
++
++    # The route check (ruling and login, as tests/test_sector_rv_refresh.py sets it aside) and the
++    # paid loop are replaced; preparing the folder again is the launcher's own.
++    monkeypatch.setattr(cpos_launch, "_check_cli_route", lambda *_args: None)
++    monkeypatch.setattr(cpos_launch, "run_live_handoffs", no_provider)
++    code = cpos_launch.main([*argv, "--live", "--ruling", str(RULING)])
++    refusal = capsys.readouterr().err
++    told_to_add_live = "Add --live" in offline
++    assert reached or (not told_to_add_live and "new --out" in offline), (code, offline, refusal)
+diff --git a/tests/test_drawn_instrument_names.py b/tests/test_drawn_instrument_names.py
+new file mode 100644
+index 000000000..e5ade3be6
+--- /dev/null
++++ b/tests/test_drawn_instrument_names.py
+@@ -0,0 +1,483 @@
++"""D216 (owner): a closing Bloomberg code leaves every drawn name in the Python deliverables;
++Sources, identifier cells, keys and calculations keep the written text.
++
++SYNTHETIC: every name and code here is invented on the key's "Northbridge" run
++(`credit_snapshot_case.py`, read and never edited). Expected values are written from the rule, not
++from the code under test: only a code closing a name after " / " or ", " (or "BL… Corp" after
++"sheet") goes; within one handoff each name and code has one drawn form, whatever its spelling,
++which no other pair and no written text shares (" · 2", " · 3"), in the order first written.
++"""
++
++from __future__ import annotations
++
++import io
++import re
++from dataclasses import replace
++from datetime import date
++
++import credit_snapshot_case as cs
++import pytest
++from openpyxl import load_workbook
++
++from deploy_vii.context import load_context
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow import credit_snapshot_workbook as writer
++from deploy_workflow.markdown_delivery import _numeric_observations, _yield_observations
++
++CODE = re.compile(r"BL[0-9]{4,}|I[0-9]{4,}US")
++
++
++@pytest.mark.parametrize(
++    ("written", "drawn"),
++    [
++        ("Synthetic peer B1 / BL4793859", "Synthetic peer B1"),
++        ("Synthetic loan index / I38940US", "Synthetic loan index"),
++        ("Synthetic loan index / I38940US Index", "Synthetic loan index"),
++        ("Synthetic peer K / BL522943 Corp", "Synthetic peer K"),
++        ("Synthetic label; Tranche J, BL466719 Corp", "Synthetic label; Tranche J"),
++        ("Tranche J; provisional sheet BL466719 Corp", "Tranche J; provisional sheet"),
++        ("**Synthetic peer B1 / BL4793859**", "**Synthetic peer B1**"),
++        ("1L TL B 2031 SOFR+250 / BL4793859", "1L TL B 2031 SOFR+250"),
++        ("Synthetic Class I / II notes", "Synthetic Class I / II notes"),
++        ("Synthetic BL2 holdings", "Synthetic BL2 holdings"),
++        ("1,871", "1,871"),
++        ("BL466719 Corp", "BL466719 Corp"),
++        ("BL466719 Corp / J", "BL466719 Corp / J"),
++        ("BL466719 Corp, BL522943 Corp", "BL466719 Corp, BL522943 Corp"),
++    ],
++)
++def test_only_a_closing_code_leaves_a_name(written, drawn):
++    from deploy_workflow.drawn_names import Names
++
++    assert Names({"CP-1": (written,)}).draw(written, "CP-1") == drawn
++
++
++def test_spellings_of_one_name_and_code_draw_alike():
++    from deploy_workflow.drawn_names import Names
++
++    written = (
++        "Peer A / BL1111111",
++        "Peer A / BL2222222",
++        "Peer A / BL1111111 Corp",
++        "Peer A, BL1111111",
++        "**Peer A / BL2222222 Corp**",
++        "Loan index / I38940US",
++        "Loan index / I38940US Index",
++    )
++    names = Names({"CP-3": written})
++    assert [names.draw(text, "CP-3") for text in written] == [
++        "Peer A",
++        "Peer A · 2",
++        "Peer A",
++        "Peer A",
++        "**Peer A · 2**",
++        "Loan index",
++        "Loan index",
++    ]
++
++
++def test_a_coded_name_never_draws_as_a_text_the_handoff_writes_or_draws_elsewhere():
++    from deploy_workflow.drawn_names import Names
++
++    written = (
++        *("Peer A / BL1111111", "Peer A · 2"),
++        *("Peer A / BL2222222", "Peer A"),
++        *("Peer A · 2 / BL3333333", "–"),
++    )
++    names = Names({"CP-3": written})
++    assert [names.draw(text, "CP-3") for text in written] == [
++        *("Peer A · 3", "Peer A · 2"),
++        *("Peer A · 4", "Peer A"),
++        *("Peer A · 2 · 2", "–"),
++    ]
++
++
++def test_a_cell_that_bolds_only_its_code_is_a_written_text_and_takes_no_place():
++    from deploy_workflow.drawn_names import Names
++
++    written = ("Z / **BL6000**", "Z / BL7000", "Z / BL6000")
++    names = Names({"CP-3": written})
++    assert [names.draw(text, "CP-3") for text in written] == ["Z / **BL6000**", "Z", "Z · 2"]
++
++
++@pytest.mark.parametrize(
++    ("written", "drawn"),
++    [
++        # As the pages' patterns read characters: a line separator ends no name's run, a byte
++        # order mark is a space, and only ASCII letters and digits make "sheet" part of a word.
++        ("Z W / BL1234", "Z W / BL1234"),
++        ("Z W / BL1234", "Z W / BL1234"),
++        ("Q﻿ / BL1234", "Q﻿ / BL1234"),
++        ("Q\x85 / BL1234", "Q\x85"),
++        ("ésheet BL1234 Corp", "ésheet"),
++    ],
++)
++def test_a_name_holding_unusual_characters_is_read_as_the_pages_read_it(written, drawn):
++    from deploy_workflow.drawn_names import Names
++
++    assert Names({"CP-3": (written,)}).draw(written, "CP-3") == drawn
++
++
++def test_one_handoff_gives_each_name_one_drawn_form_and_never_a_shared_one():
++    from deploy_workflow.drawn_names import Names
++
++    written = (
++        "Peer A / BL1111111",
++        "Peer A / BL2222222",
++        "Peer A / BL1111111",  # the same written name: the same drawn form
++        "Peer B / BL3333333",
++        "Peer B",  # written without a code anywhere in the handoff: it keeps the bare name
++        "Peer C · 2",
++        "Peer C / BL4444444",
++        "Peer C / BL5555555",
++    )
++    names = Names({"CP-3": written})
++    assert [names.draw(text, "CP-3") for text in written] == [
++        "Peer A",
++        "Peer A · 2",
++        "Peer A",
++        "Peer B · 2",
++        "Peer B",
++        "Peer C · 2",
++        "Peer C",
++        "Peer C · 3",
++    ]
++
++
++RENAMED = {
++    "| Term Loan B | Term loan |": "| Term Loan B / BL1111111 | Term loan |",
++    "| Revolving Credit Facility |": "| Revolving Credit Facility, BL2222222 Corp |",
++    "| 4.50% Senior Notes 2030 |": "| Term Loan B / BL3333333 |",
++    "| 6.25% Senior Notes 2032 |": "| 6.25% Senior Notes 2032 / I38940US Index |",
++    "| Receivables facility |": "| BL466719 Corp |",
++}
++DRAWN = (
++    "Term Loan B",
++    "Revolving Credit Facility",
++    "Term Loan B · 2",
++    "6.25% Senior Notes 2032",
++    "BL466719 Corp",  # a name that is only a code stays as written
++)
++WRITTEN = (
++    "Term Loan B / BL1111111",
++    "Revolving Credit Facility, BL2222222 Corp",
++    "Term Loan B / BL3333333",
++    "6.25% Senior Notes 2032 / I38940US Index",
++)
++DEAL_TERM = "Senior Notes 2032, BL7777777"
++IDENTIFIER = "Synthetic identifier / BL5555555 Corp"
++
++
++@pytest.fixture(scope="module")
++def built(tmp_path_factory):
++    """The key's every-module run with coded T4.18 names, a coded deal-term instrument and a
++    Bloomberg ID cell that itself closes with a code."""
++    root = tmp_path_factory.mktemp("drawn")
++    text = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
++    for old, new in RENAMED.items():
++        assert text.count(old) == 1
++        text = text.replace(old, new)
++    (root / "CP-1.md").write_text(text, encoding="utf-8")
++    case = cs.CASES["full"]
++    case = replace(case, handoffs={**case.handoffs, "CP-1": root / "CP-1.md"})
++    made = cs.build_case(root / "run", case)
++    run = snap.load_run(made.folder, made.stores.both())
++    context = cs.context_bytes().replace(b'"Senior Notes 2032"', f'"{DEAL_TERM}"'.encode())
++    market = tuple(
++        replace(
++            sheet,
++            rows=tuple(
++                replace(row, cells={**row.cells, "Bloomberg ID": IDENTIFIER}) for row in sheet.rows
++            ),
++        )
++        for sheet in run.market
++    )
++    snapshot = snap.gather(replace(run, context=load_context(context), market=market))
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    return snapshot, book
++
++
++def strings(sheet):
++    return [c.value for row in sheet.iter_rows() for c in row if isinstance(c.value, str)]
++
++
++@pytest.mark.slow
++def test_no_reader_sheet_draws_a_closing_code(built):
++    _, book = built
++    for name in ("Snapshot", "Model", "Inputs", "Matrix"):
++        coded = {
++            text
++            for text in strings(book[name])
++            if CODE.search(text)
++            and text not in (IDENTIFIER, "BL466719 Corp")
++            # a row label made from the code-only name
++            and not text.startswith("BL466719 Corp")
++        }
++        assert coded == set(), name
++    for name in ("Snapshot", "Model", "Inputs", "Matrix"):
++        drawn = set(strings(book[name]))
++        assert set(DRAWN) <= drawn, (name, set(DRAWN) - drawn)
++    assert "Senior Notes 2032" in strings(book["Snapshot"])
++
++
++@pytest.mark.slow
++def test_sources_identifiers_and_the_gathered_cells_keep_the_written_text(built):
++    snapshot, book = built
++    sources = set(strings(book["Sources"]))
++    assert {*WRITTEN, DEAL_TERM} <= sources
++    assert not any("Term Loan B · 2" in text for text in sources)
++    gathered = {c.text for c in snapshot.cells()}
++    assert {*WRITTEN, DEAL_TERM} <= gathered
++    rows = list(book["Sources"].iter_rows(min_row=2, values_only=True))
++    identifiers = [r for r in rows if r[5] == "Bloomberg ID" and r[9] == IDENTIFIER]
++    assert identifiers
++    for sheet, address, *_ in identifiers:
++        assert book[sheet][address].value == IDENTIFIER
++
++
++def literal(table: str):
++    from deploy_workflow.markdown_delivery import literal_module
++
++    raw = (
++        "# CP-3\n\n## Request\nAsk.\n\n## Sources\nSrc.\n\n"
++        f"## Findings\n{table}\n\n## Calculations\nCalc.\n\n## Gaps\nNone.\n\n"
++        "## Next module\nCP-2\n"
++    ).encode()
++    view = literal_module("CP-3", raw)[0]
++    return view, next(t for t in view.tables if t.table_id.startswith("raw-")), raw
++
++
++def yields(*names):
++    lines = ["| Instrument | Maturity | Price basis | Yield, % |", "|---|---|---|---|"]
++    lines += [
++        f"| {name} | 2031-12-31 | {basis} | 5.91 |"
++        for name in names
++        for basis in ("Assume clean", "Assume dirty")
++    ]
++    return "\n".join(lines)
++
++
++def test_the_yield_chart_draws_names_without_codes_and_keeps_the_facts_written():
++    from deploy_workflow.drawn_names import Names, table_texts
++
++    view, table, raw = literal(yields("Peer loan / BL1111111", "Peer loan / BL2222222"))
++    names = Names({"CP-3": table_texts(raw.decode().split("\n"))})
++    updated, _, points = _yield_observations(view, table, date(2025, 3, 31), names)
++    assert sorted({p.category for p in points}) == [
++        "2031-12-31 · Peer loan",
++        "2031-12-31 · Peer loan · 2",
++    ]
++    typed = updated.tables[-1]
++    assert not any(CODE.search(row.label) for row in typed.rows)
++    labels = {f.label for f in updated.facts if f.table_id == typed.table_id}
++    assert labels == {"Peer loan / BL1111111", "Peer loan / BL2222222"}
++
++
++def test_a_strip_chart_keyed_by_instrument_draws_names_without_codes():
++    from deploy_workflow.drawn_names import Names, table_texts
++    from deploy_workflow.handoff_delivery import MarkdownRoute
++
++    view, table, raw = literal(
++        "| Instrument | DM |\n|---|---|\n| Peer loan / BL1111111 | 2 |\n"
++        "| Peer loan / BL2222222 | 3 |"
++    )
++    route = MarkdownRoute(
++        module_id="CP-3",
++        heading="Findings",
++        kind="chart",
++        block_id="b",
++        figure_id="S.1",
++        value_columns=("DM",),
++        row_labels=("Peer loan / BL1111111", "Peer loan / BL2222222"),
++        chart_unit="x",
++    )
++    names = Names({"CP-3": table_texts(raw.decode().split("\n"))})
++    updated, series, points, _ = _numeric_observations(view, table, route, names=names)
++    assert series == ("Peer loan", "Peer loan · 2")
++    assert [p.series for p in points] == ["Peer loan", "Peer loan · 2"]
++    assert [row.label for row in updated.tables[-1].rows] == [
++        "Peer loan · DM",
++        "Peer loan · 2 · DM",
++    ]
++
++
++def test_label_keeps_authored_parentheticals_and_resolves_source_and_written():
++    from deploy_workflow.drawn_names import Names
++
++    names = Names(
++        {
++            "CP-1": (
++                "Term Loan B / BL1111111 (EUR)",
++                "Term Loan B (EUR)",
++                "Alpha Tranche / BL1111111",
++                "Term Loan B (see p. 4) / BL1111111",
++                "Term Loan B (see p. 4) / BL3333333",
++            ),
++            "CP-3": ("Alpha Tranche / BL2222222", "Alpha Tranche / BL1111111"),
++        }
++    )
++    assert names.label("Term Loan B / BL1111111 (EUR)", "CP-1") == "Term Loan B / BL1111111 (EUR)"
++    assert names.label("Alpha Tranche / BL1111111", "CP-3") == "Alpha Tranche · 2"
++    assert (
++        names.label("Term Loan B / BL3333333", "CP-1", "Term Loan B (see p. 4) / BL3333333")
++        == "Term Loan B · 2"
++    )
++    assert names.label("Term Loan B / BL1111111 (2)", "CP-1", suffix=" (2)") == "Term Loan B (2)"
++    assert (
++        names.label("Term Loan B / BL1111111 (2025-12-31)", "CP-1", suffix=" (2025-12-31)")
++        == "Term Loan B (2025-12-31)"
++    )
++    assert names.label("Term Loan B / BL1111111 reference rate") == "Term Loan B reference rate"
++    assert (
++        names.label("Term Loan B / BL1111111 (EUR) interest rate")
++        == "Term Loan B / BL1111111 (EUR) interest rate"
++    )
++
++
++def test_workbook_keeps_authored_parenthetical_names_and_draws_synthesized_suffixes(tmp_path):
++    import hashlib
++    import json
++
++    base_cp1 = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
++    before_t418, _, after_t418 = base_cp1.partition("### T4.18 Debt instruments")
++    _, _, rest = after_t418.partition("### ")
++    cp1_text = (
++        f"{before_t418}"
++        "### T4.14 Period dictionary\n\n"
++        "| Period ID | Period Label | Period End |\n|---|---|---|\n"
++        "| P1 | FY2025 | 2025-12-31 |\n\n"
++        "### T4.18 Debt instruments\n\n"
++        "| Facility ID | Period ID | Instrument | Type | Asset type | Carrying Value | Principal | "
++        "Drawn | Commitment | Security | Ranking | Currency | Reporting Currency Amount | "
++        "FX Rate | Coupon or Margin | Rate Type | Reference Rate | Spread (bps) | Floor (bps) | "
++        "Maturity | Annual Amortisation | Source |\n"
++        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
++        "| f1 | P1 | Term Loan B / BL1111111 (EUR) | Term loan | loan | 500 | 500 | 500 | 0 | "
++        "First lien | Senior secured | EUR | 500 | 1.0 | EURIBOR+350 | floating | EURIBOR | "
++        "350 | 0 | 2031-03-31 | 0 | doc, p1 |\n"
++        "| f2 | P1 | Term Loan B (EUR) | Term loan | loan | 100 | 100 | 100 | 0 | "
++        "First lien | Senior secured | EUR | 100 | 1.0 | EURIBOR+400 | floating | EURIBOR | "
++        "400 | 0 | 2033-06-30 | 0 | doc, p2 |\n"
++        "| f3 | P1 | Term Loan B / BL1111111 | Term loan | loan | 300 | 300 | 300 | 0 | "
++        "First lien | Senior secured | USD | 300 | 1.0 | SOFR+300 | floating | SOFR | 300 | 0 | "
++        "2031-06-30 | 0 | doc, p3 |\n"
++        "| f4 | P1 | Term Loan B / BL1111111 | Term loan | loan | 200 | 200 | 200 | 0 | "
++        "First lien | Senior secured | USD | 200 | 1.0 | SOFR+325 | floating | SOFR | 325 | 0 | "
++        "2032-06-30 | 0 | doc, p4 |\n"
++        "| f5 | P1 | Alpha Tranche / BL1111111 | Term loan | loan | 150 | 150 | 150 | 0 | "
++        "First lien | Senior secured | USD | 150 | 1.0 | SOFR+350 | floating | SOFR | 350 | 0 | "
++        "2034-06-30 | 0 | doc, p5 |\n\n"
++        f"### {rest}"
++    )
++    cp1_path = tmp_path / "CP-1.md"
++    cp1_path.write_text(cp1_text, encoding="utf-8")
++    case = replace(cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1": cp1_path})
++    made = cs.build_case(tmp_path / "run", case)
++    snapshot = snap.gather(snap.load_run(made.folder, made.stores.both()))
++    consumed = {
++        f"{module}.md": snapshot.handoff_sha256[module]
++        for module in ("CP-1", "CP-2G")
++        if module in snapshot.handoff_sha256
++    }
++    forecast = {
++        "schema_version": "cpos-forecast-exact/1",
++        "consumed": consumed,
++        "reference_drivers": {},
++        "outputs": {
++            "REFERENCE": {"years": [{"year": 2026, "revenue": {"amount": "1300", "reason": None}}]}
++        },
++        "facilities": [
++            {
++                "name": "Term Loan B / BL1111111",
++                "reference_rate": ["0.03"],
++            },
++            {
++                "name": "Term Loan B / BL1111111 (EUR)",
++                "years": [{"year": 2026, "rate": "0.05"}],
++            },
++        ],
++    }
++    forecast_bytes = json.dumps(forecast).encode()
++    calculation_bytes = json.dumps(
++        {
++            "schema_version": "cpos-model/1",
++            "forecast_exact_file": "forecast_exact.json",
++            "forecast_exact_sha256": hashlib.sha256(forecast_bytes).hexdigest(),
++        }
++    ).encode()
++    peer_block = snap.Block(
++        "Model",
++        "Peer comparison",
++        (
++            snap.SnapshotCell(
++                "Model",
++                "Peer comparison",
++                "Alpha Tranche / BL1111111",
++                "Spread",
++                snap.COPIED,
++                "250",
++                "CP-3",
++                "Peers",
++                10,
++            ),
++        ),
++    )
++    snapshot = replace(
++        snapshot,
++        blocks=(*snapshot.blocks, peer_block),
++        model_files={"calculation.json": calculation_bytes, "forecast_exact.json": forecast_bytes},
++        source_sha256={
++            **snapshot.source_sha256,
++            "model:calculation.json": cs.sha256(calculation_bytes),
++            "model:forecast_exact.json": cs.sha256(forecast_bytes),
++        },
++        handoff_names={
++            **snapshot.handoff_names,
++            "CP-3": ("Alpha Tranche / BL2222222", "Alpha Tranche / BL1111111"),
++        },
++    )
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    snap_texts = strings(book["Snapshot"])
++    model_texts = strings(book["Model"])
++    assert "Term Loan B" in snap_texts
++    assert "Term Loan B (2)" in snap_texts
++    assert "Term Loan B / BL1111111 (EUR)" in snap_texts
++    assert "Term Loan B (EUR)" in snap_texts
++    assert "Term Loan B / BL1111111 (EUR)" in model_texts
++    assert "Term Loan B (EUR)" in model_texts
++    assert "Term Loan B (f3)" in model_texts
++    assert "Term Loan B (f4)" in model_texts
++    assert "Alpha Tranche · 2" in model_texts
++    assert "Term Loan B reference rate" in model_texts
++    assert "Term Loan B / BL1111111 (EUR) interest rate" in model_texts
++
++
++def test_model_source_financials_split_units_preserves_d216_code_stripping(tmp_path):
++    base_cp1 = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
++    anchor = (
++        "| Closing Cash | 174.3 | 150.0 | GBP millions | Reported | NBG_annual_2025.pdf, page 55 |"
++    )
++    assert anchor in base_cp1
++    addition = (
++        f"{anchor}\n"
++        "| Tranche balance / BL1111111 | 100 | 90 | USD millions | Reported | doc, p1 |\n"
++        "| Tranche balance / BL1111111 | 250 | 200 | EUR thousands | Reported | doc, p2 |"
++    )
++    cp1_text = base_cp1.replace(anchor, addition, 1)
++    cp1_path = tmp_path / "CP-1.md"
++    cp1_path.write_text(cp1_text, encoding="utf-8")
++    case = replace(cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1": cp1_path})
++    made = cs.build_case(tmp_path / "run", case)
++    snapshot = snap.gather(snap.load_run(made.folder, made.stores.both()))
++
++    merged = writer._model_source_financials(snapshot)
++    split_rows = [cell for cell in merged if cell.row == "Tranche balance / BL1111111 (250)"]
++    assert {cell.column for cell in split_rows} >= {"FY2025", "Unit"}
++    assert any(cell.column == "Unit" and cell.text == "EUR thousands" for cell in split_rows)
++    assert {cell.row_suffix for cell in split_rows} == {" (250)"}
++
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    model_texts = strings(book["Model"])
++    assert "Tranche balance" in model_texts
++    assert "Tranche balance (250)" in model_texts
++    assert not any("BL1111111" in text for text in model_texts)
+diff --git a/tests/test_markdown_delivery_literal.py b/tests/test_markdown_delivery_literal.py
+index b1a51aa87..88c08afd2 100644
+--- a/tests/test_markdown_delivery_literal.py
++++ b/tests/test_markdown_delivery_literal.py
+@@ -276,3 +276,37 @@ def test_table_and_mapped_module_citations_keep_verbatim_quote_with_inline_comme
+     assert fact2.text == "Assessment —  Stable credit."
+     assert [c.quote for c in fact2.citations] == ["**Assessment —** <!-- note --> Stable credit."]
+     assert citation_issues(fact2.citations, (source2,)) == ()
++
++
++def test_handoff_names_and_chart_strip_inline_html_comments() -> None:
++    from deploy_workflow.handoff_delivery import MarkdownRoute
++    from deploy_workflow.markdown_delivery import _handoff_names, _numeric_observations
++
++    raw = (
++        b"# CP-3\n\n## Request\nAsk.\n\n## Sources\nSrc.\n\n"
++        b"## Findings\n"
++        b"| Instrument | DM |\n|---|---|\n"
++        b"| Peer loan / BL1111111<!-- verified --> | 2 |\n"
++        b"| Peer loan / BL2222222 | 3 |\n\n"
++        b"## Calculations\nCalc.\n\n## Gaps\nNone.\n\n## Next module\nCP-2\n"
++    )
++    view = literal_module("CP-3", raw)[0]
++    table = next(t for t in view.tables if t.table_id.startswith("raw-"))
++    names = _handoff_names("CP-3", raw)
++    route = MarkdownRoute(
++        module_id="CP-3",
++        heading="Findings",
++        kind="chart",
++        block_id="b",
++        figure_id="S.1",
++        value_columns=("DM",),
++        row_labels=tuple(r.label for r in table.rows),
++        chart_unit="x",
++    )
++    updated, series, points, _ = _numeric_observations(view, table, route, names=names)
++    assert series == ("Peer loan", "Peer loan · 2")
++    assert [p.series for p in points] == ["Peer loan", "Peer loan · 2"]
++    assert [r.label for r in updated.tables[-1].rows] == [
++        "Peer loan · DM",
++        "Peer loan · 2 · DM",
++    ]

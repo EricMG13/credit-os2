@@ -1,0 +1,50 @@
+@import "tailwindcss";
+@import "./styles/theme.css";
+@import "./styles/clean-sheet.css";
+@import "./styles/clean-sheet-report.css";
+@import "./styles/clean-sheet-modules.css";
+@import "./styles/clean-sheet-ops.css";
+@import "./styles/clean-sheet-coverage.css";
+@import "./styles/clean-sheet-signal.css";
+@plugin "tailwindcss-animate";
+@plugin "tailwindcss-react-aria-components";
+
+/* The rule React Aria would inject at run time (blocked by the policy; index.html claims its id). */
+@layer base {
+  [data-react-aria-pressable] {
+    touch-action: pan-x pan-y pinch-zoom;
+  }
+}
+
+@media (min-width: 1024px) {
+  @media (prefers-reduced-motion: no-preference) {
+    details::details-content {
+      interpolate-size: allow-keywords;
+      block-size: 0;
+      overflow: clip;
+      overflow-clip-margin: 8px;
+      transition-property: block-size, content-visibility;
+      transition-duration: 200ms;
+      transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+      transition-behavior: allow-discrete;
+    }
+    details[open]::details-content {
+      block-size: auto;
+    }
+    details.motion-none::details-content {
+      transition: none;
+      block-size: auto;
+      overflow: visible;
+    }
+  }
+}
+
+/* Motion off under reduced motion: no transition, no animation (the spinner holds still). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

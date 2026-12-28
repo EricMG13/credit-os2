@@ -1,0 +1,12 @@
+{
+  "client": "openchamber",
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
+  "effort": "medium",
+  "input_usd_per_million": 2000,
+  "output_usd_per_million": 10000,
+  "max_output_tokens": 4000,
+  "max_input_tokens": 64000,
+  "approved_data": "synthetic-workspace-only",
+  "admission": "responses-v1"
+}

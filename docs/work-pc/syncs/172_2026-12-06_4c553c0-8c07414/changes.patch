@@ -1,0 +1,561 @@
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index 19d36f663..d827d0d95 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -57,6 +57,8 @@ from . import (
+     sources,
+ )
+ from .coverage_engine import watchlist_routes
++from .coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
++from .coverage_engine.live_builder import run_owner_lookup
+ from .library_cards import (
+     calendar_payload,
+     lead_summary,
+@@ -932,6 +934,24 @@ def _unnamed(account: account_store.Account | None) -> str | None:
+     return account.display_name
+ 
+ 
++def _screen_store(
++    accounts: Path, layout: Layout, local: account_store.Account | None, *, preview: bool
++) -> screen_store.Store:
++    """The saved-screen store, judging sharing and background alerts with the Coverage access
++    matrix under each screen owner's principal (spec 4.2). Preview reads no watchlist or run."""
++
++    def account(account_id: int) -> account_store.Account | None:
++        with closing(account_store.open_db(accounts, create=False)) as db:
++            return account_store.account_by_id(db, account_id)
++
++    authorizer = CoverageAuthorizer(
++        None if preview else WatchlistStore(accounts),
++        None if preview else run_owner_lookup(layout),
++    )
++    local_id = local.id if local is not None else None
++    return screen_store.Store(accounts, ScreenAccessPolicy(authorizer, account, local_id))
++
++
+ def _ensure_local_account(accounts: Path, local_user: str) -> account_store.Account:
+     db = account_store.open_db(accounts)
+     try:
+@@ -1074,7 +1094,11 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+     context["copilot_models"] = scheduler.model_choices
+     caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
+     rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
+-    screen_db = screen_store.Store(accounts) if accounts is not None else None
++    screen_db = (
++        _screen_store(accounts, scheduler.layout, local_account, preview=preview)
++        if accounts is not None
++        else None
++    )
+     with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
+         handler = _handler(
+             _AppRoutes(
+diff --git a/react_frontend/coverage_engine/authz.py b/react_frontend/coverage_engine/authz.py
+index 4f9130b04..7f4b0c8f7 100644
+--- a/react_frontend/coverage_engine/authz.py
++++ b/react_frontend/coverage_engine/authz.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+ 
+ from collections.abc import Callable, Mapping
+ from dataclasses import dataclass
+-from typing import Literal
++from typing import Any, Literal
+ 
+ from deploy_workflow.accounts.store import PROFILE_TYPES, Account
+ from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
+@@ -174,3 +174,46 @@ class CoverageAuthorizer:
+         except AuthzDenied:
+             return False, "Alert paused: referenced scope or portfolio is no longer accessible."
+         return True, None
++
++
++class ScreenAccessPolicy:
++    """`accounts.screens.ScreenAccess` for saved screens, judged under the screen owner's
++    principal (spec 4.2): a view is shareable only when `authorize_share_view` passes, and a
++    background alert runs only while `authorize_background_alert` does. An owner that cannot be
++    found is neither."""
++
++    def __init__(
++        self,
++        authorizer: CoverageAuthorizer,
++        account_lookup: Callable[[int], Account | None],
++        local_user_id: int | None = None,
++    ) -> None:
++        self._authorizer = authorizer
++        self._lookup = account_lookup
++        self._local_user_id = local_user_id
++
++    def _mode(self, owner: int) -> Literal["account", "local_user"]:
++        return "local_user" if owner == self._local_user_id else "account"
++
++    def shareable(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
++        account = self._lookup(owner)
++        if account is None:
++            return False
++        try:
++            self._authorizer.authorize_share_view(
++                Principal(account, self._mode(owner)), scope=scope, rec_ref=reference
++            )
++        except (AuthzDenied, SharePolicyError):
++            return False
++        return True
++
++    def alert_allowed(
++        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> bool:
++        account = self._lookup(owner)
++        if account is None:
++            return False
++        allowed, _status = self._authorizer.authorize_background_alert(
++            account, scope=scope, rec_ref=reference, mode=self._mode(owner)
++        )
++        return allowed
+diff --git a/react_frontend/screens.py b/react_frontend/screens.py
+index cf9f0044a..27c94a0d0 100644
+--- a/react_frontend/screens.py
++++ b/react_frontend/screens.py
+@@ -1098,6 +1098,10 @@ def _guard(call: Callable[[], Any]) -> Any:
+         raise http_base.refuse(403, str(error)) from None
+     except store_mod.Missing as error:
+         raise http_base.refuse(404, str(error)) from None
++    except store_mod.V2SchemaRequired:
++        raise http_base.refuse(409, "v2_screen_requires_schema_2") from None
++    except store_mod.RevisionConflict as error:
++        raise http_base.refuse(409, str(error)) from None
+ 
+ 
+ def _now() -> datetime:
+@@ -1131,7 +1135,11 @@ def _screens_reply(
+     admin = account.profile_type == "admin"
+     if path == PREFIX:
+         if handler.command == "GET":
+-            return http_base.Reply(200, {"screens": store.listing(account.id)})
++            # Spec 4.4: v1 lists only v1-representable screens and counts the rest. The count is
++            # sent when non-zero, so a store without v2-only screens keeps its v1 reply exactly.
++            screens, omitted = store.listing_v1_with_omitted(account.id)
++            listed: dict[str, Any] = {"screens": screens}
++            return http_base.Reply(200, listed | ({"omittedV2Only": omitted} if omitted else {}))
+         if handler.command == "POST":
+             body = handler.json_body(_MAX_BODY)
+             _check_levels(body)
+diff --git a/src/deploy_workflow/accounts/screens.py b/src/deploy_workflow/accounts/screens.py
+index 7784b6498..d1729bc0f 100644
+--- a/src/deploy_workflow/accounts/screens.py
++++ b/src/deploy_workflow/accounts/screens.py
+@@ -22,7 +22,7 @@ from dataclasses import dataclass
+ from datetime import datetime
+ from decimal import Decimal
+ from pathlib import Path
+-from typing import Any, TypedDict, Unpack, cast
++from typing import Any, Protocol, TypedDict, Unpack, cast
+ 
+ FILE = "screens.db"
+ MAX_NAME = 80
+@@ -42,6 +42,9 @@ OPS = ("above", "below")
+ _DECIMAL = re.compile(r"-?[0-9]{1,30}(?:\.[0-9]{1,30})?", re.ASCII)
+ _BUSY_SECONDS = 30
+ _UNREAD: Any = object()  # no `to_evaluate` read of the screen to check against
++SHARE_POLICY_MESSAGE = "Switch scope and recommendation reference to shared/public before sharing."
++_ALL = {"kind": "all"}
++_NONE = {"kind": "none"}
+ 
+ 
+ class ScreenError(ValueError):
+@@ -64,6 +67,26 @@ class V2SchemaRequired(ValueError):
+     """The legacy contract cannot express the stored screen (409)."""
+ 
+ 
++class ScreenAccess(Protocol):
++    """Who may see a screen's scope and recommendation reference (spec 4.2), judged for the
++    screen's owner: `shareable` is False when either is private or no longer the owner's,
++    `alert_allowed` is False when the owner can no longer read either."""
++
++    def shareable(
++        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> bool: ...
++
++    def alert_allowed(
++        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> bool: ...
++
++
++def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
++    """A stored screen's scope and recommendation reference; a v1 screen has neither, which
++    reads as all coverage and no reference (its v2 migration)."""
++    return record.get("scope", _ALL), record.get("recommendationReference", _NONE)
++
++
+ class _UpdateOptions(TypedDict, total=False):
+     schema: int
+     expected_revision: int | None
+@@ -364,8 +387,11 @@ def _check_schema(schema: int) -> None:
+ class Store:
+     """The screens file in `folder`. Every call opens its own short connection."""
+ 
+-    def __init__(self, folder: Path) -> None:
++    def __init__(self, folder: Path, access: ScreenAccess | None = None) -> None:
+         self._path = folder / FILE
++        # Spec 4.2's share and background-alert rule, judged for the screen's owner. Without one
++        # (a store opened by a tool or a test) no scope or reference is judged.
++        self._access = access
+         # The baseline text each screen had at this Store's last `to_evaluate` (None: no current
+         # baseline). One evaluator thread per Store; `record_evaluation` checks against it.
+         self._read: dict[str, str | None] = {}
+@@ -415,6 +441,7 @@ class Store:
+                 " ORDER BY (owner = ?) DESC, desk_default DESC, created_at, id",
+                 (account, account),
+             ).fetchall()
++        rows = [row for row in rows if self._may_see(row, account)]
+         screens = []
+         for row in rows:
+             try:
+@@ -423,10 +450,32 @@ class Store:
+                 continue
+         return screens, len(rows) - len(screens)
+ 
++    def _may_see(self, row: sqlite3.Row, account: int) -> bool:
++        """The owner sees their screen; another account sees a shared one only while its scope
++        and reference are still shareable (a watchlist unshared since, say)."""
++        if row["owner"] == account or self._access is None:
++            return True
++        return self._access.shareable(row["owner"], *_selectors(json.loads(row["record"])))
++
++    def _paused(self, owner: int, record: Mapping[str, Any]) -> bool:
++        """A background alert whose owner can no longer read its scope or reference (4.2)."""
++        return self._access is not None and not self._access.alert_allowed(
++            owner, *_selectors(record)
++        )
++
++    def _check_share(self, owner: int, clean: Mapping[str, Any]) -> None:
++        if self._access is None or not clean["shared"]:
++            return
++        if not self._access.shareable(owner, *_selectors(clean)):
++            raise ScreenError(SHARE_POLICY_MESSAGE)
++
+     def get(self, account: int, screen_id: str, *, schema: int = 1) -> dict[str, Any]:
+         _check_schema(schema)
+         with self._db() as db:
+-            return _public(self._visible(db, account, screen_id), account, schema=schema)
++            row = self._visible(db, account, screen_id)
++        if not self._may_see(row, account):
++            raise Missing("no such screen")
++        return _public(row, account, schema=schema)
+ 
+     @staticmethod
+     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
+@@ -444,6 +493,7 @@ class Store:
+         _check_schema(schema)
+         clean = _validate(record, schema)
+         _desk(clean, admin=admin, stored=False)
++        self._check_share(account, clean)
+         with self._write() as db:
+             count = db.execute("SELECT COUNT(*) FROM screens WHERE owner = ?", (account,))
+             if count.fetchone()[0] >= MAX_SCREENS:
+@@ -482,6 +532,8 @@ class Store:
+         _check_schema(schema)
+         with self._write() as db:
+             row = self._visible(db, account, screen_id)
++            if not self._may_see(row, account):
++                raise Missing("no such screen")
+             owns_screen = row["owner"] == account
+             if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
+                 raise Forbidden("only the owner may change a shared screen")
+@@ -490,6 +542,7 @@ class Store:
+             stored = _public(row, schema=schema)
+             clean = _validate(record, schema)
+             if owns_screen:
++                self._check_share(account, clean)
+                 if clean["shared"]:
+                     _desk(clean, admin=admin, stored=bool(row["desk_default"]))
+                 else:
+@@ -499,11 +552,21 @@ class Store:
+                 self._desk_only(stored, clean, admin=admin)
+             desk = int(clean["deskDefault"] and clean["shared"])
+             if not owns_screen or _content(clean) == _content(stored):
+-                db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
++                if desk != row["desk_default"]:
++                    self._set_desk(db, screen_id, desk)
+             else:
+                 self._replace(db, screen_id, clean, desk, now)
+             return _public(self._visible(db, account, screen_id), account, schema=schema)
+ 
++    @staticmethod
++    def _set_desk(db: sqlite3.Connection, screen_id: str, desk: int) -> None:
++        """A desk-default change is a new revision, so a v2 write from an earlier read is refused
++        (409) instead of overwriting it. The content is unchanged, so the baseline moves with it."""
++        db.execute(
++            "UPDATE screens SET desk_default=?, revision=revision+1 WHERE id=?", (desk, screen_id)
++        )
++        db.execute("UPDATE baselines SET revision=revision+1 WHERE screen_id=?", (screen_id,))
++
+     @staticmethod
+     def _replace(
+         db: sqlite3.Connection, screen_id: str, clean: dict[str, Any], desk: int, now: datetime
+@@ -559,6 +622,8 @@ class Store:
+             notify = record["notify"]
+             if not (notify["membership"] or notify["levels"] or notify["news"]):
+                 continue
++            if self._paused(row["owner"], record):
++                continue
+             if screens_v2.is_v1_representable(record):
+                 record = screens_v2.project_v1(record)
+             current = row["baseline"] is not None and row["baseline_revision"] == row["revision"]
+@@ -718,10 +783,12 @@ def _desk(clean: dict[str, Any], *, admin: bool, stored: bool) -> None:
+ 
+ 
+ __all__ = [
++    "SHARE_POLICY_MESSAGE",
+     "Forbidden",
+     "MarketMarks",
+     "Missing",
+     "RevisionConflict",
++    "ScreenAccess",
+     "ScreenError",
+     "Store",
+     "V2SchemaRequired",
+diff --git a/tests/test_screens_sector_levels.py b/tests/test_screens_sector_levels.py
+index 818ab1d53..c52374f96 100644
+--- a/tests/test_screens_sector_levels.py
++++ b/tests/test_screens_sector_levels.py
+@@ -261,12 +261,13 @@ def test_m2_an_admin_sets_and_clears_the_desk_default_of_a_pre_c9s_shared_screen
+     same = {**PRE_C9S, "deskDefault": True}
+     marked = store.update(2, admin=True, screen_id=made["id"], record=same, now=NOW)
+     assert marked["deskDefault"] is True
+-    assert _stored(tmp_path, made["id"]) == before  # filters, revision: nothing else moved
++    # The record is untouched; a desk-default change is a new revision (security review Low 1).
++    assert _stored(tmp_path, made["id"]) == (before[0], before[1] + 1)
+     cleared = store.update(
+         2, admin=True, screen_id=made["id"], record={**PRE_C9S, "deskDefault": False}, now=NOW
+     )
+     assert cleared["deskDefault"] is False
+-    assert _stored(tmp_path, made["id"]) == before
++    assert _stored(tmp_path, made["id"]) == (before[0], before[1] + 2)
+     edit = {**PRE_C9S, "deskDefault": True, "name": "Renamed"}
+     with pytest.raises(store_mod.Forbidden):
+         store.update(2, admin=True, screen_id=made["id"], record=edit, now=NOW)
+diff --git a/tests/test_screens_security_lows.py b/tests/test_screens_security_lows.py
+new file mode 100644
+index 000000000..6aa1efc6c
+--- /dev/null
++++ b/tests/test_screens_security_lows.py
+@@ -0,0 +1,175 @@
++"""The three Low findings of the Coverage Workbench pre-merge security review (spec 4.2, 4.4): a
++desk-default change is a new revision; a v1 PUT on a v2-only screen is a 409 and the v1 listing
++counts the screens it omits; sharing and background alerts follow the access matrix under the
++screen owner's principal."""
++
++from __future__ import annotations
++
++import json
++from contextlib import closing
++from datetime import UTC, datetime
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from deploy_workflow.accounts import screens, screens_v2, watchlists
++from deploy_workflow.accounts import store as account_store
++from deploy_workflow.accounts.store import Account
++from deploy_workflow.inbox.layout import Layout
++from react_frontend import _screen_store
++from react_frontend.coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
++from tests.signal_app import Live
++from tests.test_react_frontend_signal import call
++
++NOW = datetime(2026, 12, 6, tzinfo=UTC)
++LEGACY: dict[str, Any] = {"name": "Saved", "view": "grid", "columns": []}
++OWNER = Account(1, "desk", "one", "Ann", "ann@example.com", "Ann", None, "analyst", NOW, False)
++OTHER = Account(2, "desk", "two", "Bo", "bo@example.com", "Bo", None, "analyst", NOW, False)
++STANDING = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
++RUN_REF = {"kind": "run", "key": "fund", "runFolder": "ann-run"}
++
++
++def _v2(**changes: Any) -> dict[str, Any]:
++    return screens_v2.migrate_v1_to_v2(screens.validate(LEGACY)) | changes
++
++
++# ---------------------------------------------------------------- 1. desk default is a revision
++
++
++def test_a_desk_default_change_makes_a_stale_v2_write_conflict(tmp_path: Path) -> None:
++    store = screens.Store(tmp_path)
++    made = store.create(1, admin=False, record=_v2(shared=True), now=NOW, schema=2)
++    stale = store.get(1, made["id"], schema=2)
++    marked = store.update(
++        9, admin=True, screen_id=made["id"],
++        record=store.get(9, made["id"], schema=2) | {"deskDefault": True},
++        now=NOW, schema=2, expected_revision=1,
++    )  # fmt: skip
++    assert marked["deskDefault"] is True and marked["revision"] == 2
++    with pytest.raises(screens.RevisionConflict):
++        store.update(
++            1, admin=True, screen_id=made["id"], record=stale | {"name": "Renamed"},
++            now=NOW, schema=2, expected_revision=1,
++        )  # fmt: skip
++    kept = store.get(1, made["id"], schema=2)
++    assert kept["deskDefault"] is True and kept["name"] == "Saved"
++
++
++def test_a_desk_default_change_keeps_the_baseline_and_a_no_op_keeps_the_revision(
++    tmp_path: Path,
++) -> None:
++    store = screens.Store(tmp_path)
++    body = screens.validate(LEGACY | {"shared": True, "notify": {"membership": True}})
++    key = store.create(1, admin=False, record=body, now=NOW)["id"]
++    store.to_evaluate()
++    assert store.record_evaluation(key, 1, {"members": ["a"]}, [], NOW)
++    store.update(1, admin=False, screen_id=key, record=body, now=NOW)  # unchanged: no revision
++    store.update(9, admin=True, screen_id=key, record=body | {"deskDefault": True}, now=NOW)
++    [entry] = store.to_evaluate()
++    assert entry["revision"] == 2 and entry["baseline"] == {"members": ["a"]}
++
++
++# ---------------------------------------------------------------- 2. v1 routes and v2-only screens
++
++
++def _as(app: Live, token: str, path: str, method: str = "GET", body: Any = None) -> tuple[int, Any]:
++    status, raw, _ = call(
++        app.server,
++        path,
++        method,
++        headers={"Cookie": f"credit_os_session={token}"},
++        body=None if body is None else json.dumps(body),
++    )
++    return status, json.loads(raw) if raw else None
++
++
++def test_a_v1_put_on_a_v2_only_screen_is_a_409_and_the_listing_counts_it(tmp_path: Path) -> None:
++    with Live(tmp_path, signed_in=True) as app:
++        mara, token = app.create_account_session("Mara A", "analyst")
++        assert app.accounts_dir is not None
++        store = screens.Store(app.accounts_dir)
++        record = _v2(scope=STANDING, notify={"membership": True})
++        made = store.create(mara.id, admin=False, record=record, now=NOW, schema=2)
++        legacy = LEGACY | {"notify": {"membership": True}}
++        assert _as(app, token, "/connected/screens", "POST", legacy)[0] == 200
++
++        status, listed = _as(app, token, "/connected/screens")
++        assert status == 200 and listed["omittedV2Only"] == 1
++        assert made["id"] not in [s["id"] for s in listed["screens"]]
++
++        status, refused = _as(app, token, f"/connected/screens/{made['id']}", "PUT", legacy)
++        assert (status, refused) == (409, {"error": "v2_screen_requires_schema_2"})
++        kept = store.get(mara.id, made["id"], schema=2)
++        assert kept["scope"] == STANDING and kept["notify"]["membership"] is True
++
++
++# ---------------------------------------------------------------- 3. sharing and alerts (4.2)
++
++
++@pytest.fixture
++def lists(tmp_path: Path) -> watchlists.WatchlistStore:
++    folder = tmp_path / "accounts"
++    folder.mkdir(mode=0o700)
++    return watchlists.WatchlistStore(folder)
++
++
++def _policy(lists: watchlists.WatchlistStore) -> ScreenAccessPolicy:
++    authz = CoverageAuthorizer(lists, {"ann-run": OWNER.id}.get)
++    return ScreenAccessPolicy(authz, {1: OWNER, 2: OTHER}.get)
++
++
++def test_a_private_watchlist_or_run_is_refused_on_share(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = screens.Store(tmp_path, _policy(lists))
++    private = lists.create(OWNER, {"name": "Mine", "kind": "issuers", "items": ["tdg"]}, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": private["id"]}
++    for selector in ({"scope": scope}, {"recommendationReference": RUN_REF}):
++        with pytest.raises(screens.ScreenError, match="Switch scope"):
++            store.create(1, admin=False, record=_v2(shared=True, **selector), now=NOW, schema=2)
++        personal = store.create(1, admin=False, record=_v2(**selector), now=NOW, schema=2)
++        with pytest.raises(screens.ScreenError, match="Switch scope"):
++            store.update(
++                1, admin=False, screen_id=personal["id"], record=personal | {"shared": True},
++                now=NOW, schema=2, expected_revision=1,
++            )  # fmt: skip
++    assert store.listing_v2(2) == []
++
++
++def test_a_list_unshared_later_hides_the_view_and_pauses_its_alert(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = screens.Store(tmp_path, _policy(lists))
++    payload = {"name": "Desk", "kind": "issuers", "items": ["tdg"], "shared": True}
++    desk = lists.create(OWNER, payload, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    record = _v2(shared=True, scope=scope, notify={"membership": True})
++    made = store.create(1, admin=False, record=record, now=NOW, schema=2)
++    assert [s["id"] for s in store.listing_v2(2)] == [made["id"]]
++    assert [e["screen"]["id"] for e in store.evaluation_inputs()[0]] == [made["id"]]
++
++    lists.update(
++        OWNER, desk["id"], {**payload, "shared": False}, expected_revision=desk["revision"], now=NOW
++    )
++    assert store.listing_v2(2) == []
++    with pytest.raises(screens.Missing):
++        store.get(2, made["id"], schema=2)
++    assert store.listing_v2(1)[0]["scope"] == scope  # the owner still sees it
++    assert [e["screen"]["id"] for e in store.evaluation_inputs()[0]] == [made["id"]]
++
++    lists.delete(OWNER, desk["id"])  # the owner can no longer read the scope: alert paused
++    assert store.evaluation_inputs()[0] == []
++
++
++def test_the_app_store_refuses_to_share_a_private_run_scope(tmp_path: Path) -> None:
++    folder = tmp_path / "accounts"
++    folder.mkdir(mode=0o700)
++    with closing(account_store.open_db(folder)) as db:
++        ann = account_store.ensure_local_admin(db, "Ann", now=NOW)
++    store = _screen_store(folder, Layout(tmp_path), ann, preview=False)
++    scope = {"kind": "portfolio", "portfolioScope": "run", "key": "fund", "runFolder": "ann-run"}
++    with pytest.raises(screens.ScreenError, match="Switch scope"):
++        store.create(ann.id, admin=True, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
++    shared = _v2(shared=True, scope=STANDING)
++    assert store.create(ann.id, admin=True, record=shared, now=NOW, schema=2)["shared"] is True
+diff --git a/tests/test_screens_v2_store.py b/tests/test_screens_v2_store.py
+index a10a667de..b1ef12b78 100644
+--- a/tests/test_screens_v2_store.py
++++ b/tests/test_screens_v2_store.py
+@@ -58,16 +58,22 @@ def test_shared_v2_admin_and_explicit_baseline_cas(tmp_path: Path) -> None:
+     assert "notify" not in visible
+     with pytest.raises(screens.Forbidden):
+         edit(2, admin=True, record=visible | {"notify": body["notify"]})
+-    assert edit(2, admin=True, record=visible | {"deskDefault": True})["deskDefault"] is True
++    marked = edit(2, admin=True, record=visible | {"deskDefault": True})
++    assert marked["deskDefault"] is True and marked["revision"] == 2  # a desk change is a revision
+     assert not owner.record_evaluation(key, True, {}, [], NOW)
+-    assert owner.record_evaluation(key, 1, {"members": ["a"]}, [], NOW, expected_baseline=None)
++    assert owner.record_evaluation(key, 2, {"members": ["a"]}, [], NOW, expected_baseline=None)
+     for _ in range(2):
+-        assert not other.record_evaluation(key, 1, {}, [], NOW, expected_baseline=None)
++        assert not other.record_evaluation(key, 2, {}, [], NOW, expected_baseline=None)
+     assert owner.to_evaluate()[0]["baseline"] == {"members": ["a"]}
+-    edit(1, admin=False, record=owner.get(1, key, schema=2) | {"name": "Changed"})
++    with pytest.raises(screens.RevisionConflict):  # the read before the desk change is stale
++        edit(1, admin=False, record=owner.get(1, key, schema=2) | {"name": "Changed"})
++    edit(
++        1, admin=False, record=owner.get(1, key, schema=2) | {"name": "Changed"},
++        expected_revision=2,
++    )  # fmt: skip
+     evaluated, _ = owner.evaluation_inputs()
+     expected = body | {"id": key, "owner": 1, "name": "Changed", "deskDefault": True}
+-    assert evaluated == [{"screen": expected, "revision": 2, "baseline": None}]
++    assert evaluated == [{"screen": expected, "revision": 3, "baseline": None}]
+ 
+ 
+ def test_legacy_projection_budget(tmp_path: Path) -> None:
+diff --git a/tests/test_screens_v2_store_answer_key.py b/tests/test_screens_v2_store_answer_key.py
+index c6d03436a..4cc33a16a 100644
+--- a/tests/test_screens_v2_store_answer_key.py
++++ b/tests/test_screens_v2_store_answer_key.py
+@@ -174,7 +174,8 @@ def test_v2_only_omission_409_protection_cas_and_notify_redaction(tmp_path: Path
+         schema=2,
+         expected_revision=2,
+     )
+-    assert adm_view["deskDefault"] is True and adm_view["revision"] == 2
++    # A desk-default change is a new revision (security review Low 1; owner amendment, 2026-12-06).
++    assert adm_view["deskDefault"] is True and adm_view["revision"] == 3
+     assert store.get(1, made_v2["id"], schema=2)["notify"] == _SPEC_V2["notify"]
+ 
+ 

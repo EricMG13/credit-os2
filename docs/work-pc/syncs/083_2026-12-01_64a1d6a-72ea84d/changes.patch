@@ -1,0 +1,1859 @@
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index c19e16dc..05ab9ff5 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -746,7 +746,7 @@ async function checkChangesTrace(context, endpoint, id) {
+     const year = region
+       .getByRole("table", { name: "Debt maturity schedules", exact: true })
+       .getByRole("row")
+-      .filter({ hasText: "FY2026" });
++      .filter({ has: page.getByRole("rowheader", { name: "FY26", exact: true }) });
+     const priorSource = year.getByRole("link", {
+       name: "Earlier run source for FY2026",
+       exact: true,
+diff --git a/web/src/pages/connected/HeadlineFigures.signal.test.tsx b/web/src/pages/connected/HeadlineFigures.signal.test.tsx
+index 1dd0ce8b..88c5231a 100644
+--- a/web/src/pages/connected/HeadlineFigures.signal.test.tsx
++++ b/web/src/pages/connected/HeadlineFigures.signal.test.tsx
+@@ -51,19 +51,21 @@ describe("headline year comparator", () => {
+         })}
+       />,
+     );
+-    const lev = screen.getByText(/\+0\.2x vs FY2023/);
++    // §1.1–1.2: YearChange gets only the prior period from this host, never guesses YoY.
++    const lev = screen.getByText("+0.20x vs FY23");
+     expect(lev.textContent).toContain("worse");
+-    expect(lev.className).toContain("text-worse-mark");
+-    const cov = screen.getByText(/-0\.50x vs FY2023/);
++    expect(lev.querySelector("svg:not([data-shape])")).toHaveClass("text-worse-mark");
++    const cov = screen.getByText("–0.50x vs FY23");
+     expect(cov.textContent).toContain("worse");
+-    const cash = screen.getByText(/-\$25m vs FY2023/);
++    const cash = screen.getByText("–8.3% vs FY23");
+     for (const word of ["better", "worse", "unchanged"])
+       expect(cash.textContent).not.toContain(word);
+-    expect(cash.className).toContain("text-text-secondary");
++    expect(within(cash).getByText("down")).toBeVisible();
++    expect(cash.querySelector("svg")).toHaveClass("text-text-secondary");
+     expect(cash.querySelector("[data-shape]")).toBeNull();
+-    const flat = screen.getByText(/\$0m vs FY2023/);
++    const flat = screen.getByText("0.0% vs FY23");
+     expect(flat.textContent).toContain("unchanged");
+-    expect(flat.className).toContain("text-text-secondary");
++    expect(flat.querySelector('[data-shape="ring"]')).not.toBeNull();
+     expect(screen.getAllByText(/ vs /)).toHaveLength(4);
+   });
+ 
+@@ -91,17 +93,17 @@ describe("headline year comparator", () => {
+       return el;
+     };
+     const count = (el: HTMLElement, word: string) => el.textContent.split(word).length - 1;
+-    const [lev, cov] = screen.getAllByText(/\+0\.2x vs FY2023/);
++    const [lev, cov] = screen.getAllByText("+0.20x vs FY23"); // §1.1–1.2 display only.
+     if (!lev || !cov) throw new Error("both 0.2x comparators should be drawn");
+     expect(within(lev).getByText("worse")).toBeVisible();
+     expect(count(lev, "worse")).toBe(1);
+     expect(lev.querySelector('[data-shape="diamond"]')).not.toBeNull();
+     expect(within(cov).getByText("better")).toBeVisible();
+-    expect(cov.className).toContain("text-better-mark");
++    expect(cov.querySelector("svg:not([data-shape])")).toHaveClass("text-better-mark");
+     expect(count(cov, "better")).toBe(1);
+     expect(cov.querySelector('[data-shape="filled circle"]')).not.toBeNull();
+     for (const el of [lev, cov]) expect(el.querySelector(".sr-only")).toBeNull();
+-    const flat = line(/\$0m vs FY2023/);
++    const flat = line(/0\.0% vs FY23/);
+     expect(count(flat, "unchanged")).toBe(1);
+     expect(flat.querySelector('[data-shape="ring"]')).not.toBeNull();
+   });
+@@ -127,10 +129,10 @@ describe("revenue and cash cards", () => {
+     );
+     expect(screen.getByText("Revenue")).toBeVisible();
+     expect(screen.getByText("$2,250m")).toBeVisible();
+-    const revenue = screen.getByText(/\+\$150m vs FY2023/);
++    const revenue = screen.getByText("+7.1% vs FY23"); // §1.2 displays money changes as growth.
+     expect(within(revenue).getByText("better")).toBeVisible();
+     expect(revenue.querySelector('[data-shape="filled circle"]')).not.toBeNull();
+-    const cash = screen.getByText(/-\$25m vs FY2023/);
++    const cash = screen.getByText("–1.2% vs FY23");
+     expect(cash.textContent).not.toMatch(/better|worse|unchanged/);
+     expect(cash.querySelector("[data-shape]")).toBeNull();
+   });
+@@ -191,10 +193,10 @@ it("does not render YearChange for whitespace-only prior and renders neutral Yea
+       })}
+     />,
+   );
+-  expect(screen.queryByText(/vs FY2025/)).not.toBeNull();
+-  expect(screen.getAllByText(/vs FY2025/)).toHaveLength(1);
+-  const netLevChange = screen.getByText(/-0\.86x vs FY2025/);
++  expect(screen.queryByText(/vs FY25/)).not.toBeNull(); // §1.1 compact period.
++  expect(screen.getAllByText(/vs FY25/)).toHaveLength(1);
++  const netLevChange = screen.getByText("–0.86x vs FY25");
+   expect(netLevChange.textContent).not.toMatch(/better|worse/);
+   expect(netLevChange.querySelector("[data-shape]")).toBeNull();
+-  expect(netLevChange.className).toContain("text-text-secondary");
++  expect(netLevChange.querySelector("svg")).toHaveClass("text-text-secondary");
+ });
+diff --git a/web/src/pages/connected/LibraryIndex.metricTrace.test.tsx b/web/src/pages/connected/LibraryIndex.metricTrace.test.tsx
+index 8cdc2cf1..a8a5b40a 100644
+--- a/web/src/pages/connected/LibraryIndex.metricTrace.test.tsx
++++ b/web/src/pages/connected/LibraryIndex.metricTrace.test.tsx
+@@ -193,7 +193,7 @@ it("J4-001 states a missing source instead of linking a same-valued figure in an
+     ),
+   ).toBeVisible();
+   expect(screen.queryByRole("dialog")).toBeNull();
+-  expect(screen.getByText("$1,250.00m")).toBeVisible();
++  expect(screen.getByText("$1,250m")).toBeVisible(); // §1.2 reader notation; source lookup remains exact.
+ });
+ 
+ it("J4-001 offers an honest source-load failure without drawing a trace", async () => {
+diff --git a/web/src/pages/connected/ReportLibrary.design.test.tsx b/web/src/pages/connected/ReportLibrary.design.test.tsx
+index 3249d4f8..85158f4b 100644
+--- a/web/src/pages/connected/ReportLibrary.design.test.tsx
++++ b/web/src/pages/connected/ReportLibrary.design.test.tsx
+@@ -175,7 +175,7 @@ describe("connected library and report design", () => {
+     expect(value).toHaveClass("font-mono", "tabular-nums");
+     const strip = value.closest("dl");
+     expect(strip).toHaveAccessibleName("More figures, Northbridge");
+-    expect(within(strip as HTMLElement).getByText("Gross leverage, 2026-06-30")).toBeVisible();
++    expect(within(strip as HTMLElement).getByText("Gross leverage, Jun-26")).toBeVisible();
+   });
+ 
+   it("keeps repeated issuer searches usable after other filters change", async () => {
+@@ -225,8 +225,8 @@ describe("connected library and report design", () => {
+     expect(screen.queryByRole("columnheader", { name: "Earlier" })).toBeNull();
+     fireEvent.click(screen.getByRole("button", { name: "Table" }));
+     expect(screen.getByRole("columnheader", { name: "Earlier" })).toBeInTheDocument();
+-    expect(screen.getByRole("cell", { name: "3.2x (FY2025)" })).toBeInTheDocument();
+-    expect(screen.getByRole("cell", { name: "3.8x (FY2026)" })).toBeInTheDocument();
++    expect(screen.getByRole("cell", { name: "3.20x (FY25)" })).toBeInTheDocument();
++    expect(screen.getByRole("cell", { name: "3.80x (FY26)" })).toBeInTheDocument();
+   });
+ 
+   it("shows published calendar events under Dates to watch and keeps their evidence link", async () => {
+diff --git a/web/src/pages/connected/libraryRows/FigureMark.test.tsx b/web/src/pages/connected/libraryRows/FigureMark.test.tsx
+index 899e5228..4d9da003 100644
+--- a/web/src/pages/connected/libraryRows/FigureMark.test.tsx
++++ b/web/src/pages/connected/libraryRows/FigureMark.test.tsx
+@@ -17,10 +17,10 @@ it("draws the value in mono with its period, and the change from the prior value
+     <FigureMark name="Net leverage" metricKey="net_leverage" figure={lev} />,
+   );
+   expect(screen.getAllByText("2.25x")[0]).toHaveClass("font-mono", "tabular-nums");
+-  expect(screen.getByText("FY2024")).toBeVisible();
+-  expect(screen.getByText(/-0\.75x/)).toBeVisible();
++  expect(screen.getByText("FY24")).toBeVisible(); // §1.1–1.2 reader notation.
++  expect(screen.getByText("(0.75x) YoY")).toBeVisible(); // §1.2 grid negatives.
+   expect(screen.getByText("better")).toBeVisible();
+-  expect(screen.getByText("from 3.00x in FY2023")).toBeVisible();
++  expect(screen.getByText("from 3.00x in FY23")).toBeVisible();
+   // No bar: a bar on each row's own scale would look comparable across rows.
+   expect(container.querySelector("svg:not([aria-hidden])")).toBeNull();
+   expect(screen.queryByRole("img")).toBeNull();
+@@ -60,7 +60,7 @@ it("names worse in words, not by colour alone", () => {
+     />,
+   );
+   expect(screen.getByText("worse")).toBeVisible();
+-  expect(screen.getByText(/\+1\.0x/)).toBeVisible();
++  expect(screen.getByText("+1.00x vs FY23")).toBeVisible(); // §1.2: no current period to establish YoY.
+ });
+ 
+ it("draws a direction for a measure the owner's table gives none, without better or worse", () => {
+@@ -78,12 +78,13 @@ it("draws a direction for a measure the owner's table gives none, without better
+   );
+   expect(screen.queryByText("better")).toBeNull();
+   expect(screen.queryByText("worse")).toBeNull();
+-  expect(screen.getByText(/\+\$20m/)).toBeVisible();
++  expect(screen.getByText("+25.0% vs FY23")).toBeVisible(); // §1.2: money changes show growth.
++  expect(screen.getByText("up")).toBeVisible(); // §1.5: grey mark plus a direction word.
+ });
+ 
+ it("says a figure the catalogue does not quote is not shown here, never zero or 'not supplied'", () => {
+   render(<FigureMark name="Interest cover" metricKey="coverage" figure={undefined} />);
+-  expect(screen.getByText("n.a.")).toBeInTheDocument();
++  expect(screen.getByText("–")).toBeInTheDocument(); // §1.2: missing figure.
+   expect(screen.getByText("Not shown here")).toBeVisible();
+   expect(screen.queryByText("0")).toBeNull();
+   expect(screen.queryByText("Not supplied")).toBeNull();
+diff --git a/web/src/pages/connected/libraryRows/FigureMark.tsx b/web/src/pages/connected/libraryRows/FigureMark.tsx
+index 50266dd3..bc3c61e8 100644
+--- a/web/src/pages/connected/libraryRows/FigureMark.tsx
++++ b/web/src/pages/connected/libraryRows/FigureMark.tsx
+@@ -1,8 +1,9 @@
+ import type { ReactNode } from "react";
+ import { ArrowDown, ArrowUp } from "@untitledui/icons";
+-import { Missing } from "@/components/gap/Missing";
++import { basisTag } from "@/utils/basisTag";
+ import { cx } from "@/utils/cx";
+-import { changeSign, changeText, tone } from "../signal";
++import { periodLabel } from "@/utils/periodLabel";
++import { changeSign, changeText, movedColour } from "../signal";
+ import { withUnit } from "../publishedReport";
+ import { ToneMark } from "../report/ToneMark";
+ import { stated } from "../reportView";
+@@ -30,7 +31,6 @@ export function figureName(key: string, name: string, figure: Figure | undefined
+ }
+ 
+ /** The mark colour goes on the glyphs only (the arrow and the ToneMark shape); words stay in ink. */
+-const ARROW = { better: "text-better-mark", worse: "text-worse-mark" } as const;
+ const SHAPE_MARK = {
+   better: "**:data-shape:text-better-mark",
+   worse: "**:data-shape:text-worse-mark",
+@@ -47,8 +47,11 @@ export function figureChange(metricKey: string, figure: Figure | undefined) {
+   const prior = figure.prior?.value.trim() ? figure.prior : undefined;
+   const change = prior && figure.change != null ? figure.change : undefined;
+   if (!prior || change === undefined) return undefined;
++  const { tone: kind, mark, direction } = movedColour(metricKey, change, figure.value, prior.value);
+   return {
+-    kind: tone(metricKey, change, figure.value, prior.value),
++    kind,
++    mark,
++    direction,
+     sign: changeSign(change),
+     prior,
+     change,
+@@ -83,7 +86,9 @@ export function FigureMark({
+ }) {
+   const label = figureName(metricKey, name, figure);
+   const HeadTag = definitionTerm ? "dt" : "div";
+-  const termLabel = definitionTerm && figure?.period ? `${label}, ${figure.period}` : label;
++  const period = figure?.period ? periodLabel(figure.period) : null;
++  const caption = [period, basisTag(figure?.basis)].filter(Boolean).join(" · ");
++  const termLabel = definitionTerm && caption ? `${label}, ${caption}` : label;
+   const head = (
+     <HeadTag className={cx("flex items-center justify-between gap-1", !showLabel && "lg:sr-only")}>
+       <span
+@@ -97,16 +102,23 @@ export function FigureMark({
+     </HeadTag>
+   );
+   const change = figureChange(metricKey, figure);
+-  const kind = change?.kind ?? "none";
+-  const Direction = change?.sign === 1 ? ArrowUp : ArrowDown;
+-  const tinted = kind === "better" || kind === "worse";
++  const delta = change
++    ? changeText(change.change, figure?.unit, {
++        priorPeriod: change.prior.period,
++        currentPeriod: figure?.period,
++        priorValue: change.prior.value,
++        context: "grid",
++      })
++    : null;
++  const kind = delta ? (change?.kind ?? "none") : "none";
++  const Direction = change?.direction === "up" ? ArrowUp : ArrowDown;
+   const body = !stated(figure) ? (
+     <>
+       <span
+         data-line="figure"
+         className="flex min-h-9 items-center font-mono text-[18px] leading-6 font-semibold"
+       >
+-        <Missing />
++        {withUnit(null, figure?.unit, "grid")}
+       </span>
+       <span data-line="change" className="text-caption text-gap-text">
+         Not shown here
+@@ -117,38 +129,37 @@ export function FigureMark({
+       <div data-line="figure" className="flex min-h-9 min-w-0 items-center justify-between gap-1.5">
+         <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+           <span className="cs-num font-mono text-[18px] leading-6 font-semibold wrap-anywhere text-text-primary tabular-nums">
+-            {withUnit(figure.value, figure.unit)}
++            {withUnit(figure.value, figure.unit, "grid")}
+           </span>
+-          {!definitionTerm && figure.period && (
+-            <span className="text-caption text-text-secondary">{figure.period}</span>
++          {!definitionTerm && caption && (
++            <span className="text-caption text-text-secondary">{caption}</span>
+           )}
+         </span>
+         {trace}
+       </div>
+-      {change ? (
++      {change && delta ? (
+         <span
+           data-line="change"
+           className="flex min-w-0 flex-wrap items-center gap-x-1 text-caption text-text-secondary tabular-nums"
+         >
+-          {(change.sign === 1 || change.sign === -1) && (
+-            <Direction
+-              aria-hidden
+-              className={cx("size-3.5 shrink-0", tinted ? ARROW[kind] : "text-text-secondary")}
+-            />
++          {change.direction && (
++            <Direction aria-hidden className={cx("size-3.5 shrink-0", change.mark)} />
+           )}
+-          <span className="font-mono">{changeText(change.change, figure.unit)}</span>
++          <span className="font-mono">{delta}</span>
++          {kind === "none" && change.direction && <span>{change.direction}</span>}
+           {kind !== "none" && (
+             <span className={SHAPE_MARK[kind]}>
+               <ToneMark tone={kind} />
+             </span>
+           )}
+           <span>
+-            from {withUnit(change.prior.value, figure.unit)} in {change.prior.period}
++            from {withUnit(change.prior.value, figure.unit, "grid")} in{" "}
++            {periodLabel(change.prior.period)}
+           </span>
+         </span>
+       ) : (
+         <span data-line="change" className="text-caption text-text-secondary">
+-          No prior period stated
++          {change?.prior.period ? "Change not stated" : "No prior period stated"}
+         </span>
+       )}
+     </>
+diff --git a/web/src/pages/connected/libraryRows/IssuerRow.s21-2-2.test.tsx b/web/src/pages/connected/libraryRows/IssuerRow.s21-2-2.test.tsx
+index f289bd2f..f055e3f9 100644
+--- a/web/src/pages/connected/libraryRows/IssuerRow.s21-2-2.test.tsx
++++ b/web/src/pages/connected/libraryRows/IssuerRow.s21-2-2.test.tsx
+@@ -52,7 +52,7 @@ it("the Gross leverage source control names the figure by the heading it is draw
+   if (!group) throw new Error("no group");
+   const { container } = render(createElement("ul", null, createElement(IssuerRow, { group })));
+   fireEvent.click(screen.getByRole("button", { name: /Show runs and detail for Acme/ }));
+-  expect(container.textContent).toContain("Total debt / adjusted EBITDA, FY2025");
++  expect(container.textContent).toContain("Total debt / adjusted EBITDA, FY25"); // §1.1 display only.
+   const labels = screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+   expect(labels).toContain("Show sources for Net debt / adjusted EBITDA, Acme");
+   expect(labels).toContain("Show sources for Total debt / adjusted EBITDA, Acme");
+diff --git a/web/src/pages/connected/libraryRows/IssuerRow.test.tsx b/web/src/pages/connected/libraryRows/IssuerRow.test.tsx
+index 3c7c738f..144fe24e 100644
+--- a/web/src/pages/connected/libraryRows/IssuerRow.test.tsx
++++ b/web/src/pages/connected/libraryRows/IssuerRow.test.tsx
+@@ -73,7 +73,7 @@ it("draws one row for an issuer with the three figures, grouped status/scope, an
+   expect(within(row).getByText("4.19x")).toBeVisible();
+   expect(within(row).getAllByText("No prior period stated")).toHaveLength(2);
+   expect(within(row).getByText("$100m")).toBeVisible();
+-  expect(within(row).getAllByText("FY2025").length).toBeGreaterThanOrEqual(3);
++  expect(within(row).getAllByText("FY25").length).toBeGreaterThanOrEqual(3); // §1.1 for figures.
+   expect(within(row).queryByText(/Undrawn/)).toBeNull();
+   expect(within(row).getByText("Full credit assessment")).toBeVisible();
+   expect(within(row).getByText("31 March 2026")).toBeVisible();
+@@ -89,9 +89,9 @@ it("draws one row for an issuer with the three figures, grouped status/scope, an
+   expect(openCalendar).toHaveClass("cs-quiet-link");
+ });
+ 
+-it("draws a figure the catalogue does not quote as n.a. and 'Not shown here'", () => {
++it("draws a figure the catalogue does not quote as a dash and 'Not shown here'", () => {
+   draw([run("acme-2026", "2026-03-31")], ["acme-2026"]);
+-  expect(screen.getAllByText("n.a.")).toHaveLength(3);
++  expect(screen.getAllByText("–")).toHaveLength(3); // §1.2 missing.
+   expect(screen.getAllByText("Not shown here")).toHaveLength(3);
+ });
+ 
+@@ -341,7 +341,7 @@ it("opens to the figures the row does not show, as one stats strip with its own
+   );
+   fireEvent.click(screen.getByRole("button", { name: /Show runs and detail/ }));
+   const strip = within(screen.getByLabelText("More figures, Acme", { selector: "dl" }));
+-  expect(strip.getByText("$1,250.00m")).toBeVisible();
++  expect(strip.getByText("$1,250m")).toBeVisible(); // §1.2 rounds money to millions.
+   expect(strip.getAllByText("Not shown here")).toHaveLength(2);
+   expect(strip.getByRole("button", { name: "Show sources for Revenue, Acme" })).toBeVisible();
+   expect(strip.queryByText("2.25x")).toBeNull();
+diff --git a/web/src/pages/connected/moneyUnits.ts b/web/src/pages/connected/moneyUnits.ts
+index 951175cd..e8cbf2b3 100644
+--- a/web/src/pages/connected/moneyUnits.ts
++++ b/web/src/pages/connected/moneyUnits.ts
+@@ -1,5 +1,7 @@
++import { displayNumber, type NumberContext } from "@/utils/displayNumber";
++import { currencySymbol, moneyCode, symbolFigure } from "@/utils/moneyNotation";
++
+ const moneyUnitSource = "(USD|US\\$|[A-Z]{3})(?: millions?|m)";
+-const moneyUnit = new RegExp(`^${moneyUnitSource}$`);
+ const endsInMoneyUnit = new RegExp(`^(.+) (${moneyUnitSource})$`);
+ 
+ /** Headers that identify a table column containing a currency or unit. */
+@@ -24,30 +26,24 @@ export function splitMoneyUnit(text: string) {
+   return match ? { amount: match[1] ?? "", unit: match[2] ?? "" } : null;
+ }
+ 
+-/** The symbol before the figure, a space between only when the symbol ends in a letter ("CHF 5m"). */
+-const symbolFigure = (sign: string, code: string, figure: string) => {
+-  const symbol = currencySymbol(code);
+-  return `${sign}${symbol}${/\p{L}$/u.test(symbol) ? " " : ""}${figure}m`;
+-};
+-
+ /** A figure with a unit that is not money: "x" and "%" stay attached, any other unit follows a space. */
+ const plainUnit = (value: string, unit?: string | null) =>
+   unit ? `${value}${/^[x%]$/.test(unit) ? "" : " "}${unit}` : value;
+-const currencySymbol = (code: string) =>
+-  new Intl.NumberFormat("en-US", {
+-    style: "currency",
+-    currency: code === "US$" ? "USD" : code,
+-  })
+-    .formatToParts(0)
+-    .find((part) => part.type === "currency")?.value ?? code;
+ 
+ export function unitLabel(unit: string) {
+-  const code = moneyUnit.exec(unit)?.[1];
++  const code = moneyCode(unit);
+   return code ? `${currencySymbol(code)}m` : unit;
+ }
+ 
+-export function withUnit(value: string | number, unit?: string | null) {
+-  const code = unit ? moneyUnit.exec(unit)?.[1] : undefined;
++/** Specify a display context outside Evidence, tracing, or preparation of a download. */
++export function withUnit(
++  value: string | number | null | undefined,
++  unit?: string | null,
++  context?: NumberContext,
++) {
++  if (context) return displayNumber(value == null ? value : String(value), unit, context);
++  if (value == null) return "";
++  const code = moneyCode(unit);
+   if (code) {
+     const text = String(value);
+     if (!/^[-−]?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(text)) return text;
+@@ -66,7 +62,7 @@ export function withUnit(value: string | number, unit?: string | null) {
+  * after it ("n.m. $m"). Pass the raw unit, never a `unitLabel` result.
+  */
+ export function writtenUnit(text: string, unit?: string | null) {
+-  const code = unit ? moneyUnit.exec(unit)?.[1] : undefined;
++  const code = moneyCode(unit);
+   if (!code) return plainUnit(text, unit);
+   const bare = /^([-−]?)(\d+|\d{1,3}(?:,\d{3})+)(\.\d+)?$/.exec(text);
+   if (!bare) return `${text} ${unitLabel(unit ?? "")}`;
+diff --git a/web/src/pages/connected/publishedReport.test.ts b/web/src/pages/connected/publishedReport.test.ts
+index be647e2a..4a74f1a5 100644
+--- a/web/src/pages/connected/publishedReport.test.ts
++++ b/web/src/pages/connected/publishedReport.test.ts
+@@ -405,7 +405,41 @@ describe("published handoff boundaries", () => {
+       "Same definition · Same-period analysis change",
+       "The updated filing reclassifies 10 US$m.",
+     ]);
+-    expect(comparisonRows(change, "reader")[0]?.[3]).toBe("—");
++    expect(comparisonRows(change, "reader")[0]?.[3]).toBe("–"); // §1.2 missing reader delta.
++  });
++
++  it("compacts the same comparison separately from its exact Evidence values", () => {
++    const change = {
++      pack: {
++        measures: [
++          {
++            key: "revenue",
++            label: "Revenue",
++            unit: "US$m",
++            prior: { value: "6585.000", unit: "US$m", period: "FY2023 / 2023-09-30" },
++            current: { value: "7940.000", unit: "US$m", period: "FY2024 / 2024-09-30" },
++            difference: "1355.000",
++          },
++        ],
++      },
++      verdicts: { measures: { revenue: { kind: "comparable", label: "Same basis" } } },
++    };
++    expect(comparisonRows(change)[0]).toEqual([
++      "Revenue",
++      "$6,585.000m (FY2023 / 2023-09-30)",
++      "$7,940.000m (FY2024 / 2024-09-30)",
++      "+$1,355.000m",
++      "Same basis",
++      "",
++    ]);
++    expect(comparisonRows(change, "reader")[0]).toEqual([
++      "Revenue",
++      "$6,585m (FY23)",
++      "$7,940m (FY24)",
++      "+20.6% YoY",
++      "Same basis",
++      "",
++    ]);
+   });
+ 
+   it("binds a comparison to the exact prior issuer, dates and pathway", () => {
+diff --git a/web/src/pages/connected/publishedReport.ts b/web/src/pages/connected/publishedReport.ts
+index 44ac4dee..f84c447d 100644
+--- a/web/src/pages/connected/publishedReport.ts
++++ b/web/src/pages/connected/publishedReport.ts
+@@ -1,7 +1,9 @@
++import type { NumberContext } from "@/utils/displayNumber";
++import { periodLabel } from "@/utils/periodLabel";
+ import { LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
+ import { moduleCodeName, pathwayName, RequestError, type PublicOrigin } from "./api";
+ import { asOfDate } from "./runFigures";
+-import { changeText } from "./signal";
++import { changeSign, changeText } from "./signal";
+ import { withUnit } from "./moneyUnits";
+ export { unitLabel, withUnit, writtenUnit } from "./moneyUnits";
+ 
+@@ -475,30 +477,48 @@ function comparisonDifference(
+   comparable: boolean,
+   samePeriod: boolean,
+   purpose: "evidence" | "reader",
++  context: NumberContext,
+ ) {
+-  const revision =
+-    comparable && samePeriod && measure.difference != null && Number(measure.difference) !== 0;
+-  const delta =
+-    comparable && measure.difference != null && (purpose === "evidence" || !samePeriod)
+-      ? changeText(String(measure.difference), measure.unit)
+-      : "—";
+-  return { revision, delta };
++  const missing = purpose === "evidence" ? "—" : "–";
++  if (!comparable || measure.difference == null) return { revision: false, delta: missing };
++  const difference = String(measure.difference);
++  const sign = changeSign(difference);
++  const revision = samePeriod && sign !== null && sign !== 0;
++  if (purpose === "evidence") return { revision, delta: changeText(difference, measure.unit) };
++  if (samePeriod) return { revision, delta: missing };
++  const delta = changeText(difference, measure.current?.unit ?? measure.unit, {
++    priorPeriod: measure.prior?.period,
++    currentPeriod: measure.current?.period,
++    priorValue: measure.prior?.value,
++    context,
++  });
++  return { revision, delta: delta ?? missing };
+ }
+ 
+ export function comparisonRows(
+   changes: PublishedChanges,
+   purpose: "evidence" | "reader" = "evidence",
++  context: NumberContext = "table",
+ ) {
+   const side = (item: Side | null | undefined) =>
+-    item?.value == null
+-      ? "Not stated"
+-      : withUnit(item.value, item.unit) + (item.period ? ` (${item.period})` : "");
++    purpose === "reader"
++      ? withUnit(item?.value, item?.unit, context) +
++        (item?.value != null && item.period ? ` (${periodLabel(item.period)})` : "")
++      : item?.value == null
++        ? "Not stated"
++        : withUnit(item.value, item.unit) + (item.period ? ` (${item.period})` : "");
+   return (changes.pack?.measures ?? []).map((measure) => {
+     const verdict = changes.verdicts?.measures?.[measure.key];
+     const unitsMatch = (measure.prior?.unit ?? null) === (measure.current?.unit ?? null);
+     const comparable = comparableMeasure(measure, verdict?.kind, unitsMatch);
+     const samePeriod = sameMeasurePeriod(measure);
+-    const { revision, delta } = comparisonDifference(measure, comparable, samePeriod, purpose);
++    const { revision, delta } = comparisonDifference(
++      measure,
++      comparable,
++      samePeriod,
++      purpose,
++      context,
++    );
+     const reason = unitsMatch
+       ? verdict?.reason || verdict?.label || measure.reason || "Comparability not judged"
+       : "Reporting units differ.";
+diff --git a/web/src/pages/connected/report/Changes.colour.test.tsx b/web/src/pages/connected/report/Changes.colour.test.tsx
+index 16a12796..e6836bc5 100644
+--- a/web/src/pages/connected/report/Changes.colour.test.tsx
++++ b/web/src/pages/connected/report/Changes.colour.test.tsx
+@@ -123,15 +123,24 @@ describe("Changes rows colour a comparable change by the owner's table", () => {
+     expect(word(need(figure("revenue")))).toBe("worse");
+   });
+ 
+-  it("the Changes measure keys are in the table", () => {
++  it("does not assign credit judgement to debt amounts or absolute FCF", () => {
+     const figure = draw([
+       { key: "gross_debt", difference: "50" },
+       { key: "net_debt", difference: "-12.5" },
+       { key: "free_cash_flow", difference: "-30" },
+     ]);
+-    expect(status(need(figure("gross_debt")))).toEqual(["text-worse-mark", "text-worse-mark"]);
+-    expect(status(need(figure("net_debt")))).toEqual(["text-better-mark", "text-better-mark"]);
+-    expect(status(need(figure("free_cash_flow")))).toEqual(["text-worse-mark", "text-worse-mark"]);
++    // §1.5 uses DESIGN's direction table, which lists leverage ratios, not debt balances.
++    for (const [key, direction] of [
++      ["gross_debt", "up"],
++      ["net_debt", "down"],
++      ["free_cash_flow", "down"],
++    ] as const) {
++      const change = need(figure(key));
++      expect(status(change)).toEqual([]);
++      expect(arrow(change)).toHaveClass("text-text-secondary");
++      expect(word(change)).toBeNull();
++      expect(change).toHaveTextContent(direction);
++    }
+   });
+ 
+   it("a Not assessable measure, a same-period revision and an unknown key stay neutral", () => {
+diff --git a/web/src/pages/connected/report/Changes.round3.test.tsx b/web/src/pages/connected/report/Changes.round3.test.tsx
+index 8b005937..e8bafb7a 100644
+--- a/web/src/pages/connected/report/Changes.round3.test.tsx
++++ b/web/src/pages/connected/report/Changes.round3.test.tsx
+@@ -86,9 +86,9 @@ describe("Changes table round 3", () => {
+     );
+     expect(cells.slice(0, 6)).toEqual([
+       "Leverage",
+-      "3x (FY2025)",
+-      "4x (FY2026)",
+-      "+1x",
++      "3.00x (FY25)", // §1.1–1.2 reader notation only.
++      "4.00x (FY26)",
++      "+1.00x YoY",
+       "See comparison evidence.",
+       "See comparison evidence.",
+     ]);
+@@ -105,9 +105,9 @@ describe("Changes table round 3", () => {
+     );
+     expect(cells.slice(0, 6)).toEqual([
+       "Leverage",
+-      "3x (FY2025)",
+-      "3.5x (FY2025)",
+-      "—",
++      "3.00x (FY25)", // §1.1–1.2 reader notation only.
++      "3.50x (FY25)",
++      "–",
+       "See comparison evidence. · Same-period analysis change",
+       "—",
+     ]);
+diff --git a/web/src/pages/connected/report/Changes.test.tsx b/web/src/pages/connected/report/Changes.test.tsx
+index ce3cf6a6..0e728c44 100644
+--- a/web/src/pages/connected/report/Changes.test.tsx
++++ b/web/src/pages/connected/report/Changes.test.tsx
+@@ -101,18 +101,19 @@ describe("connected report Changes", () => {
+     });
+     const tile = screen.getByRole("region", { name: "Maturities then and now" });
+     const walls = within(within(tile).getByRole("region", { name: "Maturity walls" }));
+-    expect(walls.getAllByText("Not stated")).toHaveLength(1);
++    // §1.2: both an absent value and a declared gap are dashes, not zero.
++    expect(walls.getAllByText("–")).toHaveLength(2);
+     expect(walls.getByText("1,250m")).toBeInTheDocument();
+-    expect(walls.getByText("Not supplied: schedule absent")).toBeInTheDocument();
+     expect(walls.getByText("2030 and thereafter")).toBeInTheDocument();
+-    expect(walls.getByText("0", { exact: true })).toBeVisible();
++    expect(walls.getByText("$0m", { exact: true })).toBeVisible();
+     fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
+     const values = within(tile).getByRole("table");
+-    const missing = within(values).getByRole("row", { name: /FY2027/ });
+-    expect(within(missing).queryByText("0", { exact: true })).toBeNull();
+-    expect(within(missing).getByText("1250", { exact: true })).toBeInTheDocument();
++    const missing = within(values).getByRole("row", { name: /FY27/ }); // §1.1.
++    expect(within(missing).queryByText("$0m", { exact: true })).toBeNull();
++    expect(within(missing).getByText("–")).toBeInTheDocument();
++    expect(within(missing).getByText("$1,250m", { exact: true })).toBeInTheDocument();
+     expect(
+-      within(within(values).getByRole("row", { name: /FY2026/ })).getByText("0", { exact: true }),
++      within(within(values).getByRole("row", { name: /FY26/ })).getByText("$0m", { exact: true }),
+     ).toBeVisible();
+   });
+ 
+@@ -210,8 +211,8 @@ describe("connected report Changes", () => {
+     expect(within(big).getByText("Cause: Unresolved")).toBeVisible();
+     expect(within(big).getByText("Cover is thinner")).toBeVisible();
+     expect(within(small).getByText("Cause: New period")).toBeVisible();
+-    expect(within(big).getByText("2x (FY2025)")).toBeVisible();
+-    expect(within(big).getByText("4x (FY2026)")).toBeVisible();
++    expect(within(big).getByText("2.00x (FY25)")).toBeVisible(); // §1.1–1.2 reader notation.
++    expect(within(big).getByText("4.00x (FY26)")).toBeVisible();
+     expect(big.querySelector('[data-mark="dumbbell"]')).not.toBeNull();
+   });
+ 
+@@ -336,7 +337,7 @@ describe("connected report Changes", () => {
+         .className,
+     ).toMatch(/text-h2/);
+     expect(within(verdict).getByText("A second paragraph follows.")).toBeVisible();
+-    expect(within(verdict).getByText("Earlier run, as of 31 March 2025")).toBeVisible();
++    expect(within(verdict).getByText("Earlier run, as of 31 Mar 2025")).toBeVisible(); // §1.1.
+     expect(within(verdict).getByText(/Stance, earlier → current/)).toBeVisible();
+   });
+ 
+@@ -1390,7 +1391,8 @@ describe("connected report Changes", () => {
+       expect(unresolved.querySelector('[data-mark="dumbbell"] [data-current]')?.className).toMatch(
+         /bg-text-secondary/,
+       );
+-      expect(unresolved.querySelector("[data-change]")).toHaveTextContent("-$4m");
++      // §1.2: display the growth rate, not the written delta used in Evidence.
++      expect(unresolved.querySelector("[data-change]")).toHaveTextContent("–0.5% vs FY24");
+       expect(rowOf("Revenue").querySelector("[data-change]")).toHaveTextContent("better");
+     });
+ 
+diff --git a/web/src/pages/connected/report/Changes.tsx b/web/src/pages/connected/report/Changes.tsx
+index f028a61f..c8ded5e6 100644
+--- a/web/src/pages/connected/report/Changes.tsx
++++ b/web/src/pages/connected/report/Changes.tsx
+@@ -3,6 +3,7 @@ import { useState } from "react";
+ import { Button } from "@/components/base/buttons/button";
+ import { cx } from "@/utils/cx";
+ import { Segmented } from "@/components/kit/Segmented";
++import { periodLabel } from "@/utils/periodLabel";
+ import { changesSentence } from "../api";
+ import {
+   comparisonRows,
+@@ -39,7 +40,6 @@ const LEDGER_REGISTER = "Limitations ledger";
+ import { LINK, PassageBody, PassageTile } from "./changes/PassageTile";
+ import { AnalysisTile, FactsTile, LeftoverTile, LedgerTile } from "./changes/Registers";
+ import { comparisonTrace, maturityTraces } from "./comparisonTrace";
+-import { asOfDate } from "../runFigures";
+ import { Bento, GapNote, GapSentence, Tile } from "./overview/Tile";
+ import { PublishedSource } from "./PublishedTrace";
+ 
+@@ -200,11 +200,11 @@ function ComparedDates({ change }: { change: PublishedChanges }) {
+   return (
+     <p className="flex flex-wrap items-center gap-2 text-small text-text-secondary">
+       <span className="cs-num rounded-ds-xs bg-surface-subtle px-2 py-1 whitespace-nowrap">
+-        Earlier run, as of {asOfDate(prior.as_of)}
++        Earlier run, as of {periodLabel(prior.as_of, { kind: "as-of" })}
+       </span>
+       <ArrowRight aria-hidden="true" className="size-4 text-text-tertiary" />
+       <span className="cs-num rounded-ds-xs bg-surface-selected px-2 py-1 whitespace-nowrap text-text-link">
+-        This run, as of {asOfDate(current.as_of)}
++        This run, as of {periodLabel(current.as_of, { kind: "as-of" })}
+       </span>
+     </p>
+   );
+diff --git a/web/src/pages/connected/report/YearChange.tsx b/web/src/pages/connected/report/YearChange.tsx
+index 4cc3083f..76368a40 100644
+--- a/web/src/pages/connected/report/YearChange.tsx
++++ b/web/src/pages/connected/report/YearChange.tsx
+@@ -1,21 +1,15 @@
+ import { ArrowDown, ArrowUp } from "@untitledui/icons";
+ import { ToneMark } from "./ToneMark";
+-import { changeSign, changeText, tone } from "../signal";
++import { changeText, movedColour } from "../signal";
+ 
+-const colour = {
+-  better: "text-better-mark",
+-  worse: "text-worse-mark",
+-  flat: "text-text-secondary",
+-  none: "text-text-secondary",
+-} as const;
+-
+-/** The change against the same metric a year earlier; the sign, arrow, tone shape and word carry the colour. */
++/** A dated comparison; the arrow and its word carry the direction as well as its colour. */
+ export function YearChange({
+   metricKey,
+   change,
+   unit,
+   prior,
+   current,
++  currentPeriod,
+   priorValue,
+ }: {
+   metricKey: string;
+@@ -23,18 +17,18 @@ export function YearChange({
+   unit?: string | null;
+   prior: string;
+   current?: string | number | null;
++  currentPeriod?: string | null;
+   priorValue?: string | number | null;
+ }) {
+-  const sign = changeSign(change);
+-  const kind = tone(metricKey, change, current ?? null, priorValue ?? null);
++  const display = changeText(change, unit, { priorPeriod: prior, currentPeriod, priorValue });
++  if (!display) return null;
++  const { tone, mark, direction } = movedColour(metricKey, change, current, priorValue);
++  const Arrow = direction === "up" ? ArrowUp : ArrowDown;
+   return (
+-    <p
+-      className={`cs-num flex min-w-0 flex-wrap items-center gap-x-1 text-sm tabular-nums ${colour[kind]}`}
+-    >
+-      {sign === 1 && <ArrowUp aria-hidden className="size-4 shrink-0" />}
+-      {sign === -1 && <ArrowDown aria-hidden className="size-4 shrink-0" />}
+-      {`${changeText(change, unit)} vs ${prior}`}
+-      {kind !== "none" && <ToneMark tone={kind} />}
++    <p className="cs-num flex min-w-0 flex-wrap items-center gap-x-1 text-sm tabular-nums">
++      {direction && <Arrow aria-hidden className={`size-4 shrink-0 ${mark}`} />}
++      {display}
++      {tone === "none" ? direction && <span>{direction}</span> : <ToneMark tone={tone} />}
+     </p>
+   );
+ }
+diff --git a/web/src/pages/connected/report/changes/MaturityPair.tsx b/web/src/pages/connected/report/changes/MaturityPair.tsx
+index 1f7409d4..2b1b624b 100644
+--- a/web/src/pages/connected/report/changes/MaturityPair.tsx
++++ b/web/src/pages/connected/report/changes/MaturityPair.tsx
+@@ -6,6 +6,8 @@ import { AMOUNT, step } from "../../visuals/signal/scales";
+ import { amount, distinct } from "../../visuals/visualData";
+ import { PublishedSource } from "../PublishedTrace";
+ import type { maturityTraces } from "../comparisonTrace";
++import { displayNumber } from "../leads/kit/numbers";
++import { periodLabel } from "../leads/kit/tables";
+ import { Figure, Tile } from "../overview/Tile";
+ 
+ type Traces = ReturnType<typeof maturityTraces>;
+@@ -23,9 +25,11 @@ const CHARS_PER_LINE = 7;
+ const LINE = 14;
+ 
+ /** Room above a bar for its label and a hatched stub: enough for the longest cell text in the profile. */
+-function labelRoom(rows: readonly Row[]) {
++function labelRoom(rows: readonly Row[], unit: string) {
+   const longest = Math.max(
+-    ...rows.flatMap((row) => [row.prior, row.current]).map((cell) => (cell ?? "Not stated").length),
++    ...rows
++      .flatMap((row) => [row.prior, row.current])
++      .map((cell) => displayNumber(cell, unit).length),
+     1,
+   );
+   return Math.max(56, Math.ceil(longest / CHARS_PER_LINE) * LINE + 32);
+@@ -67,12 +71,14 @@ const FILL = {
+  */
+ function Side({
+   cell,
++  unit,
+   axis,
+   current,
+   zone,
+   largest,
+ }: {
+   cell: string | null;
++  unit: string;
+   axis: Axis;
+   /** The largest absolute stated figure in the chart, for this run's amount step. */
+   largest: number;
+@@ -87,7 +93,7 @@ function Side({
+   const side = current ? "current" : "earlier";
+   const label = (
+     <Figure className={cx(SIDE, "text-center text-caption leading-tight wrap-anywhere")}>
+-      {cell ?? "Not stated"}
++      {displayNumber(cell, unit)}
+     </Figure>
+   );
+   const bar = (height: number, zone: "above" | "below", amountValue: number) => (
+@@ -144,12 +150,16 @@ function Side({
+   );
+ }
+ 
+-function Walls({ rows }: { rows: readonly Row[] }) {
++function Walls({ rows, unit }: { rows: readonly Row[]; unit: string }) {
+   const values = rows
+     .flatMap((row) => [amount(row.prior ?? ""), amount(row.current ?? "")])
+     .filter((value): value is number => value !== null);
+   const largest = Math.max(...values.map(Math.abs));
+-  const axis = { low: Math.min(0, ...values), high: Math.max(0, ...values), room: labelRoom(rows) };
++  const axis = {
++    low: Math.min(0, ...values),
++    high: Math.max(0, ...values),
++    room: labelRoom(rows, unit),
++  };
+   return (
+     <div className="grid gap-3">
+       <p className="flex flex-wrap items-center gap-x-5 gap-y-1 text-caption text-text-secondary">
+@@ -186,24 +196,46 @@ function Walls({ rows }: { rows: readonly Row[] }) {
+           {rows.map((row) => (
+             <div key={row.period} className="flex min-w-28 flex-1 flex-col items-stretch">
+               <div className="flex items-end justify-center gap-1">
+-                <Side cell={row.prior} axis={axis} largest={largest} current={false} zone="above" />
+-                <Side cell={row.current} axis={axis} largest={largest} current zone="above" />
++                <Side
++                  cell={row.prior}
++                  unit={unit}
++                  axis={axis}
++                  largest={largest}
++                  current={false}
++                  zone="above"
++                />
++                <Side
++                  cell={row.current}
++                  unit={unit}
++                  axis={axis}
++                  largest={largest}
++                  current
++                  zone="above"
++                />
+               </div>
+               <span aria-hidden="true" className="block h-px w-full bg-border-container" />
+               {axis.low < 0 && (
+                 <div className="flex items-start justify-center gap-1">
+                   <Side
+                     cell={row.prior}
++                    unit={unit}
+                     axis={axis}
+                     largest={largest}
+                     current={false}
+                     zone="below"
+                   />
+-                  <Side cell={row.current} axis={axis} largest={largest} current zone="below" />
++                  <Side
++                    cell={row.current}
++                    unit={unit}
++                    axis={axis}
++                    largest={largest}
++                    current
++                    zone="below"
++                  />
+                 </div>
+               )}
+               <span className="mt-1 text-center font-mono text-caption text-text-secondary wrap-anywhere">
+-                {row.period}
++                {periodLabel(row.period)}
+               </span>
+             </div>
+           ))}
+@@ -266,7 +298,7 @@ export function MaturityPair({ profile, traces }: { profile: MaturityProfile; tr
+       }
+     >
+       {view === "chart" ? (
+-        <Walls rows={profile.rows} />
++        <Walls rows={profile.rows} unit={profile.unit} />
+       ) : (
+         <div className="overflow-x-auto">
+           <table className="w-full border-collapse text-small">
+@@ -294,11 +326,11 @@ export function MaturityPair({ profile, traces }: { profile: MaturityProfile; tr
+                 return (
+                   <tr key={row.period} className="border-t border-border-hairline">
+                     <th scope="row" className="py-2 pr-3 text-left font-normal">
+-                      {row.period}
++                      {periodLabel(row.period)}
+                     </th>
+                     {[row.prior, row.current].map((cell, at) => (
+                       <td key={at} className="py-2 text-right font-mono tabular-nums">
+-                        {cell ?? <span className="text-gap-text">Not stated</span>}
++                        {displayNumber(cell, profile.unit, "table")}
+                       </td>
+                     ))}
+                     <td className="py-2 pl-3">
+diff --git a/web/src/pages/connected/report/changes/MeasureList.tsx b/web/src/pages/connected/report/changes/MeasureList.tsx
+index d3a3b09d..e2eec89c 100644
+--- a/web/src/pages/connected/report/changes/MeasureList.tsx
++++ b/web/src/pages/connected/report/changes/MeasureList.tsx
+@@ -127,11 +127,13 @@ function MeasureRow({
+                 />
+               )}
+               <Figure className="text-small">{delta}</Figure>
+-              {tone && (
++              {tone ? (
+                 <span className={cx("inline-flex", SHAPE_INK[tone])}>
+                   <ToneMark tone={tone} />
+                 </span>
+-              )}
++              ) : sign !== 0 && sign !== null ? (
++                <span>{sign === 1 ? "up" : "down"}</span>
++              ) : null}
+             </span>
+           )}
+           {href && (
+diff --git a/web/src/pages/connected/report/changes/model.test.ts b/web/src/pages/connected/report/changes/model.test.ts
+index 15a93fac..449e74c0 100644
+--- a/web/src/pages/connected/report/changes/model.test.ts
++++ b/web/src/pages/connected/report/changes/model.test.ts
+@@ -76,8 +76,8 @@ describe("classifyMeasures", () => {
+     expect(groups.unmoved.map((item) => item.key)).toEqual(["flat"]);
+     expect(groups.notAssessable.map((item) => item.key)).toEqual(["none", "units"]);
+     expect(groups.moved[1]).toMatchObject({
+-      before: "2x (FY2025)",
+-      after: "4x (FY2026)",
++      before: "2.00x (FY25)", // §1.1–1.2 reader labels; graph coordinates stay exact.
++      after: "4.00x (FY26)",
+       beforeValue: 2,
+       afterValue: 4,
+       href: "#trace/Measure big",
+@@ -112,7 +112,7 @@ describe("classifyMeasures", () => {
+       },
+     };
+     const [item] = classifyMeasures(change, () => undefined).notAssessable;
+-    expect(item?.before).toBe("Not stated");
++    expect(item?.before).toBe("–"); // §1.2 missing reader figure.
+     expect(item?.beforeValue).toBeNull();
+   });
+ 
+diff --git a/web/src/pages/connected/report/changes/model.ts b/web/src/pages/connected/report/changes/model.ts
+index c46e705a..8275f9e5 100644
+--- a/web/src/pages/connected/report/changes/model.ts
++++ b/web/src/pages/connected/report/changes/model.ts
+@@ -13,7 +13,7 @@ import {
+ } from "../../publishedReport";
+ import { namedTable } from "../../reportView";
+ import type { Block, Table } from "../../publishedReport";
+-import { changeSign, tone } from "../../signal";
++import { changeSign, movedColour } from "../../signal";
+ import { amount } from "../../visuals/visualData";
+ 
+ export type MeasureTone = "better" | "worse" | "flat";
+@@ -37,7 +37,7 @@ export type MeasureChange = {
+   index: number;
+   key: string;
+   label: string;
+-  /** The earlier and current figures as the pack states them, period included. */
++  /** The earlier and current figures in reader notation, period included. */
+   before: string;
+   after: string;
+   /** The same figures as numbers for drawing; null where the pack gives none. */
+@@ -177,7 +177,7 @@ export function classifyMeasures(
+   folder = "",
+   pathway?: string | null,
+ ): MeasureMatches {
+-  const rows = comparisonRows(change, "reader");
++  const rows = comparisonRows(change, "reader", "inline");
+   const measures = change.pack?.measures ?? [];
+   const matched = matchRows(measures, issuerTable(entry)?.rows ?? [], pathway);
+   const groups: MeasureMatches = {
+@@ -188,20 +188,20 @@ export function classifyMeasures(
+     matchedLines: new Set(),
+   };
+   measures.forEach((measure, index) => {
+-    const [label = measure.label, before = "", after = "", delta = "—", reason = "", effect = ""] =
++    const [label = measure.label, before = "", after = "", delta = "–", reason = "", effect = ""] =
+       rows[index] ?? [];
+     const issuer = matched[index];
+     if (issuer) groups.matchedLines.add(issuer.line);
+     const sign = measure.difference == null ? null : changeSign(String(measure.difference));
+-    const shown = delta !== "—";
++    const shown = delta !== "–";
+     const toned =
+       shown && sign !== null
+-        ? tone(
++        ? movedColour(
+             measure.key,
+             String(measure.difference),
+             measure.current?.value,
+             measure.prior?.value,
+-          )
++          ).tone
+         : "none";
+     const revision = reason.endsWith("Same-period analysis change");
+     const cause: Cause = !entry
+diff --git a/web/src/pages/connected/report/changes/pieces.test.tsx b/web/src/pages/connected/report/changes/pieces.test.tsx
+index f222fc7d..c4a28614 100644
+--- a/web/src/pages/connected/report/changes/pieces.test.tsx
++++ b/web/src/pages/connected/report/changes/pieces.test.tsx
+@@ -113,21 +113,21 @@ describe("MaturityPair", () => {
+     ];
+     render(<MaturityPair profile={{ unit: "US$m", rows: real }} />);
+     const walls = screen.getByRole("region", { name: "Maturity walls" });
+-    const column = within(walls).getByText("FY2025").parentElement as HTMLElement;
++    const column = within(walls).getByText("FY25").parentElement as HTMLElement; // §1.1 compact periods.
+     expect(column.className).toMatch(/\bmin-w-28\b/);
+     expect(column.className).not.toMatch(/min-w-52/);
+-    expect(within(walls).getByText("22057")).toBeInTheDocument();
+-    expect(within(walls).getByText("12637")).toBeInTheDocument();
++    expect(within(walls).getByText("$22,057m")).toBeInTheDocument(); // §1.2 reader figures.
++    expect(within(walls).getByText("$12,637m")).toBeInTheDocument();
+   });
+ 
+   it("draws the stated periods in the pack's order, inventing none", () => {
+     render(<MaturityPair profile={{ unit: "US$m", rows }} />);
+     const walls = within(screen.getByRole("region", { name: "Maturity walls" }));
+     const labels = walls
+-      .getAllByText(/^(FY2026|2027|2028|FY2029|Thereafter)$/)
++      .getAllByText(/^(FY26|2027|2028|FY29|Thereafter)$/)
+       .map((n) => n.textContent);
+-    expect(labels).toEqual(["FY2026", "FY2029", "Thereafter"]);
+-    expect(walls.getByText("Not stated")).toBeInTheDocument();
++    expect(labels).toEqual(["FY26", "FY29", "Thereafter"]); // §1.1; exact order unchanged.
++    expect(walls.getByText("–")).toBeInTheDocument(); // §1.2 missing.
+   });
+ 
+   it("draws a negative figure below the baseline, not as the same bar as its positive", () => {
+@@ -387,7 +387,8 @@ describe("MaturityPair headroom", () => {
+       <MaturityPair
+         profile={{
+           unit: "US$m",
+-          rows: [{ period: "FY2026", prior: "-5", current: "Not supplied: schedule absent" }],
++          // §1.2 maps declared gaps to one glyph; other unparsed text must still fit.
++          rows: [{ period: "FY2026", prior: "-5", current: "Excluded from the maturity schedule" }],
+         }}
+       />,
+     );
+diff --git a/web/src/pages/connected/report/leads/kit/changes.ts b/web/src/pages/connected/report/leads/kit/changes.ts
+index 060a73d9..9137a2da 100644
+--- a/web/src/pages/connected/report/leads/kit/changes.ts
++++ b/web/src/pages/connected/report/leads/kit/changes.ts
+@@ -1,3 +1,5 @@
++import { periodLabel, writtenPeriodName } from "@/utils/periodLabel";
++import { parsePeriod } from "@/utils/periodOrder";
+ import { difference, readCell, type Reading } from "./numbers";
+ 
+ // The one change a lead may print (ruling i and review L2, 2026-11-25): the exact difference of one
+@@ -81,6 +83,26 @@ export function yearApart(prior: ChangePeriod | string, current: ChangePeriod |
+   return a !== null && b !== null && a.form === b.form && b.year - a.year === 1;
+ }
+ 
++function quarterIndex(label: string) {
++  const parsed = parsePeriod(label);
++  return parsed?.periodClass === "actual" && parsed.span === "quarter" && parsed.end
++    ? parsed.end[0] * 4 + parsed.end[1] / 3
++    : null;
++}
++
++/** A comparison label reads the written periods, never their compact display strings. */
++export function changePeriodLabel(prior: string, current?: string | null) {
++  const a = writtenPeriodName(prior);
++  const b = writtenPeriodName(current ?? "");
++  if (yearApart(a, b)) return "YoY";
++  const previous = quarterIndex(a);
++  const next = quarterIndex(b);
++  const calendar = /^\d{4}-Q[1-4]$/i;
++  if (previous !== null && next === previous + 1 && calendar.test(a) === calendar.test(b))
++    return "QoQ";
++  return `vs ${periodLabel(prior)}`;
++}
++
+ /** One side of a change: its period, the cell as written (or read), and its unit where stated. */
+ export type ChangeSide = {
+   period: ChangePeriod | string;
+diff --git a/web/src/pages/connected/report/leads/kit/numbers.ts b/web/src/pages/connected/report/leads/kit/numbers.ts
+index f5fcd905..3c8d56a0 100644
+--- a/web/src/pages/connected/report/leads/kit/numbers.ts
++++ b/web/src/pages/connected/report/leads/kit/numbers.ts
+@@ -1,4 +1,5 @@
+-import { exactDifference } from "../../../signal";
++import { exactDifference } from "@/utils/decimalText";
++export { displayNumber } from "@/utils/displayNumber";
+ 
+ /**
+  * One cell of a handoff table, read without ever turning a gap into a number. A number's `text` is
+diff --git a/web/src/pages/connected/report/leads/kit/tables.ts b/web/src/pages/connected/report/leads/kit/tables.ts
+index 9d33fcc3..ce436efb 100644
+--- a/web/src/pages/connected/report/leads/kit/tables.ts
++++ b/web/src/pages/connected/report/leads/kit/tables.ts
+@@ -63,8 +63,9 @@ export function rowStarting(
+   return found.length === 1 && found[0] ? found[0] : "several";
+ }
+ 
+-/** A period label as the handoff writes it ("FY2024 / 2024-09-30" → "FY2024"). */
+-const periodLabel = (cell: string) => (cell.split(" / ")[0] ?? "").trim();
++/** The written name for matching. Compact display text must never become a key. */
++const periodName = (cell: string) => (cell.split(" / ")[0] ?? "").trim();
++export { periodLabel } from "@/utils/periodLabel";
+ 
+ /**
+  * A period as the change rule reads its label (`changePeriod`), with the whole `cell` where the
+@@ -75,7 +76,7 @@ export type Period = ChangePeriod & { cell?: string };
+ 
+ /** The period a cell names, or null when it names no year (`Thereafter`, `Current`). See `changePeriod`. */
+ export function periodOf(cell: string): Period | null {
+-  const period = changePeriod(periodLabel(cell));
++  const period = changePeriod(periodName(cell));
+   const written = cell.trim();
+   return period && (written === period.label ? period : { ...period, cell: written });
+ }
+@@ -86,7 +87,7 @@ export function periodOf(cell: string): Period | null {
+  * (an undated `LTM` after the dated ones) or leaves it last.
+  */
+ export function statedPeriod(cell: string): Period {
+-  const label = periodLabel(cell);
++  const label = periodName(cell);
+   return (
+     periodOf(cell) ?? {
+       label,
+diff --git a/web/src/pages/connected/reportView.test.ts b/web/src/pages/connected/reportView.test.ts
+index 6af501a0..fee2af11 100644
+--- a/web/src/pages/connected/reportView.test.ts
++++ b/web/src/pages/connected/reportView.test.ts
+@@ -1332,7 +1332,7 @@ describe("overview tiles in the run's own reporting currency", () => {
+     };
+     render(createElement(MetricGrid, { records, entryIndex: -1, snapshot, folder: "first" }));
+     expect(screen.getByText("£1,250m")).toBeInTheDocument();
+-    expect(screen.getByText("+£150m vs H1 2025")).toBeInTheDocument();
++    expect(screen.getByText("+13.6% vs H1-25")).toBeInTheDocument();
+     expect(screen.getByText("£3,400m")).toBeInTheDocument();
+     expect(screen.queryByText(/\$/)).toBeNull();
+   });
+diff --git a/web/src/pages/connected/signal.notation.cases.json b/web/src/pages/connected/signal.notation.cases.json
+new file mode 100644
+index 00000000..fbc066c5
+--- /dev/null
++++ b/web/src/pages/connected/signal.notation.cases.json
+@@ -0,0 +1,116 @@
++[
++  {
++    "change": "0.26",
++    "unit": "x",
++    "priorPeriod": "FY2023",
++    "currentPeriod": "FY2024",
++    "priorValue": "6.27",
++    "expected": "+0.26x YoY"
++  },
++  {
++    "change": "0.217051",
++    "unit": "%",
++    "priorPeriod": "FY2023",
++    "currentPeriod": "FY2024",
++    "priorValue": "47.805619",
++    "expected": "+22bps YoY"
++  },
++  {
++    "change": "1.0",
++    "unit": "%",
++    "priorPeriod": "FY2023",
++    "currentPeriod": "FY2024",
++    "priorValue": "51.6",
++    "expected": "+100bps YoY"
++  },
++  {
++    "change": "1355",
++    "unit": "US$m",
++    "priorPeriod": "FY2023",
++    "currentPeriod": "FY2024",
++    "priorValue": "6585",
++    "expected": "+20.6% YoY"
++  },
++  {
++    "change": "0.26",
++    "unit": "x",
++    "priorPeriod": "Q4 2024",
++    "currentPeriod": "Q1 2025",
++    "priorValue": "6.27",
++    "expected": "+0.26x QoQ"
++  },
++  {
++    "change": "0.26",
++    "unit": "x",
++    "priorPeriod": "FY2022",
++    "currentPeriod": "FY2024",
++    "priorValue": "6.27",
++    "expected": "+0.26x vs FY22"
++  },
++  {
++    "change": "0.26",
++    "unit": "x",
++    "currentPeriod": "FY2024",
++    "priorValue": "6.27",
++    "expected": null
++  },
++  {
++    "change": "-0.00025",
++    "unit": "fraction",
++    "priorPeriod": "FY2023",
++    "currentPeriod": "FY2024",
++    "expected": "–3bps YoY"
++  },
++  {
++    "change": "-250",
++    "unit": "USD millions",
++    "priorPeriod": "FY2023",
++    "currentPeriod": "FY2024",
++    "priorValue": "2200",
++    "expected": "–11.4% YoY"
++  },
++  {
++    "change": "8",
++    "unit": "USD millions",
++    "priorPeriod": "FY2023",
++    "currentPeriod": "FY2024",
++    "priorValue": "0",
++    "expected": null
++  },
++  {
++    "change": "8",
++    "unit": "USD millions",
++    "priorPeriod": "FY2023",
++    "currentPeriod": "FY2024",
++    "priorValue": "-4",
++    "expected": null
++  },
++  {
++    "change": "+1.25 pp",
++    "unit": "%",
++    "priorPeriod": "FY2023",
++    "currentPeriod": "FY2024",
++    "expected": "+1.25 pp"
++  },
++  {
++    "change": "0.26",
++    "unit": "x",
++    "priorPeriod": "FY2023 / 2023-09-30",
++    "currentPeriod": "FY2024 / 2024-09-30",
++    "expected": "+0.26x YoY"
++  },
++  {
++    "change": "0.26",
++    "unit": "x",
++    "priorPeriod": "2024-Q2",
++    "currentPeriod": "2024-Q3",
++    "expected": "+0.26x QoQ"
++  },
++  {
++    "change": "0.26",
++    "unit": "x",
++    "priorPeriod": "Q2 2024",
++    "currentPeriod": "LTM Q3 2024",
++    "expected": "+0.26x vs Q2-24"
++  }
++]
+diff --git a/web/src/pages/connected/signal.notation.test.ts b/web/src/pages/connected/signal.notation.test.ts
+new file mode 100644
+index 00000000..0a8a7817
+--- /dev/null
++++ b/web/src/pages/connected/signal.notation.test.ts
+@@ -0,0 +1,7 @@
++import { expect, it } from "vitest";
++import { changeText } from "./signal";
++import cases from "./signal.notation.cases.json";
++
++it.each(cases)("draws $change $unit as $expected", ({ change, unit, expected, ...comparison }) => {
++  expect(changeText(change, unit, comparison)).toBe(expected);
++});
+diff --git a/web/src/pages/connected/signal.ts b/web/src/pages/connected/signal.ts
+index e9a88ca6..cf7ffed3 100644
+--- a/web/src/pages/connected/signal.ts
++++ b/web/src/pages/connected/signal.ts
+@@ -1,46 +1,76 @@
++import {
++  decimalMagnitude,
++  decimalText,
++  halfUp,
++  readDecimal,
++  readPlainDecimal,
++  tenTo,
++} from "@/utils/decimalText";
++import {
++  displayMinus,
++  displayNumber,
++  fractionUnit,
++  type NumberContext,
++} from "@/utils/displayNumber";
++import { moneyCode } from "@/utils/moneyNotation";
++import { DIRECTION } from "./coverage/direction";
+ import { withUnit } from "./moneyUnits";
++import { changePeriodLabel } from "./report/leads/kit/changes";
+ 
+-const decimal = /^(-?)(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d+))?$/;
++export { exactDifference } from "@/utils/decimalText";
+ 
+-function parts(text: string) {
+-  const match = decimal.exec(text.trim().replace(/^\u2212/, "-"));
+-  if (!match) return null;
+-  const [, sign = "", whole = "", fraction = ""] = match;
+-  return {
+-    negative: sign === "-",
+-    digits: whole.replace(/,/g, "") + fraction,
+-    scale: fraction.length,
+-  };
++function direction(change: string) {
++  const value = readPlainDecimal(change);
++  return value ? (value.n > 0n ? 1 : value.n < 0n ? -1 : 0) : null;
+ }
+ 
+-/** `current - prior` in exact decimal arithmetic, or `null` when either side is not a number. */
+-export function exactDifference(current: string, prior: string): string | null {
+-  const a = parts(current);
+-  const b = parts(prior);
+-  if (!a || !b) return null;
+-  const scale = Math.max(a.scale, b.scale);
+-  const scaled = ({ negative, digits, scale: own }: NonNullable<typeof a>) => {
+-    const value = BigInt(digits + "0".repeat(scale - own));
+-    return negative ? -value : value;
+-  };
+-  const difference = scaled(a) - scaled(b);
+-  const magnitude = (difference < 0n ? -difference : difference)
+-    .toString()
+-    .padStart(scale + 1, "0");
+-  const whole = magnitude.slice(0, magnitude.length - scale);
+-  const text = scale ? `${whole}.${magnitude.slice(magnitude.length - scale)}` : whole;
+-  return difference < 0n ? `-${text}` : text;
++type ChangeComparison = {
++  priorPeriod?: string | null;
++  currentPeriod?: string | null;
++  priorValue?: string | number | null;
++  context?: NumberContext;
++};
++type Decimal = NonNullable<ReturnType<typeof readDecimal>>;
++
++/** Growth in tenths of a percent, from the exact amount and the stated positive base. */
++function moneyGrowth(change: Decimal, { priorValue, context = "inline" }: ChangeComparison) {
++  const base = priorValue == null ? null : readDecimal(String(priorValue));
++  if (!base || base.n <= 0n) return null;
++  const numerator = decimalMagnitude(change.n) * tenTo(base.places + 3);
++  const tenths = halfUp(numerator, base.n * tenTo(change.places));
++  if (tenths === 0n && numerator !== 0n)
++    return change.n < 0n ? displayMinus("<0.1%", context) : "<0.1%";
++  return displayNumber(decimalText(change.n < 0n ? -tenths : tenths, 1), "%", context);
+ }
+ 
+-function direction(change: string) {
+-  const value = parts(change);
+-  if (!value || !/[1-9]/.test(value.digits)) return value ? 0 : null;
+-  return value.negative ? -1 : 1;
++function readerChange(change: Decimal, unit: string, comparison: ChangeComparison) {
++  if (moneyCode(unit)) return moneyGrowth(change, comparison);
++  const shift = fractionUnit(unit) ? 4 : /^(?:%|percent|percentage)$/i.test(unit) ? 2 : 0;
++  return displayNumber(
++    decimalText(change.n, change.places - shift),
++    shift ? "bps" : unit,
++    comparison.context,
++  );
+ }
+ 
+-/** The change with its unit and a leading `+` when it is above zero. */
+-export function changeText(change: string, unit?: string | null) {
+-  return `${direction(change) === 1 ? "+" : ""}${withUnit(change, unit)}`;
++/** With a comparison use reader notation; without one preserve the legacy exact-value rendering. */
++export function changeText(change: string, unit?: string | null): string;
++export function changeText(
++  change: string,
++  unit: string | null | undefined,
++  comparison: ChangeComparison,
++): string | null;
++export function changeText(change: string, unit?: string | null, comparison?: ChangeComparison) {
++  if (!comparison) return `${direction(change) === 1 ? "+" : ""}${withUnit(change, unit)}`;
++  if (!comparison.priorPeriod?.trim()) return null;
++  const quoted = /^(.+?)\s*pp$/i.exec(change.trim())?.[1];
++  if (quoted !== undefined && readDecimal(quoted)) return change;
++  const value = readDecimal(change);
++  if (!value) return null;
++  const drawn = readerChange(value, unit?.trim() ?? "", comparison);
++  return drawn === null
++    ? null
++    : `${value.n > 0n ? "+" : ""}${drawn} ${changePeriodLabel(comparison.priorPeriod, comparison.currentPeriod)}`;
+ }
+ 
+ const lowerIsBetter = new Set(["leverage", "net_leverage", "netDebt", "gross_debt", "net_debt"]);
+@@ -62,6 +92,56 @@ function endpointSign(value: string | number | null | undefined) {
+   return direction((value ?? "").trim().replace(/x$/iu, "").trim());
+ }
+ 
++const DIRECTION_ALIASES: Readonly<Record<string, keyof typeof DIRECTION>> = {
++  leverage: "cp-1/leverage/total-debt-ebitda",
++  net_leverage: "cp-1/leverage/net-debt-ebitda",
++  coverage: "cp-1/interest-cover/ebitda-cash-interest",
++  interestCover: "cp-1/interest-cover/ebitda-cash-interest",
++  undrawn: "cp-1/liquidity/undrawn-committed-facilities",
++  revenue: "cp-1/revenue-and-ebitda/revenue",
++  adjusted_ebitda: "cp-1/revenue-and-ebitda/adjusted-ebitda",
++  committed_resources: "cp-3c/refinancing-need/committed-resources",
++};
++
++const HEADROOM = new Set(["covenant_headroom", "trigger_headroom"]);
++const MARK = {
++  better: "text-better-mark",
++  worse: "text-worse-mark",
++  flat: "text-text-secondary",
++  none: "text-text-secondary",
++} as const;
++type MovedTone = keyof typeof MARK;
++
++/** Marks movement without judging measures absent from the approved direction table. */
++export function movedColour(
++  metric: string,
++  change: string,
++  current?: string | number | null,
++  prior?: string | number | null,
++) {
++  const field = Object.hasOwn(DIRECTION_ALIASES, metric)
++    ? (DIRECTION_ALIASES[metric] ?? metric)
++    : metric;
++  const better = HEADROOM.has(metric)
++    ? "higher"
++    : Object.hasOwn(DIRECTION, field)
++      ? DIRECTION[field]
++      : undefined;
++  const sign = direction(change);
++  let tone: MovedTone = "none";
++  const positive =
++    better !== "lower" || [current, prior].every((value) => endpointSign(value) === 1);
++  if (better && positive && sign !== null) {
++    if (sign === 0) tone = "flat";
++    else tone = sign > 0 === (better === "higher") ? "better" : "worse";
++  }
++  return {
++    tone,
++    mark: MARK[tone],
++    direction: sign === 1 ? "up" : sign === -1 ? "down" : null,
++  } as const;
++}
++
+ /** Whether a change is better or worse for credit, by the owner's fixed table. */
+ export function tone(
+   key: string,
+diff --git a/web/src/pages/library/parts/MetricTile.yearChange.test.tsx b/web/src/pages/library/parts/MetricTile.yearChange.test.tsx
+index 52c78904..9c97ca0c 100644
+--- a/web/src/pages/library/parts/MetricTile.yearChange.test.tsx
++++ b/web/src/pages/library/parts/MetricTile.yearChange.test.tsx
+@@ -29,7 +29,13 @@ it("draws the year comparator, with the tone as a visible word and a shape on a
+             value: { kind: "value", at: null, text: "9m" },
+             note: "n",
+             trace: null,
+-            yearChange: { key: "principal", change: "5", unit: "USD millions", prior: "FY2023" },
++            yearChange: {
++              key: "principal",
++              change: "5",
++              unit: "USD millions",
++              prior: "FY2023",
++              priorValue: "4",
++            },
+           }}
+         />
+         <MetricTile
+@@ -43,13 +49,14 @@ it("draws the year comparator, with the tone as a visible word and a shape on a
+       </ul>
+     </RunContext.Provider>,
+   );
+-  const change = screen.getByText(/\+0\.2x vs FY2023/);
++  const change = screen.getByText("+0.20x vs FY23"); // §1.1–1.2 display; current period is unstated.
+   expect(change.textContent.split("worse").length).toBe(2);
+   expect(change.querySelector(".sr-only")).toBeNull();
+   expect(change.querySelector('[data-shape="diamond"]')).not.toBeNull();
+-  expect(change.className).toContain("text-worse-mark");
+-  const plain = screen.getByText(/\+\$5m vs FY2023/);
++  expect(change.querySelector("svg:not([data-shape])")).toHaveClass("text-worse-mark");
++  const plain = screen.getByText("+125.0% vs FY23"); // §1.2 money growth, not the amount.
+   expect(plain.textContent).not.toMatch(/better|worse|unchanged/);
+   expect(plain.querySelector("[data-shape]")).toBeNull();
++  expect(plain).toHaveTextContent("up"); // §1.5 neutral movement is labelled.
+   expect(screen.getAllByText(/ vs /)).toHaveLength(2);
+ });
+diff --git a/web/src/utils/basisTag.ts b/web/src/utils/basisTag.ts
+new file mode 100644
+index 00000000..8b17ed35
+--- /dev/null
++++ b/web/src/utils/basisTag.ts
+@@ -0,0 +1,21 @@
++const PHRASES = {
++  Reported:
++    /\b(?:as[ -]reported|reported basis|reported (?:ebitda|cash interest|debt|leverage|revenue)|statutory basis)\b/i,
++  Adjusted: /\b(?:as[ -]adjusted|adjusted basis|adjusted (?:ebitda|debt|leverage|revenue))\b/i,
++  Covenant:
++    /\b(?:covenant(?:[ -]defined| basis| calculation| ratio)|as defined in the credit agreement)\b/i,
++  PF: /\b(?:pro[ -]forma|pf(?: basis)?)\b/i,
++  RR: /\b(?:run[ -]rate|rr(?: basis)?)\b/i,
++} as const;
++
++/** A single stated basis. Don't guess a primary basis from a mixed-basis caption. */
++export function basisTag(writtenBasis: string | null | undefined) {
++  if (!writtenBasis) return null;
++  // The first clause states the basis; subsequent clauses give calculation and source notes.
++  const clause = writtenBasis.split(";", 1)[0]?.trim() ?? "";
++  if (/\b(?:not|neither|without)\b/i.test(clause)) return null;
++  const matched = (Object.keys(PHRASES) as (keyof typeof PHRASES)[]).filter(
++    (tag) => tag.toLowerCase() === clause.toLowerCase() || PHRASES[tag].test(clause),
++  );
++  return matched.length === 1 ? (matched[0] ?? null) : null;
++}
+diff --git a/web/src/utils/creditColour.cases.json b/web/src/utils/creditColour.cases.json
+new file mode 100644
+index 00000000..82a46a9d
+--- /dev/null
++++ b/web/src/utils/creditColour.cases.json
+@@ -0,0 +1,20 @@
++[
++  ["netLeverage", "6.53", "warm"],
++  ["grossLeverage", "7.00", "hot"],
++  ["netLeverage", "5.49", "none"],
++  ["interestCover", "2.00", "warm"],
++  ["interestCover", "1.99", "hot"],
++  ["interestCover", "2.50", "none"],
++  ["interestCover", null, "none"],
++  ["grossLeverage", "5.5", "warm"],
++  ["grossLeverage", "6.999", "warm"],
++  ["fcfDebt", "0", "warm"],
++  ["fcfDebt", "-0.0001", "hot"],
++  ["fcfDebt", "5", "none"],
++  ["liquidityCoverage", "1.0", "warm"],
++  ["liquidityCoverage", "0.99", "hot"],
++  ["liquidityCoverage", "1.5", "none"],
++  ["covenantHeadroom", "5", "warm"],
++  ["covenantHeadroom", "4.99", "hot"],
++  ["covenantHeadroom", "15", "none"]
++]
+diff --git a/web/src/utils/creditColour.test.ts b/web/src/utils/creditColour.test.ts
+new file mode 100644
+index 00000000..f0bb1f07
+--- /dev/null
++++ b/web/src/utils/creditColour.test.ts
+@@ -0,0 +1,46 @@
++import { expect, it } from "vitest";
++import { basisTag } from "./basisTag";
++import { creditTemperature, signColour } from "./creditColour";
++import cases from "./creditColour.cases.json";
++
++it.each(cases as [Parameters<typeof creditTemperature>[0], string | null, string][])(
++  "colours %s %s as %s",
++  (metric, value, expected) => {
++    expect(creditTemperature(metric, value)).toBe(expected);
++  },
++);
++
++it("uses admin bands where supplied and defaults for the other metrics", () => {
++  const bands = { netLeverage: { risk: "higher", warm: "6", hot: "6.5" } } as const;
++  expect(creditTemperature("netLeverage", "6.53", bands)).toBe("hot");
++  expect(creditTemperature("grossLeverage", "6.53", bands)).toBe("warm");
++  expect(
++    creditTemperature("netLeverage", "6.53", { netLeverage: { ...bands.netLeverage, hot: "5" } }),
++  ).toBe("none");
++});
++
++it.each([
++  ["0.000000000001", "text-action"],
++  ["(0.01)", "text-worse-mark"],
++  ["-0.0", "text-text-secondary"],
++  [null, "text-text-secondary"],
++])("uses model sign colour for %s", (value, expected) => {
++  expect(signColour(value)).toBe(expected);
++});
++
++it.each([
++  ["LTM reported EBITDA over LTM cash interest for debt 776; calculation C34", "Reported"],
++  ["Net debt / adjusted EBITDA", "Adjusted"],
++  ["Covenant-defined EBITDA", "Covenant"],
++  ["Pro forma for the acquisition", "PF"],
++  ["Run-rate basis", "RR"],
++  ["Legal & covenants (CP-4); calculation A10", null],
++  ["Reported EBITDA and adjusted EBITDA", null],
++  ["Reported", "Reported"],
++  ["Adjusted basis not available", null],
++  ["Not a pro forma basis", null],
++  ["Basis not established", null],
++  [null, null],
++])("reads the written basis %s", (written, expected) => {
++  expect(basisTag(written)).toBe(expected);
++});
+diff --git a/web/src/utils/creditColour.ts b/web/src/utils/creditColour.ts
+new file mode 100644
+index 00000000..da465cb6
+--- /dev/null
++++ b/web/src/utils/creditColour.ts
+@@ -0,0 +1,40 @@
++import { compareDecimal, readDecimal } from "./decimalText";
++
++export function signColour(value: string | null | undefined) {
++  const sign = readDecimal(value ?? "")?.n ?? 0n;
++  return sign > 0n ? "text-action" : sign < 0n ? "text-worse-mark" : "text-text-secondary";
++}
++
++type TemperatureBand = Readonly<{ risk: "higher" | "lower"; warm: string; hot: string }>;
++
++const DEFAULT_BANDS = {
++  grossLeverage: { risk: "higher", warm: "5.5", hot: "7.0" },
++  netLeverage: { risk: "higher", warm: "5.5", hot: "7.0" },
++  interestCover: { risk: "lower", warm: "2.5", hot: "2.0" },
++  fcfDebt: { risk: "lower", warm: "5", hot: "0" },
++  liquidityCoverage: { risk: "lower", warm: "1.5", hot: "1.0" },
++  covenantHeadroom: { risk: "lower", warm: "15", hot: "5" },
++} as const;
++
++export type CreditBands = Readonly<Partial<Record<keyof typeof DEFAULT_BANDS, TemperatureBand>>>;
++
++/** Match against unrounded multiples or percentage points, never against the drawn figure. */
++export function creditTemperature(
++  metric: keyof typeof DEFAULT_BANDS,
++  value: string | null | undefined,
++  bands: CreditBands = DEFAULT_BANDS,
++): "none" | "warm" | "hot" {
++  if (value == null) return "none";
++  const { risk, warm, hot } = bands[metric] ?? DEFAULT_BANDS[metric];
++  const valueDec = readDecimal(value);
++  const warmDec = readDecimal(warm);
++  const hotDec = readDecimal(hot);
++  if (!valueDec || !warmDec || !hotDec) return "none";
++  if (compareDecimal(warmDec, hotDec) !== (risk === "higher" ? -1 : 1)) return "none";
++  const crossed = (threshold: typeof warmDec) =>
++    risk === "higher"
++      ? compareDecimal(valueDec, threshold) >= 0
++      : compareDecimal(valueDec, threshold) < 0;
++  if (crossed(hotDec)) return "hot";
++  return crossed(warmDec) ? "warm" : "none";
++}
+diff --git a/web/src/utils/decimalText.ts b/web/src/utils/decimalText.ts
+new file mode 100644
+index 00000000..ced42293
+--- /dev/null
++++ b/web/src/utils/decimalText.ts
+@@ -0,0 +1,59 @@
++const DECIMAL = /^([+\-−–]?)(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d+))?$/;
++
++/** An exact decimal, in units of 10^-places. Trailing places are retained. */
++export function readDecimal(text: string) {
++  const trimmed = text.trim();
++  const accounting = /^\(([^()+\-−–]+)\)$/.exec(trimmed)?.[1];
++  const match = DECIMAL.exec(accounting ?? trimmed);
++  if (!match) return null;
++  const [, sign, whole = "", fraction = ""] = match;
++  const magnitude = BigInt(whole.replaceAll(",", "") + fraction);
++  return {
++    n: accounting !== undefined || (sign && sign !== "+") ? -magnitude : magnitude,
++    places: fraction.length,
++  };
++}
++
++export const decimalMagnitude = (n: bigint) => (n < 0n ? -n : n);
++export const tenTo = (places: number) => 10n ** BigInt(places);
++
++type Decimal = NonNullable<ReturnType<typeof readDecimal>>;
++const atScale = ({ n, places }: Decimal, scale: number) => n * tenTo(scale - places);
++
++export function compareDecimal(a: Decimal, b: Decimal): -1 | 0 | 1 {
++  const places = Math.max(a.places, b.places);
++  const [left, right] = [atScale(a, places), atScale(b, places)];
++  return left < right ? -1 : left > right ? 1 : 0;
++}
++
++/** Positive rational rounded half-up; the caller applies the original sign. */
++export function halfUp(numerator: bigint, denominator: bigint) {
++  return (2n * numerator + denominator) / (2n * denominator);
++}
++
++/** Render a scaled integer without using floating point, including any trailing zeroes. */
++export function decimalText(n: bigint, places: number, grouped = false) {
++  const magnitude = decimalMagnitude(n);
++  const digits = (places < 0 ? magnitude * tenTo(-places) : magnitude)
++    .toString()
++    .padStart(places + 1, "0");
++  const split = digits.length - Math.max(0, places);
++  const whole = digits.slice(0, split);
++  const integer = grouped ? whole.replace(/\B(?=(\d{3})+$)/g, ",") : whole;
++  return `${n < 0n ? "-" : ""}${integer}${places > 0 ? `.${digits.slice(split)}` : ""}`;
++}
++
++/** Legacy arithmetic accepts only a plain number and either form of the minus sign. */
++export function readPlainDecimal(written: string) {
++  const text = written.trim();
++  return /^[-−]?\d/.test(text) ? readDecimal(text) : null;
++}
++
++/** `current - prior` in exact arithmetic, or null when either side is not a plain number. */
++export function exactDifference(current: string, prior: string) {
++  const a = readPlainDecimal(current);
++  const b = readPlainDecimal(prior);
++  if (!a || !b) return null;
++  const places = Math.max(a.places, b.places);
++  return decimalText(atScale(a, places) - atScale(b, places), places);
++}
+diff --git a/web/src/utils/displayNumber.cases.json b/web/src/utils/displayNumber.cases.json
+new file mode 100644
+index 00000000..a85e9b12
+--- /dev/null
++++ b/web/src/utils/displayNumber.cases.json
+@@ -0,0 +1,30 @@
++[
++  ["6.5345", "x", "inline", "6.53x"],
++  ["6.525", "x", "inline", "6.53x"],
++  ["47.805619", "%", "inline", "47.8%"],
++  ["0.0755627009646302250803858520900321543", "fraction", "inline", "7.6%"],
++  ["0.0004", "fraction", "inline", "<0.1%"],
++  ["0", "%", "inline", "0.0%"],
++  ["463.996", "US$m", "inline", "$464m"],
++  ["15857.572", "US$m", "inline", "$15,858m"],
++  ["-421", "US$m", "table", "($421m)"],
++  ["-421", "US$m", "grid", "($421m)"],
++  ["-421", "US$m", "inline", "–$421m"],
++  ["-0.00347606", "fraction", "table", "(0.3%)"],
++  ["-0.00347606", "fraction", "inline", "–0.3%"],
++  [null, "US$m", "inline", "–"],
++  ["Not stated", "%", "table", "–"],
++  ["-0.0004", "fraction", "grid", "(<0.1%)"],
++  ["(0.49)", "US$m", "table", "(<$1m)"],
++  ["0.004", "x", "inline", "<0.01x"],
++  ["-0.000", "%", "table", "0.0%"],
++  ["999.999", "x", "inline", "1,000.00x"],
++  ["123456789012345678901.5", "CHFm", "inline", "CHF 123,456,789,012,345,678,902m"],
++  ["", "x", "inline", "–"],
++  ["n.m.", "x", "inline", "n.m."],
++  ["—", "%", "inline", "–"],
++  ["Not calculable: missing interest", "x", "inline", "–"],
++  ["12,34", "US$m", "inline", "12,34"],
++  ["12.30", "USD thousands", "inline", "12.30 USD thousands"],
++  ["+1.25 pp", null, "inline", "+1.25 pp"]
++]
+diff --git a/web/src/utils/displayNumber.test.ts b/web/src/utils/displayNumber.test.ts
+new file mode 100644
+index 00000000..8f50a91a
+--- /dev/null
++++ b/web/src/utils/displayNumber.test.ts
+@@ -0,0 +1,31 @@
++import fc from "fast-check";
++import { expect, it } from "vitest";
++import cases from "./displayNumber.cases.json";
++import { displayNumber, type NumberContext } from "./displayNumber";
++
++it.each(cases as [string | null, string | null, NumberContext, string][])(
++  "draws %s %s in %s",
++  (value, unit, context, expected) => {
++    expect(displayNumber(value, unit, context)).toBe(expected);
++  },
++);
++
++it("rounds random digit strings by the first discarded digit, without losing large integers", () => {
++  const digits = fc
++    .array(fc.integer({ min: 0, max: 9 }), { minLength: 1, maxLength: 28 })
++    .map((xs) => xs.join(""));
++  fc.assert(
++    fc.property(digits, digits, fc.boolean(), (whole, fraction, negative) => {
++      const written = `${negative ? "-" : ""}${whole}.${fraction}`;
++      const kept = BigInt(whole + fraction.padEnd(2, "0").slice(0, 2));
++      const rounded = kept + (Number(fraction[2] ?? "0") >= 5 ? 1n : 0n);
++      const nonzero = /[1-9]/.test(whole + fraction);
++      const integer = (rounded / 100n).toLocaleString("en-US");
++      const cents = String(rounded % 100n).padStart(2, "0");
++      const amount = rounded === 0n && nonzero ? "<0.01x" : `${integer}.${cents}x`;
++      expect(displayNumber(written, "x", "table")).toBe(
++        negative && nonzero ? `(${amount})` : amount,
++      );
++    }),
++  );
++});
+diff --git a/web/src/utils/displayNumber.ts b/web/src/utils/displayNumber.ts
+new file mode 100644
+index 00000000..291c96c4
+--- /dev/null
++++ b/web/src/utils/displayNumber.ts
+@@ -0,0 +1,55 @@
++import { decimalMagnitude, decimalText, halfUp, readDecimal, tenTo } from "./decimalText";
++import { moneyCode, symbolFigure } from "./moneyNotation";
++
++export type NumberContext = "inline" | "table" | "grid";
++
++const MISSING =
++  /^(?:[-–—]|not (?:stated|reported|supplied|available|calculated|calculable|applicable)(?::.*)?)?$/i;
++
++const percentage = (unit: string) => /^(?:%|percent|percentage)$/i.test(unit);
++const multiple = (unit: string) => /^x$/i.test(unit);
++export const fractionUnit = (unit: string) => /^fraction$/i.test(unit);
++
++function precision(unit: string, monetary: boolean) {
++  if (monetary || /^bps?$/i.test(unit)) return 0;
++  if (multiple(unit)) return 2;
++  if (percentage(unit) || fractionUnit(unit)) return 1;
++  return null;
++}
++
++function withSuffix(figure: string, unit: string, code: string | undefined) {
++  if (code) return symbolFigure("", code, figure);
++  if (fractionUnit(unit) || percentage(unit)) return `${figure}%`;
++  if (multiple(unit)) return `${figure}x`;
++  if (/^bps?$/i.test(unit)) return `${figure}bps`;
++  return unit ? `${figure} ${unit}` : figure;
++}
++
++/** A formatted magnitude with its negative mark, in the convention of its display surface. */
++export function displayMinus(magnitude: string, context: NumberContext) {
++  return context === "inline" ? `–${magnitude}` : `(${magnitude})`;
++}
++
++/** Display notation only. Input must be the written text; do not use the result as a key. */
++export function displayNumber(
++  written: string | null | undefined,
++  unit?: string | null,
++  context: NumberContext = "inline",
++): string {
++  const text = written?.trim() ?? "";
++  if (MISSING.test(text)) return "–";
++  const value = readDecimal(text);
++  if (!value) return written ?? text;
++  const label = unit?.trim() ?? "";
++  const code = moneyCode(label);
++  const places = value.places - (fractionUnit(label) ? 2 : 0);
++  const kept = precision(label, code !== undefined) ?? places;
++  const magnitude = decimalMagnitude(value.n);
++  const cut = places - kept;
++  const rounded = cut > 0 ? halfUp(magnitude, tenTo(cut)) : magnitude * tenTo(-cut);
++  const tiny = rounded === 0n && magnitude !== 0n;
++  const figure = withSuffix(decimalText(tiny ? 1n : rounded, kept, true), label, code);
++  const display = tiny ? `<${figure}` : figure;
++  if (value.n < 0n) return displayMinus(display, context);
++  return value.n > 0n && text.startsWith("+") ? `+${display}` : display;
++}
+diff --git a/web/src/utils/moneyNotation.ts b/web/src/utils/moneyNotation.ts
+new file mode 100644
+index 00000000..9c35e1bf
+--- /dev/null
++++ b/web/src/utils/moneyNotation.ts
+@@ -0,0 +1,17 @@
++const MONEY_UNIT = /^(USD|US\$|[A-Z]{3})(?: millions?|m)$/;
++
++export const moneyCode = (unit?: string | null) => (unit ? MONEY_UNIT.exec(unit)?.[1] : undefined);
++
++export const currencySymbol = (code: string) =>
++  new Intl.NumberFormat("en-US", {
++    style: "currency",
++    currency: code === "US$" ? "USD" : code,
++  })
++    .formatToParts(0)
++    .find((part) => part.type === "currency")?.value ?? code;
++
++/** A currency symbol before the figure, with a space when the symbol is a letter ("CHF 5m"). */
++export function symbolFigure(sign: string, code: string, figure: string) {
++  const symbol = currencySymbol(code);
++  return `${sign}${symbol}${/\p{L}$/u.test(symbol) ? " " : ""}${figure}m`;
++}
+diff --git a/web/src/utils/periodLabel.ts b/web/src/utils/periodLabel.ts
+index 436eba7f..a1571e9d 100644
+--- a/web/src/utils/periodLabel.ts
++++ b/web/src/utils/periodLabel.ts
+@@ -40,7 +40,7 @@ function fiscalEnd(written?: string | null) {
+ }
+ 
+ /** Split only a written, valid date suffix; periods and keys continue to use the original cell. */
+-function writtenPeriodName(written: string) {
++export function writtenPeriodName(written: string) {
+   const [name, end, extra] = written.trim().split(/\s+\/\s+/);
+   return !extra && name && dateOf(end) ? name : written.trim();
+ }

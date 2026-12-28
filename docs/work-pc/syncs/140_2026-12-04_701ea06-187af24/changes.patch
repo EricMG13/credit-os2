@@ -1,0 +1,936 @@
+diff --git a/web/src/pages/connected/Coverage.page.test.tsx b/web/src/pages/connected/Coverage.page.test.tsx
+index 3ab11313a..6b7dcb4bf 100644
+--- a/web/src/pages/connected/Coverage.page.test.tsx
++++ b/web/src/pages/connected/Coverage.page.test.tsx
+@@ -513,10 +513,10 @@ it("sums cash and undrawn facilities as computed liquidity; a missing figure or
+   // G-24: Liquidity leaves the defaults and stays in the chooser; the test adds it and finds it by heading.
+   await rowOf("Issuer A");
+   fireEvent.click(screen.getByText("Columns"));
+-  fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity" }));
++  fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity (cash + undrawn)" }));
+   const at = screen
+     .getAllByRole("columnheader")
+-    .indexOf(screen.getByRole("columnheader", { name: "Liquidity" }));
++    .indexOf(screen.getByRole("columnheader", { name: "Liquidity (cash + undrawn)" }));
+   const liquidity = async (name: string) => cellsOf(await rowOf(name))[at];
+   expect((await liquidity("Issuer A"))?.textContent).toContain("$750m");
+   expect((await liquidity("Issuer A"))?.textContent).toContain("computed");
+diff --git a/web/src/pages/connected/Coverage.panel.test.tsx b/web/src/pages/connected/Coverage.panel.test.tsx
+index 5968cd1da..1dfc33e30 100644
+--- a/web/src/pages/connected/Coverage.panel.test.tsx
++++ b/web/src/pages/connected/Coverage.panel.test.tsx
+@@ -386,10 +386,10 @@ describe("R16-8: a figure in another unit is not compared with the group", () =>
+   const liqAt = async () => {
+     await rowOf("Issuer A");
+     fireEvent.click(screen.getByText("Columns"));
+-    fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity" }));
++    fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity (cash + undrawn)" }));
+     return screen
+       .getAllByRole("columnheader")
+-      .indexOf(screen.getByRole("columnheader", { name: "Liquidity" }));
++      .indexOf(screen.getByRole("columnheader", { name: "Liquidity (cash + undrawn)" }));
+   };
+ 
+   it("marks a member against the median and none for the other unit", async () => {
+diff --git a/web/src/pages/connected/MarketFileSettings.audit.test.tsx b/web/src/pages/connected/MarketFileSettings.audit.test.tsx
+new file mode 100644
+index 000000000..3c44bbab3
+--- /dev/null
++++ b/web/src/pages/connected/MarketFileSettings.audit.test.tsx
+@@ -0,0 +1,57 @@
++/** E-CV-10: the Market file section shows at most one result message at a time. */
++import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { MarketFileSettings } from "./MarketFileSettings";
++import { KESTREL, status, stubFetch } from "./MarketFileSettings.support";
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++const messages = () =>
++  [...screen.getAllByRole("status"), ...screen.queryAllByRole("alert")]
++    .map((node) => node.textContent)
++    .filter((text) => text.trim() !== "");
++
++describe("one result message at a time", () => {
++  it("removes the previous sub-form's message when another save starts", async () => {
++    vi.spyOn(window, "confirm").mockReturnValue(true);
++    const current = status({ bindings: [KESTREL], aliases: [] });
++    stubFetch(() => ({ body: current }));
++    render(<MarketFileSettings />);
++    fireEvent.click(await screen.findByRole("button", { name: "Save settings" }));
++    await screen.findByText("Market file settings saved.");
++    fireEvent.click(screen.getByRole("button", { name: /clear binding for kestrel/i }));
++    await screen.findByText("Binding cleared.");
++    await waitFor(() => {
++      expect(messages()).toEqual(["Binding cleared."]);
++    });
++  });
++
++  it("overlapping save and clear leave at most one message", async () => {
++    vi.spyOn(window, "confirm").mockReturnValue(true);
++    const current = status({ bindings: [KESTREL], aliases: [] });
++    let releaseSave: () => void = () => {};
++    stubFetch((call, index) => {
++      if (index === 0) return { body: current };
++      if (call.method === "POST" && (call.body as { action?: string }).action === undefined)
++        return new Promise((resolve) => {
++          releaseSave = () => {
++            resolve({ body: current });
++          };
++        });
++      return { body: current };
++    });
++    render(<MarketFileSettings />);
++    fireEvent.click(await screen.findByRole("button", { name: "Save settings" }));
++    fireEvent.click(screen.getByRole("button", { name: /clear binding for kestrel/i }));
++    await screen.findByText("Binding cleared.");
++    releaseSave();
++    await screen.findByText("Market file settings saved.");
++    await waitFor(() => {
++      expect(messages().length).toBeLessThanOrEqual(1);
++    });
++  });
++});
+diff --git a/web/src/pages/connected/MarketFileSettings.tsx b/web/src/pages/connected/MarketFileSettings.tsx
+index d04ceaa2d..59cfc58ec 100644
+--- a/web/src/pages/connected/MarketFileSettings.tsx
++++ b/web/src/pages/connected/MarketFileSettings.tsx
+@@ -158,6 +158,10 @@ type Sync = {
+   isCurrent: (ticket: number) => boolean;
+   /** Marks an admin action pending; returns the call that marks it finished, told whether its reply was applied. */
+   hold: () => (applied: boolean) => void;
++  /** Called when an action starts and again when it finishes: every sub-form removes its previous result message. */
++  announce: () => void;
++  /** Registers a sub-form's message clearer; returns the call that removes it. */
++  listen: (clear: () => void) => () => void;
+ };
+ 
+ /** One admin action: the pending key, the words after it and the server's text when refused. */
+@@ -165,19 +169,28 @@ function useAdminAction(sync: Sync) {
+   const [pending, setPending] = useState<string | null>(null);
+   const [message, setMessage] = useState("");
+   const [error, setError] = useState("");
++  useEffect(
++    () =>
++      sync.listen(() => {
++        setError("");
++        setMessage("");
++      }),
++    [sync],
++  );
+   const run = async (key: string, init: RequestInit | undefined, done: string) => {
+     setPending(key);
+-    setError("");
+-    setMessage("");
++    sync.announce();
+     const ticket = sync.begin();
+     const release = sync.hold();
+     let applied = false;
+     try {
+       const updated = await request<Status>(API, init);
+       applied = sync.apply(ticket, updated, true);
++      sync.announce();
+       setMessage(done);
+       return updated;
+     } catch (failure) {
++      sync.announce();
+       setError(errorText(failure));
+       return null;
+     } finally {
+@@ -940,8 +953,20 @@ function MarketForm({ initial }: { initial: Status }) {
+   // last applied action finished, so its reply may predate the action's write. A refused action
+   // wrote nothing, so it leaves the fence where it was.
+   const tickets = useRef({ issued: 0, applied: 0, held: 0, fence: 0 });
++  const listeners = useRef(new Set<() => void>());
+   const sync = useMemo<Sync>(
+     () => ({
++      announce: () => {
++        listeners.current.forEach((clear) => {
++          clear();
++        });
++      },
++      listen: (clear) => {
++        listeners.current.add(clear);
++        return () => {
++          listeners.current.delete(clear);
++        };
++      },
+       begin: () => (tickets.current.issued += 1),
+       isCurrent: (ticket) => ticket >= tickets.current.applied,
+       hold: () => {
+diff --git a/web/src/pages/connected/coverage/FilterChips.answerKey.test.tsx b/web/src/pages/connected/coverage/FilterChips.answerKey.test.tsx
+index 841dbaabe..3d216a37e 100644
+--- a/web/src/pages/connected/coverage/FilterChips.answerKey.test.tsx
++++ b/web/src/pages/connected/coverage/FilterChips.answerKey.test.tsx
+@@ -85,7 +85,7 @@ async function close(dialog: HTMLElement, chip: HTMLElement) {
+ }
+ 
+ describe("K3-1: one chip per kind, in order", () => {
+-  it("draws the thirteen chips in a Filters group, no navigation, no rail, no removal", () => {
++  it("draws the twelve chips in a Filters group, no navigation, no rail, no removal", () => {
+     const { container } = draw(one(), OPTIONS);
+     const group = screen.getByRole("group", { name: "Filters" });
+     const names = [
+@@ -93,7 +93,6 @@ describe("K3-1: one chip per kind, in order", () => {
+       "Sector",
+       "Tenor bucket",
+       "3Y DM",
+-      "3Y spread",
+       "3Y yield",
+       "Net leverage",
+       "Interest cover",
+@@ -122,7 +121,6 @@ describe("K3-1: one chip per kind, in order", () => {
+       "Sector",
+       "Tenor bucket",
+       "3Y DM",
+-      "3Y spread",
+       "3Y yield",
+       "Net leverage",
+       "Interest cover",
+@@ -143,13 +141,12 @@ describe("K3-1: one chip per kind, in order", () => {
+ });
+ 
+ describe("K3-2 and M5: Sector and Pathway are drawn when they have options or filter", () => {
+-  it("(pin: passes today) no sector to offer (desk not known) and no pathway option: the other eleven, in order", () => {
++  it("(pin: passes today) no sector to offer (desk not known) and no pathway option: the other ten, in order", () => {
+     draw(unknown(), NO_OPTIONS);
+     expect(chips().map((chip) => chip.textContent)).toEqual([
+       "Rating",
+       "Tenor bucket",
+       "3Y DM",
+-      "3Y spread",
+       "3Y yield",
+       "Net leverage",
+       "Interest cover",
+@@ -164,7 +161,7 @@ describe("K3-2 and M5: Sector and Pathway are drawn when they have options or fi
+     const { seen } = draw(unknown(), NO_OPTIONS, { ...NO_FILTERS, sectors: ["Aerospace"] });
+     const sector = screen.getByRole("button", { name: "Sector: Aerospace" });
+     expect(sector).toHaveAttribute("aria-haspopup", "dialog");
+-    expect(chips()).toHaveLength(12);
++    expect(chips()).toHaveLength(11);
+     expect(chips()[1]).toBe(sector);
+     expect(removals().map((button) => button.getAttribute("aria-label"))).toEqual([
+       "Remove filter Sector",
+@@ -303,7 +300,7 @@ describe("K3-8: no never-drawn word, with every editor opened in turn", () => {
+     expect(container.textContent).not.toMatch(NEVER);
+     expect(container.textContent).not.toMatch(TEMPERATURE_WORD);
+     const names = chips().map((chip) => chip.getAttribute("aria-label") ?? chip.textContent);
+-    expect(names).toHaveLength(13);
++    expect(names).toHaveLength(12);
+     for (const name of names) {
+       const { chip, dialog } = await open(name);
+       expect(dialog.textContent).not.toMatch(NEVER);
+@@ -482,17 +479,24 @@ describe("K3-S: the '3Y spread' range", () => {
+       ),
+     );
+ 
+-  it("(1) the chip is in the row and its editor's two bound inputs are disabled", async () => {
++  const SAVED: Filters = { ...NO_FILTERS, ranges: { spread: { min: "100", max: "200" } } };
++
++  it("(0) E-CV-01: with no saved range the RV book supplies no spread, so no chip is drawn", () => {
+     draw(one(), OPTIONS);
+-    const { dialog } = await open("3Y spread");
++    expect(screen.queryByRole("button", { name: /^3Y spread/ })).toBeNull();
++  });
++
++  it("(1) a saved range's chip is in the row and its editor's two bound inputs are disabled", async () => {
++    draw(one(), OPTIONS, SAVED);
++    const { dialog } = await open(/^3Y spread/);
+     const box = within(dialog);
+     expect(box.getByLabelText(/^3Y spread.* minimum$/)).toBeDisabled();
+     expect(box.getByLabelText(/^3Y spread.* maximum$/)).toBeDisabled();
+   });
+ 
+   it("(2) the editor holds exactly the fixed text, once", async () => {
+-    draw(one(), OPTIONS);
+-    const { dialog } = await open("3Y spread");
++    draw(one(), OPTIONS, SAVED);
++    const { dialog } = await open(/^3Y spread/);
+     expect(within(dialog).getAllByText(TEXT)).toHaveLength(1);
+   });
+ 
+@@ -506,17 +510,12 @@ describe("K3-S: the '3Y spread' range", () => {
+       expect(carries(chip.parentElement as Element)).toBe(true);
+     });
+ 
+-    it("with no saved range the fixed text is only in the editor, in no chip wrapper", async () => {
++    it("with no saved range the fixed text is in no chip wrapper (E-CV-01: no chip at all)", () => {
+       draw(one(), OPTIONS);
+       const group = screen.getByRole("group", { name: "Filters" });
+       for (const wrapper of Array.from(group.children)) {
+         expect(carries(wrapper)).toBe(false);
+       }
+-      const { dialog } = await open("3Y spread");
+-      expect(within(dialog).getAllByText(TEXT)).toHaveLength(1);
+-      for (const wrapper of Array.from(group.children)) {
+-        expect(carries(wrapper)).toBe(false);
+-      }
+     });
+ 
+     it("(pin: passes today) its reset removes the range and calls onChange without it", () => {
+diff --git a/web/src/pages/connected/coverage/FilterChips.tsx b/web/src/pages/connected/coverage/FilterChips.tsx
+index 1cbc50d13..93c4f167e 100644
+--- a/web/src/pages/connected/coverage/FilterChips.tsx
++++ b/web/src/pages/connected/coverage/FilterChips.tsx
+@@ -12,6 +12,7 @@ import {
+   rangeUnit,
+   sectorLevels,
+   REPORT_STATES,
++  rvBookHasSpread,
+   savedRangeUnit,
+   TENOR_3Y,
+   type Filters,
+@@ -141,6 +142,8 @@ function rangeSummary(range: Filters["ranges"][string] | undefined, unit: string
+   const min = range?.min.trim() ?? "";
+   const max = range?.max.trim() ?? "";
+   if (!min && !max) return "";
++  // A bound that is not a number is never written into the chip as a bound (E-CV-09).
++  if (boundProblem(min) !== null || boundProblem(max) !== null) return "not a number";
+   const bounds = min && max ? `${min} to ${max}` : min ? `from ${min}` : `up to ${max}`;
+   if (!unit) return bounds;
+   // A symbol unit sits against its figure ("5x", "5%"); a word unit is set apart ("5 bps").
+@@ -236,7 +239,7 @@ function rangeKinds({ data, rows, filters, onChange }: Props): Kind[] {
+       reset: (current) => ({
+         ranges: Object.fromEntries(Object.entries(current.ranges).filter(([id]) => id !== key)),
+       }),
+-      offered: true,
++      offered: key !== SPREAD_KEY || rvBookHasSpread(data.market),
+       editor: (
+         <RangeEditor
+           name={name}
+diff --git a/web/src/pages/connected/coverage/GridView.answerKey.test.tsx b/web/src/pages/connected/coverage/GridView.answerKey.test.tsx
+index e070f08ed..34cb5032c 100644
+--- a/web/src/pages/connected/coverage/GridView.answerKey.test.tsx
++++ b/web/src/pages/connected/coverage/GridView.answerKey.test.tsx
+@@ -649,14 +649,14 @@ describe("K1-5: T5-L2, a liquidity gap is a dash and a source control with its r
+ 
+   it("A has a figure: $750m, no source control", () => {
+     draw(data(), IDS);
+-    const cell = cellOf("Issuer A", "Liquidity");
++    const cell = cellOf("Issuer A", "Liquidity (cash + undrawn)");
+     expect(cell.textContent).toContain("$750m");
+     expect(cell.querySelector("[data-trace-state]")).toBeNull();
+   });
+ 
+   it.each([["Issuer B"], ["Issuer C"]])("%s has none: a dash and one gap button", (name) => {
+     draw(data(), IDS);
+-    const cell = cellOf(name, "Liquidity");
++    const cell = cellOf(name, "Liquidity (cash + undrawn)");
+     expect(cell.textContent).toContain("–");
+     expect(cell.textContent).not.toContain("$");
+     const buttons = within(cell).getAllByRole("button");
+@@ -669,9 +669,13 @@ describe("K1-5: T5-L2, a liquidity gap is a dash and a source control with its r
+   it("pressing B's opens the dialog of its reason, in the panel's own sentence (SidePanel.tsx:56, :59, :94)", async () => {
+     draw(data(), IDS);
+     fireEvent.click(
+-      within(cellOf("Issuer B", "Liquidity")).getByRole("button", { name: "Sources · 1 gap" }),
++      within(cellOf("Issuer B", "Liquidity (cash + undrawn)")).getByRole("button", {
++        name: "Sources · 1 gap",
++      }),
+     );
+-    const dialog = await screen.findByRole("dialog", { name: "Sources for Issuer B · Liquidity" });
++    const dialog = await screen.findByRole("dialog", {
++      name: "Sources for Issuer B · Liquidity (cash + undrawn)",
++    });
+     expect(dialog).toHaveTextContent("No figure in this period group.");
+   });
+ 
+diff --git a/web/src/pages/connected/coverage/GridView.help.answerKey.test.tsx b/web/src/pages/connected/coverage/GridView.help.answerKey.test.tsx
+index f31cd952a..ff41fd128 100644
+--- a/web/src/pages/connected/coverage/GridView.help.answerKey.test.tsx
++++ b/web/src/pages/connected/coverage/GridView.help.answerKey.test.tsx
+@@ -65,7 +65,7 @@ const HELPED: readonly { id: string; name: string; help: string }[] = [
+   },
+   {
+     id: LIQUIDITY,
+-    name: "Liquidity",
++    name: "Liquidity (cash + undrawn)",
+     help: `${MEDIAN} c = computed: cash + undrawn committed facilities.`,
+   },
+ ];
+diff --git a/web/src/pages/connected/coverage/GridView.tsx b/web/src/pages/connected/coverage/GridView.tsx
+index cd7d55de2..1ec398064 100644
+--- a/web/src/pages/connected/coverage/GridView.tsx
++++ b/web/src/pages/connected/coverage/GridView.tsx
+@@ -10,7 +10,7 @@ import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+ import { localTrace, type TraceCitation } from "@/pages/library/parts/TraceParts";
+ import { displayNumber } from "@/utils/displayNumber";
+ import { compareDecimal, readDecimal } from "@/utils/decimalText";
+-import { columnHelp } from "./columnHelp";
++import { columnHelp, rvBookNote } from "./columnHelp";
+ import { AgencyMark } from "./AgencyMark";
+ import { figiFlagsOf } from "./rvReply";
+ import { TemperatureDot } from "./TemperatureDot";
+@@ -329,6 +329,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
+     return shown.text;
+   };
+ 
++  const rvNote = rvBookNote(data, rows);
+   const tableColumns: DataTableColumn<Row>[] = columns.map((column) => ({
+     key: column.id,
+     header: columnLabel(column),
+@@ -336,7 +337,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
+     sortable: true,
+     pinned: column.id === "issuer",
+     // S6-Q11 / S6-Q27: the heading is the tooltip trigger; its words are the heading's description.
+-    help: columnHelp(column, data.market) ?? undefined,
++    help: columnHelp(column, data.market, rvNote) ?? undefined,
+     // §3.2 / R16-24: one line in every cell. The issuer cell alone truncates, by design.
+     cell: (row) => {
+       const drawn = cell(row, column);
+diff --git a/web/src/pages/connected/coverage/ScatterView.tsx b/web/src/pages/connected/coverage/ScatterView.tsx
+index 0b49d0a88..cc755f1ed 100644
+--- a/web/src/pages/connected/coverage/ScatterView.tsx
++++ b/web/src/pages/connected/coverage/ScatterView.tsx
+@@ -26,6 +26,7 @@ import {
+   marketText,
+   marketUnit,
+   MEASURES,
++  rvBookHasSpread,
+   threeYear,
+   instrumentsOf,
+   type Measure,
+@@ -321,14 +322,16 @@ export function ScatterView({
+               setMeasure(event.target.value as Measure);
+             }}
+           >
+-            {MEASURES.map((item) => (
+-              <option key={item.id} value={item.id}>
+-                {item.label}
+-              </option>
+-            ))}
++            {MEASURES.filter((item) => item.id !== "spread" || rvBookHasSpread(data.market)).map(
++              (item) => (
++                <option key={item.id} value={item.id}>
++                  {item.label}
++                </option>
++              ),
++            )}
+           </select>
+         </label>
+-        {!few && (
++        {points.length >= FEWEST && (
+           <label className="flex min-h-8 items-center gap-2 text-small">
+             <input
+               type="checkbox"
+diff --git a/web/src/pages/connected/coverage/columnHelp.ts b/web/src/pages/connected/coverage/columnHelp.ts
+index 9292dff45..658343cb4 100644
+--- a/web/src/pages/connected/coverage/columnHelp.ts
++++ b/web/src/pages/connected/coverage/columnHelp.ts
+@@ -1,12 +1,50 @@
+-import { bandPhrases, LIQUIDITY, type Column, type Market } from "./model";
++import { bandPhrases, LIQUIDITY, type Column, type Market, type Reply, type Row } from "./model";
++import { deskState, readTimeText } from "./rvReply";
+ 
+ const MEDIAN = "△ above · ▽ below · ○ at the group median (computed; three or more).";
+ 
++/** The columns the cell reads from the RV book (`shownIn`): market measures, `rv:` cells and the four ratings. */
++const isRvBookColumn = (column: Column) =>
++  column.id.startsWith("mkt:") ||
++  column.rv !== undefined ||
++  column.id === "rating" ||
++  column.agency !== undefined;
++
++/**
++ * The note an RV-book column's heading carries when the chosen period group is older than the newest:
++ * the book is read once, so its figures are of the read and not of that group (redo-review D-8). Null
++ * for the newest group, an RV book not read, or rows that do not say which group is chosen (none shown).
++ */
++export function rvBookNote(data: Reply, rows: readonly Row[]): string | null {
++  const groups = data.periodGroups?.groups ?? [];
++  const first = rows[0];
++  const chosen = first && groups.find((group) => group.members.includes(first.member));
++  const desk = deskState(data);
++  if (!chosen || desk.kind !== "read") return null;
++  const newer = groups.some(
++    (group) =>
++      group.year > chosen.year || (group.year === chosen.year && group.quarter > chosen.quarter),
++  );
++  return newer
++    ? `RV book, read ${readTimeText(desk.readAt, new Date())}; not of ${chosen.label}`
++    : null;
++}
++
+ /**
+  * A column's help, as the grid's key draws it (G-3 band form; plan §3.6): what a dot, a mark or a change
+  * means for that column. Null for a column with nothing to explain.
+  */
+-export function columnHelp(column: Column, market: Market | null | undefined): string | null {
++export function columnHelp(
++  column: Column,
++  market: Market | null | undefined,
++  rvNote: string | null = null,
++): string | null {
++  const help = helpOf(column, market);
++  if (rvNote === null || !isRvBookColumn(column)) return help;
++  return help === null ? rvNote : `${help} ${rvNote}`;
++}
++
++function helpOf(column: Column, market: Market | null | undefined): string | null {
+   if (column.delta !== undefined) {
+     return "The change from a year earlier, computed. Green better, red worse; grey for a measure the badge colours do not cover, a leverage at or below zero, or a negative cover. Money shows growth, others the difference.";
+   }
+diff --git a/web/src/pages/connected/coverage/filtersScatter.audit.test.tsx b/web/src/pages/connected/coverage/filtersScatter.audit.test.tsx
+new file mode 100644
+index 000000000..8118138e7
+--- /dev/null
++++ b/web/src/pages/connected/coverage/filtersScatter.audit.test.tsx
+@@ -0,0 +1,84 @@
++// S12.1 (E-CV-01, E-CV-09, E-CV-12): targets from SPEC-targets.md CV-020, CV-019, CV-048.
++import { cleanup, render, screen } from "@testing-library/react";
++import { FilterChips } from "./FilterChips";
++import { ScatterView } from "./ScatterView";
++import { BUCKETS, groupOf, NO_FILTERS, rowsOf, type Filters, type Reply } from "./model";
++import { build, fact, instrument, NET } from "./replyFixture";
++
++afterEach(cleanup);
++
++const rowsOfData = (data: Reply) => {
++  const group = groupOf(data.periodGroups, null);
++  if (!group) throw new Error("no period group");
++  return rowsOf(data, group);
++};
++const keys = ["k1", "k2", "k3"];
++const dataWith = (count: number): Reply =>
++  build(
++    keys,
++    keys.map((key, at) => fact(key, NET, String(at + 2), "x")),
++    {
++      instruments: keys
++        .slice(0, count)
++        .map((key, at) => instrument(key, 1, { dm: { text: String(150 + at * 50), unit: "bps" } })),
++    },
++  );
++const OPTIONS = { ratings: BUCKETS, pathways: [] };
++const drawChips = (filters: Filters) => {
++  const data = dataWith(3);
++  render(
++    <FilterChips
++      data={data}
++      rows={rowsOfData(data)}
++      filters={filters}
++      onChange={() => undefined}
++      options={OPTIONS}
++    />,
++  );
++};
++
++describe("E-CV-01: no spread offered while the RV book supplies none", () => {
++  it("the scatter Up select does not offer 3Y spread", () => {
++    const data = dataWith(3);
++    render(<ScatterView data={data} rows={rowsOfData(data)} />);
++    const labels = [...screen.getByLabelText("Up").querySelectorAll("option")].map(
++      (node) => node.textContent,
++    );
++    expect(labels).toEqual(["3Y DM", "3Y yield"]);
++  });
++
++  it("the filter row draws no 3Y spread chip", () => {
++    drawChips(NO_FILTERS);
++    expect(screen.queryByRole("button", { name: /^3Y spread/ })).toBeNull();
++    expect(screen.getByRole("button", { name: "3Y DM" })).toBeTruthy();
++  });
++
++  it("a saved screen holding a spread range still shows the chip with the note", () => {
++    drawChips({ ...NO_FILTERS, ranges: { spread: { min: "100", max: "200" } } });
++    expect(screen.getByRole("button", { name: /^3Y spread: 100 to 200/ })).toBeTruthy();
++    expect(screen.getByText("The RV book has no spread; use 3Y DM.")).toBeTruthy();
++  });
++});
++
++describe("E-CV-09: a non-number bound is not written into the chip", () => {
++  it("reads 'not a number', not the typed text", () => {
++    drawChips({ ...NO_FILTERS, ranges: { dm: { min: "abc", max: "" } } });
++    const chip = screen.getByRole("button", { name: /^3Y DM:/ });
++    expect(chip.getAttribute("aria-label") ?? chip.textContent).toContain("3Y DM: not a number");
++    expect(chip.getAttribute("aria-label") ?? chip.textContent).not.toContain("abc");
++  });
++});
++
++describe("E-CV-12: the Fitted line checkbox needs three plotted points", () => {
++  it.each([0, 1, 2])("is absent with %i points", (count) => {
++    const data = dataWith(count);
++    render(<ScatterView data={data} rows={rowsOfData(data)} />);
++    expect(screen.queryByRole("checkbox", { name: "Fitted line" })).toBeNull();
++  });
++
++  it("is present with three points", () => {
++    const data = dataWith(3);
++    render(<ScatterView data={data} rows={rowsOfData(data)} />);
++    expect(screen.getByRole("checkbox", { name: "Fitted line" })).toBeTruthy();
++  });
++});
+diff --git a/web/src/pages/connected/coverage/model.ts b/web/src/pages/connected/coverage/model.ts
+index 6af0f91e1..391da3b61 100644
+--- a/web/src/pages/connected/coverage/model.ts
++++ b/web/src/pages/connected/coverage/model.ts
+@@ -206,6 +206,10 @@ export const MEASURES: readonly { id: Measure; label: string }[] = [
+   { id: "yield", label: "3Y yield" },
+ ];
+ 
++/** Whether any instrument of the RV book carries a 3Y spread; the book writes none today (C-S4-T5b-L3). */
++export const rvBookHasSpread = (market: Market | null | undefined): boolean =>
++  (market?.instruments ?? []).some((item) => marketText(item.spread, "spread") !== null);
++
+ /**
+  * A market value as exact decimal text; null if missing or not a plain figure. One trailing percent
+  * sign is accepted for yield only (R15-17): a DM or spread written with `%` is not read as bps.
+@@ -365,19 +369,31 @@ export type Column = {
+ /** The fifteen default columns (3.5); the catalogue in `columnChooser.ts` owns the list. */
+ export const DEFAULT_COLUMNS: readonly string[] = DEFAULT_COLUMN_KEYS;
+ 
++/** A name compared for a clash: lower case, "Int" written out. */
++const bareName = (text: string) => text.trim().toLowerCase().replace(/^int /, "interest ");
++
+ /**
+  * What a reader is shown for each Coverage data field: its label, with the module's name added where
+- * two fields share one label (L8), so a reported and a stressed figure are told apart.
++ * two fields share one label (L8), so a reported and a stressed figure are told apart, and where the
++ * label is a fixed column's name (the computed Liquidity, CP-1's Int cover), so the chooser never lists
++ * two columns by one name (E-CV-08). A field's own catalogue heading is not a clash.
+  */
+ export function fieldNames(data: Coverage): ReadonlyMap<string, string> {
+   const fields = dataFields(data);
++  const headings = COVERAGE_COLUMNS.filter((item) => !item.key.startsWith("delta:")).map((item) =>
++    bareName(item.header.replace(/\(.*\)/, "")),
++  );
++  const own = new Set(COVERAGE_COLUMNS.map((item) => item.key));
+   const shared = new Set(
+     fields.map((item) => item.label).filter((label, at, all) => all.indexOf(label) !== at),
+   );
++  const named = (item: Field) =>
++    shared.has(item.label) ||
++    (!own.has(`fact:${item.id}`) && headings.includes(bareName(item.label)));
+   return new Map(
+     fields.map((item) => [
+       item.id,
+-      shared.has(item.label) ? `${item.label} (${moduleName(item.module)})` : item.label,
++      named(item) ? `${item.label} (${moduleName(item.module)})` : item.label,
+     ]),
+   );
+ }
+diff --git a/web/src/pages/connected/coverage/names.audit.test.ts b/web/src/pages/connected/coverage/names.audit.test.ts
+new file mode 100644
+index 000000000..d2c493123
+--- /dev/null
++++ b/web/src/pages/connected/coverage/names.audit.test.ts
+@@ -0,0 +1,52 @@
++// S12.2 (E-CV-08): targets from SPEC-targets.md CV-027.
++import { allColumns, columnLabel } from "./model";
++import type { Coverage } from "../coverageData";
++import { build, fact } from "./replyFixture";
++
++const scorecard = (id: string, label: string): Coverage["fields"][number] => ({
++  id,
++  module: "CP-2",
++  group: "Coverage data",
++  label,
++  kind: "number",
++  series: "period",
++});
++const data = build(["a"], [fact("a", "cp-1/coverage-data/interest-cover", "2.00", "x")], {
++  extraFields: [
++    scorecard("cp-2/coverage-data/liquidity", "Liquidity"),
++    scorecard("cp-2/coverage-data/interest-cover", "Interest cover"),
++    scorecard("cp-2g/coverage-data/interest-cover-base", "interest cover (Base)"),
++  ],
++});
++const labels = () => allColumns(data).map(columnLabel);
++
++describe("E-CV-08 column names", () => {
++  it("no two chooser entries share a label", () => {
++    const seen = labels();
++    expect(seen.filter((label, at) => seen.indexOf(label) !== at)).toEqual([]);
++  });
++
++  it("the CP-2 scorecard fields are told apart from the computed and CP-1 columns by name", () => {
++    expect(labels()).toEqual(
++      expect.arrayContaining([
++        "Liquidity (cash + undrawn)",
++        "Liquidity (Fundamental credit)",
++        "Int cover",
++        "Interest cover (Fundamental credit)",
++      ]),
++    );
++    expect(labels()).not.toContain("Liquidity");
++    expect(labels()).not.toContain("Interest cover");
++  });
++
++  it("the computed liquidity column is named for what it computes", () => {
++    const found = allColumns(data).find((column) => column.id === "liquidity");
++    expect(found && columnLabel(found)).toBe("Liquidity (cash + undrawn)");
++  });
++});
++
++describe("a field whose own label already differs is left as written", () => {
++  it("keeps 'interest cover (Base)' without a module suffix", () => {
++    expect(labels()).toContain("interest cover (Base)");
++  });
++});
+diff --git a/web/src/pages/connected/coverage/rvNote.audit.test.tsx b/web/src/pages/connected/coverage/rvNote.audit.test.tsx
+new file mode 100644
+index 000000000..fc2695567
+--- /dev/null
++++ b/web/src/pages/connected/coverage/rvNote.audit.test.tsx
+@@ -0,0 +1,113 @@
++// S12.2 (E-CV-11): target from SPEC-targets.md CV-010. Written from the Target text, not the code.
++import { act, cleanup, render, screen } from "@testing-library/react";
++import { GridView } from "./GridView";
++import { allColumns, rowsOf, type Column, type Reply } from "./model";
++import { COVERAGE_COLUMNS } from "../coverageBento/columnChooser";
++import { build, fact, NET } from "./replyFixture";
++
++afterEach(() => {
++  cleanup();
++  vi.useRealTimers();
++});
++
++const NEWEST = "FY/2024-Q3";
++const OLDER = "FY/2024-Q2";
++const older = {
++  id: OLDER,
++  kind: "FY",
++  year: 2024,
++  quarter: 2,
++  label: "FY · Q2-24 (2 issuers)",
++  issuerCount: 2,
++  members: [
++    { issuer: "a", name: "Issuer A", period: "FY2024", end: "2024-06-30" },
++    { issuer: "b", name: "Issuer B", period: "FY2024", end: "2024-06-30" },
++  ],
++};
++const data = (): Reply => {
++  const base = build(["a", "b"], [fact("a", NET, "6.53", "x")], {
++    rv: { readAt: "2026-12-04T09:30:00+00:00" },
++  });
++  const groups = base.periodGroups;
++  if (!groups) throw new Error("fixture has no groups");
++  return { ...base, periodGroups: { ...groups, groups: [...groups.groups, older] } };
++};
++
++const INERT = { sort: null, onSort: vi.fn(), selected: null, onSelect: vi.fn() };
++
++function draw(reply: Reply, chosen: string, ids: readonly string[]) {
++  const group = reply.periodGroups?.groups.find((item) => item.id === chosen);
++  if (!group) throw new Error("no such group");
++  const columns = allColumns(reply).filter((column: Column) => ids.includes(column.id));
++  render(<GridView data={reply} rows={rowsOf(reply, group)} columns={columns} {...INERT} />);
++}
++const IDS = ["issuer", "mkt:dm", "mkt:yield", "rv:delta-1m", "fact:" + NET] as const;
++const NOTE = "RV book, read 09:30 UTC; not of FY · Q2-24 (2 issuers)";
++
++describe("E-CV-11 RV-book header note on an older period group", () => {
++  beforeEach(() => {
++    vi.useFakeTimers({ toFake: ["Date"] });
++    vi.setSystemTime(new Date("2026-12-04T15:00:00+00:00"));
++  });
++
++  const described = (name: string) => screen.getByRole("columnheader", { name });
++  const settle = () =>
++    act(async () => {
++      await Promise.resolve();
++    });
++
++  it("each RV-book column header carries the note when the group is not the newest", async () => {
++    draw(data(), OLDER, IDS);
++    await settle();
++    for (const name of ["3Y DM", "YTM", "Δ 1M"]) {
++      expect(described(name), name).toHaveAccessibleDescription(expect.stringContaining(NOTE));
++    }
++    for (const name of ["Issuer", "Net lev"]) {
++      expect(described(name), name).not.toHaveAccessibleDescription(/RV book, read/);
++    }
++  });
++
++  it("with the newest group chosen there is no such note", async () => {
++    draw(data(), NEWEST, IDS);
++    await settle();
++    for (const name of ["3Y DM", "YTM", "Δ 1M"]) {
++      expect(described(name), name).not.toHaveAccessibleDescription(/RV book, read/);
++    }
++  });
++});
++
++describe("E-CV-11 every market and rating column is an RV-book column", () => {
++  beforeEach(() => {
++    vi.useFakeTimers({ toFake: ["Date"] });
++    vi.setSystemTime(new Date("2026-12-04T15:00:00+00:00"));
++  });
++  // The chooser's own "market" group, read from the catalogue, plus the four ratings read from the book.
++  const MARKET = COVERAGE_COLUMNS.filter((item) => item.group === "market");
++  const RATINGS = [
++    ["Composite rating", "rating"],
++    ["Moody's", "agency:moodys"],
++    ["S&P", "agency:sp"],
++    ["Fitch", "agency:fitch"],
++  ] as const;
++  const CASES = [...MARKET.map((item) => [item.header, item.key] as const), ...RATINGS];
++
++  it.each(CASES)("%s (%s) carries the note", async (header, key) => {
++    draw(data(), OLDER, ["issuer", key]);
++    await act(async () => {
++      await Promise.resolve();
++    });
++    expect(screen.getByRole("columnheader", { name: header })).toHaveAccessibleDescription(
++      expect.stringContaining(NOTE),
++    );
++  });
++
++  it("the classification columns carry none", async () => {
++    draw(data(), OLDER, ["rv:bics", "rv:l3", "rv:sub-group"]);
++    await act(async () => {
++      await Promise.resolve();
++    });
++    for (const header of screen.getAllByRole("columnheader")) {
++      expect(header).not.toHaveAccessibleDescription(/RV book, read/);
++    }
++  });
++});
+diff --git a/web/src/pages/connected/coverageBento/RvBookPanelViews.tsx b/web/src/pages/connected/coverageBento/RvBookPanelViews.tsx
+index 72ea2b017..7c0a1a7df 100644
+--- a/web/src/pages/connected/coverageBento/RvBookPanelViews.tsx
++++ b/web/src/pages/connected/coverageBento/RvBookPanelViews.tsx
+@@ -10,6 +10,7 @@ import {
+   SECTOR_AVERAGES_SCHEMA,
+   blockTables,
+   rvBookNotes,
++  mappedFirst,
+   shownBlockId,
+   type BlockTable,
+   type RvDepth,
+@@ -103,7 +104,7 @@ export function SectorAveragesPanel({
+   depth: RvDepth;
+   readAt?: string | null;
+ }): ReactElement | null {
+-  const tables = blockTables(blocks, SECTOR_AVERAGES_SCHEMA, depth);
++  const tables = blockTables(mappedFirst(blocks), SECTOR_AVERAGES_SCHEMA, depth);
+   const shownId = shownBlockId(
+     tables.map((table) => table.id),
+     chosen,
+diff --git a/web/src/pages/connected/coverageBento/columnChooser.answerKey.test.ts b/web/src/pages/connected/coverageBento/columnChooser.answerKey.test.ts
+index 31cd95c50..7ab6067b7 100644
+--- a/web/src/pages/connected/coverageBento/columnChooser.answerKey.test.ts
++++ b/web/src/pages/connected/coverageBento/columnChooser.answerKey.test.ts
+@@ -62,7 +62,7 @@ describe("columnChooser answer key", () => {
+       ["agency:fitch", "Fitch"],
+       ["rv:rating", "Index rtg"], // 3.5: one column for index and RV rating (PC-Q7)
+       ["sector", "Run sector"], // 3.5: "Run sector (proposed; was Sector)"
+-      ["liquidity", "Liquidity"],
++      ["liquidity", "Liquidity (cash + undrawn)"],
+     ];
+     for (const [id, heading] of optional) {
+       const found = column(id);
+diff --git a/web/src/pages/connected/coverageBento/columnChooser.ts b/web/src/pages/connected/coverageBento/columnChooser.ts
+index 5caab53ba..ece4be883 100644
+--- a/web/src/pages/connected/coverageBento/columnChooser.ts
++++ b/web/src/pages/connected/coverageBento/columnChooser.ts
+@@ -53,7 +53,7 @@ export const COVERAGE_COLUMNS: readonly CoverageColumn[] = [
+   row(`delta:${SECURED}`, "Δ Secured lev YoY", "credit", "n"),
+   row(`fact:${COVER}`, "Int cover", "credit", "dn"),
+   row(`delta:${COVER}`, "Δ Int cover YoY", "credit", "n"),
+-  row("liquidity", "Liquidity", "credit", "n"),
++  row("liquidity", "Liquidity (cash + undrawn)", "credit", "n"),
+   row("mkt:size", "Size ($Mn)", "market", "n"),
+   row("mkt:price", "3Y price", "market", "n"),
+   row("mkt:spread", "3Y spread", "market", "n"),
+diff --git a/web/src/pages/connected/coverageBento/rvBookPanels.ts b/web/src/pages/connected/coverageBento/rvBookPanels.ts
+index 5f9640b46..22028996c 100644
+--- a/web/src/pages/connected/coverageBento/rvBookPanels.ts
++++ b/web/src/pages/connected/coverageBento/rvBookPanels.ts
+@@ -118,6 +118,16 @@ export function shownBlockId(offered: readonly string[], chosen: string | null):
+   return offered[0] ?? null;
+ }
+ 
++/**
++ * The sector-averages blocks with the mapped ones first, each group in the reply's order. A tab with no
++ * saved sector mapping is titled by its own tab name (rvReply `blocksOf`), so it is a block whose title
++ * is its tab; it is listed after the mapped blocks and is the default only when none is mapped (E-CV-16).
++ */
++export function mappedFirst(blocks: readonly RvBlock[]): readonly RvBlock[] {
++  const unmapped = (block: RvBlock) => block.title === tabAndLine(block.id).tab;
++  return [...blocks.filter((block) => !unmapped(block)), ...blocks.filter(unmapped)];
++}
++
+ /** "tab" and the header row's line from a block id `${tab}#${line}`. */
+ function tabAndLine(id: string): { tab: string; line: string | null } {
+   const at = id.lastIndexOf("#");
+diff --git a/web/src/pages/connected/coverageBento/sectorAverages.audit.test.tsx b/web/src/pages/connected/coverageBento/sectorAverages.audit.test.tsx
+new file mode 100644
+index 000000000..2b0af0a6c
+--- /dev/null
++++ b/web/src/pages/connected/coverageBento/sectorAverages.audit.test.tsx
+@@ -0,0 +1,70 @@
++// S12.2 (E-CV-16): target from SPEC-targets.md CV-061. Written from the Target text, not the code.
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { TELECOMS_AVERAGE_BLOCK } from "../coverage/replyFixture";
++import type { RvBlock } from "../coverage/rvReply";
++import { SectorAveragesPanel } from "./RvBookPanelViews";
++
++afterEach(cleanup);
++
++// A block as rvReply.blocksOf draws it: id `${tab}#${line}`, title "L1 · L2" when the tab is mapped,
++// else the tab's own name.
++const block = (tab: string, title: string): RvBlock => ({
++  id: `${tab}#1`,
++  title,
++  columns: TELECOMS_AVERAGE_BLOCK.columns,
++  headers: TELECOMS_AVERAGE_BLOCK.headers,
++  rows: TELECOMS_AVERAGE_BLOCK.rows,
++  stale: false,
++});
++const UNMAPPED_FIRST = [
++  block("entertainment avg", "entertainment avg"),
++  block("software avg", "Technology · Software & Tech Services"),
++  block("telecoms avg", "Communications · Telecommunications"),
++];
++
++describe("E-CV-16 Sector averages for", () => {
++  it("never defaults to an unmapped tab while a mapped block exists", () => {
++    render(
++      <SectorAveragesPanel
++        blocks={UNMAPPED_FIRST}
++        chosen={null}
++        onChoose={vi.fn()}
++        depth="compact"
++      />,
++    );
++    expect(screen.getByRole("button", { name: /Sector averages for/ })).toHaveTextContent(
++      "Technology · Software & Tech Services",
++    );
++  });
++
++  it("lists the mapped blocks, then the unmapped tab by its own title", () => {
++    render(
++      <SectorAveragesPanel
++        blocks={UNMAPPED_FIRST}
++        chosen={null}
++        onChoose={vi.fn()}
++        depth="compact"
++      />,
++    );
++    fireEvent.click(screen.getByRole("button", { name: /Sector averages for/ }));
++    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
++      "Technology · Software & Tech Services",
++      "Communications · Telecommunications",
++      "entertainment avg",
++    ]);
++  });
++
++  it("keeps the issuer's own block as the default when it is offered", () => {
++    render(
++      <SectorAveragesPanel
++        blocks={UNMAPPED_FIRST}
++        chosen="entertainment avg#1"
++        onChoose={vi.fn()}
++        depth="compact"
++      />,
++    );
++    expect(screen.getByRole("button", { name: /Sector averages for/ })).toHaveTextContent(
++      "entertainment avg",
++    );
++  });
++});

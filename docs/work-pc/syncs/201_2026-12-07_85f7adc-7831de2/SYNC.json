@@ -1,0 +1,8 @@
+{
+  "base": "85f7adc9099046c212658164d8f057219e06d04e",
+  "head": "7831de2394f265f5ffbcff2e9b2c5d2f5fa841f7",
+  "head_date": "2026-12-07T19:59:29Z",
+  "generated": "2026-12-07T19:59:51+00:00",
+  "files_changed": 5,
+  "patch": "changes.patch"
+}

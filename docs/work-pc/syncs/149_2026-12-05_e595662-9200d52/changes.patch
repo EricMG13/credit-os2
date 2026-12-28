@@ -1,0 +1,1594 @@
+diff --git a/src/deploy_vii/inputs/portfolio.py b/src/deploy_vii/inputs/portfolio.py
+index 5b95e48bb..91a437055 100644
+--- a/src/deploy_vii/inputs/portfolio.py
++++ b/src/deploy_vii/inputs/portfolio.py
+@@ -39,6 +39,7 @@ from deploy_vii.inputs.rv_quotes import (
+     iso_date,
+     refusal_clause,
+     sheet_cells,
++    typed_cell_problem,
+ )
+ from deploy_vii.preparation import (
+     MAX_BYTES,
+@@ -212,8 +213,6 @@ RULE_FIX: Mapping[str, str] = {
+     "percent": "format the cell as General and enter 2.5 for 2.5 % NAV",
+     "negative": "enter the share of NAV as a number of at least 0; a short position is not a share",
+     "hidden": "unhide the sheet, row or column, or delete it: hidden cells are not read as data",
+-    "error_cell": "enter the real value in place of the error, or leave an optional cell empty",
+-    "boolean_cell": "enter text or a plain number, not TRUE or FALSE",
+ }
+ REQUIRED_FIELDS: Mapping[tuple[str, str], str] = {
+     ("Strategy", "fund_name"): (
+@@ -872,15 +871,8 @@ def parse_row(
+             findings.add(sheet.name, cell, message, RULE_FIX["formula"])
+             row.flagged.add(column.name)
+             continue
+-        if span is not None and span.data_type in ("e", "b"):
+-            # An Excel error (`t="e"`, e.g. #N/A) or a TRUE/FALSE cell (`t="b"`, stored 1 or
+-            # 0) is not a value in any column.
+-            if span.data_type == "e":
+-                message = f"{column.name} holds the Excel error '{echo(value)}'"
+-                findings.add(sheet.name, cell, message, RULE_FIX["error_cell"])
+-            else:
+-                message = f"{column.name} holds a TRUE/FALSE cell"
+-                findings.add(sheet.name, cell, message, RULE_FIX["boolean_cell"])
++        if span is not None and (typed := typed_cell_problem(column.name, span)) is not None:
++            findings.add(sheet.name, cell, *typed)
+             row.flagged.add(column.name)
+             continue
+         if not value:
+diff --git a/src/deploy_vii/inputs/portfolio_export.py b/src/deploy_vii/inputs/portfolio_export.py
+index 37a8c72ec..f5f9b658a 100644
+--- a/src/deploy_vii/inputs/portfolio_export.py
++++ b/src/deploy_vii/inputs/portfolio_export.py
+@@ -3084,31 +3084,107 @@ def mandate_findings(
+     export: Export, claims: Mapping[str, Claim], findings: Findings
+ ) -> list[tuple[str, date]]:
+     """The capital structure against its stated total and the collateral; returns the mandate's
+-    as-of dates for staleness."""
++    as-of dates for staleness. A missing amount (`_missing_amount`) is reported, never taken as
++    zero: with a tranche's amount missing, the total is not compared with the tranches' sum. A
++    percentage never enters the sum; one whose field names a total outside its brackets is
++    reported only where no total is given as an amount. Any other row without an amount (a
++    currency, a date, the rating agencies) is left alone."""
+     file = export.files.get("mandate", "")
+     tranches: list[tuple[int, Quantity]] = []
+     total: tuple[int, str, Quantity] | None = None
+     collateral: Quantity | None = None
+     dates: list[tuple[str, date]] = []
++    complete = True
++    percent_totals: list[tuple[int, str, str]] = []
+     for number, row in export.mandate[1:]:
+         section, name, value = (_cell_text(row, i) for i in (0, 1, 2))
+         if any(word in folded(name) for word in _AS_OF_FIELDS) and (when := text_date(value)):
+             dates.append((file, when))
+-        amount = leading_amount(value) if "capital" in folded(section) else None
+-        if amount is None or amount.percent:
++        if "capital" not in folded(section) or not (name or value):
+             continue
+-        if "total" in folded(name):
++        kind = _capital_kind(name)
++        amount = leading_amount(value)
++        if amount is None:
++            if (missing := _missing_amount(name, value)) is None:
++                continue
++            _unread_capital(file, (number, name, value), missing, findings)
++            complete = complete and missing != "tranche"
++        elif amount.percent:
++            if "total" in _FIELD_ASIDE.sub(" ", folded(name)):
++                percent_totals.append((number, name, value))
++        elif kind == "total":
+             total = (number, value, amount)
+-        elif any(word in folded(name) for word in ("nav", "collateral", "par")):
++        elif kind == "collateral":
+             collateral = amount
+         else:
+             tranches.append((number, amount))
+     if total is not None:
+         base = claims["nav"].value if "nav" in claims else collateral
+-        _capital(file, total, tranches, base, findings)
++        _capital(file, total, tranches if complete else (), base, findings)
++    for unread in percent_totals if total is None else ():
++        _unread_capital(file, unread, "total", findings)
+     return dates
+ 
+ 
++# What an unread capital-structure amount leaves unchecked, by the kind of its row.
++_UNREAD_CAPITAL: Mapping[str, str] = {
++    "total": "neither the tranches' sum nor the collateral is checked against it",
++    "collateral": "it is not used as the collateral",
++    "tranche": "the total is not compared with the tranches' sum",
++}
++
++
++def _unread_capital(file: str, row: tuple[int, str, str], kind: str, findings: Findings) -> None:
++    number, name, value = row
++    problem = (
++        f"the capital structure row {name} '{value}' cannot be read as an amount; not "
++        f"coerced, so {_UNREAD_CAPITAL[kind]}"
++    )
++    findings.add(file, "Mandate", f"row {number}", problem, "unit")
++
++
++def _capital_kind(name: str) -> str:
++    """A capital-structure row by its field name: `total`, `collateral` or `tranche`."""
++    if "total" in folded(name):
++        return "total"
++    if any(word in folded(name) for word in ("nav", "collateral", "par")):
++        return "collateral"
++    return "tranche"
++
++
++# A folded field name, bracketed words and a `due ...` tail left out, that ends by naming the
++# collateral amount, or a tranche (`Class A-1`, `Subordinated Notes / Equity`, `Term Loan B`).
++_FIELD_ASIDE = re.compile(r"\([^()]*\)|\bdue\b.*$")
++_COLLATERAL_FIELD = re.compile(
++    r"\b(?:nav|par|collateral(?:\s+(?:principal\s+)?(?:amount|balance|value))?)$"
++)
++_TRANCHE_FIELD = re.compile(
++    r"\b(?:notes?|loans?|bonds?|shares|equity|debt|facility|revolver|tranche|mezzanine)"
++    r"(?:\s+[a-z]{1,2}(?:-?\d+)?)?$|^class\s+\S+$"
++)
++# A value written as an amount that `leading_amount` cannot read: a currency before a digit, or
++# digits grouped in thousands.
++_WRITTEN_AMOUNT = re.compile(
++    r"^~?\s*(?:(?:USD|EUR|GBP|\$|€|£)\s*~?\s*\(?\s*\d|\(?\d{1,3}(?:[,.]\d{3})+(?!\d))",
++    re.IGNORECASE,
++)
++
++
++def _missing_amount(name: str, value: str) -> str | None:
++    """The kind of a capital-structure row whose amount is missing, or None for a row that owes
++    none. A row owes an amount when its field names a total, the collateral amount or a tranche,
++    or when its value is a vendor error token or is written as an amount."""
++    kind = _capital_kind(name)
++    if kind == "total":
++        return kind
++    said = _FIELD_ASIDE.sub(" ", folded(name)).strip()
++    if _COLLATERAL_FIELD.search(said):
++        return "collateral"
++    if _TRANCHE_FIELD.search(said):
++        return "tranche"
++    return kind if TOKEN.match(value) or _WRITTEN_AMOUNT.match(value) else None
++
++
+ def _capital(
+     file: str,
+     total: tuple[int, str, Quantity],
+diff --git a/src/deploy_vii/inputs/rv_quotes.py b/src/deploy_vii/inputs/rv_quotes.py
+index 5a7d063c9..ce42bec25 100644
+--- a/src/deploy_vii/inputs/rv_quotes.py
++++ b/src/deploy_vii/inputs/rv_quotes.py
+@@ -91,6 +91,8 @@ FIX: Mapping[str, str] = {
+         "repeated value"
+     ),
+     "formula": "replace the formula with its value (Paste Special, Values)",
++    "error_cell": "enter the real value in place of the error, or leave an optional cell empty",
++    "boolean_cell": "enter text or a plain number, not TRUE or FALSE",
+     "header": f"set row 1 to exactly: {HEADER_ROW}",
+     "rows": "add one row per quote, starting in row 2",
+     "empty": f"set row 1 to exactly: {HEADER_ROW}, then add one row per quote from row 2",
+@@ -361,6 +363,9 @@ def row_findings(
+             )
+             findings.append((f"{LETTERS[column - 1]}{row}", problem, FIX["formula"]))
+             flagged.add(name)
++        elif span is not None and (typed := typed_cell_problem(name, span)) is not None:
++            findings.append((f"{LETTERS[column - 1]}{row}", *typed))
++            flagged.add(name)
+         elif span is not None and name in LEVELS and percent_formatted(span):
+             # Excel stores `8.5%` as 0.085 and the frozen lexeme drops the display scale.
+             problem = f"{name} '{echo(values[name])}' is formatted as a percentage"
+@@ -380,6 +385,17 @@ def row_findings(
+     return findings, key
+ 
+ 
++def typed_cell_problem(name: str, span: Span) -> tuple[str, str] | None:
++    """As (problem, fix), a cell that holds no value whatever its column: an Excel error
++    (`t="e"`, e.g. #N/A) or TRUE/FALSE (`t="b"`, stored as 1 or 0, which would read as a
++    number). The `rv_quotes` and portfolio workbook checks share it."""
++    if span.data_type == "e":
++        return f"{name} holds the Excel error '{echo(span.text.strip())}'", FIX["error_cell"]
++    if span.data_type == "b":
++        return f"{name} holds a TRUE/FALSE cell", FIX["boolean_cell"]
++    return None
++
++
+ def column_problem(name: str, values: Mapping[str, str]) -> tuple[str, str] | None:
+     """What is wrong with one cell of a row, as (problem, fix), judged on its stored lexeme
+     alone (or, for `provider`, against the row's issuer)."""
+diff --git a/src/deploy_workflow/credit_snapshot.py b/src/deploy_workflow/credit_snapshot.py
+index 75c7ed0f6..f38bc9353 100644
+--- a/src/deploy_workflow/credit_snapshot.py
++++ b/src/deploy_workflow/credit_snapshot.py
+@@ -2526,7 +2526,7 @@ def _execution(completion: Mapping[str, object], folder: Path) -> dict[str, str]
+         _, workflow, _ = li.workflow_run(folder)
+     except li.Refused:
+         return {str(module): str(how) for module, how in held.items()}
+-    shown = li.displayed_execution(folder, workflow, held)
++    shown = li.displayed_execution(folder, workflow, held, unproven_on_refusal=True)
+     return {str(module): str(how) for module, how in shown.items()}
+ 
+ 
+diff --git a/src/deploy_workflow/library_index.py b/src/deploy_workflow/library_index.py
+index 9584e8e27..92a006994 100644
+--- a/src/deploy_workflow/library_index.py
++++ b/src/deploy_workflow/library_index.py
+@@ -706,18 +706,22 @@ def _run_dir(runs_root: Path, run_id: str) -> Path | None:
+     return None if _has_live_symlink(candidate) else candidate
+ 
+ 
+-def _resumed_from(folder: Path) -> str:
++def _resumed_from(folder: Path, *, recorded: bool = False) -> str:
+     """The run this one was resumed from, "" when it was not.
+ 
+     The only record of the link is the inbox's ``<engine>/state/<id>.json`` (no file in the run
+     folder names its parent). It is read here, not through ``inbox.runs``, which sits above this
+     module. A folder outside an engine ``runs`` folder, or one with no state record (a command-line
+-    run), is not resumed. A record that is not this run's or names an odd parent raises ``Refused``.
++    run), is not resumed, unless ``recorded``: an ancestor with no record cannot be the chain's root
++    unseen, so that raises ``Refused`` too (E-DL-08c). A record that is not this run's or names an
++    odd parent raises ``Refused``.
+     """
+     if folder.parent.name != "runs":
+         return ""
+     state, name = folder.parent.resolve().parent / "state", f"{folder.name}.json"
+     if not os.path.lexists(state / name):
++        if recorded:
++            raise Refused("an ancestor run has no inbox record")
+         return ""
+     record = json_object(read_inside(state, name), name)
+     parent = record.get("resumed_from", "")
+@@ -783,7 +787,7 @@ def _ancestor_modes(folder: Path, run: object, modes: set[str]) -> set[str] | No
+             _LOG.warning("run %s: resume chain not followed", folder.name)
+             return None
+         seen.add(current)
+-        parent = _resumed_from(directory)
++        parent = _resumed_from(directory, recorded=True)
+         if (
+             _has_calls_file(directory)
+             or not parent
+@@ -823,25 +827,37 @@ def chain_execution(folder: Path, direct: str | None, run: object) -> str | None
+     return next(iter(modes)) if modes else direct
+ 
+ 
++_UNPROVEN = "not-recorded"  # Not a run kind: the words table has none, so readers say so.
++
++
+ def displayed_execution(
+-    folder: Path, workflow: Mapping[str, Any], execution: Mapping[str, Any]
++    folder: Path,
++    workflow: Mapping[str, Any],
++    execution: Mapping[str, Any],
++    *,
++    unproven_on_refusal: bool = False,
+ ) -> dict[str, Any]:
+     """The modules' execution as readers describe it. A run whose call log, or whose resume
+     chain's call logs, show adapter calls only made no provider call: each module the files record
+     as ``live-provider`` reads ``synthetic``, the one rule the app, the Library and the workbook
+     share (`synthetic_run`, `chain_execution`). Nothing recorded is rewritten. A log or chain that
+-    is missing, unreadable, mixed or inconsistent leaves the record as it is and is logged, never
+-    guessed at."""
++    is unreadable, mixed or inconsistent is logged, never guessed at, and leaves the record as it
++    is, unless ``unproven_on_refusal``: the Library and the workbook then read each
++    ``live-provider`` module as a value their words table does not name, so they print "Not
++    recorded" (E-DL-08d). A missing log is not a refusal."""
+     run = workflow.get("run")
+     if not isinstance(run, dict):
+         return dict(execution)
++    kept = dict(execution)
++    if unproven_on_refusal:
++        kept = {m: _UNPROVEN if how == "live-provider" else how for m, how in execution.items()}
+     direct = _log_execution(folder, run, workflow.get("instructions"))
+     if direct is None:
+-        return dict(execution)
++        return kept
+     shown = chain_execution(folder, direct, run)
+     if shown is None:
+         _LOG.warning("run %s: recorded execution kept", folder.name)
+-        return dict(execution)
++        return kept
+     return {
+         module: "synthetic" if shown == "synthetic" and how == "live-provider" else how
+         for module, how in execution.items()
+@@ -884,7 +900,7 @@ def admit_run(
+             folder,
+             page_dir,
+             delivered,
+-            displayed_execution(folder, workflow, execution),
++            displayed_execution(folder, workflow, execution, unproven_on_refusal=True),
+             identity["pathway"],
+         ),
+         "scope": text_or_none(completion.get("scope")) or "",
+diff --git a/src/deploy_workflow/run_events.py b/src/deploy_workflow/run_events.py
+index 515c1f913..16850b856 100644
+--- a/src/deploy_workflow/run_events.py
++++ b/src/deploy_workflow/run_events.py
+@@ -4,7 +4,9 @@ Only a live run writes it: ``run_live_handoffs`` passes its directory; retained
+ replays and verify scripts pass nothing and so never gain this file.
+ """
+ 
++import io
+ import json
++import logging
+ import os
+ import threading
+ import warnings
+@@ -17,6 +19,8 @@ from typing import Any, Literal
+ from deploy_workflow.model.adapter import LivePauseInForce
+ from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
+ 
++_LOG = logging.getLogger(__name__)
++
+ EVENTS = "events.jsonl"
+ # One append at a time in this process: modules in flight at once each write events, and a failed
+ # write is cut back to the size the file had before it, which must not be another thread's line.
+@@ -80,20 +84,46 @@ def progress(events: Iterable[Mapping[str, Any]]) -> Progress:
+     return Progress(modules, report, delivered, stop)
+ 
+ 
++def _end_torn_line(handle: io.FileIO) -> bytes:
++    """What must precede the next line of a log whose last line has no newline (a launch killed
++    mid-write); appended to as it is, the next event would share that line and `read_events`
++    would refuse the log from then on. An unparsable remainder is an event never recorded: it is
++    cut off, with a logged warning. A whole event keeps its line: the newline it lacks is
++    returned."""
++    end = handle.seek(0, io.SEEK_END)
++    if not end:
++        return b""
++    handle.seek(end - 1)
++    if handle.read(1) == b"\n":
++        return b""
++    handle.seek(0)
++    data = handle.read()
++    cut = data.rfind(b"\n") + 1
++    try:
++        json.loads(data[cut:])
++    except (ValueError, RecursionError):
++        _LOG.warning("the run event log ended in a torn line; %d bytes dropped", end - cut)
++        handle.truncate(cut)
++        return b""
++    return b"\n"
++
++
+ def append_event(directory: Path, event: str, **fields: str | int | list[str]) -> None:
+     """Append one ASCII JSON line, then flush and fsync it. Amounts are ``str(Decimal)``.
+ 
+     Documented fail-open: the log is advisory, so an OSError (disk full, permissions) is
+     surfaced as a RuntimeWarning and the write is skipped; it never stops or fails a run.
+-    A write that fails part-way is cut back to the file's size before it, so the next event
+-    starts on its own line and the log stays readable.
++    A write that fails part-way is cut back to the file's size before it, and a torn last line
++    left by a killed launch is ended first (`_end_torn_line`), so the next event starts on its
++    own line and the log stays readable.
+     """
+     record = {"at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "event": event, **fields}
+     line = (json.dumps(record) + "\n").encode("ascii")
+     try:
+         directory.mkdir(parents=True, exist_ok=True)
+-        with _APPENDING, (directory / EVENTS).open("ab", buffering=0) as handle:
+-            before = handle.tell()  # append mode opens at the end
++        with _APPENDING, (directory / EVENTS).open("a+b", buffering=0) as handle:
++            line = _end_torn_line(handle) + line
++            before = handle.seek(0, io.SEEK_END)
+             try:
+                 if handle.write(line) != len(line):  # unbuffered: a short write is a torn line
+                     raise OSError("short write")
+diff --git a/tests/quality_loop/test_f_dlv2_006.py b/tests/quality_loop/test_f_dlv2_006.py
+new file mode 100644
+index 000000000..97cbaaf36
+--- /dev/null
++++ b/tests/quality_loop/test_f_dlv2_006.py
+@@ -0,0 +1,16 @@
++"""Quality loop F-DLV2-006: a relaunch after a torn line keeps the run's event log readable."""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++from deploy_workflow.run_events import EVENTS, append_event, read_events
++
++
++def test_append_after_torn_line_stays_readable(tmp_path: Path) -> None:
++    append_event(tmp_path, "module_started", module="CP-0")
++    with (tmp_path / EVENTS).open("ab") as handle:  # a launch killed half way through a line
++        handle.write(b'{"at": "2026-03-31T09:00:00Z", "event": "modu')
++    append_event(tmp_path, "launch_started", modules_at_once=1)
++    events = read_events(tmp_path / EVENTS)
++    assert [e["event"] for e in events] == ["module_started", "launch_started"]
+diff --git a/tests/quality_loop/test_f_eng1_003.py b/tests/quality_loop/test_f_eng1_003.py
+new file mode 100644
+index 000000000..133a96b93
+--- /dev/null
++++ b/tests/quality_loop/test_f_eng1_003.py
+@@ -0,0 +1,50 @@
++"""Quality loop F-ENG1-003: TRUE/FALSE and Excel error cells in an `rv_quotes` workbook are
++refused. Synthetic quote with the thirteen contracted columns.
++"""
++
++from __future__ import annotations
++
++import io
++
++import pytest
++from openpyxl import Workbook
++
++from deploy_vii.inputs.rv_quotes import COLUMNS, validate_rv_bytes
++
++ROW: dict[str, object] = {
++    "provider": "Dealer A",
++    "as_of": "2026-10-30",
++    "issuer": "Example Issuer",
++    "facility_id": "TLB-2030",
++    "instrument": "Term Loan B due 2030",
++    "quote_kind": "observed",
++    "price": "99.5",
++    "currency": "USD",
++}
++
++
++def _workbook(changes: dict[str, object]) -> bytes:
++    book = Workbook()
++    sheet = book.active
++    assert sheet is not None
++    sheet.title = "rv_quotes"
++    sheet.append(list(COLUMNS))
++    row = ROW | changes
++    sheet.append([row.get(name) for name in COLUMNS])
++    for cell in sheet[2]:
++        if cell.data_type == "s":
++            cell.number_format = "@"
++    out = io.BytesIO()
++    book.save(out)
++    return out.getvalue()
++
++
++@pytest.mark.parametrize(
++    ("column", "value", "address"),
++    [("price", True, "G2"), ("provider", True, "A2"), ("note", "#N/A", "M2")],
++)
++def test_boolean_and_error_cells_refused(column: str, value: object, address: str) -> None:
++    assert validate_rv_bytes("quotes.xlsx", _workbook({})).ok  # control: the clean row passes
++    result = validate_rv_bytes("quotes.xlsx", _workbook({column: value}))
++    assert not result.ok, f"{column}={value!r} passes the self-check"
++    assert address in [issue.cell for issue in result.issues]
+diff --git a/tests/quality_loop/test_f_eng1_011.py b/tests/quality_loop/test_f_eng1_011.py
+new file mode 100644
+index 000000000..2e5d1784a
+--- /dev/null
++++ b/tests/quality_loop/test_f_eng1_011.py
+@@ -0,0 +1,26 @@
++"""Quality loop F-ENG1-011: a capital-structure total that cannot be read is reported. The synthetic
++portfolio export of `tools/synthetic_portfolio_exports.py`; only the total's value changes.
++"""
++
++from __future__ import annotations
++
++from datetime import date
++
++from deploy_vii.inputs.portfolio_export import validate_export
++from tools import synthetic_portfolio_exports as synth
++
++RUN_DATE = date(2025, 3, 31)
++
++
++def test_unreadable_total_reported() -> None:
++    assert validate_export(synth.files(synth.clean()), run_date=RUN_DATE).ok
++    spec = synth.clean()
++    place = next(i for i, row in enumerate(spec.mandate) if row[1] == "Total Liabilities + Equity")
++    spec.mandate[place][2] = "n/a"
++    report = validate_export(synth.files(spec), run_date=RUN_DATE)
++    found = [
++        (i.sheet, i.cell, i.problem)
++        for i in report.issues
++        if (i.sheet, i.cell) == ("Mandate", f"row {place + 1}")
++    ]
++    assert found, f"no Mandate finding names row {place + 1}; ok={report.ok} {report.issues}"
+diff --git a/tests/test_audit_s9_chain.py b/tests/test_audit_s9_chain.py
+index f96c14ba3..8705e02c0 100644
+--- a/tests/test_audit_s9_chain.py
++++ b/tests/test_audit_s9_chain.py
+@@ -60,6 +60,7 @@ def pair(workspace: Path, *, parent_synthetic: bool = True, child_log: bool = Fa
+     record_execution(b)
+     if not child_log:
+         (b / "live" / "calls.jsonl").unlink()
++    state(workspace, "run-a")  # every inbox run has a record; a root names no parent
+     state(workspace, "run-b", "run-a")
+ 
+ 
+@@ -77,12 +78,12 @@ def test_a_real_chain_stays_model_provider_without_a_warning(tmp_path, caplog):
+     assert caplog.records == []
+ 
+ 
+-def test_a_synthetic_parent_with_a_child_that_made_real_calls_keeps_the_record_and_logs(
++def test_a_synthetic_parent_with_a_child_that_made_real_calls_reads_not_recorded_and_logs(
+     tmp_path, caplog
+ ):
+     pair(tmp_path, child_log=True)  # run-b keeps the fixture's real-model calls
+     with caplog.at_level(logging.WARNING, logger=LOGGER):
+-        assert kinds(tmp_path)["run-b"] == ["Model provider"] * 2
++        assert kinds(tmp_path)["run-b"] == ["Not recorded"] * 2
+     assert any("mixes run kinds" in r.getMessage() for r in caplog.records)
+ 
+ 
+@@ -127,11 +128,11 @@ def _break_other_run(workspace: Path) -> None:
+         _break_other_run,
+     ],
+ )
+-def test_an_unreadable_chain_keeps_the_record_and_logs(tmp_path, caplog, damage):
++def test_an_unreadable_chain_reads_not_recorded_and_logs(tmp_path, caplog, damage):
+     pair(tmp_path)
+     damage(tmp_path)
+     with caplog.at_level(logging.WARNING, logger=LOGGER):
+-        assert kinds(tmp_path)["run-b"] == ["Model provider"] * 2
++        assert kinds(tmp_path)["run-b"] == ["Not recorded"] * 2
+     assert caplog.records
+ 
+ 
+@@ -270,6 +271,7 @@ def synthetic_pair(workspace: Path, **parent_spec: str) -> tuple[Path, Path]:
+     set_mode(a)
+     set_mode(b)
+     (b / "live" / "calls.jsonl").unlink()
++    state(workspace, "run-a")
+     state(workspace, "run-b", "run-a")
+     return a, b
+ 
+@@ -343,6 +345,7 @@ def test_k9_a_synthetic_run_resumed_from_a_real_one_is_mixed(tmp_path):
+     set_mode(parent)
+     set_mode(child)
+     synthetic_calls(child)
++    state(tmp_path, "run-a")
+     state(tmp_path, "run-b", "run-a")
+     assert chain_execution(child, "synthetic", run_of(child)) is None
+ 
+@@ -362,6 +365,7 @@ def _synthetic_root_chain(workspace: Path, names: list[str]) -> Path:
+         set_mode(folder)
+         if index == 0:
+             synthetic_calls(folder)
++            state(workspace, name)
+         else:
+             (folder / "live" / "calls.jsonl").unlink()
+             state(workspace, name, names[index - 1])
+@@ -375,6 +379,7 @@ def test_k11_a_real_root_without_a_log_under_a_synthetic_run_is_mixed(tmp_path):
+     (root / "live" / "calls.jsonl").unlink()
+     synthetic_calls(middle)
+     (last / "live" / "calls.jsonl").unlink()
++    state(tmp_path, "run-r")
+     state(tmp_path, "run-s", "run-r")
+     state(tmp_path, "run-c", "run-s")
+     assert chain(last) is None
+@@ -391,6 +396,7 @@ def test_k13_a_real_grandparent_with_its_log_makes_the_chain_mixed(tmp_path):
+         set_mode(folder)
+     synthetic_calls(parent)
+     (child / "live" / "calls.jsonl").unlink()
++    state(tmp_path, "r0")
+     state(tmp_path, "r1", "r0")
+     state(tmp_path, "r2", "r1")
+     assert chain(child) is None
+diff --git a/tests/test_audit_s9_refused.py b/tests/test_audit_s9_refused.py
+new file mode 100644
+index 000000000..5d4cc4e76
+--- /dev/null
++++ b/tests/test_audit_s9_refused.py
+@@ -0,0 +1,119 @@
++"""E-DL-08d: when the run-kind rule refuses, the Library and workbook read "Not recorded".
++
++A call log that is unreadable, mixed or malformed, or a resume chain that is mixed, leaves the
++recorded ``live-provider`` unproven. The Library row and the workbook's Run kind then say so; the
++delivered limitation words (cpos), a missing log and the recorded files are as before.
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++from pathlib import Path
++
++import credit_snapshot_case as cs
++import pytest
++from library_fixtures import make_run, method
++from test_audit_s9_chain import kinds, pair, record_execution, state
++from test_audit_s9_run_kind import call, run_kind_cells, synthetic_calls, write_calls
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow.library_index import build_library, workflow_run
++from deploy_workflow.owners import cpos
++
++LOGGER = "deploy_workflow.library_index"
++
++
++def mixed_log(folder: Path) -> None:
++    run = json.loads((folder / "workflow.json").read_text())["run"]
++    write_calls(
++        folder,
++        [json.dumps(call(run, "CP-0")), json.dumps(call(run, "CP-1", model="gpt-6.1-sol"))],
++    )
++
++
++def malformed_log(folder: Path) -> None:
++    write_calls(folder, ["{not json"])
++
++
++def mixed_chain(workspace: Path) -> Path:
++    pair(workspace, child_log=True)  # synthetic parent, child with real calls
++    return workspace / "runs" / "run-b"
++
++
++def workbook_words(folder: Path) -> str:
++    completion = json.loads(next(folder.glob("completed-*.json")).read_text())
++    return snap.run_kind(snap._execution(completion, folder))
++
++
++def delivered(folder: Path) -> dict:
++    _, workflow, _ = workflow_run(folder)
++    held = {"CP-0": "live-provider", "CP-1": "retained-response-replay"}
++
++    class Request:
++        run = type("R", (), {"model_dump": lambda self, mode: workflow["run"]})()
++        instructions = workflow["instructions"]
++
++    return cpos._delivered_execution(folder, Request(), held)  # type: ignore[arg-type]
++
++
++@pytest.mark.parametrize("damage", [mixed_log, malformed_log])
++def test_a_refused_call_log_reads_not_recorded_and_the_record_is_kept(tmp_path, caplog, damage):
++    folder = make_run(tmp_path, "run-a")
++    damage(folder)
++    with caplog.at_level(logging.WARNING, logger=LOGGER):
++        library = build_library(tmp_path, tmp_path / "library", method(""))
++        assert workbook_words(folder) == "Not recorded"
++    assert [m["execution"] for m in library.runs[0]["modules"]] == ["Not recorded"] * 2
++    assert any("call log not read" in r.getMessage() for r in caplog.records)
++    recorded = json.loads(next(folder.glob("completed-*.json")).read_text())
++    assert set(recorded["module_execution"].values()) == {"live-provider"}
++    assert delivered(folder) == {"CP-0": "live-provider", "CP-1": "retained-response-replay"}
++
++
++def test_a_mixed_resume_chain_reads_not_recorded(tmp_path, caplog):
++    folder = mixed_chain(tmp_path)
++    with caplog.at_level(logging.WARNING, logger=LOGGER):
++        assert kinds(tmp_path)["run-b"] == ["Not recorded"] * 2
++        assert workbook_words(folder) == "Not recorded"
++    assert any("mixes run kinds" in r.getMessage() for r in caplog.records)
++    assert delivered(folder)["CP-0"] == "live-provider"  # cpos keeps the recorded value
++
++
++def test_an_unfollowable_chain_reads_not_recorded(tmp_path):
++    pair(tmp_path)
++    state(tmp_path, "run-b", "run-gone")
++    assert kinds(tmp_path)["run-b"] == ["Not recorded"] * 2
++
++
++def test_a_missing_log_and_a_synthetic_log_read_as_before(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    (folder / "live" / "calls.jsonl").unlink()
++    assert kinds(tmp_path) == {"run-a": ["Model provider"] * 2}
++    assert workbook_words(folder) == "Model provider"
++    synthetic_calls(folder)
++    assert kinds(tmp_path) == {"run-a": ["Synthetic test"] * 2}
++
++
++def test_the_workbook_cell_and_sources_row_read_not_recorded(tmp_path_factory):
++    built = cs.build_case(tmp_path_factory.mktemp("refused"), cs.CASES["full"])
++    malformed_log(built.folder)
++    value, source = run_kind_cells(built.folder, built.stores.both())
++    assert value == "Not recorded"
++    assert "Model provider" not in source
++
++
++def test_the_methodology_check_still_reads_the_recorded_execution(tmp_path):
++    folder = make_run(tmp_path, "run-a")
++    record_execution(folder)
++    malformed_log(folder)
++    library = build_library(tmp_path, tmp_path / "library", method(""))
++    assert library.excluded == []  # a refused run stays admitted
++
++
++def test_an_ancestor_with_no_inbox_record_is_a_refusal_not_a_chain_root(tmp_path, caplog):
++    pair(tmp_path)  # run-a is synthetic
++    (tmp_path / "state" / "run-a.json").unlink()
++    with caplog.at_level(logging.WARNING, logger=LOGGER):
++        assert kinds(tmp_path)["run-b"] == ["Not recorded"] * 2
++    assert any("resume chain not read" in r.getMessage() for r in caplog.records)
+diff --git a/tests/test_audit_s9_run_kind.py b/tests/test_audit_s9_run_kind.py
+index 3498ea3d1..04f6e79bd 100644
+--- a/tests/test_audit_s9_run_kind.py
++++ b/tests/test_audit_s9_run_kind.py
+@@ -75,7 +75,7 @@ def test_a_retained_live_run_whose_log_cannot_be_read_stays_live_and_is_logged(t
+     synthetic_calls(folder)
+     write_calls(folder, ["{not json"])
+     with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
+-        assert library_modules(tmp_path) == ["Model provider", "Model provider"]
++        assert library_modules(tmp_path) == ["Not recorded", "Not recorded"]
+     assert any("call log not read as synthetic" in r.getMessage() for r in caplog.records)
+ 
+ 
+@@ -87,7 +87,7 @@ def test_a_log_that_mixes_synthetic_and_real_calls_is_not_called_synthetic(tmp_p
+         [json.dumps(call(run, "CP-0")), json.dumps(call(run, "CP-1", model="gpt-6.1-sol"))],
+     )
+     with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
+-        assert library_modules(tmp_path) == ["Model provider", "Model provider"]
++        assert library_modules(tmp_path) == ["Not recorded", "Not recorded"]
+     assert caplog.records
+ 
+ 
+diff --git a/tests/test_cpos_parallel.py b/tests/test_cpos_parallel.py
+index 962c040f5..9fb3592ac 100644
+--- a/tests/test_cpos_parallel.py
++++ b/tests/test_cpos_parallel.py
+@@ -2756,3 +2756,18 @@ def test_h02_run_live_handoffs_completes_without_self_deadlock(tmp_path, monkeyp
+         )
+     )
+     assert receipt.is_file() and progress(read_events(run_dir / EVENTS)).delivered
++
++
++def test_a_whole_event_missing_only_its_newline_is_kept_when_appended_to(tmp_path: Path) -> None:
++    (tmp_path / EVENTS).write_bytes(b'{"event": "first"}')
++    append_event(tmp_path, "second")
++    assert [e["event"] for e in read_events(tmp_path / EVENTS)] == ["first", "second"]
++
++
++def test_a_torn_only_line_is_cut_with_a_warning(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    (tmp_path / EVENTS).write_bytes(b'{"event": "fi')
++    append_event(tmp_path, "second")
++    assert [e["event"] for e in read_events(tmp_path / EVENTS)] == ["second"]
++    assert "torn line; 13 bytes dropped" in caplog.text
+diff --git a/tests/test_portfolio_export.py b/tests/test_portfolio_export.py
+index 689fbf756..21f2b73d7 100644
+--- a/tests/test_portfolio_export.py
++++ b/tests/test_portfolio_export.py
+@@ -2442,3 +2442,107 @@ def test_a_percent_cell_stored_beyond_a_double_does_not_break_the_check():
+     assert done == 2
+     report = validate_export({synth.BOOK: out.getvalue()}, run_date=synth.AS_OF)
+     assert report.files
++
++
++def test_an_unread_tranche_is_reported_and_the_total_is_not_compared_with_a_partial_sum():
++    spec = synth.clean()
++    place = next(i for i, row in enumerate(spec.mandate) if row[1] == "Class B Notes")
++    spec.mandate[place][2] = "TBC"
++    found = [f for f in findings(spec) if f[1] == "Mandate"]
++    problem = (
++        "the capital structure row Class B Notes 'TBC' cannot be read as an amount; not "
++        "coerced, so the total is not compared with the tranches' sum"
++    )
++    assert [(f[2], f[3]) for f in found] == [(f"row {place + 1}", problem)]
++
++
++def test_an_unread_collateral_amount_is_reported():
++    spec = synth.clean()
++    spec.mandate.insert(-1, ["Capital Structure", "Collateral Par", "#N/A N/A", ""])
++    problems = [f[3] for f in findings(spec) if f[1] == "Mandate"]
++    assert len(problems) == 1
++    assert "Collateral Par '#N/A N/A' cannot be read" in problems[0]
++
++
++@pytest.mark.parametrize(
++    ("field", "value"),
++    [
++        ("Currency", "USD"),
++        ("Reinvestment Period End", "15-Jan-2029"),
++        ("Reinvestment Period", "15-Mar-2025 to 15-Mar-2027"),
++        ("Rating Agencies", "Moody's / S&P"),
++        ("Collateral Manager", "Example Manager LLP (fictional)"),
++        ("Notes Currency", "USD"),
++        ("Facility Agent", "Example Bank (fictional)"),
++        ("Class A Payment Dates", "Quarterly"),
++    ],
++)
++def test_a_capital_structure_row_that_is_not_an_amount_changes_nothing(field, value):
++    spec = synth.clean()
++    spec.mandate.insert(3, ["Capital Structure", field, value, ""])
++    assert findings(spec) == []
++    total = next(row for row in spec.mandate if row[1] == "Total Liabilities + Equity")
++    total[2] = "$90,000,000"
++    assert any("is not its 7 tranches' sum" in f[3] for f in findings(spec))
++
++
++@pytest.mark.parametrize(
++    ("field", "value"),
++    [
++        ("Class B Notes", "SOFR + 190bps"),
++        ("Class A-1 (AAA/Aaa)", "see schedule"),
++        ("Class X", ""),
++        ("Class A-2 Notes due 2038", "TBC"),
++        ("Subordinated Notes (Equity)", "—"),
++        ("Term Loan B", "15-Jan-2029"),
++        ("Senior Revolving Facility", "n/a"),
++        ("A-3", "#N/A N/A"),
++        ("A-3", "$10.000.000"),
++        ("A-3", "USD ~5,000,000"),
++        ("A-3", "10.000.000"),
++    ],
++)
++def test_a_missing_tranche_amount_is_reported_and_stops_the_sum_check(field, value):
++    spec = synth.clean()
++    spec.mandate.insert(3, ["Capital Structure", field, value, ""])
++    total = next(row for row in spec.mandate if row[1] == "Total Liabilities + Equity")
++    total[2] = "$99,000,000"
++    problems = [f[3] for f in findings(spec) if f[1] == "Mandate"]
++    assert len(problems) == 1, problems
++    assert "cannot be read as an amount" in problems[0]
++
++
++@pytest.mark.parametrize("at", ["before the total", "after the total"])
++@pytest.mark.parametrize(
++    ("field", "value"),
++    [("Total (% of capital)", "100%"), ("Class A-1 Notes (% of total)", "40.0%")],
++)
++def test_a_percentage_row_beside_a_money_total_changes_nothing(field, value, at):
++    spec = synth.clean()
++    place = next(i for i, row in enumerate(spec.mandate) if row[1] == "Total Liabilities + Equity")
++    spec.mandate.insert(place + (at == "after the total"), ["Capital Structure", field, value, ""])
++    assert findings(spec) == []
++    total = next(row for row in spec.mandate if row[1] == "Total Liabilities + Equity")
++    total[2] = "$90,000,000"
++    problems = [f[3] for f in findings(spec) if f[1] == "Mandate"]
++    assert any("is not its 7 tranches' sum" in p for p in problems), problems
++    assert not any("cannot be read" in p for p in problems), problems
++
++
++def test_a_percent_of_total_tranche_row_with_no_total_row_is_not_reported():
++    spec = synth.clean()
++    spec.mandate = [row for row in spec.mandate if row[1] != "Total Liabilities + Equity"]
++    spec.mandate.insert(3, ["Capital Structure", "Class A-1 Notes (% of total)", "40.0%", ""])
++    assert [f for f in findings(spec) if f[1] == "Mandate"] == []
++
++
++def test_a_total_given_only_as_a_percentage_is_still_reported():
++    spec = synth.clean()
++    place = next(i for i, row in enumerate(spec.mandate) if row[1] == "Total Liabilities + Equity")
++    spec.mandate[place] = ["Capital Structure", "Total (% of capital)", "100%", ""]
++    found = [f for f in findings(spec) if f[1] == "Mandate"]
++    problem = (
++        "the capital structure row Total (% of capital) '100%' cannot be read as an amount; not "
++        "coerced, so neither the tranches' sum nor the collateral is checked against it"
++    )
++    assert [(f[2], f[3]) for f in found] == [(f"row {place + 1}", problem)]
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index 8adeabf0b..12e36c90c 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -849,23 +849,44 @@ async function checkCalendar(report, artifacts, channel, page) {
+       .textContent()) ?? "",
+     /^Recorded by 10 modules/u,
+   );
+-  // The folded row's sources control still reaches the evidence of each of the 10 modules.
+-  const sources = folded.getByRole("button", { name: /^Show sources for Synthetic note ·/u });
+-  assert.equal(await sources.count(), 10);
+-  const reached = new Set();
+-  for (let index = 0; index < 10; index += 1) {
+-    reached.add(await checkTraceFocus(page, sources.nth(index), /Filing p\.1/u));
+-  }
+-  assert.equal(reached.size, 10);
++  // S7b: the folded row has one sources control. Its drawer states the 10 recording modules and
++  // gives each a link to its own Evidence row.
+   await events.screenshot({ path: path.join(artifacts, `${channel}-calendar.png`) });
+-  const source = table.getByRole("button", { name: /^Show sources for Synthetic note ·/u }).first();
+-  const href = await checkTraceFocus(page, source, /Filing p\.1/u);
+-  assert.match(href, /#evidence\/.+~[0-9a-f]{64}-\d+$/u);
+-  await table.waitFor();
++  const source = folded.getByRole("button", {
++    name: "Show sources for Synthetic note",
++    exact: true,
++  });
++  assert.equal(await source.count(), 1);
+   await source.press("Enter");
+-  await page.getByRole("dialog").getByRole("link", { name: "Open in Evidence" }).click();
+-  await page.waitForURL(new URL(href, page.url()).href);
+-  await report.getByRole("cell", { name: "Filing p.1", exact: true }).waitFor();
++  const drawer = page.getByRole("dialog");
++  await drawer.getByText("Recorded by 10 modules", { exact: true }).waitFor();
++  const links = drawer.getByRole("link", { name: /^Recorded by /u });
++  assert.equal(await links.count(), 10);
++  const hrefs = await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")));
++  assert.equal(new Set(hrefs).size, 10);
++  for (const href of hrefs) assert.match(href, /#evidence\/.+~[0-9a-f]{64}-\d+$/u);
++  // Closing the drawer with Escape returns focus to its trigger.
++  const trigger = await source.elementHandle();
++  try {
++    await page.keyboard.press("Escape");
++    await drawer.waitFor({ state: "hidden" });
++    await page.waitForFunction((element) => document.activeElement === element, trigger);
++  } finally {
++    await trigger.dispose();
++  }
++  // The first and the last module's links each land on their own Evidence row.
++  const last = hrefs.length - 1;
++  for (const at of [0, last]) {
++    await source.press("Enter");
++    await drawer.getByText("Recorded by 10 modules", { exact: true }).waitFor();
++    await links.nth(at).click();
++    await page.waitForURL(new URL(hrefs[at], page.url()).href);
++    await report.getByRole("cell", { name: "Filing p.1", exact: true }).waitFor();
++    if (at !== last) {
++      await page.goBack();
++      await table.waitFor();
++    }
++  }
+ }
+ 
+ async function checkModuleRecords(report, page, modules) {
+diff --git a/web/src/pages/connected/report/ArtifactDownloads.audit.test.tsx b/web/src/pages/connected/report/ArtifactDownloads.audit.test.tsx
+index 79162ee1f..9af1448c1 100644
+--- a/web/src/pages/connected/report/ArtifactDownloads.audit.test.tsx
++++ b/web/src/pages/connected/report/ArtifactDownloads.audit.test.tsx
+@@ -1,4 +1,4 @@
+-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+ import { afterEach, expect, it, vi } from "vitest";
+ import { ArtifactDownloads } from "./ArtifactDownloads";
+ 
+@@ -28,9 +28,7 @@ it("shows the first 12 hex characters of a published hash, the full 64 by title,
+   expect(within(calc as HTMLElement).getByText("No hash published")).toBeVisible();
+ });
+ 
+-it("copies the full 64-character hash from a named control", async () => {
+-  const writeText = vi.fn(() => Promise.resolve());
+-  vi.stubGlobal("navigator", { clipboard: { writeText } });
++function renderOneFile() {
+   vi.stubGlobal("fetch", () =>
+     Promise.resolve(
+       new Response(
+@@ -39,9 +37,43 @@ it("copies the full 64-character hash from a named control", async () => {
+     ),
+   );
+   render(<ArtifactDownloads folder="case" />);
++}
++
++it("copies the full 64-character hash from a named control", async () => {
++  const writeText = vi.fn(() => Promise.resolve());
++  vi.stubGlobal("navigator", { clipboard: { writeText } });
++  renderOneFile();
+   fireEvent.click(await screen.findByRole("button", { name: "Copy SHA-256 for HTML Model" }));
+   await waitFor(() => {
+     expect(writeText).toHaveBeenCalledWith(HASH);
+   });
+   expect(HASH).toHaveLength(64);
+ });
++
++it("confirms a copy with Copied in a polite live region for about two seconds, and says when it fails", async () => {
++  vi.useFakeTimers({ shouldAdvanceTime: true });
++  try {
++    const writeText = vi.fn(() => Promise.resolve());
++    vi.stubGlobal("navigator", { clipboard: { writeText } });
++    renderOneFile();
++    const button = await screen.findByRole("button", { name: "Copy SHA-256 for HTML Model" });
++    expect(button).toHaveTextContent("Copy");
++    fireEvent.click(button);
++    const copied = await screen.findByText("Copied");
++    expect(copied.closest("[aria-live]")).toHaveAttribute("aria-live", "polite");
++    await act(() => vi.advanceTimersByTimeAsync(1900));
++    expect(screen.getByText("Copied")).toBeVisible();
++    await act(() => vi.advanceTimersByTimeAsync(200));
++    expect(screen.queryByText("Copied")).toBeNull();
++    // The status keeps its width when empty, so the hash and the button do not move (layout is
++    // measured in the browser screenshots; jsdom has none).
++    expect(copied.closest("[aria-live]")).toHaveClass("min-w-[11ch]");
++
++    writeText.mockImplementationOnce(() => Promise.reject(new Error("denied")));
++    vi.spyOn(console, "warn").mockImplementation(() => undefined);
++    fireEvent.click(button);
++    expect(await screen.findByText("Copy failed")).toBeVisible();
++  } finally {
++    vi.useRealTimers();
++  }
++});
+diff --git a/web/src/pages/connected/report/ArtifactDownloads.tsx b/web/src/pages/connected/report/ArtifactDownloads.tsx
+index 63f1f2a19..2d34f723a 100644
+--- a/web/src/pages/connected/report/ArtifactDownloads.tsx
++++ b/web/src/pages/connected/report/ArtifactDownloads.tsx
+@@ -1,4 +1,4 @@
+-import { useCallback, useState } from "react";
++import { useCallback, useEffect, useRef, useState } from "react";
+ import { Button } from "@/components/base/buttons/button";
+ import { GapText } from "@/pages/library/parts/GapText";
+ import { useResource } from "../useResource";
+@@ -6,18 +6,35 @@ import { Tile } from "./overview/Tile";
+ 
+ type FileLink = { label: string; href: string; sha256?: string };
+ 
++/** How long "Copied" stays after a successful copy. */
++const COPIED_MS = 2000;
++
+ const NOT_LISTED = "The original model and calculation files could not be listed.";
+ 
+ /** The 12-character prefix, the full hash by title, and a named control that copies all 64. */
+ function FileHash({ value, name }: { value: string; name: string }) {
+-  const [failed, setFailed] = useState(false);
++  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
++  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
++  const mounted = useRef(true);
++  useEffect(() => {
++    mounted.current = true;
++    return () => {
++      mounted.current = false;
++      clearTimeout(timer.current);
++    };
++  }, []);
+   const copy = async () => {
++    clearTimeout(timer.current);
+     try {
+       await navigator.clipboard.writeText(value);
+-      setFailed(false);
++      if (!mounted.current) return;
++      setState("copied");
++      timer.current = setTimeout(() => {
++        setState("idle");
++      }, COPIED_MS);
+     } catch (error) {
+       console.warn("Clipboard unavailable for SHA-256 copy.", error);
+-      setFailed(true);
++      setState("failed");
+     }
+   };
+   return (
+@@ -25,16 +42,22 @@ function FileHash({ value, name }: { value: string; name: string }) {
+       <span title={value} className="font-mono text-small text-text-secondary">
+         {value.slice(0, 12)}
+       </span>
+-      <button
+-        type="button"
++      <Button
++        size="sm"
++        color="secondary"
+         onClick={() => {
+           void copy();
+         }}
+         aria-label={`Copy SHA-256 for ${name}`}
+-        className="min-h-8 cursor-pointer rounded-ds-xs border border-border-subtle px-2 text-caption text-text-secondary max-[480px]:min-h-11"
+       >
+-        {failed ? "Copy failed" : "Copy"}
+-      </button>
++        Copy
++      </Button>
++      <span
++        aria-live="polite"
++        className="inline-block min-w-[11ch] text-caption text-text-secondary"
++      >
++        {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : ""}
++      </span>
+     </span>
+   );
+ }
+diff --git a/web/src/pages/connected/report/Calendar.audit.test.tsx b/web/src/pages/connected/report/Calendar.audit.test.tsx
+index e650d2fd9..8106a9c03 100644
+--- a/web/src/pages/connected/report/Calendar.audit.test.tsx
++++ b/web/src/pages/connected/report/Calendar.audit.test.tsx
+@@ -38,7 +38,7 @@ const NOTES = [
+ ];
+ 
+ // E-RP-02 (RP-027)
+-it("draws an event several modules record once, names the recorders and keeps every trace", () => {
++it("draws an event several modules record once, names the recorders and draws one trace control", () => {
+   sequence = 0;
+   const calendar = buildCalendar(
+     [entry("CP-2D", NOTES), entry("CP-3C", NOTES), entry("CP-4", NOTES)],
+@@ -49,7 +49,7 @@ it("draws an event several modules record once, names the recorders and keeps ev
+   expect(table.getAllByRole("rowheader", { name: "Notes due" })).toHaveLength(1);
+   expect(table.getByText("Recorded by 3 modules")).toBeInTheDocument();
+   expect(screen.getByText(/^1 dated event\b/)).toBeInTheDocument();
+-  expect(table.getAllByRole("link", { name: /^Source for Notes due · / })).toHaveLength(3);
++  expect(table.getAllByRole("button", { name: /^Show sources for Notes due/ })).toHaveLength(1);
+ });
+ 
+ it("names the one recording module and never folds events that differ in date or precision", () => {
+diff --git a/web/src/pages/connected/report/Calendar.modules.audit.test.tsx b/web/src/pages/connected/report/Calendar.modules.audit.test.tsx
+new file mode 100644
+index 000000000..f974ed837
+--- /dev/null
++++ b/web/src/pages/connected/report/Calendar.modules.audit.test.tsx
+@@ -0,0 +1,75 @@
++import { afterEach, expect, it } from "vitest";
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { EVENT_HEADERS } from "../visuals/EventLane";
++import type { OutputEntry, Snapshot } from "../publishedReport";
++import { PublishedTraceProvider } from "./PublishedTrace";
++import { buildCalendar, Calendar } from "./Calendar";
++
++afterEach(cleanup);
++
++const eventCells = (source: string) => [
++  ...["2027-04-15", "day", "2026-09-30", "Notes due"],
++  ...["Scheduled — Contract", source, "Refinancing"],
++];
++function entry(module: string, id: string, sources: string[]): OutputEntry {
++  const tables = sources.map((source, i) => ({
++    type: "table" as const,
++    line: 20 + 20 * i,
++    headers: EVENT_HEADERS,
++    rows: [{ line: 22 + 20 * i, cells: eventCells(source) }],
++  }));
++  return {
++    selected: true,
++    output: {
++      module,
++      id,
++      label: module,
++      href: "",
++      sha256: id.repeat(64).slice(0, 64),
++      events: tables.map((t) => ({ lane: "Dated events", table: t.line })),
++    },
++    sections: [{ heading: "Events", line: 19, level: 3, blocks: tables }],
++  };
++}
++const snapshot = {
++  workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
++  chips: {},
++} as unknown as Snapshot;
++
++// E-RP-02: a module is counted once however many of its rows state the event; every row stays reachable.
++it("counts recording modules, not rows, in the table cell and the drawer header alike", () => {
++  const entries = [
++    entry("CP-2D", "a", ["agreement.pdf", "indenture.pdf"]),
++    entry("CP-4", "c", ["facility.docx"]),
++  ];
++  const calendar = buildCalendar(entries, "fold run");
++  render(
++    <PublishedTraceProvider
++      snapshot={snapshot}
++      folder="fold run"
++      entries={entries}
++      route="calendar"
++    >
++      <Calendar calendar={calendar} />
++    </PublishedTraceProvider>,
++  );
++  const tr = within(screen.getByRole("table", { name: "Published events" }))
++    .getByRole("rowheader", { name: "Notes due" })
++    .closest("tr") as HTMLElement;
++  expect(within(tr).getByText("Recorded by 2 modules")).toBeInTheDocument();
++  const controls = within(tr).getAllByRole("button", { name: /^Show sources for / });
++  expect(controls).toHaveLength(1);
++  fireEvent.click(controls[0] as HTMLElement);
++  const dialog = screen.getByRole("dialog");
++  expect((dialog.querySelector("header") as HTMLElement).textContent).toContain(
++    "Recorded by 2 modules",
++  );
++  expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
++  const hrefs = within(dialog)
++    .getAllByRole("link")
++    .map((link) => link.getAttribute("href"));
++  expect(new Set(hrefs).size).toBe(3);
++  for (const source of ["agreement.pdf", "indenture.pdf", "facility.docx"]) {
++    expect(within(dialog).getAllByText(source)).toHaveLength(1);
++  }
++});
+diff --git a/web/src/pages/connected/report/Calendar.test.tsx b/web/src/pages/connected/report/Calendar.test.tsx
+index 3b1fb1071..2b1d3f962 100644
+--- a/web/src/pages/connected/report/Calendar.test.tsx
++++ b/web/src/pages/connected/report/Calendar.test.tsx
+@@ -31,7 +31,7 @@ function entry(module: string, cells: string[], selected = true): OutputEntry {
+   };
+ }
+ 
+-it("draws one event several modules record once, keeps every row trace and shows precision as written", () => {
++it("draws one event several modules record once, draws one trace control per folded event and shows precision as written", () => {
+   entrySequence = 0;
+   const event = [
+     "2027-Q2",
+@@ -74,14 +74,15 @@ it("draws one event several modules record once, keeps every row trace and shows
+   expect(
+     markers.getByRole("button", { name: /Consent outcome, 15 Apr 2027, day/ }),
+   ).toHaveAttribute("data-event-category", "Scenario");
+-  expect(table.getByRole("link", { name: "Source for Notes due · Liquidity" })).toHaveAttribute(
++  expect(figure.queryByText(/approval\.pdf|agreement\.pdf|Earlier revision/)).toBeNull();
++  // One trace control for the folded event; its drawer links each recording module's own row.
++  const folded = table.getAllByRole("button", { name: /^Show sources for Notes due/ });
++  expect(folded).toHaveLength(1);
++  fireEvent.click(folded[0] as HTMLElement);
++  expect(screen.getByRole("link", { name: "Recorded by Liquidity" })).toHaveAttribute(
+     "href",
+     `/report/retained%20case#evidence/CP-2D-1~${"2".repeat(64)}-22`,
+   );
+-  expect(
+-    table.getByRole("link", { name: "Source for Notes due · Refinancing & LME" }),
+-  ).toHaveAttribute("href", `/report/retained%20case#evidence/CP-3C-2~${"3".repeat(64)}-22`);
+-  expect(figure.queryByText(/approval\.pdf|agreement\.pdf|Earlier revision/)).toBeNull();
+   expect(table.getAllByText("30 Sep 2026")).toHaveLength(1); // §1.1 day notation.
+   expect(table.getByText("Not supplied: publication date was absent")).toBeInTheDocument();
+ });
+diff --git a/web/src/pages/connected/report/Calendar.trace.audit.test.tsx b/web/src/pages/connected/report/Calendar.trace.audit.test.tsx
+new file mode 100644
+index 000000000..9e08149b0
+--- /dev/null
++++ b/web/src/pages/connected/report/Calendar.trace.audit.test.tsx
+@@ -0,0 +1,139 @@
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import type { OutputEntry, Snapshot } from "../publishedReport";
++import { EVENT_HEADERS } from "../visuals/EventLane";
++import { buildCalendar, Calendar } from "./Calendar";
++import { PublishedTraceProvider } from "./PublishedTrace";
++
++afterEach(cleanup);
++
++const NOTES = [
++  "2027-04-15",
++  "day",
++  "2026-09-30",
++  "Notes due",
++  "Scheduled — Contract",
++  "agreement.pdf",
++  "Refinancing",
++];
++
++function entry(module: string, id: string, cells: string[] = NOTES): OutputEntry {
++  const table = {
++    type: "table" as const,
++    line: 20,
++    headers: EVENT_HEADERS,
++    rows: [{ line: 22, cells }],
++  };
++  return {
++    selected: true,
++    output: {
++      module,
++      id,
++      label: module,
++      href: "",
++      sha256: id.repeat(64).slice(0, 64),
++      events: [{ lane: "Dated events", table: 20 }],
++    },
++    sections: [{ heading: "Events", line: 19, level: 3, blocks: [table] }],
++  };
++}
++
++const snapshot = {
++  workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] },
++  chips: {},
++} as unknown as Snapshot;
++
++function written(status: string, source: string) {
++  return ["2027-04-15", "day", "2026-09-30", "Notes due", status, source, "Refinancing"];
++}
++
++function open(entries: OutputEntry[]) {
++  const calendar = buildCalendar(entries, "fold run");
++  render(
++    <PublishedTraceProvider
++      snapshot={snapshot}
++      folder="fold run"
++      entries={entries}
++      route="calendar"
++    >
++      <Calendar calendar={calendar} />
++    </PublishedTraceProvider>,
++  );
++  const table = within(screen.getByRole("table", { name: "Published events" }));
++  const tr = table.getByRole("rowheader", { name: "Notes due" }).closest("tr") as HTMLElement;
++  // Exactly one control, and no per-row source link, for the folded event.
++  const controls = within(tr).getAllByRole("button", { name: /^Show sources for / });
++  expect(controls).toHaveLength(1);
++  expect(within(tr).queryAllByRole("link", { name: /^Source for / })).toHaveLength(0);
++  fireEvent.click(controls[0] as HTMLElement);
++  return { calendar, tr, dialog: screen.getByRole("dialog") };
++}
++
++// E-RP-02: one Evidence control per folded event, still reaching every recording module's row.
++it("draws one trace control for an event three modules record and lists all three rows in it", () => {
++  const entries = [entry("CP-2D", "a"), entry("CP-3C", "b"), entry("CP-4", "c")];
++  const { tr, dialog } = open(entries);
++  const drawer = within(dialog);
++  for (const module of ["Liquidity", "Refinancing & LME", "Legal & covenants"]) {
++    expect(drawer.getByText(`Recorded by ${module}`)).toBeInTheDocument();
++  }
++  // Every module wrote the same date, status and source: drawn once, not per module.
++  expect(drawer.getAllByText("15 Apr 2027")).toHaveLength(1);
++  expect(drawer.getAllByText("agreement.pdf")).toHaveLength(1);
++  expect(within(tr).getByText("Recorded by 3 modules")).toHaveAttribute(
++    "title",
++    "Liquidity, Refinancing & LME, Legal & covenants",
++  );
++});
++
++// E-RP-02 (S7.5 fix 2): a folded event's drawer names no single module or row, and each
++// recording module's line opens that module's own Evidence row.
++it("heads a folded drawer with the module count and links each module to its own row", () => {
++  const entries = [
++    entry("CP-2D", "a", written("Scheduled — per agreement.pdf s.4", "agreement.pdf p. 3")),
++    entry("CP-3C", "b", written("Scheduled — per indenture.pdf s.9", "indenture.pdf p. 12")),
++    entry("CP-4", "c", written("Scheduled — per facility.docx", "facility.docx s.7")),
++  ];
++  const { calendar, dialog } = open(entries);
++  const drawer = within(dialog);
++  const header = dialog.querySelector("header") as HTMLElement;
++  expect(header.textContent).toContain("Recorded by 3 modules");
++  expect(header.textContent).not.toMatch(/Liquidity|Refinancing|Legal|row/i);
++  expect(drawer.queryByRole("link", { name: /Open in Evidence/ })).toBeNull();
++  const targets = new Set<string>();
++  for (const module of ["Liquidity", "Refinancing & LME", "Legal & covenants"]) {
++    const link = drawer.getByRole("link", { name: `Recorded by ${module}` });
++    const own = calendar.rows.find((row) => row.owner === module);
++    expect(link).toHaveAttribute("href", own?.href);
++    targets.add(link.getAttribute("href") ?? "");
++  }
++  expect(targets.size).toBe(3);
++  expect(drawer.getAllByText("15 Apr 2027")).toHaveLength(1);
++  for (const value of ["Scheduled — per agreement.pdf s.4", "indenture.pdf p. 12"]) {
++    expect(drawer.getAllByText(value)).toHaveLength(1);
++  }
++});
++
++it("shows values every module shares once and per module only what differs", () => {
++  const entries = [
++    entry("CP-2D", "a", written("Scheduled — Contract", "agreement.pdf")),
++    entry("CP-3C", "b", written("Scheduled — Contract", "indenture.pdf")),
++    entry("CP-4", "c", written("Scheduled — Contract", "facility.docx")),
++  ];
++  const { dialog } = open(entries);
++  const drawer = within(dialog);
++  expect(drawer.getAllByText("15 Apr 2027")).toHaveLength(1);
++  expect(drawer.getAllByText("Scheduled — Contract")).toHaveLength(1);
++  for (const source of ["agreement.pdf", "indenture.pdf", "facility.docx"]) {
++    expect(drawer.getAllByText(source)).toHaveLength(1);
++  }
++  expect(dialog.textContent).not.toMatch(/CP-(2D|3C|4)\b/);
++});
++
++it("leaves a single-module event's drawer as it was", () => {
++  const entries = [entry("CP-2D", "a", written("Scheduled — Contract", "agreement.pdf"))];
++  const { dialog } = open(entries);
++  expect(within(dialog).getByRole("link", { name: "Open in Evidence" })).toBeInTheDocument();
++  expect(dialog.textContent).toContain("Liquidity");
++  expect(dialog.textContent).not.toContain("Recorded by");
++});
+diff --git a/web/src/pages/connected/report/Calendar.tsx b/web/src/pages/connected/report/Calendar.tsx
+index 89232f179..92e287f17 100644
+--- a/web/src/pages/connected/report/Calendar.tsx
++++ b/web/src/pages/connected/report/Calendar.tsx
+@@ -1,7 +1,16 @@
++import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
+ import { Table as KitTable } from "@/components/application/table/table";
+-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
++import {
++  Fragment,
++  useEffect,
++  useId,
++  useRef,
++  useState,
++  type ReactNode,
++  type RefObject,
++} from "react";
+ import { Missing } from "@/components/gap/Missing";
+-import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
++import { TRACE_HOST, TraceButton } from "@/pages/library/parts/TraceControl";
+ import { cx } from "@/utils/cx";
+ import { moduleName } from "../api";
+ import {
+@@ -24,7 +33,14 @@ import {
+ } from "../visuals/EventLane";
+ import { publishedTables, word } from "../visuals/visualData";
+ import { Bento, GapNote, Tile, Well } from "./overview/Tile";
+-import { type CalendarRow, type EventLocation, type FoldedEvent, foldRows } from "./calendarRows";
++import {
++  type CalendarRow,
++  type EventLocation,
++  type FoldedEvent,
++  foldRows,
++  recordedBy,
++  recordingModules,
++} from "./calendarRows";
+ import { PublishedSource } from "./PublishedTrace";
+ 
+ type UnplacedEvent = { href: string; cells: string[]; unreadable?: boolean };
+@@ -108,7 +124,9 @@ function placeEvents(block: Table, entry: OutputEntry, folder: string, owner: st
+   const rows: CalendarRow[] = events.flatMap(({ index, from, to }) => {
+     const at = readable[index] ?? -1;
+     const row = block.rows[at];
+-    return row ? [{ owner, href: href(at), cells: eventDisplay(row.cells), from, to }] : [];
++    if (!row) return [];
++    const written = { status: row.cells[4] ?? "", source: row.cells[5] ?? "" };
++    return [{ owner, href: href(at), cells: eventDisplay(row.cells), written, from, to }];
+   });
+   const unplaced: UnplacedEvent[] = block.rows.flatMap(({ cells }, index) => {
+     if (placed.has(index)) return [];
+@@ -140,7 +158,13 @@ function tableProblem(block: Table, blocks: Block[], readable: ReturnType<typeof
+ 
+ export function buildCalendar(entries: OutputEntry[], folder: string, pathway?: string | null) {
+   const calendars = entries.map((entry) => entryCalendar(entry, folder, pathway));
+-  const rows = calendars.flatMap(({ rows }) => rows);
++  const read = (text: string) => readerText(text, pathway);
++  const rows = calendars
++    .flatMap(({ rows }) => rows)
++    .map((row) => ({
++      ...row,
++      written: { status: read(row.written.status), source: read(row.written.source) },
++    }));
+   const gaps = calendars.flatMap(({ gaps }) => gaps);
+   rows.sort((a, b) => a.from - b.from || a.to - b.to);
+   return { rows, gaps, folder };
+@@ -277,6 +301,91 @@ function EventSource({ href, name }: { href: string; name: string }) {
+   );
+ }
+ 
++/** The written date, status and source of each recording module's row, in that order. */
++function writtenFields({ cells, written }: CalendarRow) {
++  return [cells[0] ? eventDateLabel(cells[0]) : "", written.status, written.source];
++}
++
++/**
++ * One trace control for a folded event. No single module's row heads it: the drawer says how many
++ * modules recorded the event, shows what they all wrote once, and gives each module a link to its
++ * own Evidence row with only what that module wrote differently.
++ */
++function FoldedSources({ rows, name }: { rows: CalendarRow[]; name: string }) {
++  const [isOpen, setOpen] = useState(false);
++  const modules = recordingModules(rows);
++  const fields = rows.map(writtenFields);
++  const shared = (at: number) => {
++    const first = fields[0]?.[at] ?? "";
++    return first !== "" && fields.every((field) => field[at] === first);
++  };
++  const close = () => {
++    setOpen(false);
++  };
++  return (
++    <>
++      <TraceButton
++        label={`Show sources for ${name}`}
++        open={() => {
++          setOpen(true);
++        }}
++      />
++      <SlideoutMenu
++        isOpen={isOpen}
++        onOpenChange={setOpen}
++        isDismissable
++        aria-label={`Sources for ${name}`}
++      >
++        <SlideoutMenu.Header onClose={close}>
++          <p className="pr-10 text-caption text-text-tertiary">
++            {recordedBy(modules.map(({ owner }) => owner))}
++          </p>
++          <h2 className="pr-10 text-h4 text-balance wrap-anywhere text-text-primary">{name}</h2>
++        </SlideoutMenu.Header>
++        <SlideoutMenu.Content>
++          <p className="flex flex-wrap gap-x-2 text-small text-text-secondary">
++            {(fields[0] ?? []).flatMap((value, at) =>
++              shared(at)
++                ? [
++                    <span key={at} className="whitespace-nowrap">
++                      {value}
++                    </span>,
++                  ]
++                : [],
++            )}
++          </p>
++          <ul className="grid gap-3">
++            {modules.map(({ owner, rows: own }) => (
++              <li key={owner} className="flex flex-col gap-1 border-t border-border-hairline pt-3">
++                {own.map((row, k) => (
++                  <Fragment key={row.href}>
++                    <a
++                      href={row.href}
++                      onClick={close}
++                      className="text-small font-medium text-pastel-blue-ink underline"
++                    >
++                      {own.length > 1
++                        ? `Recorded by ${owner} (${String(k + 1)} of ${String(own.length)})`
++                        : `Recorded by ${owner}`}
++                    </a>
++                    {writtenFields(row).map((value, at) =>
++                      shared(at) || fields.every((field) => field[at] === "") ? null : (
++                        <span key={at} className="text-small text-text-secondary">
++                          {value || <Missing />}
++                        </span>
++                      ),
++                    )}
++                  </Fragment>
++                ))}
++              </li>
++            ))}
++          </ul>
++        </SlideoutMenu.Content>
++      </SlideoutMenu>
++    </>
++  );
++}
++
+ const TABLE_HEAD = ["Event", "Date", "Status", "Credit relevance", "Module", "Evidence trace"];
+ const CAPTION =
+   "Events keep their recorded status (Historical or Scheduled) regardless of the run’s as-of date. Dates can be precise to the day, month, quarter or year.";
+@@ -324,7 +433,7 @@ function RecordedBy({ owners }: { owners: string[] }) {
+   if (owners.length <= 1) return <span className="min-w-0">{only || <Missing />}</span>;
+   return (
+     <span className="min-w-0">
+-      {`Recorded by ${String(owners.length)} modules`}
++      <span title={owners.join(", ")}>{recordedBy(owners)}</span>
+       <span className="sr-only">{`: ${owners.join(", ")}`}</span>
+     </span>
+   );
+@@ -386,12 +495,19 @@ function EventsTable({
+                 {relevance ? <span className="cs-cal-kind">{relevance}</span> : <Missing />}
+               </td>
+               <td data-label="Module" className={CELL}>
+-                <RecordedBy owners={[...new Set(rows.map((row) => row.owner))]} />
++                <RecordedBy owners={recordingModules(rows).map(({ owner }) => owner)} />
+               </td>
+               <td data-label="Evidence trace" className={CELL}>
+-                {rows.map(({ href, owner }) => (
+-                  <EventSource key={href} href={href} name={`${eventName(cells)} · ${owner}`} />
+-                ))}
++                {rows.length > 1 ? (
++                  <FoldedSources rows={rows} name={eventName(cells)} />
++                ) : (
++                  rows[0] && (
++                    <EventSource
++                      href={rows[0].href}
++                      name={`${eventName(cells)} · ${rows[0].owner}`}
++                    />
++                  )
++                )}
+               </td>
+             </tr>
+           );
+diff --git a/web/src/pages/connected/report/calendarRows.ts b/web/src/pages/connected/report/calendarRows.ts
+index 75e7a362f..c66db52c3 100644
+--- a/web/src/pages/connected/report/calendarRows.ts
++++ b/web/src/pages/connected/report/calendarRows.ts
+@@ -1,5 +1,11 @@
+ export type EventLocation = { owner: string; href: string };
+-export type CalendarRow = EventLocation & { cells: string[]; from: number; to: number };
++/** `written` keeps the status and source as recorded: only the one trace drawer shows them. */
++export type CalendarRow = EventLocation & {
++  cells: string[];
++  written: { status: string; source: string };
++  from: number;
++  to: number;
++};
+ 
+ /** What the Calendar draws for a name that only cites a register; it says nothing about the event. */
+ const PLACEHOLDER_NAME = "See Evidence";
+@@ -30,3 +36,19 @@ export function foldRows<R extends CalendarRow & { timingWithinRecordedPeriod?:
+   }
+   return [...found.values()];
+ }
++
++/**
++ * The modules that recorded a folded event, in the order first recorded, each with its own rows.
++ * A module is its owner name: one module writing the event in two tables is one module. Every
++ * module count and "Recorded by" line reads this.
++ */
++export function recordingModules<R extends CalendarRow>(rows: readonly R[]) {
++  const found = new Map<string, R[]>();
++  for (const row of rows) found.set(row.owner, [...(found.get(row.owner) ?? []), row]);
++  return [...found].map(([owner, own]) => ({ owner, rows: own }));
++}
++
++/** "Recorded by N modules", or the one module's name: the table cell and the drawer header. */
++export function recordedBy(owners: readonly string[]) {
++  return owners.length > 1 ? `Recorded by ${String(owners.length)} modules` : (owners[0] ?? "");
++}
+diff --git a/web/src/pages/connected/report/overview/DatesRow.tsx b/web/src/pages/connected/report/overview/DatesRow.tsx
+index c27943d28..4178af991 100644
+--- a/web/src/pages/connected/report/overview/DatesRow.tsx
++++ b/web/src/pages/connected/report/overview/DatesRow.tsx
+@@ -3,7 +3,7 @@ import { Button } from "@/components/base/buttons/button";
+ import type { PublishedRun, Snapshot } from "../../publishedReport";
+ import type { ReportView } from "../../reportView";
+ import { buildCalendar, upcomingCalendarRows } from "../Calendar";
+-import { foldRows } from "../calendarRows";
++import { foldRows, recordingModules } from "../calendarRows";
+ import { asOfDate } from "../../runFigures";
+ import { cx } from "@/utils/cx";
+ import { TextLink, textLinkClass } from "../../../run/TextLink";
+@@ -33,7 +33,7 @@ function events(rows: readonly WatchRow[]): Event[] {
+ }
+ 
+ const shown = (date: string) => asOfDate(date);
+-const owners = (event: Event) => [...new Set(event.rows.map((row) => row.owner))];
++const owners = (event: Event) => recordingModules(event.rows).map(({ owner }) => owner);
+ 
+ /** The events of one day share one mark, numbered by their places in the list below. */
+ type Mark = { key: string; from: number; numbers: number[] };
+@@ -205,7 +205,7 @@ function EventItem({ event, index }: { event: Event; index: number }) {
+         )}
+         <Recorded modules={owners(event)} />
+       </div>
+-      {/* One trace an event: the first module's row. The Calendar holds every module's row. */}
++      {/* One trace an event: the first module's row. The Calendar also draws one control per folded event and lists every module's row in its drawer. */}
+       {row && (
+         <PublishedSource
+           href={row.href}

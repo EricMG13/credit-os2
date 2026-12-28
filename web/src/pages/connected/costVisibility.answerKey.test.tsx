@@ -1,0 +1,279 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { ConnectedRun as Run } from "./api";
+import type { PublishedRun } from "./publishedReport";
+import { ReportRecord } from "./report/Record";
+import { RunProgress } from "./RunProgress";
+
+// AK-DG10: RunProgress, Resume, and ReportRecord never draw spend, cap, or settled USD figures
+// regardless of whether the reply payload carries cost fields or omits them.
+
+const RUN_ID = "20261124-210000-01";
+const FIGURES = [
+  "Spend against the cap",
+  "Cap usage is unavailable",
+  "Cap is unavailable",
+  "Recorded cap",
+  "Cap usage",
+  "8.38",
+  "7.31",
+  "1.07",
+];
+
+const spendRun = {
+  id: RUN_ID,
+  status: "running",
+  issuer_name: "Northbridge",
+  as_of: "2025-03-31",
+  pathway: "credit_snapshot",
+  modules: [
+    ["CP-0", "done"],
+    ["CP-1", "running"],
+    ["Report", "waiting"],
+  ],
+  cap: "30",
+  spent: "8.38",
+  settled_spent: "7.31",
+  held: "1.07",
+  started_at: "2026-11-24T21:00:00Z",
+  observed_at: "2026-11-24T21:05:00Z",
+  events: [],
+};
+const record: Run = {
+  id: "case",
+  issuer_name: "Issuer",
+  as_of: "2026-11-17",
+  pathway: "credit_snapshot",
+  status: "finished",
+  reason: "",
+  modules: [],
+  observed_at: "2026-11-17T12:00:00Z",
+  execution: "live-provider",
+  cap: "30",
+  spent: "8.38",
+  settled_spent: "7.31",
+  held: "1.07",
+  events: [],
+};
+const published = {
+  folder: "case",
+  issuer: "Issuer",
+  title: "Issuer credit view",
+  period: "2026",
+  asOf: "2026-11-17",
+  pathway: "credit_snapshot",
+  modules: {},
+  record: { steps: [] },
+  evidence: {
+    sources: [],
+    unused: [],
+    unrecorded: [],
+    noSourcesModules: [],
+    handoffs: [],
+    downloads: [],
+    zip: null,
+    record: { hashes: [], instructions: [], calls: [], cap: "30" },
+  },
+} as unknown as PublishedRun;
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function stub(body: unknown) {
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(body)));
+}
+
+function runPage() {
+  return render(<RunProgress id={RUN_ID} mode="live" />);
+}
+
+it("run page draws no spend block even when the reply still carries the figures", async () => {
+  stub(spendRun);
+  const { container } = runPage();
+  await screen.findByText("Module pipeline");
+  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
+});
+
+it("run page draws none when the figures are absent, and no note about them", async () => {
+  stub(
+    Object.fromEntries(
+      Object.entries(spendRun).filter(
+        ([key]) => !["cap", "spent", "settled_spent", "held"].includes(key),
+      ),
+    ),
+  );
+  const { container } = runPage();
+  await screen.findByText("Module pipeline");
+  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
+});
+
+it("run page draws no spend block or note when spent is null", async () => {
+  stub({ ...spendRun, spent: null });
+  const { container } = runPage();
+  await screen.findByText("Module pipeline");
+  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
+});
+
+it("report record draws no Cap usage item even when the reply carries figures", async () => {
+  stub(record);
+  const { container } = render(<ReportRecord run={published} entries={[]} mode="live" />);
+  await screen.findByText("Live provider", { exact: true });
+  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
+});
+
+it("resume sheet draws no cap or hold and posts without X-Shown-Cap", async () => {
+  let postHeaders: Headers | undefined;
+  const preview = {
+    run_id: RUN_ID,
+    issuer_id: "northbridge",
+    issuer_name: "Northbridge",
+    as_of: "2025-03-31",
+    pathway: "credit_snapshot",
+    model: "gpt-5.4",
+    effort: "medium",
+    status: "failed",
+    reason: "",
+    accepted_modules: ["CP-0"],
+    remaining_modules: ["CP-1"],
+    ordered_modules: ["CP-0", "CP-1"],
+    cap: "20",
+    hold: "2.5",
+    estimated_remaining: "6.25",
+    previous_spent: "6.4",
+    estimate_note: "",
+    prior: null,
+    prior_choice: "auto",
+    web_lookup: true,
+    web_search: true,
+    actor_locked: true,
+    submitted_by: "Eric G",
+    digest: "sha256:abc",
+  };
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/resume") && init?.method === "POST") {
+      postHeaders = new Headers(init.headers);
+      return Promise.resolve(
+        Response.json({ run: "n", status: "queued", resumed_from: RUN_ID, retained_modules: [] }),
+      );
+    }
+    if (url.endsWith("/resume")) return Promise.resolve(Response.json(preview));
+    return Promise.resolve(
+      Response.json({
+        ...spendRun,
+        status: "failed",
+        reason: "Draft rejected.",
+        stopped_by: "checker",
+        resumable: true,
+        ended_at: "2026-11-24T21:09:00Z",
+      }),
+    );
+  });
+  const onNavigate = vi.fn();
+  render(<RunProgress id={RUN_ID} mode="live" onNavigate={onNavigate} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
+  const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+  await within(dialog).findByRole("checkbox");
+  for (const text of ["Fresh spending cap", "Single-call hold", "Estimated remaining", "USD"])
+    expect(dialog.textContent).not.toContain(text);
+  fireEvent.click(within(dialog).getByRole("checkbox"));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Approve and resume run" }));
+  await waitFor(() => {
+    expect(onNavigate).toHaveBeenCalledWith("/run/n");
+  });
+  expect(postHeaders?.has("X-Shown-Cap")).toBe(false);
+});
+
+// Round 1 (mx-adversary F1, F2): the record's per-call "Settled USD" column and the resume sheet's
+// "USD 0.00" skip title are money figures too.
+const callsRun = {
+  ...published,
+  evidence: {
+    ...published.evidence,
+    record: {
+      ...published.evidence.record,
+      calls: [
+        {
+          module: "CP-1",
+          attempt: 1,
+          started: "2026-11-17T10:00:00Z",
+          http_status: 200,
+          error_class: null,
+          settled_usd: "7.31",
+        },
+      ],
+    },
+  },
+} as unknown as PublishedRun;
+
+it("report record draws no per-call Settled USD column", async () => {
+  stub(record);
+  const { container } = render(<ReportRecord run={callsRun} entries={[]} mode="live" />);
+  await screen.findByText("Live provider", { exact: true });
+  expect(container.textContent).toContain("Attempt");
+  for (const text of ["7.31", "1.07", "8.38", "USD", "Settled USD"])
+    expect(container.textContent).not.toContain(text);
+});
+
+async function resumeDialog() {
+  const preview = {
+    run_id: RUN_ID,
+    issuer_id: "northbridge",
+    issuer_name: "Northbridge",
+    as_of: "2025-03-31",
+    pathway: "credit_snapshot",
+    model: "gpt-5.4",
+    effort: "medium",
+    status: "failed",
+    reason: "",
+    accepted_modules: ["CP-0"],
+    remaining_modules: ["CP-1"],
+    ordered_modules: ["CP-0", "CP-1"],
+    cap: "20",
+    hold: "2.5",
+    estimated_remaining: "6.25",
+    previous_spent: "6.4",
+    estimate_note: "",
+    prior: null,
+    prior_choice: "auto",
+    web_lookup: true,
+    web_search: true,
+    actor_locked: true,
+    submitted_by: "Eric G",
+    digest: "sha256:abc",
+  };
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/resume")) return Promise.resolve(Response.json(preview));
+    return Promise.resolve(
+      Response.json({
+        ...spendRun,
+        status: "failed",
+        reason: "Draft rejected.",
+        stopped_by: "checker",
+        resumable: true,
+        ended_at: "2026-11-24T21:09:00Z",
+      }),
+    );
+  });
+  render(<RunProgress id={RUN_ID} mode="live" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume stopped run" }));
+  const dialog = await screen.findByRole("dialog", { name: "Resume stopped run" });
+  await within(dialog).findByRole("checkbox");
+  return dialog;
+}
+
+it("the resume sheet's skipped-modules title omits USD 0.00", async () => {
+  const dialog = await resumeDialog();
+  expect(dialog.textContent).toContain("Skipped (already accepted)");
+  expect(dialog.textContent).not.toContain("USD");
+});
+
+it("a page rendered without a provider fails closed", async () => {
+  stub(spendRun);
+  const { container } = render(<RunProgress id={RUN_ID} mode="live" />);
+  await screen.findByText("Module pipeline");
+  for (const text of FIGURES) expect(container.textContent).not.toContain(text);
+});

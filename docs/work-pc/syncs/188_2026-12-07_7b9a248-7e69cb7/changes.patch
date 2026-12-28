@@ -1,0 +1,22 @@
+diff --git a/.github/workflows/checks.yml b/.github/workflows/checks.yml
+index 3b6bde0d6..b17d291fd 100644
+--- a/.github/workflows/checks.yml
++++ b/.github/workflows/checks.yml
+@@ -34,7 +34,7 @@ jobs:
+     strategy:
+       fail-fast: false
+       matrix:
+-        shard: [0, 1, 2, 3, 4, 5]
++        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+     steps:
+       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+         with:
+@@ -54,7 +54,7 @@ jobs:
+       - name: pytest (known failures deselected)
+         env:
+           PYTEST_SHARD_INDEX: ${{ matrix.shard }}
+-          PYTEST_SHARD_TOTAL: 6
++          PYTEST_SHARD_TOTAL: 10
+         run: |
+           deselect=$(sed -e 's/#.*//' -e '/^\s*$/d' tests/known-failures.txt | awk '{print "--deselect=" $1}')
+           uv run pytest -q -p no:cacheprovider --durations=15 -m "not live and not browser and not slow" $deselect tests proof/test_launcher.py

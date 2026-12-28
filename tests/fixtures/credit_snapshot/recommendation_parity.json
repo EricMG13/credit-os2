@@ -1,0 +1,304 @@
+{
+  "schema": "recommendation-parity/1",
+  "source": "docs/methodology/portfolio-recommendation.md (sections 2, 4, 5, 6, 7)",
+  "credit_score_cases": [
+    {
+      "id": "worked_example_1_15_factors_mean_2_60",
+      "factors": {
+        "Scale": 2,
+        "Market position": 2,
+        "Regulatory exposure": 3,
+        "Technology": 2,
+        "Barriers to entry": 2,
+        "Leverage": 3,
+        "Free cash flow": 3,
+        "Liquidity": 3,
+        "Rating trend": 3,
+        "Geographic diversification": 3,
+        "Product diversification": 3,
+        "Market share": 2,
+        "Customer concentration": 2,
+        "Market access": 3,
+        "Maturity profile": 3,
+        "Interest cover": null,
+        "Financial policy": null
+      },
+      "expected": {
+        "score": 3,
+        "score_name": "Fair",
+        "scored": 15,
+        "mean_text": "2.60",
+        "floored": false
+      }
+    },
+    {
+      "id": "worked_example_2_exact_half_2_50_liquidity_5_floor",
+      "factors": {
+        "Scale": 2,
+        "Market position": 2,
+        "Regulatory exposure": 2,
+        "Technology": 2,
+        "Barriers to entry": 2,
+        "Leverage": 3,
+        "Free cash flow": 3,
+        "Liquidity": 5,
+        "Rating trend": 2,
+        "Geographic diversification": 2,
+        "Product diversification": 2,
+        "Market share": 2,
+        "Customer concentration": 2,
+        "Market access": 3,
+        "Maturity profile": 3,
+        "Interest cover": 3,
+        "Financial policy": null
+      },
+      "expected": {
+        "score": 4,
+        "score_name": "Weak",
+        "scored": 16,
+        "mean_text": "2.50",
+        "floored": true
+      }
+    },
+    {
+      "id": "exact_half_2_50_no_floor_rounds_to_3",
+      "factors": {
+        "Scale": 2,
+        "Market position": 2,
+        "Regulatory exposure": 2,
+        "Technology": 2,
+        "Barriers to entry": 2,
+        "Leverage": 3,
+        "Free cash flow": 3,
+        "Liquidity": 3,
+        "Rating trend": 3,
+        "Geographic diversification": 3,
+        "Product diversification": 3,
+        "Market share": 2,
+        "Customer concentration": null,
+        "Market access": null,
+        "Maturity profile": null,
+        "Interest cover": null,
+        "Financial policy": null
+      },
+      "expected": {
+        "score": 3,
+        "score_name": "Fair",
+        "scored": 12,
+        "mean_text": "2.50",
+        "floored": false
+      }
+    },
+    {
+      "id": "maturity_profile_5_caps_strong_mean_to_4",
+      "factors": {
+        "Scale": 1,
+        "Market position": 1,
+        "Regulatory exposure": 1,
+        "Technology": 1,
+        "Barriers to entry": 1,
+        "Leverage": 1,
+        "Free cash flow": 1,
+        "Liquidity": 1,
+        "Rating trend": 1,
+        "Geographic diversification": 1,
+        "Product diversification": 1,
+        "Market share": 1,
+        "Customer concentration": 1,
+        "Market access": 1,
+        "Maturity profile": 5,
+        "Interest cover": 1,
+        "Financial policy": 1
+      },
+      "expected": {
+        "score": 4,
+        "score_name": "Weak",
+        "scored": 17,
+        "mean_text": "1.24",
+        "floored": true
+      }
+    },
+    {
+      "id": "fewer_than_12_factors_returns_null",
+      "factors": {
+        "Scale": 2,
+        "Market position": 2,
+        "Regulatory exposure": 2,
+        "Technology": 2,
+        "Barriers to entry": 2,
+        "Leverage": 2,
+        "Free cash flow": 2,
+        "Liquidity": 2,
+        "Rating trend": 2,
+        "Geographic diversification": 2,
+        "Product diversification": 2,
+        "Market share": null,
+        "Customer concentration": null,
+        "Market access": null,
+        "Maturity profile": null,
+        "Interest cover": null,
+        "Financial policy": null
+      },
+      "expected": {
+        "score": null,
+        "score_name": null,
+        "scored": 11,
+        "mean_text": null,
+        "floored": false
+      }
+    },
+    {
+      "id": "all_17_scored_5_not_floored",
+      "factors": {
+        "Scale": 5,
+        "Market position": 5,
+        "Regulatory exposure": 5,
+        "Technology": 5,
+        "Barriers to entry": 5,
+        "Leverage": 5,
+        "Free cash flow": 5,
+        "Liquidity": 5,
+        "Rating trend": 5,
+        "Geographic diversification": 5,
+        "Product diversification": 5,
+        "Market share": 5,
+        "Customer concentration": 5,
+        "Market access": 5,
+        "Maturity profile": 5,
+        "Interest cover": 5,
+        "Financial policy": 5
+      },
+      "expected": {
+        "score": 5,
+        "score_name": "Stressed",
+        "scored": 17,
+        "mean_text": "5.00",
+        "floored": false
+      }
+    }
+  ],
+  "valuation_band_cases": [
+    {"diff_bp": "150", "bucket_names": 8, "expected": 1},
+    {"diff_bp": "100", "bucket_names": 5, "expected": 1},
+    {"diff_bp": "99.99", "bucket_names": 5, "expected": 2},
+    {"diff_bp": "40.01", "bucket_names": 5, "expected": 2},
+    {"diff_bp": "40", "bucket_names": 5, "expected": 3},
+    {"diff_bp": "0", "bucket_names": 5, "expected": 3},
+    {"diff_bp": "-40", "bucket_names": 5, "expected": 3},
+    {"diff_bp": "-40.01", "bucket_names": 5, "expected": 4},
+    {"diff_bp": "-99.99", "bucket_names": 5, "expected": 4},
+    {"diff_bp": "-100", "bucket_names": 5, "expected": 5},
+    {"diff_bp": "-175.5", "bucket_names": 10, "expected": 5},
+    {"diff_bp": "120", "bucket_names": 4, "expected": null},
+    {"diff_bp": null, "bucket_names": 10, "expected": null}
+  ],
+  "matrix_5x5": [
+    [1, 2, 2, 3, 3],
+    [2, 2, 3, 3, 4],
+    [2, 3, 3, 4, 4],
+    [3, 3, 4, 4, 5],
+    [3, 4, 4, 5, 5]
+  ],
+  "portfolio_proposal_cases": [
+    {
+      "id": "worked_example_clo_ccc_breach_clean_1l_wins",
+      "credit_score": 2,
+      "instruments": [
+        {"name": "Second Lien Term Loan", "valuation": 1, "breached": true},
+        {"name": "First Lien Term Loan", "valuation": 2, "breached": false}
+      ],
+      "expected": {
+        "result": 2,
+        "recommendation_name": "Modest OW",
+        "held_to_mw": false,
+        "winning_instrument": "First Lien Term Loan"
+      }
+    },
+    {
+      "id": "single_instrument_strong_ow_held_to_mw_on_breach",
+      "credit_score": 1,
+      "instruments": [
+        {"name": "Senior Secured TLB", "valuation": 1, "breached": true}
+      ],
+      "expected": {
+        "result": 3,
+        "recommendation_name": "MW",
+        "held_to_mw": true,
+        "winning_instrument": "Senior Secured TLB"
+      }
+    },
+    {
+      "id": "weak_result_4_unchanged_on_breach",
+      "credit_score": 3,
+      "instruments": [
+        {"name": "Unsecured Notes", "valuation": 4, "breached": true}
+      ],
+      "expected": {
+        "result": 4,
+        "recommendation_name": "Modest UW",
+        "held_to_mw": false,
+        "winning_instrument": "Unsecured Notes"
+      }
+    },
+    {
+      "id": "tie_break_uncapped_before_capped_then_lower_val_then_alpha",
+      "credit_score": 2,
+      "instruments": [
+        {"name": "B Loan", "valuation": 1, "breached": true},
+        {"name": "C Loan", "valuation": 3, "breached": false},
+        {"name": "A Loan", "valuation": 3, "breached": false}
+      ],
+      "expected": {
+        "result": 3,
+        "recommendation_name": "MW",
+        "held_to_mw": false,
+        "winning_instrument": "A Loan"
+      }
+    },
+    {
+      "id": "no_credit_score_returns_null",
+      "credit_score": null,
+      "instruments": [
+        {"name": "Term Loan B", "valuation": 1, "breached": false}
+      ],
+      "expected": {
+        "result": null,
+        "recommendation_name": null,
+        "held_to_mw": false,
+        "winning_instrument": "Term Loan B"
+      }
+    }
+  ],
+  "ev_equity_solver_cases": [
+    {
+      "id": "from_ev_multiple",
+      "ltm_ebitda": 412.0,
+      "net_debt": 1895.0,
+      "ev_multiple_input": 10.5,
+      "equity_value_input": null,
+      "expected_ev": 4326.0,
+      "expected_equity": 2431.0,
+      "expected_multiple": 10.5
+    },
+    {
+      "id": "from_equity_value",
+      "ltm_ebitda": 400.0,
+      "net_debt": 1600.0,
+      "ev_multiple_input": null,
+      "equity_value_input": 2400.0,
+      "expected_ev": 4000.0,
+      "expected_equity": 2400.0,
+      "expected_multiple": 10.0
+    },
+    {
+      "id": "zero_ebitda_multiple_not_calculable",
+      "ltm_ebitda": 0.0,
+      "net_debt": 1000.0,
+      "ev_multiple_input": null,
+      "equity_value_input": 500.0,
+      "expected_ev": 1500.0,
+      "expected_equity": 500.0,
+      "expected_multiple": null
+    }
+  ]
+}

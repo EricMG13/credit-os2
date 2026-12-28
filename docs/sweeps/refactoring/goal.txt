@@ -1,0 +1,5 @@
+GOAL: Discover-only refactoring sweep of the design-grill branch, design/base d8ed474b7 against main 930f56724, per docs/sweeps/refactoring/CONTRACT.md.
+BOUNDS: <=25 register rows, no launch in this PR, zero spend, no deps, owner merges.
+SCOPE: lead coordinator manifest .superpowers/sdd/design-grill/lead/sweep/changed-files.txt (sha256 ffcd736c761e94db...), 279 files, plus callers; Signal news excluded.
+DONE: every row dispositioned in runs/2026-12-03/register.md; open rows owned by the end-of-run fix path; register ends with Not verified:.
+RESUME: runs/2026-12-03/register.md; recheck start commit and manifest hash first.

@@ -1,0 +1,2086 @@
+diff --git a/docs/superpowers/specs/2026-11-30-redo-redesign.md b/docs/superpowers/specs/2026-11-30-redo-redesign.md
+index a89c10962..4012a8755 100644
+--- a/docs/superpowers/specs/2026-11-30-redo-redesign.md
++++ b/docs/superpowers/specs/2026-11-30-redo-redesign.md
+@@ -205,9 +205,9 @@ A visual is used when it shows a trend, a comparison or a connection faster than
+ otherwise the text is shaped (aligned figures, short labels, grouping). Components are taken or
+ adapted from the sources `DESIGN.md` lists, which include 21st.dev for
+ the components named in the owner's design notes only (G-2). Each is re-styled to the tokens
+-of §1.8; its licence is read before use; a new package needs a decision record. Charts and
+-tables in a bento card may have an expand button that widens the card to the full row; the
+-state is not kept. One draw-in when a figure first enters view, none
++of §1.8; its licence is read before use; a new package needs a decision record. Chart cards
++only (owner's decision of 2026-12-05) may have an expand button that widens the card to the
++full row; the state is not kept. One draw-in when a figure first enters view, none
+ under reduced motion; hover dims what is not on the path. A donut is used only for the parts of
+ one whole in one period (segment, end market, geography, customer), with labels on the chart and
+ the total in the centre; never for a trend, a ranking or a comparison of issuers. The look is
+@@ -666,7 +666,8 @@ export interface BentoCardProps {
+   size: BentoSize;
+   /** The card's name; the expand button reads "Expand <title>" and "Collapse <title>". */
+   title: string;
+-  /** Allowed only on `chart` and `table`. Widens the card to the full row. Not kept on reload. */
++  /** Allowed only on `chart` (owner's decision of 2026-12-05). Widens the card to the full row.
++   * Not kept on reload. */
+   expandable?: boolean;
+   /** Columns of 12, overriding `size`. For the Coverage layout only: 4, 8 or 12. */
+   span?: 4 | 8 | 12;
+diff --git a/src/deploy_workflow/signal/cli_issuers.py b/src/deploy_workflow/signal/cli_issuers.py
+index ad54281ef..4e22c2e37 100644
+--- a/src/deploy_workflow/signal/cli_issuers.py
++++ b/src/deploy_workflow/signal/cli_issuers.py
+@@ -126,11 +126,12 @@ def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+         args.cik,
+         args.library_key,
+     )
+-    issuers.edit_issuer(db, args.id, form, "owner (command line)", keep=keep)
++    gone = issuers.edit_issuer(db, args.id, form, "owner (command line)", keep=keep)
+     new = issuers.get(db, args.id)
+     said = f"issuer {new.id} changed: {new.name}"
+-    if old.source_id is not None and old.source_id != new.source_id:
+-        said += f"; its filing source {old.source_id} is paused"
++    if gone:
++        said += f"; its filing source {old.source_id} is {gone}"
++    # By CIK, not source id: a deleted source's id can be given to the new one.
+     if new.cik != old.cik and new.source_id is not None and _proposed(db, new.source_id):
+         said += f"; its filing source {new.source_id} waits for the owner"
+     print(said)
+@@ -138,9 +139,9 @@ def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+ 
+ def _remove(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+     old = issuers.get(db, args.id)
+-    issuers.remove_issuer(db, args.id)
+-    paused = "" if old.source_id is None else f"; its filing source {old.source_id} is paused"
+-    print(f"issuer {args.id} removed{paused}")
++    gone = issuers.remove_issuer(db, args.id)
++    said = f"; its filing source {old.source_id} is {gone}" if gone else ""
++    print(f"issuer {args.id} removed{said}")
+ 
+ 
+ def _issuers(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+diff --git a/src/deploy_workflow/signal/issuers.py b/src/deploy_workflow/signal/issuers.py
+index a16d7b0e1..ea9d07195 100644
+--- a/src/deploy_workflow/signal/issuers.py
++++ b/src/deploy_workflow/signal/issuers.py
+@@ -267,12 +267,12 @@ def _link_source(db: sqlite3.Connection, name: str, cik: str, by: str) -> int:
+     return int(held[0]["id"])
+ 
+ 
+-def _let_go(db: sqlite3.Connection, source_id: int | None) -> None:
++def _let_go(db: sqlite3.Connection, source_id: int | None) -> str | None:
+     """A filing source no issuer links any more: deleted when the owner never let it be fetched
+     (still proposed, with no check, story or folded copy), else paused (its stories stay). The
+-    caller has unlinked it already."""
++    caller has unlinked it already. Says which: "deleted", "paused", or None for no source."""
+     if source_id is None:
+-        return
++        return None
+     never = db.execute(
+         "SELECT 1 FROM sources WHERE id=? AND state='proposed'"
+         " AND NOT EXISTS(SELECT 1 FROM source_checks WHERE source_id=sources.id)"
+@@ -282,9 +282,10 @@ def _let_go(db: sqlite3.Connection, source_id: int | None) -> None:
+     ).fetchone()
+     if never is None:
+         db.execute("UPDATE sources SET state='paused' WHERE id=?", (source_id,))
+-        return
++        return "paused"
+     db.execute("DELETE FROM source_logos WHERE source_id=?", (source_id,))  # its icon, if any
+     db.execute("DELETE FROM sources WHERE id=?", (source_id,))
++    return "deleted"
+ 
+ 
+ def _query(phrases: Sequence[str]) -> str:
+@@ -355,18 +356,20 @@ def add_issuer(db: sqlite3.Connection, form: Form, created_by: str) -> int:
+     return issuer_id
+ 
+ 
+-def _new_source(db: sqlite3.Connection, old: Issuer, checked: Form, by: str) -> int | None:
++def _new_source(
++    db: sqlite3.Connection, old: Issuer, checked: Form, by: str
++) -> tuple[int | None, str | None]:
+     """The source the edited issuer links: the old one (renamed) while the CIK stays, else the old
+-    one paused and the new CIK's linked."""
++    one let go (``_let_go``, whose answer comes second) and the new CIK's linked."""
+     if checked.cik == old.cik:
+         if old.source_id is not None:
+             db.execute(
+                 "UPDATE sources SET name=? WHERE id=?", (_source_name(checked.name), old.source_id)
+             )
+-        return old.source_id
++        return old.source_id, None
+     db.execute("UPDATE issuers SET source_id=NULL WHERE id=?", (old.id,))  # its UNIQUE slot
+-    _let_go(db, old.source_id)
+-    return None if checked.cik is None else _link_source(db, checked.name, checked.cik, by)
++    gone = _let_go(db, old.source_id)
++    return None if checked.cik is None else _link_source(db, checked.name, checked.cik, by), gone
+ 
+ 
+ KEPT_FIELDS = ("aliases", "cik", "library_key")  # what an edit may leave as stored
+@@ -392,10 +395,11 @@ def edit_issuer(
+     by: str = "",
+     *,
+     keep: frozenset[str] = frozenset(),
+-) -> None:
++) -> str | None:
+     """Set an issuer's name, and its aliases, CIK and library key except those named in `keep`
+     (``KEPT_FIELDS``), which stay as stored, in one write transaction. Changed phrases or a
+-    changed filing source re-match the stored stories; follows are kept."""
++    changed filing source re-match the stored stories; follows are kept. Returns what became of a
++    filing source the edit let go (``_let_go``)."""
+     if not keep <= set(KEPT_FIELDS):
+         raise StoreError(f"an edit keeps only {', '.join(KEPT_FIELDS)}")
+     given = clean(form)  # what the writer gave is refused (400) before the id is looked up (404)
+@@ -403,7 +407,7 @@ def edit_issuer(
+         old = get(db, issuer_id)
+         checked = _merged(old, given, keep)
+         _unclaimed(db, checked, issuer_id)
+-        source = _new_source(db, old, checked, by or "issuer edit")
++        source, gone = _new_source(db, old, checked, by or "issuer edit")
+         db.execute(
+             "UPDATE issuers SET name=?, aliases=?, cik=?, library_key=?, source_id=? WHERE id=?",
+             (
+@@ -418,16 +422,18 @@ def edit_issuer(
+         new = get(db, issuer_id)
+         if (new.phrases, new.source_id) != (old.phrases, old.source_id):
+             _rematch(db, new)
++    return gone
+ 
+ 
+-def remove_issuer(db: sqlite3.Connection, issuer_id: int) -> None:
++def remove_issuer(db: sqlite3.Connection, issuer_id: int) -> str | None:
+     """Delete an issuer with its matches, follows and digest covers; its filing source is let go
+-    (``_let_go``: deleted if never fetched, else paused). Its id is never given again."""
++    (``_let_go``: deleted if never fetched, else paused; returns which). Its id is never given
++    again."""
+     with _write_transaction(db):
+         old = get(db, issuer_id)
+         retire_id(db, "issuers", issuer_id)
+         db.execute("DELETE FROM issuers WHERE id=?", (issuer_id,))
+-        _let_go(db, old.source_id)
++        return _let_go(db, old.source_id)
+ 
+ 
+ def follow(db: sqlite3.Connection, user_name: str, issuer_id: int) -> None:
+diff --git a/tests/quality_loop/test_f_sig_031.py b/tests/quality_loop/test_f_sig_031.py
+new file mode 100644
+index 000000000..fc9c48ee0
+--- /dev/null
++++ b/tests/quality_loop/test_f_sig_031.py
+@@ -0,0 +1,45 @@
++"""F-SIG-031 (D-SIG-005): the command line says what happened to a filing source it let go.
++The rule is the 2026-11-25 issuers design, section 4: a source still proposed that was never
++fetched and holds no story is deleted, any other is paused. Expected output is written by hand;
++nothing is fetched (adding and removing an issuer reaches no network)."""
++
++from __future__ import annotations
++
++from contextlib import closing
++from pathlib import Path
++
++from test_signal_cli import run
++
++from deploy_workflow.signal.store import open_db, sources
++
++
++def _add(root: Path) -> None:
++    assert run(root, "issuers", "add", "Altice USA", "--cik", "0001702780", "--by", "x")[0] == 0
++
++
++def test_remove_says_what_happened_to_a_never_fetched_source(tmp_path):
++    _add(tmp_path)
++    code, out = run(tmp_path, "issuers", "remove", "1")
++    assert (code, out) == (0, "issuer 1 removed; its filing source 1 is deleted\n")
++    assert "Altice USA" not in run(tmp_path, "sources", "list")[1]
++
++
++def test_a_replaced_never_fetched_source_is_deleted_and_the_new_one_waits(tmp_path):
++    _add(tmp_path)
++    code, out = run(tmp_path, "issuers", "edit", "1", "--cik", "0001260221")
++    assert code == 0
++    assert "is paused" not in out
++    assert "its filing source 1 is deleted" in out
++    assert "waits for the owner" in out
++    # `sources list` prints no address, so the stored addresses are read.
++    with closing(open_db(tmp_path)) as db:
++        (url,) = (row["url"] for row in sources(db))
++    assert "CIK=0001260221" in url
++
++
++def test_an_approved_source_is_still_reported_as_paused(tmp_path):
++    _add(tmp_path)
++    assert run(tmp_path, "sources", "approve", "1")[0] == 0
++    code, out = run(tmp_path, "issuers", "remove", "1")
++    assert (code, out) == (0, "issuer 1 removed; its filing source 1 is paused\n")
++    assert "paused" in run(tmp_path, "sources", "list")[1]
+diff --git a/tests/test_audit_s15_signal_transport.py b/tests/test_audit_s15_signal_transport.py
+index e6ad38134..534d5c097 100644
+--- a/tests/test_audit_s15_signal_transport.py
++++ b/tests/test_audit_s15_signal_transport.py
+@@ -49,9 +49,13 @@ def test_an_empty_body_and_an_object_body_are_still_accepted_on_follow(
+ def test_an_edit_that_changes_the_cik_says_its_filing_source_waits(tmp_path: Path) -> None:
+     assert run(tmp_path, "issuers", "add", "Alpha Corp", "--cik", "0000000001", "--by", "x")[0] == 0
+     code, out, _ = run(tmp_path, "issuers", "edit", "1", "--cik", "0000000002")
++    # D-SIG-005 (#379) reports the deleted prior source before E-SG-13's new waiting source.
+     assert (code, out) == (
+         0,
+-        "issuer 1 changed: Alpha Corp; its filing source 1 waits for the owner\n",
++        (
++            "issuer 1 changed: Alpha Corp; its filing source 1 is deleted;"
++            " its filing source 1 waits for the owner\n"
++        ),
+     )
+ 
+ 
+diff --git a/tests/test_signal_issuer_cli.py b/tests/test_signal_issuer_cli.py
+index 8cab4155e..4a860d101 100644
+--- a/tests/test_signal_issuer_cli.py
++++ b/tests/test_signal_issuer_cli.py
+@@ -65,7 +65,7 @@ def test_issuers_add_list_edit_and_remove(tmp_path):
+         ),
+     )
+     code, out, _ = run(tmp_path, "issuers", "edit", "1", "--cik", "", "--aliases", "")
+-    assert (code, out) == (0, "issuer 1 changed: Altice USA; its filing source 1 is paused\n")
++    assert (code, out) == (0, "issuer 1 changed: Altice USA; its filing source 1 is deleted\n")
+     assert run(tmp_path, "issuers", "list")[1].startswith("1  Altice USA  key id:altice\n")
+     assert run(tmp_path, "issuers", "remove", "2") == (0, "issuer 2 removed\n", "")
+     assert run(tmp_path, "issuers", "list")[1] == "1  Altice USA  key id:altice\n"
+diff --git a/web/src/clean-sheet/NotificationsBell.unread.test.tsx b/web/src/clean-sheet/NotificationsBell.unread.test.tsx
+index c1a548465..a06f09d2c 100644
+--- a/web/src/clean-sheet/NotificationsBell.unread.test.tsx
++++ b/web/src/clean-sheet/NotificationsBell.unread.test.tsx
+@@ -167,6 +167,16 @@ describe("the bell's unread count without opening (R17-32)", () => {
+     expect(bell()).toHaveAccessibleName("Notifications");
+   });
+ 
++  it("still says All caught up when both reads answer with nothing (D-WSH-003)", async () => {
++    serve({ notes: [] });
++    render(<NotificationsBell readOnly={false} signal={false} watch />);
++    act(() => {
++      bell().click();
++    });
++    await settle();
++    expect(screen.getByText("All caught up")).toBeInTheDocument();
++  });
++
+   it("keeps the last count and says why in the console when a read fails", async () => {
+     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+     const state: { notes: ReturnType<typeof note>[]; status?: number } = {
+diff --git a/web/src/clean-sheet/NotificationsDrawer.ql-F-WSH-012.test.tsx b/web/src/clean-sheet/NotificationsDrawer.ql-F-WSH-012.test.tsx
+new file mode 100644
+index 000000000..3ed647c3e
+--- /dev/null
++++ b/web/src/clean-sheet/NotificationsDrawer.ql-F-WSH-012.test.tsx
+@@ -0,0 +1,42 @@
++// D-WSH-003 (T-WSH-012-E05). Run activity answers empty and the saved-screen notifications read
++// fails. The activity reply has the shape NotificationsBell.unread.test.tsx serves.
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { NotificationsBell } from "./NotificationsDrawer";
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++describe("screen alerts", () => {
++  it("does not say All caught up while screen alerts failed to load", async () => {
++    vi.stubGlobal(
++      "fetch",
++      vi.fn((input: RequestInfo | URL) => {
++        const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
++        if (path === "/connected/activity")
++          return Promise.resolve(
++            Response.json({
++              updated: "2026-11-28T10:00:00Z",
++              held: "",
++              ended_total: 0,
++              runs: [],
++              ended: [],
++            }),
++          );
++        if (path === "/connected/notifications")
++          return Promise.resolve(
++            Response.json({ error: "the screen store could not be read" }, { status: 500 }),
++          );
++        return Promise.resolve(new Response(null, { status: 404 }));
++      }),
++    );
++    render(<NotificationsBell readOnly={false} signal={false} watch />);
++    fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
++    expect(await screen.findByRole("alert")).toHaveTextContent(/screen/i);
++    await screen.findByText(/as of/);
++    expect(screen.queryByText("All caught up")).toBeNull();
++  });
++});
+diff --git a/web/src/clean-sheet/NotificationsDrawer.tsx b/web/src/clean-sheet/NotificationsDrawer.tsx
+index a24b6263e..62ea078b9 100644
+--- a/web/src/clean-sheet/NotificationsDrawer.tsx
++++ b/web/src/clean-sheet/NotificationsDrawer.tsx
+@@ -434,6 +434,7 @@ export function NotificationsBell({
+               <ScreenNotificationSection items={screenItems} onFollow={follow} />
+ 
+               {!error &&
++                screensError === null &&
+                 screensRead === "done" &&
+                 activity &&
+                 liveRuns.length === 0 &&
+diff --git a/web/src/components/kit/Bento.tsx b/web/src/components/kit/Bento.tsx
+index 0b5e9ee57..208436353 100644
+--- a/web/src/components/kit/Bento.tsx
++++ b/web/src/components/kit/Bento.tsx
+@@ -36,7 +36,8 @@ export interface BentoCardProps {
+   size: BentoSize;
+   /** The card's name; the expand button reads "Expand <title>" and "Collapse <title>". */
+   title: string;
+-  /** Allowed only on `chart` and `table`. Widens the card to the full row. Not kept on reload. */
++  /** Draws only on `chart`: widens the card to the full row. A `table` card spans it already, so
++   * it takes no button (one would cover its top-right content). Not kept on reload. */
+   expandable?: boolean;
+   /** Columns of 12, overriding `size`. For the Coverage layout only: 4, 8 or 12. */
+   span?: 4 | 8 | 12;
+@@ -75,7 +76,7 @@ export function BentoCard({
+ }: BentoCardProps): ReactElement | null {
+   const [expanded, setExpanded] = useState(false);
+   if (children === null || children === undefined || children === false) return null;
+-  const canExpand = expandable === true && (size === "chart" || size === "table");
++  const canExpand = expandable === true && size === "chart";
+   const width = expanded && canExpand ? EXPANDED : span ? SPAN_CLASS[span] : SIZE_CLASS[size];
+   const Icon = expanded ? Minimize01 : Maximize01;
+   return (
+diff --git a/web/src/pages/connected/ReportContent.ql-F-WRP3-007.test.tsx b/web/src/pages/connected/ReportContent.ql-F-WRP3-007.test.tsx
+new file mode 100644
+index 000000000..586ab2088
+--- /dev/null
++++ b/web/src/pages/connected/ReportContent.ql-F-WRP3-007.test.tsx
+@@ -0,0 +1,33 @@
++// D-WRP3-002 (T-WRP3-007-E02). A module paragraph with a typed `Lead:` line that cites a source and
++// a body that does not. The sentences are synthetic.
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { RunContext } from "../library/parts/RunContext";
++import { FindingParagraph } from "./ReportContent";
++
++afterEach(cleanup);
++
++describe("F-WRP3-007 ReportContent", () => {
++  it("a lead that cites a source over a clean body leaves a pointer to Evidence", () => {
++    const { container } = render(
++      <RunContext.Provider value={{ traces: {}, open: () => undefined }}>
++        <FindingParagraph
++          block={{
++            type: "text",
++            line: 4,
++            end: 5,
++            text: "Lead: Cover is thin per filing.pdf p. 3.\nLiquidity remains adequate.",
++          }}
++          trace={null}
++          href="#evidence"
++        />
++      </RunContext.Provider>,
++    );
++    expect(screen.getByText("Liquidity remains adequate.")).toBeVisible();
++    // The source reference stays out of the narrative (AGENTS.md voice standard).
++    expect(container.textContent).not.toContain("filing.pdf");
++    const lead = screen.queryByText(/Cover is thin/);
++    const link = screen.queryByRole("link", { name: "Read this passage in Evidence" });
++    expect(lead ?? link, "the lead's words or a pointer to Evidence").not.toBeNull();
++  });
++});
+diff --git a/web/src/pages/connected/ReportContent.tsx b/web/src/pages/connected/ReportContent.tsx
+index 6873dbef8..7d18ee844 100644
+--- a/web/src/pages/connected/ReportContent.tsx
++++ b/web/src/pages/connected/ReportContent.tsx
+@@ -832,16 +832,18 @@ export function FindingParagraph({
+   const lead = "lead" in finding ? finding.lead : undefined;
+   if (!finding.body && !lead) return null;
+   const visibleLead = lead && !containsReference(lead) ? readerText(lead, pathway) : "";
+-  const heldReference =
+-    containsReference(finding.body) || Boolean(!finding.body && lead && !visibleLead);
+-  const body = (finding.body || heldReference) && (
++  const heldLead = Boolean(lead && !visibleLead);
++  const heldBody = containsReference(finding.body);
++  // A held lead or body leaves one pointer to Evidence; a clean body is still drawn beside it.
++  const body = (finding.body || heldLead) && (
+     <p className="reading-copy min-w-0 text-body text-text-secondary">
+-      {heldReference ? (
+-        <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
+-          Read this passage in Evidence
+-        </Button>
+-      ) : (
+-        richParts(finding.body, (text) => readerText(text, pathway))
++      {!heldBody && richParts(finding.body, (text) => readerText(text, pathway))}
++      {(heldBody || heldLead) && (
++        <span className="block">
++          <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
++            Read this passage in Evidence
++          </Button>
++        </span>
+       )}
+     </p>
+   );
+diff --git a/web/src/pages/connected/ReportLibrary.ql-F-WRP3-001.test.tsx b/web/src/pages/connected/ReportLibrary.ql-F-WRP3-001.test.tsx
+new file mode 100644
+index 000000000..5c13f5ce9
+--- /dev/null
++++ b/web/src/pages/connected/ReportLibrary.ql-F-WRP3-001.test.tsx
+@@ -0,0 +1,32 @@
++// D-WRP3-001 (T-WRP3-001-E05). The service answers the snapshot with its 404 for an unknown report
++// (react_frontend/__init__.py `_admitted_scope`); the run lookup then never reaches the service.
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { ReportReader } from "./ReportLibrary";
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  window.history.replaceState(null, "", "/");
++});
++
++describe("F-WRP3-001 ReportLibrary", () => {
++  it("a failed run lookup is a failure with a retry, not an absent report", async () => {
++    const fetch = vi.fn((url: string) => {
++      if (url === "/connected/snapshot?run=acme")
++        return Promise.resolve(Response.json({ error: "unknown report" }, { status: 404 }));
++      if (url === "/connected/activity/acme")
++        return Promise.reject(new TypeError("Failed to fetch"));
++      return Promise.resolve(Response.json({ error: "not found" }, { status: 404 }));
++    });
++    vi.stubGlobal("fetch", fetch);
++    window.history.replaceState(null, "", "/#overview");
++    render(<ReportReader id="acme" mode="synthetic" />);
++    await screen.findByText(/No report at this address|could not be reached|could not be loaded/);
++    expect(fetch.mock.calls.map(([url]) => url)).toContain("/connected/activity/acme");
++    expect(
++      screen.queryByText("No published report or run record was found for this address."),
++    ).toBeNull();
++    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
++  });
++});
+diff --git a/web/src/pages/connected/ReportLibrary.runLookup.test.tsx b/web/src/pages/connected/ReportLibrary.runLookup.test.tsx
+new file mode 100644
+index 000000000..f5da8c45b
+--- /dev/null
++++ b/web/src/pages/connected/ReportLibrary.runLookup.test.tsx
+@@ -0,0 +1,29 @@
++// D-WRP3-001 edge: a run lookup the service answers with an error is a failure with a retry too.
++// The unknown-run 404 case stays in ReportLibrary.frame.test.tsx.
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { ReportReader } from "./ReportLibrary";
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  window.history.replaceState(null, "", "/");
++});
++
++it("a run lookup answered with a 500 is a report that could not be loaded", async () => {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((url: string) =>
++      Promise.resolve(
++        url === "/connected/activity/acme"
++          ? Response.json({ error: "the run record could not be read" }, { status: 500 })
++          : Response.json({ error: "unknown report" }, { status: 404 }),
++      ),
++    ),
++  );
++  window.history.replaceState(null, "", "/#overview");
++  render(<ReportReader id="acme" mode="synthetic" />);
++  await screen.findByText("The report could not be loaded");
++  expect(screen.queryByText("No report at this address")).toBeNull();
++  expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
++});
+diff --git a/web/src/pages/connected/ReportLibrary.tsx b/web/src/pages/connected/ReportLibrary.tsx
+index f8ae9f065..234ab0e57 100644
+--- a/web/src/pages/connected/ReportLibrary.tsx
++++ b/web/src/pages/connected/ReportLibrary.tsx
+@@ -730,18 +730,29 @@ type Loaded =
+   | { failure: "unreachable" | "failed" }
+   | { failure: "unpublished"; run: ConnectedRun | null };
+ 
++const isNotFound = (failure: unknown) => failure instanceof RequestError && failure.status === 404;
++
++/** A read that failed for a reason other than the service's 404. */
++const readFailure = (failure: unknown): Loaded => ({
++  failure: failure instanceof TypeError ? "unreachable" : "failed",
++});
++
++/** The run record of an address with no report. Only the service's 404 says there is none. */
++async function loadUnpublished(signal: AbortSignal, id: string): Promise<Loaded> {
++  try {
++    return { failure: "unpublished", run: await getRun(id, signal) };
++  } catch (failure) {
++    if (signal.aborted) throw failure;
++    return isNotFound(failure) ? { failure: "unpublished", run: null } : readFailure(failure);
++  }
++}
++
+ async function loadReport(signal: AbortSignal, id: string): Promise<Loaded> {
+   try {
+     return { snapshot: await getSnapshot(signal, id) };
+   } catch (failure) {
+     if (signal.aborted) throw failure;
+-    if (failure instanceof TypeError) return { failure: "unreachable" };
+-    if (!(failure instanceof RequestError) || failure.status !== 404) return { failure: "failed" };
+-    const run = await getRun(id, signal).catch((reason: unknown) => {
+-      if (signal.aborted) throw reason;
+-      return null;
+-    });
+-    return { failure: "unpublished", run };
++    return isNotFound(failure) ? loadUnpublished(signal, id) : readFailure(failure);
+   }
+ }
+ 
+diff --git a/web/src/pages/connected/StartRun.ql-F-WST-007.test.tsx b/web/src/pages/connected/StartRun.ql-F-WST-007.test.tsx
+new file mode 100644
+index 000000000..262dbc568
+--- /dev/null
++++ b/web/src/pages/connected/StartRun.ql-F-WST-007.test.tsx
+@@ -0,0 +1,125 @@
++/**
++ * D-WST-001 (T-WST-007-E03). A synthetic service in the shape start/StartRun.publicFilings.test.tsx
++ * serves, with an earlier run in the shape start/requests.golden.paths.test.tsx serves. Every
++ * answer is synthetic.
++ */
++import { fireEvent, render, screen, within } from "@testing-library/react";
++import { describe, expect, it, vi } from "vitest";
++import { webcrypto } from "node:crypto";
++import { StartRun } from "./StartRun";
++import { setUpStartRunPage } from "./StartRun.support";
++import {
++  chooseCaesars,
++  CIK,
++  ONE_FILING_LISTING as LISTING,
++  PUBLIC_TEMPLATE as template,
++  QUARTER,
++  STORED,
++} from "./start/publicFilingsTesting";
++
++setUpStartRunPage();
++
++const NAME = "Caesars Entertainment, Inc.";
++const PRIOR = {
++  issuer_id: "caesars",
++  issuer_name: "Caesars",
++  level: "basic",
++  max_turns: 32,
++  modules: [],
++  context: { ...template, run: { ...template.run, as_of: "2026-11-30" } },
++  files: [],
++};
++// A sentence telling the analyst the fetched filing is gone.
++const SAID = /add the SEC filings? again|filings?[^.]*(dropped|removed|discarded|add[^.]*again)/i;
++
++function start() {
++  vi.stubGlobal("crypto", webcrypto);
++  const json = (value: unknown, status = 200) => Promise.resolve(Response.json(value, { status }));
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((path: string, init?: RequestInit) => {
++      const method = init?.method ?? "GET";
++      if (path === "/connected/context")
++        return json({ ...template, submission_caps_usd: { credit_snapshot: "30" } });
++      if (path.startsWith("/api/issuers/"))
++        return json({ latest_run: "earlier", runs: 1, latest_as_of: "2026-06-30" });
++      if (path.startsWith("/api/reference-portfolios")) return json({ portfolios: [] });
++      if (path === "/api/runs/earlier/inputs") return json(PRIOR);
++      if (path === "/api/public-filings/status")
++        return json({ available: true, message: "Filings are fetched from the SEC." });
++      if (path === "/api/public-filings/search?q=CZR")
++        return json({ matches: [{ cik: CIK, ticker: "CZR", name: NAME }] });
++      if (path === `/api/public-filings/filings?cik=${CIK}&as_of=2026-11-30`) return json(LISTING);
++      if (path === "/api/submissions" && method === "POST") return json({ id: "draft" });
++      if (path === "/api/submissions/draft/public-filings" && method === "POST")
++        return json({
++          name: STORED,
++          origin: {
++            sha256: "c".repeat(64),
++            provider: "SEC EDGAR",
++            url: "https://www.sec.gov/Archives/edgar/data/1590895/x/czr-20260930.htm",
++            accession: QUARTER,
++            form: "10-Q",
++            filed: "2026-10-27",
++            documentType: "10-Q",
++            fetchedAt: "2026-11-30T09:15:00Z",
++          },
++        });
++      if (path === "/api/submissions/draft/reading")
++        return json({
++          documents: [
++            { source: `${STORED}.jsonl`, kind: "financial_report", period_end: "2026-09-30" },
++          ],
++          ignored: [],
++          error: "",
++        });
++      throw new Error(`Unexpected request ${method} ${path}`);
++    }),
++  );
++  render(<StartRun mode="live" navigate={vi.fn()} />);
++}
++
++async function identify() {
++  fireEvent.change(await screen.findByLabelText("Issuer name"), { target: { value: "Caesars" } });
++  fireEvent.change(screen.getByLabelText(/As-of date/), { target: { value: "2026-11-30" } });
++}
++
++async function fetchFiling() {
++  await chooseCaesars();
++  fireEvent.click(await screen.findByRole("button", { name: "Add 1 selection" }));
++  const added = await screen.findByRole("list", { name: "Documents added" });
++  expect(within(added).getByText(STORED)).toBeVisible();
++}
++
++const fetchedRow = () => {
++  const added = screen.queryByRole("list", { name: "Documents added" });
++  return added ? within(added).queryByText(STORED) : null;
++};
++
++describe("F-WST-007 carry", () => {
++  it("says fetched SEC filings were dropped (Use inputs from latest run)", async () => {
++    start();
++    await identify();
++    await fetchFiling();
++    expect(document.body.textContent).not.toMatch(SAID);
++    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
++    await screen.findByRole("button", { name: "This is a different issuer" });
++    expect(fetchedRow()).toBeNull();
++    expect(document.body.textContent).toMatch(SAID);
++  });
++
++  it("says fetched SEC filings were dropped (This is a different issuer)", async () => {
++    start();
++    await identify();
++    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
++    await screen.findByRole("button", { name: "This is a different issuer" });
++    // The carry leaves the new as-of date to the analyst.
++    fireEvent.change(screen.getByLabelText(/As-of date/), { target: { value: "2026-11-30" } });
++    await fetchFiling();
++    expect(document.body.textContent).not.toMatch(SAID);
++    fireEvent.click(screen.getByRole("button", { name: "This is a different issuer" }));
++    await screen.findByRole("button", { name: "Use inputs from latest run" });
++    expect(fetchedRow()).toBeNull();
++    expect(document.body.textContent).toMatch(SAID);
++  });
++});
+diff --git a/web/src/pages/connected/StartRun.ql-F-WST-026.test.tsx b/web/src/pages/connected/StartRun.ql-F-WST-026.test.tsx
+new file mode 100644
+index 000000000..0e4678ab1
+--- /dev/null
++++ b/web/src/pages/connected/StartRun.ql-F-WST-026.test.tsx
+@@ -0,0 +1,78 @@
++/**
++ * D-WST-002 (T-WST-026-S06). The submit replies are the service's own refusals made before the
++ * request body is read: auth_gate.check ("sign in first", 401) and `_require_run_preparer`
++ * (PREPARATION_DENIAL, 403). The rest is a synthetic service as start/StartRun.finalAudit.test.tsx
++ * serves it.
++ */
++import { fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { describe, expect, it, vi } from "vitest";
++import { webcrypto } from "node:crypto";
++import { StartRun } from "./StartRun";
++import { setUpStartRunPage } from "./StartRun.support";
++import {
++  ANNUAL_SUMMARY as summary,
++  fillDocuments,
++  SNAPSHOT_CONTEXT,
++  toContext,
++  toPurpose,
++} from "./start/connectedTesting";
++
++setUpStartRunPage();
++
++async function submitAnswered(status: number, error: string) {
++  vi.stubGlobal("crypto", webcrypto);
++  const replies: Record<string, unknown> = {
++    "/connected/context": SNAPSHOT_CONTEXT,
++    "/api/submissions": { id: "draft" },
++    "/api/submissions/draft/files?name=annual.txt": { name: "annual.txt" },
++    "/api/submissions/draft/reading": { documents: summary.documents, ignored: [], error: "" },
++    "/api/submissions/draft/summary": summary,
++  };
++  const fetch = vi.fn((...[path]: [string, RequestInit?]) => {
++    if (path.startsWith("/api/issuers/"))
++      return Promise.resolve(Response.json({ latest_run: "", runs: 0, latest_as_of: "" }));
++    if (path.startsWith("/api/reference-portfolios"))
++      return Promise.resolve(Response.json({ portfolios: [] }));
++    if (path === "/api/submissions/draft/submit")
++      return Promise.resolve(Response.json({ error }, { status }));
++    if (!Object.hasOwn(replies, path)) throw new Error(`Unexpected request ${path}`);
++    return Promise.resolve(Response.json(replies[path]));
++  });
++  vi.stubGlobal("fetch", fetch);
++  render(<StartRun mode="synthetic" navigate={vi.fn()} />);
++  await fillDocuments(new File(["filing"], "annual.txt"));
++  await toPurpose();
++  await toContext();
++  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
++  fireEvent.click(await screen.findByRole("checkbox", { name: /^Approve:/ }));
++  fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
++  fireEvent.click(await screen.findByRole("button", { name: "Start no-cost test" }));
++  await waitFor(() => {
++    expect(fetch.mock.calls.map(([path]) => path)).toContain("/api/submissions/draft/submit");
++  });
++  await screen.findByRole("alert");
++}
++
++describe("F-WST-026 submit", () => {
++  it.each([
++    [401, "sign in first"],
++    [403, "only an Analyst or Admin can prepare or submit a run"],
++  ])("a 401 or 403 is a definite non-start (%i)", async (status, error) => {
++    await submitAnswered(status, error);
++    const alerts = screen
++      .getAllByRole("alert")
++      .map((node) => node.textContent)
++      .join(" ");
++    expect(alerts.toLowerCase()).toContain(error.toLowerCase());
++    expect(document.body.textContent).not.toContain("may or may not have started");
++    expect(alerts).toMatch(
++      /(did|has) not (been )?start|was not (started|submitted)|nothing started/i,
++    );
++    // Step navigation is usable again: the stepper's Documents step, or an Edit control, can be
++    // pressed.
++    const ways = screen
++      .queryAllByRole("button", { name: /Documents|^Edit|^Previous/ })
++      .filter((button) => !(button as HTMLButtonElement).disabled);
++    expect(ways.length).toBeGreaterThan(0);
++  });
++});
+diff --git a/web/src/pages/connected/StartRun.support.tsx b/web/src/pages/connected/StartRun.support.tsx
+new file mode 100644
+index 000000000..3cd340f92
+--- /dev/null
++++ b/web/src/pages/connected/StartRun.support.tsx
+@@ -0,0 +1,13 @@
++/** Test setup shared by the StartRun answer-key tests. */
++import { cleanup } from "@testing-library/react";
++import { afterEach, vi } from "vitest";
++
++/** Registers scrollIntoView in jsdom and, after each test, a clean page with no stubs left. */
++export function setUpStartRunPage() {
++  Element.prototype.scrollIntoView = vi.fn();
++  afterEach(() => {
++    cleanup();
++    vi.restoreAllMocks();
++    vi.unstubAllGlobals();
++  });
++}
+diff --git a/web/src/pages/connected/StartRun.tsx b/web/src/pages/connected/StartRun.tsx
+index 349d1b450..f34a3733c 100644
+--- a/web/src/pages/connected/StartRun.tsx
++++ b/web/src/pages/connected/StartRun.tsx
+@@ -84,6 +84,8 @@ import {
+   lostDraftText,
+   lostSubmitText,
+   REFETCH,
++  FILINGS_LEFT,
++  refusedUnread,
+   startingContext,
+   carriedLegal,
+   carriedModules,
+@@ -967,11 +969,21 @@ function IntakeForm({
+     setIgnoredCopies([]);
+     setNewestOverride(undefined);
+     setReading(undefined);
++    leaveDraft();
++  }
++
++  /**
++   * Starting over leaves the draft behind. Chosen files are uploaded again from the page; filings
++   * fetched from the SEC are only in the draft, so the analyst is told they are gone.
++   */
++  function leaveDraft() {
++    const heldFetched = (draftRef.current?.fetched.size ?? 0) > 0;
+     draftRef.current = null;
+     setDocumentsCopied(false);
+     setSameContent({});
+     setUploaded(new Map());
+     setFetched([]);
++    if (heldFetched) setError(FILINGS_LEFT);
+   }
+ 
+   async function copyLatest() {
+@@ -1312,6 +1324,9 @@ function IntakeForm({
+           setError(
+             `${asSentence(lostDraftText(failure, heldFetched))} Review the run again before submitting.`,
+           );
++        } else if (refusedUnread(failure, uncertainRef.current)) {
++          // The draft, the review and the approval stand: Submit again once access is restored.
++          setError(`${asSentence(failure.message)} The run did not start.`);
+         } else {
+           uncertainRef.current = true;
+           setSubmitUncertain(true);
+@@ -1410,11 +1425,7 @@ function IntakeForm({
+     selectionRevisionRef.current += 1;
+     setRepeatedContent(new Map());
+     setNewestOverride(undefined);
+-    draftRef.current = null;
+-    setDocumentsCopied(false);
+-    setSameContent({});
+-    setUploaded(new Map());
+-    setFetched([]);
++    leaveDraft();
+   }
+ 
+   function toggleModule(code: string, checked: boolean) {
+diff --git a/web/src/pages/connected/issuerEntry.ts b/web/src/pages/connected/issuerEntry.ts
+index 1389a65a3..5ff058156 100644
+--- a/web/src/pages/connected/issuerEntry.ts
++++ b/web/src/pages/connected/issuerEntry.ts
+@@ -41,6 +41,20 @@ export function issuerPassageBody(text: string) {
+   );
+ }
+ 
++/**
++ * The state word of a published report for Signal's Library card, matching Library's D146 and
++ * Coverage's S16 rules: only a verified publication whose scope is not unverified is Delivered.
++ */
++export function publicationState(
++  run: { publicationVerified?: boolean; assessmentScope?: string },
++  preview: boolean,
++) {
++  if (preview) return "Test preview";
++  return run.publicationVerified === true && run.assessmentScope !== "unverified"
++    ? "Delivered"
++    : "Unverified";
++}
++
+ export function scopeLabel(run: LibraryRun) {
+   if (run.publicationVerified === true) {
+     if (run.assessmentScope === "standard") return "Standard pathway scope";
+diff --git a/web/src/pages/connected/libraryRows/group.ql-f-wcv-028.test.ts b/web/src/pages/connected/libraryRows/group.ql-f-wcv-028.test.ts
+new file mode 100644
+index 000000000..36ade72bf
+--- /dev/null
++++ b/web/src/pages/connected/libraryRows/group.ql-f-wcv-028.test.ts
+@@ -0,0 +1,76 @@
++// D-WCV-015 (T-WCV-028-E02). The unverified record has the shape `_report_metadata` writes
++// (react_frontend/__init__.py:132-141) for a publication whose outputs did not all resolve.
++// Issuer and run ids are synthetic.
++import { expect, it } from "vitest";
++import type { CatalogueRun, LibraryIndex, LibraryRun } from "../publishedReport";
++import { groupIssuers } from "./group";
++
++const entry = (id: string, date: string): CatalogueRun => ({
++  id,
++  name: "Delta SA",
++  issuer: "Delta SA",
++  title: "Full credit assessment",
++  date,
++  sector: "",
++  period: "FY2025",
++  metrics: {},
++});
++
++const UNVERIFIED: LibraryRun = {
++  folder: "d-1",
++  issuerKey: "delta",
++  pathway: "credit_snapshot",
++  publicationVerified: false,
++  lead: null,
++  assessmentScope: "unverified",
++  publishedAt: null,
++};
++
++const OLDER_VERIFIED: LibraryRun = {
++  folder: "d-0",
++  issuerKey: "delta",
++  pathway: "covenant_refinancing",
++  publicationVerified: true,
++  assessmentScope: "standard",
++};
++
++const alone: LibraryIndex = {
++  catalogue: { real: [entry("d-1", "2026-03-31")] },
++  workspace: { runs: { d1: UNVERIFIED } },
++};
++
++const besideVerified: LibraryIndex = {
++  catalogue: { real: [entry("d-1", "2026-03-31"), entry("d-0", "2025-03-31")] },
++  workspace: { runs: { d1: UNVERIFIED, d0: OLDER_VERIFIED } },
++};
++
++it("unverified run state", () => {
++  for (const [index, pathway] of [
++    [alone, "all"],
++    [alone, "Full credit assessment"],
++    [besideVerified, "all"],
++  ] as const) {
++    const [row] = groupIssuers(index, pathway);
++    expect(row?.newest.id).toBe("d-1");
++    expect.soft(row?.state, pathway).not.toBe("Delivered");
++    expect.soft(row?.state, pathway).toBe("Unverified");
++  }
++});
++
++it("keeps Delivered for a verified assessment and Test preview in a preview", () => {
++  const verified: LibraryRun = {
++    ...UNVERIFIED,
++    publicationVerified: true,
++    assessmentScope: "standard",
++    lead: {
++      module: "CP-2",
++      output: "d-1/CP-2.md",
++      sha256: "a".repeat(64),
++      line: 1,
++      text: "Stable.",
++    },
++  };
++  const [row] = groupIssuers({ ...alone, workspace: { runs: { d1: verified } } });
++  expect(row?.state).toBe("Delivered");
++  expect(groupIssuers({ ...alone, preview: { reason: "test" } })[0]?.state).toBe("Test preview");
++});
+diff --git a/web/src/pages/connected/libraryRows/nextEvent.ts b/web/src/pages/connected/libraryRows/nextEvent.ts
+index e03128701..241672f0b 100644
+--- a/web/src/pages/connected/libraryRows/nextEvent.ts
++++ b/web/src/pages/connected/libraryRows/nextEvent.ts
+@@ -27,7 +27,10 @@ export function nextDatedEvent(snapshot: Snapshot, folder: string): NextEvent |
+   const found = Object.entries(snapshot.workspace.runs).find(([, run]) => run.folder === folder);
+   if (!found) return "unknown";
+   const [routeKey, run] = found;
+-  const { rows, gaps } = buildCalendar(outputEntries(snapshot, run, routeKey), folder);
++  const calendar = buildCalendar(outputEntries(snapshot, run, routeKey), folder);
++  const { rows } = calendar;
++  // A withheld analysis shows the Library no events, as a blocked output always has (C-D3-2 key).
++  const gaps = calendar.gaps.filter(({ withheld }) => !withheld);
+   const upcoming = upcomingCalendarRows(rows, run.asOf);
+   if (upcoming === null) return "unknown";
+   const first = upcoming[0];
+diff --git a/web/src/pages/connected/report/Calendar.ql-F-WRP2-072.test.tsx b/web/src/pages/connected/report/Calendar.ql-F-WRP2-072.test.tsx
+new file mode 100644
+index 000000000..cdf21b415
+--- /dev/null
++++ b/web/src/pages/connected/report/Calendar.ql-F-WRP2-072.test.tsx
+@@ -0,0 +1,64 @@
++// D-WRP2-104 (T-WRP2-072-E01). A blocked handoff that still writes an `Events:` table: the
++// publisher reads event lanes whatever the module's state (handoff_fields.py reader_fields), so
++// the entry carries the descriptor. Both blocked shapes `blocked()` reads are covered. The case's
++// parse-error half is not written: an unparsed handoff is published with no event descriptor.
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import type { OutputEntry } from "../publishedReport";
++import { EVENT_HEADERS } from "../visuals/EventLane";
++import { buildCalendar, Calendar } from "./Calendar";
++import { bottomLineSection, entry, section, table } from "./overview/rows.fixture";
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
++
++function handoff(words: string, state?: OutputEntry["output"]["state"]): OutputEntry {
++  const events = table(20, [...EVENT_HEADERS], [DUE]);
++  const base = entry(
++    "CP-2D",
++    [],
++    [
++      { heading: "Findings", level: 2, line: 1, blocks: [] },
++      bottomLineSection(words),
++      section("Events: Financing", 18, events),
++    ],
++  );
++  const output = { ...base.output, events: [{ table: 20, lane: "Financing" }] };
++  return { ...base, output: state ? { ...output, state } : output };
++}
++
++const DUE = [
++  "2027-06-30",
++  "day",
++  "2026-09-30",
++  "Notes due",
++  'Scheduled — "due June 2027"',
++  "Synthetic source",
++  "Wall",
++];
++
++describe("F-WRP2-072", () => {
++  it.each([
++    ["a Not assessable bottom line", handoff("Not assessable: no maturity schedule supplied.")],
++    [
++      "a state not established",
++      handoff("Liquidity is thin.", { established: false, declared: null }),
++    ],
++  ])("withheld events of a blocked or unparsed module are stated as a gap (%s)", (_kind, entry) => {
++    vi.stubGlobal(
++      "ResizeObserver",
++      class {
++        observe() {}
++        disconnect() {}
++      },
++    );
++    const calendar = buildCalendar([entry], "current");
++    const { container } = render(<Calendar calendar={calendar} />);
++    expect(screen.queryByText("No dated events were published for this run.")).toBeNull();
++    expect(calendar.gaps).toHaveLength(1);
++    expect(container.textContent).toContain("Liquidity");
++    expect(container.textContent).toMatch(/withheld|not shown|blocked|not assessable/i);
++  });
++});
+diff --git a/web/src/pages/connected/report/Calendar.tsx b/web/src/pages/connected/report/Calendar.tsx
+index 92e287f17..0b5b54586 100644
+--- a/web/src/pages/connected/report/Calendar.tsx
++++ b/web/src/pages/connected/report/Calendar.tsx
+@@ -44,7 +44,13 @@ import {
+ import { PublishedSource } from "./PublishedTrace";
+ 
+ type UnplacedEvent = { href: string; cells: string[]; unreadable?: boolean };
+-type CalendarGap = EventLocation & { title: string; reason: string; unplaced?: UnplacedEvent[] };
++type CalendarGap = EventLocation & {
++  title: string;
++  reason: string;
++  unplaced?: UnplacedEvent[];
++  /** The events are held back because of the analysis’s state, not because a row was unreadable. */
++  withheld?: boolean;
++};
+ 
+ const UNPLACED_REASON = "The recorded event name, status, date or precision could not be plotted.";
+ const UNIDENTIFIED_REASON = "The event table does not identify each event row.";
+@@ -178,33 +184,32 @@ function entryCalendar(entry: OutputEntry, folder: string, pathway?: string | nu
+   const owner = [moduleName(output.module, pathway), output.state?.declared]
+     .filter(Boolean)
+     .join(" · ");
+-  const assessable = output.state?.established !== false && !blocked(entry);
++  const withheld = withheldReason(entry);
+   const tables = publishedTables(sections);
+   const blocks = sections.flatMap((section) => section.blocks);
+   const seen = new Set<number>();
+   for (const descriptor of output.events) {
+-    addCalendarEvent(
+-      descriptor,
+-      entry,
+-      folder,
+-      owner,
+-      assessable,
+-      tables,
+-      blocks,
+-      seen,
+-      rows,
+-      gaps,
+-    );
++    addCalendarEvent(descriptor, entry, folder, owner, withheld, tables, blocks, seen, rows, gaps);
+   }
+   return { rows, gaps };
+ }
+ 
++/** Why none of a report’s dated events may be placed, in reader words; empty when they may. */
++function withheldReason(entry: OutputEntry) {
++  const cause = blocked(entry)
++    ? "this analysis is not assessable"
++    : entry.output.state?.established === false
++      ? "the state of this analysis is not established"
++      : "";
++  return cause && `These dated events are withheld because ${cause}.`;
++}
++
+ function addCalendarEvent(
+   descriptor: NonNullable<OutputEntry["output"]["events"]>[number],
+   entry: OutputEntry,
+   folder: string,
+   owner: string,
+-  assessable: boolean,
++  withheld: string,
+   tables: ReturnType<typeof publishedTables>,
+   blocks: Block[],
+   seen: Set<number>,
+@@ -220,11 +225,11 @@ function addCalendarEvent(
+   if (!gap && !block.rows.length) return;
+   seen.add(block.line);
+   const href = evidencePath(folder, entry, block.line);
+-  if (gap) {
+-    gaps.push({ owner, href, title, reason: gap });
++  // A stated gap is the module's own reason; withheld events are stated too, never left out.
++  if (gap || withheld) {
++    gaps.push({ owner, href, title, reason: gap || withheld, ...(gap ? {} : { withheld: true }) });
+     return;
+   }
+-  if (!assessable) return;
+   addPlacedEvents(block, entry, folder, owner, href, title, tables, blocks, rows, gaps);
+ }
+ 
+diff --git a/web/src/pages/connected/report/Modules.tableExpand.test.tsx b/web/src/pages/connected/report/Modules.tableExpand.test.tsx
+new file mode 100644
+index 000000000..1eb514f85
+--- /dev/null
++++ b/web/src/pages/connected/report/Modules.tableExpand.test.tsx
+@@ -0,0 +1,26 @@
++// A table card already spans the full row (§1.9.7), so an Expand control widens nothing, and its
++// top-right button covered the Forward model's "All" case chip: a click there expanded the card.
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { BentoCard } from "@/components/kit/Bento";
++import { northbridge, renderModulePage } from "./answerKey.fixture";
++
++afterEach(cleanup);
++
++it("offers no expand control on a table card, even when marked expandable", () => {
++  render(
++    <BentoCard size="table" title="Forward model" expandable>
++      grid
++    </BentoCard>,
++  );
++  expect(screen.getByRole("region", { name: "Forward model" })).toBeInTheDocument();
++  expect(screen.queryByRole("button")).toBeNull();
++});
++
++it("draws the Forward model page's case chips with no Expand button on their card", () => {
++  renderModulePage("CP-2G", "Forward model", northbridge("CP-2G"));
++  // The card keeps its region name; the lead inside it may draw a region of the same name.
++  expect(screen.getAllByRole("region", { name: "Forward model" })).not.toHaveLength(0);
++  expect(screen.getByRole("radio", { name: "All" })).toBeInTheDocument();
++  expect(screen.queryByRole("button", { name: "Expand Forward model" })).toBeNull();
++});
+diff --git a/web/src/pages/connected/report/leads/covenantBaskets.d-wrp1-012-join.test.tsx b/web/src/pages/connected/report/leads/covenantBaskets.d-wrp1-012-join.test.tsx
+new file mode 100644
+index 000000000..0e8648a33
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/covenantBaskets.d-wrp1-012-join.test.tsx
+@@ -0,0 +1,124 @@
++// D-WRP1-012, the shape the CP-4 checker accepts: the five-column `Covenant baskets` table, with
++// capacity and usage written only in T4C.5 (headings, headers and names as in
++// proof/handoffs/CP-4.md). The usage and capacity words are synthetic.
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import type { OutputEntry, Snapshot } from "../../publishedReport";
++import { PublishedTraceProvider } from "../PublishedTrace";
++import { modulePage } from "./lead.page";
++import { sectionsOf } from "./markdown.fixture";
++
++afterEach(cleanup);
++
++const USAGE = "USD 50 millions not allocated to this basket";
++const FORMULA = "Greater of USD 250 million and 10% of covenant EBITDA";
++
++const register = (name: string, usage: string, capacity: string) =>
++  `| Debt | ${name} | ${FORMULA} | Secured leverage at or below 4.75x | ${usage} | ${capacity} | Not supplied: usage unavailable | Formula Extracted Only | Agreement §3 |`;
++
++function basketRow(rows: string[], basket = "General debt basket", inReport = false) {
++  const markdown = `## Findings
++
++### Covenant baskets
++
++| Basket | Type | Floor | Share of EBITDA | Ratio test |
++| --- | --- | --- | --- | --- |
++| ${basket} | Grower | 250 USD million | 10% | Secured leverage at or below 4.75x |
++
++### T4C.5 - Register
++
++| Capacity Type | Basket / Test | Formula | Conditions | Usage | Estimated Capacity | Remaining Capacity | Status | Source |
++| --- | --- | --- | --- | --- | --- | --- | --- | --- |
++${rows.join("\n")}
++`;
++  // A stored output's hash is 64 hex digits: the report's trace provider resolves no other address.
++  const entry: OutputEntry = {
++    output: {
++      module: "CP-4",
++      id: "run/CP-4",
++      label: "CP-4",
++      sha256: "a".repeat(64),
++      href: "CP-4.md",
++    },
++    sections: sectionsOf(markdown),
++    selected: true,
++  };
++  const page = modulePage(entry, "CP-4", "Legal & covenants");
++  render(
++    inReport ? (
++      <PublishedTraceProvider
++        snapshot={{ chips: {} } as Snapshot}
++        folder="run"
++        entries={[entry]}
++        route="modules"
++      >
++        {page}
++      </PublishedTraceProvider>
++    ) : (
++      page
++    ),
++  );
++  const baskets = within(screen.getByRole("region", { name: "Baskets and capacity" }));
++  return baskets.getByRole("row", { name: /General debt basket/ });
++}
++
++function cells(rows: string[], basket?: string) {
++  const row = basketRow(rows, basket);
++  const drawn = within(row).getAllByRole("cell");
++  return { capacity: drawn[5]?.textContent, usage: drawn[6]?.textContent };
++}
++
++describe("typed baskets take capacity and usage from the T4C.5 row of the same name", () => {
++  it("draws the written usage and capacity", () => {
++    const drawn = cells([
++      register("General debt basket", USAGE, "At most USD 120 millions before conditions"),
++    ]);
++    expect(drawn).toEqual({ usage: USAGE, capacity: "At most USD 120 millions before conditions" });
++  });
++
++  it.each(["**General debt basket**", "`General debt basket`"])(
++    "reads the name %s without Markdown marks, as the CP-4 checker does",
++    (basket) => {
++      const rows = [register("General debt basket", USAGE, "Not supplied: covenant EBITDA")];
++      expect(cells(rows, basket).usage).toBe(USAGE);
++    },
++  );
++
++  it("dashes unstated cells and a capacity that only repeats the formula", () => {
++    const unstated = register("General debt basket", "Not supplied: allocations", FORMULA);
++    expect(cells([unstated])).toEqual({ usage: "–", capacity: "–" });
++  });
++
++  it.each(["General debt basket (secured)", "General debt", "general debt basket"])(
++    "does not join the register row named %s",
++    (name) => {
++      expect(cells([register(name, USAGE, "USD 120 millions")])).toEqual({
++        usage: "–",
++        capacity: "–",
++      });
++    },
++  );
++
++  it("picks neither of two register rows with the basket's name, and says so", () => {
++    const drawn = cells([
++      register("General debt basket", USAGE, "USD 120 millions"),
++      register("General debt basket", "USD 70 millions drawn", "USD 90 millions"),
++    ]);
++    const notice = "Not drawn: 2 capacity rows share this name";
++    expect(drawn).toEqual({ usage: notice, capacity: notice });
++  });
++
++  it.each([
++    ["alone", false],
++    ["under the report's trace provider", true],
++  ])("the joined row's one control opens both written rows, %s", (_where, inReport) => {
++    const written = register("General debt basket", USAGE, "1,234.56 USD millions");
++    const row = basketRow([written], undefined, inReport);
++    fireEvent.click(
++      within(row).getByRole("button", { name: "Show sources for General debt basket" }),
++    );
++    const drawer = screen.getByRole("dialog");
++    for (const words of [USAGE, "1,234.56 USD millions", "Agreement §3", "250 USD million"])
++      expect(drawer).toHaveTextContent(words);
++  });
++});
+diff --git a/web/src/pages/connected/report/leads/covenantBaskets.ql-F-WRP1-050.test.tsx b/web/src/pages/connected/report/leads/covenantBaskets.ql-F-WRP1-050.test.tsx
+new file mode 100644
+index 000000000..fc8641f85
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/covenantBaskets.ql-F-WRP1-050.test.tsx
+@@ -0,0 +1,63 @@
++// D-WRP1-012 (T-WRP1-050-H02). Two table shapes: the typed `Covenant baskets` table with its
++// optional Usage column (as cp4.test.tsx writes it) and the CP-4 method's T4C.5 capacity register
++// (header as in cp4Real.test.tsx and proof/handoffs/CP-4.md). The usage words are synthetic.
++import { cleanup, render, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { entry, section, table } from "../overview/rows.fixture";
++import { modulePage } from "./lead.page";
++
++afterEach(cleanup);
++
++const USAGE = "USD 50 millions not allocated to this basket";
++
++const TYPED = section(
++  "Covenant baskets",
++  10,
++  table(
++    12,
++    ["Basket", "Type", "Floor", "Share of EBITDA", "Ratio test", "Estimated Capacity", "Usage"],
++    [
++      [
++        "General debt basket",
++        "Grower",
++        "250 USD million",
++        "10%",
++        "Secured leverage at or below 4.75x",
++        "0 USD million",
++        USAGE,
++      ],
++    ],
++  ),
++);
++
++const REGISTER = section(
++  "T4C.5 Capacity register",
++  10,
++  table(
++    12,
++    ["Capacity Type", "Basket / Test", "Formula", "Usage", "Estimated Capacity"],
++    [
++      [
++        "Debt",
++        "General debt basket",
++        "Greater of USD 250 million and 10% of covenant EBITDA",
++        USAGE,
++        "Not supplied: covenant EBITDA unavailable",
++      ],
++    ],
++  ),
++);
++
++describe("F-WRP1-050 defect", () => {
++  it.each([
++    ["typed table", TYPED],
++    ["T4C.5 register", REGISTER],
++  ])("qualified usage is shown (%s)", (_shape, written) => {
++    const findings = { heading: "Findings", level: 2, line: 1, blocks: [] };
++    render(modulePage(entry("CP-4", [], [findings, written]), "CP-4", "Legal & covenants"));
++    const baskets = within(screen.getByRole("region", { name: "Baskets and capacity" }));
++    const row = baskets.getByRole("row", { name: /General debt basket/ });
++    expect(row.textContent).toContain("not allocated to this basket");
++    expect(row.textContent).toMatch(/50/);
++  });
++});
+diff --git a/web/src/pages/connected/report/leads/covenantBaskets.tsx b/web/src/pages/connected/report/leads/covenantBaskets.tsx
+index b480ba79d..adc19ea19 100644
+--- a/web/src/pages/connected/report/leads/covenantBaskets.tsx
++++ b/web/src/pages/connected/report/leads/covenantBaskets.tsx
+@@ -1,6 +1,13 @@
++import { useContext } from "react";
++import { RunContext } from "@/pages/library/parts/RunContext";
++import { useSourcedTrace } from "@/pages/library/parts/TraceCitations";
++import { TraceControl } from "@/pages/library/parts/TraceControl";
++import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
++import type { SourcedTrace, TraceNotes } from "@/pages/library/parts/TraceParts";
+ import { PublishedTable } from "../../ReportContent";
+ import { traceKey } from "../../reportView";
+-import type { OutputEntry, Table } from "../../publishedReport";
++import { evidenceHref, readerText, type OutputEntry, type Table } from "../../publishedReport";
++import { readerTrace } from "../PublishedTrace";
+ import { financialCell, slotSections } from "./foundation/financialSlots";
+ import { tableWith } from "./kit/tables";
+ import { readerCell, registerTable, uniqueColumnOf } from "./read";
+@@ -35,29 +42,63 @@ function legacyFacts(formula: string) {
+   return [grower?.[1] ?? "", grower?.[2] ?? "", ratio ?? ""];
+ }
+ 
+-function basketTable(entry: OutputEntry): Table | null {
++const CAPACITY = ["Estimated Capacity", "Usage"] as const;
++
++/** A basket's name as the CP-4 checker compares it with T4C.5: without Markdown marks. */
++// \x60 is the backtick: written literally here, the class guard (scripts/classes.mjs) reads it as
++// the start of a template and misreads the class names below.
++const basketName = (cell: string) => cell.replace(/[*\x60]/g, "").trim();
++
++/**
++ * Formula, capacity and usage as written in the one T4C.5 row that names this basket exactly;
++ * empty when none does. Two or more such rows: none is picked and the cells say so.
++ */
++function registerCapacity(register: Table | undefined, basket: string) {
++  if (!register) return { formula: "", written: ["", ""] };
++  const name = uniqueColumnOf(register, "Basket / Test");
++  const rows = register.rows.filter(
++    ({ cells }) => basketName(cells[name] ?? "") === basketName(basket),
++  );
++  if (rows.length > 1) {
++    const notice = `Not drawn: ${String(rows.length)} capacity rows share this name`;
++    return { formula: "", written: [notice, notice], notice };
++  }
++  const [formula = "", ...written] = ["Formula", ...CAPACITY].map(
++    (header) => rows[0]?.cells[uniqueColumnOf(register, header)] ?? "",
++  );
++  return { formula, written, line: rows[0]?.line };
++}
++
++function basketTable(entry: OutputEntry): { table: Table; joins: Map<number, number> } | null {
+   const typed = tableWith(entry, CORE);
++  const register = registerTable(entry, "T4C.5", ["Basket / Test"]);
+   const legacy = registerTable(entry, "T4C.5", ["Basket / Test", "Capacity Type", "Formula"]);
+   const table = typed ?? legacy;
+   if (!table?.rows.length) return null;
+   const names = typed ? CORE : ["Basket / Test", "Capacity Type", "Formula"];
+-  const columns = [...names, "Estimated Capacity", "Usage"].map((name) =>
+-    uniqueColumnOf(table, name),
+-  );
++  const columns = [...names, ...CAPACITY].map((name) => uniqueColumnOf(table, name));
+   if (columns.slice(0, names.length).some((at) => at < 0)) return null;
+   const headers = [...BASKET_HEADERS, ...(typed ? [] : ["Written formula"])];
+-  return {
++  /** Typed row line to the register line its capacity and usage were joined from. */
++  const joins = new Map<number, number>();
++  const drawn = {
+     ...table,
+     headers,
+     rows: table.rows.map(({ line, cells }) => {
+       const written = columns.map((at) => cells[at] ?? "");
+       const [basket = "", type = ""] = written;
++      // The checked typed table has no capacity or usage column: the method keeps both in T4C.5.
++      const joined = typed ? registerCapacity(register, basket) : undefined;
++      if (joined?.line !== undefined) joins.set(line, joined.line);
+       const formula = typed ? "" : stated(written[2] ?? "");
+       const [floor = "", share = "", test = ""] = typed
+         ? written.slice(2, 5)
+         : legacyFacts(formula);
+-      const capacity = written[names.length] ?? "";
+-      const usage = written[names.length + 1] ?? "";
++      const [capacity = "", usage = ""] = CAPACITY.map((_header, at) => {
++        const own = names.length + at;
++        return (columns[own] ?? -1) < 0 ? (joined?.written[at] ?? "") : (written[own] ?? "");
++      });
++      const repeated = stated(joined ? joined.formula : formula).toLowerCase();
+       return {
+         line,
+         cells: [
+@@ -66,20 +107,100 @@ function basketTable(entry: OutputEntry): Table | null {
+           valueOf(floor),
+           valueOf(share),
+           stated(test),
+-          stated(capacity).toLowerCase() === formula.toLowerCase() ? "" : valueOf(capacity),
+-          /\bnot (?:allocated|attributed|classified) to\b/i.test(usage) ? "" : valueOf(usage),
++          stated(capacity).toLowerCase() === repeated ? "" : valueOf(capacity),
++          // Written words that qualify a figure ("… not allocated to this basket") stay with it.
++          valueOf(usage),
+         ]
+           .map((cell) => cell || "–")
+           .concat(typed ? [] : [test ? "" : formula]),
+       };
+     }),
+   };
++  return { table: drawn, joins };
++}
++
++/** The page's notes on both rows; absent where the page added none to either. */
++function joinedNotes(typed?: TraceNotes, register?: TraceNotes): TraceNotes | undefined {
++  if (!typed && !register) return undefined;
++  const both = <T,>(read: (notes: TraceNotes) => readonly T[] | undefined) =>
++    [typed, register].flatMap((notes) => (notes && read(notes)) ?? []);
++  return {
++    recorded: both((notes) => notes.recorded),
++    gaps: both((notes) => notes.gaps),
++    limitations: both((notes) => notes.limitations),
++    basis: both((notes) => notes.basis),
++    references: both((notes) => notes.references),
++    basisSeparated: typed?.basisSeparated || register?.basisSeparated,
++  };
++}
++
++/** A joined row's two written rows in one pane: the typed row, then the capacity register row. */
++function joinedTrace(typed: SourcedTrace, register: SourcedTrace): SourcedTrace {
++  const links = [...(typed.sourceLinks ?? []), ...(register.sourceLinks ?? [])];
++  const cited = typed.citations ?? register.citations;
++  return {
++    ...typed,
++    notes: joinedNotes(typed.notes, register.notes),
++    citations: cited && [...(typed.citations ?? []), ...(register.citations ?? [])],
++    statement: `${typed.statement}\n${register.statement}`,
++    derivation: {
++      ...typed.derivation,
++      children: [
++        ...typed.derivation.children,
++        {
++          label: "Capacity and usage, capacity register",
++          value: "",
++          note: null,
++          children: register.derivation.children,
++        },
++      ],
++    },
++    sourceLinks: [...new Map(links.map((link) => [link.href, link])).values()],
++  };
++}
++
++function BasketTrace({
++  entry,
++  line,
++  joined,
++  name,
++  folder,
++  pathway,
++}: {
++  entry: OutputEntry;
++  line: number;
++  joined: number | undefined;
++  name: string;
++  folder: string;
++  pathway?: string | null;
++}) {
++  const run = useContext(RunContext);
++  const label = `Show sources for ${name}`;
++  const held = (at: number | undefined) => {
++    const key = at === undefined ? "" : traceKey(entry, at);
++    return run && Object.hasOwn(run.traces, key) ? run.traces[key] : undefined;
++  };
++  // Each row takes the page's notes and citations for its own line before the two are joined: the
++  // pane would otherwise read the typed line alone and drop the register row's written figures.
++  const typed = useSourcedTrace(held(line));
++  const register = useSourcedTrace(held(joined));
++  if (joined === undefined) return <TraceControl trace={traceKey(entry, line)} label={label} />;
++  if (!typed || !register)
++    throw new RangeError(`the run holds no trace for basket lines ${String([line, joined])}`);
++  return (
++    <LocalTrace
++      trace={readerTrace(joinedTrace(typed, register), pathway)}
++      evidenceHref={evidenceHref(folder, typed.evidenceItem)}
++      label={label}
++    />
++  );
+ }
+ 
+ export function covenantBaskets(lead: LeadProps): ModuleSlotContent | null {
+   const { entry } = lead;
+-  const table = basketTable(entry);
+-  if (!table) return null;
++  const baskets = basketTable(entry);
++  if (!baskets) return null;
++  const { table, joins } = baskets;
+   const formulas = new Map(
+     table.rows.map(({ line, cells }) => [line, cells[BASKET_HEADERS.length]]),
+   );
+@@ -92,7 +213,16 @@ export function covenantBaskets(lead: LeadProps): ModuleSlotContent | null {
+           heading={`${BASKETS} table`}
+           columns={VISIBLE}
+           numeric={new Set([2, 3, 5, 6])}
+-          traceAt={(line) => traceKey(entry, line)}
++          rowSource={(line, name) => (
++            <BasketTrace
++              entry={entry}
++              line={line}
++              joined={joins.get(line)}
++              name={readerText(name, lead.run.pathway)}
++              folder={lead.run.folder}
++              pathway={lead.run.pathway}
++            />
++          )}
+           pathway={lead.run.pathway}
+           drawCell={(column, cell, line) => {
+             if (cell === "–") return <span aria-label="Value not available">–</span>;
+diff --git a/web/src/pages/connected/report/overview/rows.fixture.ts b/web/src/pages/connected/report/overview/rows.fixture.ts
+index b5dc07b82..39689d6b4 100644
+--- a/web/src/pages/connected/report/overview/rows.fixture.ts
++++ b/web/src/pages/connected/report/overview/rows.fixture.ts
+@@ -36,6 +36,14 @@ export const section = (heading: string, line: number, block: Table) => ({
+   blocks: [block],
+ });
+ 
++/** The level-3 section whose first passage `blocked()` reads. */
++export const bottomLineSection = (text: string) => ({
++  heading: "Bottom line",
++  level: 3,
++  line: 3,
++  blocks: [{ type: "text" as const, line: 4, end: 4, text }],
++});
++
+ export function rowProps(entries: OutputEntry[], models: unknown[] = []) {
+   return {
+     snapshot: {} as Snapshot,
+diff --git a/web/src/pages/connected/start/StartRun.basicAdvanced.test.tsx b/web/src/pages/connected/start/StartRun.basicAdvanced.test.tsx
+index 3d563bde4..7d0615855 100644
+--- a/web/src/pages/connected/start/StartRun.basicAdvanced.test.tsx
++++ b/web/src/pages/connected/start/StartRun.basicAdvanced.test.tsx
+@@ -7,6 +7,7 @@ import { hasPinnedAssumptions, readAssumptions, sendableAssumptions } from "./as
+ import type { Answers, Context, Summary } from "../api";
+ import { TEMPLATE, summaryFor } from "./goldenFixtures";
+ import { chooseControl } from "./testControls";
++import { fillDocuments, toContext, toPurpose } from "./connectedTesting";
+ 
+ Element.prototype.scrollIntoView = vi.fn();
+ 
+@@ -126,17 +127,10 @@ async function openFreshAdvancedContext() {
+   const filing = new File(["filing"], "a.txt", { type: "text/plain" });
+   stubService({ "/api/submissions/d1/files": () => ({ name: "a.txt" }) });
+   render(<StartRun mode="synthetic" navigate={vi.fn()} />);
+-  fireEvent.change(await screen.findByLabelText("Issuer name"), {
+-    target: { value: "Northbridge" },
+-  });
+-  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2025-03-31" } });
+-  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
+-  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [filing] } });
+-  fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
+-  await screen.findByRole("heading", { name: "Purpose" });
++  await fillDocuments(filing, "2025-03-31");
++  await toPurpose();
+   chooseControl("Run form level", "advanced");
+-  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+-  await screen.findByRole("heading", { name: "More context" });
++  await toContext();
+ }
+ 
+ async function switchToBasicContext() {
+diff --git a/web/src/pages/connected/start/StartRun.finalAudit.test.tsx b/web/src/pages/connected/start/StartRun.finalAudit.test.tsx
+index fc0a82707..1aa6fac65 100644
+--- a/web/src/pages/connected/start/StartRun.finalAudit.test.tsx
++++ b/web/src/pages/connected/start/StartRun.finalAudit.test.tsx
+@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { webcrypto } from "node:crypto";
+ import { StartRun } from "../StartRun";
+-import type { Context, PriorInputs, Summary } from "../api";
++import type { Context, PriorInputs } from "../api";
++import { ANNUAL_SUMMARY as summary, fillDocuments } from "./connectedTesting";
+ import { chooseControl, controlValue, controlChoices } from "./testControls";
+ 
+ Element.prototype.scrollIntoView = vi.fn();
+@@ -25,19 +26,8 @@ const context: Context = {
+   identity: { issuer_name: "", issuer_id: "" },
+ };
+ const filing = new File(["filing"], "annual.txt");
+-const summary: Summary = {
+-  documents: [{ source: filing.name, kind: "annual_report" }],
+-  ignored: [],
+-  error: "",
+-  digest: "approved",
+-  cap: "30",
+-  modules: ["CP-0"],
+-  items: [],
+-  omitted: [],
+-  changes: "first run",
+-  model: "gpt",
+-  effort: "balanced",
+-};
++
++const filledDocuments = () => fillDocuments(filing);
+ 
+ function setup(
+   overrides: Record<string, unknown> = {},
+@@ -66,20 +56,17 @@ function setup(
+   return fetchMock;
+ }
+ 
+-async function filledDocuments() {
+-  fireEvent.change(await screen.findByLabelText("Issuer name"), {
+-    target: { value: "Northbridge" },
+-  });
+-  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
+-  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
+-  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [filing] } });
+-}
+-
+ async function purpose() {
+   fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
+   await screen.findByRole("heading", { name: "Purpose" });
+ }
+ 
++async function reviewAndApprove() {
++  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
++  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
++  fireEvent.click(await screen.findByRole("checkbox", { name: /^Approve:/ }));
++}
++
+ afterEach(() => {
+   cleanup();
+   vi.restoreAllMocks();
+@@ -435,6 +422,8 @@ describe("final audit: connected intake", () => {
+     });
+     fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
+     await screen.findByText(/Using an earlier run as a starting point/);
++    // D-WST-001: with no SEC filing fetched, the carry reports none as dropped.
++    expect(screen.queryByText(/SEC filings fetched .* were dropped/)).toBeNull();
+     fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
+     fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
+     await purpose();
+@@ -474,9 +463,7 @@ describe("final audit: connected intake", () => {
+     setup();
+     await filledDocuments();
+     await purpose();
+-    fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+-    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+-    fireEvent.click(await screen.findByRole("checkbox", { name: /Approve: I have read/ }));
++    await reviewAndApprove();
+     fireEvent.click(screen.getByRole("button", { name: "Edit purpose and modules" }));
+     chooseControl("Market view", "secondary");
+     expect(
+@@ -678,3 +665,40 @@ describe("final audit: connected intake", () => {
+     ).toBeVisible();
+   });
+ });
++
++// D-WST-002 edge: a 401 or 403 on a repeat after a lost reply refuses that attempt only. The
++// earlier Submit may have started the paid run, so the page must not say nothing started.
++describe("a refused repeat of a Submit whose reply was lost", () => {
++  it.each([
++    [401, "sign in first"],
++    [403, "only an Analyst or Admin can prepare or submit a run"],
++  ])("a %i leaves the outcome unknown", async (status, error) => {
++    const fetchMock = setup();
++    const served = fetchMock.getMockImplementation();
++    if (!served) throw new Error("Missing synthetic service");
++    let submits = 0;
++    fetchMock.mockImplementation((...request) => {
++      if (request[0] !== "/api/submissions/draft/submit") return served(...request);
++      submits += 1;
++      return submits === 1
++        ? Promise.reject(new TypeError("Failed to fetch"))
++        : Promise.resolve(Response.json({ error }, { status }));
++    });
++    await filledDocuments();
++    await purpose();
++    await reviewAndApprove();
++    const send = async () => {
++      fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
++      fireEvent.click(await screen.findByRole("button", { name: "Start no-cost test" }));
++    };
++    await send();
++    expect(await screen.findByRole("alert")).toHaveTextContent("cannot tell whether the run");
++    await send();
++    await waitFor(() => {
++      expect(screen.getByRole("alert").textContent.toLowerCase()).toContain(error.toLowerCase());
++    });
++    expect(submits).toBe(2);
++    expect(screen.getByRole("alert")).toHaveTextContent("may or may not have started");
++    expect(screen.getByRole("alert")).not.toHaveTextContent("did not start");
++  });
++});
+diff --git a/web/src/pages/connected/start/StartRun.publicFilings.test.tsx b/web/src/pages/connected/start/StartRun.publicFilings.test.tsx
+index b1ed96687..ab54f10c1 100644
+--- a/web/src/pages/connected/start/StartRun.publicFilings.test.tsx
++++ b/web/src/pages/connected/start/StartRun.publicFilings.test.tsx
+@@ -8,6 +8,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
+ import { afterEach, expect, it, vi } from "vitest";
+ import { webcrypto } from "node:crypto";
+ import { StartRun } from "../StartRun";
++import {
++  CIK,
++  ONE_FILING_LISTING as LISTING,
++  PUBLIC_TEMPLATE as template,
++  QUARTER,
++  STORED,
++} from "./publicFilingsTesting";
+ 
+ Element.prototype.scrollIntoView = vi.fn();
+ 
+@@ -18,35 +25,6 @@ afterEach(() => {
+ });
+ 
+ const caps = { credit_snapshot: "30", credit_screening: "10" };
+-const template = {
+-  run: { as_of: "", pathway: "credit_snapshot", case_kind: "public" },
+-  identity: { issuer_name: "", issuer_id: "" },
+-};
+-const CIK = "0001590895";
+-const QUARTER = "0001590895-26-000033";
+-const STORED = "SEC 10-Q 2026-10-27 czr-20260930.htm";
+-const LISTING = {
+-  cik: CIK,
+-  name: "Caesars Entertainment, Inc.",
+-  tickers: ["CZR"],
+-  as_of: "2026-11-30",
+-  later: 0,
+-  more: 0,
+-  rows: [
+-    {
+-      accession: QUARTER,
+-      form: "10-Q",
+-      filed: "2026-10-27",
+-      period: "2026-09-30",
+-      items: [],
+-      document: "czr-20260930.htm",
+-      description: "10-Q",
+-      release: false,
+-      agreements: true,
+-      preselected: true,
+-    },
+-  ],
+-};
+ const ORIGIN = {
+   sha256: "c".repeat(64),
+   provider: "SEC EDGAR",
+diff --git a/web/src/pages/connected/start/connectedTesting.ts b/web/src/pages/connected/start/connectedTesting.ts
+index 1a69a142f..4cec0b797 100644
+--- a/web/src/pages/connected/start/connectedTesting.ts
++++ b/web/src/pages/connected/start/connectedTesting.ts
+@@ -5,6 +5,7 @@
+ import { cleanup, fireEvent, screen } from "@testing-library/react";
+ import { afterEach, beforeEach, vi } from "vitest";
+ import { webcrypto } from "node:crypto";
++import type { Summary } from "../api";
+ 
+ /** Registers what the connected page needs in jsdom: crypto, scrollIntoView, a clean page. */
+ export function setUpConnectedPage() {
+@@ -84,6 +85,38 @@ export function standingApart(
+ export const issuerReads = (log: readonly Recorded[]) =>
+   log.filter(({ path }) => path.startsWith("/api/issuers/")).length;
+ 
++/** The context of a synthetic Credit Snapshot run, with its cap. */
++export const SNAPSHOT_CONTEXT = {
++  run: { as_of: "", pathway: "credit_snapshot", case_kind: "synthetic" },
++  identity: { issuer_name: "", issuer_id: "" },
++  submission_caps_usd: { credit_snapshot: "30" },
++};
++
++/** The service's summary of a draft holding the one annual report. */
++export const ANNUAL_SUMMARY: Summary = {
++  documents: [{ source: "annual.txt", kind: "annual_report" }],
++  ignored: [],
++  error: "",
++  digest: "approved",
++  cap: "30",
++  modules: ["CP-0"],
++  items: [],
++  omitted: [],
++  changes: "first run",
++  model: "gpt",
++  effort: "balanced",
++};
++
++/** Fills the Documents step for Northbridge with one file. */
++export async function fillDocuments(filing: File, asOf = "2026-10-31") {
++  fireEvent.change(await screen.findByLabelText("Issuer name"), {
++    target: { value: "Northbridge" },
++  });
++  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: asOf } });
++  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
++  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [filing] } });
++}
++
+ export async function toPurpose() {
+   fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
+   await screen.findByRole("heading", { name: "Purpose" });
+diff --git a/web/src/pages/connected/start/intake.ts b/web/src/pages/connected/start/intake.ts
+index e4c399933..ef1938e23 100644
+--- a/web/src/pages/connected/start/intake.ts
++++ b/web/src/pages/connected/start/intake.ts
+@@ -653,6 +653,9 @@ export function contextFormValues(forms: Forms, context: Context) {
+ /** The refusal of a draft the service lost: the files fetched from the SEC went with it. */
+ export const REFETCH = " Add the SEC filings again.";
+ 
++/** Said when the analyst starts over (carry, or another issuer) from a draft with fetched filings. */
++export const FILINGS_LEFT = `The SEC filings fetched for the previous draft were dropped.${REFETCH}`;
++
+ /** A draft refusal's words, and when it took fetched files with it, that they must be added again. */
+ export function lostDraftText(failure: unknown, heldFetched: boolean) {
+   const lost =
+@@ -685,6 +688,15 @@ export function lostSubmitText(failure: unknown) {
+   return `${lead} Submitting again is safe. The service starts one run for this approval and returns that run if it already exists.`;
+ }
+ 
++/**
++ * A sign-in (401) or permission (403) refusal of Submit is made before the service reads the
++ * request, so that attempt started nothing. It says nothing about an earlier attempt whose reply
++ * was lost: after one, the outcome stays unknown.
++ */
++export function refusedUnread(failure: unknown, earlierUnknown: boolean): failure is RequestError {
++  return !earlierUnknown && failure instanceof RequestError && [401, 403].includes(failure.status);
++}
++
+ function newestPeriod(reading?: Reading) {
+   return (
+     (reading?.documents ?? [])
+diff --git a/web/src/pages/connected/start/invalidControls.test.tsx b/web/src/pages/connected/start/invalidControls.test.tsx
+index 0060f73a5..e9f1d0b14 100644
+--- a/web/src/pages/connected/start/invalidControls.test.tsx
++++ b/web/src/pages/connected/start/invalidControls.test.tsx
+@@ -1,7 +1,7 @@
+ import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+ import { describe, expect, it, vi } from "vitest";
+ import { ConnectedApp } from "../ConnectedApp";
+-import { setUpConnectedPage, standingApart } from "./connectedTesting";
++import { setUpConnectedPage, SNAPSHOT_CONTEXT, standingApart } from "./connectedTesting";
+ import { chooseControl } from "./testControls";
+ 
+ // The browser checks a step's controls when it is sent. In place of its bubbles the page says what
+@@ -13,11 +13,7 @@ const file = new File(["sample input"], "filing.txt", { type: "text/plain" });
+ 
+ function stubFetch() {
+   const entries: Record<string, unknown> = {
+-    "/connected/context": {
+-      run: { as_of: "", pathway: "credit_snapshot", case_kind: "synthetic" },
+-      identity: { issuer_name: "", issuer_id: "" },
+-      submission_caps_usd: { credit_snapshot: "30" },
+-    },
++    "/connected/context": SNAPSHOT_CONTEXT,
+     "/api/submissions": { id: "sub-1" },
+     "/api/submissions/sub-1/files?name=filing.txt": { name: file.name },
+     "/api/submissions/sub-1/reading": {
+diff --git a/web/src/pages/connected/start/publicFilingsTesting.tsx b/web/src/pages/connected/start/publicFilingsTesting.tsx
+index 515b7c32f..954736aee 100644
+--- a/web/src/pages/connected/start/publicFilingsTesting.tsx
++++ b/web/src/pages/connected/start/publicFilingsTesting.tsx
+@@ -69,6 +69,35 @@ const LISTING = {
+     }),
+   ],
+ };
++/** The Start run page's context for a public case, as its filing drives serve it. */
++export const PUBLIC_TEMPLATE = {
++  run: { as_of: "", pathway: "credit_snapshot", case_kind: "public" },
++  identity: { issuer_name: "", issuer_id: "" },
++};
++export const STORED = "SEC 10-Q 2026-10-27 czr-20260930.htm";
++/** A filing list holding the one quarterly report, as the Start run page's drives serve it. */
++export const ONE_FILING_LISTING = {
++  cik: CIK,
++  name: "Caesars Entertainment, Inc.",
++  tickers: ["CZR"],
++  as_of: "2026-11-30",
++  later: 0,
++  more: 0,
++  rows: [
++    {
++      accession: QUARTER,
++      form: "10-Q",
++      filed: "2026-10-27",
++      period: "2026-09-30",
++      items: [],
++      document: "czr-20260930.htm",
++      description: "10-Q",
++      release: false,
++      agreements: true,
++      preselected: true,
++    },
++  ],
++};
+ export const DOCUMENTS = {
+   accession: RESULTS,
+   form: "8-K",
+diff --git a/web/src/pages/library/parts/TraceDrawer.tsx b/web/src/pages/library/parts/TraceDrawer.tsx
+index 3b63954ca..591d80af4 100644
+--- a/web/src/pages/library/parts/TraceDrawer.tsx
++++ b/web/src/pages/library/parts/TraceDrawer.tsx
+@@ -105,16 +105,20 @@ export function LocalTrace({
+   trace,
+   evidenceHref,
+   children,
++  label,
+ }: {
+   trace: SourcedTrace;
+   evidenceHref?: string;
+   children?: ReactNode;
++  /** The control's own accessible name, as TraceControl gives it; the pane keeps the trace's title. */
++  label?: string;
+ }) {
+   const [open, setOpen] = useState(false);
+   return (
+     <>
+       <TraceButton
+-        label={trace.title}
++        label={label ?? trace.title}
++        labelWithState={label === undefined}
+         status={traceState(trace)}
+         open={() => {
+           setOpen(true);
+diff --git a/web/src/pages/signal/live/libraryBridge.ql-f-sig-073.test.tsx b/web/src/pages/signal/live/libraryBridge.ql-f-sig-073.test.tsx
+new file mode 100644
+index 000000000..48bd68558
+--- /dev/null
++++ b/web/src/pages/signal/live/libraryBridge.ql-f-sig-073.test.tsx
+@@ -0,0 +1,88 @@
++// D-SIG-056 (T-SIG-073-E02). The library index below has the shape `_library_index` and
++// `_report_metadata` write (react_frontend/__init__.py:132-181): a published run whose designated
++// outputs did not all resolve carries publicationVerified false, assessmentScope "unverified" and
++// publishedAt null, and the reply's preview is null. Issuer and figures are synthetic.
++import { cleanup, fireEvent, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { content, format2With, serve, showLive } from "./test-helpers";
++
++const LIBRARY = {
++  catalogue: {
++    real: [
++      {
++        id: "tessaly-2026",
++        name: "Tessaly Telecom",
++        issuer: "Tessaly Telecom",
++        title: "Full credit assessment",
++        date: "2026-11-15",
++        metrics: { net_leverage: { value: "3.4", unit: "x" } },
++      },
++    ],
++  },
++  workspace: {
++    runs: {
++      "run-tessaly": {
++        folder: "tessaly-2026",
++        issuerKey: "tessaly-telecom",
++        pathway: "credit_snapshot",
++        publicationVerified: false,
++        assessmentScope: "unverified",
++        publishedAt: null,
++        lead: null,
++      },
++    },
++  },
++  preview: null,
++};
++
++afterEach(() => {
++  cleanup();
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++  window.history.replaceState(null, "", "/");
++  window.location.hash = "";
++});
++
++describe("run state", () => {
++  it("unverified", async () => {
++    const service = serve(format2With());
++    service.replies.set("GET /connected/library", () => Response.json(LIBRARY));
++    service.replies.set("GET /connected/signal-linked", () =>
++      Response.json({ linked: [{ name: "Tessaly Telecom", libraryKey: "tessaly-telecom" }] }),
++    );
++    showLive("#/signal/main/feed/latest");
++    await screen.findByRole("heading", { level: 1, name: "Latest" });
++    const cards = await content().findAllByLabelText("Credit OS Library report: Tessaly Telecom");
++    const card = cards[0] as HTMLElement;
++    fireEvent.click(within(card).getByText("Report details"));
++    expect(card.textContent).toContain("3.4x");
++    expect(card.textContent).not.toContain("Delivered");
++  });
++
++  it("draws Unverified, not Delivered, when assessmentScope is unverified even if publicationVerified is true", async () => {
++    const service = serve(format2With());
++    const unverifiedScopeLibrary = {
++      ...LIBRARY,
++      workspace: {
++        runs: {
++          "run-tessaly": {
++            ...LIBRARY.workspace.runs["run-tessaly"],
++            publicationVerified: true,
++            assessmentScope: "unverified",
++          },
++        },
++      },
++    };
++    service.replies.set("GET /connected/library", () => Response.json(unverifiedScopeLibrary));
++    service.replies.set("GET /connected/signal-linked", () =>
++      Response.json({ linked: [{ name: "Tessaly Telecom", libraryKey: "tessaly-telecom" }] }),
++    );
++    showLive("#/signal/main/feed/latest");
++    await screen.findByRole("heading", { level: 1, name: "Latest" });
++    const cards = await content().findAllByLabelText("Credit OS Library report: Tessaly Telecom");
++    const card = cards[0] as HTMLElement;
++    fireEvent.click(within(card).getByText("Report details"));
++    expect(within(card).getByText("Unverified")).toBeInTheDocument();
++    expect(within(card).queryByText("Delivered")).toBeNull();
++  });
++});
+diff --git a/web/src/pages/signal/live/libraryBridge.tsx b/web/src/pages/signal/live/libraryBridge.tsx
+index ec8ecf884..8f153d225 100644
+--- a/web/src/pages/signal/live/libraryBridge.tsx
++++ b/web/src/pages/signal/live/libraryBridge.tsx
+@@ -12,12 +12,11 @@ import { displayNumber } from "@/utils/displayNumber";
+ import { Badge } from "@/components/base/badges/badges";
+ import { LIBRARY_ADDRESS } from "../../connected/ahead";
+ import { pathwayName } from "../../connected/api";
++import { publicationState } from "../../connected/issuerEntry";
+ import { withUnit } from "../../connected/moneyUnits";
+ import { asOfDate } from "../../connected/runFigures";
+ import { FOCUS, TARGET } from "../parts/classes";
+ 
+-type RunState = "Delivered" | "Test preview";
+-
+ type RawMetric = { value?: number | string | null; unit?: string | null };
+ type RawCatalogueRun = {
+   id: string;
+@@ -53,7 +52,7 @@ export type LibraryIssuerSummary = {
+   netLeverage: string | null;
+   coverage: string | null;
+   cash: string | null;
+-  state: RunState;
++  state: ReturnType<typeof publicationState>;
+ };
+ 
+ type SignalLibraryValue = {
+@@ -128,7 +127,6 @@ function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssu
+     if (better) bestByKey.set(key, { catalogue, published, rank });
+   }
+   const map = new Map<string, LibraryIssuerSummary>();
+-  const state: RunState = index.preview ? "Test preview" : "Delivered";
+   for (const [key, { catalogue, published }] of bestByKey) {
+     // The service's Library key: the issuer key, else the run folder.
+     const libraryKey = published.issuerKey ? key.slice("issuer:".length) : published.folder;
+@@ -144,7 +142,7 @@ function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssu
+       netLeverage: metricText(catalogue.metrics["net_leverage"]),
+       coverage: metricText(catalogue.metrics["coverage"]),
+       cash: metricText(catalogue.metrics["cash"]),
+-      state,
++      state: publicationState(published, Boolean(index.preview)),
+     });
+   }
+   return map;

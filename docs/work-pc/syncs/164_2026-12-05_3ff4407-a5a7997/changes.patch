@@ -1,0 +1,720 @@
+diff --git a/src/deploy_workflow/credit_snapshot.py b/src/deploy_workflow/credit_snapshot.py
+index bc2b78038..2d46cff5e 100644
+--- a/src/deploy_workflow/credit_snapshot.py
++++ b/src/deploy_workflow/credit_snapshot.py
+@@ -431,8 +431,9 @@ class SnapshotRun:
+     """A verified finished run, as `gather` needs it. `handoffs` are each module's verified bytes.
+     `context` is the run's pinned context, None when the run pins none, or a `ContextGap`.
+     `references` pairs each reference with its stored portfolio, None for "no reference stored",
+-    or a `StoreGap` for one that cannot be read. `market_withheld`: the run's Sector RV refresh
+-    failed (or its receipt cannot be read) although other market sheets are read."""
++    or a `StoreGap` for one that cannot be read. `market_withheld`: a supplied RV sheet was
++    refused for a repeated column or the run's Sector RV refresh failed (or its receipt cannot be
++    read), although other market sheets are read."""
+ 
+     issuer: str
+     as_of: str
+@@ -2548,9 +2549,7 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
+         for module, pin in delivered["handoffs"].items()
+     }
+     sources = _trusted_sources(folder, completion, identity)
+-    market = _market_sheets(folder, sources)
+-    # With no sheet read, `market` itself is the failed refresh's gap.
+-    withheld = _failed_rv_gap(folder) if isinstance(market, tuple) and market else None
++    market, withheld = _read_market(folder, sources)
+     return SnapshotRun(
+         issuer=identity["issuer_name"],
+         as_of=identity["as_of"],
+@@ -2742,27 +2741,52 @@ def _receipt_detail(reason: str) -> str:
+     return reason
+ 
+ 
+-def _market_sheets(
++def _read_market(
+     folder: Path, sources: Mapping[str, object] | str
+-) -> tuple[MarketSheet, ...] | MarketGap:
+-    """Every pinned source (the context aside) that is an RV worksheet: a CSV or a workbook sheet
+-    whose first non-empty row has `FIGI`, `Bloomberg ID` and `Company` or `Borrower Name` headers.
+-    A source that cannot be read as a sheet is skipped with a logged reason (the documented
+-    fail-open: a PDF or a text file is a source too); a pin that did not verify gives no sheet."""
++) -> tuple[tuple[MarketSheet, ...] | MarketGap, MarketGap | None]:
++    """Read pinned RV sheets alongside any withheld gap from refused sheets or failed refresh."""
+     if isinstance(sources, str):
+         reason = f"{sources}, so the sources it pins are not trusted"
+         _LOG.warning("credit snapshot: no market data sheet is read: %s", reason)
+-        return MarketGap(SOURCES_UNTRUSTED, reason)
++        return MarketGap(SOURCES_UNTRUSTED, reason), None
+     found: list[MarketSheet] = []
++    refused: list[tuple[str, str]] = []  # (the file or its worksheet, why)
+     for name, pin in sources.items():
+         if name != "context":
+-            found += _market_source(folder, name, pin)
+-    if not found and (gap := _failed_rv_gap(folder)) is not None:
+-        return gap
+-    return tuple(found)
++            found += _market_source(folder, name, pin, refused)
++    failed = _failed_rv_gap(folder)
++    if found:
++        withheld = _refused_gap(refused, failed) if refused else failed
++        return tuple(found), withheld
++    return (_refused_gap(refused, failed) if refused else failed or ()), None
+ 
+ 
+-def _market_source(folder: Path, name: str, pin: object) -> list[MarketSheet]:
++def _market_sheets(
++    folder: Path, sources: Mapping[str, object] | str
++) -> tuple[MarketSheet, ...] | MarketGap:
++    """Every pinned source (the context aside) that is an RV worksheet: a CSV or a workbook sheet
++    whose first non-empty row has `FIGI`, `Bloomberg ID` (or `Bloomberg`) and `Company` or
++    `Borrower Name` headers.
++    A source that cannot be read as a sheet is skipped with a logged reason (the documented
++    fail-open: a PDF or a text file is a source too); a pin that did not verify gives no sheet.
++    With no sheet read, one refused for a repeated column is a gap that says so."""
++    market, _ = _read_market(folder, sources)
++    return market
++
++
++def _refused_gap(refused: Sequence[tuple[str, str]], failed: MarketGap | None) -> MarketGap:
++    why = "; ".join(dict.fromkeys(reason for _, reason in refused))
++    named = [f"{where}: {reason}" for where, reason in refused]
++    text = f"market data sheet supplied and not read: {why}"
++    if failed is not None:
++        named.append(failed.reason)
++        text = f"{text}; {failed.text}"
++    return MarketGap(text=text, reason="; ".join(named))
++
++
++def _market_source(
++    folder: Path, name: str, pin: object, refused: list[tuple[str, str]] | None = None
++) -> list[MarketSheet]:
+     """Every RV worksheet of one pinned source: a CSV's rows, or each RV tab of a workbook."""
+     digest = pin.get("sha256") if isinstance(pin, dict) else None
+     if not isinstance(digest, str) or not _SHA.match(digest):
+@@ -2776,7 +2800,18 @@ def _market_source(folder: Path, name: str, pin: object) -> list[MarketSheet]:
+     path = pin["path"] if isinstance(pin, dict) and isinstance(pin.get("path"), str) else name
+     file = str(path)
+     try:
+-        with pe.reading():  # this workbook is parsed once, then released before the next source
++        # This workbook is parsed once, then released before the next source.
++        with pe.reading(cached_formulas=True):
++            safe_file = srv.sanitize_text(file)
++            for tab, why in _refused_headers(raw):
++                where = (
++                    safe_file
++                    if tab is None
++                    else f"{safe_file} [worksheet {srv.sanitize_text(tab)}]"
++                )
++                _LOG.warning("credit snapshot: RV sheet is not read: %s: %s", where, why)
++                if refused is not None:
++                    refused.append((where, why))
+             sheets = (market_sheet(file, digest, rows, tab=tab) for tab, rows in _source_rows(raw))
+             found = [sheet for sheet in sheets if sheet is not None]
+     except (csv.Error, ValueError) as error:
+@@ -2792,6 +2827,20 @@ def _market_source(folder: Path, name: str, pin: object) -> list[MarketSheet]:
+ Cells = Sequence[tuple[int, Sequence[pe.Cell]]]
+ 
+ 
++def _refused_headers(raw: bytes) -> list[tuple[str | None, str]]:
++    """The source's sheets refused for a repeated RV column, as (worksheet title, None for a CSV;
++    why). The sheets looked at are those `_source_rows` tests: each worksheet's, or the CSV's,
++    first row with text."""
++    heads: list[tuple[str | None, Sequence[pe.Cell]]]
++    if raw.startswith(b"PK\x03\x04"):
++        heads = [(name, cells) for name, _, cells in srv.first_rows(raw)]
++    else:
++        text = decode_csv_text(raw).removeprefix("\ufeff")
++        rows = ([pe.Cell(cell) for cell in row] for row in csv.reader(io.StringIO(text)))
++        heads = [(None, next(filter(_filled, rows), []))]
++    return [(tab, why) for tab, cells in heads if (why := srv.repeat_refusal(cells)) is not None]
++
++
+ def _filled(cells: Sequence[pe.Cell]) -> bool:
+     return any(cell.text.strip() for cell in cells)
+ 
+diff --git a/src/deploy_workflow/owners/cpos_launch.py b/src/deploy_workflow/owners/cpos_launch.py
+index f813e25fd..dbb818ddf 100644
+--- a/src/deploy_workflow/owners/cpos_launch.py
++++ b/src/deploy_workflow/owners/cpos_launch.py
+@@ -732,7 +732,7 @@ def _resume_sector_rv(
+     receipt_path = directory / srv.RECEIPT_FILENAME
+     if not (receipt_path.exists() or receipt_path.is_symlink()):
+         if not inspection.workbooks:
+-            return srv.NOT_APPLICABLE
++            return inspection.as_check()
+         if refresh_rv and any(book.has_bloomberg_formulas for book in inspection.workbooks):
+             raise LaunchRefused(
+                 f"--out {directory}: run folder was prepared offline without a "
+@@ -770,8 +770,9 @@ def _resume_sector_rv(
+             "source folder"
+         )
+     if not receipts:
+-        return srv.NOT_APPLICABLE
++        return inspection.as_check()
+     return srv.SectorRvCheck(
++        refused=inspection.refused,
+         workbooks=receipts,
+         snapshots=MappingProxyType(snapshots),
+         case_kind=case_kind,
+diff --git a/src/deploy_workflow/run_expectations.py b/src/deploy_workflow/run_expectations.py
+index 8f85dc7e3..69fae0a14 100644
+--- a/src/deploy_workflow/run_expectations.py
++++ b/src/deploy_workflow/run_expectations.py
+@@ -865,13 +865,25 @@ def _sector_rv_pending_item(pending: Sequence[RefreshReceipt], configured: bool)
+     )
+ 
+ 
++def _sector_rv_refused_item(refused: Sequence[str]) -> Item:
++    return _item(
++        RUN,
++        "sector-rv-refused",
++        "check",
++        Words(
++            f"Supplied sheet not read as a Sector RV sheet: {'. '.join(refused)}.",
++            "Leave one of the repeated columns in the header row and supply the workbook again.",
++            _SECTOR_RV_BASIS,
++            "observed offline",
++        ),
++    )
++
++
+ def _sector_rv_items(sector_rv: SectorRvCheck) -> list[Item]:
+-    if not sector_rv.workbooks:
+-        return []
+     by_status: dict[str, list[RefreshReceipt]] = {}
+     for receipt in sector_rv.workbooks:
+         by_status.setdefault(receipt.status, []).append(receipt)
+-    items: list[Item] = []
++    items = [_sector_rv_refused_item(sector_rv.refused)] if sector_rv.refused else []
+     if refreshed := by_status.get("refreshed"):
+         names = ", ".join(r.source_name for r in refreshed)
+         timestamps = ", ".join(r.refreshed_at for r in refreshed if r.refreshed_at)
+diff --git a/src/deploy_workflow/rv_book.py b/src/deploy_workflow/rv_book.py
+index 761c811aa..1325487dc 100644
+--- a/src/deploy_workflow/rv_book.py
++++ b/src/deploy_workflow/rv_book.py
+@@ -22,7 +22,7 @@ from zipfile import BadZipFile
+ from zlib import error as CompressionError
+ 
+ from deploy_vii.inputs import portfolio_export as workbook
+-from deploy_workflow import market_file
++from deploy_workflow import market_file, sector_rv_refresh
+ from deploy_workflow.market_file import MarketFileError
+ 
+ logger = logging.getLogger(__name__)
+@@ -96,7 +96,7 @@ HEADER_CHANGED = "header changed: "
+ 
+ _SPANS = ("1D", "1W", "1M", "3M", "6M", "1YR", "YTD")
+ _ALIASES: Mapping[str, str] = {
+-    "Bloomberg ID": "Bloomberg",
++    **dict.fromkeys(sector_rv_refresh.BLOOMBERG_HEADERS, "Bloomberg"),
+     "Ratings": "Rating",
+     "Size ($Mn)": "Size",
+     **{f"Δ {span}": f"Δ{span}" for span in _SPANS},
+diff --git a/src/deploy_workflow/sector_rv_refresh.py b/src/deploy_workflow/sector_rv_refresh.py
+index 942991d4d..6d5a1edd1 100644
+--- a/src/deploy_workflow/sector_rv_refresh.py
++++ b/src/deploy_workflow/sector_rv_refresh.py
+@@ -55,6 +55,10 @@ MARKET_COLUMNS = (
+     "Margin",
+     "Maturity",
+ )
++# One header, written either way, for all three readers of a desk RV book (Coverage, the Credit
++# Snapshot, this inspection; owner decision D207): a tab holding both repeats it. `rv_book` takes
++# its alias from here, the lowest layer all three can import (`.importlinter`).
++BLOOMBERG_HEADERS = ("Bloomberg ID", "Bloomberg")
+ DATE_COLUMN_NAMES = frozenset(
+     {"as of", "as of date", "date", "observation date", "market date", "pricing date"}
+ )
+@@ -195,6 +199,7 @@ class SectorRvCheck:
+     snapshots: Mapping[str, bytes] = field(default_factory=lambda: MappingProxyType({}))
+     case_kind: str = ""
+     refresh_configured: bool = False
++    refused: tuple[str, ...] = ()  # the inspection's sheets not read; not in the receipt
+ 
+ 
+ NOT_APPLICABLE = SectorRvCheck(
+@@ -221,9 +226,10 @@ class SectorRvInspection:
+     workbooks: tuple[InspectedWorkbook, ...]
+     case_kind: str
+     refresh_configured: bool
++    refused: tuple[str, ...] = ()  # "<file> [worksheet <tab>]: <why>" per sheet not read
+ 
+     def as_check(self) -> SectorRvCheck:
+-        if not self.workbooks:
++        if not self.workbooks and not self.refused:
+             return NOT_APPLICABLE
+         receipts = tuple(
+             RefreshReceipt(
+@@ -244,6 +250,7 @@ class SectorRvInspection:
+             snapshots=MappingProxyType({}),
+             case_kind=self.case_kind,
+             refresh_configured=self.refresh_configured,
++            refused=self.refused,
+         )
+ 
+ 
+@@ -442,27 +449,48 @@ def _validate_xlsx_bounds(raw: bytes) -> None:
+         raise _OverLimit(f"workbook exceeds {MAX_ZIP_MEMBERS:,} ZIP members")
+ 
+ 
+-def market_index(head: Sequence[pe.Cell]) -> dict[str, int] | None:
+-    """Index RV columns, or return None for missing required or repeated recognized headers."""
++def _column_hits(head: Sequence[pe.Cell]) -> dict[str, list[int]]:
++    """Each RV column's positions in a header row."""
+     heads = [_fold(cell.text) for cell in head]
+-    index: dict[str, int] = {}
++    hits: dict[str, list[int]] = {}
+     for column in MARKET_COLUMNS:
+-        hits = [i for i, name in enumerate(heads) if name == _fold(column)]
+-        if len(hits) > 1:
+-            return None
+-        if hits:
+-            index[column] = hits[0]
+-    if (
+-        not {"FIGI", "Bloomberg ID"} <= index.keys()
+-        or not {"Company", "Borrower Name"} & index.keys()
+-    ):
++        forms = BLOOMBERG_HEADERS if column in BLOOMBERG_HEADERS else (column,)
++        folded = {_fold(form) for form in forms}
++        hits[column] = [i for i, name in enumerate(heads) if name in folded]
++    return hits
++
++
++def _holds_required(hits: Mapping[str, list[int]]) -> bool:
++    named = hits["Company"] or hits["Borrower Name"]
++    return bool(hits["FIGI"] and hits["Bloomberg ID"] and named)
++
++
++def market_index(head: Sequence[pe.Cell]) -> dict[str, int] | None:
++    """Index RV columns, or return None for missing required or repeated recognized headers."""
++    hits = _column_hits(head)
++    if any(len(found) > 1 for found in hits.values()) or not _holds_required(hits):
+         return None
+-    return index
++    return {column: found[0] for column, found in hits.items() if found}
+ 
+ 
+-def _rv_header_rows(raw: bytes) -> dict[str, int]:
+-    """Map RV sheet title -> 1-based header row number."""
+-    found: dict[str, int] = {}
++def repeat_refusal(head: Sequence[pe.Cell]) -> str | None:
++    """Why a header holding every required RV column is refused: each column it repeats, with the
++    cells as headed. None for a header that is read, and for one lacking a required column, which
++    is not told apart from a sheet that is no RV sheet."""
++    hits = _column_hits(head)
++    if not _holds_required(hits):
++        return None
++    repeated = [
++        f"{column} (headed {', '.join(sanitize_text(head[i].text) for i in found)})"
++        for column, found in hits.items()
++        if len(found) > 1
++    ]
++    return f"its header row repeats {'; '.join(repeated)}" if repeated else None
++
++
++def first_rows(raw: bytes) -> list[tuple[str, int, Sequence[pe.Cell]]]:
++    """Each sheet's first non-empty row: sheet title, 1-based row number, cells."""
++    found: list[tuple[str, int, Sequence[pe.Cell]]] = []
+     with pe.reading(cached_formulas=True):
+         for name in pe.workbook_sheets(raw):
+             rows = pe.sheet_rows(raw, name, exact=True)
+@@ -472,8 +500,26 @@ def _rv_header_rows(raw: bytes) -> dict[str, int]:
+                 ((num, cells) for num, cells in rows if any(c.text.strip() for c in cells)),
+                 None,
+             )
+-            if first is not None and market_index(first[1]) is not None:
+-                found[name] = first[0]
++            if first is not None:
++                found.append((name, *first))
++    return found
++
++
++def _rv_header_rows(raw: bytes) -> dict[str, int]:
++    """Map RV sheet title -> 1-based header row number."""
++    return {name: num for name, num, cells in first_rows(raw) if market_index(cells) is not None}
++
++
++def _refused_sheets(source_name: str, raw: bytes) -> list[str]:
++    """The workbook's sheets refused for a repeated RV column, each named with why, and logged."""
++    safe_source = sanitize_text(source_name)
++    found = [
++        f"{safe_source} [worksheet {sanitize_text(name)}]: {why}"
++        for name, _, cells in first_rows(raw)
++        if (why := repeat_refusal(cells)) is not None
++    ]
++    for said in found:
++        _LOG.warning("sector rv: sheet not read as a Sector RV sheet: %s", said)
+     return found
+ 
+ 
+@@ -590,11 +636,16 @@ def _bloomberg_formula_cells(extraction: Extraction) -> tuple[str, ...]:
+ def _known_not_rv(raw: bytes) -> bool:
+     """Whether a file `_validate_xlsx_bounds` refuses is known not to be an RV workbook: it has no
+     ZIP signature, so it is no OOXML workbook, or the reader opens it and no sheet has the RV
+-    headers. A file the reader refuses stays unknown."""
++    headers (including refused repeated headers). A file the reader refuses stays unknown."""
+     if not raw.startswith(b"PK\x03\x04"):
+         return True
+     with pe.reading(cached_formulas=True):
+-        return bool(pe.workbook_sheets(raw)) and not _rv_header_rows(raw)
++        if not pe.workbook_sheets(raw):
++            return False
++        return not any(
++            market_index(cells) is not None or repeat_refusal(cells) is not None
++            for _, _, cells in first_rows(raw)
++        )
+ 
+ 
+ def inspect_sources(
+@@ -603,6 +654,7 @@ def inspect_sources(
+     """Pure offline inspection of `.xlsx` sources (zero disk writes or subprocesses). The bounds
+     refuse an RV workbook, or a file that cannot be told from one; any other is not ours."""
+     books: list[InspectedWorkbook] = []
++    refused: list[str] = []
+     for name in sorted(files):
+         if not name.lower().endswith(".xlsx"):
+             continue
+@@ -615,7 +667,9 @@ def inspect_sources(
+             _LOG.info("Sector RV inspection leaves out %s, not an RV workbook: %s", name, error)
+             continue
+         extraction = xlsx_content(raw)
+-        rv_headers = _rv_header_rows(raw)
++        with pe.reading(cached_formulas=True):  # one parse for both looks at the headers
++            refused += _refused_sheets(name, raw)
++            rv_headers = _rv_header_rows(raw)
+         if not rv_headers:
+             continue
+         formula_cells = _bloomberg_formula_cells(extraction)
+@@ -636,6 +690,7 @@ def inspect_sources(
+         workbooks=tuple(books),
+         case_kind=case_kind,
+         refresh_configured=refresh_configured,
++        refused=tuple(refused),
+     )
+ 
+ 
+@@ -853,7 +908,7 @@ def prepare_sources(  # noqa: PLR0913 - explicit run metadata and test clock inj
+     configured = not is_unconfigured(active_refresher)
+     inspection = inspect_sources(files, case_kind=case_kind, refresh_configured=configured)
+     if not inspection.workbooks:
+-        return NOT_APPLICABLE
++        return inspection.as_check()
+     receipts: list[RefreshReceipt] = []
+     snapshots: dict[str, bytes] = {}
+     for book in inspection.workbooks:
+@@ -884,6 +939,7 @@ def prepare_sources(  # noqa: PLR0913 - explicit run metadata and test clock inj
+         snapshots=MappingProxyType(snapshots),
+         case_kind=case_kind,
+         refresh_configured=configured,
++        refused=inspection.refused,
+     )
+ 
+ 
+@@ -951,9 +1007,7 @@ def instructions(check: SectorRvCheck, module: str) -> str:
+ 
+ 
+ def readiness_lines(check: SectorRvCheck) -> tuple[str, ...]:
+-    if not check.workbooks:
+-        return ()
+-    lines: list[str] = []
++    lines = [f"SectorRV: not read as a Sector RV sheet: {said}" for said in check.refused]
+     for item in check.workbooks:
+         if item.status == "refreshed":
+             obs = ", ".join(item.observation_dates) if item.observation_dates else "none stated"
+diff --git a/tests/quality_loop/test_f_dlv1_007.py b/tests/quality_loop/test_f_dlv1_007.py
+index eefa3298d..cf9fccdd8 100644
+--- a/tests/quality_loop/test_f_dlv1_007.py
++++ b/tests/quality_loop/test_f_dlv1_007.py
+@@ -1,6 +1,8 @@
+-"""Quality loop F-DLV1-007: the Credit Snapshot's market block and its Sources reasons.
++"""Quality loop F-DLV1-007: desk RV book headers, multi-tab reading, refusals, and withheld gaps.
+ 
+-Inputs are shaped as the producers write them: the RV sheet's header row is the synthetic fixture
++`Bloomberg` and `Bloomberg ID` are one header to all three readers of the book: Coverage
++(`rv_book`), the Credit Snapshot and the Sector RV inspection (owner, D207). Inputs are shaped as
++the producers write them: the RV sheet's header row is the synthetic fixture
+ `tests/fixtures/credit_snapshot/SYNTHETIC-rv-worksheet.csv` (the Sector RV columns), and the
+ refresh receipt is written by `sector_rv_refresh.receipt_json_bytes`, as the launcher writes it.
+ Synthetic issuer Northbridge Holdings plc; its Term Loan B matures 31-Mar-31 in the CP-1 fixture.
+@@ -10,16 +12,165 @@ from __future__ import annotations
+ 
+ import hashlib
+ import io
++import zipfile
+ from dataclasses import replace
++from datetime import datetime
+ from pathlib import Path
+ 
+ import credit_snapshot_case as cs
++import pytest
+ from openpyxl import Workbook, load_workbook
++from test_cpos_launch import issuer_folder
+ from test_credit_snapshot import LOAN_B, RV_HEADER, ids, rv_file, rv_row, where
++from test_sector_rv_refresh import _context_file
+ 
+ from deploy_workflow import credit_snapshot as snap
+ from deploy_workflow import credit_snapshot_workbook as writer
++from deploy_workflow import rv_book
+ from deploy_workflow import sector_rv_refresh as srv
++from deploy_workflow.owners.cpos_launch import _readiness, _resume_sector_rv, prepare
++
++HEADERS = ("Bloomberg ID", "Bloomberg")
++
++
++def _desk_book(directory: Path, *identifier_headers: str) -> Path:
++    """One tab holding every issuer header Coverage requires, the identifier column headed as
++    given (once per header)."""
++    head: list[str] = []
++    for name in rv_book.ISSUER_HEADERS:
++        if name == "Bloomberg":
++            head.extend(identifier_headers)
++        else:
++            head.append("Size ($Mn)" if name == "Size" else name)
++    row = rv_row("SYN1", "ABCDEFGHIJK1")
++    row["Bloomberg"] = row["Bloomberg ID"]
++    book = Workbook()
++    sheet = book.active
++    assert sheet is not None
++    sheet.title = "Chemicals"
++    sheet.append(head)
++    sheet.append([row.get(name, "") for name in head])
++    path = directory / "rv.xlsx"
++    book.save(path)
++    return path
++
++
++def _snapshot(directory: Path, book: Path) -> snap.Snapshot:
++    case = replace(cs.CASES["full"], sources=((book.name, book),))
++    built = cs.build_case(directory / "case", case)
++    return snap.gather(snap.load_run(built.folder, built.stores.both()))
++
++
++def _coverage(book: Path) -> rv_book.TabRead:
++    return rv_book.parse_rv_book(book.read_bytes(), read_at=datetime(2026, 6, 27)).tab("Chemicals")
++
++
++def _inspected(book: Path) -> list[tuple[str, tuple[str, ...]]]:
++    found = srv.inspect_sources(
++        {book.name: book.read_bytes()}, case_kind="private", refresh_configured=False
++    )
++    return [(each.source_name, each.rv_sheets) for each in found.workbooks]
++
++
++@pytest.mark.parametrize("header", HEADERS)
++def test_bloomberg_header_alias_read_by_snapshot(tmp_path: Path, header: str) -> None:
++    book = _desk_book(tmp_path, header)
++    (row,) = _coverage(book).rows
++    assert row.values["Bloomberg"].value == "SYN1"
++    snapshot = _snapshot(tmp_path, book)
++    assert ids(snapshot, LOAN_B)["Bloomberg ID"].text == "SYN1"
++    market = {(c.row, c.column): c.text for c in where(snapshot, "Market identifiers")}
++    assert market.get(("Row 2", "Bloomberg ID")) == "SYN1", market
++
++
++@pytest.mark.parametrize("header", HEADERS)
++def test_bloomberg_header_alias_read_by_sector_rv_inspection(tmp_path: Path, header: str) -> None:
++    assert _inspected(_desk_book(tmp_path, header)) == [("rv.xlsx", ("Chemicals",))]
++
++
++def test_a_tab_with_both_bloomberg_headers_repeats_one_header_for_every_reader(
++    tmp_path: Path,
++) -> None:
++    book = _desk_book(tmp_path, *HEADERS)
++    tab = _coverage(book)
++    assert (tab.result, tab.rows) == ("header changed: repeated Bloomberg", ())
++    assert _inspected(book) == []
++    assert "SYN1" not in {c.text for c in where(_snapshot(tmp_path, book), "Market identifiers")}
++
++
++# A refused sheet is stated as refused (review of D-DLV1-005, M2-1).
++REPEATED = "its header row repeats Bloomberg ID (headed Bloomberg ID, Bloomberg)"
++
++
++def _market(snapshot: snap.Snapshot) -> snap.SnapshotCell:
++    (cell,) = where(snapshot, "Market identifiers")
++    return cell
++
++
++def test_the_snapshot_gap_says_a_supplied_sheet_was_refused_and_why(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    cell = _market(_snapshot(tmp_path, _desk_book(tmp_path, *HEADERS)))
++    assert (cell.kind, cell.text) == ("gap", f"market data sheet supplied and not read: {REPEATED}")
++    assert cell.written == f"rv.xlsx [worksheet Chemicals]: {REPEATED}"  # drawn on Sources
++    assert [
++        r for r in caplog.records if r.levelname == "WARNING" and cell.written in r.getMessage()
++    ]
++
++
++def test_the_snapshot_gap_says_the_same_of_a_csv_repeating_another_column(tmp_path: Path) -> None:
++    columns = {"Company": "Company", "Bloomberg ID": "Bloomberg ID", "FIGI": "FIGI", "x": "figi"}
++    source = rv_file(tmp_path, [rv_row("SYN1", "ABCDEFGHIJK1")], header=columns)
++    built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=(source,)))
++    cell = _market(snap.gather(snap.load_run(built.folder, built.stores.both())))
++    why = "its header row repeats FIGI (headed FIGI, figi)"
++    assert cell.text == f"market data sheet supplied and not read: {why}"
++    assert cell.written == f"rv.csv: {why}"
++
++
++def test_the_snapshot_gap_is_unchanged_where_no_rv_sheet_was_supplied(tmp_path: Path) -> None:
++    built = cs.build_case(tmp_path, replace(cs.CASES["full"], sources=()))
++    cell = _market(snap.gather(snap.load_run(built.folder, built.stores.both())))
++    assert (cell.text, cell.written) == (snap.NO_MARKET, None)
++
++
++def test_the_inspection_states_the_refused_sheet_at_run_start(tmp_path: Path) -> None:
++    sources = issuer_folder(tmp_path)
++    _desk_book(sources, *HEADERS)
++    context = _context_file(tmp_path, "credit_snapshot", case_kind="private")
++    prepared = prepare(context, sources, tmp_path / "out", config="sol-medium", cap="30")
++    said = f"rv.xlsx [worksheet Chemicals]: {REPEATED}"
++    assert f"SectorRV: not read as a Sector RV sheet: {said}" in _readiness(prepared, "sol-medium")
++    (item,) = [i for i in prepared.expectations if i["id"] == "run:sector-rv-refused"]
++    assert (item["outcome"], item["reason"]) == (
++        "check",
++        f"Supplied sheet not read as a Sector RV sheet: {said}.",
++    )
++
++
++def test_the_inspection_states_nothing_for_a_workbook_that_is_no_rv_sheet(tmp_path: Path) -> None:
++    book = Workbook()
++    sheet = book.active
++    assert sheet is not None
++    sheet.append(["Company", "Revenue", "Revenue"])
++    book.save(tmp_path / "other.xlsx")
++    found = srv.inspect_sources(
++        {"other.xlsx": (tmp_path / "other.xlsx").read_bytes()},
++        case_kind="private",
++        refresh_configured=False,
++    )
++    assert found.as_check() == srv.NOT_APPLICABLE
++    assert srv.readiness_lines(found.as_check()) == ()
++
++
++def test_a_refresh_launch_and_a_resume_carry_the_refused_sheet(tmp_path: Path) -> None:
++    book = _desk_book(tmp_path, *HEADERS)
++    files = {book.name: book.read_bytes()}
++    inspection = srv.inspect_sources(files, case_kind="private", refresh_configured=False)
++    refreshed = srv.prepare_sources(files, run_id="r", as_of="2025-03-31", case_kind="private")
++    resumed = _resume_sector_rv(tmp_path, inspection, refresh_rv=True)
++    assert refreshed.refused == resumed.refused == (f"rv.xlsx [worksheet Chemicals]: {REPEATED}",)
++    assert refreshed.workbooks == resumed.workbooks == ()
+ 
+ 
+ def _two_tab_book(path: Path) -> tuple[str, Path]:
+@@ -90,3 +241,115 @@ def test_failed_book_disclosed_beside_other_sheet(tmp_path: Path) -> None:
+     said = [t for t in _texts(snapshot) if "formula_rv.xlsx" in t]
+     assert said, "no cell of the workbook names the withheld workbook formula_rv.xlsx"
+     assert any("fail" in t.lower() or "withheld" in t.lower() for t in said), said
++
++
++def test_mixed_valid_and_refused_rv_tabs_surface_market_withheld(tmp_path: Path) -> None:
++    book = Workbook()
++    first = book.active
++    assert first is not None
++    first.title = "Chemicals"
++    first.append(RV_HEADER)
++    mine = rv_row("SYN1", "ABCDEFGHIJK1")
++    first.append([mine.get(h, "") for h in RV_HEADER])
++    second = book.create_sheet("Industrials")
++    bad_head = [*RV_HEADER, "Bloomberg"]
++    second.append(bad_head)
++    second.append([mine.get(h, "") for h in bad_head])
++    path = tmp_path / "rv.xlsx"
++    book.save(path)
++
++    built = cs.build_case(
++        tmp_path / "case", replace(cs.CASES["full"], sources=(("rv.xlsx", path),))
++    )
++    run = snap.load_run(built.folder, built.stores.both())
++    assert isinstance(run.market, tuple) and len(run.market) == 1
++    assert run.market_withheld == snap.MarketGap(
++        text=f"market data sheet supplied and not read: {REPEATED}",
++        reason=f"rv.xlsx [worksheet Industrials]: {REPEATED}",
++    )
++
++    snapshot = snap.gather(run)
++    assert ids(snapshot, LOAN_B)["Bloomberg ID"].text == "SYN1"
++    (withheld_cell,) = where(snapshot, "Market data withheld")
++    assert (withheld_cell.kind, withheld_cell.text) == (
++        "gap",
++        f"market data sheet supplied and not read: {REPEATED}",
++    )
++    assert withheld_cell.written == f"rv.xlsx [worksheet Industrials]: {REPEATED}"
++
++    rendered = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    sheets_naming_refused = {
++        ws.title
++        for ws in rendered.worksheets
++        for row in ws.values
++        for val in row
++        if val and ("rv.xlsx" in str(val) or "worksheet Industrials" in str(val))
++    }
++    assert sheets_naming_refused == {"Sources"}
++    inputs = [str(v) for row in rendered["Inputs"].values for v in row if v]
++    assert f"market data sheet supplied and not read: {REPEATED}" in inputs
++
++
++def test_oversized_workbook_with_repeated_header_rv_sheet_is_still_refused(
++    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
++) -> None:
++    raw = _desk_book(tmp_path, *HEADERS).read_bytes()
++    monkeypatch.setattr(srv, "MAX_ZIP_MEMBERS", 3)
++    with pytest.raises(ValueError, match="ZIP members"):
++        srv.inspect_sources({"rv.xlsx": raw}, case_kind="private", refresh_configured=False)
++
++
++def _raw_xml_sheet_name(sheet_name: str, header: list[str]) -> bytes:
++    book = Workbook()
++    sheet = book.active
++    assert sheet is not None
++    sheet.title = "Placeholder"
++    sheet.append(header)
++    buf = io.BytesIO()
++    book.save(buf)
++    out = io.BytesIO()
++    with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as zin, zipfile.ZipFile(out, "w") as zout:
++        for info in zin.infolist():
++            data = zin.read(info.filename)
++            if info.filename == "xl/workbook.xml":
++                data = data.replace(b'name="Placeholder"', f'name="{sheet_name}"'.encode())
++            zout.writestr(info, data)
++    return out.getvalue()
++
++
++def test_worksheet_title_control_characters_are_sanitized_in_refused_and_readiness(
++    tmp_path: Path,
++) -> None:
++    raw = _raw_xml_sheet_name("Tab&#10;Injected", ["Company", "FIGI", *HEADERS])
++    insp = srv.inspect_sources({"rv.xlsx": raw}, case_kind="private", refresh_configured=False)
++    lines = srv.readiness_lines(insp.as_check())
++    assert insp.refused == (f"rv.xlsx [worksheet Tab Injected]: {REPEATED}",)
++    assert not any("\n" in entry or "\r" in entry for entry in (*insp.refused, *lines))
++
++    path = tmp_path / "rv.xlsx"
++    path.write_bytes(raw)
++    built = cs.build_case(
++        tmp_path / "case", replace(cs.CASES["full"], sources=(("rv.xlsx", path),))
++    )
++    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    (cell,) = where(snapshot, "Market identifiers")
++    assert cell.written == f"rv.xlsx [worksheet Tab Injected]: {REPEATED}"
++    assert "\n" not in cell.written and "\r" not in cell.written
++
++
++def test_failed_refresh_and_refused_sheet_without_readable_sheet_disclose_both(
++    tmp_path: Path,
++) -> None:
++    book = _desk_book(tmp_path, *HEADERS)
++    built = cs.build_case(
++        tmp_path / "case", replace(cs.CASES["full"], sources=(("rv.xlsx", book),))
++    )
++    _failed_receipt(built.folder, "formula_rv.xlsx", "down")
++    run = snap.load_run(built.folder, built.stores.both())
++    assert run.market_withheld is None
++    assert isinstance(run.market, snap.MarketGap)
++    assert f"market data sheet supplied and not read: {REPEATED}" in run.market.text
++    assert snap.REFRESH_FAILED in run.market.text
++    assert "rv.xlsx" not in run.market.text and "formula_rv.xlsx" not in run.market.text
++    assert f"rv.xlsx [worksheet Chemicals]: {REPEATED}" in run.market.reason
++    assert "Sector RV Bloomberg refresh failed: formula_rv.xlsx: down" in run.market.reason

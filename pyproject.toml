@@ -1,0 +1,88 @@
+[project]
+name = "deploy-workflow"
+version = "0.1.0"
+description = "Tool-assisted analytical modules and rendered deliverables"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "pydantic==2.14.1",
+    "pypdf==7.2.0",
+    "openpyxl==3.1.5",
+    "github-copilot-sdk==1.0.28",
+]
+
+[project.optional-dependencies]
+work-pc = ["pypdfium2==5.15.2"]
+
+[project.scripts]
+# The input self-check (src/deploy_vii/inputs/__main__.py): `uv run deploy-vii validate-input
+# portfolio <file>`.
+deploy-vii = "deploy_vii.inputs.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv]
+required-version = "==0.12.5"
+
+[tool.uv.build-backend]
+module-root = "src"
+module-name = ["deploy_workflow", "deploy_vii"]
+
+[dependency-groups]
+dev = ["pytest==9.1.1", "ruff==0.17.1", "mypy==2.4.0", "hypothesis==6.170.5", "import-linter==2.16", "bandit==1.9.4", "pip-audit==2.10.1", "mutmut==3.10.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+markers = [
+    "live: paid/provider execution; paused",
+    "browser: real browser proof",
+    "one_width: a fake-provider launcher test that makes no launch at two modules at once",
+    "slow: multi-minute end-to-end workbook and financial-workflow suites (run in weekly-tests)",
+]
+
+[tool.mutmut]
+source_paths = ["src/deploy_workflow", "src/deploy_vii"]
+only_mutate = [
+    "src/deploy_workflow/owners/cpos_facilities.py",
+    "src/deploy_workflow/owners/cpos_launch_forecast_check.py",
+    "src/deploy_workflow/owners/cpos_forecast.py",
+    "src/deploy_workflow/owners/cp2g.py",
+]
+also_copy = ["cases", "prompts", "conftest.py", "proof", "docs/reuse", "docs/methodology", "docs/rulings", "docs/templates", "docs/signal", "docs/superpowers", "docs/design", "docs/reviews", "docs/visualisations"]
+pytest_add_cli_args_test_selection = [
+    "tests/test_qa_s6_facilities.py",
+    "tests/test_qa_s6_properties.py",
+    "tests/test_qa_s6_mutants.py",
+    "tests/test_qa_s6_facility_kind_mutants.py",
+    "tests/test_qa_s6_facility_mutants.py",
+    "tests/test_qa_s6_facility_rows.py",
+    "tests/test_qa_s6_review_fixes.py",
+    "tests/test_qa_s6_undrawn_basis.py",
+    "tests/test_cpos_facilities.py",
+    "tests/test_cp2g_downside_copy.py",
+    "tests/test_cpos_forecast_debt_repayment_limit.py",
+    "tests/test_cpos_forecast_review.py",
+    "tests/test_cpos_forecast_withholding_on_acceptance.py",
+    "tests/test_sweep_p04_cp2g_break_boundaries.py",
+    "tests/test_sweep_p04_cp2g_negative_cash.py",
+    "tests/test_sweep_p04_cp2g_outflows.py",
+    "tests/test_sweep_p04_cp2g_repayment_boundary.py",
+    "tests/test_sweep_p04_cp2g_stale_new_input.py",
+    "tests/test_sweep_p04_cp2g_trajectory_cells.py",
+]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+# Codes the quality gate (tools/ruff-gate.toml) enables; noqa for them is not "unused" here.
+external = ["C90", "PLR0911", "PLR0912", "PLR0913", "PLR0915"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+mypy_path = "src"

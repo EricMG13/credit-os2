@@ -1,0 +1,1071 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 9c73a48ce..c8265c033 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -13,6 +13,26 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
+ - **Ledger:** `agent=mx-feature fix-rounds=2 gates-first-pass=n`.
+ - **Not verified:** CI on the integrated candidate; runtime use of the registry after stacked #481 lands; full test suite; browser behavior (no consumer/UI in this PR); `confidence-review`, `rewrite-tournament` and `/sweep` were not run in the earlier review.
+ 
++## 2026-12-06 — PR #475 Lows fixed: unclosed-comment faults, gap words, launcher readers, linear regexes (PR #492)
++
++- **Scope:** all three round-2 Lows of #475 and the four still-live pre-merge Lows (H5 vs launcher readers, gap words, two quadratic parser paths, parity BOM and split), test-first; base main `98841085`, merged with main `7a04db8b` (no overlap), candidate `d8783254`. Owner decisions left open: governance (`fallow` pin 3.8.1 in the audit bundle and ruling vs 3.51.0 in CI; no D-02/D-03 record behind `docs/TODO.md` #17) and H4a scope (`prior_metric` ±7-day fallback applies to every ISO-dated period).
++- **Fidelity check (presentation):** real Chromium on a dev build of the candidate, snapshot patched with `parse_source`/`forecast_register` output for two fixture handoffs (not read from disk): Evidence draws the unclosed-comment diagnostic once, straight after its paragraph, one anchor id, no duplicate-key warning; the Forecast scope tile and the Evidence register draw "may be incomplete" (tile in reader words, no line number). Bullet threshold, bridge and Coverage wordings checked by vitest/pytest only.
++- **Reviews:** `/advisor` on the plan and on Task C (all accepted: shared-file tasks sequential, `_t2ds_rows` fail-open kept, both regex copies, every gap site). `mx-precise`: C3 and B clean; A+C1/C4 2 Medium (register "is incomplete", source line on Forecast) and C2 1 High + 1 Medium (edge map must stay strict, bridge rewrote the gap word), all fixed and re-reviewed clean. `mx-architect` pre-merge (Fable): 0 High, 2 Medium (bullet threshold rewrote "Not applicable", the paid-verdict test missed the verdict), fixed in `d8783254` and re-reviewed clean. `/code-review` (high): two of six nits were fixed in `3ba76a14`; the remaining four are queued below. No `/security-review` (not sensitive code).
++- **Checks:** quality gate 0 findings; pytest targeted 505 passed, `test_cpos_launch*` + register scope 1499 passed 1 skipped; vitest targeted 316 files / 3514 tests passed; web lint, format, typecheck, knip exit 0.
++- **Ledger:**
++  - Fix A (raw start, register warning): agent=mx-feature fix-rounds=1 gates-first-pass=y.
++  - Fix B (unique keys, one anchor): agent=mx-feature fix-rounds=0 gates-first-pass=y.
++  - Fix C1+C4 (launcher `\|` rows, parity BOM/split): agent=mx-feature fix-rounds=1 gates-first-pass=y.
++  - Fix C2 (stated-gap words): agent=mx-feature fix-rounds=2 gates-first-pass=y.
++  - Fix C3 (linear regexes): agent=mx-feature fix-rounds=0 gates-first-pass=y.
++  - Fix code-review nits (cited threshold reason screened; `registerFault` for a register lost before its heading), `3ba76a14`: agent=mx-feature fix-rounds=0 gates-first-pass=y; `mx-precise` re-review clean.
++  - Fix pre-merge Medium (bullet row sub-label drew the raw threshold cell, leaking a citation and a unit onto a gap; now direction only for a stated gap, value unchanged) plus a `read_model` `registerFault` pass-through test, test-first (sub-label test failed on `f00ebf2ee`): agent=mx-feature fix-rounds=1 gates-first-pass=y.
++  - Rounds 2–3: Fable 5.2 High found Table-view loss of gap category; `mx-autonomous` scoped the fix. Round 2 `9534b3d7`, round 3 `61af46c88`: agent=mx-feature fix-rounds=3 gates-first-pass=n. Final targeted Vitest: 14 passed; TypeScript, lint, Prettier, Fallow audit and pinned dead-code check exit 0. Browser: isolated Chromium `LegacyVisuals` with a source link showed the working Table with exact `5.0` and the readable authored gap text, with the citation screened. The standalone Table had no Evidence link and retained the full authored cell including the citation. A synthetic on-disk handoff in the connected CP-4 view showed its source drawer with the raw citation. Impeccable isolated renderer at 1280×720: 0 findings.
++- **Lows queued:** pre-merge L1 blank Period accepted after an edge-pipe row (`chart_issues` has no blank-Period check, older); L2 edge map draws a bare `Not supplied:` as a node (matches Python); L4 launcher passes BOM text to other checks; L5 `gapReason` alias now test-only; L6 Coverage counts `Not calculable:` as a gap but its fact keeps `gap: False`; L7/code-review wall-clock regex tests may flake; code-review: a second truncated register section gets no warning; Evidence's fault-only register block has no visible heading; display-only narrow gap words in `RunCharts.tsx`, `figureData.ts`, `coverage_periods.py`; naive `|` splitters in `credit_snapshot.py`, `credit_snapshot_workbook.py`, `confidence.py`; `<!--` shows as a font ligature in the Evidence raw block.
++- **Earlier fidelity check:** confidence-review, rewrite-tournament, `/sweep`, Impeccable and `adversarial-reviewer` skills were absent in the original cloud run; GitHub reuse search was skipped (bug fixes); the original browser check fed a patched snapshot, not handoffs read from disk.
++- **Integrated checks:** on the tree integrated with main at `40e845998c445eaea57a686cb2ac1647cfbbe3d9`, 470 targeted Python tests and 110 focused Vitest tests passed; the quality gate reported zero findings. `npm run build` and `npm run proof:connected` passed in Chrome 158.0.8127.108 and Edge 158.0.4370.61 (one connected workflow proof case passed in each browser). Proof output: `proof-artifacts/run-lu7viC`.
++- **Not verified:** integrated CI and the full or slow test suites.
++
+ ## 2026-12-06 — #465, #560 and #561: CP-2A designates the downside and CP-2G copies it
+ 
+ - **Scope and ruling** [D1–D3](docs/rulings/2026-12-06-cp2a-downside-designation.md) require Control, exactly one stressed Downside and Sensitivity in marked T2DS.1; CP-2G copies the designated shocks under its marker, and the Downside page reads by header. #560 adds one warning when unreadable shocks prevent the check and keeps readable all-zero shocks silent. #476 delivered designation-first Coverage extraction.
+@@ -946,54 +966,3 @@ files, 12,239 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:
+ - S2-L-S2e-lows (Tile label, wheel window, comment): agent=mx-feature fix-rounds=0 gates-first-pass=y. S2-Q5: agent=mx-feature fix-rounds=1 gates-first-pass=n (review High). S2-RH (C-S5-RH): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+ - CI: `checks.yml` run 46905381072 on `f7a401aef`: success.
+ - Not verified: no page on `design/base` sets `rowHeight`, so no rendered change here; S6's `GridView` 32 px row (S6 measured 32 px at L-S6b).
+-
+-## 2026-12-02 — Design grill L-S3b: module layouts, chart tables in Evidence › Audit; T21 proof follows them (`03bfb90b4`)
+-
+-`design/base` `5b2bee6ab` → `05e113444` (S3, 110 commits and a reconcile) → `03bfb90b4` (T21). S3's commits on
+-`design/s3-module-layouts` (Phase A `d146945d` T2, T3, T12–T16; Phase B `23627323` to `7aa2e4b4`, T4–T11, X, I2, U, T9b,
+-T9c), replayed in order without S3's base merges; 5 conflicts (S3's own merge resolutions) taken from `e9c112a1` in the
+-reconcile commit, so the tree equals `e9c112a1` except S3's report and M-S3 PNGs (kept on S3's branch; O-19). Key check:
+-answer-key edits are in their own commits (G-21 marks) except S3-T4 `2d36358e4`, which adds the new required `size` field
+-to S2's `unfilledSlots` key fixture with every expectation unchanged (marked C-S3-3 in `cc3033cee`). Delivers G-6, G-7,
+-G-11, G-13, G-14, G-17, G-28, G-29, G-31 and rulings 17, C-S2-I2, C-S3-1 to C-S3-15 on the nine module pages, Forecast
+-and Evidence. T21 (coordinator landing fix, `mx-feature`): `proof:connected` failed in Chrome and Edge at its
+-`#forecast/run-charts` focus wait because G-31 moved the chart tables to Evidence › Audit (S3 could not run the proof);
+-the proof now opens Evidence › Audit and waits for "Chart tables from this run", reads S3-T7's rate-shock bars by label
+-(+200 bp after hedges is G-14's "Not supplied" chip, "No hedge sensitivity retained"); the removed focus assertion read an
+-element G-31 removed; every figure assertion kept. Gates on `05e113444`: `npm --prefix web run gates` 0 (865 files,
+-12,231 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0; quality gate
+-`--base 5b2bee6ab` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0. On `03bfb90b4`: `proof:connected` 0 (Chrome
+-158, Edge 158); prettier 0; render check on a synthetic Northbridge run (`proof.serve`), 9 module pages, `#forecast`,
+-`#evidence`, `#evidence/audit` at 1440/1280/1024 `--stress`: light 0, dark 0, dim 0 (36 PNGs each, two looked at).
+-
+-- S3-T0 agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription
+-- S3-T0b agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=1m cost=subscription
+-- S3-T1 agent=mx-feature fix-rounds=3+owner gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=44m cost=subscription
+-- S3-T2 agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=13m cost=subscription
+-- S3-T3 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=8m cost=subscription
+-- S3-T4a agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=7m cost=subscription
+-- S3-T3b agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=2m cost=subscription
+-- S3-T4b agent=mx-scaffold fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=3m cost=subscription
+-- S3-T4c agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription
+-- S3-T13 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=7m cost=subscription
+-- S3-T14 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=3m cost=subscription
+-- S3-T15 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=9m cost=subscription
+-- S3-T16 agent=mx-scaffold fix-rounds=0 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=14m cost=subscription
+-- S3-T4d agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=1m cost=subscription
+-- S3-T12 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=11m cost=subscription
+-- S3-T4 agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=60m cost=subscription
+-- S3-T5 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=30m cost=subscription
+-- S3-T6 agent=mx-feature fix-rounds=3 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=55m cost=subscription
+-- S3-T7 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=30m cost=subscription
+-- S3-T8 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
+-- S3-T9 agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=95m cost=subscription
+-- S3-T9b agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
+-- S3-T10 agent=mx-feature fix-rounds=2 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
+-- S3-T11 agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
+-- S3-X agent=mx-feature fix-rounds=2 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=25m cost=subscription
+-- S3-I2 agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=30m cost=subscription
+-- S3-U agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=15m cost=subscription
+-- S3-gates agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=23m cost=subscription
+-- T21: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+-- CI: `checks.yml` run 46902440975 on `1a626f20b`: success.
+-- Not verified: S3's open items OI-1 and OI-3 (moved to L-S2f); O-19 card sizes (owner); focus on arrival at the Evidence chart tables (the app has none); 768 and 390 px (desktop only).
+diff --git a/web/src/components/chart/BulletChart.tsx b/web/src/components/chart/BulletChart.tsx
+index 22641cc46..3f50d1ed0 100644
+--- a/web/src/components/chart/BulletChart.tsx
++++ b/web/src/components/chart/BulletChart.tsx
+@@ -22,6 +22,8 @@ export interface BulletRow {
+   axisMax: number;
+   /** The exact text; null exactly where the value is missing. */
+   text: string | null;
++  /** The module's own words for a missing target (`Threshold not applicable: ...`); default "Threshold not supplied". */
++  targetGap?: string;
+ }
+ 
+ interface BulletChartProps {
+@@ -81,7 +83,7 @@ export function BulletChart({ rows, table, ...frame }: BulletChartProps) {
+               ) : null}
+               {r.target === null ? (
+                 <span className="flex items-center gap-2 text-caption leading-7">
+-                  <Missing /> Threshold not supplied
++                  <Missing /> {r.targetGap ?? "Threshold not supplied"}
+                 </span>
+               ) : r.value === null ? (
+                 <span data-missing="" className="text-caption font-medium leading-7">
+diff --git a/web/src/pages/connected/ReportContent.duplicateLine.test.tsx b/web/src/pages/connected/ReportContent.duplicateLine.test.tsx
+new file mode 100644
+index 000000000..7dc06d3cf
+--- /dev/null
++++ b/web/src/pages/connected/ReportContent.duplicateLine.test.tsx
+@@ -0,0 +1,39 @@
++import { cleanup, render } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { ReportFindings } from "./ReportContent";
++import type { OutputEntry, PublishedRun, Snapshot } from "./publishedReport";
++
++afterEach(cleanup);
++
++it("draws a text block and an unclosed-comment fault on one line without a duplicate React key", () => {
++  const entry: OutputEntry = {
++    output: { id: "case/output.md", sha256: "a".repeat(64), module: "CP-1B", href: "", label: "" },
++    selected: true,
++    sections: [
++      { heading: "Findings", level: 2, line: 1, blocks: [] },
++      {
++        heading: "Key findings",
++        level: 3,
++        line: 10,
++        blocks: [
++          { type: "text", line: 11, end: 11, text: "Some text\nBasis: Original filing, page 1." },
++          {
++            type: "tableError",
++            line: 11,
++            message: "Unclosed comment at line 11",
++            raw: "<!-- note",
++          },
++        ],
++      },
++    ],
++  };
++  const run = { folder: "case", evidence: { handoffs: [] } } as unknown as PublishedRun;
++  const snapshot = { chips: {} } as unknown as Snapshot;
++  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
++  render(<ReportFindings snapshot={snapshot} run={run} entry={entry} entryIndex={0} />);
++  const keyWarnings = error.mock.calls.filter((call) =>
++    call.some((part) => String(part).includes("same key")),
++  );
++  error.mockRestore();
++  expect(keyWarnings).toEqual([]);
++});
+diff --git a/web/src/pages/connected/publishedReport.ts b/web/src/pages/connected/publishedReport.ts
+index 59a9de355..fd07a12db 100644
+--- a/web/src/pages/connected/publishedReport.ts
++++ b/web/src/pages/connected/publishedReport.ts
+@@ -195,7 +195,16 @@ type Model = {
+   runFolder: string | null;
+   sources: { run?: string; output?: string; role: string; sha256?: string | null; path?: string }[];
+   cashflow: { limits: string[] } | null;
+-  register?: { heading: string; intro: string | null; headers: string[]; rows: string[][] } | null;
++  register?: {
++    heading: string;
++    intro: string | null;
++    headers: string[];
++    rows: string[][];
++    /** The parser's fault message when the register may be truncated by an unclosed comment. */
++    warning?: string;
++  } | null;
++  /** The parser's fault message when an unclosed comment may have hidden the register (none was read). */
++  registerFault?: string;
+   mode?: string;
+   scope?: string | null;
+   href: string;
+diff --git a/web/src/pages/connected/report/Evidence.test.tsx b/web/src/pages/connected/report/Evidence.test.tsx
+index 41b2a0d86..3747d81c0 100644
+--- a/web/src/pages/connected/report/Evidence.test.tsx
++++ b/web/src/pages/connected/report/Evidence.test.tsx
+@@ -572,3 +572,52 @@ it("renders a tableError block diagnostic with its message and line number in Ev
+   renderEvidence([forecastEntry], `out-2g~${"a".repeat(64)}-6`);
+   expect(screen.getByText(/Line 6: Malformed table at line 7/)).toBeVisible();
+ });
++
++describe("a text block and a fault block on one line", () => {
++  const sha = "a".repeat(64);
++  const entry = () => {
++    const item = evidenceEntry("CP-1B", "out", true, []);
++    item.sections = [
++      {
++        heading: "Findings",
++        level: 2,
++        line: 4,
++        blocks: [
++          { type: "text", line: 5, end: 5, text: "Some text\nBasis: Original filing, page 1." },
++          { type: "tableError", line: 5, message: "Unclosed comment at line 5", raw: "<!-- note" },
++        ],
++      },
++    ];
++    return item;
++  };
++  const chips = {
++    "out:5": [{ source: "Original filing", excerpt: "Exact retained excerpt." }],
++  } as unknown as Snapshot["chips"];
++
++  it("draws with no duplicate React key", () => {
++    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
++    renderEvidence([entry()], `out~${sha}-5`, emptyEvidence, chips);
++    const keyWarnings = error.mock.calls.filter((call) =>
++      call.some((part) => String(part).includes("same key")),
++    );
++    error.mockRestore();
++    expect(keyWarnings).toEqual([]);
++  });
++
++  it("gives the anchor id to the first block only", () => {
++    renderEvidence([entry()], `out~${sha}-5`, emptyEvidence, chips);
++    expect(document.querySelectorAll(`[id="evidence-out~${sha}-5"]`)).toHaveLength(1);
++  });
++
++  it("draws the diagnostic straight after the paragraph, with no chips of its own", () => {
++    renderEvidence([entry()], `out~${sha}-5`, emptyEvidence, chips);
++    const note = screen.getByRole("note", { name: "Table parse diagnostic at line 5" });
++    const diagnostic = note.parentElement;
++    const paragraph = diagnostic?.previousElementSibling;
++    expect(paragraph).toHaveAttribute("id", `evidence-out~${sha}-5`);
++    expect(paragraph).toHaveTextContent("Some text");
++    expect(diagnostic).not.toHaveAttribute("id");
++    expect(diagnostic).not.toHaveTextContent("Exact retained excerpt.");
++    expect(diagnostic?.querySelector("ul")).toBeNull();
++  });
++});
+diff --git a/web/src/pages/connected/report/Evidence.tsx b/web/src/pages/connected/report/Evidence.tsx
+index 931efe7e4..b4121cfc2 100644
+--- a/web/src/pages/connected/report/Evidence.tsx
++++ b/web/src/pages/connected/report/Evidence.tsx
+@@ -123,10 +123,10 @@ function EvidenceLocation({
+             ? moduleName(entry.output.module, pathway)
+             : richParts(readerText(section.heading, pathway))}
+         </h3>
+-        {section.blocks.map((block) => {
++        {section.blocks.map((block, index) => {
+           if (block.type === "equity")
+             return block.text ? (
+-              <pre key={block.line} className="whitespace-pre-wrap">
++              <pre key={`equity-${String(block.line)}`} className="whitespace-pre-wrap">
+                 {block.text}
+               </pre>
+             ) : null;
+@@ -177,8 +177,13 @@ function EvidenceLocation({
+           return (
+             <div
+               className="grid gap-2"
+-              key={block.line}
+-              id={`evidence-${evidenceToken(entry, block.line)}`}
++              key={`${block.type}-${String(block.line)}`}
++              // Only the first block at a line is the anchor: a fault shares its paragraph's line.
++              id={
++                section.blocks.findIndex((item) => item.line === block.line) === index
++                  ? `evidence-${evidenceToken(entry, block.line)}`
++                  : undefined
++              }
+             >
+               {block.type === "table" ? (
+                 <PublishedTable
+@@ -233,7 +238,7 @@ function EvidenceLocation({
+                   ))}
+                 </ul>
+               )}
+-              {block.type !== "table" && chips.length > 0 && (
++              {block.type !== "table" && block.type !== "tableError" && chips.length > 0 && (
+                 <ul className="grid gap-2">
+                   {chips.map((chip, chipIndex) => (
+                     <EvidenceCitation
+@@ -552,7 +557,24 @@ function AssumptionRegister({
+   pathway?: string | null;
+ }) {
+   const register = model.register;
+-  if (!register) return null;
++  if (!register) {
++    if (!model.registerFault) return null;
++    return (
++      <section
++        aria-label={`Assumption register: ${model.id}`}
++        className="cs-mod-well grid min-w-0 grid-cols-1 gap-3 rounded-ds-md border border-border-hairline p-4"
++      >
++        <p className="wrap-anywhere">Model {model.id}</p>
++        <div
++          role="note"
++          aria-label="Assumption register may be missing"
++          className="min-w-0 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
++        >
++          <p className="font-medium text-warning-text">{model.registerFault}</p>
++        </div>
++      </section>
++    );
++  }
+   const handoff = forecastHandoff(model, entries, folder);
+   const lines = assumptionSourceLines(handoff, register);
+   return (
+@@ -563,6 +585,15 @@ function AssumptionRegister({
+       <h4 className="text-h4 font-medium text-text-primary">{register.heading}</h4>
+       <p className="wrap-anywhere">Model {model.id}</p>
+       {register.intro && <p>{register.intro}</p>}
++      {register.warning && (
++        <div
++          role="note"
++          aria-label="Assumption register may be incomplete"
++          className="min-w-0 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
++        >
++          <p className="font-medium text-warning-text">{register.warning}</p>
++        </div>
++      )}
+       {/* A recorded register can be wider than the viewport. */}
+       <div
+         role="region"
+diff --git a/web/src/pages/connected/report/Forecast.recovery.test.tsx b/web/src/pages/connected/report/Forecast.recovery.test.tsx
+index 9f1e64c38..a862a51a6 100644
+--- a/web/src/pages/connected/report/Forecast.recovery.test.tsx
++++ b/web/src/pages/connected/report/Forecast.recovery.test.tsx
+@@ -325,6 +325,38 @@ it.each(["matching", "swapped headers", "duplicate row"])(
+   },
+ );
+ 
++it("draws the parser's fault for a truncated assumption register as a stated gap", () => {
++  const { view, source, model } = fixture();
++  const warning = "An HTML comment opened at line 9 is never closed by -->";
++  source.sections.push({ heading: "Assumption register", level: 2, line: 100, blocks: [] });
++  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})));
++  render(
++    <ReportEvidence
++      snapshot={snapshot}
++      run={run}
++      entries={view.entries}
++      target="record"
++      mode="synthetic"
++      models={[
++        {
++          ...model,
++          register: {
++            heading: "Assumption register",
++            intro: null,
++            headers: ["Driver"],
++            rows: [["Interest"]],
++            warning,
++          },
++        },
++      ]}
++    />,
++  );
++  const region = within(screen.getByRole("region", { name: "Assumption register: model" }));
++  expect(
++    region.getByRole("note", { name: "Assumption register may be incomplete" }),
++  ).toHaveTextContent(warning);
++});
++
+ it("refuses a filename companion whose hash conflicts with retained model source identity", () => {
+   const { view, model, source } = fixture();
+   model.download = "/saved/run/annual.md";
+@@ -999,3 +1031,59 @@ it("leaves the selected case and tiles unchanged when a missing case's chip is p
+   expect(grid.queryByRole("columnheader", { name: /Upside/ })).toBeNull();
+   expect(screen.queryByLabelText("Selected case cash proxy")).toBeNull();
+ });
++
++it("passes the register's parser warning to the scope tile as a stated gap in reader words", () => {
++  const { view, model } = fixture();
++  const warning = "An HTML comment opened at line 9 is never closed by -->";
++  Object.assign(model, {
++    register: {
++      heading: "Assumption register",
++      intro: null,
++      headers: ["Driver"],
++      rows: [],
++      warning,
++    },
++  });
++  render(<Forecast view={view} run={run} />);
++  const scope = within(screen.getByRole("region", { name: "Scope and limits" }));
++  expect(
++    scope.getByRole("note", { name: "Assumption register may be incomplete" }),
++  ).toHaveTextContent(
++    "The assumption register may be incomplete: part of the model's handoff could not be read.",
++  );
++  expect(scope.queryByText(/line 9|HTML comment/)).toBeNull();
++});
++
++it("passes a register fault to the scope tile as a may-be-missing note in reader words", () => {
++  const { view, model } = fixture();
++  Object.assign(model, {
++    register: null,
++    registerFault: "An HTML comment opened at line 9 is never closed by -->",
++  });
++  render(<Forecast view={view} run={run} />);
++  const scope = within(screen.getByRole("region", { name: "Scope and limits" }));
++  expect(scope.getByRole("note", { name: "Assumption register may be missing" })).toHaveTextContent(
++    "The assumption register may be missing: part of the model's handoff could not be read.",
++  );
++  expect(scope.queryByText(/line 9|HTML comment/)).toBeNull();
++});
++
++it("draws the parser's fault on Evidence where no assumption register was read", () => {
++  const { view, model } = fixture();
++  const registerFault = "An HTML comment opened at line 9 is never closed by -->";
++  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})));
++  render(
++    <ReportEvidence
++      snapshot={snapshot}
++      run={run}
++      entries={view.entries}
++      target="record"
++      mode="synthetic"
++      models={[{ ...model, register: null, registerFault }]}
++    />,
++  );
++  const region = within(screen.getByRole("region", { name: "Assumption register: model" }));
++  expect(
++    region.getByRole("note", { name: "Assumption register may be missing" }),
++  ).toHaveTextContent(registerFault);
++});
+diff --git a/web/src/pages/connected/report/Forecast.tsx b/web/src/pages/connected/report/Forecast.tsx
+index c43f9715b..df818723c 100644
+--- a/web/src/pages/connected/report/Forecast.tsx
++++ b/web/src/pages/connected/report/Forecast.tsx
+@@ -734,6 +734,8 @@ function ModelTiles({
+           source={source}
+           note={<BasisNote model={reportPage.model} handoff={handoff} href={href} />}
+           register={Boolean(reportPage.model.register)}
++          registerWarning={reportPage.model.register?.warning}
++          registerFault={reportPage.model.registerFault}
+           limitations={modelLimitations(handoff)}
+           limitationHref={href}
+         />
+diff --git a/web/src/pages/connected/report/ForecastScopeTile.test.tsx b/web/src/pages/connected/report/ForecastScopeTile.test.tsx
+index 56e9c04ea..06f2b2dc3 100644
+--- a/web/src/pages/connected/report/ForecastScopeTile.test.tsx
++++ b/web/src/pages/connected/report/ForecastScopeTile.test.tsx
+@@ -134,3 +134,33 @@ it("draws a reason several lines share once, as written, each line keeping its o
+   expect(tile.getByText("The base period is FY2024.")).toBeInTheDocument();
+   expect(source).toHaveBeenCalledTimes(5);
+ });
++
++it("states that the assumption register may be incomplete, in reader words, when flagged", () => {
++  const model = { id: MODEL, cashflow: { notes: [], limits: [] } } as never;
++  const warning = "An HTML comment opened at line 9 is never closed by -->";
++  const { rerender } = render(<ScopeTile model={model} register />);
++  expect(screen.queryByRole("note", { name: "Assumption register may be incomplete" })).toBeNull();
++  rerender(<ScopeTile model={model} register registerWarning={warning} />);
++  const note = screen.getByRole("note", { name: "Assumption register may be incomplete" });
++  expect(note).toHaveTextContent(
++    "The assumption register may be incomplete: part of the model's handoff could not be read.",
++  );
++  expect(note).not.toHaveTextContent(/line 9|HTML comment/);
++  expect(screen.getByRole("link", { name: "View model records in Evidence" })).toHaveAttribute(
++    "href",
++    "#evidence/record/notes",
++  );
++});
++
++it("states that the assumption register may be missing, in reader words, when no register was read", () => {
++  const model = { id: MODEL, cashflow: { notes: [], limits: [] } } as never;
++  const fault = "An HTML comment opened at line 9 is never closed by -->";
++  const { rerender } = render(<ScopeTile model={model} register={false} />);
++  expect(screen.queryByRole("note", { name: "Assumption register may be missing" })).toBeNull();
++  rerender(<ScopeTile model={model} register={false} registerFault={fault} />);
++  const note = screen.getByRole("note", { name: "Assumption register may be missing" });
++  expect(note).toHaveTextContent(
++    "The assumption register may be missing: part of the model's handoff could not be read.",
++  );
++  expect(note).not.toHaveTextContent(/line 9|HTML comment/);
++});
+diff --git a/web/src/pages/connected/report/ForecastScopeTile.tsx b/web/src/pages/connected/report/ForecastScopeTile.tsx
+index 20c7aef65..6d340ec11 100644
+--- a/web/src/pages/connected/report/ForecastScopeTile.tsx
++++ b/web/src/pages/connected/report/ForecastScopeTile.tsx
+@@ -133,6 +133,8 @@ export function ScopeTile({
+   source,
+   note,
+   register,
++  registerWarning,
++  registerFault,
+   limitations = [],
+   limitationHref,
+ }: {
+@@ -140,6 +142,10 @@ export function ScopeTile({
+   source?: ForecastSource;
+   note?: ReactNode;
+   register: boolean;
++  /** The parser's fault message when the recorded register may be truncated. */
++  registerWarning?: string;
++  /** The parser's fault message when no register was read and part of the handoff was unreadable. */
++  registerFault?: string;
+   /** The forward model's own Limitations passage, every item, as written. */
+   limitations?: Limitation[];
+   limitationHref?: (line: number) => string;
+@@ -180,6 +186,22 @@ export function ScopeTile({
+       ) : (
+         <GapNote>No qualifications are available in this summary.</GapNote>
+       )}
++      {registerWarning && (
++        <div role="note" aria-label="Assumption register may be incomplete">
++          <GapNote>
++            The assumption register may be incomplete: part of the model&apos;s handoff could not be
++            read.
++          </GapNote>
++        </div>
++      )}
++      {registerFault && !register && (
++        <div role="note" aria-label="Assumption register may be missing">
++          <GapNote>
++            The assumption register may be missing: part of the model&apos;s handoff could not be
++            read.
++          </GapNote>
++        </div>
++      )}
+       {lineLevel > 0 && (
+         <Button
+           href="#evidence/record/notes"
+diff --git a/web/src/pages/connected/report/leads/bridge.statedGap.test.ts b/web/src/pages/connected/report/leads/bridge.statedGap.test.ts
+new file mode 100644
+index 000000000..faf4168f7
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/bridge.statedGap.test.ts
+@@ -0,0 +1,25 @@
++import { expect, it } from "vitest";
++import { bridgeOf } from "./bridge";
++
++const chart = (amount: string) => ({
++  state: "ready" as const,
++  descriptor: {} as never,
++  table: {
++    line: 1,
++    headers: ["Step", "Amount", "Reporting unit", "Basis"],
++    rows: [
++      ["Opening", "900", "US$m", "b"],
++      ["EBITDA", amount, "US$m", "b"],
++      ["Closing", "570", "US$m", "b"],
++    ],
++  },
++});
++
++// Delivery keeps the module's qualification: the gap's own lead words, never "not supplied".
++it.each([
++  ["Not calculable: negative EBITDA", "EBITDA is not calculable: negative EBITDA"],
++  ["Not applicable: x", "EBITDA is not applicable: x"],
++  ["Not supplied: x", "EBITDA is not supplied: x"],
++])("states %s as written", (amount, why) => {
++  expect(bridgeOf(chart(amount))?.why).toBe(why);
++});
+diff --git a/web/src/pages/connected/report/leads/bridge.tsx b/web/src/pages/connected/report/leads/bridge.tsx
+index a335c904c..a23bf83a3 100644
+--- a/web/src/pages/connected/report/leads/bridge.tsx
++++ b/web/src/pages/connected/report/leads/bridge.tsx
+@@ -1,7 +1,7 @@
+ import { unitLabel } from "../../publishedReport";
+ import { ticks, type SourceTable } from "../../visuals/visualData";
+ import { readFigureCell, type Cell } from "../overview/figureData";
+-import { gapReason } from "../overview/read";
++import { statedGapWords } from "../../statedGap";
+ import { BarRow, Trace, type LeadTable } from "./parts";
+ import { readerCell, readerCellOf, WITHHELD, type Chart } from "./read";
+ 
+@@ -26,11 +26,18 @@ function bridgeSteps(table: SourceTable, amountColumn = 1) {
+     if (steps.length < 3) return "The bridge states fewer than an opening, a change and a closing.";
+     if (!unit) return "The bridge's rows are in more than one unit.";
+     if (stated) {
+-      const reason = gapReason(stated.cell.text) ?? stated.cell.reason;
++      const written = statedGapWords(stated.cell.text);
++      const reason = written?.reason ?? stated.cell.reason;
++      // The module's own lead words ("Not calculable", ...), lower-cased to sit in the sentence.
++      const words = (
++        written?.words ??
++        /^(Not [a-z]+):/i.exec(stated.cell.text)?.[1] ??
++        "Not supplied"
++      ).toLowerCase();
+       if (reason === "In Evidence")
+-        return `${stated.label} is not supplied; the reason is recorded in Evidence.`;
++        return `${stated.label} is ${words}; the reason is recorded in Evidence.`;
+       return reason
+-        ? `${stated.label} is not supplied: ${reason}`
++        ? `${stated.label} is ${words}: ${reason}`
+         : `${stated.label} has no amount the figure can place.`;
+     }
+     const values = steps.map((step) => step.cell.value ?? 0);
+diff --git a/web/src/pages/connected/report/overview/gapReason.statedGap.test.ts b/web/src/pages/connected/report/overview/gapReason.statedGap.test.ts
+new file mode 100644
+index 000000000..97244861d
+--- /dev/null
++++ b/web/src/pages/connected/report/overview/gapReason.statedGap.test.ts
+@@ -0,0 +1,9 @@
++import { expect, it } from "vitest";
++import { gapReason } from "./read";
++
++it("reads the reason of every stated-gap wording the reader accepts", () => {
++  expect(gapReason("Not calculable: negative EBITDA")).toBe("negative EBITDA");
++  expect(gapReason("not applicable: no rated debt")).toBe("no rated debt");
++  expect(gapReason("NOT SUPPLIED: restated")).toBe("restated");
++  expect(gapReason("Not calculable:")).toBeNull();
++});
+diff --git a/web/src/pages/connected/report/overview/read.ts b/web/src/pages/connected/report/overview/read.ts
+index b211bffed..04e307b6d 100644
+--- a/web/src/pages/connected/report/overview/read.ts
++++ b/web/src/pages/connected/report/overview/read.ts
+@@ -13,6 +13,7 @@ import {
+ } from "../../publishedReport";
+ import { readFinding } from "../../ReportContent";
+ import { withUnit } from "../../moneyUnits";
++import { statedGapReason } from "../../statedGap";
+ import {
+   latestReported,
+   namedTable,
+@@ -364,8 +365,8 @@ export function lastTwo(series: Series, entry?: OutputEntry) {
+   return { latest: line?.latest, prior: line?.prior };
+ }
+ 
+-/** A `Not supplied: reason` cell's reason, in the module's words; null for any other cell. */
+-export const gapReason = (cell: string) => /^Not supplied:\s*(\S.*)$/.exec(cell)?.[1] ?? null;
++/** A stated-gap cell's reason (`Not supplied:`, `Not calculable:`, `Not applicable:`), in the module's words; null for any other cell. */
++export const gapReason = statedGapReason;
+ 
+ /**
+  * A module's bottom line as written: its paragraphs and tables in order (`passageBlocks`), or the
+diff --git a/web/src/pages/connected/statedGap.test.ts b/web/src/pages/connected/statedGap.test.ts
+new file mode 100644
+index 000000000..943ea3578
+--- /dev/null
++++ b/web/src/pages/connected/statedGap.test.ts
+@@ -0,0 +1,19 @@
++import fs from "node:fs";
++import path from "node:path";
++import { describe, expect, it } from "vitest";
++import { STATED_GAP_CELL, statedGapReason } from "./statedGap";
++
++// The cases are shared with tests/test_stated_gap_fixture.py, which checks the Python pattern.
++const ROOT = path.resolve(import.meta.dirname, "../../../..");
++const CASES = (
++  JSON.parse(fs.readFileSync(path.join(ROOT, "tests/fixtures/stated-gap/cases.json"), "utf8")) as {
++    cases: { text: string; gap: boolean; reason: string | null }[];
++  }
++).cases;
++
++describe("STATED_GAP_CELL", () => {
++  it.each(CASES)("reads $text as gap=$gap", ({ text, gap, reason }) => {
++    expect(STATED_GAP_CELL.test(text)).toBe(gap);
++    expect(statedGapReason(text)).toBe(reason);
++  });
++});
+diff --git a/web/src/pages/connected/statedGap.ts b/web/src/pages/connected/statedGap.ts
+new file mode 100644
+index 000000000..8d67659b2
+--- /dev/null
++++ b/web/src/pages/connected/statedGap.ts
+@@ -0,0 +1,26 @@
++/**
++ * A cell a module wrote as a stated gap: `Not supplied:`, `Not calculable:` or `Not applicable:`
++ * (any letter case) and then its reason. Mirrors `READER_STATED_GAP` in
++ * src/deploy_workflow/credit_os/handoff_fields.py for ASCII and common BMP text;
++ * tests/fixtures/stated-gap/cases.json holds the cases both languages are checked against. Known
++ * Unicode differences: `i`-flag case folding of ſ and ı, and BOM, \x1c-\x1f and \x85 as `\s`
++ * (JavaScript and Python disagree on which count as whitespace).
++ */
++export const STATED_GAP_CELL = /^(?:Not supplied|Not calculable|Not applicable):\s*\S/i;
++
++/**
++ * The exact, case-sensitive `Not supplied:` that text cells needing a stated name use: other words
++ * (`Not calculable: x`) are names there. Mirrors Python `STATED_GAP` in handoff_fields.py.
++ */
++export const STATED_GAP_EXACT = /^Not supplied:\s*\S/;
++
++const WORDS = /^(Not supplied|Not calculable|Not applicable):\s*(\S[\s\S]*)$/i;
++
++/** A stated-gap cell's lead words and reason, both as the module wrote them; null for any other cell. */
++export const statedGapWords = (cell: string) => {
++  const match = WORDS.exec(cell);
++  return match ? { words: match[1] ?? "", reason: match[2] ?? "" } : null;
++};
++
++/** The reason a stated-gap cell gives, in the module's words; null for any other cell. */
++export const statedGapReason = (cell: string) => statedGapWords(cell)?.reason ?? null;
+diff --git a/web/src/pages/connected/visuals/EdgeMap.statedGap.test.tsx b/web/src/pages/connected/visuals/EdgeMap.statedGap.test.tsx
+new file mode 100644
+index 000000000..d3b537005
+--- /dev/null
++++ b/web/src/pages/connected/visuals/EdgeMap.statedGap.test.tsx
+@@ -0,0 +1,31 @@
++import { expect, it, vi } from "vitest";
++import { edgeMap } from "./EdgeMap";
++
++const HEADERS = ["From", "Relationship", "Edge type", "To", "Evidence"];
++const table = (to: string) => ({
++  line: 1,
++  headers: HEADERS,
++  rows: [
++    ["Margin pressure", "lowers", "assumption", "EBITDA", "Source"],
++    ["EBITDA", "trips", "test outcome", to, "Source"],
++  ],
++});
++
++// Python's map rule (handoff_fields.STATED_GAP) is the exact `Not supplied:`; other words are names.
++it("refuses a link whose end reads the exact Not supplied:", () => {
++  const refuse = vi.fn(() => null);
++  edgeMap(table("Not supplied: unnamed"), { refuse });
++  expect(refuse).toHaveBeenCalledWith(
++    "a link in its table lacks its start, end, type or relationship",
++  );
++});
++
++it.each(["Not calculable: unnamed", "not applicable: unnamed", "not supplied: unnamed"])(
++  "draws a link whose end reads %s as a stated name",
++  (name) => {
++    const refuse = vi.fn(() => null);
++    const map = edgeMap(table(name), { refuse });
++    expect(refuse).not.toHaveBeenCalled();
++    expect(map).not.toBeNull();
++  },
++);
+diff --git a/web/src/pages/connected/visuals/EdgeMap.tsx b/web/src/pages/connected/visuals/EdgeMap.tsx
+index d7977f616..08407f7bd 100644
+--- a/web/src/pages/connected/visuals/EdgeMap.tsx
++++ b/web/src/pages/connected/visuals/EdgeMap.tsx
+@@ -1,5 +1,6 @@
+ import { useId } from "react";
+ import { Measured, wrap } from "../report/leads/kit/marks";
++import { STATED_GAP_EXACT } from "../statedGap";
+ import type { Refuse, SourceTable } from "./visualData";
+ 
+ const MAP = ["From", "Relationship", "Edge type", "To", "Evidence"];
+@@ -301,7 +302,7 @@ export function edgeMap(
+     return refuse("its table does not have the columns of a map");
+   const edges = table.rows.flatMap(
+     ([from = "", relationship = "", type = "", to = "", evidence = ""]) =>
+-      [from, to, type, relationship].some((value) => !value || value.startsWith("Not supplied:"))
++      [from, to, type, relationship].some((value) => !value || STATED_GAP_EXACT.test(value))
+         ? []
+         : [{ from, relationship, type, to, evidence }],
+   );
+diff --git a/web/src/pages/connected/visuals/charts.bulletGap.test.tsx b/web/src/pages/connected/visuals/charts.bulletGap.test.tsx
+new file mode 100644
+index 000000000..195230ab1
+--- /dev/null
++++ b/web/src/pages/connected/visuals/charts.bulletGap.test.tsx
+@@ -0,0 +1,187 @@
++// @vitest-environment jsdom
++import { fireEvent, render, screen, within, cleanup } from "@testing-library/react";
++import { describe, expect, it } from "vitest";
++import { LegacyVisuals } from ".";
++
++/** A bullet row whose Threshold cell is a stated gap keeps the module's own words. */
++function bullet(threshold: string, evidenceColumn = false, linkedEvidence = true) {
++  const columnOffset = evidenceColumn ? 1 : 0;
++  const evidenceCell = evidenceColumn ? ["agreement.pdf"] : [];
++  const evidenceHeader = evidenceColumn ? ["Evidence"] : [];
++  const { container } = render(
++    <LegacyVisuals
++      output={{
++        charts: [
++          {
++            title: "Covenants",
++            table: 20,
++            kind: "bullet",
++            label: [0],
++            current: 2 + columnOffset,
++            threshold: 1 + columnOffset,
++            direction: 4 + columnOffset,
++          },
++        ],
++      }}
++      sections={[
++        {
++          blocks: [
++            {
++              type: "table",
++              line: 20,
++              headers: [
++                "Test",
++                ...evidenceHeader,
++                "Threshold",
++                "Current",
++                "Headroom",
++                "Direction",
++                "Reporting unit",
++                "Basis and limitation",
++              ],
++              rows: [
++                {
++                  cells: [
++                    "Net leverage",
++                    ...evidenceCell,
++                    "5.0",
++                    "4.2",
++                    "0.8",
++                    "Maximum",
++                    "x",
++                    "Agreement.",
++                  ],
++                },
++                {
++                  cells: [
++                    "Interest cover",
++                    ...evidenceCell,
++                    threshold,
++                    "3.10",
++                    "No test",
++                    "Minimum",
++                    "x",
++                    "Agreement.",
++                  ],
++                },
++              ],
++            },
++          ],
++        },
++      ]}
++      evidenceHref={linkedEvidence ? (line) => `#line-${String(line)}` : undefined}
++    />,
++  );
++  return container.querySelector("figure")?.textContent ?? "";
++}
++
++/** The threshold sentence the chart draws for the row whose threshold is a stated gap. */
++function thresholdLine(threshold: string) {
++  bullet(threshold);
++  const spans = [...document.querySelectorAll("figure span")];
++  return spans.find((span) => span.textContent.includes("Threshold"))?.textContent.trim() ?? "";
++}
++
++/** The visible sub-label of the Interest cover row (gap threshold) and of the Net leverage row (5.0). */
++function subLabels(threshold: string) {
++  bullet(threshold);
++  return [...document.querySelectorAll("figure [data-sub]")].map((n) => n.textContent.trim());
++}
++
++it("screens cited stated gaps from the figure's Table view while retaining numeric thresholds", () => {
++  bullet("Not calculable: credit_agreement.pdf page 112");
++  const figure = screen.getByRole("figure", { name: "Covenants" });
++  fireEvent.click(within(figure).getByRole("button", { name: "Table" }));
++  const text = figure.textContent;
++  expect(text).toContain("5.0");
++  expect(text).not.toMatch(/credit_agreement\.pdf|page 112/);
++});
++
++it("screens the source Threshold column after the Evidence column is hidden", () => {
++  bullet("Not calculable: credit_agreement.pdf page 112", true);
++  const figure = screen.getByRole("figure", { name: "Covenants" });
++  fireEvent.click(within(figure).getByRole("button", { name: "Table" }));
++  const text = figure.textContent;
++  expect(within(figure).getByRole("cell", { name: /^5\.0$/ })).toBeTruthy();
++  expect(within(figure).queryByRole("columnheader", { name: /^Evidence$/ })).toBeNull();
++  expect(
++    within(figure).getByRole("cell", {
++      name: "Not calculable; the reason is recorded in Evidence.",
++    }),
++  ).toBeTruthy();
++  expect(text).not.toMatch(/credit_agreement\.pdf|page 112/);
++});
++
++it("screens a cited reason when its stated-gap cell wraps across lines", () => {
++  const cell = "Not calculable: EBITDA\nnegative (credit_agreement.pdf page 112)";
++  const text = bullet(cell);
++  expect(text).toContain("Threshold not calculable: EBITDA");
++  expect(text).not.toMatch(/credit_agreement\.pdf|page 112/);
++  cleanup();
++  bullet(cell);
++  const figure = screen.getByRole("figure", { name: "Covenants" });
++  fireEvent.click(within(figure).getByRole("button", { name: "Table" }));
++  expect(
++    within(figure).getByRole("cell", { name: /Not calculable: EBITDA\s+negative/ }),
++  ).toBeTruthy();
++  expect(figure.textContent).not.toMatch(/credit_agreement\.pdf|page 112/);
++});
++
++it("keeps the authored threshold in standalone tables without an Evidence drawer", () => {
++  bullet("Not calculable: credit_agreement.pdf page 112", false, false);
++  const figure = screen.getByRole("figure", { name: "Covenants" });
++  fireEvent.click(within(figure).getByRole("button", { name: "Table" }));
++  expect(
++    within(figure).getByRole("cell", { name: "Not calculable: credit_agreement.pdf page 112" }),
++  ).toBeTruthy();
++});
++
++describe("a bullet row's sub-label", () => {
++  it.each([
++    "Not calculable: credit_agreement.pdf page 112",
++    "Not applicable: no maintenance covenant (Facility agreement, page 112)",
++    "Not supplied: credit_agreement.pdf page 112",
++  ])("carries no reason, citation or unit for the gap %s", (cell) => {
++    const subs = subLabels(cell).join(" | ");
++    expect(subs).toContain("Minimum");
++    expect(subs).not.toMatch(/\.pdf|page|112|Facility|maintenance|Not (calculable|applicable)/i);
++    expect(subs).not.toContain("Minimum x");
++  });
++
++  it("still shows a stated value exactly as written", () => {
++    expect(subLabels("Not calculable: x")).toContain("Maximum 5.0x");
++  });
++});
++
++describe("a bullet row whose threshold is a stated gap", () => {
++  it.each([
++    [
++      "Not applicable: no maintenance covenant",
++      "Threshold not applicable: no maintenance covenant",
++    ],
++    ["Not calculable: EBITDA negative", "Threshold not calculable: EBITDA negative"],
++    ["not applicable: lower case", "Threshold not applicable: lower case"],
++  ])("states %s as the module wrote it", (cell, expected) => {
++    const text = bullet(cell);
++    expect(text).toContain(expected);
++    expect(text).not.toContain("Threshold not supplied");
++  });
++
++  it("draws a cited reason without its citation", () => {
++    const text = thresholdLine(
++      "Not applicable: no maintenance covenant (Facility agreement, page 112)",
++    );
++    expect(text.endsWith("Threshold not applicable: no maintenance covenant")).toBe(true);
++  });
++
++  it("says the reason is in Evidence when the reason is only a citation", () => {
++    const text = thresholdLine("Not calculable: credit_agreement.pdf page 112");
++    expect(text.endsWith("Threshold not calculable; the reason is recorded in Evidence.")).toBe(
++      true,
++    );
++  });
++
++  it("keeps Not supplied: as Threshold not supplied", () => {
++    expect(bullet("Not supplied: x")).toContain("Threshold not supplied");
++  });
++});
+diff --git a/web/src/pages/connected/visuals/charts.statedGap.test.tsx b/web/src/pages/connected/visuals/charts.statedGap.test.tsx
+new file mode 100644
+index 000000000..19a1db2dc
+--- /dev/null
++++ b/web/src/pages/connected/visuals/charts.statedGap.test.tsx
+@@ -0,0 +1,43 @@
++import { render, screen } from "@testing-library/react";
++import { expect, it } from "vitest";
++import { LegacyVisuals } from ".";
++
++// A CP-1 revenue and EBITDA period table whose last EBITDA is a stated gap. The reader accepts
++// `Not supplied:`, `Not calculable:` and `Not applicable:` (any case); the chart must draw them all.
++const HEADERS = ["Period", "Revenue", "EBITDA", "Reporting unit", "Basis and limitation"];
++
++function draw(gap: string) {
++  return render(
++    <LegacyVisuals
++      output={{
++        charts: [{ title: "Revenue and EBITDA", table: 20, unit: "USD millions", columns: [1, 2] }],
++      }}
++      sections={[
++        {
++          blocks: [
++            {
++              type: "table",
++              line: 20,
++              headers: HEADERS,
++              rows: [
++                { cells: ["FY2024", "1,100", "280", "USD millions", "Reported."], line: 22 },
++                { cells: ["FY2025", "1,200", gap, "USD millions", "Reported."], line: 23 },
++              ],
++            },
++          ],
++        },
++      ]}
++      evidenceHref={(line) => `#line-${String(line)}`}
++    />,
++  );
++}
++
++it.each([
++  "Not supplied: not stated",
++  "Not calculable: negative EBITDA",
++  "not applicable: no EBITDA reported",
++])("draws a period table whose EBITDA cell reads %s", (gap) => {
++  draw(gap);
++  expect(screen.getByRole("figure", { name: "Revenue and EBITDA" })).toBeInTheDocument();
++  expect(screen.queryByText(/cannot be read as a number/)).toBeNull();
++});
+diff --git a/web/src/pages/connected/visuals/charts.tsx b/web/src/pages/connected/visuals/charts.tsx
+index 10be076a7..61ed43452 100644
+--- a/web/src/pages/connected/visuals/charts.tsx
++++ b/web/src/pages/connected/visuals/charts.tsx
+@@ -9,6 +9,8 @@ import { TrendChart } from "@/components/chart/TrendChart";
+ import { WaterfallChart, type WaterfallStep } from "@/components/chart/WaterfallChart";
+ import { atPositions, periodPositions } from "@/components/chart/seriesData";
+ import { writtenUnit } from "../publishedReport";
++import { STATED_GAP_CELL, statedGapWords } from "../statedGap";
++import { CELL_IN_EVIDENCE, readerCell } from "../report/leads/read";
+ import {
+   amount,
+   bounds,
+@@ -78,7 +80,7 @@ function chartCells(table: SourceTable, columns: number[]) {
+   return columns.every((index) =>
+     table.rows.every((row) => {
+       const cell = row[index] ?? "";
+-      return amount(cell, row.at(-2)) !== null || /^Not supplied:\s*\S/.test(cell);
++      return amount(cell, row.at(-2)) !== null || STATED_GAP_CELL.test(cell);
+     }),
+   );
+ }
+@@ -247,7 +249,7 @@ function sharedPeriods(table: SourceTable, priorPeriod: number, currentPeriod: n
+   const later = table.rows[0]?.[currentPeriod] ?? "";
+   const valid =
+     earlier !== later &&
+-    [earlier, later].every((item) => item && !item.startsWith("Not supplied:")) &&
++    [earlier, later].every((item) => item && !STATED_GAP_CELL.test(item)) &&
+     table.rows.every((row) => row[priorPeriod] === earlier && row[currentPeriod] === later);
+   return { names: valid ? ([earlier, later] as [string, string]) : null, labels: [earlier, later] };
+ }
+@@ -494,6 +496,38 @@ function stack(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse:
+   );
+ }
+ 
++/** The module's own words for a threshold it stated as a gap; undefined for `Not supplied:` (the default label) and for a figure. */
++function thresholdGap(target: number | null, cell: string) {
++  const gap = target === null ? statedGapWords(cell) : null;
++  if (!gap || /^not supplied$/i.test(gap.words)) return undefined;
++  // The reader rule as the bridge applies it: a citation stays in Evidence, only readable words stay.
++  const reason = readerCell(gap.reason);
++  const words = gap.words.toLowerCase();
++  return reason === CELL_IN_EVIDENCE
++    ? `Threshold ${words}; the reason is recorded in Evidence.`
++    : `Threshold ${words}: ${reason}`;
++}
++
++function screenBulletThresholds(
++  table: SourceTable,
++  threshold: number,
++  rows: { target: number | null }[],
++) {
++  if (table.evidenceInDrawer !== true) return table.rows;
++  return table.rows.map((sourceRow, index) => {
++    const row = [...sourceRow];
++    const gap = rows[index]?.target === null ? statedGapWords(row[threshold] ?? "") : null;
++    if (gap) {
++      const reason = readerCell(gap.reason);
++      row[threshold] =
++        reason === CELL_IN_EVIDENCE
++          ? `${gap.words}; the reason is recorded in Evidence.`
++          : `${gap.words}: ${reason}`;
++    }
++    return row;
++  });
++}
++
+ function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
+   const labels = indices(table, items(descriptor.label));
+   const slots = indices(table, [descriptor.current, descriptor.threshold, descriptor.direction]);
+@@ -508,15 +542,21 @@ function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse
+       label,
+       value,
+       target,
++      targetGap: thresholdGap(target, row[threshold] ?? ""),
+       axisMin: Math.min(0, value ?? 0, target ?? 0),
+       axisMax: Math.max(0, value ?? 0, target ?? 0) || 1,
+-      sub: `${row[direction] ?? ""} ${writtenUnit(row[threshold] ?? "", unit)}`,
++      // A stated gap has no figure to carry a unit; its words and reason are drawn in the Threshold sentence.
++      sub:
++        target === null && statedGapWords(row[threshold] ?? "")
++          ? (row[direction] ?? "")
++          : `${row[direction] ?? ""} ${writtenUnit(row[threshold] ?? "", unit)}`,
+       text: value === null ? null : (row[current] ?? null),
+     };
+   });
+   if (rows.every((row) => row.target === null)) return refuse("its table states no threshold");
+   if (!distinct(rows.map((row) => row.label))) return refuse(REPEATED_LABEL);
+-  const source = chartTable(table);
++  const tableRows = screenBulletThresholds(table, threshold, rows);
++  const source = chartTable({ ...table, rows: tableRows });
+   return (
+     <BulletChart
+       {...frame}

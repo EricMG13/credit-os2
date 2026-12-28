@@ -1,0 +1,29 @@
+{
+  "_note": "Hand-derived notice IDs: D-rollback-<sha256(event_id)[:12]> (dev_observe.py:639) plus the T1b item 4 suffix. Read from dev_route_notifications.decision_id by SQL.",
+  "K3.11a": "D-rollback-0999485897de-owner",
+  "K3.11b": "D-rollback-6f53d9a36172",
+  "K3.11c": "D-rollback-2cf252ade7ab-refused",
+  "K3.11d_A1": "D-rollback-35c4821c3f0d-owner",
+  "K3.11d_A2": "D-rollback-d3e598080246",
+  "K3.11e": "D-rollback-88b3947ce7e6-unbound",
+  "K3.11e_controls_absent_prefixes": [
+    "D-rollback-35a4d0d3b575",
+    "D-rollback-594cc25aca2e",
+    "D-rollback-5b5bb3d64bd1"
+  ],
+  "K3.19a": "D-rollback-22ad70f018df-stale",
+  "K3.19b": "D-rollback-4a93ea1a2368-owner",
+  "K3.19c_first": "D-rollback-322a73796186-owner",
+  "K3.19c_second": "D-rollback-cf51810bb721",
+  "trial_prefix_run1_trial1": "D-route-fad3a83851d6",
+  "trial_prefix_run1_trial2": "D-route-942613ef3cdd",
+  "redlist_escaped": "D-rollback-044c5f4a04d6",
+  "redlist_confirmed_high": "D-rollback-9bed6f69d70f",
+  "redlist_unverified_high_absent_prefix": "D-rollback-d4aac85b7301",
+  "redlist_tampered_high_absent_prefix": "D-rollback-f9495e97d55b",
+  "cohort_key_builder": "0d0dab3e20a0ea3e6f4e4e59f9e35c07f5f2451f02838f78a6ccade175446274",
+  "cohort_key_reviewer": "b7340e58f5891955d0d867495575403d2c56181734d425423ddb9babe192465f",
+  "K3.19a2_first_review_absent": "D-rollback-03e4bd8e3026-stale",
+  "K3.20_observer_a_to_c_hold": "D-route-fad3a83851d6-hold-failed-trial",
+  "K3.20_observer_d_rollback": "D-route-fad3a83851d6-rollback"
+}

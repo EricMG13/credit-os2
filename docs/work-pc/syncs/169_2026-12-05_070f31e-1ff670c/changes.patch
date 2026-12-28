@@ -1,0 +1,153 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index bb2d46fb5..d9644c293 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,74 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-05 — PR Manager Queue Resolution: 65 Original PRs + #435 + #437 (M-1–M-24)
++
++- **Scope & prior handoff:** Resumed from exhausted Claude PR-manager session (`claude/launcher-pr-manager-339-345-9cf0d1`;
++  prior `#419` `fix/audit-s12-coverage-controls` merged `187af24bb`). Closed superseded `#338`. Resolved, reviewed
++  (`mx-precise` / `mx-architect` replacing `/code-review`, `mx-adversary` replacing `/security-review`), verified
++  (clean `env -i` gates + 16/16 GitHub CI), and merged all 65 original open PRs (via `--merge --match-head-commit`,
++  parent `head_match=True` verified) plus `#435` (CI timeout flake fix) and `#437` (`feat/cov-w1a1-rv-book-v2`).
++- **Phase 1A (13 PRs, M-1):** `#409` (`39747e34a`), `#348` (`be787ca40`), `#349` (`d3bf9c87c`), `#350` (`8d3d8fd4d`),
++  `#372` (`6c09a0439`), `#356` (`b6a048219`), `#367` (`1c6fa8f8a`), `#369` (`689868d88`), `#398` (`d77558897`),
++  `#420` (`55fde3c7e`), `#421` (`6d6923ef6`), `#357` (`f7d58e70e`), `#359` (`d5c6aa0e3`).
++- **Phase 1B (11 PRs — 10 Feature Audits + `#375`, M-2/M-3):** `#377` (`5b58276cf`), `#373` (`643a01d7f`),
++  `#374` (`2607b90be`), `#380` (`30be1a380`), `#416` (`c71e08459`), `#376` (`359ab8a9b`), `#382` (`66423d3f1`),
++  `#392` (`e595662e1`), `#397` (`77b4d7635`), `#401` (`35806549f`), `#375` (`9200d5290`).
++- **Phase 2 (10 PRs, M-4):** `#388` (`1de2548cd`), `#355` (`07857d628`), `#407` (`2cd232cbf`), `#358` (`8ed4b1d58`),
++  `#425` (`508af036f`), `#379` (`583121557`), `#363` (`8e0f14ccb`), `#368` (`79d75911f`), `#391` (`85e660ed9`),
++  `#399` (`e416383be`).
++- **Wave 3A (4 PRs landing 10 original PRs, M-7):**
++  - `#429` (`71c0696cb`, snapshot units `#422`/`#423`/`#426`, `mx-adversary` PASS)
++  - `#430` (`2871aa76f`, methods/research `#361`/`#371`/`#383`/`#396`/`#406`, `mx-adversary` PASS)
++  - `#400` (`4a436c6ca`, `mx-architect` PASS)
++  - `#427` (`10aa0b659`, `mx-precise` PASS)
++- **Wave 3B (9 PRs landing 14 original PRs + `#435`, M-10/M-13/M-15):**
++  - `#431` (`c51430f3c`, purpose reports `#402`/`#403`, `mx-architect` PASS)
++  - `#395` (`c405ec4bb`, `mx-architect` PASS, bandit B101 ratchet `2->0`)
++  - `#432` (`c7a5e8a0a`, QL tooling `#351`/`#353`/`#354`/`#362`/`#386`, `mx-adversary` PASS after `mx-autonomous` Round-3 + owner-authorized M-9 Round-4)
++  - `#408` (`0208d328d`, `mx-architect` PASS, `jscpd 2.95%`)
++  - `#435` (`ef760cf82`, `Coverage.s11b.audit.test.tsx:28` 5000ms timeout fix, `mx-precise` PASS)
++  - `#394` (`369d1bbd9`, `mx-architect` PASS)
++  - `#428` (`424654580`, `mx-precise` PASS)
++  - `#364` (`036420047`, `mx-architect` PASS)
++  - `#370` (`e53c38ea7`, `mx-architect` PASS)
++- **Wave 3C (5 final QL PRs, M-17/M-19/M-20/M-21):**
++  - `#412` (`573cf9b31`, `mx-architect` PASS)
++  - `#366` (`3ff44078e`, `mx-architect` PASS)
++  - `#405` (`a5a79978d`, `mx-architect` PASS)
++  - `#404` (`b359730ba`, `mx-architect` PASS)
++  - `#365` (`efebe937f`, `mx-architect` PASS after M1/L1 suffix-composition fix, 999 snapshot/D216/QL tests)
++- **Phase 4A (`#437` + `#346`, M-22/M-23):**
++  - `#437` (`feat/cov-w1a1-rv-book-v2`, merged `2d11f893f`, M-22 size waiver): `mx-architect` PASS + `mx-adversary` PASS
++    (`0H/0M/0L`) after closing `M1` (`issuer_tabs()`/`issuer_rows()` excluding `legacy_peer`), `M2` (`_kept_in_cutover`),
++    `L1`/`L2`; pre-existing `rv_book._unread_note` quadratic scan parked per M-22.
++  - `#346` (`feat/host-mode-port`, merged `f96681886`, M-12 size waiver): `mx-architect` PASS + `mx-adversary` PASS (`0H/0M`)
++    after closing `evidence.py::completed_responses` fail-open & P10 depth parity, `_host_delivered`/`finished_review`
++    manifest SHA/symlink/module-path verification, and `--context`/symlink request-block injection (`3,273` + `1,608` tests).
++- **Phase 4B (`#424`, M-24):**
++  - `#424` (`claude/credit-snapshot-fable-design-19b9bd`, merged `070f31ea6`, M-12 size waiver): reconciled over post-QL `main`
++    (`AGENTS.md` 200/200 lines with CS-R6 numbered seventh, `.importlinter` 5 kept); `mx-precise` PASS/PASS (`0H/0M/0L`) +
++    `mx-adversary` PASS (`0H/0M/0L`) after Round-1/2 + `mx-autonomous` Round-3 (`_AsReportedRows`, `_canonical_source_cells`,
++    `_Legacy.by_line`), `defusedxml` CI security gate (`0` findings), `preview.py` hardening, `_ltm`/`_with_pro_forma`
++    cross-currency guards, D216/citation/comment sanitization, `_height_text`, and `test_audit_s9_run_kind.py` logger filter
++    (`1,760` snapshot + `72` S9 tests, 16/16 CI).
++- **Ledger (key fix-round counts):**
++  - `#359` `fix-rounds=2`, `#357` `fix-rounds=3`, `#368` `fix-rounds=3`
++  - `#430` `agent=mx-feature model=pro fix-rounds=2`, `#408` `agent=mx-feature model=pro fix-rounds=2`
++  - `#432` `agent=mx-feature model=pro fix-rounds=4` (M-9 authorized)
++  - `#365` `agent=mx-feature model=pro fix-rounds=3` (2 pre-reconcile + 1 reconcile M1)
++  - `#437` `agent=mx-feature model=pro fix-rounds=1`, `#346` `agent=mx-feature model=pro fix-rounds=1`
++  - `#424` `agent=mx-feature model=pro fix-rounds=3` (`mx-autonomous` Round-3 plan + fresh `mx-feature`, plus 1-line CI `caplog` filter)
++- **Pre-existing / Info parked for owner:**
++  - `rv_book._unread_note` quadratic scan (`#437` review, M-22)
++  - `credit_snapshot.py:3098` unsanitized `file` in `market_sheet` (`#424` review, `probe_07`)
++  - `credit_snapshot_model.py::_Builder._assemble` `LTM FY2025` `Model output` vs `primary.unit` Info note
++- **Not verified:** live/slow pytest suites excluded from PR CI (`-m "not live and not slow"`), local `HOME`
++  logins/environment state outside clean `env -i` runs, macOS-skipped non-UTF-8 APFS test (`test_rv_desk.py:972`),
++  `test_cpos_launch.py:4584` (`CPOS_RETAINED_DIRECT_RUN` unset), Windows-native NTFS junction/`PureWindowsPath` execution,
++  live provider/OpenFIGI calls, browser visual rendering of preview HTML, and desktop Excel/LibreOffice recalculation of
++  generated `.xlsx` files.
++
+ ## 2026-12-04 — Audit S6: the pinned portfolio template is read from its holdings sheet (#417, `fix/audit-s6-portfolio-template`, merged `9ce8865e1`)
+ 
+ - Scope: E-ST-09. The 8-sheet template is read from `Holdings_Detail` (`pct_nav` as weight; as-of from Mandate, else a single Exposure_Summary date). Two portfolio workbooks read together are refused, not mixed (D244). The template sheet is read whole, so blank rows between positions are skipped. Cells right of the last header are not read (`docs/templates/README.md:21-22`). Non-template workbooks are unchanged.
+@@ -902,73 +970,3 @@ Mac); Python 125 passed (performance, library cards, both keys, repo rules); qua
+ - S5-T5a-2 calendar payload: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+ - T9 landing fix (index field sets): agent=mx-scaffold fix-rounds=0 gates-first-pass=n (ruff E501 on its comment, rewrapped) model=sonnet effort=low cost=subscription.
+ - Not verified: 4 local pytest failures (`test_react_frontend_failure_logging.py` x2, `test_react_frontend_run_activity_modules.py` x2) are this Mac's 119-character pytest temp root against `inbox/layout.py`'s 80-character limit, unrelated (CI runs them); the desk fields (K5) wait for L-S4b1; (CI run 46833615979 on `164ebe334`: success).
+-
+-## 2026-12-02 — Design grill D-5: S6's later questions into the spec (`dd14f03d8`)
+-
+-Spec and `02` (`compare_1_9.py` identical, 474 lines each): §1.9.8 gains the additive `DataTableColumn.help`
+-(S6-Q11; S2 builds it in L-S2b; listed for the owner with C-D3-1); §6.3's side text names the "Open <issuer>
+-panel" button as the selector (S6-Q12). `01` records S6-Q11, S6-Q12, S6-Q21 (a `TraceButton` on each Coverage
+-figure) and C-D5-1: D-5 found the first S6-Q14 (tone from Coverage's `changeTrend`) broke frozen §1.9.2, so the
+-coordinator revised it to `tone()` through a column-to-key lookup. `03` §4 adds L-S6c (B1h, only if L-S2b
+-lands after L-S6b) and L-S2b's `help`; §11 lists `help`. Protected paths unchanged; `test_repo_rules.py` 32 passed.
+-
+-- D-5 docs: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00) effort=xhigh/unverified cost=subscription.
+-- CI: run 46829710589 on `ad7525953`, success.
+-- Not verified: `help` and the column-to-key lookup in code (S2 and S6 build them); Markdown rendering.
+-
+-## 2026-12-02 — Design grill: `origin/main` merge (#318) into `design/base` (`be15d4d11`)
+-
+-`origin/main` `0a5bc8ffc` (#318: screens survive a Signal-store outage and a corrupt market store;
+-`react_frontend/{coverage,market,screens}.py`, `market_file.py`, `signal/issuers.py`; the work-PC change pack)
+-merged with a merge commit; one conflict, `VERIFICATION.md` (both new entries kept; base's trim of the
+-2026-11-26/28 entries kept). Gates on `be15d4d11`: affected Python (market store corrupt, screens Signal
+-outage, market, screens, coverage, Signal issuers, RV book, repo rules) 449 passed; quality gate
+-`--base 2e4ebb6aa` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0; web build 0; `proof:connected` 0
+-(Chrome and Edge, this Mac). No web source changed, so the web gates were not rerun locally.
+-
+-- CI: run 46825398140 on `688bf0bfd`, all 12 jobs success (web gates included).
+-- Not verified: the web gates locally on this merge (CI ran them).
+-
+-## 2026-12-02 — Design grill L-S7b (CP-1 capital structure, period columns, cash ladder steps) with S3-T15 (ladder first level)
+-
+-`design/base` `7d463e6c0` → `366cf40d7`. S7 (17): `8e34118d9`..`7b8bdbdd7` (S7's files tree-equal to `7b8bdbdd7`); then
+-S3-T15 (7): `0039d8b68`..`eef84c81d` (tree-equal to `design/s3-ladder-label` `154f72604`), landed together so the
+-first level is never drawn "EBITDA (Adjusted)" for a Reported value (C-S3-1). No conflicts. Answer keys: key
+-files changed only by key commits or by S7's controller, each amendment marked (C-R19, C-S7-9); implementer
+-commits moved existing expectations only with `# O-9`, `# G-28`, `# G-29` markers; S3's fix commits changed
+-its test file by format and lint only. C-D3-3 drawing: one fixed EBITDA row with `basisTag` words when bases
+-differ. S7 fidelity: every new ladder figure equals its CP-1 cell. Gates on `366cf40d7`: Python (proof launcher,
+-capital structure, period columns, cpos launch and tables, credit screening, method scripts, coverage_typed,
+-repo rules and every test reading `proof/handoffs`) 2,234 passed, 1 skipped; `npm --prefix web run gates`
+-11,590 of 11,591 (the one failure `ReportLibrary.design.test.tsx`, load-sensitive, 23 passed alone) and every
+-step after `test` 0; `proof:connected` 0 (Chrome and Edge, this Mac); quality gate `--base 7d463e6c0` 0
+-(18 files, 1,389 lines); `--checks security` 0; `lint-imports` 0; Fallow 0; gitleaks 0.
+-
+-- S7-T3b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified wall=1m cost=subscription.
+-- S7-T5 cash ladder steps, capital-structure reader: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=60m cost=subscription.
+-- S7-T6 CP-1 capital structure (O-9, C-R19): agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=27m+unverified cost=subscription.
+-- S7-T7 CP-1B/CP-2G period columns (G-28): agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=14m cost=subscription.
+-- S3-T15 ladder first level (C-S3-1, revised C-D3-3): agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=9m cost=subscription (the C-D3-3 revision followed a coordinator ruling, not a finding).
+-- Not verified: render check by the coordinator (S7's and S3's runs only, three themes, 0); the basis-tagged cells left-align until S2's `LeadFrame` `NUMERIC` fix. CI 46819274961 success.
+-
+-## 2026-12-02 — Design grill: `origin/main` merge (#317) into `design/base` (`f7b2655a9`)
+-
+-`origin/main` `0d7d1d869` (#317: the screens evaluator survives errors, one traceback per outage, Signal
+-names, market-outage screens; `react_frontend/coverage.py`, `screens.py`, new `failure_streak.py`,
+-`signal/live/libraryBridge.tsx`) merged with a merge commit; one conflict, `VERIFICATION.md` (both kept).
+-Gates on `f7b2655a9`: `npm --prefix web run gates` 0 (11,564 tests); `proof:connected` 0 (Chrome and Edge,
+-this Mac); affected Python (failure streaks, screens membership, react coverage, coverage_typed, repo
+-rules) 165 passed; quality gate `--base 5a21755a8` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0.
+-
+-- Not verified: CI on the merge until written.
+-
+-## 2026-12-02 — Design grill: S4's bandit B405 fix landed ahead of L-S4b1 (`5ab035dd4`)
+-
+-`design/base` `261b58e6c` → `5ab035dd4`, cherry-pick of S4 `7fcc1c357`: `rv_book.py` catches `SyntaxError`
+-(xml's `ParseError` subclasses it) instead of importing `xml`, so #313's bandit ratchet passes without
+-raising the baseline; tests: a not-well-formed sheet still raises `MarketFileError`, and an AST check that
+-`rv_book.py` imports nothing from `xml`. Gates: `tests/test_rv_book.py` 67 passed; `quality_gate.py --checks
+-security` 0; quality gate `--base 261b58e6c` 0; gitleaks 0. Scoped review (`mx-feature`): PASS, no findings.
+-
+-- S4 B405 fix: agent=S4's controller (implementer per S4's ledger) fix-rounds=0 gates-first-pass=y; review agent=mx-feature PASS.
+-- Not verified: the helpers `portfolio_export` imports (`xlsx_content`, `csv_text`, `rv_quotes`) were not read for other `SyntaxError` sources; CI result until written.

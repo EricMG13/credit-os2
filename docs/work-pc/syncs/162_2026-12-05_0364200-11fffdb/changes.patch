@@ -1,0 +1,801 @@
+diff --git a/src/deploy_workflow/credit_snapshot.py b/src/deploy_workflow/credit_snapshot.py
+index a8b2e7cee..08f91dda9 100644
+--- a/src/deploy_workflow/credit_snapshot.py
++++ b/src/deploy_workflow/credit_snapshot.py
+@@ -105,6 +105,17 @@ UNCLASSIFIED = "unclassified"
+ RV_MODULE = "RV worksheet"
+ NO_MARKET = "no market data sheet supplied"
+ NO_MARKET_ROWS = "no rows for this issuer in the market data sheet"
++REFRESH_FAILED = (
++    "The Sector RV Bloomberg refresh failed, so the stale workbook is withheld and none of its "
++    "rows are read."
++)
++RECEIPT_UNREADABLE = (
++    "The record of the Sector RV Bloomberg refresh could not be read, so whether a workbook was "
++    "withheld is not known."
++)
++SOURCES_UNTRUSTED = (
++    "No market data is read: the run's record of its supplied sources could not be verified."
++)
+ MARKET_COLUMNS = srv.MARKET_COLUMNS
+ IDENTIFIERS = ("FIGI", "Bloomberg ID")
+ 
+@@ -406,8 +417,10 @@ class MarketSheet:
+ 
+ @dataclass(frozen=True)
+ class MarketGap:
+-    """The run's sources are not read (the workflow pin did not verify): why, logged."""
++    """Market data that is not read, logged: `text` says why in reader words (no file name),
++    `reason` is the technical cause, for Sources."""
+ 
++    text: str
+     reason: str
+ 
+ 
+@@ -416,7 +429,8 @@ class SnapshotRun:
+     """A verified finished run, as `gather` needs it. `handoffs` are each module's verified bytes.
+     `context` is the run's pinned context, None when the run pins none, or a `ContextGap`.
+     `references` pairs each reference with its stored portfolio, None for "no reference stored",
+-    or a `StoreGap` for one that cannot be read."""
++    or a `StoreGap` for one that cannot be read. `market_withheld`: the run's Sector RV refresh
++    failed (or its receipt cannot be read) although other market sheets are read."""
+ 
+     issuer: str
+     as_of: str
+@@ -428,6 +442,7 @@ class SnapshotRun:
+     market: tuple[MarketSheet, ...] | MarketGap = ()
+     execution: Mapping[str, str] = field(default_factory=dict)  # module -> how it was answered
+     model_files: Mapping[str, bytes] = field(default_factory=dict)
++    market_withheld: MarketGap | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -1182,7 +1197,9 @@ def _market(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+     """Every sheet row of the run's RV worksheet that names the issuer (names compared ignoring
+     case and spaces), nine columns as entered. No prices, moves or ratings."""
+     sheets = run.run.market
+-    if isinstance(sheets, MarketGap) or not sheets:
++    if isinstance(sheets, MarketGap):
++        return [mk.gap("Gap", "Text", sheets.text, sheets.reason)]
++    if not sheets:
+         return [mk.gap("Gap", "Text", NO_MARKET)]
+     matched = run.matched()
+     if not matched:
+@@ -1196,6 +1213,12 @@ def _market(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+     ]
+ 
+ 
++def _market_withheld(run: _Run, mk: _Maker) -> list[SnapshotCell]:
++    """What was withheld beside the market sheets that are read; hidden when nothing was."""
++    gap = run.run.market_withheld
++    return [] if gap is None else [mk.gap("Gap", "Text", gap.text, gap.reason)]
++
++
+ # --- Prose, peers, strengths ----------------------------------------------------------------------
+ 
+ 
+@@ -2442,6 +2465,7 @@ _BLOCKS: tuple[tuple[str, str, Builder], ...] = (
+     ("Snapshot", "Investment thesis", _analyst((("Thesis", "Value"),))),
+     ("Inputs", "Credit Score", _credit_score),
+     ("Inputs", "Instruments", _instruments),
++    ("Inputs", "Market data withheld", _market_withheld),
+     ("Inputs", "Market identifiers", _market),
+     ("Inputs", "Quotes as entered", _quotes),
+     ("Inputs", "Reference medians", _median_inputs),
+@@ -2510,6 +2534,9 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
+         for module, pin in delivered["handoffs"].items()
+     }
+     sources = _trusted_sources(folder, completion, identity)
++    market = _market_sheets(folder, sources)
++    # With no sheet read, `market` itself is the failed refresh's gap.
++    withheld = _failed_rv_gap(folder) if isinstance(market, tuple) and market else None
+     return SnapshotRun(
+         issuer=identity["issuer_name"],
+         as_of=identity["as_of"],
+@@ -2518,7 +2545,8 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
+         handoffs=handoffs,
+         context=_context(folder, sources, identity),
+         references=_references(stores),
+-        market=_market_sheets(folder, sources),
++        market=market,
++        market_withheld=withheld,
+         execution=_execution(completion, folder),
+         model_files={
+             name: li.read_pinned(folder, f"{delivered['folder']}/{name}", delivered["files"][name])
+@@ -2628,12 +2656,24 @@ def _references(
+     for summary in rp.list_portfolios(standing, own):
+         store = standing if summary.scope == "standing" else own
+         reference = rp.STANDING.get(summary.key) if summary.scope == "standing" else None
+-        found.append(
+-            (reference or rp.custom(summary.name, key=summary.key), _stored(store, summary.key))
+-        )
++        stored = _stored(store, summary.key)
++        if reference is None:
++            declared = _declared_type(stored)
++            reference = rp.custom(summary.name, key=summary.key, asset_type=declared)
++        found.append((reference, stored))
+     return tuple(found)
+ 
+ 
++def _declared_type(stored: rp.Portfolio | StoreGap | None) -> rp.AssetType | None:
++    """The asset type a stored custom set was declared to hold. A custom file's positions are all
++    read as their reference's `asset_type`, so it is the one type they carry; None when none was
++    declared or no set can be read."""
++    if not isinstance(stored, rp.Portfolio):
++        return None
++    types = {position.asset_type for position in stored.positions}
++    return types.pop() if len(types) == 1 else None
++
++
+ def _stored(store: rp.Store | None, key: str) -> rp.Portfolio | StoreGap | None:
+     if store is None:
+         return None
+@@ -2656,16 +2696,36 @@ def _failed_rv_gap(folder: Path) -> MarketGap | None:
+     try:
+         receipts = srv.load_receipt(receipt_path)
+     except (OSError, ValueError, TypeError) as error:
+-        reason = f"Sector RV Bloomberg refresh receipt unreadable: {error}"
+-        _LOG.warning("credit snapshot: %s", reason)
+-        return MarketGap(reason)
++        _LOG.warning("credit snapshot: Sector RV Bloomberg refresh receipt unreadable: %s", error)
++        # The reason is drawn on Sources and an OSError's own text holds the server's path.
++        why = error.strerror if isinstance(error, OSError) and error.strerror else error
++        return MarketGap(
++            RECEIPT_UNREADABLE, f"Sector RV Bloomberg refresh receipt unreadable: {why}"
++        )
+     failed = [item for item in receipts if item.status == "failed"]
+     if not failed:
+         return None
+-    details = "; ".join(f"{item.source_name}: {item.reason or 'refresh failed'}" for item in failed)
+-    reason = f"Sector RV Bloomberg refresh failed: {details}"
+-    _LOG.warning("credit snapshot: %s", reason)
+-    return MarketGap(reason)
++    for item in failed:
++        _LOG.warning(
++            "credit snapshot: Sector RV Bloomberg refresh failed: %s: %s",
++            item.source_name,
++            item.reason,
++        )
++    details = "; ".join(f"{item.source_name}: {_receipt_detail(item.reason)}" for item in failed)
++    return MarketGap(REFRESH_FAILED, f"Sector RV Bloomberg refresh failed: {details}")
++
++
++def _receipt_detail(reason: str) -> str:
++    """A failed receipt's reason as Sources may draw it. The reason can be the refresh command's
++    own message, and `sector_rv_refresh.sanitize_text` replaces a path only up to its first space,
++    so one with a replaced path or a separator of its own (a vendor `#N/A` token aside) is not
++    drawn; the log keeps it."""
++    if not reason:
++        return "refresh failed"
++    rest = reason.replace("#N/A", "")
++    if any(mark in rest for mark in ("[path]", "/", "\\")):
++        return "refresh failed (its message names a path and is not shown)"
++    return reason
+ 
+ 
+ def _market_sheets(
+@@ -2678,42 +2738,41 @@ def _market_sheets(
+     if isinstance(sources, str):
+         reason = f"{sources}, so the sources it pins are not trusted"
+         _LOG.warning("credit snapshot: no market data sheet is read: %s", reason)
+-        return MarketGap(reason)
+-    found = []
++        return MarketGap(SOURCES_UNTRUSTED, reason)
++    found: list[MarketSheet] = []
+     for name, pin in sources.items():
+-        sheet = None if name == "context" else _market_source(folder, name, pin)
+-        if sheet is not None:
+-            found.append(sheet)
++        if name != "context":
++            found += _market_source(folder, name, pin)
+     if not found and (gap := _failed_rv_gap(folder)) is not None:
+         return gap
+     return tuple(found)
+ 
+ 
+-def _market_source(folder: Path, name: str, pin: object) -> MarketSheet | None:
++def _market_source(folder: Path, name: str, pin: object) -> list[MarketSheet]:
++    """Every RV worksheet of one pinned source: a CSV's rows, or each RV tab of a workbook."""
+     digest = pin.get("sha256") if isinstance(pin, dict) else None
+     if not isinstance(digest, str) or not _SHA.match(digest):
+         _LOG.warning("credit snapshot: source %s is skipped: its pin is malformed", name)
+-        return None
++        return []
+     try:
+         raw = li.read_pinned(folder, f"inputs/{digest}", digest)
+     except li.Refused as error:
+         _LOG.warning("credit snapshot: source %s is skipped: %s", name, error)
+-        return None
++        return []
+     path = pin["path"] if isinstance(pin, dict) and isinstance(pin.get("path"), str) else name
+     file = str(path)
+     try:
+         with pe.reading():  # this workbook is parsed once, then released before the next source
+-            for tab, rows in _source_rows(raw):
+-                sheet = market_sheet(file, digest, rows, tab=tab)
+-                if sheet is not None:
+-                    return sheet
++            sheets = (market_sheet(file, digest, rows, tab=tab) for tab, rows in _source_rows(raw))
++            found = [sheet for sheet in sheets if sheet is not None]
+     except (csv.Error, ValueError) as error:
+         _LOG.warning(
+             "credit snapshot: source %s is skipped: it cannot be read as a sheet: %s", name, error
+         )
+-        return None
+-    _LOG.info("credit snapshot: source %s is not an RV worksheet", name)
+-    return None
++        return []
++    if not found:
++        _LOG.info("credit snapshot: source %s is not an RV worksheet", name)
++    return found
+ 
+ 
+ Cells = Sequence[tuple[int, Sequence[pe.Cell]]]
+diff --git a/src/deploy_workflow/credit_snapshot_workbook.py b/src/deploy_workflow/credit_snapshot_workbook.py
+index 809fbf648..effa97bd5 100644
+--- a/src/deploy_workflow/credit_snapshot_workbook.py
++++ b/src/deploy_workflow/credit_snapshot_workbook.py
+@@ -187,6 +187,7 @@ LAYOUTS = (
+         (
+             (("Credit Score", 3), (fx.CREDIT_SCORE, 3), (CONFIRMATION, 3), (REFERENCE_UNIT, 3)),
+             ((INSTRUMENTS, 12),),
++            (("Market data withheld", 12),),
+             (("Market identifiers", 12),),
+             (("Quotes as entered", 12),),
+             (("Reference medians", 12),),
+diff --git a/src/deploy_workflow/portfolio_workbook.py b/src/deploy_workflow/portfolio_workbook.py
+index 3e889b097..1160ce6f1 100644
+--- a/src/deploy_workflow/portfolio_workbook.py
++++ b/src/deploy_workflow/portfolio_workbook.py
+@@ -62,10 +62,12 @@ _LAYOUT = (
+ @dataclass(frozen=True)
+ class Workbook:
+     """A template workbook (`source` is its name) or the fund's export (`source` names its files,
+-    `report` is an `ExportReport`)."""
++    `report` is an `ExportReport`). `unread`: an `.xlsx` whose sheet names cannot be read, so
++    nothing says it is a portfolio workbook; its report is the reading failure."""
+ 
+     source: str
+     report: ValidationReport
++    unread: bool = False
+ 
+     @property
+     def export(self) -> bool:
+@@ -175,12 +177,14 @@ def check(
+         return PortfolioCheck(collected=False, declared=declared)
+     templates: dict[str, bytes] = {}
+     corrupt: dict[str, Exception] = {}
++    unread: set[str] = set()
+     for name, raw in sorted(files.items()):
+         if not name.lower().endswith(".xlsx"):
+             continue
+         sheets = _read_sheets(raw, sized=False)
+         if isinstance(sheets, Exception):
+             corrupt[name] = sheets
++            unread.add(name)
+         elif len(set(sheets) & set(SIGNATURE)) >= SIGNATURE_LEAST:
+             # The size limit applies to a portfolio workbook only: any other `.xlsx` is not ours
+             # to report on, however large.
+@@ -194,7 +198,7 @@ def check(
+     # same `xlsx_content` and would fail on it again.
+     reports = {name: _validate_workbook(name, raw, run_date) for name, raw in templates.items()}
+     reports |= {name: _unreadable(name, error) for name, error in corrupt.items()}
+-    found = [Workbook(name, reports[name]) for name in sorted(reports)]
++    found = [Workbook(name, reports[name], name in unread) for name in sorted(reports)]
+     handled = set(templates) | set(corrupt)
+     rest = {name: raw for name, raw in files.items() if name not in handled}
+     roles = recognise(rest)
+@@ -327,14 +331,27 @@ def _export_text(book: Workbook, as_of: date) -> str:
+     return "\n".join(lines) + "\n"
+ 
+ 
++def _unread_text(book: Workbook) -> str:
++    return (
++        f"Source `{book.source}` cannot be read as an .xlsx workbook, so the launcher does not "
++        "know whether it is a portfolio workbook and has checked nothing in it.\n"
++        f"{_result(book)}Take no fund mandate, exposure or compliance limit from it; record it "
++        "under `## Gaps`.\n"
++    )
++
++
+ def instructions(found: PortfolioCheck, module: str, as_of: date) -> str:
+     """What `module` is told about the portfolio workbook; "" when nothing applies."""
+     if not found.collected or module not in TOLD:
+         return ""
+     if not found.workbooks:
+         return _none_text(found, module)
++    books = tuple(book for book in found.workbooks if not book.unread)
++    unread = "".join(_unread_text(book) for book in found.workbooks if book.unread)
++    if not books:
++        return unread + "\n"
+     lead = ""
+-    if len(found.workbooks) > 1:
++    if len(books) > 1:
+         lead += (
+             "Portfolio sources: more than one portfolio workbook or export is among the "
+             "sources. Establish which one is the fund this run's decision is for.\n"
+@@ -347,10 +364,11 @@ def instructions(found: PortfolioCheck, module: str, as_of: date) -> str:
+         )
+     body = "".join(
+         (_export_text if book.export else _template_text)(book, as_of) + _result(book)
+-        for book in found.workbooks
++        for book in books
+     )
+-    duty = _DUTY[module] if found.failing else _PASSED.get(module, "")
+-    return lead + body + (duty + "\n" if duty else "") + "\n"
++    failing = any(not book.report.ok for book in books)
++    duty = _DUTY[module] if failing else _PASSED.get(module, "")
++    return lead + body + (duty + "\n" if duty else "") + unread + "\n"
+ 
+ 
+ def readiness_lines(found: PortfolioCheck) -> tuple[str, ...]:
+diff --git a/src/deploy_workflow/sector_rv_refresh.py b/src/deploy_workflow/sector_rv_refresh.py
+index 8456bfa1b..942991d4d 100644
+--- a/src/deploy_workflow/sector_rv_refresh.py
++++ b/src/deploy_workflow/sector_rv_refresh.py
+@@ -587,16 +587,33 @@ def _bloomberg_formula_cells(extraction: Extraction) -> tuple[str, ...]:
+     return tuple(cells)
+ 
+ 
++def _known_not_rv(raw: bytes) -> bool:
++    """Whether a file `_validate_xlsx_bounds` refuses is known not to be an RV workbook: it has no
++    ZIP signature, so it is no OOXML workbook, or the reader opens it and no sheet has the RV
++    headers. A file the reader refuses stays unknown."""
++    if not raw.startswith(b"PK\x03\x04"):
++        return True
++    with pe.reading(cached_formulas=True):
++        return bool(pe.workbook_sheets(raw)) and not _rv_header_rows(raw)
++
++
+ def inspect_sources(
+     files: Mapping[str, bytes], *, case_kind: str, refresh_configured: bool
+ ) -> SectorRvInspection:
+-    """Pure offline inspection of `.xlsx` sources (bounded; zero disk writes or subprocesses)."""
++    """Pure offline inspection of `.xlsx` sources (zero disk writes or subprocesses). The bounds
++    refuse an RV workbook, or a file that cannot be told from one; any other is not ours."""
+     books: list[InspectedWorkbook] = []
+     for name in sorted(files):
+         if not name.lower().endswith(".xlsx"):
+             continue
+         raw = files[name]
+-        _validate_xlsx_bounds(raw)
++        try:
++            _validate_xlsx_bounds(raw)
++        except ValueError as error:
++            if not _known_not_rv(raw):
++                raise
++            _LOG.info("Sector RV inspection leaves out %s, not an RV workbook: %s", name, error)
++            continue
+         extraction = xlsx_content(raw)
+         rv_headers = _rv_header_rows(raw)
+         if not rv_headers:
+diff --git a/tests/quality_loop/test_f_dlv1_007.py b/tests/quality_loop/test_f_dlv1_007.py
+new file mode 100644
+index 000000000..eefa3298d
+--- /dev/null
++++ b/tests/quality_loop/test_f_dlv1_007.py
+@@ -0,0 +1,92 @@
++"""Quality loop F-DLV1-007: the Credit Snapshot's market block and its Sources reasons.
++
++Inputs are shaped as the producers write them: the RV sheet's header row is the synthetic fixture
++`tests/fixtures/credit_snapshot/SYNTHETIC-rv-worksheet.csv` (the Sector RV columns), and the
++refresh receipt is written by `sector_rv_refresh.receipt_json_bytes`, as the launcher writes it.
++Synthetic issuer Northbridge Holdings plc; its Term Loan B matures 31-Mar-31 in the CP-1 fixture.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import io
++from dataclasses import replace
++from pathlib import Path
++
++import credit_snapshot_case as cs
++from openpyxl import Workbook, load_workbook
++from test_credit_snapshot import LOAN_B, RV_HEADER, ids, rv_file, rv_row, where
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow import credit_snapshot_workbook as writer
++from deploy_workflow import sector_rv_refresh as srv
++
++
++def _two_tab_book(path: Path) -> tuple[str, Path]:
++    book = Workbook()
++    first = book.active
++    assert first is not None
++    first.title = "Chemicals"
++    second = book.create_sheet("Industrials")
++    other = rv_row("SYN9", "ABCDEFGHIJK9", company="Cobalt Freight plc")
++    mine = rv_row("SYN1", "ABCDEFGHIJK1")
++    for sheet, row in ((first, other), (second, mine)):
++        sheet.append(RV_HEADER)
++        sheet.append([row.get(header, "") for header in RV_HEADER])
++    book.save(path)
++    return path.name, path
++
++
++def test_second_rv_tab_rows_are_listed(tmp_path: Path) -> None:
++    source = _two_tab_book(tmp_path / "rv.xlsx")
++    built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=(source,)))
++    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    market = {(c.section, c.row, c.column): c.text for c in where(snapshot, "Market identifiers")}
++    section = "rv.xlsx [worksheet Industrials]"
++    assert market.get((section, "Row 2", "Bloomberg ID")) == "SYN1", market
++    assert market.get((section, "Row 2", "FIGI")) == "ABCDEFGHIJK1"
++    found = ids(snapshot, LOAN_B)
++    assert [(found[k].text, found[k].section) for k in ("FIGI", "Bloomberg ID")] == [
++        ("ABCDEFGHIJK1", section),
++        ("SYN1", section),
++    ]
++
++
++def _failed_receipt(folder: Path, name: str, reason: str) -> None:
++    """The receipt the launcher writes beside a run whose formula workbook failed to refresh (the
++    workbook itself is withheld from the pinned sources)."""
++    receipt = srv.RefreshReceipt(
++        status="failed",
++        source_name=name,
++        original_sha256=hashlib.sha256(name.encode()).hexdigest(),
++        reason=reason,
++    )
++    check = srv.SectorRvCheck(case_kind="private", refresh_configured=True, workbooks=(receipt,))
++    (folder / srv.RECEIPT_FILENAME).write_bytes(srv.receipt_json_bytes(check))
++
++
++def _texts(snapshot: snap.Snapshot) -> list[str]:
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    return [str(v) for sheet in book.worksheets for row in sheet.values for v in row if v]
++
++
++def test_market_gap_states_failed_refresh(tmp_path: Path) -> None:
++    # No RV sheet among the sources: the failed workbook is withheld from them.
++    built = cs.build_case(tmp_path, replace(cs.CASES["full"], sources=()))
++    _failed_receipt(built.folder, "sector_rv.xlsx", "down")
++    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    (gap,) = where(snapshot, "Market identifiers")
++    texts = _texts(snapshot)
++    assert any("refresh failed" in text for text in texts), (gap.text, gap.written)
++    assert "no market data sheet supplied" not in gap.text
++
++
++def test_failed_book_disclosed_beside_other_sheet(tmp_path: Path) -> None:
++    source = rv_file(tmp_path, [rv_row("SYN1", "ABCDEFGHIJK1")])
++    built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=(source,)))
++    _failed_receipt(built.folder, "formula_rv.xlsx", "down")
++    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    assert ids(snapshot, LOAN_B)["Bloomberg ID"].text == "SYN1"  # the CSV rows are listed
++    said = [t for t in _texts(snapshot) if "formula_rv.xlsx" in t]
++    assert said, "no cell of the workbook names the withheld workbook formula_rv.xlsx"
++    assert any("fail" in t.lower() or "withheld" in t.lower() for t in said), said
+diff --git a/tests/quality_loop/test_f_dlv1_008_asset_type.py b/tests/quality_loop/test_f_dlv1_008_asset_type.py
+new file mode 100644
+index 000000000..cf93e3dba
+--- /dev/null
++++ b/tests/quality_loop/test_f_dlv1_008_asset_type.py
+@@ -0,0 +1,54 @@
++"""Quality loop F-DLV1-008: a run's custom portfolio keeps the asset type declared for it.
++
++The set is made as the run start page makes it (`run_start/reference_portfolio.py`: `custom` with
++the declared type, `read_portfolio_files`, saved to the run's own store). Methodology section 7: a
++custom portfolio takes the asset type declared for it, or both when none is declared. The holdings
++are synthetic.
++"""
++
++from __future__ import annotations
++
++import io
++from datetime import UTC, datetime
++from pathlib import Path
++
++import credit_snapshot_case as cs
++from openpyxl import load_workbook
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow import credit_snapshot_workbook as writer
++from deploy_workflow import reference_portfolios as rp
++
++HOLDINGS = (
++    b"Borrower,Instrument,Rating,Par,Market Value,Margin\n"
++    b"Basil Fictional Ltd,Term Loan B,B2,1000000,990000,375\n"
++)
++
++
++def test_custom_portfolio_declared_asset_type(tmp_path: Path) -> None:
++    built = cs.build_case(tmp_path, cs.CASES["full"])
++    reference = rp.custom("Desk loans", key="custom", asset_type="loan")
++    stored = rp.read_portfolio_files(
++        {"holdings.csv": HOLDINGS},
++        reference=reference,
++        stored_at=datetime(2026, 3, 22, 9, 0, tzinfo=UTC),
++    )
++    assert [p.asset_type for p in stored.positions] == ["loan"]
++    built.stores.run.save(stored)
++    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    (view,) = [v for v in snapshot.references if v.key == "custom"]
++    assert view.eligible == ("loan",)
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    header = [c.value for c in book["Sources"][1]]
++    rows = [
++        dict(zip(header, (c.value for c in row), strict=True))
++        for row in book["Sources"].iter_rows(min_row=2)
++    ]
++    # The Matrix cells each eligibility formula counts an instrument's type in.
++    types = [
++        book[r["Sheet"]][r["Cell"]].value
++        for r in rows
++        if (r["Block"], r["Row"]) == ("Eligible types", "Desk loans")
++        and r["Column"].startswith("Type ")
++    ]
++    assert types == ["loan"]
+diff --git a/tests/quality_loop/test_f_dlv1_017.py b/tests/quality_loop/test_f_dlv1_017.py
+new file mode 100644
+index 000000000..b018fc1b9
+--- /dev/null
++++ b/tests/quality_loop/test_f_dlv1_017.py
+@@ -0,0 +1,22 @@
++"""Quality loop F-DLV1-017: an `.xlsx` that cannot be opened is not called a template workbook."""
++
++from __future__ import annotations
++
++import re
++from datetime import date
++
++import pytest
++
++from deploy_workflow import portfolio_workbook as pw
++
++
++@pytest.mark.parametrize("module", ["CP-0", "CP-3", "CP-6"])
++def test_unreadable_xlsx_not_called_template(module: str) -> None:
++    run_date = date(2025, 3, 31)
++    found = pw.check(
++        {"prices.xlsx": b"not a zip"}, pathway="credit_snapshot", declared=False, run_date=run_date
++    )
++    text = pw.instructions(found, module, run_date)
++    assert "prices.xlsx" in text and re.search(r"cannot (be )?read", text), text
++    assert "is a workbook in the layout of the portfolio template" not in text
++    assert "checked it against the template" not in text
+diff --git a/tests/quality_loop/test_f_dlv1_022.py b/tests/quality_loop/test_f_dlv1_022.py
+new file mode 100644
+index 000000000..2d6da62df
+--- /dev/null
++++ b/tests/quality_loop/test_f_dlv1_022.py
+@@ -0,0 +1,27 @@
++"""Quality loop F-DLV1-022: a bound on the Sector RV inspection does not refuse a workbook that is
++not an RV workbook. Synthetic workbook; the member bound is patched low rather than approached.
++"""
++
++from __future__ import annotations
++
++import io
++
++import pytest
++from openpyxl import Workbook
++
++from deploy_workflow import sector_rv_refresh as srv
++
++
++def test_oversize_non_rv_xlsx_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
++    book = Workbook()
++    sheet = book.active
++    assert sheet is not None
++    sheet.append(["Date", "Note"])
++    sheet.append(["2025-03-31", "an ordinary issuer schedule"])
++    out = io.BytesIO()
++    book.save(out)
++    monkeypatch.setattr(srv, "MAX_ZIP_MEMBERS", 3)
++    found = srv.inspect_sources(
++        {"other.xlsx": out.getvalue()}, case_kind="private", refresh_configured=False
++    )
++    assert found.workbooks == ()
+diff --git a/tests/quality_loop/test_snapshot_fix_edges.py b/tests/quality_loop/test_snapshot_fix_edges.py
+new file mode 100644
+index 000000000..4028a071a
+--- /dev/null
++++ b/tests/quality_loop/test_snapshot_fix_edges.py
+@@ -0,0 +1,188 @@
++"""Edges of the Credit Snapshot quality-loop fixes (D-DLV1-003, 004, 007, 011, 012): what must
++stay as it was beside each repaired case. Synthetic inputs; size bounds are patched low."""
++
++from __future__ import annotations
++
++import hashlib
++import io
++import sys
++from dataclasses import replace
++from datetime import UTC, date, datetime
++from pathlib import Path
++
++import credit_snapshot_case as cs
++import pytest
++from openpyxl import Workbook, load_workbook
++from test_credit_snapshot import RV_HEADER, rv_file, rv_row, where
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow import credit_snapshot_workbook as writer
++from deploy_workflow import portfolio_workbook as pw
++from deploy_workflow import reference_portfolios as rp
++from deploy_workflow import sector_rv_refresh as srv
++from tools import synthetic_portfolio_workbooks as synth
++
++
++def _receipt(folder: Path, name: str) -> None:
++    receipt = srv.RefreshReceipt(
++        status="failed",
++        source_name=name,
++        original_sha256=hashlib.sha256(name.encode()).hexdigest(),
++        reason="down",
++    )
++    check = srv.SectorRvCheck(case_kind="private", refresh_configured=True, workbooks=(receipt,))
++    (folder / srv.RECEIPT_FILENAME).write_bytes(srv.receipt_json_bytes(check))
++
++
++@pytest.mark.parametrize("beside", [True, False])
++def test_failed_refresh_names_the_file_on_sources_only(tmp_path: Path, beside: bool) -> None:
++    sources = (rv_file(tmp_path, [rv_row("SYN1", "ABCDEFGHIJK1")]),) if beside else ()
++    built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=sources))
++    _receipt(built.folder, "formula_rv.xlsx")
++    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    said = {
++        sheet.title
++        for sheet in book.worksheets
++        for row in sheet.values
++        for value in row
++        if value and "formula_rv.xlsx" in str(value)
++    }
++    assert said == {"Sources"}
++    inputs = [str(v) for row in book["Inputs"].values for v in row if v]
++    assert sum("Bloomberg refresh failed" in text for text in inputs) == 1
++
++
++def test_an_unreadable_receipt_is_stated_without_the_run_folder(tmp_path: Path) -> None:
++    """An OSError's own text holds the server's path: it must not reach the workbook."""
++    built = cs.build_case(tmp_path, replace(cs.CASES["full"], sources=()))
++    (built.folder / srv.RECEIPT_FILENAME).mkdir()  # reading a directory raises an OSError
++    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    texts = [str(v) for sheet in book.worksheets for row in sheet.values for v in row if v]
++    assert any("receipt unreadable" in text for text in texts)
++    assert not [text for text in texts if str(tmp_path) in text]
++
++
++def _workbook_after_adapter_failure(tmp_path: Path, stderr: str) -> list[str]:
++    """Every text of the workbook of a run whose Sector RV refresh command, run as the launcher
++    runs it, exited 1 saying `stderr`."""
++    script = tmp_path / "adapter.py"
++    script.write_text(f"import sys\nsys.stderr.write({stderr!r})\nsys.exit(1)\n", "utf-8")
++    receipt, _ = srv.refresh_workbook(
++        "formula_rv.xlsx",
++        b"synthetic",
++        run_id="r",
++        as_of="2026-03-31",
++        refresher=srv.WorkPcCommandRefresher((sys.executable, str(script))),
++    )
++    built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=()))
++    check = srv.SectorRvCheck(case_kind="private", refresh_configured=True, workbooks=(receipt,))
++    (built.folder / srv.RECEIPT_FILENAME).write_bytes(srv.receipt_json_bytes(check))
++    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    return [str(v) for sheet in book.worksheets for row in sheet.values for v in row if v]
++
++
++@pytest.mark.parametrize(
++    ("stderr", "private"),
++    [
++        ("cannot load /Users/Jane Doe/Bloomberg Add-in/blp.xll", ("Doe", "Add-in", "blp")),
++        ("cannot load C:\\Users\\Jane Doe\\AppData\\blp.xll", ("Doe", "AppData", "blp")),
++        ("cannot open /Users/jdoe/Quarterly Zzqxbook.xlsx", ("jdoe", "Zzqxbook")),
++        ("cannot open file:///Users/jdoe/blp.xll", ("jdoe", "blp")),
++    ],
++)
++def test_an_adapter_message_with_a_path_keeps_every_part_of_it_off_the_workbook(
++    tmp_path: Path, stderr: str, private: tuple[str, ...]
++) -> None:
++    texts = _workbook_after_adapter_failure(tmp_path, stderr)
++    assert any("formula_rv.xlsx: refresh failed" in text for text in texts)
++    assert not [text for text in texts for part in private if part in text]
++
++
++@pytest.mark.parametrize("stderr", ["bbg offline", "cell RV!C2 holds fatal token #N/A Review"])
++def test_an_adapter_message_without_a_path_is_still_given_on_sources(
++    tmp_path: Path, stderr: str
++) -> None:
++    texts = _workbook_after_adapter_failure(tmp_path, stderr)
++    assert any(f"formula_rv.xlsx: {stderr}" in text for text in texts)
++
++
++def test_no_failed_refresh_draws_no_withheld_block(tmp_path: Path) -> None:
++    source = rv_file(tmp_path, [rv_row("SYN1", "ABCDEFGHIJK1")])
++    built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=(source,)))
++    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    assert where(snapshot, "Market data withheld") == []
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    assert "Market data withheld" not in [v for row in book["Inputs"].values for v in row]
++
++
++def _xlsx(head: list[str]) -> bytes:
++    book = Workbook()
++    sheet = book.active
++    assert sheet is not None
++    sheet.append(head)
++    out = io.BytesIO()
++    book.save(out)
++    return out.getvalue()
++
++
++def _inspect(raw: bytes) -> srv.SectorRvInspection:
++    return srv.inspect_sources({"a.xlsx": raw}, case_kind="private", refresh_configured=False)
++
++
++def test_an_rv_workbook_over_a_bound_is_still_refused(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.setattr(srv, "MAX_ZIP_MEMBERS", 3)
++    with pytest.raises(ValueError, match="ZIP members"):
++        _inspect(_xlsx(list(RV_HEADER)))
++
++
++def test_a_text_file_named_xlsx_is_not_refused_but_a_damaged_archive_is() -> None:
++    assert _inspect(b"Date,Note\n2025-03-31,a schedule\n").workbooks == ()
++    with pytest.raises(ValueError, match="invalid OOXML ZIP archive"):
++        _inspect(b"PK\x03\x04 damaged")
++
++
++def test_a_checked_template_beside_an_unreadable_xlsx_is_described_apart() -> None:
++    found = pw.check(
++        {"fund.xlsx": synth.workbook_bytes(synth.clean()), "prices.xlsx": b"not a zip"},
++        pathway="credit_snapshot",
++        declared=True,
++        run_date=date(2025, 3, 31),
++    )
++    text = pw.instructions(found, "CP-6", date(2025, 3, 31))
++    assert "source `fund.xlsx` is a workbook in the layout of the portfolio template" in text
++    assert "source `prices.xlsx` is a workbook" not in text
++    assert "Source `prices.xlsx` cannot be read" in text
++    assert "more than one portfolio workbook" not in text
++
++
++@pytest.mark.parametrize(("declared", "eligible"), [(None, ("loan", "bond")), ("bond", ("bond",))])
++def test_custom_set_eligibility_follows_what_was_declared(
++    tmp_path: Path, declared: rp.AssetType | None, eligible: tuple[str, ...]
++) -> None:
++    built = cs.build_case(tmp_path, cs.CASES["full"])
++    stored = rp.read_portfolio_files(
++        {"holdings.csv": b"Borrower,Par,Market Value\nBasil Fictional Ltd,1000000,990000\n"},
++        reference=rp.custom("Desk", asset_type=declared),
++        stored_at=datetime(2026, 3, 22, 9, 0, tzinfo=UTC),
++    )
++    built.stores.run.save(stored)
++    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    (view,) = [v for v in snapshot.references if v.key == "custom"]
++    assert view.eligible == eligible
++    # The Matrix `Type n` cells the eligibility formula counts an instrument's type in.
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
++    header = [c.value for c in book["Sources"][1]]
++    rows = [
++        dict(zip(header, (c.value for c in row), strict=True))
++        for row in book["Sources"].iter_rows(min_row=2)
++    ]
++    mine = [r for r in rows if (r["Block"], r["Row"]) == ("Eligible types", "Desk")]
++    types = [book[r["Sheet"]][r["Cell"]].value for r in mine if r["Column"].startswith("Type ")]
++    assert types == list(eligible)
++    # The only other cell of that block row is the row's own name.
++    assert [book[r["Sheet"]][r["Cell"]].value for r in mine if r["Column"][:5] != "Type "] == [
++        "Desk"
++    ]
+diff --git a/tests/test_credit_snapshot.py b/tests/test_credit_snapshot.py
+index a5fd59d70..48d7bf24a 100644
+--- a/tests/test_credit_snapshot.py
++++ b/tests/test_credit_snapshot.py
+@@ -1621,7 +1621,11 @@ def test_a_workflow_that_is_not_the_one_the_completion_names_gives_a_logged_gap_
+     assert isinstance(run.market, snap.MarketGap) and "completion record names" in run.market.reason
+     assert [r for r in caplog.records if "no market data sheet" in r.getMessage()]
+     snapshot = snap.gather(run)
+-    assert where(snapshot, "Market identifiers")[0].text == snap.NO_MARKET
++    (gap,) = where(snapshot, "Market identifiers")  # the gap says why, not "none supplied"
++    assert gap.text == (
++        "No market data is read: the run's record of its supplied sources could not be verified."
++    )
++    assert "completion record names" in (gap.written or "")
+     assert {c.kind for c in ids(snapshot, LOAN_B).values()} == {"analyst"}
+ 
+ 

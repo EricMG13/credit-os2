@@ -1,0 +1,978 @@
+diff --git a/tests/test_dev_claude_activity.py b/tests/test_dev_claude_activity.py
+index 0bd4607a4..480b383aa 100644
+--- a/tests/test_dev_claude_activity.py
++++ b/tests/test_dev_claude_activity.py
+@@ -111,3 +111,56 @@ def test_binder_and_hooks_resolve_the_same_project_ledger(
+     monkeypatch.setenv("CREDIT_OS2_DEV_DB", str(tmp_path / "unrelated.sqlite"))
+     with pytest.raises(ValueError, match="absolute path in the project's"):
+         dev_claude_activity.hook_database(None)
++
++
++def test_bind_supports_multi_client_policies_and_guards_non_array_clients(tmp_path: Path) -> None:
++    with connect(tmp_path / "dev.sqlite") as db:
++        invalid_raw_policies = (
++            (
++                "multi-without-claude",
++                json.dumps({"client": "gemini", "clients": ["gemini", "codex"]}),
++            ),
++            ("missing-primary", json.dumps({"client": "gemini", "clients": ["claude"]})),
++            (
++                "non-str-client",
++                json.dumps({"client": "gemini", "clients": ["gemini", 123, "claude"]}),
++            ),
++            ("scalar-clients", json.dumps({"client": "gemini", "clients": "claude"})),
++            ("null-clients", json.dumps({"client": "gemini", "clients": None})),
++            ("int-clients", json.dumps({"client": "gemini", "clients": 123})),
++            ("dup-client-key", '{"client": "codex", "client": "claude"}'),
++            (
++                "dup-clients-key",
++                (
++                    '{"client": "gemini", "clients": ["gemini", "codex"], '
++                    '"clients": ["gemini", "claude"]}'
++                ),
++            ),
++            ("malformed-json", "{malformed"),
++            ("non-object-json", '["claude"]'),
++        )
++        for run_id, policy_raw in (
++            (
++                "multi-with-claude",
++                json.dumps({"client": "gemini", "clients": ["gemini", "claude"]}),
++            ),
++            *invalid_raw_policies,
++        ):
++            start_run(db, argparse.Namespace(run=run_id, spec="s", plan="p", cap=0, workers=20))
++            db.execute("INSERT INTO dispatch_policies VALUES(?,?)", (run_id, policy_raw))
++            launch_run(
++                db,
++                argparse.Namespace(
++                    run=run_id, id="A", expected_revision=1, reserve=0, spec="s", plan="p"
++                ),
++            )
++
++        bind(db, argparse.Namespace(run="multi-with-claude", attempt="A", session="s1", role="r1"))
++        row = db.execute(
++            "SELECT kind FROM events WHERE run='multi-with-claude' AND id='claude-bind:A'"
++        ).fetchone()
++        assert row is not None and row["kind"] == "claude-bind"
++
++        for rejected, _ in invalid_raw_policies:
++            with pytest.raises(ValueError, match="reserved Claude attempt"), db:
++                bind(db, argparse.Namespace(run=rejected, attempt="A", session="s2", role="r2"))
+diff --git a/tests/test_dev_dispatch.py b/tests/test_dev_dispatch.py
+index 7c1915112..89662cd2a 100644
+--- a/tests/test_dev_dispatch.py
++++ b/tests/test_dev_dispatch.py
+@@ -386,7 +386,9 @@ def test_existing_high_effort_route_cannot_reserve_worker(tmp_path: Path) -> Non
+     doc = tmp_path / "approved.md"
+     doc.write_text("approved fixture")
+     sha = digest(doc)
+-    context_args = argparse.Namespace(run="run", attempt="attempt", revision=1, reserve=0)
++    context_args = argparse.Namespace(
++        run="run", attempt="attempt", revision=1, reserve=0, client="codex"
++    )
+     cohort = Cohort(
+         client="codex",
+         environment="local",
+@@ -398,9 +400,9 @@ def test_existing_high_effort_route_cannot_reserve_worker(tmp_path: Path) -> Non
+     )
+     cohort_path = tmp_path / "cohort.json"
+     cohort_path.write_text(cohort.model_dump_json())
+-    high = {"model": "gpt-6.2-astra", "effort": "high"}
++    disallowed = {"model": "gpt-6.2-astra", "effort": "xhigh"}
+     route_path = tmp_path / "route.json"
+-    route_path.write_text(json.dumps(high))
++    route_path.write_text(json.dumps(disallowed))
+     owner_route(db_path, cohort_path, route_path, "D-OLD", "previous approval")
+     context = DispatchContext(
+         context_args,
+@@ -416,13 +418,120 @@ def test_existing_high_effort_route_cannot_reserve_worker(tmp_path: Path) -> Non
+     with connect(db_path) as db:
+         start_run(db, argparse.Namespace(run="run", spec=sha, plan=sha, cap=0, workers=1))
+         with pytest.raises(ValueError, match="outside the approved policy"), db:
+-            admit_dispatch(db, context, [high])
++            admit_dispatch(db, context, {"client": "codex", "routes": [disallowed]})
+         assert db.execute("SELECT count(*) FROM attempts").fetchone()[0] == 0
+         assert (
+             db.execute("SELECT count(*) FROM events WHERE kind='route-resolved'").fetchone()[0] == 0
+         )
+ 
+ 
++def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
++    tmp_path: Path,
++) -> None:
++    import argparse
++
++    from tools.dev_dispatch import DispatchContext, admit_dispatch, authorize_dispatch, digest
++    from tools.dev_ledger import connect, start_run
++    from tools.dev_route import Cohort, owner_route, resolve_route
++
++    db_path = tmp_path / "dev.sqlite"
++    doc = tmp_path / "approved.md"
++    doc.write_text("approved fixture")
++    sha = digest(doc)
++    base = "0123456789abcdef0123456789abcdef01234567"
++    policy = {
++        "client": "gemini",
++        "clients": ["gemini", "codex"],
++        "max_attempt_seconds": 120,
++        "unmetered": True,
++        "routes": [
++            {"client": "gemini", "model": "gemini-4-neon", "effort": "high"},
++            {"client": "codex", "model": "gpt-6.2-astra", "effort": "high"},
++        ],
++    }
++
++    def make_context(attempt: str, task_family: str, client: str = "codex") -> DispatchContext:
++        cohort = Cohort(
++            client=client,
++            environment="local",
++            role="builder",
++            task_family=task_family,
++            risk="low",
++            policy_epoch="1",
++            scoring_protocol="test",
++        )
++        cohort_path = tmp_path / f"cohort-{attempt}.json"
++        cohort_path.write_text(cohort.model_dump_json())
++        route = (
++            {"model": "gpt-6.2-astra", "effort": "high"}
++            if task_family == "codex-task"
++            else {"model": "gemini-4-neon", "effort": "high"}
++        )
++        route_path = tmp_path / f"route-{attempt}.json"
++        route_path.write_text(json.dumps(route))
++        owner_route(db_path, cohort_path, route_path, f"D-{attempt}", "route")
++        args = argparse.Namespace(
++            run="run",
++            attempt=attempt,
++            revision=1,
++            reserve=0,
++            client=client,
++            timeout=60,
++            db=db_path,
++            base=base,
++            task=attempt,
++        )
++        return DispatchContext(
++            args,
++            cohort,
++            resolve_route(db_path, cohort),
++            "",
++            tmp_path / "worker",
++            tmp_path,
++            {doc: sha},
++            doc,
++            doc,
++        )
++
++    codex_ctx = make_context("a-codex", "codex-task", client="codex")
++    cross_ctx = make_context("a-cross", "gemini-task", client="codex")
++    claude_ctx = make_context("a-claude", "codex-task", client="claude")
++
++    with connect(db_path) as db:
++        start_run(
++            db,
++            argparse.Namespace(
++                run="run",
++                spec=sha,
++                plan=sha,
++                cap=0,
++                workers=2,
++                base_sha=base,
++                policy=json.dumps(policy),
++            ),
++        )
++        with pytest.raises(ValueError, match="outside the approved policy"):
++            authorize_dispatch(db, claude_ctx)
++        authorized_policy, remaining = authorize_dispatch(db, codex_ctx)
++        assert remaining == 60
++        selected = admit_dispatch(db, codex_ctx, authorized_policy)
++        assert selected["route"] == {"model": "gpt-6.2-astra", "effort": "high"}
++        with pytest.raises(ValueError, match="outside the approved policy"), db:
++            admit_dispatch(db, cross_ctx, authorized_policy)
++        assert db.execute("SELECT count(*) FROM attempts").fetchone()[0] == 1
++
++        for bad_raw in (
++            (
++                '{"client": "gemini", "client": "codex", "max_attempt_seconds": 120, '
++                '"unmetered": true, "routes": [{"model": "gpt-6.2-astra", "effort": "high"}]}'
++            ),
++            "{malformed",
++        ):
++            db.execute("UPDATE dispatch_policies SET policy=? WHERE run='run'", (bad_raw,))
++            with pytest.raises(ValueError, match="outside the approved policy"):
++                authorize_dispatch(db, codex_ctx)
++
++
+ def test_rpc_deadline_is_not_reset_by_partial_messages(monkeypatch: pytest.MonkeyPatch) -> None:
+     from tools import dev_dispatch
+ 
+diff --git a/tests/test_dev_ledger.py b/tests/test_dev_ledger.py
+index cb66eccd7..dafa3ddfd 100644
+--- a/tests/test_dev_ledger.py
++++ b/tests/test_dev_ledger.py
+@@ -388,7 +388,8 @@ def test_native_policy_enforces_subscription_and_medium_effort(tmp_path: Path) -
+ 
+     message = "medium for Astra and high for Fable"
+     assert approve("gpt-6.2-astra", "medium") is not None
+-    for effort in ("high", "xhigh", "max", "ultra"):
++    assert approve("gpt-6.2-astra", "high") is not None
++    for effort in ("low", "xhigh", "max", "ultra"):
+         with pytest.raises(ValueError, match=message):
+             approve("gpt-6.2-astra", effort)
+     for model in ("claude-fable-5-2", "Fable"):
+@@ -459,3 +460,229 @@ def test_competing_redirects_revalidate_only_the_winning_scope(tmp_path: Path) -
+     for ident, result in zip(("a", "b"), outcomes, strict=True):
+         assert call(db, "settle", "run-a", ident, "1").returncode == 0
+         assert call(db, "accept", "run-a", ident, "2").returncode == result
++
++
++def test_service_tier_safety_guardrails(tmp_path: Path) -> None:
++    import argparse
++    import hashlib
++
++    import pytest
++
++    from tools.dev_ledger import approved_policy, valid_route
++
++    assert valid_route({"model": "gpt-6.2-astra", "effort": "medium"})
++    assert valid_route({"model": "gpt-6.2-astra", "effort": "high"})
++    assert valid_route({"model": "gpt-6.2-astra", "effort": "medium", "service_tier": "default"})
++    assert valid_route({"model": "gpt-6.2-astra", "effort": "high", "service_tier": "default"})
++    assert not valid_route({"model": "gpt-6.2-astra", "effort": "medium", "service_tier": "fast"})
++    assert not valid_route(
++        {"model": "gpt-6.2-astra", "effort": "high", "service_tier": "ultrafast"}
++    )
++
++    assert valid_route({"model": "gpt-6.2-sol", "effort": "xhigh"})
++    assert valid_route({"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "default"})
++    assert not valid_route({"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "fast"})
++    assert not valid_route({"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "ultrafast"})
++
++    for route in (
++        {"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "ultrafast"},
++        {"model": "gpt-6.2-sol", "effort": "high", "service_tier": "ultrafast"},
++        {"model": "gpt-6-luna", "effort": "low", "service_tier": "ultrafast"},
++        {"model": "gpt-6-luna", "effort": "medium", "service_tier": "fast"},
++    ):
++        assert valid_route(route)
++
++    assert not valid_route({"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "turbo"})
++    assert not valid_route({"model": "gpt-6.2-sol", "effort": "medium", "extra": "x"})
++    assert not valid_route({"model": "gpt-6.2-sol", "effort": "medium", "client": "openchamber"})
++    assert not valid_route({"model": " gpt-6.2-astra ", "effort": "medium"})
++    assert not valid_route({"model": "gpt-6.2-astra", "effort": " medium "})
++    assert not valid_route({"model": "gpt-6.2-sol", "effort": " xhigh "})
++    assert not valid_route({"model": "gpt-6.2-sol", "effort": "XHIGH", "service_tier": "fast"})
++    assert not valid_route({"model": "gpt-6.2-sol", "effort": "XHIGH", "service_tier": "ultrafast"})
++    assert not valid_route({"model": "GPT-6.2-ASTRA", "effort": "medium", "service_tier": "fast"})
++    assert not valid_route({"model": "Astra", "effort": "high", "service_tier": "ultrafast"})
++
++    path = tmp_path / "policy.json"
++
++    def approve_routes(routes: list[dict[str, object]]) -> str | None:
++        payload = {
++            "client": "codex",
++            "max_attempt_seconds": 60,
++            "unmetered": True,
++            "routes": routes,
++        }
++        path.write_text(json.dumps(payload))
++        return approved_policy(
++            argparse.Namespace(
++                dispatch_policy=path, shown_policy=hashlib.sha256(path.read_bytes()).hexdigest()
++            )
++        )
++
++    assert (
++        approve_routes(
++            [
++                {"model": "gpt-6.2-astra", "effort": "high", "service_tier": "default"},
++                {"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "default"},
++                {"model": "gpt-6.2-sol", "effort": "high", "service_tier": "ultrafast"},
++            ]
++        )
++        is not None
++    )
++    for bad in (
++        [{"model": "gpt-6.2-astra", "effort": "medium", "service_tier": "fast"}],
++        [{"model": "gpt-6.2-astra", "effort": "high", "service_tier": "ultrafast"}],
++        [{"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "fast"}],
++        [{"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "ultrafast"}],
++        [{"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "turbo"}],
++        [{"model": "gpt-6.2-sol", "effort": "medium", "unknown": "x"}],
++    ):
++        with pytest.raises(ValueError):
++            approve_routes(bad)
++
++
++def test_multi_client_policy_validation_and_helpers(tmp_path: Path) -> None:
++    import argparse
++    import hashlib
++
++    import pytest
++
++    from tools.dev_ledger import (
++        approved_policy,
++        policy_allows_client,
++        policy_allows_route,
++        policy_clients,
++    )
++
++    path = tmp_path / "policy.json"
++
++    def approve_raw(payload: dict[str, object]) -> str | None:
++        path.write_text(json.dumps(payload))
++        return approved_policy(
++            argparse.Namespace(
++                dispatch_policy=path, shown_policy=hashlib.sha256(path.read_bytes()).hexdigest()
++            )
++        )
++
++    multi = {
++        "client": "gemini",
++        "clients": ["gemini", "codex"],
++        "max_attempt_seconds": 60,
++        "unmetered": True,
++        "routes": [
++            {"client": "gemini", "model": "gemini-4-neon", "effort": "high"},
++            {
++                "client": "codex",
++                "model": "gpt-6.2-astra",
++                "effort": "high",
++                "service_tier": "default",
++            },
++            {
++                "client": "codex",
++                "model": "gpt-6.2-sol",
++                "effort": "medium",
++                "service_tier": "ultrafast",
++            },
++        ],
++    }
++    assert approve_raw(multi) is not None
++    assert policy_clients(multi) == ("gemini", "codex")
++    assert policy_allows_client(multi, "gemini")
++    assert policy_allows_client(multi, "codex")
++    assert not policy_allows_client(multi, "claude")
++
++    assert policy_allows_route(multi, "codex", {"model": "gpt-6.2-astra", "effort": "high"})
++    assert policy_allows_route(
++        multi,
++        "codex",
++        {"model": "gpt-6.2-astra", "effort": "high", "service_tier": "default"},
++    )
++    assert not policy_allows_route(
++        multi,
++        "codex",
++        {"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "default"},
++    )
++    assert policy_allows_route(multi, "codex", {"model": "gpt-6.2-sol", "effort": "medium"})
++    assert not policy_allows_route(multi, "codex", {"model": "gemini-4-neon", "effort": "high"})
++    assert policy_allows_route(multi, "gemini", {"model": "gemini-4-neon", "effort": "high"})
++
++    single = {
++        "client": "codex",
++        "max_attempt_seconds": 60,
++        "unmetered": True,
++        "routes": [
++            {"model": "gpt-6.2-astra", "effort": "medium"},
++            {"client": "codex", "model": "gpt-6.2-sol", "effort": "xhigh"},
++        ],
++    }
++    assert approve_raw(single) is not None
++    assert policy_clients(single) == ("codex",)
++    assert policy_allows_route(single, "codex", {"model": "gpt-6.2-astra", "effort": "medium"})
++    assert not policy_allows_route(single, "gemini", {"model": "gpt-6.2-astra", "effort": "medium"})
++
++    assert policy_clients({"client": "bad"}) == ()
++    assert policy_clients({"client": "gemini", "clients": ["codex"]}) == ()
++    assert policy_clients({"client": "gemini", "clients": []}) == ()
++    assert policy_clients({"client": "gemini", "clients": "codex"}) == ()
++    assert policy_clients({"client": "gemini", "clients": ["gemini", "gemini"]}) == ()
++    assert policy_clients({"client": "gemini", "clients": None}) == ()
++    assert policy_clients({"client": "gemini", "clients": [123]}) == ()
++
++    unassigned_multi = {
++        "client": "gemini",
++        "clients": ["gemini", "codex"],
++        "routes": [{"model": "gemini-4-neon", "effort": "high"}],
++    }
++    assert not policy_allows_route(
++        unassigned_multi, "gemini", {"model": "gemini-4-neon", "effort": "high"}
++    )
++
++    for dup_raw in (
++        (
++            b'{"client": "codex", "client": "gemini", "max_attempt_seconds": 60, '
++            b'"unmetered": true, "routes": [{"model": "gpt-6-luna", "effort": "low"}]}'
++        ),
++        (
++            b'{"client": "codex", "max_attempt_seconds": 60, "unmetered": true, '
++            b'"routes": [{"model": "gpt-6.2-sol", "effort": "medium", '
++            b'"service_tier": "default", "service_tier": "ultrafast"}]}'
++        ),
++    ):
++        path.write_bytes(dup_raw)
++        with pytest.raises(ValueError, match="repeats a key"):
++            approved_policy(
++                argparse.Namespace(
++                    dispatch_policy=path,
++                    shown_policy=hashlib.sha256(dup_raw).hexdigest(),
++                )
++            )
++
++    invalid_policies: list[dict[str, object]] = [
++        {**multi, "extra": 1},
++        {**multi, "clients": ["codex"]},
++        {**multi, "clients": ["gemini", "gemini"]},
++        {**multi, "clients": ["gemini", "openchamber"]},
++        {**multi, "clients": []},
++        {**multi, "clients": "gemini"},
++        {
++            **multi,
++            "routes": [
++                {"model": "gemini-4-neon", "effort": "high"},
++                {"client": "codex", "model": "gpt-6.2-astra", "effort": "high"},
++            ],
++        },
++        {
++            **multi,
++            "routes": [
++                {"client": "claude", "model": "claude-fable-5-2", "effort": "high"},
++                {"client": "codex", "model": "gpt-6.2-astra", "effort": "high"},
++            ],
++        },
++        {
++            **single,
++            "routes": [{"client": "gemini", "model": "gemini-4-neon", "effort": "high"}],
++        },
++    ]
++    for bad in invalid_policies:
++        with pytest.raises(ValueError):
++            approve_raw(bad)
+diff --git a/tests/test_dev_observe.py b/tests/test_dev_observe.py
+index d9e0b1e92..53977ddad 100644
+--- a/tests/test_dev_observe.py
++++ b/tests/test_dev_observe.py
+@@ -635,3 +635,100 @@ def test_verified_high_escape_stops_live_canary(
+         assert current["canary_route"] is None
+         assert current["route"] == (previous or INCUMBENT)
+         assert apply_completed_reviews(db, db_path, root, policy) == []
++
++
++def test_multi_client_approved_route_policy_isolates_routes_by_client(tmp_path: Path) -> None:
++    db_path = tmp_path / "dev.sqlite"
++    astra_med = {"model": "gpt-6.2-astra", "effort": "medium"}
++    astra_high = {"model": "gpt-6.2-astra", "effort": "high"}
++    gemini_route = {"model": "gemini-4-neon", "effort": "high"}
++    dispatch_policy = json.dumps(
++        {
++            "client": "gemini",
++            "clients": ["gemini", "codex"],
++            "routes": [
++                {"client": "gemini", **gemini_route},
++                {"client": "codex", **astra_med},
++                {"client": "codex", **astra_high},
++            ],
++            "max_attempt_seconds": 100,
++            "unmetered": True,
++        }
++    )
++    with connect_ledger(db_path) as ledger:
++        start_run(
++            ledger,
++            SimpleNamespace(
++                run="run-1",
++                spec="spec-sha",
++                plan="plan-sha",
++                cap=0,
++                workers=2,
++                deadline=int(time.time()) + 3600,
++                policy=dispatch_policy,
++            ),
++        )
++        for idx, (cohort_client, inc, chal) in enumerate(
++            [
++                ("codex", astra_med, astra_high),
++                ("codex", astra_med, gemini_route),
++                ("claude", astra_med, astra_high),
++            ],
++            1,
++        ):
++            cohort = COHORT.model_copy(update={"client": cohort_client})
++            decision_id = f"D-APPROVE-{idx}"
++            decision_run(
++                ledger,
++                SimpleNamespace(
++                    run="run-1",
++                    id=decision_id,
++                    expected_revision=idx,
++                    payload=json.dumps(
++                        {
++                            "action": "approve-route-policy",
++                            "cohort": cohort.model_dump(mode="json"),
++                            "incumbent": inc,
++                            "challenger": chal,
++                        }
++                    ),
++                ),
++            )
++        valid_policy = RoutePolicy(
++            run_id="run-1",
++            approval_decision_id="D-APPROVE-1",
++            cohort=COHORT,
++            incumbent=Route(**astra_med),
++            challenger=Route(**astra_high),
++        )
++        assert approved_route_policy(ledger, valid_policy).challenger == Route(**astra_high)
++        cross_client = RoutePolicy(
++            run_id="run-1",
++            approval_decision_id="D-APPROVE-2",
++            cohort=COHORT,
++            incumbent=Route(**astra_med),
++            challenger=Route(**gemini_route),
++        )
++        with pytest.raises(ValueError, match="outside the approved model and effort allowlist"):
++            approved_route_policy(ledger, cross_client)
++        unapproved_client = RoutePolicy(
++            run_id="run-1",
++            approval_decision_id="D-APPROVE-3",
++            cohort=COHORT.model_copy(update={"client": "claude"}),
++            incumbent=Route(**astra_med),
++            challenger=Route(**astra_high),
++        )
++        with pytest.raises(ValueError, match="outside the approved subscription run"):
++            approved_route_policy(ledger, unapproved_client)
++
++        for bad_raw in (
++            (
++                '{"client": "gemini", "client": "codex", "routes": [{"model": "gpt-6.2-astra", '
++                '"effort": "medium"}, {"model": "gpt-6.2-astra", "effort": "high"}], '
++                '"max_attempt_seconds": 100, "unmetered": true}'
++            ),
++            "{malformed",
++        ):
++            ledger.execute("UPDATE dispatch_policies SET policy=? WHERE run='run-1'", (bad_raw,))
++            with pytest.raises(ValueError, match="outside the approved subscription run"):
++                approved_route_policy(ledger, valid_policy)
+diff --git a/tools/dev_claude_activity.py b/tools/dev_claude_activity.py
+index 476b02882..e6a46c98b 100644
+--- a/tools/dev_claude_activity.py
++++ b/tools/dev_claude_activity.py
+@@ -15,7 +15,7 @@ from pathlib import Path
+ if not __package__:
+     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ 
+-from tools.dev_ledger import event, project_database
++from tools.dev_ledger import event, parse_policy_json, policy_allows_client, project_database
+ 
+ 
+ def pending_binding(db: sqlite3.Connection, session: str, role: str) -> sqlite3.Row | None:
+@@ -42,35 +42,44 @@ def pending_binding(db: sqlite3.Connection, session: str, role: str) -> sqlite3.
+ 
+ def bind(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+     db.execute("BEGIN IMMEDIATE")
+-    row = db.execute(
+-        """SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run
+-           JOIN dispatch_policies p ON p.run=a.run LEFT JOIN deadlines d ON d.run=r.id
+-           LEFT JOIN revalidated_attempts v
+-           ON v.run=a.run AND v.attempt=a.id
+-           WHERE a.run=? AND a.id=? AND a.state='active' AND r.state='approved'
+-             AND coalesce(v.revision,a.revision)=r.revision
+-             AND (d.expires IS NULL OR d.expires>unixepoch())
+-             AND json_extract(p.policy,'$.client')='claude'""",
+-        (args.run, args.attempt),
+-    ).fetchone()
+-    if row is None:
+-        raise ValueError("binding requires a current reserved Claude attempt")
+-    pending = pending_binding(db, args.session, args.role)
+-    if pending is not None:
+-        if (pending["run"], pending["attempt"]) == (args.run, args.attempt):
+-            db.rollback()
+-            return
+-        raise ValueError(
+-            "this Claude session already has an unfinished binding for that agent type"
++    try:
++        row = db.execute(
++            """SELECT p.policy FROM attempts a JOIN runs r ON r.id=a.run
++               JOIN dispatch_policies p ON p.run=a.run LEFT JOIN deadlines d ON d.run=r.id
++               LEFT JOIN revalidated_attempts v
++               ON v.run=a.run AND v.attempt=a.id
++               WHERE a.run=? AND a.id=? AND a.state='active' AND r.state='approved'
++                 AND coalesce(v.revision,a.revision)=r.revision
++                 AND (d.expires IS NULL OR d.expires>unixepoch())""",
++            (args.run, args.attempt),
++        ).fetchone()
++        if row is None:
++            raise ValueError("binding requires a current reserved Claude attempt")
++        try:
++            parsed = parse_policy_json(row["policy"])
++        except (json.JSONDecodeError, ValueError, TypeError) as exc:
++            raise ValueError("binding requires a current reserved Claude attempt") from exc
++        if not policy_allows_client(parsed, "claude"):
++            raise ValueError("binding requires a current reserved Claude attempt")
++        pending = pending_binding(db, args.session, args.role)
++        if pending is not None:
++            if (pending["run"], pending["attempt"]) == (args.run, args.attempt):
++                db.rollback()
++                return
++            raise ValueError(
++                "this Claude session already has an unfinished binding for that agent type"
++            )
++        event(
++            db,
++            args.run,
++            f"claude-bind:{args.attempt}",
++            "claude-bind",
++            {"attempt": args.attempt, "session": args.session, "role": args.role},
+         )
+-    event(
+-        db,
+-        args.run,
+-        f"claude-bind:{args.attempt}",
+-        "claude-bind",
+-        {"attempt": args.attempt, "session": args.session, "role": args.role},
+-    )
+-    db.commit()
++        db.commit()
++    except BaseException:
++        db.rollback()
++        raise
+ 
+ 
+ def hook_token(value: object) -> str:
+diff --git a/tools/dev_dispatch.py b/tools/dev_dispatch.py
+index b590b656c..887153857 100644
+--- a/tools/dev_dispatch.py
++++ b/tools/dev_dispatch.py
+@@ -18,6 +18,7 @@ import sqlite3
+ import subprocess
+ import sys
+ import time
++from collections.abc import Mapping
+ from contextlib import redirect_stdout
+ from dataclasses import dataclass
+ from pathlib import Path
+@@ -26,7 +27,15 @@ from typing import Any, cast
+ if not __package__:
+     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ 
+-from tools.dev_ledger import connect, event, launch_run, settle_run, valid_route
++from tools.dev_ledger import (
++    connect,
++    event,
++    launch_run,
++    parse_policy_json,
++    policy_allows_client,
++    policy_allows_route,
++    settle_run,
++)
+ from tools.dev_route import (
+     Cohort,
+     canary_attempt_key,
+@@ -562,16 +571,18 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
+ 
+ def authorize_dispatch(
+     db: sqlite3.Connection, context: DispatchContext
+-) -> tuple[list[dict[str, Any]], int]:
++) -> tuple[dict[str, Any], int]:
+     args = context.args
+     policy_row = db.execute(
+         "SELECT policy FROM dispatch_policies WHERE run=?", (args.run,)
+     ).fetchone()
+     if policy_row is None:
+         raise ValueError("run has no approved dispatch policy")
+-    policy = json.loads(policy_row["policy"])
+-    permitted_routes = policy.get("routes", [])
+-    if policy.get("client") != args.client:
++    try:
++        policy = parse_policy_json(policy_row["policy"])
++    except (json.JSONDecodeError, ValueError, TypeError) as exc:
++        raise ValueError("resolved client or route is outside the approved policy") from exc
++    if not policy_allows_client(policy, args.client):
+         raise ValueError("resolved client or route is outside the approved policy")
+     if args.client != "codex":
+         raise ValueError("Claude effort identity is not exposed by its local CLI protocol")
+@@ -598,11 +609,11 @@ def authorize_dispatch(
+     remaining_seconds = min(args.timeout, expires - int(time.time()))
+     if remaining_seconds < 1:
+         raise ValueError("not enough time remains in the approved run")
+-    return permitted_routes, remaining_seconds
++    return policy, remaining_seconds
+ 
+ 
+ def admit_dispatch(
+-    db: sqlite3.Connection, context: DispatchContext, permitted_routes: list[dict[str, Any]]
++    db: sqlite3.Connection, context: DispatchContext, policy: Mapping[str, object]
+ ) -> dict[str, Any]:
+     args, route_data, resolved = context.args, context.cohort, context.resolved
+     selected = dict(resolved)
+@@ -633,11 +644,7 @@ def admit_dispatch(
+                 )
+             )
+         current_route = cast(dict[str, Any], selected["route"])
+-        allowed = valid_route(current_route) and any(
+-            item.get("model") == current_route.get("model")
+-            and item.get("effort") == current_route.get("effort")
+-            for item in permitted_routes
+-        )
++        allowed = policy_allows_route(policy, args.client, current_route)
+         if not allowed or not selected.get("decision_id"):
+             raise ValueError("resolved route is outside the approved policy")
+         event(
+@@ -768,8 +775,8 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
+     context = prepare_dispatch(args)
+     with connect(args.db) as db:
+         ensure_registry_schema(db)
+-        permitted_routes, remaining_seconds = authorize_dispatch(db, context)
+-        selected = admit_dispatch(db, context, permitted_routes)
++        policy, remaining_seconds = authorize_dispatch(db, context)
++        selected = admit_dispatch(db, context, policy)
+         outcome = execute_dispatch(context, selected, remaining_seconds)
+         return finish_dispatch(db, context, selected, outcome)
+ 
+diff --git a/tools/dev_ledger.py b/tools/dev_ledger.py
+index 282d91505..6c30645af 100644
+--- a/tools/dev_ledger.py
++++ b/tools/dev_ledger.py
+@@ -217,6 +217,101 @@ def start_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+     emit({"ok": True, "run": args.run, "revision": 1, "state": "approved"})
+ 
+ 
++SUPPORTED_CLIENTS = ("codex", "claude", "gemini")
++SUPPORTED_SERVICE_TIERS = ("default", "fast", "ultrafast")
++DISPATCH_POLICY_FIELDS = frozenset({"client", "routes", "max_attempt_seconds", "unmetered"})
++
++
++def _valid_clients_list(policy: Mapping[str, object]) -> tuple[str, ...] | None:
++    clients = policy.get("clients")
++    if not isinstance(clients, list) or not clients:
++        return None
++    normalized: list[str] = []
++    for item in clients:
++        if not isinstance(item, str) or item not in SUPPORTED_CLIENTS:
++            return None
++        normalized.append(item)
++    if len(set(normalized)) != len(normalized):
++        return None
++    primary = policy.get("client")
++    if (
++        not isinstance(primary, str)
++        or primary not in SUPPORTED_CLIENTS
++        or primary not in normalized
++    ):
++        return None
++    return tuple(normalized)
++
++
++def policy_clients(policy: Mapping[str, object]) -> tuple[str, ...]:
++    """Return the distinct supported clients authorized by a dispatch policy."""
++    if "clients" in policy:
++        explicit = _valid_clients_list(policy)
++        return explicit if explicit is not None else ()
++    primary = policy.get("client")
++    if isinstance(primary, str) and primary in SUPPORTED_CLIENTS:
++        return (primary,)
++    return ()
++
++
++def policy_allows_client(policy: Mapping[str, object], client: str) -> bool:
++    """Return True iff `client` is authorized by `policy`."""
++    return client in policy_clients(policy)
++
++
++def _route_matches_policy_item(
++    item: object,
++    default_client: object,
++    client: str,
++    route: Mapping[str, object],
++) -> bool:
++    if not isinstance(item, Mapping) or not valid_route(item):
++        return False
++    if item.get("model") != route.get("model") or item.get("effort") != route.get("effort"):
++        return False
++    if item.get("client", default_client) != client:
++        return False
++    if "service_tier" in route:
++        return bool(route["service_tier"] == item.get("service_tier", "default"))
++    return True
++
++
++def policy_allows_route(
++    policy: Mapping[str, object], client: str, route: Mapping[str, object]
++) -> bool:
++    """Return True iff `policy` authorizes `route` for `client`."""
++    clients = policy_clients(policy)
++    if client not in clients or not valid_route(route):
++        return False
++    if "client" in route and route["client"] != client:
++        return False
++    routes = policy.get("routes")
++    if not isinstance(routes, list):
++        return False
++    default_client = None if len(clients) > 1 else policy.get("client")
++    return any(_route_matches_policy_item(item, default_client, client, route) for item in routes)
++
++
++def _validate_policy_routes(policy: Mapping[str, object]) -> None:
++    routes = policy["routes"]
++    if (
++        not isinstance(routes, list)
++        or not routes
++        or not all(valid_route(route) for route in routes)
++    ):
++        raise ValueError(
++            "allowlist valid model and effort pairs, with medium for Astra and high for Fable"
++        )
++    allowed_clients = policy_clients(policy)
++    if len(allowed_clients) > 1:
++        if any(route.get("client") not in allowed_clients for route in routes):
++            raise ValueError(
++                "multi-client dispatch policies require each route to name an approved client"
++            )
++    elif any("client" in route and route["client"] != policy["client"] for route in routes):
++        raise ValueError("route client must match the approved dispatch policy client")
++
++
+ def approved_policy(args: argparse.Namespace) -> str | None:
+     if args.dispatch_policy is None and args.shown_policy is None:
+         return None
+@@ -225,23 +320,18 @@ def approved_policy(args: argparse.Namespace) -> str | None:
+     raw = args.dispatch_policy.read_bytes()
+     if hashlib.sha256(raw).hexdigest() != args.shown_policy:
+         raise ValueError("dispatch policy differs from the approved card")
+-    policy = json.loads(raw)
+-    fields = {"client", "routes", "max_attempt_seconds", "unmetered"}
+-    if not isinstance(policy, dict) or set(policy) != fields:
++    policy = parse_policy_json(raw)
++    if set(policy) - {"clients"} != DISPATCH_POLICY_FIELDS:
+         raise ValueError("invalid dispatch policy fields")
+-    if policy["client"] not in ("codex", "claude", "gemini") or policy["unmetered"] is not True:
++    if policy["client"] not in SUPPORTED_CLIENTS or policy["unmetered"] is not True:
+         raise ValueError("development dispatch requires a supported subscription client")
+-    if type(policy["max_attempt_seconds"]) is not int or policy["max_attempt_seconds"] < 1:
+-        raise ValueError("max_attempt_seconds must be a positive integer")
+-    routes = policy["routes"]
+-    if (
+-        not isinstance(routes, list)
+-        or not routes
+-        or not all(valid_route(route) for route in routes)
+-    ):
++    if "clients" in policy and _valid_clients_list(policy) is None:
+         raise ValueError(
+-            "allowlist valid model and effort pairs, with medium for Astra and high for Fable"
++            "dispatch policy clients must be distinct supported clients including client"
+         )
++    if type(policy["max_attempt_seconds"]) is not int or policy["max_attempt_seconds"] < 1:
++        raise ValueError("max_attempt_seconds must be a positive integer")
++    _validate_policy_routes(policy)
+     return json.dumps(policy, sort_keys=True)
+ 
+ 
+@@ -273,10 +363,18 @@ def _refuse_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]
+     keeps one value of the two."""
+     keys = [key for key, _ in pairs]
+     if len(keys) != len(set(keys)):
+-        raise ValueError("metered policy repeats a key")
++        raise ValueError("policy repeats a key")
+     return dict(pairs)
+ 
+ 
++def parse_policy_json(raw: str | bytes) -> dict[str, Any]:
++    """Parse a JSON object policy payload, refusing duplicate keys and non-object JSON."""
++    parsed = json.loads(raw, object_pairs_hook=_refuse_duplicate_keys)
++    if not isinstance(parsed, dict):
++        raise TypeError("policy must be a JSON object")
++    return parsed
++
++
+ def metered_policy_json(args: argparse.Namespace) -> str:
+     """Validate a metered route policy and return its canonical JSON."""
+     if args.client != "openchamber":
+@@ -466,17 +564,42 @@ def set_deadline(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+     emit({"ok": True, "run": args.run, "expires": args.expires})
+ 
+ 
+-def valid_route(route: object) -> bool:
++def _valid_route_fields(route: Mapping[object, object]) -> bool:
++    keys = set(route)
++    if not ({"model", "effort"} <= keys <= {"model", "effort", "client", "service_tier"}):
++        return False
++    model, effort = route["model"], route["effort"]
+     if not (
+-        isinstance(route, dict)
+-        and set(route) == {"model", "effort"}
+-        and all(isinstance(value, str) and bool(value.strip()) for value in route.values())
++        isinstance(model, str)
++        and bool(model)
++        and model == model.strip()
++        and isinstance(effort, str)
++        and bool(effort)
++        and effort == effort.strip()
++    ):
++        return False
++    if "client" in route and (
++        not isinstance(route["client"], str) or route["client"] not in SUPPORTED_CLIENTS
++    ):
++        return False
++    if "service_tier" not in route:
++        return True
++    tier = route["service_tier"]
++    return isinstance(tier, str) and tier in SUPPORTED_SERVICE_TIERS
++
++
++def valid_route(route: object) -> bool:
++    if not isinstance(route, Mapping) or not _valid_route_fields(route):
++        return False
++    model_parts = re.split(r"[^a-z]+", str(route["model"]).lower())
++    effort = str(route["effort"])
++    service_tier = route.get("service_tier", "default")
++    if service_tier in ("fast", "ultrafast") and (
++        "astra" in model_parts or effort.lower() == "xhigh"
+     ):
+         return False
+-    model_parts = re.split(r"[^a-z]+", route["model"].lower())
+-    effort: str = route["effort"]
+     if "astra" in model_parts:
+-        return effort == "medium"
++        return effort in ("medium", "high")
+     if "fable" in model_parts:
+         return effort == "high"
+     return True
+diff --git a/tools/dev_observe.py b/tools/dev_observe.py
+index 7db136b42..a724e2e86 100644
+--- a/tools/dev_observe.py
++++ b/tools/dev_observe.py
+@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
+ if str(ROOT) not in sys.path:
+     sys.path.insert(0, str(ROOT))
+ 
+-from tools.dev_ledger import valid_route
++from tools.dev_ledger import parse_policy_json, policy_allows_client, policy_allows_route
+ from tools.dev_route import (
+     AuthorizedRegistry,
+     Cohort,
+@@ -206,12 +206,17 @@ def approved_route_policy(db: sqlite3.Connection, policy: RoutePolicy) -> Effect
+     }
+     if any(approval.get(key) != value for key, value in expected.items()):
+         raise ValueError("route policy differs from the coordinator owner's recorded decision")
+-    recorded = json.loads(run["policy"])
+-    if policy.cohort.client != recorded["client"] or recorded.get("unmetered") is not True:
++    try:
++        recorded = parse_policy_json(run["policy"])
++    except (json.JSONDecodeError, ValueError, TypeError) as exc:
++        raise ValueError("route policy client is outside the approved subscription run") from exc
++    if (
++        not policy_allows_client(recorded, policy.cohort.client)
++        or recorded.get("unmetered") is not True
++    ):
+         raise ValueError("route policy client is outside the approved subscription run")
+-    allowed = {(item["model"], item["effort"]) for item in recorded["routes"]}
+     if any(
+-        (route.model, route.effort) not in allowed or not valid_route(route.model_dump())
++        not policy_allows_route(recorded, policy.cohort.client, route.model_dump())
+         for route in (policy.incumbent, policy.challenger)
+     ):
+         raise ValueError("route is outside the approved model and effort allowlist")

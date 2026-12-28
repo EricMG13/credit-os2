@@ -1,0 +1,120 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MotionConfig, MotionGlobalConfig } from "motion/react";
+import { useState } from "react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ChipGroup, RemovableChip, RemovableChips } from "./Chip";
+
+afterEach(() => {
+  cleanup();
+  MotionGlobalConfig.skipAnimations = true;
+  vi.restoreAllMocks();
+});
+
+it("draws All and each choice as pressed-state buttons in one labelled group", () => {
+  const onChange = vi.fn();
+  render(
+    <ChipGroup label="Sector" choices={["Food", "Mining"]} value="Food" onChange={onChange} />,
+  );
+  const group = screen.getByRole("group", { name: "Sector" });
+  expect(within(group).getByRole("button", { name: "Food" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(within(group).getByRole("button", { name: "All" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  fireEvent.click(within(group).getByRole("button", { name: "Mining" }));
+  expect(onChange).toHaveBeenCalledWith("Mining");
+  fireEvent.click(within(group).getByRole("button", { name: "All" }));
+  expect(onChange).toHaveBeenLastCalledWith("all");
+});
+
+it("keeps a chosen value that no longer exists, marked unavailable and pressed", () => {
+  render(<ChipGroup label="Sector" choices={["Food"]} value="Mining" onChange={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "Mining (unavailable)" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+it("pressing the chosen chip again returns to All", () => {
+  const onChange = vi.fn();
+  render(<ChipGroup label="Sector" choices={["Food"]} value="Food" onChange={onChange} />);
+  fireEvent.click(screen.getByRole("button", { name: "Food" }));
+  expect(onChange).toHaveBeenCalledWith("all");
+});
+
+it("draws a removable chip named for the filter it removes", () => {
+  const onRemove = vi.fn();
+  render(<RemovableChip onRemove={onRemove}>Module: Legal</RemovableChip>);
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter Module: Legal" }));
+  expect(onRemove).toHaveBeenCalledTimes(1);
+});
+
+it("wraps a long filter chip inside its column and keeps the remove mark in view", () => {
+  const long = "Module: Business & governance, No output; run plan not recorded";
+  render(<RemovableChip onRemove={vi.fn()}>{long}</RemovableChip>);
+  const chip = screen.getByRole("button", { name: `Remove filter ${long}` });
+  expect(chip).not.toHaveClass("whitespace-nowrap");
+  expect(chip).toHaveClass("max-w-full", "break-words");
+  expect(chip).toHaveAttribute("title", long);
+  expect(chip.querySelector("svg")).toHaveClass("flex-none");
+});
+
+it("keeps RemovableChips in-flow until the last exiting chip finishes", async () => {
+  MotionGlobalConfig.skipAnimations = false;
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(32);
+
+  function railClass(vis: boolean) {
+    return vis ? "relative gap-1.5" : "pointer-events-none absolute inset-x-0";
+  }
+
+  function Rail({ reduced }: { reduced: boolean }) {
+    const [items, setItems] = useState(["Telecoms"]);
+    const clear = () => {
+      setItems([]);
+    };
+    return (
+      <MotionConfig reducedMotion={reduced ? "always" : "user"}>
+        <RemovableChips
+          label="Active filters"
+          className={railClass}
+          items={items.map((label) => ({ key: label, label, onRemove: clear }))}
+          focusFallback={() => null}
+        />
+      </MotionConfig>
+    );
+  }
+
+  const mountRail = () => {
+    const view = render(<Rail reduced={false} />);
+    const chip = screen.getByRole("button", { name: "Remove filter Telecoms" });
+    const rail = chip.closest("div");
+    if (!rail) throw new Error("Expected RemovableChips rail div");
+    return { ...view, chip, rail };
+  };
+
+  const a = mountRail();
+  expect(a.rail).toHaveClass("relative");
+  fireEvent.click(a.chip);
+  expect(a.rail).toHaveClass("relative");
+  expect(a.rail).not.toHaveClass("absolute");
+  expect(a.rail.style.minHeight).toBe("32px");
+  expect(a.container.querySelector('[data-motion="leaving"]')).not.toBeNull();
+  await waitFor(() => {
+    expect(a.container.querySelector('[data-motion="leaving"]')).toBeNull();
+    expect(a.rail).toHaveClass("absolute");
+    expect(a.rail.style.minHeight).toBe("");
+  });
+
+  cleanup();
+  const b = mountRail();
+  fireEvent.click(b.chip);
+  expect(b.rail).toHaveClass("relative");
+  expect(b.rail.style.minHeight).toBe("32px");
+  b.rerender(<Rail reduced />);
+  expect(b.container.querySelector('[data-motion="leaving"]')).toBeNull();
+  expect(b.rail).toHaveClass("absolute");
+  expect(b.rail.style.minHeight).toBe("");
+});

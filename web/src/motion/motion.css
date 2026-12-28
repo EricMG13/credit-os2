@@ -1,0 +1,20 @@
+/* At rest, rendered motion elements settle at opacity 1 and identity transform. */
+@media print {
+  [data-motion] {
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+  }
+
+  [data-motion="mark"],
+  [data-motion="leaving"] {
+    display: none !important;
+  }
+
+  [data-expanding-panel] {
+    height: auto !important;
+    overflow: visible !important;
+    filter: none !important;
+    mask-image: none !important;
+  }
+}

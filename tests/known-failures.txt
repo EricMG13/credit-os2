@@ -1,0 +1,2 @@
+# Failures carried over from EricMG13/final-workflow (tests/nightly-known-failures.txt there).
+# One pytest node id per line; text after '#' is the reason. Remove a line once its test passes.

@@ -1,0 +1,1405 @@
+diff --git a/web/src/pages/connected/ConnectedApp.options.test.tsx b/web/src/pages/connected/ConnectedApp.options.test.tsx
+index 9c782dab0..a8c545097 100644
+--- a/web/src/pages/connected/ConnectedApp.options.test.tsx
++++ b/web/src/pages/connected/ConnectedApp.options.test.tsx
+@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
+ import { ConnectedApp, preloadPage } from "./ConnectedApp";
+ import { envelope, workbenchMeta } from "./workbench/invariantFixture";
+ import { moduleName, pathwayModules } from "./api";
++import { BICS_FIXTURE } from "./start/connectedTesting";
+ import { chooseControl } from "./start/testControls";
+ import {
+   context,
+@@ -52,6 +53,7 @@ describe("connected run start: Module options and Valuation as fields", () => {
+   const deepContext = {
+     ...context,
+     run: { ...context.run, pathway: "deep_credit_assessment" },
++    bics: BICS_FIXTURE,
+     submission_caps_usd: submissionCaps,
+     valuation: loadedValuation,
+     module_options: loadedOptions,
+@@ -222,9 +224,9 @@ describe("connected run start: Module options and Valuation as fields", () => {
+     const examples = {
+       "Borrower (legal entity)": "e.g. Northbridge Holdings LLC",
+       Parent: "e.g. Northbridge Group plc",
+-      Sector: "e.g. Industrials",
+       Country: "e.g. United States",
+-      Sponsor: "e.g. Harbour Peak Capital",
++      "Equity ticker": "e.g. NBH",
++      "Bloomberg ticker": "e.g. NBRG US Equity",
+     };
+     for (const [name, example] of Object.entries(examples))
+       expect(screen.getByLabelText(name)).toHaveAttribute("placeholder", example);
+diff --git a/web/src/pages/connected/ConnectedApp.sheet.test.tsx b/web/src/pages/connected/ConnectedApp.sheet.test.tsx
+index 937a3316a..6eeafaa71 100644
+--- a/web/src/pages/connected/ConnectedApp.sheet.test.tsx
++++ b/web/src/pages/connected/ConnectedApp.sheet.test.tsx
+@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
+ import { describe, expect, it, vi } from "vitest";
+ import { ConnectedApp } from "./ConnectedApp";
+ import { pathwayModules } from "./api";
++import { BICS_FIXTURE } from "./start/connectedTesting";
+ import { chooseControl } from "./start/testControls";
+ import {
+   context,
+@@ -151,7 +152,11 @@ describe("connected run start: the review sheet shows every input Submit sends",
+   async function sheetAfter(steps: Steps = {}) {
+     const { template = fullTemplate, summary = plan } = steps;
+     const fetchMock = testingFetch(summary, undefined, {
+-      "/connected/context": { ...template, submission_caps_usd: submissionCaps },
++      "/connected/context": {
++        ...template,
++        bics: BICS_FIXTURE,
++        submission_caps_usd: submissionCaps,
++      },
+     });
+     render(<ConnectedApp path="/start" mode="synthetic" />);
+     await fillInputs();
+@@ -184,13 +189,13 @@ describe("connected run start: the review sheet shows every input Submit sends",
+   const describeIssuer = () => {
+     pick("Borrower (legal entity)", "Northbridge Holdings LLC");
+     pick("Parent", "Northbridge Group plc");
+-    pick("Sector", "Industrials");
++    pick("Sector level 1", "Industrials");
+     pick("Country", "United States");
+-    pick("Sponsor", "Harbour Peak Capital");
++    pick("Sponsors", "Harbour Peak Capital");
+     pick("Other names in the filings", "Northbridge\nNBG Holdings");
+     pick("Guarantors", "Northbridge Operations Ltd");
+-    fireEvent.click(screen.getByRole("checkbox", { name: "Listed equity" }));
+-    pick("Ticker", "NBG");
++    pick("Equity ticker", "NBG");
++    pick("Bloomberg ticker", "NBRG US Equity");
+   };
+   const addFacility = (extra: Record<string, string> = {}) => {
+     addRow("Facilities and deal terms", "Add facility", {
+@@ -360,22 +365,25 @@ describe("connected run start: the review sheet shows every input Submit sends",
+     const details = part(sheet, "Issuer details");
+     expect(shown(details, "Borrower (legal entity)")).toEqual(["Northbridge Holdings LLC"]);
+     expect(shown(details, "Parent")).toEqual(["Northbridge Group plc"]);
+-    expect(shown(details, "Sector")).toEqual(["Industrials"]);
++    expect(shown(details, "Sector level 1")).toEqual(["Industrials"]);
++    expect(shown(details, "Sector level 2")).toEqual(["Not given"]);
+     expect(shown(details, "Country")).toEqual(["United States"]);
+-    expect(shown(details, "Sponsor")).toEqual(["Harbour Peak Capital"]);
++    expect(shown(details, "Sponsors")).toEqual(["Harbour Peak Capital"]);
+     expect(shown(details, "Other names in the filings")).toEqual(["Northbridge, NBG Holdings"]);
+     expect(shown(details, "Guarantors")).toEqual(["Northbridge Operations Ltd"]);
+-    expect(shown(details, "Listed equity")).toEqual(["Yes"]);
+-    expect(shown(details, "Ticker")).toEqual(["NBG"]);
++    expect(shown(details, "Equity ticker")).toEqual(["NBG"]);
++    expect(shown(details, "Bloomberg ticker")).toEqual(["NBRG US Equity"]);
++    expect(shown(details, "Listed equity")).toEqual([]);
+   });
+ 
+-  it("V11 reads blank Issuer details as not given, and an unlisted issuer as No with no ticker", async () => {
++  it("V11 reads blank Issuer details as not given, and draws no ticker that was not given", async () => {
+     const { sheet } = await sheetAfter();
+     const details = part(sheet, "Issuer details");
+-    expect(shown(details, "Sector")).toEqual(["Not given"]);
+-    expect(shown(details, "Guarantors")).toEqual(["Not given"]);
+-    expect(shown(details, "Listed equity")).toEqual(["No"]);
+-    expect(shown(details, "Ticker")).toEqual([]);
++    // With nothing given the sheet names every box once, under one "Not given".
++    expect(details).toHaveTextContent(
++      "Not given: Borrower (legal entity), Parent, Sector level 1, Sector level 2, Country, Sponsors, Other names in the filings, Guarantors",
++    );
++    expect(details).not.toHaveTextContent(/ticker/);
+   });
+ 
+   it("V12 shows each facility box, a blank box as not given, and no new-issue box", async () => {
+diff --git a/web/src/pages/connected/ConnectedApp.support.tsx b/web/src/pages/connected/ConnectedApp.support.tsx
+index 5b22b3f65..1ac8a69d2 100644
+--- a/web/src/pages/connected/ConnectedApp.support.tsx
++++ b/web/src/pages/connected/ConnectedApp.support.tsx
+@@ -6,7 +6,7 @@ import { ConnectedApp } from "./ConnectedApp";
+ // StartRun import, so the first test does not wait on a cold import inside findBy*'s 1,000 ms.
+ import "./StartRun";
+ import { type Summary } from "./api";
+-import { standingApart } from "./start/connectedTesting";
++import { BICS_FIXTURE, standingApart } from "./start/connectedTesting";
+ 
+ export const scrollIntoView = vi.fn();
+ Element.prototype.scrollIntoView = scrollIntoView;
+@@ -57,7 +57,7 @@ export function testingFetch(
+   overrides: Record<string, unknown> = {},
+ ) {
+   const entries: Record<string, unknown> = {
+-    "/connected/context": { ...context, submission_caps_usd: submissionCaps },
++    "/connected/context": { ...context, bics: BICS_FIXTURE, submission_caps_usd: submissionCaps },
+     "/api/submissions": { id: "sub-1" },
+     "/api/submissions/sub-1/files?name=Credit%20%26%20facts.html": { name: file.name },
+     "/api/submissions/sub-1/reading": { documents: plan.documents, ignored: [], error: "" },
+diff --git a/web/src/pages/connected/ConnectedApp.test.tsx b/web/src/pages/connected/ConnectedApp.test.tsx
+index 649e8c11b..240108045 100644
+--- a/web/src/pages/connected/ConnectedApp.test.tsx
++++ b/web/src/pages/connected/ConnectedApp.test.tsx
+@@ -263,16 +263,15 @@ describe("connected run start", () => {
+     });
+   });
+ 
+-  it("clears a hidden ticker from the submitted issuer context when listed equity is unchecked", async () => {
++  it("writes listed equity from the equity ticker: a cleared ticker is sent as unlisted", async () => {
+     const fetchMock = testingFetch();
+     render(<ConnectedApp path="/start" mode="synthetic" />);
+     await fillInputs();
+     await advanceToPurpose();
+     advanceToContext();
+-    const listed = screen.getByRole("checkbox", { name: "Listed equity" });
+-    fireEvent.click(listed);
+-    fireEvent.change(screen.getByLabelText("Ticker"), { target: { value: "ABC" } });
+-    fireEvent.click(listed);
++    const ticker = screen.getByLabelText("Equity ticker");
++    fireEvent.change(ticker, { target: { value: "ABC" } });
++    fireEvent.change(ticker, { target: { value: "" } });
+ 
+     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+     await screen.findByRole("button", { name: "Submit run" });
+diff --git a/web/src/pages/connected/StartRun.tsx b/web/src/pages/connected/StartRun.tsx
+index f4ccfa517..90a65c6db 100644
+--- a/web/src/pages/connected/StartRun.tsx
++++ b/web/src/pages/connected/StartRun.tsx
+@@ -20,6 +20,7 @@ import {
+   submit,
+   upload,
+   type Answers,
++  type BicsList,
+   type Context,
+   type RunAccess,
+   type PriorInputs,
+@@ -29,6 +30,7 @@ import {
+ import { fileRoles, selectedRunPair } from "./start/contextSummary";
+ import { PINS, readAssumptions, sendableAssumptions } from "./start/assumptions";
+ import { checkQuestionFocus, runModules } from "./start/focus";
++import { dropKeys, NO_BICS, sectorFields, type SectorPair } from "./start/sector";
+ import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start/rows";
+ import { sendableModuleOptions, sendableValuation } from "./start/valuation";
+ import { Breadcrumb } from "./layout";
+@@ -491,6 +493,7 @@ function IntakeForm({
+   template,
+   copilotModels,
+   caps,
++  bics = NO_BICS,
+   initial,
+   warning,
+   navigate,
+@@ -501,6 +504,7 @@ function IntakeForm({
+ }: {
+   template: Context;
+   copilotModels?: Record<string, string[]>;
++  bics?: BicsList;
+   caps: Record<string, string>;
+   initial?: { run: string; prior: PriorInputs };
+   warning?: string;
+@@ -634,16 +638,22 @@ function IntakeForm({
+     run.as_of,
+   );
+   const hasNewsPack = runModules(run.pathway, requested, modules).includes("CP-NEWS");
+-  const manualSectorRef = useRef(Boolean(initial?.prior.context?.identity.sector?.trim()));
++  const manualSectorRef = useRef(Boolean(initial?.prior.context?.identity.sector_l1));
+   const { rvMatch, clearRvMatch, markSectorOverridden } = useRvMatchPrefill(
+     mode === "live" && step === "context" && review === undefined && busy === undefined,
+     identity.issuer_name,
+     manualSectorRef,
+-    (suggested) => {
++    bics,
++    (match) => {
++      const sector = match.suggested && !match.overridden ? sectorFields(match.suggested) : {};
++      if (!Object.keys(sector).length) return;
+       invalidateReview();
+       setContext((previous) => ({
+         ...previous,
+-        identity: { ...previous.identity, sector: suggested },
++        identity: {
++          ...previous.identity,
++          ...(match.matchState === "unique" || match.matchState === "stale" ? sector : {}),
++        },
+       }));
+     },
+   );
+@@ -722,33 +732,40 @@ function IntakeForm({
+     key: K,
+     value: Context["identity"][K],
+   ) {
+-    const issuerChanged =
+-      key === "issuer_name" && String(value).trim() !== identity.issuer_name.trim();
++    const typed = typeof value === "string" ? value : "";
++    const issuerChanged = key === "issuer_name" && typed.trim() !== identity.issuer_name.trim();
+     if (key === "issuer_name") clearProblem("issuer_name", "issuer_id");
+     if (issuerChanged) {
+       if (!identity.sector?.trim()) manualSectorRef.current = false;
+       clearRvMatch();
+     }
+-    if (key === "sector") {
+-      manualSectorRef.current = true;
+-      markSectorOverridden();
+-      invalidateReview();
+-    }
+-    const clearSector = issuerChanged && !manualSectorRef.current && Boolean(identity.sector);
+-    setContext((previous) => ({
+-      ...previous,
+-      identity: { ...previous.identity, [key]: value, ...(clearSector ? { sector: "" } : {}) },
+-    }));
++    const clearSector = issuerChanged && !manualSectorRef.current && Boolean(identity.sector_l1);
++    setContext((previous) => {
++      // A name change clears only a sector the old name's RV Book match filled.
++      const kept = issuerChanged
++        ? dropKeys(previous.identity, clearSector ? ["sector_l1", "sector_l2"] : [])
++        : previous.identity;
++      return {
++        ...previous,
++        identity: {
++          ...kept,
++          [key]: value,
++          ...(clearSector ? { sector: "" } : {}),
++          // Names replace an earlier run's single sponsor: the legacy field stays empty.
++          ...(key === "sponsors" ? { sponsor: "" } : {}),
++          ...(key === "ticker" ? { listed_equity: typed.trim() !== "" } : {}),
++        },
++      };
++    });
+   }
+ 
+-  function changeListedEquity(checked: boolean) {
++  function changeSector(pair: SectorPair) {
++    manualSectorRef.current = true;
++    markSectorOverridden();
++    invalidateReview();
+     setContext((previous) => ({
+       ...previous,
+-      identity: {
+-        ...previous.identity,
+-        listed_equity: checked,
+-        ...(checked ? {} : { ticker: "" }),
+-      },
++      identity: { ...previous.identity, ...sectorFields(pair) },
+     }));
+   }
+ 
+@@ -1026,7 +1043,7 @@ function IntakeForm({
+     setCopy({ run: latestRun, prior });
+     setPriorNote(prior.error || "");
+     setContext(startingContext(prior.context ? template : context, prior));
+-    if (prior.context) manualSectorRef.current = Boolean(prior.context.identity.sector?.trim());
++    if (prior.context) manualSectorRef.current = Boolean(prior.context.identity.sector_l1);
+     clearRvMatch();
+     setPurposeTouched(Boolean(prior.context));
+     setPurposeChosen(false);
+@@ -1147,7 +1164,16 @@ function IntakeForm({
+       ...context,
+       ...details,
+       run: { ...run, cutoff: run.cutoff || run.as_of },
+-      identity: { ...identity, issuer_name: identity.issuer_name.trim(), issuer_id: id },
++      identity: {
++        ...identity,
++        issuer_name: identity.issuer_name.trim(),
++        issuer_id: id,
++        // `listed_equity` follows the equity ticker (D381), not what an earlier run or template
++        // carried; a context with neither that key nor a ticker keeps sending without it.
++        ...(identity.listed_equity !== undefined || (identity.ticker ?? "").trim() !== ""
++          ? { listed_equity: (identity.ticker ?? "").trim() !== "" }
++          : {}),
++      },
+       ...(context.attachments
+         ? {
+             attachments: {
+@@ -1696,7 +1722,8 @@ function IntakeForm({
+     inspectDocuments,
+     discardDocument: (name, file) => void discardDocument(name, file),
+     changeIdentity,
+-    changeListedEquity,
++    bics,
++    changeSector,
+     changeRun: (key, value) => {
+       if (key === "cutoff" || key === "as_of") clearProblem("cutoff");
+       changeRun(key, value);
+diff --git a/web/src/pages/connected/api.ts b/web/src/pages/connected/api.ts
+index 2f9c07bd7..83063acaf 100644
+--- a/web/src/pages/connected/api.ts
++++ b/web/src/pages/connected/api.ts
+@@ -23,8 +23,13 @@ export type Context = {
+     listed_equity?: boolean;
+     ticker?: string;
+     sector?: string;
++    sector_l1?: string;
++    sector_l2?: string;
+     country?: string;
++    /** Legacy: a run that names sponsors sends `""` here and the names in `sponsors`. */
+     sponsor?: string;
++    sponsors?: string[];
++    bloomberg_ticker?: string;
+   };
+   attachments?: {
+     legal_documents: string;
+diff --git a/web/src/pages/connected/start/ContextStep.rvPrefill.test.tsx b/web/src/pages/connected/start/ContextStep.rvPrefill.test.tsx
+index 9cafe7e01..70428ca36 100644
+--- a/web/src/pages/connected/start/ContextStep.rvPrefill.test.tsx
++++ b/web/src/pages/connected/start/ContextStep.rvPrefill.test.tsx
+@@ -9,46 +9,79 @@ import {
+   toContext,
+   toPurpose,
+ } from "./connectedTesting";
++import { chooseControl } from "./testControls";
+ 
+ setUpConnectedPage();
+ const file = new File(["filing"], "annual.txt", { type: "text/plain" });
+ const telecom = "Telecommunications";
+-const software = "Software / Services";
++const software = "Software & Tech Services";
+ const L1_OF: Record<string, string> = { [telecom]: "Communications", [software]: "Technology" };
+-const CAT = {
+-  l1: ["Communications", "Technology"],
+-  l2ByL1: { Communications: ["Telecommunications"], Technology: ["Software / Services"] },
+-};
+ const json = (v: unknown) => Promise.resolve(Response.json(v));
++const cell = (text: string) => ({ text, kind: "text" });
++const LOANS = [
++  {
++    bloombergId: cell("BL4471234"),
++    figi: cell("BBG00NB1TLB1"),
++    loanType: cell("Term Loan B"),
++    ranking: cell("First Lien"),
++    maturity: { text: "2029-06-30", kind: "date" },
++    size: { text: "500", kind: "number" },
++  },
++  {
++    bloombergId: cell("BL4471235"),
++    figi: cell("BBG00NB1TLB2"),
++    loanType: cell("Term Loan B"),
++    ranking: cell("Second Lien"),
++    maturity: { text: "2030-06-30", kind: "date" },
++    size: { text: "250", kind: "number" },
++  },
++];
+ const reply = (s: string, matchState = "unique") =>
+-  json({ matchState, classification: { suggestedSector: s, l1: L1_OF[s] }, catalog: CAT });
++  json({
++    matchState,
++    classification: { suggestedSector: s, l1: L1_OF[s], l2: s, bicsL1: L1_OF[s], bicsL2: s },
++    loans: LOANS,
++  });
+ const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+ const change = (label: string, value: string) =>
+   fireEvent.change(screen.getByLabelText(label), { target: { value } });
+ 
+-function mockFetch(matchImpl: (url: string) => Promise<Response>) {
++function mockFetch(
++  matchImpl: (url: string) => Promise<Response>,
++  identity: Record<string, unknown> = {},
++) {
+   const urls: string[] = [];
++  /** The context of each summary request, in order. */
++  const summaries: Record<string, unknown>[] = [];
+   const replies: Record<string, unknown> = {
+-    "/connected/context": SNAPSHOT_CONTEXT,
++    "/connected/context": {
++      ...SNAPSHOT_CONTEXT,
++      identity: { ...SNAPSHOT_CONTEXT.identity, ...identity },
++    },
+     "/api/submissions": { id: "s1" },
+     "/api/submissions/s1/files?name=annual.txt": { name: file.name },
+     "/api/submissions/s1/reading": { documents: ANNUAL_SUMMARY.documents, ignored: [], error: "" },
+-    "/api/submissions/s1/summary": ANNUAL_SUMMARY,
+   };
+-  const fetchReply = (p: string) => {
++  const fetchReply = (p: string, init?: RequestInit) => {
+     if (p.startsWith("/connected/market/match")) {
+       urls.push(p);
+       return matchImpl(p);
+     }
+     if (p.startsWith("/api/issuers/")) return json({ latest_run: "", runs: 0, latest_as_of: "" });
++    if (p === "/api/submissions/s1/summary") {
++      const { context } = JSON.parse(init?.body as string) as { context: Record<string, unknown> };
++      summaries.push(context);
++      // The service's digest covers the whole context, as `folder_digest` does.
++      return json({ ...ANNUAL_SUMMARY, digest: `digest:${JSON.stringify(context)}` });
++    }
+     if (Object.hasOwn(replies, p)) return json(replies[p]);
+     throw new Error(`Unexpected request ${p}`);
+   };
+   vi.stubGlobal("fetch", standingApart(fetchReply));
+-  return urls;
++  return Object.assign(urls, { summaries });
+ }
+ 
+-async function enterContext(name?: string, reenter = false) {
++async function enterContext(name?: string, reenter = false, caseKind?: string) {
+   if (reenter) click(/Documents/);
+   const box = await screen.findByLabelText("Issuer name");
+   if (name !== undefined) fireEvent.change(box, { target: { value: name } });
+@@ -58,37 +91,50 @@ async function enterContext(name?: string, reenter = false) {
+     fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [file] } });
+   }
+   await toPurpose();
++  if (caseKind) chooseControl("Case kind", caseKind);
+   await toContext();
+ }
+ const openDetails = () => fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
+-const sector = () => screen.getByLabelText("Sector");
++const level1 = () => screen.getByLabelText("Sector level 1");
++const level2 = () => screen.getByLabelText("Sector level 2");
++const optionsOf = (select: HTMLElement) =>
++  [...select.querySelectorAll("option")].map((node) => node.textContent);
+ 
+-it("prefills unique match, syncs L1/L2, preserves manual edit & invalidates review", async () => {
+-  const urls = mockFetch(() => reply(telecom));
+-  render(<ConnectedApp path="/start" search="?issuer=Acme%20Holdings" mode="live" />);
+-  expect(await screen.findByLabelText("Issuer name", {}, { timeout: 5000 })).toHaveValue(
+-    "Acme Holdings",
+-  );
+-  expect(urls).toHaveLength(0);
+-  await enterContext();
+-  openDetails();
+-  await waitFor(() => expect(sector()).toHaveValue(telecom));
+-  expect(screen.getByText("Suggested from RV Book — editable")).toBeVisible();
+-  expect(screen.getByLabelText("Sector level 1")).toHaveValue("Communications");
+-  expect(screen.getByLabelText("Sector level 2")).toHaveValue("Telecommunications");
+-  click("Review run");
+-  fireEvent.click(await screen.findByRole("checkbox", { name: /Approve:/ }));
+-  click("Edit context");
+-  change("Sector level 1", "Technology");
+-  change("Sector level 2", "Software / Services");
+-  expect(sector()).toHaveValue(software);
+-  expect(screen.getByLabelText("Sector level 2")).toHaveValue("Software / Services");
+-  expect(screen.queryByText("Suggested from RV Book — editable")).toBeNull();
+-  click("Review run");
+-  expect(await screen.findByRole("checkbox", { name: /Approve:/ })).not.toBeChecked();
+-});
++it(
++  "prefills unique match, syncs L1/L2, preserves manual edit & invalidates review",
++  { timeout: 15_000 },
++  async () => {
++    const urls = mockFetch(() => reply(telecom));
++    render(<ConnectedApp path="/start" search="?issuer=Acme%20Holdings" mode="live" />);
++    expect(await screen.findByLabelText("Issuer name", {}, { timeout: 5000 })).toHaveValue(
++      "Acme Holdings",
++    );
++    expect(urls).toHaveLength(0);
++    await enterContext();
++    openDetails();
++    await waitFor(() => expect(level2()).toHaveValue(telecom));
++    expect(screen.getByText("Suggested from RV Book — editable")).toBeVisible();
++    expect(level1()).toHaveValue("Communications");
++    click("Review run");
++    fireEvent.click(await screen.findByRole("checkbox", { name: /Approve:/ }));
++    expect(urls.summaries.at(-1)).toMatchObject({
++      identity: { sector: telecom, sector_l1: "Communications", sector_l2: telecom },
++    });
++    click("Edit context");
++    change("Sector level 1", "Technology");
++    expect(level2()).toHaveValue("");
++    change("Sector level 2", software);
++    expect(level2()).toHaveValue(software);
++    expect(screen.queryByText("Suggested from RV Book — editable")).toBeNull();
++    click("Review run");
++    expect(await screen.findByRole("checkbox", { name: /Approve:/ })).not.toBeChecked();
++    expect(urls.summaries.at(-1)).toMatchObject({
++      identity: { sector: software, sector_l1: "Technology", sector_l2: software },
++    });
++  },
++);
+ 
+-it("discards superseded responses and leaves Sector blank when the next match is stale", async () => {
++it("discards superseded responses and fills the sector of a stale match, with its hint", async () => {
+   let resolveFirst!: (res: Response) => void;
+   const urls = mockFetch((u) =>
+     u.includes("Acme")
+@@ -101,17 +147,120 @@ it("discards superseded responses and leaves Sector blank when the next match is
+     expect(urls).toHaveLength(1);
+   });
+   await enterContext("Beta", true);
+-  await waitFor(() => expect(sector()).toHaveValue(software));
++  await waitFor(() => expect(level2()).toHaveValue(software));
+   await act(() => reply(telecom).then(resolveFirst));
+-  expect(sector()).toHaveValue(software);
++  expect(level2()).toHaveValue(software);
+   await enterContext("Gamma", true);
+   openDetails();
+   expect(
+     await screen.findByText("RV Book is stale — confirm or enter sector manually"),
+   ).toBeVisible();
+-  expect(sector()).toHaveValue("");
++  await waitFor(() => expect(level2()).toHaveValue(software));
+ }, 15_000);
+ 
++it("says so when the RV Book sector is not in the BICS list, and leaves the selects blank", async () => {
++  mockFetch(() =>
++    json({
++      matchState: "unique",
++      classification: { l1: "Gaming", l2: "Casinos", bicsL1: null, bicsL2: null },
++      loans: [],
++    }),
++  );
++  render(<ConnectedApp path="/start" mode="live" />);
++  await enterContext("Acme");
++  openDetails();
++  expect(
++    await screen.findByText(
++      "RV Book sector Gaming / Casinos is not in the BICS list. Choose a sector.",
++    ),
++  ).toBeVisible();
++  expect(level1()).toHaveValue("");
++});
++
++it("AK-L8: level 1 lists the eleven BICS names when the match is unavailable", async () => {
++  mockFetch(() => json({ matchState: "unavailable", classification: null, loans: [] }));
++  render(<ConnectedApp path="/start" mode="live" />);
++  await enterContext("Acme");
++  openDetails();
++  expect(optionsOf(level1())).toEqual([
++    "Choose level 1",
++    "Communications",
++    "Consumer Discretionary",
++    "Consumer Staples",
++    "Energy",
++    "Financials",
++    "Health Care",
++    "Industrials",
++    "Materials",
++    "Real Estate",
++    "Technology",
++    "Utilities",
++  ]);
++  expect(level2()).toBeDisabled();
++});
++
++it("AK-L9: level 2 lists the names under Technology", async () => {
++  mockFetch(() => json({ matchState: "unavailable", classification: null, loans: [] }));
++  render(<ConnectedApp path="/start" mode="live" />);
++  await enterContext("Acme");
++  openDetails();
++  change("Sector level 1", "Technology");
++  expect(optionsOf(level2())).toEqual([
++    "Choose level 2",
++    "Software & Tech Services",
++    "Tech Hardware & Semiconductors",
++  ]);
++});
++
++it("AK-L11: the equity ticker box is there for a private case and no checkbox is", async () => {
++  mockFetch(() => json({ matchState: "unavailable", classification: null, loans: [] }));
++  render(<ConnectedApp path="/start" mode="live" />);
++  await enterContext("Acme", false, "private");
++  openDetails();
++  expect(screen.getByLabelText("Equity ticker")).toBeVisible();
++  expect(screen.queryByRole("checkbox", { name: /Listed equity/ })).toBeNull();
++});
++
++it("D381: listed_equity follows the equity ticker, even from a context copied with it true", async () => {
++  const urls = mockFetch(
++    () => json({ matchState: "unavailable", classification: null, loans: [] }),
++    { listed_equity: true },
++  );
++  render(<ConnectedApp path="/start" mode="live" />);
++  await enterContext("Acme", false, "private");
++  click("Review run");
++  await screen.findByRole("checkbox", { name: /Approve:/ });
++  expect(urls.summaries.at(-1)).toMatchObject({ identity: { listed_equity: false } });
++  click("Edit context");
++  openDetails();
++  change("Equity ticker", "NBRG");
++  click("Review run");
++  await screen.findByRole("checkbox", { name: /Approve:/ });
++  expect(urls.summaries.at(-1)).toMatchObject({
++    identity: { ticker: "NBRG", listed_equity: true },
++  });
++});
++
++it("AK-L12: a Bloomberg ticker edited after approval clears the approval and changes the digest", async () => {
++  const urls = mockFetch(() =>
++    json({ matchState: "unavailable", classification: null, loans: [] }),
++  );
++  render(<ConnectedApp path="/start" mode="live" />);
++  await enterContext("Acme");
++  openDetails();
++  click("Review run");
++  fireEvent.click(await screen.findByRole("checkbox", { name: /Approve:/ }));
++  expect(screen.getByRole("checkbox", { name: /Approve:/ })).toBeChecked();
++  click("Edit context");
++  change("Bloomberg ticker", "NBRG US Equity");
++  click("Review run");
++  expect(await screen.findByRole("checkbox", { name: /Approve:/ })).not.toBeChecked();
++  const [approved, edited] = urls.summaries.slice(-2);
++  expect(approved).not.toHaveProperty("identity.bloomberg_ticker");
++  expect(edited).toMatchObject({ identity: { bloomberg_ticker: "NBRG US Equity" } });
++  expect(JSON.stringify(approved)).not.toBe(JSON.stringify(edited));
++});
++
+ it("fires zero /connected/market/match requests in synthetic mode", async () => {
+   const urls = mockFetch(() => reply(telecom));
+   render(<ConnectedApp path="/start" mode="synthetic" />);
+diff --git a/web/src/pages/connected/start/ContextStep.test.tsx b/web/src/pages/connected/start/ContextStep.test.tsx
+index 9082a1bd2..27e245954 100644
+--- a/web/src/pages/connected/start/ContextStep.test.tsx
++++ b/web/src/pages/connected/start/ContextStep.test.tsx
+@@ -1,7 +1,7 @@
+ import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+ import { describe, expect, it, vi } from "vitest";
+ import { ConnectedApp } from "../ConnectedApp";
+-import { setUpConnectedPage } from "./connectedTesting";
++import { BICS_FIXTURE, setUpConnectedPage } from "./connectedTesting";
+ import { chooseControl } from "./testControls";
+ 
+ setUpConnectedPage();
+@@ -30,6 +30,7 @@ function stubFetch() {
+         reporting_currency: "USD",
+       },
+       identity: { issuer_name: "", issuer_id: "" },
++      bics: BICS_FIXTURE,
+       submission_caps_usd: caps,
+     },
+     "/api/submissions": { id: "sub-1" },
+@@ -132,9 +133,18 @@ describe("the More context step sections", () => {
+       expect(deal.getByRole("region", { name })).toBeInTheDocument();
+     expect(screen.getByRole("heading", { level: 4, name: "Ratings" })).toBeInTheDocument();
+     const issuer = within(section("Issuer details"));
+-    for (const name of ["Borrower (legal entity)", "Guarantors", "Listed equity"])
++    for (const name of [
++      "Borrower (legal entity)",
++      "Sector level 1",
++      "Sector level 2",
++      "Sponsors",
++      "Equity ticker",
++      "Bloomberg ticker",
++      "Guarantors",
++    ])
+       expect(issuer.getByLabelText(name)).toBeInTheDocument();
+-    expect(issuer.queryByLabelText("Ticker")).toBeNull();
++    expect(issuer.queryByLabelText("Sector")).toBeNull();
++    expect(issuer.queryByRole("checkbox", { name: "Listed equity" })).toBeNull();
+   });
+ 
+   it("opens a section from its summary and closes it again; all share one accordion name", async () => {
+@@ -193,10 +203,9 @@ describe("the More context step sections", () => {
+     fireEvent.change(ratings.getByLabelText(/^Agency/), { target: { value: "Moody's" } });
+     expect(said("Ratings, quotes and facilities")).toBe("1 rating · no quotes · no facilities");
+ 
+-    fireEvent.change(screen.getByLabelText("Sector"), { target: { value: "Industrials" } });
+-    fireEvent.click(screen.getByRole("checkbox", { name: "Listed equity" }));
+-    fireEvent.change(screen.getByLabelText("Ticker"), { target: { value: "SYN" } });
+-    expect(said("Issuer details")).toBe("Sector given · listed equity, ticker SYN");
++    fireEvent.change(screen.getByLabelText("Sector level 1"), { target: { value: "Industrials" } });
++    fireEvent.change(screen.getByLabelText("Equity ticker"), { target: { value: "SYN" } });
++    expect(said("Issuer details")).toBe("Sector and equity ticker given");
+   });
+ 
+   it("draws the agreement only when legal documents are named", async () => {
+diff --git a/web/src/pages/connected/start/ContextStep.tsx b/web/src/pages/connected/start/ContextStep.tsx
+index 4a707499e..73dd9591b 100644
+--- a/web/src/pages/connected/start/ContextStep.tsx
++++ b/web/src/pages/connected/start/ContextStep.tsx
+@@ -38,10 +38,11 @@ import {
+   ISSUER_TEXT_BOXES,
+   LEGAL_CHOICES,
+   LEGAL_DOCUMENTS,
+-  LISTED_EQUITY,
+-  TICKER,
++  SECTOR_L1,
++  SECTOR_L2,
+ } from "./plain";
+ import type { IntakeView } from "./intake";
++import { shownSector, sponsorNames } from "./sector";
+ import { problemAttrs, FieldMessage, SelectField } from "./fields";
+ 
+ /** The row editors of the research section, and of the ratings, quotes and facilities section. */
+@@ -276,75 +277,83 @@ function FileRoleFields({ view, roles }: { view: IntakeView; roles: readonly Fil
+ }
+ 
+ function IssuerDetailsFields({ view }: { view: IntakeView }) {
+-  const rvMatch = view.rvMatch;
+-  const catalog = rvMatch?.catalog;
+-  const sector = (view.identity.sector ?? "").trim();
+-  const [pickedL1, setPickedL1] = useState("");
+-  // The run's sector carries Level 2 only (owner, 2026-12-06); Level 1 is its own field. With
+-  // no Level 2 the sector is the Level 1 itself.
+-  const holders = (catalog?.l1 ?? []).filter(
+-    (l1) => l1 === sector || catalog?.l2ByL1[l1]?.includes(sector),
+-  );
+-  const selectedL1 =
+-    [pickedL1, rvMatch?.suggestedL1].find((l1) => l1 && holders.includes(l1)) ?? holders[0] ?? "";
+-  const l2Options = catalog?.l2ByL1[selectedL1] ?? [];
+-  const selectedL2 = l2Options.find((l2) => l2 === sector) ?? "";
++  const { rvMatch, bics, identity } = view;
++  const shown = shownSector(identity);
++  const l2Options = bics.l2ByL1[shown.l1] ?? [];
++  const earlier = (identity.sector ?? "").trim();
++  const unplaced = !shown.l1 && earlier !== "";
++  const outside =
++    rvMatch?.rvPair &&
++    !rvMatch.suggested &&
++    (rvMatch.matchState === "unique" || rvMatch.matchState === "stale");
+   const suggested =
+-    rvMatch?.matchState === "unique" && !rvMatch.overridden && rvMatch.suggestedSector;
++    rvMatch?.matchState === "unique" &&
++    !rvMatch.overridden &&
++    rvMatch.suggested?.l1 === shown.l1 &&
++    rvMatch.suggested.l2 === shown.l2;
++  const textBox = ([key, title, example]: (typeof ISSUER_TEXT_BOXES)[number]) => (
++    <label key={key} className={LABEL}>
++      {title}
++      <input
++        className={field}
++        placeholder={`e.g. ${example}`}
++        value={identity[key] ?? ""}
++        onChange={(event) => {
++          view.changeIdentity(key, event.target.value);
++        }}
++      />
++    </label>
++  );
+   return (
+     <>
+-      {ISSUER_TEXT_BOXES.map(([key, title, example]) => (
+-        <label key={key} className={LABEL}>
+-          {title}
+-          <input
+-            className={field}
+-            placeholder={`e.g. ${example}`}
+-            value={view.identity[key] ?? ""}
+-            onChange={(event) => {
+-              view.changeIdentity(key, event.target.value);
+-            }}
+-          />
+-        </label>
+-      ))}
+-      {catalog && catalog.l1.length > 0 && (
+-        <>
+-          <SelectField
+-            title="Sector level 1"
+-            value={selectedL1}
+-            choices={{ "": "Choose level 1", ...Object.fromEntries(catalog.l1.map((x) => [x, x])) }}
+-            onChange={(value) => {
+-              setPickedL1(value);
+-              view.changeIdentity("sector", value);
+-            }}
+-          />
+-          <SelectField
+-            title="Sector level 2"
+-            disabled={!selectedL1 || l2Options.length === 0}
+-            value={selectedL2}
+-            choices={{ "": "Choose level 2", ...Object.fromEntries(l2Options.map((x) => [x, x])) }}
+-            onChange={(nextL2) => {
+-              view.changeIdentity("sector", nextL2 || selectedL1);
+-            }}
+-          />
+-        </>
++      {ISSUER_TEXT_BOXES.slice(0, 2).map(textBox)}
++      <SelectField
++        title={SECTOR_L1}
++        value={shown.l1}
++        choices={{ "": "Choose level 1", ...Object.fromEntries(bics.l1.map((x) => [x, x])) }}
++        onChange={(l1) => {
++          view.changeSector({ l1, l2: "" });
++        }}
++      />
++      <SelectField
++        title={SECTOR_L2}
++        disabled={!shown.l1 || l2Options.length === 0}
++        value={shown.l2}
++        choices={{ "": "Choose level 2", ...Object.fromEntries(l2Options.map((x) => [x, x])) }}
++        onChange={(l2) => {
++          view.changeSector({ l1: shown.l1, l2 });
++        }}
++      />
++      {unplaced && (
++        <p className={cx(HINT, "col-span-full")}>Earlier run: {earlier}. Choose a sector.</p>
++      )}
++      {outside && rvMatch.rvPair && (
++        <p className={cx(HINT, "col-span-full")}>
++          RV Book sector {rvMatch.rvPair.l1}
++          {rvMatch.rvPair.l2 && ` / ${rvMatch.rvPair.l2}`} is not in the BICS list. Choose a sector.
++        </p>
+       )}
+       {rvMatch?.matchState === "stale" && (
+         <p className={cx(HINT, "col-span-full")}>
+           RV Book is stale — confirm or enter sector manually
+         </p>
+       )}
+-      {suggested && suggested === sector && (
++      {suggested && (
+         <Badge size="sm" color="brand" className="col-span-full justify-self-start">
+           Suggested from RV Book — editable
+         </Badge>
+       )}
++      {ISSUER_TEXT_BOXES.slice(2).map(textBox)}
+       {ISSUER_LIST_BOXES.map(([key, title], at) => (
+         <label key={key} className={cx(LABEL, at === 0 && "lg:col-start-1")}>
+           {title}
+           <textarea
+             className={field}
+             placeholder="One per line"
+-            defaultValue={(view.identity[key] ?? []).join("\n")}
++            defaultValue={(key === "sponsors"
++              ? sponsorNames(identity)
++              : (identity[key] ?? [])
++            ).join("\n")}
+             key={view.copy?.run ?? "new"}
+             onChange={(event) => {
+               view.changeIdentity(
+@@ -358,28 +367,6 @@ function IssuerDetailsFields({ view }: { view: IntakeView }) {
+           />
+         </label>
+       ))}
+-      <label className={CHECK}>
+-        <input
+-          type="checkbox"
+-          checked={view.identity.listed_equity ?? false}
+-          onChange={(event) => {
+-            view.changeListedEquity(event.target.checked);
+-          }}
+-        />{" "}
+-        {LISTED_EQUITY}
+-      </label>
+-      {view.identity.listed_equity && (
+-        <label className={LABEL}>
+-          {TICKER}
+-          <input
+-            className={field}
+-            value={view.identity.ticker ?? ""}
+-            onChange={(event) => {
+-              view.changeIdentity("ticker", event.target.value);
+-            }}
+-          />
+-        </label>
+-      )}
+     </>
+   );
+ }
+diff --git a/web/src/pages/connected/start/carry.sent.test.tsx b/web/src/pages/connected/start/carry.sent.test.tsx
+index 4c9ba5fa4..eb4a65c2b 100644
+--- a/web/src/pages/connected/start/carry.sent.test.tsx
++++ b/web/src/pages/connected/start/carry.sent.test.tsx
+@@ -10,6 +10,7 @@ import { webcrypto } from "node:crypto";
+ import { StartRun } from "../StartRun";
+ import { chooseControl } from "./testControls";
+ import { CUSTOM_TEMPLATE } from "./customFixtures";
++import { BICS_FIXTURE } from "./connectedTesting";
+ 
+ Element.prototype.scrollIntoView = vi.fn();
+ 
+@@ -33,7 +34,7 @@ type Body = {
+ };
+ 
+ /** A service holding one earlier run, `earlier`, with the given context; returns the summary bodies. */
+-function service(context: Record<string, unknown>, level = "basic") {
++function service(context: Record<string, unknown>, level = "basic", match?: unknown) {
+   const bodies: Body[] = [];
+   const json = (value: unknown) => Promise.resolve(Response.json(value));
+   vi.stubGlobal("crypto", webcrypto);
+@@ -42,7 +43,8 @@ function service(context: Record<string, unknown>, level = "basic") {
+     vi.fn((path: string, init?: RequestInit) => {
+       const url = new URL(path, "http://service.test");
+       const method = init?.method ?? "GET";
+-      if (path === "/connected/context") return json({ ...template, submission_caps_usd: caps });
++      if (path === "/connected/context")
++        return json({ ...template, bics: BICS_FIXTURE, submission_caps_usd: caps });
+       if (path === "/api/runs/earlier/inputs")
+         return json({
+           run: "earlier",
+@@ -54,6 +56,8 @@ function service(context: Record<string, unknown>, level = "basic") {
+           modules: [],
+           max_turns: 32,
+         });
++      if (path.startsWith("/connected/market/match"))
++        return json(match ?? { matchState: "unavailable", classification: null, loans: [] });
+       if (path.startsWith("/api/issuers/"))
+         return json({ latest_run: "", runs: 0, latest_as_of: "" });
+       if (path.startsWith("/api/reference-portfolios")) return json({ portfolios: [] });
+@@ -80,11 +84,12 @@ const base = {
+   identity: { issuer_name: "Northbridge", issuer_id: "northbridge" },
+ };
+ 
+-async function openContext() {
++async function openContext(rename = "") {
+   render(<StartRun mode="live" navigate={vi.fn()} from="earlier" />);
+   expect(await screen.findByText("a.txt")).toBeTruthy();
+   fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
+   fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2025-03-31" } });
++  if (rename) fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: rename } });
+   fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
+   await screen.findByRole("heading", { name: "Purpose" });
+ }
+@@ -233,3 +238,37 @@ it("B26 a preset run's focus is offered and checked against the modules kept, no
+   );
+   expect(screen.getByRole("heading", { name: "More context" })).toBeTruthy();
+ });
++
++/** The identity of the first summary sent, after a run carrying only free-text sector "Industrials" is opened. */
++async function sentFromLegacy(match?: unknown, rename = "") {
++  const run = { as_of: "2024-12-31", pathway: "lite_credit_assessment", case_kind: "public" };
++  const identity = { ...base.identity, sector: "Industrials" };
++  const bodies = service({ identity, run }, "basic", match);
++  await openContext(rename);
++  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
++  await screen.findByRole("heading", { name: "More context" });
++  fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
++  const l1 = screen.getByLabelText("Sector level 1");
++  if (match) await waitFor(() => expect(l1).toHaveValue("Communications"));
++  else expect(l1).toHaveValue("");
++  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
++  await waitFor(() => {
++    expect(bodies.length).toBeGreaterThan(0);
++  });
++  return (bodies[0] as Body).context.identity as Record<string, unknown>;
++}
++
++it("D428 a copied free-text sector naming a BICS value is a hint, not a selection, not sent as level 1, and survives a name change", async () => {
++  const identity = await sentFromLegacy(undefined, "Northbridge Holdings");
++  expect(screen.getByText("Earlier run: Industrials. Choose a sector.")).toBeTruthy();
++  expect(identity.sector).toBe("Industrials");
++  expect(identity).not.toHaveProperty("sector_l1");
++});
++
++it("D428 the RV Book match fills the selects of a run carrying only free-text sector", async () => {
++  const identity = await sentFromLegacy({
++    matchState: "unique",
++    classification: { bicsL1: "Communications", bicsL2: "Telecommunications" },
++  });
++  expect(identity).toMatchObject({ sector_l1: "Communications", sector_l2: "Telecommunications" });
++});
+diff --git a/web/src/pages/connected/start/connectedTesting.ts b/web/src/pages/connected/start/connectedTesting.ts
+index 4cec0b797..86a624964 100644
+--- a/web/src/pages/connected/start/connectedTesting.ts
++++ b/web/src/pages/connected/start/connectedTesting.ts
+@@ -85,8 +85,43 @@ export function standingApart(
+ export const issuerReads = (log: readonly Recorded[]) =>
+   log.filter(({ path }) => path.startsWith("/api/issuers/")).length;
+ 
++/** The BICS list as `/connected/context` serves it (`bics_sectors.BICS`), for the launcher's selects. */
++export const BICS_FIXTURE = {
++  l1: [
++    "Communications",
++    "Consumer Discretionary",
++    "Consumer Staples",
++    "Energy",
++    "Financials",
++    "Health Care",
++    "Industrials",
++    "Materials",
++    "Real Estate",
++    "Technology",
++    "Utilities",
++  ],
++  l2ByL1: {
++    Communications: ["Media", "Telecommunications"],
++    "Consumer Discretionary": [
++      "Consumer Discretionary Products",
++      "Consumer Discretionary Services",
++      "Retail & Wholesale - Discretionary",
++    ],
++    "Consumer Staples": ["Consumer Staple Products", "Retail & Wholesale - Staples"],
++    Energy: ["Oil & Gas", "Renewable Energy"],
++    Financials: ["Banking", "Financial Services", "Insurance"],
++    "Health Care": ["Health Care", "Pharmaceuticals & Biotechnology"],
++    Industrials: ["Industrial Products", "Industrial Services", "Transportation & Logistics"],
++    Materials: ["Materials"],
++    "Real Estate": ["Real Estate"],
++    Technology: ["Software & Tech Services", "Tech Hardware & Semiconductors"],
++    Utilities: ["Utilities"],
++  },
++};
++
+ /** The context of a synthetic Credit Snapshot run, with its cap. */
+ export const SNAPSHOT_CONTEXT = {
++  bics: BICS_FIXTURE,
+   run: { as_of: "", pathway: "credit_snapshot", case_kind: "synthetic" },
+   identity: { issuer_name: "", issuer_id: "" },
+   submission_caps_usd: { credit_snapshot: "30" },
+diff --git a/web/src/pages/connected/start/contextSummary.test.ts b/web/src/pages/connected/start/contextSummary.test.ts
+index a4d76e4b7..cacc9c846 100644
+--- a/web/src/pages/connected/start/contextSummary.test.ts
++++ b/web/src/pages/connected/start/contextSummary.test.ts
+@@ -215,29 +215,25 @@ describe("the one-line summaries", () => {
+ 
+   it("names the issuer details given and counts the lists", () => {
+     expect(issuerSummary({ identity: identity() })).toBe("Not given");
+-    expect(issuerSummary({ identity: identity({ sector: "  ", ticker: "NBG" }) })).toBe(
+-      "Not given",
+-    );
+-    expect(issuerSummary({ identity: identity({ sponsor: "Harbour Peak" }) })).toBe(
+-      "Sponsor given",
++    expect(issuerSummary({ identity: identity({ sector: "  " }) })).toBe("Not given");
++    expect(issuerSummary({ identity: identity({ ticker: "NBG" }) })).toBe("Equity ticker given");
++    expect(issuerSummary({ identity: identity({ bloomberg_ticker: "NBRG US Equity" }) })).toBe(
++      "Bloomberg ticker given",
+     );
++    // An earlier run's single sponsor is the first line of the Sponsors box.
++    expect(issuerSummary({ identity: identity({ sponsor: "Harbour Peak" }) })).toBe("1 sponsor");
+     expect(
+       issuerSummary({
+         identity: identity({
+           borrower_name: "Northbridge Holdings LLC",
+           sector: "Industrials",
+           country: "United States",
++          sponsors: ["Harbour Peak Capital", "Calder Partners"],
+           aliases: ["NB"],
+           guarantors: ["A", "B"],
+-          listed_equity: true,
+         }),
+       }),
+-    ).toBe(
+-      "Borrower, sector and country given · 1 other name · 2 guarantors · listed equity, no ticker",
+-    );
+-    expect(issuerSummary({ identity: identity({ listed_equity: true, ticker: " NBG " }) })).toBe(
+-      "Listed equity, ticker NBG",
+-    );
++    ).toBe("Borrower, sector and country given · 2 sponsors · 1 other name · 2 guarantors");
+   });
+ 
+   it("says the peer source and valuation basis, with the rows each adds", () => {
+diff --git a/web/src/pages/connected/start/contextSummary.ts b/web/src/pages/connected/start/contextSummary.ts
+index f5988d92c..d9b7bda55 100644
+--- a/web/src/pages/connected/start/contextSummary.ts
++++ b/web/src/pages/connected/start/contextSummary.ts
+@@ -25,6 +25,7 @@ import {
+   LEGAL_DOCUMENTS,
+   MODELS,
+ } from "./plain";
++import { sponsorNames } from "./sector";
+ import { sendableRows, type Row, type RowField, type RowKind } from "./rows";
+ import {
+   BASIS_FIELD,
+@@ -215,24 +216,31 @@ export function dealSummary(view: RowsView) {
+ }
+ 
+ const LIST_WORDS: Record<(typeof ISSUER_LIST_BOXES)[number][0], [string, string]> = {
++  sponsors: ["sponsor", "sponsors"],
+   aliases: ["other name", "other names"],
+   guarantors: ["guarantor", "guarantors"],
+ };
+ 
++/** The text boxes the summary names, the sector (two selects on the page) after the parent. */
++const NAMED_BOXES = [
++  ...ISSUER_TEXT_BOXES.slice(0, 2),
++  ["sector", "Sector"],
++  ...ISSUER_TEXT_BOXES.slice(2),
++] as const;
++
+ export function issuerSummary(view: Pick<IntakeView, "identity">) {
+   const { identity } = view;
+-  const named = ISSUER_TEXT_BOXES.filter(([key]) => (identity[key] ?? "").trim() !== "").map(
++  const named = NAMED_BOXES.filter(([key]) => (identity[key] ?? "").trim() !== "").map(
+     ([, title]) => title.replace(/\s*\(.*\)$/, "").toLowerCase(),
+   );
+-  const lists = ISSUER_LIST_BOXES.map(([key]) => [key, identity[key]?.length ?? 0] as const)
++  const lists = ISSUER_LIST_BOXES.map(
++    ([key]) =>
++      [key, (key === "sponsors" ? sponsorNames(identity) : identity[key])?.length ?? 0] as const,
++  )
+     .filter(([, n]) => n > 0)
+     .map(([key, n]) => count(n, ...LIST_WORDS[key]));
+-  const ticker = (identity.ticker ?? "").trim();
+-  const listedEquity =
+-    identity.listed_equity === true &&
+-    (ticker ? `listed equity, ticker ${ticker}` : "listed equity, no ticker");
+-  if (!named.length && !lists.length && !listedEquity) return NOT_GIVEN;
+-  return line([named.length > 0 && `${wordList(named)} given`, ...lists, listedEquity]);
++  if (!named.length && !lists.length) return NOT_GIVEN;
++  return line([named.length > 0 && `${wordList(named)} given`, ...lists]);
+ }
+ 
+ function optionLabel(item: RowField, value: string) {
+diff --git a/web/src/pages/connected/start/intake.ts b/web/src/pages/connected/start/intake.ts
+index c13e67363..1d2fda7f9 100644
+--- a/web/src/pages/connected/start/intake.ts
++++ b/web/src/pages/connected/start/intake.ts
+@@ -9,6 +9,7 @@ import {
+   drawnModules,
+   FORECAST_CODE,
+   type Answers,
++  type BicsList,
+   type Context,
+   type DocumentRecord,
+   type PriorInputs,
+@@ -16,6 +17,7 @@ import {
+   type Reading,
+   type Summary,
+ } from "../api";
++import type { SectorPair } from "./sector";
+ import type { ComparisonView } from "./referencePortfolio";
+ import type { StandingView } from "./standingPortfoliosModel";
+ import type { PublicFilingsView } from "./publicFilingsModel";
+@@ -263,11 +265,11 @@ export function missingAtLastReview(
+ 
+ export type RvMatchView = {
+   matchState: "unique" | "stale" | "ambiguous" | "unmatched" | "unavailable";
+-  suggestedSector: string;
+-  /** The RV Book's Level 1 for the match; the run's sector carries Level 2 only. */
+-  suggestedL1: string;
++  /** The RV Book's own sector pair for the match (BICS columns, else its taxonomy), as written. */
++  rvPair?: SectorPair;
++  /** `rvPair` as the BICS list spells it; undefined when the list does not hold it. */
++  suggested?: SectorPair;
+   overridden: boolean;
+-  catalog: { l1: string[]; l2ByL1: Record<string, string[]> };
+ };
+ 
+ export type IntakeView = {
+@@ -343,7 +345,9 @@ export type IntakeView = {
+     key: keyof Context["identity"],
+     value: Context["identity"][keyof Context["identity"]],
+   ) => void;
+-  changeListedEquity: (checked: boolean) => void;
++  /** Level 1 and 2 of the BICS list, as the service serves them. */
++  bics: BicsList;
++  changeSector: (pair: SectorPair) => void;
+   changeRun: (key: keyof Context["run"], value: string) => void;
+   changeIssuerId: (value: string) => void;
+   changeSubmittedBy: (value: string) => void;
+diff --git a/web/src/pages/connected/start/intakeHooks.ts b/web/src/pages/connected/start/intakeHooks.ts
+index 20315870f..59b6700d1 100644
+--- a/web/src/pages/connected/start/intakeHooks.ts
++++ b/web/src/pages/connected/start/intakeHooks.ts
+@@ -1,5 +1,6 @@
+ import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
+-import { getLatestIssuerRun } from "../api";
++import { getLatestIssuerRun, type BicsList } from "../api";
++import { pairInList } from "./sector";
+ import { type Place, type IntakeView, type RvMatchView, accessibleText, placeOf } from "./intake";
+ import { focusField } from "./fields";
+ 
+@@ -128,25 +129,29 @@ export function useIntakeFocus(
+   }, [busy, focusedBeforeRef]);
+ }
+ 
+-function parseRvMatch(raw: unknown): RvMatchView | undefined {
++function parseRvMatch(raw: unknown, bics: BicsList): RvMatchView | undefined {
+   if (typeof raw !== "object" || raw === null) return undefined;
+   const d = raw as {
+     matchState?: unknown;
+-    classification?: { suggestedSector?: unknown; l1?: unknown } | null;
+-    catalog?: { l1?: unknown; l2ByL1?: Record<string, unknown> } | null;
++    classification?: Record<string, unknown> | null;
+   };
+   if (!["unique", "stale", "ambiguous", "unmatched", "unavailable"].includes(String(d.matchState)))
+     return undefined;
+-  const strs = (v: unknown) =>
+-    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+-  const l1 = strs(d.catalog?.l1);
++  const text = (v: unknown) => (typeof v === "string" ? v : "");
++  // The BICS columns first, else the RV Book's own level 1 and 2 (D354).
++  const c = d.classification;
++  const pair = c
++    ? text(c.bicsL1) && text(c.bicsL2)
++      ? { l1: text(c.bicsL1), l2: text(c.bicsL2) }
++      : text(c.l1)
++        ? { l1: text(c.l1), l2: text(c.l2) }
++        : undefined
++    : undefined;
+   return {
+     matchState: d.matchState as RvMatchView["matchState"],
+-    suggestedSector:
+-      typeof d.classification?.suggestedSector === "string" ? d.classification.suggestedSector : "",
+-    suggestedL1: typeof d.classification?.l1 === "string" ? d.classification.l1 : "",
++    rvPair: pair,
++    suggested: pair && pairInList(bics, pair.l1, pair.l2),
+     overridden: false,
+-    catalog: { l1, l2ByL1: Object.fromEntries(l1.map((k) => [k, strs(d.catalog?.l2ByL1?.[k])])) },
+   };
+ }
+ 
+@@ -154,12 +159,13 @@ export function useRvMatchPrefill(
+   enabled: boolean,
+   issuerName: string,
+   manualSectorRef: RefObject<boolean>,
+-  onPrefillSector: (sector: string) => void,
++  bics: BicsList,
++  onPrefill: (match: RvMatchView) => void,
+ ) {
+   const [rvMatch, setRvMatch] = useState<RvMatchView>();
+   const inFlight = useRef<AbortController>(null);
+   const lastQueriedRef = useRef<string>(null);
+-  const applySector = useEffectEvent(onPrefillSector);
++  const applyMatch = useEffectEvent(onPrefill);
+   useEffect(() => {
+     const trimmed = issuerName.trim();
+     if (!enabled || !trimmed || lastQueriedRef.current === trimmed) return;
+@@ -175,13 +181,13 @@ export function useRvMatchPrefill(
+           console.warn("RV Book sector lookup failed", res.status);
+           return;
+         }
+-        const parsed = res.ok && !signal.aborted ? parseRvMatch(await res.json()) : undefined;
++        const parsed = res.ok && !signal.aborted ? parseRvMatch(await res.json(), bics) : undefined;
+         if (!parsed || signal.aborted) return;
+         lastQueriedRef.current = trimmed;
+         const overridden = manualSectorRef.current;
+-        setRvMatch({ ...parsed, overridden });
+-        if (parsed.matchState === "unique" && parsed.suggestedSector && !overridden)
+-          applySector(parsed.suggestedSector);
++        const match = { ...parsed, overridden };
++        setRvMatch(match);
++        applyMatch(match);
+       } catch (failure: unknown) {
+         // Lookup failure is logged and leaves the form usable.
+         if (!signal.aborted) console.warn("RV Book sector lookup failed", failure);
+@@ -192,7 +198,7 @@ export function useRvMatchPrefill(
+       window.clearTimeout(timer);
+       controller.abort();
+     };
+-  }, [enabled, issuerName, manualSectorRef]);
++  }, [enabled, issuerName, manualSectorRef, bics]);
+   return {
+     rvMatch,
+     clearRvMatch: () => {
+diff --git a/web/src/pages/connected/start/plain.ts b/web/src/pages/connected/start/plain.ts
+index 0302499fe..423fef476 100644
+--- a/web/src/pages/connected/start/plain.ts
++++ b/web/src/pages/connected/start/plain.ts
+@@ -132,8 +132,8 @@ export function comparisonLine(portfolio: ReferencePortfolio) {
+   return `${portfolio.name} · ${dated} · ${counted(portfolio.positions, "position", "positions")}`;
+ }
+ 
+-export const LISTED_EQUITY = "Listed equity";
+-export const TICKER = "Ticker";
++export const SECTOR_L1 = "Sector level 1";
++export const SECTOR_L2 = "Sector level 2";
+ export const CONTEXT_DETAILS = "Context details";
+ /** The Focus module choice that names no module. */
+ export const ANY_FOCUS = "Any";
+@@ -242,11 +242,12 @@ export const ISSUER_DETAILS = "Issuer details";
+ export const ISSUER_TEXT_BOXES = [
+   ["borrower_name", "Borrower (legal entity)", "Northbridge Holdings LLC"],
+   ["parent_name", "Parent", "Northbridge Group plc"],
+-  ["sector", "Sector", "Industrials"],
+   ["country", "Country", "United States"],
+-  ["sponsor", "Sponsor", "Harbour Peak Capital"],
++  ["ticker", "Equity ticker", "NBH"],
++  ["bloomberg_ticker", "Bloomberg ticker", "NBRG US Equity"],
+ ] as const;
+ export const ISSUER_LIST_BOXES = [
++  ["sponsors", "Sponsors"],
+   ["aliases", "Other names in the filings"],
+   ["guarantors", "Guarantors"],
+ ] as const;
+@@ -270,7 +271,10 @@ const PLAIN_BOXES: Readonly<Record<string, readonly [section: string, label: str
+       [ISSUER_DETAILS, title],
+     ]),
+   ),
+-  "identity.ticker": [ISSUER_DETAILS, TICKER],
++  "identity.sector": [ISSUER_DETAILS, SECTOR_L2],
++  "identity.sector_l1": [ISSUER_DETAILS, SECTOR_L1],
++  "identity.sector_l2": [ISSUER_DETAILS, SECTOR_L2],
++  "identity.sponsor": [ISSUER_DETAILS, "Sponsors"],
+   "attachments.legal_documents": ["", LEGAL_DOCUMENTS],
+   "module_options.cp6_deep_debate": [MODULE_OPTIONS_TITLE, DEEP_DEBATE],
+ };
+@@ -289,7 +293,7 @@ function pathParts(path: string): Resolved | null {
+     token?.startsWith("[") ? Number(token.slice(1, -1)) : undefined;
+   const plain = PLAIN_BOXES[path];
+   if (plain) return { parts: plain[0] ? [plain[0], plain[1]] : [plain[1]] };
+-  const item = /^identity\.(aliases|guarantors)\[(\d+)\]$/.exec(path);
++  const item = /^identity\.(sponsors|aliases|guarantors)\[(\d+)\]$/.exec(path);
+   const list = ISSUER_LIST_BOXES.find(([key]) => key === item?.[1]);
+   if (list && item?.[2])
+     return { parts: [ISSUER_DETAILS, list[1], `entry ${String(Number(item[2]) + 1)}`] };
+diff --git a/web/src/pages/connected/start/reviewInputs.ts b/web/src/pages/connected/start/reviewInputs.ts
+index c07fc2f7f..8c9a8e48f 100644
+--- a/web/src/pages/connected/start/reviewInputs.ts
++++ b/web/src/pages/connected/start/reviewInputs.ts
+@@ -10,9 +10,10 @@ import {
+   ISSUER_TEXT_BOXES,
+   LEGAL_CHOICES,
+   LEGAL_DOCUMENTS,
+-  LISTED_EQUITY,
+-  TICKER,
++  SECTOR_L1,
++  SECTOR_L2,
+ } from "./plain";
++import { sponsorNames } from "./sector";
+ import { CONTEXT_ROW_KINDS, ROW_SPECS, text, type Row, type RowField, type RowKind } from "./rows";
+ import {
+   BASIS_FIELD,
+@@ -110,25 +111,27 @@ export function attachmentFacts(
+   ];
+ }
+ 
+-function listedWord(listed: boolean | undefined) {
+-  if (listed === undefined) return NOT_GIVEN;
+-  return listed ? "Yes" : "No";
+-}
+-
+-/** The Issuer details boxes; the ticker only for a listed issuer, as the page draws it. */
++/** The Issuer details boxes, the sector as its two levels. */
+ export function issuerDetails({ identity }: Context): InputGroup {
+-  const listed = identity.listed_equity;
+-  const ticker: Fact[] =
+-    listed || !isBlank(identity.ticker) ? [[TICKER, given(identity.ticker)]] : [];
++  // A ticker is drawn only when given, as the equity ticker was before the checkbox went.
++  const tickers = ["ticker", "bloomberg_ticker"];
++  const texts = ISSUER_TEXT_BOXES.filter(
++    ([key]) => !tickers.includes(key) || !isBlank(identity[key]),
++  ).map(([key, title]): Fact => [title, given(identity[key])]);
+   return {
+     title: ISSUER_DETAILS,
+     facts: [
+-      ...[...ISSUER_TEXT_BOXES, ...ISSUER_LIST_BOXES].map(([key, title]): Fact => [
++      ...texts.slice(0, 2),
++      [SECTOR_L1, given(identity.sector_l1)],
++      // An earlier run's free-text sector, not yet chosen from the list, is still sent: shown here.
++      identity.sector_l1 || isBlank(identity.sector)
++        ? [SECTOR_L2, given(identity.sector_l2)]
++        : ["Sector (earlier run)", given(identity.sector)],
++      ...texts.slice(2),
++      ...ISSUER_LIST_BOXES.map(([key, title]): Fact => [
+         title,
+-        given(identity[key]),
++        given(key === "sponsors" ? sponsorNames(identity) : identity[key]),
+       ]),
+-      [LISTED_EQUITY, listedWord(listed)],
+-      ...ticker,
+     ],
+     groups: [],
+   };
+diff --git a/web/src/pages/connected/start/sector.ts b/web/src/pages/connected/start/sector.ts
+new file mode 100644
+index 000000000..ae10fe624
+--- /dev/null
++++ b/web/src/pages/connected/start/sector.ts
+@@ -0,0 +1,47 @@
++import type { BicsList, Context } from "../api";
++
++/** A BICS level 1 name and, when chosen, a level 2 name under it. */
++export type SectorPair = { l1: string; l2: string };
++
++const fold = (text: string) => text.trim().toLowerCase();
++
++/** The pair as the served BICS list spells it, or undefined when the list does not hold it. */
++export function pairInList(bics: BicsList, l1: string, l2: string): SectorPair | undefined {
++  const known = bics.l1.find((name) => fold(name) === fold(l1));
++  if (known === undefined) return undefined;
++  if (!l2.trim()) return { l1: known, l2: "" };
++  const under = bics.l2ByL1[known]?.find((name) => fold(name) === fold(l2));
++  return under === undefined ? undefined : { l1: known, l2: under };
++}
++
++/** The pair the selects show: stored level 1 and 2 only, so what is shown is what is sent. */
++export function shownSector(identity: Context["identity"]): SectorPair {
++  return { l1: identity.sector_l1 ?? "", l2: identity.sector_l2 ?? "" };
++}
++
++/** The identity keys a choice of level 1 and 2 writes; `sector` is level 2, else level 1. */
++export function sectorFields({
++  l1,
++  l2,
++}: SectorPair): Pick<Context["identity"], "sector" | "sector_l1" | "sector_l2"> {
++  return { sector: l2 || l1, sector_l1: l1, sector_l2: l2 };
++}
++
++/** The sponsors the box shows: the names, else an earlier run's single sponsor. */
++export function sponsorNames(identity: Context["identity"]): string[] {
++  if (identity.sponsors?.length) return identity.sponsors;
++  return identity.sponsor?.trim() ? [identity.sponsor.trim()] : [];
++}
++
++/** The served list when the service sent none: the selects are then empty, not invented. */
++export const NO_BICS: BicsList = { l1: [], l2ByL1: {} };
++
++/** The identity without the named keys (a key left out, not set to a blank). */
++export function dropKeys(
++  identity: Context["identity"],
++  keys: readonly (keyof Context["identity"])[],
++): Context["identity"] {
++  return Object.fromEntries(
++    Object.entries(identity).filter(([key]) => !(keys as readonly string[]).includes(key)),
++  ) as Context["identity"];
++}

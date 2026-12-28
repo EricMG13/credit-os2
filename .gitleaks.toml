@@ -1,0 +1,33 @@
+# Default gitleaks rules with exceptions for generated digest maps,
+# reviewer fixture cohort digests (D549), and one Python boolean keyword.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "generated file-name to sha digest maps"
+paths = [
+  # Generated manifests and audit baselines: file name -> sha digest, no credentials.
+  '''^docs/work-pc/''',
+  # Retained audit evidence: file name -> sha digest maps, no credentials.
+  '''^docs/audit/2026-11-16-final/''',
+]
+
+[[allowlists]]
+description = "reviewer fixtures: sha256 cohort digests under the cohort_key field (D549)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^tests/fixtures/dev_route/''']
+regexes = ['''^cohort_key(?:_builder|_reviewer)?"\s*:\s*"[0-9a-f]{64}"''']
+
+[[allowlists]]
+description = "IQ chain evidence lookup: passes a boolean to the include_private keyword"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^react_frontend/iq_chat_v2\.py$''']
+regexes = [
+  '''^include_private=allow_private$''',
+  # In PR history the same keyword followed the argument named lookup_key.
+  '''^lookup_key, include_private=allow_private$''',
+]

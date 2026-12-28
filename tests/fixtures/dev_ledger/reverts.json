@@ -1,0 +1,58 @@
+{
+  "rev": "46448441ce87b206b761e10d6e054a9c6de9a4c7",
+  "escapes": [
+    {
+      "sha": "4fe4ed83f445833322f033d7815c2eeea6e3a3e1",
+      "status": "candidate",
+      "target_sha": null,
+      "pr": 574,
+      "post_merge": null
+    },
+    {
+      "sha": "39fdf966b72391ba106fb1dbd6112256edb72bd4",
+      "status": "candidate",
+      "target_sha": null,
+      "pr": 124,
+      "post_merge": null
+    },
+    {
+      "sha": "b95d8d07e376554abda928b698407f26dbabf43d",
+      "status": "verified-revert",
+      "target_sha": "648a451335f6f66623d29886135cc8f0ab7fbe75",
+      "pr": 336,
+      "post_merge": false
+    },
+    {
+      "sha": "a1faf4d3eb329bdc8779ea091fbca284f4def185",
+      "status": "verified-revert",
+      "target_sha": "69a755eab0a5242959e378af40934e594be667eb",
+      "pr": 230,
+      "post_merge": false
+    },
+    {
+      "sha": "8a3faba56e704a4a8b56a9d3e6b4bb58040eef04",
+      "status": "verified-revert",
+      "target_sha": "a06eb9210fa482a347f027844753eaf417a66a00",
+      "pr": 194,
+      "post_merge": false
+    },
+    {
+      "sha": "6447e073e0a46576ae55f32bff05ac0ab1ac4a9d",
+      "status": "verified-revert",
+      "target_sha": "b063cf12939c39c3d81d20da7bbd71c742fcaccb",
+      "pr": 194,
+      "post_merge": false
+    }
+  ],
+  "report_counts": {
+    "candidate": 2,
+    "verified-revert": 4,
+    "unresolved-target": 0,
+    "confirmed-escape": 0,
+    "verified_by_post_merge": {
+      "true": 0,
+      "false": 4,
+      "null": 0
+    }
+  }
+}

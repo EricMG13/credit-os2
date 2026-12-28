@@ -1,0 +1,342 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 25d273a02..af785c49f 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,27 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-12 — Merged #612: four /code-review fixes in `tools/dev_dispatch.py` (owner instruction)
++
++Branch `claude/fg3-612-review-fixes`, off main `3a5ecfde1`.
++
++**Fixes:**
++- `--service-tier` is refused unless `--client codex`, before any process starts.
++- A catalogue timeout is reported as "catalogue unavailable".
++- A cleanup failure no longer replaces a decided result or an exception that is already propagating; it is recorded as `cleanup_error` instead of exit 124.
++- A model listed on two catalogue pages keeps the union of its tier sets.
++
++**Not applied:** findings 3 (`includeHidden`) and 4 (refusing a null observed tier) wait for K7.6. Finding 7 (the ledger line) was already on main.
++
++**Reviews:**
++- Sol xhigh: FAIL, 612CR-01 Medium. The guard test seeded no Claude route. Fixed in round 1.
++- `mx-precise` (Opus, high): PASS. Every new test fails when its hunk is reverted (probe `revert_hunks.py`), and 24 `finally`-path checks pass on Python 3.13.15.
++
++**Gates:** 380 dev and 159 sweep tests passed. Quality and security: 0 findings. Repo rules: 33 passed.
++
++- agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=y
++- Not verified: a real Codex app-server; an `OSError` cleanup failure on the result and exception paths, which only the reroute test covers.
++
+ ## 2026-12-12 — Factory gaps Plan 3, PR C1b (#612): Codex service tier dispatch and reviewer candidate isolation
+ 
+ PR 612 is T2. It is stacked on PR 610, branch `claude/fg3-c1b-dispatch-tier`, head `4ca6cf7c1`.
+@@ -949,31 +970,6 @@ had no history pointer), fixed in `eb04d742d`, scoped re-review PASS.
+ - R6b: agent=mx-scaffold fix-rounds=1 gates-first-pass=y.
+ - Not verified: links inside `docs/sweeps/**` and `docs/audit/**` (historical records, excluded by the brief).
+ 
+-## 2026-12-03 — Design grill end-of-run R7: pre-merge review and its two fixes (`fceb29933`)
+-
+-`design/base` `5b172e2d3` → `fceb29933`. R6c gates on `5b172e2d3`: quality gate `--base 930f56724` code, security and imports 0; gitleaks
+-0; repo rules 0; web gates 0 (935 files, 13,020 tests); audit, unused, duplication, build, `test:scripts` 0; `test:file:gates` 0 on rerun
+-(its first separate run's log stopped mid-run with no failure line; it passed inside the web gates of the same run); Fallow 0;
+-`proof:connected` 2/2; `react_performance` 0; `checks.yml` run 47020694260 success.
+-R7, `mx-architect` (Fable 5.2) running `adversarial-reviewer` on the PR diff at `5b172e2d3` in two passes, each NOT PASS with one Medium
+-and no High (coordinator rulings R7a M1, R7b F1, D55):
+-(a) an empty row inside an RV-book issuer table stopped `rv_book._body` with no note, so a desk spacer row unmatched every issuer below it
+-while the book read fresh; the stop is kept and the tab notes "rows below empty line N not read" (`fca20100f` test, `738cda537` fix).
+-Re-review: fixed (reviewer probes p1, p2, p5 exit 0). L1 (OpenFIGI groups Borrower Names exactly) was not landed: its fix made
+-`figi_current` never read a two-case borrower's FIGI current (probe p6), worse than the Low; L1, p6 and the Infos go to the owner list.
+-(b) Overview's "N limitations" (the run's rows) and Evidence › What's missing (every handoff's rows, since R4) disagreed whenever CP-8 ran
+-(18 against 19); What's missing now lists the run's rows, module page headers keep their own handoff's rows (R4 attribution key amended,
+-`3c90123b3`, `35069655f`). Library change badges use the reader's notation (`–0.95x YoY`; Low, rode with it). Re-review: PASS (probes B1 and B3, the blocked-module,
+-non-selected alternate and CP-8 variants, exit 1 on base and 0 on the fix); its process Low, the fix commit `f83034e04` raising the
+-attribution key's count to 2 without a key-amendment commit, ruled on record (2 is §1.9.9's count and matches Overview).
+-Gates on `fceb29933`: lint, format, typecheck, unused, Fallow 0; vitest on report, libraryTable, Library and ReportLibrary (401 files,
+-4,445 tests) 0; duplication 3.00 % (gate 3 %, exit 0, no headroom); quality gate `--base 930f56724` code, security and imports 0;
+-gitleaks 0; pytest on `rv_book`, `rv_matching`, market desk, `openfigi_check`, `coverage_market` and repo rules (244 tests) 0.
+-
+-- R7-fix-1: agent=mx-feature fix-rounds=0 gates-first-pass=n. R7-fix-2: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+-- Not verified: the real desk book's layout (spacer rows, text-typed numbers); F1's blocked-module and non-selected alternate variants
+-  beyond the reviewer's reading; the What's missing change by a render; the full web suite and the weekly Python suite on `fceb29933`.
+-
+ ## 2026-12-12 — factory-gaps: docs slice (#608) and builder done-gate (#609)
+ 
+ #608 (`ea33728a5`): per-task review proof section in the dev-coordinator spec, desktop web interface checklist (vercel-labs/web-interface-guidelines `434b7f9`, MIT), component-sources row, `mx-precise` at high effort (owner, 2026-12-12; drift check 0). Review: mx-feature (Sonnet) NOT PASS, then PASS after fix round 1. Gates: `tests/test_repo_rules.py` 33 passed. #609 (`f618823dd`): SubagentStop done-gate for builders (D497), its gates, probes, cross-vendor inspection and three-reviewer pre-merge (D539) green per its PR body; D547 (DGR-01) open as a known limit.
+diff --git a/tests/test_dev_dispatch.py b/tests/test_dev_dispatch.py
+index 23f7a4728..ff869acf4 100644
+--- a/tests/test_dev_dispatch.py
++++ b/tests/test_dev_dispatch.py
+@@ -1257,6 +1257,105 @@ def test_dispatch_unknown_tier_is_argparse_error(dispatch_case, monkeypatch, cap
+         assert db.execute("SELECT run,id,kind FROM events").fetchall() == [("run", "start", "run")]
+ 
+ 
++def test_dispatch_refuses_non_codex_service_tier(dispatch_case, monkeypatch, capsys, tmp_path):
++    from tools import dev_dispatch
++    from tools.dev_route import owner_route
++
++    case = dispatch_case("b_luna")
++    cohort_index = case.argv.index("--cohort") + 1
++    cohort = json.loads(Path(case.argv[cohort_index]).read_text())
++    cohort["client"] = "claude"
++    cohort_path = tmp_path / "claude-cohort.json"
++    cohort_path.write_text(json.dumps(cohort))
++    route_path = tmp_path / "claude-route.json"
++    route_path.write_text(json.dumps({"model": "claude-sonnet-5-5", "effort": "medium"}))
++    owner_route(case.db, cohort_path, route_path, "T2-B-CLAUDE", "Seed the Claude cohort")
++    case.argv[cohort_index] = str(cohort_path)
++    case.argv[case.argv.index("--client") + 1] = "claude"
++
++    def forbidden(*_args, **_kwargs):
++        pytest.fail("tiered Claude dispatch reached authorization, catalogue, or process start")
++
++    monkeypatch.setattr(dev_dispatch, "authorize_dispatch", forbidden)
++    monkeypatch.setattr(dev_dispatch, "read_service_tiers", forbidden)
++    monkeypatch.setattr(dev_dispatch.subprocess, "Popen", forbidden)
++    with held_reader(case.db) as db:
++        before = snap(case.db)
++        ledger_before = list(db.iterdump())
++        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="priority")
++        assert rc == 2
++        assert output["error"] == "--service-tier requires --client codex"
++        case.compare_refusal(db)
++        assert snap(case.db) == before
++        assert list(db.iterdump()) == ledger_before
++
++
++def test_service_tier_catalogue_names_timeout(dispatch_case, monkeypatch):
++    from tools import dev_dispatch
++
++    case = dispatch_case("b_sol")
++    receive = DispatchServer.receive
++
++    def silent(process, line):
++        message = json.loads(line)
++        if message["method"] != "model/list":
++            return receive(process, line)
++        process.captured.append(message)
++        return len(line)
++
++    def select(readers, *_args):
++        return (readers if case.processes[-1].stdout.messages else []), [], []
++
++    monkeypatch.setattr(DispatchServer, "receive", silent)
++    monkeypatch.setattr(dev_dispatch.select, "select", select)
++    with pytest.raises(ValueError, match=r"^Codex service tier catalogue unavailable: .*timed out"):
++        dev_dispatch.read_service_tiers(case.worker, 5)
++    assert len(case.messages("model/list")) == 1
++
++
++def test_service_tier_catalogue_error_survives_cleanup_timeout(dispatch_case, monkeypatch):
++    from tools import dev_dispatch
++
++    case = dispatch_case("b_sol")
++    fixture = case.fixture
++
++    def invalid_page(name):
++        page = fixture(name)
++        if name == "model_list_page1":
++            del page["data"]
++        return page
++
++    def wait(_process, timeout):
++        raise subprocess.TimeoutExpired("catalogue shutdown", timeout)
++
++    monkeypatch.setattr(case, "fixture", invalid_page)
++    monkeypatch.setattr(DispatchServer, "wait", wait)
++    with pytest.raises(
++        ValueError,
++        match=r"^Codex service tier catalogue unavailable: model/list response is missing",
++    ) as error:
++        dev_dispatch.read_service_tiers(case.worker, 5)
++    assert any("catalogue shutdown" in note for note in error.value.__notes__)
++
++
++def test_service_tier_catalogue_merges_repeated_model(dispatch_case, monkeypatch):
++    from tools import dev_dispatch
++
++    case = dispatch_case("b_sol")
++    fixture = case.fixture
++
++    def repeated_model(name):
++        page = fixture(name)
++        if name == "model_list_page2":
++            page["data"].append({"model": "gpt-6.2-sol", "serviceTiers": []})
++        return page
++
++    monkeypatch.setattr(case, "fixture", repeated_model)
++    catalogue = dev_dispatch.read_service_tiers(case.worker, 5)
++    case.compare_catalogue(True)
++    assert catalogue["gpt-6.2-sol"] == {"priority", "ultrafast"}
++
++
+ @pytest.mark.parametrize(
+     "fault",
+     ["error-reply", "not-a-list", "invalid-tiers", "repeated-cursor", "non-string-cursor"],
+@@ -1813,6 +1912,26 @@ def test_dispatch_midturn_tier_change_survives_cleanup_failure(
+         assert observed["reroutes"] == output["reroutes"]
+ 
+ 
++def test_dispatch_completed_turn_survives_cleanup_timeout(dispatch_case, monkeypatch, capsys):
++    case = dispatch_case("b_sol")
++    original_wait = DispatchServer.wait
++
++    def wait(process, timeout):
++        if any(message["method"] == "turn/start" for message in process.captured):
++            raise subprocess.TimeoutExpired("fixture worker shutdown", timeout)
++        return original_wait(process, timeout)
++
++    monkeypatch.setattr(DispatchServer, "wait", wait)
++    with held_reader(case.db) as db:
++        rc, output = run_dispatch_cli(case, monkeypatch, capsys, tier="ultrafast")
++        assert rc == 0, output
++        assert output["status"] == "completed"
++        observed = case.compare_attempt(db, output, "T2-B-SOL", SOL, (0, "ultrafast", "ultrafast"))
++        assert "fixture worker shutdown" in output["cleanup_error"]
++        assert observed["cleanup_error"] == output["cleanup_error"]
++        assert observed["timed_out"] is False
++
++
+ def test_builder_worktree_validation_uses_legacy_porcelain(dispatch_case, monkeypatch, capsys):
+     from tools import dev_dispatch
+ 
+@@ -1838,7 +1957,12 @@ def test_builder_worktree_validation_uses_legacy_porcelain(dispatch_case, monkey
+         assert listings == [["--porcelain"], ["--porcelain"]]
+ 
+ 
+-def test_dispatch_retains_observed_tier_when_turn_start_fails(dispatch_case, monkeypatch, capsys):
++@pytest.mark.parametrize(
++    "cleanup_timeout", [False, True], ids=["clean-shutdown", "shutdown-timeout"]
++)
++def test_dispatch_retains_observed_tier_when_turn_start_fails(
++    dispatch_case, monkeypatch, capsys, cleanup_timeout
++):
+     case = dispatch_case("b_luna")
+     case.response = "luna_medium_observed_default"
+     receive = DispatchServer.receive
+@@ -1852,10 +1976,18 @@ def test_dispatch_retains_observed_tier_when_turn_start_fails(dispatch_case, mon
+         process.stdout.messages.extend(json.dumps(reply).encode() + b"\n")
+         return len(line)
+ 
++    def wait(_process, timeout):
++        raise subprocess.TimeoutExpired("fixture worker shutdown", timeout)
++
+     monkeypatch.setattr(DispatchServer, "receive", fail_turn)
++    if cleanup_timeout:
++        monkeypatch.setattr(DispatchServer, "wait", wait)
+     with held_reader(case.db) as db:
+         rc, output = run_dispatch_cli(case, monkeypatch, capsys)
+-        assert rc == 125
++        assert rc == 125, output
+         assert "turn unavailable" in output["error"]
+         saved = case.compare_attempt(db, output, "T2-B-LUNA", LUNA, (125, None, "default"))
+         assert saved["error"] == output["error"]
++        if cleanup_timeout:
++            assert "fixture worker shutdown" in output["cleanup_error"]
++            assert saved["cleanup_error"] == output["cleanup_error"]
+diff --git a/tools/dev_dispatch.py b/tools/dev_dispatch.py
+index 2d8a00206..3d0c0d81e 100644
+--- a/tools/dev_dispatch.py
++++ b/tools/dev_dispatch.py
+@@ -387,6 +387,23 @@ def _stop_app_server(process: subprocess.Popen[bytes]) -> None:
+     process.wait(timeout=5)
+ 
+ 
++def _cleanup_app_server(
++    process: subprocess.Popen[bytes],
++    primary_error: BaseException | None,
++    *,
++    evidence: dict[str, Any] | None = None,
++) -> None:
++    try:
++        _stop_app_server(process)
++    except (OSError, subprocess.TimeoutExpired) as exc:
++        if primary_error is None and evidence is None:
++            raise
++        if primary_error is not None:
++            primary_error.add_note(f"App-server cleanup failed: {exc}")
++        if evidence is not None:
++            evidence["cleanup_error"] = str(exc)
++
++
+ def _catalogue_page(page: dict[str, Any]) -> dict[str, set[str]]:
+     models = page.get("data")
+     if not isinstance(models, list):
+@@ -411,22 +428,25 @@ def read_service_tiers(cwd: Path, timeout: int) -> dict[str, set[str]]:
+     catalogue: dict[str, set[str]] = {}
+     cursors: set[str] = set()
+     cursor = None
++    catalogue_ready = False
+     try:
+         _initialize(process, deadline, buffer)
+         while True:
+             rpc_send(process, {"id": 2, "method": "model/list", "params": {"cursor": cursor}})
+             page = rpc_response(process, 2, deadline, buffer)
+-            catalogue.update(_catalogue_page(page))
++            for model, tiers in _catalogue_page(page).items():
++                catalogue.setdefault(model, set()).update(tiers)
+             cursor = page.get("nextCursor")
+             if cursor is None:
++                catalogue_ready = True
+                 return catalogue
+             if not isinstance(cursor, str) or cursor in cursors:
+                 raise ValueError("model/list returned an invalid or repeated cursor")
+             cursors.add(cursor)
+-    except (RuntimeError, TypeError, ValueError) as exc:
++    except (RuntimeError, TypeError, ValueError, subprocess.TimeoutExpired) as exc:
+         raise ValueError(f"Codex service tier catalogue unavailable: {exc}") from exc
+     finally:
+-        _stop_app_server(process)
++        _cleanup_app_server(process, None if catalogue_ready else sys.exception())
+ 
+ 
+ def run_codex(
+@@ -436,7 +456,6 @@ def run_codex(
+     started = time.monotonic()
+     deadline = started + request.timeout
+     buffer = bytearray()
+-    mismatch = None
+     result = None
+     try:
+         account = _verify_subscription(process, deadline, buffer)
+@@ -447,8 +466,7 @@ def run_codex(
+         thread_id, writable_roots = _validate_thread(thread, request)
+         expected_tier = request.service_tier or "default"
+         if observed_tier not in (None, expected_tier):
+-            mismatch = TierMismatch(expected_tier, observed_tier)
+-            raise mismatch
++            raise TierMismatch(expected_tier, observed_tier)
+         sandbox = cast(dict[str, Any], thread["sandbox"])
+         rpc_send(
+             process,
+@@ -497,17 +515,11 @@ def run_codex(
+             ),
+         }
+     finally:
+-        try:
+-            _stop_app_server(process)
+-        except (OSError, subprocess.TimeoutExpired) as exc:
+-            if mismatch is not None:
+-                mismatch.add_note(f"Worker cleanup failed: {exc}")
+-                if tier_evidence is not None:
+-                    tier_evidence["cleanup_error"] = str(exc)
+-            elif result is not None and result["rerouted"]:
+-                result["cleanup_error"] = str(exc)
+-            else:
+-                raise
++        _cleanup_app_server(
++            process,
++            sys.exception() if result is None else None,
++            evidence=result if result is not None else tier_evidence,
++        )
+     return result
+ 
+ 
+@@ -629,6 +641,8 @@ def _check_candidate(cwd: Path, role: str, candidate: str | None) -> None:
+ 
+ 
+ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
++    if args.service_tier is not None and args.client != "codex":
++        raise ValueError("--service-tier requires --client codex")
+     route_data = Cohort.model_validate_json(args.cohort.read_bytes())
+     _check_candidate(args.cwd, route_data.role, args.candidate)
+     if route_data.client != args.client or route_data.environment != "local":

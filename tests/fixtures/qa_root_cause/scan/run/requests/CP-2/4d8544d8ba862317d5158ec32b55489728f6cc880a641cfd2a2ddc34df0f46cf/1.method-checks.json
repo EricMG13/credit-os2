@@ -1,0 +1,8 @@
+{
+  "checks": [
+    {"status": "agreed", "reason": "every declared column is present"},
+    {"status": "agreed", "recomputed": 4.2, "stated": "4.2x"},
+    {"status": "agreed", "stated": "Not calculable: unavailable"},
+    {"status": "not checked", "reason": "source not found"}
+  ]
+}
