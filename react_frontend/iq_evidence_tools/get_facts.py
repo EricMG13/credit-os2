@@ -38,7 +38,7 @@ def matches_issuer(row: Mapping[str, Any], issuer_key: str | None, pins: Mapping
     issuer = issuer_grant_key(list_runs.issuer_key(row))
     if issuer_key is not None and issuer_grant_key(issuer_key) != issuer:
         return False
-    return all((key == issuer) == (folder == row["folder"]) for key, folder in pins.items())
+    return not pins or pins.get(issuer) == row["folder"]
 
 
 def live_projection_run(
@@ -95,12 +95,17 @@ def _get_facts(
     issuer_key: str | None,
     window: tuple[int, int],
 ) -> Labelled:
+    revoked = list_runs.revoked_issuers(deps, ctx)
     facts: list[dict[str, Any]] = []
     label: Label = "public"
     with closing(deps.open_library_ro(deps.layout)) as db:
         db.execute("BEGIN")
         row = live_projection_run(deps, db, folder)
-        if row is None or not matches_issuer(row, issuer_key, latest_pin_folders(ctx)):
+        if (
+            row is None
+            or issuer_grant_key(list_runs.issuer_key(row)) in revoked
+            or not matches_issuer(row, issuer_key, latest_pin_folders(ctx))
+        ):
             return Labelled(_EMPTY, "public")
         is_public = list_runs.run_label(row, library_store.read_meta(db)) == "public"
         if deps.shared_catalog_dir is not None and is_public:
@@ -119,7 +124,7 @@ def _get_facts(
                 label = "private"
     keys = ("source_scope", "module", "metric_key", "period", "source_locator")
     facts.sort(
-        key=lambda f: (*(f[k] for k in keys), f["value_exact"] is not None, f["value_exact"])
+        key=lambda f: (*(f[k] for k in keys), f["value_exact"] is not None, f["value_exact"] or "")
     )
     offset, limit = window
     end = offset + limit

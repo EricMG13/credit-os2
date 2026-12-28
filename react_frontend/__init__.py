@@ -1587,6 +1587,7 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
                 shared_catalog_dir=shared_catalog_dir,
                 host_private_dir=host_private_dir,
                 iq_db_path=iq_deps.accounts / iq_store.FILE,
+                authority_outside=iq_tools.authority_outside(tool_deps),
             ),
         ),
         files=iq_deps.accounts,

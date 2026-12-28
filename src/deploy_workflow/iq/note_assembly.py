@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import re
 import sqlite3
 import unicodedata
@@ -31,6 +32,7 @@ from deploy_workflow.iq import (
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     AuthorityUnavailableError,
+    issuer_grant_key,
     read_authority,
 )
 from deploy_workflow.storage_core.publications import MnpiLabel, ResearchNoteDto
@@ -191,6 +193,7 @@ class AccessPolicy:
 
 
 _DEFAULT_POLICY = AccessPolicy()
+_LOG = logging.getLogger(__name__)
 
 
 class Receipt(TypedDict):
@@ -219,6 +222,7 @@ class _Source(NamedTuple):
     label: MnpiLabel
     pins: tuple[chat.Pin, ...]
     result: dict[str, Any] | None = None
+    all_pins: tuple[chat.Pin, ...] = ()
 
 
 def read_binding(iq_db: sqlite3.Connection, note_id: int) -> str | None:
@@ -553,12 +557,13 @@ def _private_issuers(
         }
     clock = None if policy.authority_outside else lambda: op.now
     authority = read_authority(clock=clock, outside=policy.authority_outside)
+    revoked = authority.revoked_issuers(op.actor_id)
     issuers: set[str] = set()
     for pin in pins:
         issuer = entitlements.canonical_issuer_id(pin.key)
         if (
             issuer is None
-            or (op.actor_id, issuer) in authority.revoked_grants
+            or issuer_grant_key(pin.key) in revoked
             or entitlements.get_entitlement_for_issuer(host_db, issuer, op.actor_id) is None
         ):
             raise NotFound
@@ -590,7 +595,7 @@ def _answer_row(db: sqlite3.Connection, sid: str, mid: int) -> sqlite3.Row:
     return row
 
 
-def _source_pins(db: sqlite3.Connection, sid: str, mid: int, seq: int) -> tuple[chat.Pin, ...]:
+def _context_pins(db: sqlite3.Connection, sid: str, mid: int, seq: int) -> tuple[chat.Pin, ...]:
     # A fork inherits up to its exclusive SDK event. A continuation carries
     # parent context only when it has an opening summary.
     rows = db.execute(
@@ -614,10 +619,7 @@ def _source_pins(db: sqlite3.Connection, sid: str, mid: int, seq: int) -> tuple[
         (sid, seq, mid),
     )
     return tuple(
-        chat.Pin(**({"run": "", "digest": ""} | pin))
-        for row in rows
-        for pin in json.loads(row[0])
-        if pin["label"] != "public"
+        chat.Pin(**({"run": "", "digest": ""} | pin)) for row in rows for pin in json.loads(row[0])
     )
 
 
@@ -646,6 +648,112 @@ def _keep_withheld_messages(
     return hidden | frozenset(row["message_id"] for row in rows if row["message_id"] is not None)
 
 
+def _message_chain_issuers(db: sqlite3.Connection, sid: str, mid: int) -> set[str]:
+    if not workbench_schema.has_table(db, "iq_chain_steps"):
+        return set()
+    rows = list(
+        db.execute(
+            """SELECT s.chain_id, s.topic_key FROM iq_chain_steps s
+               JOIN iq_chains c ON c.id = s.chain_id
+               WHERE c.session_id = ? AND s.message_id = ?""",
+            (sid, mid),
+        )
+    )
+    if workbench_schema.has_workbench_tables(db):
+        rows.extend(
+            db.execute(
+                """SELECT s.chain_id, s.topic_key FROM turn_inputs t
+                   JOIN messages m ON m.id = t.message_id
+                   JOIN iq_chain_steps s ON t.chain_step_ref = s.chain_id || ':' || s.idx
+                   JOIN iq_chains c ON c.id = s.chain_id AND c.session_id = m.session_id
+                   WHERE c.session_id = ? AND t.message_id = ?""",
+                (sid, mid),
+            )
+        )
+    keys: set[str] = set()
+    for chain_id, topic in rows:
+        if topic and (topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"):
+            keys.add(topic)
+        bound = event_serializer.chain_binding_issuers(db, chain_id)
+        if bound is None:
+            raise NotFound("source answer not found")
+        keys.update(bound)
+    return keys
+
+
+def _typed_pin_issuers(raw_pins: str) -> set[str]:
+    try:
+        pins = json.loads(raw_pins)
+    except (ValueError, TypeError, RecursionError):
+        raise NotFound("source answer not found") from None
+    if not isinstance(pins, list):
+        raise NotFound("source answer not found")
+    keys: set[str] = set()
+    for pin in pins:
+        if not isinstance(pin, dict):
+            raise NotFound("source answer not found")
+        if "issuerKey" not in pin:
+            continue
+        key = pin["issuerKey"]
+        if not isinstance(key, str):
+            raise NotFound("source answer not found")
+        keys.add(key)
+    return keys
+
+
+def _message_result_issuers(db: sqlite3.Connection, mid: int) -> set[str]:
+    if not workbench_schema.has_table(db, "typed_results"):
+        return set()
+    keys: set[str] = set()
+    for (raw_pins,) in db.execute(
+        "SELECT source_pins_json FROM typed_results WHERE message_id = ?", (mid,)
+    ):
+        keys.update(_typed_pin_issuers(raw_pins))
+    return keys
+
+
+def _name_alias_keys(policy: AccessPolicy, names: set[str]) -> set[str]:
+    if policy.admitted_runs is None:
+        raise NotFound("source answer not found")
+    try:
+        runs: tuple[inputs.RunRef, ...] | None = policy.admitted_runs()
+    except (OSError, sqlite3.Error, ValueError) as error:
+        _LOG.warning("IQ note admitted runs unavailable (%s).", type(error).__name__)
+        raise NotFound("source answer not found") from None
+    if runs is None:
+        raise NotFound("source answer not found")
+    aliases: set[str] = set()
+    for key, group in inputs.issuers(runs).items():
+        if key[:3].casefold() != "id:":
+            continue
+        for run in group.runs:
+            if run.name and run.name.casefold() in names:
+                aliases.add(issuer_grant_key(key))
+    return aliases
+
+
+def _assert_source_not_withheld(
+    iq_db: sqlite3.Connection,
+    op: Operation,
+    source_row: tuple[str, int, tuple[chat.Pin, ...]],
+    policy: AccessPolicy,
+) -> None:
+    sid, mid, pins = source_row
+    issuers = {pin.key for pin in pins}
+    issuers.update(_message_chain_issuers(iq_db, sid, mid))
+    issuers.update(_message_result_issuers(iq_db, mid))
+    if not issuers:
+        return
+    clock = None if policy.authority_outside else lambda: op.now
+    authority = read_authority(clock=clock, outside=policy.authority_outside)
+    revoked = authority.revoked_issuers(op.actor_id)
+    if any(issuer_grant_key(issuer) in revoked for issuer in issuers):
+        raise NotFound("source answer not found")
+    name_keys = {issuer[5:].casefold() for issuer in issuers if issuer[:5].casefold() == "name:"}
+    if name_keys and revoked and (_name_alias_keys(policy, name_keys) & revoked):
+        raise NotFound("source answer not found")
+
+
 def _prose_source(
     db: sqlite3.Connection,
     op: Operation,
@@ -671,9 +779,10 @@ def _prose_source(
     if cohort_step or request.source_result_version is not None:
         raise InvalidRequest
     row = _answer_row(db, sid, mid)
-    pins = _source_pins(db, sid, mid, row["seq"])
+    all_pins = _context_pins(db, sid, mid, row["seq"])
+    pins = tuple(pin for pin in all_pins if pin.label != "public")
     label: MnpiLabel = "private" if session.label == "private" or pins else "public"
-    return _Source(str(row["body"]), label, pins)
+    return _Source(str(row["body"]), label, pins, all_pins=all_pins)
 
 
 def _keep_result(db: sqlite3.Connection, request: KeepAnswer) -> sqlite3.Row | None:
@@ -742,6 +851,7 @@ def _comparison_source(
     ):
         raise InvalidRequest
     history: tuple[chat.Pin, ...] = ()
+    all_history: tuple[chat.Pin, ...] = ()
     if mid is not None:
         if row["step_id"] == cohort_compare.JOINT_STEP and typed_results.is_cohort_step_message(
             db, mid
@@ -751,11 +861,14 @@ def _comparison_source(
             ).fetchone()
             if step["state"] != "ready":
                 raise InvalidRequest
-        history = _source_pins(db, session.id, mid, _answer_row(db, session.id, mid)["seq"])
+        all_history = _context_pins(db, session.id, mid, _answer_row(db, session.id, mid)["seq"])
+        history = tuple(pin for pin in all_history if pin.label != "public")
     private = row["label"] == "private" or session.label == "private" or bool(history)
     private_pins = _comparison_pins(projected["sourcePins"]) if private else ()
     label: MnpiLabel = "private" if private else "public"
-    return _Source(_comparison_body(projected), label, (*private_pins, *history), projected)
+    return _Source(
+        _comparison_body(projected), label, (*private_pins, *history), projected, all_history
+    )
 
 
 def _project_keep_result(
@@ -957,7 +1070,11 @@ def _receipt_comparisons(db: sqlite3.Connection, receipt: Receipt) -> list[sqlit
 
 
 def _receipt_pins(
-    db: sqlite3.Connection, op: Operation, receipt: Receipt, access: ComparisonAccess
+    db: sqlite3.Connection,
+    op: Operation,
+    receipt: Receipt,
+    access: ComparisonAccess,
+    policy: AccessPolicy,
 ) -> tuple[chat.Pin, ...]:
     entries = cast(list[dict[str, object]], receipt["note"]["entries"])
     sources = {
@@ -973,7 +1090,9 @@ def _receipt_pins(
             withheld[sid] = _keep_withheld_messages(db, sid, access)
         if mid in withheld[sid]:
             raise NotFound
-        pins.update(_source_pins(db, sid, mid, _answer_row(db, sid, mid)["seq"]))
+        all_pins = _context_pins(db, sid, mid, _answer_row(db, sid, mid)["seq"])
+        _assert_source_not_withheld(db, op, (sid, mid, all_pins), policy)
+        pins.update(pin for pin in all_pins if pin.label != "public")
     for entry in entries:
         result = entry.get("typed_result")
         if isinstance(result, dict) and entry["source_label"] == "private":
@@ -1008,13 +1127,13 @@ def _authorize_replay(
         )
         if policy.require_authority and not protected:
             read_authority(outside=policy.authority_outside)
-        pins = _receipt_pins(iq_db, op, receipt, access)
-        if protected and pins:
-            if not _pins_authorized([{"issuerKey": pin.key} for pin in pins], access):
-                raise NotFound
-            # The receipt retains historical run pins. Live issuer access governs replay.
-            policy = replace(policy, admitted_runs=None)
         with _keep_authority(protected):
+            pins = _receipt_pins(iq_db, op, receipt, access, policy)
+            if protected and pins:
+                if not _pins_authorized([{"issuerKey": pin.key} for pin in pins], access):
+                    raise NotFound
+                # The receipt retains historical run pins. Live issuer access governs replay.
+                policy = replace(policy, admitted_runs=None)
             _private_issuers(host_db, op, pins, policy)
 
 
@@ -1076,6 +1195,24 @@ def _append(db: sqlite3.Connection, op: Operation, edition: _Edition, source: _S
     return source._replace(body=body)
 
 
+def _verify_source_access(
+    iq_db: sqlite3.Connection,
+    op: Operation,
+    request: KeepAnswer,
+    source: _Source,
+    policy: AccessPolicy,
+) -> None:
+    mid = (
+        request.source_message_id
+        if source.result is None
+        else cast(int | None, source.result.get("messageId"))
+    )
+    if mid is not None:
+        _assert_source_not_withheld(
+            iq_db, op, (request.source_session_id, mid, source.all_pins), policy
+        )
+
+
 def keep_answer(
     iq_db: sqlite3.Connection,
     host_db: sqlite3.Connection,
@@ -1101,6 +1238,7 @@ def keep_answer(
         source = _source(iq_db, op, request, policy, protected)
         protected = protected or source.result is not None
         with _keep_authority(protected):
+            _verify_source_access(iq_db, op, request, source, policy)
             issuers = _private_issuers(host_db, op, source.pins, policy)
         if source.result is None:
             source = source._replace(body=_passage(source.body, request.body))

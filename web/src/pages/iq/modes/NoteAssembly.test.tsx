@@ -348,3 +348,38 @@ it("unlocks the bound form after a definitive refusal", async () => {
     operation_id: (first as { operation_id: string }).operation_id,
   });
 });
+
+it("keeps processing later keeps after a subscriber throws on the same note", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const first = makeDeferred();
+  const fetch = mockFetch((_url, init) => {
+    const body = parseRequestBody(init) as typeof keepWire;
+    return jsonReply({
+      operation_id: body.operation_id,
+      replayed: false,
+      note: { ...note, rev: 2 },
+    });
+  });
+  fetch.mockImplementationOnce(() => first.promise);
+  let threw = false;
+  const unsubscribe = subscribe(() => {
+    if (!threw && getItems().some((item) => item.status === "completed")) {
+      threw = true;
+      throw new Error("listener boom");
+    }
+  });
+  try {
+    const task1 = enqueueKeep(keep, true);
+    const task2 = enqueueKeep({ ...keep, sourceMessageId: 2, operationId: "next" }, true);
+    first.resolve(
+      jsonReply({ operation_id: keep.operationId, replayed: false, note: { ...note, rev: 2 } }),
+    );
+    if (!task1) throw new Error("expected first keep promise");
+    await expect(task1).rejects.toThrow("listener boom");
+    await task2;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith("Keep queue lane task failed", "Error");
+  } finally {
+    unsubscribe();
+  }
+});

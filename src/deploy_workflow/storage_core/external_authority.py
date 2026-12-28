@@ -65,7 +65,8 @@ def _read(
             actor, issuer = _grant(grant)
             revoked.add((actor, issuer))
             # Restore also deletes grants stored under the original case-sensitive key.
-            revoked.add((actor, grant["issuer_id"].removeprefix("id:")))
+            raw_id = grant["issuer_id"]
+            revoked.add((actor, raw_id[3:] if raw_id[:3].casefold() == "id:" else raw_id))
         return path, raw, Authority(revision, generation, now.astimezone(UTC), frozenset(revoked))
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise AuthorityUnavailableError("The library cannot be read right now.") from error
@@ -74,6 +75,8 @@ def _read(
 def issuer_grant_key(issuer: str) -> str:
     if issuer[:3].casefold() == "id:":
         return issuer[3:].casefold()
+    if issuer[:5].casefold() == "name:":
+        return "name:" + issuer[5:].casefold()
     return issuer if ":" in issuer else issuer.casefold()
 
 

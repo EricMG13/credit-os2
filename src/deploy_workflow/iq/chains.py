@@ -448,7 +448,9 @@ def _step_sources(
     if topic is None:
         keys = sorted(typed_results.chain_cohort_members(db, cid))
     else:
-        own_issuer = topic in bindings or topic.startswith(("id:", "name:"))
+        own_issuer = (
+            topic in bindings or topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"
+        )
         keys = members.get(topic, [topic] if own_issuer else [p.key for p in pins])
     by_key = {p.key: p for p in pins}
     return {

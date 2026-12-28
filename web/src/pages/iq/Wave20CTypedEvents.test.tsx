@@ -14,6 +14,7 @@ import {
   applySavedSession,
   applyWithholdingSignal,
   EMPTY_RESULTS,
+  hiddenMessageIds,
   normalizeLegacyMessage,
   redactCachedSession,
 } from "./eventReducer";
@@ -852,4 +853,38 @@ it("caps withholding backoff and reloads once per message removal or full restor
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("drops non-authoritative available results when a saved session withholds", () => {
+  const incoming = { ...authorized, withheld: true };
+  const opts = { requestEpoch: 0, authoritative: false };
+  const next = applySavedSession(EMPTY_RESULTS, incoming, opts);
+  expect(next.entitlementEpoch).toBe(1);
+  expect(next.unscopedWithholding).toBe(true);
+  expect(next.byId).toEqual({});
+  expect(hiddenMessageIds(incoming, next, true)).toEqual(new Set([2, 4]));
+  expect(redactCachedSession(incoming, next).messages).toMatchObject([
+    { body: "Unavailable" },
+    { body: "Unavailable" },
+  ]);
+});
+
+it("redacts messages and pending results on unscoped withholding without a session id", () => {
+  const cached = { ...authorized, pendingResults: [pending] };
+  const unscoped = applyWithholdingSignal(EMPTY_RESULTS, { withheldResultIds: [] });
+  expect(unscoped.withheldSessionIds.size).toBe(0);
+  expect(unscoped.unscopedWithholding).toBe(true);
+  const view = redactCachedSession(cached, unscoped);
+  expect(view.title).toBe("Unavailable");
+  expect(view.messages).toMatchObject([{ body: "Unavailable" }, { body: "Unavailable" }]);
+  expect(view.pendingResults).toEqual([
+    {
+      schemaVersion: 1,
+      resultId: jointId,
+      resultVersion: 1,
+      messageId: null,
+      available: false,
+      status: "unavailable",
+    },
+  ]);
 });

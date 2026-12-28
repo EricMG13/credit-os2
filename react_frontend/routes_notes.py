@@ -1066,7 +1066,7 @@ def _evidence_run(db: sqlite3.Connection, ref: RunRef | None) -> evidence.Eviden
 def _evidence_ref(
     refs: tuple[RunRef, ...], key: str, actor: int, layout: Layout, host: Path | None
 ) -> RunRef | None:
-    private = iq_tools_s2._resolve_ref(refs, key, include_private=True)
+    private = iq_tools_s2._resolve_ref(refs, key, include_private=True, pins=())
     if private is not None and private.label == "private":
         if admission.run_owner_lookup(layout)(private.folder) == actor:
             return private
@@ -1080,7 +1080,7 @@ def _evidence_ref(
                         return private
             except (StoreError, sqlite3.DatabaseError, OSError) as error:
                 _LOG.warning("Evidence entitlement unavailable (%s).", type(error).__name__)
-    return iq_tools_s2._resolve_ref(refs, key, include_private=False)
+    return iq_tools_s2._resolve_ref(refs, key, include_private=False, pins=())
 
 
 def handle_evidence_check_post(
@@ -1167,9 +1167,10 @@ def _keep_readers(
     edition = _read_edition(stores.iq, note_id)
     # The scope-subset check already implies grants for eligible readers. A
     # revocation outside host.db can still narrow their source access.
+    normalized = {issuer_grant_key(issuer) for issuer in issuers}
     return not any(
         reader != edition.note.owner_id
-        and issuer in issuers
+        and issuer_grant_key(issuer) in normalized
         and _has_scope_grants(stores.host, reader, edition.version.issuers)
         for reader, issuer in authority.revoked_grants
     )
@@ -1199,6 +1200,13 @@ def _keep_arguments(
         source_result_id=_assembly_text(rid) if rid is not None else None,
         source_result_version=_id(version) if version is not None else None,
     )
+
+
+def _admitted_runs(layout: Layout) -> tuple[RunRef, ...]:
+    library = iq_routes._library(layout)
+    if library.status != "ready":
+        raise AuthorityUnavailableError("The library cannot be read right now.")
+    return library.runs
 
 
 def handle_notes_keep_post(
@@ -1234,7 +1242,7 @@ def handle_notes_keep_post(
     request = _keep_arguments(payload, target_note_id)
     policy = replace(
         stores.attachments,
-        admitted_runs=lambda: iq_routes._library(deps.layout).runs,
+        admitted_runs=partial(_admitted_runs, deps.layout),
         authority_outside=(deps.accounts, deps.layout.root),
         target_readers_can_read=partial(_keep_readers, stores),
         require_authority=True,

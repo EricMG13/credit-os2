@@ -111,6 +111,33 @@ def _withheld_notices(db: sqlite3.Connection, session_id: str) -> frozenset[int]
     )
 
 
+def _decode_meta_dict(db: sqlite3.Connection, key: str) -> tuple[bool, dict[str, object]]:
+    if not workbench_schema.has_table(db, "meta"):
+        return True, {}
+    row = db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return True, {}
+    try:
+        decoded = json.loads(row[0])
+    except (ValueError, TypeError, RecursionError):
+        return False, {}
+    return (True, decoded) if isinstance(decoded, dict) else (False, {})
+
+
+def chain_binding_issuers(db: sqlite3.Connection, chain_id: str) -> frozenset[str] | None:
+    """Return issuer keys bound to a chain, or None when binding metadata is unreadable."""
+    ok_pins, pins = _decode_meta_dict(db, f"chain_readiness_pins:{chain_id}")
+    ok_members, members = _decode_meta_dict(db, f"chain_topic_members:{chain_id}")
+    if not ok_pins or not ok_members:
+        return None
+    keys = {key for key in pins if isinstance(key, str)}
+    for refs in members.values():
+        if not isinstance(refs, list) or any(not isinstance(key, str) for key in refs):
+            return None
+        keys.update(refs)
+    return frozenset(keys)
+
+
 def _chain_message_topics(db: sqlite3.Connection, session_id: str) -> Iterator[sqlite3.Row]:
     if not workbench_schema.has_table(db, "iq_chain_steps"):
         return
@@ -153,6 +180,7 @@ def _withheld_chain_messages(
 ) -> frozenset[int]:
     entitled, admitted = access
     hidden: dict[str, bool] = {}
+    bindings: dict[str, frozenset[str] | None] = {}
     messages = set()
     for mid, topic, skill_id, cid in _chain_message_topics(db, session_id):
         if skill_id == cohort_compare.JOINT_SKILL:
@@ -162,13 +190,19 @@ def _withheld_chain_messages(
                 )
             if hidden[cid]:
                 messages.add(mid)
-        elif (
-            entitled is not None
-            and topic
-            and topic.startswith(("id:", "name:"))
-            and topic not in entitled
-        ):
-            messages.add(mid)
+        if entitled is not None:
+            if cid not in bindings:
+                bindings[cid] = chain_binding_issuers(db, cid)
+            bound = bindings[cid]
+            is_issuer = bool(topic) and (
+                topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"
+            )
+            if (
+                (is_issuer and topic not in entitled)
+                or bound is None
+                or any(key not in entitled for key in bound)
+            ):
+                messages.add(mid)
     return frozenset(messages)
 
 

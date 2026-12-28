@@ -43,6 +43,7 @@ from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.external_authority import (
     AUTHORITY_ENV,
     AuthorityUnavailableError,
+    issuer_grant_key,
     read_authority,
 )
 from deploy_workflow.storage_core.host_private import (
@@ -365,10 +366,11 @@ def _project_view(
         view.update(listId=list_id, listRevision=own_list)
         if list_origin != "independent":
             origin = list_origin
+    revoked = p.auth.revoked_issuers(p.actor)
     revisions = {}
     for row in _view_rows(service, principal, spec):
         key = row.get("issuerKey") or row["key"]
-        if (p.actor, key.removeprefix("id:")) not in p.auth.revoked_grants:
+        if issuer_grant_key(key) not in revoked:
             instrument = row.get("figi") if spec.get("mode") == "instruments" else None
             cells = [_field(row, field, spec.get("periodKey")) for field in screen["columns"]]
             revisions[row["key"]] = [key, instrument, _view_revision([row.get("runFolder"), cells])]
@@ -494,10 +496,11 @@ def _current_view(p: Projection, views: CoverageViews, saved: Payload) -> Refres
         is not None
         for member in saved["members"]
     )
+    revoked = p.auth.revoked_issuers(p.actor)
     prior = {
         key: row
         for key, row in original["rowRevisions"].items()
-        if (p.actor, row[0].removeprefix("id:")) not in p.auth.revoked_grants
+        if issuer_grant_key(row[0]) not in revoked
     }
     old_rows = [row for row in original["rowOrder"] if row in prior]
     fields = ("screenRevision", "listRevision")
@@ -778,10 +781,11 @@ def _selection(p: Projection, views: CoverageViews, action: str, body: Payload) 
             "viewLabel": view["viewLabel"],
             "viewChanged": False,
         }
+    revoked = p.auth.revoked_issuers(p.actor)
     rows = [
         key
         for key in view["rowOrder"]
-        if (p.actor, view["rowRevisions"][key][0].removeprefix("id:")) not in p.auth.revoked_grants
+        if issuer_grant_key(view["rowRevisions"][key][0]) not in revoked
     ]
     return {
         "returnView": _return_projection(view, rows),

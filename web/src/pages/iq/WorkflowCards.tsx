@@ -31,7 +31,11 @@ type Props = {
   runDrafts?: readonly V2.RunDraftReply[];
   topicNames?: ReadonlyMap<string, string>;
   viewFirstTarget?: ViewFirstRequired | null;
-  privateWarning?: { matchedCount: number; scanIncomplete: boolean } | null;
+  privateWarning?: {
+    matchedCount: number;
+    scanIncomplete: boolean;
+    chain?: V2.ChainReply;
+  } | null;
   workflowError?: string | null;
   ready?: { mode: V2.ChainMode; skills: readonly PickedSkill[] } | null;
   onAction: (action: WorkflowAction) => void;
@@ -230,7 +234,7 @@ export function WorkflowCards(p: Props) {
         color={sec ? "secondary" : "primary"}
         isDisabled={
           (isWarn
-            ? busy || (a.kind === "warn_send" && warn && "chain" in warn && p.deskActionsBlocked)
+            ? busy || (a.kind === "warn_send" && warn?.chain !== undefined && p.deskActionsBlocked)
             : wfDis) || dis
         }
         onPress={() => {

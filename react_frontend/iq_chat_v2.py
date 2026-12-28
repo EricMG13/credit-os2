@@ -300,10 +300,16 @@ def build_p4_extra_tools(  # noqa: PLR0913 - signature fixed for RUN-10b
     shared_catalog_dir: Path | None,
     host_private_dir: Path | None,
     iq_db_path: Path | None = None,
+    authority_outside: tuple[Path, ...] | None = None,
 ) -> tuple[runner.Tool, ...]:
     """Build COS evidence tools and the independently gated sandbox and outbound tools."""
     deps = iq_evidence_tools.EvidenceToolDeps(
-        layout, open_library_ro, admitted_filter, shared_catalog_dir, host_private_dir
+        layout,
+        open_library_ro,
+        admitted_filter,
+        shared_catalog_dir,
+        host_private_dir,
+        authority_outside=authority_outside,
     )
     tools = [_cos_tool(tool, iq_db_path) for tool in iq_evidence_tools.build_registry(deps).tools()]
     if _capability_enabled(_SANDBOX_PART, layout, host_private_dir):
@@ -862,13 +868,15 @@ def _chain_sources_visible(
     if entitled is None:
         return True
     keys = {
-        s.topic_key for s in ch.steps if s.topic_key and s.topic_key.startswith(("id:", "name:"))
+        s.topic_key
+        for s in ch.steps
+        if s.topic_key
+        and (s.topic_key[:3].casefold() == "id:" or s.topic_key[:5].casefold() == "name:")
     }
-    if (bound := _load_chain_binding(db, ch.id)) is not None:
-        pins, members, _ = bound
-        keys.update(pins)
-        keys.update(key for refs in (members or {}).values() for key in refs)
-    return all(key in entitled for key in keys)
+    bound = event_serializer.chain_binding_issuers(db, ch.id)
+    if bound is None:
+        return False
+    return all(key in entitled for key in keys | bound)
 
 
 def _chain_results_visible(
@@ -1881,6 +1889,23 @@ def _recover_auto_target(d: Deps, sid: str, mid: int) -> None:
             d.waiters.bump(affected_sid)
 
 
+async def _auto_write_safe(
+    d: Deps,
+    ch: cp.Chain,
+    completed: tuple[int, int],
+    seat: int | None | http_base.Reply,
+) -> _ContinueOutcome | None:
+    try:
+        return await asyncio.to_thread(_auto_write, d, ch, completed, seat)
+    except sqlite3.Error as error:
+        error_frames(_LOG, "IQ Auto advancement write failed", error)
+        try:
+            return await asyncio.to_thread(_auto_write, d, ch, completed, _e("runtime_unavailable"))
+        except sqlite3.Error as fallback_error:
+            error_frames(_LOG, "IQ Auto advancement fallback write failed", fallback_error)
+            return None
+
+
 async def auto_advance_after_step(d: Deps, sid: str, completed_message_id: int) -> int | None:
     """Continue only the Auto chain that owns the just-completed turn."""
     try:
@@ -1897,12 +1922,7 @@ async def auto_advance_after_step(d: Deps, sid: str, completed_message_id: int) 
         seat = await asyncio.to_thread(_check_auto_seat, d, ch.owner_id, model)
     except http_base.Reply as reply:
         seat = reply
-    completed = (idx, completed_message_id)
-    try:
-        outcome = await asyncio.to_thread(_auto_write, d, ch, completed, seat)
-    except sqlite3.Error as error:
-        error_frames(_LOG, "IQ Auto advancement write failed", error)
-        outcome = await asyncio.to_thread(_auto_write, d, ch, completed, _e("runtime_unavailable"))
+    outcome = await _auto_write_safe(d, ch, (idx, completed_message_id), seat)
     if outcome is None:
         return None
     if isinstance(outcome, _DeferredRefusal):
