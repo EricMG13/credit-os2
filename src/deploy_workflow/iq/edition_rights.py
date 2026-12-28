@@ -1,0 +1,363 @@
+"""Resolve immutable note editions and evaluate current rights for each recipient."""
+
+import json
+import logging
+import sqlite3
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import dataclass
+from typing import Any, TypedDict, cast
+
+from deploy_workflow.accounts import entitlements
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.iq import (
+    claims,
+    evidence_resolver,
+    note_assembly,
+    notes,
+    signal_carry,
+    theme_claims,
+)
+from deploy_workflow.iq.publication_service import Edition, _entry_rows
+from deploy_workflow.storage_core.external_authority import (
+    Authority,
+    AuthorityUnavailableError,
+    issuer_grant_key,
+    read_authority,
+)
+from deploy_workflow.storage_core.protocols import StoreError
+
+_LOG = logging.getLogger(__name__)
+_LICENCE_FIELDS = (
+    "ai_allowed",
+    "share_excerpts",
+    "redistribute_allowed",
+    "export_allowed",
+    "login_only",
+)
+_READ_ERRORS = (StoreError, sqlite3.Error, OSError, library_store.LibraryStoreError)
+
+
+class Rights(TypedDict):
+    display: bool
+    process: bool
+    quote: bool
+    redistribute: bool
+    export: bool
+
+
+class Component(Rights):
+    componentId: str
+    kind: str
+    reasons: list[str]
+
+
+class ComponentRights(Rights):
+    components: list[Component]
+
+
+class EditionContent(TypedDict):
+    text: str
+    claims: list[dict[str, Any]]
+    entries: list[dict[str, Any]]
+    authorLabel: str
+    pins: list[dict[str, str]]
+    omittedOperations: list[dict[str, str]]
+
+
+@dataclass(frozen=True)
+class RightsContext:
+    iq: sqlite3.Connection
+    host: sqlite3.Connection
+    evidence: evidence_resolver.EvidenceConfig
+    attachments_authorized: Callable[[int, int], bool]
+
+
+def edition_content(
+    iq: sqlite3.Connection, edition: Edition, operation: sqlite3.Row, author_label: str
+) -> EditionContent:
+    if operation["eligible_rows_only"]:
+        projection = json.loads(operation["projection_json"])
+        text, claims_data, entries = projection["text"], projection["claims"], projection["entries"]
+    else:
+        text = edition.version.text
+        claims_data = [
+            claims._claim_body_v2(saved.claim)
+            for saved in theme_claims.read(iq, edition.version.id)
+        ]
+        entries = _entry_rows(iq, edition)
+    return {
+        "text": text,
+        "claims": claims_data,
+        "entries": entries,
+        "authorLabel": author_label,
+        "pins": json.loads(operation["pins_json"]),
+        "omittedOperations": json.loads(operation["omissions_json"]),
+    }
+
+
+def frozen_author_label(iq: sqlite3.Connection, note_id: int) -> str | None:
+    row = iq.execute("SELECT author_label FROM pub_edition_meta WHERE note_id=?", (note_id,))
+    saved = row.fetchone()
+    return str(saved[0]) if saved is not None else None
+
+
+def _component(
+    component_id: str, kind: str, reason: str | None = None, *, private: bool = False
+) -> Component:
+    allowed = reason is None
+    return {
+        "componentId": component_id,
+        "kind": kind,
+        "display": allowed,
+        "process": allowed,
+        "quote": allowed,
+        "redistribute": allowed and not private,
+        "export": allowed and not private,
+        "reasons": [reason] if reason else ["private_mnpi_restriction"] if private else [],
+    }
+
+
+def _aggregate(components: list[Component]) -> ComponentRights:
+    return {
+        "display": all(item["display"] for item in components),
+        "process": all(item["process"] for item in components),
+        "quote": all(item["quote"] for item in components),
+        "redistribute": all(item["redistribute"] for item in components),
+        "export": all(item["export"] for item in components),
+        "components": components,
+    }
+
+
+def _denied(reason: str) -> ComponentRights:
+    return _aggregate([_component("edition", "note", reason)])
+
+
+def _registry(host: sqlite3.Connection) -> dict[str, Any] | None:
+    row = host.execute(
+        "SELECT value_json FROM adm_settings WHERE key = 'iq_source_licences'"
+    ).fetchone()
+    if row is None:
+        return {}
+    try:
+        result = json.loads(row[0])
+    except (ValueError, TypeError):
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def _licence_rights(component: Component, entry: object) -> Component:
+    if isinstance(entry, dict) and entry.get("revoked") is True:
+        return _component(component["componentId"], component["kind"], "source_access_revoked")
+    if not isinstance(entry, dict) or any(
+        type(entry.get(key)) is not bool for key in _LICENCE_FIELDS
+    ):
+        component.update({"process": False, "quote": False, "redistribute": False, "export": False})
+        component["reasons"].append("unknown_source_licence")
+        return component
+
+    quote = entry["share_excerpts"] and not entry["login_only"]
+    flags = {
+        "process": entry["ai_allowed"],
+        "quote": quote,
+        "redistribute": entry["redistribute_allowed"],
+        "export": entry["export_allowed"] and quote,
+    }
+    component["process"] &= flags["process"]
+    component["quote"] &= flags["quote"]
+    component["redistribute"] &= flags["redistribute"]
+    component["export"] &= flags["export"]
+    component["reasons"].extend(
+        f"source_licence_no_{key}" for key, value in flags.items() if not value
+    )
+    return component
+
+
+def _run_components(
+    ctx: RightsContext, operation: sqlite3.Row
+) -> dict[str, evidence_resolver.Run | None]:
+    pins = json.loads(operation["pins_json"])
+    if not pins:
+        return {}
+    config = ctx.evidence
+    try:
+        with (
+            closing(library_store.open_db(config.layout.engine / "library", read_only=True)) as db,
+            notes._read_snapshot(db),
+        ):
+            return {
+                pin["run_id"]: evidence_resolver._live_run(
+                    config, db, claims.PinnedRun(pin["run_id"], pin["digest"])
+                )
+                for pin in pins
+            }
+    except _READ_ERRORS as error:
+        _LOG.warning("Edition run seal unavailable (%s).", type(error).__name__)
+        return {pin["run_id"]: None for pin in pins}
+
+
+def _retained_signal(
+    ctx: RightsContext, edition: Edition, operation: sqlite3.Row
+) -> tuple[signal_carry.Carried, ...]:
+    entries = (
+        json.loads(operation["projection_json"])["entries"]
+        if operation["eligible_rows_only"]
+        else _entry_rows(ctx.iq, edition)
+    )
+    holders: set[signal_carry.Holder] = set()
+    if (bound := note_assembly.read_binding(ctx.iq, edition.note.idea_id)) is not None:
+        holders.add(signal_carry.Holder("session", bound))
+    for entry in entries:
+        if isinstance(sid := entry.get("source_session_id"), str):
+            holders.add(signal_carry.Holder("session", sid))
+        if type(mid := entry.get("source_message_id")) is int:
+            holders.add(signal_carry.Holder("message", mid))
+    return signal_carry.carried(ctx.iq, holders)
+
+
+def _signal_available(ctx: RightsContext, sources: tuple[signal_carry.Carried, ...]) -> bool:
+    if not sources:
+        return True
+    root = ctx.evidence.layout.root
+    try:
+        (root / "signal" / "signal.db").lstat()
+    except FileNotFoundError:
+        return True
+    except OSError as error:
+        _LOG.warning("Edition Signal store unavailable (%s).", type(error).__name__)
+        return False
+    return isinstance(signal_carry.before_release(root, sources), signal_carry.Release)
+
+
+def _private_scope(
+    ctx: RightsContext, edition: Edition, operation: sqlite3.Row
+) -> dict[str, list[tuple[str, int | None]]] | None:
+    note = edition.note
+    scope: dict[str, list[tuple[str, int | None]]] = {}
+    if note.mnpi_label == "private":
+        issuers = notes._author_publication_issuers(note, edition.version.issuers, operation)
+        scope["edition"] = [(issuer, note.owner_id) for issuer in issuers]
+    if note.snapshot_revision_id is not None:
+        revision = entitlements.get_revision(ctx.host, note.snapshot_revision_id)
+        if revision is None or revision.state != "published":
+            return None
+        if revision.html_sha256 != note.snapshot_html_sha256:
+            return None
+        if revision.mnpi_label == "private":
+            scope.setdefault("edition", []).append((revision.issuer_id, revision.owner_id))
+    return scope
+
+
+def _private_denied(
+    ctx: RightsContext,
+    authority: Authority,
+    recipient_id: int,
+    scope: dict[str, list[tuple[str, int | None]]],
+    edition: Edition,
+) -> bool:
+    if scope and not any(scope.values()) and recipient_id != edition.note.owner_id:
+        return True
+    return any(
+        not evidence_resolver.private_readers(ctx.host, authority, issuer, owner, (recipient_id,))
+        for issuers in scope.values()
+        for issuer, owner in issuers
+    )
+
+
+def _components(
+    runs: dict[str, evidence_resolver.Run],
+    sources: tuple[signal_carry.Carried, ...],
+    registry: dict[str, Any] | None,
+    private: bool,
+) -> list[Component]:
+    result: list[Component] = []
+    for folder, run in runs.items():
+        key = f"run:{folder}"
+        component = _component(key, "pinned_run", private=private or run.private)
+        if registry is None or key in registry:
+            component = _licence_rights(component, None if registry is None else registry[key])
+        result.append(component)
+    for source in sources:
+        key = f"signal_id:{source.source_id}"
+        entry = (
+            None
+            if registry is None
+            else registry.get(key, registry.get(f"signal:{source.source_kind}"))
+        )
+        result.append(_licence_rights(_component(key, "signal_source", private=private), entry))
+    if not result:
+        result.append(_component("edition", "note", private=private))
+    return result
+
+
+def _run_rights(
+    ctx: RightsContext,
+    edition: Edition,
+    operation: sqlite3.Row,
+    authority: Authority,
+    recipient_id: int,
+) -> ComponentRights:
+    indexed = _run_components(ctx, operation)
+    unavailable = [
+        _component(f"run:{folder}", "pinned_run", "source_seal_unavailable")
+        for folder, run in indexed.items()
+        if run is None
+    ]
+    if unavailable:
+        return _aggregate(unavailable)
+    runs = cast(dict[str, evidence_resolver.Run], indexed)
+    if _revoked(authority, recipient_id, tuple(run.issuer for run in runs.values())):
+        return _denied("authority_revoked")
+    scope = _private_scope(ctx, edition, operation)
+    if scope is None:
+        return _denied("source_access_revoked")
+    scope.update(
+        (folder, [(run.issuer, run.owner_id)]) for folder, run in runs.items() if run.private
+    )
+    if _private_denied(ctx, authority, recipient_id, scope, edition):
+        return _denied("private_entitlement_missing")
+    sources = _retained_signal(ctx, edition, operation)
+    if not _signal_available(ctx, sources):
+        return _denied("source_access_revoked")
+    return _aggregate(_components(runs, sources, _registry(ctx.host), bool(scope)))
+
+
+def _revoked(authority: Authority, recipient_id: int, issuers: tuple[str, ...]) -> bool:
+    revoked = authority.revoked_issuers(recipient_id)
+    return any(issuer_grant_key(issuer) in revoked for issuer in issuers)
+
+
+def source_rights(
+    ctx: RightsContext, edition: Edition, operation: sqlite3.Row, *, recipient_id: int
+) -> ComponentRights:
+    """Check source access for both live and historical editions."""
+    try:
+        authority = read_authority(outside=ctx.evidence.outside)
+    except AuthorityUnavailableError:
+        return _denied("authority_unavailable")
+    try:
+        issuers = edition.version.issuers
+        if recipient_id == edition.note.owner_id:
+            issuers = notes._author_publication_issuers(edition.note, issuers, operation)
+        if _revoked(authority, recipient_id, issuers):
+            return _denied("authority_revoked")
+        # A failed seal has its own reason even when the attachment projection fails too.
+        rights = _run_rights(ctx, edition, operation, authority, recipient_id)
+        if not rights["display"] or ctx.attachments_authorized(edition.note.idea_id, recipient_id):
+            return rights
+    except (*_READ_ERRORS, ValueError, KeyError, TypeError) as error:
+        _LOG.warning("Edition source access unavailable (%s).", type(error).__name__)
+    return _denied("source_access_revoked")
+
+
+def evaluate_rights(
+    ctx: RightsContext, edition: Edition, operation: sqlite3.Row, *, recipient_id: int
+) -> ComponentRights:
+    note = edition.note
+    if note.status != "published" or (
+        notes.publication_delivery(ctx.host, note.idea_id, operation) != "published"
+    ):
+        return _denied("edition_not_live")
+    if recipient_id != note.owner_id and recipient_id not in json.loads(operation["audience_json"]):
+        return _denied("recipient_not_in_audience")
+    return source_rights(ctx, edition, operation, recipient_id=recipient_id)
