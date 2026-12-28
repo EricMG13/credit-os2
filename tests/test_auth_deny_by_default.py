@@ -102,6 +102,14 @@ DATA_401 = (
     "/connected/iq/notes/1/deliveries",
     "/connected/iq/notes/1/export",
     "/connected/iq/evidence",
+    "/connected/iq/doc-versions",
+    "/connected/iq/doc-versions/aliases",
+    "/connected/iq/doc-replacements",
+    "/connected/iq/notes/1/doc-pins",
+    "/connected/iq/notes/1/reviews",
+    "/connected/iq/notes/1/reviews/event-1/disposition",
+    "/connected/iq/review-queue",
+    "/connected/iq/admin/monitoring/status",
 )
 FIXED_ODD = (
     "/auth/../x",
@@ -465,6 +473,21 @@ def _admin_own_answer(path: str) -> bool:
     )
 
 
+def _monitoring_suffix(suffix: str) -> bool:
+    return suffix in {
+        "/doc-versions",
+        "/doc-versions/aliases",
+        "/doc-replacements",
+        "/review-queue",
+        "/admin/monitoring/status",
+    } or bool(
+        re.fullmatch(
+            r"/notes/[1-9][0-9]{0,15}/(?:doc-pins|reviews(?:/[A-Za-z0-9_-]+/disposition)?)",
+            suffix,
+        )
+    )
+
+
 def _iq_reader_status(path: str) -> int:
     suffix = path.removeprefix("/connected/iq")
     if re.fullmatch(r"/notes(?:/[1-9][0-9]{0,15})?/keep", suffix):
@@ -485,7 +508,7 @@ def _iq_reader_status(path: str) -> int:
         r"/(?:inputs/[^/]+/withdraw|unmatched/[^/]+/assign)", suffix
     ):
         return 405
-    return 404
+    return 405 if _monitoring_suffix(suffix) else 404
 
 
 def _assert_coverage_reader(
@@ -710,6 +733,16 @@ def test_the_same_rows_reach_their_routes_with_a_session(
         refused += status == 501
     assert fired == client.sent - refused
     assert refused > 0
+
+
+def test_monitoring_routes_keep_the_session_gate(places: Places, monkeypatch: pytest.MonkeyPatch):
+    with application(places, hosted=True, monkeypatch=monkeypatch) as server:
+        reader = Client(server, _mint(places.accounts))
+        path = "/connected/iq/admin/monitoring/status"
+        for method in ("GET", "POST"):
+            assert reader.send(path, method)[0] == 403
+        assert reader.send("/connected/iq/notes/0/reviews", "GET")[0] == 404
+        assert Client(server, None).send(path, "TRACE")[0] == 401
 
 
 def test_reader_can_use_coverage_v2(places: Places, monkeypatch: pytest.MonkeyPatch) -> None:
