@@ -55,6 +55,7 @@ from deploy_workflow.iq import (
     monitoring_schema,
     notes_schema,
     outbound_policy,
+    publication_service,
     publications_schema,
     scenarios_schema,
     schema_1b,
@@ -169,6 +170,7 @@ from .routes_deliverables import _valid_report_folder as _valid_report_folder
 from .routes_deliverables import _visible_publication as _visible_publication
 from .routes_deliverables import _visible_scope as _visible_scope
 from .routes_deliverables import _without_workspace as _without_workspace
+from .routes_notes import _MONITOR_PATH as _MONITOR_PATH
 from .routes_notes import _iq_1b_request as _iq_1b_request
 from .routes_notes import _iq_chat_any_request as _iq_chat_any_request
 from .routes_notes import _iq_chat_request as _iq_chat_request
@@ -421,9 +423,10 @@ class _SignalReplies(service.Handler):
         self.account = None
         parsed = super().parse_request()
         routes = self._routes
-        admin = parsed and _account_api(self._safe_request_target(self.path))
-        if admin and routes is not None and not hasattr(self, f"do_{self.command}"):
-            self.serve_request(lambda url: _admin_api_request(self, url, routes))
+        path = self._safe_request_target(self.path) if parsed else ""
+        guarded = _account_api(path) or _MONITOR_PATH.fullmatch(path)
+        if guarded and routes is not None and not hasattr(self, f"do_{self.command}"):
+            _other_method(self, routes.signal, routes)
             return False
         return parsed
 
@@ -1432,7 +1435,10 @@ def _hosted_signal(
             install.connect(iq_path) as iq,
             closing(open_host_private(private, shared_root=root)) as db,
         ):
-            context = monitoring_job.MonitoringContext(iq, db, root, iq_routes._now)
+            sync = publication_service.reconcile_lineage_chronology
+            context = monitoring_job.MonitoringContext(
+                iq, db, root, iq_routes._now, chronology_sync=sync
+            )
             monitoring_job.on_signal_updated(context)
 
     portfolio_store = reference_portfolios.Store(
