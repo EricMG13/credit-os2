@@ -11,6 +11,7 @@ import {
   type WithheldDelivery,
 } from "../../connected/api/notesApi";
 import { formatUtcTimestamp, TraceValue } from "../PrePublishInspector";
+import { sha256Utf8Hex } from "./sha256Utf8Hex";
 
 const RIGHTS = [
   ["display", "Display"],
@@ -47,6 +48,23 @@ function exportExplanation(rights: ComponentRights) {
   return [...new Set(reasons)].join(" ") || "Source permissions restrict offline export.";
 }
 
+function isRetryable(error: unknown) {
+  return (
+    error instanceof TypeError ||
+    (error instanceof RequestError && error.status >= 500 && error.status < 600)
+  );
+}
+
+function requestFailure(error: unknown, fallback: string) {
+  if (error instanceof RequestError) {
+    if (error.status === 409) return "This edition has changed. Reopen it to refresh its status.";
+    if (error.status === 401 || error.status === 422) {
+      return "This action could not be completed. Reopen the edition to check its status.";
+    }
+  }
+  return isRetryable(error) ? `${fallback} Try again.` : fallback;
+}
+
 function RightsMatrix({ rights }: { rights: ComponentRights }) {
   return (
     <div className="min-w-0 overflow-x-auto">
@@ -65,25 +83,30 @@ function RightsMatrix({ rights }: { rights: ComponentRights }) {
           </tr>
         </thead>
         <tbody>
-          {[{ componentId: "Edition", ...rights, reasons: [] }, ...rights.components].map((row) => (
-            <tr key={row.componentId} className="border-b border-border-hairline">
-              <th scope="row" className="p-2 align-top font-medium wrap-anywhere">
-                {row.componentId}
-                {row.reasons.length > 0 && (
-                  <ul className="mt-1 grid gap-1 font-normal text-text-secondary">
-                    {Array.from(new Set(row.reasons)).map((reason) => (
-                      <li key={reason}>{reasonText(reason)}</li>
-                    ))}
-                  </ul>
-                )}
-              </th>
-              {RIGHTS.map(([key]) => (
-                <td key={key} className="p-2 align-top">
-                  {row[key] ? "Allowed" : "Blocked"}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {[{ componentId: "Edition", ...rights, reasons: [] }, ...rights.components].map(
+            (row, index) => (
+              <tr
+                key={`${row.componentId}:${String(index)}`}
+                className="border-b border-border-hairline"
+              >
+                <th scope="row" className="p-2 align-top font-medium wrap-anywhere">
+                  {row.componentId}
+                  {row.reasons.length > 0 && (
+                    <ul className="mt-1 grid gap-1 font-normal text-text-secondary">
+                      {Array.from(new Set(row.reasons)).map((reason) => (
+                        <li key={reason}>{reasonText(reason)}</li>
+                      ))}
+                    </ul>
+                  )}
+                </th>
+                {RIGHTS.map(([key]) => (
+                  <td key={key} className="p-2 align-top">
+                    {row[key] ? "Allowed" : "Blocked"}
+                  </td>
+                ))}
+              </tr>
+            ),
+          )}
         </tbody>
       </table>
     </div>
@@ -124,6 +147,16 @@ function DeliveryRows({ receipts }: { receipts: readonly DeliveryReceipt[] }) {
   );
 }
 
+function matchesExportDigest(
+  html: unknown,
+  digest: string,
+  delivery: DeliveryReceipt | null | undefined,
+) {
+  return (
+    typeof html === "string" && delivery?.exportSha256 === digest && sha256Utf8Hex(html) === digest
+  );
+}
+
 function downloadHtml({ html, filename }: ExportHtmlReply) {
   const href = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
   const link = Object.assign(document.createElement("a"), { href, download: filename });
@@ -151,7 +184,7 @@ type Props = {
   onUnavailable: () => void;
 };
 type Action = "deliver" | "export";
-type ListStatus = "idle" | "loading" | "loaded" | "failed";
+type ListStatus = "idle" | "loading" | "loaded" | "failed" | "refused";
 export default function EditionDistributionPanel({
   edition,
   rights,
@@ -164,6 +197,7 @@ export default function EditionDistributionPanel({
   const [receipts, setReceipts] = useState<readonly DeliveryReceipt[]>([]);
   const [listStatus, setListStatus] = useState<ListStatus>("idle");
   const listStatusRef = useRef<ListStatus>("idle");
+  const [listError, setListError] = useState("");
   const [receiptsOpen, setReceiptsOpen] = useState(false);
   const disclosure = useRef<HTMLDetailsElement>(null);
   const [withheld, setWithheld] = useState<readonly WithheldDelivery[]>([]);
@@ -196,7 +230,7 @@ export default function EditionDistributionPanel({
   }
 
   async function loadReceipts() {
-    if (listStatusRef.current === "loading" || listStatusRef.current === "loaded") return;
+    if (listStatusRef.current !== "idle" && listStatusRef.current !== "failed") return;
     const active = lifetime.current;
     if (!active || isAborted(active)) return;
     listStatusRef.current = "loading";
@@ -209,8 +243,10 @@ export default function EditionDistributionPanel({
       setListStatus("loaded");
     } catch (error) {
       if (isAborted(active) || reportUnavailable(error)) return;
-      listStatusRef.current = "failed";
-      setListStatus("failed");
+      const failure = isRetryable(error) ? "failed" : "refused";
+      listStatusRef.current = failure;
+      setListStatus(failure);
+      setListError(requestFailure(error, "Could not load delivery receipts."));
     }
   }
 
@@ -226,16 +262,16 @@ export default function EditionDistributionPanel({
     } else if (refusal?.error === "export_not_permitted") {
       setExportRefusal(refusal.rights);
     } else if (kind === "deliver") {
-      setDeliveryError("Could not deliver the edition link. Try again.");
+      setDeliveryError(requestFailure(error, "Could not deliver the edition link."));
     } else {
-      setExportError("Could not download offline HTML. Try again.");
+      setExportError(requestFailure(error, "Could not download offline HTML."));
     }
   }
 
   async function run(
     kind: Action,
     key: string,
-    perform: (id: string, signal: AbortSignal) => Promise<void>,
+    perform: (id: string, signal: AbortSignal) => Promise<undefined | false>,
   ) {
     const active = lifetime.current;
     if (!active || isAborted(active) || busy.current) return;
@@ -245,8 +281,8 @@ export default function EditionDistributionPanel({
       const previous = attempts.current.get(kind);
       const id = previous?.key === key ? previous.id : crypto.randomUUID();
       attempts.current.set(kind, { id, key });
-      await perform(id, active.signal);
-      attempts.current.delete(kind);
+      const completed = await perform(id, active.signal);
+      if (completed !== false) attempts.current.delete(kind);
     } catch (error) {
       if (isAborted(active) || reportUnavailable(error)) return;
       if (error instanceof RequestError && DEFINITIVE_REFUSALS.has(error.status)) {
@@ -273,6 +309,7 @@ export default function EditionDistributionPanel({
       setReceipts((current) => mergeReceipts(current, reply.deliveries));
       if (disclosure.current) disclosure.current.open = true;
       setReceiptsOpen(true);
+      return undefined;
     });
   }
 
@@ -286,8 +323,12 @@ export default function EditionDistributionPanel({
         recallLimitAcknowledged: acknowledged,
       });
       if (signal.aborted) return;
-      setReceipts((current) => mergeReceipts(current, [reply.delivery]));
+      if (!matchesExportDigest(reply.html, reply.exportSha256, reply.delivery)) {
+        setExportError("Offline HTML integrity check failed. Download cancelled.");
+        return false;
+      }
       downloadHtml(reply);
+      setReceipts((current) => mergeReceipts(current, [reply.delivery]));
       setExportDigest(reply.exportSha256);
     });
   }
@@ -309,7 +350,11 @@ export default function EditionDistributionPanel({
           change after download.
         </label>
         {!effectiveRights.export && (
-          <p id={blocked} className="text-text-secondary">
+          <p
+            id={blocked}
+            role={exportRefusal ? "alert" : undefined}
+            className="text-text-secondary"
+          >
             Offline HTML unavailable. {exportExplanation(effectiveRights)}
           </p>
         )}
@@ -344,6 +389,7 @@ export default function EditionDistributionPanel({
   }
 
   const recipientName = (id: number) =>
+    edition.publicationReceipt?.audienceLabels?.find((option) => option.id === id)?.label ||
     receipts.find((receipt) => receipt.recipientId === id)?.recipientLabel ||
     `Recipient ${String(id)}`;
   return (
@@ -413,12 +459,14 @@ export default function EditionDistributionPanel({
         {receiptsOpen && (
           <div className="grid gap-3 pb-1">
             {listStatus === "loading" && <p role="status">Loading delivery receipts…</p>}
-            {listStatus === "failed" && (
+            {(listStatus === "failed" || listStatus === "refused") && (
               <div className="grid justify-items-start gap-1">
-                <p role="alert">Could not load delivery receipts.</p>
-                <Button type="button" color="secondary" size="sm" onPress={retryReceipts}>
-                  Retry delivery receipts
-                </Button>
+                <p role="alert">{listError}</p>
+                {listStatus === "failed" && (
+                  <Button type="button" color="secondary" size="sm" onPress={retryReceipts}>
+                    Retry delivery receipts
+                  </Button>
+                )}
               </div>
             )}
             {(listStatus === "loaded" || receipts.length > 0) && (

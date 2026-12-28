@@ -203,8 +203,11 @@ function publishRefusal(error: unknown, live: boolean): PublishRefusal | null {
     : "rejected";
 }
 
-function actionError(error: unknown): string {
+function actionError(error: unknown, action: Action): string {
   if (error instanceof RequestError) {
+    if (action === "withdraw" && error.status === 422 && error.message === "invalid_successor") {
+      return "The linked successor edition is no longer eligible. Reopen the edition to refresh its lineage.";
+    }
     if (error.status === 404 || error.status === 501) {
       return "This research note action is unavailable. Try again later.";
     }
@@ -542,9 +545,11 @@ function EditionLink({
 function EditionGovernance({
   edition,
   onSelectNote,
+  draftNavigationBlocked,
 }: {
   edition: Note;
   onSelectNote?: Props["onSelectNote"];
+  draftNavigationBlocked: boolean;
 }) {
   const { lineage, withdrawal } = edition;
   const prior = lineage?.priorEditionId;
@@ -552,13 +557,20 @@ function EditionGovernance({
   const governanceSuccessor = withdrawal?.successorNoteId;
   const lineageSuccessor = successor === governanceSuccessor ? null : successor;
   const hasLineage = prior != null || lineageSuccessor != null;
+  const blockPriorLink = edition.status === "draft" && draftNavigationBlocked;
   return (
     <>
       {hasLineage && (
         <nav aria-label="Edition lineage" className="flex flex-wrap gap-2">
-          {prior != null && (
-            <EditionLink id={prior} label="Supersedes edition" onSelectNote={onSelectNote} />
-          )}
+          {prior != null &&
+            (blockPriorLink ? (
+              <div className="grid gap-1 text-small text-text-secondary">
+                <span>Supersedes edition #{prior}</span>
+                <span>Save or copy your edits before leaving.</span>
+              </div>
+            ) : (
+              <EditionLink id={prior} label="Supersedes edition" onSelectNote={onSelectNote} />
+            ))}
           {lineageSuccessor != null && (
             <EditionLink
               id={lineageSuccessor}
@@ -596,10 +608,12 @@ function EditionGovernance({
 function WithdrawalControl({
   busy,
   legacy,
+  successorNoteId,
   onWithdraw,
 }: {
   busy: boolean;
   legacy: boolean;
+  successorNoteId?: number | null;
   onWithdraw: (reason?: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -607,6 +621,16 @@ function WithdrawalControl({
   const [invalid, setInvalid] = useState(false);
   const reasonId = useId();
   const errorId = useId();
+  const reasonInput = useRef<HTMLTextAreaElement>(null);
+  const withdrawButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (open) reasonInput.current?.focus();
+    if (!open && restoreFocus.current) {
+      restoreFocus.current = false;
+      withdrawButton.current?.focus();
+    }
+  }, [open]);
 
   function confirm(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -621,6 +645,7 @@ function WithdrawalControl({
   if (!open)
     return (
       <Button
+        ref={withdrawButton}
         type="button"
         size="sm"
         color="secondary"
@@ -642,6 +667,7 @@ function WithdrawalControl({
         Withdrawal reason (optional)
       </label>
       <textarea
+        ref={reasonInput}
         id={reasonId}
         rows={2}
         value={reason}
@@ -659,6 +685,11 @@ function WithdrawalControl({
           Enter a reason or leave the field empty.
         </p>
       )}
+      {successorNoteId != null && (
+        <p className="text-small text-text-secondary">
+          This will record published edition #{successorNoteId} as the successor.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" size="sm" color="secondary" isDisabled={busy}>
           Confirm withdrawal
@@ -671,6 +702,7 @@ function WithdrawalControl({
           onPress={() => {
             setReason("");
             setInvalid(false);
+            restoreFocus.current = true;
             setOpen(false);
           }}
         >
@@ -814,11 +846,11 @@ function NoteEdition({
     previewResource.retry();
   }
 
-  const backBlocked = dirty || pending !== null;
-  const draftNavigationBlocked = dirty || (pending !== null && pending !== "receipt");
+  const draftNavigationBlocked = dirty || pending !== null;
+  const blockCleanChat = dirty || (pending !== null && pending !== "receipt");
   useLayoutEffect(() => {
-    onDirtyChange?.(draftNavigationBlocked);
-  }, [draftNavigationBlocked, onDirtyChange]);
+    onDirtyChange?.(blockCleanChat);
+  }, [blockCleanChat, onDirtyChange]);
   useLayoutEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const hasProseFigures = uncheckedProse || /\p{Decimal_Number}/u.test(text);
   const currentClaims = livePublishFlow
@@ -878,7 +910,7 @@ function NoteEdition({
         setRefusal(blocked);
       } else {
         console.warn("Research note action failed", failure);
-        setError(actionError(failure));
+        setError(actionError(failure, action));
       }
     } finally {
       if (generation === revocationGeneration.current) {
@@ -1157,11 +1189,12 @@ function NoteEdition({
     await submitPublication(generation, input);
   }
 
+  const successorNoteId =
+    edition.lineage?.successorEditionStatus === "published"
+      ? (edition.lineage.successorEditionId ?? undefined)
+      : undefined;
+
   async function withdraw(generation: number, reason?: string) {
-    const successorNoteId =
-      edition.lineage?.successorEditionStatus === "published"
-        ? edition.lineage.successorEditionId
-        : undefined;
     const withdrawn = await notesApi.withdraw(edition.id, edition.rev, { reason, successorNoteId });
     if (generation !== revocationGeneration.current) return;
     if (!confirmsEdition(withdrawn, "withdrawn", mnpiLabel) || withdrawn.id !== edition.id) {
@@ -1253,7 +1286,7 @@ function NoteEdition({
                 type="button"
                 size="sm"
                 color="secondary"
-                isDisabled={backBlocked}
+                isDisabled={draftNavigationBlocked}
                 aria-describedby={dirty ? returnHintId : undefined}
                 onPress={() => {
                   onBackToSession(sessionId, edition.id);
@@ -1315,7 +1348,11 @@ function NoteEdition({
         (showPublication || edition.status !== "draft") &&
         !canPublish &&
         showUnchecked && <UncheckedProseBadge />}
-      <EditionGovernance edition={edition} onSelectNote={onSelectNote} />
+      <EditionGovernance
+        edition={edition}
+        onSelectNote={onSelectNote}
+        draftNavigationBlocked={draftNavigationBlocked}
+      />
       {edition.status === "draft" && (editable || !edition.entries?.length) ? (
         <div className="grid gap-2">
           <label htmlFor={textId} className="text-small font-medium text-text-primary">
@@ -1378,6 +1415,7 @@ function NoteEdition({
             <WithdrawalControl
               busy={pending !== null}
               legacy={legacy}
+              successorNoteId={successorNoteId}
               onWithdraw={(reason) => {
                 void act("withdraw", (generation) => withdraw(generation, reason));
               }}
@@ -1431,7 +1469,7 @@ function NoteEdition({
           key={edition.id}
           edition={edition}
           rights={distributionRights}
-          isAuthor={isAuthor}
+          isAuthor={isAuthor && writesAllowed}
           onUnavailable={() => {
             markEditionUnavailable();
           }}

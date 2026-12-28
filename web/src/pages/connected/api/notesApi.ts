@@ -69,6 +69,7 @@ export type PublicationReceipt = {
   eligibleRowsOnly: boolean;
   omittedOperations: readonly OmittedOperationItem[];
   intendedAudience: readonly number[];
+  audienceLabels?: readonly AudienceOption[];
   trace: {
     operationId: string;
     policyDigest: string;
@@ -282,7 +283,32 @@ type DraftInput = DraftContent &
     | { issuer_id?: string | null; supersedes_id: number }
   );
 
+function isAudienceOption(value: unknown): value is AudienceOption {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "id" in value &&
+    typeof value.id === "number" &&
+    Number.isSafeInteger(value.id) &&
+    value.id > 0 &&
+    "label" in value &&
+    typeof value.label === "string" &&
+    value.label.trim() !== ""
+  );
+}
+
 function normalizeNote(note: Note): Note {
+  const receipt = note.publicationReceipt;
+  const labels: unknown = receipt?.audienceLabels;
+  if (receipt && labels !== undefined) {
+    note = {
+      ...note,
+      publicationReceipt: {
+        ...receipt,
+        audienceLabels: Array.isArray(labels) ? labels.filter(isAudienceOption) : undefined,
+      },
+    };
+  }
   if (!note.entries?.some((entry) => entry.typed_result !== undefined)) return note;
   return {
     ...note,

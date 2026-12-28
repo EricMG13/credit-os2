@@ -177,6 +177,7 @@ type Revocation = {
   sources?: readonly ComparisonRevocation[];
   noteIds?: readonly number[];
   expandInitialNotes?: boolean;
+  confirmedNotes?: ReadonlySet<number>;
   sticky?: boolean;
 };
 
@@ -261,6 +262,46 @@ function hasDeniedNoteSource(
   return deniedNoteSources(note, live, sticky).length > 0;
 }
 
+function inferComparisonRevocations(
+  initialNotes: readonly number[],
+  noteLinks: ReadonlyMap<number, readonly ComparisonRevocation[]>,
+  revisions: ReadonlyMap<number, number>,
+  isComparison: (link: ComparisonRevocation) => boolean,
+  confirmedNotes?: ReadonlySet<number>,
+) {
+  const inferred: ComparisonRevocation[] = [];
+  const unexpandedLinks: ComparisonRevocation[] = [];
+  const confirmedPredecessors = new Set([...(confirmedNotes ?? [])].map((id) => revisions.get(id)));
+  const comparisonMessages = new Set<string>();
+  for (const links of noteLinks.values()) {
+    for (const link of links) {
+      if (!isComparison(link)) continue;
+      for (const id of link.messageIds) comparisonMessages.add(`${link.sessionId}:${String(id)}`);
+    }
+  }
+  for (const id of initialNotes) {
+    const prior = revisions.get(id);
+    const confirmedRelative =
+      confirmedPredecessors.has(id) || (prior !== undefined && confirmedNotes?.has(prior));
+    const distinctLinks = new Map<string, ComparisonRevocation>();
+    for (const link of noteLinks.get(id) ?? []) {
+      if (
+        link.resultIds.length ||
+        link.messageIds.some((mid) => comparisonMessages.has(`${link.sessionId}:${String(mid)}`))
+      ) {
+        const key = JSON.stringify([link.sessionId, link.resultIds[0], link.messageIds[0]]);
+        distinctLinks.set(key, link);
+      }
+    }
+    // A confirmed relative makes the omission ambiguous. Recheck its sources.
+    for (const link of distinctLinks.values()) {
+      if (distinctLinks.size === 1 && !confirmedRelative) inferred.push(link);
+      else unexpandedLinks.push(link);
+    }
+  }
+  return { inferred, unexpandedLinks };
+}
+
 function linkedRevocations(
   initialSources: readonly ComparisonRevocation[],
   initialNotes: readonly number[],
@@ -268,35 +309,13 @@ function linkedRevocations(
   revisions: ReadonlyMap<number, number>,
   isComparison: (link: ComparisonRevocation) => boolean,
   expandInitialNotes = !initialSources.length,
+  confirmedNotes?: ReadonlySet<number>,
 ) {
-  const sources = new Set(initialSources);
+  const { inferred, unexpandedLinks } = expandInitialNotes
+    ? inferComparisonRevocations(initialNotes, noteLinks, revisions, isComparison, confirmedNotes)
+    : { inferred: [], unexpandedLinks: [] };
+  const sources = new Set([...initialSources, ...inferred]);
   const notes = new Set(initialNotes);
-  const unexpandedLinks: ComparisonRevocation[] = [];
-  if (expandInitialNotes) {
-    const comparisonMessages = new Set<string>();
-    for (const links of noteLinks.values()) {
-      for (const link of links) {
-        if (!isComparison(link)) continue;
-        for (const id of link.messageIds) comparisonMessages.add(`${link.sessionId}:${String(id)}`);
-      }
-    }
-    for (const id of initialNotes) {
-      const distinctLinks = new Map<string, ComparisonRevocation>();
-      for (const link of noteLinks.get(id) ?? []) {
-        if (
-          link.resultIds.length ||
-          link.messageIds.some((mid) => comparisonMessages.has(`${link.sessionId}:${String(mid)}`))
-        ) {
-          const key = JSON.stringify([link.sessionId, link.resultIds[0], link.messageIds[0]]);
-          distinctLinks.set(key, link);
-        }
-      }
-      for (const link of distinctLinks.values()) {
-        if (distinctLinks.size === 1) sources.add(link);
-        else unexpandedLinks.push(link);
-      }
-    }
-  }
   const currentSources = [...sources];
   for (const [id, links] of noteLinks) {
     if (
@@ -312,12 +331,13 @@ function linkedRevocations(
       notes.add(id);
     }
   }
-  // Follow newly added revisions without treating them as evidence against more sources.
+  // A fresh listing can confirm a revision when its predecessor is omitted.
+  // Follow the remaining revisions without treating them as evidence against more sources.
   for (const id of notes) {
     const prior = revisions.get(id);
-    if (prior !== undefined) notes.add(prior);
+    if (prior !== undefined && !confirmedNotes?.has(prior)) notes.add(prior);
     for (const [successor, predecessor] of revisions) {
-      if (predecessor === id) notes.add(successor);
+      if (predecessor === id && !confirmedNotes?.has(successor)) notes.add(successor);
     }
   }
   return { sources, notes, unexpandedLinks };
@@ -970,8 +990,16 @@ export function IqChat({
     workspace && sessionId && routeQuery.get("mode") === "ask" && routeQuery.has("noteId"),
   );
   const routeNoteId = initialNoteId(routeQuery, resumeDraft);
-  const routeMode = routeNoteId === null || resumeDraft ? "ask" : "note";
+  const routeMode =
+    routeNoteId === null
+      ? routeQuery.get("mode") === "published"
+        ? "published"
+        : "ask"
+      : resumeDraft
+        ? "ask"
+        : "note";
   const [queryNoteId, setQueryNoteId] = useState(routeNoteId);
+  const [previousRouteMode, setPreviousRouteMode] = useState(routeMode);
   const [prevNavigationNonce, setPrevNavigationNonce] = useState(navigationNonce);
   const [noteMode, setNoteMode] = useState<Key>(routeMode);
   const [visitedModes, setVisitedModes] = useState(() => new Set<Key>([routeMode]));
@@ -1108,9 +1136,19 @@ export function IqChat({
 
   const navigated = navigationNonce !== prevNavigationNonce;
   if (navigated) setPrevNavigationNonce(navigationNonce);
-  if (queryNoteId !== routeNoteId || (routeNoteId !== null && navigated)) {
+  if (
+    queryNoteId !== routeNoteId ||
+    previousRouteMode !== routeMode ||
+    (navigated && (routeNoteId !== null || routeMode === "published"))
+  ) {
     setQueryNoteId(routeNoteId);
-    if (routeNoteId === null && justCreatedId && (!sessionId || sessionId === justCreatedId)) {
+    setPreviousRouteMode(routeMode);
+    if (
+      routeMode === "ask" &&
+      routeNoteId === null &&
+      justCreatedId &&
+      (!sessionId || sessionId === justCreatedId)
+    ) {
       setSelectedNoteId(selectedNoteId ?? queryNoteId);
     } else {
       setSelectedNoteId(null);
@@ -1561,6 +1599,7 @@ export function IqChat({
     sources = [],
     noteIds = [],
     expandInitialNotes,
+    confirmedNotes,
     sticky = false,
   }: Revocation) {
     const queuedKeeps = KeepQueue.getItems();
@@ -1602,6 +1641,7 @@ export function IqChat({
       revisions,
       (link) => isComparisonLink(link, resultsRef.current, comparisonIndex.current),
       expandInitialNotes,
+      confirmedNotes,
     );
 
     revocationEpoch.current += 1;
@@ -1863,7 +1903,13 @@ export function IqChat({
       [...reply.knownIds].filter((id) => !revokedNotes.current.has(id) && !returnedIds.has(id)),
     );
     if (list === null && note && !revokedNotes.current.has(note.id)) missingIds.add(note.id);
-    if (missingIds.size) invalidateRevocation({ noteIds: [...missingIds], sticky: true });
+    if (missingIds.size) {
+      invalidateRevocation({
+        noteIds: [...missingIds],
+        confirmedNotes: returnedIds,
+        sticky: true,
+      });
+    }
     if (stale) return;
     const authorized =
       list?.notes.filter(

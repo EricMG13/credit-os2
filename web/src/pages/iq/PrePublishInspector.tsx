@@ -36,7 +36,15 @@ export function formatUtcTimestamp(iso: string): string {
   return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-export function TraceValue({ label, value }: { label: string; value: string }) {
+export function TraceValue({
+  label,
+  value,
+  copyLabel = `Copy ${label.toLowerCase()}`,
+}: {
+  label: string;
+  value: string;
+  copyLabel?: string;
+}) {
   const [feedback, setFeedback] = useState<{ value: string; message: string }>();
   async function copy() {
     try {
@@ -55,7 +63,7 @@ export function TraceValue({ label, value }: { label: string; value: string }) {
           type="button"
           color="tertiary"
           size="sm"
-          aria-label={`Copy ${label.toLowerCase()}`}
+          aria-label={copyLabel}
           onPress={() => {
             void copy();
           }}
@@ -78,15 +86,29 @@ function PinnedRuns({ pins }: { pins: readonly Record<string, unknown>[] }) {
         ) : (
           <ul className="grid gap-2">
             {pins.map(({ run_id, folder, issuerKey, digest }, index) => {
-              const run = run_id ?? folder;
+              const run = typeof run_id === "string" && run_id ? run_id : folder;
+              const identifier =
+                typeof run === "string" && run ? run : `pinned run ${String(index + 1)}`;
               return (
                 <li key={index} className="grid min-w-0 gap-1 border-s border-border-hairline ps-3">
                   <dl className="grid gap-1">
-                    {typeof run === "string" && <TraceValue label="Run" value={run} />}
-                    {typeof issuerKey === "string" && (
-                      <TraceValue label="Issuer" value={issuerKey} />
+                    {typeof run === "string" && run && (
+                      <TraceValue label="Run" value={run} copyLabel={`Copy run ${identifier}`} />
                     )}
-                    {typeof digest === "string" && <TraceValue label="Run digest" value={digest} />}
+                    {typeof issuerKey === "string" && (
+                      <TraceValue
+                        label="Issuer"
+                        value={issuerKey}
+                        copyLabel={`Copy issuer for ${identifier}`}
+                      />
+                    )}
+                    {typeof digest === "string" && (
+                      <TraceValue
+                        label="Run digest"
+                        value={digest}
+                        copyLabel={`Copy run digest for ${identifier}`}
+                      />
+                    )}
                   </dl>
                 </li>
               );
