@@ -74,8 +74,83 @@ export type PublicationReceipt = {
     policyDigest: string;
     contentDigest: string;
     pins: readonly Record<string, unknown>[];
+    buildSha?: string;
+    venue?: string;
   };
 };
+
+type ComponentRightEntry = {
+  componentId: string;
+  kind: string;
+  display: boolean;
+  process: boolean;
+  quote: boolean;
+  redistribute: boolean;
+  export: boolean;
+  reasons: readonly string[];
+};
+
+export type ComponentRights = Pick<
+  ComponentRightEntry,
+  "display" | "process" | "quote" | "redistribute" | "export"
+> & { components: readonly ComponentRightEntry[] };
+
+type EditionLineage = {
+  priorEditionId: number | null;
+  priorEditionTitle: string | null;
+  priorEditionStatus: Note["status"] | null;
+  successorEditionId: number | null;
+  successorEditionTitle: string | null;
+  successorEditionStatus: Note["status"] | null;
+};
+
+type EditionWithdrawal = {
+  actorId: number;
+  reason: string;
+  successorNoteId: number | null;
+  withdrawnAt: string;
+};
+
+export type DeliveryReceipt = {
+  deliveryId: string;
+  operationId: string;
+  noteId: number;
+  actorId: number;
+  recipientId: number;
+  recipientLabel: string;
+  channel: "edition_link" | "offline_html";
+  status: "delivered" | "withheld";
+  editionUrl: string | null;
+  rights: ComponentRights;
+  exportSha256: string | null;
+  recallLimitAcknowledged: boolean;
+  deliveredAt: string;
+};
+
+export type DeliveriesReply = { deliveries: readonly DeliveryReceipt[] };
+export type DeliverReply = DeliveriesReply & { replayed: boolean };
+export type ExportHtmlReply = {
+  replayed: boolean;
+  filename: string;
+  exportSha256: string;
+  payloadSha256: string;
+  delivery: DeliveryReceipt;
+  html: string;
+};
+
+export type WithheldDelivery = Pick<DeliveryReceipt, "recipientId" | "rights"> & {
+  status: "withheld";
+};
+
+type DistributionRefusal =
+  | { error: "delivery_rights_denied"; deliveries: readonly WithheldDelivery[] }
+  | { error: "export_not_permitted"; rights: ComponentRights };
+
+export class DistributionError extends RequestError {
+  constructor(readonly refusal: DistributionRefusal) {
+    super(refusal.error, 403);
+  }
+}
 
 export type Note = DraftContent & {
   id: number;
@@ -91,8 +166,41 @@ export type Note = DraftContent & {
   publicationStatus?: PublicationStatus | null;
   pendingOperationId?: string | null;
   publicationReceipt?: PublicationReceipt | null;
+  lineage?: EditionLineage;
+  withdrawal?: EditionWithdrawal;
+  rights?: ComponentRights;
   replayed?: boolean;
 };
+
+type RedactedPublicationReply = Pick<Note, "id" | "status"> & {
+  publicationStatus: "published" | "publication_recorded_delivery_withheld";
+  replayed: boolean;
+};
+
+type PublicationReply = Note | RedactedPublicationReply;
+
+export function isRedactedPublicationReply(
+  reply: PublicationReply,
+): reply is RedactedPublicationReply {
+  return (
+    (reply.publicationStatus === "published" ||
+      reply.publicationStatus === "publication_recorded_delivery_withheld") &&
+    !("rev" in reply || "text" in reply || "publicationReceipt" in reply)
+  );
+}
+
+export function isRedactedReplay(
+  note: Pick<Note, "publicationStatus" | "title" | "text" | "entries" | "publicationReceipt">,
+) {
+  return (
+    (note.publicationStatus === "publication_recorded_delivery_withheld" ||
+      note.publicationStatus === "published") &&
+    !note.title &&
+    !note.text &&
+    !note.entries?.length &&
+    !note.publicationReceipt
+  );
+}
 
 type PreviewInput = {
   rev: number;
@@ -186,6 +294,41 @@ function normalizeNote(note: Note): Note {
 
 const requestNote = (path: string, init?: RequestInit) =>
   request<Note>(path, init).then(normalizeNote);
+
+async function requestDistribution<T>(path: string, payload: object): Promise<T> {
+  const response = await fetch(path, { cache: "no-store", ...postJson(payload) });
+  const body: unknown = await response.json().catch(() => null);
+  if (body && typeof body === "object" && "error" in body && typeof body.error === "string") {
+    if (response.status === 403) {
+      if (
+        body.error === "delivery_rights_denied" &&
+        "deliveries" in body &&
+        Array.isArray(body.deliveries)
+      ) {
+        throw new DistributionError({
+          error: body.error,
+          deliveries: body.deliveries as WithheldDelivery[],
+        });
+      }
+      if (
+        body.error === "export_not_permitted" &&
+        "rights" in body &&
+        body.rights &&
+        typeof body.rights === "object"
+      ) {
+        throw new DistributionError({ error: body.error, rights: body.rights as ComponentRights });
+      }
+    }
+    throw new RequestError(body.error, response.status);
+  }
+  if (!response.ok || body === null) {
+    throw new RequestError(
+      "The service could not complete the distribution request.",
+      response.status,
+    );
+  }
+  return body as T;
+}
 
 function fromEntryWire(entry: NoteEntryWire) {
   return {
@@ -310,6 +453,24 @@ async function keep(input: KeepSource, fields: object, noteId?: number) {
   return confirmReceipt(body as NoteOperationReceiptWire | null, payload.operation_id, noteId);
 }
 
+function publishNote(id: number, rev: number): Promise<Note>;
+function publishNote(id: number, rev: number, options: PublishOptions): Promise<PublicationReply>;
+async function publishNote(id: number, rev: number, options?: PublishOptions) {
+  const path = `${notePath(id)}/publish`;
+  if (options === undefined) return requestNote(path, postJson({ rev }));
+  const reply = await request<PublicationReply>(
+    path,
+    postJson({
+      rev,
+      operation_id: options.operationId,
+      intended_audience: options.intendedAudience,
+      eligible_rows_only: options.eligibleRowsOnly,
+      preview_digest: options.previewDigest,
+    }),
+  );
+  return isRedactedPublicationReply(reply) ? reply : normalizeNote(reply);
+}
+
 export const notesApi = {
   list: (issuerId?: string, signal?: AbortSignal) =>
     request<{ notes: readonly Note[] }>(
@@ -342,22 +503,36 @@ export const notesApi = {
       signal,
     });
   },
-  publish: (id: number, rev: number, options?: PublishOptions) =>
+  publish: publishNote,
+  deliver: (
+    id: number,
+    input: { operationId: string; recipients: readonly number[]; channel?: "edition_link" },
+  ) =>
+    requestDistribution<DeliverReply>(`${notePath(id)}/deliver`, {
+      operation_id: input.operationId,
+      recipients: input.recipients,
+      channel: input.channel,
+    }),
+  listDeliveries: (id: number, signal?: AbortSignal) =>
+    request<DeliveriesReply>(`${notePath(id)}/deliveries`, { signal }),
+  exportOfflineHtml: (
+    id: number,
+    input: { operationId: string; recallLimitAcknowledged: boolean },
+  ) =>
+    requestDistribution<ExportHtmlReply>(`${notePath(id)}/export`, {
+      operation_id: input.operationId,
+      recall_limit_acknowledged: input.recallLimitAcknowledged,
+      format: "html",
+    }),
+  withdraw: (
+    id: number,
+    rev: number,
+    options?: { reason?: string; successorNoteId?: number | null },
+  ) =>
     requestNote(
-      `${notePath(id)}/publish`,
-      postJson(
-        options === undefined
-          ? { rev }
-          : {
-              rev,
-              operation_id: options.operationId,
-              intended_audience: options.intendedAudience,
-              eligible_rows_only: options.eligibleRowsOnly,
-              preview_digest: options.previewDigest,
-            },
-      ),
+      `${notePath(id)}/withdraw`,
+      postJson({ rev, reason: options?.reason, successor_note_id: options?.successorNoteId }),
     ),
-  withdraw: (id: number, rev: number) => requestNote(`${notePath(id)}/withdraw`, postJson({ rev })),
   startBoundNote: (input: StartBoundNoteInput) =>
     request<NoteOperationReceiptWire>(
       `${NOTES}/bound`,

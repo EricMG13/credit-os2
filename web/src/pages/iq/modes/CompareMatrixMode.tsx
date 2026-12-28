@@ -218,7 +218,12 @@ function CohortTable({
             >
               <span className="text-small font-medium">Median · {label}</span>
               {view.withheld ? (
-                <span className={`${AMBER} w-fit`}>{view.withheldReason}</span>
+                <span className={`${AMBER} w-fit`}>
+                  {view.withheldReason ===
+                  "Omitted from eligible-rows-only publication (median is outside v2 policy)"
+                    ? "Omitted · outside v2 policy"
+                    : view.withheldReason}
+                </span>
               ) : (
                 <span className="flex flex-wrap items-baseline gap-x-2">
                   <strong className="text-body wrap-anywhere">

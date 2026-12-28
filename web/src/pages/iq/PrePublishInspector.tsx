@@ -1,4 +1,4 @@
-import { useId, type SubmitEvent } from "react";
+import { useId, useState, type SubmitEvent } from "react";
 import { Button } from "@/components/base/buttons/button";
 import type {
   OmittedOperationItem,
@@ -30,6 +30,74 @@ type LivePreview = {
   onRetry: () => void;
 };
 
+export function formatUtcTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+export function TraceValue({ label, value }: { label: string; value: string }) {
+  const [feedback, setFeedback] = useState<{ value: string; message: string }>();
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setFeedback({ value, message: `${label} copied.` });
+    } catch {
+      setFeedback({ value, message: `Could not copy ${label.toLowerCase()}.` });
+    }
+  }
+  return (
+    <div className="grid min-w-0 gap-1">
+      <dt className="font-medium text-text-primary">{label}</dt>
+      <dd className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="min-w-0 wrap-anywhere">{value}</span>
+        <Button
+          type="button"
+          color="tertiary"
+          size="sm"
+          aria-label={`Copy ${label.toLowerCase()}`}
+          onPress={() => {
+            void copy();
+          }}
+        >
+          Copy
+        </Button>
+        <span role="status">{feedback?.value === value ? feedback.message : ""}</span>
+      </dd>
+    </div>
+  );
+}
+
+function PinnedRuns({ pins }: { pins: readonly Record<string, unknown>[] }) {
+  return (
+    <div className="grid min-w-0 gap-1">
+      <dt className="font-medium text-text-primary">Pinned runs</dt>
+      <dd>
+        {pins.length === 0 ? (
+          <span>No pinned runs.</span>
+        ) : (
+          <ul className="grid gap-2">
+            {pins.map(({ run_id, folder, issuerKey, digest }, index) => {
+              const run = run_id ?? folder;
+              return (
+                <li key={index} className="grid min-w-0 gap-1 border-s border-border-hairline ps-3">
+                  <dl className="grid gap-1">
+                    {typeof run === "string" && <TraceValue label="Run" value={run} />}
+                    {typeof issuerKey === "string" && (
+                      <TraceValue label="Issuer" value={issuerKey} />
+                    )}
+                    {typeof digest === "string" && <TraceValue label="Run digest" value={digest} />}
+                  </dl>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </dd>
+    </div>
+  );
+}
+
 export function PublicationTrace({
   trace,
   operationId,
@@ -38,12 +106,18 @@ export function PublicationTrace({
   operationId?: string | null;
 }) {
   if (!trace && !operationId) return null;
+  const operation = operationId || (trace && "operationId" in trace ? trace.operationId : null);
   return (
     <details className="min-w-0 text-small text-text-secondary">
       <summary className="min-h-8 cursor-pointer py-1 font-medium">Publication trace</summary>
-      <pre className="whitespace-pre-wrap wrap-anywhere">
-        {JSON.stringify({ ...trace, ...(operationId ? { operationId } : {}) }, null, 2)}
-      </pre>
+      <dl className="grid gap-2">
+        {operation && <TraceValue label="Operation ID" value={operation} />}
+        {trace?.policyDigest && <TraceValue label="Policy digest" value={trace.policyDigest} />}
+        {trace?.contentDigest && <TraceValue label="Content digest" value={trace.contentDigest} />}
+        {trace?.buildSha && <TraceValue label="Build SHA" value={trace.buildSha} />}
+        {trace?.venue && <TraceValue label="Venue" value={trace.venue} />}
+        {trace && <PinnedRuns pins={trace.pins} />}
+      </dl>
     </details>
   );
 }
@@ -52,13 +126,15 @@ export function PublicationOmissions({ items }: { items: readonly OmittedOperati
   return (
     <div className="grid gap-1 rounded-lg border border-warning-edge bg-warning-fill p-3 text-small text-warning-text">
       <p className="font-medium">Eligible source rows only — omitted unsupported operations:</p>
-      <ul className="grid list-disc gap-1 ps-5">
-        {items.map((item) => (
-          <li className="wrap-anywhere" key={`${item.id}:${item.operation}`}>
-            {item.label} ({item.operation})
-          </li>
-        ))}
-      </ul>
+      {items.length > 0 && (
+        <ul className="grid list-disc gap-1 ps-5">
+          {items.map((item) => (
+            <li className="wrap-anywhere" key={`${item.id}:${item.operation}`}>
+              {item.label.replace(/\.$/u, "")} ({item.operation})
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -141,7 +217,7 @@ function PreviewDetails({
           <ul className="grid list-disc gap-1 ps-5">
             {unsupportedOperations.map((item) => (
               <li className="wrap-anywhere" key={`${item.id}:${item.operation}`}>
-                {item.label} ({item.operation})
+                {item.label.replace(/\.$/u, "")} ({item.operation})
               </li>
             ))}
           </ul>
