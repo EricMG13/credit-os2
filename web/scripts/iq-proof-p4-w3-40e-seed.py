@@ -174,8 +174,8 @@ def _prepare_draft(workspace: Path, note_id: int) -> None:
     ):
         snapshot = entitlements.latest(host, digest)
         assert snapshot is not None and snapshot.state == "published"
-        version = thesis.latest_version(iq, note_id)
-        assert version is not None and version.text and not version.issuers
+        version = routes_notes._read_edition(iq, note_id).version
+        assert version.text and not version.issuers
         sql = """UPDATE research_notes SET snapshot_revision_id = ?, snapshot_html_sha256 = ?
                  WHERE idea_id = ? AND owner_id = ? AND status = 'draft'"""
         linked = iq.execute(sql, (snapshot.id, snapshot.html_sha256, note_id, snapshot.owner_id))
