@@ -12,12 +12,13 @@ import pytest
 
 from deploy_workflow.iq import install, monitoring_schema, notes_schema, publications_schema, store
 from deploy_workflow.iq import monitoring_lineage as lineage
-from deploy_workflow.iq import thesis
+from deploy_workflow.iq.thesis import FAMILY as THESIS_FAMILY
 from deploy_workflow.storage_core.host_private import open_host_private
 
 _PIN = lineage.FrozenDocPin("exec", "acme", "bond", "current_basis", "claim")
 _CHECK = lineage.RevisionCheck(1, "signal_spread", "acme", "bond", "exec", "pre", "claim", 2, 7)
 _INVALID = (False, "invalid_successor")
+_DOC_DIGESTS = {"run_digest": "a" * 64, "doc_sha256": "b" * 64}
 type _Dbs = tuple[sqlite3.Connection, sqlite3.Connection]
 
 
@@ -25,7 +26,7 @@ type _Dbs = tuple[sqlite3.Connection, sqlite3.Connection]
 def iq_path(tmp_path: Path) -> Path:
     tmp_path.chmod(0o700)
     store.Store(tmp_path)
-    for family in (thesis.FAMILY, notes_schema.FAMILY, publications_schema.FAMILY):
+    for family in (THESIS_FAMILY, notes_schema.FAMILY, publications_schema.FAMILY):
         install.ensure(tmp_path, family)
     return tmp_path / store.FILE
 
@@ -76,22 +77,22 @@ def test_monitoring_install(iq_path: Path) -> None:
 
 
 def _doc(iq: sqlite3.Connection, doc: str | None = "exec", **changes: object) -> None:
-    fields = dict(stage="executed", mnpi_label="public", raw_issuer="ACME")
-    digests = dict(run_digest="a" * 64, doc_sha256="b" * 64)
+    fields = {"stage": "executed", "mnpi_label": "public", "raw_issuer": "ACME"}
     iq.execute(
         """INSERT INTO doc_versions VALUES
-           (:id, :id, 'acme', :raw_issuer, 'bond', :stage, 'release', 'run', :run_digest,
+           (:id, :key, 'acme', :raw_issuer, 'bond', :stage, 'release', 'run', :run_digest,
             :doc_sha256, '/evidence', :mnpi_label, NULL, 'source', 'Terms', 7, 'verified')""",
-        fields | digests | changes | {"id": doc},
+        fields | _DOC_DIGESTS | changes | {"id": doc, "key": f"canon-{doc}"},
     )
 
 
-@pytest.mark.parametrize("field", "doc stage run_digest doc_sha256 mnpi_label raw_issuer".split())
+@pytest.mark.parametrize("field", ("doc", "stage", "mnpi_label", "raw_issuer", *_DOC_DIGESTS))
 def test_doc_columns(dbs: _Dbs, field: str) -> None:
     iq, _ = dbs
-    invalid = (None, "a" * 63, "B" * 64) if field in ("run_digest", "doc_sha256") else (None,)
+    invalid = (None, "a" * 63, "B" * 64) if field in _DOC_DIGESTS else (None,)
+    missing = r"NOT NULL.*doc_versions\.doc_id" if field == "doc" else "NOT NULL"
     for value in invalid:
-        with pytest.raises(sqlite3.IntegrityError, match="NOT NULL" if value is None else "CHECK"):
+        with pytest.raises(sqlite3.IntegrityError, match=missing if value is None else "CHECK"):
             _doc(iq, **{field: value})
 
 
@@ -150,7 +151,7 @@ def test_pin_json_shape(raw: str) -> None:
 
 @pytest.mark.parametrize("issuer", ["id:acme", "ACME"])
 def test_pin_json_fields(issuer: str) -> None:
-    bad_fields = dict(extra=True, role="other", doc_id=1, claim_id="", issuer_id=issuer)
+    bad_fields = {"extra": True, "role": "other", "doc_id": 1, "claim_id": "", "issuer_id": issuer}
     for key, value in bad_fields.items():
         assert lineage.parse_frozen_doc_pins(json.dumps([_PIN._asdict() | {key: value}])) is None
 
@@ -206,15 +207,15 @@ def test_lineage_bounds(dbs: _Dbs, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     "case",
-    """missing draft in_review withdrawn pending withheld empty unrelated self
-       old_tip no_tip non_author valid""".split(),
+    ("missing", "draft", "in_review", "withdrawn", "pending", "withheld", "empty")
+    + ("unrelated", "self", "old_tip", "no_tip", "non_author", "valid"),
 )
 def test_current_successor(dbs: _Dbs, case: str) -> None:
     iq, host = dbs
     _edition(iq, 1, None, "superseded")
     if case != "empty":
         _receipt(host, 1)
-    if case != "missing":
+    if case not in ("missing", "self"):
         status = case if case in ("draft", "in_review", "withdrawn") else "published"
         _edition(iq, 2, None if case == "unrelated" else 1, status)
         if case not in ("empty", "pending"):
@@ -251,6 +252,8 @@ def _frozen(*pins: lineage.FrozenDocPin) -> str:
     [
         (None, "acme", "claim", False),
         ("[", "acme", "claim", False),
+        ('[{"role":"historical_comparison",' + _frozen(_PIN)[2:], "acme", "claim", False),
+        ('[{"issuer_id":"id:acme",' + _frozen(_PIN)[2:], "acme", "claim", False),
         (_frozen(_PIN._replace(issuer_id="id:acme")), "acme", "claim", False),
         (_frozen(_PIN._replace(issuer_id="other")), "acme", "claim", False),
         (_frozen(_PIN._replace(instrument_id="other")), "acme", "claim", False),
@@ -270,13 +273,12 @@ def test_frozen_basis(
     _edition(iq, 2, 1, "published")
     _receipt(host, 2)
     _doc(iq)
-    iq.execute("INSERT INTO note_doc_pins VALUES (2,'exec','acme','bond','current_basis',NULL,'t')")
+    sql = "INSERT INTO note_doc_pins VALUES (2,'exec','acme','bond','current_basis','claim','t')"
+    iq.execute(sql)
     if raw is not None:
         iq.execute("PRAGMA ignore_check_constraints = ON")
-        iq.execute(
-            "INSERT INTO monitoring_publish_ops VALUES (2,'op','[\"sig\",\"terms\"]',?,0,'c','u')",
-            (raw,),
-        )
+        sql = """INSERT INTO monitoring_publish_ops VALUES (2,'op','["sig","terms"]',?,0,'c','u')"""
+        iq.execute(sql, (raw,))
     check = replace(_CHECK, event_trigger="executed_terms", issuer_id=issuer, bound_claim_id=claim)
     expected = (True, None) if eligible else (False, "executed_basis_required")
     assert lineage.is_eligible_revised_successor(iq, host, check) == expected

@@ -9,7 +9,7 @@ from sqlite3 import Connection as Db
 from sqlite3 import Error
 from typing import Final, Literal, NamedTuple
 
-from deploy_workflow.iq import notes
+from deploy_workflow.iq import notes, outbound
 from deploy_workflow.storage_core.external_authority import issuer_grant_key
 
 _LOGGER = logging.getLogger(__name__)
@@ -54,7 +54,7 @@ class FrozenDocPin(NamedTuple):
 
 def parse_frozen_doc_pins(raw_json: str) -> tuple[FrozenDocPin, ...] | None:
     try:
-        raw = json.loads(raw_json)
+        raw = json.loads(raw_json, object_pairs_hook=outbound.unique_json_object)
         if isinstance(raw, list):
             pins = tuple(FrozenDocPin(**item) for item in raw)
             if all(
@@ -80,12 +80,12 @@ class DeliveredEdition(NamedTuple):
 
 @_storage_read()
 def _lineage(iq: Db, note_id: int, *, descendants: bool = False) -> list[_LineageRow]:
-    link = "note.supersedes_id = path.id" if descendants else "note.idea_id = path.parent"
-    sql = f"""WITH RECURSIVE path(id, parent, owner, status, depth) AS (
+    sql = """WITH RECURSIVE path(id, parent, owner, status, depth) AS (
         SELECT idea_id, supersedes_id, owner_id, status, 0 FROM research_notes WHERE idea_id = ?1
         UNION ALL
         SELECT note.idea_id, note.supersedes_id, note.owner_id, note.status, path.depth + 1
-        FROM path JOIN research_notes note ON {link} WHERE path.depth < ?2
+        FROM path JOIN research_notes note ON CASE WHEN ?3 THEN note.supersedes_id = path.id
+            ELSE note.idea_id = path.parent END WHERE path.depth < ?2
     ) SELECT id, parent, owner, status, depth = ?2 AND ?3 AND EXISTS (
         SELECT 1 FROM research_notes WHERE supersedes_id = path.id
     ) FROM path ORDER BY depth, id"""
