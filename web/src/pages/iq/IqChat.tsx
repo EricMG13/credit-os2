@@ -858,6 +858,7 @@ export function IqChat({
   savedView,
   flags,
   iqNoteWritesEnabled = false,
+  viewerId,
   navigate = defaultNavigate,
 }: {
   sessionId?: string;
@@ -867,6 +868,7 @@ export function IqChat({
   savedView?: { request: SelectionCreateRequest; savedRevision?: string };
   flags?: WorkspaceFlagsReply;
   iqNoteWritesEnabled?: boolean;
+  viewerId?: number;
   readOnly?: boolean;
   navigate?: (path: string) => void;
 }) {
@@ -4683,6 +4685,7 @@ export function IqChat({
                       <NoteModeChunk.Loaded
                         key={noteId ?? activeId}
                         note={note}
+                        viewerId={viewerId}
                         noteWritesEnabled={noteWritesEnabled}
                         publishPreviewEnabled={noteWritesEnabled}
                         allowPublish={flags === undefined || noteWritesEnabled}

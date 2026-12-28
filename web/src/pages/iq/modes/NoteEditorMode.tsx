@@ -34,6 +34,7 @@ import NoteModeFrame from "./NoteModeFrame";
 export type EditorNote = Pick<
   Awaited<ReturnType<typeof notesApi.get>>,
   | "id"
+  | "author_id"
   | "rev"
   | "status"
   | "title"
@@ -65,6 +66,7 @@ function confirmsEdition(received: Note, status: Note["status"], mnpiLabel: Note
 
 type Props = {
   note?: Note;
+  viewerId?: number;
   issuerId?: string;
   issuerNames?: Readonly<Record<string, string>>;
   claims?: readonly ClaimCheck[];
@@ -102,6 +104,7 @@ const EDITION_LABELS = {
   superseded: "Superseded edition",
   withdrawn: "Withdrawn edition",
 };
+const EDITION_TITLES = { ...EDITION_LABELS, draft: "Note editor", in_review: "Note editor" };
 const NOTE_UNAVAILABLE = "This note is unavailable.";
 const DELIVERY_WITHHELD = "Publication recorded — delivery withheld due to changed access rights.";
 const RECEIPT_RETRY = "Could not complete the publication receipt. Try again.";
@@ -383,8 +386,65 @@ function matchesPendingPublication(note: Note, operation: PendingPublishOperatio
   );
 }
 
-function withheldEditionLabel(status: Note["status"]) {
-  if (status === "withdrawn" || status === "superseded") return EDITION_LABELS[status];
+const RECEIPT_PENDING = "publication_recorded_delivery_pending";
+const RECEIPT_RECOVERY_COPY = {
+  [RECEIPT_PENDING]: {
+    title: "Publication recorded — receipt pending",
+    description:
+      "This edition is recorded in IQ, and readers cannot see its delivery receipt until completion succeeds. Completing the receipt safely reuses this attempt without publishing a second edition.",
+  },
+  published: {
+    title: "Published — confirm receipt",
+    description:
+      "This edition is already published. Completing the receipt safely loads the final record without publishing a second edition.",
+  },
+  interrupted: {
+    title: "Publication confirmation interrupted",
+    description:
+      "Your confirmation was interrupted before a reply arrived. Completing the receipt safely checks and reuses the same attempt without publishing a second edition.",
+  },
+};
+
+function ReceiptRecovery({
+  status,
+  operation,
+  busy,
+  onReplay,
+}: {
+  status: Note["publicationStatus"];
+  operation: PendingPublishOperation | null;
+  busy: boolean;
+  onReplay?: () => void;
+}) {
+  const copy =
+    RECEIPT_RECOVERY_COPY[
+      status === RECEIPT_PENDING || status === "published" ? status : "interrupted"
+    ];
+  return (
+    <>
+      <p role="status" className="font-medium">
+        {copy.title}
+      </p>
+      <p className="text-text-secondary">{copy.description}</p>
+      {status === RECEIPT_PENDING && operation?.eligibleRowsOnly && (
+        <p className="text-text-secondary">Requested as eligible source rows only.</p>
+      )}
+      {onReplay ? (
+        <Button
+          type="button"
+          size="sm"
+          color="secondary"
+          className="justify-self-start"
+          isDisabled={busy}
+          onPress={onReplay}
+        >
+          Complete receipt
+        </Button>
+      ) : (
+        <p>The original confirmation is unavailable in this tab.</p>
+      )}
+    </>
+  );
 }
 
 function EditionPublication({
@@ -400,48 +460,25 @@ function EditionPublication({
 }) {
   const { publicationReceipt: receipt, publicationStatus: status, pendingOperationId } = edition;
   const withheld = status === "publication_recorded_delivery_withheld";
-  const withheldLabel = withheldEditionLabel(edition.status);
-  const recoveryMessage =
-    status === "published"
-      ? "Published — confirm receipt"
-      : status === "publication_recorded_delivery_pending"
-        ? "Publication recorded — receipt pending"
-        : "Publication confirmation interrupted";
+  const recovering = Boolean(onReplay) || status === RECEIPT_PENDING;
+  if (!withheld && !recovering && !receipt) return null;
   return (
     <section
       aria-label="Edition publication"
       className="grid min-w-0 gap-2 rounded-lg border border-border-hairline bg-surface-card p-3 text-small text-text-primary"
     >
       {withheld ? (
-        <>
-          {withheldLabel && <p className="font-medium">{withheldLabel}</p>}
-          <p role="alert" className="text-error-text">
-            {DELIVERY_WITHHELD}
-          </p>
-        </>
-      ) : onReplay || status === "publication_recorded_delivery_pending" ? (
-        <>
-          <p role="status" className="font-medium">
-            {recoveryMessage}
-          </p>
-          {onReplay ? (
-            <Button
-              type="button"
-              size="sm"
-              color="secondary"
-              className="justify-self-start"
-              isDisabled={busy}
-              onPress={onReplay}
-            >
-              Complete receipt
-            </Button>
-          ) : (
-            <p>The original confirmation is unavailable in this tab.</p>
-          )}
-        </>
-      ) : (
-        <p className="font-medium">Published edition</p>
-      )}
+        <p role="alert" className="text-error-text">
+          {DELIVERY_WITHHELD}
+        </p>
+      ) : recovering ? (
+        <ReceiptRecovery
+          status={status}
+          operation={receipt ? null : operation}
+          busy={busy}
+          onReplay={onReplay}
+        />
+      ) : null}
       {receipt?.publishedAt && (
         <time dateTime={receipt.publishedAt} className="text-text-secondary">
           {new Date(receipt.publishedAt).toLocaleString()}
@@ -456,8 +493,26 @@ function EditionPublication({
   );
 }
 
+function canManageEdition(
+  edition: Note,
+  viewerId: number | undefined,
+  inReceiptRecovery: boolean,
+  writesAllowed: boolean,
+  hasRevisionContext: boolean,
+) {
+  const isAuthor = viewerId == null || edition.author_id == null || edition.author_id === viewerId;
+  return (
+    edition.status === "published" &&
+    !inReceiptRecovery &&
+    writesAllowed &&
+    isAuthor &&
+    hasRevisionContext
+  );
+}
+
 function NoteEdition({
   note,
+  viewerId,
   issuerId,
   claims,
   mnpiBlocked,
@@ -473,7 +528,6 @@ function NoteEdition({
   onNoteRevised,
   onNoteUnavailable,
   onLocalUnavailable,
-  onLocalWithheld,
   issuerNames,
   onDirtyChange,
   onBackToSession,
@@ -482,7 +536,6 @@ function NoteEdition({
 }: Props & {
   note: Note;
   onLocalUnavailable: (receiptError?: string) => void;
-  onLocalWithheld: () => void;
 }) {
   const [edition, setEdition] = useState<Note & { publishedAnalystOverride?: boolean }>(note);
   const [text, setText] = useState(note.text);
@@ -837,7 +890,6 @@ function NoteEdition({
       publicationReceipt: null,
     };
     setRefusal(null);
-    onLocalWithheld();
     adoptEdition(redacted);
   }
 
@@ -963,7 +1015,7 @@ function NoteEdition({
     edition.publicationStatus === "publication_recorded_delivery_pending" ||
     deliveryWithheld;
 
-  return (
+  const content = (
     <div className="grid min-w-0 gap-4">
       {edition.status === "draft" && ((editable && policyHoldDisabled) || canReturn) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1018,33 +1070,27 @@ function NoteEdition({
           </div>
         </section>
       )}
-      {showPublication ? (
-        <>
-          <EditionPublication
-            edition={edition}
-            operation={pendingPublication}
-            busy={pending !== null}
-            onReplay={
-              pendingPublication && writesAllowed
-                ? () => {
-                    void act("receipt", (generation) =>
-                      submitPublication(generation, pendingPublication, true),
-                    );
-                  }
-                : undefined
-            }
-          />
-          {!canPublish && showUnchecked && <UncheckedProseBadge />}
-        </>
-      ) : (
-        edition.status !== "draft" && (
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-small font-medium text-text-secondary">
-              {EDITION_LABELS[edition.status]}
-            </p>
-            {!canPublish && showUnchecked && <UncheckedProseBadge />}
-          </div>
-        )
+      {showPublication && (
+        <EditionPublication
+          edition={edition}
+          operation={pendingPublication}
+          busy={pending !== null}
+          onReplay={
+            pendingPublication && writesAllowed
+              ? () => {
+                  void act("receipt", (generation) =>
+                    submitPublication(generation, pendingPublication, true),
+                  );
+                }
+              : undefined
+          }
+        />
+      )}
+      {!showPublication && edition.status === "in_review" && (
+        <p className="text-small font-medium text-text-secondary">{EDITION_LABELS.in_review}</p>
+      )}
+      {(showPublication || edition.status !== "draft") && !canPublish && showUnchecked && (
+        <UncheckedProseBadge />
       )}
       {edition.status === "draft" && (editable || !edition.entries?.length) ? (
         <div className="grid gap-2">
@@ -1087,38 +1133,41 @@ function NoteEdition({
           </p>
         )
       )}
-      {edition.status === "published" &&
-        !inReceiptRecovery &&
-        writesAllowed &&
-        (issuerId || noteWritesEnabled) && (
-          <div className="flex flex-wrap gap-2">
+      {canManageEdition(
+        edition,
+        viewerId,
+        inReceiptRecovery,
+        writesAllowed,
+        Boolean(issuerId || noteWritesEnabled),
+      ) && (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            color="secondary"
+            className="min-h-8 min-w-8"
+            isDisabled={pending !== null}
+            onPress={() => {
+              void act("revise", revise);
+            }}
+          >
+            Create new draft revision
+          </Button>
+          {noteWritesEnabled && (
             <Button
               type="button"
               size="sm"
               color="secondary"
-              className="min-h-8 min-w-8"
               isDisabled={pending !== null}
               onPress={() => {
-                void act("revise", revise);
+                void act("withdraw", withdraw);
               }}
             >
-              Create new draft revision
+              Withdraw
             </Button>
-            {noteWritesEnabled && (
-              <Button
-                type="button"
-                size="sm"
-                color="secondary"
-                isDisabled={pending !== null}
-                onPress={() => {
-                  void act("withdraw", withdraw);
-                }}
-              >
-                Withdraw
-              </Button>
-            )}
-          </div>
-        )}
+          )}
+        </div>
+      )}
       {pending && (
         <p role="status" className="text-small text-text-secondary">
           {ACTION_LABELS[pending]}
@@ -1223,11 +1272,18 @@ function NoteEdition({
       )}
     </div>
   );
+  return (
+    <NoteModeFrame
+      title={EDITION_TITLES[edition.status]}
+      description={deliveryWithheld && !edition.title ? "Delivery withheld" : edition.title}
+    >
+      {content}
+    </NoteModeFrame>
+  );
 }
 
 export default function NoteEditorMode(props: Props = {}) {
   const { note, noteWritesEnabled } = props;
-  const [withheldEdition, setWithheldEdition] = useState<number>();
   const [unavailableEdition, setUnavailableEdition] = useState<{
     id: number;
     receiptError?: string;
@@ -1239,30 +1295,25 @@ export default function NoteEditorMode(props: Props = {}) {
       </p>
     );
   }
+  if (note) {
+    return (
+      <NoteEdition
+        key={note.id}
+        {...props}
+        note={note}
+        onLocalUnavailable={(receiptError) => {
+          setUnavailableEdition({ id: note.id, receiptError });
+        }}
+      />
+    );
+  }
   const description =
-    note?.title ??
-    (noteWritesEnabled === true
+    noteWritesEnabled === true
       ? "Create a private draft with a linked conversation."
-      : "Drafting and editing research notes are unavailable in this view.");
+      : "Drafting and editing research notes are unavailable in this view.";
   return (
-    <NoteModeFrame
-      title="Note editor"
-      description={note && withheldEdition === note.id ? "Delivery withheld" : description}
-    >
-      {note && (
-        <NoteEdition
-          key={note.id}
-          {...props}
-          note={note}
-          onLocalUnavailable={(receiptError) => {
-            setUnavailableEdition({ id: note.id, receiptError });
-          }}
-          onLocalWithheld={() => {
-            setWithheldEdition(note.id);
-          }}
-        />
-      )}
-      {!note && noteWritesEnabled === true && <BoundNoteForm {...props} />}
+    <NoteModeFrame title="Note editor" description={description}>
+      {noteWritesEnabled === true && <BoundNoteForm {...props} />}
     </NoteModeFrame>
   );
 }

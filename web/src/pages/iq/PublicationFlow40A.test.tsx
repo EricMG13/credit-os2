@@ -146,6 +146,13 @@ const edit = (note = draft, props?: Parameters<typeof NoteEditorMode>[0]) =>
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const selectTab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
 
+async function expectReceiptCompleted() {
+  await waitFor(() => {
+    expect(screen.queryByRole("button", { name: "Complete receipt" })).toBeNull();
+  });
+  expect(screen.getByRole("heading", { name: "Published edition" })).toBeVisible();
+}
+
 it.each([
   [true, true, true],
   [true, false, false],
@@ -565,7 +572,7 @@ it.each(["publication_recorded_delivery_pending", "published"] as const)(
     expect(screen.getByText(recoveryStatus)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
     click("Complete receipt");
-    expect(await screen.findByText("Published edition")).toBeVisible();
+    await expectReceiptCompleted();
     expect(attempts).toHaveLength(2);
     expect(attempts[0]).toEqual({
       rev: 3,
@@ -623,6 +630,51 @@ function pendingEdition(source: Note): Note {
   };
 }
 
+it("shows the published edition heading and reserves edition actions for its author", () => {
+  const edition = delivered({ ...draft, author_id: 2 }, "op-reader", { authorId: 2 });
+  const { rerender } = edit(edition, { viewerId: 3 });
+
+  expect(screen.getByRole("heading", { name: "Published edition" })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Note editor" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Create new draft revision" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
+
+  rerender(<NoteEditorMode note={edition} viewerId={2} noteWritesEnabled publishPreviewEnabled />);
+  expect(screen.getByRole("button", { name: "Create new draft revision" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Withdraw" })).toBeVisible();
+});
+
+it.each([
+  {
+    edition: pendingEdition(draft),
+    explanation:
+      "This edition is recorded in IQ, and readers cannot see its delivery receipt until completion succeeds. Completing the receipt safely reuses this attempt without publishing a second edition.",
+    showsRowsOnly: true,
+  },
+  {
+    edition: delivered(draft, savedOperation.operationId),
+    explanation:
+      "This edition is already published. Completing the receipt safely loads the final record without publishing a second edition.",
+    showsRowsOnly: false,
+  },
+  {
+    edition: draft,
+    explanation:
+      "Your confirmation was interrupted before a reply arrived. Completing the receipt safely checks and reuses the same attempt without publishing a second edition.",
+    showsRowsOnly: false,
+  },
+])("explains receipt recovery for $edition.publicationStatus ($edition.status)", (example) => {
+  expect(savePendingPublish(savedOperation)).toBe(true);
+  edit(example.edition);
+
+  const card = within(screen.getByRole("region", { name: "Edition publication" }));
+  expect(card.getByText(example.explanation)).toBeVisible();
+  expect(card.getByRole("button", { name: "Complete receipt" })).toBeEnabled();
+  const rowsOnly = "Requested as eligible source rows only.";
+  if (example.showsRowsOnly) expect(card.getByText(rowsOnly)).toBeVisible();
+  else expect(card.queryByText(rowsOnly)).toBeNull();
+});
+
 function withheldReply(status: Note["status"], id = draft.id) {
   const publicationStatus = "publication_recorded_delivery_withheld";
   return jsonReply({ id, status, publicationStatus, replayed: true });
@@ -667,7 +719,7 @@ it.each([
   expect(screen.getAllByText(DELIVERY_WITHHELD)).toHaveLength(1);
   expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
   expect(screen.queryByText(/4\.35x|Unprojected median|Restricted draft/u)).toBeNull();
-  if (label) expect(screen.getByText(label)).toBeVisible();
+  if (label) expect(screen.getByRole("heading", { name: label })).toBeVisible();
   expect(
     screen.queryByRole("button", { name: /^(Withdraw|Create new draft revision)$/u }),
   ).toBeNull();
@@ -819,7 +871,7 @@ it.each([
   expect(screen.queryByRole("region", { name: "Kept comparison" })).toBeNull();
   expect(loadPendingPublish(draft.id)).toEqual(savedOperation);
   click("Complete receipt");
-  expect(await screen.findByText("Published edition")).toBeVisible();
+  await expectReceiptCompleted();
   const body = {
     rev: savedOperation.expectedRev,
     operation_id: savedOperation.operationId,
@@ -921,7 +973,7 @@ it.each([
   expect(loadPendingPublish(draft.id)).toEqual(operation);
   expect(screen.getByRole("button", { name: "Complete receipt" })).toBeEnabled();
   click("Complete receipt");
-  expect(await screen.findByText("Published edition")).toBeVisible();
+  await expectReceiptCompleted();
   expect(attempts).toBe(2);
   expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
 });
