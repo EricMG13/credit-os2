@@ -224,6 +224,12 @@ _V3 = (
        WHEN EXISTS (SELECT 1 FROM note_lineage_order
                     WHERE seq = NEW.seq OR (note_id, kind) = (NEW.note_id, NEW.kind))
        BEGIN SELECT RAISE(ABORT, 'Note lineage order is append-only'); END""",
+    """CREATE TRIGGER v2_receipt_no_insert BEFORE INSERT ON schema_meta
+       WHEN NEW.key GLOB 'v2_receipt:*'
+       BEGIN SELECT RAISE(ABORT, 'v2 receipt marker is migration-only'); END""",
+    """CREATE TRIGGER v2_receipt_no_update BEFORE UPDATE ON schema_meta
+       WHEN OLD.key GLOB 'v2_receipt:*' OR NEW.key GLOB 'v2_receipt:*'
+       BEGIN SELECT RAISE(ABORT, 'v2 receipt marker is migration-only'); END""",
 )
 _DDL += _V3
 _V3_TRIGGERS = frozenset(statement.split()[2] for statement in _V3[1:])
@@ -232,7 +238,7 @@ _V2_TABLES = _TABLES | IQ_SELECTION_TABLES
 # IQ supplies the lineage and operation IDs when a writer first visits each root.
 _MARK_V2 = """INSERT INTO schema_meta (key, value)
               SELECT 'v2_receipt:' || note_id, published_at FROM note_publications"""
-_MIGRATIONS = ((_TABLES, _TRIGGERS, _V2), (_V2_TABLES, _TRIGGERS, (*_V3, _MARK_V2)))
+_MIGRATIONS = ((_TABLES, _TRIGGERS, _V2), (_V2_TABLES, _TRIGGERS, (_MARK_V2, *_V3)))
 
 
 def parse_iq_expiry(value: str) -> datetime | None:

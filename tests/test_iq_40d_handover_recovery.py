@@ -3,7 +3,7 @@
 import json
 import shutil
 import sqlite3
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -23,8 +23,11 @@ from test_iq_40d_docs_and_rights import _context, _draft, _stores
 from test_iq_40d_monitoring_signal import _NOW, _PUBLISHED, _SOURCE, _story
 from test_p2_14b1_notes_leading import _new_draft, _verdict
 
+from deploy_workflow import update_library
 from deploy_workflow.accounts import store as accounts
 from deploy_workflow.accounts.store import write_transaction
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.credit_os.store import visual_catalogue
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import claims, doc_versions, edition_distribution, install, notes, thesis
 from deploy_workflow.iq import monitoring_job as jobs
@@ -42,6 +45,7 @@ pytest_plugins = ["test_iq_40d_docs_and_rights", "test_iq_40d_schema_lineage"]
 _ORDER = """SELECT seq,note_id,kind,operation_id FROM note_lineage_order
             WHERE lineage_root_id=? ORDER BY seq"""
 _REVIEWS = "SELECT status,current_note_id,event_rev FROM review_events ORDER BY idempotency_key"
+_MARKERS = "SELECT key, value FROM schema_meta WHERE key GLOB 'v2_receipt:*' ORDER BY key"
 type _Handover = tuple[Wave, EvidenceConfig, int, int, str, dict[str, Any], list[str]]
 
 
@@ -81,6 +85,36 @@ def test_v2_restore_upgrades_without_replacing_receipts(tmp_path: Path) -> None:
         assert db.execute("SELECT * FROM note_publications").fetchall() == [(41, "original")]
 
 
+@pytest.mark.parametrize("upgrade", [False, True])
+def test_v2_receipt_markers_are_migration_only(tmp_path: Path, upgrade: bool) -> None:
+    folder = tmp_path / "host"
+    if upgrade:
+        folder.mkdir(mode=0o700)
+        _v2_host(folder / host_private.HOST_PRIVATE_FILE, [(41, "original")])
+    expected = [("v2_receipt:41", "original")] if upgrade else []
+    message = "^v2 receipt marker is migration-only$"
+    with closing(host_private.open_host_private(folder)) as host, host:
+        triggers = host.execute("SELECT name FROM sqlite_schema WHERE type='trigger'")
+        assert {name for (name,) in triggers} == host_private._TRIGGERS | host_private._V3_TRIGGERS
+        assert host.execute(_MARKERS).fetchall() == expected
+        host.execute("INSERT INTO note_publications VALUES (42, 'later')")
+        host.execute("INSERT INTO schema_meta VALUES ('ordinary', 'later')")
+        for sql in (
+            "INSERT INTO schema_meta VALUES ('v2_receipt:42', 'later')",
+            "UPDATE schema_meta SET key='v2_receipt:42' WHERE key='ordinary'",
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match=message):
+                host.execute(sql)
+        if upgrade:
+            with pytest.raises(sqlite3.IntegrityError, match=message):
+                host.execute("UPDATE schema_meta SET value='forged' WHERE key='v2_receipt:41'")
+            with pytest.raises(sqlite3.IntegrityError, match=message):
+                host.execute("UPDATE schema_meta SET key='renamed' WHERE key='v2_receipt:41'")
+        assert host.execute(_MARKERS).fetchall() == expected
+    with closing(host_private.open_host_private(folder, read_only=True)) as host:
+        assert host.execute(_MARKERS).fetchall() == expected
+
+
 def test_v2_legacy_withdrawal_precedes_first_v3_publication(
     dbs: doc_versions.Stores, tmp_path: Path
 ) -> None:
@@ -104,6 +138,36 @@ def test_v2_legacy_withdrawal_precedes_first_v3_publication(
         ]
         with write_transaction(iq):
             assert service.reconcile_lineage_chronology(iq, host, root, _NOW)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_projection_error_rolls_back_v2_backfill(
+    dbs: doc_versions.Stores, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested: bool
+) -> None:
+    iq, original = dbs
+    root = _new_draft(iq)
+    notes.publish(iq, original, root, verdict=_verdict(), actor_id=7, now=_NOW)
+    folder = tmp_path / "legacy"
+    folder.mkdir(mode=0o700)
+    stamp = _NOW.isoformat()
+    _v2_host(folder / host_private.HOST_PRIVATE_FILE, [(root, stamp)])
+
+    def fail_projection(*_args: object) -> None:
+        assert host.execute(_ORDER, (root,)).fetchall() == [(1, root, "receipt", f"legacy:{root}")]
+        assert host.execute(_MARKERS).fetchall() == []
+        raise sqlite3.OperationalError("boom")
+
+    monkeypatch.setattr(service, "_project", fail_projection)
+    with closing(host_private.open_host_private(folder)) as host, write_transaction(iq):
+        with write_transaction(host) if nested else nullcontext():
+            with pytest.raises(sqlite3.OperationalError, match="^boom$"):
+                service.reconcile_lineage_chronology(iq, host, root, _NOW)
+            assert host.in_transaction == nested
+            if nested:
+                with pytest.raises(sqlite3.OperationalError, match="no such savepoint"):
+                    host.execute("RELEASE v2_reconcile")
+        assert host.execute("SELECT * FROM note_lineage_order").fetchall() == []
+        assert host.execute(_MARKERS).fetchall() == [(f"v2_receipt:{root}", stamp)]
 
 
 @pytest.mark.parametrize("case", ["disabled", "withdrawal", "newer", "superseded"])
@@ -210,12 +274,19 @@ def _restore_wave(wave: Wave, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     restore(tmp_path / "backup", target.files(), authority_path=wave.authority)
     # The sealed source files live outside the nine SQLite stores.
     runs = Layout(wave.root).runs
-    if runs.exists():
-        shutil.copytree(runs, Layout(target.root).runs)
+    layout = Layout(target.root)
+    if runs.is_dir() and any(runs.iterdir()):
+        shutil.copytree(runs, layout.runs)
+        # As in iq_seed, keep startup from rebuilding a sealed fixture without workflow.json.
+        # The run fingerprint includes file identities, so compute it after copying.
+        meta = update_library._build_digests(update_library._method_inputs(), visual_catalogue())
+        meta["runs_digest"] = update_library._runs_digest(layout.engine)
+        with closing(library_store.open_db(layout.engine / "library")) as db:
+            library_store.upsert_runs_atomic(db, upserts=[], remove_folders=[], meta_updates=meta)
     wave.root, wave.accounts, wave.host = target.root, target.accounts_dir, target.private_dir
     _activate(wave, monkeypatch)
     outside = (wave.accounts, wave.root, wave.host)
-    return admission.publication_evidence(Layout(wave.root), None, outside)
+    return admission.publication_evidence(layout, None, outside)
 
 
 def _monitoring_rows(wave: Wave) -> dict[str, list[tuple[Any, ...]]]:
@@ -285,6 +356,7 @@ def _check_restored_rights(case: documents.Case, note: int, reader: int) -> str:
     wave, evidence = case
     path = f"/notes/{note}"
     assert _get(wave, path, token=wave.other, status=404) == {"error": "not_found"}
+    assert _get(wave, path)["id"] == note
     owner, revoked = queue.Viewer(wave.owner.id, False), queue.Viewer(reader, False)
     with _stores(wave) as stores:
         ctx = _queue_context(stores, wave, evidence)
@@ -435,6 +507,43 @@ def handover(case: documents.Case) -> _Handover:
     events = [row[0] for row in wave.rows(sql, root)]
     path, request = _create(wave, supersedes_id=root, issuer_id="acme")
     return wave, evidence, root, int(path.rsplit("/", 1)[1]), path, request, events
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_invalid_history_preserves_pending_v2_backfill(
+    handover: _Handover, tmp_path: Path, nested: bool
+) -> None:
+    wave, _, root, _, _, _, _ = handover
+    with closing(host_private.open_host_private(wave.host, read_only=True)) as current:
+        [(note, stamp)] = current.execute("SELECT note_id, published_at FROM note_publications")
+    assert note == root
+    folder = tmp_path / "legacy"
+    folder.mkdir(mode=0o700)
+    _v2_host(folder / host_private.HOST_PRIVATE_FILE, [(root, stamp)])
+    with (
+        closing(host_private.open_host_private(folder)) as host,
+        install.connect(wave.accounts / FILE) as iq,
+        write_transaction(iq),
+    ):
+        markers = [(f"v2_receipt:{root}", stamp)]
+        assert host.execute(_MARKERS).fetchall() == markers
+        iq.execute("SAVEPOINT damage")
+        sql = "UPDATE review_event_history SET detail_json=json_remove(detail_json, '$.host_seq')"
+        damaged = iq.execute(sql)
+        assert damaged.rowcount == 2
+        before = install.table_digests(iq)
+        with write_transaction(host) if nested else nullcontext():
+            assert not service.reconcile_lineage_chronology(iq, host, root, _NOW)
+            assert host.in_transaction == nested
+        assert host.execute("SELECT * FROM note_lineage_order").fetchall() == []
+        assert host.execute(_MARKERS).fetchall() == markers
+        assert install.table_digests(iq) == before
+        iq.execute("ROLLBACK TO damage")
+        iq.execute("RELEASE damage")
+        assert service.reconcile_lineage_chronology(iq, host, root, _NOW)
+        assert host.execute(_MARKERS).fetchall() == []
+        sql = "SELECT seq, note_id, kind FROM note_lineage_order"
+        assert host.execute(sql).fetchall() == [(1, root, "receipt")]
 
 
 @pytest.mark.parametrize("damage", ["order", "operation", "superseded_receipt"])
