@@ -18,11 +18,11 @@ from test_iq_40d_schema_lineage import _frozen
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import doc_versions, install
+from deploy_workflow.iq import doc_versions, feeds, install
 from deploy_workflow.iq import monitoring_job as jobs
 from deploy_workflow.iq import monitoring_lineage as lineage
 from deploy_workflow.iq import review_queue as queue
-from deploy_workflow.signal import feeds, store
+from deploy_workflow.signal import store
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from react_frontend.admission import publication_evidence
 

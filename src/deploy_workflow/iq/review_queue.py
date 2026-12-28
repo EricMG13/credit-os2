@@ -16,12 +16,13 @@ from typing import Any
 from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.iq import edition_rights, evidence_resolver, monitoring_schema, notes, thesis
 from deploy_workflow.iq import monitoring_lineage as lineage
+from deploy_workflow.iq.feeds import LIVE_FEEDS
 from deploy_workflow.iq.monitoring_job import ChronologySync, _host_seq, story_digest_v1
 from deploy_workflow.iq.publication_authority import canonical_json
 from deploy_workflow.iq.publication_service import Edition, Refused, _digest
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.signal_carry import Carried, NoLongerPermitted, _sqlite_int, open_signal_ro
-from deploy_workflow.signal import ai_ledger, feeds
+from deploy_workflow.signal import ai_ledger
 from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.storage_core.external_authority import issuer_grant_key, read_authority
 
@@ -65,8 +66,7 @@ class DispositionInput:
     successor_note_id: int | None = None
 
 
-# Event ID -> (event patch, appended review_event_history rows).
-type ProjectedOverlay = Mapping[str, tuple[_Fields, _History]]
+type ProjectedOverlay = Mapping[str, tuple[_Fields, _History]]  # Event ID -> patch and history
 
 
 def _verify_signal_event(database: Callable[[], _DB], event: _Fields) -> bool:
@@ -262,7 +262,7 @@ def list_note_reviews(
     opened = [item for item in items if item["status"] == "open"]
     result = {"noteId": note_id, "openCount": len(opened), "openItems": opened}
     result["historyItems"] = [item for item in items if item["status"] != "open"]
-    result |= {"feedsAllowlistEmpty": not feeds.LIVE_FEEDS, "manualFallback": _FALLBACK}
+    result |= {"feedsAllowlistEmpty": not LIVE_FEEDS, "manualFallback": _FALLBACK}
     return result | {"reviewStateToken": _digest(result)[:16]} if items else result
 
 
@@ -278,7 +278,7 @@ def list_review_queue(
         items = _read(ctx, viewer, None, projected_overlay)
     count = len(items)
     result = {"items": items[offset : offset + limit], "openCount": count, "total": count}
-    return result | {"feedsAllowlistEmpty": not feeds.LIVE_FEEDS}
+    return result | {"feedsAllowlistEmpty": not LIVE_FEEDS}
 
 
 def _guard(ctx: QueueContext, viewer: Viewer, event: _Fields, data: DispositionInput) -> None:
