@@ -155,7 +155,7 @@ export class DistributionError extends RequestError {
 }
 
 type ReviewStatus = "open" | "no_change" | "revised" | "withdrawn";
-export type ReviewEventHistory = {
+type ReviewEventHistory = {
   noteId: number;
   fromStatus: string | null;
   toStatus: string;

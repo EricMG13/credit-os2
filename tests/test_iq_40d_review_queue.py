@@ -23,6 +23,7 @@ from deploy_workflow.iq import monitoring_job as jobs
 from deploy_workflow.iq import monitoring_lineage as lineage
 from deploy_workflow.iq import review_queue as queue
 from deploy_workflow.signal import store
+from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from react_frontend.admission import publication_evidence
 
@@ -217,6 +218,40 @@ def test_read_only_overlay(case: Case, iq_path: Path, monkeypatch: pytest.Monkey
 def _refuse(case: Case, data: queue.DispositionInput, status: int, err: str, viewer=_OWNER) -> None:
     with documents._refuses(status, err):
         queue.record_disposition(case.ctx, viewer, data)
+
+
+def test_competing_dispositions_serialize_at_revision_one(case: Case, iq_path: Path) -> None:
+    winner = _capture(case)
+    loser = replace(winner, operation_id="competing", reason="Different conclusion.")
+    receipts: list[dict[str, Any]] = []
+    folder = iq_path.parent / "host"
+    with install.connect(iq_path) as iq, closing(open_host_private(folder)) as host:
+        access = documents._context((iq, host), case.ctx.evidence).attachments_authorized
+        peer = replace(case.ctx, iq=iq, host=host, attachments_authorized=access)
+        for ctx in (case.ctx, peer):
+            [item] = _active(ctx, _OWNER)
+            assert (item["eventId"], item["eventRev"]) == (winner.event_id, 1)
+
+        def commit_peer(sql: str) -> None:
+            # The trace fires just before SQLite reserves the loser's writer slot.
+            if sql == "BEGIN IMMEDIATE":
+                receipts.append(queue.record_disposition(peer, _OWNER, winner))
+
+        case.ctx.iq.set_trace_callback(commit_peer)
+        try:
+            _refuse(case, loser, 409, "already_resolved")
+        finally:
+            case.ctx.iq.set_trace_callback(None)
+    [receipt] = receipts
+    assert not receipt["replayed"]
+    assert (receipt["event"]["status"], receipt["event"]["eventRev"]) == ("no_change", 2)
+    assert queue.record_disposition(case.ctx, _OWNER, winner) == receipt | {"replayed": True}
+    sql = "SELECT operation_id, result_rev FROM review_disposition_ops"
+    assert list(map(tuple, case.ctx.iq.execute(sql))) == [("ack", 2)]
+    sql = """SELECT from_status, to_status, detail_json ->> 'new_rev'
+             FROM review_event_history ORDER BY id"""
+    history = list(map(tuple, case.ctx.iq.execute(sql)))
+    assert history == [(None, "open", 1), ("open", "no_change", 2)]
 
 
 def test_disposition_order_replay_and_receipt_sequence(case: Case) -> None:
