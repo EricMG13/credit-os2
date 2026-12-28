@@ -1565,7 +1565,7 @@ export function IqChat({
       : (fetchedNote ?? undefined);
   const reviewMetadata = useRef(new Map<number, ReviewMetadata & { order: number }>());
 
-  function acceptReviewMetadata(item: Note, order: number) {
+  function acceptReviewMetadata<T extends ReviewMetadata>(item: T, order: number): T {
     const { id, rev, reviewStateToken, openReviewCount } = item;
     const previous = reviewMetadata.current.get(id);
     if (previous?.rev === rev && previous.order > order) return withReviewMetadata(item, previous);
@@ -1675,7 +1675,7 @@ export function IqChat({
   );
   const retryNotes = notesResource.retry;
   const [notesList, setNotesList] = useState<Awaited<ReturnType<typeof notesApi.listOptional>>>();
-  function acceptDetailReviewMetadata(detail: Note, order: number) {
+  function acceptDetailReviewMetadata<T extends ReviewMetadata>(detail: T, order: number): T {
     const merged = acceptReviewMetadata(detail, order);
     const apply = (item: Note) => withReviewMetadata(item, merged);
     setNotesList((list) => list && { ...list, notes: list.notes.map(apply) });
