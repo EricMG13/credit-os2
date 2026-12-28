@@ -3,8 +3,8 @@
 import json
 import logging
 import sqlite3
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from contextlib import closing
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict, cast
@@ -15,6 +15,7 @@ from deploy_workflow.iq import (
     claims,
     evidence_resolver,
     inputs,
+    monitoring_lineage,
     note_assembly,
     notes,
     signal_carry,
@@ -40,6 +41,7 @@ _LICENCE_FIELDS = (
     "login_only",
 )
 _READ_ERRORS = (StoreError, sqlite3.Error, OSError, library_store.LibraryStoreError)
+type _Source = tuple[sqlite3.Connection, evidence_resolver.EvidenceConfig]
 
 
 class Rights(TypedDict):
@@ -197,6 +199,13 @@ def _licence_rights(component: Component, entry: object) -> Component:
     return component
 
 
+@contextmanager
+def _library_snapshot(evidence: evidence_resolver.EvidenceConfig) -> Iterator[sqlite3.Connection]:
+    directory = evidence.layout.engine / "library"
+    with closing(library_store.open_db(directory, read_only=True)) as db, notes._read_snapshot(db):
+        yield db
+
+
 def _run_components(
     ctx: RightsContext, operation: sqlite3.Row
 ) -> dict[str, evidence_resolver.Run | None]:
@@ -313,6 +322,14 @@ def committed_sources_available(
     *,
     evidence: evidence_resolver.EvidenceConfig,
 ) -> bool:
+    try:
+        ok, docs = _load_frozen_doc_pins(iq, edition.note.idea_id)
+        readers = (edition.note.owner_id, *json.loads(operation["audience_json"]))
+        rights = _doc_components((host, evidence), docs, readers)
+        if not ok or not all(component["display"] for component in rights):
+            return False
+    except _READ_ERRORS as error:
+        raise Refused(422, "resolver_unavailable") from error
     return publication_sources_available(
         (iq, host, evidence),
         edition.note.idea_id,
@@ -343,13 +360,15 @@ def source_independent(
     iq: sqlite3.Connection, host: sqlite3.Connection, note: ResearchNoteDto, operation: sqlite3.Row
 ) -> bool:
     try:
+        if _load_frozen_doc_pins(iq, note.idea_id) != (True, []):
+            return False
         if note.snapshot_revision_id is not None or json.loads(operation["pins_json"]) != []:
             return False
         edition = _listed_edition(iq, note)
         return edition is not None and publication_sources_available(
             (iq, host, None), note.idea_id, _operation_entries(iq, edition, operation), ()
         )
-    except (ValueError, LookupError, TypeError) as error:
+    except (*_READ_ERRORS, ValueError, LookupError, TypeError) as error:
         _LOG.warning("Invalid edition sources (%s).", type(error).__name__)
         return False
 
@@ -489,6 +508,83 @@ def _indexed_pin_issuers(
     return indexed
 
 
+def _doc_schema_count(iq: sqlite3.Connection) -> int:
+    sql = """SELECT count(*) FROM sqlite_master WHERE type = 'table'
+             AND name IN ('monitoring_publish_ops', 'doc_versions', 'note_doc_pins')"""
+    return int(iq.execute(sql).fetchone()[0])
+
+
+def _load_frozen_doc_pins(iq: sqlite3.Connection, note_id: int) -> tuple[bool, list[sqlite3.Row]]:
+    if (count := _doc_schema_count(iq)) != 3:
+        return count == 0, []
+    sql = "SELECT doc_pins_json FROM monitoring_publish_ops WHERE note_id = ?"
+    if (saved := iq.execute(sql, (note_id,)).fetchone()) is None:
+        sql = "SELECT 1 FROM note_doc_pins WHERE note_id = ? LIMIT 1"
+        return iq.execute(sql, (note_id,)).fetchone() is None, []
+    if (pins := monitoring_lineage.parse_frozen_doc_pins(saved[0])) is None:
+        return False, []
+    sql = "SELECT * FROM doc_versions WHERE doc_id = ? AND issuer_id = ? AND instrument_id = ?"
+    docs = [doc for pin in pins if (doc := iq.execute(sql, pin[:3]).fetchone()) is not None]
+    return (True, docs) if len(docs) == len(pins) else (False, [])
+
+
+def _doc_access(
+    source: _Source, authority: Authority, doc: sqlite3.Row, readers: Sequence[int], private: bool
+) -> bool:
+    host, evidence = source
+    issuer = doc["raw_issuer"]
+    if private or doc["mnpi_label"] == "private":
+        owner = evidence.owner_of(doc["run_folder"])
+        return evidence_resolver.private_readers(host, authority, issuer, owner, readers)
+    return not any(_revoked(authority, reader, (issuer,)) for reader in readers)
+
+
+def _doc_components(
+    source: _Source,
+    docs: Sequence[sqlite3.Row],
+    readers: Sequence[int],
+    authority: Authority | None = None,
+) -> Iterator[Component]:
+    if not docs:
+        return
+    host, evidence = source
+    authority = authority or read_authority(outside=evidence.outside)
+    with _library_snapshot(evidence) as db:
+        runs = {
+            key: evidence_resolver._live_run(evidence, db, claims.PinnedRun(*key))
+            for key in {(doc["run_folder"], doc["run_digest"]) for doc in docs}
+        }
+    registry = _registry(host)
+    for doc in docs:
+        folder = doc["run_folder"]
+        run = runs[folder, doc["run_digest"]]
+        key = f"run:{folder}"
+        if run is None:
+            yield _component(key, "pinned_run", "source_seal_unavailable")
+        elif not _doc_access(source, authority, doc, readers, run.private):
+            yield _component(key, "pinned_run", "source_access_revoked")
+        else:
+            yield from _components({folder: run}, (), registry, doc["mnpi_label"] == "private")
+
+
+def draft_doc_pin_rights(
+    ctx: RightsContext, note_id: int, audience: Sequence[int]
+) -> ComponentRights:
+    try:
+        if (count := _doc_schema_count(ctx.iq)) != 3:
+            return _denied("source_access_revoked") if count else _aggregate([])
+        sql = """SELECT d.*, n.owner_id AS note_owner FROM note_doc_pins p
+                 LEFT JOIN doc_versions d USING (doc_id, issuer_id, instrument_id)
+                 LEFT JOIN research_notes n ON n.idea_id = p.note_id WHERE p.note_id = ?"""
+        docs = ctx.iq.execute(sql, (note_id,)).fetchall()
+        if any(doc["doc_id"] is None or doc["note_owner"] is None for doc in docs):
+            return _denied("source_access_revoked")
+        readers = (docs[0]["note_owner"], *audience) if docs else audience
+        return _aggregate(list(_doc_components((ctx.host, ctx.evidence), docs, readers)))
+    except _READ_ERRORS as error:
+        raise Refused(422, "resolver_unavailable") from error
+
+
 def private_runs_access_allowed(
     stores: tuple[sqlite3.Connection, sqlite3.Connection],
     edition: Edition,
@@ -497,14 +593,21 @@ def private_runs_access_allowed(
     recipient_id: int,
 ) -> bool:
     """Check governance access independently of release seals and source licences."""
-    if operation is None:
-        return True
     try:
-        pins = _governance_pins(operation)
-        if evidence is None:
-            return False
         iq, host = stores
+        ok, docs = _load_frozen_doc_pins(iq, edition.note.idea_id)
+        if evidence is None or operation is None or not ok:
+            return operation is None and ok and not docs
+        pins = _governance_pins(operation)
         authority = read_authority(outside=evidence.outside)
+        keys = [(doc["run_folder"], doc["run_digest"]) for doc in docs]
+        doc_index = _indexed_pin_issuers(evidence, keys) if keys else {}
+        public = {key for key, issuer in doc_index.items() if issuer is None}
+        if not all(
+            _doc_access((host, evidence), authority, doc, (recipient_id,), key not in public)
+            for doc, key in zip(docs, keys, strict=True)
+        ):
+            return False
         if edition.note.mnpi_label == "public":
             persisted, _ = _persisted_issuer_scope(iq, host, edition, operation, recipient_id)
             return not _revoked(authority, recipient_id, persisted)
@@ -650,6 +753,9 @@ def source_rights(
     except AuthorityUnavailableError:
         return _denied("authority_unavailable")
     try:
+        ok, docs = _load_frozen_doc_pins(ctx.iq, edition.note.idea_id)
+        if not ok:
+            return _denied("source_access_revoked")
         issuers = edition.version.issuers
         if recipient_id == edition.note.owner_id:
             issuers = notes._author_publication_issuers(edition.note, issuers, operation)
@@ -657,6 +763,9 @@ def source_rights(
             return _denied("authority_revoked")
         # A failed seal has its own reason even when the attachment projection fails too.
         rights = _run_rights(ctx, edition, operation, authority, recipient_id)
+        if docs and rights["display"]:
+            pins = _doc_components((ctx.host, ctx.evidence), docs, (recipient_id,), authority)
+            rights = _aggregate([*rights["components"], *pins])
         if not rights["display"] or ctx.attachments_authorized(edition.note.idea_id, recipient_id):
             return rights
     except (*_READ_ERRORS, ValueError, KeyError, TypeError) as error:
