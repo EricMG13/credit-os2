@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
-from typing import Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.iq import (
@@ -27,11 +27,16 @@ from deploy_workflow.iq import (
 )
 from deploy_workflow.iq import monitoring_lineage as lineage
 from deploy_workflow.iq import publication_authority as authority
+from deploy_workflow.iq.monitoring_schema import has_monitoring_tables
+from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.storage_core.external_authority import (
     AuthorityUnavailableError,
     issuer_grant_key,
 )
 from deploy_workflow.storage_core.publications import ResearchNoteDto
+
+if TYPE_CHECKING:
+    from deploy_workflow.iq.review_queue import ProjectedOverlay
 
 _OMIT = "Omitted from eligible-rows-only publication (median is outside v2 policy)"
 _OMIT_SYNTHESIS = (
@@ -853,6 +858,151 @@ def _project_text(edition: Edition, projection: Mapping[str, Any]) -> thesis.The
     return replace(edition.version, text=projection.get("text", edition.version.text))
 
 
+type _DB = sqlite3.Connection
+type _Fields = dict[str, Any]
+type _Order = tuple[int, int, str, str, str, str]
+type _Overlay = dict[str, tuple[_Fields, list[_Fields]]]
+type _Step = tuple[_Order, int | None, dict[str, _Fields]]
+
+
+def _proof(iq: _DB, note: int, raw: str) -> dict[str, _Fields]:
+    sql = "SELECT addressed_event_ids_json FROM monitoring_publish_ops WHERE note_id = ?"
+    bindings = json.loads(next(iq.execute(sql, (note,)), ("[]",))[0])
+    verdicts = json.loads(raw)
+    if not isinstance(verdicts, list) or not isinstance(bindings, list):
+        raise ValueError("Malformed receipt verdicts")
+    result: dict[str, _Fields] = {}
+    keys = ("event_id", "expected_rev", "evidence_digest", "pin_digest")
+    for binding, verdict in zip(bindings, verdicts, strict=True):
+        allowed = verdict["authorized_at_receipt"]
+        expected = {k: binding[k] for k in keys} | {"authorized_at_receipt": allowed}
+        if type(allowed) is not bool or verdict != expected:
+            raise ValueError("Mismatched receipt verdict")
+        result[binding["event_id"]] = binding | verdict
+    return result
+
+
+def _steps(iq: _DB, host: _DB, root: int) -> Iterator[_Step]:
+    sql = """SELECT seq, note_id, kind, operation_id, recorded_at, event_verdicts_json
+             FROM note_lineage_order WHERE lineage_root_id=? ORDER BY seq"""
+    orders = cast("list[_Order]", list(map(tuple, host.execute(sql, (root,)))))
+    editions = {e.note_id: e.status for e in lineage._receipted_editions(iq, host, root)}
+    unordered = editions.keys() - {n for _, n, kind, *_ in orders if kind == "receipt"}
+    withdrawn = {n for _, n, kind, *_ in orders if kind == "withdrawal"}
+    if len(unordered) > 1 or withdrawn != {n for n, s in editions.items() if s == "withdrawn"}:
+        raise ValueError("Unproven lineage order")
+    tip = next(iter(unordered), None)
+    for order in orders:
+        _, note, kind, _, _, raw = order
+        if kind == "withdrawal":
+            yield order, note, {}
+            tip = None if tip == note else tip
+        elif note in editions and (tip is None or lineage.is_ancestor(iq, tip, note)):
+            op = notes.publication_operation(iq, note)
+            if op is not None and op["operation_id"] != order[3]:
+                raise ValueError("Mismatched receipt operation")
+            yield order, tip, _proof(iq, note, raw)
+            tip = note
+        else:
+            raise ValueError("Unproven publication order")
+
+
+def _event_projection(iq: _DB, identity: str, steps: list[_Step]) -> tuple[_Fields, list[_Fields]]:
+    sql = """SELECT *, json_extract(detail_json,'$.host_seq') AS seq,
+                    json_extract(detail_json,'$.new_rev') AS rev,
+                    json_extract(detail_json,'$.transition_key') AS step
+             FROM review_event_history WHERE event_id=? ORDER BY seq,id"""
+    facts = list(map(dict, iq.execute(sql, (identity,))))
+    if not facts or any(type(h["seq"]) is not int or type(h["rev"]) is not int for h in facts):
+        raise ValueError("Unordered review history")
+    latest, applied = facts[-1]["rev"], {row["step"] for row in facts}
+    patch, extra = {}, []
+    for (seq, note, kind, key, stamp, _), predecessor, proofs in steps:
+        step = f"{kind}:{seq}:{note}"
+        if step in applied:
+            continue
+        prior = max((h for h in facts if h["seq"] < seq), key=lambda h: h["rev"], default=None)
+        proof = proofs.get(identity, {})
+        if prior is None:
+            if proof:
+                raise ValueError("Missing pre-receipt history")
+            continue
+        status, rev = prior["to_status"], prior["rev"]
+        moved = status == "open" and prior["note_id"] == predecessor
+        if not moved and not proof:
+            continue
+        revised = moved and _matches(proof, predecessor, rev)
+        target = "withdrawn" if kind == "withdrawal" else "revised" if revised else status
+        outcome = "skipped_mismatch" if proof and not revised else "carried"
+        detail = {
+            "transition_key": step, "host_seq": seq, "operation_id": key,
+            "outcome": target if target != status else outcome, "prev_rev": rev,
+            "observed_rev_at_receipt": rev, "new_rev": rev + int(moved),
+            "expected_rev": proof.get("expected_rev"),
+            "authorized_at_receipt": proof.get("authorized_at_receipt"),
+        }
+        row = {
+            "from_status": status, "to_status": target, "note_id": note, "recorded_at": stamp,
+            "detail_json": authority.canonical_json(detail),
+        }
+        extra.append(row)
+        if moved:
+            facts.append(row | {"seq": seq, "rev": rev + 1})
+            if rev >= latest:
+                patch = {
+                    "status": target, "current_note_id": note, "event_rev": rev + 1,
+                    "updated_at": stamp, "closed_at": None if target == "open" else stamp,
+                    "disposition_note_id": None if target == "open" else note,
+                }
+    return patch, extra
+
+
+def _matches(proof: _Fields, predecessor: int | None, rev: int) -> bool:
+    return (proof.get("authorized_at_receipt") is True and proof.get("expected_rev") == rev
+            and proof.get("predecessor_id") == predecessor)
+
+
+def _project(iq: _DB, root: int, steps: list[_Step]) -> _Overlay:
+    sql = "SELECT event_id FROM review_events WHERE lineage_root_id=?"
+    return {eid: _event_projection(iq, eid, steps) for (eid,) in iq.execute(sql, (root,))}
+
+
+def project_lineage_chronology(iq: _DB, host: _DB, root_id: int) -> "ProjectedOverlay":
+    with read_transaction(iq), read_transaction(host):
+        if has_monitoring_tables(iq):
+            return _project(iq, root_id, list(_steps(iq, host, root_id)))
+    return {}
+
+
+def reconcile_lineage_chronology(iq: _DB, host: _DB, root_id: int, now: datetime) -> bool:
+    from deploy_workflow.iq import monitoring_job
+
+    if not has_monitoring_tables(iq) or not lineage.monitoring_writes_enabled(host):
+        return True
+    try:
+        steps = list(_steps(iq, host, root_id))
+        overlay = _project(iq, root_id, steps)
+    except (KeyError, TypeError, ValueError):
+        return False
+    for (_, note, kind, key, stamp, _), _, _ in steps:
+        if kind == "receipt":
+            _set_operation_status(iq, key, "receipt_recorded", stamp)
+            sql = "UPDATE monitoring_publish_ops SET handover_completed=1 WHERE note_id=?"
+            iq.execute(sql, (note,))
+    for event, (patch, extra) in overlay.items():
+        if patch:
+            sql = """UPDATE review_events SET status=:status, current_note_id=:current_note_id,
+                     event_rev=:event_rev, updated_at=:updated_at, closed_at=:closed_at,
+                     disposition_note_id=:disposition_note_id WHERE event_id=:event"""
+            iq.execute(sql, patch | {"event": event})
+        sql = """INSERT INTO review_event_history
+                 (event_id, from_status, to_status, note_id, detail_json, recorded_at)
+                 VALUES (:event, :from_status, :to_status, :note_id, :detail_json, :recorded_at)"""
+        iq.executemany(sql, (row | {"event": event} for row in extra))
+    monitoring_job.evaluate_executed_terms_in_tx(iq, host, root_id=root_id, now=now)
+    return True
+
+
 def record_withdrawal_order(host: sqlite3.Connection, root: int, note: int, stamp: str) -> None:
     sql = """INSERT INTO note_lineage_order (lineage_root_id, note_id, kind, operation_id,
              recorded_at) VALUES (?, ?, 'withdrawal', ?, ?)"""
@@ -1150,6 +1300,8 @@ def publish(
     if notes.has_publication_receipt(host, edition.note.idea_id):
         with write_transaction(iq):
             _set_operation_status(iq, key, "receipt_recorded", stamp)
+            with read_transaction(host):
+                reconcile_lineage_chronology(iq, host, root, venue.clock())
     return existing is not None
 
 
