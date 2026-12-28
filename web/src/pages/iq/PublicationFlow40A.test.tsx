@@ -350,11 +350,15 @@ it("confirms the selected proof audience and keeps publication trace behind its 
 
   expect(await screen.findByText("Published edition")).toBeVisible();
   const trace = screen.getByText("Publication trace");
-  const payload = screen.getByText(new RegExp(CONTENT_DIGEST));
+  const payload = trace.parentElement?.querySelector("dl");
+  if (!payload) throw new Error("Missing publication trace details");
   expect(trace.parentElement).not.toHaveAttribute("open");
   expect(payload).not.toBeVisible();
-  expect(payload).toHaveTextContent(POLICY_DIGEST);
-  expect(payload).toHaveTextContent(/"operationId": "[a-f0-9-]{36}"/u);
+  expect(within(payload).getByText(CONTENT_DIGEST)).toBeInTheDocument();
+  expect(within(payload).getByText(POLICY_DIGEST)).toBeInTheDocument();
+  expect(within(payload).getByText("Operation ID").nextElementSibling).toHaveTextContent(
+    /^[a-f0-9-]{36}\s*Copy$/u,
+  );
   fireEvent.click(trace);
   expect(payload).toBeVisible();
   expect(sessionStorage.getItem(STORAGE_KEY)).toBeNull();
@@ -518,7 +522,7 @@ it.each(["direct", "joint"] as const)(
     });
     edit(await notesApi.get(24));
     const comparison = within(screen.getByRole("region", { name: "Kept comparison" }));
-    const pills = comparison.getAllByText(WITHHELD);
+    const pills = comparison.getAllByText("Omitted · outside v2 policy");
     expect(pills).toHaveLength(2);
     for (const pill of pills) {
       expect(pill).toBeVisible();
@@ -648,7 +652,7 @@ it.each([
   {
     edition: pendingEdition(draft),
     explanation:
-      "This edition is recorded in IQ, and readers cannot see its delivery receipt until completion succeeds. Completing the receipt safely reuses this attempt without publishing a second edition.",
+      "This edition is recorded in IQ. Readers cannot see it until delivery completes. Completing the receipt safely reuses this attempt without publishing a second edition.",
     showsRowsOnly: true,
   },
   {
