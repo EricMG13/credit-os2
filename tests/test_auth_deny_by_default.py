@@ -349,6 +349,11 @@ class Spies:
             return original_coverage(handler, *args, **kwargs)
 
         monkeypatch.setattr(react_frontend, "_coverage_v2_request", coverage_spy)
+        monkeypatch.setattr(
+            react_frontend,
+            "_scenario_request",
+            self._wrap("scenarios", react_frontend._scenario_request, other_only=True),
+        )
         for name, label in (
             ("_admin_api_request", "admin"),
             ("_iq_1b_request", "iq"),
@@ -525,7 +530,7 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
         mounted = suffix in {"/context", "/checkpoints"} or re.fullmatch(
             r"/checkpoints/[0-9a-f]{32}(?:/transfer)?", suffix
         )
-        return [], 405 if mounted else 404
+        return ["scenarios"], 405 if mounted else 404
     if own.startswith("/connected/iq/"):
         return ["iq"], _iq_reader_status(own)
     return (["market"], 403) if _market_own_answer(path, method) else ([], 501)
@@ -701,8 +706,6 @@ def test_the_same_rows_reach_their_routes_with_a_session(
             assert calls == ["divert"], row
         else:
             assert (calls, status) == _closed_row(path, method), row
-            # Scenario routes answer directly, outside the spies' dispatch paths.
-            fired += not calls and status in (404, 405)
         fired += bool(calls)
         refused += status == 501
     assert fired == client.sent - refused

@@ -1,5 +1,6 @@
 """Frozen 40B portable edition, digest and offline verification examples."""
 
+import html as html_lib
 import json
 import re
 import shutil
@@ -40,6 +41,8 @@ _PAYLOAD = re.compile(
     r'<script id="edition-payload" type="application/json">(.*?)</script>', re.DOTALL
 )
 _VERIFY = re.compile(r"<script>(.*?)</script>", re.DOTALL)
+_RENDERED = re.compile(r'<div id="edition-rendered">(.*?)</div>', re.DOTALL)
+_RENDERED_DIGEST = re.compile(r'<meta name="edition-rendered-sha256" content="([a-f0-9]{64})">')
 
 
 def _json(html):
@@ -187,7 +190,21 @@ def test_ex_40b_07_export_replay_rechecks_restriction_and_revocation(wave, monke
     assert wave.rows("SELECT COUNT(*) FROM pub_deliveries") == [(1,)]
 
 
-@pytest.mark.parametrize("value", ["/Users/alice/private.doc", "https://example.test/file"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/Users/alice/private.doc",
+        "/home/alice/private.doc",
+        "/private/var/secret",
+        "/var/folders/secret",
+        r"\\server\share\file",
+        "https://example.test/file",
+        '{"session_token":"example-value"}',
+        '{"cost_usd": 5}',
+        "api_key=example-value",
+        "'authorization': 'example-value'",
+    ],
+)
 def test_ex_40b_07_refuses_nonportable_text_without_recording_export(wave, monkeypatch, value):
     _activate(wave, monkeypatch, include_other=False)
     path, request = _create(wave, text=f"Source is {value}.")
@@ -199,16 +216,19 @@ def test_ex_40b_07_refuses_nonportable_text_without_recording_export(wave, monke
 _NODE_VERIFY = """
 const fs = require("node:fs");
 const vm = require("node:vm");
-const {script, text, digest} = JSON.parse(fs.readFileSync(0, "utf8"));
+const {script, text, digest, rendered, renderedDigest} = JSON.parse(fs.readFileSync(0, "utf8"));
 const elements = {
   "edition-payload": {textContent: text},
+  "edition-rendered": {textContent: rendered},
   "edition-verify-status": {textContent: ""},
   "edition-modified-copy": {hidden: true},
   "edition-verify-button": {addEventListener() {}},
 };
 const document = {
   getElementById: (id) => elements[id],
-  querySelector: () => ({content: digest}),
+  querySelector: (selector) => ({
+    content: selector.includes("edition-rendered") ? renderedDigest : digest,
+  }),
 };
 vm.runInNewContext(script, {document, TextEncoder});
 process.stdout.write(JSON.stringify({
@@ -216,6 +236,50 @@ process.stdout.write(JSON.stringify({
   hidden: elements["edition-modified-copy"].hidden,
 }));
 """
+
+
+def _rendered_text(html):
+    rendered = _RENDERED.search(html)
+    assert rendered
+    return html_lib.unescape(re.sub(r"<[^>]*>", "", rendered[1]))
+
+
+def _verify_html(html, *, text=None):
+    script = _VERIFY.search(html)
+    rendered_digest = _RENDERED_DIGEST.search(html)
+    payload_digest = re.search(r'name="edition-payload-sha256" content="([a-f0-9]{64})"', html)
+    assert script and rendered_digest and payload_digest
+    return _verify(
+        script[1],
+        _json(html)[0] if text is None else text,
+        payload_digest[1],
+        _rendered_text(html),
+        rendered_digest[1],
+    )
+
+
+def _verify(script, text, digest, rendered, rendered_digest):
+    evidence = subprocess.run(
+        ["node", "-e", _NODE_VERIFY],
+        input=json.dumps(
+            {
+                "script": script,
+                "text": text,
+                "digest": digest,
+                "rendered": rendered,
+                "renderedDigest": rendered_digest,
+            }
+        ),
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=20,
+    )
+    return json.loads(evidence.stdout)
+
+
+_VERIFIED = {"status": "Verified — embedded content matches recorded digest.", "hidden": True}
+_MODIFIED = {"status": "", "hidden": False}
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is required for the JS verifier")
@@ -227,25 +291,31 @@ def test_ex_40b_07_embedded_verifier_detects_payload_tampering(wave, monkeypatch
     html = result["html"]
     assert "Modified copy — embedded content does not match the recorded digest." in html
     encoded, _ = _json(html)
-    script = _VERIFY.search(html)
-    assert script
     altered = encoded.replace("4.20", "4.21", 1)
     assert altered != encoded
-    for text, expected in (
-        (
-            encoded,
-            {"status": "Verified — embedded content matches recorded digest.", "hidden": True},
-        ),
-        (altered, {"status": "", "hidden": False}),
-    ):
-        evidence = subprocess.run(
-            ["node", "-e", _NODE_VERIFY],
-            input=json.dumps(
-                {"script": script[1], "text": text, "digest": result["payloadSha256"]}
-            ),
-            capture_output=True,
-            check=True,
-            text=True,
-            timeout=20,
-        )
-        assert json.loads(evidence.stdout) == expected
+    assert _verify_html(html) == _VERIFIED
+    assert _verify_html(html, text=altered) == _MODIFIED
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is required for the JS verifier")
+def test_round_one_embedded_verifier_detects_visible_cell_tampering(wave, monkeypatch):
+    path, note, _, _ = _comparison_note(wave, monkeypatch, variant="joint", public=True)
+    wave.post(path + "/publish", {"rev": note["rev"], "eligible_rows_only": True})
+    result, _ = _offline(wave, path)
+    html = result["html"]
+    altered = html.replace("<td>4.2x</td>", "<td>9.2x</td>", 1)
+    assert altered != html and _json(altered) == _json(html)
+    assert _verify_html(html) == _VERIFIED
+    assert _verify_html(altered) == _MODIFIED
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is required for the JS verifier")
+@pytest.mark.parametrize("length", [55, 56, 64])
+def test_round_one_embedded_sha256_matches_utf8_padding_boundaries(length):
+    from deploy_workflow.iq.edition_export_html import _VERIFY as script
+
+    text = "é—🙂" + "a" * (length - 9)
+    encoded = text.encode("utf-8")
+    assert len(encoded) == length
+    digest = sha256(encoded).hexdigest()
+    assert _verify(script, text, digest, text, digest) == _VERIFIED
