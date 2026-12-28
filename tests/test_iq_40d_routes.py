@@ -11,7 +11,7 @@ from urllib.parse import quote
 import pytest
 from test_iq_40a_publication_authority import _create, _host
 from test_iq_40a_resolver_and_publish import _activate, _deal, _library, _other_id, _save
-from test_iq_40b_distribution_and_lineage import _reader_account, _set_licences
+from test_iq_40b_distribution_and_lineage import _reader_account, _revoke, _set_licences
 from test_iq_40d_docs_and_rights import _draft, _executed, _index, _stores
 from test_iq_40d_handover_recovery import _interrupt_edition, _set_switch
 from test_iq_40d_monitoring_signal import _PUBLISHED
@@ -389,6 +389,7 @@ def test_ex_40d_04_both_read_routes_project_interrupted_receipt(handover, monkey
         with _stores(wave) as (iq, _), iq:
             sql = "UPDATE review_event_history SET detail_json='{}' WHERE event_id=?"
             iq.execute(sql, (carried,))
+        _revoke(wave, _other_id(wave), "acme")
         assert wave.call("GET", "/iq/review-queue")["items"] == []
         assert wave.call("GET", "/iq/review-queue", token=wave.other)["items"] == []
         assert wave.call("GET", reviews_url, token=wave.other, status=404)
