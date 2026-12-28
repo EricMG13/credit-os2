@@ -3,7 +3,7 @@
 import json
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from typing import Any, TypedDict, cast
@@ -17,6 +17,7 @@ from deploy_workflow.iq import (
     notes,
     signal_carry,
     theme_claims,
+    thesis,
 )
 from deploy_workflow.iq.publication_service import Edition, _entry_rows
 from deploy_workflow.storage_core.external_authority import (
@@ -26,6 +27,7 @@ from deploy_workflow.storage_core.external_authority import (
     read_authority,
 )
 from deploy_workflow.storage_core.protocols import StoreError
+from deploy_workflow.storage_core.publications import ResearchNoteDto
 
 _LOG = logging.getLogger(__name__)
 _LICENCE_FIELDS = (
@@ -71,6 +73,23 @@ class RightsContext:
     host: sqlite3.Connection
     evidence: evidence_resolver.EvidenceConfig
     attachments_authorized: Callable[[int, int], bool]
+
+
+def attachments_authorized(
+    iq: sqlite3.Connection,
+    host: sqlite3.Connection,
+    note_id: int,
+    actor_id: int,
+    *,
+    policy: note_assembly.AccessPolicy,
+) -> bool:
+    try:
+        note_assembly.authorize_note_attachments(
+            iq, note_id, policy, host_db=host, actor_id=actor_id
+        )
+    except note_assembly.NotFound:
+        return False
+    return True
 
 
 def edition_content(
@@ -147,7 +166,7 @@ def _registry(host: sqlite3.Connection) -> dict[str, Any] | None:
 
 
 def _licence_rights(component: Component, entry: object) -> Component:
-    if isinstance(entry, dict) and entry.get("revoked") is True:
+    if _is_revoked(entry):
         return _component(component["componentId"], component["kind"], "source_access_revoked")
     if not isinstance(entry, dict) or any(
         type(entry.get(key)) is not bool for key in _LICENCE_FIELDS
@@ -196,29 +215,34 @@ def _run_components(
         return {pin["run_id"]: None for pin in pins}
 
 
+def _operation_entries(
+    iq: sqlite3.Connection, edition: Edition, operation: sqlite3.Row
+) -> list[dict[str, Any]]:
+    if operation["eligible_rows_only"]:
+        return cast(list[dict[str, Any]], json.loads(operation["projection_json"])["entries"])
+    return _entry_rows(iq, edition)
+
+
 def _retained_signal(
-    ctx: RightsContext, edition: Edition, operation: sqlite3.Row
+    iq: sqlite3.Connection, note_id: int, entries: Sequence[dict[str, Any]]
 ) -> tuple[signal_carry.Carried, ...]:
-    entries = (
-        json.loads(operation["projection_json"])["entries"]
-        if operation["eligible_rows_only"]
-        else _entry_rows(ctx.iq, edition)
-    )
     holders: set[signal_carry.Holder] = set()
-    if (bound := note_assembly.read_binding(ctx.iq, edition.note.idea_id)) is not None:
+    if (bound := note_assembly.read_binding(iq, note_id)) is not None:
         holders.add(signal_carry.Holder("session", bound))
     for entry in entries:
         if isinstance(sid := entry.get("source_session_id"), str):
             holders.add(signal_carry.Holder("session", sid))
         if type(mid := entry.get("source_message_id")) is int:
             holders.add(signal_carry.Holder("message", mid))
-    return signal_carry.carried(ctx.iq, holders)
+    return signal_carry.carried(iq, holders)
 
 
-def _signal_available(ctx: RightsContext, sources: tuple[signal_carry.Carried, ...]) -> bool:
+def _signal_available(
+    config: evidence_resolver.EvidenceConfig, sources: tuple[signal_carry.Carried, ...]
+) -> bool:
     if not sources:
         return True
-    root = ctx.evidence.layout.root
+    root = config.layout.root
     try:
         (root / "signal" / "signal.db").lstat()
     except FileNotFoundError:
@@ -227,6 +251,84 @@ def _signal_available(ctx: RightsContext, sources: tuple[signal_carry.Carried, .
         _LOG.warning("Edition Signal store unavailable (%s).", type(error).__name__)
         return False
     return isinstance(signal_carry.before_release(root, sources), signal_carry.Release)
+
+
+def _is_revoked(entry: object) -> bool:
+    return isinstance(entry, dict) and entry.get("revoked") is True
+
+
+def _signal_licence(registry: dict[str, Any], source: signal_carry.Carried) -> object:
+    default = registry.get(f"signal:{source.source_kind}")
+    specific = registry.get(f"signal_id:{source.source_id}", default)
+    return default if _is_revoked(default) else specific
+
+
+def publication_sources_available(
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    note_id: int,
+    entries: Sequence[dict[str, Any]],
+    folders: Iterable[str],
+    *,
+    evidence: evidence_resolver.EvidenceConfig | None = None,
+) -> bool:
+    """Check source revocations even where only the IQ and host stores are configured."""
+    iq, host = stores
+    try:
+        registry = _registry(host) or {}
+        if any(_is_revoked(registry.get(f"run:{folder}")) for folder in folders):
+            return False
+        sources = _retained_signal(iq, note_id, entries)
+        if any(_is_revoked(_signal_licence(registry, source)) for source in sources):
+            return False
+        return evidence is None or _signal_available(evidence, sources)
+    except _READ_ERRORS as error:
+        _LOG.warning("Publication source access unavailable (%s).", type(error).__name__)
+        return False
+
+
+def committed_sources_available(
+    iq: sqlite3.Connection,
+    host: sqlite3.Connection,
+    edition: Edition,
+    operation: sqlite3.Row,
+    *,
+    evidence: evidence_resolver.EvidenceConfig | None = None,
+) -> bool:
+    return publication_sources_available(
+        (iq, host),
+        edition.note.idea_id,
+        _operation_entries(iq, edition, operation),
+        (pin["run_id"] for pin in json.loads(operation["pins_json"])),
+        evidence=evidence,
+    )
+
+
+def _listed_edition(iq: sqlite3.Connection, note: ResearchNoteDto) -> Edition | None:
+    version = thesis.latest_version(iq, note.idea_id)
+    if version is None:
+        return None
+    idea = thesis.idea(iq, note.idea_id)
+    return Edition(note, idea, version) if idea.owner_id == note.owner_id else None
+
+
+def listed_source_display(
+    ctx: RightsContext, recipient_id: int | None, note: ResearchNoteDto, operation: sqlite3.Row
+) -> bool:
+    edition = _listed_edition(ctx.iq, note)
+    if recipient_id is None or edition is None:
+        return False
+    return source_rights(ctx, edition, operation, recipient_id=recipient_id)["display"]
+
+
+def listed_sources_available(
+    iq: sqlite3.Connection, host: sqlite3.Connection, note: ResearchNoteDto, operation: sqlite3.Row
+) -> bool:
+    try:
+        edition = _listed_edition(iq, note)
+        return edition is not None and committed_sources_available(iq, host, edition, operation)
+    except (ValueError, LookupError, TypeError) as error:
+        _LOG.warning("Invalid edition sources (%s).", type(error).__name__)
+        return False
 
 
 def _private_scope(
@@ -279,11 +381,7 @@ def _components(
         result.append(component)
     for source in sources:
         key = f"signal_id:{source.source_id}"
-        entry = (
-            None
-            if registry is None
-            else registry.get(key, registry.get(f"signal:{source.source_kind}"))
-        )
+        entry = None if registry is None else _signal_licence(registry, source)
         result.append(_licence_rights(_component(key, "signal_source", private=private), entry))
     if not result:
         result.append(_component("edition", "note", private=private))
@@ -316,8 +414,9 @@ def _run_rights(
     )
     if _private_denied(ctx, authority, recipient_id, scope, edition):
         return _denied("private_entitlement_missing")
-    sources = _retained_signal(ctx, edition, operation)
-    if not _signal_available(ctx, sources):
+    entries = _operation_entries(ctx.iq, edition, operation)
+    sources = _retained_signal(ctx.iq, edition.note.idea_id, entries)
+    if not _signal_available(ctx.evidence, sources):
         return _denied("source_access_revoked")
     return _aggregate(_components(runs, sources, _registry(ctx.host), bool(scope)))
 

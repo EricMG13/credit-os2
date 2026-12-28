@@ -106,7 +106,7 @@ def _require_edition(
     return edition, operation
 
 
-def _receipt(venue: publication.Venue, row: sqlite3.Row) -> dict[str, object]:
+def _receipt(row: sqlite3.Row, labels: Mapping[int, str]) -> dict[str, object]:
     delivered = row["status"] == "delivered"
     link = delivered and row["channel"] == "edition_link"
     return {
@@ -115,7 +115,7 @@ def _receipt(venue: publication.Venue, row: sqlite3.Row) -> dict[str, object]:
         "noteId": row["note_id"],
         "actorId": row["actor_id"],
         "recipientId": row["recipient_id"],
-        "recipientLabel": publication.account_label(venue, row["recipient_id"]),
+        "recipientLabel": labels.get(row["recipient_id"], "Named reader"),
         "channel": row["channel"],
         "status": row["status"],
         "editionUrl": f"/iq?mode=note&noteId={row['note_id']}" if link else None,
@@ -124,6 +124,13 @@ def _receipt(venue: publication.Venue, row: sqlite3.Row) -> dict[str, object]:
         "recallLimitAcknowledged": bool(row["recall_limit_acknowledged"]),
         "deliveredAt": row["delivered_at"],
     }
+
+
+def _receipts(venue: publication.Venue, rows: list[sqlite3.Row]) -> list[dict[str, object]]:
+    if not rows:
+        return []
+    labels = publication.account_labels(venue, sorted({row["recipient_id"] for row in rows}))
+    return [_receipt(row, labels) for row in rows]
 
 
 def _operation_rows(ctx: Distribution, request: DeliveryRequest, note_id: int) -> list[sqlite3.Row]:
@@ -203,7 +210,7 @@ def deliver_edition(
                     ],
                 )
             rows = _record(ctx, request, note_id, decisions)
-        return {"replayed": replayed, "deliveries": [_receipt(ctx.venue, row) for row in rows]}
+        return {"replayed": replayed, "deliveries": _receipts(ctx.venue, rows)}
 
 
 def list_deliveries(ctx: Distribution, note_id: int) -> dict[str, object]:
@@ -212,13 +219,14 @@ def list_deliveries(ctx: Distribution, note_id: int) -> dict[str, object]:
         """SELECT * FROM pub_deliveries WHERE note_id=? AND (? OR recipient_id=?)
            ORDER BY delivered_at, operation_id, recipient_id""",
         (note_id, ctx.manages(edition), ctx.actor_id),
-    )
-    return {"deliveries": [_receipt(ctx.venue, row) for row in rows]}
+    ).fetchall()
+    return {"deliveries": _receipts(ctx.venue, rows)}
 
 
 def freeze_author_label(iq: sqlite3.Connection, note_id: int, label: str, stamp: str) -> str:
     iq.execute(
-        "INSERT INTO pub_edition_meta VALUES (?, ?, ?) ON CONFLICT(note_id) DO NOTHING",
+        "INSERT INTO pub_edition_meta (note_id, author_label, created_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(note_id) DO NOTHING",
         (note_id, label, stamp),
     )
     saved = edition_rights.frozen_author_label(iq, note_id)
@@ -291,7 +299,7 @@ def export_edition(
             "filename": f"edition-{note_id}.html",
             "exportSha256": rendered.export_sha256,
             "payloadSha256": rendered.payload_sha256,
-            "delivery": _receipt(ctx.venue, rows[0]),
+            "delivery": _receipts(ctx.venue, rows)[0],
             "html": rendered.html,
         }
 

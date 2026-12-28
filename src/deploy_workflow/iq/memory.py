@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Unpack
 from unicodedata import category
 
 from deploy_workflow.iq import notes, signal_carry, workbench_schema
@@ -568,7 +568,7 @@ def _can_recall(
     if (operation := notes.publication_operation(iq_db, int(note_id))) is not None:
         note = notes._note(iq_db, note_id)
         if note is None or not notes.publication_listed(
-            host_db, note, tuple(issuers), reader, operation
+            (iq_db, host_db), note, tuple(issuers), reader, operation
         ):
             return False
     if can_read_private(
@@ -607,11 +607,12 @@ def institutional_recall(
     query: str,
     *,
     actor_id: int,
-    outside: tuple[Path, ...] = (),
+    **scope: Unpack[notes.SourceLookup],
 ) -> tuple[RecallHit, ...]:
     """Search the FTS projection and check the current Note and deal permissions for each hit.
 
-    Supply the shared root in outside when available. Local store directories are inferred.
+    Supply the shared root in outside and a live source check when evidence is configured.
+    Local store directories are inferred.
     Raise ValueError for an active transaction or if sanitize_fts5_query rejects a query
     containing NUL or exceeding 512 characters.
     """
@@ -622,7 +623,9 @@ def institutional_recall(
         if not match or not _sqlite_int(actor_id) or actor_id < 1:
             return ()
         reader = notes.PublicationReader(
-            actor_id, (*outside, *_database_directory(iq_db), *_database_directory(host_db))
+            actor_id,
+            (*scope.get("outside", ()), *_database_directory(iq_db), *_database_directory(host_db)),
+            source_check=scope.get("source_check"),
         )
         # Finish the search cursor so entitlement reads use current state, outside its snapshot.
         rows = host_db.execute(

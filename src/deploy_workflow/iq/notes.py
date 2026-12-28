@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -52,11 +52,20 @@ class _PublishAction(TypedDict):
     now: datetime
 
 
+type SourceCheck = Callable[[ResearchNoteDto, sqlite3.Row], bool]
+
+
+class SourceLookup(TypedDict, total=False):
+    outside: tuple[Path, ...]
+    source_check: SourceCheck | None
+
+
 @dataclass(frozen=True)
 class PublicationReader:
     actor_id: int | None
     outside: tuple[Path, ...] = ()
     admin: bool = False
+    source_check: SourceCheck | None = None
 
 
 @dataclass(frozen=True)
@@ -326,7 +335,8 @@ def publication_visible(
     if withdrawn_for_reader or operation is None or actor_id is None:
         return not withdrawn_for_reader and operation is None
     delivery = publication_delivery(host, note.idea_id, operation)
-    if delivery != "published":
+    # An author can recover a pending receipt, but historical reads use live authority.
+    if delivery != "published" and (actor_id != note.owner_id or note.status != "superseded"):
         return actor_id == note.owner_id
     if actor_id != note.owner_id and actor_id not in json.loads(operation["audience_json"]):
         return False
@@ -334,11 +344,11 @@ def publication_visible(
         authority = read_authority(outside=reader.outside)
     except AuthorityUnavailableError:
         return False
+    if actor_id == note.owner_id:
+        issuers = _author_publication_issuers(note, issuers, operation)
     if note.mnpi_label == "public":
         revoked = authority.revoked_issuers(actor_id)
         return all(issuer_grant_key(issuer) not in revoked for issuer in issuers)
-    if actor_id == note.owner_id:
-        issuers = _author_publication_issuers(note, issuers, operation)
     return all(
         evidence_resolver.private_readers(host, authority, issuer, note.owner_id, (actor_id,))
         for issuer in issuers
@@ -368,27 +378,41 @@ def _author_publication_issuers(
 
 
 def publication_listed(
-    host: sqlite3.Connection,
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
     note: ResearchNoteDto,
     issuers: tuple[str, ...],
     reader: PublicationReader,
     operation: sqlite3.Row,
 ) -> bool:
-    return publication_delivery(host, note.idea_id, operation) == "published" and (
-        publication_visible(host, note, issuers, reader, operation)
-    )
+    from deploy_workflow.iq import edition_rights
+
+    iq, host = stores
+    try:
+        if note.status != "published" or (
+            publication_delivery(host, note.idea_id, operation) != "published"
+        ):
+            return False
+        if not publication_visible(host, note, issuers, reader, operation):
+            return False
+        if reader.source_check is not None:
+            return reader.source_check(note, operation)
+        return edition_rights.listed_sources_available(iq, host, note, operation)
+    except (LookupError, TypeError, ValueError) as error:
+        _LOG.warning("Invalid publication listing records (%s).", type(error).__name__)
+        return False
 
 
 def _live_hit(
     iq_db: sqlite3.Connection,
     host_db: sqlite3.Connection,
     indexed_id: str,
-    actor_id: int,
-    *,
-    outside: tuple[Path, ...],
+    reader: PublicationReader,
 ) -> NoteHit | None:
+    actor_id = reader.actor_id
     note = _note(iq_db, indexed_id)
-    if note is None or note.status != "published" or str(note.idea_id) != indexed_id:
+    if actor_id is None or note is None or note.status != "published":
+        return None
+    if str(note.idea_id) != indexed_id:
         return None
     idea = thesis.idea(iq_db, note.idea_id)
     if idea.state != "published" or idea.owner_id != note.owner_id:
@@ -398,7 +422,7 @@ def _live_hit(
         return None
     operation = publication_operation(iq_db, note.idea_id)
     if operation is not None and not publication_listed(
-        host_db, note, version.issuers, PublicationReader(actor_id, outside), operation
+        (iq_db, host_db), note, version.issuers, reader, operation
     ):
         return None
     projection = json.loads(operation["projection_json"]) if operation is not None else {}
@@ -426,9 +450,9 @@ def search(
     query: str,
     *,
     actor_id: int,
-    outside: tuple[Path, ...] = (),
+    **scope: Unpack[SourceLookup],
 ) -> tuple[NoteHit, ...]:
-    """Use FTS for candidate IDs and retrieve content only from authorized live editions."""
+    """Retrieve authorized FTS hits. Supply a live source check when evidence is configured."""
     if type(actor_id) is not int or not 1 <= actor_id < 2**63:
         raise ValueError("A valid actor ID is required.")
     if iq_db.in_transaction or host_db.in_transaction:
@@ -436,6 +460,9 @@ def search(
     match = sanitize_fts5_query(query)
     if not match:
         return ()
+    reader = PublicationReader(
+        actor_id, scope.get("outside", ()), source_check=scope.get("source_check")
+    )
     try:
         with _read_snapshot(host_db), _read_snapshot(iq_db):
             candidates = host_db.execute(
@@ -447,7 +474,7 @@ def search(
                 if not isinstance(indexed_id, str):
                     continue
                 try:
-                    hit = _live_hit(iq_db, host_db, indexed_id, actor_id, outside=outside)
+                    hit = _live_hit(iq_db, host_db, indexed_id, reader)
                 except (ValueError, LookupError) as error:
                     _LOG.warning("Skipping malformed research note (%s).", type(error).__name__)
                     continue

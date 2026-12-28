@@ -29,7 +29,9 @@ V2_STEPS = (
     """CREATE TABLE pub_edition_meta (
         note_id INTEGER PRIMARY KEY NOT NULL REFERENCES research_notes(idea_id),
         author_label TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        build_sha TEXT NOT NULL DEFAULT '',
+        venue TEXT NOT NULL DEFAULT ''
     )""",
     """CREATE TABLE pub_deliveries (
         delivery_id TEXT PRIMARY KEY NOT NULL,

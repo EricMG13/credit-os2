@@ -5,6 +5,7 @@ import html
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from typing import cast
 
 from deploy_workflow import credit_snapshot_html as snapshot
@@ -13,9 +14,9 @@ from deploy_workflow.iq.publication_service import Edition
 from deploy_workflow.platform_io import runtime_asset_dir
 
 _PRIVATE_TEXT = re.compile(
-    r"/Users/|/tmp/|host_private|accounts\.db|https?://|"
+    r"/Users/|/tmp/|/home/|/private/var/|/var/folders/|host_private|accounts\.db|https?://|"
     r"(?:[A-Z]:[\\/](?:Users|Temp)[\\/])|"
-    r"\b(?:csrf[_-]?token|session[_-]?token|credit_os_session)\s*[:=]",
+    r"\\\\[^\\/\s]+\\[^\\/\s]+",
     re.IGNORECASE,
 )
 _PRIVATE_KEYS = snapshot._NON_PORTABLE_STATE_KEYS | {
@@ -27,7 +28,22 @@ _PRIVATE_KEYS = snapshot._NON_PORTABLE_STATE_KEYS | {
     "sourcesessionid",
     "source_message_id",
     "sourcemessageid",
+    "api_key",
+    "api-key",
+    "authorization",
+    "cookie",
+    "cost_usd",
+    "spend",
+    "spent_usd",
+    "spend_usd",
+    "csrf-token",
 }
+_NON_PORTABLE_RE = re.compile(
+    r"(?<![\w-])(?:"
+    + "|".join(map(re.escape, sorted(_PRIVATE_KEYS)))
+    + r""")(?:\\?["'])?\s*[:=]""",
+    re.IGNORECASE,
+)
 _ENTRY_FIELDS = {
     "id",
     "author_id",
@@ -115,11 +131,14 @@ _VERIFY = """
     return Array.from(hash, (word) => word.toString(16).padStart(8, "0")).join("");
   };
   const payload = document.getElementById("edition-payload");
+  const rendered = document.getElementById("edition-rendered");
   const status = document.getElementById("edition-verify-status");
   const modified = document.getElementById("edition-modified-copy");
   const verify = () => {
-    const recorded = document.querySelector('meta[name="edition-payload-sha256"]').content;
-    const matches = sha256(payload.textContent) === recorded;
+    const digest = (name) => document.querySelector(`meta[name="edition-${name}-sha256"]`)?.content;
+    const matches = payload && rendered
+      && sha256(payload.textContent) === digest("payload")
+      && sha256(rendered.textContent) === digest("rendered");
     modified.hidden = matches;
     status.textContent = matches ? "Verified — embedded content matches recorded digest." : "";
   };
@@ -152,7 +171,7 @@ def _portable(value: object) -> object:
         return result
     if isinstance(value, (list, tuple)):
         return [_portable(item) for item in value]
-    if isinstance(value, str) and _PRIVATE_TEXT.search(value):
+    if isinstance(value, str) and (_PRIVATE_TEXT.search(value) or _NON_PORTABLE_RE.search(value)):
         raise NonPortableContent("Edition contains a non-portable value.")
     return value
 
@@ -219,7 +238,7 @@ def _comparison_table(entry: dict[str, object]) -> str:
     )
 
 
-def _reader(payload: Mapping[str, object]) -> str:
+def _reader_content(payload: Mapping[str, object]) -> str:
     edition_type = "Eligible rows only" if payload["eligibleRowsOnly"] else "Published edition"
     author = html.escape(str(payload["authorLabel"]))
     date = html.escape(str(payload["publishedAt"]))
@@ -232,12 +251,55 @@ def _reader(payload: Mapping[str, object]) -> str:
 <p class="recall">Offline copies cannot be recalled after withdrawal or access revocation.</p>
 <article class="prose">{text}</article>
 {comparisons}
-<details class="edition-verify"><summary>Verify</summary>
+{_reader_claims(cast(list[dict[str, object]], payload["claims"]))}
+{_reader_omissions(cast(list[dict[str, object]], payload["omittedOperations"]))}"""
+
+
+def _reader_claims(claims: list[dict[str, object]]) -> str:
+    if not claims:
+        return ""
+    rows = []
+    for claim in claims:
+        if claim["kind"] == "accepted":
+            rows.append(f"<li>{_cell(claim['statement'])}</li>")
+            continue
+        value = claim.get("display_text") or claim.get("value", claim.get("result"))
+        periods = cast(list[str], claim.get("periods", []))
+        period = claim.get("period") or ", ".join(periods)
+        rows.append(f"<li>{_cell(claim['metric'])} · {_cell(period)} · {_cell(value)}</li>")
+    return f"<section><h2>Claims</h2><ul>{''.join(rows)}</ul></section>"
+
+
+def _reader_omissions(omissions: list[dict[str, object]]) -> str:
+    if not omissions:
+        return ""
+    rows = "".join(f"<li>{_cell(item['operation'])}</li>" for item in omissions)
+    return f"<section><h2>Omitted operations</h2><ul>{rows}</ul></section>"
+
+
+_VERIFY_CONTROLS = """<details class="edition-verify"><summary>Verify</summary>
 <button id="edition-verify-button" type="button">Check embedded content</button>
 <p id="edition-verify-status" role="status"></p>
 </details>
 <p id="edition-modified-copy" role="alert" hidden>
 Modified copy — embedded content does not match the recorded digest.</p>"""
+
+
+class _RenderedText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+
+def _rendered_digest(fragment: str) -> str:
+    parser = _RenderedText()
+    # Match HTML input preprocessing before collecting the browser's text nodes.
+    parser.feed(fragment.replace("\r\n", "\n").replace("\r", "\n").replace("\0", ""))
+    parser.close()
+    return hashlib.sha256("".join(parser.parts).encode("utf-8")).hexdigest()
 
 
 def render(
@@ -246,6 +308,8 @@ def render(
     payload = cast(dict[str, object], _portable(_payload(edition, content, trace, rights)))
     escaped = snapshot.safe_json_for_script(payload, sort_keys=True)
     digest = hashlib.sha256(escaped.encode("utf-8")).hexdigest()
+    rendered = _reader_content(payload)
+    rendered_digest = _rendered_digest(rendered)
     public = runtime_asset_dir("web/public", root=snapshot.default_project_root())
     fonts = snapshot._font_faces(public)
     title = _cell(payload["title"])
@@ -256,10 +320,11 @@ def render(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{snapshot.STANDALONE_CSP}">
 <meta name="edition-payload-sha256" content="{digest}">
+<meta name="edition-rendered-sha256" content="{rendered_digest}">
 <title>{title}</title>
 <style>{fonts}{_STYLE}</style>
 </head>
-<body><main>{_reader(payload)}</main>
+<body><main><div id="edition-rendered">{rendered}</div>{_VERIFY_CONTROLS}</main>
 <script id="edition-payload" type="application/json">{escaped}</script>
 <script>{_VERIFY}</script>
 </body>

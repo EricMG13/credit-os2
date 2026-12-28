@@ -71,17 +71,22 @@ class Venue:
     initial_attachment_access: Callable[[int], bool]
 
 
-def account_label(venue: Venue, account_id: int, *, default: str = "Named reader") -> str:
-    for account in venue.label_accounts((account_id,)):
-        label = account.get("label")
+def account_labels(venue: Venue, ids: Sequence[int]) -> dict[int, str]:
+    labels: dict[int, str] = {}
+    for account in venue.label_accounts(ids):
+        account_id, label = account.get("id"), account.get("label")
         if (
-            account.get("id") == account_id
+            isinstance(account_id, int)
             and isinstance(label, str)
             and label.strip()
             and not re.search(r"[@/\\]|host_private|accounts\.db", label, re.IGNORECASE)
         ):
-            return label
-    return default
+            labels[account_id] = label
+    return labels
+
+
+def account_label(venue: Venue, account_id: int, *, default: str = "Named reader") -> str:
+    return account_labels(venue, (account_id,)).get(account_id, default)
 
 
 @dataclass(frozen=True)
@@ -372,6 +377,7 @@ def _replace_spans(text: str, replacements: Sequence[tuple[str, str]]) -> str:
         if not body:
             raise ValueError("Kept passage could not be matched cleanly for redaction.")
         groups.setdefault(body, []).append(replacement)
+    groups = dict(sorted(groups.items(), key=lambda item: (text.count(item[0]), -len(item[0]))))
     spans = _greedy_spans(text, groups)
     if spans is None and len(groups) > 1:
         spans = _search_spans(text, groups)
@@ -569,6 +575,7 @@ def _issue(code: str, subject: str = "") -> dict[str, str]:
         authority.HELD: "Publication is held pending owner authority.",
         "mnpi_breach": "The intended audience cannot read all of this evidence.",
         "resolver_unavailable": "The publication evidence store is unavailable.",
+        "source_access_revoked": "Access to a required source has been revoked.",
         "unsupported_operation": "This calculation is outside the publication policy.",
         "unverified_snapshot": "The linked Snapshot could not be verified.",
         "ambiguous_source": "More than one published fact matches the source.",
@@ -687,7 +694,7 @@ def preview(
             with evidence_resolver.resolve(
                 venue.evidence, host, edition.note, intended
             ) as resolver:
-                result = _evaluate(iq, edition, candidate, grant.policy, resolver)
+                result = _evaluate_preview(iq, edition, candidate, grant.policy, resolver)
     return _preview_body(
         result,
         (edition, request, evidence_unavailable),
@@ -695,6 +702,32 @@ def preview(
         venue,
         (grant, intended, active),
     )
+
+
+def _evaluate_preview(
+    iq: sqlite3.Connection,
+    edition: Edition,
+    candidate: Candidate,
+    policy: claims_policy.PolicyV2,
+    resolver: evidence_resolver.Resolver,
+) -> Evaluation:
+    from deploy_workflow.iq import edition_rights
+
+    result = _evaluate(iq, edition, candidate, policy, resolver)
+    entries = cast(list[dict[str, Any]], candidate.projection.get("entries", candidate.entries))
+    folders = {pin["run_id"] for pin in result.pins} | {pin.run_id for pin in resolver.runs}
+    if not edition_rights.publication_sources_available(
+        (iq, resolver.host),
+        edition.note.idea_id,
+        entries,
+        folders,
+        evidence=resolver.config,
+    ):
+        result.blockers.insert(0, _issue("source_access_revoked"))
+    elif any(run is None for run in resolver.runs.values()):
+        # Keep the resolver's existing publish refusal code for an unverifiable pin.
+        result.blockers.append(_issue("source_access_revoked"))
+    return result
 
 
 def _bound_digest(
@@ -837,8 +870,9 @@ def _write_edition(
     notes._supersede(iq, edition.note, stamp)
     notes._set_status(iq, edition.note.idea_id, "published", stamp)
     iq.execute(
-        "INSERT INTO pub_edition_meta (note_id, author_label, created_at) VALUES (?, ?, ?)",
-        (edition.note.idea_id, author_label, stamp),
+        "INSERT INTO pub_edition_meta (note_id, author_label, created_at, build_sha, venue) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (edition.note.idea_id, author_label, stamp, trace["buildSha"], trace["venue"]),
     )
     iq.execute(
         """INSERT INTO pub_operations (operation_id, note_id, actor_id, expected_rev,
@@ -872,7 +906,13 @@ def _recoverable(
     operation: sqlite3.Row,
     venue: Venue,
 ) -> bool:
+    from deploy_workflow.iq import edition_rights
+
     validate_linked_payloads(iq, edition.note.idea_id)
+    if not edition_rights.committed_sources_available(
+        iq, host, edition, operation, evidence=venue.evidence
+    ):
+        return False
     audience = json.loads(operation["audience_json"])
     try:
         candidate = _candidate(iq, edition, bool(operation["eligible_rows_only"]))
@@ -1012,6 +1052,9 @@ def progress(
     host: sqlite3.Connection,
     edition: Edition,
     operation: sqlite3.Row,
+    *,
+    provenance: Mapping[str, str],
+    audience_labels: list[dict[str, object]] | None,
 ) -> dict[str, object]:
     status = notes.publication_delivery(host, edition.note.idea_id, operation)
     pending = status == "publication_recorded_delivery_pending"
@@ -1027,11 +1070,13 @@ def progress(
             "eligibleRowsOnly": bool(operation["eligible_rows_only"]),
             "omittedOperations": json.loads(operation["omissions_json"]),
             "intendedAudience": json.loads(operation["audience_json"]),
+            **({"audienceLabels": audience_labels} if audience_labels is not None else {}),
             "trace": {
                 "operationId": client_id,
                 "policyDigest": operation["policy_digest"],
                 "contentDigest": operation["content_digest"],
                 "pins": json.loads(operation["pins_json"]),
+                **provenance,
             },
         },
     }
