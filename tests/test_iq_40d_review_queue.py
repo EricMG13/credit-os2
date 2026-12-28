@@ -220,10 +220,16 @@ def _refuse(case: Case, data: queue.DispositionInput, status: int, err: str, vie
 
 
 def test_disposition_order_replay_and_receipt_sequence(case: Case) -> None:
-    data = _capture(case)
+    _deliver(case, 2, parent=1)
+    data = replace(_capture(case, published="2026-12-12T10:00:00Z"), note_id=2)
+    _deliver(case, 99)
+    sql = """INSERT INTO note_lineage_order
+             (seq, lineage_root_id, note_id, kind, operation_id, recorded_at)
+             SELECT ?, ?, note_id, 'receipt', ?, published_at FROM note_publications
+             WHERE note_id = ?"""
     with case.ctx.host:
-        case.ctx.host.execute("CREATE TABLE note_lineage_order (seq, lineage_root_id)")
-        case.ctx.host.execute("INSERT INTO note_lineage_order VALUES (4, 1), (9, 99), (5, 1)")
+        orders = [(4, 1, "pub-1", 1), (9, 99, "pub-99", 99), (5, 1, "pub-2", 2)]
+        case.ctx.host.executemany(sql, orders)
     _refuse(case, replace(data, reason=" "), 422, "reason_required")
     _refuse(case, replace(data, expected_event_rev=2), 409, "revision_conflict")
     _refuse(case, data, 403, "forbidden", _READER)
@@ -238,12 +244,12 @@ def test_disposition_order_replay_and_receipt_sequence(case: Case) -> None:
         "new_rev": 2,
         "host_seq": 5,
     }
-    _deliver(case, 2, parent=1)
+    _deliver(case, 3, parent=2)
     replay = replace(data, expected_event_rev=99, reason="Retain the thesis.")
     assert queue.record_disposition(case.ctx, _OWNER, replay) == receipt | {"replayed": True}
     _refuse(case, replace(data, reason="Different"), 409, "operation_conflict")
-    _damage(case, "UPDATE review_events SET current_note_id = 2")
-    _refuse(case, replace(data, note_id=2, operation_id="new"), 409, "already_resolved")
+    _damage(case, "UPDATE review_events SET current_note_id = 3")
+    _refuse(case, replace(data, note_id=3, operation_id="new"), 409, "already_resolved")
 
 
 @pytest.mark.parametrize(

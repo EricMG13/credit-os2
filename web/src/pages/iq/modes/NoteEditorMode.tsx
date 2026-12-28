@@ -1576,8 +1576,10 @@ function NoteEdition({
           onSubmit={(event) => {
             event.preventDefault();
             const data = new FormData(event.currentTarget);
-            const title = String(data.get("title") ?? "").trim();
-            const text = String(data.get("text") ?? "").trim();
+            const rawTitle = data.get("title");
+            const rawText = data.get("text");
+            const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
+            const text = typeof rawText === "string" ? rawText.trim() : "";
             if (title && text)
               void act("revise", (generation) => revise(generation, { title, text }));
             else setError("Enter a title and text for the replacement draft.");

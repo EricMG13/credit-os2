@@ -63,6 +63,7 @@ from deploy_workflow.accounts import watchlists
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply, refuse
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq.monitoring_job import MONITORING_ERRORS
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.research import weblookup, websearch
 from deploy_workflow.signal import ai_briefing, ai_run, briefings, fetch, service, store
@@ -673,7 +674,7 @@ class SignalHost:
         if self._on_pass_hook is not None:
             try:
                 self._on_pass_hook()
-            except Exception as err:
+            except MONITORING_ERRORS as err:
                 error_frames(log, "Monitoring on-pass hook", err)
 
     def _executor(self) -> _DaemonPool:

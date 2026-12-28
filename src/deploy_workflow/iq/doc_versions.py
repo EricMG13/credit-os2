@@ -171,7 +171,11 @@ def _save_version(
         check_doc(match)
     _save_alias(iq, alias, None if match is None else match["doc_id"], data.doc_sha256, stamp)
     if match is not None:
-        return dict(doc_id=match["doc_id"], evidence_url=match["evidence_url"], deduplicated=True)
+        return {
+            "doc_id": match["doc_id"],
+            "evidence_url": match["evidence_url"],
+            "deduplicated": True,
+        }
     doc_id = uuid4().hex
     fields.update(doc_id=doc_id, raw_issuer=run.issuer, url=url, owner=run.owner_id)
     fields.update(label="private" if run.private else "public", stamp=stamp)

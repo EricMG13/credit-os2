@@ -2,7 +2,9 @@
 
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import asdict
+from datetime import UTC, datetime
 from shutil import copytree
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,17 +12,25 @@ from urllib.parse import quote
 
 import pytest
 from test_iq_40a_publication_authority import _create, _host
-from test_iq_40a_resolver_and_publish import _activate, _deal, _library, _other_id, _save
+from test_iq_40a_resolver_and_publish import _activate, _deal, _library, _other_id
 from test_iq_40b_distribution_and_lineage import _reader_account, _revoke, _set_licences
 from test_iq_40d_docs_and_rights import _draft, _executed, _index, _stores
 from test_iq_40d_handover_recovery import _interrupt_edition, _set_switch
 from test_iq_40d_monitoring_signal import _PUBLISHED
 from test_p4_01c_notes_evidence_routes import _POLICY
 
-from deploy_workflow.accounts import entitlements
+from deploy_workflow.accounts import entitlements, sessions, store
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import claims, install, monitoring_job, publication_service
+from deploy_workflow.iq import (
+    claims,
+    install,
+    monitoring_job,
+    publication_service,
+    theme_claims,
+    theme_evidence,
+    thesis,
+)
 from deploy_workflow.iq.store import FILE
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from react_frontend import routes_notes
@@ -37,6 +47,12 @@ _DENIALS = ("issuer", "revoked", "before_lock", "preliminary_doc_id", "executed_
 @pytest.fixture
 def live(wave, monkeypatch):
     _activate(wave, monkeypatch)
+    # Wave retains the account created before _mint_accounts sets its profile.
+    with closing(store.open_db(wave.accounts, create=False)) as db:
+        owner = sessions.session_account(db, wave.token, now=datetime.now(UTC))
+    assert owner is not None
+    assert (owner.id, owner.profile_type) == (wave.owner.id, "admin")
+    wave.owner = owner
     return wave
 
 
@@ -58,7 +74,11 @@ def _register_pair(wave):
     second = wave.post(_DOCS, _version(executed))["doc_id"]
     assert wave.rows("SELECT DISTINCT verified_by FROM doc_versions") == [(wave.owner.id,)]
     alias = {"alias_ref": "alternate-terms", "doc_id": first, "doc_sha256": pre.doc_sha256}
-    replacement = dict(preliminary_doc_id=first, executed_doc_id=second, summary="Final terms.")
+    replacement = {
+        "preliminary_doc_id": first,
+        "executed_doc_id": second,
+        "summary": "Final terms.",
+    }
     return pre, alias, replacement
 
 
@@ -71,13 +91,22 @@ def test_mounted_document_routes_and_monitoring_controls(live, monkeypatch):
         assert jobs[0]["paused"] == paused
     path, request = _create(live, issuer_id="acme")
     pins_path = path + "/doc-pins"
-    pin = dict(doc_id=alias["doc_id"], role="current_basis", operation_id="pin")
-    pin["expected_rev"] = request["rev"]
+    pin = {
+        "doc_id": alias["doc_id"],
+        "role": "current_basis",
+        "operation_id": "pin",
+        "expected_rev": request["rev"],
+    }
     rev = live.post(pins_path, pin)["rev"]
     common = {"issuerId": "acme", "instrumentId": "TRANCHE-A", "title": "Terms"}
     base = f"/report/{pre.run_folder}#evidence/sources/-/file-"
     docs = [
-        common | dict(docId=replacement[f"{stage}_doc_id"], stage=stage, evidenceUrl=f"{base}{i}")
+        {
+            **common,
+            "docId": replacement[f"{stage}_doc_id"],
+            "stage": stage,
+            "evidenceUrl": f"{base}{i}",
+        }
         for i, stage in enumerate(("preliminary", "executed"))
     ]
     assert live.call("GET", "/iq" + pins_path) == {
@@ -94,8 +123,12 @@ def test_mounted_document_routes_and_monitoring_controls(live, monkeypatch):
     assert live.rows(sql) == [(replaced["replacement_id"], live.owner.id)]
     [event] = _assert_review_metadata(live, path, 1)["openItems"]
     assert event["triggerKind"] == "executed_terms"
-    action = dict(disposition="no_change", reason="Terms had no credit impact.")
-    action.update(expected_event_rev=event["eventRev"], operation_id="disposition")
+    action = {
+        "disposition": "no_change",
+        "reason": "Terms had no credit impact.",
+        "expected_event_rev": event["eventRev"],
+        "operation_id": "disposition",
+    }
     url = f"{path}/reviews/{quote(event['eventId'], safe='')}/disposition"
     with monkeypatch.context() as patch:
         disposition = Mock()
@@ -135,6 +168,7 @@ def test_document_mutations_reject_wrong_issuer_or_revoked_actor(live, monkeypat
             authority["revoked_grants"] = [{"actor_id": other, "issuer_id": "acme"}]
             live.authority.write_text(json.dumps(authority))
         elif denied == "before_lock":
+
             def revoke_before_lock(db):
                 _set_licences(live, '{"run:P40A":{"revoked":true}}')
                 return routes_notes.write_transaction(db)
@@ -180,7 +214,7 @@ def test_duplicate_document_requires_live_access_to_original_run(live):
         doc = library_store.EvidenceDocument(
             pre.source_ref, "Terms", "Uploaded", "read", "", sha256=pre.doc_sha256
         )
-        write = library_store.RunWrite(row | dict(folder="P40B", run_key="P40B"), payload, [doc])
+        write = library_store.RunWrite(row | {"folder": "P40B", "run_key": "P40B"}, payload, [doc])
         library_store.upsert_runs_atomic(db, upserts=[write], remove_folders=[], meta_updates={})
     body = _version(pre) | {"run_folder": "P40B", "canonical_doc_key": "K3"}
     aliases = "SELECT alias_ref,doc_id FROM doc_version_aliases"
@@ -196,7 +230,7 @@ def test_incomplete_receipted_lineage_leaves_healthy_queue_intact(live, caplog):
     editions = []
     for key in ("healthy", "incomplete"):
         path, request = _create(live, issuer_id="acme")
-        pin = dict(doc_id=alias["doc_id"], role="current_basis", operation_id=key)
+        pin = {"doc_id": alias["doc_id"], "role": "current_basis", "operation_id": key}
         rev = live.post(path + "/doc-pins", pin | {"expected_rev": request["rev"]})["rev"]
         editions.append(live.post(path + "/publish", request | {"rev": rev})["id"])
     live.post(_REPLACEMENTS, replacement)
@@ -273,17 +307,36 @@ def test_legacy_publish_checks_monitoring_switch_before_refusing_events(live, en
     assert refusal.value.body == {"error": error}
 
 
+def _save_judgement(wave, note, statement, *, include_median=False):
+    accepted = claims.Accepted("judgement", statement, wave.owner.id)
+    rows = [theme_evidence.ThemeClaim(accepted, "id:acme", "credit_view", None, None)]
+    if include_median:
+        median = claims.Derived(
+            "median", "median", (), "id:acme", "leverage", ("FY26",), "x", "4.2"
+        )
+        rows.append(theme_evidence.ThemeClaim(median, "id:acme", None, None, None))
+    with wave.deps.store.write() as db:
+        version = thesis.latest_version(db, note)
+        assert version is not None
+        theme_claims.save(db, version.id, rows)
+        assert theme_claims.read(db, version.id) == tuple(rows)
+
+
 @pytest.mark.parametrize("eligible", [False, True])
 @pytest.mark.parametrize("bound", [False, True])
 def test_revision_inherits_only_delivered_claims_and_pins(live, eligible, bound):
     _, alias, _ = _register_pair(live)
     path, publish = _create(live, issuer_id="acme")
-    accepted = claims.Accepted("judgement", "Maturities staggered.", live.owner.id)
-    omitted = claims.Derived("median", "median", (), "id:acme", "leverage", ("FY26",), "x", "4.2")
-    _save(live, path, (accepted, omitted) if eligible else (accepted,))
+    note = int(path.rsplit("/", 1)[1])
+    _save_judgement(live, note, "Maturities staggered.", include_median=eligible)
     claim_id = ("median" if eligible else "judgement") if bound else None
-    pin = dict(doc_id=alias["doc_id"], claim_id=claim_id, role="current_basis", operation_id="pin")
-    pin["expected_rev"] = publish["rev"]
+    pin = {
+        "doc_id": alias["doc_id"],
+        "claim_id": claim_id,
+        "role": "current_basis",
+        "operation_id": "pin",
+        "expected_rev": publish["rev"],
+    }
     rev = live.post(path + "/doc-pins", pin)["rev"]
     prior = live.post(path + "/publish", publish | {"rev": rev, "eligible_rows_only": eligible})
     successor_path, _ = _create(live, supersedes_id=prior["id"], issuer_id="acme")
@@ -303,7 +356,7 @@ def test_clean_replacement_skips_all_inheritance(live, monkeypatch, status, inac
     _deal(live, live.owner.id)
     path, publish, pin = _draft((live, evidence))
     note = pin.note_id
-    _save(live, path, (claims.Accepted("judgement", "Credit view.", live.owner.id),))
+    _save_judgement(live, note, "Credit view.")
     with _stores(live) as (iq, _), iq:
         sql = """INSERT INTO note_entries (note_id,version_id,author_id,source_label,
                  verification_state,body,created_at)
@@ -379,6 +432,14 @@ def test_withdrawal_iq_commit_precedes_host_receipt_and_retry_is_ordered(live, m
         assert list(map(tuple, host.execute(order_sql))) == expected
 
 
+def _assert_revised_history(response, revised, first, second):
+    [closed] = response["historyItems"]
+    fields = ("eventId", "status", "dispositionNoteId")
+    assert tuple(closed[key] for key in fields) == (revised, "revised", second)
+    history_steps = [(entry["noteId"], entry["toStatus"]) for entry in closed["history"]]
+    assert history_steps == [(first, "open"), (second, "revised")]
+
+
 @pytest.mark.parametrize("unresolved", [False, True])
 def test_ex_40d_04_both_read_routes_project_interrupted_receipt(handover, monkeypatch, unresolved):
     wave, _, first, second, second_path, request, (revised, carried) = handover
@@ -422,11 +483,7 @@ def test_ex_40d_04_both_read_routes_project_interrupted_receipt(handover, monkey
     assert queue["items"] == response["openItems"]
     assert queue["items"][0]["eventId"] == carried
     assert queue["items"][0]["currentNoteId"] == second
-    [closed] = response["historyItems"]
-    fields = ("eventId", "status", "dispositionNoteId")
-    assert tuple(closed[key] for key in fields) == (revised, "revised", second)
-    history_steps = [(entry["noteId"], entry["toStatus"]) for entry in closed["history"]]
-    assert history_steps == [(first, "open"), (second, "revised")]
+    _assert_revised_history(response, revised, first, second)
 
     third_path, third_request = _create(wave, supersedes_id=second, issuer_id="acme")
     third = wave.post(third_path + "/publish", third_request)["id"]
