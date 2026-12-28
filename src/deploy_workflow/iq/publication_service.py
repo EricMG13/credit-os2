@@ -883,7 +883,7 @@ def _proof(iq: _DB, note: int, raw: str) -> dict[str, _Fields]:
     bindings = json.loads(next(iq.execute(_BINDINGS, (note,)), ("[]",))[0])
     verdicts = json.loads(raw)
     if not isinstance(verdicts, list) or not isinstance(bindings, list):
-        raise ValueError("Malformed receipt verdicts")
+        raise TypeError("Malformed receipt verdicts")
     for binding, verdict in zip(bindings, verdicts, strict=True):
         allowed = verdict["authorized_at_receipt"]
         expected = {k: binding[k] for k in _VERDICT_KEYS} | {"authorized_at_receipt": allowed}
@@ -950,19 +950,31 @@ def _event_projection(iq: _DB, identity: str, steps: list[_Step]) -> tuple[_Fiel
         )
         target = "withdrawn" if kind == "withdrawal" else "revised" if revised else status
         outcome = "skipped_mismatch" if proof and not revised else "carried"
-        detail: _Fields = dict(transition_key=step, host_seq=seq, operation_id=key)
-        detail.update(prev_rev=rev, new_rev=rev + int(moved), observed_rev_at_receipt=rev)
-        detail.update(expected_rev=expected, authorized_at_receipt=allowed)
-        detail["outcome"] = target if target != status else outcome
-        row = dict(from_status=status, to_status=target, note_id=note, recorded_at=stamp)
+        detail: _Fields = {
+            "transition_key": step,
+            "host_seq": seq,
+            "operation_id": key,
+            "prev_rev": rev,
+            "new_rev": rev + int(moved),
+            "observed_rev_at_receipt": rev,
+            "expected_rev": expected,
+            "authorized_at_receipt": allowed,
+            "outcome": target if target != status else outcome,
+        }
+        row = {"from_status": status, "to_status": target, "note_id": note, "recorded_at": stamp}
         extra.append(row | {"detail_json": authority.canonical_json(detail)})
         if moved:
             facts.append(row | {"seq": seq, "rev": rev + 1})
         if moved and rev >= latest:
             closed = target != "open"
-            patch = dict(status=target, current_note_id=note, event_rev=rev + 1, updated_at=stamp)
-            patch["closed_at"] = stamp if closed else None
-            patch["disposition_note_id"] = note if closed else None
+            patch = {
+                "status": target,
+                "current_note_id": note,
+                "event_rev": rev + 1,
+                "updated_at": stamp,
+                "closed_at": stamp if closed else None,
+                "disposition_note_id": note if closed else None,
+            }
     return patch, extra
 
 
@@ -1101,8 +1113,14 @@ def _review_access(
 ) -> set[str]:
     from deploy_workflow.iq import review_queue as queue
 
+    def attachments_authorized(note_id: int, _: int) -> bool:
+        # Only linked comparisons (including message-only keeps) need the recovery library.
+        if note_assembly._linked_results(stores[0], note_id):
+            return venue.recovery_attachment_access(note_id)
+        return venue.attachment_access(note_id)
+
     env = (*stores, venue.evidence, venue.evidence.layout.root)
-    ctx = queue.QueueContext(*env, lambda n, _: venue.recovery_attachment_access(n), venue.clock)
+    ctx = queue.QueueContext(*env, attachments_authorized, venue.clock)
     if not events or not queue._can_read(ctx, queue.Viewer(owner, False), predecessor):
         return set()
     signal = queue._signal_access(ctx, events)
@@ -1379,11 +1397,15 @@ def publish(
             root = lineage.lineage_root(iq, note_id)
             if not repair_withdrawal_order(iq, host, root):
                 raise Refused(409, "lineage_reconciliation_required")
-            if request.addressed_event_ids and not lineage.monitoring_writes_enabled(host):
-                if not notes.has_publication_receipt(host, note_id):
-                    raise Refused(503, "monitoring_writes_disabled")
+            if (
+                request.addressed_event_ids
+                and not lineage.monitoring_writes_enabled(host)
+                and not notes.has_publication_receipt(host, note_id)
+            ):
+                raise Refused(503, "monitoring_writes_disabled")
             if edition.note.status != "withdrawn" and notes._has_withdrawal_order(host, note_id):
                 raise Refused(409, "revision_conflict")
+            version: thesis.ThesisVersion | None
             if existing is None:
                 key = request.key(edition)
                 stamp, version = _commit_new(iq, host, edition, request, venue)
