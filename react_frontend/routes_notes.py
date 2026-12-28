@@ -208,7 +208,9 @@ def _edition_body(
     label = _edition_author(stores, published, operation)
     content = edition_rights.edition_content(stores.iq, published, operation, label)
     entries = content["entries"]
-    if not owner:
+    if not owner and not operation["eligible_rows_only"]:
+        entries = []
+    elif not owner:
         entries = [
             entry | {"source_session_id": None, "source_message_id": None} for entry in entries
         ]
@@ -404,9 +406,13 @@ def _viewer_access(
     if not notes.publication_visible(stores.host, note, edition.version.issuers, reader, operation):
         return False, None
     if governance or operation is None:
-        return _note_attachments_authorized(stores, note.idea_id, actor_id), None
+        snapshot_access = not governance or edition_rights.snapshot_access_allowed(
+            stores.host, note, actor_id, outside=reader.outside
+        )
+        allowed = snapshot_access and _note_attachments_authorized(stores, note.idea_id, actor_id)
+        return allowed, None
     if stores.publication is None:
-        allowed = edition_rights.listed_sources_available(stores.iq, stores.host, note, operation)
+        allowed = edition_rights.source_independent(stores.iq, stores.host, note, operation)
         return allowed and _note_attachments_authorized(stores, note.idea_id, actor_id), None
     ctx = _rights_context(stores)
     published = publication_service.Edition(*edition)
@@ -661,8 +667,7 @@ def handle_note_patch(
     principal: Account | None, note_id: int, *, stores: NoteStores, payload: Mapping[str, object]
 ) -> Result:
     actor = _actor(principal)
-    if stores.publication is None:
-        _require_grant(actor, stores.host)
+    _require_grant(actor, stores.host)
     now = iq_routes._now()
     with write_transaction(stores.iq):
         edition = _read_edition(stores.iq, _id(note_id))
@@ -707,7 +712,6 @@ def _authorize_patch(stores: NoteStores, edition: _Edition, actor: Account) -> N
         raise refuse(404, "not_found")
     if not _viewer_access(stores, edition, _reader(stores, actor))[0]:
         raise refuse(404, "not_found")
-    _require_grant(actor, stores.host)
 
 
 class PublicationPolicy(NamedTuple):
@@ -1377,8 +1381,10 @@ def note_comparison_policy(
     return partial(iq_chat_v2.comparison_access, deps) if isinstance(deps, iq_chat.Deps) else None
 
 
-def _audience_names(account_dir: Path, ids: Sequence[int]) -> list[dict[str, object]]:
-    names = {account.id: account.display_name for account in iq_chat._accounts_ro(account_dir)}
+def _audience_names(
+    account_names: Callable[[], dict[int, str]], ids: Sequence[int]
+) -> list[dict[str, object]]:
+    names = account_names()
     return [
         {"id": account_id, "label": name if "@" not in name else "Named reader"}
         for account_id in sorted(ids)
@@ -1523,10 +1529,15 @@ def _publication_venue(
     actor_id: int,
 ) -> publication_service.Venue:
     config = admission.publication_evidence(deps.layout, routes.shared_catalog_dir, stores.outside)
+
+    @cache
+    def account_names() -> dict[int, str]:
+        return {account.id: account.display_name for account in iq_chat._accounts_ro(deps.accounts)}
+
     return publication_service.Venue(
         routes.publication_config,
         config,
-        partial(_audience_names, deps.accounts),
+        partial(_audience_names, account_names),
         iq_routes._now,
         lambda note_id: _note_attachments_authorized(stores, note_id, actor_id),
         partial(_recovery_attachment_access, stores, routes, deps.layout, actor_id),

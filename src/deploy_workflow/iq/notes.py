@@ -5,12 +5,12 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TypedDict, Unpack
+from typing import Any, TypedDict, Unpack
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import utc_text, write_transaction
@@ -358,10 +358,16 @@ def publication_visible(
 def _author_publication_issuers(
     note: ResearchNoteDto, issuers: tuple[str, ...], operation: sqlite3.Row
 ) -> tuple[str, ...]:
+    projection = json.loads(operation["projection_json"]) if operation["eligible_rows_only"] else {}
+    return _retained_publication_issuers(note, issuers, projection)
+
+
+def _retained_publication_issuers(
+    note: ResearchNoteDto, issuers: tuple[str, ...], projection: Mapping[str, Any]
+) -> tuple[str, ...]:
     """Use retained comparison pins for the author when they are the edition's sole evidence."""
-    if note.snapshot_revision_id is not None or not operation["eligible_rows_only"]:
+    if note.snapshot_revision_id is not None or not projection:
         return issuers
-    projection = json.loads(operation["projection_json"])
     entries = projection["entries"]
     if projection["claims"] or not entries:
         return issuers
@@ -396,7 +402,7 @@ def publication_listed(
             return False
         if reader.source_check is not None:
             return reader.source_check(note, operation)
-        return edition_rights.listed_sources_available(iq, host, note, operation)
+        return edition_rights.source_independent(iq, host, note, operation)
     except (LookupError, TypeError, ValueError) as error:
         _LOG.warning("Invalid publication listing records (%s).", type(error).__name__)
         return False

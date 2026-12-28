@@ -3,9 +3,10 @@
 import json
 import logging
 import sqlite3
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, TypedDict, cast
 
 from deploy_workflow.accounts import entitlements
@@ -19,7 +20,7 @@ from deploy_workflow.iq import (
     theme_claims,
     thesis,
 )
-from deploy_workflow.iq.publication_service import Edition, _entry_rows
+from deploy_workflow.iq.publication_service import Edition, Refused, _entry_rows
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     AuthorityUnavailableError,
@@ -27,7 +28,7 @@ from deploy_workflow.storage_core.external_authority import (
     read_authority,
 )
 from deploy_workflow.storage_core.protocols import StoreError
-from deploy_workflow.storage_core.publications import ResearchNoteDto
+from deploy_workflow.storage_core.publications import DelivRevisionDto, ResearchNoteDto
 
 _LOG = logging.getLogger(__name__)
 _LICENCE_FIELDS = (
@@ -237,20 +238,25 @@ def _retained_signal(
     return signal_carry.carried(iq, holders)
 
 
-def _signal_available(
-    config: evidence_resolver.EvidenceConfig, sources: tuple[signal_carry.Carried, ...]
-) -> bool:
+def _signal_withhold(
+    config: evidence_resolver.EvidenceConfig,
+    sources: tuple[signal_carry.Carried, ...],
+    *,
+    require_store: bool = False,
+) -> signal_carry.Withhold | None:
     if not sources:
-        return True
+        return None
     root = config.layout.root
-    try:
-        (root / "signal" / "signal.db").lstat()
-    except FileNotFoundError:
-        return True
-    except OSError as error:
-        _LOG.warning("Edition Signal store unavailable (%s).", type(error).__name__)
-        return False
-    return isinstance(signal_carry.before_release(root, sources), signal_carry.Release)
+    if not require_store:
+        try:
+            (root / "signal" / "signal.db").lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            _LOG.warning("Edition Signal store unavailable (%s).", type(error).__name__)
+            return signal_carry.Withhold(signal_carry.CAUSE, confirmed=False)
+    outcome = signal_carry.before_release(root, sources)
+    return outcome if isinstance(outcome, signal_carry.Withhold) else None
 
 
 def _is_revoked(entry: object) -> bool:
@@ -264,15 +270,15 @@ def _signal_licence(registry: dict[str, Any], source: signal_carry.Carried) -> o
 
 
 def publication_sources_available(
-    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    context: tuple[sqlite3.Connection, sqlite3.Connection, evidence_resolver.EvidenceConfig | None],
     note_id: int,
     entries: Sequence[dict[str, Any]],
-    folders: Iterable[str],
+    folders: Collection[str],
     *,
-    evidence: evidence_resolver.EvidenceConfig | None = None,
+    recovery: bool = False,
 ) -> bool:
-    """Check source revocations even where only the IQ and host stores are configured."""
-    iq, host = stores
+    """Check live sources, or admit only source-independent editions without evidence."""
+    iq, host, evidence = context
     try:
         registry = _registry(host) or {}
         if any(_is_revoked(registry.get(f"run:{folder}")) for folder in folders):
@@ -280,9 +286,18 @@ def publication_sources_available(
         sources = _retained_signal(iq, note_id, entries)
         if any(_is_revoked(_signal_licence(registry, source)) for source in sources):
             return False
-        return evidence is None or _signal_available(evidence, sources)
+        if evidence is None:
+            return not folders and not sources
+        outcome = _signal_withhold(evidence, sources, require_store=recovery)
+        if outcome is not None:
+            if recovery and not outcome.confirmed:
+                raise Refused(422, "resolver_unavailable")
+            return False
+        return True
     except _READ_ERRORS as error:
         _LOG.warning("Publication source access unavailable (%s).", type(error).__name__)
+        if recovery:
+            raise Refused(422, "resolver_unavailable") from error
         return False
 
 
@@ -292,14 +307,14 @@ def committed_sources_available(
     edition: Edition,
     operation: sqlite3.Row,
     *,
-    evidence: evidence_resolver.EvidenceConfig | None = None,
+    evidence: evidence_resolver.EvidenceConfig,
 ) -> bool:
     return publication_sources_available(
-        (iq, host),
+        (iq, host, evidence),
         edition.note.idea_id,
         _operation_entries(iq, edition, operation),
-        (pin["run_id"] for pin in json.loads(operation["pins_json"])),
-        evidence=evidence,
+        tuple(pin["run_id"] for pin in json.loads(operation["pins_json"])),
+        recovery=True,
     )
 
 
@@ -320,30 +335,67 @@ def listed_source_display(
     return source_rights(ctx, edition, operation, recipient_id=recipient_id)["display"]
 
 
-def listed_sources_available(
+def source_independent(
     iq: sqlite3.Connection, host: sqlite3.Connection, note: ResearchNoteDto, operation: sqlite3.Row
 ) -> bool:
     try:
+        if note.snapshot_revision_id is not None or json.loads(operation["pins_json"]) != []:
+            return False
         edition = _listed_edition(iq, note)
-        return edition is not None and committed_sources_available(iq, host, edition, operation)
+        return edition is not None and publication_sources_available(
+            (iq, host, None), note.idea_id, _operation_entries(iq, edition, operation), ()
+        )
     except (ValueError, LookupError, TypeError) as error:
         _LOG.warning("Invalid edition sources (%s).", type(error).__name__)
         return False
 
 
+def _linked_snapshot(host: sqlite3.Connection, note: ResearchNoteDto) -> DelivRevisionDto | None:
+    if note.snapshot_revision_id is None:
+        return None
+    revision = entitlements.get_revision(host, note.snapshot_revision_id)
+    if (
+        revision is not None
+        and revision.state == "published"
+        and revision.html_sha256 == note.snapshot_html_sha256
+    ):
+        return revision
+    return None
+
+
+def snapshot_access_allowed(
+    host: sqlite3.Connection, note: ResearchNoteDto, recipient_id: int, *, outside: tuple[Path, ...]
+) -> bool:
+    if note.snapshot_revision_id is None:
+        return True
+    try:
+        revision = _linked_snapshot(host, note)
+        if revision is None:
+            return False
+        if revision.mnpi_label != "private":
+            return True
+        authority = read_authority(outside=outside)
+        return evidence_resolver.private_readers(
+            host, authority, revision.issuer_id, revision.owner_id, (recipient_id,)
+        )
+    except (*_READ_ERRORS, ValueError) as error:
+        _LOG.warning("Edition Snapshot access unavailable (%s).", type(error).__name__)
+        return False
+
+
 def _private_scope(
-    ctx: RightsContext, edition: Edition, operation: sqlite3.Row
+    ctx: RightsContext, edition: Edition, operation: sqlite3.Row, recipient_id: int
 ) -> dict[str, list[tuple[str, int | None]]] | None:
     note = edition.note
     scope: dict[str, list[tuple[str, int | None]]] = {}
     if note.mnpi_label == "private":
-        issuers = notes._author_publication_issuers(note, edition.version.issuers, operation)
+        issuers = edition.version.issuers
+        if recipient_id == note.owner_id:
+            issuers = notes._author_publication_issuers(note, issuers, operation)
         scope["edition"] = [(issuer, note.owner_id) for issuer in issuers]
     if note.snapshot_revision_id is not None:
-        revision = entitlements.get_revision(ctx.host, note.snapshot_revision_id)
-        if revision is None or revision.state != "published":
-            return None
-        if revision.html_sha256 != note.snapshot_html_sha256:
+        revision = _linked_snapshot(ctx.host, note)
+        if revision is None:
             return None
         if revision.mnpi_label == "private":
             scope.setdefault("edition", []).append((revision.issuer_id, revision.owner_id))
@@ -406,7 +458,7 @@ def _run_rights(
     runs = cast(dict[str, evidence_resolver.Run], indexed)
     if _revoked(authority, recipient_id, tuple(run.issuer for run in runs.values())):
         return _denied("authority_revoked")
-    scope = _private_scope(ctx, edition, operation)
+    scope = _private_scope(ctx, edition, operation, recipient_id)
     if scope is None:
         return _denied("source_access_revoked")
     scope.update(
@@ -416,14 +468,28 @@ def _run_rights(
         return _denied("private_entitlement_missing")
     entries = _operation_entries(ctx.iq, edition, operation)
     sources = _retained_signal(ctx.iq, edition.note.idea_id, entries)
-    if not _signal_available(ctx.evidence, sources):
+    if _signal_withhold(ctx.evidence, sources) is not None:
         return _denied("source_access_revoked")
     return _aggregate(_components(runs, sources, _registry(ctx.host), bool(scope)))
 
 
-def _revoked(authority: Authority, recipient_id: int, issuers: tuple[str, ...]) -> bool:
+def _revoked(authority: Authority, recipient_id: int, issuers: Iterable[str]) -> bool:
     revoked = authority.revoked_issuers(recipient_id)
     return any(issuer_grant_key(issuer) in revoked for issuer in issuers)
+
+
+def author_source_revoked(
+    edition: Edition, projection: Mapping[str, Any], resolver: evidence_resolver.Resolver
+) -> bool:
+    retained = notes._retained_publication_issuers(
+        edition.note, edition.version.issuers, projection
+    )
+    pinned = (run.issuer for run in resolver.runs.values() if run is not None)
+    issuers = (*retained, *pinned)
+    if not issuers:
+        return False
+    authority = read_authority(outside=resolver.config.outside)
+    return _revoked(authority, edition.note.owner_id, issuers)
 
 
 def source_rights(

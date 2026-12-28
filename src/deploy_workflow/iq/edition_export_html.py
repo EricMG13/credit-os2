@@ -19,7 +19,8 @@ _PRIVATE_TEXT = re.compile(
     r"\\\\[^\\/\s]+\\[^\\/\s]+",
     re.IGNORECASE,
 )
-_PRIVATE_KEYS = snapshot._NON_PORTABLE_STATE_KEYS | {
+_QUOTED_PRIVATE_KEYS = {"spend", "authorization", "cookie", "nonce"}
+_TECHNICAL_PRIVATE_KEYS = (snapshot._NON_PORTABLE_STATE_KEYS - _QUOTED_PRIVATE_KEYS) | {
     "session_id",
     "sessionid",
     "message_id",
@@ -30,18 +31,18 @@ _PRIVATE_KEYS = snapshot._NON_PORTABLE_STATE_KEYS | {
     "sourcemessageid",
     "api_key",
     "api-key",
-    "authorization",
-    "cookie",
     "cost_usd",
-    "spend",
     "spent_usd",
     "spend_usd",
     "csrf-token",
 }
+_PRIVATE_KEYS = _QUOTED_PRIVATE_KEYS | _TECHNICAL_PRIVATE_KEYS
 _NON_PORTABLE_RE = re.compile(
     r"(?<![\w-])(?:"
-    + "|".join(map(re.escape, sorted(_PRIVATE_KEYS)))
-    + r""")(?:\\?["'])?\s*[:=]""",
+    + "|".join(map(re.escape, sorted(_TECHNICAL_PRIVATE_KEYS)))
+    + r""")(?:\\?["'])?\s*[:=]|\\?(?P<quote>["'])(?:"""
+    + "|".join(sorted(_QUOTED_PRIVATE_KEYS))
+    + r""")\\?(?P=quote)\s*[:=]""",
     re.IGNORECASE,
 )
 _ENTRY_FIELDS = {

@@ -26,7 +26,10 @@ from deploy_workflow.iq import (
     workbench_schema,
 )
 from deploy_workflow.iq import publication_authority as authority
-from deploy_workflow.storage_core.external_authority import issuer_grant_key
+from deploy_workflow.storage_core.external_authority import (
+    AuthorityUnavailableError,
+    issuer_grant_key,
+)
 from deploy_workflow.storage_core.publications import ResearchNoteDto
 
 _OMIT = "Omitted from eligible-rows-only publication (median is outside v2 policy)"
@@ -716,12 +719,19 @@ def _evaluate_preview(
     result = _evaluate(iq, edition, candidate, policy, resolver)
     entries = cast(list[dict[str, Any]], candidate.projection.get("entries", candidate.entries))
     folders = {pin["run_id"] for pin in result.pins} | {pin.run_id for pin in resolver.runs}
-    if not edition_rights.publication_sources_available(
-        (iq, resolver.host),
+    try:
+        revoked = not resolver.unavailable and edition_rights.author_source_revoked(
+            edition, candidate.projection, resolver
+        )
+    except AuthorityUnavailableError as error:
+        resolver._fault(error)
+        result.blockers.insert(0, _issue("resolver_unavailable"))
+        return replace(result, resolver_status="unavailable")
+    if revoked or not edition_rights.publication_sources_available(
+        (iq, resolver.host, resolver.config),
         edition.note.idea_id,
         entries,
         folders,
-        evidence=resolver.config,
     ):
         result.blockers.insert(0, _issue("source_access_revoked"))
     elif any(run is None for run in resolver.runs.values()):
@@ -849,22 +859,6 @@ def _write_edition(
     check: Preview,
     metadata: tuple[str, str],
 ) -> None:
-    if not check.body["eligible"]:
-        code = check.body["blockingReasons"][0]["code"]
-        extra = (
-            {
-                "unsupportedOperations": check.body["unsupportedOperations"],
-                "canPreviewEligibleRowsOnly": True,
-            }
-            if code == "unsupported_operation"
-            else {}
-        )
-        raise Refused(422, code, **extra)
-    if request.preview_digest is not None and not hmac.compare_digest(
-        check.body["previewDigest"],
-        request.preview_digest,
-    ):
-        raise Refused(409, "preview_conflict")
     stamp, author_label = metadata
     trace = check.body["trace"]
     notes._supersede(iq, edition.note, stamp)
@@ -984,9 +978,23 @@ def _commit_new(
     venue: Venue,
 ) -> tuple[str, thesis.ThesisVersion]:
     check = preview((iq, host), edition, request, venue)
+    if not check.body["eligible"]:
+        code = check.body["blockingReasons"][0]["code"]
+        if code == "unsupported_operation":
+            raise Refused(
+                422,
+                code,
+                unsupportedOperations=check.body["unsupportedOperations"],
+                canPreviewEligibleRowsOnly=True,
+            )
+        raise Refused(422, code)
     now = venue.clock()
-    if check.body["eligible"] and check.expires_at is not None and now >= check.expires_at:
+    if check.expires_at is not None and now >= check.expires_at:
         raise Refused(422, authority.HELD)
+    if request.preview_digest is not None and not hmac.compare_digest(
+        check.body["previewDigest"], request.preview_digest
+    ):
+        raise Refused(409, "preview_conflict")
     stamp = utc_text(now)
     label = account_label(venue, edition.note.owner_id, default="Author")
     _write_edition(iq, edition, request, check, (stamp, label))
