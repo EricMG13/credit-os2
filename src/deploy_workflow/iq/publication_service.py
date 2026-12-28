@@ -71,6 +71,19 @@ class Venue:
     initial_attachment_access: Callable[[int], bool]
 
 
+def account_label(venue: Venue, account_id: int, *, default: str = "Named reader") -> str:
+    for account in venue.label_accounts((account_id,)):
+        label = account.get("label")
+        if (
+            account.get("id") == account_id
+            and isinstance(label, str)
+            and label.strip()
+            and not re.search(r"[@/\\]|host_private|accounts\.db", label, re.IGNORECASE)
+        ):
+            return label
+    return default
+
+
 @dataclass(frozen=True)
 class Request:
     rev: int
@@ -292,52 +305,77 @@ def _project_entry(entry: dict[str, Any], omitted: list[str]) -> dict[str, Any] 
     }
 
 
-def _find_occurrences(text: str, body: str) -> list[tuple[int, int]]:
-    occurrences: list[tuple[int, int]] = []
-    if not body:
-        return occurrences
-    offset = 0
-    for _ in range(1000):
-        start = text.find(body, offset)
-        if start == -1:
-            break
-        occurrences.append((start, start + len(body)))
+type _Span = tuple[int, int, str]
+
+
+def _overlaps(start: int, end: int, spans: Sequence[_Span]) -> bool:
+    return any(start < right and left < end for left, right, _ in spans)
+
+
+def _greedy_spans(text: str, groups: Mapping[str, list[str]]) -> list[_Span] | None:
+    spans: list[_Span] = []
+    for body, replacements in groups.items():
+        assigned: list[_Span] = []
+        cursor = 0
+        for replacement in replacements:
+            while (start := text.find(body, cursor)) != -1:
+                end = start + len(body)
+                if not _overlaps(start, end, spans):
+                    assigned.append((start, end, replacement))
+                    cursor = end
+                    break
+                cursor = start + 1
+            else:
+                return None
+        spans.extend(assigned)
+    return spans
+
+
+def _find_spans(text: str, body: str, replacement: str, offset: int) -> Iterator[_Span]:
+    while (start := text.find(body, offset)) != -1:
+        yield start, start + len(body), replacement
         offset = start + 1
-    return occurrences
+
+
+def _search_spans(text: str, groups: Mapping[str, list[str]]) -> list[_Span] | None:
+    # Identical bodies are interchangeable. Try their occurrences in order to
+    # avoid exploring permutations of the same assignment.
+    ordered = [(body, value) for body, values in groups.items() for value in values]
+    choices = [_find_spans(text, *ordered[0], 0)]
+    spans: list[_Span] = []
+    for _ in range(1000):
+        if not choices:
+            break
+        if (span := next(choices[-1], None)) is None:
+            choices.pop()
+            if spans:
+                spans.pop()
+            continue
+        if _overlaps(span[0], span[1], spans):
+            continue
+        spans.append(span)
+        position = len(spans)
+        if position == len(ordered):
+            return spans
+        body, value = ordered[position]
+        offset = span[1] if body == ordered[position - 1][0] else 0
+        choices.append(_find_spans(text, body, value, offset))
+    return None
 
 
 def _replace_spans(text: str, replacements: Sequence[tuple[str, str]]) -> str:
     """Assign every kept passage a disjoint span in the original edition text."""
     if not replacements:
         return text
-
-    occurrences = [_find_occurrences(text, body) for body, _ in replacements]
-    if not all(occurrences):
-        raise ValueError("Kept passage could not be matched cleanly for redaction.")
-    order = sorted(
-        range(len(replacements)),
-        key=lambda idx: (len(occurrences[idx]), -len(replacements[idx][0]), idx),
-    )
-    spans: list[tuple[int, int, str]] = []
-    budget = [256]
-
-    def assign(position: int) -> bool:
-        if position == len(order):
-            return True
-        idx = order[position]
-        for start, end in occurrences[idx]:
-            if not budget[0]:
-                return False
-            budget[0] -= 1
-            if any(start < right and left < end for left, right, _ in spans):
-                continue
-            spans.append((start, end, replacements[idx][1]))
-            if assign(position + 1):
-                return True
-            spans.pop()
-        return False
-
-    if not assign(0):
+    groups: dict[str, list[str]] = {}
+    for body, replacement in replacements:
+        if not body:
+            raise ValueError("Kept passage could not be matched cleanly for redaction.")
+        groups.setdefault(body, []).append(replacement)
+    spans = _greedy_spans(text, groups)
+    if spans is None and len(groups) > 1:
+        spans = _search_spans(text, groups)
+    if spans is None:
         raise ValueError("Kept passage could not be matched cleanly for redaction.")
 
     parts: list[str] = []
@@ -776,7 +814,7 @@ def _write_edition(
     edition: Edition,
     request: Request,
     check: Preview,
-    stamp: str,
+    metadata: tuple[str, str],
 ) -> None:
     if not check.body["eligible"]:
         code = check.body["blockingReasons"][0]["code"]
@@ -794,9 +832,14 @@ def _write_edition(
         request.preview_digest,
     ):
         raise Refused(409, "preview_conflict")
+    stamp, author_label = metadata
     trace = check.body["trace"]
     notes._supersede(iq, edition.note, stamp)
     notes._set_status(iq, edition.note.idea_id, "published", stamp)
+    iq.execute(
+        "INSERT INTO pub_edition_meta (note_id, author_label, created_at) VALUES (?, ?, ?)",
+        (edition.note.idea_id, author_label, stamp),
+    )
     iq.execute(
         """INSERT INTO pub_operations (operation_id, note_id, actor_id, expected_rev,
            audience_json, eligible_rows_only, policy_digest, content_digest, payload_digest,
@@ -905,7 +948,8 @@ def _commit_new(
     if check.body["eligible"] and check.expires_at is not None and now >= check.expires_at:
         raise Refused(422, authority.HELD)
     stamp = utc_text(now)
-    _write_edition(iq, edition, request, check, stamp)
+    label = account_label(venue, edition.note.owner_id, default="Author")
+    _write_edition(iq, edition, request, check, (stamp, label))
     return stamp, _project_text(edition, check.candidate.projection)
 
 

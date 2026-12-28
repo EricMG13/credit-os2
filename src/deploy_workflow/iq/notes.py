@@ -17,6 +17,7 @@ from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.iq import claims, claims_policy, evidence_resolver, thesis
 from deploy_workflow.storage_core.external_authority import (
     AuthorityUnavailableError,
+    issuer_grant_key,
     read_authority,
 )
 from deploy_workflow.storage_core.fts import sanitize_fts5_query
@@ -55,6 +56,7 @@ class _PublishAction(TypedDict):
 class PublicationReader:
     actor_id: int | None
     outside: tuple[Path, ...] = ()
+    admin: bool = False
 
 
 @dataclass(frozen=True)
@@ -318,19 +320,23 @@ def publication_visible(
     operation: sqlite3.Row | None,
 ) -> bool:
     actor_id = reader.actor_id
-    if operation is None or actor_id is None:
-        return operation is None
+    withdrawn_for_reader = (
+        note.status == "withdrawn" and actor_id != note.owner_id and not reader.admin
+    )
+    if withdrawn_for_reader or operation is None or actor_id is None:
+        return not withdrawn_for_reader and operation is None
     delivery = publication_delivery(host, note.idea_id, operation)
     if delivery != "published":
         return actor_id == note.owner_id
     if actor_id != note.owner_id and actor_id not in json.loads(operation["audience_json"]):
         return False
-    if note.mnpi_label == "public":
-        return True
     try:
         authority = read_authority(outside=reader.outside)
     except AuthorityUnavailableError:
         return False
+    if note.mnpi_label == "public":
+        revoked = authority.revoked_issuers(actor_id)
+        return all(issuer_grant_key(issuer) not in revoked for issuer in issuers)
     if actor_id == note.owner_id:
         issuers = _author_publication_issuers(note, issuers, operation)
     return all(
