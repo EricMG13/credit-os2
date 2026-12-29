@@ -291,8 +291,8 @@ def _edition_governance(
 ) -> None:
     note = edition.note
     actor = cast(int, reader.actor_id)
-    result["canCreateReplacement"] = bool(_replacement_allowed(stores, edition, actor))
     if stores.publication and note.status in ("published", "superseded", "withdrawn"):
+        result["canCreateReplacement"] = bool(_replacement_allowed(stores, edition, actor))
         ctx, reviewer = _queue_context(stores), review_queue.Viewer(actor, reader.admin)
         try:
             reviews = _review_result(ctx, reviewer, note.idea_id)
