@@ -41,6 +41,7 @@ import {
   RunProgress,
   SignalLive,
   StartRun,
+  canOpenIqMemory,
   routeOf,
   type Route,
 } from "./connectedRoutes";
@@ -109,7 +110,7 @@ function isAdminOnlyRoute(route: Route): boolean {
 }
 
 function isIqUserRoute(route: Route): boolean {
-  return route.kind === "iq" || route.kind === "iq-session" || route.kind === "iq-memory";
+  return route.kind === "iq" || route.kind === "iq-session";
 }
 
 function areaOf(route: Route): Area | null {
@@ -123,7 +124,7 @@ function areaOf(route: Route): Area | null {
     route.kind === "admin"
   )
     return route.kind;
-  if (isIqUserRoute(route) || route.kind === "iq-admin") return "iq";
+  if (isIqUserRoute(route) || route.kind === "iq-admin" || route.kind === "iq-memory") return "iq";
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
     ? "run"
     : "library";
@@ -162,7 +163,7 @@ function CurrentPage({
   navigate,
   signIn,
   signedIn,
-  viewerId,
+  viewerAccount,
   signal,
   admin,
   accessPending,
@@ -180,7 +181,7 @@ function CurrentPage({
   navigate: (path: string) => void;
   signIn: boolean;
   signedIn: boolean;
-  viewerId?: number;
+  viewerAccount: Account | null;
   signal: boolean;
   admin: boolean;
   accessPending: boolean;
@@ -238,7 +239,8 @@ function CurrentPage({
         search={search}
         navigationNonce={navigationNonce}
         readOnly={readOnly}
-        viewerId={viewerId}
+        viewerId={viewerAccount?.id}
+        viewerAccount={viewerAccount ?? undefined}
         navigate={navigate}
       />
     );
@@ -256,9 +258,15 @@ function useRouteAccount(
   const [verdict, setVerdict] = useState<{ revision: number; account: Account | null } | null>(
     null,
   );
+  const [profileCheck, setProfileCheck] = useState<"pending" | "verified" | "unavailable">(
+    "pending",
+  );
   const verdictRef = useRef<typeof verdict>(null);
   const pending = useRef<AbortController | null>(null);
-  if (!signedIn && !local && verdict !== null) setVerdict(null);
+  if (!signedIn && !local && verdict !== null) {
+    setVerdict(null);
+    setProfileCheck("pending");
+  }
   const updateVerdict = useCallback((next: typeof verdict) => {
     verdictRef.current = next;
     setVerdict(next);
@@ -269,6 +277,7 @@ function useRouteAccount(
       pending.current?.abort();
       const controller = new AbortController();
       pending.current = controller;
+      if (verdictRef.current === null) setProfileCheck("pending");
       const wasEnded = sessionEndedStore.snapshot();
       return readAccountState(controller.signal)
         .catch((error: unknown) => {
@@ -279,14 +288,15 @@ function useRouteAccount(
         .then((result) => {
           if (controller.signal.aborted || (!wasEnded && sessionEndedStore.snapshot())) return;
           if (result.kind === "unavailable") {
-            // Only a verdict for this revision can survive a signed-in refresh failure.
-            const previous = verdictRef.current;
-            if (previous === null || (signedIn && previous.revision !== revision)) {
+            // A failed refresh can retain only the verdict for this revision.
+            if (verdictRef.current?.revision !== revision) {
+              setProfileCheck("unavailable");
               if (signedIn) acceptActor(null);
               updateVerdict({ revision, account: null });
             }
             return { kind: result.kind, account: null };
           }
+          setProfileCheck("verified");
           const found = result.kind === "authenticated" ? result.account : null;
           const account = signedIn || found?.local ? found : null;
           acceptActor(account?.id ?? null);
@@ -326,6 +336,7 @@ function useRouteAccount(
     adminAccess: access === "admin" && restoring ? "loading" : access,
     iqAccess: iqAccess && !restoring,
     iqPending: access === "loading" || (iqAccess && restoring),
+    profileCheck: restoring ? "pending" : profileCheck,
     refreshAccount,
   };
 }
@@ -393,23 +404,21 @@ export function ConnectedApp({
   const routed = routeOf(spaUrl?.pathname ?? path, hasSignal, signedIn);
   const adminOnly = isAdminOnlyRoute(routed);
   const iqUser = isIqUserRoute(routed);
-  const local = !signIn && mode === "live" && !readOnly && iqUser;
-  const { account, adminAccess, iqAccess, iqPending, refreshAccount } = useRouteAccount(
-    signedIn,
-    accountRestores,
-    local,
-    acceptActor,
-  );
+  const iqMemory = routed.kind === "iq-memory";
+  const local = !signIn && mode === "live" && !readOnly && (iqUser || iqMemory);
+  const { account, adminAccess, iqAccess, iqPending, profileCheck, refreshAccount } =
+    useRouteAccount(signedIn, accountRestores, local, acceptActor);
   const admin = adminAccess === "admin";
   const iq = !readOnly && iqAccess;
   const accessPending =
     (adminOnly && adminAccess === "loading") ||
-    (iqUser && (iqPending || (local && !account && shellAccount.id !== null)));
+    (iqUser && (iqPending || (local && !account && shellAccount.id !== null))) ||
+    (iqMemory && (signedIn || local) && profileCheck === "pending");
   const canOpenAdmin = admin || (!readOnly && adminAccess === "off");
-  const route: Route =
-    !accessPending && ((adminOnly && !canOpenAdmin) || (iqUser && !iq))
-      ? { kind: "missing" }
-      : routed;
+  const canOpenMemory = !readOnly && profileCheck === "verified" && canOpenIqMemory(account);
+  const accessDenied =
+    (adminOnly && !canOpenAdmin) || (iqUser && !iq) || (iqMemory && !canOpenMemory);
+  const route: Route = !accessPending && accessDenied ? { kind: "missing" } : routed;
   const navigateInApp = useCallback((nextPath: string) => {
     window.history.pushState(null, "", nextPath);
     setSpaPath(nextPath);
@@ -441,7 +450,7 @@ export function ConnectedApp({
   const draftIssuer = params.get("issuer");
   const startKey = JSON.stringify([prior, draftIssuer, params.get("draft"), params.get("purpose")]);
   const title = accessPending ? "Loading" : routeTitle(route);
-  const tracksHistory = route.kind === "admin" || spaPath !== null;
+  const tracksHistory = (!accessPending && route.kind === "admin") || spaPath !== null;
   useEffect(() => {
     if (!tracksHistory) return;
     const onPopState = () => {
@@ -563,7 +572,7 @@ export function ConnectedApp({
                 navigate={pageNavigate}
                 signIn={signIn}
                 signedIn={signedIn}
-                viewerId={account?.id}
+                viewerAccount={account}
                 signal={hasSignal}
                 admin={admin}
                 accessPending={accessPending}

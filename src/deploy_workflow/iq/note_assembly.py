@@ -3,16 +3,17 @@
 import hashlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import unicodedata
 from collections.abc import Callable, Container, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime
-from functools import cached_property
+from datetime import UTC, datetime
+from functools import cached_property, partial
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, TypedDict, cast
+from typing import Any, Literal, NamedTuple, TypedDict, Unpack, cast
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import _UNPRINTABLE, utc_text, write_transaction
@@ -30,6 +31,7 @@ from deploy_workflow.iq import (
     workbench_schema,
 )
 from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
     Authority,
     AuthorityUnavailableError,
     issuer_grant_key,
@@ -194,6 +196,13 @@ class AccessPolicy:
 
 _DEFAULT_POLICY = AccessPolicy()
 _LOG = logging.getLogger(__name__)
+_BOUND_USES = ("retention", "display")
+_KEEP_USES = (*_BOUND_USES, "quote")
+
+
+class _LiveChecks(TypedDict, total=False):
+    policy: AccessPolicy
+    clock: Callable[[], datetime] | None
 
 
 class Receipt(TypedDict):
@@ -493,10 +502,71 @@ def _bind(db: sqlite3.Connection, op: Operation, note_id: int, sid: str) -> None
     )
 
 
+def _connector_sources(
+    stores: tuple[sqlite3.Connection, sqlite3.Connection | None],
+    op: Operation,
+    policy: AccessPolicy,
+    links: tuple[str | None, int | None],
+    uses: tuple[str, ...],
+) -> tuple[int, ...]:
+    from deploy_workflow.iq import connector_observations as observations
+    from deploy_workflow.iq import doc_versions
+
+    db, host = stores
+    if host is None:
+        return ()
+    session, target = links
+    linked = observations.resolve_session_pinned_note_ids(db, session) if session else ()
+    outside = policy.authority_outside
+    for note in dict.fromkeys(linked if target is None else (*linked, target)):
+        doc_versions.connector_rights((db, host), note, op.actor_id, outside, op.now, *uses)
+    return linked
+
+
+def _connector_host_required(db: sqlite3.Connection) -> bool:
+    meta = "SELECT 1 FROM meta WHERE key = 'connector_host_required' OR key GLOB ?"
+    if (
+        workbench_schema.has_table(db, "meta")
+        and db.execute(meta, ("connector_pins_required:*",)).fetchone() is not None
+    ):
+        return True
+    if not workbench_schema.has_table(db, "schema_meta"):
+        return False
+    # Connector-enabled chat creates this table. Authority alone also serves older stores.
+    schema = "SELECT 1 FROM schema_meta WHERE key = 'connector_host_required'"
+    return AUTHORITY_ENV in os.environ or db.execute(schema).fetchone() is not None
+
+
+def _locked_operation(op: Operation, clock: Callable[[], datetime] | None) -> Operation:
+    return replace(op, now=max(op.now, (clock or partial(datetime.now, UTC))()))
+
+
+def _bound_session(db: sqlite3.Connection, op: Operation, request: BoundNote) -> chat.Session:
+    if request.session_id is None:
+        return chat.new_session(
+            db,
+            op.actor_id,
+            holds.DEFAULT_MODEL,
+            context_bytes=request.context_bytes,
+            label=request.mnpi_label,
+            now=op.now,
+        )
+    session = _owned_session(db, request.session_id, op.actor_id)
+    if session.model != holds.DEFAULT_MODEL or session.state != "open":
+        raise InvalidRequest
+    return session
+
+
 def start_bound_note(
-    iq_db: sqlite3.Connection, op: Operation, request: BoundNote
+    iq_db: sqlite3.Connection,
+    op: Operation,
+    request: BoundNote,
+    *,
+    host_db: sqlite3.Connection | None = None,
+    **checks: Unpack[_LiveChecks],
 ) -> tuple[bool, Receipt]:
     """Create or bind a Luna conversation and return the durable draft receipt."""
+    policy = checks.get("policy", _DEFAULT_POLICY)
     _valid_text(request.title, field="title")
     if request.text:
         _valid_text(request.text, field="text")
@@ -511,30 +581,30 @@ def start_bound_note(
     if request.mnpi_label != "private":
         fields["mnpi_label"] = request.mnpi_label
     digest = _digest("start_bound", fields)
-    with write_transaction(iq_db):
+    stores = iq_db, host_db
+    with ExitStack() as host_lock, write_transaction(iq_db):
+        if host_db is None and (policy is not _DEFAULT_POLICY or _connector_host_required(iq_db)):
+            raise AudienceRestriction
+        if host_db is not None:
+            host_lock.enter_context(write_transaction(host_db))
+            op = _locked_operation(op, checks.get("clock"))
         if (receipt := _replay(iq_db, op, digest)) is not None:
+            links = request.session_id, cast(int, receipt["note"]["id"])
+            _connector_sources(stores, op, policy, links, _BOUND_USES)
             return True, receipt
-        if request.session_id is None:
-            session = chat.new_session(
-                iq_db,
-                op.actor_id,
-                holds.DEFAULT_MODEL,
-                context_bytes=request.context_bytes,
-                label=request.mnpi_label,
-                now=op.now,
-            )
-        else:
-            session = _owned_session(iq_db, request.session_id, op.actor_id)
-            if session.model != holds.DEFAULT_MODEL or session.state != "open":
-                raise InvalidRequest
+        session = _bound_session(iq_db, op, request)
         if session.label == "private" and request.mnpi_label == "public":
             raise AudienceRestriction
+        sources = _connector_sources(stores, op, policy, (request.session_id, None), _BOUND_USES)
         draft = _Draft(request.title, request.text, (issuer,) if issuer else (), request.mnpi_label)
         note_id = _create_draft(iq_db, op, draft)
         _bind(iq_db, op, note_id, session.id)
         if draft.label == "private":
             chat.raise_label(iq_db, session.id, now=op.now)
         edition = _edition(iq_db, note_id, op.actor_id)
+        if host_db is not None:
+            iq_db.execute("INSERT OR IGNORE INTO meta VALUES ('connector_host_required', '1')")
+            _copy_connector_pins((iq_db, host_db), note_id, sources)
         return False, _record(iq_db, op, "start_bound", digest, edition)
 
 
@@ -1111,30 +1181,33 @@ def _keep_authority(protected: bool) -> Iterator[None]:
 
 
 def _authorize_replay(
-    iq_db: sqlite3.Connection,
-    host_db: sqlite3.Connection,
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
     op: Operation,
     policy: AccessPolicy,
     receipt: Receipt,
+    locks: ExitStack,
 ) -> None:
+    iq_db, host_db = stores
     note_id = cast(int, receipt["note"]["id"])
-    with write_transaction(host_db):
-        access = _read_comparison_access(policy)
-        snapshot = replace(policy, comparison_access=lambda: access)
-        rows = _linked_results(iq_db, note_id) + _receipt_comparisons(iq_db, receipt)
-        protected = _authorize_comparisons(
-            iq_db, rows, snapshot, host_db=host_db, actor_id=op.actor_id
-        )
-        if policy.require_authority and not protected:
-            read_authority(outside=policy.authority_outside)
-        with _keep_authority(protected):
-            pins = _receipt_pins(iq_db, op, receipt, access, policy)
-            if protected and pins:
-                if not _pins_authorized([{"issuerKey": pin.key} for pin in pins], access):
-                    raise NotFound
-                # The receipt retains historical run pins. Live issuer access governs replay.
-                policy = replace(policy, admitted_runs=None)
-            _private_issuers(host_db, op, pins, policy)
+    rows = _linked_results(iq_db, note_id) + _receipt_comparisons(iq_db, receipt)
+    protected = bool(rows)
+    if protected and not host_db.in_transaction:
+        locks.enter_context(write_transaction(host_db))
+    access = _read_comparison_access(policy)
+    snapshot = replace(policy, comparison_access=lambda: access)
+    _authorize_comparisons(iq_db, rows, snapshot, host_db=host_db, actor_id=op.actor_id)
+    if policy.require_authority and not protected:
+        read_authority(outside=policy.authority_outside)
+    with _keep_authority(protected):
+        pins = _receipt_pins(iq_db, op, receipt, access, policy)
+        if pins and not host_db.in_transaction:
+            locks.enter_context(write_transaction(host_db))
+        if protected and pins:
+            if not _pins_authorized([{"issuerKey": pin.key} for pin in pins], access):
+                raise NotFound
+            # Live issuer access governs replay of historical run pins.
+            policy = replace(policy, admitted_runs=None)
+        _private_issuers(host_db, op, pins, policy)
 
 
 def _check_append_scope(
@@ -1213,54 +1286,132 @@ def _verify_source_access(
         )
 
 
-def keep_answer(
-    iq_db: sqlite3.Connection,
-    host_db: sqlite3.Connection,
+def _has_connector_pins(host: sqlite3.Connection, notes: tuple[int, ...]) -> bool:
+    if not notes or not workbench_schema.has_table(host, "note_connector_pins"):
+        return False
+    sql = (
+        "SELECT 1 FROM note_connector_pins "
+        "WHERE note_id IN (SELECT value FROM json_each(?)) LIMIT 1"
+    )
+    return host.execute(sql, (json.dumps(notes),)).fetchone() is not None
+
+
+def _copy_connector_pins(
+    stores: tuple[sqlite3.Connection, sqlite3.Connection], target: int, sources: tuple[int, ...]
+) -> None:
+    from deploy_workflow.iq import doc_versions, publication_service
+    from deploy_workflow.iq.connectors import ConnectorError
+
+    _, host = stores
+    if not _has_connector_pins(host, sources):
+        return
+    if not host.in_transaction:
+        raise publication_service.Refused(409, "library_unavailable")
+    try:
+        doc_versions.copy_connector_pins(stores, target, *sources)
+    except ConnectorError as error:
+        raise publication_service.Refused(error.status, error.code) from None
+
+
+def _lock_connector_host(
+    locks: ExitStack,
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    links: tuple[str, int | None],
+) -> None:
+    from deploy_workflow.iq import connector_observations as observations
+
+    iq_db, host_db = stores
+    notes = observations.resolve_session_pinned_note_ids(iq_db, links[0])
+    if links[1] is not None:
+        notes = (*notes, links[1])
+    if _has_connector_pins(host_db, notes):
+        locks.enter_context(write_transaction(host_db))
+
+
+def _prepare_kept_source(
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
     op: Operation,
     request: KeepAnswer,
-    *,
-    policy: AccessPolicy = _DEFAULT_POLICY,
+    policy: AccessPolicy,
+    protected: bool,
+) -> tuple[_Source, frozenset[str], bool]:
+    iq_db, host_db = stores
+    source = _source(iq_db, op, request, policy, protected)
+    protected = protected or source.result is not None
+    with _keep_authority(protected):
+        _verify_source_access(iq_db, op, request, source, policy)
+        issuers = _private_issuers(host_db, op, source.pins, policy)
+    if source.result is None:
+        source = source._replace(body=_passage(source.body, request.body))
+    return source, issuers, protected
+
+
+def _append_to_draft(
+    db: sqlite3.Connection,
+    op: Operation,
+    target: _Edition,
+    request: KeepAnswer,
+    content: tuple[_Source, frozenset[str]],
+) -> _Source:
+    source, issuers = content
+    _require_draft(target, request.expected_rev)
+    if source.label == "private":
+        _check_append_scope(db, target, request.source_session_id, issuers)
+    return _append(db, op, target, source)
+
+
+def keep_answer(
+    iq_db: sqlite3.Connection,
+    host_db: sqlite3.Connection | None,
+    op: Operation,
+    request: KeepAnswer,
+    **checks: Unpack[_LiveChecks],
 ) -> tuple[bool, Receipt]:
     """Keep an answer and its provenance under the same transaction as its receipt."""
+    if host_db is None:
+        raise AudienceRestriction
+    policy = checks.get("policy", _DEFAULT_POLICY)
     _validate_keep(request)
     kind: Kind = "keep_new" if request.note_id is None else "keep_append"
     digest = _keep_digest(kind, request)
-    # Acquire locks IQ then host. Take the host lock after inserting the receipt
-    # and retain it until the IQ commit has made the draft and receipt durable.
+    stores, links = (iq_db, host_db), (request.source_session_id, request.note_id)
     with ExitStack() as locks, write_transaction(iq_db):
-        if (receipt := _replay(iq_db, op, digest)) is not None:
-            _authorize_replay(iq_db, host_db, op, policy, receipt)
+        receipt = _replay(iq_db, op, digest)
+        if receipt is not None:
+            links = links[0], cast(int, receipt["note"]["id"])
+        _lock_connector_host(locks, stores, links)
+        live_op = _locked_operation(op, checks.get("clock"))
+        op = live_op if checks.get("clock") or policy.authority_outside else op
+        if receipt is not None:
+            _connector_sources(stores, live_op, policy, links, _KEEP_USES)
+            _authorize_replay(stores, op, policy, receipt, locks)
             return True, receipt
         target = _edition(iq_db, request.note_id, op.actor_id) if request.note_id else None
+        _owned_session(iq_db, request.source_session_id, op.actor_id)
+        sources = _connector_sources(stores, live_op, policy, links, _KEEP_USES)
         protected = target is not None and authorize_note_attachments(
             iq_db, target.idea.id, policy, host_db=host_db, actor_id=op.actor_id
         )
-        source = _source(iq_db, op, request, policy, protected)
-        protected = protected or source.result is not None
-        with _keep_authority(protected):
-            _verify_source_access(iq_db, op, request, source, policy)
-            issuers = _private_issuers(host_db, op, source.pins, policy)
-        if source.result is None:
-            source = source._replace(body=_passage(source.body, request.body))
+        source, issuers, protected = _prepare_kept_source(stores, op, request, policy, protected)
         if target is None:
             note_id = _keep_new(iq_db, op, request, source, issuers)
         else:
             note_id = target.idea.id
-            _require_draft(target, request.expected_rev)
-            if source.label == "private":
-                _check_append_scope(iq_db, target, request.source_session_id, issuers)
-            source = _append(iq_db, op, target, source)
+            source = _append_to_draft(iq_db, op, target, request, (source, issuers))
         edition = _edition(iq_db, note_id, op.actor_id)
         _record_entry(iq_db, op, request, edition, source)
         receipt = _record(iq_db, op, kind, digest, edition)
         if source.pins or protected:
-            locks.enter_context(write_transaction(host_db))
+            # A revocation at receipt insertion must reach this final check.
+            if not host_db.in_transaction:
+                locks.enter_context(write_transaction(host_db))
             with _keep_authority(protected):
                 _private_issuers(host_db, op, source.pins, policy, note_id=note_id)
         if protected:
             authorize_note_attachments(
                 iq_db, note_id, policy, host_db=host_db, actor_id=op.actor_id
             )
+        _copy_connector_pins(stores, note_id, sources)
         return False, receipt
 
 

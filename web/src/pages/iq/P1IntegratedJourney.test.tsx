@@ -59,7 +59,7 @@ const flags: WorkspaceFlagsReply & { iqNoteWritesEnabled: boolean } = {
 const account = {
   id: 3,
   display_name: "Analyst",
-  profile_type: "analyst",
+  profile_type: "admin",
   capabilities: { iq_access: true },
 };
 

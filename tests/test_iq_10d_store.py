@@ -95,8 +95,8 @@ def _answer(db, *, issuer=None, run=None, session_id=None):
     return KeepAnswer(session.id, answer.id)
 
 
-def _slot(db, title="N-5", issuer="xp"):
-    _, result = start_bound_note(db, _op(title), BoundNote(142, title, issuer))
+def _slot(db, host, title="N-5", issuer="xp"):
+    _, result = start_bound_note(db, _op(title), BoundNote(142, title, issuer), host_db=host)
     return result["note"]
 
 
@@ -173,12 +173,12 @@ def test_keep_receipt_and_read_are_write_free_on_retry(stores):
 
 
 def test_bound_note_retry_and_existing_session_conflict(stores):
-    db, _, _ = stores
+    db, host, _ = stores
     op, draft = _op("start"), BoundNote(142)
-    replayed, receipt = start_bound_note(db, op, draft)
+    replayed, receipt = start_bound_note(db, op, draft, host_db=host)
     note = receipt["note"]
     assert not replayed and note["session_id"] == read_binding(db, 1)
-    assert start_bound_note(db, op, draft) == (True, receipt | {"replayed": True})
+    assert start_bound_note(db, op, draft, host_db=host) == (True, receipt | {"replayed": True})
     assert tuple(db.execute("SELECT idea_id, model, label FROM sessions").fetchone()) == (
         1,
         holds.DEFAULT_MODEL,
@@ -186,26 +186,28 @@ def test_bound_note_retry_and_existing_session_conflict(stores):
     )
     before = install.table_digests(db)
     with pytest.raises(InvalidRequest):
-        start_bound_note(db, _op("another"), replace(draft, session_id=note["session_id"]))
+        start_bound_note(
+            db, _op("another"), replace(draft, session_id=note["session_id"]), host_db=host
+        )
     assert install.table_digests(db) == before
 
 
 def test_failed_binding_rolls_back_even_the_new_session(stores):
-    db, _, _ = stores
+    db, host, _ = stores
     before = install.table_digests(db)
     db.execute(
         "CREATE TEMP TRIGGER refuse_binding BEFORE INSERT ON note_bindings "
         "BEGIN SELECT RAISE(ABORT, 'binding failed'); END"
     )
     with pytest.raises(sqlite3.IntegrityError, match="binding failed"):
-        _slot(db)
+        _slot(db, host)
     assert install.table_digests(db) == before
 
 
 def test_append_sticks_to_target_then_refuses_a_stale_revision(stores):
     db, host, _ = stores
-    _slot(db)
-    other = _slot(db, "N-6")
+    _slot(db, host)
+    other = _slot(db, host, "N-6")
     request = replace(_answer(db), note_id=1, expected_rev=1)
     _answer(db)  # A later conversation leaves the pending source and target unchanged.
     _, receipt = keep_answer(db, host, _op("append"), request)
@@ -220,8 +222,8 @@ def test_append_sticks_to_target_then_refuses_a_stale_revision(stores):
 
 def test_unpinned_private_keep_checks_bound_draft_scope_without_partial_writes(stores):
     db, host, _ = stores
-    unscoped = _slot(db, "Unscoped-bound-draft", issuer=None)
-    scoped = _slot(db, "Issuer-scoped-bound-draft", issuer="a")
+    unscoped = _slot(db, host, "Unscoped-bound-draft", issuer=None)
+    scoped = _slot(db, host, "Issuer-scoped-bound-draft", issuer="a")
 
     own_answer = _answer(db, session_id=unscoped["session_id"])
     own_keep = replace(own_answer, note_id=unscoped["id"], expected_rev=1)
@@ -251,7 +253,7 @@ def test_unpinned_private_keep_checks_bound_draft_scope_without_partial_writes(s
 )
 def test_private_answers_cannot_widen_the_audience(stores, label, issuer, run):
     db, host, _ = stores
-    _slot(db)
+    _slot(db, host)
     with db:
         db.execute("UPDATE research_notes SET mnpi_label=? WHERE idea_id=1", (label,))
     _grant(host, issuer)
@@ -271,7 +273,7 @@ def test_private_answers_cannot_widen_the_audience(stores, label, issuer, run):
 @pytest.mark.parametrize("external", [False, True])
 def test_pending_keep_rechecks_private_access(stores, external):
     db, host, authority = stores
-    _slot(db)
+    _slot(db, host)
     _grant(host, "xp")
     request = replace(_answer(db, issuer="xp", run="RUN-AP"), note_id=1, expected_rev=1)
     before = install.table_digests(db)
@@ -289,7 +291,7 @@ def test_pending_keep_rechecks_private_access(stores, external):
 
 def test_physical_iq_backup_restores_the_bound_draft_and_kept_passage(stores, tmp_path):
     db, host, _ = stores
-    bound = _slot(db)
+    bound = _slot(db, host)
     request = replace(_answer(db, issuer="xp", run="RUN-AP"), note_id=1, expected_rev=1)
     _grant(host, "xp")
     _, receipt = keep_answer(db, host, _op("keep"), request)

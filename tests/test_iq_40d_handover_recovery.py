@@ -65,7 +65,7 @@ def _queue_context(
 
 def _v2_host(path: Path, receipts: list[tuple[int, str]]) -> None:
     path.unlink(missing_ok=True)
-    ddl = host_private._DDL[: -len(host_private._V3)] + host_private._V2
+    ddl = host_private._V1 + host_private._V2
     with closing(_open_sqlite(path, (2, ddl), host_private._V2_TABLES)) as v2, v2:
         path.chmod(0o600)
         v2.executemany("INSERT INTO note_publications VALUES (?, ?)", receipts)
@@ -78,7 +78,7 @@ def test_v2_restore_upgrades_without_replacing_receipts(tmp_path: Path) -> None:
     backup(live.files(), destination)
     restore(destination, target.files())
     with closing(host_private.open_host_private(target.private_dir)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+        assert db.execute("PRAGMA user_version").fetchone() == (4,)
         assert db.execute("SELECT * FROM note_publications").fetchall() == [(41, "original")]
         with pytest.raises(sqlite3.IntegrityError, match="^note publication is immutable$"):
             db.execute("DELETE FROM note_publications")
@@ -95,7 +95,9 @@ def test_v2_receipt_markers_are_migration_only(tmp_path: Path, upgrade: bool) ->
     message = "^v2 receipt marker is migration-only$"
     with closing(host_private.open_host_private(folder)) as host, host:
         triggers = host.execute("SELECT name FROM sqlite_schema WHERE type='trigger'")
-        assert {name for (name,) in triggers} == host_private._TRIGGERS | host_private._V3_TRIGGERS
+        assert {name for (name,) in triggers} == (
+            host_private._TRIGGERS | host_private._V3_TRIGGERS | host_private._V4_TRIGGERS
+        )
         assert host.execute(_MARKERS).fetchall() == expected
         host.execute("INSERT INTO note_publications VALUES (42, 'later')")
         host.execute("INSERT INTO schema_meta VALUES ('ordinary', 'later')")
@@ -471,7 +473,7 @@ def test_v2_restored_lineage_remains_monitored_and_publishable(
         assert service.project_lineage_chronology(iq, host, root) == {}
         assert iq.total_changes == host.total_changes == 0
     with _stores(wave) as (iq, host):
-        assert host.execute("PRAGMA user_version").fetchone() == (3,)
+        assert host.execute("PRAGMA user_version").fetchone() == (4,)
         assert not host.execute(_ORDER, (root,)).fetchall()
         sync = service.reconcile_lineage_chronology
         ctx = jobs.MonitoringContext(iq, host, wave.root, wave.deps.clock, sync)

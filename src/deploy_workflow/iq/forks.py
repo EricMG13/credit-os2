@@ -8,6 +8,7 @@ import logging
 import math
 import sqlite3
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -146,6 +147,14 @@ class ForkError(Exception):
         self.code = code
 
 
+class ForkAccessRefused(Exception):
+    """Carry an access refusal across the SDK worker after settling its pending fork."""
+
+    def __init__(self, refusal: Exception) -> None:
+        super().__init__("fork access refused")
+        self.refusal = refusal
+
+
 @dataclass(frozen=True)
 class ForkRequest:
     source_session_id: str
@@ -173,6 +182,8 @@ class ForkDeps:
     system: str
     files_root: Path
     base_bytes: int | None = None
+    # Raise ForkAccessRefused to return a live denial after an asynchronous boundary.
+    check_access: Callable[[sqlite3.Connection], None] | None = None
 
 
 def record_message_event(db: sqlite3.Connection, message_id: int, sdk_event_id: str) -> None:
@@ -277,6 +288,8 @@ def _create_pending(
         source = chat.session(db, req.source_session_id)
         if source.owner_id != actor.id or actor.disabled is not False:
             raise chat.Missing("The chat does not exist.")
+        if deps.check_access is not None:
+            deps.check_access(db)
         if source.state != "open" or signal_carry.closed(db, source.id):
             raise ForkError("closed")
         q = "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?) LIMIT 1"
@@ -383,13 +396,19 @@ async def _fork_and_settle(
     now: datetime,
 ) -> None:
     fork_id, target, sdk_source_id, to_event_id = pending
-    client = await deps.runtime.client_for(actor_id, target.model)
-    forked = await client.fork_session(sdk_source_id, to_event_id, **options)
+    forked: runtime.IqSession | None = None
     settled = False
     try:
+        client = await deps.runtime.client_for(actor_id, target.model)
+        if deps.check_access is not None:
+            with deps.store.read() as db:
+                deps.check_access(db)
+        forked = await client.fork_session(sdk_source_id, to_event_id, **options)
         if forked.session_id == sdk_source_id:
             raise ValueError("Fork returned source SDK session id.")
         with deps.store.write() as db:
+            if deps.check_access is not None:
+                deps.check_access(db)
             q = "SELECT 1 FROM sessions WHERE sdk_session_id = ? LIMIT 1"
             if db.execute(q, (forked.session_id,)).fetchone() is not None:
                 raise ValueError("Fork returned existing SDK session id.")
@@ -398,8 +417,13 @@ async def _fork_and_settle(
             if db.execute(q, (utc_text(now), fork_id)).rowcount != 1:
                 raise RuntimeError("fork not pending")
         settled = True
+    except ForkAccessRefused:
+        _reconcile_outcome(deps.store, fork_id, now=now)
+        settled = True
+        raise
     finally:
-        await _disconnect_forked(forked, settled=settled)
+        if forked is not None:
+            await _disconnect_forked(forked, settled=settled)
 
 
 def _timeout_seconds(timeout: float | None) -> float:
@@ -439,6 +463,8 @@ def fork(
         )
         future = deps.runtime.run(_fork_and_settle(deps, actor.id, pending, options, now))
         future.result(timeout=timeout_s)
+    except ForkAccessRefused:
+        raise
     except Exception as error:  # noqa: BLE001 -- fork failures settle pending row as fork_failed
         if future is not None and not future.done():
             future.cancel()

@@ -3,6 +3,7 @@ import { LIBRARY_UNAVAILABLE } from "../iq/selectionAdapter";
 import { useResource } from "./useResource";
 import { createContext, createElement, lazy, type ComponentProps, type ComponentType } from "react";
 import { LIBRARY_ADDRESS, snapshotAddress, trackAhead } from "./ahead";
+import type { Account } from "./account";
 import { watchSessionEnd } from "./api";
 import { adminApi } from "./api/adminApi";
 import { deliverablesApi } from "./api/deliverablesApi";
@@ -65,9 +66,8 @@ export const RunActivity = page(() => import("./RunActivity").then((file) => fil
 export const RunProgress = page(() => import("./RunProgress").then((file) => file.RunProgress));
 export const StartRun = page(() => import("./StartRun").then((file) => file.StartRun));
 const IqChatPage = page(() => import("../iq/IqChat").then((file) => file.IqChat));
-function LiveResearchRoute(
-  p: Omit<ComponentProps<typeof IqChatPage>, "flags" | "iqNoteWritesEnabled">,
-) {
+type ResearchRouteProps = Omit<ComponentProps<typeof IqChatPage>, "flags" | "verifyAccount">;
+function LiveResearchRoute(p: Omit<ResearchRouteProps, "iqNoteWritesEnabled">) {
   const flags = useResource(getWorkspaceFlags);
   if (flags.error)
     return createElement(
@@ -88,13 +88,17 @@ function LiveResearchRoute(
     ...p,
     flags: flags.value,
     iqNoteWritesEnabled: wire?.iqNoteWritesEnabled === true,
+    verifyAccount: true,
   });
 }
-function ResearchRoute(p: Omit<ComponentProps<typeof IqChatPage>, "flags">) {
+function ResearchRoute(p: ResearchRouteProps) {
   return p.readOnly ? createElement(IqChatPage, p) : createElement(LiveResearchRoute, p);
 }
 export const IqChat = Object.assign(ResearchRoute, { ask: IqChatPage.ask });
 export const IqMemory = page(() => import("../iq/Memory").then((file) => file.Memory));
+export function canOpenIqMemory(account: Account | null): boolean {
+  return account?.profile_type === "admin" || account?.local === true;
+}
 export const IqAdmin = page(() => import("../iq/IqAdmin").then((file) => file.IqAdmin));
 export const SignalLive = page(() =>
   import("../signal/live/SignalLive").then((file) => file.SignalLive),

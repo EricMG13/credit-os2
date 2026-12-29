@@ -98,6 +98,8 @@ def _send(
         result = iq_chat._send_in_tx(db, deps, sess, (text, pins, private, tokens, ()), body)
     except (LabelWouldRise, holds.ModelUnavailable) as error:
         return iq_chat._SEND_ERRORS[type(error)]
+    except iq_chat._ConnectorRefusal:
+        raise
     except http_base.Reply:
         return "refused"
     if isinstance(result, Refused):
@@ -114,10 +116,19 @@ def _apply_once(deps: iq_chat.Deps, pending: _Candidate, args: _SendArgs | str) 
             return "retry"
         owner = _eligible(deps, candidate)
         chosen = owner if isinstance(owner, str) else args
-        result = chosen if isinstance(chosen, str) else _send(db, deps, candidate, chosen)
+        result: int | str | None
+        try:
+            iq_chat._require_connector_access(
+                db, deps, sid, candidate.session.owner_id, "model_processing"
+            )
+            result = chosen if isinstance(chosen, str) else _send(db, deps, candidate, chosen)
+        except iq_chat._ConnectorRefusal:
+            result = None
         now = deps.clock()
         if isinstance(result, int):
             queue.mark_dispatched(db, candidate.item.id, result, now=now)
+        elif result is None:
+            queue.set_paused(db, sid, "connector_restricted", now=now)
         else:
             queue.mark_refused(db, candidate.item.id, result, now=now)
             queue.set_paused(db, sid, result, now=now)
