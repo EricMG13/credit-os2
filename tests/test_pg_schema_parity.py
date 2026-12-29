@@ -103,15 +103,34 @@ def test_iq_money_and_percent_checks_reject_infinity() -> None:
         assert re.search(check, definition), (table, column)
 
 
-def _normalize_index(sql: str) -> str:
-    return re.sub(r"\s+", "", sql.lower()).replace("iq.", "").replace("ifnull(", "coalesce(")
+def _normalize_index(sql: str, schema: str) -> str:
+    compact = re.sub(r"\s+", "", sql.lower())
+    return compact.replace(f"{schema}.", "").replace("ifnull(", "coalesce(")
 
 
-def test_iq_unique_indexes_match_sqlite() -> None:
-    sqlite_indexes = {sql for sql in chat_schema.DDL if sql.startswith("CREATE UNIQUE INDEX ")}
-    pg_indexes = re.findall(r"^CREATE UNIQUE INDEX [^;]+;", _PG_DDL, re.MULTILINE)
-    assert {_normalize_index(sql[:-1]) for sql in pg_indexes} == {
-        _normalize_index(sql) for sql in sqlite_indexes
+def _pg_unique_indexes(ddl: str) -> dict[str, set[str]]:
+    indexes: dict[str, set[str]] = {"iq": set(), "host_private": set()}
+    target_pattern = r'CREATE UNIQUE INDEX (?:\w+|"(?:[^"]|"")+")\s+ON (iq|host_private)\.\w+\s*\('
+    for sql in re.findall(r"^CREATE UNIQUE INDEX [^;]+;", ddl, re.MULTILINE):
+        target = re.match(target_pattern, sql)
+        assert target, sql
+        schema = target[1]
+        indexes[schema].add(_normalize_index(sql[:-1], schema))
+    return indexes
+
+
+def test_pg_unique_index_parser_includes_quoted_names_and_checks_schema() -> None:
+    probe = 'CREATE UNIQUE INDEX "idx_foo" ON iq.messages(session_id);'
+    assert _pg_unique_indexes(probe)["iq"] == {'createuniqueindex"idx_foo"onmessages(session_id)'}
+    with pytest.raises(AssertionError, match="shared_catalog"):
+        _pg_unique_indexes(probe.replace("iq.", "shared_catalog."))
+
+
+@pytest.mark.parametrize("schema", ["iq", "host_private"])
+def test_iq_unique_indexes_match_sqlite(schema: str) -> None:
+    ddl = chat_schema.DDL if schema == "iq" else host_private._DDL
+    assert _pg_unique_indexes(_PG_DDL)[schema] == {
+        _normalize_index(sql, schema) for sql in ddl if sql.startswith("CREATE UNIQUE INDEX ")
     }
 
 

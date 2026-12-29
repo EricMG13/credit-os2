@@ -9,6 +9,7 @@ CREATE SCHEMA iq;
 
 CREATE TABLE host_private.schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT INTO host_private.schema_meta VALUES ('schema_version', '1');
+INSERT INTO host_private.schema_meta VALUES ('app_projection_seq', '0');
 CREATE TABLE host_private.adm_settings (
     key TEXT PRIMARY KEY, value_json JSONB NOT NULL, updated_by BIGINT, updated_at TEXT NOT NULL
 );
@@ -191,6 +192,86 @@ CREATE TABLE host_private.note_connector_pins (
         REFERENCES host_private.connector_observations(
             connector_id, descriptor_version, observation_id, observation_version
         )
+);
+
+CREATE TABLE host_private.app_definitions (
+    app_id TEXT NOT NULL,
+    version BIGINT NOT NULL CHECK (version >= 1),
+    schema_version BIGINT NOT NULL CHECK (schema_version = 1),
+    owner_id BIGINT NOT NULL CHECK (owner_id > 0),
+    title TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    subject_type TEXT NOT NULL
+        CHECK (subject_type IN ('issuer', 'cohort', 'instrument', 'period_review')),
+    default_cutoff_policy TEXT NOT NULL CHECK (default_cutoff_policy IN (
+        'as_of_date', 'accepted_utc_inclusive', 'release_vintage_inclusive'
+    )),
+    audience_request TEXT NOT NULL CHECK (audience_request IN ('private')),
+    definition_json JSONB NOT NULL,
+    capability_pins_json JSONB NOT NULL,
+    definition_sha256 TEXT NOT NULL CHECK (
+        length(definition_sha256) = 64 AND definition_sha256 COLLATE "C" !~ '[^0-9a-f]'
+    ),
+    catalogue_digest TEXT NOT NULL CHECK (
+        length(catalogue_digest) = 64 AND catalogue_digest COLLATE "C" !~ '[^0-9a-f]'
+    ),
+    created_by BIGINT NOT NULL CHECK (created_by > 0),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (app_id, version)
+);
+CREATE TABLE host_private.app_state (
+    app_id TEXT PRIMARY KEY,
+    owner_id BIGINT NOT NULL CHECK (owner_id > 0),
+    active_version BIGINT NOT NULL CHECK (active_version >= 1),
+    status TEXT NOT NULL CHECK (status IN ('private', 'archived')),
+    rev BIGINT NOT NULL DEFAULT 1 CHECK (rev >= 1),
+    invalidation_seq BIGINT NOT NULL DEFAULT 0 CHECK (invalidation_seq >= 0),
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (app_id, active_version) REFERENCES host_private.app_definitions(app_id, version)
+);
+CREATE TABLE host_private.app_validation_ops (
+    app_id TEXT NOT NULL,
+    actor_id BIGINT NOT NULL CHECK (actor_id > 0),
+    operation_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN (
+        'create', 'save_version', 'archive', 'rollback_pointer', 'project_screen_ref'
+    )),
+    payload_digest TEXT NOT NULL CHECK (
+        length(payload_digest) = 64 AND payload_digest COLLATE "C" !~ '[^0-9a-f]'
+    ),
+    expected_rev BIGINT NOT NULL CHECK (expected_rev >= 0),
+    result_rev BIGINT NOT NULL CHECK (result_rev >= 1),
+    result_version BIGINT NOT NULL CHECK (result_version >= 1),
+    result_status TEXT NOT NULL,
+    result_json JSONB NOT NULL,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (app_id, actor_id, operation_id)
+);
+CREATE TABLE host_private.app_screen_refs (
+    app_id TEXT NOT NULL,
+    screen_id TEXT NOT NULL,
+    owner_id BIGINT NOT NULL CHECK (owner_id > 0),
+    ref_token TEXT NOT NULL UNIQUE,
+    projected_version BIGINT NOT NULL CHECK (projected_version >= 1),
+    projection_seq BIGINT NOT NULL CHECK (projection_seq > 0),
+    projection_state TEXT NOT NULL
+        CHECK (projection_state IN ('pending', 'projected', 'invalidated')),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (app_id, screen_id),
+    FOREIGN KEY (app_id, projected_version) REFERENCES host_private.app_definitions(app_id, version)
+);
+-- Writers must lock the schema_meta app_projection_seq row FOR UPDATE before displacing a
+-- claim and hold the lock through commit to preserve the order of host claims.
+CREATE UNIQUE INDEX app_screen_refs_active_screen ON host_private.app_screen_refs(screen_id)
+    WHERE projection_state IN ('pending', 'projected');
+CREATE TABLE host_private.app_method_registry (
+    method_id TEXT PRIMARY KEY,
+    method_version TEXT NOT NULL,
+    verification_status TEXT NOT NULL CHECK (
+        verification_status IN ('verified', 'unverified', 'revoked', 'held')
+    ),
+    updated_by BIGINT NOT NULL CHECK (updated_by > 0),
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE shared_catalog.schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -480,6 +561,12 @@ CREATE TRIGGER connector_observations_append_only
 CREATE TRIGGER connector_audit_ops_append_only
     BEFORE UPDATE OR DELETE ON host_private.connector_audit_ops
     FOR EACH ROW EXECUTE FUNCTION host_private.reject_append_only_mutation();
+CREATE TRIGGER app_definitions_append_only
+    BEFORE UPDATE OR DELETE ON host_private.app_definitions
+    FOR EACH ROW EXECUTE FUNCTION host_private.reject_append_only_mutation();
+CREATE TRIGGER app_validation_ops_append_only
+    BEFORE UPDATE OR DELETE ON host_private.app_validation_ops
+    FOR EACH ROW EXECUTE FUNCTION host_private.reject_append_only_mutation();
 CREATE TRIGGER step_admin_settlements_append_only
     BEFORE UPDATE OR DELETE ON iq.step_admin_settlements
     FOR EACH ROW EXECUTE FUNCTION host_private.reject_append_only_mutation();
@@ -615,6 +702,8 @@ REVOKE UPDATE, DELETE ON host_private.adm_audit_log, host_private.note_publicati
     host_private.note_lineage_order, iq.step_admin_settlements FROM cpos_host_rw;
 REVOKE UPDATE, DELETE ON host_private.connector_versions, host_private.field_descriptors,
     host_private.connector_observations, host_private.connector_audit_ops FROM cpos_host_rw;
+REVOKE UPDATE, DELETE ON host_private.app_definitions, host_private.app_validation_ops
+    FROM cpos_host_rw;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA host_private, iq, shared_catalog TO cpos_host_rw;
 
 -- Workers cannot query projection rows directly because authority may have been revoked.

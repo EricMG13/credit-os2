@@ -96,6 +96,7 @@ def _reconcile_restore(db: sqlite3.Connection, auth: Authority, *, restoring: bo
         db.execute("DELETE FROM iq_starter_handles")
         db.execute("DELETE FROM iq_operation_capabilities")
     _reconcile_connector_state(db, auth, same_generation=same_generation)
+    _reconcile_app_state(db, auth, same_generation=same_generation)
     purge_iq_retention(db, auth.now)
     sql = "INSERT OR REPLACE INTO host_restore_state VALUES (1, ?, ?)"
     db.execute(sql, (auth.generation, auth.revision))
@@ -116,3 +117,22 @@ def _reconcile_connector_state(
     db.executemany(sql, ((updated_at, connector) for connector in auth.suspended_connectors))
     if not same_generation:
         db.execute("UPDATE connector_state SET invalidation_seq = invalidation_seq + 1")
+
+
+def _reconcile_app_state(db: sqlite3.Connection, auth: Authority, *, same_generation: bool) -> None:
+    if same_generation:
+        return
+    tables = {
+        name
+        for (name,) in db.execute(
+            "SELECT name FROM sqlite_schema WHERE type = 'table'"
+            " AND name IN ('app_state', 'app_screen_refs')"
+        )
+    }
+    if "app_state" in tables:
+        db.execute("UPDATE app_state SET invalidation_seq = invalidation_seq + 1")
+    if "app_screen_refs" in tables:
+        db.execute(
+            "UPDATE app_screen_refs SET projection_state = 'invalidated', updated_at = ?",
+            (auth.now.isoformat(),),
+        )

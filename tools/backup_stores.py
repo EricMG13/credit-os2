@@ -56,6 +56,11 @@ _AUTHORITY_STATE_TABLE_SQL: dict[str, str] = {
     "connector_audit_ops": "SELECT 1 FROM connector_audit_ops LIMIT 1",
     "connector_state": "SELECT 1 FROM connector_state LIMIT 1",
     "connector_versions": "SELECT 1 FROM connector_versions LIMIT 1",
+    "app_definitions": "SELECT 1 FROM app_definitions LIMIT 1",
+    "app_state": "SELECT 1 FROM app_state LIMIT 1",
+    "app_validation_ops": "SELECT 1 FROM app_validation_ops LIMIT 1",
+    "app_screen_refs": "SELECT 1 FROM app_screen_refs LIMIT 1",
+    "app_method_registry": "SELECT 1 FROM app_method_registry LIMIT 1",
 }
 
 
