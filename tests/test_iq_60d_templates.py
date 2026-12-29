@@ -138,10 +138,7 @@ def test_list_and_instantiate(host: Connection, custom: bool, example: _Example)
 
 @pytest.mark.parametrize("key", [RV, EARNINGS, ISSUE])
 def test_no_display_entitlement(host: Connection, key: str) -> None:
-    host.execute(
-        "UPDATE connector_versions SET audience_json = ?",
-        ('{"scope":"named_accounts","account_ids":[11],"issuer_ids":[]}',),
-    )
+    host.execute("UPDATE connector_state SET status = 'suspended'")
     host.commit()
     assert not _load(host).capabilities
     if key == ISSUE:
