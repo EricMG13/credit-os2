@@ -30,15 +30,30 @@ _PRIVATE_SQL = """SELECT issuer_id, run_folder, run_digest, module, metric_key, 
       AND (NOT ? OR module NOT IN ('CP-2G', 'CP-MODEL')) ORDER BY id"""
 
 
-def latest_pin_folders(ctx: runner.ToolContext) -> dict[str, str]:
-    return {issuer_grant_key(pin.key): pin.run for pin in ctx.pinned}
+def latest_pin_bindings(ctx: runner.ToolContext) -> dict[str, tuple[str, str]]:
+    return {issuer_grant_key(pin.key): (pin.run, pin.digest) for pin in ctx.pinned}
 
 
-def matches_issuer(row: Mapping[str, Any], issuer_key: str | None, pins: Mapping[str, str]) -> bool:
+def matches_issuer(
+    row: Mapping[str, Any],
+    issuer_key: str | None,
+    pins: Mapping[str, tuple[str, str]],
+) -> bool:
     issuer = issuer_grant_key(list_runs.issuer_key(row))
     if issuer_key is not None and issuer_grant_key(issuer_key) != issuer:
         return False
-    return not pins or pins.get(issuer) == row["folder"]
+    if not pins:
+        return True
+    pinned = pins.get(issuer)
+    if pinned is None:
+        return False
+    folder, digest = pinned
+    digests = {
+        d
+        for d in (row.get("delivery_sha256"), row.get("manifest_sha256"))
+        if isinstance(d, str) and d
+    }
+    return folder == row["folder"] and bool(digest) and digest in digests
 
 
 def live_projection_run(
@@ -104,7 +119,7 @@ def _get_facts(
         if (
             row is None
             or issuer_grant_key(list_runs.issuer_key(row)) in revoked
-            or not matches_issuer(row, issuer_key, latest_pin_folders(ctx))
+            or not matches_issuer(row, issuer_key, latest_pin_bindings(ctx))
         ):
             return Labelled(_EMPTY, "public")
         is_public = list_runs.run_label(row, library_store.read_meta(db)) == "public"

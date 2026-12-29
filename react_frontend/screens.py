@@ -1487,10 +1487,9 @@ def _selection_capabilities(
                 return
             auth = read_authority(outside=outside)
             selections = SelectionStore(db, auth, lambda *_: None)
+            issued = selections.capabilities(actor, "create", [screen["id"] for screen in eligible])
             for screen in eligible:
-                screen["selectionCreateOperationId"] = selections.capability(
-                    actor, "create", screen["id"]
-                )
+                screen["selectionCreateOperationId"] = issued[screen["id"]]
     except (StorageError, OSError, sqlite3.Error):
         raise _spec_error(
             409, "library_unavailable", "The library cannot be read right now."
