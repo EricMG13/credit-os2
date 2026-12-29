@@ -3,6 +3,7 @@
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Protocol
 
 import pytest
@@ -143,3 +144,56 @@ def test_legacy_document_wide_digest_check(review: Review, instructions: str | b
     body = f"- input-9 {ONE}\n- CP-1 {TWO}"
     assert review(body, instructions, outside=STRESS) == ()
     assert review(body.replace(TWO, ""), instructions, outside=STRESS) == (MISSING,)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        f"| CP-2 | {ONE} | compare {TWO} |",
+        f"| CP-3 | {TWO} | see CP-2 |",
+        f"| CP-1 | {TWO} |",
+    ],
+)
+def test_conflicting_rows_after_valid_pairs(review: Review, row: str) -> None:
+    assert any("conflicting sha256" in issue for issue in review(f"{ROWS}\n{row}"))
+
+
+def test_use_cannot_supply_digest(review: Review) -> None:
+    assert MISSING in review(ROWS.replace(f"- CP-2 {TWO}", f"| CP-2 | {ONE} | compare {TWO} |"))
+
+
+def test_named_columns_bind_producer_and_digest(review: Review) -> None:
+    header = "| Source | Document | Document date | sha256 | Use |\n| --- | --- | --- | --- | --- |"
+    row = (
+        f"| Upstream handoff | Financial metrics (CP-2) | 2025 | `{TWO}` | Built on CP-1 baseline |"
+    )
+    assert review(ROWS.replace(f"- CP-2 {TWO}", f"{header}\n{row}")) == ()
+    assert MISSING in review(
+        ROWS.replace(f"- CP-2 {TWO}", f"{header}\n{row.replace(TWO, ONE)} {TWO}")
+    )
+    assert MISSING in review(
+        ROWS.replace(f"- CP-2 {TWO}", f"{header}\n{row.replace('CP-2', 'CP-3')}")
+    )
+
+
+@pytest.mark.parametrize("hidden", [f"<!-- {TWO} -->", f"<!--\n{TWO}\n-->"])
+def test_hidden_digest(review: Review, hidden: str) -> None:
+    assert MISSING in review(ROWS.replace(TWO, hidden))
+
+
+def test_hidden_ordinal(review: Review) -> None:
+    assert review(f"{ROWS}\n<!-- input-9 -->\n<!--\ninput-8\n-->") == ()
+
+
+@pytest.mark.parametrize("punctuation", [".", ",", ";", ":", ")"])
+def test_pinned_filename_with_punctuation(review: Review, punctuation: str) -> None:
+    assert review(f"{ROWS}\n- input-9.pdf{punctuation}", pinned=("input-9.pdf",)) == ()
+
+
+def test_text_instructions_without_dataclass(tmp_path: Path) -> None:
+    prepared, task, context = good_task(tmp_path, "CP-4")
+    raw = answer(context, list(prepared.plan.layout.routes)).encode()
+    current = SimpleNamespace(**vars(task))
+    current.instructions = MARKER
+    assert tuple(cpos_launch._handoff_source_issues(current, raw.decode())) == ()
+    assert cpos_launch.checker(prepared.layout)(current, raw) == ()

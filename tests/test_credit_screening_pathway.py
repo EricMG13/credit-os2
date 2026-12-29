@@ -165,10 +165,10 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # 2026-12-15 (CF-1, #779): CP-1 67519 -> 67822 (+303), year-earlier sentence in the CP-1 check text.
 LITE_INSTRUCTIONS_AT_BASE = {
     # S5 (QA root cause): CP-0 uses Findings for its analytical read-through.
-    "CP-0": (76614, "a8ea6935ed5b0493c8eb2e253d72db9df9733c0430d2c666016ffbe32ef6223a"),
+    "CP-0": (76872, "490e0855a46256d2bfbe51d88a8d95ec91de4f3fec3d6f8118ea42cb16c99086"),
     "CP-1": (
-        67822,
-        "40eaf6586c378aefe57bd4240c7a0192041bd97b7cd4d96c4ddc1d3d0b5dda64",
+        68080,
+        "985a0aefc3e91985e8861be1c016503c3df65717e02cebe6a0cb775718e7aa85",
     ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12); D-03 (H5)
 }
 

@@ -29,7 +29,7 @@ import tempfile
 import textwrap
 import warnings
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from itertools import pairwise
@@ -374,6 +374,7 @@ from deploy_workflow.research.weblookup import (
     Refused,
     _closes_fence,
     _fence_opener,
+    _unwrap_line,
     bare_host_problem,
     usable_user_agent,
 )
@@ -1612,9 +1613,11 @@ def _instructions(
     )
     return (
         f"# {module} for {run.issuer_name} ({run.issuer_id}), as of {run.as_of}\n\n"
-        f"Pathway: {run.pathway}. Apply the full method to supplied sources and handoffs. "
-        "Markdown overrides JSON, typed IDs, connectors and chips. Method issuers are examples. "
-        f"`{CONTEXT_SOURCE_ID}` holds settings, never evidence. Blanks mean missing.\n\n"
+        f"Pathway: {run.pathway}. Run the complete selected method below on the supplied sources "
+        "and current handoffs. Markdown overrides JSON, typed-ID, connector and fact-chip "
+        "mechanics. Keep every analytical duty. Method issuers are examples, never evidence.\n\n"
+        f"Source `{CONTEXT_SOURCE_ID}` gives dated run settings and inputs, never issuer evidence. "
+        "A blank input is missing.\n\n"
         + (f"{_SOURCE_GATE}\n\n" if module == "CP-4" and no_legal_documents(context) else "")
         + LIVE_READING
         + TRANSPORT_RULES
@@ -1622,10 +1625,10 @@ def _instructions(
         + scope
         + (PRESENCE_RULE if phases or has_scope(module, run.pathway) else "")
         + "A handoff is rejected unless it does all of this:\n"
-        f"- name {run.issuer_name} and state the as-of date {run.as_of} in `## Request`;\n"
+        f"- name {run.issuer_name} in `## Request`, and state the as-of date {run.as_of} there;\n"
         "- list each issuer source it relied on in `## Sources`, naming the exact file and its "
         "sha256;\n"
-        "- follow these rules.\n\n"
+        "- list each supplied handoff in `## Sources`, with its module and exact sha256.\n\n"
         + SOURCES_RULES
         + READER_PERSONA
         + (DATA_PASSAGE if module in DATA_MODULES else PROSE_PASSAGES)
@@ -3304,16 +3307,13 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
 
 
 def _source_lines(text: str) -> list[str]:
-    """Keep subsections and ignore headings and examples inside fenced code."""
+    """Keep subsections, ignoring hidden headings and examples."""
     lines: list[str] = []
     fence = None
-    inside = False
-    for line in physical_lines(text):
-        if fence is not None:
-            if _closes_fence(line, fence):
-                fence = None
-            continue
-        if (fence := _fence_opener(line)) is not None:
+    in_comment = inside = False
+    for raw in physical_lines(text):
+        line, fence, in_comment = _unwrap_line(raw, fence, in_comment)
+        if line is None:
             continue
         heading = heading_of(line)
         if heading and heading[0] <= 2:
@@ -3325,15 +3325,38 @@ def _source_lines(text: str) -> list[str]:
     return lines
 
 
-def _source_owners(line: str, producers: re.Pattern[str]) -> list[str]:
-    """A list item has one owner. A table's first producer cell can name several."""
-    if re.match(r"^\s*(?:[-+*]|\d+[.)])\s", line) or "|" not in line:
-        first = producers.search(line)
-        return [first.group()] if first else []
-    for cell in re.split(r"(?<!\\)\|", line):
-        if names := producers.findall(cell):
-            return names
-    return []
+_SOURCE_DIGEST = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+
+
+def _table_source_fields(cells: list[str], headers: list[str]) -> tuple[str, str]:
+    if headers:
+        owners = [
+            cell
+            for label, cell in zip(headers, cells, strict=False)
+            if label in ("source", "document")
+        ]
+        index = headers.index("sha256")
+        return " ".join(owners), cells[index] if index < len(cells) else ""
+    # Historical rows put the digest before any use notes.
+    for index, cell in enumerate(cells):
+        if _SOURCE_DIGEST.search(cell):
+            return " ".join(cells[: min(index, 2)]), cell
+    return "", ""
+
+
+def _source_fields(lines: list[str]) -> Iterator[tuple[str, str]]:
+    headers: list[str] = []
+    for line in lines:
+        if "|" not in line or re.match(r"^\s*(?:[-+*]|\d+[.)])\s", line):
+            headers = []
+            yield line, line
+            continue
+        cells = _table_cells(line if line.lstrip().startswith("|") else "|" + line)
+        labels = [cell.strip("*_` ").lower() for cell in cells]
+        if "sha256" in labels:
+            headers = labels
+            continue
+        yield _table_source_fields(cells, headers)
 
 
 def _ordinal_issues(lines: list[str], sources: Mapping[str, bytes]) -> Iterator[str]:
@@ -3341,34 +3364,104 @@ def _ordinal_issues(lines: list[str], sources: Mapping[str, bytes]) -> Iterator[
     body = "\n".join(lines)
     if pinned:
         names = "|".join(map(re.escape, pinned))
-        body = re.sub(rf"(?<![A-Za-z0-9_./-])(?:{names})(?![A-Za-z0-9_./-])", " ", body)
+        body = re.sub(
+            rf"(?<![A-Za-z0-9_./-])(?:{names})(?![A-Za-z0-9_/-]|\.(?=[A-Za-z0-9_./-]))", " ", body
+        )
     locators = re.findall(r"\binput-\d+(?:/[^\s|\x60,)]*)?", body)
     for locator in dict.fromkeys(locators):
         yield f"Replace `{locator}` in ## Sources with the module code or exact file name."
 
 
+def _paired_handoff_issues(lines: list[str], required: Mapping[str, str]) -> Iterator[str]:
+    codes = "|".join(map(re.escape, sorted(required, key=len, reverse=True)))
+    producers = re.compile(
+        rf"(?<![A-Za-z0-9-])(?:{codes}|CP-[A-Z0-9]+(?:-[A-Z0-9]+)*)(?![A-Za-z0-9-])"
+    )
+    matched: set[str] = set()
+    for owner, field in _source_fields(lines):
+        producer = producers.search(owner)
+        if not producer:
+            continue
+        name = producer.group()
+        digests = set(_SOURCE_DIGEST.findall(field))
+        expected = required.get(name)
+        if expected in digests:
+            matched.add(name)
+            digests.remove(expected)
+        if digests and (expected or digests.intersection(required.values())):
+            yield f"Correct the conflicting sha256 for {name} in ## Sources."
+    for name in required:
+        if name not in matched:
+            yield f"List the current {name} handoff with its exact sha256."
+
+
 def _handoff_source_issues(task: HandoffTask, text: str) -> Iterator[str]:
-    if SOURCES_PROVENANCE_CONTRACT not in task.instructions.decode("utf-8"):
-        for name, handoff in task.handoffs.items():
-            if not is_audit_id(name) and _sha(handoff) not in text:
+    instructions = task.instructions
+    head = instructions if isinstance(instructions, str) else instructions.decode("utf-8")
+    required = {name: _sha(raw) for name, raw in task.handoffs.items() if not is_audit_id(name)}
+    if SOURCES_PROVENANCE_CONTRACT not in head:
+        for name, digest in required.items():
+            if digest not in text:
                 yield f"List the current {name} handoff with its exact sha256."
         return
-
     lines = _source_lines(text)
     yield from _ordinal_issues(lines, task.sources)
-    required = {name: _sha(raw) for name, raw in task.handoffs.items() if not is_audit_id(name)}
-    if not required:
-        return
-    codes = "|".join(map(re.escape, required))
-    producers = re.compile(rf"(?<![A-Za-z0-9-])(?:{codes})(?![A-Za-z0-9-])")
-    for line in lines:
-        for name in _source_owners(line, producers):
-            if name in required and re.search(
-                rf"(?<![0-9a-fA-F]){required[name]}(?![0-9a-fA-F])", line
-            ):
-                del required[name]
-    for name in required:
-        yield f"List the current {name} handoff with its exact sha256."
+    if required:
+        yield from _paired_handoff_issues(lines, required)
+
+
+def _checker_task(task: HandoffTask) -> HandoffTask:
+    """The carry and method checks consume the original UTF-8 instruction bytes."""
+    if isinstance(task.instructions, str):
+        return HandoffTask(**{**vars(task), "instructions": task.instructions.encode("utf-8")})
+    return task
+
+
+def _source_issues(task: HandoffTask, text: str) -> list[str]:
+    issues = list(_source_gate_issues(task, text))  # first: a gated draft is rewritten
+    if task.run.as_of.isoformat() not in text:
+        issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
+    issues.extend(_handoff_source_issues(task, text))
+    evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
+    if not any(digest in text for digest in evidence):
+        issues.append("List each issuer source relied on with its exact name and sha256.")
+    return issues
+
+
+def _adapter_issue(
+    layout: MarkdownLayout,
+    task: HandoffTask,
+    routes: tuple[MarkdownRoute, ...],
+    raw: bytes,
+    faults: Sequence[str],
+) -> str | None:
+    try:
+        if routes:
+            own = layout.model_copy(
+                update={
+                    "blocks": tuple(dict.fromkeys(r.block_id for r in routes)),
+                    "routes": routes,
+                    "front": tuple(r for r in layout.front if r.module_id == task.module_id),
+                }
+            )
+            with tempfile.TemporaryDirectory() as temporary:
+                (Path(temporary) / "answer.md").write_bytes(raw)
+                answer = HandoffInput(path="answer.md", sha256=_sha(raw))
+                delivery = DeliveryRequest(
+                    run=task.run, handoffs={task.module_id: answer}, layout=own
+                )
+                markdown_files(delivery, Path(temporary))
+        else:
+            require_issuer(
+                task.run, layout.issuer_aliases, task.module_id, raw.decode("utf-8").splitlines()
+            )
+            literal_module(task.module_id, raw)
+    except ValueError as error:
+        # its table error, listed below: the same text, or with the scan's hint after it
+        listed = any(f in (str(error), str(error) + BLANK_SPLITS) for f in faults)
+        if not listed:
+            return f"The report adapter refused this handoff: {error}"
+    return None
 
 
 def checker(layout: MarkdownLayout) -> Check:
@@ -3377,16 +3470,9 @@ def checker(layout: MarkdownLayout) -> Check:
     from deploy_workflow.owners.cpos_launch_tables import parser_parity_issues
 
     def check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
-        if isinstance(task.instructions, str):
-            task = replace(task, instructions=task.instructions.encode("utf-8"))
         text = raw.decode("utf-8")
-        issues = list(_source_gate_issues(task, text))  # first: a gated draft is rewritten
-        if task.run.as_of.isoformat() not in text:
-            issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
-        issues.extend(_handoff_source_issues(task, text))
-        evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
-        if not any(digest in text for digest in evidence):
-            issues.append("List each issuer source relied on with its exact name and sha256.")
+        issues = _source_issues(task, text)
+        task = _checker_task(task)
         issues += [
             *prose_issues(
                 text,
@@ -3409,32 +3495,9 @@ def checker(layout: MarkdownLayout) -> Check:
             )
         routes = tuple(r for r in layout.routes if r.module_id == task.module_id)
         faults = table_faults(text)  # every malformed table, so one review names them all
-        refused = False
-        try:
-            if routes:
-                own = layout.model_copy(
-                    update={
-                        "blocks": tuple(dict.fromkeys(r.block_id for r in routes)),
-                        "routes": routes,
-                        "front": tuple(r for r in layout.front if r.module_id == task.module_id),
-                    }
-                )
-                with tempfile.TemporaryDirectory() as temporary:
-                    (Path(temporary) / "answer.md").write_bytes(raw)
-                    answer = HandoffInput(path="answer.md", sha256=_sha(raw))
-                    delivery = DeliveryRequest(
-                        run=task.run, handoffs={task.module_id: answer}, layout=own
-                    )
-                    markdown_files(delivery, Path(temporary))
-            else:
-                require_issuer(task.run, layout.issuer_aliases, task.module_id, text.splitlines())
-                literal_module(task.module_id, raw)
-        except ValueError as error:
-            # its table error, listed below: the same text, or with the scan's hint after it
-            listed = any(f in (str(error), str(error) + BLANK_SPLITS) for f in faults)
-            if not listed:
-                refused = True
-                issues.append(f"The report adapter refused this handoff: {error}")
+        refusal = _adapter_issue(layout, task, routes, raw, faults)
+        if refusal:
+            issues.append(refusal)
         issues += [
             *faults,
             *[
@@ -3452,7 +3515,7 @@ def checker(layout: MarkdownLayout) -> Check:
             *_pinned_scenario_issues(task, text),
             *_designation_issues(task, text),
         ]
-        if not (_blocked_at_gate(text) or refused):
+        if not (_blocked_at_gate(text) or refusal):
             issues += parser_parity_issues(text, faults, issues)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
