@@ -25,25 +25,48 @@ from deploy_workflow.iq.notes import _read_snapshot
 from deploy_workflow.research.webfetch import ConnectionTarget
 
 Operation = Literal["catalogue", "call", "reopen"]
-_REQUEST_ID = "offline"
+
+
+def _canonical_json(value: object) -> str:
+    if value is None or type(value) in (bool, str):
+        return json.dumps(value, ensure_ascii=False)
+    if type(value) is int:
+        return str(value)
+    if type(value) is Decimal or type(value) is float:
+        number = value if type(value) is Decimal else Decimal(str(value))
+        if not number.is_finite():
+            raise ValueError("non-finite JSON number")
+        if number.is_zero():
+            return "0"
+        # Keep extreme exponents compact without rounding in the ambient Decimal context.
+        notation = "e" if abs(number.adjusted()) > 1000 else "f"
+        digits, _, exponent = format(number, notation).partition("e")
+        digits = digits.rstrip("0").rstrip(".") if "." in digits else digits
+        return f"{digits}e{exponent}" if exponent else digits
+    if type(value) is list:
+        return "[" + ",".join(_canonical_json(item) for item in value) + "]"
+    if type(value) is dict and all(type(key) is str for key in value):
+        pairs = (f"{_canonical_json(key)}:{_canonical_json(value[key])}" for key in sorted(value))
+        return "{" + ",".join(pairs) + "}"
+    raise TypeError("expected JSON values with string keys")
 
 
 def canonical_schema_sha256(input_schema: object, output_schema: object) -> str:
-    body = mcp_client._canonical({"inputSchema": input_schema, "outputSchema": output_schema})
+    body = _canonical_json({"inputSchema": input_schema, "outputSchema": output_schema})
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
 class ReplayReply:
-    """One scripted POST response and deterministic socket/body wait times."""
+    """A scripted POST with a header wait and one wait per body chunk."""
 
     method: Literal["tools/list", "tools/call"]
     body: bytes
     socket_seconds: float = 0.0
-    body_seconds: float = 0.0
+    body_waits: tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
-        delays = (self.socket_seconds, self.body_seconds)
+        delays = (self.socket_seconds, *self.body_waits)
         if not all(0 <= delay <= mcp_client.TOTAL_TIMEOUT_S * 2 for delay in delays):
             raise ValueError("invalid replay delay")
 
@@ -54,14 +77,14 @@ class _Response:
     def __init__(self, reply: ReplayReply, transport: "ReplayTransport") -> None:
         self._body = BytesIO(reply.body)
         self._transport = transport
-        self._delay = reply.body_seconds
+        self._waits = deque(reply.body_waits)
 
     def read(self, size: int) -> bytes:
-        delay, self._delay = self._delay, 0.0
+        delay = self._waits.popleft() if self._waits else 0.0
         self._transport.seconds += delay
         if delay > mcp_client.SOCKET_TIMEOUT_S:
             raise TimeoutError("replay socket timeout")
-        return self._body.read(size)
+        return self._body.read(min(size, 1) if self._waits else size)
 
     def getheader(self, name: str) -> str | None:
         return "application/json" if name.lower() == "content-type" else None
@@ -81,7 +104,7 @@ class ReplayTransport:
             lambda _host: ["93.184.216.34"],
             self._connect,
             lambda: self.seconds,
-            lambda: _REQUEST_ID,
+            lambda: "offline",
         )
 
 
@@ -132,12 +155,6 @@ class ReadUse:
     retain: bool = False
     export: bool = False
 
-    def rights(self) -> Iterator[str]:
-        if self.retain is not False:
-            yield "retention"
-        if self.export is not False:
-            yield "export"
-
 
 @dataclass(frozen=True)
 class QualifiedRead:
@@ -180,9 +197,8 @@ def _tool_schema(scope: QualificationScope, result: dict[str, object]) -> str:
     if type(annotations) is not dict or annotations.get("readOnlyHint") is not True:
         raise QualificationRefused("tool_unavailable", status=404)
     input_schema, output_schema = tool.get("inputSchema"), tool.get("outputSchema")
-    if type(input_schema) is not dict or (
-        output_schema is not None and type(output_schema) is not dict
-    ):
+    valid_output = output_schema is None or type(output_schema) is dict
+    if type(input_schema) is not dict or not valid_output:
         raise QualificationRefused("bad_reply", status=503)
     return canonical_schema_sha256(input_schema, output_schema)
 
@@ -250,17 +266,15 @@ class OfflineQualification:
             raise QualificationRefused("unavailable", status=404) from error
         except ConnectorError as error:
             raise QualificationRefused("unavailable", status=error.status) from error
-        if (
-            server.label != "public"
-            or not server.host.endswith(".test")
-            or view["sourceClass"] != "external_mcp"
-        ):
+        public_fixture = server.label == "public" and server.host.endswith(".test")
+        if not public_fixture or view["sourceClass"] != "external_mcp":
             raise QualificationRefused("unavailable", status=404)
         self._check_pin(digest)
         rights = ConnectorRights.from_policy(view["rights"])
-        for right in use.rights():
-            if not getattr(rights, right):
-                raise QualificationRefused(f"{right}_not_permitted")
+        if use.retain is not False and not rights.retention:
+            raise QualificationRefused("retention_not_permitted")
+        if use.export is not False and not rights.export:
+            raise QualificationRefused("export_not_permitted")
         return server
 
     def _check_pin(self, digest: str) -> None:
@@ -319,9 +333,8 @@ class OfflineQualification:
             if query.malformed or query.text is None:
                 raise QualificationRefused("bad_request", status=400)
             committed = json.loads(query.text)
-            text = mcp_client.call_tool(
-                server, self._replay._wire(), committed["tool"], committed["arguments"]
-            )
+            tool, args = committed["tool"], committed["arguments"]
+            text = mcp_client.call_tool(server, self._replay._wire(), tool, args)
             values = _public_values(text)
             self._access(now, admin_toggle, use)
             record = QualifiedRead(values, uuid4().hex if use.retain is True else None)
