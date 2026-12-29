@@ -743,6 +743,9 @@ def test_a_pending_fork_is_failed_at_start_up(
             "iq2workbench",
             "iq2stepholds",
             "iq2notes",
+            "publications",
+            "monitoring",
+            "scenarios",
             "recover",
             "fp",
         ]
