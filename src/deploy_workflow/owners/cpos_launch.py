@@ -3326,16 +3326,25 @@ def _source_lines(text: str) -> list[str]:
 
 
 _SOURCE_DIGEST = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+_TABLE_SEP = re.compile(r"^\s*\|?(?:\s*:?-+:?\s*\|)+\s*(?::?-+:?\s*\|?)?\s*$")
+_OWNER_HEADERS = frozenset({"source", "document", "producer", "module", "handoff", "upstream"})
+_NON_OWNER_HEADERS = frozenset({"use", "notes", "note", "date", "document date"})
+
+
+def _is_owner_column(col: int, label: str, digest_col: int) -> bool:
+    if label in _OWNER_HEADERS:
+        return True
+    return col < min(digest_col, 2) and label not in _NON_OWNER_HEADERS
 
 
 def _table_source_fields(cells: list[str], headers: list[str]) -> tuple[str, str]:
     if headers:
+        index = headers.index("sha256")
         owners = [
             cell
-            for label, cell in zip(headers, cells, strict=False)
-            if label in ("source", "document")
+            for col, (label, cell) in enumerate(zip(headers, cells, strict=False))
+            if _is_owner_column(col, label, index)
         ]
-        index = headers.index("sha256")
         return " ".join(owners), cells[index] if index < len(cells) else ""
     # Historical rows put the digest before any use notes.
     for index, cell in enumerate(cells):
@@ -3347,39 +3356,55 @@ def _table_source_fields(cells: list[str], headers: list[str]) -> tuple[str, str
 def _source_fields(lines: list[str]) -> Iterator[tuple[str, str]]:
     headers: list[str] = []
     for line in lines:
+        if _TABLE_SEP.match(line):
+            continue
         if "|" not in line or re.match(r"^\s*(?:[-+*]|\d+[.)])\s", line):
             headers = []
             yield line, line
             continue
         cells = _table_cells(line if line.lstrip().startswith("|") else "|" + line)
         labels = [cell.strip("*_` ").lower() for cell in cells]
-        if "sha256" in labels:
+        if "sha256" in labels and not _SOURCE_DIGEST.search(line):
             headers = labels
             continue
         yield _table_source_fields(cells, headers)
 
 
+def _pinned_pattern(names: Sequence[str]) -> re.Pattern[str] | None:
+    ordered = sorted((name for name in names if name), key=len, reverse=True)
+    if not ordered:
+        return None
+    escaped = "|".join(map(re.escape, ordered))
+    return re.compile(
+        rf"(?<![A-Za-z0-9./-])(?<![A-Za-z0-9]_)(?:{escaped})"
+        rf"(?![A-Za-z0-9/-]|\.(?=[A-Za-z0-9_./-])|_(?=[A-Za-z0-9]))"
+    )
+
+
+def _strip_pinned(text: str, pattern: re.Pattern[str] | None) -> str:
+    return pattern.sub(" ", text) if pattern else text
+
+
 def _ordinal_issues(lines: list[str], sources: Mapping[str, bytes]) -> Iterator[str]:
-    pinned = sorted((name for name in sources if name), key=len, reverse=True)
-    body = "\n".join(lines)
-    if pinned:
-        names = "|".join(map(re.escape, pinned))
-        body = re.sub(
-            rf"(?<![A-Za-z0-9_./-])(?:{names})(?![A-Za-z0-9_/-]|\.(?=[A-Za-z0-9_./-]))", " ", body
-        )
+    body = _strip_pinned("\n".join(lines), _pinned_pattern(list(sources)))
     locators = re.findall(r"\binput-\d+(?:/[^\s|\x60,)]*)?", body)
     for locator in dict.fromkeys(locators):
         yield f"Replace `{locator}` in ## Sources with the module code or exact file name."
 
 
-def _paired_handoff_issues(lines: list[str], required: Mapping[str, str]) -> Iterator[str]:
+def _paired_handoff_issues(
+    lines: list[str], required: Mapping[str, str], sources: Mapping[str, bytes]
+) -> Iterator[str]:
     codes = "|".join(map(re.escape, sorted(required, key=len, reverse=True)))
     producers = re.compile(
-        rf"(?<![A-Za-z0-9-])(?:{codes}|CP-[A-Z0-9]+(?:-[A-Z0-9]+)*)(?![A-Za-z0-9-])"
+        rf"(?<![A-Za-z0-9-])(?<![A-Za-z0-9][._])"
+        rf"(?:{codes}|CP-[A-Z0-9]+(?:-[A-Z0-9]+)*)"
+        rf"(?![A-Za-z0-9-]|[._](?=[A-Za-z0-9]))"
     )
+    pinned = _pinned_pattern(list(sources.keys() - required.keys()))
     matched: set[str] = set()
     for owner, field in _source_fields(lines):
-        producer = producers.search(owner)
+        producer = producers.search(_strip_pinned(owner, pinned))
         if not producer:
             continue
         name = producer.group()
@@ -3407,7 +3432,7 @@ def _handoff_source_issues(task: HandoffTask, text: str) -> Iterator[str]:
     lines = _source_lines(text)
     yield from _ordinal_issues(lines, task.sources)
     if required:
-        yield from _paired_handoff_issues(lines, required)
+        yield from _paired_handoff_issues(lines, required, task.sources)
 
 
 def _checker_task(task: HandoffTask) -> HandoffTask:

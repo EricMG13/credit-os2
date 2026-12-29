@@ -197,3 +197,114 @@ def test_text_instructions_without_dataclass(tmp_path: Path) -> None:
     current.instructions = MARKER
     assert tuple(cpos_launch._handoff_source_issues(current, raw.decode())) == ()
     assert cpos_launch.checker(prepared.layout)(current, raw) == ()
+
+
+CONFLICT = "Correct the conflicting sha256 for CP-2 in ## Sources."
+OTHER_ROWS = f"- CP-1 {ONE}\n- CP-2A {STRESS}"
+FILING = sha256(b"filing").hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("header", "row"),
+    [
+        ("Producer | sha256 | Use\n---|---|---", "CP-2 | {} | compare"),
+        ("| Module | sha256 | Use |\n| --- | --- | --- |", "| CP-2 | {} | compare |"),
+        ("| Handoff | sha256 |\n- | ---", "| CP-2 | {} |"),
+        (
+            "| Module | Document | sha256 | Use |\n| --- | --- | --- | --- |",
+            "| CP-2 | Credit metrics | {} | Based on CP-1 |",
+        ),
+        ("| sha256 | Producer | Use |\n| --- | --- | --- |", "| {} | CP-2 | compare |"),
+        ("Upstream | sha256 | Use\n- | --- | ---", "CP-2 | {} | compare"),
+        ("Code | sha256 | Use\n| :--- | :---: | ---: |", "CP-2 | {} | compare"),
+    ],
+)
+def test_named_upstream_headers_accept_valid_and_catch_conflicts(
+    review: Review, header: str, row: str
+) -> None:
+    assert review(f"{OTHER_ROWS}\n{header}\n{row.format(TWO)}") == ()
+    conflict = row.format(ONE).replace("compare", f"compare {TWO}")
+    assert review(f"{ROWS}\n{header}\n{conflict}") == (CONFLICT,)
+
+
+def test_non_owner_column_before_sha256_cannot_supply_or_mask_producer(review: Review) -> None:
+    separator = "| --- | --- | --- |"
+    missing = f"| Source | Use | sha256 |\n{separator}\n| None | Based on CP-2 | {TWO} |"
+    assert review(f"{OTHER_ROWS}\n{missing}") == (MISSING,)
+    masked = f"| Use | Producer | sha256 |\n{separator}\n| Compare CP-1 | CP-2 | {ONE} |"
+    assert review(f"{ROWS}\n{masked}") == (CONFLICT,)
+
+
+@pytest.mark.parametrize(
+    ("name", "entry"),
+    [
+        (
+            "CP-2.pdf",
+            (
+                "| Source | Document | Document date | sha256 | Use |\n"
+                "| --- | --- | --- | --- | --- |\n"
+                "| CP-2.pdf | Annual report | 2025 | {} | Revenue |"
+            ),
+        ),
+        ("CP-2.pdf", "- CP-2.pdf — {}"),
+        ("CP-2.pdf", "- _CP-2.pdf_ — {}"),
+        ("CP-2_annual.pdf", "| CP-2_annual.pdf | Annual report | 2025 | {} | Revenue |"),
+        ("CP-1A-q3.xlsx", "- CP-1A-q3.xlsx: {}"),
+        (
+            "CP-2 annual report.pdf",
+            "| CP-2 annual report.pdf | Annual report | 2025 | {} | Revenue |",
+        ),
+        ("filings/CP-2", "- filings/CP-2 — {}"),
+        ("filings/CP-2", "| filings/CP-2 | {} |"),
+    ],
+)
+def test_pinned_issuer_filename_does_not_conflict_with_handoff(
+    review: Review, name: str, entry: str
+) -> None:
+    assert review(f"{ROWS}\n\n{entry.format(FILING)}", pinned=(name,)) == ()
+    assert review(f"{OTHER_ROWS}\n{entry.format(TWO)}", pinned=(name,)) == (MISSING,)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "- CP-2. {}",
+        "- `CP-2` {}",
+        "- CP-2: {}",
+        "- _CP-2_ {}",
+        "- **CP-2** {}",
+        "- (CP-2) {}",
+        "Producer | sha256 | Use\n---|---|---\nCP-2. | {} | note",
+    ],
+)
+def test_producer_punctuation_still_matches_when_similar_filename_is_pinned(
+    review: Review, entry: str
+) -> None:
+    assert review(f"{OTHER_ROWS}\n{entry.format(TWO)}", pinned=("CP-2.pdf",)) == ()
+    assert review(f"{ROWS}\n{entry.format(ONE)}", pinned=("CP-2.pdf",)) == (CONFLICT,)
+
+
+@pytest.mark.parametrize("name", ["CP-2.pdf.old", "CP-2.md", "CP-2_suffix", "file.CP-2"])
+def test_unpinned_filename_cannot_supply_producer(review: Review, name: str) -> None:
+    assert review(f"{OTHER_ROWS}\n- {name} {TWO}") == (MISSING,)
+
+
+def test_required_code_takes_priority_over_identical_pin(review: Review) -> None:
+    assert review(ROWS, pinned=("CP-2",)) == ()
+
+
+@pytest.mark.parametrize("label", ["sha256", "`sha256`"])
+def test_data_row_with_sha256_cell_is_not_treated_as_header(review: Review, label: str) -> None:
+    assert review(f"{OTHER_ROWS}\n| CP-2 | {label} | {TWO} |") == ()
+    assert review(f"{ROWS}\n| CP-2 | {label} | {ONE} |") == (CONFLICT,)
+    table = (
+        "| Producer | Label | sha256 | Use |\n"
+        "| --- | --- | --- | --- |\n"
+        f"| CP-2 | {label} | {ONE} | note |\n"
+        f"| CP-1 | digest | {ONE} | note |"
+    )
+    assert review(f"- CP-2 {TWO}\n- CP-2A {STRESS}\n{table}") == (CONFLICT,)
+
+
+def test_horizontal_rule_resets_table_headers(review: Review) -> None:
+    assert review(f"{OTHER_ROWS}\nsha256 | Producer\n---\n| CP-2 | {TWO} |") == ()
