@@ -241,17 +241,18 @@ def test_restore_rejects_missing_revision_with_roster_history(
         ("desk_roster", (_DESK, _RECIPIENT, "active", 5, _OWNER, _BEFORE)),
         ("desk_roster_audit", (None, _DESK, _RECIPIENT, "add", 5, "Member", _OWNER, _BEFORE)),
         ("app_shares", (*_SHARE[:5], 5, *_SHARE[6:])),
+        ("app_desk_defaults", _DEFAULT),
     ):
         if evidence in ("all", table):
             _insert(db, table, row)
-    _insert(db, "app_desk_defaults", _DEFAULT)
     db.execute("UPDATE schema_meta SET value = '5' WHERE key = 'desk_roster_rev'")
     db.execute("DELETE FROM schema_meta WHERE key = 'desk_roster_rev'")
-    before = _grants(db)
+    audit = "SELECT * FROM desk_roster_audit"
+    before = (_grants(db), db.execute(audit).fetchall())
     changes = db.total_changes
     with pytest.raises(StoreError, match=r"^Invalid desk roster revision\.$"):
         _reconcile_app_state(db, _AUTHORITY, same_generation=False)
-    assert _grants(db) == before
+    assert (_grants(db), db.execute(audit).fetchall()) == before
     assert db.total_changes == changes
 
 
