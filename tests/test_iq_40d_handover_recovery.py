@@ -717,6 +717,71 @@ def test_interrupted_receipt_projects_carried_events(handover, monkeypatch, vari
     assert wave.rows(_REVIEWS) == [final.get(variant, latest), latest]
 
 
+def _window_a_reviews(handover: _Handover, tip: int, operation: str) -> dict[str, Any]:
+    wave, evidence, root, note, _, _, events = handover
+    sql = """SELECT n.status, p.status FROM research_notes n
+             JOIN pub_operations p ON p.note_id=n.idea_id WHERE n.idea_id=?"""
+    assert wave.rows(sql, note) == [("superseded", operation)]
+    assert wave.rows(_REVIEWS) == [("open", tip, 2)] * 2
+    history = "SELECT event_id, note_id FROM review_event_history ORDER BY event_id, id"
+    assert wave.rows(history) == [(event, n) for event in sorted(events) for n in (root, tip)]
+    with _stores(wave) as stores:
+        assert not notes.has_publication_receipt(stores[1], note)
+        overlay = service.project_lineage_chronology(*stores, root)
+        ctx = _queue_context(stores, wave, evidence)
+        viewer = queue.Viewer(wave.owner.id, False)
+        reviews = queue.list_note_reviews(ctx, tip, viewer, projected_overlay=overlay)
+        active = queue.list_review_queue(ctx, viewer, projected_overlay=overlay)
+    assert reviews["openCount"] == active["openCount"] == active["total"] == 2
+    items = reviews["openItems"]
+    assert sorted(item["eventId"] for item in items) == sorted(events)
+    assert all(item["currentNoteId"] == tip for item in items)
+    assert active["items"] == items
+    # The stacked routes PR mounts the HTTP endpoints over these same projections.
+    if hasattr(routes_notes, "_MONITOR_PATH"):
+        assert _get(wave, f"/notes/{tip}/reviews", status=200) == reviews
+        assert _get(wave, "/review-queue", status=200) == active
+    return reviews
+
+
+def _check_window_a_backfill(wave: Wave, folder: Path, root: int, tip: int) -> None:
+    with _host(wave) as host:
+        receipts = host.execute("SELECT note_id, published_at FROM note_publications").fetchall()
+    folder.mkdir(mode=0o700)
+    _v2_host(folder / host_private.HOST_PRIVATE_FILE, receipts)
+    with (
+        closing(host_private.open_host_private(folder)) as legacy,
+        install.connect(wave.accounts / FILE) as iq,
+        write_transaction(iq),
+        write_transaction(legacy),
+    ):
+        assert service.repair_withdrawal_order(iq, legacy, root, check_only=True)
+        assert service.repair_withdrawal_order(iq, legacy, root)
+        orders = legacy.execute(_ORDER, (root,)).fetchall()
+        assert [(n, kind) for _, n, kind, _ in orders] == [(root, "receipt"), (tip, "receipt")]
+
+
+def test_window_a_supersession_carries_reviews_before_replay(
+    handover: _Handover, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    wave, _, root, note, path, request, _ = handover
+    _interrupt_edition(wave, monkeypatch, path, request, before=True)
+    third, successor = _create(wave, issuer_id="acme", supersedes_id=note)
+    tip = wave.post(third + "/publish", successor)["id"]
+    before = _window_a_reviews(handover, tip, "committed_iq")
+    _check_window_a_backfill(wave, tmp_path / "legacy", root, tip)
+    with _stores(wave) as (iq, host):
+        sync = service.reconcile_lineage_chronology
+        ctx = jobs.MonitoringContext(iq, host, wave.root, wave.deps.clock, sync)
+        assert jobs.run_signal_spread_scan(ctx) == 0
+        # A skipped lineage also yields zero inserts when rescanning the same stories.
+        with write_transaction(iq):
+            windows = jobs._windows(ctx, ctx.now())["acme"]
+            assert [window[:3] for window in windows] == [(root, root, tip), (root, tip, tip)]
+    assert wave.post(path + "/publish", request, status=409) == {"error": "revision_conflict"}
+    assert _window_a_reviews(handover, tip, "delivery_withheld") == before
+
+
 @pytest.mark.parametrize("variant", ["current", "prior", "withheld"])
 def test_withdrawal_handover(handover, monkeypatch, variant):
     wave, _, root, note, path, request, _ = handover
