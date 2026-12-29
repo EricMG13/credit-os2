@@ -2100,19 +2100,20 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 1,192,809; distressed_restructuring 1,229,964.
 # 2026-12-15 (QA root cause S6b, #662 on #661 and #676), measured on this merge: credit_snapshot
 # 1,707,073; covenant_refinancing 1,194,519; distressed_restructuring 1,231,674; Lite 741,171.
+# 2026-12-29, Slice 3: CP-5 adds 548 characters, including when selected in Custom.
 INSTRUCTION_BUDGET = {
     "credit_screening": 370_911,
-    "deep_credit_assessment": 1_903_059,
+    "deep_credit_assessment": 1_903_607,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
-    "custom": 1_903_059,
+    "custom": 1_903_607,
     "lite_credit_assessment": 741_171,
-    "credit_snapshot": 1_707_073,
-    "covenant_refinancing": 1_194_519,
-    "distressed_restructuring": 1_231_674,
-    "earnings_update": 702_358,
-    "portfolio_decision": 985_923,
-    "relative_value": 1_132_887,
+    "credit_snapshot": 1_707_621,
+    "covenant_refinancing": 1_195_067,
+    "distressed_restructuring": 1_232_222,
+    "earnings_update": 702_906,
+    "portfolio_decision": 986_471,
+    "relative_value": 1_133_435,
     "short_snapshot": 171_849,
 }
 

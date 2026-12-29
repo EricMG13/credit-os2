@@ -1,12 +1,13 @@
 """Offline CP-5 transport and handoff checks against the selected method."""
 
+import inspect
 from datetime import date
 
 import pytest
-from test_cpos_launch import _without_placeholders, answer, good_task
+from test_cpos_launch import _without_placeholders, answer, context_file, good_task
 
 from deploy_vii.contracts import Run
-from deploy_workflow.owners import cpos_launch
+from deploy_workflow.owners import cpos_launch, cpos_launch_prompts
 from deploy_workflow.owners.cpos import _checked_handoff
 
 OVERRIDE = "this overrides the method's `qa_status`, confidence score and band fields, its "
@@ -28,7 +29,9 @@ COLUMNS = (
         ("Air Canada", "air-canada", "deep_credit_assessment"),
     ],
 )
-def test_cp5_distinguishes_upstream_status_from_its_own_verdict(issuer, issuer_id, pathway):
+def test_cp5_distinguishes_upstream_status_from_its_own_verdict(
+    tmp_path, issuer, issuer_id, pathway
+):
     run = Run(
         issuer_name=issuer,
         issuer_id=issuer_id,
@@ -37,25 +40,44 @@ def test_cp5_distinguishes_upstream_status_from_its_own_verdict(issuer, issuer_i
         case_kind="public",
         pathway=pathway,
     )
+    context = cpos_launch.load_context(context_file(tmp_path, pathway).read_bytes())
+    assert cpos_launch.TRANSPORT_RULES is cpos_launch_prompts.TRANSPORT_RULES
     for module in ("CP-5", "CP-2"):
-        text = cpos_launch._instructions(run, module, ()).decode()
+        text = cpos_launch._instructions(run, module, (), context=context).decode()
         header, method = text.split(cpos_launch.METHOD_MARK, 1)
-        assert cpos_launch.TRANSPORT_RULES + cpos_launch.ROUTING_RULES in header
         assert OVERRIDE in header
         assert "Audit Summary score" in header
         if module == "CP-2":
+            assert cpos_launch.TRANSPORT_RULES + cpos_launch.ROUTING_RULES in header
             assert "T5.1" not in header
             assert "a QA status: " + OVERRIDE in header
             continue
+        assert cpos_launch.transport_rules("CP-5") + cpos_launch.ROUTING_RULES in header
         assert "T5.1" in method and "QA Status" in method
         assert "a QA status:" not in header
         assert "a QA status as your own front-matter self-verdict (`qa_status:`)" in header
-        assert "T5.1 and its QA Status column remain required for upstream handoffs" in header
-        assert "For missing upstream data justify `Not supplied: <reason>`" in header
+        assert "it supplies before passing it on, and pins each by its sha256" in header
+        assert "by the rules in the method block, and do not block for it" in header
+        assert "anywhere in the handoff" in header
         assert "Omitting the register or any required column is rejected" in header
+        assert (
+            OVERRIDE + "Audit Summary score and its helper-script steps, so leave those fields "
+            "and steps out. "
+            "This front-matter self-verdict prohibition applies only to CP-5's own front-matter "
+            "self-verdict (`qa_status:`, confidence score, confidence band, Audit Summary score) "
+            "and does not omit or override the CP-5 method's required T5.1 register or "
+            "its required "
+            "QA Status column. When upstream data is unavailable, the T5.1 register takes a "
+            "justified "
+            "`Not supplied: <reason>` entry; omitting T5.1 or "
+            "any required T5.1 column remains rejected."
+        ) in header
 
-    with pytest.raises(ValueError, match="CP-4 requires the run context"):
-        cpos_launch._instructions(run, "CP-4", ())
+
+def test_source_gate_requires_keyword_only_context():
+    parameter = inspect.signature(cpos_launch._instructions).parameters["context"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is inspect.Parameter.empty
 
 
 def _register(status, omitted=None):
