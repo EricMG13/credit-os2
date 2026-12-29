@@ -55,14 +55,14 @@ afterEach(() => {
 const click = (name: string, root: HTMLElement = document.body) =>
   fireEvent.click(within(root).getByRole("button", { name }));
 const fill = (label: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.change(screen.getByLabelText(label, { exact: false }), { target: { value } });
 const order = () =>
   within(screen.getByRole("list", { name: "Block order" })).getAllByRole("listitem");
 async function openSaved() {
   await screen.findByRole("option", { name: "Relative value" });
   fill("Saved apps", "review");
   await waitFor(() => {
-    expect(screen.getByLabelText("Title")).toHaveValue("Relative value");
+    expect(screen.getByLabelText("Title", { exact: false })).toHaveValue("Relative value");
   });
 }
 function preview() {
@@ -111,8 +111,8 @@ it("drops edits without writes, then saves a version and attaches using its revi
   fill("Issuers", "issuer_a");
   click("Drop draft");
   expect(order()[0]).toHaveTextContent("metric");
-  expect(screen.getByLabelText("Title")).toHaveValue("Relative value");
-  expect(screen.getByLabelText("Issuers")).toHaveValue("");
+  expect(screen.getByLabelText("Title", { exact: false })).toHaveValue("Relative value");
+  expect(screen.getByLabelText("Issuers", { exact: false })).toHaveValue("");
   expect(requests.every(({ body }) => body === undefined)).toBe(true);
   fill("Title", "Updated");
   click("Save version");

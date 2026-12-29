@@ -65,6 +65,7 @@ function Composer() {
 
   const base = saved?.definition ?? DRAFT;
   const id = saved?.appId;
+  const saveLabel = saved ? "Save version" : "Save as app";
   const fields = catalogue.value.capabilities.flatMap((source) =>
     source.fields.map((field) => ({ source, field })),
   );
@@ -146,7 +147,7 @@ function Composer() {
     clear();
   }
 
-  const run = (task: "preview" | "save" | "attach") => () => {
+  const run = (task: Task) => {
     if (busy || !form.current) return;
     const data = new FormData(form.current);
     const read = (name: string, trim = true) => {
@@ -246,22 +247,27 @@ function Composer() {
             />
             Simulate restricted viewer
           </label>
-          {action("Run preview", run("preview"), !blocks.length)}
+          <TaskAction task="preview" label="Run preview" run={run} disabled={!blocks.length} />
         </div>
         {preview && <SourcePreview result={preview} />}
         <div className="flex flex-wrap items-end gap-2">
-          {action(saved ? "Save version" : "Save as app", run("save"), !blocks.length)}
+          <TaskAction task="save" label={saveLabel} run={run} disabled={!blocks.length} />
           {action("Drop draft", () => {
             reset(saved);
           })}
           <Input className="max-w-48" label="Screen ID" name="screenId" />
-          {action("Attach to screen", run("attach"), !saved)}
+          <TaskAction task="attach" label="Attach to screen" run={run} disabled={!saved} />
         </div>
         {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
       </fieldset>
     </form>
   );
 }
+
+type Task = "preview" | "save" | "attach";
+type TaskActionProps = { task: Task; run: (task: Task) => void; label: string; disabled: boolean };
+const TaskAction = ({ task, run, label, disabled }: TaskActionProps) =>
+  action(label, run.bind(null, task), disabled);
 
 function action(label: string, onPress: () => void, disabled = false) {
   return (
