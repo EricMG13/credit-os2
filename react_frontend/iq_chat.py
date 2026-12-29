@@ -31,6 +31,7 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
     chat,
+    connector_observations,
     event_serializer,
     file_classifier,
     files,
@@ -53,6 +54,7 @@ from deploy_workflow.iq import (
 )
 from deploy_workflow.iq.chat import Session, Waiters
 from deploy_workflow.iq.chat_store import ChatStore
+from deploy_workflow.iq.connectors import ConnectorRights
 from deploy_workflow.iq.runner import Runner
 from deploy_workflow.iq.runtime import (
     Runtime,
@@ -80,6 +82,8 @@ from deploy_workflow.storage_core.external_authority import (
     issuer_grant_key,
     read_authority,
 )
+from deploy_workflow.storage_core.host_private import open_host_private
+from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.publications import ResearchNoteDto
 
 from . import admission, auth_gate, iq, iq_selections, iq_tools, iq_topics, market, sources
@@ -285,6 +289,9 @@ CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "library_unavailable": (409, "The library cannot be read right now."),
         "iq_unavailable": (409, iq._MESSAGES["iq_unavailable"]),
         "will_not_fit": (413, "This chat is too long for its model. Continue in a new chat."),
+        "retention_not_permitted": (422, "This source cannot be retained."),
+        "model_processing_not_permitted": (422, "This source cannot be sent to a model."),
+        "export_not_permitted": (422, "This source cannot be exported."),
     }
 )
 
@@ -346,6 +353,54 @@ def _now() -> datetime:
 def _error(code: str) -> http_base.Reply:
     entry = CODES.get(code) or _EXTRA_CODES[code]
     return http_base.Reply(entry[0], {"error": code, "message": entry[1]})
+
+
+def _connector_rights(
+    db: sqlite3.Connection, deps: Deps, target: str | int, actor: int
+) -> ConnectorRights:
+    if deps.host_private_dir is None:
+        return ConnectorRights(display=True, retention=True, model_processing=True, export=True)
+    try:
+        with closing(
+            open_host_private(
+                deps.host_private_dir, shared_root=deps.tools.layout.root, read_only=True
+            )
+        ) as host:
+            now = deps.clock()
+            authority = partial(
+                read_authority, clock=lambda: now, outside=iq_tools.authority_outside(deps.tools)
+            )
+            if isinstance(target, int):
+                return connector_observations.evaluate_note_connector_rights(
+                    host, target, actor_id=actor, authority=authority, now=now
+                )
+            return connector_observations.evaluate_session_connector_rights(
+                db, host, target, actor_id=actor, authority=authority, now=now
+            )
+    except (OSError, StoreError, sqlite3.Error) as error:
+        _LOG.warning("IQ connector rights unavailable (%s).", type(error).__name__)
+        return ConnectorRights()
+
+
+def _require_connector_access(
+    db: sqlite3.Connection,
+    deps: Deps,
+    target: str | int,
+    actor: int,
+    use: Literal["read", "write", "model_processing", "export"] = "read",
+) -> None:
+    rights = _connector_rights(db, deps, target, actor)
+    if not rights.display or (use in ("read", "export") and not rights.retention):
+        raise _error("not_found")
+    if not rights.retention:
+        raise _error("retention_not_permitted")
+    if use in ("model_processing", "export") and not getattr(rights, use):
+        raise _error(f"{use}_not_permitted")
+
+
+def _connector_visible(db: sqlite3.Connection, deps: Deps, sid: str, actor: int) -> bool:
+    rights = _connector_rights(db, deps, sid, actor)
+    return rights.display and rights.retention
 
 
 def is_chat_path(path: str) -> bool:
@@ -699,6 +754,8 @@ def _post_sessions(deps: Deps, account: Account, raw: bytes | None) -> http_base
         model = budget[1] if budget is not None else holds.DEFAULT_MODEL
         base = deps.runner.base_bytes
         note = _owned_note(db, idea_id, account.id) if idea_id is not None else None
+        if note is not None:
+            _require_connector_access(db, deps, note.idea_id, account.id, "write")
         label = note.mnpi_label if note is not None else "public"
         created = chat.new_session(db, account.id, model, context_bytes=base, label=label, now=now)
         payload: dict[str, object] = {"id": created.id, "label": created.label, "rev": created.rev}
@@ -734,7 +791,8 @@ def _get_sessions(deps: Deps, account: Account) -> http_base.Reply:
         items = [
             _session_list_item(db, row, entitled, admitted)
             for row in rows
-            if not has_forks or forks.is_offered(db, row["id"])
+            if (not has_forks or forks.is_offered(db, row["id"]))
+            and _connector_visible(db, deps, row["id"], account.id)
         ]
     return http_base.Reply(200, {"sessions": items})
 
@@ -788,6 +846,7 @@ def _session_list_item(
 def _get_session(deps: Deps, account: Account, session_id: str) -> http_base.Reply:
     now = deps.clock()
     with deps.store.read() as db:
+        _require_connector_access(db, deps, session_id, account.id)
         found = _access(db, account, session_id, "read")
         payload = _session_reply(db, found, deps, now)
     return http_base.Reply(200, payload)
@@ -798,6 +857,7 @@ def _patch_session(
 ) -> http_base.Reply:
     with deps.store.write() as db:
         found = _access(db, account, session_id, "write")
+        _require_connector_access(db, deps, found.id, account.id, "write")
         if not workbench_schema.has_workbench_tables(db):
             raise _error("iq_unavailable")
         body = _parse_strict_json(raw, frozenset({"title"}))
@@ -814,12 +874,14 @@ def _post_session_read(
     deps: Deps, account: Account, session_id: str, raw: bytes | None
 ) -> http_base.Reply:
     with deps.store.read() as db:
+        _require_connector_access(db, deps, session_id, account.id)
         _access(db, account, session_id, "admin_read")
     reason = iq._text(_parse_json_object(raw).get("reason"), 500)
     if reason is None:
         raise _error("reason_required")
     now = deps.clock()
     with deps.store.write() as db:
+        _require_connector_access(db, deps, session_id, account.id)
         found = _access(db, account, session_id, "admin_read")
         chat.log_admin_read(db, account.id, found.id, reason, now=now)
         payload = _session_reply(db, found, deps, now, reader=account.id)
@@ -1155,6 +1217,7 @@ def _conflict_reply(
     db: sqlite3.Connection, deps: Deps, account: Account, session_id: str, now: datetime
 ) -> http_base.Reply:
     current = _access(db, account, session_id, "write")
+    _require_connector_access(db, deps, current.id, account.id)
     cur = _session_reply(db, current, deps, now)
     msg = CODES["revision_conflict"][1]
     return http_base.Reply(409, {"error": "revision_conflict", "message": msg, "current": cur})
@@ -1178,7 +1241,11 @@ def _send_fingerprint(body: _MessageBody) -> str:
     return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _send_replay(db: sqlite3.Connection, sid: str, body: _MessageBody) -> http_base.Reply | None:
+def _send_replay(
+    db: sqlite3.Connection, deps: Deps, found: Session, body: _MessageBody
+) -> http_base.Reply | None:
+    sid = found.id
+    _require_connector_access(db, deps, sid, found.owner_id, "model_processing")
     if body.operation_id is None:
         return None
     row = db.execute(
@@ -1226,7 +1293,7 @@ def _reserve_message(
 ) -> tuple[http_base.Reply, int | None]:
     with deps.runner.locks.hold(session_id), deps.store.write() as db:
         found = _access(db, account, session_id, "write")
-        if replay := _send_replay(db, session_id, body):
+        if replay := _send_replay(db, deps, found, body):
             raise replay
         try:
             _check_message(db, found, body.rev)
@@ -1539,6 +1606,7 @@ def _send_in_tx(
     send_args: tuple[str, tuple[chat.Pin, ...], bool, int | None, tuple[str, ...]],
     body: _MessageBody,
 ) -> Sent | Refused:
+    _require_connector_access(db, deps, found.id, found.owner_id, "model_processing")
     if deps.luna_only:
         holds.require_admitted_model(found.model)
     else:
@@ -1759,7 +1827,7 @@ def _preflight_message(
     body, private_pick, web = pre
     with deps.store.read() as db:
         found = _access(db, account, session_id, "write")
-        if replay := _send_replay(db, session_id, body):
+        if replay := _send_replay(db, deps, found, body):
             raise replay
         try:
             _check_message(db, found, body.rev)
@@ -1807,7 +1875,7 @@ def _post_session_messages(
     with deps.store.read() as db:
         found = _access(db, account, session_id, "write")
         body = _parse_message_body(raw)
-        if replay := _send_replay(db, session_id, body):
+        if replay := _send_replay(db, deps, found, body):
             return replay
         web = _web_status(deps) if body.web_enabled else None
         if body.cos_enabled and body.topic_ids:
@@ -1850,6 +1918,7 @@ def _parse_query_int(params: dict[str, list[str]], key: str, ceiling: int) -> in
 def _read_events(deps: Deps, account: Account, session_id: str, after: int) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
+        _require_connector_access(db, deps, session_id, account.id)
         entitled = _result_entitlements(db, deps, account.id, session_id=session_id)
         admitted = _result_admission(db, deps, session_id)
         view = event_serializer.session_entitlement_view(
@@ -1938,6 +2007,7 @@ def _get_tool_events(
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
+        _require_connector_access(db, deps, session_id, account.id)
         view = event_serializer.session_entitlement_view(
             db,
             session_id,
@@ -2091,11 +2161,33 @@ def _preflight_attach(db: sqlite3.Connection, found: Session, meta: _FileMeta) -
         raise _error("label_would_rise")
 
 
+def _attach_with_connector_check(
+    deps: Deps, account: Account, sid: str, meta: _FileMeta, data: bytes
+) -> files.StoredFile:
+    mark = files._check_mark(meta.mark)
+    files._check_types(meta.rev, meta.replaces, meta.accept_private)
+    files._check_input(sid, meta.name, data)
+    digest = sha256(data).hexdigest()
+    request = files._Request(
+        meta.rev, (meta.name, digest, len(data), mark, meta.replaces), meta.accept_private
+    )
+    scan = file_classifier.classify_bytes(meta.name, data)
+    with deps.store.write() as db:
+        _access(db, account, sid, "write")
+        _require_connector_access(db, deps, sid, account.id, "write")
+        files._check_session_request(db, sid, request)
+        files._store_bytes(deps.store, deps.files, sid, data, digest)
+        files._require_stored(deps.files, sid, digest)
+        return files._record(db, sid, request, deps.clock(), scan)
+
+
 def _attach_file(
     deps: Deps, account: Account, session_id: str, meta: _FileMeta, data: bytes
 ) -> files.StoredFile:
     now = deps.clock()
     try:
+        if deps.host_private_dir is not None:
+            return _attach_with_connector_check(deps, account, session_id, meta, data)
         return files.attach(
             deps.store,
             deps.files,
@@ -2128,12 +2220,14 @@ def _post_session_files(
 ) -> http_base.Reply:
     with deps.store.read() as db:
         _access(db, account, session_id, "write")
+        _require_connector_access(db, deps, session_id, account.id, "write")
     length = _file_content_length(handler)
     meta = _parse_file_headers(handler)
     data = _read_file_body(handler, length)
     fresh = _live_account(handler, deps, account)
     with deps.store.read() as db:
         found = _access(db, fresh, session_id, "write")
+        _require_connector_access(db, deps, session_id, fresh.id, "write")
         if found.rev != meta.rev:
             raise _conflict_reply(db, deps, fresh, session_id, deps.clock())
         _preflight_attach(db, found, meta)
@@ -2230,6 +2324,7 @@ def _reserve_continue(
     now = deps.clock()
     with deps.store.write() as db:
         found = _access(db, account, session_id, "write")
+        _require_connector_access(db, deps, found.id, account.id, "model_processing")
         _require_model(deps, found.model)
         isolated = deps.runner.unproven_history(db, found)
         if isolated:
@@ -2304,6 +2399,7 @@ def _post_session_continue(
     now = deps.clock()
     with deps.store.read() as db:
         found = _access(db, account, session_id, "write")
+        _require_connector_access(db, deps, found.id, account.id, "model_processing")
         if found.rev != rev:
             raise _conflict_reply(db, deps, account, found.id, now)
     live, seat_tokens, seat_checked = account, None, False

@@ -881,6 +881,9 @@ class Runner:
             if advanced is not None:
                 return
         if self.on_complete is not None:
+            with self.store.read() as db:
+                if self._valid_turn(db, live.message_id) is not True:
+                    return
             await self.on_complete(live.session_id)
 
     @staticmethod
@@ -1776,7 +1779,7 @@ class Runner:
     def _begin(self, live: _Live) -> bool:
         # Take intake after SQLite's write lock and release it after transaction exit.
         with ExitStack() as intake, self.store.write() as db:
-            if live.protected and (failure := _invalid_basis(self._live_basis(db, live))):
+            if failure := _invalid_basis(self._live_basis(db, live)):
                 live.latch(failure)
                 return False
             intake.enter_context(live.intake_lock)
@@ -1944,6 +1947,8 @@ class Runner:
     def _finish_summary(
         self, db: sqlite3.Connection, message_id: int, state: str, *, now: datetime
     ) -> str | None:
+        if state == "refused":
+            return None
         row = db.execute(
             "SELECT m.kind, m.state, m.body, s.id AS session_id, s.owner_id, s.model "
             "FROM messages AS m JOIN sessions AS s ON s.id = m.session_id WHERE m.id = ?",
