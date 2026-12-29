@@ -13,6 +13,7 @@ from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
 from deploy_workflow.storage_core import _open_sqlite
 from deploy_workflow.storage_core import host_private as host
 from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
     AuthorityUnavailableError,
     read_authority,
 )
@@ -146,6 +147,8 @@ def test_v4_schema_rejects_invalid_values_and_preserves_exact_pins(tmp_path: Pat
         _assert_append_only(db)
         for version, source_class, digest in (
             (0, "macro", "a" * 64),
+            (1.5, "macro", "a" * 64),
+            ("unknown", "macro", "a" * 64),
             (2, "invalid", "a" * 64),
             (2, "macro", "A" * 64),
             (2, "macro", "a" * 64 + "\0"),
@@ -189,6 +192,24 @@ def test_v4_schema_rejects_invalid_values_and_preserves_exact_pins(tmp_path: Pat
                 db.execute(sql)
 
 
+@pytest.mark.parametrize("value", [1.5, "unknown"])
+@pytest.mark.parametrize(
+    ("sql", "column"),
+    [
+        ("UPDATE connector_state SET rev = ?", "rev"),
+        ("UPDATE connector_state SET observed_latency_ms = ?", "observed_latency_ms"),
+        ("UPDATE note_connector_pins SET note_id = ?", "note_id"),
+    ],
+)
+def test_v4_rejects_noninteger_storage(
+    tmp_path: Path, sql: str, column: str, value: float | str
+) -> None:
+    with closing(host.open_host_private(tmp_path / "host")) as db, db:
+        _seed(db)
+        with pytest.raises(sqlite3.IntegrityError, match=rf"CHECK constraint failed:.*{column}"):
+            db.execute(sql, (value,))
+
+
 def _write_authority(path: Path, **fields: object) -> None:
     record = {
         "authority_revision": "original",
@@ -216,6 +237,28 @@ def test_authority_keeps_legacy_behavior_and_refuses_invalid_connector_ids(
     _write_authority(path, suspended_connectors=invalid)
     with pytest.raises(AuthorityUnavailableError):
         read_authority(authority_path=path, clock=lambda: _NOW)
+
+
+@pytest.mark.parametrize("with_state", [False, True], ids=["version-only", "with-state"])
+def test_ae8_refuses_connector_only_restore_without_authority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_state: bool
+) -> None:
+    monkeypatch.delenv(AUTHORITY_ENV, raising=False)
+    live = _make_nine(tmp_path / "live")
+    targets = _zones(tmp_path / "drill").files()
+    destination = tmp_path / "backup"
+    with closing(host.open_host_private(live.private_dir)) as db, db:
+        db.execute(_INSERT_VERSION, ("active", 1, "macro", "a" * 64, _BEFORE))
+        if with_state:
+            db.execute(
+                "INSERT INTO connector_state (connector_id, active_version, status, updated_at)"
+                " VALUES ('active', 1, 'approved', ?)",
+                (_BEFORE,),
+            )
+    backup(live.files(), destination)
+    with pytest.raises(AuthorityUnavailableError):
+        restore(destination, targets)
+    assert not any(path.exists() for path in targets.values())
 
 
 def test_ae8_restores_v4_and_reconciles_external_connector_suspensions(tmp_path: Path) -> None:

@@ -234,7 +234,7 @@ _V3 = (
 _V4 = (
     """CREATE TABLE connector_versions (
         connector_id TEXT NOT NULL,
-        version INTEGER NOT NULL CHECK (version >= 1),
+        version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
         display_name TEXT NOT NULL,
         operator_name TEXT NOT NULL,
         operator_contact TEXT NOT NULL,
@@ -250,34 +250,45 @@ _V4 = (
         ),
         audience_json TEXT NOT NULL CHECK (json_valid(audience_json)),
         supported_dimensions_json TEXT NOT NULL CHECK (json_valid(supported_dimensions_json)),
-        max_age_seconds INTEGER NOT NULL CHECK (max_age_seconds >= 0),
+        max_age_seconds INTEGER NOT NULL CHECK (
+            typeof(max_age_seconds) = 'integer' AND max_age_seconds >= 0
+        ),
         cutoff_policy TEXT NOT NULL CHECK (cutoff_policy IN (
             'as_of_date', 'accepted_utc_inclusive', 'release_vintage_inclusive'
         )),
         rights_json TEXT NOT NULL CHECK (json_valid(rights_json)),
-        created_by INTEGER NOT NULL,
+        created_by INTEGER NOT NULL CHECK (typeof(created_by) = 'integer'),
         created_at TEXT NOT NULL,
         PRIMARY KEY (connector_id, version)
     ) WITHOUT ROWID""",
     """CREATE TABLE connector_state (
         connector_id TEXT PRIMARY KEY NOT NULL,
-        active_version INTEGER NOT NULL CHECK (active_version >= 1),
+        active_version INTEGER NOT NULL CHECK (
+            typeof(active_version) = 'integer' AND active_version >= 1
+        ),
         status TEXT NOT NULL
             CHECK (status IN ('registered', 'validated', 'approved', 'suspended', 'retired')),
-        rev INTEGER NOT NULL DEFAULT 1 CHECK (rev >= 1),
-        policy_epoch INTEGER NOT NULL DEFAULT 1 CHECK (policy_epoch >= 1),
-        invalidation_seq INTEGER NOT NULL DEFAULT 0 CHECK (invalidation_seq >= 0),
+        rev INTEGER NOT NULL DEFAULT 1 CHECK (typeof(rev) = 'integer' AND rev >= 1),
+        policy_epoch INTEGER NOT NULL DEFAULT 1 CHECK (
+            typeof(policy_epoch) = 'integer' AND policy_epoch >= 1
+        ),
+        invalidation_seq INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(invalidation_seq) = 'integer' AND invalidation_seq >= 0
+        ),
         last_success_at TEXT,
         next_check_at TEXT,
         last_error_code TEXT,
-        observed_latency_ms INTEGER CHECK (observed_latency_ms IS NULL OR observed_latency_ms >= 0),
+        observed_latency_ms INTEGER CHECK (
+            observed_latency_ms IS NULL
+            OR (typeof(observed_latency_ms) = 'integer' AND observed_latency_ms >= 0)
+        ),
         updated_at TEXT NOT NULL,
         FOREIGN KEY (connector_id, active_version)
             REFERENCES connector_versions(connector_id, version)
     ) WITHOUT ROWID""",
     """CREATE TABLE field_descriptors (
         connector_id TEXT NOT NULL,
-        descriptor_version INTEGER NOT NULL,
+        descriptor_version INTEGER NOT NULL CHECK (typeof(descriptor_version) = 'integer'),
         field_id TEXT NOT NULL,
         label TEXT NOT NULL,
         unit TEXT NOT NULL,
@@ -297,7 +308,7 @@ _V4 = (
     ) WITHOUT ROWID""",
     """CREATE TABLE connector_observations (
         connector_id TEXT NOT NULL,
-        descriptor_version INTEGER NOT NULL,
+        descriptor_version INTEGER NOT NULL CHECK (typeof(descriptor_version) = 'integer'),
         observation_id TEXT NOT NULL,
         observation_version TEXT NOT NULL,
         field_id TEXT NOT NULL,
@@ -330,27 +341,27 @@ _V4 = (
     ) WITHOUT ROWID""",
     """CREATE TABLE connector_audit_ops (
         connector_id TEXT NOT NULL,
-        actor_id INTEGER NOT NULL,
+        actor_id INTEGER NOT NULL CHECK (typeof(actor_id) = 'integer'),
         operation_id TEXT NOT NULL,
         action TEXT NOT NULL CHECK (action IN (
             'register', 'validate', 'approve', 'suspend', 'retire', 'apply_repair'
         )),
         payload_digest TEXT NOT NULL,
-        expected_rev INTEGER NOT NULL,
-        result_rev INTEGER NOT NULL,
+        expected_rev INTEGER NOT NULL CHECK (typeof(expected_rev) = 'integer'),
+        result_rev INTEGER NOT NULL CHECK (typeof(result_rev) = 'integer'),
         result_status TEXT NOT NULL,
         result_json TEXT NOT NULL CHECK (json_valid(result_json)),
         recorded_at TEXT NOT NULL,
         PRIMARY KEY (connector_id, actor_id, operation_id)
     ) WITHOUT ROWID""",
     """CREATE TABLE note_connector_pins (
-        note_id INTEGER NOT NULL,
+        note_id INTEGER NOT NULL CHECK (typeof(note_id) = 'integer'),
         connector_id TEXT NOT NULL,
-        descriptor_version INTEGER NOT NULL,
+        descriptor_version INTEGER NOT NULL CHECK (typeof(descriptor_version) = 'integer'),
         observation_id TEXT NOT NULL,
         observation_version TEXT NOT NULL,
         role TEXT NOT NULL CHECK (role IN ('current_basis', 'historical_comparison')),
-        pinned_by INTEGER NOT NULL,
+        pinned_by INTEGER NOT NULL CHECK (typeof(pinned_by) = 'integer'),
         pinned_at TEXT NOT NULL,
         PRIMARY KEY (
             note_id, connector_id, descriptor_version, observation_id, observation_version

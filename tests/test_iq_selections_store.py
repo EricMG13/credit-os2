@@ -25,7 +25,7 @@ from deploy_workflow.storage_core import external_authority as authority
 from deploy_workflow.storage_core import host_private as host
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.reconciler import _reconcile_restore
-from tools.backup_stores import _host_private_has_iq_selection_state, backup, restore
+from tools.backup_stores import _host_private_requires_authority, backup, restore
 
 _NOW = datetime(2026, 12, 26, tzinfo=UTC)
 _ACTOR = 17
@@ -217,10 +217,10 @@ def test_live_grants_change(db):
 )
 def test_preview_state_requires_restore_authority(db, tmp_path, sql):
     path = tmp_path / "store/host_private.db"
-    assert not _host_private_has_iq_selection_state(path)
+    assert not _host_private_requires_authority(path)
     with db:
         db.execute(sql)
-    assert _host_private_has_iq_selection_state(path)
+    assert _host_private_requires_authority(path)
 
 
 @pytest.mark.parametrize(
@@ -391,7 +391,7 @@ def test_save_binding_triggers_restore_authority_and_reconcile_runs_before_bump(
     dest = tmp_path / "backup"
     with closing(host.open_host_private(live.private_dir)) as db, db:
         db.execute("INSERT INTO schema_meta VALUES ('iq_save_binding:screens:abc', '{}')")
-    assert _host_private_has_iq_selection_state(live.private_dir / host.HOST_PRIVATE_FILE)
+    assert _host_private_requires_authority(live.private_dir / host.HOST_PRIVATE_FILE)
     backup(live.files(), dest)
     monkeypatch.delenv(authority.AUTHORITY_ENV)
 
