@@ -36,6 +36,49 @@ class _Candidate(NamedTuple):
     state: str
 
 
+class _CandidateIssuer(TypedDict, total=False):
+    candidate_issuer_id: str | None
+    canonical_name: str | None
+    sector: str | None
+    bics_code: str | None
+
+
+def record_identity_candidate(
+    conn: sqlite3.Connection,
+    *,
+    raw_name: str,
+    match_kind: Literal["exact_figi", "name_candidate", "unmatched"],
+    now_iso: str,
+    figi: str | None = None,
+    **issuer: Unpack[_CandidateIssuer],
+) -> int:
+    """Queue a pending identity in the caller's catalog transaction."""
+    if not raw_name.strip() or not now_iso.strip():
+        raise ValueError("A raw name and timestamp are required.")
+    if match_kind not in ("exact_figi", "name_candidate", "unmatched"):
+        raise ValueError("Invalid identity match kind.")
+    issuer_id, name = issuer.get("candidate_issuer_id"), issuer.get("canonical_name")
+    if match_kind == "exact_figi" and (
+        not isinstance(figi, str) or not FIGI.fullmatch(figi) or not (issuer_id or "").strip()
+    ):
+        raise ValueError("An exact match requires an issuer ID and a valid FIGI.")
+    normalized_name = " ".join(raw_name.strip().lower().split())
+    if issuer_id and name:
+        conn.execute(
+            """INSERT OR IGNORE INTO issuers
+               (issuer_id, canonical_name, sector, bics_code, updated_at) VALUES (?, ?, ?, ?, ?)""",
+            (issuer_id, name, issuer.get("sector"), issuer.get("bics_code"), now_iso),
+        )
+    row = conn.execute(
+        """INSERT INTO issuer_identity_candidates
+               (raw_name, normalized_name, candidate_issuer_id, figi, match_kind, state,
+                reviewed_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'pending', NULL, ?) RETURNING id""",
+        (raw_name, normalized_name, issuer_id, figi, match_kind, now_iso),
+    ).fetchone()
+    return int(row[0])
+
+
 def list_unmatched_candidates(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """List pending candidates by match quality, oldest candidate first within each rank."""
     cursor = conn.cursor()
