@@ -3313,7 +3313,8 @@ def _source_lines(text: str) -> list[str]:
     in_comment = inside = False
     for raw in physical_lines(text):
         line, fence, in_comment = _unwrap_line(raw, fence, in_comment)
-        if line is None:
+        if line is None or "<!--" in line:
+            # _unwrap_line preserves table-id comments for other consumers.
             continue
         heading = heading_of(line)
         if heading and heading[0] <= 2:
@@ -3321,31 +3322,47 @@ def _source_lines(text: str) -> list[str]:
                 break
             inside = heading == (2, "Sources")
         elif inside:
-            lines.append(line)
+            lines.append("" if heading else line)
     return lines
 
 
 _SOURCE_DIGEST = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
-_TABLE_SEP = re.compile(r"^\s*\|?(?:\s*:?-+:?\s*\|)+\s*(?::?-+:?\s*\|?)?\s*$")
-_OWNER_HEADERS = frozenset({"source", "document", "producer", "module", "handoff", "upstream"})
+_PRODUCER_HEADERS = frozenset({"producer", "module", "handoff", "upstream", "code", "module code"})
 _NON_OWNER_HEADERS = frozenset({"use", "notes", "note", "date", "document date"})
+_LIST_ITEM = re.compile(r"^(\s*)(?:[-+*]|\d+[.)])\s")
 
 
-def _is_owner_column(col: int, label: str, digest_col: int) -> bool:
-    if label in _OWNER_HEADERS:
-        return True
-    return col < min(digest_col, 2) and label not in _NON_OWNER_HEADERS
+def _is_table_separator(line: str) -> bool:
+    stripped = line.strip()
+    if "|" not in stripped:
+        return False
+    cells = _table_cells(stripped if stripped.startswith("|") else "|" + stripped)
+    return bool(cells) and all(re.fullmatch(r":?-+:?", cell.strip()) for cell in cells)
+
+
+def _is_descriptive_column(col: int, label: str, digest_col: int) -> bool:
+    return label == "document" or (col < min(digest_col, 2) and label not in _NON_OWNER_HEADERS)
+
+
+def _ordered_owners(cells: list[str], headers: list[str], index: int) -> str:
+    primary: list[str] = []
+    source: list[str] = []
+    fallback: list[str] = []
+    for col, (label, cell) in enumerate(zip(headers, cells, strict=False)):
+        if label in _PRODUCER_HEADERS:
+            primary.append(cell)
+        elif label == "source":
+            source.append(cell)
+        elif _is_descriptive_column(col, label, index):
+            fallback.append(cell)
+    return " ".join(primary + source + fallback)
 
 
 def _table_source_fields(cells: list[str], headers: list[str]) -> tuple[str, str]:
     if headers:
         index = headers.index("sha256")
-        owners = [
-            cell
-            for col, (label, cell) in enumerate(zip(headers, cells, strict=False))
-            if _is_owner_column(col, label, index)
-        ]
-        return " ".join(owners), cells[index] if index < len(cells) else ""
+        owners = _ordered_owners(cells, headers, index)
+        return owners, cells[index] if index < len(cells) else ""
     # Historical rows put the digest before any use notes.
     for index, cell in enumerate(cells):
         if _SOURCE_DIGEST.search(cell):
@@ -3353,12 +3370,37 @@ def _table_source_fields(cells: list[str], headers: list[str]) -> tuple[str, str
     return "", ""
 
 
+def _continues_item(line: str, indent: int) -> bool:
+    prefix = line[: len(line) - len(line.lstrip())]
+    return bool(line.strip()) and "|" not in line and len(prefix.expandtabs(4)) > indent
+
+
+def _join_list_items(lines: list[str]) -> Iterator[str]:
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        bullet = _LIST_ITEM.match(line)
+        if not bullet or "|" in line:
+            yield line
+            continue
+        indent = len(bullet[1].expandtabs(4))
+        parts = [line]
+        while index < len(lines):
+            continuation = lines[index]
+            if not _continues_item(continuation, indent):
+                break
+            parts.append(continuation.strip())
+            index += 1
+        yield " ".join(parts)
+
+
 def _source_fields(lines: list[str]) -> Iterator[tuple[str, str]]:
     headers: list[str] = []
-    for line in lines:
-        if _TABLE_SEP.match(line):
+    for line in _join_list_items(lines):
+        if _is_table_separator(line):
             continue
-        if "|" not in line or re.match(r"^\s*(?:[-+*]|\d+[.)])\s", line):
+        if "|" not in line or _LIST_ITEM.match(line):
             headers = []
             yield line, line
             continue
@@ -3387,9 +3429,23 @@ def _strip_pinned(text: str, pattern: re.Pattern[str] | None) -> str:
 
 def _ordinal_issues(lines: list[str], sources: Mapping[str, bytes]) -> Iterator[str]:
     body = _strip_pinned("\n".join(lines), _pinned_pattern(list(sources)))
-    locators = re.findall(r"\binput-\d+(?:/[^\s|\x60,)]*)?", body)
+    locators = re.findall(r"(?<![A-Za-z0-9.-])(?<![A-Za-z0-9]_)input-\d+(?:/[^\s|`*_,)]*)?", body)
     for locator in dict.fromkeys(locators):
         yield f"Replace `{locator}` in ## Sources with the module code or exact file name."
+
+
+def _discard_pinned_digests(
+    owner: str,
+    pinned: re.Pattern[str],
+    sources: Mapping[str, bytes],
+    hashes: dict[str, str],
+    digests: set[str],
+) -> None:
+    for pin in pinned.finditer(owner):
+        filename = pin.group()
+        if filename not in hashes:
+            hashes[filename] = _sha(sources[filename])
+        digests.discard(hashes[filename])
 
 
 def _paired_handoff_issues(
@@ -3403,12 +3459,15 @@ def _paired_handoff_issues(
     )
     pinned = _pinned_pattern(list(sources.keys() - required.keys()))
     matched: set[str] = set()
+    pinned_hashes: dict[str, str] = {}
     for owner, field in _source_fields(lines):
         producer = producers.search(_strip_pinned(owner, pinned))
         if not producer:
             continue
         name = producer.group()
         digests = set(_SOURCE_DIGEST.findall(field))
+        if pinned:
+            _discard_pinned_digests(owner, pinned, sources, pinned_hashes, digests)
         expected = required.get(name)
         if expected in digests:
             matched.add(name)

@@ -3,6 +3,7 @@
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from time import perf_counter
 from types import SimpleNamespace
 from typing import Protocol
 
@@ -308,3 +309,93 @@ def test_data_row_with_sha256_cell_is_not_treated_as_header(review: Review, labe
 
 def test_horizontal_rule_resets_table_headers(review: Review) -> None:
     assert review(f"{OTHER_ROWS}\nsha256 | Producer\n---\n| CP-2 | {TWO} |") == ()
+
+
+@pytest.mark.parametrize(
+    "label", ["Producer", "Module", "Handoff", "Upstream", "Code", "Module code"]
+)
+@pytest.mark.parametrize(("digest", "issues"), [(ONE, (CONFLICT,)), (TWO, ())])
+def test_explicit_producer_precedence(
+    review: Review, label: str, digest: str, issues: tuple[str, ...]
+) -> None:
+    table = (
+        f"| Document | {label} | sha256 |\n| --- | --- | --- |\n| Based on CP-1 | CP-2 | {digest} |"
+    )
+    assert review(f"{OTHER_ROWS}\n{table}") == issues + ((MISSING,) if digest == ONE else ())
+
+
+@pytest.mark.parametrize("header", ["Document | Source | sha256", "Description | Source | sha256"])
+def test_source_precedes_description(review: Review, header: str) -> None:
+    assert review(f"{OTHER_ROWS}\n{header}\nBased on CP-1 | CP-2 | {TWO}") == ()
+
+
+def test_prior_run_digest_attribution(review: Review) -> None:
+    prior = sha256(b"filing").hexdigest()
+    row = (
+        "| prior/CP-2.md | Credit metrics (CP-2), earlier run | "
+        "2026-09-30 | {} | Prior comparison |"
+    )
+    pins = ("prior/CP-2.md",)
+    assert review(f"{ROWS}\n{row.format(prior)}", pinned=pins) == ()
+    assert review(f"{ROWS}\n{row.format(ONE)}", pinned=pins) == (CONFLICT,)
+    assert review(f"{OTHER_ROWS}\n{row.format(prior)}", pinned=pins) == (MISSING,)
+    assert review(f"{OTHER_ROWS}\n| CP-2.pdf | Filing | {TWO} |", pinned=("CP-2.pdf",)) == (
+        MISSING,
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "locator"),
+    [
+        ("_input-9_", "input-9"),
+        ("_input-9/1.response.md_", "input-9/1.response.md"),
+        ("**input-9**", "input-9"),
+        ("`input-9`", "input-9"),
+    ],
+)
+def test_emphasized_ordinals(review: Review, text: str, locator: str) -> None:
+    assert review(f"{ROWS}\n- {text}") == (
+        f"Replace `{locator}` in ## Sources with the module code or exact file name.",
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "_input-9.pdf_",
+        "input-9.pdf.",
+        "https://host/data-input-2024.htm",
+        "cost-input-2024",
+    ],
+)
+def test_filename_boundaries(review: Review, text: str) -> None:
+    assert review(f"{ROWS}\n- {text}", pinned=("input-9.pdf",)) == ()
+
+
+@pytest.mark.parametrize("hidden", [f"<!-- table-id: CP-2:{TWO} -->", f"### CP-2 {TWO}"])
+def test_non_evidence_lines(review: Review, hidden: str) -> None:
+    assert review(f"{OTHER_ROWS}\n{hidden}") == (MISSING,)
+
+
+def test_subheading_resets_headers(review: Review) -> None:
+    assert review(f"{OTHER_ROWS}\nsha256 | Producer\n### Files\n| CP-2 | {TWO} |") == ()
+
+
+def test_separator_linear_time() -> None:
+    line = " " * 2000 + "|---|" + " " * 2000 + "x"
+    start = perf_counter()
+    assert not cpos_launch._is_table_separator(line)
+    assert perf_counter() - start < 0.1
+
+
+@pytest.mark.parametrize("separator", ["- | ---", "| :--- | :---: | ---: |"])
+def test_separator_preserves_headers(separator: str) -> None:
+    lines = ["sha256 | Producer | Use", separator, f"| {TWO} | CP-2 | Notes |"]
+    assert list(cpos_launch._source_fields(lines)) == [("CP-2", TWO)]
+
+
+@pytest.mark.parametrize("item", ["- CP-2\n  sha256:", "- CP-2 (Credit metrics)\n  - sha256:"])
+def test_wrapped_list_items(review: Review, item: str) -> None:
+    assert review(f"{OTHER_ROWS}\n{item} {TWO}") == ()
+    assert review(f"{ROWS}\n{item} {ONE}") == (CONFLICT,)
+    assert review(f"{ROWS}\n{item} {TWO}\n- CP-1 {ONE}") == ()
