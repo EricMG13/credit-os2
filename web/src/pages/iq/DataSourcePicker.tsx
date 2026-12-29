@@ -66,7 +66,7 @@ export function DataSourcePicker() {
 export function DataSourcesWorkspace() {
   const [open, setOpen] = useState(false);
   return (
-    <div className="grid min-h-full content-start bg-surface-page">
+    <div className="grid min-h-full content-start bg-surface-subtle">
       <header className="flex items-center justify-between gap-3 border-b border-border-hairline bg-surface-card px-4 py-3">
         <div className="grid gap-0.5">
           <h1 className="font-display text-h3 text-text-primary">Research data sources</h1>
