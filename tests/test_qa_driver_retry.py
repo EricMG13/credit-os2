@@ -89,8 +89,8 @@ def assert_retry_bundle(bundle, ask):
     filenames = (
         ["1.response.p01.md", "1.response.p02.md"] if ask.attempt == 2 else ["2.response.md"]
     )
-    paths = expected_paths(ask, filenames)
-    assert set(bundle) == {"REQUEST.md", *paths}
+    paths = expected_paths(bundle, ask, filenames)
+    assert set(bundle) == {"REQUEST.md", "PAGE_INDEX.json", *paths}
     assert listed_paths(request) == paths
     pages = [bytes.fromhex(bundle[path]) for path in paths if ".response" in path]
     assert len(pages) == (2 if ask.attempt == 2 else 1)
@@ -117,10 +117,42 @@ def listed_paths(request):
     return [decoder.raw_decode(line.strip())[0] for line in lines]
 
 
-def expected_paths(ask, previous_names):
+def indexed_method(bundle, method):
+    raw = bytes.fromhex(bundle["PAGE_INDEX.json"])
+    assert len(raw) <= 8192
+    index = json.loads(raw)
+    assert (index["version"], index["page_bytes"], index["output_bytes"]) == (1, 8192, 9728)
+    entries = {entry["logical_path"]: entry for entry in index["files"]}
+    assert list(entries) == sorted(entries)
+    assert set(entries) == {"input-1/CP-0.md"} | {
+        path.replace(".p01.md", ".md") for path in bundle if path.endswith(".response.p01.md")
+    }
+    for logical, entry in entries.items():
+        assert logical not in bundle
+        assert entry["page_count"] == len(entry["pages"]) >= 2
+        chunks = []
+        offset = 0
+        for number, page in enumerate(entry["pages"], 1):
+            chunk = bytes.fromhex(bundle[page["path"]])
+            assert 0 < len(chunk) <= 8192
+            assert page["page"] == number
+            assert (page["byte_start"], page["byte_end"]) == (offset, offset + len(chunk))
+            assert page["bytes"] == len(chunk)
+            chunks.append(chunk)
+            offset += len(chunk)
+        data = b"".join(chunks)
+        assert entry["total_bytes"] == len(data)
+        assert entry["sha256"] == hashlib.sha256(data).hexdigest()
+        if logical == "input-1/CP-0.md":
+            assert data == method.read_bytes()
+    return entries["input-1/CP-0.md"]["pages"]
+
+
+def expected_paths(bundle, ask, previous_names):
     (method,) = printed(ask.out, "Method:")
     inputs = [Path(method), *(path for _, _, path in [*ask.sources, *ask.handoffs])]
-    paths = [f"input-{index}/{path.name}" for index, path in enumerate(inputs, 1)]
+    paths = [page["path"] for page in indexed_method(bundle, inputs[0])]
+    paths.extend(f"input-{index}/{path.name}" for index, path in enumerate(inputs[1:], 2))
     return paths + [f"input-{len(inputs) + 1}/{name}" for name in previous_names]
 
 
@@ -196,8 +228,8 @@ def test_retry_uses_feedback_from_a_tightened_check_on_resume(captured, capsys):
     assert "Codex exit 1" in output(result), output(result)
     (bundle,) = jsonl(captured.folder / "bundles.jsonl")
     request = bytes.fromhex(bundle["REQUEST.md"]).decode()
-    paths = expected_paths(first, ["1.response.md"])
-    assert set(bundle) == {"REQUEST.md", *paths}
+    paths = expected_paths(bundle, first, ["1.response.md"])
+    assert set(bundle) == {"REQUEST.md", "PAGE_INDEX.json", *paths}
     assert listed_paths(request) == paths
     assert request.startswith("Answer needed: CP-0, attempt 2\n")
     assert f"Feedback: {feedback}\n" in request
@@ -211,12 +243,20 @@ def test_first_attempt_bundle_is_unchanged(captured, capsys):
     assert "Codex exit 1" in output(result)
     (bundle,) = jsonl(captured.folder / "bundles.jsonl")
     method = captured.run / "instructions/CP-0.md"
-    expected = {"input-1/CP-0.md": method.read_bytes().hex()}
-    lines = ["Answer needed: CP-0, attempt 1", "Method:", '  "input-1/CP-0.md"']
+    pages = indexed_method(bundle, method)
+    expected = {"PAGE_INDEX.json": bundle["PAGE_INDEX.json"]}
+    lines = ["Answer needed: CP-0, attempt 1", "Method:"]
+    lines.append(f"  {len(pages)} pages, {method.stat().st_size} bytes total")
+    for page in pages:
+        path = page["path"]
+        expected[path] = bundle[path]
+        note = " (continuation of preceding source line)" if page["continuation"] else ""
+        lines.append(f'  "{path}"{note}')
     for index, (name, digest, path) in enumerate(ask.sources, 2):
         local = f"input-{index}/{path.name}"
         expected[local] = path.read_bytes().hex()
         lines.extend((f"Source: {name} sha256 {digest} at", f'  "{local}"'))
+    lines.extend(("", "See PAGE_INDEX.json. Read each indexed page individually in order."))
     expected["REQUEST.md"] = ("\n".join(lines) + "\n").encode().hex()
     assert bundle == expected
     (record,) = captured.records

@@ -26,7 +26,15 @@ for _path in (ROOT, ROOT / "src"):
         sys.path.insert(0, str(_path))
 
 from deploy_workflow.owners.cpos_launch_prompts import CP5_AUDIT_TEXT, CP5_HYBRID_BLOCK
-from tools.host_codex_driver import CallOptions, CodexRoute, Telemetry, TruncatedRead, call_codex
+from tools.host_codex_driver import (
+    PAGE_BYTES,
+    CallOptions,
+    CodexRoute,
+    PageIndex,
+    Telemetry,
+    TruncatedRead,
+    call_codex,
+)
 
 HANDOFF = re.compile(r"(CP-[A-Z0-9]+)\.md")
 EFFORTS = ("medium", "high")
@@ -72,16 +80,21 @@ def check_frozen(frozen: Path) -> dict[str, Path]:
     if not modules:
         raise Refused("the frozen folder holds no handoffs")
     if (frozen / "sources").is_dir() and not all(
-        _regular(entry) for entry in (frozen / "sources").iterdir()
+        not entry.is_symlink() and (entry.is_file() or entry.is_dir())
+        for entry in (frozen / "sources").rglob("*")
     ):
-        raise Refused("sources/ may hold regular files only")
+        raise Refused("sources/ may hold regular files and directories only")
     return modules
 
 
 def bundle_digest(bundle: Path) -> str:
     """Hash the bundle's relative file names and bytes, in sorted order."""
     digest = hashlib.sha256()
-    for path in sorted(p for p in bundle.rglob("*") if p.is_file()):
+    for path in sorted(bundle.rglob("*")):
+        if path.is_dir():
+            if not any(path.iterdir()):
+                digest.update(path.relative_to(bundle).as_posix().encode() + b"/\0")
+            continue
         digest.update(path.relative_to(bundle).as_posix().encode() + b"\0")
         digest.update(path.read_bytes() + b"\0")
     return digest.hexdigest()
@@ -109,6 +122,8 @@ def _request(lead: str, method: str, body: str) -> str:
 
 def _inside_folder(path: Path, folder: Path) -> bool:
     # Compare filesystem identity so different casing on a Mac does not bypass the check.
+    if not folder.exists():
+        return path.resolve().is_relative_to(folder.resolve())
     return any(parent.exists() and parent.samefile(folder) for parent in path.parents)
 
 
@@ -121,19 +136,37 @@ def _output_path(out: Path, frozen: Path) -> Path:
     return resolved
 
 
+def _copy_input(index: PageIndex, source: Path, local: Path) -> None:
+    if source.stat().st_size > PAGE_BYTES:
+        index.write(local, source.read_bytes())
+        return
+    if local.exists():
+        raise ValueError(f"bundle filename collision: {local}")
+    shutil.copyfile(source, local)
+
+
 @contextmanager
 def _make_bundle(frozen: Path, request: AuditRequest, out: Path) -> Iterator[Path]:
     with tempfile.TemporaryDirectory(prefix="qa-cp5-") as temp:
         bundle = Path(temp).resolve()
         if _inside_folder(bundle, out) or _inside_folder(bundle, frozen):
             raise Refused("temp bundle would sit inside the output or frozen folder")
-        (bundle / "REQUEST.md").write_text(request.prompt, encoding="utf-8")
+        index = PageIndex(bundle)
         for path in request.handoffs:
-            shutil.copyfile(path, bundle / path.name)
-        if (frozen / "method.md").is_file():
-            shutil.copyfile(frozen / "method.md", bundle / "method.md")
-        if (frozen / "sources").is_dir():
-            shutil.copytree(frozen / "sources", bundle / "sources")
+            _copy_input(index, path, bundle / path.name)
+        method = frozen / "method.md"
+        if method.is_file():
+            _copy_input(index, method, bundle / "method.md")
+        sources = frozen / "sources"
+        if sources.is_dir():
+            (bundle / "sources").mkdir()
+            for path in sorted(sources.rglob("*")):
+                local = bundle / path.relative_to(frozen)
+                if path.is_dir():
+                    local.mkdir()
+                else:
+                    _copy_input(index, path, local)
+        index.finish(request.prompt)
         yield bundle
 
 
