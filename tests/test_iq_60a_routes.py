@@ -103,19 +103,20 @@ def test_catalogue_validation_and_create(live: Live, app: dict, host: Connection
     assert [field["fieldId"] for field in source["fields"]] == ["lev_x", "oas_bps"]
     for private in (b"OLD_KEY_V1", b"ops@example.test", b"/Users/", b"retry", b"spend"):
         assert private not in raw
+    app["blocks"][-1]["blockId"] = "cap_usd"
     status, result = live.call("POST", VALIDATE, app)
     assert status == 200 and result["valid"] is True
-    assert result["executionOrder"] == ["ctx", "m1", "m2", "cmp"]
-    assert set(result["dependencyHashes"]) == {"ctx", "m1", "m2", "cmp"}
+    assert result["executionOrder"] == ["ctx", "m1", "m2", "cap_usd"]
+    assert set(result["dependencyHashes"]) == {"ctx", "m1", "m2", "cap_usd"}
     assert result["capabilityPins"] == [app["blocks"][i]["capabilityPin"] for i in (1, 2)]
-    payload = _create(app)
-    assert live.call("POST", APPS, payload) == (201, FIRST)
-    assert live.call("POST", APPS, payload) == (200, FIRST | {"replayed": True})
-    changed = payload | {"definition": app | {"title": "Second draft"}}
-    assert live.call("POST", APPS, changed) == (409, {"error": "operation_conflict"})
-    assert live.call("POST", APPS, _create(app, op="different")) == (409, {"error": "app_exists"})
-    assert live.request("POST", APPS, payload, token=live.other)[::2] == (404, UNAVAILABLE)
-    assert live.call("GET", ITEM)[1]["liveStatus"] == "current"
+    post = partial(live.call, "POST", APPS)
+    assert post(_create(app)) == (201, FIRST)
+    assert post(_create(app)) == (200, FIRST | {"replayed": True})
+    assert post(_create(app | {"title": "Second draft"})) == (409, {"error": "operation_conflict"})
+    assert post(_create(app, op="different")) == (409, {"error": "app_exists"})
+    assert live.request("POST", APPS, _create(app), token=live.other)[::2] == (404, UNAVAILABLE)
+    status, result = live.call("GET", ITEM)
+    assert (status, result["liveStatus"], result["definition"]) == (200, "current", app)
     assert live.call("GET", APPS)[1]["apps"][0]["title"] == app["title"]
     for table in ("app_definitions", "app_state", "app_validation_ops"):
         assert host.execute(f"SELECT count(*) FROM {table}").fetchone() == (1,)

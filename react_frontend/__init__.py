@@ -969,6 +969,8 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
 def _working_json_reply(reply: http_base.Reply, *, path: str = "") -> http_base.Reply:
     if not isinstance(reply.body, bytes):
         clean = strip_working_route_spend(reply.body)
+        if reply.status == 200 and path == "/connected/iq/apps/validate":
+            clean["dependencyHashes"] = reply.body["dependencyHashes"]
         return http_base.Reply(reply.status, clean, reply.headers, cookies=reply.cookies)
     content_type = next(
         (value for key, value in reply.headers.items() if key.lower() == "content-type"), ""
