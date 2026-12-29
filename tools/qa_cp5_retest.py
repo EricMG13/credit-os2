@@ -312,6 +312,8 @@ def _attempt_key(row: Record) -> tuple[int, str, str]:
     if type(stage) is not int or stage not in (1, 2):
         raise ValueError("stage must be 1 or 2")
     module = _valid_identifier(row.get("module"), "module")
+    if stage == 2 and module != "CP-5":
+        raise ValueError("stage 2 requires module CP-5")
     arm_name = "default" if arm is None else _valid_identifier(arm, "arm")
     _validate_flags(row)
     return stage, module, arm_name
@@ -321,8 +323,13 @@ def _group_attempts(
     records: Iterable[Record],
 ) -> dict[str, dict[tuple[int, str], list[Record]]]:
     arms: dict[str, dict[tuple[int, str], list[Record]]] = {}
+    digests: set[str | None] = set()
     for row in records:
         stage, module, arm = _attempt_key(row)
+        digest = row.get("frozen_sha256")
+        digests.add(None if digest is None else _valid_identifier(digest, "frozen_sha256"))
+        if len(digests) > 1:
+            raise ValueError("mixed frozen_sha256 identities in scoring input")
         arms.setdefault(arm, {}).setdefault((stage, module), []).append(row)
     return arms or {"default": {}}
 
@@ -335,8 +342,9 @@ def _verified_route(requested: object, observed: object) -> bool:
         actual = observed.get(key)
         if (
             not isinstance(value, str)
-            or not value
+            or not value.strip()
             or not isinstance(actual, str)
+            or not actual.strip()
             or actual != value
         ):
             return False
@@ -380,8 +388,11 @@ def _stage1_summary(modules: dict[str, dict[str, Any]]) -> dict[str, Any]:
         for name in sorted(modules)
         if not modules[name]["eligible"]
     }
+    missing = sorted(name for name, result in modules.items() if not result["attempts"])
     return {
         "total_modules": len(modules),
+        "observed_count": len(modules) - len(missing),
+        "missing_modules": missing,
         "eligible_count": len(eligible),
         "eligible_modules": eligible,
         "excluded_count": len(excluded),
@@ -395,13 +406,18 @@ def _stage1_summary(modules: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 def _stage2_result(
-    attempts: list[Record], upstream: list[str], independent_attribution: bool, *, stage1_total: int
+    attempts: list[Record], stage1: dict[str, Any], independent_attribution: bool
 ) -> dict[str, Any]:
     result = _module_result(attempts)
+    upstream = list(stage1["excluded_modules"])
     status = "eligible"
     if not result["eligible"]:
         status = "excluded"
-    elif stage1_total == 0 or (upstream and not independent_attribution):
+    elif (
+        stage1["observed_count"] == 0
+        or stage1["missing_modules"]
+        or (upstream and not independent_attribution)
+    ):
         status = "ungraded"
     return {
         "module": "CP-5",
@@ -502,9 +518,8 @@ def score_eligibility(
         summary = _stage1_summary(modules)
         aggregate = _stage2_result(
             attempts.get((2, "CP-5"), []),
-            list(summary["excluded_modules"]),
+            summary,
             independent_attribution,
-            stage1_total=summary["total_modules"],
         )
         arms[name] = _report({**summary, "modules": modules}, aggregate)
         prefix = f"{name}/" if len(grouped) > 1 else ""
@@ -531,7 +546,7 @@ class _RetestParser(argparse.ArgumentParser):
             parsed.stage2_tier,
         )
         if parsed.score_eligibility is not None:
-            if any(value is not None for value in execution):
+            if parsed.call_timeout is not None or any(value is not None for value in execution):
                 self.error("--score-eligibility cannot be combined with retest flags")
         elif (
             parsed.independent_attribution
@@ -539,6 +554,8 @@ class _RetestParser(argparse.ArgumentParser):
             or any(value is None for value in execution)
         ):
             self.error("retest requires --frozen, --out and both stage routes")
+        elif parsed.call_timeout is None:
+            parsed.call_timeout = 2700
         return parsed
 
 
@@ -553,7 +570,7 @@ def _parser() -> argparse.ArgumentParser:
         parser.add_argument(f"--{stage}-model")
         parser.add_argument(f"--{stage}-effort", choices=EFFORTS)
         parser.add_argument(f"--{stage}-tier", choices=TIERS)
-    parser.add_argument("--call-timeout", type=float, default=2700)
+    parser.add_argument("--call-timeout", type=float)
     return parser
 
 

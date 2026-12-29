@@ -418,3 +418,50 @@ def test_slash_and_blank_identifiers_rejected() -> None:
             retest.score_eligibility([row])
     with pytest.raises(ValueError):
         retest.score_eligibility([record()], expected_stage1_modules=["a/CP-01"])
+
+
+@pytest.mark.parametrize("other", ["b" * 64, None])
+def test_cross_run_retry_rejected(other: str | None) -> None:
+    digest = "a" * 64
+    rows = [
+        record(retry=True, truncated_unresolved=True, frozen_sha256=digest),
+        record("CP-5", frozen_sha256=digest),
+    ]
+    assert not retest.score_eligibility(rows)["admissible_sample"]
+    rows.append(record(retry=True, frozen_sha256=other))
+    with pytest.raises(ValueError, match="frozen_sha256"):
+        retest.score_eligibility(rows)
+
+
+@pytest.mark.parametrize("observed", [[], [record("CP-2")]])
+def test_missing_stage1_blocks_independent_attribution(observed: list[dict[str, Any]]) -> None:
+    result = retest.score_eligibility(
+        [*observed, record("CP-5")],
+        expected_stage1_modules=["CP-1"],
+        independent_attribution=True,
+    )
+    assert result["stage2"]["aggregate_status"] == "ungraded"
+    assert not result["stage2"]["eligible_for_aggregate"]
+    assert result["stage1"]["observed_count"] == len(observed)
+    assert result["stage1"]["missing_modules"] == ["CP-1"]
+
+
+@pytest.mark.parametrize("module", ["CP-5 ", "CP-1"])
+def test_invalid_stage2_module_rejected(module: str) -> None:
+    rows = [record(), record("CP-5"), record(module, stage=2, compacted=True)]
+    with pytest.raises(ValueError, match="CP-5"):
+        retest.score_eligibility(rows)
+
+
+@pytest.mark.parametrize("key", ["model", "effort", "tier"])
+def test_blank_route_rejected(key: str) -> None:
+    route = {**record()["requested"], key: "   "}
+    result = retest.score_eligibility([record(requested=route, observed=route), record("CP-5")])
+    assert result["stage1"]["excluded_modules"] == {"CP-01": ["unverifiable_route"]}
+    assert not result["admissible_sample"]
+
+
+def test_score_rejects_execution_timeout() -> None:
+    with pytest.raises(SystemExit) as exc:
+        retest._parser().parse_args(["--score-eligibility", "x", "--call-timeout", "1"])
+    assert exc.value.code == 2
