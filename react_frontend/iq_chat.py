@@ -373,13 +373,14 @@ def _error(code: str, reply_type: type[http_base.Reply] = http_base.Reply) -> ht
 
 def _connector_host_marked(db: sqlite3.Connection, *, pins: bool = False) -> bool:
     markers = ("connector_host_required", "connector_pins_required:*" if pins else None)
-    for table in ("schema_meta", "meta"):
-        if not workbench_schema.has_table(db, table):
-            continue
-        query = f"SELECT 1 FROM {table} WHERE key = ? OR key GLOB ? LIMIT 1"
-        if db.execute(query, markers).fetchone() is not None:
-            return True
-    return False
+    queries = (
+        ("schema_meta", "SELECT 1 FROM schema_meta WHERE key = ? OR key GLOB ? LIMIT 1"),
+        ("meta", "SELECT 1 FROM meta WHERE key = ? OR key GLOB ? LIMIT 1"),
+    )
+    return any(
+        workbench_schema.has_table(db, table) and db.execute(query, markers).fetchone() is not None
+        for table, query in queries
+    )
 
 
 def _missing_required_pins(
