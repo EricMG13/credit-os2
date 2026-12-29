@@ -3,7 +3,8 @@
 import json
 import os
 import re
-from collections.abc import Mapping, Sequence
+import unicodedata
+from collections.abc import Mapping
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -15,27 +16,18 @@ from deploy_workflow.accounts.office import ACCOUNTS_DIR_ENV
 from deploy_workflow.accounts.store import Account, write_transaction
 from deploy_workflow.iq import app_preview, app_store, app_validator, connectors
 from deploy_workflow.iq.app_catalogue import load_app_catalogue
-from deploy_workflow.iq.app_store import (
-    AppConflict,
-    AppForbidden,
-    AppNotFound,
-    AppRefused,
-    AppUnavailable,
-)
 from deploy_workflow.signal.feedview import read_transaction
 
-_REVISION = "SELECT value FROM schema_meta WHERE key = 'desk_roster_rev'"
+_DESK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 _PRIVATE_TERMS = """WITH private AS (
-        SELECT DISTINCT connector_id FROM connector_versions
+        SELECT connector_id, display_name, audience_json FROM connector_versions
         WHERE json_extract(audience_json, '$.scope') = 'private_issuer'
     )
     SELECT connector_id FROM private
-    UNION SELECT display_name FROM connector_versions JOIN private USING (connector_id)
+    UNION SELECT display_name FROM private
     UNION SELECT issuer_id FROM connector_observations JOIN private USING (connector_id)
     UNION SELECT raw_issuer FROM connector_observations JOIN private USING (connector_id)
-    UNION SELECT issuer_id FROM deal_entitlements
-    UNION SELECT j.value FROM connector_versions v, json_each(v.audience_json, '$.issuer_ids') j
-    WHERE json_extract(v.audience_json, '$.scope') = 'private_issuer'"""
+    UNION SELECT j.value FROM private p, json_each(p.audience_json, '$.issuer_ids') j"""
 
 
 class _RosterUpdate(app_store._Scope):
@@ -54,40 +46,37 @@ class _DefaultUpdate(app_store._Scope):
     reason: str
 
 
-def _require_admin(actor: Account) -> None:
-    try:
-        connectors._require_admin(actor)
-    except connectors.ConnectorForbidden as error:
-        raise AppForbidden() from error
-
-
 def _authorize(scope: app_store._Scope) -> None:
-    _require_admin(scope["actor"])
+    try:
+        connectors._require_admin(scope["actor"])
+    except connectors.ConnectorForbidden as error:
+        raise app_store.AppForbidden() from error
     app_store._resolve_authority(scope)
+    if scope["now"].utcoffset() is None:
+        raise app_store.AppRefused("invalid_request")
 
 
 def current_roster_rev(db: Connection) -> int:
-    row = db.execute(_REVISION).fetchone()
+    row = db.execute("SELECT value FROM schema_meta WHERE key='desk_roster_rev'").fetchone()
     value = row[0] if row is not None else None
     if type(value) is not str or not value.isascii() or not value.isdecimal():
-        raise AppUnavailable()
+        raise app_store.AppUnavailable()
     try:
         return int(value)
     except ValueError as error:
-        raise AppUnavailable() from error
+        raise app_store.AppUnavailable() from error
 
 
-def _text(value: object, *, limit: int = 200) -> str:
-    if type(value) is not str or "\x00" in value or not 0 < len(text := value.strip()) <= limit:
-        raise AppRefused("invalid_request")
+def _text(value: object) -> str:
+    if type(value) is not str or "\x00" in value or not 0 < len(text := value.strip()) <= 200:
+        raise app_store.AppRefused("invalid_request")
     return text
 
 
 def _desk_id(value: object) -> str:
-    desk = _text(value, limit=64)
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", desk):
-        raise AppRefused("invalid_request")
-    return desk
+    if type(value) is not str or value != value.strip() or not _DESK.fullmatch(value):
+        raise app_store.AppRefused("invalid_request")
+    return value
 
 
 def get_desk_roster(db: Connection, **scope: Unpack[app_store._Scope]) -> dict[str, object]:
@@ -95,13 +84,11 @@ def get_desk_roster(db: Connection, **scope: Unpack[app_store._Scope]) -> dict[s
     with read_transaction(db):
         rev = current_roster_rev(db)
         members = connectors._cursor(db, "SELECT * FROM desk_roster ORDER BY desk_id, account_id")
-        audit = connectors._cursor(
-            db, "SELECT * FROM desk_roster_audit ORDER BY audit_id DESC LIMIT 100"
-        )
+        audit = "SELECT * FROM desk_roster_audit ORDER BY audit_id DESC LIMIT 100"
         return {
             "rosterRev": rev,
-            "members": [dict(r) for r in members],
-            "audit": [dict(r) for r in audit],
+            "members": [{**row} for row in members],
+            "audit": [{**row} for row in connectors._cursor(db, audit)],
         }
 
 
@@ -109,22 +96,18 @@ def update_desk_roster(db: Connection, **req: Unpack[_RosterUpdate]) -> dict[str
     _authorize(req)
     desk, reason = _desk_id(req["desk_id"]), _text(req["reason"])
     account, action, expected = req["account_id"], req["action"], req["expected_roster_rev"]
-    if (
-        type(account) is not int
-        or not 0 < account <= app_store._MAX_INT
-        or action not in ("add", "remove")
-        or type(expected) is not int
-        or expected < 0
-    ):
-        raise AppRefused("invalid_request")
+    valid_account = type(account) is int and 0 < account <= app_store._MAX_INT
+    valid_rev = type(expected) is int and expected >= 0
+    if not valid_account or not valid_rev or action not in ("add", "remove"):
+        raise app_store.AppRefused("invalid_request")
     status = "active" if action == "add" else "removed"
     admin, stamp = req["actor"].id, req["now"].isoformat()
     with write_transaction(db):
         cur = current_roster_rev(db)
         if expected != cur:
-            raise AppConflict("stale_roster_rev")
+            raise app_store.AppConflict("stale_roster_rev")
         if cur >= app_store._MAX_INT:
-            raise AppUnavailable()
+            raise app_store.AppUnavailable()
         rev = cur + 1
         db.execute("UPDATE schema_meta SET value=? WHERE key='desk_roster_rev'", (str(rev),))
         upsert = """INSERT INTO desk_roster VALUES (?, ?, ?, ?, ?, ?)
@@ -158,16 +141,18 @@ def list_desk_defaults(db: Connection, **scope: Unpack[app_store._Scope]) -> dic
         ordered = "SELECT * FROM app_desk_defaults ORDER BY desk_id, app_id"
         return {
             "rosterRev": current_roster_rev(db),
-            "defaults": [dict(row) for row in connectors._cursor(db, ordered)],
+            "defaults": [{**row} for row in connectors._cursor(db, ordered)],
         }
 
 
+def _norm(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", app_validator._canonical(text))
+    plain = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return " ".join(plain.casefold().split())
+
+
 def _private_pattern(db: Connection) -> re.Pattern[str] | None:
-    names = {
-        app_validator._canonical(raw).strip().casefold()
-        for (raw,) in db.execute(_PRIVATE_TERMS)
-        if isinstance(raw, str)
-    }
+    names = {_norm(raw) for (raw,) in db.execute(_PRIVATE_TERMS) if isinstance(raw, str)}
     names.update(name.removeprefix("id:").removeprefix("name:").strip() for name in tuple(names))
     names.discard("")
     return re.compile("|".join(map(re.escape, sorted(names)))) if names else None
@@ -179,8 +164,13 @@ def _reject_disclosure(
     if pattern is None:
         return
     for raw, key, _ in app_validator._walk(payload):
-        if (scan_keys or not key) and pattern.search(app_validator._canonical(raw).casefold()):
-            raise AppRefused("private_value_forbidden")
+        if key and not scan_keys:
+            continue
+        try:
+            if any(pattern.search(_norm(form)) for form in app_validator._decoded_forms(raw)):
+                raise app_store.AppRefused("private_value_forbidden")
+        except app_validator._Refused as error:
+            raise app_store.AppRefused("private_value_forbidden") from error
 
 
 def _check_free_text(pattern: re.Pattern[str] | None, definition: dict[str, object]) -> None:
@@ -201,13 +191,13 @@ def check_private_text_disclosure(db: Connection, definition: dict[str, object])
     _check_free_text(_private_pattern(db), definition)
 
 
-def member_account(account_id: int, now: datetime) -> Account:
+def member_account(account_id: int, now: datetime, *, accounts_dir: Path | None = None) -> Account:
     """Resolve a current account from the configured directory for a recipient preview."""
-    folder = Path(os.environ.get(ACCOUNTS_DIR_ENV, ""))
+    folder = accounts_dir or Path(os.environ.get(ACCOUNTS_DIR_ENV, ""))
     path = folder / "accounts.db"
     try:
         if not folder.is_absolute() or folder.is_symlink() or path.is_symlink():
-            raise AppRefused("recipient_unavailable")
+            raise app_store.AppRefused("recipient_unavailable")
         if accounts._IS_WINDOWS:
             accounts._check_windows_folder(folder)
         else:
@@ -219,41 +209,59 @@ def member_account(account_id: int, now: datetime) -> Account:
             accounts._check_made_here(db, path)
             account = accounts.account_by_id(db, account_id)
     except (Error, OSError, accounts.StoreError) as error:
-        raise AppRefused("recipient_unavailable") from error
+        raise app_store.AppRefused("recipient_unavailable") from error
     if account is None or not connectors._enabled(account):
-        raise AppRefused("recipient_unavailable")
+        raise app_store.AppRefused("recipient_unavailable")
     return account
 
 
 def _check_activation(
     db: Connection,
-    saved: Row,
-    members: Sequence[Row],
+    scope: _DefaultUpdate,
+    rev: int,
     recipients: Mapping[int, Account],
-    scope: app_store._Scope,
+    accounts_dir: Path | None,
 ) -> None:
-    authority, now = scope["authority"], scope["now"]
+    sql = """SELECT account_id FROM desk_roster
+        WHERE desk_id=? AND status='active' ORDER BY account_id"""
+    if rev < 1 or not (members := db.execute(sql, (scope["desk_id"],)).fetchall()):
+        raise app_store.AppConflict("roster_unavailable_or_stale")
+    sql = """SELECT s.status, s.owner_id, d.definition_json FROM app_state s
+        LEFT JOIN app_definitions d ON d.app_id=s.app_id AND d.version=? WHERE s.app_id=?"""
+    saved = connectors._cursor(db, sql, scope["approved_version"], scope["app_id"]).fetchone()
+    if saved is not None and saved["status"] != "private":
+        raise app_store.AppConflict("app_archived")
+    if saved is None or saved["definition_json"] is None:
+        raise app_store.AppNotFound()
+    authority, now, actor = scope["authority"], scope["now"], scope["actor"]
     pattern = _private_pattern(db)
     try:
         definition = json.loads(saved["definition_json"])
         if not isinstance(definition, dict):
-            raise AppRefused("invalid_json")
+            raise app_store.AppRefused("invalid_json")
         _check_free_text(pattern, definition)
         owner_id = saved["owner_id"]
-        owner = recipients.get(owner_id) or scope["actor"]
-        if owner is not scope["actor"] and (not connectors._enabled(owner) or owner.id != owner_id):
-            raise AppRefused("recipient_unavailable")
+        if owner_id in recipients:
+            owner = recipients[owner_id]
+        elif owner_id == actor.id:
+            owner = actor
+        else:
+            owner = member_account(owner_id, now, accounts_dir=accounts_dir)
+        if not connectors._enabled(owner) or owner.id != owner_id:
+            raise app_store.AppRefused("recipient_unavailable")
         catalogue = load_app_catalogue(db, actor=owner, authority=authority, now=now)
         validation = app_validator.validate_app_definition(definition, catalogue)
     except (app_validator.InvalidAppJsonError, json.JSONDecodeError, RecursionError) as error:
-        raise AppRefused("invalid_json") from error
+        raise app_store.AppRefused("invalid_json") from error
     if not validation.valid:
-        raise AppRefused(validation.refusals[0].code, validation)
+        raise app_store.AppRefused(validation.refusals[0].code, validation)
     bindings = {"issuers": ["__commit_check__"], "period": None, "cutoffDate": None}
     for (member_id,) in members:
-        recipient = recipients.get(member_id) or member_account(member_id, now)
+        recipient = recipients.get(member_id) or member_account(
+            member_id, now, accounts_dir=accounts_dir
+        )
         if not connectors._enabled(recipient) or recipient.id != member_id:
-            raise AppRefused("recipient_unavailable")
+            raise app_store.AppRefused("recipient_unavailable")
         preview = app_preview.preview_app(
             db,
             definition=definition,
@@ -266,47 +274,32 @@ def _check_activation(
         _reject_disclosure(pattern, preview, scan_keys=True)
 
 
-def _default_definition(db: Connection, app_id: str, version: int) -> Row:
-    sql = """SELECT s.status, s.owner_id, d.definition_json FROM app_state s
-        LEFT JOIN app_definitions d ON d.app_id=s.app_id AND d.version=? WHERE s.app_id=?"""
-    row: Row | None = connectors._cursor(db, sql, version, app_id).fetchone()
-    if row is not None and row["status"] != "private":
-        raise AppConflict("app_archived")
-    if row is None or row["definition_json"] is None:
-        raise AppNotFound()
-    return row
-
-
 def set_desk_default(
     db: Connection,
     *,
     sharing_enabled: bool = False,
     recipients: Mapping[int, Account] | None = None,
+    accounts_dir: Path | None = None,
     **req: Unpack[_DefaultUpdate],
 ) -> dict[str, object]:
     _authorize(req)
     desk, app_id, reason = _desk_id(req["desk_id"]), _text(req["app_id"]), _text(req["reason"])
     version, status = req["approved_version"], req["status"]
-    if (
-        status not in ("active", "withdrawn")
-        or type(version) is not int
-        or not 1 <= version <= app_store._MAX_INT
-    ):
-        raise AppRefused("invalid_request")
-    if status == "active" and not sharing_enabled:
-        raise AppConflict("sharing_held_pending_d04a")
+    valid_version = type(version) is int and 1 <= version <= app_store._MAX_INT
+    if not valid_version or status not in ("active", "withdrawn"):
+        raise app_store.AppRefused("invalid_request")
+    if status == "active" and sharing_enabled is not True:
+        raise app_store.AppConflict("sharing_held_pending_d04a")
+    req["app_id"] = app_id
     actor, now = req["actor"], req["now"]
     with write_transaction(db):
         rev = current_roster_rev(db)
-        sql = """SELECT account_id FROM desk_roster
-            WHERE desk_id=? AND status='active' ORDER BY account_id"""
-        members = connectors._cursor(db, sql, desk).fetchall()
-        if rev < 1 or not members:
-            raise AppConflict("roster_unavailable_or_stale")
-        saved = _default_definition(db, app_id, version)
         if status == "active":
-            scope: app_store._Scope = {"actor": actor, "authority": req["authority"], "now": now}
-            _check_activation(db, saved, members, recipients or {}, scope)
+            _check_activation(db, req, rev, recipients or {}, accounts_dir)
+        else:
+            sql = "SELECT 1 FROM app_definitions WHERE app_id=? AND version=?"
+            if db.execute(sql, (app_id, version)).fetchone() is None:
+                raise app_store.AppNotFound()
         upsert = """INSERT INTO app_desk_defaults VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(desk_id, app_id) DO UPDATE SET approved_version=excluded.approved_version,
             status=excluded.status, approved_by=excluded.approved_by, reason=excluded.reason,

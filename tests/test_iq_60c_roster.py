@@ -1,5 +1,6 @@
 """Offline service checks for frozen EX-60C-05, EX-60C-07 and EX-60C-09."""
 
+from contextlib import closing
 from dataclasses import replace
 from functools import partial
 
@@ -8,7 +9,7 @@ import test_iq_60a_catalogue as fixture
 from test_iq_60a_catalogue import ALICE, AUTH, BOB, NOW, STAMP, app, host
 from test_iq_60a_store import _fails
 
-from deploy_workflow.accounts.store import write_transaction
+from deploy_workflow.accounts.store import open_db, write_transaction
 from deploy_workflow.iq import app_preview
 from deploy_workflow.iq import app_roster as roster
 from deploy_workflow.iq import app_store as store
@@ -16,29 +17,25 @@ from deploy_workflow.storage_core.reconciler import _reconcile_app_state
 
 __all__ = ["app", "host"]
 
-ADMIN = replace(ALICE, profile_type="admin")
+ADMIN = replace(ALICE, id=99, profile_type="admin")
 SCOPE = {"actor": ADMIN, "authority": AUTH, "now": NOW}
 DESK, APP = "DESK-1", "rv_app"
 CHANGE = {"desk_id": DESK, "account_id": BOB.id, "reason": "Roster review"}
 DEFAULT = {"desk_id": DESK, "app_id": APP, "approved_version": 1, "reason": "Desk template"}
+_default = partial(roster.set_desk_default, status="active", **(SCOPE | DEFAULT))
 
 
 def _update(db, rev, action="add", **changes):
-    return roster.update_desk_roster(
-        db, **(SCOPE | CHANGE | {"action": action, "expected_roster_rev": rev} | changes)
-    )
-
-
-def _default(db, status="active", **changes):
-    return roster.set_desk_default(db, **(SCOPE | DEFAULT | {"status": status} | changes))
+    request = SCOPE | CHANGE | {"action": action, "expected_roster_rev": rev}
+    return roster.update_desk_roster(db, **(request | changes))
 
 
 def _create(db, definition, key=APP, *, actor=ALICE):
     return store.create_app(db, key, definition=definition, **_create_request(actor))
 
 
-def _create_request(actor=ALICE) -> store._Write:
-    return {"actor": actor, "authority": AUTH, "now": NOW, "expected_rev": 0, "operation_id": "op"}
+def _create_request(actor=ALICE, rev=0, op="op") -> store._Write:
+    return {"actor": actor, "authority": AUTH, "now": NOW, "expected_rev": rev, "operation_id": op}
 
 
 @pytest.mark.parametrize("actor", [ALICE, replace(ADMIN, disabled=True)])
@@ -54,8 +51,9 @@ def test_request_validation_and_stale_roster(host):
     for changes in ({"reason": "  "}, {"reason": "bad\0text"}, {"account_id": True}):
         _fails(422, "invalid_request", _update, host, 0, **changes)
     _fails(422, "invalid_request", _update, host, True)
-    _fails(422, "invalid_request", _default, host, reason="  ")
-    _fails(422, "invalid_request", _default, host, desk_id="DESK.1")
+    for changes in ({"reason": "  "}, {"desk_id": "DESK.1"}, {"desk_id": "DESK-1\n"}):
+        _fails(422, "invalid_request", _default, host, **changes)
+    _fails(422, "invalid_request", _update, host, 0, now=NOW.replace(tzinfo=None))
     _fails(409, "stale_roster_rev", _update, host, 1)
     assert roster.get_desk_roster(host, **SCOPE) == {"rosterRev": 0, "members": [], "audit": []}
     with host:
@@ -89,7 +87,7 @@ def test_ex_60c_05_removal_and_rejoin(host, app):
     snapshot = roster.get_desk_roster(host, **SCOPE)
     assert snapshot["rosterRev"] == 3
     audit = snapshot["audit"][0]
-    assert (audit["action"], audit["reason"], audit["actor_id"]) == ("remove", "Desk transfer", 10)
+    assert (audit["action"], audit["reason"], audit["actor_id"]) == ("remove", "Desk transfer", 99)
     sql = "SELECT share_id, status, revoked_reason FROM app_shares ORDER BY share_id"
     expected = [
         ("in", "revoked", "roster_member_removed"),
@@ -101,28 +99,67 @@ def test_ex_60c_05_removal_and_rejoin(host, app):
     assert host.execute(sql).fetchall() == expected
 
 
-def test_ex_60c_07_hold_disclosure_and_withdrawal(host, app, monkeypatch):
-    _update(host, 0)
-    _update(host, 1, account_id=ALICE.id)
+@pytest.fixture
+def private_app(host, app):
     with host:
-        audience = fixture.PRIVATE | {"issuer_ids": ["ID:Dogwood"]}
+        audience = fixture.PRIVATE | {"issuer_ids": ["ID:Dogwood"], "account_ids": [10, 99]}
         fixture._version(host, "conn_dogwood", audience=audience)
         fixture._field(host, "conn_dogwood")
         fixture._state(host, "conn_dogwood")
         host.execute(fixture.GRANT, ("ID:Dogwood", ALICE.id, STAMP))
     app["blocks"][1]["capabilityPin"]["connectorId"] = "conn_dogwood"
-    _create(host, app)
-    _create(host, app | {"title": "Review DoGwOoD trends"}, "private_title")
-    _fails(409, "sharing_held_pending_d04a", _default, host)
+    _create(host, app | {"title": "Unrelated Public Co"})
+    return app
+
+
+@pytest.mark.parametrize("state", ["missing", "disabled", "entitled"])
+def test_activation_looks_up_saved_owner(host, private_app, tmp_path, monkeypatch, state):
+    _update(host, 0)
+    monkeypatch.setenv(roster.ACCOUNTS_DIR_ENV, str(tmp_path))
+    with closing(open_db(tmp_path)) as db, db:
+        sql = """INSERT INTO accounts
+            (id, identity_key, display_name, email, profile_type, created_at, disabled)
+            VALUES (?, ?, ?, ?, 'analyst', ?, ?)"""
+        db.execute(sql, (BOB.id, "bob", "Bob", "bob@example.test", STAMP, 0))
+        if state != "missing":
+            db.execute(sql, (ALICE.id, "alice", "Alice", ALICE.email, STAMP, state == "disabled"))
+    activate = partial(_default, host, sharing_enabled=True, recipients=None)
+    if state == "entitled":
+        assert activate()["status"] == "active"
+    else:
+        with host:
+            host.execute(fixture.GRANT, ("ID:Dogwood", ADMIN.id, STAMP))
+        _fails(422, "recipient_unavailable", activate)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Review Dogwood  Tiles Feed",
+        "Check Dogwood\tTiles Feed",
+        "Review &#68;ogwood trends",
+        "Check Dog%77ood feed",
+        r"Check Dog\x77ood feed",
+        "Review Do\u0301gwood trends",
+    ],
+)
+def test_private_title_normalization(host, title):
+    term = "Dogwood Tiles Feed" if "Tiles" in title else "Dogwood"
+    fixture._version(host, "conn_tiles", audience=fixture.PRIVATE | {"issuer_ids": [term]})
+    draft = {"title": title}
+    _fails(422, "private_value_forbidden", roster.check_private_text_disclosure, host, draft)
+
+
+def test_ex_60c_07_hold_disclosure_and_withdrawal(host, private_app, monkeypatch):
+    _update(host, 0)
+    _update(host, 1, account_id=ALICE.id)
+    for held in (False, "false"):
+        _fails(409, "sharing_held_pending_d04a", _default, host, sharing_enabled=held)
     activate = partial(_default, host, sharing_enabled=True, recipients={10: ALICE, 11: BOB})
+    _create(host, private_app | {"title": "Review DoGwOoD trends"}, "private_title")
     _fails(422, "private_value_forbidden", activate, app_id="private_title")
-    _fails(422, "recipient_unavailable", activate, recipients={10: ALICE, 11: ALICE})
-    _fails(
-        422,
-        "recipient_unavailable",
-        activate,
-        recipients={10: ALICE, 11: replace(BOB, disabled=True)},
-    )
+    for bad in (ALICE, replace(BOB, disabled=True)):
+        _fails(422, "recipient_unavailable", activate, recipients={10: ALICE, 11: bad})
     assert roster.list_desk_defaults(host, **SCOPE) == {"rosterRev": 2, "defaults": []}
 
     preview = app_preview.preview_app
@@ -134,7 +171,7 @@ def test_ex_60c_07_hold_disclosure_and_withdrawal(host, app, monkeypatch):
         result = preview(db, **scope)
         assert result["completionStatus"] == "incomplete" and result["modelCalls"] == 0
         if scope["actor"] == BOB:
-            return result | {"nested": {"source": "CONN_DOGWOOD"}}
+            return result | {"nested": {"source": "CONN_DOG%57OOD"}}
         return result
 
     monkeypatch.setattr(app_preview, "preview_app", checked)
@@ -142,6 +179,8 @@ def test_ex_60c_07_hold_disclosure_and_withdrawal(host, app, monkeypatch):
     assert attempted == [ALICE.id, BOB.id]
     assert roster.list_desk_defaults(host, **SCOPE)["defaults"] == []
     monkeypatch.setattr(app_preview, "preview_app", preview)
+    with host:
+        host.execute(fixture.GRANT, ("Unrelated Public Co", ALICE.id, STAMP))
     assert activate() == {
         "deskId": DESK,
         "appId": APP,
@@ -151,7 +190,10 @@ def test_ex_60c_07_hold_disclosure_and_withdrawal(host, app, monkeypatch):
     }
     (approved,) = roster.list_desk_defaults(host, **SCOPE)["defaults"]
     assert (approved["approved_by"], approved["status"]) == (ADMIN.id, "active")
-    assert _default(host, "withdrawn")["status"] == "withdrawn"
+    _update(host, 2, "remove")
+    _update(host, 3, "remove", account_id=ALICE.id)
+    store.archive_app(host, APP, **_create_request(rev=1, op="archive"))
+    assert _default(host, status="withdrawn")["status"] == "withdrawn"
     assert host.execute("SELECT status FROM app_desk_defaults").fetchone() == ("withdrawn",)
 
 
