@@ -3,7 +3,6 @@
 import hashlib
 import json
 import logging
-import os
 import re
 import sqlite3
 import unicodedata
@@ -32,7 +31,6 @@ from deploy_workflow.iq import (
 )
 from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.storage_core.external_authority import (
-    AUTHORITY_ENV,
     Authority,
     AuthorityUnavailableError,
     issuer_grant_key,
@@ -197,6 +195,8 @@ class AccessPolicy:
 
 _DEFAULT_POLICY = AccessPolicy()
 _LOG = logging.getLogger(__name__)
+_BOUND_USES = ("retention", "display")
+_KEEP_USES = (*_BOUND_USES, "quote")
 
 
 class _LiveChecks(TypedDict, total=False):
@@ -508,32 +508,30 @@ def _connector_sources(
     links: tuple[str | None, int | None],
     uses: tuple[str, ...],
 ) -> tuple[int, ...]:
-    from deploy_workflow.iq import connector_observations as observations
     from deploy_workflow.iq import doc_versions
+    from deploy_workflow.iq import connector_observations as observations
 
     db, host = stores
+    if host is None:
+        return ()
     session, target = links
     linked = observations.resolve_session_pinned_note_ids(db, session) if session else ()
-    authority = partial(read_authority, outside=policy.authority_outside)
-    for note in dict.fromkeys((*linked, target)):
-        if note is None:
-            continue
-        if host is None and doc_versions.connector_pin_requirement(db, note) is not None:
-            raise AudienceRestriction
-        if host is not None:
-            rights = doc_versions.evaluate_connector_rights(
-                (db, host), note, actor_id=op.actor_id, now=op.now, authority=authority
-            )
-            observations.require_connector_rights(rights, uses)
+    outside = policy.authority_outside
+    for note in dict.fromkeys(linked if target is None else (*linked, target)):
+        doc_versions.connector_rights((db, host), note, op.actor_id, outside, op.now, *uses)
     return linked
+
+
+def _connector_host_required(db: sqlite3.Connection) -> bool:
+    meta = "SELECT 1 FROM meta WHERE key = 'connector_host_required' OR key GLOB ?"
+    schema = "SELECT 1 FROM schema_meta WHERE key = 'connector_host_required'"
+    return bool(db.execute(meta, ("connector_pins_required:*",)).fetchone()) or (
+        workbench_schema.has_table(db, "schema_meta") and db.execute(schema).fetchone() is not None
+    )
 
 
 def _locked_operation(op: Operation, clock: Callable[[], datetime] | None) -> Operation:
     return replace(op, now=max(op.now, (clock or partial(datetime.now, UTC))()))
-
-
-_BOUND_USES = ("retention", "display")
-_KEEP_USES = (*_BOUND_USES, "quote")
 
 
 def start_bound_note(
@@ -548,8 +546,6 @@ def start_bound_note(
     from deploy_workflow.iq.doc_versions import copy_connector_pins
 
     policy = checks.get("policy", _DEFAULT_POLICY)
-    if host_db is None and (policy is not _DEFAULT_POLICY or os.getenv(AUTHORITY_ENV)):
-        raise AudienceRestriction
     _valid_text(request.title, field="title")
     if request.text:
         _valid_text(request.text, field="text")
@@ -566,6 +562,8 @@ def start_bound_note(
     digest = _digest("start_bound", fields)
     stores = iq_db, host_db
     with ExitStack() as host_lock, write_transaction(iq_db):
+        if host_db is None and (policy is not _DEFAULT_POLICY or _connector_host_required(iq_db)):
+            raise AudienceRestriction
         if host_db is not None:
             host_lock.enter_context(write_transaction(host_db))
             op = _locked_operation(op, checks.get("clock"))
@@ -595,10 +593,10 @@ def start_bound_note(
         if draft.label == "private":
             chat.raise_label(iq_db, session.id, now=op.now)
         edition = _edition(iq_db, note_id, op.actor_id)
-        receipt = _record(iq_db, op, "start_bound", digest, edition)
         if host_db is not None:
+            iq_db.execute("INSERT OR IGNORE INTO meta VALUES ('connector_host_required', '1')")
             copy_connector_pins((iq_db, host_db), note_id, *sources)
-        return False, receipt
+        return False, _record(iq_db, op, "start_bound", digest, edition)
 
 
 def _private_issuers(

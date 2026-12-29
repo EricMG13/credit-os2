@@ -45,7 +45,7 @@ from deploy_workflow.iq import (
     workbench_schema,
 )
 from deploy_workflow.iq import store as iq_store
-from deploy_workflow.iq.connectors import ConnectorError, ConnectorRights
+from deploy_workflow.iq.connectors import ConnectorRights
 from deploy_workflow.iq.inputs import RunRef, issuers
 from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.storage_core.external_authority import (
@@ -81,6 +81,7 @@ _REVOKE = _ACTIVATION + "/revoke"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _LOG = logging.getLogger(__name__)
 _RECOVERY_READ_ERRORS = (StoreError, OSError, library_store.LibraryStoreError, sqlite3.Error)
+_PUBLISH_USES = ("retention", "display", "onward_distribution")
 _ASSEMBLY_ERRORS = {
     note_assembly.OperationConflict: (409, "operation_conflict"),
     note_assembly.AudienceRestriction: (422, "audience_restriction"),
@@ -161,9 +162,6 @@ def _connector_rights(
     return doc_versions.connector_rights(
         (stores.iq, stores.host), note, actor, stores.outside, now or iq_routes._now(), *uses
     )
-
-
-_PUBLISH_USES = ("retention", "display", "onward_distribution")
 
 
 def _note_attachments_authorized(stores: NoteStores, note_id: int, actor_id: int) -> bool:
@@ -1319,13 +1317,10 @@ def handle_notes_bound_post(
         text=_assembly_text(payload.get("text", "")),
         mnpi_label=_assembly_label(payload),
     )
+    op = _assembly_operation(actor, payload)
+    policy = replace(stores.attachments, authority_outside=stores.outside)
     replayed, receipt = note_assembly.start_bound_note(
-        stores.iq,
-        _assembly_operation(actor, payload),
-        request,
-        host_db=stores.host,
-        policy=replace(stores.attachments, authority_outside=stores.outside),
-        clock=iq_routes._now,
+        stores.iq, op, request, host_db=stores.host, policy=policy, clock=iq_routes._now
     )
     return (200 if replayed else 201), dict(receipt)
 
@@ -1756,16 +1751,15 @@ def _with_publication(
     )
 
 
+def _queue_access(stores: NoteStores, note: int, actor: int) -> bool:
+    rights = _connector_rights(stores, note, actor)
+    return rights.display and rights.retention and _note_attachments_authorized(stores, note, actor)
+
+
 def _queue_context(stores: NoteStores) -> review_queue.QueueContext:
     evidence = _rights_context(stores).evidence
     dbs = (stores.iq, stores.host)
-
-    def access(note: int, actor: int) -> bool:
-        connector = _connector_rights(stores, note, actor)
-        return connector.display and connector.retention and _note_attachments_authorized(
-            stores, note, actor
-        )
-
+    access = partial(_queue_access, stores)
     clock = (iq_routes._now, publication_service.reconcile_lineage_chronology)
     return review_queue.QueueContext(*dbs, evidence, evidence.layout.root, access, *clock)
 
@@ -1773,21 +1767,17 @@ def _queue_context(stores: NoteStores) -> review_queue.QueueContext:
 def _record_disposition(
     stores: NoteStores, viewer: review_queue.Viewer, data: review_queue.DispositionInput
 ) -> dict[str, Any]:
-    with ExitStack() as locks:
-        def reconcile(
-            iq: sqlite3.Connection, host: sqlite3.Connection, root: int, now: datetime
-        ) -> bool:
-            # This callback runs under the review service's IQ write lock.
-            locks.enter_context(write_transaction(host))
-            _connector_rights(
-                stores, data.note_id, viewer.actor_id, "retention", "display", now=now
-            )
-            if (target := data.successor_note_id) is not None and data.disposition == "revised":
-                reader = notes.PublicationReader(viewer.actor_id, stores.outside, viewer.is_admin)
-                if viewer_can_read_edition(stores, target, reader=reader) is None:
-                    raise refuse(404, "not_found")
-            return publication_service.reconcile_lineage_chronology(iq, host, root, now)
+    def reconcile(iq: sqlite3.Connection, db: sqlite3.Connection, root: int, now: datetime) -> bool:
+        # This callback runs under the review service's IQ write lock.
+        locks.enter_context(write_transaction(db))
+        _connector_rights(stores, data.note_id, viewer.actor_id, "retention", "display", now=now)
+        if (target := data.successor_note_id) is not None and data.disposition == "revised":
+            reader = notes.PublicationReader(viewer.actor_id, stores.outside, viewer.is_admin)
+            if viewer_can_read_edition(stores, target, reader=reader) is None:
+                raise refuse(404, "not_found")
+        return publication_service.reconcile_lineage_chronology(iq, db, root, now)
 
+    with ExitStack() as locks:
         ctx = replace(_queue_context(stores), chronology_sync=reconcile)
         return review_queue.record_disposition(ctx, viewer, data)
 
@@ -2000,8 +1990,6 @@ def _note_request(
             raise Reply(*_notes_route(handler, url, stores, note_path))
     except publication_service.Refused as error:
         raise Reply(error.status, error.body) from None
-    except ConnectorError as error:
-        raise refuse(error.status, "not_found" if error.status == 404 else error.code) from None
     except (thesis.InvalidTransition, thesis.RevisionConflict, thesis.NoVersion):
         raise refuse(409, "revision_conflict") from None
     except thesis.InvalidValue:

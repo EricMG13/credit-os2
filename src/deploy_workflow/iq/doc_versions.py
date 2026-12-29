@@ -354,12 +354,6 @@ def pin_note_document(
         return {"replayed": False, "rev": rev, "doc_id": data.doc_id}
 
 
-def connector_pin_requirement(iq: Db, note_id: int) -> str | None:
-    sql = "SELECT value FROM meta WHERE key = ?"
-    row = iq.execute(sql, (f"connector_pins_required:{note_id}",)).fetchone()
-    return str(row[0]) if row is not None else None
-
-
 def _pin_versions(host: Db, note_id: int) -> set[str]:
     sql = "SELECT observation_version FROM note_connector_pins WHERE note_id = ?"
     return {version for (version,) in host.execute(sql, (note_id,))}
@@ -369,17 +363,18 @@ def copy_connector_pins(stores: Stores, target: int, *sources: int) -> None:
     iq, host = stores
     copied = [observations.copy_note_connector_pins(host, src, target) for src in sources]
     if any(copied):
-        required = json.dumps(sorted(_pin_versions(host, target)))
+        value = json.dumps(sorted(_pin_versions(host, target)))
         # IQ commits first. The requirement survives a failed host commit.
-        sql = "REPLACE INTO meta VALUES ('connector_pins_required:' || ?, ?)"
-        iq.execute(sql, (target, required))
+        iq.execute("REPLACE INTO meta VALUES (?, ?)", (f"connector_pins_required:{target}", value))
 
 
 def evaluate_connector_rights(
     stores: Stores, note_id: int, **decision: Unpack[observations._Decision]
 ) -> ConnectorRights:
     iq, host = stores
-    if required := connector_pin_requirement(iq, note_id):
+    marker = f"connector_pins_required:{note_id}"
+    row = iq.execute("SELECT value FROM meta WHERE key = ?", (marker,)).fetchone()
+    if row and (required := row[0]):
         installed = observations.has_table(host, "note_connector_pins")
         pins = _pin_versions(host, note_id) if installed else set()
         if not pins or (required != "1" and not pins.issuperset(json.loads(required))):
@@ -388,10 +383,10 @@ def evaluate_connector_rights(
 
 
 def connector_rights(
-    stores: Stores, note_id: int, actor_id: int, outside: tuple[Path, ...], now: datetime, *uses: str
+    stores: Stores, note: int, actor: int, outside: tuple[Path, ...], now: datetime, *uses: str
 ) -> ConnectorRights:
     authority = partial(authority_store.read_authority, outside=outside)
-    rights = evaluate_connector_rights(stores, note_id, actor_id=actor_id, now=now, authority=authority)
+    rights = evaluate_connector_rights(stores, note, actor_id=actor, now=now, authority=authority)
     try:
         observations.require_connector_rights(rights, uses)
     except ConnectorError as error:

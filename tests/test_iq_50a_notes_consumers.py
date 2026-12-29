@@ -25,7 +25,7 @@ from deploy_workflow.iq import chat, doc_versions, holds, install, note_assembly
 from deploy_workflow.iq import connector_observations as obs
 from deploy_workflow.iq import connectors as registry
 from deploy_workflow.iq.store import FILE
-from deploy_workflow.storage_core.external_authority import read_authority
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_authority
 from react_frontend import routes_notes
 from react_frontend.library import _note_editions
 
@@ -128,7 +128,17 @@ def fail_write(evidence, monkeypatch):
 
                 def defaults(*args, **kwargs):
                     if service == "start_bound_note":
-                        pytest.raises(note_assembly.AudienceRestriction, original, *args)
+                        iq, op, draft = args
+                        replay = replace(op, operation_id="bound"), replace(draft, session_id=None)
+                        denied = note_assembly.AudienceRestriction
+                        with patch.context() as env:
+                            env.setenv(AUTHORITY_ENV, "")
+                            for unset in (False, True):
+                                if unset:
+                                    env.delenv(AUTHORITY_ENV)
+                                for request in ((op, draft), replay):
+                                    pytest.raises(denied, original, iq, *request)
+                        assert _state(wave) == before
                         return original(*args, host_db=kwargs["host_db"])
                     return original(*args)
 
@@ -258,9 +268,9 @@ def test_publish_and_distribution_surfaces(evidence, monkeypatch, phase):
 
 
 def _assert_distribution_narrowed(wave, path, phase, export, deliver):
+    before = _state(wave)
     fresh = _EXPORT | {"operation_id": "fresh-export"}
     if phase == "quote":
-        before = _state(wave)
         assert export(status=409) == {"error": "export_content_conflict"}
         assert _state(wave) == before
         saved = wave.post(path + "/export", fresh)
@@ -268,15 +278,13 @@ def _assert_distribution_narrowed(wave, path, phase, export, deliver):
         assert saved["delivery"]["rights"]["quote"] is link["rights"]["quote"] is False
         assert '"quote":false' in saved["html"]
         return
-    before = _state(wave)
     assert _get(wave, path)["text"] == _TEXT
     if phase == "export":
-        refused = export(status=422), wave.post(path + "/export", fresh, status=422)
-        error = "export_not_permitted"
+        denied = {"error": "export_not_permitted"}
+        assert export(status=422) == wave.post(path + "/export", fresh, status=422) == denied
     else:
         retry = _deliver(wave, path, "fresh", _other_id(wave), status=422)
-        refused, error = (deliver(status=422), retry), "distribution_not_permitted"
-    assert all(reply == {"error": error} for reply in refused)
+        assert deliver(status=422) == retry == {"error": "distribution_not_permitted"}
     assert _state(wave) == before
 
 
@@ -328,11 +336,23 @@ def _assert_preview_audience(wave, source, path, replay, deliver):
     assert _state(wave) == before
 
 
-@pytest.mark.parametrize("right", ["model_processing", "expiry"])
-def test_draft_rights_narrow_independently(evidence, fail_write, right):
+@pytest.mark.parametrize("right", ["model_processing", "expiry", "expiry-schema"])
+def test_draft_rights_narrow_independently(evidence, fail_write, monkeypatch, right):
     wave, source = evidence
+    if right.startswith("expiry"):
+        with monkeypatch.context() as env, install.connect(wave.accounts / FILE) as iq:
+            env.setenv(AUTHORITY_ENV, str(wave.authority) if right == "expiry" else "")
+            op = note_assembly.Operation(wave.owner.id, "legacy", _EXPIRY)
+            start = partial(note_assembly.start_bound_note, iq, op, note_assembly.BoundNote(0))
+            replayed, receipt = start()
+            assert not replayed and start() == (True, receipt | {"replayed": True})
     bound, note = _bound(wave, source)
-    if right == "expiry":
+    if right.startswith("expiry"):
+        if right == "expiry-schema":
+            with wave.deps.store.write() as iq:
+                key = "connector_host_required"
+                iq.execute("CREATE TABLE schema_meta AS SELECT * FROM meta WHERE key = ?", (key,))
+                iq.execute("DELETE FROM meta WHERE key = ?", (key,))
         sid = _continue(wave, note["session_id"])
         keep = _answer(wave, sid=sid) | {"operation_id": "keep"}
         _approve(wave, source, {"retention_expires_at": _EXPIRY.isoformat()})
