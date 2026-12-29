@@ -65,9 +65,8 @@ export const RunActivity = page(() => import("./RunActivity").then((file) => fil
 export const RunProgress = page(() => import("./RunProgress").then((file) => file.RunProgress));
 export const StartRun = page(() => import("./StartRun").then((file) => file.StartRun));
 const IqChatPage = page(() => import("../iq/IqChat").then((file) => file.IqChat));
-function LiveResearchRoute(
-  p: Omit<ComponentProps<typeof IqChatPage>, "flags" | "iqNoteWritesEnabled">,
-) {
+type ResearchRouteProps = Omit<ComponentProps<typeof IqChatPage>, "flags" | "verifyAccount">;
+function LiveResearchRoute(p: Omit<ResearchRouteProps, "iqNoteWritesEnabled">) {
   const flags = useResource(getWorkspaceFlags);
   if (flags.error)
     return createElement(
@@ -88,9 +87,10 @@ function LiveResearchRoute(
     ...p,
     flags: flags.value,
     iqNoteWritesEnabled: wire?.iqNoteWritesEnabled === true,
+    verifyAccount: true,
   });
 }
-function ResearchRoute(p: Omit<ComponentProps<typeof IqChatPage>, "flags">) {
+function ResearchRoute(p: ResearchRouteProps) {
   return p.readOnly ? createElement(IqChatPage, p) : createElement(LiveResearchRoute, p);
 }
 export const IqChat = Object.assign(ResearchRoute, { ask: IqChatPage.ask });

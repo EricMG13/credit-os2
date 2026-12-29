@@ -34,6 +34,8 @@ from deploy_workflow.storage_core.host_private import open_host_private
 
 NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
 EXPIRES = NOW + timedelta(seconds=1)
+_RETAIN_UNTIL_EXPIRY = {"retention_expires_at": EXPIRES.isoformat()}
+_DEFAULT_USE = ReadUse()
 CONNECTOR = "mock-series"
 TOOL = "lookup_series"
 INPUT = {"type": "object", "properties": {"series": {"type": "string"}}}
@@ -216,7 +218,7 @@ def test_schema_drift_blocks_saved_calls_and_templates(
     template = tmp_path / "macro-template.json"
     template.write_text(json.dumps(ASK), encoding="utf-8")
 
-    def reuse_template(*, use: ReadUse = ReadUse()) -> QualifiedRead:
+    def reuse_template(*, use: ReadUse = _DEFAULT_USE) -> QualifiedRead:
         saved = json.loads(template.read_text(encoding="utf-8"))
         return case.harness.invoke(saved, now=NOW, admin_toggle=True, use=use)
 
@@ -263,12 +265,11 @@ def test_catalogue_pin_uses_exact_wire_decimal(case: Case, enabled: None) -> Non
     _register(case.host, case.admin, case.server, version=2, schema_sha256=digest)
     scope = QualificationScope(case.server.id, CONNECTOR, case.admin, TOOL, digest)
     harness = OfflineQualification(case.iq, case.host, scope, case.replay)
-    body = (
+    prefix = (
         b'{"jsonrpc":"2.0","id":"offline","result":{"tools":[{"name":"lookup_series",'
         b'"annotations":{"readOnlyHint":true},"inputSchema":{"minimum":'
-        + number
-        + b"}}]}}"
     )
+    body = prefix + number + b"}}]}}"
     case.replay.replies.append(ReplayReply("tools/list", body))
     harness.inspect_catalogue(now=NOW, admin_toggle=True)
     assert harness.status == "ready"
@@ -427,9 +428,7 @@ def test_retention_expiry_withholds_cached_result(case: Case, enabled: None) -> 
     assert case.replay.dispatch_count == 2
 
 
-@pytest.mark.parametrize(
-    "case", [{"retention_expires_at": EXPIRES.isoformat()}], indirect=True
-)
+@pytest.mark.parametrize("case", [_RETAIN_UNTIL_EXPIRY], indirect=True)
 @pytest.mark.parametrize("delay", [0.999, 1.0])
 def test_retention_is_rechecked_at_response_completion(
     case: Case, enabled: None, delay: float
@@ -446,11 +445,10 @@ def test_retention_is_rechecked_at_response_completion(
     assert case.harness.receipt().dispatch_counts["call"] == 1
 
 
-@pytest.mark.parametrize(
-    "case", [{"retention_expires_at": EXPIRES.isoformat()}], indirect=True
-)
+@pytest.mark.parametrize("case", [_RETAIN_UNTIL_EXPIRY], indirect=True)
 def test_same_schema_upgrade_cannot_extend_old_record_retention(
-    case: Case, enabled: None
+    case: Case,
+    enabled: None,
 ) -> None:
     _catalogue(case)
     case.replay.replies.extend([_reply("tools/call", VALUES)] * 2)
@@ -481,9 +479,8 @@ def test_public_rows_with_unusable_status_are_withheld(
         {"visibility": "public", "value": 5, "status": "stale"},
         {"visibility": "public", "value": 6, "status": "partial"},
     ]
-    case.replay.replies.append(
-        _reply("tools/call", VALUES | {"structuredContent": {"rows": rows}})
-    )
+    payload = VALUES | {"structuredContent": {"rows": rows}}
+    case.replay.replies.append(_reply("tools/call", payload))
     assert _invoke(case).values == ("4", "5", "6")
 
 

@@ -386,7 +386,9 @@ it("clears the queue and reloads on a cancellation-only acknowledgement", async 
   const queue = await screen.findByRole("region", { name: "Queued follow-ups" });
   expect(within(queue).getByText("Queued follow-up")).toBeVisible();
   press(within(queue).getByRole("button", { name: "Cancel follow-up 1" }));
-  await waitFor(() => expect(loadSession).toHaveBeenCalledTimes(2));
+  await waitFor(() => {
+    expect(loadSession).toHaveBeenCalledTimes(2);
+  });
   expect(screen.queryByRole("region", { name: "Queued follow-ups" })).toBeNull();
 });
 

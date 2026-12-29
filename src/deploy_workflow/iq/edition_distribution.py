@@ -99,7 +99,6 @@ def _require_edition(
     edition = ctx.viewer(note_id)
     if edition is None or (manager and not ctx.manages(edition)):
         raise publication.Refused(404, "not_found")
-    _connector_access(ctx, note_id, ctx.actor_id, *observations.RETAINED_READ)
     operation = notes.publication_operation(ctx.iq, note_id)
     if operation is None or (
         live
@@ -111,6 +110,7 @@ def _require_edition(
         if ctx.manages(edition):
             raise publication.Refused(409, "revision_conflict")
         raise publication.Refused(404, "not_found")
+    _connector_access(ctx, note_id, ctx.actor_id, *observations.RETAINED_READ)
     return edition, operation
 
 

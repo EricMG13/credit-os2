@@ -370,7 +370,5 @@ class SecFilings:
         ):
             return AmendmentComparison("amendment_link_unverified")
         old, new = before[0], after[0]
-        status: Literal["unchanged", "changed"] = (
-            "unchanged" if old.text == new.text else "changed"
-        )
-        return AmendmentComparison(status, (old, new))
+        changed = old.text != new.text
+        return AmendmentComparison("changed" if changed else "unchanged", (old, new))

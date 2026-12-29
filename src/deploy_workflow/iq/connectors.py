@@ -31,7 +31,10 @@ _RIGHTS = ("display", "model_processing", "retention", "quote", "export", "onwar
 _ACTIONS = ("approve", "apply_repair", "suspend")
 _SHA = re.compile("[0-9a-f]{64}")
 _BINDING = re.compile("[A-Z][A-Z0-9_]{1,63}")
-_SECRET_PARAM = re.compile(r"token|key|secret|auth|credential|password|signature", re.I)
+_SECRET_PARAM = re.compile(
+    r"token|key|secret|auth|credential|password|signature",
+    re.IGNORECASE,
+)
 _AUDIENCE_KEYS = frozenset({"scope", "account_ids", "issuer_ids"})
 _POLICY_KEYS = frozenset((*_RIGHTS, "retention_expires_at"))
 _DEFINITION_TEXT = (
@@ -321,8 +324,8 @@ def _validate_field(field: object, policy: dict[str, Any]) -> None:
         raise ConnectorRefused("invalid_rights_override")
 
 
-def _validate_policy(policy: object) -> None:
-    if not isinstance(policy, dict) or policy.keys() - _POLICY_KEYS:
+def _validate_policy(policy: dict[str, Any]) -> None:
+    if policy.keys() - _POLICY_KEYS:
         raise ConnectorRefused("invalid_definition")
     if any(type(policy.get(name)) is not bool for name in _RIGHTS):
         raise ConnectorRefused("invalid_rights")
@@ -365,7 +368,7 @@ def _validate_definition(data: object) -> None:
 
 def _validate_definition_details(data: dict[str, Any]) -> None:
     audience, policy = data.get("audience"), data.get("rights")
-    if not _audience(audience):
+    if not _audience(audience) or not isinstance(policy, dict):
         raise ConnectorRefused("invalid_definition")
     _validate_policy(policy)
     binding = data.get("credential_binding_name")
@@ -694,11 +697,12 @@ def _impact(
     current = {"currentRev": state["rev"], "currentStatus": state["status"]}
     affected = {"affectedDraftCount": drafts, "affectedEditionCount": len(items) - drafts}
     proposal = {"connectorId": key, "proposedAction": action, "permissionDelta": delta}
-    return current | affected | proposal | {
+    details: Projection = {
         "affectedItems": items,
         "cacheInvalidationCount": 1,
         "impactDigest": digest,
     }
+    return current | affected | proposal | details
 
 
 _REGISTRY = """SELECT s.*, v.display_name, v.source_class, v.audience_json, v.rights_json,

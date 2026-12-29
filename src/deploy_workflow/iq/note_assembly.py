@@ -524,17 +524,17 @@ def _connector_sources(
 
 
 def _connector_host_required(db: sqlite3.Connection) -> bool:
-    if AUTHORITY_ENV in os.environ:
-        return True
     meta = "SELECT 1 FROM meta WHERE key = 'connector_host_required' OR key GLOB ?"
-    schema = "SELECT 1 FROM schema_meta WHERE key = 'connector_host_required'"
-    return (
+    if (
         workbench_schema.has_table(db, "meta")
         and db.execute(meta, ("connector_pins_required:*",)).fetchone() is not None
-    ) or (
-        workbench_schema.has_table(db, "schema_meta")
-        and db.execute(schema).fetchone() is not None
-    )
+    ):
+        return True
+    if not workbench_schema.has_table(db, "schema_meta"):
+        return False
+    # Connector-enabled chat creates this table. Authority alone also serves older stores.
+    schema = "SELECT 1 FROM schema_meta WHERE key = 'connector_host_required'"
+    return AUTHORITY_ENV in os.environ or db.execute(schema).fetchone() is not None
 
 
 def _locked_operation(op: Operation, clock: Callable[[], datetime] | None) -> Operation:

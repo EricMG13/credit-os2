@@ -106,9 +106,12 @@ class ConnectorObservation:
     policy_epoch: int = 0
 
 
-class _NotePin(ObservationAccess):
+class _NotePin(_AuthorityBoundary):
     note_id: int
     observation: ConnectorObservation
+    actor: Account
+    authority: NotRequired[AuthoritySource]
+    now: datetime
     role: NotRequired[PinRole]
 
 
@@ -235,10 +238,12 @@ def record_observation(
             raise ConnectorRefused("invalid_observation") from error
 
 
-def _authority(source: AuthoritySource, outside: Sequence[Path] = ()) -> Authority:
+def _authority(
+    source: AuthoritySource, outside: Sequence[Path] = (), *, now: datetime | None = None
+) -> Authority:
     try:
         if source is None:
-            return read_authority(outside=outside)
+            return read_authority(outside=outside, clock=None if now is None else lambda: now)
         authority = source() if callable(source) else source
     except AuthorityUnavailableError as error:
         raise ConnectorUnavailable() from error
@@ -325,7 +330,7 @@ def resolve_observation(
         raise ConnectorNotFound()
     with read_transaction(host):
         outside = lookup.get("outside", ())
-        live = _authority(lookup["authority"], outside)
+        live = _authority(lookup["authority"], outside, now=lookup["now"])
         now = _decision_time(live, lookup["now"])
         row = _latest(host, lookup["connector_id"], lookup["observation_id"], approved=True)
         row = _require_visible(host, row)
@@ -393,7 +398,7 @@ def pin_observation_to_note(
         key = tuple(getattr(pin["observation"], name) for name in _KEY)
         row = _require_visible(host, _cursor(host, _EXACT, *key).fetchone())
         roots = pin.get("outside", ())
-        live = _authority(pin["authority"], roots)
+        live = _authority(pin.get("authority"), roots, now=pin["now"])
         now = _decision_time(live, pin["now"])
         policy, rights = _live_policy(host, row, actor.id, live, now, outside=roots)
         require_connector_rights(rights, RETAINED_READ)
@@ -447,8 +452,9 @@ def _evaluate(
             return _NO_RIGHTS
         try:
             roots = decision.get("outside", ())
-            live = _authority(decision.get("authority"), roots)
-            at = _decision_time(live, decision.get("now"))
+            now = decision.get("now")
+            live = _authority(decision.get("authority"), roots, now=now)
+            at = _decision_time(live, now)
             rights = asdict(_ALL)
             for row in pins:
                 _require_visible(host, row)

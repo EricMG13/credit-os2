@@ -13,7 +13,7 @@ from datetime import datetime
 from functools import cache, partial
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_workflow.accounts import entitlements
@@ -447,16 +447,22 @@ def _viewer_access(
     reader: notes.PublicationReader,
     *,
     governance: bool = False,
-    withdrawal: bool = False,
+    access: Literal["read", "export", "withdrawal"] = "read",
 ) -> tuple[bool, edition_rights.ComponentRights | None]:
     note = edition.note
     actor_id = reader.actor_id
     if actor_id is None or not _can_read(edition, stores.host, actor_id, admin=reader.admin):
         return False, None
     operation = notes.publication_operation(stores.iq, note.idea_id)
-    connector = None if withdrawal else _connector_rights(stores, note.idea_id, actor_id)
-    if (connector is not None and not (connector.display and connector.retention)) or (
-        not notes.publication_visible(stores.host, note, edition.version.issuers, reader, operation)
+    connector = (
+        None if access == "withdrawal" else _connector_rights(stores, note.idea_id, actor_id)
+    )
+    # Export enforces retention after visibility so only authorized readers get that refusal.
+    connector_visible = connector is None or (
+        connector.display and (connector.retention or access == "export")
+    )
+    if not connector_visible or not notes.publication_visible(
+        stores.host, note, edition.version.issuers, reader, operation
     ):
         return False, None
     if governance or operation is None:
@@ -485,7 +491,7 @@ def _viewer_access(
         notes.publication_delivery(stores.host, note.idea_id, operation) == "published"
     ):
         rights = edition_rights.evaluate_rights(ctx, published, operation, recipient_id=actor_id)
-        if connector is not None:
+        if connector is not None and access == "read":
             edition_distribution.narrow_connector_rights(rights, connector)
         return rights["display"], rights
     rights = edition_rights.source_rights(ctx, published, operation, recipient_id=actor_id)
@@ -493,14 +499,19 @@ def _viewer_access(
 
 
 def viewer_can_read_edition(
-    stores: NoteStores, note_id: int, *, reader: notes.PublicationReader, historical: bool = True
+    stores: NoteStores,
+    note_id: int,
+    *,
+    reader: notes.PublicationReader,
+    historical: bool = True,
+    access: Literal["read", "export"] = "read",
 ) -> publication_service.Edition | None:
     if notes._note(stores.iq, note_id) is None:
         return None
     try:
         edition = _read_edition(stores.iq, note_id)
         governance = historical and _governance(edition, reader)
-        if _viewer_access(stores, edition, reader, governance=governance)[0]:
+        if _viewer_access(stores, edition, reader, governance=governance, access=access)[0]:
             return publication_service.Edition(*edition)
     except (thesis.Forbidden, thesis.NoVersion, ValueError) as error:
         _LOG.warning("Invalid linked Research Note (%s).", type(error).__name__)
@@ -1151,7 +1162,7 @@ def handle_note_withdraw_post(
     def load() -> publication_service.Edition:
         edition = _read_edition(stores.iq, _id(note_id))
         if (edition.note.owner_id != actor.id and not reader.admin) or not _viewer_access(
-            stores, edition, reader, governance=True, withdrawal=True
+            stores, edition, reader, governance=True, access="withdrawal"
         )[0]:
             raise refuse(404, "not_found")
         if edition.note.status not in ("published", "superseded", "withdrawn") or (
@@ -1488,11 +1499,12 @@ def _distribution_route(
     if venue is None:
         raise refuse(503, "notes_unavailable")
     reader = _reader(stores, actor)
+    access: Literal["read", "export"] = "export" if action == "export" else "read"
     ctx = edition_distribution.Distribution(
         _rights_context(stores),
         venue,
         actor.id,
-        partial(viewer_can_read_edition, stores, reader=reader),
+        partial(viewer_can_read_edition, stores, reader=reader, access=access),
         reader.admin,
     )
     if action == "deliveries":

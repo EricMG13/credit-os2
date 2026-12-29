@@ -14,7 +14,7 @@ import test_iq_50a_chat_consumers as chat_cases
 import test_iq_50a_notes_consumers as note_cases
 from test_iq_10b_e2e_controls import Wave
 from test_iq_40a_publication_authority import _create, _host
-from test_iq_50a_observations import AUTH, NOW, POLICY, SAMPLE
+from test_iq_50a_observations import AUTH, NOW, SAMPLE
 from test_iq_50a_registry_rights import DEFINITION, FIELD, _change, _checks
 
 from deploy_workflow.accounts import sessions
@@ -259,10 +259,9 @@ def test_ex_50c_03_retries_keep_first_ingestion_and_conflicts_roll_back(vintage_
     assert tuple(vintage_db.iterdump()) == before
 
 
-def _approve(host, admin, *, initial=0, version=1, rights=None, policy=None):
+def _approve(host, admin, *, initial=0, policy=MACRO_POLICY, **version_policy):
     update = partial(_change, host, admin, connector_id=CONNECTOR.connector_id)
-    version_policy = {"version": version, "rights": rights or POLICY}
-    definition = (policy or MACRO_POLICY) | version_policy
+    definition = policy | version_policy
     update(connectors.register_connector, initial, definition=definition)
     update(connectors.validate_connector, initial + 1, checks=_checks(admin.id))
     update(connectors.approve_connector, initial + 2)

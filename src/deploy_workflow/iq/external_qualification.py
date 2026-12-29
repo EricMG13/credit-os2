@@ -144,7 +144,7 @@ class QualificationScope:
     tool: str
     schema_sha256: str
     authority: AuthoritySource = None
-    guard: outbound.Guard = outbound.Guard()
+    guard: outbound.Guard = field(default_factory=outbound.Guard)
 
     def __post_init__(self) -> None:
         mcp_client.mcp_name(self.tool)

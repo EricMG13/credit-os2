@@ -10,8 +10,10 @@ import { useResource } from "../connected/useResource";
 export function DataSourcePicker() {
   const { value, error } = useResource(loadAnalystDataSources);
   return (
-    <section
+    <div
+      role="region"
       aria-label="Data sources"
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard scrolling.
       tabIndex={0}
       className={
         "grid max-h-80 gap-3 overflow-y-auto border-t border-border-hairline bg-surface-card " +
@@ -63,7 +65,7 @@ export function DataSourcePicker() {
           ))}
         </ul>
       )}
-    </section>
+    </div>
   );
 }
 

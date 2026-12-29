@@ -443,8 +443,11 @@ def test_unrelated_account_cannot_distinguish_retention_expiry(evidence, monkeyp
     monkeypatch.setattr(routes_notes.iq_routes, "_now", lambda: before)
     assert _get(wave, path + "/deliveries") == {"deliveries": []}
     assert _get(wave, path + "/deliveries", token=wave.other, status=404) == _MISSING
+    export = partial(wave.post, path + "/export", _EXPORT, token=wave.other, status=404)
+    assert export() == _MISSING
     monkeypatch.setattr(routes_notes.iq_routes, "_now", lambda: expiry)
     assert _get(wave, path + "/deliveries", token=wave.other, status=404) == _MISSING
+    assert export() == _MISSING
 
 
 def test_delivery_checks_audience_and_operation_before_recipient_rights(evidence):

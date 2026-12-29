@@ -308,7 +308,7 @@ function isPermittedObservation(value: unknown, id: string, obs: string): value 
     [value.currency, value.valueText].every(nullableText) &&
     (value.displayText === undefined || nullableText(value.displayText)) &&
     isRights(value.rights) &&
-    value.rights.display === true
+    value.rights.display
   );
 }
 

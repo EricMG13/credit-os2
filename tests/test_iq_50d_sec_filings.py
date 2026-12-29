@@ -18,7 +18,6 @@ from test_iq_40a_publication_authority import _create
 from test_iq_40d_routes import _register_pair, live
 from test_iq_50a_registry_rights import DEFINITION, NOW, _checks, registry
 
-from deploy_workflow.accounts import store as account_store
 from deploy_workflow.iq import connector_observations, connectors, sec_filings
 from deploy_workflow.run_start import public_sources
 from deploy_workflow.signal import store as signal_store
@@ -345,8 +344,8 @@ def test_sec_amendment_is_not_an_admin_verified_terms_replacement(synthetic, liv
     assert live.rows(_TERMS_COUNT) == [(1,)]
 
 
-def _filing_policy(registry, accounts_dir: Path, *filings: sec_filings.SecFiling):
-    host, reader, change, admin_id = registry
+def _filing_policy(registry, *filings: sec_filings.SecFiling):
+    host, reader, change, admin = registry
     field = DEFINITION["fields"][0] | {
         "field_id": "filing_form",
         "label": "Form",
@@ -362,11 +361,8 @@ def _filing_policy(registry, accounts_dir: Path, *filings: sec_filings.SecFiling
         "fields": [field],
     }
     change(connectors.register_connector, 0, definition=definition)
-    change(connectors.validate_connector, 1, checks=_checks(admin_id))
+    change(connectors.validate_connector, 1, checks=_checks(admin.id))
     change(connectors.approve_connector, 2)
-    with closing(account_store.open_db(accounts_dir, create=False)) as accounts:
-        admin = account_store.account_by_id(accounts, admin_id)
-    assert admin is not None
     for filing in filings:
         observation = _filing_observation(filing)
         connector_observations.record_observation(
@@ -410,10 +406,10 @@ def _filing_observation(
     )
 
 
-def test_reopen_revalidates_cutoff_and_live_access(synthetic, registry, tmp_path) -> None:
+def test_reopen_revalidates_cutoff_and_live_access(synthetic, registry) -> None:
     """EX-50D-06 [SYNTHETIC-UNIT], backed by a real connector suspension."""
     first = synthetic.open_accession(_AMENDMENT, _view())
-    snapshot = _filing_policy(registry, tmp_path / "accounts", first)
+    snapshot = _filing_policy(registry, first)
     view = replace(_view(), rights_snapshot=snapshot)
     assert _ids(synthetic.list_filings(view, search=_AMENDMENT)) == (_AMENDMENT,)
     assert synthetic.open_link(_SYNTHETIC_LINK, view) == first
@@ -438,17 +434,13 @@ def test_comparison_pins_authority_and_registry(
 ) -> None:
     view = _view()
     filings = archived_pair.list_filings(view)
-    snapshot = _filing_policy(registry, tmp_path / "accounts", *filings)
-    _, reader, _, admin_id = registry
+    snapshot = _filing_policy(registry, *filings)
+    _, reader, _, admin = registry
     initial = Authority("1", 0, NOW, frozenset({(reader.id, "acme")}))
     updated = replace(initial, revision="2", revoked_grants=frozenset())
     authority = Mock(side_effect=[initial, updated])
     resolve = connector_observations.resolve_observation
     checked: list[tuple[str, datetime, connectors.AuthoritySource]] = []
-    accounts_path = tmp_path / "accounts"
-    with closing(account_store.open_db(accounts_path, create=False)) as accounts:
-        admin = account_store.account_by_id(accounts, admin_id)
-    assert admin is not None
 
     def switch_after_first(
         host: Connection,
@@ -482,11 +474,11 @@ def test_comparison_pins_authority_and_registry(
 
 
 def test_authority_outage_propagates_and_recovers(
-    archived_pair: sec_filings.SecFilings, registry, tmp_path: Path
+    archived_pair: sec_filings.SecFilings, registry
 ) -> None:
     view = _view()
     filings = archived_pair.list_filings(view)
-    snapshot = _filing_policy(registry, tmp_path / "accounts", *filings)
+    snapshot = _filing_policy(registry, *filings)
     recovered = Authority("1", 0, NOW, frozenset())
     authority = Mock(side_effect=[AuthorityUnavailableError("offline"), recovered])
     view = replace(view, rights_snapshot=partial(snapshot, authority=authority))

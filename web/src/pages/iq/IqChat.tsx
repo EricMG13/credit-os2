@@ -915,6 +915,7 @@ function SessionPoller(p: {
 }
 
 type IqChatProps = Omit<ComponentProps<typeof IqChatWorkspace>, "notesOnly">;
+type IqChatEntryProps = IqChatProps & { verifyAccount?: boolean };
 type QueueCancellation = { cancelled: true };
 type QueueUpdate = SessionReply["queued"] | QueueCancellation;
 
@@ -948,12 +949,13 @@ function AccountResearchWorkspace(props: IqChatProps) {
   }
   if (value === undefined) return <p role="status">Loading research workspace…</p>;
   if (value.kind !== "authenticated" || value.account.id !== props.viewerId) {
-    return <PageNotFound />;
+    return <PageNotFound readOnly={Boolean(props.readOnly)} />;
   }
   if (value.account.profile_type === "admin" || value.account.local === true) {
     return <IqChatWorkspace key="chat" {...props} />;
   }
-  if (value.account.capabilities?.iq_access !== true) return <PageNotFound />;
+  if (value.account.capabilities?.iq_access !== true)
+    return <PageNotFound readOnly={Boolean(props.readOnly)} />;
   return (
     <IqChatWorkspace
       {...props}
@@ -966,9 +968,9 @@ function AccountResearchWorkspace(props: IqChatProps) {
   );
 }
 
-export function IqChat(props: IqChatProps) {
-  // The signed-in route waits for a profile before mounting. Local mode can learn its ID later.
-  const [accountRoute] = useState(() => props.viewerId !== undefined);
+export function IqChat({ verifyAccount = false, ...props }: IqChatEntryProps) {
+  // Verify the live route's initial viewer. Local mode can learn its ID after mounting.
+  const [accountRoute] = useState(() => verifyAccount && props.viewerId !== undefined);
   const query = new URLSearchParams(props.search ?? window.location.search);
   const source = query.get("source");
   const obs = query.get("obs");
@@ -5025,7 +5027,9 @@ function IqChatWorkspace({
                             <Button
                               size="sm"
                               color="secondary"
-                              onPress={() => selectEdition(id)}
+                              onPress={() => {
+                                selectEdition(id);
+                              }}
                             >
                               {title}
                             </Button>

@@ -14,7 +14,7 @@ import pytest
 import test_iq_chat_http_wiring as wiring
 from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
 from test_iq_30b_keep_compare import MEMBERS, UNAVAILABLE, _sealed_comparison_body
-from test_iq_50a_observations import NOW, POLICY, SAMPLE, _approve, _draft, _pin
+from test_iq_50a_observations import NOW, POLICY, SAMPLE, _approve, _draft
 from test_iq_50a_registry_rights import DEFINITION, _change
 from test_iq_50a_schema_migration import _write_authority
 from test_iq_chat_http_files import _disk_files, _std_headers, _upload, _wait_complete
@@ -37,7 +37,10 @@ from deploy_workflow.iq import (
     runner,
 )
 from deploy_workflow.iq.chat_store import ChatStore
-from deploy_workflow.iq.connector_observations import record_observation
+from deploy_workflow.iq.connector_observations import (
+    pin_observation_to_note,
+    record_observation,
+)
 from deploy_workflow.iq.connectors import register_connector, retire_connector, suspend_connector
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
@@ -84,7 +87,14 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
         note = _draft(db, owner)
         _approve(host, owner, rights=POLICY | {"retention_expires_at": NOW.isoformat()})
         saved = record_observation(host, actor=owner, observation=SAMPLE, now=BEFORE)
-        _pin(db, host, owner, note, saved, now=BEFORE)
+        pin_observation_to_note(
+            db,
+            host,
+            actor=owner,
+            note_id=note,
+            observation=saved,
+            now=BEFORE,
+        )
     created = _request(case, "POST", "/sessions", {"noteId": note}, status=201)
     return case, clock, deps.store, private, note, created["id"]
 

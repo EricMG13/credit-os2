@@ -129,11 +129,8 @@ def _preview_target_version(values: list[str]) -> int | None:
 def _impact_stores(
     host: Path, path: Path | None, mode: Literal["ro", "rw"]
 ) -> Iterator[tuple[sqlite3.Connection, sqlite3.Connection | None]]:
-    source = (
-        install.connect(path, mode)
-        if path is not None and os.path.lexists(path)
-        else nullcontext()
-    )
+    iq_path = path if path is not None and os.path.lexists(path) else None
+    source = install.connect(iq_path, mode) if iq_path is not None else nullcontext()
     with (
         source as iq_db,
         closing(open_host_private(host, read_only=mode == "ro")) as db,
