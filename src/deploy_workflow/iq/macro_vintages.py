@@ -183,11 +183,7 @@ def _save(db: Connection, vintage: MacroVintage) -> None:
     ingested = vintage.ingestion_time_utc
     if not _eligible(release, ingested):
         raise MacroVintageError("ingestion_precedes_release")
-    series_key = (
-        vintage.series.provider,
-        vintage.series.series_id,
-        vintage.point.day.isoformat(),
-    )
+    series_key = (vintage.series.provider, vintage.series.series_id, vintage.point.day.isoformat())
     precision = vintage.precision_kind
     if db.execute(
         """SELECT 1 FROM macro_vintages WHERE (provider, series_id, observation_date) = (?, ?, ?)
@@ -221,9 +217,11 @@ def _save(db: Connection, vintage: MacroVintage) -> None:
 def _csv_rows(body: str, series: MacroSeries) -> list[tuple[MacroPoint, str]]:
     """Read normalized archive columns or a single-series current CSV."""
     rows = csv.DictReader(io.StringIO(body), strict=True)
+    keys = {"date": "date", "observation_date": "observation_date"}
+    keys.setdefault(series.series_id.lower(), series.series_id)
     headers = [
-        key if (key := header.strip().lower()) in ("date", "observation_date") else header
-        for header in rows.fieldnames or []
+        col if col in ("value_text", "release_vintage_utc") else keys.get(col.strip().lower(), col)
+        for col in rows.fieldnames or []
     ]
     rows.fieldnames = headers
     day_key = "observation_date" if "observation_date" in headers else "date"

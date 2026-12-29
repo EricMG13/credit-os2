@@ -123,7 +123,9 @@ def test_ex_50c_01_exact_changes_use_each_series_observed_dates(vintage_db):
     assert (ten_before.value_text, ten_after.value_text) == ("4.335", "4.30")
 
 
-@pytest.mark.parametrize("body", [f"{HEADER}{DAY},,2.40\n", f"DATE,DGS10\n{DAY},2.40\n"])
+@pytest.mark.parametrize(
+    "body", [f"{HEADER}{DAY},,2.40\n", f"DATE,DGS10\n{DAY},2.40\n", f"Date,dgs10\n{DAY},2.40\n"]
+)
 def test_ex_50c_02_current_snapshot_cannot_be_staged_for_a_draft(vintage_db, live, body):
     """[SYNTHETIC-UNIT] Current CSV and [CONTROLLED-OFFLINE-FIXTURE] draft staging."""
     snapshot = ingest_macro_csv(vintage_db, SERIES, body, ingested_at=NOW, source_ref=SOURCE)
