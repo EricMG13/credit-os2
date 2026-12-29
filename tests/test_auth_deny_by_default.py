@@ -36,7 +36,7 @@ import react_frontend
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.run_start import service as run_start_service
 from deploy_workflow.signal import service as signal_service
-from react_frontend import Server, signal_host
+from react_frontend import Server, routes_notes, signal_host
 
 REPO = Path(__file__).resolve().parent.parent
 METHODS = ("GET", "POST", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS")
@@ -363,6 +363,7 @@ class Spies:
             self._wrap("scenarios", react_frontend._scenario_request, other_only=True),
         )
         iq_request = react_frontend._iq_request
+        assert iq_request is routes_notes._iq_request
 
         def iq_spy(handler: Any, url: urllib.parse.SplitResult, routes: Any) -> None:
             if handler.command in OTHER_METHODS or _data_sources_path(url.path):

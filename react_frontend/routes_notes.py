@@ -57,7 +57,7 @@ from deploy_workflow.storage_core.external_authority import (
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.publications import DelivRevisionDto, MnpiLabel, ResearchNoteDto
 
-from . import admission, iq_1b, iq_chat, iq_chat_v2, iq_selections, iq_tools_s2
+from . import admission, iq_1b, iq_chat, iq_chat_v2, iq_selections, iq_tools_s2, routes_data_sources
 from . import iq as iq_routes
 
 if TYPE_CHECKING:
@@ -124,6 +124,8 @@ def _iq_request(
     url: SplitResult,
     routes: _AppRoutes,
 ) -> None:
+    if routes_data_sources.is_analyst_path(url.path):
+        routes_data_sources.analyst_request(handler, url, routes)
     if url.path in (_ACTIVATION, _REVOKE):
         _publication_admin(handler, url.path, routes)
     if monitor := _MONITOR_PATH.fullmatch(url.path):

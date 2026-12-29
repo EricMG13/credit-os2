@@ -27,7 +27,7 @@ from deploy_workflow.iq import store as iq_store
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.publications import DealEntitlementDto
-from react_frontend import Server, _SignalReplies, routes_data_sources
+from react_frontend import Server, _SignalReplies, routes_data_sources, routes_notes
 
 PICKER = "/connected/iq/data-sources"
 KEY = "internal_library"
@@ -159,6 +159,20 @@ def test_impact_preview_writes_nothing_even_when_renewal_is_due(app: App) -> Non
         assert get(IMPACT + suffix) == (400, {"error": "invalid_action"})
     assert get(f"{CONNECTORS}/absent/impact-preview?action=apply_repair") == UNAVAILABLE
     assert _snapshot(app) == before
+    assert get(CONNECTORS)[0] == 200
+    with closing(store.open_db(app.accounts, create=False)) as db:
+        assert not sessions.refresh_due(db, token, now=datetime.now(UTC))
+
+
+def test_impact_preview_rejects_expired_and_disabled_admin_sessions(app: App) -> None:
+    _source(app, KEY)
+    path = IMPACT + "?action=apply_repair"
+    with closing(store.open_db(app.accounts)) as db:
+        created = datetime.now(UTC) - sessions.SESSION_LENGTH
+        expired = sessions.mint_session(db, app.admin.id, now=created)
+        assert _call(app, "GET", path, expired) == (401, {"error": "sign in first"})
+        store.disable_account(db, app.admin.id)
+    assert _call(app, "GET", path, app.admin_token) == (401, {"error": "sign in first"})
 
 
 def test_stale_preview_and_idempotent_repair(app: App) -> None:
@@ -317,7 +331,7 @@ def test_analyst_request_fails_closed(app: App) -> None:
         handler.account = actor
         for path in (PICKER, _observation(KEY)):
             with pytest.raises(Reply) as denied:
-                routes_data_sources.analyst_request(handler, urlsplit(path), config)
+                routes_notes._iq_request(handler, urlsplit(path), config)
             assert (denied.value.status, denied.value.body) == (status, {"error": "unavailable"})
 
 

@@ -51,6 +51,11 @@ def admin_allow(path: str) -> str | None:
     return None
 
 
+def is_impact_preview(path: str) -> bool:
+    item = _ADMIN_ITEM.fullmatch(path)
+    return item is not None and item[2] == "impact-preview"
+
+
 def is_analyst_path(path: str) -> bool:
     return path == _ANALYST_PATH or _OBSERVATION.fullmatch(path) is not None
 

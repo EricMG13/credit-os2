@@ -185,10 +185,12 @@ def check_and_renew(
     is_page: Callable[[str], bool],
     *,
     is_open: Callable[[str, str], bool],
+    renew_session: bool = True,
 ) -> tuple[store.Account | None, str | None, str | None]:
     """``check`` and ``renew`` on one open of the store per request: the session lookup and the
     renewal-due read share a connection, and nothing is kept between requests, so a session
-    revoked or expired before this request is refused by it. Returns (account, token, renewed)."""
+    revoked or expired before this request is refused by it. Read-only routes can disable the
+    renewal write. Returns (account, token, renewed)."""
     path = urllib.parse.urlsplit(handler.path).path
     cookie_name = session_cookie_name(handler)
     token = session_token(handler.headers.get_all("Cookie") or [], name=cookie_name)
@@ -198,7 +200,7 @@ def check_and_renew(
         db = store.open_db(folder, create=False)  # a store error propagates, as in check
         try:
             account = sessions.session_account(db, token, now=datetime.now(UTC))
-            if account is not None and _renewable(handler, token):
+            if renew_session and account is not None and _renewable(handler, token):
                 renewed = _renew_on(db, token)
         finally:
             db.close()

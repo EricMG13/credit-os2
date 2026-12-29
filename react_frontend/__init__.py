@@ -465,6 +465,9 @@ class _SignalReplies(service.Handler):
                 router.accounts,
                 lambda path: _app_page(path, signal=self.hosted is not None, sign_in=True),
                 is_open=router.is_open,
+                renew_session=not (
+                    self.command == "GET" and routes_data_sources.is_impact_preview(path)
+                ),
             )
         elif self.accounts is not None:
             # A store with no sign-in routes cannot read a session: refuse, do not serve unchecked.
@@ -831,13 +834,6 @@ def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRo
         raise http_base.refuse(503, "admin_store_unavailable") from None
 
 
-def _app_iq_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
-    if routes_data_sources.is_analyst_path(url.path):
-        routes_data_sources.analyst_request(handler, url, routes)
-    else:
-        _iq_request(handler, url, routes)
-
-
 def _other_method(
     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
 ) -> None:
@@ -854,7 +850,7 @@ def _other_method(
     elif iq_chat_v2.is_v2_path(path) or iq_chat.is_chat_path(path):
         handler.serve_request(lambda url: _iq_chat_any_request(handler, url, routes))
     elif iq_routes.is_iq_path(path):
-        handler.serve_request(lambda url: _app_iq_request(handler, url, routes))
+        handler.serve_request(lambda url: _iq_request(handler, url, routes))
     elif http_routes.is_coverage_v2_path(path):
         handler.serve_request(lambda url: _coverage_v2_request(handler, url, routes))
     elif path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
@@ -881,7 +877,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     _iq_1b_request(handler, url, routes)
     _iq_chat_v2_request(handler, url, routes)
     _iq_chat_request(handler, url, routes)
-    _app_iq_request(handler, url, routes)
+    _iq_request(handler, url, routes)
     _coverage_v2_request(handler, url, routes)
     _library_request(handler, url, routes)
     _market_request(handler, url, routes)
@@ -1036,7 +1032,7 @@ def _handler(
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
             _iq_chat_request(self, url, routes)
-            _app_iq_request(self, url, routes)
+            _iq_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
             _library_request(self, url, routes)
             _market_request(self, url, routes)
@@ -1055,7 +1051,7 @@ def _handler(
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
             _iq_chat_request(self, url, routes)
-            _app_iq_request(self, url, routes)
+            _iq_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
             _library_request(self, url, routes)
             _market_request(self, url, routes)
