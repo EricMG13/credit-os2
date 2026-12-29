@@ -224,7 +224,7 @@ def analyst_request(handler: "_SignalReplies", url: SplitResult, routes: "_AppRo
         raise _reply(404, {"error": "unavailable"})
     if routes.preview or host is None or not isinstance(routes.iq, iq.Deps):
         raise _reply(503, {"error": "unavailable"})
-    outside = (routes.iq.accounts, routes.iq.layout.root, host)
+    outside: tuple[Path, ...] = (routes.iq.accounts, routes.iq.layout.root, host)
     if routes.shared_catalog_dir is not None:
         outside += (routes.shared_catalog_dir,)
     authority = partial(read_authority, outside=outside)
