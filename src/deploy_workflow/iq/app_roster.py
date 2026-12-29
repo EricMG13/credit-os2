@@ -154,8 +154,8 @@ def _norm(text: str) -> str:
 def _private_pattern(db: Connection) -> re.Pattern[str] | None:
     names = {_norm(raw) for (raw,) in db.execute(_PRIVATE_TERMS) if isinstance(raw, str)}
     names.update(name.removeprefix("id:").removeprefix("name:").strip() for name in tuple(names))
-    names.discard("")
-    return re.compile("|".join(map(re.escape, sorted(names)))) if names else None
+    terms = "|".join(map(re.escape, sorted(names - {""})))
+    return re.compile(rf"(?<![a-z0-9])(?:{terms})(?![a-z0-9])") if terms else None
 
 
 def _reject_disclosure(
@@ -183,7 +183,7 @@ def _check_free_text(pattern: re.Pattern[str] | None, definition: dict[str, obje
             else block
             for block in blocks
         ]
-    _reject_disclosure(pattern, text)
+    _reject_disclosure(pattern, text, scan_keys=True)
 
 
 def check_private_text_disclosure(db: Connection, definition: dict[str, object]) -> None:
@@ -270,8 +270,8 @@ def _check_activation(
             authority=authority,
             now=now,
         )
-        # The neutral binding has no private source or issuer metadata to publish.
-        _reject_disclosure(pattern, preview, scan_keys=True)
+        # Preview keys come from the server schema. Check the values for private text.
+        _reject_disclosure(pattern, preview, scan_keys=False)
 
 
 def set_desk_default(

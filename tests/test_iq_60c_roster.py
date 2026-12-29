@@ -67,15 +67,13 @@ def test_ex_60c_05_removal_and_rejoin(host, app):
     _update(host, 0, account_id=ALICE.id)
     _update(host, 1)
     shares = "INSERT INTO app_shares VALUES (?, ?, ?, ?, ?, 2, 1, 'active', NULL, ?, ?)"
+    entries = [
+        ("in", APP, ALICE.id, BOB.id, DESK, STAMP, STAMP),
+        ("out", "bob_app", BOB.id, ALICE.id, DESK, STAMP, STAMP),
+        ("other-desk", "bob_app", BOB.id, 21, "DESK-2", STAMP, STAMP),
+    ]
     with host:
-        host.executemany(
-            shares,
-            [
-                ("in", APP, ALICE.id, BOB.id, DESK, STAMP, STAMP),
-                ("out", "bob_app", BOB.id, ALICE.id, DESK, STAMP, STAMP),
-                ("other-desk", "bob_app", BOB.id, 21, "DESK-2", STAMP, STAMP),
-            ],
-        )
+        host.executemany(shares, entries)
     assert _update(host, 2, "remove", reason="Desk transfer") == {
         "deskId": DESK,
         "accountId": BOB.id,
@@ -150,6 +148,19 @@ def test_private_title_normalization(host, title):
     _fails(422, "private_value_forbidden", roster.check_private_text_disclosure, host, draft)
 
 
+def test_short_private_issuer_does_not_block_unrelated_default(host, app):
+    audience = fixture.PRIVATE | {"issuer_ids": ["ID:ON", "ID:completionStatus"]}
+    with host:
+        fixture._version(host, "conn_on", audience=audience)
+    app["blocks"][2]["pauseRule"] = None
+    _create(host, app | {"title": "Completion, action, version"})
+    _update(host, 0)
+    activate = partial(_default, host, sharing_enabled=True, recipients={10: ALICE, 11: BOB})
+    assert activate()["status"] == "active"
+    _create(host, app | {"title": "Review id:on"}, "private_title")
+    _fails(422, "private_value_forbidden", activate, app_id="private_title")
+
+
 def test_ex_60c_07_hold_disclosure_and_withdrawal(host, private_app, monkeypatch):
     _update(host, 0)
     _update(host, 1, account_id=ALICE.id)
@@ -209,23 +220,15 @@ def test_ex_60c_09_other_desk_update_after_restore(host, app):
 
 def test_create_participates_in_outer_write(host, app):
     req = _create_request()
+    expected = {"appId": APP, "version": 1, "rev": 1, "status": "private", "replayed": False}
     with pytest.raises(RuntimeError, match="open write transaction"):
         store._create_app_in_tx(host, APP, app, req)
     with pytest.raises(InterruptedError), write_transaction(host):
         receipt = store._create_app_in_tx(host, APP, app, req)
-        assert receipt == {
-            "appId": APP,
-            "version": 1,
-            "rev": 1,
-            "status": "private",
-            "replayed": False,
-        }
+        assert receipt == expected
         assert store._create_app_in_tx(host, APP, app, req) == receipt | {"replayed": True}
         raise InterruptedError
-    for sql in (
-        "SELECT COUNT(*) FROM app_state",
-        "SELECT COUNT(*) FROM app_definitions",
-        "SELECT COUNT(*) FROM app_validation_ops",
-    ):
-        assert host.execute(sql).fetchone() == (0,)
+    counts = """SELECT (SELECT COUNT(*) FROM app_state), (SELECT COUNT(*) FROM app_definitions),
+        (SELECT COUNT(*) FROM app_validation_ops)"""
+    assert host.execute(counts).fetchone() == (0, 0, 0)
     assert _create(host, app) == receipt
