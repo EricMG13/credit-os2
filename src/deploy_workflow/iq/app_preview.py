@@ -276,7 +276,7 @@ def preview_app(
     simulate_restricted: bool = False,
     **scope: Unpack[app_store._Scope],
 ) -> _Payload:
-    """Load and evaluate an owner-scoped saved app or the caller's current draft."""
+    """Evaluate an accessible saved version or the caller's current draft."""
     app_store._resolve_authority(scope)
     if (app_id is None) == (definition is None):
         raise app_store.AppRefused("invalid_request")
@@ -286,11 +286,12 @@ def preview_app(
         raise app_store.AppForbidden() if app_id is None else app_store.AppNotFound()
     with read_transaction(db):
         if app_id is not None:
-            saved = app_store._owned(db, app_id, actor)
-            assert saved is not None
-            sql = "SELECT definition_json FROM app_definitions WHERE app_id=? AND version=?"
-            version = saved["active_version"]
-            definition = json.loads(db.execute(sql, (app_id, version)).fetchone()[0])
+            from deploy_workflow.iq import app_sharing
+
+            saved = app_sharing.open_shared_or_owned_app(db, app_id, **scope)
+            definition = saved["definition"]
+            if saved["accessRole"] != "owner":
+                definition = app_sharing._load_definition(db, app_id, saved["grantedVersion"])
         access = _access(db, scope, simulate_restricted)
         catalogue = load_app_catalogue(db, **scope)
         issuers = set(bound.issuers)
