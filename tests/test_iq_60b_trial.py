@@ -90,26 +90,37 @@ def test_ex_60b_06_and_07_states_and_confirmation(run, docs, definition):
 
 
 @pytest.mark.parametrize(
-    "change", ["receipt", "unicode", "resultId", "valueText", "omitted", "missing", "blockId"]
+    "change",
+    [
+        "receipt",
+        "utf8",
+        "resultId",
+        "valueText",
+        "omit",
+        "-valueText",
+        "blockId",
+        "statusLabel",
+        "-blockId",
+    ],
 )
 def test_ex_60b_07_reject_tampering_without_changing_results(run, change):
     initial = run()
     submitted = _confirm(initial)
-    if change in ("receipt", "unicode"):
+    if change in ("receipt", "utf8"):
         submitted["trial_receipt"] += "0" if change == "receipt" else "é"
-    elif change == "omitted":
+    elif change == "omit":
         del submitted["prior_cells"]
-    elif change == "missing":
-        del submitted["prior_cells"]["L1"]["leverage"]["valueText"]
+    elif change.startswith("-"):
+        del submitted["prior_cells"]["L1"]["leverage"][change[1:]]
     else:
         submitted["prior_cells"]["L3"]["leverage"][change] = "altered"
     grid = run(**submitted)
     assert grid["bulkOfferAllowed"] is False and grid["recheckedCount"] == 0
     assert grid["trialReceipt"] == initial["trialReceipt"]
     for actual, original in zip(_cells(grid), _cells(initial), strict=True):
-        assert all(actual[k] == original[k] for k in ("depHash", "resultId", "status", "valueText"))
+        assert actual | {"reused": original["reused"]} == original
         assert "replacedPriorResultId" not in actual
-    if change in ("receipt", "unicode"):
+    if change in ("receipt", "utf8"):
         assert all(c["reused"] for c in _cells(grid)[:3])
 
 
@@ -152,9 +163,7 @@ def test_ex_60b_08_selective_recheck(run, docs):
 @pytest.mark.parametrize(
     ("argument", "update"),
     [
-        ("documents", {"revision": None}),
-        ("documents", {"revision": " "}),
-        ("documents", {"revision": "rev\x00"}),
+        *(("documents", {"revision": v}) for v in (None, " ", "rev\x00")),
         ("documents", {"label": ""}),
         ("documents", {"docId": "L2"}),
         ("documents", {"contentSha256": "A" * 64}),
@@ -166,13 +175,16 @@ def test_ex_60b_08_selective_recheck(run, docs):
         ("prior_cells", []),
         ("prior_cells", {"L\x00": {}}),
         ("prior_cells", {"L1": {"leverage": {"extra": True}}}),
-        ("prior_cells", {"L1": {"leverage": {"valueText": "\ud800"}}}),
+        *(("prior_cells", {"L1": {"leverage": {"valueText": v}}}) for v in ("\ud800", {}, [], 0)),
+        pytest.param("definition", [_block("ctx", "context_selector", 0, "")], id="context-only"),
     ],
 )
-def test_closed_input_schema(run, docs, argument, update):
+def test_closed_input_schema(run, docs, definition, argument, update):
     if argument == "documents":
         doc = {key: value for key, value in (docs[0] | update).items() if value is not None}
         update = [doc, *docs[1:]]
+    elif argument == "definition":
+        update = definition | {"blocks": update}
     with pytest.raises(app_store.AppRefused, match="^invalid_request$") as error:
         run(**{argument: update})
     assert error.value.status == 422
@@ -203,10 +215,8 @@ def test_definition_and_runtime_refusals(run, definition):
 
 
 def test_no_provider_imports():
-    tree = ast.parse(Path(app_trial.__file__).read_text())
-    nodes = (node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)))
-    imports = {ast.unparse(node) for node in nodes}
-    assert imports <= {
+    nodes = ast.walk(ast.parse(Path(app_trial.__file__).read_text()))
+    assert {ast.unparse(n) for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))} <= {
         "import hmac",
         "import re",
         "from hashlib import sha256",

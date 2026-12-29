@@ -134,7 +134,7 @@ def _valid_prior_row(row: object) -> bool:
         and block.strip()
         and isinstance(cell, dict)
         and cell.keys() <= _Cell.__annotations__.keys()
-        and all(not isinstance(value, str) or _text(value) for value in cell.values())
+        and all(value is None or isinstance(value, bool) or _text(value) for value in cell.values())
         for block, cell in row.items()
     )
 
@@ -187,9 +187,10 @@ def _matches(cell: _Cell, prior: _PriorCell) -> bool:
     return (
         cell["reused"]
         and prior.get("status") == cell["status"]
+        and prior.get("statusLabel") == cell["statusLabel"]
+        and prior.get("blockId") == cell["blockId"]
         and "valueText" in prior
         and prior["valueText"] == cell["valueText"]
-        and (prior.get("blockId") is None or prior.get("blockId") == cell["blockId"])
     )
 
 
@@ -213,17 +214,17 @@ def _grid(
 ) -> TrialGrid:
     blocks = cast("list[dict[str, str]]", definition["blocks"])
     kinds = {block["blockId"]: block["kind"] for block in blocks}
-    order = validation.execution_order
-    columns = [block for block in order if kinds[block] in _GRID_KINDS] or [
-        block for block in order if kinds[block] != "context_selector"
-    ]
+    eligible = [block for block in validation.execution_order if kinds[block] != "context_selector"]
+    columns = [block for block in eligible if kinds[block] in _GRID_KINDS] or eligible
+    if not columns:
+        raise app_store.AppRefused("invalid_request")
     taxonomy = cast("dict[str, str]", definition.get("statusTaxonomy", {}))
     labels = {status: taxonomy.get(key, default) for status, (key, default) in _LABELS.items()}
     count = min(len(docs), TRIAL_LIMIT)
     previous = request.get("prior_cells") or {}
     rows: list[_Row] = []
     entries = []
-    matching = bool(columns)
+    matching = True
     for i, doc in enumerate(docs):
         doc_id = doc["docId"]
         prior_row = previous.get(doc_id, {})
