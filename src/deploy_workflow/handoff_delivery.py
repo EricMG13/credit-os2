@@ -44,7 +44,7 @@ from deploy_vii.model._cells import no_negative_zero
 from deploy_vii.registry import modules
 from deploy_vii.report_view import FactCoord, ReportView, build, pathways
 from deploy_workflow.handoff_contract import HEADINGS, LegacySignalOrigin
-from deploy_workflow.model.redact import KEY_PATTERN
+from deploy_workflow.model.redact import KEY_PATTERN, Redactor, home_paths
 from deploy_workflow.prose_checks import redact_diagnostic_text
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 
@@ -435,8 +435,15 @@ def _preview(text: str, limit: int = 80, *, reverse: bool = False) -> str:
     return "".join(reversed(parts) if reverse else parts)
 
 
+_REDACTOR = Redactor()
+
+
+def _final_redaction(text: str) -> str:
+    return _REDACTOR.text(home_paths(text))
+
+
 def _redact_row(text: str) -> str:
-    return redact_diagnostic_text(text, KEY_PATTERN)
+    return redact_diagnostic_text(text, KEY_PATTERN, final_pass=_final_redaction)
 
 
 def _boundary_index(text: str, expected: int, actual: int) -> int:

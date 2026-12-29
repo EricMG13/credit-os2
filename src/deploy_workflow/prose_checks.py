@@ -34,7 +34,7 @@ comments, list markers removed. Decisions where the ruling is silent:
 """
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Context, Decimal, localcontext
 from itertools import groupby
 from typing import NamedTuple
@@ -2298,14 +2298,17 @@ _DIAGNOSTIC_SEPARATOR = re.compile(r"(?<!\\)\|")
 _EXTRA_CREDENTIAL = re.compile(
     r"(?i:Bearer)[ \t]+[A-Za-z0-9._~+/\-=]+"
     r"|(?i:https?://)[^:/@\s|]+:[^/@\s|]+@"
-    r"|(?i:API_KEY|TOKEN|PASSWORD|SECRET)[ \t]*[:=][ \t]*"
-    r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s|,;]+)"""
-    r"|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]+)?"
+    r"""|(?<![A-Za-z0-9_])(?i:["']?[A-Za-z0-9_]*(?:API_KEY|ACCESS_KEY|SECRET_KEY|SECRET|"""
+    r"""TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|AUTH_KEY)["']?\s*[:=]\s*)"""
+    r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s|'"\x60;]+)"""
+    r"|(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\."
+    r"(?:eyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]{6,})?|[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{6,})"
     r"|-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) [A-Z0-9 ]*KEY)-----"
 )
 _BEARER_VALUE = re.compile(r"[A-Za-z0-9._~+/\-=]+")
 _ACCESS_KEY = re.compile(r"(?=((?:AKIA|ASIA)[0-9A-Z]{16}))")
-_KEY_END = re.compile(r"[ \t]|\|[ \t]*-?\d+(?:\.\d+)?[ \t]*(?:\||$)")
+_KEY_END = re.compile(r"[ \t]*\|[ \t]*[+-]?\$?\d[\d,.]{0,8}(?:%|x|bps|m|bn)?[ \t]*(?:\||$)")
+_FIXED_LABEL = re.compile(r"[ \t]+\|[ \t]+[A-Za-z]{1,9}[ \t]*(?:\||$)")
 _NEGATIVE_CELL = re.compile(r"sk[ \t]+\|[ \t]+-\d+[ \t]*(?:\||$)")
 _PIPE_SEP = re.compile(r"\\?\|[ \t]*")
 _PIPE_PROBE_WINDOW = 128
@@ -2394,20 +2397,38 @@ def _pipe_split_spans(
         if not _can_cross_boundary(collapsed, k, max_end):
             continue
         end = _match_key_at(collapsed, k, key_pattern)
-        if end is not None:
+        if end is not None and _keep_candidate(
+            text, orig_index[k], orig_index[end - 1] + 1, intact
+        ):
             collapsed_spans.append((k, end))
             max_end = max(max_end, end)
 
     collapsed_spans.extend(_extra_spans(collapsed, pipe_boundaries))
     collapsed_spans.extend(_split_bearers(collapsed, pipe_boundaries))
-    spans = _merge_orig_spans(collapsed_spans, orig_index)
-    # Keep a separate financial cell visible after an already complete key.
-    return [
-        (start, end)
-        for start, end in spans
-        if not _NEGATIVE_CELL.match(text, start)
-        and not (start in intact and _KEY_END.match(text, intact[start]))
+    # Filter before merging so a financial neighbor cannot discard a later key.
+    candidates = [
+        (cs, ce)
+        for cs, ce in collapsed_spans
+        if _keep_candidate(text, orig_index[cs], orig_index[ce - 1] + 1, intact)
     ]
+    return _merge_orig_spans(candidates, orig_index)
+
+
+def _keep_candidate(text: str, start: int, end: int, intact: dict[int, int]) -> bool:
+    if _NEGATIVE_CELL.match(text, start):
+        return False
+    if text.startswith(("ASIA", "AKIA"), start) and "|" in text[start:end]:
+        # A region followed by four years of figures can look like an AWS ID.
+        return not re.fullmatch(r"(?:ASIA|AKIA)[ |\t0-9]+", text[start:end])
+    if start not in intact:
+        return True
+    stop = intact[start]
+    if _KEY_END.match(text, stop):
+        return False
+    # A complete 36-character GitHub token can precede a short column label.
+    return not (
+        stop - start == 40 and text.startswith("gh", start) and _FIXED_LABEL.match(text, stop)
+    )
 
 
 def _split_bearers(text: str, boundaries: list[int]) -> Iterator[tuple[int, int]]:
@@ -2441,7 +2462,12 @@ def _extra_spans(text: str, boundaries: list[int]) -> list[tuple[int, int]]:
     return spans
 
 
-def redact_diagnostic_text(text: str, key_pattern: re.Pattern[str] = _CONTEXT_KEYS) -> str:
+def redact_diagnostic_text(
+    text: str,
+    key_pattern: re.Pattern[str] = _CONTEXT_KEYS,
+    *,
+    final_pass: Callable[[str], str] | None = None,
+) -> str:
     """Mask credentials before clipping diagnostic text, retaining each cell separator."""
     intact = {match.start(): match.end() for match in key_pattern.finditer(text)}
     spans = [*intact.items(), *_extra_spans(text, [])]
@@ -2465,7 +2491,8 @@ def redact_diagnostic_text(text: str, key_pattern: re.Pattern[str] = _CONTEXT_KE
         )
         pos = end
     out.append(text[pos:])
-    return "".join(out)
+    masked = "".join(out)
+    return final_pass(masked) if final_pass is not None else masked
 
 
 def _tracked_line(

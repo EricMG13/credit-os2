@@ -1,6 +1,7 @@
 """Repair decisions use the public refusal text and the draft alone."""
 
 import re
+from time import perf_counter
 
 import pytest
 
@@ -297,6 +298,8 @@ def test_separator_and_header_boundary_redaction() -> None:
 @pytest.mark.parametrize(
     "row",
     [
+        "| ASIA | 1250 | 3400 | 5600 | 7800 |",
+        "| sk- | -5 | x |",
         "| EBITDA | 120 | 98765 |",
         "| $1,250.5m | 5.2x | 123456789012 |",
         "| FY2024 | 2024-09-30 | 3.1% |",
@@ -309,7 +312,7 @@ def test_separator_and_header_boundary_redaction() -> None:
     ],
 )
 def test_financial_diagnostics_preserved(row: str) -> None:
-    message = _diagnostic(2, row, row.rindex("|", 0, -1) + 1)
+    message = _diagnostic(2, row, 15 if "ASIA" in row else row.rindex("|", 0, -1) + 1)
     assert REPLACEMENT not in message
     assert row.replace("\\", r"\\") in message
     if "98765" in row:
@@ -329,6 +332,11 @@ def test_spaced_credential_neighbor(neighbor: str) -> None:
 @pytest.mark.parametrize(
     "credential",
     [
+        "eyJhbGciOiJIUzI1NiJ9.e30.demoSignature",
+        "PASSWORD=demo,Token12345",
+        "AWS_SECRET_ACCESS_KEY=secretvalue123",
+        "SECRET_KEY=secretvalue123",
+        '"password": "supersecret"',
         "Bearer demoToken12345",
         "https://user:secretpass@example.com/path",
         "API_KEY=secretvalue123",
@@ -367,6 +375,57 @@ def test_padded_splits(token: str) -> None:
         (message,) = hd.table_faults(f"|a|b|\n|---|---|\n{row}")
         assert message.count(REPLACEMENT) == 2, cut
         assert all(token[i : i + 6] not in message for i in range(len(token) - 5)), cut
+
+
+def test_jwt_prefix_run() -> None:
+    text = "|a|b|\n|---|---|\n|x|" + "eyJ" * 20_000 + "|z|"
+    start = perf_counter()
+    hd.table_faults(text)
+    assert perf_counter() - start < 0.2
+
+
+@pytest.mark.parametrize("first", ["ghp_" + "A" * 36 + "|12345", " sk | -5 "])
+def test_filtered_neighbor_split(first: str) -> None:
+    row = f"|{first}|ghp_BBBB|{'B' * 32}|"
+    (message,) = hd.table_faults(f"|a|b|\n|---|---|\n{row}")
+    assert "BBBBBB" not in message
+    assert "ghp_BBBB" not in message
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "sk-" + "B" * 36,
+        "sk-" + "B" * 48,
+        "sk-proj-" + "B" * 36,
+        "sk-ant-api03-" + "B" * 36,
+        "github_pat_" + "B" * 36,
+        "tvly-" + "B" * 24,
+    ],
+)
+def test_open_ended_splits(token: str) -> None:
+    leaks = []
+    for cut in range(1, len(token)):
+        row = f"| {token[:cut]} | {token[cut:]} | 98765 |"
+        messages = [
+            _diagnostic(line, row, 9 if line == 0 else row.rindex("|", 0, -1) + 1)
+            for line in range(3)
+        ]
+        loss = next(item for item in lost_values(row, "") if item["value"] == "98765")
+        messages.append(str(loss["context"]))
+        if any(
+            message.count(REPLACEMENT) < 2 or "BBBBBB" in message for message in messages
+        ) or f"({REPLACEMENT}, line" not in _where(loss):
+            leaks.append(cut)
+    assert not leaks
+
+
+def test_final_redactor(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Redactor, "text", lambda self, value: value + " checked")
+    assert (
+        hd._redact_row("TOKEN=secretvalue /home/analyst/report")
+        == "[redacted] <home>/report checked"
+    )
 
 
 def test_overlapping_access_keys() -> None:
