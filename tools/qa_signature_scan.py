@@ -256,12 +256,12 @@ def _case(label: str) -> str:
 
 def _markdown_tables(markdown: str) -> list[tuple[str, list[str], list[list[str]]]]:
     tables: list[tuple[str, list[str], list[list[str]]]] = []
-    heading = ""
+    heading: str | None = ""
     header: list[str] | None = None
     rows: list[list[str]] = []
     for line in markdown.splitlines() + [""]:
         line = line.strip()
-        if line.startswith("|"):
+        if line.startswith("|") and heading is not None:
             cells = [cell.strip() for cell in line[1:].removesuffix("|").split("|")]
             if header is None:
                 header, rows = cells, []
@@ -269,12 +269,12 @@ def _markdown_tables(markdown: str) -> list[tuple[str, list[str], list[list[str]
                 continue
             else:
                 rows.append(cells)
-        elif header is not None:
+        elif header is not None and heading is not None:
             tables.append((heading, header, rows))
             header, rows = None, []
         if line.startswith("#"):
             label = _clean(line)
-            heading = "" if _NONANNUAL.search(label) else _case(label)
+            heading = None if _NONANNUAL.search(label) else _case(label)
     return tables
 
 
@@ -391,7 +391,17 @@ def _paired_parts(cell: str) -> list[str]:
     parts = re.split(r"\s+/\s+", cell.strip())
     if len(parts) == 2:
         return parts
-    return cell.split("/") if cell.count("/") == 1 else []
+    parts = cell.split("/")
+    if len(parts) == 2:
+        return parts
+    if len(parts) == 3:
+        if "/".join(parts[:2]).casefold() == "n/a":
+            return ["N/A", parts[2]]
+        if "/".join(parts[1:]).casefold() == "n/a":
+            return [parts[0], "N/A"]
+    if cell.casefold() == "n/a/n/a":
+        return ["N/A", "N/A"]
+    return []
 
 
 def _record_row(

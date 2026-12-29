@@ -1136,7 +1136,13 @@ def test_plus_metric_headers_are_not_leverage_ratios(run_copy: Path) -> None:
 
 @pytest.mark.parametrize(
     ("pair", "metric"),
-    [("999 / N/A", "closing_debt"), ("N/A / 999", "closing_cash")],
+    [
+        ("999 / N/A", "closing_debt"),
+        ("N/A / 999", "closing_cash"),
+        ("999/N/A", "closing_debt"),
+        ("N/A/999", "closing_cash"),
+        ("999/n/a", "closing_debt"),
+    ],
 )
 def test_partial_pair_preserves_duplicate_mismatch(run_copy: Path, pair: str, metric: str) -> None:
     report = _annual_scan(
@@ -1195,10 +1201,15 @@ def test_numeric_plus_metrics_do_not_override_amounts(run_copy: Path) -> None:
         "Quarterly",
     ],
 )
-def test_nonannual_heading_cannot_supply_case(run_copy: Path, period: str) -> None:
-    report = _annual_scan(
-        run_copy, f"### Base case {period}\n| Year | FCF |\n| FY2025E | 14 |", fcf=14
+@pytest.mark.parametrize("explicit_case", [False, True])
+def test_nonannual_heading_skips_table(run_copy: Path, period: str, explicit_case: bool) -> None:
+    table = (
+        "| Case | Year | FCF |\n| Base | 2025 | 99 |"
+        if explicit_case
+        else "| Year | FCF |\n| FY2025E | 14 |"
     )
+    report = _annual_scan(run_copy, f"### Base case {period}\n{table}", fcf=14)
+    assert report["S6_forecast_mismatches"] == {}
     assert report["S6_rows_compared"] == 0
     assert report["S6_complete"] is False
 
