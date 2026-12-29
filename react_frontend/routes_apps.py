@@ -1,14 +1,23 @@
 """HTTP routes for private, declarative IQ apps."""
 
+import hmac
 import logging
 import re
+import secrets
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from deploy_workflow import http_base
-from deploy_workflow.iq import app_catalogue, app_store, app_validator, connectors
+from deploy_workflow.iq import (
+    app_catalogue,
+    app_preview,
+    app_store,
+    app_trial,
+    app_validator,
+    connectors,
+)
 from deploy_workflow.storage_core.external_authority import read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
@@ -16,16 +25,27 @@ from deploy_workflow.storage_core.protocols import StoreError
 from . import iq, routes_data_sources
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from . import _AppRoutes, _SignalReplies
 
 _ITEM = re.compile(
     r"/connected/iq/apps/([^/]+)(?:/(versions|rollback-pointer|archive|screen-ref))?"
 )
 _ID = re.compile(r"[a-z][a-z0-9_-]{0,47}")
+_RESERVED = frozenset({"validate", "preview", "trial-grid"})
+_READ_ONLY_POST = {
+    "/connected/iq/apps/validate": "validate",
+    "/connected/iq/apps/preview": "preview",
+    "/connected/iq/apps/trial-grid": "trial-grid",
+}
+_TRIAL_SECRET = secrets.token_bytes(32)
 _LIMIT = 65536
 _METHODS = {
     "catalogue": "GET",
     "validate": "POST",
+    "preview": "POST",
+    "trial-grid": "POST",
     "apps": "GET, POST",
     "item": "GET",
     "versions": "GET, POST",
@@ -51,8 +71,8 @@ class _Route(NamedTuple):
 def _match(path: str) -> _Route | None:
     if path == "/connected/iq/app-catalogue":
         return _Route("catalogue")
-    if path == "/connected/iq/apps/validate":
-        return _Route("validate")
+    if action := _READ_ONLY_POST.get(path):
+        return _Route(action)
     if path == "/connected/iq/apps":
         return _Route("apps")
     if match := _ITEM.fullmatch(path):
@@ -70,7 +90,7 @@ def _wrong_method(allow: str | None, method: str) -> bool:
 
 
 def skip_session_renewal(path: str, method: str) -> bool:
-    return path == "/connected/iq/apps/validate" or _wrong_method(allow_header(path), method)
+    return path in _READ_ONLY_POST or _wrong_method(allow_header(path), method)
 
 
 def defer_session_renewal(path: str, method: str) -> bool:
@@ -94,7 +114,7 @@ def _app_id(segment: str) -> str:
         key = routes_data_sources._segment(segment)
     except connectors.ConnectorNotFound as error:
         raise app_store.AppNotFound() from error
-    if not _ID.fullmatch(key) or key == "validate":
+    if not _ID.fullmatch(key) or key in _RESERVED:
         raise app_store.AppNotFound()
     return key
 
@@ -141,18 +161,73 @@ def _app_reply(error: app_store.AppError) -> http_base.Reply:
     return http_base.Reply(error.status, body)
 
 
-def _envelope(handler: http_base.Handler, action: str) -> dict[str, Any]:
+def _json_body(handler: http_base.Handler) -> dict[str, Any]:
     try:
-        payload = _body(handler)
+        return _body(handler)
     except app_validator.InvalidAppJsonError as error:
         body = {"error": "invalid_json", "refusals": [asdict(error.refusal)]}
         raise http_base.Reply(422, body) from None
+
+
+def _envelope(handler: http_base.Handler, action: str) -> dict[str, Any]:
+    payload = _json_body(handler)
     fields: dict[str, type] = {"operationId": str, **_EXTRA_FIELDS[action]}
     if action != "apps":
         fields["expectedRev"] = int
     if payload.keys() != fields.keys() or any(type(payload[k]) is not t for k, t in fields.items()):
         raise app_store.AppRefused("invalid_request")
     return payload
+
+
+def _preview_reply(
+    handler: http_base.Handler, db: sqlite3.Connection, scope: app_store._Scope
+) -> http_base.Reply:
+    payload = _json_body(handler)
+    if (
+        payload.keys() - {"appId", "definition", "bindings", "simulateRestricted"}
+        or not isinstance(payload.get("bindings"), dict)
+        or ("appId" in payload) == ("definition" in payload)
+        or ("appId" in payload and not isinstance(payload["appId"], str))
+        or ("definition" in payload and not isinstance(payload["definition"], dict))
+        or not isinstance(payload.get("simulateRestricted", False), bool)
+    ):
+        raise app_store.AppRefused("invalid_request")
+    result = app_preview.preview_app(
+        db,
+        app_id=payload.get("appId"),
+        definition=payload.get("definition"),
+        bindings=payload["bindings"],
+        simulate_restricted=payload.get("simulateRestricted", False),
+        **scope,
+    )
+    return http_base.Reply(200, result)
+
+
+def _trial_reply(
+    handler: http_base.Handler, db: sqlite3.Connection, host: "Path", scope: app_store._Scope
+) -> http_base.Reply:
+    payload = _json_body(handler)
+    if (
+        payload.keys() - {"definition", "documents", "priorCells", "trialConfirmed", "trialReceipt"}
+        or not isinstance(payload.get("definition"), dict)
+        or not isinstance(payload.get("documents"), list)
+        or not isinstance(payload.get("priorCells"), dict | None)
+        or not isinstance(payload.get("trialConfirmed", False), bool)
+        or not isinstance(payload.get("trialReceipt"), str | None)
+    ):
+        raise app_store.AppRefused("invalid_request")
+    key = hmac.digest(_TRIAL_SECRET, str(host.resolve()).encode("utf-8"), "sha256")
+    result = app_trial.evaluate_trial_grid(
+        db,
+        definition=payload["definition"],
+        documents=payload["documents"],
+        prior_cells=payload.get("priorCells"),
+        trial_confirmed=payload.get("trialConfirmed", False),
+        trial_receipt=payload.get("trialReceipt"),
+        hmac_key=key,
+        **scope,
+    )
+    return http_base.Reply(200, result)
 
 
 def _write(
@@ -225,6 +300,10 @@ def request(handler: "_SignalReplies", path: str, routes: "_AppRoutes") -> None:
         authority = read_authority(outside=outside)
         scope: app_store._Scope = {"actor": actor, "authority": authority, "now": authority.now}
         with closing(open_host_private(host, shared_root=root, read_only=True)) as db:
+            if route.action == "preview":
+                raise _preview_reply(handler, db, scope)
+            if route.action == "trial-grid":
+                raise _trial_reply(handler, db, host, scope)
             if not connectors._enabled(actor):
                 raise app_store.AppNotFound() if route.segment else app_store.AppForbidden()
             if route.action == "validate":

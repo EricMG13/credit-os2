@@ -116,6 +116,8 @@ APP_CATALOGUE = "/connected/iq/app-catalogue"
 APP_METHODS = {
     APP_CATALOGUE: "GET",
     APPS + "/validate": "POST",
+    APPS + "/preview": "POST",
+    APPS + "/trial-grid": "POST",
     APPS: "GET, POST",
     APPS + "/rv_app_1": "GET",
     APPS + "/rv_app_1/versions": "GET, POST",
