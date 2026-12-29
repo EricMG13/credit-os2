@@ -58,10 +58,6 @@ class ObservationScope(TypedDict):
     expected_version: NotRequired[str | None]
 
 
-class _Lookup(ObservationScope):
-    requested_use: str
-
-
 @dataclass(frozen=True, kw_only=True)
 class ConnectorObservation:
     connector_id: str
@@ -125,16 +121,14 @@ def _latest(host: Connection, connector: str, obs_id: str, *, approved: bool = F
 def _observation(
     row: Row, *, policy: Row | None = None, rights: ConnectorRights = ConnectorRights()
 ) -> ConnectorObservation:
-    values: dict[str, Any] = dict(row)
-    del values["created_at"]
+    values: dict[str, Any] = {name: row[name] for name in row.keys() if name != "created_at"}
     for name in _TIMES:
         if values[name] is not None:
             values[name] = datetime.fromisoformat(values[name])
     if policy is not None:
         values["max_age_seconds"] = policy["max_age_seconds"]
         values["policy_epoch"] = policy["policy_epoch"]
-    values["rights"] = rights
-    return ConnectorObservation(**values)
+    return ConnectorObservation(**values, rights=rights)
 
 
 def record_observation(
@@ -145,8 +139,7 @@ def record_observation(
     if observation.timezone != "UTC":
         raise ConnectorRefused("invalid_observation_timezone")
     data = asdict(observation)
-    for name in ("max_age_seconds", "rights", "policy_epoch", "observation_version"):
-        del data[name]
+    del data["max_age_seconds"], data["rights"], data["policy_epoch"], data["observation_version"]
     for name in _TIMES:
         if data[name] is not None:
             data[name] = utc_text(data[name])
@@ -184,17 +177,25 @@ def _authority(source: AuthoritySource) -> Authority:
         raise ConnectorUnavailable() from error
 
 
+def _grant_keys(issuers: Iterable[str]) -> set[str]:
+    keys: set[str] = set()
+    pending = {issuer.strip() for issuer in issuers} - {""}
+    while pending:
+        key = pending.pop()
+        keys.add(key)
+        variants = (entitlements.canonical_issuer_id(key), issuer_grant_key(key).strip())
+        pending.update(value for value in variants if value and value not in keys)
+    return keys
+
+
 def _live_policy(
     host: Connection, row: Row, actor: int, authority: Authority, now: datetime
 ) -> tuple[Row, ConnectorRights]:
     connector, issuer = row["connector_id"], row["issuer_id"]
     issuers = (issuer, row["raw_issuer"])
     canonical = tuple(map(entitlements.canonical_issuer_id, issuers))
-    ids = {key for key in (*issuers, *canonical) if key is not None}
-    trimmed = {issuer_grant_key(key.strip()).strip() for key in ids}
-    forms = (*map(issuer_grant_key, ids), *trimmed, *map(entitlements.canonical_issuer_id, trimmed))
-    revoked = {key.strip() for key in authority.revoked_issuers(actor)}
-    if connector in authority.suspended_connectors or not revoked.isdisjoint(forms):
+    revoked = (key for revoked_actor, key in authority.revoked_grants if revoked_actor == actor)
+    if connector in authority.suspended_connectors or _grant_keys(issuers) & _grant_keys(revoked):
         raise ConnectorNotFound()
     sql = """SELECT p.audience_json, a.audience_json AS active_audience, a.max_age_seconds,
                     s.policy_epoch FROM connector_state s
@@ -221,7 +222,9 @@ def _live_policy(
     )
 
 
-def resolve_observation(host: Connection, **lookup: Unpack[_Lookup]) -> ConnectorObservation:
+def resolve_observation(
+    host: Connection, *, requested_use: str, **lookup: Unpack[ObservationScope]
+) -> ConnectorObservation:
     """Authorize a current projection and reject stale expected versions as unavailable."""
     actor = lookup["actor"]
     if not _enabled(actor):
@@ -234,7 +237,7 @@ def resolve_observation(host: Connection, **lookup: Unpack[_Lookup]) -> Connecto
         policy, rights = _live_policy(host, row, actor.id, authority, lookup["now"])
         if lookup.get("expected_version") not in (None, row["observation_version"]):
             raise ConnectorNotFound()
-        require_connector_rights(rights, ("display", lookup["requested_use"]))
+        require_connector_rights(rights, ("display", requested_use))
         return _observation(row, policy=policy, rights=rights)
 
 
@@ -290,12 +293,6 @@ def copy_note_connector_pins(host: Connection, source: int, target: int) -> bool
     return host.execute(sql, (target, source)).rowcount > 0
 
 
-def _intersect(left: ConnectorRights, right: ConnectorRights) -> ConnectorRights:
-    return ConnectorRights(
-        **{key: bool(value and getattr(right, key)) for key, value in asdict(left).items()}
-    )
-
-
 def _evaluate(
     host: Connection,
     note_ids: tuple[int, ...],
@@ -318,13 +315,13 @@ def _evaluate(
         try:
             live = _authority(authority)
             at = live.now if now is None else now
-            rights = _ALL
+            rights = asdict(_ALL)
             for row in pins:
                 if row["connector_id"] is None or row["status"] in _WITHHELD:
                     return ConnectorRights()
                 _, live_rights = _live_policy(host, row, actor_id, live, at)
-                rights = _intersect(rights, live_rights)
-            return rights
+                rights = {key: value and getattr(live_rights, key) for key, value in rights.items()}
+            return ConnectorRights(**rights)
         except (ConnectorNotFound, ConnectorUnavailable):
             return ConnectorRights()
 

@@ -251,11 +251,12 @@ def test_session_checks_binding_and_idea_links_across_continuations(stores):
     host.rollback()
 
 
-@pytest.mark.parametrize("revoked_issuer", ("id:ISSUER", "id:ALIAS"))
-def test_outage_is_transient_and_revocation_matches_missing(stores, tmp_path, revoked_issuer):
+@pytest.mark.parametrize("issuer", ("issuer", " ID: Issuer "))
+@pytest.mark.parametrize("revoked_key", ("id:ISSUER", "id:ALIAS", " ID: Issuer "))
+def test_outage_is_transient_and_revocation_matches_missing(stores, tmp_path, issuer, revoked_key):
     """EX-50A-10 [CONTROLLED-OFFLINE-FIXTURE]."""
     iq, host, admin, analyst = stores
-    sample = replace(SAMPLE, issuer_id=" ID: Issuer ", raw_issuer=" ALIAS ")
+    sample = replace(SAMPLE, issuer_id=issuer, raw_issuer=" ALIAS ")
     _approve(host, admin, scope="private_issuer", issuer=sample.issuer_id)
     saved = observations.record_observation(host, actor=admin, observation=sample, now=NOW)
     note_id, session_id = _bound(iq, analyst)
@@ -269,7 +270,9 @@ def test_outage_is_transient_and_revocation_matches_missing(stores, tmp_path, re
     writes = host.total_changes
     missing_authority = partial(read_authority, authority_path=tmp_path / "absent.json")
     _error(registry.ConnectorUnavailable, (503, "unavailable"), lookup, authority=missing_authority)
-    revoked = replace(AUTH, revoked_grants=frozenset({(analyst.id, revoked_issuer)}))
+    path = tmp_path / "authority.json"
+    _write_authority(path, revoked_grants=[{"actor_id": analyst.id, "issuer_id": revoked_key}])
+    revoked = read_authority(authority_path=path, clock=lambda: NOW)
     _missing(lookup, authority=revoked)
     _missing(lookup, observation_id="unknown")
     note = partial(observations.evaluate_note_connector_rights, host, note_id)
