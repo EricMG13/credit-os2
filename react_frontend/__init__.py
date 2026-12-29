@@ -105,6 +105,7 @@ from . import (
     routes_admin,
     routes_admin_ops,
     routes_admin_users,
+    routes_data_sources,
     screens,
     signal_host,
     sources,
@@ -769,6 +770,8 @@ def _admin_maintenance_request(
 
 
 def _admin_allow(path: str) -> str:
+    if methods := routes_data_sources.admin_allow(path):
+        return methods
     if path in _ADMIN_READS:
         return "GET"
     if path in _ADMIN_GOVERNANCE:
@@ -790,6 +793,12 @@ def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRo
     principal = _admin_principal(handler)
     if routes.preview and handler.command == "POST":
         raise http_base.refuse(403, "forbidden")
+    if routes_data_sources.admin_allow(path):
+        iq_path = handler.accounts / iq_store.FILE if handler.accounts is not None else None
+        payload = _admin_json_object(handler) if handler.command == "POST" else None
+        raise routes_data_sources.admin_reply(
+            url, principal, routes.host_private_dir, iq_path, payload
+        )
     if path == routes_admin.SPEND_PATH:
         chats = routes.iq_chat.store if isinstance(routes.iq_chat, iq_chat.Deps) else None
         signal_root = routes.signal.loop.root if routes.signal is not None else None
@@ -822,6 +831,13 @@ def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRo
         raise http_base.refuse(503, "admin_store_unavailable") from None
 
 
+def _app_iq_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    if routes_data_sources.is_analyst_path(url.path):
+        routes_data_sources.analyst_request(handler, url, routes)
+    else:
+        _iq_request(handler, url, routes)
+
+
 def _other_method(
     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
 ) -> None:
@@ -838,7 +854,7 @@ def _other_method(
     elif iq_chat_v2.is_v2_path(path) or iq_chat.is_chat_path(path):
         handler.serve_request(lambda url: _iq_chat_any_request(handler, url, routes))
     elif iq_routes.is_iq_path(path):
-        handler.serve_request(lambda url: _iq_request(handler, url, routes))
+        handler.serve_request(lambda url: _app_iq_request(handler, url, routes))
     elif http_routes.is_coverage_v2_path(path):
         handler.serve_request(lambda url: _coverage_v2_request(handler, url, routes))
     elif path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
@@ -865,7 +881,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     _iq_1b_request(handler, url, routes)
     _iq_chat_v2_request(handler, url, routes)
     _iq_chat_request(handler, url, routes)
-    _iq_request(handler, url, routes)
+    _app_iq_request(handler, url, routes)
     _coverage_v2_request(handler, url, routes)
     _library_request(handler, url, routes)
     _market_request(handler, url, routes)
@@ -1020,7 +1036,7 @@ def _handler(
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
             _iq_chat_request(self, url, routes)
-            _iq_request(self, url, routes)
+            _app_iq_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
             _library_request(self, url, routes)
             _market_request(self, url, routes)
@@ -1039,7 +1055,7 @@ def _handler(
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
             _iq_chat_request(self, url, routes)
-            _iq_request(self, url, routes)
+            _app_iq_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
             _library_request(self, url, routes)
             _market_request(self, url, routes)

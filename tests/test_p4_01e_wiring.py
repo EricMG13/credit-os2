@@ -35,7 +35,10 @@ GOVERNANCE = (
     "/admin/api/users/coverage-owners",
     "/admin/api/users/deal-entitlements",
 )
-OBJECT_POSTS = (*GOVERNANCE, "/admin/api/data/batch-approve-figi", SETTLE, REVOKE)
+CONNECTORS = "/admin/api/data/connectors"
+IMPACT = CONNECTORS + "/source/impact-preview"
+REPAIR = CONNECTORS + "/source/repair"
+OBJECT_POSTS = (*GOVERNANCE, "/admin/api/data/batch-approve-figi", SETTLE, REVOKE, REPAIR)
 ADMIN_METHODS = {
     SPEND: "GET",
     CAP_PATH: "PUT",
@@ -43,6 +46,8 @@ ADMIN_METHODS = {
     "/admin/api/overview": "GET",
     "/admin/api/analytics": "GET",
     "/admin/api/data/unmatched": "GET",
+    CONNECTORS: "GET, POST",
+    IMPACT: "GET",
     "/admin/api/users/audit-log": "GET",
     **dict.fromkeys(GOVERNANCE, "GET, POST"),
     **dict.fromkeys(OBJECT_POSTS[3:], "POST"),
@@ -107,7 +112,10 @@ def test_admin_route_gate_and_methods(app: tuple[Server, str, str], role: str) -
     for path, allow in ADMIN_METHODS.items():
         for method in allow.split(", "):
             code, _, body = _request(server, method, path, token)
-            invalid = (path in OBJECT_POSTS and method == "POST") or path == CAP_PATH
+            invalid = (path in (*OBJECT_POSTS, CONNECTORS) and method == "POST") or path in {
+                CAP_PATH,
+                IMPACT,
+            }
             admin_code = 400 if invalid else 200
             expected = {"anonymous": 401, "reader": 403, "admin": admin_code}[role]
             assert code == expected, (path, method, body)
@@ -137,7 +145,7 @@ def test_admin_api_requires_account_mode(tmp_path: Path, local: bool) -> None:
 
 def test_payloads_and_session_revocation(app: tuple[Server, str, str]) -> None:
     server, admin, reader = app
-    for path in OBJECT_POSTS:
+    for path in (*OBJECT_POSTS, CONNECTORS):
         for body in (b"[]", b"42", b"{", b'{"invalid":NaN}'):
             assert _request(server, "POST", path, admin, body)[0] == 400, path
     assert _request(server, "GET", "/admin/api/analytics?since=a&since=b", admin)[0] == 400

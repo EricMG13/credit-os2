@@ -36,7 +36,7 @@ import react_frontend
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.run_start import service as run_start_service
 from deploy_workflow.signal import service as signal_service
-from react_frontend import Server, signal_host
+from react_frontend import Server, routes_data_sources, signal_host
 
 REPO = Path(__file__).resolve().parent.parent
 METHODS = ("GET", "POST", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS")
@@ -362,11 +362,16 @@ class Spies:
             "_scenario_request",
             self._wrap("scenarios", react_frontend._scenario_request, other_only=True),
         )
+        monkeypatch.setattr(
+            routes_data_sources,
+            "analyst_request",
+            self._wrap("data_sources", routes_data_sources.analyst_request),
+        )
         for name, label in (
             ("_admin_api_request", "admin"),
             ("_iq_1b_request", "iq"),
             ("_iq_chat_any_request", "iq"),
-            ("_iq_request", "iq"),
+            ("_app_iq_request", "iq"),
         ):
             spy = self._wrap(label, getattr(react_frontend, name), other_only=True)
             monkeypatch.setattr(react_frontend, name, spy)
@@ -488,6 +493,10 @@ def _monitoring_suffix(suffix: str) -> bool:
     )
 
 
+def _data_sources_path(path: str) -> bool:
+    return bool(re.fullmatch(r"/connected/iq/data-sources(?:/[^/]+/observations/[^/]+)?", path))
+
+
 def _iq_reader_status(path: str) -> int:
     suffix = path.removeprefix("/connected/iq")
     if re.fullmatch(r"/notes(?:/[1-9][0-9]{0,15})?/keep", suffix):
@@ -508,7 +517,7 @@ def _iq_reader_status(path: str) -> int:
         r"/(?:inputs/[^/]+/withdraw|unmatched/[^/]+/assign)", suffix
     ):
         return 405
-    return 405 if _monitoring_suffix(suffix) else 404
+    return 405 if _monitoring_suffix(suffix) or _data_sources_path(path) else 404
 
 
 def _assert_coverage_reader(
@@ -544,7 +553,9 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
         if own.startswith("/admin/api/caps/"):
             return ["admin"], 403 if method == "PUT" else 405
         mounted = own in ADMIN_METHODS or re.fullmatch(
-            r"/admin/api/spend/iq-step-holds/[^/]+/settle", own
+            r"/admin/api/(?:spend/iq-step-holds/[^/]+/settle"
+            r"|data/connectors/[^/]+/(?:impact-preview|repair))",
+            own,
         )
         return ["admin"], 405 if mounted else 404
     scenarios = "/connected/iq/scenarios"
@@ -555,7 +566,8 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
         )
         return ["scenarios"], 405 if mounted else 404
     if own.startswith("/connected/iq/"):
-        return ["iq"], _iq_reader_status(own)
+        calls = ["iq", "data_sources"] if _data_sources_path(own) else ["iq"]
+        return calls, _iq_reader_status(own)
     return (["market"], 403) if _market_own_answer(path, method) else ([], 501)
 
 
@@ -729,6 +741,9 @@ def test_the_same_rows_reach_their_routes_with_a_session(
             assert calls == ["divert"], row
         else:
             assert (calls, status) == _closed_row(path, method), row
+        if _data_sources_path(_own_path(path)):
+            assert calls[-1:] == ["data_sources"], row
+            assert status == (503 if method == "GET" else 405), row
         fired += bool(calls)
         refused += status == 501
     assert fired == client.sent - refused
