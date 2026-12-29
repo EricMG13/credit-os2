@@ -244,48 +244,84 @@ _REASONS = ("truncated_unresolved", "compacted", "unverifiable_route", "error")
 Record = Mapping[str, Any]
 
 
-def _records(source: Path | str | Sequence[Record]) -> Iterator[Record]:
-    if not isinstance(source, (str, Path)):
-        yield from source
-        return
+def _resolve_record_source(source: Path | str) -> tuple[Path, Path | None]:
+    output_dir: Path | None
     if isinstance(source, str) and not source.strip():
         raise Refused("empty record path")
     path = Path(source)
     if path.is_symlink():
         raise Refused(f"symlink in record path: {path}")
     if path.is_dir():
-        path = path / RECORD
-    if path.is_symlink() or not _regular(path):
-        raise Refused(f"expected a regular record file: {path}")
+        record_path, output_dir = path / RECORD, path
+    else:
+        record_path = path
+        output_dir = path.parent if path.name == RECORD else None
+    if record_path.is_symlink() or not _regular(record_path):
+        raise Refused(f"expected a regular record file: {record_path}")
+    return record_path, output_dir
+
+
+def _read_records(path: Path) -> Iterator[Record]:
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             yield json.loads(line)
+
+
+def _discover_stage1_modules(output_dir: Path | None) -> tuple[str, ...]:
+    if output_dir is None:
+        return ()
+    stage1 = output_dir / "stage1"
+    if stage1.is_symlink() or (stage1.exists() and not stage1.is_dir()):
+        raise Refused(f"expected a plain stage1 directory: {stage1}")
+    if not stage1.exists():
+        return ()
+    modules = []
+    for entry in stage1.iterdir():
+        match = HANDOFF.fullmatch(entry.name)
+        if match is None:
+            continue
+        if not _regular(entry):
+            raise Refused(f"expected a regular stage1 artifact: {entry}")
+        modules.append(_valid_identifier(match.group(1), "module"))
+    return tuple(sorted(modules))
 
 
 def _is_record(row: object) -> bool:
     return isinstance(row, Mapping)
 
 
+def _valid_identifier(value: object, label: str) -> str:
+    if not isinstance(value, str) or not value.strip() or "/" in value:
+        raise ValueError(f"{label} must be a non-empty string without '/'")
+    return value
+
+
+def _validate_flags(row: Record) -> None:
+    for key in ("compacted", "truncated_unresolved", "retry"):
+        if key in row and type(row[key]) is not bool:
+            raise ValueError(f"{key} must be a boolean")
+    count = row.get("truncated_outputs")
+    if count is not None and (type(count) is not int or count < 0):
+        raise ValueError("truncated_outputs must be a non-negative integer")
+
+
 def _attempt_key(row: Record) -> tuple[int, str, str]:
     if not _is_record(row):
         raise ValueError("record must be an object")
-    stage, module, arm = row.get("stage"), row.get("module"), row.get("arm")
+    stage, arm = row.get("stage"), row.get("arm")
     if type(stage) is not int or stage not in (1, 2):
         raise ValueError("stage must be 1 or 2")
-    if not isinstance(module, str) or not module:
-        raise ValueError("module must be a non-empty string")
-    if arm is None:
-        arm = "default"
-    if not isinstance(arm, str) or not arm:
-        raise ValueError("arm must be a non-empty string")
-    return stage, module, arm
+    module = _valid_identifier(row.get("module"), "module")
+    arm_name = "default" if arm is None else _valid_identifier(arm, "arm")
+    _validate_flags(row)
+    return stage, module, arm_name
 
 
 def _group_attempts(
-    source: Path | str | Sequence[Record],
+    records: Iterable[Record],
 ) -> dict[str, dict[tuple[int, str], list[Record]]]:
     arms: dict[str, dict[tuple[int, str], list[Record]]] = {}
-    for row in _records(source):
+    for row in records:
         stage, module, arm = _attempt_key(row)
         arms.setdefault(arm, {}).setdefault((stage, module), []).append(row)
     return arms or {"default": {}}
@@ -359,13 +395,13 @@ def _stage1_summary(modules: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 def _stage2_result(
-    attempts: list[Record], upstream: list[str], independent_attribution: bool
+    attempts: list[Record], upstream: list[str], independent_attribution: bool, *, stage1_total: int
 ) -> dict[str, Any]:
     result = _module_result(attempts)
     status = "eligible"
     if not result["eligible"]:
         status = "excluded"
-    elif upstream and not independent_attribution:
+    elif stage1_total == 0 or (upstream and not independent_attribution):
         status = "ungraded"
     return {
         "module": "CP-5",
@@ -435,10 +471,7 @@ def _expected_modules(modules: Sequence[str] | None) -> tuple[str, ...]:
     match modules:
         case str() | bytes():
             raise ValueError("expected a sequence of module IDs")
-    expected = tuple(modules)
-    if any(not isinstance(module, str) or not module.strip() for module in expected):
-        raise ValueError("expected non-empty string module IDs")
-    return expected
+    return tuple(_valid_identifier(module, "module") for module in modules)
 
 
 def score_eligibility(
@@ -448,8 +481,16 @@ def score_eligibility(
     independent_attribution: bool = False,
 ) -> dict[str, Any]:
     """Score terminal attempts per arm, disclosing excluded inputs to CP-5."""
-    expected = _expected_modules(expected_stage1_modules)
-    grouped = _group_attempts(source)
+    explicit = _expected_modules(expected_stage1_modules)
+    if isinstance(source, (str, Path)):
+        record_path, output_dir = _resolve_record_source(source)
+        discovered = _discover_stage1_modules(output_dir)
+        stream: Iterable[Record] = _read_records(record_path)
+    else:
+        discovered = ()
+        stream = source
+    expected = tuple(dict.fromkeys((*explicit, *discovered)))
+    grouped = _group_attempts(stream)
     arms: dict[str, dict[str, Any]] = {}
     combined: dict[str, dict[str, Any]] = {}
     for name, attempts in grouped.items():
@@ -463,6 +504,7 @@ def score_eligibility(
             attempts.get((2, "CP-5"), []),
             list(summary["excluded_modules"]),
             independent_attribution,
+            stage1_total=summary["total_modules"],
         )
         arms[name] = _report({**summary, "modules": modules}, aggregate)
         prefix = f"{name}/" if len(grouped) > 1 else ""
@@ -491,7 +533,11 @@ class _RetestParser(argparse.ArgumentParser):
         if parsed.score_eligibility is not None:
             if any(value is not None for value in execution):
                 self.error("--score-eligibility cannot be combined with retest flags")
-        elif parsed.independent_attribution or any(value is None for value in execution):
+        elif (
+            parsed.independent_attribution
+            or parsed.expected_stage1_modules is not None
+            or any(value is None for value in execution)
+        ):
             self.error("retest requires --frozen, --out and both stage routes")
         return parsed
 
@@ -500,6 +546,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = _RetestParser(description=__doc__)
     parser.add_argument("--score-eligibility", type=str, metavar="PATH")
     parser.add_argument("--independent-attribution", action="store_true")
+    parser.add_argument("--expected-stage1-modules", action="extend", nargs="+", metavar="MODULE")
     parser.add_argument("--frozen", type=Path)
     parser.add_argument("--out", type=Path)
     for stage in ("stage1", "stage2"):
@@ -515,7 +562,9 @@ def main(argv: Sequence[str]) -> int:
     try:
         if args.score_eligibility is not None:
             report = score_eligibility(
-                args.score_eligibility, independent_attribution=args.independent_attribution
+                args.score_eligibility,
+                expected_stage1_modules=args.expected_stage1_modules,
+                independent_attribution=args.independent_attribution,
             )
             print(json.dumps(report, indent=2, sort_keys=True))
             return 0
