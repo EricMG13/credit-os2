@@ -222,13 +222,8 @@ def test_live_drift_over_http(live: Live, host: Connection, app: dict) -> None:
         _version(host, "conn_rv", 2)
         _field(host, "conn_rv", 2, digest="c" * 64, scale="100")
         _state(host, "conn_rv", 2)
-    expected = {
-        "connectorId": "conn_rv",
-        "fieldId": "oas_bps",
-        "pinnedVersion": 1,
-        "activeVersion": 2,
-    }
-    expected.update(pinnedSchemaSha256="a" * 64, activeSchemaSha256="c" * 64)
+    expected = {"connectorId": "conn_rv", "fieldId": "oas_bps", "pinnedVersion": 1}
+    expected.update(activeVersion=2, pinnedSchemaSha256="a" * 64, activeSchemaSha256="c" * 64)
     expected["fieldChanges"] = {"scale": ["1", "100"]}
     status, result = live.call("POST", VALIDATE, app)
     assert status == 422 and result["refusals"][0]["code"] == "obsolete_capability_schema"
@@ -245,24 +240,17 @@ def test_live_drift_over_http(live: Live, host: Connection, app: dict) -> None:
 
 
 def test_private_connector_refusals_are_byte_identical(live: Live, host: Connection, app: dict):
-    audience = {
-        "scope": "private_issuer",
-        "account_ids": [live.owner_id],
-        "issuer_ids": ["ID:Acme"],
-    }
+    rules = {"scope": "private_issuer", "account_ids": [live.owner_id], "issuer_ids": ["ID:Acme"]}
     with host:
-        _version(host, "conn_priv", audience=audience)
+        _version(host, "conn_priv", audience=rules)
         _version(host, "conn_draft", action="register")
         _version(host, "conn_denied", rights=RIGHTS | {"display": False})
         for key in ("conn_priv", "conn_draft", "conn_denied"):
             _field(host, key)
             _state(host, key, status="registered" if key == "conn_draft" else "approved")
         host.execute(GRANT, ("acme", live.other_id, STAMP))
-    refusal = {
-        "code": "unknown_field",
-        "path": "blocks[1].capabilityPin",
-        "message": "Capability or field is unavailable in the approved catalogue.",
-    }
+    message = "Capability or field is unavailable in the approved catalogue."
+    refusal = {"code": "unknown_field", "path": "blocks[1].capabilityPin", "message": message}
     expected = 422, json.dumps({"valid": False, "refusals": [refusal]}).encode()
     pin = app["blocks"][1]["capabilityPin"]
     owner_keys = ("conn_nope", "conn_priv", "conn_draft", "conn_denied")
