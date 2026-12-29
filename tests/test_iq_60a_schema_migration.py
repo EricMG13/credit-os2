@@ -31,33 +31,34 @@ _TABLES = {
     "app_screen_refs",
     "app_method_registry",
 }
-_PIN = json.dumps(
-    {
-        "connectorId": "conn_rv",
-        "descriptorVersion": 1,
-        "fieldId": "oas_bps",
-        "schemaSha256": "a" * 64,
-    }
-)
-_APP_JSON = """{
-    "schemaVersion":1,
-    "title":"Relative value challenge",
-    "purpose":"Compare spreads.",
-    "subjectType":"cohort",
-    "defaultCutoffPolicy":"as_of_date",
-    "audienceRequest":"private",
-    "inputs":[{"inputId":"peers","kind":"cohort_ref","required":true,"defaultRef":null}],
-    "blocks":[{
-        "blockId":"m1","kind":"metric","order":0,"capabilityPin":%s,"methodRef":null,
-        "inputBindings":[{"slot":"cohort","from":"input:peers","expectedKind":"cohort_ref"}],
-        "display":{"density":"compact","showWarnings":true},"pauseRule":null,"optional":false
-    }],
-    "suggestedText":"",
-    "outputType":"metric_summary",
-    "updatePolicy":"manual",
-    "essentialDisclosures":{"preserveWarnings":true,"preserveExclusions":true,
-        "preserveLimitations":true}
-}""" % _PIN
+SHA = "a" * 64
+_PIN = {"connectorId": "conn_rv", "descriptorVersion": 1, "fieldId": "oas_bps", "schemaSha256": SHA}
+_DISCLOSURES = ("preserveWarnings", "preserveExclusions", "preserveLimitations")
+_METRIC_BLOCK = {
+    "blockId": "m1",
+    "kind": "metric",
+    "order": 0,
+    "capabilityPin": _PIN,
+    "methodRef": None,
+    "inputBindings": [{"slot": "cohort", "from": "input:peers", "expectedKind": "cohort_ref"}],
+    "display": {"density": "compact", "showWarnings": True},
+    "pauseRule": None,
+    "optional": False,
+}
+_APP = {
+    "schemaVersion": 1,
+    "title": "Relative value challenge",
+    "purpose": "Compare spreads.",
+    "subjectType": "cohort",
+    "defaultCutoffPolicy": "as_of_date",
+    "audienceRequest": "private",
+    "inputs": [{"inputId": "peers", "kind": "cohort_ref", "required": True, "defaultRef": None}],
+    "blocks": [_METRIC_BLOCK],
+    "suggestedText": "",
+    "outputType": "metric_summary",
+    "updatePolicy": "manual",
+    "essentialDisclosures": dict.fromkeys(_DISCLOSURES, True),
+}
 _DEFINITION = (
     "rv_app_1",
     1,
@@ -68,8 +69,8 @@ _DEFINITION = (
     "cohort",
     "as_of_date",
     "private",
-    _APP_JSON,
-    f"[{_PIN}]",
+    json.dumps(_APP),
+    json.dumps([_PIN]),
     "a" * 64,
     "b" * 64,
     10,
@@ -193,7 +194,10 @@ def test_v5_enforces_one_active_host_claim_per_screen(tmp_path: Path, existing: 
 
 
 def _seed_screens(db: sqlite3.Connection) -> None:
-    sql = "INSERT INTO screens VALUES (?, 10, '{}', 0, 0, 1, ?, ?)"
+    sql = (
+        "INSERT INTO screens (id, owner, record, shared, desk_default, created_at, updated_at)"
+        " VALUES (?, 10, '{}', 0, 0, ?, ?)"
+    )
     db.executemany(sql, [("screen_1", _AT, _AT), ("screen_2", _AT, _AT)])
 
 
@@ -244,9 +248,9 @@ def test_other_screen_integer_columns_reject_noninteger_storage(
 
 @pytest.mark.parametrize("actor_id", [0, -1])
 def test_validation_operation_actor_must_be_positive(tmp_path: Path, actor_id: int) -> None:
-    with closing(host.open_host_private(tmp_path / "host")) as db, db:
-        with pytest.raises(sqlite3.IntegrityError, match="actor_id"):
-            _insert(db, "app_validation_ops", (_OPERATION[0], actor_id, *_OPERATION[2:]))
+    error = pytest.raises(sqlite3.IntegrityError, match="actor_id")
+    with closing(host.open_host_private(tmp_path / "host")) as db, db, error:
+        _insert(db, "app_validation_ops", (_OPERATION[0], actor_id, *_OPERATION[2:]))
 
 
 @pytest.mark.parametrize("value", ["a" * 63, "A" * 64, "z" * 64, "a" * 64 + "\x00", b"a" * 64])
