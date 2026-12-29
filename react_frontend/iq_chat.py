@@ -382,11 +382,15 @@ def _connector_rights(
     db: sqlite3.Connection, deps: Deps, target: str | int, actor: int
 ) -> ConnectorRights:
     try:
+        linked = (
+            (target,)
+            if isinstance(target, int)
+            else connector_observations.resolve_session_pinned_note_ids(db, target)
+        )
+        if not linked:
+            return ConnectorRights(display=True, retention=True, model_processing=True, export=True)
         if deps.host_private_dir is None:
-            linked = isinstance(target, int) or bool(
-                connector_observations.resolve_session_pinned_note_ids(db, target)
-            )
-            if linked and (AUTHORITY_ENV in os.environ or _connector_host_marked(db, pins=True)):
+            if AUTHORITY_ENV in os.environ or _connector_host_marked(db, pins=True):
                 return ConnectorRights()
             return ConnectorRights(display=True, retention=True, model_processing=True, export=True)
         layout_root = deps.tools.layout.root
