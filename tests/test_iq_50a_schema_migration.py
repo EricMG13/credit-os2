@@ -18,6 +18,7 @@ from deploy_workflow.storage_core.external_authority import (
     read_authority,
 )
 from deploy_workflow.storage_core.reconciler import _reconcile_restore
+from tools import backup_stores
 from tools.backup_stores import backup, restore
 
 _IMMUTABLE = {
@@ -210,6 +211,31 @@ def test_v4_rejects_noninteger_storage(
             db.execute(sql, (value,))
 
 
+@pytest.mark.parametrize("table", sorted(_TABLES))
+@pytest.mark.parametrize("value", ["", "   ", b"active"])
+def test_v4_rejects_invalid_connector_ids(tmp_path: Path, table: str, value: str | bytes) -> None:
+    with closing(host.open_host_private(tmp_path / "host")) as db, db:
+        _seed(db)
+        # Reinsert a complete, otherwise valid row to exercise each table's own CHECK.
+        cursor = db.execute(f"SELECT * FROM {table} WHERE connector_id = 'active'")
+        columns = [column[0] for column in cursor.description]
+        row = list(cursor.fetchone())
+        row[columns.index("connector_id")] = value
+        placeholders = ", ".join("?" for _ in columns)
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed:.*connector_id"):
+            db.execute(f"INSERT INTO {table} VALUES ({placeholders})", row)
+
+
+@pytest.mark.parametrize("digest", ["a" * 63, "A" * 64, "a" * 64 + "\0", b"a" * 64])
+def test_v4_rejects_invalid_field_descriptor_digest(tmp_path: Path, digest: str | bytes) -> None:
+    with closing(host.open_host_private(tmp_path / "host")) as db, db:
+        _seed(db)
+        sql = """INSERT INTO field_descriptors VALUES
+                 ('active',1,'other','Other','bp','1',NULL,'day','Other','','decimal',NULL,?)"""
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed:.*schema_sha256"):
+            db.execute(sql, (digest,))
+
+
 def _write_authority(path: Path, **fields: object) -> None:
     record = {
         "authority_revision": "original",
@@ -259,6 +285,57 @@ def test_ae8_refuses_connector_only_restore_without_authority(
     with pytest.raises(AuthorityUnavailableError):
         restore(destination, targets)
     assert not any(path.exists() for path in targets.values())
+
+
+def test_ae8_refuses_audit_only_restore_without_authority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(AUTHORITY_ENV, raising=False)
+    live = _make_nine(tmp_path / "live")
+    targets = _zones(tmp_path / "drill").files()
+    destination = tmp_path / "backup"
+    with closing(host.open_host_private(live.private_dir)) as db, db:
+        db.execute(
+            """INSERT INTO connector_audit_ops VALUES
+               ('active',17,'repair-1','apply_repair','digest',0,1,'approved','{}',?)""",
+            (_BEFORE,),
+        )
+    backup(live.files(), destination)
+    with pytest.raises(AuthorityUnavailableError):
+        restore(destination, targets)
+    assert not any(path.exists() for path in targets.values())
+
+
+def test_ae8_reconciles_authority_updated_before_generation_advance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live, drill = _make_nine(tmp_path / "live"), _zones(tmp_path / "drill")
+    destination, path = tmp_path / "backup", tmp_path / "authority.json"
+    with closing(host.open_host_private(live.private_dir)) as db, db:
+        _seed(db)
+        db.execute(
+            "INSERT INTO deal_entitlements VALUES ('issuer',17,'private_read',17,?)",
+            (_BEFORE,),
+        )
+    backup(live.files(), destination)
+    _write_authority(path, revoked_grants=[])
+    advance = backup_stores.advance_generation
+
+    def update_then_advance(outside, *, authority_path):
+        _write_authority(path, suspended_connectors=["active"])
+        return advance(outside, authority_path=authority_path)
+
+    monkeypatch.setattr(backup_stores, "advance_generation", update_then_advance)
+    restore(destination, drill.files(), authority_path=path)
+    assert read_authority(authority_path=path).generation == 8
+    with closing(host.open_host_private(drill.private_dir, read_only=True)) as db:
+        assert db.execute("SELECT generation FROM host_restore_state").fetchall() == [(8,)]
+        assert [row[:5] for row in db.execute(_STATE)] == [
+            ("active", "suspended", 2, 2, 2),
+            ("other", "approved", 1, 1, 1),
+            ("retired", "retired", 1, 1, 1),
+        ]
+        assert db.execute("SELECT * FROM deal_entitlements").fetchall() == []
 
 
 def test_ae8_restores_v4_and_reconciles_external_connector_suspensions(tmp_path: Path) -> None:

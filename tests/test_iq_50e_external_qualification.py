@@ -7,6 +7,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Literal
@@ -27,10 +28,12 @@ from deploy_workflow.iq.external_qualification import (
     ReplayTransport,
     canonical_schema_sha256,
 )
+from deploy_workflow.iq.outbound import Guard
 from deploy_workflow.research import webfetch
 from deploy_workflow.storage_core.host_private import open_host_private
 
 NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
+EXPIRES = NOW + timedelta(seconds=1)
 CONNECTOR = "mock-series"
 TOOL = "lookup_series"
 INPUT = {"type": "object", "properties": {"series": {"type": "string"}}}
@@ -45,6 +48,7 @@ AUTH_MARKER = "synthetic-token-marker"
 ISSUER = "ExampleIssuer"
 PATH = "/private/path/fixture"
 OMITTED = mcp_client.LEFT_OUT.format(n=13)
+PROTECTED = "The fixture committee deferred the bridge refinancing decision"
 VALUES = {
     "content": [{"type": "text", "text": f"{OMITTED}\n{AUTH_MARKER} {ISSUER} {PATH}"}],
     "structuredContent": {
@@ -121,7 +125,8 @@ def case(tmp_path: Path, request: FixtureRequest, monkeypatch: MonkeyPatch) -> I
         new_server = mcp_servers.NewServer(AUTH_MARKER, URL, "public")
         server = mcp_servers.approve(iq, admin, new_server, now=NOW)
         _register(host, admin, server, **getattr(request, "param", {}))
-        scope = QualificationScope(server.id, CONNECTOR, admin, TOOL, HASH)
+        guard = Guard(protected_prose=(PROTECTED,))
+        scope = QualificationScope(server.id, CONNECTOR, admin, TOOL, HASH, guard=guard)
         transport = ReplayTransport()
         harness = OfflineQualification(iq, host, scope, transport)
         yield Case(iq, host, admin, server, transport, harness)
@@ -204,16 +209,25 @@ def test_canonical_schema_sha256_preserves_decimal_and_orders_keys() -> None:
         assert canonical_schema_sha256(schema, None) == expected
 
 
-def test_schema_drift_blocks_saved_calls_and_templates(case: Case, enabled: None) -> None:
+def test_schema_drift_blocks_saved_calls_and_templates(
+    case: Case, enabled: None, tmp_path: Path
+) -> None:
     _catalogue(case)
+    template = tmp_path / "macro-template.json"
+    template.write_text(json.dumps(ASK), encoding="utf-8")
+
+    def reuse_template(*, use: ReadUse = ReadUse()) -> QualifiedRead:
+        saved = json.loads(template.read_text(encoding="utf-8"))
+        return case.harness.invoke(saved, now=NOW, admin_toggle=True, use=use)
+
     case.replay.replies.append(_reply("tools/call", VALUES))
-    assert _invoke(case).values == ("4.25", "0")
+    assert reuse_template().values == ("4.25", "0")
     different_output = {"type": "object", "properties": {"records": {"type": "string"}}}
     _refuses(_catalogue, "schema_pin_mismatch", 409, case, _tool(outputSchema=different_output))
     assert case.harness.status == "invalidated"
     _refuses(_catalogue, "schema_pin_mismatch", 409, case)
     _refuses(_invoke, "schema_pin_mismatch", 409, case)
-    _refuses(_invoke, "schema_pin_mismatch", 409, case, use=ReadUse(retain=True))
+    _refuses(reuse_template, "schema_pin_mismatch", 409, use=ReadUse(retain=True))
     assert case.replay.dispatch_count == 3 and len(case.replay.replies) == 1
 
 
@@ -223,6 +237,85 @@ def test_failed_refresh_removes_prior_catalogue_admission(case: Case, enabled: N
     _refuses(case.harness.inspect_catalogue, "bad_reply", 503, now=NOW, admin_toggle=True)
     _refuses(_invoke, "tool_unavailable", 404, case)
     assert case.replay.dispatch_count == 2
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        {"tools": [_tool(), {}]},
+        {"tools": [_tool(), 7]},
+        {"tools": [_tool()], "nextCursor": 12},
+    ],
+)
+def test_malformed_catalogue(case: Case, enabled: None, malformed: object) -> None:
+    case.replay.replies.append(_reply("tools/list", malformed))
+    inspect = case.harness.inspect_catalogue
+    _refuses(inspect, "bad_reply", 503, now=NOW, admin_toggle=True)
+    _refuses(_invoke, "tool_unavailable", 404, case)
+    assert case.replay.dispatch_count == 1
+
+
+def test_catalogue_pin_uses_exact_wire_decimal(case: Case, enabled: None) -> None:
+    number = b"0.1000000000000000000000000000000001"
+    digest = hashlib.sha256(
+        b'{"inputSchema":{"minimum":' + number + b'},"outputSchema":null}'
+    ).hexdigest()
+    _register(case.host, case.admin, case.server, version=2, schema_sha256=digest)
+    scope = QualificationScope(case.server.id, CONNECTOR, case.admin, TOOL, digest)
+    harness = OfflineQualification(case.iq, case.host, scope, case.replay)
+    body = (
+        b'{"jsonrpc":"2.0","id":"offline","result":{"tools":[{"name":"lookup_series",'
+        b'"annotations":{"readOnlyHint":true},"inputSchema":{"minimum":'
+        + number
+        + b"}}]}}"
+    )
+    case.replay.replies.append(ReplayReply("tools/list", body))
+    harness.inspect_catalogue(now=NOW, admin_toggle=True)
+    assert harness.status == "ready"
+
+
+def test_connector_refuses_other_approved_server(case: Case, enabled: None) -> None:
+    other_url = case.server.url + "/other"
+    other = mcp_servers.approve(
+        case.iq,
+        case.admin,
+        mcp_servers.NewServer("Other public server", other_url, "public"),
+        now=NOW,
+    )
+    scope = QualificationScope(other.id, CONNECTOR, case.admin, TOOL, HASH)
+    harness = OfflineQualification(case.iq, case.host, scope, case.replay)
+    _refuses(harness.inspect_catalogue, "unavailable", 404, now=NOW, admin_toggle=True)
+    assert case.replay.dispatch_count == 0
+
+
+@pytest.mark.parametrize(
+    ("payload", "reason", "status"),
+    [
+        (PROTECTED, "leak:blocked_protected_prose", 403),
+        ("fixture-user@example.test", "leak:blocked_email_address", 403),
+        ("x" * 16_385, "bad_request", 400),
+    ],
+    ids=["protected-prose", "email", "oversized"],
+)
+def test_outbound_arguments_are_refused_before_dispatch(
+    case: Case, enabled: None, payload: str, reason: str, status: int
+) -> None:
+    _catalogue(case)
+    case.replay.replies.append(_reply("tools/call", VALUES))
+    before = (case.iq.total_changes, case.host.total_changes)
+    _refuses(
+        case.harness.invoke,
+        reason,
+        status,
+        {"series": payload},
+        now=NOW,
+        admin_toggle=True,
+        use=ReadUse(retain=True),
+    )
+    assert case.harness.receipt().dispatch_counts["call"] == 0
+    assert len(case.replay.replies) == 1 and not case.harness._history
+    assert (case.iq.total_changes, case.host.total_changes) == before
+    assert payload not in case.harness.receipt().to_json()
 
 
 @pytest.mark.parametrize("operation", ["invoke", "reopen"])
@@ -266,7 +359,7 @@ def test_revocation_refuses_call_and_cached_read_but_keeps_history(
     _refuses(reopen, "unavailable", 404, read.record_id, now=NOW, admin_toggle=True)
     _refuses(reopen, "unavailable", 404, "missing", now=NOW, admin_toggle=True)
     assert case.replay.dispatch_count == 2
-    assert case.harness._history[read.record_id] == read
+    assert case.harness._history[read.record_id].read == read
 
 
 @pytest.mark.parametrize(
@@ -334,6 +427,84 @@ def test_retention_expiry_withholds_cached_result(case: Case, enabled: None) -> 
     assert case.replay.dispatch_count == 2
 
 
+@pytest.mark.parametrize(
+    "case", [{"retention_expires_at": EXPIRES.isoformat()}], indirect=True
+)
+@pytest.mark.parametrize("delay", [0.999, 1.0])
+def test_retention_is_rechecked_at_response_completion(
+    case: Case, enabled: None, delay: float
+) -> None:
+    _catalogue(case)
+    reply = replace(_reply("tools/call", VALUES), socket_seconds=delay)
+    case.replay.replies.append(reply)
+    use = ReadUse(retain=True)
+    if delay < 1:
+        assert _invoke(case, use=use).record_id is not None
+    else:
+        _refuses(_invoke, "retention_not_permitted", 403, case, use=use)
+        assert not case.harness._history
+    assert case.harness.receipt().dispatch_counts["call"] == 1
+
+
+@pytest.mark.parametrize(
+    "case", [{"retention_expires_at": EXPIRES.isoformat()}], indirect=True
+)
+def test_same_schema_upgrade_cannot_extend_old_record_retention(
+    case: Case, enabled: None
+) -> None:
+    _catalogue(case)
+    case.replay.replies.extend([_reply("tools/call", VALUES)] * 2)
+    old = _invoke(case, use=ReadUse(retain=True))
+    assert old.record_id is not None
+    _register(case.host, case.admin, case.server, version=2)
+    reopen = case.harness.reopen
+    assert reopen(old.record_id, now=NOW, admin_toggle=True) == old
+    replay_old = partial(reopen, old.record_id, now=EXPIRES, admin_toggle=True)
+    _refuses(replay_old, "retention_not_permitted", 403)
+    new = _invoke(case, now=EXPIRES, use=ReadUse(retain=True))
+    assert new.record_id is not None
+    assert reopen(new.record_id, now=EXPIRES, admin_toggle=True) == new
+    assert case.replay.dispatch_count == 3
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["suspended", "unavailable", "unknown", None, 1, [], {}],
+)
+def test_public_rows_with_unusable_status_are_withheld(
+    case: Case, enabled: None, status: object
+) -> None:
+    _catalogue(case)
+    rows = [
+        {"visibility": "public", "value": 83, "status": status},
+        {"visibility": "public", "value": 4, "status": "fresh"},
+        {"visibility": "public", "value": 5, "status": "stale"},
+        {"visibility": "public", "value": 6, "status": "partial"},
+    ]
+    case.replay.replies.append(
+        _reply("tools/call", VALUES | {"structuredContent": {"rows": rows}})
+    )
+    assert _invoke(case).values == ("4", "5", "6")
+
+
+def test_unexpected_exception_updates_receipt(
+    case: Case, enabled: None, monkeypatch: MonkeyPatch
+) -> None:
+    _catalogue(case)
+    case.replay.replies.append(_reply("tools/call", VALUES))
+    assert _invoke(case).values == ("4.25", "0")
+
+    def fail(*_args: object) -> str:
+        raise RuntimeError(PATH)
+
+    monkeypatch.setattr(mcp_client, "call_tool", fail)
+    with pytest.raises(RuntimeError):
+        _invoke(case)
+    receipt = case.harness.receipt()
+    assert receipt.permission_outcomes["call"] == "error"
+    assert PATH not in receipt.to_json()
+
+
 def test_public_values_and_anonymized_receipt(case: Case, monkeypatch: MonkeyPatch) -> None:
     blocked = _tool(name="another_tool", **{"x-mcp-header": "Authorization"})
     tools = [_tool(), blocked]
@@ -343,6 +514,7 @@ def test_public_values_and_anonymized_receipt(case: Case, monkeypatch: MonkeyPat
         _catalogue(case, *tools)
         case.replay.replies.append(replace(_reply("tools/call", VALUES), socket_seconds=0.125))
         result = _invoke(case)
+        assert case.harness.receipt().outside_mcp_enabled is True
     assert asdict(result) == {"values": ("4.25", "0"), "record_id": None}
     assert not gates.enabled("outside_mcp")
     serialized = case.harness.receipt().to_json()

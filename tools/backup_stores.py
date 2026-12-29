@@ -53,6 +53,7 @@ _AUTHORITY_STATE_TABLE_SQL: dict[str, str] = {
     "iq_operation_capabilities": "SELECT 1 FROM iq_operation_capabilities LIMIT 1",
     "iq_starter_handles": "SELECT 1 FROM iq_starter_handles LIMIT 1",
     "host_restore_state": "SELECT 1 FROM host_restore_state LIMIT 1",
+    "connector_audit_ops": "SELECT 1 FROM connector_audit_ops LIMIT 1",
     "connector_state": "SELECT 1 FROM connector_state LIMIT 1",
     "connector_versions": "SELECT 1 FROM connector_versions LIMIT 1",
 }
@@ -434,10 +435,14 @@ def _reconcile(
         current = read_authority(outside=outside, authority_path=authority_path)
         if current.generation == _MAX_RESTORE_GENERATION:
             raise AuthorityUnavailableError("The library cannot be read right now.")
-        reconcile(paths, replace(current, generation=current.generation + 1), restoring=True)
+        expected = replace(current, generation=current.generation + 1)
+        reconcile(paths, expected, restoring=True)
         advanced = advance_generation(outside, authority_path=authority_path)
-        if advanced.generation != current.generation + 1:
-            reconcile(paths, advanced, restoring=True)
+        # Each read samples the clock separately. Compare persisted authority state.
+        if replace(advanced, now=current.now) != expected:
+            # The first pass already bound this copy to the expected generation.
+            new_generation = advanced.generation != expected.generation
+            reconcile(paths, advanced, restoring=new_generation)
     else:
         reconcile(paths)
 

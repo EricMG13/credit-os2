@@ -12,14 +12,18 @@ import test_iq_10d_store as legacy
 import test_iq_40d_routes as note_routes
 import test_iq_50a_chat_consumers as chat_cases
 import test_iq_50a_notes_consumers as note_cases
+from test_iq_10b_e2e_controls import Wave
 from test_iq_40a_publication_authority import _create, _host
 from test_iq_50a_observations import AUTH, NOW, POLICY, SAMPLE
 from test_iq_50a_registry_rights import DEFINITION, FIELD, _change, _checks
 
-from deploy_workflow.accounts.store import write_transaction
+from deploy_workflow.accounts import sessions
+from deploy_workflow.accounts.store import open_db, write_transaction
 from deploy_workflow.iq import connectors, note_assembly, notes, store, thesis
 from deploy_workflow.iq.connector_observations import resolve_observation
+from deploy_workflow.iq.connectors import ConnectorRefused
 from deploy_workflow.iq.macro_vintages import (
+    MacroAsOf,
     MacroConnectorField,
     MacroSeries,
     MacroVintageError,
@@ -182,6 +186,63 @@ def test_ex_50c_03_date_only_release_refuses_intraday(vintage_db):
     assert history.known_then.point.value_text == "2.40"
 
 
+def test_date_only_release_does_not_block_a_selected_timestamped_revision(
+    vintage_db: sqlite3.Connection,
+) -> None:
+    _ingest(vintage_db, "2026-01-30")
+    _ingest(vintage_db, SECOND, "2.65", ingested=RECEIVED_SECOND)
+    assert _query(vintage_db, RECEIVED_FIRST).status == "intraday_precision_unavailable"
+    lagged = _query(vintage_db, datetime.fromisoformat(SECOND))
+    assert lagged.status == "ok" and lagged.historical is not None
+    available = lagged.historical.available_in_workspace_then
+    assert available is not None and available.point.value_text == "2.40"
+    result = _query(vintage_db, RECEIVED_SECOND)
+    assert result.status == "ok" and result.historical is not None
+    history = result.historical
+    known = history.known_then
+    assert known is not None and known.point.value_text == "2.65"
+    assert known == history.available_in_workspace_then == history.latest
+
+
+@pytest.mark.parametrize(
+    ("column", "extra"),
+    [(" DATE ", "2020-01-01"), ("dgs10", "9.99")],
+)
+def test_competing_csv_columns_are_rejected_before_ingest(
+    vintage_db: sqlite3.Connection, column: str, extra: str
+) -> None:
+    body = f"{HEADER.rstrip()},{column}\n{DAY},{FIRST},2.40,{extra}\n"
+    with pytest.raises(MacroVintageError, match="^invalid_csv_header$"):
+        ingest_macro_csv(
+            vintage_db,
+            SERIES,
+            body,
+            ingested_at=RECEIVED_FIRST,
+            source_ref=SOURCE,
+        )
+    assert vintage_db.execute("SELECT COUNT(*) FROM macro_vintages").fetchone() == (0,)
+
+
+def test_unit_mismatch_refuses_ingest_and_query(vintage_db: sqlite3.Connection) -> None:
+    _ingest(vintage_db)
+    wrong_unit = replace(SERIES, unit="bp")
+    before = tuple(vintage_db.iterdump())
+    body = f"{HEADER}2026-01-01,{SECOND},265\n"
+    with pytest.raises(MacroVintageError, match="^series_unit_mismatch$"):
+        ingest_macro_csv(
+            vintage_db,
+            wrong_unit,
+            body,
+            ingested_at=RECEIVED_SECOND,
+            source_ref=SOURCE,
+        )
+    assert tuple(vintage_db.iterdump()) == before
+    for day in (DAY, date(2026, 1, 1)):
+        with pytest.raises(MacroVintageError, match="^series_unit_mismatch$"):
+            query_macro_as_of(vintage_db, wrong_unit, day, cutoff=RECEIVED_SECOND)
+    assert _query(vintage_db).historical.latest.series == SERIES
+
+
 def test_ex_50c_03_retries_keep_first_ingestion_and_conflicts_roll_back(vintage_db):
     _ingest(vintage_db)
     first = _query(vintage_db).historical.latest
@@ -198,9 +259,10 @@ def test_ex_50c_03_retries_keep_first_ingestion_and_conflicts_roll_back(vintage_
     assert tuple(vintage_db.iterdump()) == before
 
 
-def _approve(host, admin, *, initial=0, version=1, rights=None):
+def _approve(host, admin, *, initial=0, version=1, rights=None, policy=None):
     update = partial(_change, host, admin, connector_id=CONNECTOR.connector_id)
-    definition = MACRO_POLICY | {"version": version, "rights": rights or POLICY}
+    version_policy = {"version": version, "rights": rights or POLICY}
+    definition = (policy or MACRO_POLICY) | version_policy
     update(connectors.register_connector, initial, definition=definition)
     update(connectors.validate_connector, initial + 1, checks=_checks(admin.id))
     update(connectors.approve_connector, initial + 2)
@@ -210,6 +272,50 @@ def _approve(host, admin, *, initial=0, version=1, rights=None):
 def archived_release(vintage_db):
     _ingest(vintage_db)
     return _query(vintage_db)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("source_class", "signal_vendor"),
+        ("unit", "bp"),
+        ("scale", "100"),
+        ("currency", "USD"),
+        ("value_kind", "text"),
+    ],
+)
+def test_staging_refuses_incompatible_registered_descriptor(
+    live: Wave, archived_release: MacroAsOf, key: str, value: str
+) -> None:
+    if key == "source_class":
+        policy = MACRO_POLICY | {key: value}
+    else:
+        policy = MACRO_POLICY | {"fields": [MACRO_FIELD | {key: value}]}
+    with _host(live) as host:
+        _approve(host, live.owner, policy=policy)
+        before = tuple(host.iterdump())
+        with pytest.raises(ConnectorRefused, match="^incompatible_macro_field$"):
+            record_macro_observation(
+                host, archived_release, actor=live.owner, field=CONNECTOR, now=NOW
+            )
+        assert tuple(host.iterdump()) == before
+
+
+def test_staging_gets_definition_from_registered_descriptor(
+    live: Wave, archived_release: MacroAsOf
+) -> None:
+    with _host(live) as host:
+        _approve(host, live.owner)
+        field = replace(CONNECTOR, definition="Caller-supplied definition")
+        staged = record_macro_observation(
+            host, archived_release, actor=live.owner, field=field, now=NOW
+        )
+        assert staged.definition == "Synthetic Treasury yield"
+        missing = replace(field, descriptor_version=2)
+        with pytest.raises(ConnectorRefused, match="^incompatible_macro_field$"):
+            record_macro_observation(
+                host, archived_release, actor=live.owner, field=missing, now=NOW
+            )
 
 
 @pytest.fixture
@@ -261,10 +367,21 @@ def test_note_rights(evidence, fail_write, monkeypatch, right):
     bound, note = note_cases._bound(wave, source)
     # Chat startup marks schema_meta and the bound write marks meta. Exercise each alone.
     with wave.deps.store.write() as iq:
+        key = "connector_host_required"
+        iq.execute("""CREATE TABLE IF NOT EXISTS schema_meta (
+                       key TEXT PRIMARY KEY, value TEXT)""")
         if right == "expiry-schema":
-            iq.execute("DELETE FROM meta WHERE key = 'connector_host_required'")
+            iq.execute(
+                """INSERT OR REPLACE INTO schema_meta
+                   SELECT key, value FROM meta WHERE key = ?""",
+                (key,),
+            )
+            iq.execute("DELETE FROM meta WHERE key = ?", (key,))
+            schema_marker = "SELECT 1 FROM schema_meta WHERE key = ?"
+            assert iq.execute(schema_marker, (key,)).fetchone()
         else:
-            iq.execute("DELETE FROM schema_meta WHERE key = 'connector_host_required'")
+            iq.execute("DELETE FROM schema_meta WHERE key = ?", (key,))
+            assert iq.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
     sid = note_cases._continue(wave, note["session_id"])
     keep = note_cases._answer(wave, sid=sid) | {"operation_id": "keep"}
     note_cases._approve(wave, source, {"retention_expires_at": NOW.isoformat()})
@@ -277,8 +394,11 @@ def test_note_rights(evidence, fail_write, monkeypatch, right):
 def iq_service(chat_service):
     def start(**options):
         case = chat_service(**options)
-        owner, token = case.sessions["admin"]
-        case.sessions["admin"] = replace(owner, profile_type="admin"), token
+        _, token = case.sessions["admin"]
+        with closing(open_db(case.folder, create=False)) as accounts:
+            owner = sessions.session_account(accounts, token, now=datetime.now(UTC))
+        assert owner is not None and owner.profile_type == "admin"
+        case.sessions["admin"] = owner, token
         return case
 
     return start

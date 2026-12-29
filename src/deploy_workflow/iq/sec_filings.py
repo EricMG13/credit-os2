@@ -1,15 +1,26 @@
 """Offline SEC submissions and pinpoint evidence from locally supplied archives."""
 
 import json
+import logging
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from sqlite3 import Connection
 from typing import Literal
 from urllib.parse import urlsplit
 
-from deploy_workflow.iq.connectors import ConnectorError, ConnectorRights
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.iq.connector_observations import _authority, resolve_observation
+from deploy_workflow.iq.connectors import (
+    AuthoritySource,
+    ConnectorError,
+    ConnectorRights,
+    ConnectorUnavailable,
+)
+from deploy_workflow.signal.feedview import read_transaction
 
 TIME_BASIS = "Accepted by SEC (UTC)"
 type FilingUse = Literal["display", "cache", "add_to"]
@@ -22,6 +33,7 @@ _ARCHIVE = re.compile(r"/Archives/edgar/data/[0-9]{1,10}/([0-9]{18})/.+")
 _DOCUMENT = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._-]*/)*[A-Za-z0-9][A-Za-z0-9._-]*")
 _HOSTS = frozenset({"www.sec.gov", "sec.gov", "data.sec.gov"})
 _ACCEPTED = "acceptanceDateTime"
+_LOG = logging.getLogger(__name__)
 
 
 class SecSubmissionsError(ValueError):
@@ -52,12 +64,14 @@ class SecFiling:
         return f"/Archives/edgar/data/{int(self.cik)}/{folder}/{document}"
 
 
+type FilingRights = Callable[[SecFiling, datetime], ConnectorRights]
+
+
 @dataclass(frozen=True)
 class SecView:
     cutoff_utc: datetime
     now_utc: datetime
-    # Trusted local resolver. Recheck the viewer's grants using this request's clock.
-    rights_for: Callable[[SecFiling, datetime], ConnectorRights]
+    rights_snapshot: Callable[[], AbstractContextManager[FilingRights]]
 
     def __post_init__(self) -> None:
         for instant in (self.cutoff_utc, self.now_utc):
@@ -65,11 +79,38 @@ class SecView:
                 raise ValueError("utc_instant_required")
 
 
+@contextmanager
+def connector_filing_rights(
+    host: Connection,
+    *,
+    actor: Account,
+    connector_id: str,
+    authority: AuthoritySource = None,
+) -> Iterator[FilingRights]:
+    """Pin the connector registry and external authority for one SEC read."""
+    with read_transaction(host):
+        pinned = _authority(authority)
+
+        def rights(filing: SecFiling, now: datetime) -> ConnectorRights:
+            return resolve_observation(
+                host,
+                actor=actor,
+                connector_id=connector_id,
+                observation_id=filing.accession,
+                authority=pinned,
+                requested_use="display",
+                now=now,
+            ).rights
+
+        yield rights
+
+
 @dataclass(frozen=True)
 class ArchivedBody:
-    """Locally supplied bytes and a trusted manifest's digest, linkage and byte range."""
+    """Local bytes and their trusted manifest, including the document path."""
 
     accession: str
+    document: str
     body: bytes
     sha256: str
     locator: str
@@ -168,19 +209,29 @@ def _filing(cik: str, accession: str, row: dict[str, object]) -> SecFiling:
     )
 
 
-def _visible(filing: SecFiling, view: SecView, use: FilingUse) -> bool:
+def _visible(
+    filing: SecFiling,
+    view: SecView,
+    rights: FilingRights,
+    use: FilingUse,
+) -> bool:
     accepted = filing.accepted_utc
     if accepted is None or accepted > view.cutoff_utc or accepted > view.now_utc:
         return False
     try:
-        rights = view.rights_for(filing, view.now_utc)
-    except ConnectorError:
-        return False
-    if not isinstance(rights, ConnectorRights) or not rights.display:
+        allowed = rights(filing, view.now_utc)
+    except ConnectorUnavailable:
+        raise
+    except ConnectorError as error:
+        if error.status in (403, 404):
+            return False
+        _LOG.warning("SEC filing authorization failed")
+        raise ConnectorUnavailable() from None
+    if not isinstance(allowed, ConnectorRights) or not allowed.display:
         return False
     if use == "display":
         return True
-    return rights.retention and (use == "cache" or (use == "add_to" and rights.quote))
+    return allowed.retention and (use == "cache" or (use == "add_to" and allowed.quote))
 
 
 def _link_target(url: str) -> tuple[str, str]:
@@ -202,7 +253,8 @@ def _link_target(url: str) -> tuple[str, str]:
 def _verified_passage(filing: SecFiling, archive: ArchivedBody) -> FilingPassage:
     start, stop = archive.byte_range
     if (
-        not _DOCUMENT.fullmatch(filing.primary_document)
+        archive.document != filing.primary_document
+        or not _DOCUMENT.fullmatch(archive.document)
         or type(archive.body) is not bytes
         or sha256(archive.body).hexdigest() != archive.sha256
         or not archive.locator.strip()
@@ -213,7 +265,7 @@ def _verified_passage(filing: SecFiling, archive: ArchivedBody) -> FilingPassage
         text = archive.body[start:stop].decode("utf-8")
     except UnicodeDecodeError:
         raise SecSubmissionsError("invalid_archived_body") from None
-    path = filing._archive_path(filing.primary_document)
+    path = filing._archive_path(archive.document)
     citation = f"https://www.sec.gov{path}#bytes={start}-{stop - 1}"
     return FilingPassage(filing.accession, archive.sha256, citation, archive.locator, text)
 
@@ -237,11 +289,12 @@ class SecFilings:
         """List or search the authorized filings in SEC acceptance order."""
         query = search.casefold().strip()
         scope = self._index if accessions is None else accessions
-        visible = (
-            row
-            for row in self._index.values()
-            if row.accession in scope and _visible(row, view, "display")
-        )
+        with view.rights_snapshot() as rights_for:
+            visible = [
+                row
+                for row in self._index.values()
+                if row.accession in scope and _visible(row, view, rights_for, "display")
+            ]
         matches = (
             row
             for row in visible
@@ -259,8 +312,14 @@ class SecFilings:
         self, accession: str, view: SecView, *, use: FilingUse = "display"
     ) -> SecFiling:
         """Open, reopen a cached accession, or check before retaining it via Add-to."""
+        with view.rights_snapshot() as rights_for:
+            return self._authorized_filing(accession, view, rights_for, use)
+
+    def _authorized_filing(
+        self, accession: str, view: SecView, rights_for: FilingRights, use: FilingUse
+    ) -> SecFiling:
         row = self._index.get(accession)
-        if row is None or not _visible(row, view, use):
+        if row is None or not _visible(row, view, rights_for, use):
             raise SecAccessError()
         return row
 
@@ -296,8 +355,9 @@ class SecFilings:
     def compare_amendment(
         self, original: str, amendment: str, view: SecView
     ) -> AmendmentComparison:
-        base = self.open_accession(original, view)
-        revised = self.open_accession(amendment, view)
+        with view.rights_snapshot() as rights_for:
+            base = self._authorized_filing(original, view, rights_for, "add_to")
+            revised = self._authorized_filing(amendment, view, rights_for, "add_to")
         before, after = self._archive.get(original), self._archive.get(amendment)
         if before is None or after is None:
             return AmendmentComparison("amendment_bodies_unavailable")
@@ -310,4 +370,7 @@ class SecFilings:
         ):
             return AmendmentComparison("amendment_link_unverified")
         old, new = before[0], after[0]
-        return AmendmentComparison("unchanged" if old.text == new.text else "changed", (old, new))
+        status: Literal["unchanged", "changed"] = (
+            "unchanged" if old.text == new.text else "changed"
+        )
+        return AmendmentComparison(status, (old, new))

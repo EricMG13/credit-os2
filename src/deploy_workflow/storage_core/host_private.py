@@ -233,7 +233,9 @@ _V3 = (
 )
 _V4 = (
     """CREATE TABLE connector_versions (
-        connector_id TEXT NOT NULL,
+        connector_id TEXT NOT NULL CHECK (
+            typeof(connector_id) = 'text' AND length(trim(connector_id)) > 0
+        ),
         version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
         display_name TEXT NOT NULL,
         operator_name TEXT NOT NULL,
@@ -262,7 +264,9 @@ _V4 = (
         PRIMARY KEY (connector_id, version)
     ) WITHOUT ROWID""",
     """CREATE TABLE connector_state (
-        connector_id TEXT PRIMARY KEY NOT NULL,
+        connector_id TEXT PRIMARY KEY NOT NULL CHECK (
+            typeof(connector_id) = 'text' AND length(trim(connector_id)) > 0
+        ),
         active_version INTEGER NOT NULL CHECK (
             typeof(active_version) = 'integer' AND active_version >= 1
         ),
@@ -277,6 +281,7 @@ _V4 = (
         ),
         last_success_at TEXT,
         next_check_at TEXT,
+        last_error_at TEXT,
         last_error_code TEXT,
         observed_latency_ms INTEGER CHECK (
             observed_latency_ms IS NULL
@@ -287,7 +292,9 @@ _V4 = (
             REFERENCES connector_versions(connector_id, version)
     ) WITHOUT ROWID""",
     """CREATE TABLE field_descriptors (
-        connector_id TEXT NOT NULL,
+        connector_id TEXT NOT NULL CHECK (
+            typeof(connector_id) = 'text' AND length(trim(connector_id)) > 0
+        ),
         descriptor_version INTEGER NOT NULL CHECK (typeof(descriptor_version) = 'integer'),
         field_id TEXT NOT NULL,
         label TEXT NOT NULL,
@@ -301,13 +308,18 @@ _V4 = (
         rights_override_json TEXT CHECK (
             rights_override_json IS NULL OR json_valid(rights_override_json)
         ),
-        schema_sha256 TEXT NOT NULL,
+        schema_sha256 TEXT NOT NULL CHECK (
+            typeof(schema_sha256) = 'text' AND length(schema_sha256) = 64
+            AND schema_sha256 NOT GLOB '*[^0-9a-f]*' AND instr(schema_sha256, char(0)) = 0
+        ),
         PRIMARY KEY (connector_id, descriptor_version, field_id),
         FOREIGN KEY (connector_id, descriptor_version)
             REFERENCES connector_versions(connector_id, version)
     ) WITHOUT ROWID""",
     """CREATE TABLE connector_observations (
-        connector_id TEXT NOT NULL,
+        connector_id TEXT NOT NULL CHECK (
+            typeof(connector_id) = 'text' AND length(trim(connector_id)) > 0
+        ),
         descriptor_version INTEGER NOT NULL CHECK (typeof(descriptor_version) = 'integer'),
         observation_id TEXT NOT NULL,
         observation_version TEXT NOT NULL,
@@ -340,7 +352,9 @@ _V4 = (
             REFERENCES field_descriptors(connector_id, descriptor_version, field_id)
     ) WITHOUT ROWID""",
     """CREATE TABLE connector_audit_ops (
-        connector_id TEXT NOT NULL,
+        connector_id TEXT NOT NULL CHECK (
+            typeof(connector_id) = 'text' AND length(trim(connector_id)) > 0
+        ),
         actor_id INTEGER NOT NULL CHECK (typeof(actor_id) = 'integer'),
         operation_id TEXT NOT NULL,
         action TEXT NOT NULL CHECK (action IN (
@@ -356,7 +370,9 @@ _V4 = (
     ) WITHOUT ROWID""",
     """CREATE TABLE note_connector_pins (
         note_id INTEGER NOT NULL CHECK (typeof(note_id) = 'integer'),
-        connector_id TEXT NOT NULL,
+        connector_id TEXT NOT NULL CHECK (
+            typeof(connector_id) = 'text' AND length(trim(connector_id)) > 0
+        ),
         descriptor_version INTEGER NOT NULL CHECK (typeof(descriptor_version) = 'integer'),
         observation_id TEXT NOT NULL,
         observation_version TEXT NOT NULL,

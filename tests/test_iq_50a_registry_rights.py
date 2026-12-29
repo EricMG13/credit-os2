@@ -1,3 +1,4 @@
+import hashlib
 import json
 from contextlib import closing
 from datetime import UTC, datetime
@@ -5,12 +6,12 @@ from functools import partial
 
 import pytest
 from test_iq_40d_schema_lineage import _edition, iq_path
-from test_iq_50a_schema_migration import _INSERT_OBSERVATION
+from test_iq_50a_schema_migration import _INSERT_OBSERVATION, _write_authority
 
 from deploy_workflow.accounts import invites, store
 from deploy_workflow.iq import connectors as c
 from deploy_workflow.iq import edition_rights, install
-from deploy_workflow.storage_core.external_authority import Authority, read_authority
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, Authority, read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 
 __all__ = ["iq_path"]
@@ -29,14 +30,15 @@ FIELD["schema_sha256"] = DEFINITION["schema_sha256"] = "a" * 64
 
 
 @pytest.fixture
-def registry(tmp_path):
+def registry(tmp_path, monkeypatch):
+    monkeypatch.delenv(AUTHORITY_ENV, raising=False)
     with closing(store.open_db(tmp_path / "accounts")) as accounts:
         admin = store.ensure_local_admin(accounts, "Registry Admin", now=NOW)
         reader, _ = invites.create_account(
             accounts, name="Reader", email="reader@example.test", profile_type="analyst", now=NOW
         )
     with closing(open_host_private(tmp_path / "host")) as host:
-        yield host, reader, partial(_change, host, admin), admin.id
+        yield host, reader, partial(_change, host, admin), admin
 
 
 def _change(host, actor, mutate, rev, **kwargs):
@@ -56,7 +58,7 @@ def _error(error, expected, call, *args, **kwargs):
 
 def test_incomplete_policies_and_admin_guard(registry):
     """EX-50A-02/05/07 [CONTROLLED-OFFLINE-FIXTURE]."""
-    host, reader, change, actor_id = registry
+    host, reader, change, admin = registry
     register = partial(change, c.register_connector, 0)
     lookup = partial(c.lookup_connector_analyst, host, connector_id="active", actor=reader)
     for display in ({}, {"display": "yes"}, {"display": 1}, {"display": None}):
@@ -77,7 +79,7 @@ def test_incomplete_policies_and_admin_guard(registry):
     assert host.execute("SELECT count(*) FROM connector_audit_ops").fetchone() == (0,)
     hidden = partial(change, connector_id="hidden")
     hidden(c.register_connector, 0, definition=DEFINITION | {"rights": RIGHTS | {"display": False}})
-    hidden(c.validate_connector, 1, checks=_checks(actor_id, "retention"))
+    hidden(c.validate_connector, 1, checks=_checks(admin.id, "retention"))
     hidden(c.approve_connector, 2)
     assert "hidden" not in {item["connectorId"] for item in c.list_connectors_analyst(host, reader)}
     _error(c.ConnectorNotFound, (404, "unavailable"), lookup, connector_id="hidden")
@@ -103,16 +105,16 @@ def test_independent_rights_and_compatibility():
         assert actual == {"status": "incompatible", "value_text": None}
 
 
-def _check_preview_and_authority(iq_path, host, actor_id, audience, lookup):
+def _check_preview_and_authority(iq_path, host, admin, audience, lookup):
     with install.connect(iq_path) as iq, iq, host:
         _edition(iq, 41, None, "draft")
         stamp = NOW.isoformat()
         host.execute(_INSERT_OBSERVATION, ("v1", "spread", "4.25", stamp, stamp, "fresh", stamp))
         pin = "INSERT INTO note_connector_pins VALUES (41, 'active', 1, 'obs', 'v1', ?, ?, ?)"
-        host.execute(pin, ("current_basis", actor_id, stamp))
+        host.execute(pin, ("current_basis", admin.id, stamp))
     host_ro = open_host_private(iq_path.parent / "host", read_only=True)
     with closing(host_ro) as ro, install.connect(iq_path, "ro") as iq:
-        options = {"connector_id": "active", "action": "approve", "iq": iq}
+        options = {"connector_id": "active", "action": "approve", "iq": iq, "actor": admin}
         ro.execute("BEGIN")
         with pytest.raises(ValueError, match="IQ before host"):
             c.preview_connector_impact(ro, **options)
@@ -141,15 +143,20 @@ def _check_preview_and_authority(iq_path, host, actor_id, audience, lookup):
 
 def test_registry_changes_and_readonly_preview(registry, iq_path):
     """M1–M5, EX-50A-03/04(a)/05/10 [CONTROLLED-OFFLINE-FIXTURE]."""
-    host, reader, change, actor_id = registry
+    host, reader, change, admin = registry
+    actor_id = admin.id
     register = partial(change, c.register_connector)
     register(0, definition=DEFINITION | {"fields": [FIELD | {"rights_override": {"quote": False}}]})
     change(c.validate_connector, 1, checks=_checks(actor_id))
     change(c.approve_connector, 2)
     payload = {"value": "4.25", "label": "Spread", "excerpt": "marker", "filter": ["active"]}
     context = {"connector_id": "active", "actor": reader, "now": NOW}
-    project = partial(c.project_connector_for_model, host, payload=payload, **context)
-    assert project() == payload
+    project = partial(
+        c.project_connector_for_model, host, field_id="spread", descriptor_version=1, **context
+    )
+    _error(c.ConnectorRefused, (403, "invalid_model_payload"), project, payload=payload)
+    safe_payload = {"value": "4.25", "label": "Spread"}
+    assert project(payload=safe_payload) == safe_payload
     register(3, definition=DEFINITION | {"version": 2, "rights": dict.fromkeys(RIGHTS, False)})
     change(c.suspend_connector, 4)
     repair = partial(change, c.apply_connector_repair, 5, action="apply_repair", reason="Restore")
@@ -167,13 +174,15 @@ def test_registry_changes_and_readonly_preview(registry, iq_path):
     assert change(c.approve_connector, 9)["activeVersion"] == 3
     lookup = partial(c.lookup_connector_analyst, host, **context)
     assert lookup()["displayName"] == "Series"
-    _error(c.ConnectorRefused, (403, "model_processing_not_permitted"), project)
+    _error(
+        c.ConnectorRefused, (403, "model_processing_not_permitted"), project, payload=safe_payload
+    )
     pin = partial(c.effective_connector_rights, host, connector_id="active", field_id="spread")
     rights = pin(descriptor_version=1, now=NOW)
     assert rights.display and not (rights.retention or rights.quote or rights.model_processing)
     _error(c.ConnectorNotFound, (404, "unavailable"), pin, descriptor_version=2, now=NOW)
     change(c.validate_connector, 10, checks=_checks(actor_id))
-    _check_preview_and_authority(iq_path, host, actor_id, audience, lookup)
+    _check_preview_and_authority(iq_path, host, admin, audience, lookup)
     change(c.suspend_connector, 11)
     _error(c.ConnectorNotFound, (404, "unavailable"), lookup)
     assert c.list_connectors_analyst(host, reader)[0]["freshness"] == "unavailable"
@@ -186,3 +195,298 @@ def test_registry_changes_and_readonly_preview(registry, iq_path):
     assert repair(12) == result | {"replayed": True}
     _error(c.ConnectorConflict, (409, "operation_conflict"), repair, 12, target_version=3)
     assert host.execute("SELECT count(*) FROM connector_audit_ops").fetchone() == (13,)
+
+
+def _stage(change, actor, rev, definition):
+    change(c.register_connector, rev, definition=definition)
+    issuer = next(iter(definition["audience"]["issuer_ids"]), None)
+    checks = tuple(item | {"issuer_id": issuer} for item in _checks(actor.id))
+    change(c.validate_connector, rev + 1, checks=checks)
+
+
+def test_default_live_authority_controls_all_analyst_paths_and_activation(
+    registry, tmp_path, monkeypatch
+):
+    host, analyst, change, admin = registry
+    _stage(change, admin, 0, DEFINITION)
+    path = tmp_path / "authority.json"
+    monkeypatch.setenv(AUTHORITY_ENV, str(path))
+    approve = partial(change, c.approve_connector, 2)
+    _error(c.ConnectorUnavailable, (503, "unavailable"), approve)
+    _write_authority(path, dated_at="2025-01-01T00:00:00Z", suspended_connectors=["active"])
+    _error(c.ConnectorRefused, (422, "invalid_transition"), approve)
+    _write_authority(path, dated_at="2025-01-01T00:00:00Z")
+    approve()
+    common = {"connector_id": "active", "actor": analyst, "now": NOW}
+    field = {"field_id": "spread", "descriptor_version": 1}
+    listing = partial(c.list_connectors_analyst, host, analyst)
+    lookup = partial(c.lookup_connector_analyst, host, **common)
+    project = partial(
+        c.project_connector_for_model, host, payload={"value": "4.25"}, **common, **field
+    )
+    rights = partial(c.effective_connector_rights, host, connector_id="active", now=NOW, **field)
+    assert listing() == [lookup()]
+    assert project() == {"value": "4.25"} and rights().retention
+    assert listing(outside=(tmp_path / "separate",)) == [lookup()]
+    _error(c.ConnectorUnavailable, (503, "unavailable"), listing, outside=(tmp_path,))
+    _write_authority(path, dated_at="2025-01-01T00:00:00Z", suspended_connectors=["active"])
+    assert listing() == [] and rights() == c.ConnectorRights()
+    for read in (lookup, project):
+        _error(c.ConnectorNotFound, (404, "unavailable"), read)
+    repair = partial(change, c.apply_connector_repair, 3, action="apply_repair", reason="Repair")
+    _error(c.ConnectorRefused, (422, "invalid_transition"), repair)
+    path.write_text("invalid JSON", encoding="utf-8")
+    for read in (listing, lookup, project, rights, repair):
+        _error(c.ConnectorUnavailable, (503, "unavailable"), read)
+
+
+def test_reader_denied_and_impact_requires_admin_before_store_access(registry, iq_path, tmp_path):
+    host, analyst, change, admin = registry
+    _stage(change, admin, 0, DEFINITION)
+    change(c.approve_connector, 2)
+    with closing(store.open_db(tmp_path / "accounts")) as accounts:
+        reader, _ = invites.create_account(
+            accounts,
+            name="Read Only",
+            email="read-only@example.test",
+            profile_type="reader",
+            now=NOW,
+        )
+    assert reader.profile_type == "reader"
+    for read in (
+        partial(c.list_connectors_analyst, host, reader),
+        partial(c.lookup_connector_analyst, host, actor=reader, connector_id="active"),
+        partial(
+            c.project_connector_for_model, host, actor=reader, connector_id="active", payload={}
+        ),
+    ):
+        _error(c.ConnectorNotFound, (404, "unavailable"), read)
+    with install.connect(iq_path) as iq:
+        statements = []
+        iq.set_trace_callback(statements.append)
+        host.set_trace_callback(statements.append)
+        _error(
+            c.ConnectorForbidden,
+            (403, "forbidden"),
+            c.preview_connector_impact,
+            host,
+            connector_id="active",
+            action="apply_repair",
+            actor=analyst,
+            iq=iq,
+        )
+        assert statements == []
+
+
+def test_private_issuer_checks_entitlement_and_revocation(registry, tmp_path, monkeypatch):
+    host, analyst, change, admin = registry
+    audience = {"scope": "private_issuer", "account_ids": [], "issuer_ids": ["issuer"]}
+    _stage(change, admin, 0, DEFINITION | {"audience": audience})
+    change(c.approve_connector, 2)
+    path = tmp_path / "authority.json"
+    monkeypatch.setenv(AUTHORITY_ENV, str(path))
+    _write_authority(path, dated_at="2025-01-01T00:00:00Z", revoked_grants=[])
+    lookup = partial(c.lookup_connector_analyst, host, actor=analyst, connector_id="active")
+    listing = partial(c.list_connectors_analyst, host, analyst)
+    project = partial(
+        c.project_connector_for_model,
+        host,
+        actor=analyst,
+        connector_id="active",
+        field_id="spread",
+        descriptor_version=1,
+        payload={"value": "4.25"},
+    )
+    denied_scopes = (
+        {},
+        {"issuer_id": "issuer"},
+        {"issuer_id": "other", "entitled_issuers": {"other"}},
+    )
+    for denied in denied_scopes:
+        assert listing(**denied) == []
+        for read in (lookup, project):
+            _error(c.ConnectorNotFound, (404, "unavailable"), read, **denied)
+    allowed = {"issuer_id": "issuer", "entitled_issuers": {"issuer"}}
+    assert listing(**allowed) == [lookup(**allowed)]
+    assert project(**allowed) == {"value": "4.25"}
+    revoked = [{"actor_id": analyst.id, "issuer_id": "id:ISSUER"}]
+    _write_authority(path, dated_at="2025-01-01T00:00:00Z", revoked_grants=revoked)
+    assert listing(**allowed) == []
+    for read in (lookup, project):
+        _error(c.ConnectorNotFound, (404, "unavailable"), read, **allowed)
+
+
+@pytest.mark.parametrize("remove", [False, True], ids=["narrowed", "removed"])
+def test_field_overrides_meet_across_versions_and_preview_reports_delta(registry, remove):
+    host, analyst, change, admin = registry
+    pinned_field = FIELD | {"rights_override": {"quote": False}}
+    _stage(change, admin, 0, DEFINITION | {"fields": [pinned_field]})
+    change(c.approve_connector, 2)
+    narrowed = {"display": False, "export": False, "model_processing": False}
+    fields = [] if remove else [FIELD | {"rights_override": narrowed}]
+    _stage(change, admin, 3, DEFINITION | {"version": 2, "fields": fields})
+    preview = c.preview_connector_impact(host, actor=admin, connector_id="active", action="approve")
+    old_field = RIGHTS | {"quote": False}
+    assert preview["permissionDelta"] == {
+        "fields": {"spread": {"before": old_field, "after": None if remove else RIGHTS | narrowed}}
+    }
+    _set_freshness(host)
+    change(c.approve_connector, 5)
+    assert _freshness(host) == (None, None, None)
+    rights = c.effective_connector_rights(
+        host, connector_id="active", descriptor_version=1, field_id="spread", now=NOW
+    )
+    expected = {} if remove else {"retention": True, "onward_distribution": True}
+    assert rights == c.ConnectorRights(**expected)
+    _error(
+        c.ConnectorRefused,
+        (403, "model_processing_not_permitted"),
+        c.project_connector_for_model,
+        host,
+        connector_id="active",
+        actor=analyst,
+        descriptor_version=1,
+        field_id="spread",
+        payload={"value": "4.25"},
+        now=NOW,
+    )
+
+
+def _set_freshness(host):
+    sql = """UPDATE connector_state
+             SET last_success_at = ?, last_error_at = ?, last_error_code = ?"""
+    with host:
+        host.execute(sql, (NOW.isoformat(), NOW.isoformat(), "old_error"))
+
+
+def _freshness(host):
+    return host.execute(
+        "SELECT last_success_at, last_error_at, last_error_code FROM connector_state"
+    ).fetchone()
+
+
+def test_model_projection_requires_unexpired_retention_and_one_safe_field(registry):
+    host, analyst, change, admin = registry
+    rights = RIGHTS | {"retention_expires_at": NOW.isoformat()}
+    _stage(change, admin, 0, DEFINITION | {"rights": rights})
+    change(c.approve_connector, 2)
+    project = partial(c.project_connector_for_model, host, connector_id="active", actor=analyst)
+    field = {"field_id": "spread", "descriptor_version": 1}
+    value = {"value": "0.00"}
+    before = NOW.replace(hour=11)
+    assert project(payload=value, now=before, **field) == value
+    invalid = (["0.00"], value | {"other": "secret"}, {"value": {"other": "secret"}})
+    for payload in invalid:
+        _error(
+            c.ConnectorRefused,
+            (403, "invalid_model_payload"),
+            project,
+            payload=payload,
+            now=before,
+            **field,
+        )
+    denied = (403, "model_processing_not_permitted")
+    _error(c.ConnectorRefused, denied, project, payload=value, now=before)
+    _error(c.ConnectorRefused, denied, project, payload=value, now=NOW, **field)
+
+
+def test_repair_binds_note_status_and_records_reason(registry, iq_path):
+    host, _, change, admin = registry
+    _stage(change, admin, 0, DEFINITION)
+    change(c.approve_connector, 2)
+    _stage(change, admin, 3, DEFINITION | {"version": 2})
+    _set_freshness(host)
+    change(c.suspend_connector, 5)
+    assert _freshness(host) == (NOW.isoformat(), NOW.isoformat(), "old_error")
+    _error(c.ConnectorRefused, (422, "invalid_transition"), change, c.approve_connector, 6)
+    with install.connect(iq_path) as iq, iq, host:
+        _edition(iq, 41, None, "draft")
+        stamp = NOW.isoformat()
+        host.execute(_INSERT_OBSERVATION, ("v1", "spread", "4.25", stamp, stamp, "fresh", stamp))
+        host.execute(
+            "INSERT INTO note_connector_pins VALUES (41, 'active', 1, 'obs', 'v1', ?, ?, ?)",
+            ("current_basis", admin.id, stamp),
+        )
+    with install.connect(iq_path) as iq:
+        preview = partial(
+            c.preview_connector_impact,
+            host,
+            actor=admin,
+            connector_id="active",
+            action="apply_repair",
+            iq=iq,
+            now=NOW,
+        )
+        first = preview()
+        delta = {right: {"before": False, "after": True} for right in RIGHTS}
+        delta["fields"] = {"spread": {"before": dict.fromkeys(RIGHTS, False), "after": RIGHTS}}
+        expected = ("active", 2, "apply_repair", [{"noteId": 41, "status": "draft"}], delta)
+        encoded = json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
+        assert first["impactDigest"] == hashlib.sha256(encoded).hexdigest()
+        assert first == preview()
+        assert preview(target_version=1)["impactDigest"] != first["impactDigest"]
+        with iq:
+            iq.execute("UPDATE research_notes SET status = 'in_review' WHERE idea_id = 41")
+        updated = preview()
+        assert updated["currentRev"] == first["currentRev"] == 6
+        assert updated["affectedItems"] == [{"noteId": 41, "status": "in_review"}]
+        repair = partial(
+            change, c.apply_connector_repair, 6, action="apply_repair", reason="New feed", iq=iq
+        )
+        _error(
+            c.ConnectorConflict,
+            (409, "stale_preview"),
+            repair,
+            expected_impact_digest=first["impactDigest"],
+        )
+        result = repair(expected_impact_digest=updated["impactDigest"])
+        assert result["activeVersion"] == 2 and "reason" not in result
+        assert repair(expected_impact_digest=updated["impactDigest"]) == result | {"replayed": True}
+    assert _freshness(host) == (None, None, None)
+    sql = """SELECT json_extract(result_json, '$.reason')
+             FROM connector_audit_ops WHERE operation_id = 'op-6'"""
+    assert host.execute(sql).fetchone() == ("New feed",)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"approved_endpoints": ("https://example.test",)},
+        {"approved_endpoints": [None]},
+        {"approved_endpoints": ["http://example.test"]},
+        {"approved_endpoints": ["https://user:password@example.test"]},
+        {"approved_endpoints": ["https://example.test?%61pi_key=value"]},
+        {"approved_endpoints": ["https://example.test?access_token"]},
+        {"approved_endpoints": ["https://example.test#"]},
+        {"audience": DEFINITION["audience"] | {"unexpected": True}},
+        {"rights": RIGHTS | {"unexpected": True}},
+        {"operator_name": []},
+        {"max_age_seconds": 2**63},
+        {"fields": [None]},
+        {"fields": [{key: value for key, value in FIELD.items() if key != "scale"}]},
+    ],
+)
+def test_definition_shape_refused_before_sql(registry, bad):
+    host, _, change, _ = registry
+    statements = []
+    host.set_trace_callback(statements.append)
+    _error(
+        c.ConnectorRefused,
+        (422, "invalid_definition"),
+        change,
+        c.register_connector,
+        0,
+        definition=DEFINITION | bad,
+    )
+    assert statements == []
+
+
+@pytest.mark.parametrize("bad", [None, [None], [{}], [{"right": "display", "permitted": True}]])
+def test_check_shape_refused_before_sql(registry, bad):
+    host, _, change, _ = registry
+    change(c.register_connector, 0, definition=DEFINITION)
+    statements = []
+    host.set_trace_callback(statements.append)
+    validate = partial(change, c.validate_connector, 1, checks=bad)
+    _error(c.ConnectorRefused, (422, "invalid_definition"), validate)
+    assert statements == []

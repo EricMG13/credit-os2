@@ -13,7 +13,8 @@ from typing import Literal
 
 from deploy_workflow.accounts.store import Account, write_transaction
 from deploy_workflow.iq.connector_observations import ConnectorObservation, record_observation
-from deploy_workflow.iq.connectors import ConnectorRefused
+from deploy_workflow.iq.connectors import ConnectorRefused, _require_admin
+from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.signal.market import _NUMBER, change_text, checked_id, value_text
 from deploy_workflow.signal.store import StoreError
 
@@ -178,6 +179,13 @@ def _eligible(at: date | datetime, cutoff: date | datetime) -> bool:
     return _day(at) <= _day(cutoff)
 
 
+def _require_series_unit(db: Connection, series: MacroSeries) -> None:
+    sql = """SELECT 1 FROM macro_vintages WHERE provider=? AND series_id=? AND unit!=?
+             LIMIT 1"""
+    if db.execute(sql, (series.provider, series.series_id, series.unit)).fetchone():
+        raise MacroVintageError("series_unit_mismatch")
+
+
 def _save(db: Connection, vintage: MacroVintage) -> None:
     release = vintage.release_vintage_utc
     ingested = vintage.ingestion_time_utc
@@ -217,17 +225,17 @@ def _save(db: Connection, vintage: MacroVintage) -> None:
 def _csv_rows(body: str, series: MacroSeries) -> list[tuple[MacroPoint, str]]:
     """Read normalized archive columns or a single-series current CSV."""
     rows = csv.DictReader(io.StringIO(body), strict=True)
-    keys = {"date": "date", "observation_date": "observation_date"}
+    canonical = ("date", "observation_date", "value_text", "release_vintage_utc")
+    keys = {name: name for name in canonical}
     keys.setdefault(series.series_id.lower(), series.series_id)
-    headers = [
-        col if col in ("value_text", "release_vintage_utc") else keys.get(col.strip().lower(), col)
-        for col in rows.fieldnames or []
-    ]
+    headers = [keys.get(col.strip().lower(), col) for col in rows.fieldnames or []]
     rows.fieldnames = headers
-    day_key = "observation_date" if "observation_date" in headers else "date"
-    value_key = "value_text" if "value_text" in headers else series.series_id
-    if len(headers) != len(set(headers)) or {day_key, value_key} - set(headers):
+    unique = set(headers)
+    day_columns = {"observation_date", "date"} & unique
+    value_columns = {"value_text", series.series_id} & unique
+    if len(headers) != len(unique) or len(day_columns) != 1 or len(value_columns) != 1:
         raise MacroVintageError("invalid_csv_header")
+    (day_key,), (value_key,) = day_columns, value_columns
     parsed: list[tuple[MacroPoint, str]] = []
     for row in rows:
         if None in row or None in row.values():
@@ -246,28 +254,32 @@ def ingest_macro_csv(
     if not any(release for _, release in rows):
         return CurrentSnapshot(series, tuple(point for point, _ in rows), ingested, source_ref)
     with write_transaction(db):
+        _require_series_unit(db, series)
         for point, release in rows:
             _save(db, MacroVintage(series, point, _release(release), ingested, source_ref))
     return None
 
 
 def _read(db: Connection, series: MacroSeries, day: date) -> list[MacroVintage]:
-    rows = db.execute(
-        """SELECT release_vintage_utc, ingestion_time_utc, value_text, source_ref, unit
-           FROM macro_vintages WHERE provider=? AND series_id=? AND observation_date=?
-           ORDER BY release_vintage_utc DESC""",
-        (series.provider, series.series_id, day.isoformat()),
-    )
-    return [
-        MacroVintage(
-            MacroSeries(series.provider, series.series_id, unit),
-            MacroPoint(day, raw_value),
-            _release(release),
-            _utc(datetime.fromisoformat(ingested)),
-            source_ref,
+    with read_transaction(db):
+        _require_series_unit(db, series)
+        rows = db.execute(
+            """SELECT release_vintage_utc, ingestion_time_utc, value_text, source_ref
+               FROM macro_vintages
+               WHERE provider=? AND series_id=? AND observation_date=?
+               ORDER BY release_vintage_utc DESC""",
+            (series.provider, series.series_id, day.isoformat()),
         )
-        for release, ingested, raw_value, source_ref, unit in rows
-    ]
+        return [
+            MacroVintage(
+                series,
+                MacroPoint(day, raw_value),
+                _release(release),
+                _utc(datetime.fromisoformat(ingested)),
+                source_ref,
+            )
+            for release, ingested, raw_value, source_ref in rows
+        ]
 
 
 def query_macro_as_of(
@@ -287,10 +299,14 @@ def query_macro_as_of(
             snapshot = None
         return MacroAsOf("vintage_unavailable", current_snapshot=snapshot)
     released = [vintage for vintage in vintages if _eligible(vintage.release_vintage_utc, as_of)]
-    if isinstance(as_of, datetime) and any(v.precision_kind == "date_only" for v in released):
-        return MacroAsOf("intraday_precision_unavailable")
     known = next(iter(released), None)
     available = next((v for v in released if _eligible(v.ingestion_time_utc, as_of)), None)
+    # A selected date-only release from the cutoff day may fall after the cutoff.
+    day = _day(as_of)
+    if isinstance(as_of, datetime) and any(
+        v is not None and v.release_vintage_utc == day for v in (known, available)
+    ):
+        return MacroAsOf("intraday_precision_unavailable")
     history = MacroHistory(known, vintages[0], available)
     return MacroAsOf("vintage_unavailable" if known is None else "ok", history)
 
@@ -302,6 +318,22 @@ class MacroConnectorField:
     field_id: str
     issuer_id: str
     definition: str
+
+
+def _macro_definition(host: Connection, field: MacroConnectorField, unit: str) -> str:
+    sql = """SELECT v.source_class, f.unit, f.scale, f.currency,
+                    f.value_kind, f.definition
+             FROM field_descriptors f JOIN connector_versions v
+             ON (v.connector_id, v.version) = (f.connector_id, f.descriptor_version)
+             WHERE (f.connector_id, f.descriptor_version, f.field_id) = (?, ?, ?)"""
+    row = host.execute(
+        sql, (field.connector_id, field.descriptor_version, field.field_id)
+    ).fetchone()
+    expected = ("macro", unit, "1", None, "decimal")
+    if row is None or tuple(row)[:5] != expected:
+        raise ConnectorRefused("incompatible_macro_field")
+    definition: str = row[5]
+    return definition
 
 
 def record_macro_observation(
@@ -319,6 +351,8 @@ def record_macro_observation(
     vintage = history.available_in_workspace_then if history is not None else None
     if vintage is None:
         raise ConnectorRefused("vintage_unavailable")
+    _require_admin(actor)
+    definition = _macro_definition(host, field, vintage.series.unit)
     day, value = vintage.point.day, vintage.point.value_text
     release = vintage.release_vintage_utc
     instant = release if isinstance(release, datetime) else None
@@ -340,7 +374,7 @@ def record_macro_observation(
         unit=vintage.series.unit,
         scale="1",
         currency=None,
-        definition=field.definition,
+        definition=definition,
         limitations=basis,
         observation_time=datetime.combine(day, time.min, tzinfo=UTC),
         publication_time=instant,

@@ -104,7 +104,8 @@ CREATE TABLE host_private.adm_metrics_proj (
 );
 
 CREATE TABLE host_private.connector_versions (
-    connector_id TEXT NOT NULL, version BIGINT NOT NULL CHECK (version >= 1),
+    connector_id TEXT NOT NULL CHECK (length(btrim(connector_id)) > 0),
+    version BIGINT NOT NULL CHECK (version >= 1),
     display_name TEXT NOT NULL, operator_name TEXT NOT NULL, operator_contact TEXT NOT NULL,
     source_class TEXT NOT NULL CHECK (source_class IN (
         'internal_documents', 'coverage_rv', 'portfolios', 'sec_filings',
@@ -123,31 +124,36 @@ CREATE TABLE host_private.connector_versions (
     PRIMARY KEY (connector_id, version)
 );
 CREATE TABLE host_private.connector_state (
-    connector_id TEXT PRIMARY KEY,
+    connector_id TEXT PRIMARY KEY CHECK (length(btrim(connector_id)) > 0),
     active_version BIGINT NOT NULL CHECK (active_version >= 1),
     status TEXT NOT NULL
         CHECK (status IN ('registered', 'validated', 'approved', 'suspended', 'retired')),
     rev BIGINT NOT NULL DEFAULT 1 CHECK (rev >= 1),
     policy_epoch BIGINT NOT NULL DEFAULT 1 CHECK (policy_epoch >= 1),
     invalidation_seq BIGINT NOT NULL DEFAULT 0 CHECK (invalidation_seq >= 0),
-    last_success_at TEXT, next_check_at TEXT, last_error_code TEXT,
+    last_success_at TEXT, next_check_at TEXT, last_error_at TEXT, last_error_code TEXT,
     observed_latency_ms BIGINT CHECK (observed_latency_ms IS NULL OR observed_latency_ms >= 0),
     updated_at TEXT NOT NULL,
     FOREIGN KEY (connector_id, active_version)
         REFERENCES host_private.connector_versions(connector_id, version)
 );
 CREATE TABLE host_private.field_descriptors (
-    connector_id TEXT NOT NULL, descriptor_version BIGINT NOT NULL, field_id TEXT NOT NULL,
+    connector_id TEXT NOT NULL CHECK (length(btrim(connector_id)) > 0),
+    descriptor_version BIGINT NOT NULL, field_id TEXT NOT NULL,
     label TEXT NOT NULL, unit TEXT NOT NULL, scale TEXT NOT NULL, currency TEXT,
     period_kind TEXT NOT NULL, definition TEXT NOT NULL, limitations TEXT NOT NULL,
     value_kind TEXT NOT NULL CHECK (value_kind IN ('decimal', 'text', 'date', 'ratio')),
-    rights_override_json JSONB, schema_sha256 TEXT NOT NULL,
+    rights_override_json JSONB,
+    schema_sha256 TEXT NOT NULL CHECK (
+        length(schema_sha256) = 64 AND schema_sha256 COLLATE "C" !~ '[^0-9a-f]'
+    ),
     PRIMARY KEY (connector_id, descriptor_version, field_id),
     FOREIGN KEY (connector_id, descriptor_version)
         REFERENCES host_private.connector_versions(connector_id, version)
 );
 CREATE TABLE host_private.connector_observations (
-    connector_id TEXT NOT NULL, descriptor_version BIGINT NOT NULL,
+    connector_id TEXT NOT NULL CHECK (length(btrim(connector_id)) > 0),
+    descriptor_version BIGINT NOT NULL,
     observation_id TEXT NOT NULL, observation_version TEXT NOT NULL, field_id TEXT NOT NULL,
     issuer_id TEXT NOT NULL, raw_issuer TEXT NOT NULL, perimeter TEXT NOT NULL, instrument_id TEXT,
     period TEXT NOT NULL, source_locator TEXT NOT NULL, value_text TEXT, display_text TEXT,
@@ -165,7 +171,8 @@ CREATE TABLE host_private.connector_observations (
         REFERENCES host_private.field_descriptors(connector_id, descriptor_version, field_id)
 );
 CREATE TABLE host_private.connector_audit_ops (
-    connector_id TEXT NOT NULL, actor_id BIGINT NOT NULL, operation_id TEXT NOT NULL,
+    connector_id TEXT NOT NULL CHECK (length(btrim(connector_id)) > 0),
+    actor_id BIGINT NOT NULL, operation_id TEXT NOT NULL,
     action TEXT NOT NULL CHECK (action IN (
         'register', 'validate', 'approve', 'suspend', 'retire', 'apply_repair'
     )),
@@ -174,7 +181,8 @@ CREATE TABLE host_private.connector_audit_ops (
     PRIMARY KEY (connector_id, actor_id, operation_id)
 );
 CREATE TABLE host_private.note_connector_pins (
-    note_id BIGINT NOT NULL, connector_id TEXT NOT NULL, descriptor_version BIGINT NOT NULL,
+    note_id BIGINT NOT NULL, connector_id TEXT NOT NULL CHECK (length(btrim(connector_id)) > 0),
+    descriptor_version BIGINT NOT NULL,
     observation_id TEXT NOT NULL, observation_version TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('current_basis', 'historical_comparison')),
     pinned_by BIGINT NOT NULL, pinned_at TEXT NOT NULL,

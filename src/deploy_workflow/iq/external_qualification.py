@@ -6,19 +6,20 @@ from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from sqlite3 import Connection
-from typing import Literal
+from typing import Literal, cast
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq import gates, mcp_client, mcp_servers, mcp_tools
+from deploy_workflow.iq import gates, mcp_client, mcp_servers, mcp_tools, outbound
 from deploy_workflow.iq.connectors import (
     AuthoritySource,
     ConnectorError,
     ConnectorRights,
+    _permits,
     lookup_connector_analyst,
 )
 from deploy_workflow.iq.notes import _read_snapshot
@@ -143,6 +144,7 @@ class QualificationScope:
     tool: str
     schema_sha256: str
     authority: AuthoritySource = None
+    guard: outbound.Guard = outbound.Guard()
 
     def __post_init__(self) -> None:
         mcp_client.mcp_name(self.tool)
@@ -162,6 +164,12 @@ class QualifiedRead:
     record_id: str | None = None
 
 
+@dataclass(frozen=True)
+class _RetainedRead:
+    read: QualifiedRead
+    connector_version: int
+
+
 class QualificationRefused(Exception):
     def __init__(self, code: str, *, status: int = 403) -> None:
         super().__init__(code)
@@ -175,20 +183,20 @@ class QualificationRecord:
     dispatch_counts: dict[Operation, int]
     elapsed_ms: dict[Operation, int]
     permission_outcomes: dict[Operation, str]
+    outside_mcp_enabled: bool
     provider: Literal["macro-lookup"] = "macro-lookup"
     version: Literal["offline-fixture-v1"] = "offline-fixture-v1"
     owner: Literal["research-operations"] = "research-operations"
     decision: Literal["deferred"] = "deferred"
-    outside_mcp_enabled: Literal[False] = False
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
 
 
 def _tool_schema(scope: QualificationScope, result: dict[str, object]) -> str:
-    tools = result.get("tools")
-    if type(tools) is not list or not all(type(tool) is dict for tool in tools):
-        raise QualificationRefused("bad_reply", status=503)
+    # Validate with the client, then hash the original, exact schema decimals.
+    mcp_client._listing(result)
+    tools = cast(list[dict[str, object]], result["tools"])
     matches = [tool for tool in tools if tool.get("name") == scope.tool]
     if len(matches) != 1 or mcp_client._annotated(matches[0]):
         raise QualificationRefused("tool_unavailable", status=404)
@@ -216,9 +224,31 @@ def _public_values(text: str) -> tuple[str, ...]:
         if type(row) is dict
         and row.get("visibility") == "public"
         and row.get("withheld", False) is False
-        and row.get("status") not in ("withheld", "private")
+        and row.get("status", "fresh") in ("fresh", "stale", "partial")
         and type(row.get("value")) in (int, Decimal)
     )
+
+
+def _require_endpoint(server: mcp_servers.Server, raw: str) -> None:
+    try:
+        endpoints: object = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        raise QualificationRefused("unavailable", status=404) from None
+    if (
+        type(endpoints) is not list
+        or not all(type(url) is str for url in endpoints)
+        or server.url not in endpoints
+    ):
+        raise QualificationRefused("unavailable", status=404)
+
+
+def _require_use(rights: ConnectorRights, use: ReadUse) -> None:
+    if not rights.display:
+        raise QualificationRefused("unavailable", status=404)
+    if use.retain is not False and not rights.retention:
+        raise QualificationRefused("retention_not_permitted")
+    if use.export is not False and not rights.export:
+        raise QualificationRefused("export_not_permitted")
 
 
 class OfflineQualification:
@@ -234,7 +264,7 @@ class OfflineQualification:
         self._scope = scope
         self._replay = replay
         self._status: Literal["pending", "ready", "invalidated"] = "pending"
-        self._history: dict[str, QualifiedRead] = {}
+        self._history: dict[str, _RetainedRead] = {}
         self._counts: dict[Operation, int] = {}
         self._elapsed: dict[Operation, int] = {}
         self._outcomes: dict[Operation, str] = {}
@@ -243,13 +273,22 @@ class OfflineQualification:
     def status(self) -> str:
         return self._status
 
-    def _access(self, now: datetime, admin_toggle: bool, use: ReadUse) -> mcp_servers.Server:
+    def _access(
+        self,
+        now: datetime,
+        admin_toggle: bool,
+        use: ReadUse,
+        *,
+        original: int | None = None,
+    ) -> tuple[mcp_servers.Server, int]:
         if not gates.is_capability_active("outside_mcp", admin_toggle):
             raise QualificationRefused("switch_off", status=404)
         if self._iq.in_transaction or self._host.in_transaction:
             raise QualificationRefused("unavailable", status=503)
         try:
             server = mcp_servers.get(self._iq, self._scope.server_id)
+            if server.label != "public" or not server.host.endswith(".test"):
+                raise QualificationRefused("unavailable", status=404)
             with _read_snapshot(self._host):
                 view = lookup_connector_analyst(
                     self._host,
@@ -258,24 +297,36 @@ class OfflineQualification:
                     authority=self._scope.authority,
                     now=now,
                 )
-                sql = """SELECT v.schema_sha256 FROM connector_state s JOIN connector_versions v
+                if view["sourceClass"] != "external_mcp":
+                    raise QualificationRefused("unavailable", status=404)
+                sql = """SELECT v.version, v.schema_sha256, v.approved_endpoints_json
+                         FROM connector_state s JOIN connector_versions v
                          ON (v.connector_id, v.version) = (s.connector_id, s.active_version)
                          WHERE s.connector_id = ?"""
-                digest = self._host.execute(sql, (self._scope.connector_id,)).fetchone()[0]
+                version, digest, endpoints = self._host.execute(
+                    sql, (self._scope.connector_id,)
+                ).fetchone()
+                _require_endpoint(server, endpoints)
+                self._check_pin(digest)
+                _require_use(ConnectorRights.from_policy(view["rights"]), use)
+                if original is not None and original != version:
+                    self._require_original(server, original, now, use)
         except mcp_servers.Missing as error:
             raise QualificationRefused("unavailable", status=404) from error
         except ConnectorError as error:
             raise QualificationRefused("unavailable", status=error.status) from error
-        public_fixture = server.label == "public" and server.host.endswith(".test")
-        if not public_fixture or view["sourceClass"] != "external_mcp":
+        return server, version
+
+    def _require_original(
+        self, server: mcp_servers.Server, version: int, now: datetime, use: ReadUse
+    ) -> None:
+        sql = """SELECT audience_json, rights_json, approved_endpoints_json
+                 FROM connector_versions WHERE connector_id=? AND version=?"""
+        row = self._host.execute(sql, (self._scope.connector_id, version)).fetchone()
+        if row is None or not _permits(json.loads(row[0]), self._scope.actor.id):
             raise QualificationRefused("unavailable", status=404)
-        self._check_pin(digest)
-        rights = ConnectorRights.from_policy(view["rights"])
-        if use.retain is not False and not rights.retention:
-            raise QualificationRefused("retention_not_permitted")
-        if use.export is not False and not rights.export:
-            raise QualificationRefused("export_not_permitted")
-        return server
+        _require_endpoint(server, row[2])
+        _require_use(ConnectorRights.from_policy(json.loads(row[1]), now=now), use)
 
     def _check_pin(self, digest: str) -> None:
         if self._status == "invalidated" or digest != self._scope.schema_sha256:
@@ -297,6 +348,9 @@ class OfflineQualification:
         except QualificationRefused as error:
             self._outcomes[operation] = error.code
             raise
+        except Exception:
+            self._outcomes[operation] = "error"
+            raise
         else:
             self._outcomes[operation] = "permitted"
         finally:
@@ -307,9 +361,9 @@ class OfflineQualification:
 
     def inspect_catalogue(self, *, now: datetime, admin_toggle: bool) -> None:
         with self._measure("catalogue"):
-            server = self._access(now, admin_toggle, ReadUse())
+            server, _ = self._access(now, admin_toggle, ReadUse())
             self._status = "pending"
-            # Read the raw JSON-RPC envelope before the client list projection normalizes decimals.
+            # Keep the raw decimals for schema pinning.
             request_id, body, media = mcp_client._post(
                 server, self._replay._wire(), "tools/list", {"_meta": mcp_client._META}
             )
@@ -326,29 +380,39 @@ class OfflineQualification:
         self, arguments: dict[str, object], *, now: datetime, admin_toggle: bool, use: ReadUse
     ) -> QualifiedRead:
         with self._measure("call"):
-            server = self._access(now, admin_toggle, use)
+            server, version = self._access(now, admin_toggle, use)
             self._require_ready()
             ask = {"server_id": server.id, "tool": self._scope.tool, "arguments": arguments}
             query = mcp_tools._query("mcp_call", ask)
-            if query.malformed or query.text is None:
+            if query.text is None:
                 raise QualificationRefused("bad_request", status=400)
+            try:
+                outbound.check("public", query, self._scope.guard)
+            except outbound.OutboundRefused as error:
+                if error.code == "bad_ask":
+                    raise QualificationRefused("bad_request", status=400) from None
+                raise QualificationRefused(error.code) from None
             committed = json.loads(query.text)
             tool, args = committed["tool"], committed["arguments"]
+            started = self._replay.seconds
             text = mcp_client.call_tool(server, self._replay._wire(), tool, args)
+            completed = now + timedelta(seconds=self._replay.seconds - started)
+            self._access(completed, admin_toggle, use, original=version)
             values = _public_values(text)
-            self._access(now, admin_toggle, use)
             record = QualifiedRead(values, uuid4().hex if use.retain is True else None)
             if record.record_id is not None:
-                self._history[record.record_id] = record
+                self._history[record.record_id] = _RetainedRead(record, version)
             return record
 
     def reopen(self, record_id: str, *, now: datetime, admin_toggle: bool) -> QualifiedRead:
         with self._measure("reopen"):
-            self._access(now, admin_toggle, ReadUse(retain=True))
+            record = self._history.get(record_id)
+            original = record.connector_version if record is not None else None
+            self._access(now, admin_toggle, ReadUse(retain=True), original=original)
             self._require_ready()
-            if (record := self._history.get(record_id)) is None:
+            if record is None:
                 raise QualificationRefused("unavailable", status=404)
-            return record
+            return record.read
 
     def receipt(self) -> QualificationRecord:
         return QualificationRecord(
@@ -356,4 +420,5 @@ class OfflineQualification:
             self._counts.copy(),
             self._elapsed.copy(),
             self._outcomes.copy(),
+            outside_mcp_enabled=gates.enabled("outside_mcp"),
         )

@@ -2,12 +2,14 @@
 
 import json
 import socket
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import date, datetime
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
+from sqlite3 import Connection
+from typing import Unpack
 from unittest.mock import Mock
 
 import pytest
@@ -20,7 +22,11 @@ from deploy_workflow.accounts import store as account_store
 from deploy_workflow.iq import connector_observations, connectors, sec_filings
 from deploy_workflow.run_start import public_sources
 from deploy_workflow.signal import store as signal_store
-from deploy_workflow.storage_core.external_authority import Authority
+from deploy_workflow.storage_core.external_authority import (
+    Authority,
+    AuthorityUnavailableError,
+)
+from deploy_workflow.storage_core.host_private import open_host_private
 
 __all__ = ["live", "registry", "wave"]
 
@@ -56,7 +62,8 @@ def _public_rights(_filing: sec_filings.SecFiling, _now: datetime) -> connectors
 
 
 def _view(cutoff: str = _LATE) -> sec_filings.SecView:
-    return sec_filings.SecView(_instant(cutoff), NOW, _public_rights)
+    snapshot = partial(nullcontext, _public_rights)
+    return sec_filings.SecView(_instant(cutoff), NOW, snapshot)
 
 
 def _ids(rows: tuple[sec_filings.SecFiling, ...]) -> tuple[str, ...]:
@@ -211,8 +218,10 @@ def _archive(accession: str, footnote: bytes) -> sec_filings.ArchivedBody:
     body = _HTML_START + footnote + _HTML_END
     start = len(_HTML_START)
     original = _ORIGINAL if accession == _AMENDMENT else None
+    document = "revised.htm" if accession == _AMENDMENT else "original.htm"
     return sec_filings.ArchivedBody(
         accession,
+        document,
         body,
         sha256(body).hexdigest(),
         "Debt footnote",
@@ -263,6 +272,53 @@ def test_matching_period_does_not_establish_amendment_link(synthetic) -> None:
     assert result.passages is None
 
 
+@pytest.fixture
+def archived_pair(synthetic: sec_filings.SecFilings) -> sec_filings.SecFilings:
+    synthetic.ingest_archived_body(_archive(_ORIGINAL, _BEFORE))
+    synthetic.ingest_archived_body(_archive(_AMENDMENT, _AFTER))
+    return synthetic
+
+
+@pytest.mark.parametrize("accession", [_ORIGINAL, _AMENDMENT])
+@pytest.mark.parametrize("restriction", ["retention", "quote", "expiry"])
+def test_comparison_requires_both_excerpt_rights(
+    archived_pair: sec_filings.SecFilings, accession: str, restriction: str
+) -> None:
+    view = _view()
+
+    def rights(row: sec_filings.SecFiling, now: datetime) -> connectors.ConnectorRights:
+        if row.accession != accession:
+            return _public_rights(row, now)
+        policy = {"display": True, "retention": True, "quote": True}
+        if restriction == "expiry":
+            return connectors.ConnectorRights.from_policy(
+                policy | {"retention_expires_at": NOW.isoformat()}, now=now
+            )
+        return connectors.ConnectorRights.from_policy(policy | {restriction: False})
+
+    limited = replace(view, rights_snapshot=lambda: nullcontext(rights))
+    assert archived_pair.open_accession(accession, limited).accession == accession
+    _unavailable(archived_pair.compare_amendment, _ORIGINAL, _AMENDMENT, limited)
+
+
+def test_archive_rejects_same_accession_exhibit(
+    synthetic: sec_filings.SecFilings,
+) -> None:
+    original = _archive(_ORIGINAL, _BEFORE)
+    exhibit = replace(_archive(_ORIGINAL, b"Press release"), document="ex99-1.htm")
+    with pytest.raises(
+        sec_filings.SecSubmissionsError,
+        match="^invalid_archived_body$",
+    ):
+        synthetic.ingest_archived_body(exhibit)
+    synthetic.ingest_archived_body(_archive(_AMENDMENT, _AFTER))
+    assert synthetic.compare_amendment(_ORIGINAL, _AMENDMENT, _view()).passages is None
+    synthetic.ingest_archived_body(original)
+    result = synthetic.compare_amendment(_ORIGINAL, _AMENDMENT, _view())
+    assert result.passages is not None
+    assert result.passages[0].citation.endswith("/original.htm#bytes=25-58")
+
+
 def test_sec_amendment_is_not_an_admin_verified_terms_replacement(synthetic, live) -> None:
     """EX-50D-05 [CONTROLLED-OFFLINE-FIXTURE], with a [SYNTHETIC-UNIT] SEC archive."""
     _pre, _alias, replacement = _register_pair(live)
@@ -289,7 +345,7 @@ def test_sec_amendment_is_not_an_admin_verified_terms_replacement(synthetic, liv
     assert live.rows(_TERMS_COUNT) == [(1,)]
 
 
-def _filing_policy(registry, filed: sec_filings.SecFiling, accounts_dir: Path):
+def _filing_policy(registry, accounts_dir: Path, *filings: sec_filings.SecFiling):
     host, reader, change, admin_id = registry
     field = DEFINITION["fields"][0] | {
         "field_id": "filing_form",
@@ -308,16 +364,38 @@ def _filing_policy(registry, filed: sec_filings.SecFiling, accounts_dir: Path):
     change(connectors.register_connector, 0, definition=definition)
     change(connectors.validate_connector, 1, checks=_checks(admin_id))
     change(connectors.approve_connector, 2)
-    observation = connector_observations.ConnectorObservation(
+    with closing(account_store.open_db(accounts_dir, create=False)) as accounts:
+        admin = account_store.account_by_id(accounts, admin_id)
+    assert admin is not None
+    for filing in filings:
+        observation = _filing_observation(filing)
+        connector_observations.record_observation(
+            host, actor=admin, observation=observation, now=NOW
+        )
+    return partial(
+        sec_filings.connector_filing_rights,
+        host,
+        actor=reader,
+        connector_id="active",
+        authority=Authority("1", 0, NOW, frozenset()),
+    )
+
+
+def _filing_observation(
+    filed: sec_filings.SecFiling,
+) -> connector_observations.ConnectorObservation:
+    issuer = "other" if filed.accession == _ORIGINAL else "acme"
+    path = filed._archive_path(filed.primary_document)
+    return connector_observations.ConnectorObservation(
         connector_id="active",
         descriptor_version=1,
         observation_id=filed.accession,
         field_id="filing_form",
-        issuer_id="acme",
-        raw_issuer="Acme",
+        issuer_id=issuer,
+        raw_issuer=issuer,
         perimeter="Issuer",
         period=filed.report_date,
-        source_locator=_SYNTHETIC_LINK,
+        source_locator=f"https://www.sec.gov{path}",
         value_text=filed.form,
         display_text=filed.form,
         unit="form",
@@ -330,25 +408,13 @@ def _filing_policy(registry, filed: sec_filings.SecFiling, accounts_dir: Path):
         release_vintage=None,
         ingestion_time=NOW,
     )
-    with closing(account_store.open_db(accounts_dir, create=False)) as accounts:
-        admin = account_store.account_by_id(accounts, admin_id)
-    assert admin is not None
-    connector_observations.record_observation(host, actor=admin, observation=observation, now=NOW)
-    lookup = partial(
-        connector_observations.resolve_observation,
-        host,
-        actor=reader,
-        connector_id="active",
-        authority=Authority("1", 0, NOW, frozenset()),
-        requested_use="display",
-    )
-    return lambda filing, now: lookup(observation_id=filing.accession, now=now).rights
 
 
 def test_reopen_revalidates_cutoff_and_live_access(synthetic, registry, tmp_path) -> None:
     """EX-50D-06 [SYNTHETIC-UNIT], backed by a real connector suspension."""
     first = synthetic.open_accession(_AMENDMENT, _view())
-    view = replace(_view(), rights_for=_filing_policy(registry, first, tmp_path / "accounts"))
+    snapshot = _filing_policy(registry, tmp_path / "accounts", first)
+    view = replace(_view(), rights_snapshot=snapshot)
     assert _ids(synthetic.list_filings(view, search=_AMENDMENT)) == (_AMENDMENT,)
     assert synthetic.open_link(_SYNTHETIC_LINK, view) == first
     for use in ("display", "cache", "add_to"):
@@ -367,15 +433,100 @@ def test_reopen_revalidates_cutoff_and_live_access(synthetic, registry, tmp_path
         _unavailable(synthetic.open_accession, _AMENDMENT, view, use=use)
 
 
+def test_comparison_pins_authority_and_registry(
+    archived_pair: sec_filings.SecFilings, registry, tmp_path: Path, monkeypatch
+) -> None:
+    view = _view()
+    filings = archived_pair.list_filings(view)
+    snapshot = _filing_policy(registry, tmp_path / "accounts", *filings)
+    _, reader, _, admin_id = registry
+    initial = Authority("1", 0, NOW, frozenset({(reader.id, "acme")}))
+    updated = replace(initial, revision="2", revoked_grants=frozenset())
+    authority = Mock(side_effect=[initial, updated])
+    resolve = connector_observations.resolve_observation
+    checked: list[tuple[str, datetime, connectors.AuthoritySource]] = []
+    accounts_path = tmp_path / "accounts"
+    with closing(account_store.open_db(accounts_path, create=False)) as accounts:
+        admin = account_store.account_by_id(accounts, admin_id)
+    assert admin is not None
+
+    def switch_after_first(
+        host: Connection,
+        *,
+        requested_use: str,
+        **lookup: Unpack[connector_observations.ObservationScope],
+    ) -> connector_observations.ConnectorObservation:
+        assert host.in_transaction
+        checked.append((lookup["observation_id"], lookup["now"], lookup["authority"]))
+        saved = resolve(host, requested_use=requested_use, **lookup)
+        if lookup["observation_id"] == _ORIGINAL:
+            with closing(open_host_private(tmp_path / "host")) as writer:
+                connectors.suspend_connector(
+                    writer,
+                    actor=admin,
+                    connector_id="active",
+                    now=NOW,
+                    expected_rev=3,
+                    operation_id="during-comparison",
+                )
+            sql = "SELECT status FROM connector_state WHERE connector_id='active'"
+            assert host.execute(sql).fetchone()[0] == "approved"
+        return saved
+
+    monkeypatch.setattr(sec_filings, "resolve_observation", switch_after_first)
+    limited = replace(view, rights_snapshot=partial(snapshot, authority=authority))
+    _unavailable(archived_pair.compare_amendment, _ORIGINAL, _AMENDMENT, limited)
+    assert checked == [(_ORIGINAL, NOW, initial), (_AMENDMENT, NOW, initial)]
+    authority.assert_called_once_with()
+    _unavailable(archived_pair.open_accession, _AMENDMENT, limited)
+
+
+def test_authority_outage_propagates_and_recovers(
+    archived_pair: sec_filings.SecFilings, registry, tmp_path: Path
+) -> None:
+    view = _view()
+    filings = archived_pair.list_filings(view)
+    snapshot = _filing_policy(registry, tmp_path / "accounts", *filings)
+    recovered = Authority("1", 0, NOW, frozenset())
+    authority = Mock(side_effect=[AuthorityUnavailableError("offline"), recovered])
+    view = replace(view, rights_snapshot=partial(snapshot, authority=authority))
+    with pytest.raises(connectors.ConnectorUnavailable) as outage:
+        archived_pair.compare_amendment(_ORIGINAL, _AMENDMENT, view)
+    assert (outage.value.status, str(outage.value)) == (503, "unavailable")
+    result = archived_pair.compare_amendment(_ORIGINAL, _AMENDMENT, view)
+    assert result.status == "changed"
+
+
+def test_resolver_outage_propagates(synthetic: sec_filings.SecFilings) -> None:
+    rights = _public_rights(synthetic.open_accession(_ORIGINAL, _view()), NOW)
+    resolve = Mock(side_effect=[connectors.ConnectorUnavailable(), rights])
+    view = replace(_view(), rights_snapshot=lambda: nullcontext(resolve))
+    with pytest.raises(connectors.ConnectorUnavailable, match="^unavailable$"):
+        synthetic.open_accession(_ORIGINAL, view)
+    assert synthetic.open_accession(_ORIGINAL, view).accession == _ORIGINAL
+
+
+def test_unexpected_connector_failure_is_sanitized(
+    synthetic: sec_filings.SecFilings, caplog: pytest.LogCaptureFixture
+) -> None:
+    error = connectors.ConnectorError(500, "internal", "private filing path")
+    failed = Mock(side_effect=error)
+    view = replace(_view(), rights_snapshot=lambda: nullcontext(failed))
+    with pytest.raises(connectors.ConnectorUnavailable, match="^unavailable$"):
+        synthetic.open_accession(_ORIGINAL, view)
+    assert "SEC filing authorization failed" in caplog.text
+    assert "private filing path" not in caplog.text
+
+
 @pytest.mark.parametrize("right", ["retention", "quote"])
 def test_add_to_enforces_retention_and_quote(synthetic, right) -> None:
     """EX-50D-06 [SYNTHETIC-UNIT], operation-specific live rights."""
     view = _view()
 
     def narrowed(filing, now):
-        return replace(view.rights_for(filing, now), **{right: False})
+        return replace(_public_rights(filing, now), **{right: False})
 
-    limited = replace(view, rights_for=narrowed)
+    limited = replace(view, rights_snapshot=lambda: nullcontext(narrowed))
     assert synthetic.open_accession(_AMENDMENT, limited).form == "10-K/A"
     _unavailable(synthetic.open_accession, _AMENDMENT, limited, use="add_to")
     if right == "retention":
