@@ -177,38 +177,50 @@ def _active(row: Row) -> None:
         raise AppConflict("app_archived")
 
 
+def _create_app_in_tx(host: Connection, key: str, value: object, req: _Write) -> _Result:
+    """Create an app and receipt under the caller's existing write lock."""
+    if not host.in_transaction:
+        raise RuntimeError("App creation requires an open write transaction.")
+    _resolve_authority(req)
+    row = _owned(host, key, req["actor"], creating=True)
+    if key in {"validate", "preview", "trial-grid"} or not re.fullmatch(
+        r"[a-z][a-z0-9_-]{0,47}", key
+    ):
+        raise AppRefused("invalid_app_id")
+    digest, replay = _operation(host, key, "create", value, req)
+    if replay is not None:
+        return replay
+    if row is not None:
+        raise AppConflict("app_exists")
+    if req["expected_rev"] != 0:
+        raise AppConflict("stale_revision")
+    _save(host, key, 1, value, req)
+    sql = """INSERT INTO app_state (app_id, owner_id, active_version, status, updated_at)
+        VALUES (?, ?, 1, 'private', ?)"""
+    host.execute(sql, (key, req["actor"].id, req["now"].isoformat()))
+    return _record(host, "create", digest, _receipt(key, 1, 1), req)
+
+
 def _change(host: Connection, key: str, action: _Action, value: object, req: _Write) -> _Result:
     _resolve_authority(req)
     with write_transaction(host):
-        creating = action == "create"
-        row = _owned(host, key, req["actor"], creating=creating)
-        if creating and (
-            key in {"validate", "preview", "trial-grid"}
-            or not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", key)
-        ):
-            raise AppRefused("invalid_app_id")
-        if action == "rollback_pointer" and row is not None:
+        if action == "create":
+            return _create_app_in_tx(host, key, value, req)
+        row = _owned(host, key, req["actor"])
+        assert row is not None
+        if action == "rollback_pointer":
             _active(row)
         digest, replay = _operation(host, key, action, value, req)
         if replay is not None:
             return replay
-        rev, version = 0, 1
-        if row is not None:
-            if creating:
-                raise AppConflict("app_exists")
-            _active(row)
-            rev, version = row["rev"], row["active_version"]
+        _active(row)
+        rev, version = row["rev"], row["active_version"]
         if rev != req["expected_rev"]:
             raise AppConflict("stale_revision")
         if action == "save_version":
             sql = "SELECT MAX(version) + 1 FROM app_definitions WHERE app_id = ?"
             version = int(host.execute(sql, (key,)).fetchone()[0])
-        if action in ("create", "save_version"):
             _save(host, key, version, value, req)
-        if creating:
-            sql = """INSERT INTO app_state (app_id, owner_id, active_version, status, updated_at)
-                VALUES (?, ?, 1, 'private', ?)"""
-            host.execute(sql, (key, req["actor"].id, req["now"].isoformat()))
         if action == "rollback_pointer":
             if type(value) is not int or not 1 <= value <= _MAX_INT or value == version:
                 raise AppRefused("invalid_target_version")
