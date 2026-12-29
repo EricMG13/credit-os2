@@ -12,6 +12,7 @@ from hashlib import sha256
 from threading import Barrier, Event
 
 import pytest
+from test_iq_10b_e2e_controls import Wave
 from test_iq_40a_publication_authority import _ACTIVATION, _create, _host, configure
 
 from deploy_workflow.accounts import entitlements, sessions, store
@@ -21,6 +22,8 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
     claims,
+    edition_rights,
+    file_classifier,
     install,
     memory,
     notes,
@@ -34,7 +37,7 @@ from deploy_workflow.iq import (
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.owners import cpos_history
 from deploy_workflow.storage_core import fact_publisher, reconciler
-from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, AuthorityUnavailableError
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
 from proof import iq_seed
@@ -184,13 +187,13 @@ def _claims(pin):
     )
 
 
-def _save(wave, path, saved):
+def _save(wave, path, saved, *, metric=None):
     with wave.deps.store.write() as db:
         version_id = db.execute(
             "SELECT id FROM thesis_versions WHERE idea_id=?", (int(path.rsplit("/", 1)[1]),)
         ).fetchone()[0]
         rows = tuple(
-            theme_evidence.ThemeClaim(claim, "id:acme", None, None, None) for claim in saved
+            theme_evidence.ThemeClaim(claim, "id:acme", metric, None, None) for claim in saved
         )
         theme_claims.save(db, version_id, rows)
         assert theme_claims.read(db, version_id) == rows
@@ -352,7 +355,7 @@ def test_ex_40a_07_checks_linked_snapshot(wave, monkeypatch, state):
         assert wave.post(path + "/publish", request, status=422) == {"error": expected}
 
 
-def _comparison_note(wave, monkeypatch, *, variant="direct", public=False):
+def _comparison_note(wave, monkeypatch, *, variant="direct", public=False, definition=None):
     from test_iq_30a_cohort_compare import _body
     from test_iq_30b_keep_compare import _direct, _kept, seal_comparison_facts
 
@@ -369,8 +372,12 @@ def _comparison_note(wave, monkeypatch, *, variant="direct", public=False):
     with closing(open_shared_catalog(catalog)) as db, db:
         db.execute("UPDATE public_lib_facts SET currency='USD' WHERE run_folder='C1'")
     body = _body()
+    if definition is not None:
+        body["target"]["definition"] = definition
     for row in body["observations"]:
         row.update(currency="USD", source_ref=f"{row['issuer_name']}1#net_leverage")
+        if definition is not None and row["definition"] == "net":
+            row["definition"] = definition
     sid = wave.session()
     created, keep = _direct(wave, sid, body=body)
     if variant != "direct":
@@ -402,6 +409,100 @@ def _comparison_note(wave, monkeypatch, *, variant="direct", public=False):
     kept, saved = _kept(wave, keep | {"mnpi_label": "public"} if public else keep)
     note = kept["note"]
     return f"/notes/{note['id']}", note, saved, catalog
+
+
+@pytest.mark.parametrize("case", ["definition", "accepted_claim", "unreadable", "clean"])
+def test_public_publication_blocks_mnpi_markers_in_structured_attachments_and_claims(
+    wave: Wave, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    marker = "CONFIDENTIAL"
+    if case == "accepted_claim":
+        _activate(wave, monkeypatch)
+        path, request = _create(wave, **_NOTE, mnpi_label="public")
+        claim = claims.Accepted("analyst", f"{marker} refinancing assessment.", wave.owner.id)
+        _save(wave, path, (claim,), metric="refinancing")
+        note = wave.call("GET", "/iq" + path)
+    else:
+        definition = f"{marker} net leverage definition" if case == "definition" else "net"
+        path, note, saved, _ = _comparison_note(
+            wave, monkeypatch, public=True, definition=definition
+        )
+        assert saved["structured"]["basis"]["definition"] == definition
+        request = {"rev": note["rev"], "eligible_rows_only": True}
+    assert note["mnpi_label"] == "public"
+    assert marker not in note["title"] and marker not in note["text"]
+    if case == "unreadable":
+        classify = file_classifier.classify_bytes
+        monkeypatch.setattr(
+            file_classifier, "classify_bytes", lambda name, body: classify(name, body + b"\xff")
+        )
+
+    preview = wave.post(path + "/publish-preview", request)
+    if case == "clean":
+        assert preview["eligible"]
+        published = wave.post(
+            path + "/publish", request | {"preview_digest": preview["previewDigest"]}
+        )
+        assert published["publicationStatus"] == "published"
+        return
+    assert not preview["eligible"]
+    assert [reason["code"] for reason in preview["blockingReasons"]] == ["mnpi_breach"]
+    assert wave.post(path + "/publish", request, status=422) == {"error": "mnpi_breach"}
+    assert wave.rows("SELECT COUNT(*) FROM pub_operations") == [(0,)]
+
+
+def test_public_eligible_rows_only_blocks_mnpi_in_omitted_claim(wave, monkeypatch):
+    _activate(wave, monkeypatch)
+    path, request = _create(wave, **_NOTE, mnpi_label="public")
+    request |= {"eligible_rows_only": True}
+    label = "CONFIDENTIAL leverage"
+    claim = claims.Derived("calculation", "median", (), _ISSUER, label, ("FY26",), "x", "4.2")
+    _save(wave, path, (claim,))
+
+    preview = wave.post(path + "/publish-preview", request)
+    assert preview["claims"] == []
+    assert preview["omittedOperations"] == [
+        {"id": "calculation", "operation": "median", "label": label}
+    ]
+    assert preview["eligible"] is False
+    assert [reason["code"] for reason in preview["blockingReasons"]] == ["mnpi_breach"]
+    assert wave.post(path + "/publish", request, status=422) == {"error": "mnpi_breach"}
+    assert wave.rows("SELECT COUNT(*) FROM pub_operations") == [(0,)]
+
+
+def test_public_publication_blocks_mnpi_in_verified_source_address(wave, tmp_path, monkeypatch):
+    catalog = tmp_path / "catalog"
+    _activate(wave, monkeypatch, catalog=catalog)
+    pin = _indexed_run(wave)
+    address = "CONFIDENTIAL row-1"
+    with closing(open_shared_catalog(catalog)) as db, db:
+        _facts(db, pin)
+        db.execute(
+            "UPDATE public_lib_facts SET source_locator=? WHERE source_locator='row-1'",
+            (address,),
+        )
+    path, request = _create(wave, **_NOTE, mnpi_label="public")
+    _save(wave, path, (replace(_claims(pin)[0], address=address),))
+
+    preview = wave.post(path + "/publish-preview", request)
+    assert [row["status"] for row in preview["claims"]] == ["verified"]
+    assert preview["eligible"] is False
+    assert [reason["code"] for reason in preview["blockingReasons"]] == ["mnpi_breach"]
+    assert wave.post(path + "/publish", request, status=422) == {"error": "mnpi_breach"}
+    assert wave.rows("SELECT COUNT(*) FROM pub_operations") == [(0,)]
+
+
+def test_public_publication_scans_duplicate_prose_as_separate_fields(wave, monkeypatch):
+    _activate(wave, monkeypatch)
+    text = "Side businesses remain private"
+    path, request = _create(wave, issuer_id=_ISSUER, text=text, mnpi_label="public")
+
+    preview = wave.post(path + "/publish-preview", request)
+    assert preview["eligible"] is True
+    request |= {"preview_digest": preview["previewDigest"]}
+    published = wave.post(path + "/publish", request)
+    assert published["publicationStatus"] == "published"
+    assert published["text"] == text
 
 
 @pytest.mark.parametrize("variant", ["direct", "joint"])
@@ -930,6 +1031,35 @@ def test_ex_40a_11_crash_boundary_recovery(wave, monkeypatch, window):
     assert wave.rows("SELECT status FROM pub_operations") == [("receipt_recorded",)]
     with _host(wave) as db:
         assert db.execute("SELECT COUNT(*) FROM fts_notes").fetchone()[0] == 1
+
+
+def test_recovery_withholds_on_external_issuer_revocation_and_retries_on_outage(
+    wave: Wave, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _activate(wave, monkeypatch)
+    path, request = _create(wave, **_NOTE, mnpi_label="public")
+    _interrupt(wave, monkeypatch, path, request, window="A")
+
+    def unavailable(*args: object, **kwargs: object) -> bool:
+        raise AuthorityUnavailableError("simulated author authority outage")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(edition_rights, "author_source_revoked", unavailable)
+        assert wave.post(path + "/publish", request, status=422) == {
+            "error": "resolver_unavailable"
+        }
+    assert wave.rows("SELECT status FROM pub_operations") == [("committed_iq",)]
+    with _host(wave) as db:
+        assert db.execute("SELECT COUNT(*) FROM note_publications").fetchone()[0] == 0
+
+    wave.grants(_ISSUER)
+    held = wave.post(path + "/publish", request)
+    assert held["publicationStatus"] == "publication_recorded_delivery_withheld"
+    assert held["replayed"]
+    assert wave.post(path + "/publish", request) == held
+    assert wave.rows("SELECT status FROM pub_operations") == [("delivery_withheld",)]
+    with _host(wave) as db:
+        assert db.execute("SELECT COUNT(*) FROM note_publications").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("change", ["rights", "withdrawal", "supersession"])

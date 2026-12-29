@@ -145,6 +145,47 @@ def _assert_reloaded_cites(c, s, ctx, cites):
     ]
 
 
+@pytest.mark.parametrize("fact_count", [1])
+def test_evidence_lookup_requires_pinned_manifest_digest(v2_service, projected):
+    c = v2_service(False)
+    manifest_digest = _seal(c, projected)
+    with closing(library_store.open_db(c.layout.engine / "library")) as db:
+        row = library_store.get_run_row(db, "P1")
+    assert row is not None
+    delivery_digest = row["delivery_sha256"]
+    assert delivery_digest and delivery_digest != manifest_digest
+    shared = c.layout.root / "catalog"
+    deps = EvidenceToolDeps(c.layout, admission.open_library_ro, admission.admitted_filter, shared)
+    _, facts, _, search = (tool.run for tool in build_registry(deps).tools())
+    passage = "Acquisition contributed USD 70m to FY2025 revenue."
+    with closing(open_shared_catalog(shared)) as db, db:
+        _insert(
+            db,
+            "public_lib_facts",
+            ("XP", "P1", manifest_digest),
+            [("acquired_revenue", "FY2025", "70", "FY2025 filing p. 32")],
+        )
+        db.execute(
+            "INSERT INTO fts_public_passages VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("acq", "XP", "P1", manifest_digest, "FY2025 filing", "32", passage),
+        )
+
+    ctx = runner.ToolContext(c.sessions["admin"][0].id, "1" * 32, "public", ())
+    fact_args = {"run_folder": "P1", "issuer_key": P}
+    search_args = {"query": "Acquisition", "issuer_key": P}
+    for digest in (delivery_digest, manifest_digest):
+        live_ctx = replace(ctx, pinned=(chat.Pin(P, "P1", digest, "public"),))
+        live_facts = json.loads(facts(fact_args, live_ctx).text)["facts"]
+        live_passages = json.loads(search(search_args, live_ctx).text)["passages"]
+        assert [row["value_exact"] for row in live_facts] == ["70"]
+        assert [row["body"] for row in live_passages] == [passage]
+    for digest in ("0" * 64, ""):
+        stale_ctx = replace(ctx, pinned=(chat.Pin(P, "P1", digest, "public"),))
+        stale_facts = json.loads(facts(fact_args, stale_ctx).text)["facts"]
+        stale_passages = json.loads(search(search_args, stale_ctx).text)["passages"]
+        assert (stale_facts, stale_passages) == ([], [])
+
+
 @pytest.mark.parametrize("case", ["terms", "period", "running"])
 def test_ex_20b_06_metadata_drift_and_recovery(v2_service, case):
     c = v2_service(False)

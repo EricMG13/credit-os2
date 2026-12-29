@@ -17,7 +17,7 @@ from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
 
 from ..admission import run_owner_lookup
 from . import list_runs
-from .get_facts import latest_pin_folders, live_projection_run, matches_issuer
+from .get_facts import latest_pin_bindings, live_projection_run, matches_issuer
 from .registry import EvidenceToolDeps
 
 _LOG = logging.getLogger(__name__)
@@ -35,10 +35,10 @@ def _eligible_runs(
     ctx: runner.ToolContext,
     revoked: frozenset[str],
 ) -> str:
-    pins = latest_pin_folders(ctx)
+    pins = latest_pin_bindings(ctx)
     library.row_factory = sqlite3.Row
     rows = library.execute(
-        "SELECT folder, issuer_id, issuer_key, manifest_sha256 "
+        "SELECT folder, issuer_id, issuer_key, delivery_sha256, manifest_sha256 "
         "FROM runs WHERE publication_verified = 1"
     )
     return json.dumps(

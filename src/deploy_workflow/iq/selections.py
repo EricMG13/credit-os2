@@ -4,7 +4,7 @@ import hashlib
 import json
 import secrets
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
@@ -146,9 +146,15 @@ class SelectionStore:
             yield
 
     def capability(self, actor: int, action: Action, target: str) -> str:
+        return self.capabilities(actor, action, (target,))[target]
+
+    def capabilities(self, actor: int, action: Action, targets: Sequence[str]) -> dict[str, str]:
+        unique = tuple(dict.fromkeys(targets))
+        if not unique:
+            return {}
         with self._transaction():
             purge_iq_retention(self.db, self.auth.now)
-            return self._issue_capability(actor, action, target)
+            return {target: self._issue_capability(actor, action, target) for target in unique}
 
     def _issue_capability(self, actor: int, action: Action, target: str) -> str:
         operation = new_selection_ref()
