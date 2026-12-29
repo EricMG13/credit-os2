@@ -297,7 +297,6 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     STRESS_BLOCK,
     TEST_DISTRESS_BLOCK,
     TEST_SCOPE_PREFIX,
-    TRANSPORT_RULES,
     UPSTREAM_SCOPE_NOTE,
     VOICE_RULES,
     _and_list,
@@ -306,8 +305,10 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     cp2_scorecard_block,
     cp2a_pinned_block,
     scoped_cp2_scorecard_block,
+    transport_rules,
     voice_rules,
 )
+from deploy_workflow.owners.cpos_launch_prompts import TRANSPORT_END as TRANSPORT_RULES
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
 from deploy_workflow.owners.cpos_launch_tables import (
     CAPITAL_STRUCTURE_PIN,
@@ -1571,14 +1572,22 @@ def upstream_scope_note(
     return UPSTREAM_SCOPE_NOTE.format(lines="\n".join(lines)) if lines else ""
 
 
+def _source_gate_instruction(module: str, context: RunContext | None) -> str:
+    if module != "CP-4":
+        return ""
+    if context is None:
+        raise ValueError("CP-4 requires the run context to check legal documents")
+    return f"{_SOURCE_GATE}\n\n" if no_legal_documents(context) else ""
+
+
 def _instructions(
     run: Run,
     module: str,
     routes: Sequence[MarkdownRoute],
     *,
-    # CP-4's source gate reads its legal documents; Plan 3 (Primary scope) will read its run type.
-    context: RunContext,
+    context: RunContext | None = None,
 ) -> bytes:
+    """Assemble instructions from the run and routes. Only CP-4 needs the full context."""
     asked: list[MarkdownRoute | OwnerTable] = [r for r in routes if r.module_id == module]
     # A report selector named like a reader passage (CP-2's `Key findings`) is that passage: it
     # is written once, as the passage, or the section would repeat and delivery would refuse it.
@@ -1615,9 +1624,9 @@ def _instructions(
         "mechanics. Keep every analytical duty. Method issuers are examples, never evidence.\n\n"
         f"Source `{CONTEXT_SOURCE_ID}` gives dated run settings and inputs, never issuer evidence. "
         "A blank input is missing.\n\n"
-        + (f"{_SOURCE_GATE}\n\n" if module == "CP-4" and no_legal_documents(context) else "")
+        + _source_gate_instruction(module, context)
         + LIVE_READING
-        + TRANSPORT_RULES
+        + transport_rules(module)
         + ROUTING_RULES
         + scope
         + (PRESENCE_RULE if phases or has_scope(module, run.pathway) else "")
