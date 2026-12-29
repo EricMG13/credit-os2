@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from sqlite3 import OperationalError
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from test_auth_deny_by_default import APPS, GATE_BODY
@@ -130,9 +131,7 @@ def test_saved_preview_cutoff_sparse_and_newer_withheld(live, app, host):
 
 
 @pytest.mark.parametrize(("active_age", "observation_age"), [(90, 75), (30, 45)])
-def test_saved_preview_dual_freshness_and_null_display(
-    live, app, host, active_age, observation_age
-):
+def test_preview_dual_freshness_and_null_display(live, app, host, active_age, observation_age):
     assert live.call("POST", APPS, _create(app))[0] == 201
     with host:
         sql = """INSERT INTO connector_versions SELECT connector_id, 2, display_name, operator_name,
@@ -183,11 +182,8 @@ def test_preview_issuer_access_and_identical_saved_refusals(live, app, host, mon
         assert post(draft) == denied
         status, _, raw = denied
         result = json.loads(raw)
-        assert (status, result["completionStatus"], result["completionLabel"]) == (
-            200,
-            "incomplete",
-            "Not complete",
-        )
+        expected = (200, "incomplete", "Not complete")
+        assert (status, result["completionStatus"], result["completionLabel"]) == expected
         assert result["blocks"][1:] == [UNAVAILABLE_BLOCK] * 3
         assert all(word not in raw.lower() for word in (b"dogwood", b"conn_dogwood", b"oas_bps"))
         denied_saved = post(saved, as_token=live.reader)
@@ -278,10 +274,13 @@ def test_unreadable_host_precedes_body(live, monkeypatch):
         assert live.request("POST", path, OVERSIZED, token=live.reader)[::2] == (503, UNAVAILABLE)
 
 
-def test_reserved_ids(live, app):
+def test_reserved_ids(live, app, host, monkeypatch):
     for key in ("preview", "trial-grid"):
         assert live.call("POST", APPS, _create(app, key)) == (422, {"error": "invalid_app_id"})
         assert live.request("GET", f"{APPS}/{key}/versions")[::2] == (404, UNAVAILABLE)
+    with _read_only(live, host, monkeypatch) as (request, _):
+        for path in (PREVIEW + "/versions", TRIAL + "/archive"):
+            assert request("POST", path, {})[::2] == (404, UNAVAILABLE)
 
 
 @pytest.mark.parametrize(
@@ -319,6 +318,24 @@ def test_closed_envelopes_precede_grants(live, path, base, bad_fields):
     post = partial(live.request, "POST", path, token=live.reader)
     for fields in bad_fields:
         assert post(base | fields)[::2] == INVALID
+
+
+def test_saved_preview_bindings_precede_ownership(live, app, host, monkeypatch):
+    assert live.call("POST", APPS, _create(app))[0] == 201
+    preview = Mock(wraps=routes_apps.app_preview.preview_app)
+    monkeypatch.setattr(routes_apps.app_preview, "preview_app", preview)
+    denied = (("rv_app_1", live.other), ("missing_app", live.owner), ("rv_app_1", live.reader))
+    with _read_only(live, host, monkeypatch) as (request, statements):
+        post = partial(request, "POST", PREVIEW)
+        for key, token in (("rv_app_1", live.owner), *denied):
+            assert post({"appId": key, "bindings": {}}, as_token=token)[::2] == INVALID
+        preview.assert_not_called()
+        app_tables = ("app_state", "app_definitions")
+        assert not any(table in sql.lower() for sql in statements for table in app_tables)
+        bindings = {"issuers": ["issuer_a"], "period": None, "cutoffDate": None}
+        for key, token in denied:
+            payload = {"appId": key, "bindings": bindings}
+            assert post(payload, as_token=token)[::2] == (404, UNAVAILABLE)
 
 
 def _cells(grid):
@@ -398,17 +415,19 @@ def test_trial_http_confirmation_and_selective_recheck(live, host, monkeypatch, 
         assert request("POST", TRIAL, body, as_token=live.reader)[::2] == (403, FORBIDDEN)
 
 
-def test_trial_refuses_executable_content_and_held_method(
-    live, host, monkeypatch, definition, docs
-):
+def test_trial_refuses_unsafe_definitions(live, host, monkeypatch, definition, docs):
     with _read_only(live, host, monkeypatch) as (request, statements):
-        body = {"definition": definition | {"suggestedText": "<script>"}, "documents": docs}
-        status, _, raw = request("POST", TRIAL, body)
+        post = partial(request, "POST", TRIAL)
+        body = {"definition": definition, "documents": docs}
+        scripted = definition | {"suggestedText": "<script>"}
+        status, _, raw = post(body | {"definition": scripted})
         assert status == 422 and json.loads(raw)["error"] == "executable_content_forbidden"
-        definition["blocks"][0]["methodRef"] = {
-            "methodId": "ll-2-loan-grid",
-            "methodVersion": "MV-1",
-        }
-        status, _, raw = request("POST", TRIAL, body | {"definition": definition})
+        block = definition["blocks"][0]
+        block["methodRef"] = {"methodId": "ll-2-loan-grid", "methodVersion": "MV-1"}
+        status, _, raw = post(body)
         assert status == 422 and json.loads(raw)["error"] == "method_unavailable"
+        binding = {"slot": "evidence", "from": "block:leverage", "expectedKind": "evidence_list"}
+        block.update(methodRef=None, inputBindings=[binding])
+        status, _, raw = post(body)
+        assert status == 422 and json.loads(raw)["error"] == "cycle_detected"
         assert all("connector_observations" not in sql for sql in statements)

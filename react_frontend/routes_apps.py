@@ -179,19 +179,26 @@ def _envelope(handler: http_base.Handler, action: str) -> dict[str, Any]:
     return payload
 
 
-def _preview_reply(
-    handler: http_base.Handler, db: sqlite3.Connection, scope: app_store._Scope
-) -> http_base.Reply:
+def _preview_envelope(handler: http_base.Handler) -> dict[str, Any]:
     payload = _json_body(handler)
     if (
         payload.keys() - {"appId", "definition", "bindings", "simulateRestricted"}
-        or not isinstance(payload.get("bindings"), dict)
+        or "bindings" not in payload
         or ("appId" in payload) == ("definition" in payload)
         or ("appId" in payload and not isinstance(payload["appId"], str))
         or ("definition" in payload and not isinstance(payload["definition"], dict))
         or not isinstance(payload.get("simulateRestricted", False), bool)
     ):
         raise app_store.AppRefused("invalid_request")
+    # Closed bindings are part of the 422 envelope, before 404/403 access checks.
+    app_preview._bindings(payload["bindings"])
+    return payload
+
+
+def _preview_reply(
+    handler: http_base.Handler, db: sqlite3.Connection, scope: app_store._Scope
+) -> http_base.Reply:
+    payload = _preview_envelope(handler)
     result = app_preview.preview_app(
         db,
         app_id=payload.get("appId"),
@@ -237,8 +244,7 @@ def _write(
     route: _Route,
     scope: app_store._Scope,
 ) -> http_base.Reply:
-    action = route.action
-    key = _app_id(route.segment) if route.segment else ""
+    action, key = route
     if key:
         app_store._owned(db, key, scope["actor"])
     payload = _envelope(handler, action)
@@ -310,6 +316,8 @@ def request(handler: "_SignalReplies", path: str, routes: "_AppRoutes") -> None:
                 raise _definition_reply(handler, db, scope)
             if handler.command == "GET":
                 raise http_base.Reply(200, _read(db, route, scope))
+        if route.segment:
+            route = route._replace(segment=_app_id(route.segment))
         with closing(open_host_private(host, shared_root=root, read_only=False)) as db:
             raise _write(handler, routes, db, route, scope)
     except app_store.AppError as error:
