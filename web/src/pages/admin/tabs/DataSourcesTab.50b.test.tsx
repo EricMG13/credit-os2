@@ -864,7 +864,10 @@ it("requires a fresh author-only preview after the broad public preview is refus
   press(narrow);
   expect(button("Publish")).toBeDisabled();
   fireEvent.submit(screen.getByRole("form", { name: "Pre-publish checks" }));
-  expect(fetcher.mock.calls.map(([input]) => urlOf(input))).toEqual([broadPreview, narrowedPreview]);
+  expect(fetcher.mock.calls.map(([input]) => urlOf(input))).toEqual([
+    broadPreview,
+    narrowedPreview,
+  ]);
 
   const proof: PublishPreviewReply = {
     authorityState: "d04a_controlled_proof",

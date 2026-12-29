@@ -503,9 +503,10 @@ def _evaluate(
             return ConnectorRights(**rights)
         except ConnectorUnavailable as error:
             _LOG.warning("Connector authority unavailable (%s)", type(error).__name__)
-            return _NO_RIGHTS
         except (ConnectorNotFound, ConnectorRefused):
-            return _NO_RIGHTS
+            # Missing or refused pins grant no rights.
+            pass
+        return _NO_RIGHTS
 
 
 def evaluate_note_connector_rights(

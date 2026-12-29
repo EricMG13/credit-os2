@@ -114,7 +114,10 @@ function SourceDisclosure({
           }}
           onKeyDown={focusEdgeSource}
         >
-          <ChevronRight aria-hidden="true" className="size-4 shrink-0 group-aria-expanded:rotate-90" />
+          <ChevronRight
+            aria-hidden="true"
+            className="size-4 shrink-0 group-aria-expanded:rotate-90"
+          />
           {source.displayName}
         </button>
       </h2>

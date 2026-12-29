@@ -205,7 +205,10 @@ function observeConnectedAssets(page, endpoint, builtBundles) {
     if (failures.length) throw new AggregateError(failures, "Connected bundle verification failed");
     const assets = [...observed].sort(([left], [right]) => left.localeCompare(right));
     for (const extension of [".js", ".css"]) {
-      assert.ok(assets.some(([name]) => name.endsWith(extension)), `Chrome loaded ${extension}`);
+      assert.ok(
+        assets.some(([name]) => name.endsWith(extension)),
+        `Chrome loaded ${extension}`,
+      );
     }
     return assets.map(([pathname, sha256]) => ({ path: pathname, sha256 }));
   };

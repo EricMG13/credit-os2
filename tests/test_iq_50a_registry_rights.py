@@ -489,7 +489,7 @@ def test_direct_validate_defaults_to_post_lock_time(registry, monkeypatch):
         assert host.in_transaction
         return _LIFECYCLE_EXPIRY
 
-    monkeypatch.setattr(c, "_utc_now", after_lock, raising=False)
+    monkeypatch.setattr(c, "_utc_now", after_lock)
     before = install.table_digests(host)
     with pytest.raises(c.ConnectorRefused) as caught:
         c.validate_connector(
@@ -515,7 +515,7 @@ def test_direct_suspend_defaults_to_post_lock_audit_time(registry, monkeypatch):
         assert host.in_transaction
         return _LIFECYCLE_EXPIRY
 
-    monkeypatch.setattr(c, "_utc_now", after_lock, raising=False)
+    monkeypatch.setattr(c, "_utc_now", after_lock)
     result = c.suspend_connector(
         host, actor=admin, connector_id="active", expected_rev=3, operation_id="suspend", now=NOW
     )
