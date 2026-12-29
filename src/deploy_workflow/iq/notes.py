@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, TypedDict, Unpack
 
@@ -414,26 +415,48 @@ def _retained_publication_issuers(
     return retained or issuers
 
 
+def retained_connector_readable(
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    note_id: int,
+    reader: PublicationReader,
+) -> bool:
+    """Check connector retention and display for a current note read."""
+    from deploy_workflow.iq import doc_versions
+
+    rights = doc_versions.evaluate_connector_rights(
+        stores,
+        note_id,
+        actor_id=reader.actor_id,
+        authority=partial(read_authority, outside=reader.outside),
+    )
+    return rights.display and rights.retention
+
+
 def publication_listed(
     stores: tuple[sqlite3.Connection, sqlite3.Connection],
     note: ResearchNoteDto,
     issuers: tuple[str, ...],
     reader: PublicationReader,
-    operation: sqlite3.Row,
+    operation: sqlite3.Row | None,
 ) -> bool:
     from deploy_workflow.iq import edition_rights
 
     iq, host = stores
     try:
-        if note.status != "published" or (
+        if note.status != "published":
+            return False
+        if operation is not None and (
             publication_delivery(host, note.idea_id, operation) != "published"
+            or not publication_visible(host, note, issuers, reader, operation)
         ):
             return False
-        if not publication_visible(host, note, issuers, reader, operation):
+        if not retained_connector_readable(stores, note.idea_id, reader):
             return False
-        if reader.source_check is not None:
-            return reader.source_check(note, operation)
-        return edition_rights.source_independent(iq, host, note, operation)
+        return operation is None or (
+            reader.source_check(note, operation)
+            if reader.source_check is not None
+            else edition_rights.source_independent(iq, host, note, operation)
+        )
     except (LookupError, TypeError, ValueError) as error:
         _LOG.warning("Invalid publication listing records (%s).", type(error).__name__)
         return False
@@ -457,10 +480,9 @@ def _live_hit(
     version = thesis.latest_version(iq_db, note.idea_id)
     if version is None or not _can_read(host_db, note, version, actor_id):
         return None
+    stores = iq_db, host_db
     operation = publication_operation(iq_db, note.idea_id)
-    if operation is not None and not publication_listed(
-        (iq_db, host_db), note, version.issuers, reader, operation
-    ):
+    if not publication_listed(stores, note, version.issuers, reader, operation):
         return None
     projection = json.loads(operation["projection_json"]) if operation is not None else {}
     return NoteHit(

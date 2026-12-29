@@ -7,7 +7,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -210,6 +210,9 @@ def _write_queue_change(
     with deps.locks.hold(sid), deps.chats.write() as db:
         found = _queue_session(db, account, sid)
         if item is not None or leaf == "resume":
+            iq_chat._require_connector_access(
+                db, deps.chat_deps, sid, account.id, "model_processing"
+            )
             iq_chat._require_model(deps.chat_deps, found.model)
         if item is not None:
             if found.state != "open":
@@ -245,6 +248,7 @@ def _edit_queue(
         raise _error("invalid_request")
     with deps.locks.hold(sid), deps.chats.write() as db:
         _queue_session(db, account, sid)
+        iq_chat._require_connector_access(db, deps.chat_deps, sid, account.id, "model_processing")
         try:
             item = queue.update_body(db, (sid, account.id, qid), text, now=deps.clock())
         except queue.InvalidItem:
@@ -271,8 +275,15 @@ def _mutate_queue(
     item = _queue_item(handler) if leaf is None else None
     created = _write_queue_change(deps, account, sid, leaf, item)
     deps.chat_deps.waiters.bump(sid)
-    dispatched = iq_admission.drain_from_request(deps.chat_deps, sid)
     with deps.chats.read() as db:
+        permitted = iq_chat._connector_visible(db, deps.chat_deps, sid, account.id, processing=True)
+    dispatched = iq_admission.drain_from_request(deps.chat_deps, sid) if permitted else None
+    with deps.chats.read() as db:
+        if handler.command == "DELETE" and not iq_chat._connector_visible(
+            db, deps.chat_deps, sid, account.id
+        ):
+            return http_base.Reply(200, {"cancelled": True})
+        iq_chat._require_connector_access(db, deps.chat_deps, sid, account.id)
         payload = queue.list_payload(db, sid)
     if handler.command == "DELETE":
         return http_base.Reply(200, payload)
@@ -385,6 +396,7 @@ def _remove_memory(
 def _list_queries(deps: Deps, account: Account, sid: str) -> http_base.Reply:
     with _readonly_db(deps) as db:
         _owned_session(db, account, sid)
+        iq_chat._require_connector_access(db, deps.chat_deps, sid, account.id)
         rows = db.execute(
             "SELECT id, tool, tool_name, label, outcome, notice_kind, shown, at "
             "FROM outbound_log WHERE session_id = ? ORDER BY id",
@@ -409,6 +421,7 @@ def _list_queries(deps: Deps, account: Account, sid: str) -> http_base.Reply:
 def _list_drafts(deps: Deps, account: Account, sid: str) -> http_base.Reply:
     with _readonly_db(deps) as db:
         _owned_session(db, account, sid)
+        iq_chat._require_connector_access(db, deps.chat_deps, sid, account.id)
         rows = db.execute(
             "SELECT id, name, sha256, label, origin, replaces, made_at "
             "FROM drafts WHERE session_id = ? ORDER BY id",
@@ -557,17 +570,30 @@ def _post_fork(
     req = _fork_request(sid, iq_chat._read_write_body(handler))
     account = iq_chat._live_account(handler, deps.chat_deps, account)
     iq_chat._require_admin(account)
+
+    def check_access(db: sqlite3.Connection) -> None:
+        try:
+            iq_chat._require_connector_access(
+                db, deps.chat_deps, sid, account.id, "model_processing"
+            )
+        except iq_chat._ConnectorRefusal as refusal:
+            raise iq_forks.ForkAccessRefused(refusal) from None
+
     try:
         iq_forks.validate_request(req)
         with deps.chats.read() as db:
             found = _owned_session(db, account, sid)
+            check_access(db)
             iq_chat._require_model(deps.chat_deps, found.model)
             if deps.chat_deps.runner.unproven_history(db, found):
                 raise iq_chat._error("library_unavailable")
         iq_selections.allow_send(deps.chat_deps, account.id)
-        rec = iq_forks.fork(deps.forks, account, req, now=deps.clock())
+        fork_deps = replace(deps.forks, check_access=check_access)
+        rec = iq_forks.fork(fork_deps, account, req, now=deps.clock())
     except chat.Missing:
         raise _error("not_found") from None
+    except iq_forks.ForkAccessRefused as error:
+        raise error.refusal from None
     except iq_forks.ForkError as error:
         if error.code == "closed":
             raise iq_chat._error("session_closed") from None
@@ -603,6 +629,7 @@ def _dispatch(
         with deps.chats.read() as db:
             _queue_session(db, account, sid)
             if handler.command == "GET":
+                iq_chat._require_connector_access(db, deps.chat_deps, sid, account.id)
                 return _poll_queue(db, sid, match[2])
         return _mutate_queue(handler, deps, account, sid, match[2])
     if url.path == _MEMORY_PREFIX or url.path.startswith(f"{_MEMORY_PREFIX}/"):

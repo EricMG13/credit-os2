@@ -40,7 +40,6 @@ describe("signed-in IQ access", () => {
   it.each([
     ["/iq", "IQ"],
     ["/iq/s/0123456789abcdef0123456789abcdef", "IQ session"],
-    ["/iq/memory", "IQ Memory"],
   ])("opens %s for an Analyst with the IQ capability", async (path, heading) => {
     serveAnalyst({ iq_access: true });
     render(<ConnectedApp path={path} mode="live" signIn />);
@@ -49,7 +48,7 @@ describe("signed-in IQ access", () => {
     expect(iqRail().queryByRole("link", { name: "Admin" })).toBeNull();
   });
 
-  it.each(["/admin", "/admin/spend", "/iq/admin"])(
+  it.each(["/admin", "/admin/spend", "/iq/admin", "/iq/memory"])(
     "keeps %s Admin-only for an Analyst with the IQ capability",
     async (path) => {
       const fetchMock = serveAnalyst({ iq_access: true });
@@ -61,6 +60,21 @@ describe("signed-in IQ access", () => {
       expect(fetchMock).not.toHaveBeenCalledWith("/connected/iq/admin/stops", expect.anything());
     },
   );
+
+  it("opens /iq/memory for a signed-in Admin", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((path: string) =>
+        Promise.resolve(
+          path === "/auth/me"
+            ? Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } })
+            : new Response(null, { status: 404 }),
+        ),
+      ),
+    );
+    render(<ConnectedApp path="/iq/memory" mode="live" signIn />);
+    expect(await screen.findByRole("heading", { name: "IQ Memory" })).toBeVisible();
+  });
 
   it.each([undefined, null, {}, { iq_access: false }, { iq_access: "true" }])(
     "refuses /iq for an Analyst with capabilities %j",

@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/gap/Skeleton";
 import { TextLink } from "@/pages/run/TextLink";
 import { retryableLazy, TabLoadBoundary } from "../../connected/retryableLazy";
 import AdminTabFrame from "../AdminTabFrame";
+import { ConnectorHealthSection } from "./ConnectorHealthSection";
 import {
   APPROVE_FIGI,
   approveExactFigi,
@@ -401,6 +402,7 @@ export default function DataSourcesTab() {
       description="Review instrument matches and manage the data sources used by the desk."
     >
       <UnmatchedQueue />
+      <ConnectorHealthSection />
       <div className="min-w-0">
         <SourcePanel
           title="Market file and OpenFIGI"

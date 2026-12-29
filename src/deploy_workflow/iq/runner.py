@@ -735,12 +735,12 @@ class Runner:
 
     def _live_basis(self, db: sqlite3.Connection, live: _Live) -> bool | None:
         valid = self._valid_turn(db, live.message_id)
-        if valid is True and live.inherited_basis:
+        if valid is True and live.protected and live.inherited_basis:
             return self._eligible_history(db, live.session_id)
         return valid
 
     def _basis_failure(self, live: _Live) -> _End | None:
-        if not live.protected:
+        if not live.protected and self.valid_binding is None:
             return None
         with self.store.read() as db:
             return _invalid_basis(self._live_basis(db, live))
@@ -881,7 +881,19 @@ class Runner:
             if advanced is not None:
                 return
         if self.on_complete is not None:
+            with self.store.read() as db:
+                valid = self._valid_turn(db, live.message_id)
+            if valid is not True:
+                await asyncio.to_thread(self._pause_queue_after_refusal, live.session_id)
+                return
             await self.on_complete(live.session_id)
+
+    def _pause_queue_after_refusal(self, sid: str) -> None:
+        with self.locks.hold(sid), self.store.write() as db:
+            if queue.head(db, sid) is None or queue.paused(db, sid):
+                return
+            queue.set_paused(db, sid, "refused", now=self.clock())
+        self.waiters.bump(sid)
 
     @staticmethod
     async def _enforced(live: _Live) -> None:
@@ -1519,7 +1531,9 @@ class Runner:
     def _release_tool(self, live: _Live, labelled: Labelled) -> tuple[str | None, _End | None]:
         self._guarded(live, self._flush, live)
         with ExitStack() as intake, self.store.write() as db:
-            if live.protected and (failure := _invalid_basis(self._live_basis(db, live))):
+            if (live.protected or self.valid_binding is not None) and (
+                failure := _invalid_basis(self._live_basis(db, live))
+            ):
                 return None, failure
             row = db.execute(
                 "SELECT stop_requested, host_requests FROM messages WHERE id = ?",
@@ -1776,7 +1790,7 @@ class Runner:
     def _begin(self, live: _Live) -> bool:
         # Take intake after SQLite's write lock and release it after transaction exit.
         with ExitStack() as intake, self.store.write() as db:
-            if live.protected and (failure := _invalid_basis(self._live_basis(db, live))):
+            if failure := _invalid_basis(self._live_basis(db, live)):
                 live.latch(failure)
                 return False
             intake.enter_context(live.intake_lock)
@@ -1944,6 +1958,8 @@ class Runner:
     def _finish_summary(
         self, db: sqlite3.Connection, message_id: int, state: str, *, now: datetime
     ) -> str | None:
+        if state == "refused":
+            return None
         row = db.execute(
             "SELECT m.kind, m.state, m.body, s.id AS session_id, s.owner_id, s.model "
             "FROM messages AS m JOIN sessions AS s ON s.id = m.session_id WHERE m.id = ?",
