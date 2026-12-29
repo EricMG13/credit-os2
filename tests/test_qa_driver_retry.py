@@ -133,6 +133,8 @@ def indexed_method(bundle, method):
         chunks = []
         offset = 0
         for number, page in enumerate(entry["pages"], 1):
+            if logical == "input-1/CP-0.md":
+                assert page["path"] == f"input-1/CP-0.p{number:02d}.md"
             chunk = bytes.fromhex(bundle[page["path"]])
             assert 0 < len(chunk) <= 8192
             assert page["page"] == number
@@ -247,8 +249,8 @@ def test_first_attempt_bundle_is_unchanged(captured, capsys):
     expected = {"PAGE_INDEX.json": bundle["PAGE_INDEX.json"]}
     lines = ["Answer needed: CP-0, attempt 1", "Method:"]
     lines.append(f"  {len(pages)} pages, {method.stat().st_size} bytes total")
-    for page in pages:
-        path = page["path"]
+    for number, page in enumerate(pages, 1):
+        path = f"input-1/CP-0.p{number:02d}.md"
         expected[path] = bundle[path]
         note = " (continuation of preceding source line)" if page["continuation"] else ""
         lines.append(f'  "{path}"{note}')

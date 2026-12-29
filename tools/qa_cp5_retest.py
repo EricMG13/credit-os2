@@ -34,6 +34,7 @@ from tools.host_codex_driver import (
     Telemetry,
     TruncatedRead,
     call_codex,
+    make_bundle_directory,
 )
 
 HANDOFF = re.compile(r"(CP-[A-Z0-9]+)\.md")
@@ -151,19 +152,23 @@ def _make_bundle(frozen: Path, request: AuditRequest, out: Path) -> Iterator[Pat
         bundle = Path(temp).resolve()
         if _inside_folder(bundle, out) or _inside_folder(bundle, frozen):
             raise Refused("temp bundle would sit inside the output or frozen folder")
-        index = PageIndex(bundle)
+        sources = frozen / "sources"
+        source_paths = sorted(sources.rglob("*")) if sources.is_dir() else []
+        reserved = {bundle / path.name for path in request.handoffs}
+        reserved.update(bundle / path.relative_to(frozen) for path in source_paths)
+        reserved.update({bundle / "method.md", bundle / "sources", bundle / "REQUEST.md"})
+        index = PageIndex(bundle, reserved=reserved)
         for path in request.handoffs:
             _copy_input(index, path, bundle / path.name)
         method = frozen / "method.md"
         if method.is_file():
             _copy_input(index, method, bundle / "method.md")
-        sources = frozen / "sources"
         if sources.is_dir():
-            (bundle / "sources").mkdir()
-            for path in sorted(sources.rglob("*")):
+            make_bundle_directory(bundle / "sources")
+            for path in source_paths:
                 local = bundle / path.relative_to(frozen)
                 if path.is_dir():
-                    local.mkdir()
+                    make_bundle_directory(local)
                 else:
                     _copy_input(index, path, local)
         index.finish(request.prompt)

@@ -564,7 +564,16 @@ def _verified_pdf_extract(item: BundleInput, run: Path, request: Request) -> byt
         return None  # Optional derived text is unusable; bundle the admitted PDF itself.
 
 
-def _write_new(path: Path, data: bytes) -> None:
+def make_bundle_directory(path: Path) -> None:
+    try:
+        path.mkdir()
+    except FileExistsError as error:
+        raise ValueError(f"bundle filename collision: {path}") from error
+
+
+def _write_new(path: Path, data: bytes, reserved: set[Path] | None = None) -> None:
+    if reserved is not None and path in reserved:
+        raise ValueError(f"bundle filename collision: {path}")
     try:
         with path.open("xb") as stream:
             stream.write(data)
@@ -582,7 +591,7 @@ def _pageable(data: bytes) -> bool:
     return True
 
 
-def _page_metadata(root: Path, local: Path, data: bytes) -> dict[str, Any]:
+def _page_metadata(root: Path, local: Path, data: bytes, reserved: set[Path]) -> dict[str, Any]:
     # A near-limit request may need paging to make room for the index pointer.
     chunks = list(_pages(data, local, min(PAGE_BYTES, len(data) - 1)))
     width = max(2, len(str(len(chunks))))
@@ -592,7 +601,7 @@ def _page_metadata(root: Path, local: Path, data: bytes) -> dict[str, Any]:
     continuation = False
     for number, chunk in enumerate(chunks, 1):
         target = local.with_name(f"{local.stem}.p{number:0{width}d}{local.suffix}")
-        _write_new(target, chunk)
+        _write_new(target, chunk, reserved)
         breaks = len(re.findall(rb"\r\n|\r|\n", chunk))
         ended = chunk.endswith((b"\n", b"\r"))
         pages.append(
@@ -623,7 +632,7 @@ def _compact_json(value: object) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def _write_index(root: Path, files: list[dict[str, Any]]) -> None:
+def _write_index(root: Path, files: list[dict[str, Any]], reserved: set[Path]) -> None:
     files.sort(key=lambda entry: entry["logical_path"])
     manifest = {
         "version": 1,
@@ -638,22 +647,26 @@ def _write_index(root: Path, files: list[dict[str, Any]]) -> None:
         # For large manifests, concatenate the numbered parts before parsing.
         parts = list(_pages(data, root / PAGE_INDEX_NAME))
         for number, chunk in enumerate(parts, 1):
-            _write_new(root / f"PAGE_INDEX.p{number:06}.json", chunk)
+            _write_new(root / f"PAGE_INDEX.p{number:06}.json", chunk, reserved)
         manifest.update(files=[], parts=len(parts), pattern="PAGE_INDEX.pNNNNNN.json")
         data = _compact_json(manifest)
-    _write_new(root / PAGE_INDEX_NAME, data)
+    _write_new(root / PAGE_INDEX_NAME, data, reserved)
 
 
 @dataclass
 class PageIndex:
     root: Path
     files: list[dict[str, Any]] = field(default_factory=list)
+    reserved: set[Path] = field(default_factory=set)
 
     def write(self, local: Path, data: bytes) -> list[tuple[Path, bool]]:
+        if local.exists():
+            raise ValueError(f"bundle filename collision: {local}")
+        self.reserved.add(local)
         if not _pageable(data):
             _write_new(local, data)
             return [(local, False)]
-        entry = _page_metadata(self.root, local, data)
+        entry = _page_metadata(self.root, local, data, self.reserved)
         self.files.append(entry)
         return [(self.root / page["path"], page["continuation"]) for page in entry["pages"]]
 
@@ -666,7 +679,7 @@ class PageIndex:
         elif self.files and len(data) + len(b"\nPAGE_INDEX.json") <= PAGE_BYTES:
             data += b"\nPAGE_INDEX.json"
         elif self.files or len(data) > PAGE_BYTES:
-            entry = _page_metadata(self.root, local, data)
+            entry = _page_metadata(self.root, local, data, self.reserved)
             self.files.append(entry)
             data = (
                 f"Read REQUEST.p*.md in order, one page at a time ({entry['page_count']} pages). "
@@ -674,7 +687,7 @@ class PageIndex:
             ).encode()
         _write_new(local, data)
         if self.files:
-            _write_index(self.root, self.files)
+            _write_index(self.root, self.files, self.reserved)
 
 
 @dataclass(frozen=True)
@@ -719,7 +732,7 @@ def _bundle_file(
         raise ValueError(f"{item.label} digest changed: {item.path}")
     if isinstance(folder, Path):
         folder = _IndexedFolder(folder, PageIndex(folder))
-    folder.path.mkdir()
+    make_bundle_directory(folder.path)
     local = folder.path / item.path.name
     if item.label == "Source" and data.startswith(b"%PDF"):
         extract = _verified_pdf_extract(item, run, request)
@@ -855,7 +868,9 @@ def _build_bundle(
     lines = [f"Answer needed: {request.module}, attempt {request.attempt}"]
     previous = request.previous_answer
     inputs = request.inputs if previous is None else [*request.inputs, previous]
-    manifest = PageIndex(bundle)
+    reserved = {bundle / f"input-{n}" for n in range(1, len(inputs) + 1)}
+    reserved.update(bundle / f"input-{n}" / item.path.name for n, item in enumerate(inputs, 1))
+    manifest = PageIndex(bundle, reserved=reserved)
     for index, item in enumerate(inputs, 1):
         folder = _IndexedFolder(bundle / f"input-{index}", manifest)
         pages = _bundle_file(item, pinned, folder, request, sources_folder)

@@ -93,6 +93,36 @@ def test_large_index_and_numbering(tmp_path):
     assert all(p.name in prompt for p in pages)
 
 
+@pytest.mark.parametrize("directory", [False, True])
+def test_generated_page_cannot_shadow_frozen_input(tmp_path, directory):
+    frozen = tmp_path / "frozen"
+    sources = frozen / "sources"
+    sources.mkdir(parents=True)
+    (sources / "file.md").write_bytes(b"A" * 9000)
+    shadow = sources / "file.p01.md"
+    if directory:
+        shadow.mkdir()
+    else:
+        shadow.write_bytes(b"B" * 9000)
+    request = retest.AuditRequest(1, "CP-1", "Audit", [])
+    with (
+        pytest.raises(ValueError, match=r"bundle filename collision: .*file\.p01\.md"),
+        retest._make_bundle(frozen, request, tmp_path / "out"),
+    ):
+        pass
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_page_index_rejects_logical_shadow_in_either_order(tmp_path, reverse):
+    index = driver.PageIndex(tmp_path)
+    inputs = [("file.md", b"A" * 9000), ("file.p01.md", b"B" * 9000)]
+    if reverse:
+        inputs.reverse()
+    index.write(tmp_path / inputs[0][0], inputs[0][1])
+    with pytest.raises(ValueError, match="collision"):
+        index.write(tmp_path / inputs[1][0], inputs[1][1])
+
+
 def test_collision_and_pdf(tmp_path):
     index = driver.PageIndex(tmp_path)
     pdf = b"%PDF" + b"x" * 9000
