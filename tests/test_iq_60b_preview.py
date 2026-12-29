@@ -2,6 +2,7 @@
 
 import ast
 import json
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -15,53 +16,63 @@ from deploy_workflow.storage_core.external_authority import AuthorityUnavailable
 __all__ = ["app", "host"]
 SCOPE = {"actor": ALICE, "authority": AUTH, "now": NOW}
 ISSUERS = ("issuer_a", "issuer_b", "issuer_c")
-UNAVAILABLE = dict(
-    status="unavailable", message="Unavailable under current access.", rows=[], warnings=[]
-)
+UNAVAILABLE = {
+    "status": "unavailable",
+    "message": "Unavailable under current access.",
+    "rows": [],
+    "warnings": [],
+}
 
 
 def _preview(host, issuers=ISSUERS[:1], **options):
-    bound = dict(issuers=list(issuers), period=None, cutoffDate=None) | options.pop("bindings", {})
+    bound = {"issuers": list(issuers), "period": None, "cutoffDate": None}
+    bound.update(options.pop("bindings", {}))
     return app_preview.preview_app(host, bindings=bound, **(SCOPE | options))
 
 
-def _save(host, definition, key="rv_app"):
-    kwargs = dict(definition=definition, operation_id="save", expected_rev=0)
-    app_store.create_app(host, key, **kwargs, **SCOPE)
+def _save(db, app, key="rv_app"):
+    app_store.create_app(db, key, definition=app, operation_id="save", expected_rev=0, **SCOPE)
 
 
 def _record(host, issuer, value="180", **changes):
     sql = """INSERT INTO connector_observations VALUES
-        (:connector, 1, :obs, :rev, 'oas_bps', :issuer, :raw, 'issuer', NULL, :period,
-         'Source', :value, 'Display', 'bp', '1', 'USD', 'Definition', 'None',
+        (:connector, :version, :obs, :rev, 'oas_bps', :issuer, :raw, 'issuer', NULL, :period,
+         'Source', :value, 'Display', 'bp', '1', :currency, 'Definition', 'None',
          :observed, :published, NULL, :ingested, 'UTC', :status, :created)"""
-    keys = dict(connector="conn_rv", issuer=issuer, obs=issuer, rev="r1", raw=issuer, value=value)
     times = dict.fromkeys(("observed", "published", "ingested", "created"), STAMP)
-    host.execute(sql, keys | times | dict(period="2026", status="fresh") | changes)
+    source = {"connector": "conn_rv", "version": 1, "rev": "r1"}
+    identity = {"issuer": issuer, "obs": issuer, "raw": issuer, "value": value}
+    display = {"period": "2026", "status": "fresh", "currency": "USD"}
+    host.execute(sql, source | identity | display | times | changes)
 
 
 def test_cohort_read_only(host, app):
     with host:
-        for issuer, value in zip(ISSUERS, ("180", "220", "260"), strict=True):
+        values = ("180", "220", "260", "0")
+        for issuer, value in zip((*ISSUERS, "issuer_zero"), values, strict=True):
             _record(host, issuer, value)
-        _record(host, "issuer_zero", "0")
         _record(host, "issuer_prior", period="2025")
     writes = host.total_changes
     host.execute("PRAGMA query_only = ON")
     cases = [(ISSUERS, "220"), (ISSUERS[:2], None), (ISSUERS[:1] * 3, None)]
-    cases.append((("ID:ISSUER_A", *ISSUERS[:2]), None))
+    cases.extend(((alias, *ISSUERS[:2]), None) for alias in ("ID:ISSUER_A", "  issuer_a  "))
     cases.extend([(("issuer_zero", *ISSUERS[1:]), "220"), (("issuer_prior", *ISSUERS[:2]), None)])
     for issuers, expected in cases:
         result = _preview(host, issuers, definition=app)
         assert result["completionStatus"] == "complete" and result["modelCalls"] == 0
         comparison = result["blocks"][-1]
         assert comparison["cohortMedian"] == expected
+        assert all(row["status"] != "not_recorded" for row in comparison["rows"])
         warning = "Cohort median requires at least 3 comparable issuers."
         assert comparison["warnings"] == ([warning] if expected is None else [])
     assert host.total_changes == writes and not host.in_transaction
+    for issuer in ("ID:", "id:  "):
+        with pytest.raises(app_store.AppRefused, match="^invalid_request$"):
+            _preview(host, (issuer,), definition=app)
 
 
-def test_saved_switch_sparse_cutoff_and_latest_revision(host, app):
+@pytest.mark.parametrize("version", [1, 2])
+def test_saved_switch_sparse_cutoff_and_latest_revision(host, app, version):
     app["defaultCutoffPolicy"] = "accepted_utc_inclusive"
     _save(host, app)
     later = (NOW + timedelta(hours=1)).isoformat()
@@ -70,7 +81,7 @@ def test_saved_switch_sparse_cutoff_and_latest_revision(host, app):
         _record(host, "issuer_b", "220")
         _record(host, "issuer_c", published=None)
         _record(host, "issuer_d", published=later)
-    bound = dict(app_id="rv_app", bindings=dict(cutoffDate=STAMP, period="2026"))
+    bound = {"app_id": "rv_app", "bindings": {"cutoffDate": STAMP, "period": "2026"}}
     block = _preview(host, ISSUERS[1:], **bound)["blocks"][1]
     assert block["status"] == "sparse"
     recorded, sparse = block["rows"]
@@ -80,38 +91,37 @@ def test_saved_switch_sparse_cutoff_and_latest_revision(host, app):
     rows = _preview(host, users, **bound)["blocks"][1]["rows"]
     assert [row["valueText"] for row in rows] == ["180", None, None]
     with host:
-        _record(host, "issuer_a", rev="r2", status="withheld", created=later)
+        fixture._version(host, "conn_rv", 2, action="register")
+        fixture._field(host, "conn_rv", 2)
+        _record(host, "issuer_a", version=version, rev="r2", status="withheld", created=later)
+        _record(host, "issuer_naive", published=NOW.replace(tzinfo=None).isoformat())
     assert _preview(host, users, **bound)["blocks"][1:] == [UNAVAILABLE] * 3
+    naive = _preview(host, ("issuer_naive",), **bound)["blocks"][1]["rows"][0]
+    assert naive["status"] == "not_recorded" and naive["valueText"] is None
 
 
 @pytest.mark.parametrize(("active", "age"), [(90, 75), (30, 45)])
 def test_dual_freshness_and_null_display(host, app, active, age):
     _save(host, app)
     with host:
-        version = list(host.execute("SELECT * FROM connector_versions").fetchone())
-        version[1], version[11] = 2, active
-        sql = "INSERT INTO connector_versions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-        host.execute(sql, version)
-        host.execute(
-            """INSERT INTO connector_audit_ops
-               SELECT connector_id, actor_id, 'op-2', action, payload_digest, expected_rev,
-                      2, result_status, '{"activeVersion":2}', recorded_at
-               FROM connector_audit_ops"""
-        )
+        fixture._version(host, "conn_rv", 2)
+        host.execute("UPDATE connector_versions SET max_age_seconds=? WHERE version=2", (active,))
         fixture._field(host, "conn_rv", 2)
         fixture._state(host, "conn_rv", 2)
         _record(host, "issuer_a", observed=(NOW - timedelta(seconds=age)).isoformat())
         cases = [("missing", "180"), ("incompatible", "180"), ("fresh", None)]
         for letter, (status, value) in zip("bcd", cases, strict=True):
             _record(host, f"issuer_{letter}", value, status=status)
-    rows = _preview(host, (*ISSUERS, "issuer_d"), app_id="rv_app")["blocks"][1]["rows"]
-    assert len(rows) == 4 and rows[0]["status"] == "stale"
+        _record(host, "issuer_e", currency="EUR")
+    rows = _preview(host, (*ISSUERS, "issuer_d", "issuer_e"), app_id="rv_app")["blocks"][1]["rows"]
+    expected = ["stale", "missing", "incompatible", "fresh", "incompatible"]
+    assert [row["status"] for row in rows] == expected
     assert all(row["valueText"] is row["displayText"] is None for row in rows[1:])
 
 
 def test_private_preview_has_uniform_unavailability(host, app):
     source, issuer = "conn_dogwood", "dogwood_tiles"
-    private = dict(scope="private_issuer", account_ids=[], issuer_ids=[issuer])
+    private = {"scope": "private_issuer", "account_ids": [], "issuer_ids": [issuer]}
     with host:
         fixture._version(host, source, audience=private)
         fixture._field(host, source, label="Dogwood Tiles Feed")
@@ -123,7 +133,7 @@ def test_private_preview_has_uniform_unavailability(host, app):
     for pin in pins:
         pin["connectorId"] = source
     _save(host, app)
-    scope = dict(definition=app, bindings={"period": "2026"})
+    scope = {"definition": app, "bindings": {"period": "2026"}}
     assert _preview(host, (issuer,), **scope)["blocks"][1]["rows"][0]["valueText"] == "180"
     denied = _preview(host, (issuer,), actor=BOB, **scope)
     assert _preview(host, (issuer,), simulate_restricted=True, **scope) == denied
@@ -138,6 +148,17 @@ def test_private_preview_has_uniform_unavailability(host, app):
     assert denied["blocks"][1:] == [UNAVAILABLE] * 3
     assert (denied["completionStatus"], denied["completionLabel"]) == ("incomplete", "Not complete")
     assert all(word not in json.dumps(denied).lower() for word in ("dogwood", "oas_bps"))
+
+
+@pytest.mark.parametrize("audience", [fixture.PUBLIC, fixture.NAMED])
+@pytest.mark.parametrize("issuer", ["issuer_a", "raw_a"])
+def test_preview_honors_issuer_revocation(host, app, audience, issuer):
+    with host:
+        host.execute("UPDATE connector_versions SET audience_json=?", (json.dumps(audience),))
+        _record(host, "issuer_a", raw="raw_a")
+    auth = replace(AUTH, revoked_grants=frozenset({(ALICE.id, f"  ID: {issuer.upper()}  ")}))
+    assert _preview(host, definition=app)["blocks"][1]["rows"][0]["valueText"] == "180"
+    assert _preview(host, definition=app, authority=auth)["blocks"][1:] == [UNAVAILABLE] * 3
 
 
 def test_unavailable_pin_does_not_hide_obsolete_schema(host, app):
@@ -185,14 +206,15 @@ def test_reserved_ids_and_authority(host, app):
     def outage():
         raise AuthorityUnavailableError()
 
-    with pytest.raises(app_store.AppUnavailable):
-        _preview(host, definition=app, authority=outage)
+    _save(host, app)
+    for target in ({"definition": app}, {"app_id": "rv_app"}, {"app_id": "missing"}):
+        pytest.raises(app_store.AppUnavailable, _preview, host, authority=outage, **target)
+    with pytest.raises(app_store.AppRefused, match="^invalid_request$"):
+        _preview(host, app_id="missing", bindings={"extra": None})
 
 
 def test_preview_has_no_model_imports():
     tree = ast.parse(Path(app_preview.__file__).read_text(encoding="utf-8"))
-    imports = [
-        ast.unparse(n) for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))
-    ]
-    for forbidden in ("provider", "model", "litellm", "openai", "anthropic"):
-        assert all(forbidden not in name for name in imports)
+    nodes = [node for node in ast.walk(tree) if isinstance(node, ast.Import | ast.ImportFrom)]
+    forbidden = ("provider", "model", "litellm", "openai", "anthropic")
+    assert all(word not in ast.unparse(node) for word in forbidden for node in nodes)
