@@ -61,6 +61,10 @@ _AUTHORITY_STATE_TABLE_SQL: dict[str, str] = {
     "app_validation_ops": "SELECT 1 FROM app_validation_ops LIMIT 1",
     "app_screen_refs": "SELECT 1 FROM app_screen_refs LIMIT 1",
     "app_method_registry": "SELECT 1 FROM app_method_registry LIMIT 1",
+    "desk_roster": "SELECT 1 FROM desk_roster LIMIT 1",
+    "desk_roster_audit": "SELECT 1 FROM desk_roster_audit LIMIT 1",
+    "app_shares": "SELECT 1 FROM app_shares LIMIT 1",
+    "app_desk_defaults": "SELECT 1 FROM app_desk_defaults LIMIT 1",
 }
 
 

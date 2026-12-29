@@ -15,7 +15,7 @@ from .fact_publisher import (
     _signal_is_current,
 )
 from .host_private import purge_iq_retention
-from .protocols import TrustZone
+from .protocols import StoreError, TrustZone
 
 _RUN_SQL = {
     "host_private": (
@@ -120,19 +120,56 @@ def _reconcile_connector_state(
 
 
 def _reconcile_app_state(db: sqlite3.Connection, auth: Authority, *, same_generation: bool) -> None:
+    """Invalidate app access within the caller's restore transaction."""
     if same_generation:
         return
     tables = {
         name
         for (name,) in db.execute(
             "SELECT name FROM sqlite_schema WHERE type = 'table'"
-            " AND name IN ('app_state', 'app_screen_refs')"
+            " AND name IN ('app_state', 'app_screen_refs', 'app_shares', 'app_desk_defaults',"
+            " 'desk_roster', 'schema_meta')"
         )
     }
+    updated_at = (auth.now.isoformat(),)
     if "app_state" in tables:
         db.execute("UPDATE app_state SET invalidation_seq = invalidation_seq + 1")
     if "app_screen_refs" in tables:
         db.execute(
             "UPDATE app_screen_refs SET projection_state = 'invalidated', updated_at = ?",
-            (auth.now.isoformat(),),
+            updated_at,
         )
+    if "app_shares" in tables:
+        db.execute(
+            "UPDATE app_shares SET status = 'revoked', revoked_reason = 'restore_generation_bump',"
+            " updated_at = ? WHERE status = 'active'",
+            updated_at,
+        )
+    if "app_desk_defaults" in tables:
+        db.execute(
+            "UPDATE app_desk_defaults SET status = 'withdrawn', updated_at = ?"
+            " WHERE status = 'active'",
+            updated_at,
+        )
+    if "desk_roster" in tables:
+        db.execute(
+            "UPDATE desk_roster SET status = 'removed', updated_at = ? WHERE status = 'active'",
+            updated_at,
+        )
+    if {"schema_meta", "desk_roster"} <= tables:
+        _bump_desk_roster_rev(db)
+
+
+def _bump_desk_roster_rev(db: sqlite3.Connection) -> None:
+    row = db.execute("SELECT value FROM schema_meta WHERE key = 'desk_roster_rev'").fetchone()
+    value = "0" if row is None else row[0]
+    if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
+        raise StoreError("Invalid desk roster revision.")
+    try:
+        revision = str(int(value) + 1)
+    except ValueError as error:
+        raise StoreError("Invalid desk roster revision.") from error
+    db.execute(
+        "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('desk_roster_rev', ?)",
+        (revision,),
+    )

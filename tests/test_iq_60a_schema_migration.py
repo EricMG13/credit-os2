@@ -113,10 +113,12 @@ def test_v5_installs_additively(tmp_path: Path, version: int) -> None:
     durable = _legacy_host(folder, version) if version else {}
     host.open_host_private(folder).close()
     with closing(host.open_host_private(folder, read_only=True)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (5,)
+        assert db.execute("PRAGMA user_version").fetchone() == (6,)
         assert db.execute(_SEQUENCE).fetchall() == [("0",)]
         tables = db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
-        assert {name for (name,) in tables if name.startswith("app_")} == _TABLES
+        assert {name for (name,) in tables if name.startswith("app_")} == (
+            _TABLES | {"app_shares", "app_desk_defaults"}
+        )
         receipts = db.execute("SELECT * FROM note_publications").fetchall()
         assert receipts == ([(41, _AT)] if version else [])
         if version == 4:

@@ -14,7 +14,7 @@ from deploy_workflow.storage_core import _check_database_paths, _checked_local_f
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
 HOST_PRIVATE_FILE: Final = "host_private.db"
-HOST_PRIVATE_SCHEMA_VERSION: Final = 5
+HOST_PRIVATE_SCHEMA_VERSION: Final = 6
 
 _TABLES = frozenset(
     {
@@ -536,13 +536,92 @@ _V5 = (
                     AND actor_id = NEW.actor_id AND operation_id = NEW.operation_id)
        BEGIN SELECT RAISE(ABORT, 'App validation operation is append-only'); END""",
 )
-_DDL = _V1 + _V3 + _V4 + _V5
+_V6 = (
+    """CREATE TABLE desk_roster (
+        desk_id TEXT NOT NULL CHECK (
+            typeof(desk_id) = 'text' AND length(trim(desk_id)) > 0 AND instr(desk_id, char(0)) = 0
+        ),
+        account_id INTEGER NOT NULL CHECK (typeof(account_id) = 'integer' AND account_id > 0),
+        status TEXT NOT NULL CHECK (status IN ('active', 'removed')),
+        roster_rev INTEGER NOT NULL CHECK (typeof(roster_rev) = 'integer' AND roster_rev >= 1),
+        updated_by INTEGER NOT NULL CHECK (typeof(updated_by) = 'integer' AND updated_by > 0),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (desk_id, account_id)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE desk_roster_audit (
+        audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        desk_id TEXT NOT NULL,
+        account_id INTEGER NOT NULL CHECK (typeof(account_id) = 'integer' AND account_id > 0),
+        action TEXT NOT NULL CHECK (action IN ('add', 'remove')),
+        roster_rev INTEGER NOT NULL CHECK (typeof(roster_rev) = 'integer' AND roster_rev >= 1),
+        reason TEXT NOT NULL CHECK (
+            typeof(reason) = 'text' AND length(trim(reason)) > 0 AND instr(reason, char(0)) = 0
+        ),
+        actor_id INTEGER NOT NULL CHECK (typeof(actor_id) = 'integer' AND actor_id > 0),
+        recorded_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE app_shares (
+        share_id TEXT PRIMARY KEY NOT NULL CHECK (
+            typeof(share_id) = 'text' AND length(trim(share_id)) > 0
+            AND instr(share_id, char(0)) = 0
+        ),
+        app_id TEXT NOT NULL,
+        owner_id INTEGER NOT NULL CHECK (typeof(owner_id) = 'integer' AND owner_id > 0),
+        recipient_id INTEGER NOT NULL CHECK (
+            typeof(recipient_id) = 'integer' AND recipient_id > 0 AND recipient_id != owner_id
+        ),
+        desk_id TEXT NOT NULL,
+        granted_roster_rev INTEGER NOT NULL CHECK (
+            typeof(granted_roster_rev) = 'integer' AND granted_roster_rev >= 1
+        ),
+        granted_version INTEGER NOT NULL CHECK (
+            typeof(granted_version) = 'integer' AND granted_version >= 1
+        ),
+        status TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+        revoked_reason TEXT CHECK (
+            (status = 'active' AND revoked_reason IS NULL)
+            OR (status = 'revoked' AND typeof(revoked_reason) = 'text'
+                AND length(trim(revoked_reason)) > 0 AND instr(revoked_reason, char(0)) = 0)
+        ),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (app_id, granted_version) REFERENCES app_definitions(app_id, version)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE app_desk_defaults (
+        desk_id TEXT NOT NULL,
+        app_id TEXT NOT NULL,
+        approved_version INTEGER NOT NULL CHECK (
+            typeof(approved_version) = 'integer' AND approved_version >= 1
+        ),
+        status TEXT NOT NULL CHECK (status IN ('active', 'withdrawn')),
+        approved_by INTEGER NOT NULL CHECK (typeof(approved_by) = 'integer' AND approved_by > 0),
+        reason TEXT NOT NULL CHECK (
+            typeof(reason) = 'text' AND length(trim(reason)) > 0 AND instr(reason, char(0)) = 0
+        ),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (desk_id, app_id),
+        FOREIGN KEY (app_id, approved_version) REFERENCES app_definitions(app_id, version)
+    ) WITHOUT ROWID""",
+    """CREATE UNIQUE INDEX app_shares_active_pair ON app_shares (app_id, recipient_id)
+       WHERE status = 'active'""",
+    """CREATE TRIGGER desk_roster_audit_no_update BEFORE UPDATE ON desk_roster_audit
+       BEGIN SELECT RAISE(ABORT, 'desk_roster_audit is append-only'); END""",
+    """CREATE TRIGGER desk_roster_audit_no_delete BEFORE DELETE ON desk_roster_audit
+       BEGIN SELECT RAISE(ABORT, 'desk_roster_audit is append-only'); END""",
+    """CREATE TRIGGER desk_roster_audit_no_replace BEFORE INSERT ON desk_roster_audit
+       WHEN EXISTS (SELECT 1 FROM desk_roster_audit WHERE audit_id = NEW.audit_id)
+       BEGIN SELECT RAISE(ABORT, 'desk_roster_audit is append-only'); END""",
+    "INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('desk_roster_rev', '0')",
+)
+_DDL = _V1 + _V3 + _V4 + _V5 + _V6
 _V3_TRIGGERS = frozenset(statement.split()[2] for statement in _V3[1:])
 _V2_TABLES = _TABLES | IQ_SELECTION_TABLES
 _V4_TABLES = frozenset(sql.split()[2] for sql in _V4 if sql.startswith("CREATE TABLE "))
 _V4_TRIGGERS = frozenset(sql.split()[2] for sql in _V4 if sql.startswith("CREATE TRIGGER "))
 _V5_TABLES = frozenset(sql.split()[2] for sql in _V5 if sql.startswith("CREATE TABLE "))
 _V5_TRIGGERS = frozenset(sql.split()[2] for sql in _V5 if sql.startswith("CREATE TRIGGER "))
+_V6_TABLES = frozenset(sql.split()[2] for sql in _V6 if sql.startswith("CREATE TABLE "))
+_V6_TRIGGERS = frozenset(sql.split()[2] for sql in _V6 if sql.startswith("CREATE TRIGGER "))
 # Only the upgrade transaction can attest which immutable receipts predate V3.
 # IQ supplies the lineage and operation IDs when a writer first visits each root.
 _MARK_V2 = """INSERT INTO schema_meta (key, value)
@@ -555,6 +634,11 @@ _MIGRATIONS = (
         _V2_TABLES | {"note_lineage_order"} | _V4_TABLES,
         _TRIGGERS | _V3_TRIGGERS | _V4_TRIGGERS,
         _V5,
+    ),
+    (
+        _V2_TABLES | {"note_lineage_order"} | _V4_TABLES | _V5_TABLES,
+        _TRIGGERS | _V3_TRIGGERS | _V4_TRIGGERS | _V5_TRIGGERS,
+        _V6,
     ),
 )
 
@@ -715,7 +799,7 @@ def open_host_private(
     return _open_sqlite(
         path,
         (HOST_PRIVATE_SCHEMA_VERSION, _DDL + _V2, _MIGRATIONS),
-        tables=_V2_TABLES | {"note_lineage_order"} | _V4_TABLES | _V5_TABLES,
-        triggers=_TRIGGERS | _V3_TRIGGERS | _V4_TRIGGERS | _V5_TRIGGERS,
+        tables=_V2_TABLES | {"note_lineage_order"} | _V4_TABLES | _V5_TABLES | _V6_TABLES,
+        triggers=_TRIGGERS | _V3_TRIGGERS | _V4_TRIGGERS | _V5_TRIGGERS | _V6_TRIGGERS,
         read_only=read_only,
     )
