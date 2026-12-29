@@ -5,7 +5,7 @@ import re
 import pytest
 
 from deploy_workflow import handoff_delivery as hd
-from deploy_workflow.model.handoff import ModuleTools
+from deploy_workflow.model.handoff import ModuleTools, _where
 from deploy_workflow.model.redact import REPLACEMENT, Redactor
 from deploy_workflow.prose_checks import lost_values
 
@@ -298,6 +298,8 @@ def test_separator_and_header_boundary_redaction() -> None:
     "row",
     [
         "| EBITDA | 120 | 98765 |",
+        "| $1,250.5m | 5.2x | 123456789012 |",
+        "| FY2024 | 2024-09-30 | 3.1% |",
         r"| IFRS \| Adj | 120 | 98765 |",
         "| AR24 p.12 | 120 | 98765 |",
         "| Note A | Note B | 120 |",
@@ -322,3 +324,86 @@ def test_spaced_credential_neighbor(neighbor: str) -> None:
     message = _diagnostic(2, row, row.rindex("|", 0, -1) + 1)
     _assert_redacted(message, "ghp_")
     assert neighbor in message
+
+
+@pytest.mark.parametrize(
+    "credential",
+    [
+        "Bearer demoToken12345",
+        "https://user:secretpass@example.com/path",
+        "API_KEY=secretvalue123",
+        "TOKEN: mysecret123",
+        'PASSWORD="supersecret"',
+        "SECRET=abc12345",
+        "AKIAABCDEFGHIJKLMNOP",
+        "ASIAABCDEFGHIJKLMNOP",
+        "eyJabcdefgh.eyJabcdef",
+        "eyJabcdefgh.eyJabcdef.signature",
+        "-----BEGIN PRIVATE KEY-----",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "-----BEGIN OPENSSH KEY-----",
+    ],
+)
+def test_diagnostic_families(credential: str) -> None:
+    (message,) = hd.table_faults(f"|a|b|\n|---|---|\n|x|{credential}|z|")
+    assert REPLACEMENT in message
+    assert credential not in message
+    sensitive = "secretpass" if credential.startswith("https://") else credential
+    assert all(sensitive[i : i + 6] not in message for i in range(len(sensitive) - 5))
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "ghp_" + "A" * 36,
+        "sk-" + "B" * 20,
+        "AKIAABCDEFGHIJKLMNOP",
+        "Bearer demoToken12345",
+    ],
+)
+def test_padded_splits(token: str) -> None:
+    for cut in range(1, len(token)):
+        row = f"| x | {token[:cut]} | {token[cut:]} |"
+        (message,) = hd.table_faults(f"|a|b|\n|---|---|\n{row}")
+        assert message.count(REPLACEMENT) == 2, cut
+        assert all(token[i : i + 6] not in message for i in range(len(token) - 5)), cut
+
+
+def test_overlapping_access_keys() -> None:
+    (message,) = hd.table_faults("|a|b|\n|---|---|\n|AKIAABCDEFGH|AKIAQRSTUVWXYZ234567|x|")
+    assert "[redacted]|[redacted]|x|" in message
+
+
+def test_loss_feedback_redacts_context() -> None:
+    key = "ghp_" + "A" * 36
+    before = f"|{key}|98765|x|\n|---|---|"
+    (dropped,) = lost_values(before, "")
+    assert dropped["value"] == "98765"
+    assert dropped["context"] == "|[redacted]|98765|x|"
+
+
+def test_rejection_redacts_legacy_context() -> None:
+    key = "ghp_" + "A" * 36
+    before = f"|{key}|98765|x|\n|---|---|"
+    tools = Draft(before)
+    tools.rejected = [(before, [])]
+    tools.events = None
+    tools.accepted = False
+    dropped = tools._record_dropped_values("", {})
+    assert dropped
+    assert dropped[0]["context"] == "|[redacted]|98765|x|"
+    dropped[0]["context"] = before.splitlines()[0]
+    assert key not in _where(dropped[0])
+    feedback = tools._finalize_write("", ["repair"], dropped, "")
+    assert "98765" in feedback and key not in feedback
+
+
+@pytest.mark.parametrize("comment,column", [("<!--t-->", 13), ("<!--|t|-->", 15)])
+def test_inline_comment_column(comment: str, column: int) -> None:
+    (message,) = hd.table_faults(f"|a|b|\n|---|---|\n|x{comment}|y|z|")
+    assert f"col {column} " in message
+
+
+def test_separator_location() -> None:
+    (message,) = hd.table_faults("|a|b|\n|---|---|---|")
+    assert "in the separator row at col" in message
