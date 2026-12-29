@@ -8,21 +8,20 @@ import os
 import signal
 import sqlite3
 import sys
-from collections.abc import Callable
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from runpy import run_path
 from types import FrameType
-from typing import cast
 
-from deploy_workflow.accounts import invites, sessions, store
+from deploy_workflow.accounts import entitlements, invites, sessions, store
 from deploy_workflow.iq import connectors, install
 from deploy_workflow.iq.connector_observations import ConnectorObservation, record_observation
 from deploy_workflow.iq.store import FILE as IQ_FILE
+from deploy_workflow.storage_core import identity
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
-from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE
+from deploy_workflow.storage_core.publications import UserFeatureGrantDto
+from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
 from react_frontend import make_server
 
 CONNECTOR = "internal_library"
@@ -59,7 +58,7 @@ def _interrupt(_signum: int, _frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
-def _accounts(folder: Path, now: datetime) -> tuple[store.Account, dict[str, str]]:
+def _accounts(folder: Path, now: datetime) -> tuple[store.Account, store.Account, dict[str, str]]:
     tokens = {}
     with closing(store.open_db(folder)) as db:
         admin, _ = invites.create_account(
@@ -73,7 +72,7 @@ def _accounts(folder: Path, now: datetime) -> tuple[store.Account, dict[str, str
         )
         for role, account in (("admin_a", admin), ("admin_b", other), ("analyst", analyst)):
             tokens[role] = sessions.mint_session(db, account.id, now=now)
-    return admin, tokens
+    return admin, analyst, tokens
 
 
 def _connector(db: sqlite3.Connection, admin: store.Account, key: str, now: datetime) -> None:
@@ -174,24 +173,35 @@ def _serve(workspace: Path, token_file: Path) -> None:
     )
     root.mkdir()
     now = datetime.now(UTC)
+    stamp = now.isoformat()
     authority = workspace / "authority.json"
     authority.write_text(
         json.dumps(
             {
                 "authority_revision": "proof",
                 "restore_generation": 0,
-                "dated_at": now.isoformat(),
+                "dated_at": stamp,
                 "revoked_grants": [],
             }
         ),
         encoding="utf-8",
     )
     os.environ[AUTHORITY_ENV] = str(authority)
-    admin, tokens = _accounts(accounts, now)
-    fixture = run_path(str(Path(__file__).with_name("iq-proof-p4-admin-seed.py")))
-    seed_catalog = cast(Callable[[Path, str], None], fixture["_catalog"])
-    seed_catalog(catalog, now.isoformat())
+    admin, analyst, tokens = _accounts(accounts, now)
+    with closing(open_shared_catalog(catalog)) as db, db:
+        identity.record_identity_candidate(
+            db,
+            raw_name="Example P verified bond",
+            match_kind="exact_figi",
+            now_iso=stamp,
+            figi="BBG000TEST01",
+            candidate_issuer_id="xp",
+            canonical_name="Example P",
+        )
     with closing(open_host_private(host, shared_root=root)) as db:
+        with db:
+            grant = UserFeatureGrantDto(analyst.id, "iq_research_notes", True, admin.id, stamp)
+            entitlements.grant_feature(db, grant)
         for key in (CONNECTOR, RESTRICTED):
             _connector(db, admin, key, now)
 

@@ -165,6 +165,7 @@ async function expectAccount(page, profile, name) {
   });
   assert.equal(account?.profile_type, profile);
   assert.equal(account?.display_name, name);
+  return account;
 }
 
 function responseFor(page, url, method) {
@@ -321,7 +322,8 @@ async function observation(page, seed, connector, id) {
 
 async function analystFlow({ page, expectHttpError }, seed, capture) {
   await goto(page, seed, "/iq");
-  await expectAccount(page, "analyst", "Proof Analyst");
+  const account = await expectAccount(page, "analyst", "Proof Analyst");
+  assert.equal(account.capabilities?.iq_access, true, "The Analyst has an IQ access grant");
   const [reply] = await Promise.all([
     responseFor(page, new URL(pickerApi, seed.endpoint).href, "GET"),
     button(page, "Data sources").click(),
