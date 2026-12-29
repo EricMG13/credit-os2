@@ -350,17 +350,26 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _error(code: str) -> http_base.Reply:
+class _ConnectorRefusal(http_base.Reply):
+    """A live rights denial whose response must not become a queue receipt."""
+
+
+def _error(code: str, reply_type: type[http_base.Reply] = http_base.Reply) -> http_base.Reply:
     entry = CODES.get(code) or _EXTRA_CODES[code]
-    return http_base.Reply(entry[0], {"error": code, "message": entry[1]})
+    return reply_type(entry[0], {"error": code, "message": entry[1]})
 
 
 def _connector_rights(
     db: sqlite3.Connection, deps: Deps, target: str | int, actor: int
 ) -> ConnectorRights:
-    if deps.host_private_dir is None:
-        return ConnectorRights(display=True, retention=True, model_processing=True, export=True)
     try:
+        if deps.host_private_dir is None:
+            linked = isinstance(target, int) or bool(
+                connector_observations.resolve_session_pinned_note_ids(db, target)
+            )
+            if linked:
+                return ConnectorRights()
+            return ConnectorRights(display=True, retention=True, model_processing=True, export=True)
         with closing(
             open_host_private(
                 deps.host_private_dir, shared_root=deps.tools.layout.root, read_only=True
@@ -391,11 +400,11 @@ def _require_connector_access(
 ) -> None:
     rights = _connector_rights(db, deps, target, actor)
     if not rights.display or (use in ("read", "export") and not rights.retention):
-        raise _error("not_found")
+        raise _error("not_found", _ConnectorRefusal)
     if not rights.retention:
-        raise _error("retention_not_permitted")
+        raise _error("retention_not_permitted", _ConnectorRefusal)
     if use in ("model_processing", "export") and not getattr(rights, use):
-        raise _error(f"{use}_not_permitted")
+        raise _error(f"{use}_not_permitted", _ConnectorRefusal)
 
 
 def _connector_visible(db: sqlite3.Connection, deps: Deps, sid: str, actor: int) -> bool:

@@ -740,7 +740,7 @@ class Runner:
         return valid
 
     def _basis_failure(self, live: _Live) -> _End | None:
-        if not live.protected:
+        if not live.protected and self.valid_binding is None:
             return None
         with self.store.read() as db:
             return _invalid_basis(self._live_basis(db, live))

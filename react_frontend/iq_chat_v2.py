@@ -1806,7 +1806,7 @@ def _auto_owns_step(ch: cp.Chain, sid: str, idx: int, mid: int) -> bool:
     )
 
 
-def _auto_target(d: Deps, sid: str, mid: int) -> tuple[cp.Chain, int, str] | None:
+def _auto_target(d: Deps, sid: str, mid: int) -> tuple[cp.Chain, int, str | None] | None:
     with d.store.read() as db:
         if not has_table(db, "iq_chain_steps"):
             return None
@@ -1816,8 +1816,9 @@ def _auto_target(d: Deps, sid: str, mid: int) -> tuple[cp.Chain, int, str] | Non
         if row is not None:
             cid, idx = row
             ch = chains._load_chain(db, cid)
-            if _auto_owns_step(ch, sid, idx, mid) and _auto_connector_permits(db, d, ch):
-                return ch, idx, chat.session(db, sid).model
+            if _auto_owns_step(ch, sid, idx, mid):
+                model = chat.session(db, sid).model if _auto_connector_permits(db, d, ch) else None
+                return ch, idx, model
     return None
 
 
@@ -1868,17 +1869,14 @@ def _auto_write(
     sid = expected.session_id
     with d.runner.locks.hold(sid), d.store.write() as db, _iq_errors():
         cur = chains._load_chain(db, expected.id)
-        if (
-            cur.rev != expected.rev
-            or not _auto_owns_step(cur, sid, idx, mid)
-            or not _auto_connector_permits(db, d, cur)
-        ):
+        if cur.rev != expected.rev or not _auto_owns_step(cur, sid, idx, mid):
             return None
         claimed = db.execute(
             "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
             (f"{chains.AUTO_CONSUMED}{cur.id}:{mid}", utc_text(d.clock())),
         )
-        return _auto_in_tx(db, d, cur, seat) if claimed.rowcount == 1 else None
+        permitted = claimed.rowcount == 1 and _auto_connector_permits(db, d, cur)
+        return _auto_in_tx(db, d, cur, seat) if permitted else None
 
 
 def _check_auto_seat(d: Deps, owner_id: int, model: str) -> int | None:
@@ -1934,9 +1932,10 @@ async def auto_advance_after_step(d: Deps, sid: str, completed_message_id: int) 
     if target is None:
         return None
     ch, idx, model = target
-    seat: int | None | http_base.Reply
+    seat: int | None | http_base.Reply = _e("not_found")
     try:
-        seat = await asyncio.to_thread(_check_auto_seat, d, ch.owner_id, model)
+        if model is not None:
+            seat = await asyncio.to_thread(_check_auto_seat, d, ch.owner_id, model)
     except http_base.Reply as reply:
         seat = reply
     outcome = await _auto_write_safe(d, ch, (idx, completed_message_id), seat)

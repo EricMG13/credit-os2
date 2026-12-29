@@ -894,24 +894,18 @@ def _starter_pins(p: Projection, handle: object) -> tuple[chat.Pin, ...]:
         raise _error("invalid_request", LOST_STARTER) from None
 
 
-def _discard(deps: iq_chat.Deps, account: Account, body: Payload) -> Payload:
-    if body.keys() != {"sessionId"}:
+def _activate(deps: iq_chat.Deps, account: Account, action: str, body: Payload) -> Payload:
+    fields = {"sessionId", "starterHandle"} if action == "activate" else {"sessionId"}
+    if body.keys() - fields:
         raise SelectionError("invalid_request")
     sid = _string(body, "sessionId")
     with deps.store.write() as db:
         iq_chat._access(db, account, sid, "write")
-        db.execute("DELETE FROM meta WHERE key = ?", (f"chat_pending_starter:{sid}",))
-    return {"discarded": True}
-
-
-def _activate(deps: iq_chat.Deps, account: Account, body: Payload) -> Payload:
-    if body.keys() - {"sessionId", "starterHandle"}:
-        raise SelectionError("invalid_request")
-    sid = _string(body, "sessionId")
-    with deps.store.write() as db:
-        iq_chat._access(db, account, sid, "write")
-        iq_chat._require_connector_access(db, deps, sid, account.id, "write")
         key = f"chat_pending_starter:{sid}"
+        if action == "discard":
+            db.execute("DELETE FROM meta WHERE key = ?", (key,))
+            return {"discarded": True}
+        iq_chat._require_connector_access(db, deps, sid, account.id, "write")
         handle = body.get("starterHandle")
         with _host(deps) as host:
             _starter_pins(Projection(host, deps, account), handle)
@@ -929,15 +923,13 @@ def reply(
     if path == "/starters" and deps.host_private_dir is None and AUTHORITY_ENV not in os.environ:
         return http_base.Reply(200, {"starters": []})
     try:
-        if path == "/starters/discard":
-            return http_base.Reply(200, _discard(deps, account, body))
-        if path == "/starters/activate":
-            return http_base.Reply(200, _activate(deps, account, body))
+        action = path.rsplit("/", 1)[1]
+        if path in ("/starters/activate", "/starters/discard"):
+            return http_base.Reply(200, _activate(deps, account, action, body))
         with _host(deps) as db:
             if path == "/workspace-flags":
                 return http_base.Reply(200, _flags(db, account.id))
             p = Projection(db, deps, account)
-            action = path.rsplit("/", 1)[1]
             if path.startswith("/selections/"):
                 routes = getattr(handler, "_routes", None)
                 local = getattr(handler, "local_user_id", None) is not None
