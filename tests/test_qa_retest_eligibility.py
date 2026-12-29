@@ -379,6 +379,7 @@ def legacy_record(count: object) -> dict[str, Any]:
         record(truncated_unresolved=None),
         record(retry="true"),
         record(retry=1),
+        record(retry=None),
         legacy_record(True),
         legacy_record(-1),
         legacy_record("1"),

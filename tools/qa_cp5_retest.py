@@ -245,12 +245,12 @@ Record = Mapping[str, Any]
 
 
 def _resolve_record_source(source: Path | str) -> tuple[Path, Path | None]:
+    output_dir: Path | None
     if isinstance(source, str) and not source.strip():
         raise Refused("empty record path")
     path = Path(source)
     if path.is_symlink():
         raise Refused(f"symlink in record path: {path}")
-    output_dir: Path | None
     if path.is_dir():
         record_path, output_dir = path / RECORD, path
     else:
@@ -261,8 +261,8 @@ def _resolve_record_source(source: Path | str) -> tuple[Path, Path | None]:
     return record_path, output_dir
 
 
-def _read_records(record_path: Path) -> Iterator[Record]:
-    with record_path.open(encoding="utf-8") as stream:
+def _read_records(path: Path) -> Iterator[Record]:
+    with path.open(encoding="utf-8") as stream:
         for line in stream:
             yield json.loads(line)
 
@@ -271,12 +271,10 @@ def _discover_stage1_modules(output_dir: Path | None) -> tuple[str, ...]:
     if output_dir is None:
         return ()
     stage1 = output_dir / "stage1"
-    if stage1.is_symlink():
-        raise Refused(f"symlink in stage1 path: {stage1}")
+    if stage1.is_symlink() or (stage1.exists() and not stage1.is_dir()):
+        raise Refused(f"expected a plain stage1 directory: {stage1}")
     if not stage1.exists():
         return ()
-    if not stage1.is_dir():
-        raise Refused(f"expected a stage1 directory: {stage1}")
     modules = []
     for entry in stage1.iterdir():
         match = HANDOFF.fullmatch(entry.name)
@@ -397,11 +395,7 @@ def _stage1_summary(modules: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 def _stage2_result(
-    attempts: list[Record],
-    upstream: list[str],
-    independent_attribution: bool,
-    *,
-    stage1_total: int,
+    attempts: list[Record], upstream: list[str], independent_attribution: bool, *, stage1_total: int
 ) -> dict[str, Any]:
     result = _module_result(attempts)
     status = "eligible"
@@ -552,12 +546,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = _RetestParser(description=__doc__)
     parser.add_argument("--score-eligibility", type=str, metavar="PATH")
     parser.add_argument("--independent-attribution", action="store_true")
-    parser.add_argument(
-        "--expected-stage1-modules",
-        action="extend",
-        nargs="+",
-        metavar="MODULE",
-    )
+    parser.add_argument("--expected-stage1-modules", action="extend", nargs="+", metavar="MODULE")
     parser.add_argument("--frozen", type=Path)
     parser.add_argument("--out", type=Path)
     for stage in ("stage1", "stage2"):
