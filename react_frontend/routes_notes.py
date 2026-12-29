@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, closing
 from dataclasses import asdict, replace
+from datetime import datetime
 from functools import cache, partial
 from pathlib import Path
 from types import MappingProxyType
@@ -44,6 +45,7 @@ from deploy_workflow.iq import (
     workbench_schema,
 )
 from deploy_workflow.iq import store as iq_store
+from deploy_workflow.iq.connectors import ConnectorRights
 from deploy_workflow.iq.inputs import RunRef, issuers
 from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.storage_core.external_authority import (
@@ -55,7 +57,7 @@ from deploy_workflow.storage_core.external_authority import (
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.publications import DelivRevisionDto, MnpiLabel, ResearchNoteDto
 
-from . import admission, iq_1b, iq_chat, iq_chat_v2, iq_selections, iq_tools_s2
+from . import admission, iq_1b, iq_chat, iq_chat_v2, iq_selections, iq_tools_s2, routes_data_sources
 from . import iq as iq_routes
 
 if TYPE_CHECKING:
@@ -79,6 +81,7 @@ _REVOKE = _ACTIVATION + "/revoke"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _LOG = logging.getLogger(__name__)
 _RECOVERY_READ_ERRORS = (StoreError, OSError, library_store.LibraryStoreError, sqlite3.Error)
+_PUBLISH_USES = ("retention", "display", "onward_distribution")
 _ASSEMBLY_ERRORS = {
     note_assembly.OperationConflict: (409, "operation_conflict"),
     note_assembly.AudienceRestriction: (422, "audience_restriction"),
@@ -121,6 +124,8 @@ def _iq_request(
     url: SplitResult,
     routes: _AppRoutes,
 ) -> None:
+    if routes_data_sources.is_analyst_path(url.path):
+        routes_data_sources.analyst_request(handler, url, routes)
     if url.path in (_ACTIVATION, _REVOKE):
         _publication_admin(handler, url.path, routes)
     if monitor := _MONITOR_PATH.fullmatch(url.path):
@@ -153,6 +158,14 @@ class NoteStores(NamedTuple):
     backfill_author: edition_distribution.AuthorBackfill | None = None
 
 
+def _connector_rights(
+    stores: NoteStores, note: int, actor: int, *uses: str, now: datetime | None = None
+) -> ConnectorRights:
+    return doc_versions.connector_rights(
+        (stores.iq, stores.host), note, actor, stores.outside, now or iq_routes._now(), *uses
+    )
+
+
 def _note_attachments_authorized(stores: NoteStores, note_id: int, actor_id: int) -> bool:
     policy = stores.attachments
     if stores.recipient_policy is not None:
@@ -163,6 +176,7 @@ def _note_attachments_authorized(stores: NoteStores, note_id: int, actor_id: int
 
 
 def _require_attachment_access(stores: NoteStores, note_id: int, actor_id: int) -> None:
+    _connector_rights(stores, note_id, actor_id, *_PUBLISH_USES)
     if not _note_attachments_authorized(stores, note_id, actor_id):
         raise refuse(404, "not_found")
 
@@ -433,13 +447,17 @@ def _viewer_access(
     reader: notes.PublicationReader,
     *,
     governance: bool = False,
+    withdrawal: bool = False,
 ) -> tuple[bool, edition_rights.ComponentRights | None]:
     note = edition.note
     actor_id = reader.actor_id
     if actor_id is None or not _can_read(edition, stores.host, actor_id, admin=reader.admin):
         return False, None
     operation = notes.publication_operation(stores.iq, note.idea_id)
-    if not notes.publication_visible(stores.host, note, edition.version.issuers, reader, operation):
+    connector = None if withdrawal else _connector_rights(stores, note.idea_id, actor_id)
+    if (connector is not None and not (connector.display and connector.retention)) or (
+        not notes.publication_visible(stores.host, note, edition.version.issuers, reader, operation)
+    ):
         return False, None
     if governance or operation is None:
         venue = stores.publication
@@ -467,6 +485,8 @@ def _viewer_access(
         notes.publication_delivery(stores.host, note.idea_id, operation) == "published"
     ):
         rights = edition_rights.evaluate_rights(ctx, published, operation, recipient_id=actor_id)
+        if connector is not None:
+            edition_distribution.narrow_connector_rights(rights, connector)
         return rights["display"], rights
     rights = edition_rights.source_rights(ctx, published, operation, recipient_id=actor_id)
     return rights["display"], None
@@ -610,6 +630,8 @@ def _revision_predecessor(
     )
     if not allowed:
         raise refuse(404, "not_found")
+    if not clean:
+        _connector_rights(stores, prior.note.idea_id, actor.id, "retention", "display", "quote")
     return prior, bool(clean)
 
 
@@ -620,6 +642,11 @@ def _replacement_allowed(stores: NoteStores, prior: _Edition, actor: int) -> boo
         return None
     sql = "SELECT 1 FROM research_notes WHERE supersedes_id = ? AND status != 'draft'"
     if prior.note.owner_id != actor or stores.iq.execute(sql, (prior.note.idea_id,)).fetchone():
+        return False
+    reader = notes.PublicationReader(actor, stores.outside)
+    if not notes.publication_visible(
+        stores.host, prior.note, prior.version.issuers, reader, operation
+    ):
         return False
     dbs = (stores.iq, stores.host)
     edition = publication_service.Edition(*prior)
@@ -663,6 +690,8 @@ def handle_notes_create_post(
     stamp = utc_text(iq_routes._now())
     with ExitStack() as host_lock, write_transaction(stores.iq):
         predecessor = payload.get("supersedes_id")
+        if predecessor is not None:
+            host_lock.enter_context(write_transaction(stores.host))
         prior, clean = _revision_predecessor(stores, predecessor, actor)
         link = _snapshot_link(
             stores.host,
@@ -692,9 +721,8 @@ def handle_notes_create_post(
         version_id = _append_version(stores.iq, thesis.idea(stores.iq, note_id), text, issuers)
         if prior is not None and not clean:
             _copy_edition_entries(stores.iq, prior, note_id, version_id)
-            # Keep the host's monitoring setting stable through the IQ commit.
-            host_lock.enter_context(write_transaction(stores.host))
             _copy_basis(stores, prior, note_id, version_id, stamp)
+            doc_versions.copy_connector_pins((stores.iq, stores.host), note_id, prior.note.idea_id)
         return 201, _read_edition(stores.iq, note_id).dto(stores, actor_id=actor.id)
 
 
@@ -756,8 +784,9 @@ def handle_note_patch(
     actor = _actor(principal)
     _require_grant(actor, stores.host)
     now = iq_routes._now()
-    with write_transaction(stores.iq):
+    with ExitStack() as host_lock, write_transaction(stores.iq):
         edition = _read_edition(stores.iq, _id(note_id))
+        host_lock.enter_context(write_transaction(stores.host))
         _authorize_patch(stores, edition, actor)
         if edition.note.status != "draft" or edition.idea.state != "draft":
             raise refuse(409, "revision_conflict")
@@ -797,6 +826,7 @@ def handle_note_patch(
 def _authorize_patch(stores: NoteStores, edition: _Edition, actor: Account) -> None:
     if edition.note.owner_id != actor.id:
         raise refuse(404, "not_found")
+    _connector_rights(stores, edition.note.idea_id, actor.id, "retention", "display")
     if not _viewer_access(stores, edition, _reader(stores, actor))[0]:
         raise refuse(404, "not_found")
 
@@ -929,7 +959,11 @@ def handle_note_publish_preview(
     payload: Mapping[str, object] | str,
 ) -> Result:
     with notes._read_snapshot(stores.iq), notes._read_snapshot(stores.host):
-        return _publication_action(principal, note_id, stores, payload, preview_only=True)
+        status, body = _publication_action(principal, note_id, stores, payload, preview_only=True)
+        denied = ("retention_not_permitted", "distribution_not_permitted")
+        if isinstance(payload, str) and body.get("error") in denied:
+            return 404, {"error": "not_found"}
+        return status, body
 
 
 def _preview_query_payload(query: str) -> dict[str, object]:
@@ -985,6 +1019,7 @@ def _redacted_publication_status(stores: NoteStores, note_id: int, replayed: boo
 def _publication_response(
     stores: NoteStores, note_id: int, actor: Account, replayed: bool
 ) -> Result:
+    _connector_rights(stores, note_id, actor.id, *_PUBLISH_USES)
     redacted = _redacted_publication_status(stores, note_id, replayed)
     if redacted is None:
         current = _read_edition(stores.iq, note_id)
@@ -1026,12 +1061,14 @@ def _publication_action(
     load = partial(_publication_load, stores, note_id, actor)
     edition = load()
     try:
+        _connector_rights(stores, note_id, actor.id, *_PUBLISH_USES)
         evidence_unavailable = False
         if preview_only:
             evidence_unavailable = _preview_evidence_unavailable(stores.iq, note_id, venue)
         if isinstance(payload, str):
             payload = _preview_query_payload(payload)
         request = publication_service.Request.parse(payload, _id(payload.get("rev")))
+        venue = _connector_publication_venue(stores, edition, request, venue)
         ids = request.addressed_event_ids
         if "addressed_event_ids" in payload and (ids is None or len(set(ids)) != len(ids)):
             raise refuse(400, "invalid_request")
@@ -1050,6 +1087,30 @@ def _publication_action(
         return error.status, error.body
     except notes.PublishRefused as error:
         return 422, {"error": error.reasons[0][0]}
+
+
+def _connector_publication_venue(
+    stores: NoteStores,
+    edition: publication_service.Edition,
+    request: publication_service.Request,
+    venue: publication_service.Venue,
+) -> publication_service.Venue:
+    def clock() -> datetime:
+        now = venue.clock()
+        if not stores.host.in_transaction:
+            return now
+        existing = publication_service._existing_operation(stores.iq, edition, request)
+        identity = edition.note.idea_id, request.payload_digest()
+        if existing is not None and (existing["note_id"], existing["payload_digest"]) == identity:
+            audience = tuple(json.loads(existing["audience_json"]))
+        else:
+            grant = publication_authority.active_grant(stores.host, config=venue.config, now=now)
+            audience, _ = publication_service._audience(grant, edition, request)
+        for recipient in dict.fromkeys((edition.note.owner_id, *audience)):
+            _connector_rights(stores, edition.note.idea_id, recipient, *_PUBLISH_USES, now=now)
+        return now
+
+    return replace(venue, clock=clock)
 
 
 def _publication_admin(handler: _SignalReplies, path: str, routes: _AppRoutes) -> None:
@@ -1090,7 +1151,7 @@ def handle_note_withdraw_post(
     def load() -> publication_service.Edition:
         edition = _read_edition(stores.iq, _id(note_id))
         if (edition.note.owner_id != actor.id and not reader.admin) or not _viewer_access(
-            stores, edition, reader, governance=True
+            stores, edition, reader, governance=True, withdrawal=True
         )[0]:
             raise refuse(404, "not_found")
         if edition.note.status not in ("published", "superseded", "withdrawn") or (
@@ -1100,7 +1161,10 @@ def handle_note_withdraw_post(
         return publication_service.Edition(*edition)
 
     _record_withdrawal(stores, load, payload, actor, reader)
-    return 200, _read_edition(stores.iq, note_id).dto(stores, actor_id=actor.id, admin=reader.admin)
+    edition = _read_edition(stores.iq, note_id)
+    if not _viewer_access(stores, edition, reader, governance=True)[0]:
+        return 200, {"status": edition.note.status}
+    return 200, edition.dto(stores, actor_id=actor.id, admin=reader.admin)
 
 
 def _record_withdrawal(
@@ -1255,8 +1319,10 @@ def handle_notes_bound_post(
         text=_assembly_text(payload.get("text", "")),
         mnpi_label=_assembly_label(payload),
     )
+    op = _assembly_operation(actor, payload)
+    policy = replace(stores.attachments, authority_outside=stores.outside)
     replayed, receipt = note_assembly.start_bound_note(
-        stores.iq, _assembly_operation(actor, payload), request
+        stores.iq, op, request, host_db=stores.host, policy=policy, clock=iq_routes._now
     )
     return (200 if replayed else 201), dict(receipt)
 
@@ -1347,8 +1413,9 @@ def handle_notes_keep_post(
         target_readers_can_read=partial(_keep_readers, stores),
         require_authority=True,
     )
+    op = _assembly_operation(actor, payload)
     replayed, receipt = note_assembly.keep_answer(
-        stores.iq, stores.host, _assembly_operation(actor, payload), request, policy=policy
+        stores.iq, stores.host, op, request, policy=policy, clock=iq_routes._now
     )
     return (200 if replayed or target_note_id is not None else 201), dict(receipt)
 
@@ -1686,12 +1753,35 @@ def _with_publication(
     )
 
 
+def _queue_access(stores: NoteStores, note: int, actor: int) -> bool:
+    rights = _connector_rights(stores, note, actor)
+    return rights.display and rights.retention and _note_attachments_authorized(stores, note, actor)
+
+
 def _queue_context(stores: NoteStores) -> review_queue.QueueContext:
     evidence = _rights_context(stores).evidence
     dbs = (stores.iq, stores.host)
-    access = partial(_note_attachments_authorized, stores)
+    access = partial(_queue_access, stores)
     clock = (iq_routes._now, publication_service.reconcile_lineage_chronology)
     return review_queue.QueueContext(*dbs, evidence, evidence.layout.root, access, *clock)
+
+
+def _record_disposition(
+    stores: NoteStores, viewer: review_queue.Viewer, data: review_queue.DispositionInput
+) -> dict[str, Any]:
+    def reconcile(iq: sqlite3.Connection, db: sqlite3.Connection, root: int, now: datetime) -> bool:
+        # This callback runs under the review service's IQ write lock.
+        locks.enter_context(write_transaction(db))
+        _connector_rights(stores, data.note_id, viewer.actor_id, "retention", "display", now=now)
+        if (target := data.successor_note_id) is not None and data.disposition == "revised":
+            reader = notes.PublicationReader(viewer.actor_id, stores.outside, viewer.is_admin)
+            if viewer_can_read_edition(stores, target, reader=reader) is None:
+                raise refuse(404, "not_found")
+        return publication_service.reconcile_lineage_chronology(iq, db, root, now)
+
+    with ExitStack() as locks:
+        ctx = replace(_queue_context(stores), chronology_sync=reconcile)
+        return review_queue.record_disposition(ctx, viewer, data)
 
 
 def _review_result(
@@ -1845,7 +1935,9 @@ def _monitor_route(
         claim = _optional_text(body.get("claim_id"))
         data = doc_versions.PinInput(note, *basis, *operation, actor.id, iq_routes._now(), claim)
         evidence = _rights_context(stores).evidence
-        return 200, doc_versions.pin_note_document((stores.iq, stores.host), evidence, data)
+        return 200, doc_versions.pin_note_document(
+            (stores.iq, stores.host), evidence, data, clock=iq_routes._now
+        )
     target = body.get("successor_note_id")
     outcome = (_optional_text(body.get("reason")), _id(target) if target is not None else None)
     operation = (_id(body.get("expected_event_rev")), field("operation_id"))
@@ -1854,7 +1946,7 @@ def _monitor_route(
         raise refuse(404, "not_found")
     selection = (note, event, field("disposition"))
     disposition = review_queue.DispositionInput(*selection, *operation, *outcome)
-    return 200, review_queue.record_disposition(_queue_context(stores), viewer, disposition)
+    return 200, _record_disposition(stores, viewer, disposition)
 
 
 def _note_request(

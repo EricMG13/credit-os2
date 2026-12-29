@@ -14,7 +14,7 @@ from deploy_workflow.storage_core import _check_database_paths, _checked_local_f
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
 HOST_PRIVATE_FILE: Final = "host_private.db"
-HOST_PRIVATE_SCHEMA_VERSION: Final = 3
+HOST_PRIVATE_SCHEMA_VERSION: Final = 4
 
 _TABLES = frozenset(
     {
@@ -45,7 +45,7 @@ _TRIGGERS = frozenset(
 )
 _ACL_ATTRIBUTES = {"system.posix_acl_access", "system.posix_acl_default"}
 
-_DDL: tuple[str, ...] = (
+_V1: tuple[str, ...] = (
     """CREATE TABLE IF NOT EXISTS adm_settings (
         key TEXT PRIMARY KEY,
         value_json TEXT NOT NULL CHECK (json_valid(value_json)),
@@ -231,14 +231,195 @@ _V3 = (
        WHEN OLD.key GLOB 'v2_receipt:*' OR NEW.key GLOB 'v2_receipt:*'
        BEGIN SELECT RAISE(ABORT, 'v2 receipt marker is migration-only'); END""",
 )
-_DDL += _V3
+_V4 = (
+    """CREATE TABLE connector_versions (
+        connector_id TEXT NOT NULL,
+        version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+        display_name TEXT NOT NULL,
+        operator_name TEXT NOT NULL,
+        operator_contact TEXT NOT NULL,
+        source_class TEXT NOT NULL CHECK (source_class IN (
+            'internal_documents', 'coverage_rv', 'portfolios', 'sec_filings',
+            'macro', 'signal_vendor', 'external_mcp'
+        )),
+        approved_endpoints_json TEXT NOT NULL CHECK (json_valid(approved_endpoints_json)),
+        credential_binding_name TEXT,
+        schema_sha256 TEXT NOT NULL CHECK (
+            typeof(schema_sha256) = 'text' AND length(schema_sha256) = 64
+            AND schema_sha256 NOT GLOB '*[^0-9a-f]*' AND instr(schema_sha256, char(0)) = 0
+        ),
+        audience_json TEXT NOT NULL CHECK (json_valid(audience_json)),
+        supported_dimensions_json TEXT NOT NULL CHECK (json_valid(supported_dimensions_json)),
+        max_age_seconds INTEGER NOT NULL CHECK (
+            typeof(max_age_seconds) = 'integer' AND max_age_seconds >= 0
+        ),
+        cutoff_policy TEXT NOT NULL CHECK (cutoff_policy IN (
+            'as_of_date', 'accepted_utc_inclusive', 'release_vintage_inclusive'
+        )),
+        rights_json TEXT NOT NULL CHECK (json_valid(rights_json)),
+        created_by INTEGER NOT NULL CHECK (typeof(created_by) = 'integer'),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (connector_id, version)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE connector_state (
+        connector_id TEXT PRIMARY KEY NOT NULL,
+        active_version INTEGER NOT NULL CHECK (
+            typeof(active_version) = 'integer' AND active_version >= 1
+        ),
+        status TEXT NOT NULL
+            CHECK (status IN ('registered', 'validated', 'approved', 'suspended', 'retired')),
+        rev INTEGER NOT NULL DEFAULT 1 CHECK (typeof(rev) = 'integer' AND rev >= 1),
+        policy_epoch INTEGER NOT NULL DEFAULT 1 CHECK (
+            typeof(policy_epoch) = 'integer' AND policy_epoch >= 1
+        ),
+        invalidation_seq INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(invalidation_seq) = 'integer' AND invalidation_seq >= 0
+        ),
+        last_success_at TEXT,
+        next_check_at TEXT,
+        last_error_code TEXT,
+        observed_latency_ms INTEGER CHECK (
+            observed_latency_ms IS NULL
+            OR (typeof(observed_latency_ms) = 'integer' AND observed_latency_ms >= 0)
+        ),
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (connector_id, active_version)
+            REFERENCES connector_versions(connector_id, version)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE field_descriptors (
+        connector_id TEXT NOT NULL,
+        descriptor_version INTEGER NOT NULL CHECK (typeof(descriptor_version) = 'integer'),
+        field_id TEXT NOT NULL,
+        label TEXT NOT NULL,
+        unit TEXT NOT NULL,
+        scale TEXT NOT NULL,
+        currency TEXT,
+        period_kind TEXT NOT NULL,
+        definition TEXT NOT NULL,
+        limitations TEXT NOT NULL,
+        value_kind TEXT NOT NULL CHECK (value_kind IN ('decimal', 'text', 'date', 'ratio')),
+        rights_override_json TEXT CHECK (
+            rights_override_json IS NULL OR json_valid(rights_override_json)
+        ),
+        schema_sha256 TEXT NOT NULL,
+        PRIMARY KEY (connector_id, descriptor_version, field_id),
+        FOREIGN KEY (connector_id, descriptor_version)
+            REFERENCES connector_versions(connector_id, version)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE connector_observations (
+        connector_id TEXT NOT NULL,
+        descriptor_version INTEGER NOT NULL CHECK (typeof(descriptor_version) = 'integer'),
+        observation_id TEXT NOT NULL,
+        observation_version TEXT NOT NULL,
+        field_id TEXT NOT NULL,
+        issuer_id TEXT NOT NULL,
+        raw_issuer TEXT NOT NULL,
+        perimeter TEXT NOT NULL,
+        instrument_id TEXT,
+        period TEXT NOT NULL,
+        source_locator TEXT NOT NULL,
+        value_text TEXT,
+        display_text TEXT,
+        unit TEXT NOT NULL,
+        scale TEXT NOT NULL,
+        currency TEXT,
+        definition TEXT NOT NULL,
+        limitations TEXT NOT NULL,
+        observation_time TEXT NOT NULL,
+        publication_time TEXT,
+        release_vintage TEXT,
+        ingestion_time TEXT NOT NULL,
+        timezone TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN (
+            'fresh', 'stale', 'partial', 'missing', 'incompatible', 'withheld',
+            'suspended', 'unavailable'
+        )),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (connector_id, descriptor_version, observation_id, observation_version),
+        FOREIGN KEY (connector_id, descriptor_version, field_id)
+            REFERENCES field_descriptors(connector_id, descriptor_version, field_id)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE connector_audit_ops (
+        connector_id TEXT NOT NULL,
+        actor_id INTEGER NOT NULL CHECK (typeof(actor_id) = 'integer'),
+        operation_id TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN (
+            'register', 'validate', 'approve', 'suspend', 'retire', 'apply_repair'
+        )),
+        payload_digest TEXT NOT NULL,
+        expected_rev INTEGER NOT NULL CHECK (typeof(expected_rev) = 'integer'),
+        result_rev INTEGER NOT NULL CHECK (typeof(result_rev) = 'integer'),
+        result_status TEXT NOT NULL,
+        result_json TEXT NOT NULL CHECK (json_valid(result_json)),
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY (connector_id, actor_id, operation_id)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE note_connector_pins (
+        note_id INTEGER NOT NULL CHECK (typeof(note_id) = 'integer'),
+        connector_id TEXT NOT NULL,
+        descriptor_version INTEGER NOT NULL CHECK (typeof(descriptor_version) = 'integer'),
+        observation_id TEXT NOT NULL,
+        observation_version TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('current_basis', 'historical_comparison')),
+        pinned_by INTEGER NOT NULL CHECK (typeof(pinned_by) = 'integer'),
+        pinned_at TEXT NOT NULL,
+        PRIMARY KEY (
+            note_id, connector_id, descriptor_version, observation_id, observation_version
+        ),
+        FOREIGN KEY (connector_id, descriptor_version, observation_id, observation_version)
+            REFERENCES connector_observations(
+                connector_id, descriptor_version, observation_id, observation_version
+            )
+    ) WITHOUT ROWID""",
+    """CREATE TRIGGER connector_versions_no_update BEFORE UPDATE ON connector_versions
+       BEGIN SELECT RAISE(ABORT, 'Connector version is append-only'); END""",
+    """CREATE TRIGGER connector_versions_no_delete BEFORE DELETE ON connector_versions
+       BEGIN SELECT RAISE(ABORT, 'Connector version is append-only'); END""",
+    """CREATE TRIGGER connector_versions_no_replace BEFORE INSERT ON connector_versions
+       WHEN EXISTS (SELECT 1 FROM connector_versions
+                    WHERE connector_id = NEW.connector_id AND version = NEW.version)
+       BEGIN SELECT RAISE(ABORT, 'Connector version is append-only'); END""",
+    """CREATE TRIGGER field_descriptors_no_update BEFORE UPDATE ON field_descriptors
+       BEGIN SELECT RAISE(ABORT, 'Field descriptor is append-only'); END""",
+    """CREATE TRIGGER field_descriptors_no_delete BEFORE DELETE ON field_descriptors
+       BEGIN SELECT RAISE(ABORT, 'Field descriptor is append-only'); END""",
+    """CREATE TRIGGER field_descriptors_no_replace BEFORE INSERT ON field_descriptors
+       WHEN EXISTS (SELECT 1 FROM field_descriptors WHERE connector_id = NEW.connector_id
+                    AND descriptor_version = NEW.descriptor_version AND field_id = NEW.field_id)
+       BEGIN SELECT RAISE(ABORT, 'Field descriptor is append-only'); END""",
+    """CREATE TRIGGER connector_observations_no_update BEFORE UPDATE ON connector_observations
+       BEGIN SELECT RAISE(ABORT, 'Connector observation is append-only'); END""",
+    """CREATE TRIGGER connector_observations_no_delete BEFORE DELETE ON connector_observations
+       BEGIN SELECT RAISE(ABORT, 'Connector observation is append-only'); END""",
+    """CREATE TRIGGER connector_observations_no_replace BEFORE INSERT ON connector_observations
+       WHEN EXISTS (SELECT 1 FROM connector_observations WHERE connector_id = NEW.connector_id
+                    AND descriptor_version = NEW.descriptor_version
+                    AND observation_id = NEW.observation_id
+                    AND observation_version = NEW.observation_version)
+       BEGIN SELECT RAISE(ABORT, 'Connector observation is append-only'); END""",
+    """CREATE TRIGGER connector_audit_ops_no_update BEFORE UPDATE ON connector_audit_ops
+       BEGIN SELECT RAISE(ABORT, 'Connector audit operation is append-only'); END""",
+    """CREATE TRIGGER connector_audit_ops_no_delete BEFORE DELETE ON connector_audit_ops
+       BEGIN SELECT RAISE(ABORT, 'Connector audit operation is append-only'); END""",
+    """CREATE TRIGGER connector_audit_ops_no_replace BEFORE INSERT ON connector_audit_ops
+       WHEN EXISTS (SELECT 1 FROM connector_audit_ops WHERE connector_id = NEW.connector_id
+                    AND actor_id = NEW.actor_id AND operation_id = NEW.operation_id)
+       BEGIN SELECT RAISE(ABORT, 'Connector audit operation is append-only'); END""",
+)
+_DDL = _V1 + _V3 + _V4
 _V3_TRIGGERS = frozenset(statement.split()[2] for statement in _V3[1:])
 _V2_TABLES = _TABLES | IQ_SELECTION_TABLES
+_V4_TABLES = frozenset(sql.split()[2] for sql in _V4 if sql.startswith("CREATE TABLE "))
+_V4_TRIGGERS = frozenset(sql.split()[2] for sql in _V4 if sql.startswith("CREATE TRIGGER "))
 # Only the upgrade transaction can attest which immutable receipts predate V3.
 # IQ supplies the lineage and operation IDs when a writer first visits each root.
 _MARK_V2 = """INSERT INTO schema_meta (key, value)
               SELECT 'v2_receipt:' || note_id, published_at FROM note_publications"""
-_MIGRATIONS = ((_TABLES, _TRIGGERS, _V2), (_V2_TABLES, _TRIGGERS, (_MARK_V2, *_V3)))
+_MIGRATIONS = (
+    (_TABLES, _TRIGGERS, _V2),
+    (_V2_TABLES, _TRIGGERS, (_MARK_V2, *_V3)),
+    (_V2_TABLES | {"note_lineage_order"}, _TRIGGERS | _V3_TRIGGERS, _V4),
+)
 
 
 def parse_iq_expiry(value: str) -> datetime | None:
@@ -397,7 +578,7 @@ def open_host_private(
     return _open_sqlite(
         path,
         (HOST_PRIVATE_SCHEMA_VERSION, _DDL + _V2, _MIGRATIONS),
-        _V2_TABLES | {"note_lineage_order"},
-        triggers=_TRIGGERS | _V3_TRIGGERS,
+        tables=_V2_TABLES | {"note_lineage_order"} | _V4_TABLES,
+        triggers=_TRIGGERS | _V3_TRIGGERS | _V4_TRIGGERS,
         read_only=read_only,
     )

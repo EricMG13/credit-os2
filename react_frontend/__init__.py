@@ -105,6 +105,7 @@ from . import (
     routes_admin,
     routes_admin_ops,
     routes_admin_users,
+    routes_data_sources,
     screens,
     signal_host,
     sources,
@@ -464,6 +465,7 @@ class _SignalReplies(service.Handler):
                 router.accounts,
                 lambda path: _app_page(path, signal=self.hosted is not None, sign_in=True),
                 is_open=router.is_open,
+                renew_session=not routes_data_sources.skip_session_renewal(path, self.command),
             )
         elif self.accounts is not None:
             # A store with no sign-in routes cannot read a session: refuse, do not serve unchecked.
@@ -769,6 +771,8 @@ def _admin_maintenance_request(
 
 
 def _admin_allow(path: str) -> str:
+    if methods := routes_data_sources.admin_allow(path):
+        return methods
     if path in _ADMIN_READS:
         return "GET"
     if path in _ADMIN_GOVERNANCE:
@@ -790,6 +794,12 @@ def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRo
     principal = _admin_principal(handler)
     if routes.preview and handler.command == "POST":
         raise http_base.refuse(403, "forbidden")
+    if routes_data_sources.admin_allow(path):
+        iq_path = handler.accounts / iq_store.FILE if handler.accounts is not None else None
+        payload = _admin_json_object(handler) if handler.command == "POST" else None
+        raise routes_data_sources.admin_reply(
+            url, principal, routes.host_private_dir, iq_path, payload
+        )
     if path == routes_admin.SPEND_PATH:
         chats = routes.iq_chat.store if isinstance(routes.iq_chat, iq_chat.Deps) else None
         signal_root = routes.signal.loop.root if routes.signal is not None else None
@@ -880,7 +890,13 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     if _app_page(path, signal=routes.signal is not None, sign_in=handler.accounts is not None):
         raise http_base.Reply(200, routes.page, _PAGE_HEADERS)
     signal_host.divert(routes.signal, handler, url)
-    _auth_me(handler.accounts, url, handler.account, local=handler.local_user_id is not None)
+    _auth_me(
+        handler.accounts,
+        url,
+        handler.account,
+        local=handler.local_user_id is not None,
+        host_private_dir=routes.host_private_dir,
+    )
     run_access = _run_access(handler.accounts, handler.account)
     account_id, csrf = (
         _snapshot_identity(handler)

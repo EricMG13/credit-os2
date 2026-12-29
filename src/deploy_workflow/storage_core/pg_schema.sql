@@ -103,6 +103,88 @@ CREATE TABLE host_private.adm_metrics_proj (
     recorded_at TEXT NOT NULL
 );
 
+CREATE TABLE host_private.connector_versions (
+    connector_id TEXT NOT NULL, version BIGINT NOT NULL CHECK (version >= 1),
+    display_name TEXT NOT NULL, operator_name TEXT NOT NULL, operator_contact TEXT NOT NULL,
+    source_class TEXT NOT NULL CHECK (source_class IN (
+        'internal_documents', 'coverage_rv', 'portfolios', 'sec_filings',
+        'macro', 'signal_vendor', 'external_mcp'
+    )),
+    approved_endpoints_json JSONB NOT NULL, credential_binding_name TEXT,
+    schema_sha256 TEXT NOT NULL CHECK (
+        length(schema_sha256) = 64 AND schema_sha256 COLLATE "C" !~ '[^0-9a-f]'
+    ),
+    audience_json JSONB NOT NULL, supported_dimensions_json JSONB NOT NULL,
+    max_age_seconds BIGINT NOT NULL CHECK (max_age_seconds >= 0),
+    cutoff_policy TEXT NOT NULL CHECK (cutoff_policy IN (
+        'as_of_date', 'accepted_utc_inclusive', 'release_vintage_inclusive'
+    )),
+    rights_json JSONB NOT NULL, created_by BIGINT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (connector_id, version)
+);
+CREATE TABLE host_private.connector_state (
+    connector_id TEXT PRIMARY KEY,
+    active_version BIGINT NOT NULL CHECK (active_version >= 1),
+    status TEXT NOT NULL
+        CHECK (status IN ('registered', 'validated', 'approved', 'suspended', 'retired')),
+    rev BIGINT NOT NULL DEFAULT 1 CHECK (rev >= 1),
+    policy_epoch BIGINT NOT NULL DEFAULT 1 CHECK (policy_epoch >= 1),
+    invalidation_seq BIGINT NOT NULL DEFAULT 0 CHECK (invalidation_seq >= 0),
+    last_success_at TEXT, next_check_at TEXT, last_error_code TEXT,
+    observed_latency_ms BIGINT CHECK (observed_latency_ms IS NULL OR observed_latency_ms >= 0),
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (connector_id, active_version)
+        REFERENCES host_private.connector_versions(connector_id, version)
+);
+CREATE TABLE host_private.field_descriptors (
+    connector_id TEXT NOT NULL, descriptor_version BIGINT NOT NULL, field_id TEXT NOT NULL,
+    label TEXT NOT NULL, unit TEXT NOT NULL, scale TEXT NOT NULL, currency TEXT,
+    period_kind TEXT NOT NULL, definition TEXT NOT NULL, limitations TEXT NOT NULL,
+    value_kind TEXT NOT NULL CHECK (value_kind IN ('decimal', 'text', 'date', 'ratio')),
+    rights_override_json JSONB, schema_sha256 TEXT NOT NULL,
+    PRIMARY KEY (connector_id, descriptor_version, field_id),
+    FOREIGN KEY (connector_id, descriptor_version)
+        REFERENCES host_private.connector_versions(connector_id, version)
+);
+CREATE TABLE host_private.connector_observations (
+    connector_id TEXT NOT NULL, descriptor_version BIGINT NOT NULL,
+    observation_id TEXT NOT NULL, observation_version TEXT NOT NULL, field_id TEXT NOT NULL,
+    issuer_id TEXT NOT NULL, raw_issuer TEXT NOT NULL, perimeter TEXT NOT NULL, instrument_id TEXT,
+    period TEXT NOT NULL, source_locator TEXT NOT NULL, value_text TEXT, display_text TEXT,
+    unit TEXT NOT NULL, scale TEXT NOT NULL, currency TEXT,
+    definition TEXT NOT NULL, limitations TEXT NOT NULL,
+    observation_time TEXT NOT NULL, publication_time TEXT, release_vintage TEXT,
+    ingestion_time TEXT NOT NULL, timezone TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN (
+        'fresh', 'stale', 'partial', 'missing', 'incompatible', 'withheld',
+        'suspended', 'unavailable'
+    )),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (connector_id, descriptor_version, observation_id, observation_version),
+    FOREIGN KEY (connector_id, descriptor_version, field_id)
+        REFERENCES host_private.field_descriptors(connector_id, descriptor_version, field_id)
+);
+CREATE TABLE host_private.connector_audit_ops (
+    connector_id TEXT NOT NULL, actor_id BIGINT NOT NULL, operation_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN (
+        'register', 'validate', 'approve', 'suspend', 'retire', 'apply_repair'
+    )),
+    payload_digest TEXT NOT NULL, expected_rev BIGINT NOT NULL, result_rev BIGINT NOT NULL,
+    result_status TEXT NOT NULL, result_json JSONB NOT NULL, recorded_at TEXT NOT NULL,
+    PRIMARY KEY (connector_id, actor_id, operation_id)
+);
+CREATE TABLE host_private.note_connector_pins (
+    note_id BIGINT NOT NULL, connector_id TEXT NOT NULL, descriptor_version BIGINT NOT NULL,
+    observation_id TEXT NOT NULL, observation_version TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('current_basis', 'historical_comparison')),
+    pinned_by BIGINT NOT NULL, pinned_at TEXT NOT NULL,
+    PRIMARY KEY (note_id, connector_id, descriptor_version, observation_id, observation_version),
+    FOREIGN KEY (connector_id, descriptor_version, observation_id, observation_version)
+        REFERENCES host_private.connector_observations(
+            connector_id, descriptor_version, observation_id, observation_version
+        )
+);
+
 CREATE TABLE shared_catalog.schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT INTO shared_catalog.schema_meta VALUES ('schema_version', '1');
 CREATE TABLE shared_catalog.issuers (
@@ -378,6 +460,18 @@ CREATE TRIGGER note_publications_append_only
 CREATE TRIGGER note_lineage_order_append_only
     BEFORE UPDATE OR DELETE ON host_private.note_lineage_order
     FOR EACH ROW EXECUTE FUNCTION host_private.reject_append_only_mutation();
+CREATE TRIGGER connector_versions_append_only
+    BEFORE UPDATE OR DELETE ON host_private.connector_versions
+    FOR EACH ROW EXECUTE FUNCTION host_private.reject_append_only_mutation();
+CREATE TRIGGER field_descriptors_append_only
+    BEFORE UPDATE OR DELETE ON host_private.field_descriptors
+    FOR EACH ROW EXECUTE FUNCTION host_private.reject_append_only_mutation();
+CREATE TRIGGER connector_observations_append_only
+    BEFORE UPDATE OR DELETE ON host_private.connector_observations
+    FOR EACH ROW EXECUTE FUNCTION host_private.reject_append_only_mutation();
+CREATE TRIGGER connector_audit_ops_append_only
+    BEFORE UPDATE OR DELETE ON host_private.connector_audit_ops
+    FOR EACH ROW EXECUTE FUNCTION host_private.reject_append_only_mutation();
 CREATE TRIGGER step_admin_settlements_append_only
     BEFORE UPDATE OR DELETE ON iq.step_admin_settlements
     FOR EACH ROW EXECUTE FUNCTION host_private.reject_append_only_mutation();
@@ -511,6 +605,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA host_private, iq, s
     TO cpos_host_rw;
 REVOKE UPDATE, DELETE ON host_private.adm_audit_log, host_private.note_publications,
     host_private.note_lineage_order, iq.step_admin_settlements FROM cpos_host_rw;
+REVOKE UPDATE, DELETE ON host_private.connector_versions, host_private.field_descriptors,
+    host_private.connector_observations, host_private.connector_audit_ops FROM cpos_host_rw;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA host_private, iq, shared_catalog TO cpos_host_rw;
 
 -- Workers cannot query projection rows directly because authority may have been revoked.

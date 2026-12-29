@@ -18,6 +18,7 @@ from urllib.parse import SplitResult
 
 from deploy_vii.live.schema import too_deep
 from deploy_workflow import http_base
+from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.cost_visibility import without_costs
 from deploy_workflow.inbox.layout import Layout
@@ -43,7 +44,7 @@ from deploy_workflow.run_start import service
 from deploy_workflow.signal import ai_ledger
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.caps import RULED_CAPS_USD, new_run_caps_map
-from deploy_workflow.storage_core.host_private import open_host_private
+from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
 
 from . import routes_admin_ops, run_activity
@@ -164,9 +165,10 @@ def _auth_me(
     account: account_store.Account | None,
     *,
     local: bool = False,
+    host_private_dir: Path | None = None,
 ) -> None:
     """Where sign-in is on, answer ``GET /auth/me``: the signed-in account, or none."""
-    _auth_me_get(accounts, url, account, local=local)
+    _auth_me_get(accounts, url, account, local=local, host_private_dir=host_private_dir)
 
 
 def _auth_me_get(
@@ -175,6 +177,7 @@ def _auth_me_get(
     account: account_store.Account | None,
     *,
     local: bool,
+    host_private_dir: Path | None = None,
 ) -> None:
     if accounts is None or url.path != "/auth/me":
         return
@@ -190,6 +193,15 @@ def _auth_me_get(
         }
         if local:
             shown["local"] = True
+        if account.profile_type != "admin" and host_private_dir is not None:
+            try:
+                if (host_private_dir / HOST_PRIVATE_FILE).is_file():
+                    with closing(open_host_private(host_private_dir, read_only=True)) as db:
+                        iq_access = entitlements.has_feature(db, account.id, "iq_research_notes")
+                    if iq_access:
+                        shown["capabilities"] = {"iq_access": True}
+            except (StoreError, sqlite3.Error, OSError) as error:
+                _LOG.warning("IQ access lookup failed (%s)", type(error).__name__)
     raise http_base.Reply(200, {"account": shown}, headers)
 
 
