@@ -25,6 +25,7 @@ class Authority:
     generation: int
     now: datetime
     revoked_grants: frozenset[tuple[int, str]]
+    suspended_connectors: frozenset[str] = frozenset()
 
     def revoked_issuers(self, actor_id: int) -> set[str]:
         return {issuer_grant_key(key) for actor, key in self.revoked_grants if actor == actor_id}
@@ -67,7 +68,15 @@ def _read(
             # Restore also deletes grants stored under the original case-sensitive key.
             raw_id = grant["issuer_id"]
             revoked.add((actor, raw_id[3:] if raw_id[:3].casefold() == "id:" else raw_id))
-        return path, raw, Authority(revision, generation, now.astimezone(UTC), frozenset(revoked))
+        suspended = raw.get("suspended_connectors", [])
+        if not isinstance(suspended, list) or any(
+            not isinstance(connector, str) or not connector for connector in suspended
+        ):
+            raise ValueError
+        authority = Authority(
+            revision, generation, now.astimezone(UTC), frozenset(revoked), frozenset(suspended)
+        )
+        return path, raw, authority
     except (OSError, KeyError, TypeError, ValueError) as error:
         raise AuthorityUnavailableError("The library cannot be read right now.") from error
 
