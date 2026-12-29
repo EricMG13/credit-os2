@@ -3381,42 +3381,65 @@ def _table_source_fields(cells: list[str], headers: list[str]) -> tuple[str, str
     return "", "", "", ""
 
 
-def _continues_item(line: str, indent: int) -> bool:
-    prefix = line[: len(line) - len(line.lstrip())]
-    return bool(line.strip()) and "|" not in line and len(prefix.expandtabs(4)) > indent
+def _line_indent(line: str) -> int:
+    return len(line[: len(line) - len(line.lstrip())].expandtabs(4))
 
 
-def _item_continuation(
-    line: str, indent: int, producers: re.Pattern[str], pinned: re.Pattern[str] | None
-) -> bool:
-    if not _continues_item(line, indent) or heading_of(line.lstrip()):
-        return False
-    return not (_SOURCE_DIGEST.search(line) and producers.search(_strip_pinned(line, pinned)))
+def _has_entity(line: str, producers: re.Pattern[str], pinned: re.Pattern[str] | None) -> bool:
+    return bool(producers.search(_strip_pinned(line, pinned))) or bool(
+        pinned and pinned.search(line)
+    )
+
+
+def _pop_stack(stack: list[tuple[int, bool, list[str]]], min_indent: int) -> Iterator[str]:
+    while stack and stack[-1][0] >= min_indent:
+        _, _, parts = stack.pop()
+        yield " ".join(parts)
+
+
+def _add_list_item(
+    stack: list[tuple[int, bool, list[str]]],
+    indent: int,
+    bullet: re.Match[str],
+    producers: re.Pattern[str],
+    pinned: re.Pattern[str] | None,
+) -> None:
+    line = bullet.string
+    owns = _has_entity(line, producers, pinned)
+    # A Use property can mention a downstream producer without starting a handoff.
+    is_use = line[bullet.end() :].lstrip().lower().startswith("use:")
+    if is_use and not _SOURCE_DIGEST.search(line) and not (pinned and pinned.search(line)):
+        owns = False
+    if not owns and stack and stack[-1][1]:
+        stack[-1][2].append(line.strip())
+    else:
+        stack.append((indent, owns, [line]))
 
 
 def _join_list_items(
     lines: list[str], producers: re.Pattern[str], pinned: re.Pattern[str] | None
 ) -> Iterator[str]:
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        index += 1
-        bullet = _LIST_ITEM.match(line)
-        if not bullet or "|" in line or not producers.search(_strip_pinned(line, pinned)):
+    stack: list[tuple[int, bool, list[str]]] = []
+    for line in lines:
+        if not line.strip() or "|" in line:
+            yield from _pop_stack(stack, -1)
             yield line
             continue
-        indent = len(bullet[1].expandtabs(4))
-        parts = [line]
-        isolated: list[str] = []
-        while index < len(lines) and _item_continuation(lines[index], indent, producers, pinned):
-            cont = lines[index]
-            if pinned and pinned.search(cont):
-                isolated.append(cont)
-            else:
-                parts.append(cont.strip())
-            index += 1
-        yield " ".join(parts)
-        yield from isolated
+
+        bullet = _LIST_ITEM.match(line)
+        indent = len(bullet[1].expandtabs(4)) if bullet else _line_indent(line)
+        yield from _pop_stack(stack, indent)
+        if bullet:
+            _add_list_item(stack, indent, bullet, producers, pinned)
+        elif (
+            stack
+            and stack[-1][1]
+            and not (producers.search(_strip_pinned(line, pinned)) and _SOURCE_DIGEST.search(line))
+        ):
+            stack[-1][2].append(line.strip())
+        else:
+            yield line
+    yield from _pop_stack(stack, -1)
 
 
 def _source_fields(

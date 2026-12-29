@@ -39,7 +39,6 @@ def review(tmp_path: Path) -> Review:
     template = answer(context, list(prepared.plan.layout.routes))
     request = template.partition("## Sources")[0]
     findings = template.partition("## Findings")[2]
-    issuer = sha256(task.sources["annual.txt"]).hexdigest()
     check = cpos_launch.checker(prepared.layout)
 
     def validate(
@@ -59,6 +58,7 @@ def review(tmp_path: Path) -> Review:
             sources=sources,
             handoffs={**UPSTREAM, "CP-5Q1": b"audit"},
         )
+        issuer = sha256(sources["annual.txt"]).hexdigest()
         sources_text = f"{heading}\n\n- annual.txt {issuer}\n\n{body}"
         raw = f"{request}{outside}\n\n{sources_text}\n\n## Findings{findings}"
         return check(current, raw.encode())
@@ -509,3 +509,39 @@ def test_prior_document_fallback(review: Review) -> None:
         f"2026-09-30 | {FILING} | Prior comparison |"
     )
     assert review(f"{ROWS}\n{table}", pinned=("prior/CP-2.md",)) == ()
+
+
+@pytest.mark.parametrize(
+    ("body", "issues"),
+    [
+        (f"- CP-2 {TWO}\n- CP-1 {ONE}\n  - CP-2\n    - sha256: {ONE}", (CONFLICT,)),
+        (f"- CP-1 {ONE}\n  - CP-2\n    - sha256: {TWO}", ()),
+        (
+            (
+                f"- Upstream handoffs (CP-1, CP-2)\n  - CP-1\n    - sha256: {ONE}"
+                f"\n  - CP-2\n    - sha256: {TWO}"
+            ),
+            (),
+        ),
+        (f"- CP-1 {ONE}\n- CP-2 (Credit metrics)\n  sha256: {TWO}, built from annual.txt", ()),
+    ],
+    ids=["nested-conflict", "nested-valid", "grouped", "wrapped-filename"],
+)
+def test_nested_digest_ownership(review: Review, body: str, issues: tuple[str, ...]) -> None:
+    assert review(f"{body}\n- CP-2A {STRESS}", pinned=("annual.txt",)) == issues
+
+
+@pytest.mark.parametrize("prefix", ["- ", ""], ids=["bullet", "plain"])
+@pytest.mark.parametrize(
+    ("current", "prior", "issues"),
+    [(TWO, FILING, ()), ("", TWO, (MISSING,))],
+    ids=["valid", "counterfeit"],
+)
+def test_wrapped_prior_digest(
+    review: Review, prefix: str, current: str, prior: str, issues: tuple[str, ...]
+) -> None:
+    body = (
+        f"- CP-1 {ONE}\n- CP-2 {current}\n  - Prior comparison: prior/CP-2.md"
+        f"\n    {prefix}sha256: {prior}\n- CP-2A {STRESS}"
+    )
+    assert review(body, pinned=("prior/CP-2.md",)) == issues
