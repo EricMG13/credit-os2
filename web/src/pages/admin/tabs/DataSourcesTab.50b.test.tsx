@@ -138,21 +138,22 @@ it("previews without writing, handles stale and lost replies, and preserves the 
   expect(figiReason).toHaveValue("Verified issuer");
 });
 
+const deskSource = {
+  connectorId: "desk",
+  displayName: "Desk rates",
+  sourceClass: "macro",
+  cutoffPolicy: "as_of_date",
+  freshness: "fresh",
+  coverage: ["period"],
+  fields,
+  rights,
+  credentialBindingName: "SECRET_VALUE",
+};
+
 it("loads permitted metadata only when the mounted IQ picker is opened", async () => {
-  const source = {
-    connectorId: "desk",
-    displayName: "Desk rates",
-    sourceClass: "macro",
-    cutoffPolicy: "as_of_date",
-    freshness: "fresh",
-    coverage: ["period"],
-    fields,
-    rights,
-    credentialBindingName: "SECRET_VALUE",
-  };
   const fetcher = vi.fn<typeof fetch>((input) =>
     urlOf(input) === analyst
-      ? Promise.resolve(Response.json({ connectors: [source] }))
+      ? Promise.resolve(Response.json({ connectors: [deskSource] }))
       : pendingResponse(),
   );
   vi.stubGlobal("fetch", fetcher);
@@ -214,7 +215,7 @@ it("shows the same unavailable card for restricted and unknown mounted IQ links"
 it("renders Data sources without chat fetches when iqChatAccess is false", async () => {
   const fetcher = vi.fn<typeof fetch>((input) =>
     urlOf(input) === analyst
-      ? Promise.resolve(Response.json({ connectors: [source] }))
+      ? Promise.resolve(Response.json({ connectors: [deskSource] }))
       : Promise.reject(new Error(`unexpected fetch ${urlOf(input)}`)),
   );
   vi.stubGlobal("fetch", fetcher);
