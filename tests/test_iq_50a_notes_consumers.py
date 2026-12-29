@@ -656,3 +656,25 @@ def test_first_notes_access_after_ae8_restore(evidence, tmp_path, monkeypatch):
     assert wave.call("PATCH", "/iq" + path, {"rev": 1, "title": "Denied"}, status=422) == _DENIED
     assert wave.post(edition + "/export", _EXPORT, status=404) == _MISSING
     assert _state(wave) == before
+
+
+def test_keep_new_replay_recalculates_clock_after_target_host_lock(evidence):
+    wave, source = evidence
+    keep = _answer(wave) | {"operation_id": "keep-replay-clock"}
+    created = wave.post("/notes/keep", keep, status=201)
+    note_id = created["note"]["id"]
+    _pin(wave, note_id, source)
+    _approve(wave, source, {"retention_expires_at": _EXPIRY.isoformat()})
+    op = note_assembly.Operation(wave.owner.id, "keep-replay-clock", _EXPIRY - timedelta(seconds=5))
+    req = note_assembly.KeepAnswer(
+        source_session_id=keep["source_session_id"],
+        source_message_id=keep["source_message_id"],
+    )
+    with install.connect(wave.accounts / FILE) as iq, _host(wave) as host:
+        # Retention expires when the host write transaction is acquired.
+        def clock():
+            return _EXPIRY if host.in_transaction else _EXPIRY - timedelta(seconds=1)
+
+        with pytest.raises(doc_versions.Refused) as err:
+            note_assembly.keep_answer(iq, host, op, req, clock=clock)
+    assert (err.value.status, err.value.code) == (422, "retention_not_permitted")

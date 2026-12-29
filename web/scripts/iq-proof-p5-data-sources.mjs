@@ -368,6 +368,7 @@ async function adminFlow({ page, expectHttpError }, seed, capture) {
   await expectFigi();
   await capture(page, "connector-refresh-refused", {
     response: { status: 503, simulated: true },
+    simulatedFailure: "playwright-route-503-frontend-error-handling",
   });
 }
 
@@ -561,12 +562,25 @@ const browser = await chromium.launch({ channel, proxy: proxy.settings });
 resources.defer(() => browser.close());
 const results = [];
 for (const viewport of viewports) results.push(await proveViewport(browser, out, viewport));
+const chromeBackgroundHost =
+  /(?:^|\.)(?:google\.com|googleapis\.com|gstatic\.com|gvt1\.com|gvt2\.com|chromium\.org)$/iu;
+const appProxyAttempts = proxy.attempts.filter(({ target }) => {
+  try {
+    const host = target.includes("://") ? new URL(target).hostname : target.split(":")[0];
+    return !chromeBackgroundHost.test(host);
+  } catch {
+    return true;
+  }
+});
+assert.deepEqual(appProxyAttempts, [], "No external application proxy attempts permitted");
 assert.ok(gitClean(), "Proof left the checkout clean");
 const proof = {
   git_clean: true,
   sha,
   browser: `Chrome ${browser.version()}`,
   browserProxyBlocks: proxy.attempts.length,
+  appProxyAttempts: appProxyAttempts.length,
+  chromeBackgroundProxyBlocks: proxy.attempts.length,
   providerInvocations: 0,
   viewports: results,
 };

@@ -1,6 +1,7 @@
 """EX-50A-04 and EX-50A-11b [CONTROLLED-OFFLINE-FIXTURE]."""
 
 import asyncio
+import json
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
@@ -631,6 +632,30 @@ def test_reopened_store_blocks_reads_and_dispatch(pinned_chat, tmp_path, monkeyp
     assert _request(case, "POST", path + "/messages", body, status=404) == MISSING
     assert _snapshot(store) == before
     deps.runtime.run(host._run(sid, mid)).result(timeout=5)
+    with store.read() as db:
+        answer = chat.transcript(db, sid)[-1]
+        assert (answer.id, answer.cause) == (mid, chat.REFUSED_CAUSE)
+    assert case.arrivals == dispatched
+
+
+def test_missing_durable_pin_marker_blocks_chat_and_dispatch(pinned_chat):
+    case, _, store, _, note, sid = pinned_chat
+    body, _ = _turn(case, sid)
+    path = f"/sessions/{sid}"
+    mid = _park_turn(case, sid)
+    fresh = {"rev": _request(case, "GET", path)["rev"], "text": "New question"}
+    with store.write() as db:
+        db.execute(
+            "REPLACE INTO meta VALUES (?, ?)",
+            (f"connector_pins_required:{note}", json.dumps(["missing-host-commit-version"])),
+        )
+    before, dispatched = _snapshot(store), list(case.arrivals)
+    assert _request(case, "GET", path, status=404) == MISSING
+    assert _request(case, "POST", path + "/messages", fresh, status=404) == MISSING
+    assert _request(case, "POST", path + "/messages", body, status=404) == MISSING
+    assert _snapshot(store) == before
+    deps = _dep(case)
+    deps.runtime.run(deps.runner._run(sid, mid)).result(timeout=5)
     with store.read() as db:
         answer = chat.transcript(db, sid)[-1]
         assert (answer.id, answer.cause) == (mid, chat.REFUSED_CAUSE)
