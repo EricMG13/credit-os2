@@ -339,10 +339,10 @@ def _assert_preview_audience(wave, source, path, replay, deliver):
 
 
 @pytest.mark.parametrize("right", ["model_processing", "expiry", "expiry-schema"])
-def test_draft_rights_narrow_independently(evidence, fail_write, monkeypatch, tmp_path, right):
+def test_draft_rights_narrow_independently(evidence, fail_write, monkeypatch, right):
     wave, source = evidence
     if right.startswith("expiry"):
-        legacy = tmp_path / "legacy-iq.sqlite"
+        legacy = wave.accounts / "legacy-iq.sqlite"
         with install.connect(wave.accounts / FILE) as src, closing(sqlite3.connect(legacy)) as dst:
             src.backup(dst)
         legacy.chmod(0o600)
