@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -343,17 +343,18 @@ def test_draft_rights_narrow_independently(evidence, fail_write, monkeypatch, tm
     wave, source = evidence
     if right.startswith("expiry"):
         legacy = tmp_path / "legacy-iq.sqlite"
-        with install.connect(wave.accounts / FILE) as src, install.connect(legacy) as iq:
-            src.backup(iq)
+        with install.connect(wave.accounts / FILE) as src, closing(sqlite3.connect(legacy)) as dst:
+            src.backup(dst)
+        legacy.chmod(0o600)
+        with monkeypatch.context() as env, install.connect(legacy) as iq:
             if iq.execute("SELECT 1 FROM sqlite_master WHERE name = 'schema_meta'").fetchone():
                 iq.execute("DELETE FROM schema_meta WHERE key = 'connector_host_required'")
                 iq.commit()
-            with monkeypatch.context() as env:
-                env.setenv(AUTHORITY_ENV, str(wave.authority) if right == "expiry" else "")
-                op = note_assembly.Operation(wave.owner.id, "legacy", _EXPIRY)
-                start = partial(note_assembly.start_bound_note, iq, op, note_assembly.BoundNote(0))
-                replayed, receipt = start()
-                assert not replayed and start() == (True, receipt | {"replayed": True})
+            env.setenv(AUTHORITY_ENV, str(wave.authority) if right == "expiry" else "")
+            op = note_assembly.Operation(wave.owner.id, "legacy", _EXPIRY)
+            start = partial(note_assembly.start_bound_note, iq, op, note_assembly.BoundNote(0))
+            replayed, receipt = start()
+            assert not replayed and start() == (True, receipt | {"replayed": True})
     bound, note = _bound(wave, source)
     if right.startswith("expiry"):
         if right == "expiry-schema":
