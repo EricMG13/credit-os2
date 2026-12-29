@@ -9,6 +9,7 @@ from decimal import Decimal
 from functools import partial
 from io import BytesIO
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from test_coverage_idor_http_answer_key import _mint_accounts
@@ -20,6 +21,7 @@ import react_frontend
 from deploy_workflow.inbox import layout
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, holds, install, memory, turn_prepare, workbench_schema
+from deploy_workflow.iq import selections as selections_mod
 from deploy_workflow.iq.spend import Usage
 from deploy_workflow.storage_core.host_private import open_host_private
 from proof import iq_scripted_runtime as sdk
@@ -349,6 +351,35 @@ def test_http_return_saved_view_and_changed_resolve(wave):
     assert wave.post("/selections/create", continued)["outcome"] == "changed"
     wave.call("DELETE", f"/screens/{screen['id']}")
     assert wave.post("/selections/create", CHOICE | handoff, status=404) == NOT_FOUND
+
+
+def test_screens_listing_batches_selection_create_capabilities(wave):
+    wave.start("base")
+    wave.flags(writes=True)
+    path = "/screens?schema=2"
+    created_ids = set()
+    for index in range(3):
+        op = wave.call("POST", "/screens/save-capability")["createOperationId"]
+        screen = wave.call("POST", path, V2 | {"name": f"Screen {index}", "createOperationId": op})
+        assert screen["revisionToken"]
+        created_ids.add(screen["id"])
+
+    with patch.object(
+        selections_mod, "purge_iq_retention", wraps=selections_mod.purge_iq_retention
+    ) as purge:
+        listed = wave.call("GET", path)["screens"]
+
+    assert len(listed) == 3
+    issued = {screen["id"]: screen["selectionCreateOperationId"] for screen in listed}
+    assert set(issued) == created_ids
+    assert all(issued.values()) and len(set(issued.values())) == 3
+    with closing(open_host_private(wave.host, shared_root=wave.root, read_only=True)) as db:
+        rows = db.execute(
+            "SELECT operation_id, actor, action, target FROM iq_operation_capabilities"
+        ).fetchall()
+    expected = {(operation, wave.owner.id, "create", key) for key, operation in issued.items()}
+    assert set(rows) == expected
+    assert purge.call_count == 1
 
 
 @pytest.mark.parametrize("preview", [False, True], ids=["current", "preview"])

@@ -52,6 +52,22 @@ _DIGEST = re.compile(r"[0-9a-f]{64}")
 _OPERATION_ID = re.compile(r"[!-~]{1,160}")
 _LEGACY_PREFIX = "legacy:"
 _KEY_SEPARATOR = "\x1f"  # Outside the client token alphabet, including on older operation rows.
+_MAX_SCAN_DEPTH = 64
+# Database and pin identifiers are outside the reader-visible text.
+_SCAN_METADATA_FIELDS = frozenset(
+    {
+        "id",
+        "author_id",
+        "source_session_id",
+        "source_message_id",
+        "created_at",
+        "resultId",
+        "resultVersion",
+        "stepId",
+        "folder",
+        "digest",
+    }
+)
 
 
 class Refused(ValueError):
@@ -562,15 +578,50 @@ def _check_evidence(
     )
 
 
-def _mnpi(db: sqlite3.Connection, edition: Edition, entries: list[dict[str, Any]]) -> bool:
+def _collect_strings(value: object, out: list[str], *, depth: int = 0) -> None:
+    if depth > _MAX_SCAN_DEPTH:
+        raise RecursionError("Publication text exceeds the scan depth limit.")
+    if isinstance(value, str):
+        if value:
+            out.append(value)
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            if key not in _SCAN_METADATA_FIELDS:
+                _collect_strings(item, out, depth=depth + 1)
+    elif isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
+        for item in value:
+            _collect_strings(item, out, depth=depth + 1)
+
+
+def _claim_text(claim: claims.Claim) -> tuple[object, ...]:
+    if isinstance(claim, claims.Accepted):
+        return (claim.statement,)
+    common = (claim.issuer, claim.metric, claim.display_text, claim.unit, claim.currency)
+    if isinstance(claim, claims.Sourced):
+        return (*common, claim.period, claim.value)
+    return (*common, claim.periods, claim.result)
+
+
+def _mnpi(db: sqlite3.Connection, edition: Edition, candidate: Candidate) -> bool:
     if edition.note.mnpi_label == "private":
         return False
-    body = f"{edition.idea.title}\n{edition.version.text}".encode()
-    return (
-        any(entry["source_label"] == "private" for entry in entries)
+    if (
+        any(entry["source_label"] == "private" for entry in candidate.entries)
         or files._note_scan_lock(db, edition.note.idea_id) is not None
-        or file_classifier.classify_bytes("note.txt", body)[0] == "marker_hit"
-    )
+    ):
+        return True
+    strings: list[str] = []
+    try:
+        _collect_strings((edition.idea.title, edition.version.text, candidate.text), strings)
+        _collect_strings(candidate.entries, strings)
+        _collect_strings(candidate.projection.get("entries"), strings)
+        for claim in candidate.saved:
+            _collect_strings(_claim_text(claim), strings)
+        body = "\n".join(strings).encode("utf-8")
+    except (RecursionError, UnicodeEncodeError):
+        return True
+    status, _ = file_classifier.classify_bytes("note.txt", body)
+    return status != "clean"
 
 
 def _audience(
@@ -657,7 +708,7 @@ def _evaluate(
     sheet = _check_evidence(edition, candidate, resolver)
     inventory = claims.evaluate_v2(sheet, policy.operations, edition.note.owner_id, resolver)
     blockers = [_issue(code, subject) for subject, code in resolver.issues.items()]
-    if _mnpi(db, edition, candidate.entries):
+    if _mnpi(db, edition, candidate):
         blockers.insert(0, _issue("mnpi_breach"))
     if resolver.unavailable:
         blockers.insert(0, _issue("resolver_unavailable"))
@@ -1372,11 +1423,17 @@ def _recoverable(
         raise Refused(422, "provenance_mismatch") from None
     with evidence_resolver.resolve(venue.evidence, host, edition.note, audience) as resolver:
         evaluated = _evaluate(iq, edition, candidate, claims_policy.SHIPPED_V2, resolver)
+        try:
+            author_revoked = not resolver.unavailable and edition_rights.author_source_revoked(
+                edition, candidate.projection, resolver
+            )
+        except AuthorityUnavailableError:
+            raise Refused(422, "resolver_unavailable") from None
     # The recorded grant authorised the committed edition. Live source and reader
     # rights control whether its still-missing receipt may be delivered.
     if evaluated.resolver_status == "unavailable":
         raise Refused(422, "resolver_unavailable")
-    if resolver.snapshot_access_lost or any(
+    if author_revoked or resolver.snapshot_access_lost or any(
         item["code"] == "mnpi_breach" for item in evaluated.blockers
     ):
         return False
