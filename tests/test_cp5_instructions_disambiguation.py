@@ -44,6 +44,8 @@ def test_instruction_scope(issuer, issuer_id, pathway, run_id):
         as_of=date(2026, 11, 15),
         case_kind="public",
     )
+    with pytest.raises(ValueError, match="CP-4 instructions require the run context"):
+        launch.instructions(run, "CP-4")
     for module in ("CP-5", "CP-2"):
         head, method = launch.instructions(run, module).decode().split(launch.METHOD_MARK, 1)
         assert launch.TRANSPORT_RULES + launch.ROUTING_RULES in head
@@ -64,9 +66,9 @@ def test_instruction_scope(issuer, issuer_id, pathway, run_id):
         assert "Omitting the register or any required column is rejected" in head
 
 
-@pytest.fixture
-def check_cp5(tmp_path):
-    prepared, task, context = good_task(tmp_path, "CP-5", "deep_credit_assessment")
+@pytest.fixture(params=["earnings_update", "deep_credit_assessment"])
+def check_cp5(tmp_path, request):
+    prepared, task, context = good_task(tmp_path, "CP-5", request.param)
     raw = answer(context, list(prepared.plan.layout.routes))
     base = _without_placeholders(raw, ("T5.1",))
     check = launch.checker(prepared.layout)
