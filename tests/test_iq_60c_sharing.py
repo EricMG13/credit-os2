@@ -73,6 +73,7 @@ def test_ex_60c_01_hold_and_whole_response_redaction(host, app):
 
 def test_ex_60c_02_and_03_clone_is_private_and_has_live_results(host, app):
     _record(host, "issuer_a")
+    host.commit()
     _create(host, app)
     _members(host)
     assert _preview(host, app_id=APP)["blocks"][1]["rows"][0]["valueText"] == "180"
@@ -124,6 +125,7 @@ def test_ex_60c_04_roster_and_deal_grants(host, app):
     _update(host, 0, account_id=ALICE.id)
     _update(host, 1, desk_id="DESK-2")
     host.execute(fixture.GRANT, ("issuer_a", BOB.id, STAMP))
+    host.commit()
     _fails(403, "cross_desk_forbidden", enabled, host)
     _fails(409, "roster_unavailable_or_stale", enabled, host, expected_roster_rev=1)
     assert sharing.list_app_shares(host, APP, **OWNER) == []
@@ -170,6 +172,7 @@ def test_ex_60c_06_explicit_upgrade_and_rollback(host, app):
     assert confirm(sharing_enabled=True)["grantedVersion"] == 2
     assert _open(host)["definition"] == v2
     fixture._state(host, "conn_rv", status="suspended")
+    host.commit()
     store.rollback_app_pointer(host, APP, target_version=1, **_create_request(rev=2, op="rollback"))
     for actor, version in ((ALICE, 1), (BOB, 2)):
         opened = _open(host, actor=actor)
