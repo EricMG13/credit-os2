@@ -39,11 +39,13 @@ from deploy_workflow.iq import (
 )
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.connector_observations import (
+    evaluate_session_connector_rights,
     pin_observation_to_note,
     record_observation,
 )
 from deploy_workflow.iq.connectors import (
     ConnectorConflict,
+    ConnectorRights,
     register_connector,
     retire_connector,
     suspend_connector,
@@ -103,6 +105,7 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
             note_id=note,
             observation=saved,
             now=BEFORE,
+            authority=partial(read_authority, clock=lambda: clock.now),
             clock=lambda: clock.now,
         )
     created = _request(case, "POST", "/sessions", {"noteId": note}, status=201)
@@ -297,6 +300,7 @@ def test_queue_writes_and_safe_cancel(pinned_chat, monkeypatch):
     second = _request(case, "POST", path, body, status=201)["item"]
     item = f"{path}/{second['id']}"
     assert _request(case, "PATCH", item, body)["item"]["id"] == second["id"] != first["id"]
+    other = _request(case, "POST", path, {"text": "Another queued question"}, status=201)["item"]
     assert MARKER in str(_request(case, "GET", path))
     with store.write() as db:
         queue.set_paused(db, sid, None, now=BEFORE)
@@ -312,13 +316,10 @@ def test_queue_writes_and_safe_cancel(pinned_chat, monkeypatch):
     dispatched = list(case.arrivals)
     assert iq_admission.drain_from_request(_dep(case), sid) is None
     assert clock.now == NOW
+    paused = {"paused": True, "pauseCause": "connector_restricted"}
     with store.read() as db:
         after_admission = install.table_digests(db)
-        assert queue.list_payload(db, sid) == {
-            "items": [second],
-            "paused": True,
-            "pauseCause": "connector_restricted",
-        }
+        assert queue.list_payload(db, sid) == {"items": [second, other], **paused}
     assert after_admission.pop("queue_pause") != before_admission.pop("queue_pause")
     assert after_admission == before_admission
     before = _snapshot(store)
@@ -326,8 +327,11 @@ def test_queue_writes_and_safe_cancel(pinned_chat, monkeypatch):
     _refuses_retention(case, "PATCH", item, body)
     _refuses_retention(case, "POST", path + "/resume")
     assert _snapshot(store) == before and case.arrivals == dispatched
-    assert _request(case, "DELETE", item) == {
-        "cancelled": True,
+    assert _request(case, "DELETE", item) == {"cancelled": True}
+    with store.read() as db:
+        assert queue.list_payload(db, sid) == {"items": [other], **paused}
+    clock.now = BEFORE
+    assert _request(case, "DELETE", f"{path}/{other['id']}") == {
         "items": [],
         "paused": False,
         "pauseCause": None,
@@ -736,6 +740,7 @@ def _install_wrong_role_after_host_commit_fails(case, private, note):
             note_id=note,
             observation=saved,
             now=BEFORE,
+            authority=partial(read_authority, clock=lambda: BEFORE),
             clock=lambda: BEFORE,
         )
         host.set_authorizer(authorize)
@@ -771,6 +776,12 @@ def test_missing_durable_pin_marker_blocks_chat_and_dispatch(pinned_chat, role_b
                 "REPLACE INTO meta VALUES (?, ?)",
                 (f"connector_pins_required:{note}", json.dumps(["missing-host-commit-version"])),
             )
+    with store.read() as iq, closing(open_host_private(private, read_only=True)) as host:
+        authority = partial(read_authority, clock=lambda: BEFORE)
+        rights = evaluate_session_connector_rights(
+            iq, host, sid, actor_id=_admin(case).id, now=BEFORE, authority=authority
+        )
+        assert rights == ConnectorRights()
     before, dispatched = _snapshot(store), list(case.arrivals)
     assert _request(case, "GET", path, status=404) == MISSING
     assert _request(case, "POST", path + "/messages", fresh, status=404) == MISSING

@@ -1,8 +1,9 @@
 import hashlib
 import json
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from functools import partial
 
 import pytest
@@ -22,6 +23,7 @@ from deploy_workflow.storage_core.host_private import open_host_private
 
 __all__ = ["iq_path"]
 NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
+_LIFECYCLE_EXPIRY = NOW + timedelta(seconds=1)
 DEFINITION = json.loads("""{"version": 1, "display_name": "Series", "source_class": "macro",
   "operator_name": "Desk", "operator_contact": "desk@example.test",
   "credential_binding_name": "SERIES_KEY", "supported_dimensions": ["period"],
@@ -451,28 +453,87 @@ def test_model_projection_uses_live_time_for_both_policies(registry, expiring_ve
     )
 
 
-@pytest.mark.parametrize("time_source", ["clock", "authority"])
-def test_reviewed_repair_uses_time_after_both_locks(registry, iq_path, time_source):
-    _, _, change, admin = registry
-    expiry = NOW + timedelta(seconds=1)
-    rights = RIGHTS | {"retention_expires_at": expiry.isoformat()}
-    _stage(change, admin, 0, DEFINITION)
+def test_validate_uses_rights_and_audit_time_after_write_lock(registry):
+    host, _, change, admin = registry
+    rights = RIGHTS | {"retention_expires_at": _LIFECYCLE_EXPIRY.isoformat()}
+    change(c.register_connector, 0, definition=DEFINITION | {"rights": rights})
+
+    def clock() -> datetime:
+        assert host.in_transaction
+        return _LIFECYCLE_EXPIRY
+
+    validate = partial(change, c.validate_connector, 1, clock=clock)
+    before = install.table_digests(host)
+    _error(
+        c.ConnectorRefused,
+        (422, "validation_check_mismatch"),
+        validate,
+        checks=_checks(admin.id, "retention"),
+    )
+    assert install.table_digests(host) == before
+    allowed, _ = _checks(admin.id)
+    expired = allowed | {"right": "retention", "permitted": False}
+    assert validate(checks=(allowed, expired))["status"] == "validated"
+    sql = "SELECT recorded_at FROM connector_audit_ops WHERE operation_id = 'op-1'"
+    assert host.execute(sql).fetchone() == (_LIFECYCLE_EXPIRY.isoformat(),)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        ("apply_repair", "clock"),
+        ("apply_repair", "authority"),
+        ("apply_repair", "default"),
+        ("suspend", "clock"),
+        ("suspend", "default"),
+    ],
+)
+def test_reviewed_repair_uses_time_after_both_locks(registry, iq_path, monkeypatch, scenario):
+    host, _, change, admin = registry
+    action, _ = scenario
+    rights = RIGHTS | {"retention_expires_at": _LIFECYCLE_EXPIRY.isoformat()}
+    expiring = DEFINITION | {"rights": rights}
+    _stage(change, admin, 0, expiring if action == "suspend" else DEFINITION)
     change(c.approve_connector, 2)
-    _stage(change, admin, 3, DEFINITION | {"version": 2, "rights": rights})
-    host = registry[0]
+    if action == "apply_repair":
+        _stage(change, admin, 3, expiring | {"version": 2})
     host_path = host.execute("PRAGMA database_list").fetchone()[2]
     with install.connect(iq_path) as iq, closing(sqlite3.connect(host_path)) as blocker:
-        _assert_repair_time_under_locks(registry, iq, blocker, expiry, time_source)
+        _assert_repair_time_under_locks(registry, iq, blocker, monkeypatch, scenario)
 
 
-def _assert_repair_time_under_locks(registry, iq, blocker, expiry, time_source):
+def _repair_timing(
+    time_source: str, decision_time: Callable[[], datetime], monkeypatch: pytest.MonkeyPatch
+) -> dict[str, Callable[[], datetime] | Callable[[], Authority]]:
+    if time_source == "clock":
+        return {"clock": decision_time}
+    if time_source == "authority":
+        return {
+            "clock": lambda: NOW,
+            "authority": lambda: Authority("live", 7, decision_time(), frozenset()),
+        }
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            assert tz is UTC
+            return decision_time()
+
+    monkeypatch.setattr(c, "datetime", Clock)
+    return {}
+
+
+def _assert_repair_time_under_locks(registry, iq, blocker, monkeypatch, scenario):
     host, _, change, admin = registry
-    scope = {"connector_id": "active", "actor": admin, "action": "apply_repair", "iq": iq}
+    action, time_source = scenario
+    expiry = _LIFECYCLE_EXPIRY
+    scope = {"connector_id": "active", "actor": admin, "action": action, "iq": iq}
     preview = partial(c.preview_connector_impact, host, **scope)
     reviewed = preview(now=NOW)
     later = preview(now=expiry)
-    assert "retention" not in reviewed["permissionDelta"]
-    assert later["permissionDelta"]["retention"] == {"before": True, "after": False}
+    changed, unchanged = (reviewed, later) if action == "suspend" else (later, reviewed)
+    assert changed["permissionDelta"]["retention"] == {"before": True, "after": False}
+    assert "retention" not in unchanged["permissionDelta"]
     at = NOW
 
     def after_wait(sql):
@@ -481,20 +542,17 @@ def _assert_repair_time_under_locks(registry, iq, blocker, expiry, time_source):
             at = expiry
             blocker.rollback()
 
-    def decision_time():
+    def decision_time() -> datetime:
         assert iq.in_transaction and host.in_transaction
         return at
 
-    timing = (
-        {"clock": decision_time}
-        if time_source == "clock"
-        else {"authority": lambda: Authority("live", 7, decision_time(), frozenset())}
-    )
+    timing = _repair_timing(time_source, decision_time, monkeypatch)
+    expected_rev = 3 if action == "suspend" else 5
     repair = partial(
         change,
         c.apply_connector_repair,
-        5,
-        action="apply_repair",
+        expected_rev,
+        action=action,
         reason="Reviewed",
         iq=iq,
         **timing,
@@ -513,11 +571,13 @@ def _assert_repair_time_under_locks(registry, iq, blocker, expiry, time_source):
         assert at == expiry
         assert (install.table_digests(host), install.table_digests(iq)) == before
         assert (host.total_changes, iq.total_changes) == writes
-        assert repair(expected_impact_digest=later["impactDigest"])["activeVersion"] == 2
+        result = repair(expected_impact_digest=later["impactDigest"])
+        expected = ("suspended", 1) if action == "suspend" else ("approved", 2)
+        assert (result["status"], result["activeVersion"]) == expected
     finally:
         host.set_trace_callback(None)
-    sql = "SELECT recorded_at FROM connector_audit_ops WHERE operation_id = 'op-5'"
-    assert host.execute(sql).fetchone() == (expiry.isoformat(),)
+    sql = "SELECT recorded_at FROM connector_audit_ops WHERE operation_id = ?"
+    assert host.execute(sql, (f"op-{expected_rev}",)).fetchone() == (expiry.isoformat(),)
 
 
 @pytest.mark.parametrize("connector", [" ", "\t", " active", "active "])
@@ -526,6 +586,22 @@ def test_external_authority_rejects_noncanonical_connector_ids(tmp_path, connect
     _write_authority(path, suspended_connectors=[connector])
     with pytest.raises(AuthorityUnavailableError):
         read_authority(authority_path=path, clock=lambda: NOW)
+
+
+@pytest.mark.parametrize("connector_id", [" active", "active ", "active\t"])
+def test_registration_rejects_padded_connector_ids(registry, connector_id):
+    host, _, change, _ = registry
+    before = install.table_digests(host)
+    _error(
+        c.ConnectorRefused,
+        (422, "invalid_operation"),
+        change,
+        c.register_connector,
+        0,
+        connector_id=connector_id,
+        definition=DEFINITION,
+    )
+    assert install.table_digests(host) == before
 
 
 def test_repair_binds_note_status_and_records_reason(registry, iq_path):

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { PublishPreviewReply } from "../../connected/api/notesApi";
 import { ConnectedApp } from "../../connected/ConnectedApp";
 import { press } from "../../connected/MarketFileSettings.support";
 import { IqChat } from "../../iq/IqChat";
@@ -376,7 +377,6 @@ it("loads permitted metadata only when the mounted IQ picker is opened", async (
   expect(fetcher.mock.calls.some(([input]) => urlOf(input).startsWith(analyst))).toBe(false);
   press(button("Data sources"));
   const region = await screen.findByRole("region", { name: "Data sources" });
-  expect(region).not.toHaveAttribute("tabindex");
   const picker = within(region);
   expect(await picker.findByText("Desk rates")).toBeVisible();
   const details = ["as of date", "period", /Yield/, /· bp/, "Business days only", /macro · fresh/];
@@ -385,6 +385,36 @@ it("loads permitted metadata only when the mounted IQ picker is opened", async (
   }
   expect(picker.getAllByText(/ · (Allowed|Denied)$/)).toHaveLength(6);
   expect(picker.queryByText("SECRET_VALUE")).toBeNull();
+});
+
+it("reaches the last source in a long picker by keyboard", async () => {
+  const names = Array.from({ length: 20 }, (_, index) => `Desk rates ${String(index + 1)}`);
+  const connectors = names.map((displayName, index) => ({
+    ...permittedSource,
+    connectorId: `desk-${String(index + 1)}`,
+    displayName,
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((input) =>
+      urlOf(input) === analyst ? jsonReply({ connectors }) : pendingResponse(),
+    ),
+  );
+  render(<IqChat />);
+  press(button("Data sources"));
+  const picker = within(screen.getByRole("region", { name: "Data sources" }));
+  const headings = await picker.findAllByRole("heading", { name: /^Desk rates /u });
+  expect(headings).toHaveLength(names.length);
+  for (const heading of headings) {
+    expect(within(heading).getByRole("button").tabIndex).toBe(0);
+  }
+  const first = picker.getByRole("button", { name: "Desk rates 1" });
+  const last = picker.getByRole("button", { name: "Desk rates 20" });
+  first.focus();
+  fireEvent.keyDown(first, { key: "End" });
+  expect(last).toHaveFocus();
+  fireEvent.keyDown(last, { key: "Home" });
+  expect(first).toHaveFocus();
 });
 
 it.each([
@@ -618,7 +648,14 @@ it("preserves a Memory edit during refresh and unmounts after same-account demot
   expect(fetcher.mock.calls.filter(([input]) => urlOf(input) === memoryPath)).toHaveLength(1);
 });
 
-it("clears the queue and reloads on a production cancellation receipt", async () => {
+it.each([
+  ["a cancellation acknowledgement", { cancelled: true }],
+  [
+    "a redacted cancellation receipt",
+    { cancelled: true, items: [], paused: false, pauseCause: null },
+  ],
+  ["an authorized queue response", { items: [], paused: false, pauseCause: null }],
+] as const)("clears the queue and reloads on %s", async (_kind, receipt) => {
   const sessionPath = `/connected/iq/sessions/${TEST_SID}`;
   const session = makeSession({
     queued: {
@@ -644,7 +681,7 @@ it("clears the queue and reloads on a production cancellation receipt", async ()
     const path = urlOf(input);
     if (path === sessionPath) return loadSession();
     if (path === `${sessionPath}/queue/32` && init?.method === "DELETE") {
-      return jsonReply({ cancelled: true, items: [], paused: false, pauseCause: null });
+      return jsonReply(receipt);
     }
     return pendingResponse();
   });
@@ -749,6 +786,132 @@ it.each(["focus", "visibilitychange", "viewer"])(
     expect(fetcher).toHaveBeenCalledTimes(2);
   },
 );
+
+const restrictedDraft = {
+  id: 224,
+  rev: 4,
+  status: "draft",
+  title: "Restricted draft title",
+  text: "Restricted draft body",
+  mnpi_label: "public",
+  entries: [],
+  session_id: null,
+} as const;
+const draftPath = "/connected/iq/notes/224";
+
+it.each(["retention_not_permitted", "display_not_permitted", "connector_restricted"])(
+  "clears a draft after Save returns %s",
+  async (error) => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error }, { status: 422 }));
+    vi.stubGlobal("fetch", fetcher);
+    const onNoteUnavailable = vi.fn();
+    render(
+      <NoteEditorMode
+        note={restrictedDraft}
+        noteWritesEnabled
+        onNoteUnavailable={onNoteUnavailable}
+      />,
+    );
+    expect(screen.getByText(restrictedDraft.title)).toBeVisible();
+    const editor = screen.getByRole("textbox", { name: "Note text" });
+    expect(editor).toHaveValue(restrictedDraft.text);
+    fireEvent.change(editor, { target: { value: `${restrictedDraft.text} with an edit` } });
+    press(button("Save draft"));
+
+    expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      draftPath,
+      expect.objectContaining({ method: "PATCH" }),
+    );
+    expect(onNoteUnavailable).toHaveBeenCalledExactlyOnceWith(restrictedDraft.id);
+    expect(screen.queryByText(restrictedDraft.title)).toBeNull();
+    expect(editor).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
+  },
+);
+
+it("requires a fresh author-only preview after the broad public preview is refused", async () => {
+  const authorId = 7;
+  const broadPreview = `${draftPath}/publish-preview?rev=4&eligible_rows_only=0`;
+  const narrowedPreview = `${broadPreview}&intended_audience=7`;
+  const pending = makeDeferred();
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const path = urlOf(input);
+    if (path === broadPreview && init?.method === "GET") {
+      return jsonReply({ error: "not_found" }, 404);
+    }
+    if (path === narrowedPreview && init?.method === "GET") return pending.promise;
+    expect(path).toBe(`${draftPath}/publish`);
+    expect(init?.method).toBe("POST");
+    return jsonReply({ error: "retention_not_permitted" }, 422);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const onNoteUnavailable = vi.fn();
+  render(
+    <NoteEditorMode
+      note={restrictedDraft}
+      viewerId={authorId}
+      publishPreviewEnabled
+      onNoteUnavailable={onNoteUnavailable}
+    />,
+  );
+  const narrow = await screen.findByRole("button", { name: "Preview for author only" });
+  expect(screen.getByRole("alert")).toHaveTextContent("Pre-publish checks are unavailable.");
+  expect(button("Publish")).toBeDisabled();
+  expect(fetcher.mock.calls.map(([input]) => urlOf(input))).toEqual([broadPreview]);
+  press(narrow);
+  expect(button("Publish")).toBeDisabled();
+  fireEvent.submit(screen.getByRole("form", { name: "Pre-publish checks" }));
+  expect(fetcher.mock.calls.map(([input]) => urlOf(input))).toEqual([broadPreview, narrowedPreview]);
+
+  const proof: PublishPreviewReply = {
+    authorityState: "d04a_controlled_proof",
+    authorityReasons: [],
+    resolverStatus: "ready",
+    eligible: true,
+    blockingReasons: [],
+    claims: [],
+    unsupportedOperations: [],
+    omittedOperations: [],
+    canPreviewEligibleRowsOnly: false,
+    advisories: [],
+    uncheckedProse: false,
+    intendedAudience: [authorId],
+    availableAudience: [
+      { id: authorId, label: "Mina Patel" },
+      { id: 9, label: "Owen Cole" },
+    ],
+    previewDigest: "d".repeat(64),
+    trace: {
+      policyDigest: "a".repeat(64),
+      contentDigest: "b".repeat(64),
+      buildSha: "f".repeat(40),
+      venue: "d04a-isolated-proof",
+      pins: [],
+    },
+  };
+  pending.resolve(Response.json(proof));
+  await waitFor(() => expect(button("Publish")).toBeEnabled());
+  expect(screen.getByRole("checkbox", { name: "Mina Patel" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Owen Cole" })).not.toBeChecked();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  press(button("Publish"));
+
+  expect(await screen.findByText(/server refused this revision/u)).toBeVisible();
+  expect(parseRequestBody(fetcher.mock.calls[2]?.[1])).toEqual({
+    rev: restrictedDraft.rev,
+    operation_id: expect.any(String) as unknown,
+    intended_audience: [authorId],
+    eligible_rows_only: false,
+    preview_digest: proof.previewDigest,
+  });
+  const editor = screen.getByRole("textbox", { name: "Note text" });
+  expect(editor).toHaveValue(restrictedDraft.text);
+  expect(editor).not.toHaveAttribute("readonly");
+  expect(onNoteUnavailable).not.toHaveBeenCalled();
+});
 
 it("clears the edition when the withdrawal reply contains only its status", async () => {
   const fetcher = vi

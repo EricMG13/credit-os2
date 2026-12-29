@@ -151,8 +151,9 @@ def _is_fresh(values: Mapping[str, Any], policy: Row, now: datetime) -> bool:
     return True
 
 
-def _clear_unusable_display(values: dict[str, Any]) -> None:
+def _clear_unusable_value(values: dict[str, Any]) -> None:
     if values["value_text"] is None or values["status"] in _NO_DISPLAY_VALUE:
+        values["value_text"] = None
         values["display_text"] = None
 
 
@@ -165,7 +166,7 @@ def _observation(
 ) -> ConnectorObservation:
     values: dict[str, Any] = dict(row)
     del values["created_at"]
-    _clear_unusable_display(values)
+    _clear_unusable_value(values)
     for name in _TIMES:
         if values[name] is not None:
             values[name] = datetime.fromisoformat(values[name])
@@ -224,7 +225,7 @@ def record_observation(
             data[name] = _utc_stamp(data[name])
     if observation.value_text is None and observation.status == "fresh":
         data["status"] = "missing"
-    _clear_unusable_display(data)
+    _clear_unusable_value(data)
     fingerprint = {key: value for key, value in data.items() if key != "ingestion_time"}
     data["observation_version"] = hashlib.sha256(canonical_json(fingerprint).encode()).hexdigest()
     stamp = _utc_stamp(now)
@@ -258,12 +259,10 @@ def record_observation(
             raise ConnectorRefused("invalid_observation") from error
 
 
-def _authority(
-    source: AuthoritySource, outside: Sequence[Path] = (), *, now: datetime | None = None
-) -> Authority:
+def _authority(source: AuthoritySource, outside: Sequence[Path] = ()) -> Authority:
     try:
         if source is None:
-            return read_authority(outside=outside, clock=None if now is None else lambda: now)
+            return read_authority(outside=outside)
         authority = source() if callable(source) else source
     except AuthorityUnavailableError as error:
         raise ConnectorUnavailable() from error
@@ -354,7 +353,7 @@ def resolve_observation(
         raise ConnectorNotFound()
     with read_transaction(host):
         outside = lookup.get("outside", ())
-        live = _authority(lookup["authority"], outside, now=lookup["now"])
+        live = _authority(lookup["authority"], outside)
         now = _decision_time(live, lookup["now"])
         row = _latest(host, lookup["connector_id"], lookup["observation_id"], approved=True)
         row = _require_visible(host, row)
@@ -427,7 +426,7 @@ def pin_observation_to_note(
         if clock is None:
             clock = partial(datetime.now, UTC)
         post_lock_now = clock()
-        live = _authority(source, roots, now=post_lock_now)
+        live = _authority(source, roots)
         now = _decision_time(live, pin["now"], post_lock_now)
         policy, rights = _live_policy(host, row, actor.id, live, now, outside=roots)
         require_connector_rights(rights, RETAINED_READ)
@@ -493,7 +492,7 @@ def _evaluate(
         try:
             roots = decision.get("outside", ())
             now = decision.get("now")
-            live = _authority(decision.get("authority"), roots, now=now)
+            live = _authority(decision.get("authority"), roots)
             at = _decision_time(live, now)
             rights = asdict(_ALL)
             for row in pins:
@@ -537,7 +536,13 @@ def resolve_session_pinned_note_ids(iq: Connection, session_id: str) -> tuple[in
 def evaluate_session_connector_rights(
     iq: Connection, host: Connection, session_id: str, **decision: Unpack[_Decision]
 ) -> ConnectorRights:
+    from deploy_workflow.iq import doc_versions
+
     _lock_order(host, iq)
     with read_transaction(iq):
         linked = resolve_session_pinned_note_ids(iq, session_id)
-        return _evaluate(host, linked, **decision)
+        # Check the required roles and evaluate the installed pins in the same host snapshot.
+        with read_transaction(host):
+            if any(doc_versions.missing_required_connector_pins(iq, host, note) for note in linked):
+                return _NO_RIGHTS
+            return _evaluate(host, linked, **decision)

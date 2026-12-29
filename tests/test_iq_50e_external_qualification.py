@@ -447,6 +447,34 @@ def test_retention_is_rechecked_at_response_completion(
 
 
 @pytest.mark.parametrize("case", [_RETAIN_UNTIL_EXPIRY], indirect=True)
+@pytest.mark.parametrize("upgrade", [False, True])
+def test_response_delay_counts_from_live_admission_time(
+    case: Case, enabled: None, monkeypatch: MonkeyPatch, upgrade: bool
+) -> None:
+    live = Authority("live", 7, NOW + timedelta(milliseconds=500), frozenset())
+    scope = replace(case.harness._scope, authority=live)
+    case = replace(case, harness=OfflineQualification(case.iq, case.host, scope, case.replay))
+    _catalogue(case)
+
+    call_tool = mcp_client.call_tool
+
+    def call_and_upgrade(
+        server: mcp_servers.Server, wire: mcp_client.Wire, tool: str, arguments: dict[str, object]
+    ) -> str:
+        text = call_tool(server, wire, tool, arguments)
+        _register(case.host, case.admin, case.server, version=2)
+        return text
+
+    if upgrade:
+        monkeypatch.setattr(mcp_client, "call_tool", call_and_upgrade)
+    case.replay.replies.append(replace(_reply("tools/call", VALUES), socket_seconds=0.5))
+    _refuses(_invoke, "retention_not_permitted", 403, case, use=ReadUse(retain=True))
+    receipt = case.harness.receipt()
+    assert receipt.dispatch_counts["call"] == 1 and receipt.elapsed_ms["call"] == 500
+    assert not case.harness._history
+
+
+@pytest.mark.parametrize("case", [_RETAIN_UNTIL_EXPIRY], indirect=True)
 def test_same_schema_upgrade_cannot_extend_old_record_retention(
     case: Case,
     enabled: None,

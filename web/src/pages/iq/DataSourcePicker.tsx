@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { ChevronRight } from "@untitledui/icons";
+import { useCallback, useEffect, useId, useState, type KeyboardEvent } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import {
   loadAnalystDataSources,
@@ -52,8 +53,7 @@ export function DataSourcePicker({ viewerId }: { viewerId?: number }) {
       aria-label="Data sources"
       className={
         "grid max-h-80 gap-3 overflow-y-auto border-t border-border-hairline bg-surface-card " +
-        "px-4 py-3 text-small outline-focus-ring focus-visible:outline-2 " +
-        "focus-visible:-outline-offset-2"
+        "px-4 py-3 text-small"
       }
     >
       <PickerContent key={`${String(viewerId ?? "")}:${String(revision)}`} />
@@ -75,31 +75,72 @@ function PickerContent() {
   return (
     <ul className="grid gap-3 divide-y divide-border-hairline">
       {value.map((source) => (
-        <li key={source.connectorId} className="grid gap-2 wrap-anywhere pb-3 last:pb-0">
-          <h2 className="font-semibold text-text-primary">{source.displayName}</h2>
-          <p className="text-text-secondary">
-            {source.sourceClass.replaceAll("_", " ")} · {source.freshness}
-          </p>
-          <p className="text-text-secondary">
-            Coverage <span>{source.coverage.join(", ") || "–"}</span> · Cutoff policy{" "}
-            <span>{source.cutoffPolicy.replaceAll("_", " ")}</span>
-          </p>
-          <ul className="grid gap-1 text-text-secondary">
-            {source.fields.map((field) => (
-              <li key={field.fieldId}>
-                <strong>{field.label}</strong> · {field.unit}
-                {field.limitations && <p>{field.limitations}</p>}
-                {field.rights && <RightsBadges rights={field.rights} />}
-              </li>
-            ))}
-          </ul>
-          {source.fields.some((field) => field.rights) && (
-            <p className="font-semibold text-text-secondary">Connector defaults</p>
-          )}
-          <RightsBadges rights={source.rights} />
-        </li>
+        <SourceDisclosure key={source.connectorId} source={source} />
       ))}
     </ul>
+  );
+}
+
+function focusEdgeSource(event: KeyboardEvent<HTMLButtonElement>) {
+  if (event.key !== "Home" && event.key !== "End") return;
+  const buttons = event.currentTarget
+    .closest("ul")
+    ?.querySelectorAll<HTMLButtonElement>(":scope > li > h2 > button");
+  if (!buttons?.length) return;
+  event.preventDefault();
+  buttons[event.key === "Home" ? 0 : buttons.length - 1]?.focus();
+}
+
+function SourceDisclosure({
+  source,
+}: {
+  source: Awaited<ReturnType<typeof loadAnalystDataSources>>[number];
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const detailsId = useId();
+  return (
+    <li className="grid gap-2 wrap-anywhere pb-3 last:pb-0">
+      <h2 className="font-semibold text-text-primary">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          className={
+            "group flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm " +
+            "text-start outline-focus-ring focus-visible:outline-2"
+          }
+          onClick={() => {
+            setExpanded((current) => !current);
+          }}
+          onKeyDown={focusEdgeSource}
+        >
+          <ChevronRight aria-hidden="true" className="size-4 shrink-0 group-aria-expanded:rotate-90" />
+          {source.displayName}
+        </button>
+      </h2>
+      <div id={detailsId} hidden={!expanded} className={expanded ? "grid gap-2" : undefined}>
+        <p className="text-text-secondary">
+          {source.sourceClass.replaceAll("_", " ")} · {source.freshness}
+        </p>
+        <p className="text-text-secondary">
+          Coverage <span>{source.coverage.join(", ") || "–"}</span> · Cutoff policy{" "}
+          <span>{source.cutoffPolicy.replaceAll("_", " ")}</span>
+        </p>
+        <ul className="grid gap-1 text-text-secondary">
+          {source.fields.map((field) => (
+            <li key={field.fieldId}>
+              <strong>{field.label}</strong> · {field.unit}
+              {field.limitations && <p>{field.limitations}</p>}
+              {field.rights && <RightsBadges rights={field.rights} />}
+            </li>
+          ))}
+        </ul>
+        {source.fields.some((field) => field.rights) && (
+          <p className="font-semibold text-text-secondary">Connector defaults</p>
+        )}
+        <RightsBadges rights={source.rights} />
+      </div>
+    </li>
   );
 }
 

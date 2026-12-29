@@ -282,10 +282,7 @@ def _mutate_queue(
         if handler.command == "DELETE" and not iq_chat._connector_visible(
             db, deps.chat_deps, sid, account.id
         ):
-            return http_base.Reply(
-                200,
-                {"cancelled": True, "items": [], "paused": False, "pauseCause": None},
-            )
+            return http_base.Reply(200, {"cancelled": True})
         iq_chat._require_connector_access(db, deps.chat_deps, sid, account.id)
         payload = queue.list_payload(db, sid)
     if handler.command == "DELETE":

@@ -474,7 +474,7 @@ def _transition(host: Db, action: str, req: _Request, row: Row | None, at: str) 
     return receipt | {"candidateVersion": candidate, "replayed": False}
 
 
-def _record(host: Db, action: str, req: _Request, now: datetime, digest: str) -> ConnectorResult:
+def _record(host: Db, action: str, req: _Request, digest: str) -> ConnectorResult:
     key, expected = req["connector_id"], req["expected_rev"]
     identity = (key, req["actor"].id, req["operation_id"])
     sql = """SELECT payload_digest, result_json FROM connector_audit_ops
@@ -491,6 +491,7 @@ def _record(host: Db, action: str, req: _Request, now: datetime, digest: str) ->
         raise _stale_preview()
     if state is not None and state["status"] == "retired":
         raise ConnectorRefused("invalid_transition")
+    now = req["now"]
     expected_impact = req.get("expected_impact_digest")
     if state is not None and expected_impact is not None:
         options: _PreviewOptions = {
@@ -577,8 +578,11 @@ def _repair_action(request: _Request) -> str:
 
 
 def _request_digest(action: str, request: _Request, *, repair: bool) -> str:
-    identifiers = request["connector_id"], request["operation_id"]
-    if not all(type(value) is str and value.strip() for value in identifiers):
+    connector_id = request["connector_id"]
+    identifiers = connector_id, request["operation_id"]
+    if not all(type(value) is str and value.strip() for value in identifiers) or (
+        action == "register" and connector_id != connector_id.strip()
+    ):
         raise ConnectorRefused("invalid_operation")
     if type(expected := request["expected_rev"]) is not int or not 0 <= expected < 2**63:
         raise ConnectorRefused("invalid_revision")
@@ -604,7 +608,9 @@ def _request_digest(action: str, request: _Request, *, repair: bool) -> str:
 
 
 def _locked_lifecycle_time(action: str, request: _Request, *, repair: bool) -> datetime:
-    clock = request.get("clock") if repair else None
+    clock = request.get("clock")
+    if clock is None and repair:
+        clock = partial(datetime.now, UTC)
     times = (request["now"],) if clock is None else (request["now"], clock())
     if any(at.utcoffset() is None for at in times):
         raise ConnectorRefused("invalid_operation")
@@ -613,8 +619,7 @@ def _locked_lifecycle_time(action: str, request: _Request, *, repair: bool) -> d
         live = _live_authority(request.get("authority"), request.get("outside", ()))
         if live is not None and request["connector_id"] in live.suspended_connectors:
             raise ConnectorRefused("invalid_transition")
-        if repair:
-            now = _effective_now(now, live)
+        now = _effective_now(now, live)
     return now
 
 
@@ -626,8 +631,8 @@ def _lifecycle(action: str, /, host: Db, **request: Unpack[_Request]) -> Connect
     digest = _request_digest(action, request, repair=repair)
     _lock_order(host, iq)
     with write_transaction(iq) if iq is not None else nullcontext(), write_transaction(host):
-        now = _locked_lifecycle_time(action, request, repair=repair)
-        return _record(host, action, request, now, digest)
+        request["now"] = _locked_lifecycle_time(action, request, repair=repair)
+        return _record(host, action, request, digest)
 
 
 register_connector = partial(_lifecycle, "register")

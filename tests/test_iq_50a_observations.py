@@ -29,6 +29,7 @@ from deploy_workflow.iq import (
 from deploy_workflow.iq import connector_observations as observations
 from deploy_workflow.iq import connectors as registry
 from deploy_workflow.iq import store as iq_store
+from deploy_workflow.storage_core import external_authority
 from deploy_workflow.storage_core.external_authority import (
     AUTHORITY_ENV,
     Authority,
@@ -199,7 +200,7 @@ def test_direct_pin_requires_missing_observation_after_host_commit_fails(stores)
     iq, host, admin, analyst = stores
     _approve(host, admin)
     saved = _record(host, admin)
-    note_id = _draft(iq, analyst)
+    note_id, session_id = _bound(iq, analyst)
 
     def authorize(action: int, argument: str | None, *_: object) -> int:
         if action == sqlite3.SQLITE_TRANSACTION and argument == "COMMIT":
@@ -215,9 +216,12 @@ def test_direct_pin_requires_missing_observation_after_host_commit_fails(stores)
 
     assert host.execute("SELECT observation_version FROM note_connector_pins").fetchall() == []
     decision = {"actor_id": analyst.id, "authority": AUTH, "now": NOW}
+    session_rights = partial(observations.evaluate_session_connector_rights, iq, host, session_id)
     assert doc_versions.evaluate_connector_rights((iq, host), note_id, **decision) == DENIED
+    assert session_rights(**decision) == DENIED
     _pin(iq, host, analyst, note_id, saved)
     assert doc_versions.evaluate_connector_rights((iq, host), note_id, **decision) == ALL
+    assert session_rights(**decision) == ALL
 
 
 @pytest.mark.parametrize("wildcard", [False, True])
@@ -618,8 +622,17 @@ def test_freshness_also_respects_the_pinned_cutoff_and_max_age(stores):
     assert (result.observation_version, result.status) == (saved.observation_version, "stale")
 
 
-@pytest.mark.parametrize("status", ["fresh", "missing", "incompatible"])
-def test_removed_value_clears_display_at_ingestion_and_projection(stores, status):
+@pytest.mark.parametrize(
+    ("status", "value_text"),
+    [
+        ("fresh", None),
+        ("missing", None),
+        ("incompatible", None),
+        ("missing", "385"),
+        ("incompatible", "385"),
+    ],
+)
+def test_removed_value_clears_display_at_ingestion_and_projection(stores, status, value_text):
     _, host, admin, analyst = stores
     _approve(host, admin, field=SPREAD_FIELD)
     lookup = partial(
@@ -631,27 +644,31 @@ def test_removed_value_clears_display_at_ingestion_and_projection(stores, status
     saved = _record(host, admin, zero)
     current = lookup()
     assert (saved.value_text, saved.display_text) == (current.value_text, current.display_text)
-    assert (current.value_text, current.display_text) == ("0", "0 bp")
-    removed = _record(host, admin, replace(zero, status=status, value_text=None))
+    assert (current.status, current.value_text, current.display_text) == ("fresh", "0", "0 bp")
+    formatted = "385 bp" if value_text is not None else "0 bp"
+    removed = _record(
+        host, admin, replace(zero, status=status, value_text=value_text, display_text=formatted)
+    )
     assert (removed.value_text, removed.display_text) == (None, None)
-    sql = "SELECT display_text FROM connector_observations WHERE observation_version = ?"
-    assert host.execute(sql, (removed.observation_version,)).fetchone() == (None,)
-    _insert_legacy_formatted_value(host, removed.observation_version)
+    sql = """SELECT value_text, display_text FROM connector_observations
+             WHERE observation_version = ?"""
+    assert host.execute(sql, (removed.observation_version,)).fetchone() == (None, None)
+    _insert_legacy_formatted_value(host, removed.observation_version, value_text, formatted)
     current = lookup(observation_id="legacy-spread")
     expected = "missing" if status == "fresh" else status
     assert (current.status, current.value_text, current.display_text) == (expected, None, None)
 
 
-def _insert_legacy_formatted_value(host, version):
+def _insert_legacy_formatted_value(host, version, value_text, formatted):
     sql = """INSERT INTO connector_observations
              SELECT connector_id, descriptor_version, 'legacy-spread', 'legacy-version',
                     field_id, issuer_id, raw_issuer, perimeter, instrument_id, period,
-                    source_locator, value_text, '0 bp', unit, scale, currency, definition,
+                    source_locator, ?, ?, unit, scale, currency, definition,
                     limitations, observation_time, publication_time, release_vintage,
                     ingestion_time, timezone, status, created_at
              FROM connector_observations WHERE observation_version = ?"""
     with store.write_transaction(host):
-        host.execute(sql, (version,))
+        host.execute(sql, (value_text, formatted, version))
 
 
 def test_missing_pin_table_only_defaults_to_all_for_legacy_host(stores):
@@ -684,6 +701,32 @@ def test_default_authority_rejects_excluded_storage_path(stores, tmp_path, monke
         authority=None,
         outside=(tmp_path / "host",),
     )
+
+
+def test_default_authority_uses_live_time_despite_earlier_caller(stores, tmp_path, monkeypatch):
+    iq, host, admin, analyst = stores
+    expiry = NOW + timedelta(seconds=1)
+    _approve(host, admin, rights=POLICY | {"retention_expires_at": expiry.isoformat()})
+    note_id = _draft(iq, analyst)
+    _pin(iq, host, analyst, note_id, _record(host, admin))
+    authority_path = tmp_path / "authority.json"
+    _write_authority(authority_path, dated_at="2025-01-01T00:00:00Z", revoked_grants=[])
+    monkeypatch.setenv(AUTHORITY_ENV, str(authority_path))
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is UTC
+            return expiry
+
+    monkeypatch.setattr(external_authority, "datetime", Clock)
+    decision = {"actor_id": analyst.id, "now": NOW}
+    access = partial(observations.evaluate_note_connector_rights, host, note_id, **decision)
+    assert access(authority=AUTH) == ALL
+    assert access(authority=None) == replace(ALL, retention=False)
+    scope = _scope(analyst) | {"authority": None}
+    result = observations.project_coverage_observation(host, **scope)
+    assert result.value_text == "4.25" and not result.rights.retention
 
 
 def test_pin_checks_retention_and_lock_order(stores):

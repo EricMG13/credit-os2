@@ -16,6 +16,7 @@ from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
 from proof import iq_scripted_runtime
 
 app = data_sources.app
+publication_signing = data_sources.publication_signing
 AT = "2026-12-29T00:00:00Z"
 FIGI = "BBG000TEST01"
 FLAGS = "/connected/iq/workspace-flags"

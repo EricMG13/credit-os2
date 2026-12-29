@@ -280,7 +280,7 @@ class OfflineQualification:
         use: ReadUse,
         *,
         original: int | None = None,
-    ) -> tuple[mcp_servers.Server, int]:
+    ) -> tuple[mcp_servers.Server, int, datetime]:
         if not gates.is_capability_active("outside_mcp", admin_toggle):
             raise QualificationRefused("switch_off", status=404)
         if self._iq.in_transaction or self._host.in_transaction:
@@ -315,7 +315,7 @@ class OfflineQualification:
             raise QualificationRefused("unavailable", status=404) from error
         except ConnectorError as error:
             raise QualificationRefused("unavailable", status=error.status) from error
-        return server, version
+        return server, version, decision_now
 
     def _require_original(
         self, server: mcp_servers.Server, version: int, now: datetime, use: ReadUse
@@ -361,7 +361,7 @@ class OfflineQualification:
 
     def inspect_catalogue(self, *, now: datetime, admin_toggle: bool) -> None:
         with self._measure("catalogue"):
-            server, _ = self._access(now, admin_toggle, ReadUse())
+            server, _, _ = self._access(now, admin_toggle, ReadUse())
             self._status = "pending"
             # Keep the raw decimals for schema pinning.
             request_id, body, media = mcp_client._post(
@@ -380,7 +380,7 @@ class OfflineQualification:
         self, arguments: dict[str, object], *, now: datetime, admin_toggle: bool, use: ReadUse
     ) -> QualifiedRead:
         with self._measure("call"):
-            server, version = self._access(now, admin_toggle, use)
+            server, version, admitted_now = self._access(now, admin_toggle, use)
             self._require_ready()
             ask = {"server_id": server.id, "tool": self._scope.tool, "arguments": arguments}
             query = mcp_tools._query("mcp_call", ask)
@@ -396,7 +396,7 @@ class OfflineQualification:
             tool, args = committed["tool"], committed["arguments"]
             started = self._replay.seconds
             text = mcp_client.call_tool(server, self._replay._wire(), tool, args)
-            completed = now + timedelta(seconds=self._replay.seconds - started)
+            completed = admitted_now + timedelta(seconds=self._replay.seconds - started)
             self._access(completed, admin_toggle, use, original=version)
             values = _public_values(text)
             record = QualifiedRead(values, uuid4().hex if use.retain is True else None)
