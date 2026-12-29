@@ -19,13 +19,15 @@ from test_iq_40d_schema_lineage import _doc, _edition, _frozen
 from deploy_workflow.accounts.store import write_transaction
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
-from deploy_workflow.iq import doc_versions
+from deploy_workflow.iq import claims, claims_policy, doc_versions, notes
 from deploy_workflow.iq import monitoring_job as jobs
 from deploy_workflow.iq import monitoring_lineage as lineage
+from deploy_workflow.iq import publication_service as publication
 from deploy_workflow.iq.publication_service import Refused
 from deploy_workflow.signal import store
 from react_frontend import _hosted_signal
 from react_frontend.coverage_engine.service import CoverageService
+from react_frontend.routes_notes import _read_edition
 
 pytest_plugins = ["test_iq_40d_schema_lineage"]
 
@@ -355,11 +357,35 @@ def test_kill_switch_and_missing_schema(case: Case) -> None:
     jobs.on_signal_updated(ctx)
 
 
+def _delivered_root(ctx: jobs.MonitoringContext) -> None:
+    """Supply the matching IQ operation and V3 receipt order used by the hosted scan."""
+    _note(ctx, 1, delivered=False)
+    edition = publication.Edition(*_read_edition(ctx.iq, 1))
+    request = publication.Request.parse({"operation_id": "pub-1"}, edition.idea.rev)
+    key = request.key(edition)
+    policy = claims_policy.SHIPPED_V2.policy_digest
+    candidate = publication._candidate(ctx.iq, edition, False)
+    sheet = claims.Sheet(None, (edition.idea.title, candidate.text), candidate.saved, "")
+    digest = claims.content_digest_v2(sheet, (), policy_digest=policy, signer_id=7)
+    result = publication.Evaluation((), [], [], digest, [], "empty")
+    content = publication._bound_digest(edition, candidate, result, (7,))
+    with ctx.iq:
+        notes._set_status(ctx.iq, 1, "published", _DELIVERED)
+        ctx.iq.execute(
+            """INSERT INTO pub_operations VALUES
+               (?, 1, 7, 1, '[7]', 0, ?, ?, ?, '[]', '{}', '[]', 'receipt_recorded', ?, ?, ?)""",
+            (key, policy, content, request.payload_digest(), _DELIVERED, _DELIVERED, _DELIVERED),
+        )
+    with ctx.host:
+        receipt = notes.PublicationReceiptInput(*edition, _DELIVERED, 1, key)
+        notes.record_publication_receipt(ctx.host, receipt)
+
+
 def test_real_signal_pass_and_redacted_failure(
     case: Case, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     ctx = case.ctx
-    _note(ctx, 1)
+    _delivered_root(ctx)
     _story(case.signal, 1)
     settings = Settings(ctx.signal_root, host_private_dir=case.accounts / "host")
     layout = Layout(ctx.signal_root)
@@ -372,6 +398,8 @@ def test_real_signal_pass_and_redacted_failure(
         assert host is not None and host.loop.on_pass is not None
         host.loop.on_pass()
         assert len(_events(ctx)) == 1
+        detail = ctx.iq.execute("SELECT detail_json FROM review_event_history").fetchone()[0]
+        assert json.loads(detail)["host_seq"] == 1
         assert case.signal.execute("SELECT count(*) FROM ai_usage").fetchone()[0] == 0
 
         scan = Mock(side_effect=AssertionError("SECRET-MONITORING-SENTINEL"))

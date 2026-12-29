@@ -466,13 +466,23 @@ def test_round_one_superseded_governance_preserves_source_scope(wave, monkeypatc
     prior = wave.post(path + "/publish", request)
     successor_path, successor_request = _create(wave, **_NOTE, supersedes_id=prior["id"])
     successor = wave.post(successor_path + "/publish", successor_request)
-    assert _get(wave, path, token=token)["status"] == "superseded"
+    # EX-40D-03 copies the prior claim, so both editions depend on run A1.
+    pins = successor["publicationReceipt"]["trace"]["pins"]
+    assert pins == prior["publicationReceipt"]["trace"]["pins"]
+    assert [pin["run_id"] for pin in pins] == ["A1"]
+    for viewer in (wave.token, wave.other, token):
+        historical = _get(wave, path, token=viewer)
+        assert historical["status"] == "superseded"
+        assert historical["lineage"]["successorEditionId"] == successor["id"]
+
     _lose_claim_source(wave, seal, "licence")
     for manager_token in (wave.token, wave.other):
         historical = _get(wave, path, token=manager_token)
         assert historical["status"] == "superseded"
-        assert historical["lineage"]["successorEditionId"] == successor["id"]
+        for field in ("Id", "Title", "Status"):
+            assert historical["lineage"][f"successorEdition{field}"] is None
         assert "rights" not in historical
+        assert _get(wave, successor_path, token=manager_token, status=404) == {"error": "not_found"}
     assert _get(wave, path, token=token, status=404) == {"error": "not_found"}
     assert wave.post(path + "/export", _EXPORT, status=409) == {"error": "revision_conflict"}
 
