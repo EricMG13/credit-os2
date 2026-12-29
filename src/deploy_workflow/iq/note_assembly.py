@@ -1299,18 +1299,18 @@ def _has_connector_pins(host: sqlite3.Connection, notes: tuple[int, ...]) -> boo
 def _copy_connector_pins(
     stores: tuple[sqlite3.Connection, sqlite3.Connection], target: int, sources: tuple[int, ...]
 ) -> None:
-    from deploy_workflow.iq import doc_versions
-    from deploy_workflow.iq.connectors import ConnectorConflict
+    from deploy_workflow.iq import doc_versions, publication_service
+    from deploy_workflow.iq.connectors import ConnectorError
 
     _, host = stores
     if not _has_connector_pins(host, sources):
         return
     if not host.in_transaction:
-        raise doc_versions.Refused(409, "library_unavailable")
+        raise publication_service.Refused(409, "library_unavailable")
     try:
         doc_versions.copy_connector_pins(stores, target, *sources)
-    except ConnectorConflict as error:
-        raise doc_versions.Refused(error.status, error.code) from None
+    except ConnectorError as error:
+        raise publication_service.Refused(error.status, error.code) from None
 
 
 def _lock_connector_host(

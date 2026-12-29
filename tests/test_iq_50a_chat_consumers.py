@@ -42,7 +42,12 @@ from deploy_workflow.iq.connector_observations import (
     pin_observation_to_note,
     record_observation,
 )
-from deploy_workflow.iq.connectors import register_connector, retire_connector, suspend_connector
+from deploy_workflow.iq.connectors import (
+    ConnectorConflict,
+    register_connector,
+    retire_connector,
+    suspend_connector,
+)
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 from proof import iq_scripted_runtime as scripted
@@ -714,17 +719,58 @@ def test_reopened_store_blocks_reads_and_dispatch(pinned_chat, tmp_path, monkeyp
     assert case.arrivals == dispatched
 
 
-def test_missing_durable_pin_marker_blocks_chat_and_dispatch(pinned_chat):
-    case, _, store, _, note, sid = pinned_chat
+def _install_wrong_role_after_host_commit_fails(case, private, note):
+    def authorize(event, statement, *_):
+        commit = event == sqlite3.SQLITE_TRANSACTION and statement == "COMMIT"
+        return sqlite3.SQLITE_DENY if commit else sqlite3.SQLITE_OK
+
+    owner = _admin(case)
+    with install.connect(case.iq_path) as iq, closing(open_host_private(private)) as host:
+        sample = replace(SAMPLE, observation_id="another-basis")
+        saved = record_observation(host, actor=owner, observation=sample, now=BEFORE)
+        pin = partial(
+            pin_observation_to_note,
+            iq,
+            host,
+            actor=owner,
+            note_id=note,
+            observation=saved,
+            now=BEFORE,
+            clock=lambda: BEFORE,
+        )
+        host.set_authorizer(authorize)
+        try:
+            with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+                pin()
+        finally:
+            host.set_authorizer(None)
+        with pytest.raises(ConnectorConflict) as refused:
+            pin(role="historical_comparison")
+        assert (refused.value.status, refused.value.code) == (409, "pin_role_conflict")
+        sql = "SELECT role FROM note_connector_pins WHERE note_id=? AND observation_version=?"
+        assert host.execute(sql, (note, saved.observation_version)).fetchone() is None
+        key = (note, saved.connector_id, saved.descriptor_version, saved.observation_id)
+        row = (*key, saved.observation_version, "historical_comparison", owner.id, utc_text(BEFORE))
+        with accounts.write_transaction(host):
+            sql = "INSERT INTO note_connector_pins VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+            host.execute(sql, row)
+
+
+@pytest.mark.parametrize("role_bound", [False, True])
+def test_missing_durable_pin_marker_blocks_chat_and_dispatch(pinned_chat, role_bound):
+    case, _, store, private, note, sid = pinned_chat
     body, _ = _turn(case, sid)
     path = f"/sessions/{sid}"
     mid = _park_turn(case, sid)
     fresh = {"rev": _request(case, "GET", path)["rev"], "text": "New question"}
-    with store.write() as db:
-        db.execute(
-            "REPLACE INTO meta VALUES (?, ?)",
-            (f"connector_pins_required:{note}", json.dumps(["missing-host-commit-version"])),
-        )
+    if role_bound:
+        _install_wrong_role_after_host_commit_fails(case, private, note)
+    else:
+        with store.write() as db:
+            db.execute(
+                "REPLACE INTO meta VALUES (?, ?)",
+                (f"connector_pins_required:{note}", json.dumps(["missing-host-commit-version"])),
+            )
     before, dispatched = _snapshot(store), list(case.arrivals)
     assert _request(case, "GET", path, status=404) == MISSING
     assert _request(case, "POST", path + "/messages", fresh, status=404) == MISSING

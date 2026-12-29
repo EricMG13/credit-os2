@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
@@ -58,6 +59,8 @@ _EXACT = """SELECT * FROM connector_observations
             WHERE (connector_id, descriptor_version, observation_id, observation_version)
                 = (?, ?, ?, ?)"""
 _WITHHELD = ("withheld", "suspended", "unavailable")
+_NO_DISPLAY_VALUE = ("missing", "incompatible")
+_LOG = logging.getLogger(__name__)
 
 
 class _AuthorityBoundary(TypedDict, total=False):
@@ -136,6 +139,23 @@ def _latest(host: Connection, connector: str, obs_id: str, *, approved: bool = F
     return cast(Row | None, _cursor(host, sql, connector, obs_id, approved).fetchone())
 
 
+def _is_fresh(values: Mapping[str, Any], policy: Row, now: datetime) -> bool:
+    limits = (
+        (policy["cutoff_policy"], policy["max_age_seconds"]),
+        (policy["pinned_cutoff_policy"], policy["pinned_max_age_seconds"]),
+    )
+    for cutoff, max_age in limits:
+        basis = values[_FRESHNESS_TIME[cutoff]]
+        if basis is None or not 0 <= (now - basis).total_seconds() <= max_age:
+            return False
+    return True
+
+
+def _clear_unusable_display(values: dict[str, Any]) -> None:
+    if values["value_text"] is None or values["status"] in _NO_DISPLAY_VALUE:
+        values["display_text"] = None
+
+
 def _observation(
     row: Row,
     *,
@@ -145,19 +165,15 @@ def _observation(
 ) -> ConnectorObservation:
     values: dict[str, Any] = dict(row)
     del values["created_at"]
+    _clear_unusable_display(values)
     for name in _TIMES:
         if values[name] is not None:
             values[name] = datetime.fromisoformat(values[name])
     if policy is not None:
         values["max_age_seconds"] = policy["max_age_seconds"]
         values["policy_epoch"] = policy["policy_epoch"]
-        if now is not None and values["status"] == "fresh":
-            time_field = _FRESHNESS_TIME[policy["cutoff_policy"]]
-            basis = values[time_field]
-            if basis is None or not (
-                0 <= (now - basis).total_seconds() <= policy["max_age_seconds"]
-            ):
-                values["status"] = "stale"
+        if now is not None and values["status"] == "fresh" and not _is_fresh(values, policy, now):
+            values["status"] = "stale"
     return ConnectorObservation(**values, rights=rights)
 
 
@@ -179,8 +195,6 @@ def _check_field(host: Connection, data: Mapping[str, Any] | Row) -> None:
     unit, scale, currency, definition = field
     reported = data["currency"], data["definition"]
     value = data["value_text"]
-    if value is None:
-        value = data["display_text"]
     compatibility = evaluate_value_compatibility(
         value_text=value,
         expected_currency=currency,
@@ -210,6 +224,7 @@ def record_observation(
             data[name] = _utc_stamp(data[name])
     if observation.value_text is None and observation.status == "fresh":
         data["status"] = "missing"
+    _clear_unusable_display(data)
     fingerprint = {key: value for key, value in data.items() if key != "ingestion_time"}
     data["observation_version"] = hashlib.sha256(canonical_json(fingerprint).encode()).hexdigest()
     stamp = _utc_stamp(now)
@@ -300,8 +315,10 @@ def _live_policy(
     revoked = (key for revoked_actor, key in authority.revoked_grants if revoked_actor == actor)
     if connector in authority.suspended_connectors or _grant_keys(issuers) & _grant_keys(revoked):
         raise ConnectorNotFound()
-    sql = """SELECT p.audience_json, a.audience_json AS active_audience, a.max_age_seconds,
-                    p.cutoff_policy, s.policy_epoch FROM connector_state s
+    sql = """SELECT p.audience_json, a.audience_json AS active_audience,
+                    a.cutoff_policy, a.max_age_seconds, p.cutoff_policy AS pinned_cutoff_policy,
+                    p.max_age_seconds AS pinned_max_age_seconds, s.policy_epoch
+             FROM connector_state s
              JOIN connector_versions p ON p.connector_id=s.connector_id AND p.version=?
              JOIN connector_versions a
                ON a.connector_id=s.connector_id AND a.version=s.active_version
@@ -364,10 +381,7 @@ def require_connector_rights(rights: ConnectorRights, uses: Iterable[str]) -> No
         rights.require(use)
 
 
-def _save_pin(host: Connection, row: Row, pin: _NotePin, at: datetime) -> None:
-    role = pin.get("role", "current_basis")
-    if role not in ("current_basis", "historical_comparison"):
-        raise ConnectorRefused("invalid_observation_pin")
+def _save_pin(host: Connection, row: Row, pin: _NotePin, at: datetime, role: PinRole) -> None:
     key = (pin["note_id"], *(row[name] for name in _KEY))
     sql = """SELECT role FROM note_connector_pins
              WHERE (note_id, connector_id, descriptor_version, observation_id,
@@ -396,7 +410,7 @@ def pin_observation_to_note(
     **pin: Unpack[_NotePin],
 ) -> ConnectorObservation:
     """Retain an exact stored observation on the actor's draft after checking live rights."""
-    from deploy_workflow.iq.doc_versions import remember_connector_pins
+    from deploy_workflow.iq import doc_versions
 
     _lock_order(host, iq)
     actor, note_id = pin["actor"], pin["note_id"]
@@ -417,8 +431,12 @@ def pin_observation_to_note(
         now = _decision_time(live, pin["now"], post_lock_now)
         policy, rights = _live_policy(host, row, actor.id, live, now, outside=roots)
         require_connector_rights(rights, RETAINED_READ)
-        _save_pin(host, row, pin, now)
-        remember_connector_pins((iq, host), note_id)
+        role = pin.get("role", "current_basis")
+        if role not in ("current_basis", "historical_comparison"):
+            raise ConnectorRefused("invalid_observation_pin")
+        doc_versions.require_connector_pin_role(iq, note_id, row["observation_version"], role)
+        _save_pin(host, row, pin, now, role)
+        doc_versions.remember_connector_pins((iq, host), note_id)
         return _observation(row, policy=policy, rights=rights, now=now)
 
 
@@ -484,7 +502,10 @@ def _evaluate(
                 for key in rights:
                     rights[key] = rights[key] and getattr(current, key)
             return ConnectorRights(**rights)
-        except (ConnectorNotFound, ConnectorRefused, ConnectorUnavailable):
+        except ConnectorUnavailable as error:
+            _LOG.warning("Connector authority unavailable (%s)", type(error).__name__)
+            return _NO_RIGHTS
+        except (ConnectorNotFound, ConnectorRefused):
             return _NO_RIGHTS
 
 

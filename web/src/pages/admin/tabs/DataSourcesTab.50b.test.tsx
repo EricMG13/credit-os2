@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../../connected/ConnectedApp";
 import { press } from "../../connected/MarketFileSettings.support";
@@ -183,6 +183,26 @@ it("previews without writing, handles stale and lost replies, and preserves the 
   expect(figiReason).toHaveValue("Verified issuer");
 });
 
+it.each(["a".repeat(63), "A".repeat(64), "g".repeat(64)])(
+  "refuses a preview with a malformed impact digest (%s)",
+  async (impactDigest) => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ connectors: [connector] }))
+      .mockResolvedValueOnce(Response.json({ ...preview, impactDigest }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<DataSourcesTab />);
+    press(await refreshConnectors());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Connector impact could not be confirmed.",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  },
+);
+
 it.each([
   ["preview", 401],
   ["preview", 403],
@@ -356,7 +376,7 @@ it("loads permitted metadata only when the mounted IQ picker is opened", async (
   expect(fetcher.mock.calls.some(([input]) => urlOf(input).startsWith(analyst))).toBe(false);
   press(button("Data sources"));
   const region = await screen.findByRole("region", { name: "Data sources" });
-  expect(region).toHaveAttribute("tabindex", "0");
+  expect(region).not.toHaveAttribute("tabindex");
   const picker = within(region);
   expect(await picker.findByText("Desk rates")).toBeVisible();
   const details = ["as of date", "period", /Yield/, /· bp/, "Business days only", /macro · fresh/];
@@ -388,9 +408,7 @@ it.each([
   if (trigger === "viewer") {
     rerender(<IqChat viewerId={8} />);
   } else if (trigger === "visibilitychange") {
-    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-    fireEvent(document, new Event(trigger));
-    visibility.mockRestore();
+    becomeVisible();
   } else {
     fireEvent(window, new Event(trigger));
   }
@@ -479,7 +497,43 @@ const notesAnalyst = {
   profile_type: "analyst",
   capabilities: { iq_access: true },
 };
+const notesAdmin = { ...notesAnalyst, profile_type: "admin" };
 const memoryPath = "/connected/iq/memory";
+
+function becomeVisible() {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  fireEvent(document, new Event("visibilitychange"));
+  visibility.mockRestore();
+}
+
+it("switches the same IQ viewer from Admin chat to Notes after a visibility refresh", async () => {
+  const demotion = makeDeferred();
+  let readProfile = () => jsonReply({ account: notesAdmin });
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const path = urlOf(input);
+    if (path === "/auth/me") return readProfile();
+    if (path === "/connected/iq/workspace-flags") return jsonReply({ workspacePreview: false });
+    if (path === "/connected/iq/notes?optional=1") return jsonReply({ notes: [] });
+    return pendingResponse();
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<ConnectedApp path="/iq" search="" mode="live" signIn />);
+  const ask = await screen.findByRole("tab", { name: "Ask", selected: true });
+  expect(ask).toBeVisible();
+
+  readProfile = () => demotion.promise;
+  becomeVisible();
+  expect(ask).toBeVisible();
+  await act(async () => {
+    demotion.resolve(Response.json({ account: notesAnalyst }));
+    await demotion.promise;
+  });
+
+  expect(screen.getByRole("tab", { name: "Published", selected: true })).toBeVisible();
+  expect(ask).not.toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Ask" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /memory/i })).toBeNull();
+});
 
 it("refuses direct Memory navigation for a Notes-granted Analyst", async () => {
   const fetcher = vi.fn<typeof fetch>((input) =>
@@ -503,8 +557,11 @@ it("opens Memory when the service confirms local mode", async () => {
   expect(await screen.findByText("No saved memory")).toBeVisible();
 });
 
-it("clears Memory during profile refresh and unmounts it after same-account demotion", async () => {
-  const profileRefresh = makeDeferred();
+it("preserves a Memory edit during refresh and unmounts after same-account demotion", async () => {
+  const focusRefresh = makeDeferred();
+  const unavailableRefresh = makeDeferred();
+  const demotion = makeDeferred();
+  const readProfile = vi.fn(() => jsonReply({ account: notesAdmin }));
   const row = {
     id: 13,
     label: "private",
@@ -515,25 +572,48 @@ it("clears Memory during profile refresh and unmounts it after same-account demo
     createdAt: "2026-12-27T02:00:00Z",
     changedAt: "2026-12-27T02:00:00Z",
   };
-  let refreshing = false;
   const fetcher = vi.fn<typeof fetch>((input) => {
     const path = urlOf(input);
-    if (path === "/auth/me") {
-      return refreshing
-        ? profileRefresh.promise
-        : jsonReply({ account: { ...notesAnalyst, profile_type: "admin" } });
-    }
+    if (path === "/auth/me") return readProfile();
     if (path === memoryPath) return jsonReply({ rows: [row], privatePartExists: true });
     return pendingResponse();
   });
   vi.stubGlobal("fetch", fetcher);
   render(<ConnectedApp path="/iq/memory" mode="live" signIn />);
   expect(await screen.findByText(row.text)).toBeVisible();
-  refreshing = true;
+  const rail = within(screen.getByRole("navigation", { name: "Areas" }));
+  expect(rail.getByRole("link", { name: "Research Notes", current: "page" })).toBeVisible();
+  press(button("Edit"));
+  const input = screen.getByRole("textbox", { name: "Memory text" });
+  const unsaved = "Unsaved Memory edit";
+  fireEvent.change(input, { target: { value: unsaved } });
+
+  readProfile.mockClear().mockReturnValue(focusRefresh.promise);
   fireEvent(window, new Event("focus"));
-  expect(screen.queryByText(row.text)).toBeNull();
-  profileRefresh.resolve(Response.json({ account: notesAnalyst }));
+  expect(readProfile).toHaveBeenCalledOnce();
+  expect(input).toBeVisible();
+  await act(async () => {
+    focusRefresh.resolve(Response.json({ account: notesAdmin }));
+    await focusRefresh.promise;
+  });
+  expect(input).toHaveValue(unsaved);
+
+  readProfile.mockClear().mockReturnValue(unavailableRefresh.promise);
+  becomeVisible();
+  expect(readProfile).toHaveBeenCalledOnce();
+  expect(input).toBeVisible();
+  await act(async () => {
+    unavailableRefresh.resolve(Response.json({ error: "unavailable" }, { status: 503 }));
+    await unavailableRefresh.promise;
+  });
+  expect(input).toBeVisible();
+  expect(input).toHaveValue(unsaved);
+
+  readProfile.mockReturnValue(demotion.promise);
+  becomeVisible();
+  demotion.resolve(Response.json({ account: notesAnalyst }));
   expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+  expect(input).not.toBeInTheDocument();
   expect(screen.queryByText(row.text)).toBeNull();
   expect(fetcher.mock.calls.filter(([input]) => urlOf(input) === memoryPath)).toHaveLength(1);
 });

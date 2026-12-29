@@ -159,6 +159,7 @@ class _Request(_AuthorityScope):
     expected_rev: int
     operation_id: str
     now: datetime
+    clock: NotRequired[Callable[[], datetime]]
     definition: NotRequired[dict[str, Any]]
     checks: NotRequired[tuple[dict[str, Any], ...]]
     action: NotRequired[str]
@@ -203,6 +204,10 @@ def _live_authority(source: AuthoritySource, outside: Sequence[Path]) -> Authori
     if not isinstance(authority, Authority):
         raise ConnectorUnavailable()
     return authority
+
+
+def _effective_now(now: datetime, live: Authority | None) -> datetime:
+    return max(now, live.now) if live is not None else now
 
 
 def _audience(raw: object) -> bool:
@@ -258,7 +263,8 @@ def effective_connector_rights(
         raise ConnectorNotFound()
     if row[3] is None:
         return ConnectorRights()
-    policies = (ConnectorRights.from_policy(json.loads(raw), now=now) for raw in row[:2])
+    decision_now = _effective_now(now, live)
+    policies = (ConnectorRights.from_policy(json.loads(raw), now=decision_now) for raw in row[:2])
     pinned, active = policies
     old, current = _field_rights(pinned, row[2]), _field_rights(active, row[4])
     return ConnectorRights(**{r: old[r] and current[r] for r in _RIGHTS})
@@ -468,7 +474,7 @@ def _transition(host: Db, action: str, req: _Request, row: Row | None, at: str) 
     return receipt | {"candidateVersion": candidate, "replayed": False}
 
 
-def _record(host: Db, action: str, req: _Request, at: str, digest: str) -> ConnectorResult:
+def _record(host: Db, action: str, req: _Request, now: datetime, digest: str) -> ConnectorResult:
     key, expected = req["connector_id"], req["expected_rev"]
     identity = (key, req["actor"].id, req["operation_id"])
     sql = """SELECT payload_digest, result_json FROM connector_audit_ops
@@ -489,11 +495,12 @@ def _record(host: Db, action: str, req: _Request, at: str, digest: str) -> Conne
     if state is not None and expected_impact is not None:
         options: _PreviewOptions = {
             "target_version": req.get("target_version"),
-            "now": req["now"],
+            "now": now,
         }
         proposed = _impact(host, req.get("iq"), state, action, options)
         if proposed["impactDigest"] != expected_impact:
             raise _stale_preview()
+    at = utc_text(now)
     result = _transition(host, action, req, state, at)
     audited = result | {"reason": req["reason"]} if "reason" in req else result
     result_json = canonical_json(audited)
@@ -596,23 +603,31 @@ def _request_digest(action: str, request: _Request, *, repair: bool) -> str:
         raise ConnectorRefused("invalid_operation") from error
 
 
+def _locked_lifecycle_time(action: str, request: _Request, *, repair: bool) -> datetime:
+    clock = request.get("clock") if repair else None
+    times = (request["now"],) if clock is None else (request["now"], clock())
+    if any(at.utcoffset() is None for at in times):
+        raise ConnectorRefused("invalid_operation")
+    now = max(times)
+    if action in ("approve", "apply_repair"):
+        live = _live_authority(request.get("authority"), request.get("outside", ()))
+        if live is not None and request["connector_id"] in live.suspended_connectors:
+            raise ConnectorRefused("invalid_transition")
+        if repair:
+            now = _effective_now(now, live)
+    return now
+
+
 def _lifecycle(action: str, /, host: Db, **request: Unpack[_Request]) -> ConnectorResult:
     _require_admin(request["actor"])
     repair = action == "repair"
     iq = request.get("iq") if repair else None
     action = _repair_action(request) if repair else action
     digest = _request_digest(action, request, repair=repair)
-    try:
-        at = utc_text(request["now"])
-    except ValueError as error:
-        raise ConnectorRefused("invalid_operation") from error
     _lock_order(host, iq)
     with write_transaction(iq) if iq is not None else nullcontext(), write_transaction(host):
-        if action in ("approve", "apply_repair"):
-            live = _live_authority(request.get("authority"), request.get("outside", ()))
-            if live is not None and request["connector_id"] in live.suspended_connectors:
-                raise ConnectorRefused("invalid_transition")
-        return _record(host, action, request, at, digest)
+        now = _locked_lifecycle_time(action, request, repair=repair)
+        return _record(host, action, request, now, digest)
 
 
 register_connector = partial(_lifecycle, "register")
@@ -803,8 +818,8 @@ def _project(row: Row, now: datetime) -> Projection | None:
 def list_connectors_analyst(
     host: Db, actor: Account, **scope: Unpack[_AnalystScope]
 ) -> list[Projection]:
-    now = datetime.now(UTC)
     live = _live_authority(scope.get("authority"), scope.get("outside", ()))
+    now = _effective_now(datetime.now(UTC), live)
     rows = _accessible(host, actor, live, None, scope)
     return [view for row in rows if (view := _project(row, now))]
 
@@ -817,12 +832,17 @@ def _approved_row(host: Db, scope: _Lookup, authority: Authority | None) -> Row:
     return row
 
 
-def lookup_connector_analyst(host: Db, **scope: Unpack[_Lookup]) -> Projection:
+def _lookup_with_decision_time(host: Db, **scope: Unpack[_Lookup]) -> tuple[Projection, datetime]:
     live = _live_authority(scope.get("authority"), scope.get("outside", ()))
     row = _approved_row(host, scope, live)
-    if (view := _project(row, scope.get("now") or datetime.now(UTC))) is None:
+    now = _effective_now(scope.get("now") or datetime.now(UTC), live)
+    if (view := _project(row, now)) is None:
         raise ConnectorNotFound()
-    return view
+    return view, now
+
+
+def lookup_connector_analyst(host: Db, **scope: Unpack[_Lookup]) -> Projection:
+    return _lookup_with_decision_time(host, **scope)[0]
 
 
 def _model_field(

@@ -30,6 +30,7 @@ from deploy_workflow.iq.external_qualification import (
 )
 from deploy_workflow.iq.outbound import Guard
 from deploy_workflow.research import webfetch
+from deploy_workflow.storage_core.external_authority import Authority
 from deploy_workflow.storage_core.host_private import open_host_private
 
 NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
@@ -463,6 +464,25 @@ def test_same_schema_upgrade_cannot_extend_old_record_retention(
     assert new.record_id is not None
     assert reopen(new.record_id, now=EXPIRES, admin_toggle=True) == new
     assert case.replay.dispatch_count == 3
+
+
+@pytest.mark.parametrize("case", [_RETAIN_UNTIL_EXPIRY], indirect=True)
+@pytest.mark.parametrize("upgrade", [False, True])
+def test_reopen_uses_live_time_for_both_policies(case: Case, enabled: None, upgrade: bool) -> None:
+    live = Authority("live", 7, NOW, frozenset())
+    scope = replace(case.harness._scope, authority=lambda: live)
+    case = replace(case, harness=OfflineQualification(case.iq, case.host, scope, case.replay))
+    _catalogue(case)
+    case.replay.replies.append(_reply("tools/call", VALUES))
+    read = _invoke(case, use=ReadUse(retain=True))
+    assert read.record_id is not None
+    if upgrade:
+        _register(case.host, case.admin, case.server, version=2)
+    reopen = partial(case.harness.reopen, read.record_id, now=NOW, admin_toggle=True)
+    assert reopen() == read
+    live = replace(live, now=EXPIRES)
+    _refuses(reopen, "retention_not_permitted", 403)
+    assert case.replay.dispatch_count == 2
 
 
 @pytest.mark.parametrize(

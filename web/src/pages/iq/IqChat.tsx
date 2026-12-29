@@ -20,7 +20,7 @@ import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
-import { readAccountState } from "../connected/account";
+import { readAccountState, type Account } from "../connected/account";
 import { RequestError } from "../connected/api";
 import {
   editionGovernance,
@@ -915,7 +915,7 @@ function SessionPoller(p: {
 }
 
 type IqChatProps = Omit<ComponentProps<typeof IqChatWorkspace>, "notesOnly">;
-type IqChatEntryProps = IqChatProps & { verifyAccount?: boolean };
+type IqChatEntryProps = IqChatProps & { verifyAccount?: boolean; viewerAccount?: Account | null };
 type QueueCancellation = { cancelled: true };
 type QueueUpdate = SessionReply["queued"] | QueueCancellation;
 
@@ -932,9 +932,14 @@ async function loadResearchAccount(signal: AbortSignal) {
 function AccountResearchWorkspace(props: IqChatProps) {
   const { value, error, retry } = useResource(loadResearchAccount);
   useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") retry();
+    };
     window.addEventListener("focus", retry);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("focus", retry);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [retry]);
   if (error && value === undefined) {
@@ -948,13 +953,17 @@ function AccountResearchWorkspace(props: IqChatProps) {
     );
   }
   if (value === undefined) return <p role="status">Loading research workspace…</p>;
-  if (value.kind !== "authenticated" || value.account.id !== props.viewerId) {
+  return renderResearchWorkspace(props, value.kind === "authenticated" ? value.account : null);
+}
+
+function renderResearchWorkspace(props: IqChatProps, account: Account | null) {
+  if (account === null || account.id !== props.viewerId) {
     return <PageNotFound readOnly={Boolean(props.readOnly)} />;
   }
-  if (value.account.profile_type === "admin" || value.account.local === true) {
+  if (account.profile_type === "admin" || account.local === true) {
     return <IqChatWorkspace key="chat" {...props} />;
   }
-  if (value.account.capabilities?.iq_access !== true)
+  if (account.capabilities?.iq_access !== true)
     return <PageNotFound readOnly={Boolean(props.readOnly)} />;
   return (
     <IqChatWorkspace
@@ -968,7 +977,7 @@ function AccountResearchWorkspace(props: IqChatProps) {
   );
 }
 
-export function IqChat({ verifyAccount = false, ...props }: IqChatEntryProps) {
+export function IqChat({ verifyAccount = false, viewerAccount, ...props }: IqChatEntryProps) {
   // Verify the live route's initial viewer. Local mode can learn its ID after mounting.
   const [accountRoute] = useState(() => verifyAccount && props.viewerId !== undefined);
   const query = new URLSearchParams(props.search ?? window.location.search);
@@ -983,10 +992,14 @@ export function IqChat({ verifyAccount = false, ...props }: IqChatEntryProps) {
       />
     );
   }
+  // The connected shell owns profile refreshes for its verified viewer.
+  if (!props.readOnly && viewerAccount !== undefined) {
+    return renderResearchWorkspace(props, viewerAccount);
+  }
   if (accountRoute && props.viewerId !== undefined && !props.readOnly) {
     return <AccountResearchWorkspace key={props.viewerId} {...props} />;
   }
-  return <IqChatWorkspace {...props} />;
+  return <IqChatWorkspace key="chat" {...props} />;
 }
 
 function IqChatWorkspace({

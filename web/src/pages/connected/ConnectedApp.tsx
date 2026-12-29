@@ -124,7 +124,7 @@ function areaOf(route: Route): Area | null {
     route.kind === "admin"
   )
     return route.kind;
-  if (isIqUserRoute(route) || route.kind === "iq-admin") return "iq";
+  if (isIqUserRoute(route) || route.kind === "iq-admin" || route.kind === "iq-memory") return "iq";
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
     ? "run"
     : "library";
@@ -163,7 +163,7 @@ function CurrentPage({
   navigate,
   signIn,
   signedIn,
-  viewerId,
+  viewerAccount,
   signal,
   admin,
   accessPending,
@@ -181,7 +181,7 @@ function CurrentPage({
   navigate: (path: string) => void;
   signIn: boolean;
   signedIn: boolean;
-  viewerId?: number;
+  viewerAccount: Account | null;
   signal: boolean;
   admin: boolean;
   accessPending: boolean;
@@ -239,7 +239,8 @@ function CurrentPage({
         search={search}
         navigationNonce={navigationNonce}
         readOnly={readOnly}
-        viewerId={viewerId}
+        viewerId={viewerAccount?.id}
+        viewerAccount={viewerAccount ?? undefined}
         navigate={navigate}
       />
     );
@@ -262,7 +263,10 @@ function useRouteAccount(
   );
   const verdictRef = useRef<typeof verdict>(null);
   const pending = useRef<AbortController | null>(null);
-  if (!signedIn && !local && verdict !== null) setVerdict(null);
+  if (!signedIn && !local && verdict !== null) {
+    setVerdict(null);
+    setProfileCheck("pending");
+  }
   const updateVerdict = useCallback((next: typeof verdict) => {
     verdictRef.current = next;
     setVerdict(next);
@@ -273,7 +277,7 @@ function useRouteAccount(
       pending.current?.abort();
       const controller = new AbortController();
       pending.current = controller;
-      setProfileCheck("pending");
+      if (verdictRef.current === null) setProfileCheck("pending");
       const wasEnded = sessionEndedStore.snapshot();
       return readAccountState(controller.signal)
         .catch((error: unknown) => {
@@ -283,16 +287,16 @@ function useRouteAccount(
         })
         .then((result) => {
           if (controller.signal.aborted || (!wasEnded && sessionEndedStore.snapshot())) return;
-          setProfileCheck(result.kind === "unavailable" ? "unavailable" : "verified");
           if (result.kind === "unavailable") {
-            // Only a verdict for this revision can survive a signed-in refresh failure.
-            const previous = verdictRef.current;
-            if (previous === null || (signedIn && previous.revision !== revision)) {
+            // A failed refresh can retain only the verdict for this revision.
+            if (verdictRef.current?.revision !== revision) {
+              setProfileCheck("unavailable");
               if (signedIn) acceptActor(null);
               updateVerdict({ revision, account: null });
             }
             return { kind: result.kind, account: null };
           }
+          setProfileCheck("verified");
           const found = result.kind === "authenticated" ? result.account : null;
           const account = signedIn || found?.local ? found : null;
           acceptActor(account?.id ?? null);
@@ -568,7 +572,7 @@ export function ConnectedApp({
                 navigate={pageNavigate}
                 signIn={signIn}
                 signedIn={signedIn}
-                viewerId={account?.id}
+                viewerAccount={account}
                 signal={hasSignal}
                 admin={admin}
                 accessPending={accessPending}

@@ -19,8 +19,8 @@ from deploy_workflow.iq.connectors import (
     AuthoritySource,
     ConnectorError,
     ConnectorRights,
+    _lookup_with_decision_time,
     _permits,
-    lookup_connector_analyst,
 )
 from deploy_workflow.iq.notes import _read_snapshot
 from deploy_workflow.research.webfetch import ConnectionTarget
@@ -290,7 +290,7 @@ class OfflineQualification:
             if server.label != "public" or not server.host.endswith(".test"):
                 raise QualificationRefused("unavailable", status=404)
             with _read_snapshot(self._host):
-                view = lookup_connector_analyst(
+                view, decision_now = _lookup_with_decision_time(
                     self._host,
                     actor=self._scope.actor,
                     connector_id=self._scope.connector_id,
@@ -310,7 +310,7 @@ class OfflineQualification:
                 self._check_pin(digest)
                 _require_use(ConnectorRights.from_policy(view["rights"]), use)
                 if original is not None and original != version:
-                    self._require_original(server, original, now, use)
+                    self._require_original(server, original, decision_now, use)
         except mcp_servers.Missing as error:
             raise QualificationRefused("unavailable", status=404) from error
         except ConnectorError as error:

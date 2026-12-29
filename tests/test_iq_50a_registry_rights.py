@@ -1,7 +1,8 @@
 import hashlib
 import json
+import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import pytest
@@ -11,7 +12,12 @@ from test_iq_50a_schema_migration import _INSERT_OBSERVATION, _write_authority
 from deploy_workflow.accounts import invites, store
 from deploy_workflow.iq import connectors as c
 from deploy_workflow.iq import edition_rights, install
-from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, Authority, read_authority
+from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
+    Authority,
+    AuthorityUnavailableError,
+    read_authority,
+)
 from deploy_workflow.storage_core.host_private import open_host_private
 
 __all__ = ["iq_path"]
@@ -412,6 +418,114 @@ def test_model_projection_requires_unexpired_retention_and_one_safe_field(regist
     denied = (403, "model_processing_not_permitted")
     _error(c.ConnectorRefused, denied, project, payload=value, now=before)
     _error(c.ConnectorRefused, denied, project, payload=value, now=NOW, **field)
+
+
+@pytest.mark.parametrize("expiring_version", [1, 2])
+def test_model_projection_uses_live_time_for_both_policies(registry, expiring_version):
+    host, analyst, change, admin = registry
+    expiry = NOW + timedelta(seconds=1)
+    expiring_rights = RIGHTS | {"retention_expires_at": expiry.isoformat()}
+    for version in (1, 2):
+        rights = expiring_rights if version == expiring_version else RIGHTS
+        definition = DEFINITION | {"version": version, "rights": rights}
+        rev = (version - 1) * 3
+        _stage(change, admin, rev, definition)
+        change(c.approve_connector, rev + 2)
+
+    project = partial(
+        c.project_connector_for_model,
+        host,
+        connector_id="active",
+        actor=analyst,
+        now=NOW,
+        field_id="spread",
+        descriptor_version=1,
+        payload={"value": "0.00"},
+    )
+    assert project(authority=Authority("before", 7, NOW, frozenset())) == {"value": "0.00"}
+    _error(
+        c.ConnectorRefused,
+        (403, "model_processing_not_permitted"),
+        project,
+        authority=Authority("at-expiry", 7, expiry, frozenset()),
+    )
+
+
+@pytest.mark.parametrize("time_source", ["clock", "authority"])
+def test_reviewed_repair_uses_time_after_both_locks(registry, iq_path, time_source):
+    _, _, change, admin = registry
+    expiry = NOW + timedelta(seconds=1)
+    rights = RIGHTS | {"retention_expires_at": expiry.isoformat()}
+    _stage(change, admin, 0, DEFINITION)
+    change(c.approve_connector, 2)
+    _stage(change, admin, 3, DEFINITION | {"version": 2, "rights": rights})
+    host = registry[0]
+    host_path = host.execute("PRAGMA database_list").fetchone()[2]
+    with install.connect(iq_path) as iq, closing(sqlite3.connect(host_path)) as blocker:
+        _assert_repair_time_under_locks(registry, iq, blocker, expiry, time_source)
+
+
+def _assert_repair_time_under_locks(registry, iq, blocker, expiry, time_source):
+    host, _, change, admin = registry
+    scope = {"connector_id": "active", "actor": admin, "action": "apply_repair", "iq": iq}
+    preview = partial(c.preview_connector_impact, host, **scope)
+    reviewed = preview(now=NOW)
+    later = preview(now=expiry)
+    assert "retention" not in reviewed["permissionDelta"]
+    assert later["permissionDelta"]["retention"] == {"before": True, "after": False}
+    at = NOW
+
+    def after_wait(sql):
+        nonlocal at
+        if sql == "BEGIN IMMEDIATE":
+            at = expiry
+            blocker.rollback()
+
+    def decision_time():
+        assert iq.in_transaction and host.in_transaction
+        return at
+
+    timing = (
+        {"clock": decision_time}
+        if time_source == "clock"
+        else {"authority": lambda: Authority("live", 7, decision_time(), frozenset())}
+    )
+    repair = partial(
+        change,
+        c.apply_connector_repair,
+        5,
+        action="apply_repair",
+        reason="Reviewed",
+        iq=iq,
+        **timing,
+    )
+    before = install.table_digests(host), install.table_digests(iq)
+    writes = host.total_changes, iq.total_changes
+    blocker.execute("BEGIN IMMEDIATE")
+    host.set_trace_callback(after_wait)
+    try:
+        _error(
+            c.ConnectorConflict,
+            (409, "stale_preview"),
+            repair,
+            expected_impact_digest=reviewed["impactDigest"],
+        )
+        assert at == expiry
+        assert (install.table_digests(host), install.table_digests(iq)) == before
+        assert (host.total_changes, iq.total_changes) == writes
+        assert repair(expected_impact_digest=later["impactDigest"])["activeVersion"] == 2
+    finally:
+        host.set_trace_callback(None)
+    sql = "SELECT recorded_at FROM connector_audit_ops WHERE operation_id = 'op-5'"
+    assert host.execute(sql).fetchone() == (expiry.isoformat(),)
+
+
+@pytest.mark.parametrize("connector", [" ", "\t", " active", "active "])
+def test_external_authority_rejects_noncanonical_connector_ids(tmp_path, connector):
+    path = tmp_path / "authority.json"
+    _write_authority(path, suspended_connectors=[connector])
+    with pytest.raises(AuthorityUnavailableError):
+        read_authority(authority_path=path, clock=lambda: NOW)
 
 
 def test_repair_binds_note_status_and_records_reason(registry, iq_path):

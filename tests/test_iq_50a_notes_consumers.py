@@ -292,6 +292,18 @@ def test_host_commit_failure_withholds_durable_append(evidence, fail_write):
     path, _ = _draft(wave, older)
     keep = _answer(wave, sid=note["session_id"]) | {"expected_rev": 1, "operation_id": "append"}
     fail_write(note_assembly, path + "/keep", keep, host_commit=True)
+    note_id = _id(path)
+    before = _state(wave)
+    with pytest.raises(registry.ConnectorConflict) as refused:
+        _pin(wave, note_id, source, role="historical_comparison")
+    assert (refused.value.status, refused.value.code) == (409, "pin_role_conflict")
+    assert _state(wave) == before
+    with _host(wave) as host, write_transaction(host):
+        sql = """INSERT INTO note_connector_pins
+                 SELECT ?, connector_id, descriptor_version, observation_id, observation_version,
+                        'historical_comparison', pinned_by, pinned_at
+                 FROM note_connector_pins WHERE note_id = ?"""
+        host.execute(sql, (note_id, note["id"]))
     before = _state(wave)
     assert _get(wave, path, status=404) == _MISSING
     assert wave.call("PATCH", "/iq" + path, {"rev": 1, "title": "Denied"}, status=422) == _DENIED

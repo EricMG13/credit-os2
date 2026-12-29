@@ -246,7 +246,7 @@ function isImpact(value: unknown, id: string, action: ConnectorAction): value is
     value.proposedAction === action &&
     isText(value.currentStatus) &&
     isText(value.impactDigest) &&
-    value.impactDigest.trim() !== "" &&
+    /^[0-9a-f]{64}$/u.test(value.impactDigest) &&
     [value.currentRev, value.affectedDraftCount, value.affectedEditionCount].every(isCount) &&
     isCount(value.cacheInvalidationCount)
   );

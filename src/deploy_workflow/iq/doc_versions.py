@@ -16,7 +16,12 @@ from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.iq import chat, edition_rights, notes, theme_claims, thesis
 from deploy_workflow.iq import connector_observations as observations
-from deploy_workflow.iq.connectors import ConnectorError, ConnectorRights
+from deploy_workflow.iq.connectors import (
+    ConnectorConflict,
+    ConnectorError,
+    ConnectorRefused,
+    ConnectorRights,
+)
 from deploy_workflow.iq.evidence_resolver import EvidenceConfig, Run
 from deploy_workflow.iq.monitoring_lineage import monitoring_writes_enabled
 from deploy_workflow.iq.publication_service import _DIGEST, Refused, _digest
@@ -355,28 +360,67 @@ def pin_note_document(
         return {"replayed": False, "rev": rev, "doc_id": data.doc_id}
 
 
-def _pin_versions(host: Db, note_id: int) -> set[str]:
-    sql = "SELECT observation_version FROM note_connector_pins WHERE note_id = ?"
-    return {version for (version,) in host.execute(sql, (note_id,))}
+type _PinRef = tuple[str, str]
 
 
-def _required_pin_versions(iq: Db, marker: str) -> str | None:
+def _pin_refs(host: Db, note_id: int) -> set[_PinRef]:
+    sql = "SELECT observation_version, role FROM note_connector_pins WHERE note_id = ?"
+    return {(version, role) for version, role in host.execute(sql, (note_id,))}
+
+
+def _parse_required_pins(raw: str) -> tuple[set[str], set[_PinRef]]:
+    legacy: set[str] = set()
+    exact: set[_PinRef] = set()
+    if raw == "1":
+        return legacy, exact
+    try:
+        entries: object = json.loads(raw)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ConnectorRefused("invalid_observation_pin") from error
+    if not isinstance(entries, list):
+        raise ConnectorRefused("invalid_observation_pin")
+    for entry in entries:
+        match entry:
+            case str() as version:
+                legacy.add(version)
+            case [str() as version, ("current_basis" | "historical_comparison") as role]:
+                exact.add((version, role))
+            case _:
+                raise ConnectorRefused("invalid_observation_pin")
+    return legacy, exact
+
+
+def _pin_marker(note_id: int) -> str:
+    return f"connector_pins_required:{note_id}"
+
+
+def _required_pins(iq: Db, note_id: int) -> tuple[set[str], set[_PinRef]] | None:
     if not has_table(iq, "meta"):
         return None
-    row = iq.execute("SELECT value FROM meta WHERE key = ?", (marker,)).fetchone()
-    return str(row[0]) if row is not None else None
+    row = iq.execute("SELECT value FROM meta WHERE key = ?", (_pin_marker(note_id),)).fetchone()
+    return _parse_required_pins(row[0]) if row and row[0] else None
+
+
+def require_connector_pin_role(iq: Db, note_id: int, version: str, role: str) -> None:
+    """Reject changing the role of a pin that IQ already requires."""
+    required = _required_pins(iq, note_id)
+    if required is not None and any(
+        pinned == version and required_role != role for pinned, required_role in required[1]
+    ):
+        raise ConnectorConflict(409, "pin_role_conflict")
 
 
 def remember_connector_pins(stores: Stores, note_id: int) -> None:
     """Record the host pins in IQ while the caller holds both write locks."""
     iq, host = stores
-    marker = f"connector_pins_required:{note_id}"
-    pins = _pin_versions(host, note_id)
-    required = _required_pin_versions(iq, marker)
-    if required and required != "1":
-        pins.update(json.loads(required))
+    legacy, required = _required_pins(iq, note_id) or (set(), set())
+    pins = _pin_refs(host, note_id) | required
+    versions = {version for version, _ in pins}
+    if len(pins) != len(versions):
+        raise ConnectorConflict(409, "pin_role_conflict")
+    entries = [*sorted(legacy - versions), *sorted(pins)]
     # The IQ requirement survives a failed host commit.
-    iq.execute("REPLACE INTO meta VALUES (?, ?)", (marker, json.dumps(sorted(pins))))
+    iq.execute("REPLACE INTO meta VALUES (?, ?)", (_pin_marker(note_id), json.dumps(entries)))
 
 
 def copy_connector_pins(stores: Stores, target: int, *sources: int) -> None:
@@ -386,16 +430,27 @@ def copy_connector_pins(stores: Stores, target: int, *sources: int) -> None:
         remember_connector_pins(stores, target)
 
 
+def missing_required_connector_pins(iq: Db, host: Db, note_id: int) -> bool:
+    """Check that host pins satisfy the durable IQ requirements for a note."""
+    try:
+        required = _required_pins(iq, note_id)
+    except ConnectorRefused:
+        return True
+    if required is None:
+        return False
+    if not has_table(host, "note_connector_pins"):
+        return True
+    legacy, exact = required
+    pins = _pin_refs(host, note_id)
+    return not pins or not exact <= pins or not legacy <= {version for version, _ in pins}
+
+
 def evaluate_connector_rights(
     stores: Stores, note_id: int, **decision: Unpack[observations._Decision]
 ) -> ConnectorRights:
     iq, host = stores
-    marker = f"connector_pins_required:{note_id}"
-    if required := _required_pin_versions(iq, marker):
-        installed = has_table(host, "note_connector_pins")
-        pins = _pin_versions(host, note_id) if installed else set()
-        if not pins or (required != "1" and not pins.issuperset(json.loads(required))):
-            return ConnectorRights()
+    if missing_required_connector_pins(iq, host, note_id):
+        return ConnectorRights()
     return observations.evaluate_note_connector_rights(host, note_id, **decision)
 
 

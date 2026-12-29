@@ -71,8 +71,15 @@ class App(NamedTuple):
         return self.accounts / iq_store.FILE
 
 
+@pytest.fixture(scope="module")
+def publication_signing() -> ProofKey:
+    return ProofKey()
+
+
 @pytest.fixture
-def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[App]:
+def app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, publication_signing: ProofKey
+) -> Iterator[App]:
     if os.name == "nt":
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     root, host, accounts = (tmp_path / name for name in ("shared", "private", "accounts"))
@@ -95,6 +102,7 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[App]:
         accounts_dir=accounts,
         host_private_dir=host,
         shared_catalog_dir=tmp_path / "catalog",
+        publication_config=publication_signing.config,
     ) as server:
         yield App(server, accounts, host, authority, admin, analyst, *tokens)
 
@@ -144,9 +152,7 @@ def _observation(key: str, observation_id: str = SAMPLE.observation_id) -> str:
     return f"{PICKER}/{key}/observations/{observation_id}"
 
 
-def _publication_draft(
-    app: App, stores: routes_notes.NoteStores, *, label: str = "private"
-) -> int:
+def _publication_draft(app: App, stores: routes_notes.NoteStores, *, label: str = "private") -> int:
     status, body = routes_notes.handle_notes_create_post(
         app.admin,
         stores=stores,
@@ -181,18 +187,15 @@ def test_draft_publish_preview_does_not_need_an_operation_id(app: App) -> None:
 
 
 def test_implicit_publication_retry_rechecks_the_original_audience(
-    app: App, monkeypatch: pytest.MonkeyPatch
+    app: App, publication_signing: ProofKey
 ) -> None:
     saved = _source(app, KEY)
-    handler = cast(type[_SignalReplies], app.server.RequestHandlerClass)
-    routes = handler._routes
-    assert routes is not None
-    signing = ProofKey()
-    monkeypatch.setattr(handler, "_routes", routes._replace(publication_config=signing.config))
     post = partial(_call, app, "POST", token=app.admin_token)
-    audience = [app.admin.id, app.analyst.id]
+    author = [app.admin.id]
+    audience = [*author, app.analyst.id]
     activation = routes_notes._ACTIVATION
-    assert post(activation, payload=signing.envelope([app.admin.id], audience))[0] == 200
+    activated = (200, {"authorityState": "d04a_controlled_proof"})
+    assert post(activation, payload=publication_signing.envelope(author, audience)) == activated
     with install.connect(app.iq) as iq, closing(open_host_private(app.host)) as host:
         note = _publication_draft(app, routes_notes.NoteStores(iq, host), label="public")
         _pin(iq, host, app.admin, note, saved)
@@ -206,11 +209,11 @@ def test_implicit_publication_retry_rechecks_the_original_audience(
         assert operation is not None and operation["status"] == "committed_iq"
         assert json.loads(operation["audience_json"]) == audience
 
-    assert post(activation, payload=signing.envelope([app.admin.id], [app.admin.id]))[0] == 200
+    assert post(activation, payload=publication_signing.envelope(author, author)) == activated
     _restrict_to_author(app)
     assert _call(app, "GET", _observation(KEY), app.analyst_token) == UNAVAILABLE
     before = _snapshot(app)[:2]
-    assert post(path, payload=request) == (404, {"error": "not_found"})
+    assert post(path, payload=request) == (422, {"error": "retention_not_permitted"})
     assert _snapshot(app)[:2] == before
 
 

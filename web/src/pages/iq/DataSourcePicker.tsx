@@ -50,15 +50,13 @@ export function DataSourcePicker({ viewerId }: { viewerId?: number }) {
     <div
       role="region"
       aria-label="Data sources"
-      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard scrolling.
-      tabIndex={0}
       className={
         "grid max-h-80 gap-3 overflow-y-auto border-t border-border-hairline bg-surface-card " +
         "px-4 py-3 text-small outline-focus-ring focus-visible:outline-2 " +
         "focus-visible:-outline-offset-2"
       }
     >
-      <PickerContent key={`${viewerId ?? ""}:${revision}`} />
+      <PickerContent key={`${String(viewerId ?? "")}:${String(revision)}`} />
     </div>
   );
 }

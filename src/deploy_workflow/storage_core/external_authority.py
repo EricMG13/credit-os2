@@ -70,7 +70,10 @@ def _read(
             revoked.add((actor, raw_id[3:] if raw_id[:3].casefold() == "id:" else raw_id))
         suspended = raw.get("suspended_connectors", [])
         if not isinstance(suspended, list) or any(
-            not isinstance(connector, str) or not connector for connector in suspended
+            not isinstance(connector, str)
+            or not connector.strip()
+            or connector != connector.strip()
+            for connector in suspended
         ):
             raise ValueError
         authority = Authority(

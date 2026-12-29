@@ -114,7 +114,7 @@ def _approve(host, admin, **options):
     definition = DEFINITION | {
         "version": options.get("version", 1),
         "source_class": "internal_documents",
-        "max_age_seconds": 3600,
+        "max_age_seconds": options.get("max_age_seconds", 3600),
         "rights": options.get("rights", POLICY),
         "cutoff_policy": options.get("cutoff_policy", "as_of_date"),
         "fields": [field],
@@ -191,7 +191,8 @@ def test_direct_pin_requires_host_for_bound_note_replay_and_continuation(stores,
     assert install.table_digests(iq) == before
     marker = f"connector_pins_required:{note['id']}"
     value = iq.execute("SELECT value FROM meta WHERE key = ?", (marker,)).fetchone()
-    assert value is not None and json.loads(value[0]) == [saved.observation_version]
+    assert value is not None
+    assert json.loads(value[0]) == [[saved.observation_version, "current_basis"]]
 
 
 def test_direct_pin_requires_missing_observation_after_host_commit_fails(stores):
@@ -217,6 +218,24 @@ def test_direct_pin_requires_missing_observation_after_host_commit_fails(stores)
     assert doc_versions.evaluate_connector_rights((iq, host), note_id, **decision) == DENIED
     _pin(iq, host, analyst, note_id, saved)
     assert doc_versions.evaluate_connector_rights((iq, host), note_id, **decision) == ALL
+
+
+@pytest.mark.parametrize("wildcard", [False, True])
+def test_legacy_pin_marker_accepts_installed_pin_and_upgrades_on_retry(stores, wildcard):
+    iq, host, admin, analyst = stores
+    _approve(host, admin)
+    saved = _record(host, admin)
+    note_id = _draft(iq, analyst)
+    _pin(iq, host, analyst, note_id, saved, role="historical_comparison")
+    key = f"connector_pins_required:{note_id}"
+    marker = "1" if wildcard else json.dumps([saved.observation_version])
+    with store.write_transaction(iq):
+        iq.execute("REPLACE INTO meta VALUES (?, ?)", (key, marker))
+    decision = {"actor_id": analyst.id, "authority": AUTH, "now": NOW}
+    assert doc_versions.evaluate_connector_rights((iq, host), note_id, **decision) == ALL
+    _pin(iq, host, analyst, note_id, saved, role="historical_comparison")
+    updated = iq.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    assert json.loads(updated[0]) == [[saved.observation_version, "historical_comparison"]]
 
 
 def test_coverage_lookup_and_private_draft_share_exact_observation(stores):
@@ -579,6 +598,62 @@ def test_missing_freshness_basis_does_not_use_ingestion(stores, cutoff, basis):
     assert (getattr(result, basis), result.status, result.value_text) == (None, "stale", "4.25")
 
 
+def test_active_cutoff_requires_publication_time_for_pinned_observation(stores):
+    _, host, admin, analyst = stores
+    _approve(host, admin)
+    saved = _record(host, admin, replace(SAMPLE, publication_time=None))
+    lookup = partial(observations.project_coverage_observation, host, **_scope(analyst))
+    assert lookup().status == "fresh"
+    _approve(host, admin, initial=3, version=2, cutoff_policy="accepted_utc_inclusive")
+    result = lookup()
+    assert (result.observation_version, result.status) == (saved.observation_version, "stale")
+
+
+def test_freshness_also_respects_the_pinned_cutoff_and_max_age(stores):
+    _, host, admin, analyst = stores
+    _approve(host, admin, max_age_seconds=60)
+    saved = _record(host, admin, replace(SAMPLE, publication_time=NOW))
+    _approve(host, admin, initial=3, version=2, cutoff_policy="accepted_utc_inclusive")
+    result = observations.project_coverage_observation(host, **_scope(analyst))
+    assert (result.observation_version, result.status) == (saved.observation_version, "stale")
+
+
+@pytest.mark.parametrize("status", ["fresh", "missing", "incompatible"])
+def test_removed_value_clears_display_at_ingestion_and_projection(stores, status):
+    _, host, admin, analyst = stores
+    _approve(host, admin, field=SPREAD_FIELD)
+    lookup = partial(
+        observations.project_coverage_observation,
+        host,
+        **(_scope(analyst) | {"observation_id": "spread"}),
+    )
+    zero = replace(SPREAD, value_text="0", display_text="0 bp")
+    saved = _record(host, admin, zero)
+    current = lookup()
+    assert (saved.value_text, saved.display_text) == (current.value_text, current.display_text)
+    assert (current.value_text, current.display_text) == ("0", "0 bp")
+    removed = _record(host, admin, replace(zero, status=status, value_text=None))
+    assert (removed.value_text, removed.display_text) == (None, None)
+    sql = "SELECT display_text FROM connector_observations WHERE observation_version = ?"
+    assert host.execute(sql, (removed.observation_version,)).fetchone() == (None,)
+    _insert_legacy_formatted_value(host, removed.observation_version)
+    current = lookup(observation_id="legacy-spread")
+    expected = "missing" if status == "fresh" else status
+    assert (current.status, current.value_text, current.display_text) == (expected, None, None)
+
+
+def _insert_legacy_formatted_value(host, version):
+    sql = """INSERT INTO connector_observations
+             SELECT connector_id, descriptor_version, 'legacy-spread', 'legacy-version',
+                    field_id, issuer_id, raw_issuer, perimeter, instrument_id, period,
+                    source_locator, value_text, '0 bp', unit, scale, currency, definition,
+                    limitations, observation_time, publication_time, release_vintage,
+                    ingestion_time, timezone, status, created_at
+             FROM connector_observations WHERE observation_version = ?"""
+    with store.write_transaction(host):
+        host.execute(sql, (version,))
+
+
 def test_missing_pin_table_only_defaults_to_all_for_legacy_host(stores):
     _, host, _, analyst = stores
     access = partial(observations.evaluate_note_connector_rights, actor_id=analyst.id)
@@ -799,7 +874,9 @@ def test_session_checks_binding_and_idea_links_across_continuations(stores):
 
 @pytest.mark.parametrize("issuer", ("issuer", " ID: Issuer "))
 @pytest.mark.parametrize("revoked_key", ("id:ISSUER", "id:ALIAS", " ID: Issuer "))
-def test_outage_is_transient_and_revocation_matches_missing(stores, tmp_path, issuer, revoked_key):
+def test_outage_is_transient_and_revocation_matches_missing(
+    stores, tmp_path, caplog, issuer, revoked_key
+):
     """EX-50A-10 [CONTROLLED-OFFLINE-FIXTURE]."""
     iq, host, admin, analyst = stores
     sample = replace(SAMPLE, issuer_id=issuer, raw_issuer=" ALIAS ")
@@ -827,6 +904,7 @@ def test_outage_is_transient_and_revocation_matches_missing(stores, tmp_path, is
         assert access(actor_id=analyst.id, authority=missing_authority) == DENIED
         assert access(actor_id=analyst.id, authority=revoked) == DENIED
         assert access(actor_id=analyst.id, authority=AUTH) == ALL
+    assert caplog.messages.count("Connector authority unavailable (ConnectorUnavailable)") == 2
     _missing(pin, authority=revoked)
     assert lookup().value_text == "4.25" and host.total_changes == writes
 

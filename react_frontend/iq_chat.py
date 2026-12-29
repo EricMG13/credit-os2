@@ -32,6 +32,7 @@ from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import (
     chat,
     connector_observations,
+    doc_versions,
     event_serializer,
     file_classifier,
     files,
@@ -393,33 +394,7 @@ def _connector_host_marked(db: sqlite3.Connection, *, pins: bool = False) -> boo
 def _missing_required_pins(
     db: sqlite3.Connection, host: sqlite3.Connection, notes: tuple[int, ...]
 ) -> bool:
-    if not workbench_schema.has_table(db, "meta"):
-        return False
-    installed = workbench_schema.has_table(host, "note_connector_pins")
-    for note_id in notes:
-        row = db.execute(
-            "SELECT value FROM meta WHERE key = ?", (f"connector_pins_required:{note_id}",)
-        ).fetchone()
-        if not row or not row[0]:
-            continue
-        if not installed:
-            return True
-        pins = {
-            version
-            for (version,) in host.execute(
-                "SELECT observation_version FROM note_connector_pins WHERE note_id = ?", (note_id,)
-            )
-        }
-        try:
-            required = None if row[0] == "1" else json.loads(row[0])
-            if not pins or (
-                required is not None
-                and (not isinstance(required, list) or not pins.issuperset(required))
-            ):
-                return True
-        except (ValueError, TypeError):
-            return True
-    return False
+    return any(doc_versions.missing_required_connector_pins(db, host, note_id) for note_id in notes)
 
 
 def _connector_rights(

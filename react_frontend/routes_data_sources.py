@@ -199,6 +199,7 @@ def _mutation_request(
         "expected_rev": revision,
         "operation_id": operation,
         "now": datetime.now(UTC),
+        "clock": partial(datetime.now, UTC),
         "authority": partial(read_authority, outside=outside),
         "outside": outside,
     }
