@@ -114,16 +114,17 @@ def _bindings(raw: object) -> _Bindings:
 
 
 def _source_rows(access: _Access, pin: _Pin, bound: _Bindings, column: str) -> list[_Payload]:
-    db = access.db
     policy = access.policy(pin, set(bound.issuers))
+    if access.revoked & observations._grant_keys((*bound.issuers, *bound.issuers.values())):
+        raise connectors.ConnectorNotFound()
     connector, _, field = pin
     sql = """SELECT DISTINCT observation_id, issuer_id FROM connector_observations
              WHERE connector_id=? AND field_id=?"""
-    candidates = db.execute(sql, (connector, field))
+    candidates = access.db.execute(sql, (connector, field))
     ids = {obs_id for obs_id, issuer in candidates if _issuer_key(issuer) in bound.issuers}
     rows = []
     for obs_id in sorted(ids):
-        row = observations._latest(db, connector, obs_id, approved=True)
+        row = observations._latest(access.db, connector, obs_id, approved=True)
         if (
             row is None
             or row["field_id"] != field
@@ -143,7 +144,7 @@ def _source_rows(access: _Access, pin: _Pin, bound: _Bindings, column: str) -> l
         stamp = times[column]
         if bound.cutoff is not None and (stamp is None or stamp > bound.cutoff):
             continue
-        latest_any = observations._latest(db, connector, obs_id, approved=False)
+        latest_any = observations._latest(access.db, connector, obs_id, approved=False)
         if latest_any is None or latest_any["status"] in observations._WITHHELD:
             raise connectors.ConnectorNotFound()
         rows.append(_project(access, row, times, pin, policy))
@@ -306,7 +307,7 @@ def preview_app(
         migration = next(iter(migrations), None)
         status = "obsolete_capability_schema" if migration else "capability_unavailable"
         if any(r.code in {"method_revoked", "method_unverified"} for r in refusals):
-            status, migration = "unverified_migration_required", None
+            status = "unverified_migration_required"
         return {
             "completionStatus": "not_run",
             "completionLabel": "Not run",
