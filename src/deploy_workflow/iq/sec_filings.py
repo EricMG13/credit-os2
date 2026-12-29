@@ -1,5 +1,6 @@
 """Offline SEC submissions and pinpoint evidence from locally supplied archives."""
 
+import json
 import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
@@ -139,7 +140,12 @@ def _indexed_rows(columns: dict[str, list[object]]) -> dict[str, dict[str, objec
         accession = _text(row, "accessionNumber")
         if not _ACCESSION.fullmatch(accession):
             raise SecSubmissionsError("invalid_accession")
-        if rows.setdefault(accession, row) != row:
+        existing = rows.setdefault(accession, row)
+        # Python equality conflates JSON booleans and numbers, including in nested metadata.
+        if (
+            existing is not row
+            and json.dumps(existing, sort_keys=True) != json.dumps(row, sort_keys=True)
+        ):
             raise SecSubmissionsError("conflicting_accession")
     return rows
 

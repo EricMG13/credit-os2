@@ -164,10 +164,12 @@ def test_czr_missing_and_blank_acceptance_are_distinct(czr_bytes) -> None:
     assert index.open_accession(_CZR_AMENDMENT, view).accepted_utc == view.cutoff_utc
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reversed"])
 @pytest.mark.parametrize(
-    ("column", "conflict"), [("acceptanceDateTime", "2024-07-01T23:46:38Z"), ("filmNumber", "999")]
+    ("column", "conflict"),
+    [("acceptanceDateTime", "2024-07-01T23:46:38Z"), ("filmNumber", "999"), ("isXBRL", True)],
 )
-def test_czr_conflicting_accession_in_both_orders(czr_bytes, column, conflict) -> None:
+def test_czr_conflicting_accession_in_both_orders(czr_bytes, column, conflict, reverse) -> None:
     """EX-50D-03(c) [SYNTHETIC-UNIT] edits a disposable copy of retained metadata."""
     doc = json.loads(czr_bytes)
     rows = doc["filings"]["recent"]
@@ -178,12 +180,11 @@ def test_czr_conflicting_accession_in_both_orders(czr_bytes, column, conflict) -
         _CZR_ORIGINAL,
     )
     rows[column][-1] = conflict
-    for reverse in (False, True):
-        if reverse:
-            for values in rows.values():
-                values.reverse()
-        with pytest.raises(sec_filings.SecSubmissionsError, match="^conflicting_accession$"):
-            sec_filings.SecFilings(doc)
+    if reverse:
+        for values in rows.values():
+            values.reverse()
+    with pytest.raises(sec_filings.SecSubmissionsError, match="^conflicting_accession$"):
+        sec_filings.SecFilings(doc)
 
 
 @pytest.fixture
