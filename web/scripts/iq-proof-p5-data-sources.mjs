@@ -135,7 +135,10 @@ async function openAccount(resources, browser, seed, role, viewport, guardList, 
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const expected = new Map();
-  page.on("pageerror", () => errors.pageErrors++);
+  page.on("pageerror", (error) => {
+    errors.pageErrors++;
+    errors.details.push(`${role} pageerror: ${error.message}`);
+  });
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     const url = message.location().url;
@@ -145,6 +148,7 @@ async function openAccount(resources, browser, seed, role, viewport, guardList, 
       expected.delete(url);
     } else {
       errors.unexpectedConsoleErrors++;
+      errors.details.push(`${role} [${url}]: ${message.text()}`);
     }
   });
   return { page, expectHttpError: (url, status) => expected.set(url, status) };
@@ -399,7 +403,7 @@ async function proveViewport(browser, out, viewport) {
   await using resources = new AsyncDisposableStack();
   const seed = await startSeed(resources, out);
   const guards = [];
-  const errors = { unexpectedConsoleErrors: 0, pageErrors: 0 };
+  const errors = { unexpectedConsoleErrors: 0, pageErrors: 0, details: [] };
   const steps = {};
   const capture = async (page, step) => {
     await park(page);
@@ -414,9 +418,11 @@ async function proveViewport(browser, out, viewport) {
   await runGuarded(async () => {
     await adminFlow(admin, seed, capture);
     await analystFlow(analyst, seed, capture);
-    assert.deepEqual(errors, { unexpectedConsoleErrors: 0, pageErrors: 0 });
+    const { details, ...counts } = errors;
+    assert.deepEqual(counts, { unexpectedConsoleErrors: 0, pageErrors: 0 }, details.join("\n"));
   }, guards);
-  return { ...viewport, horizontalOverflow: 0, ...errors, steps };
+  const { unexpectedConsoleErrors, pageErrors } = errors;
+  return { ...viewport, horizontalOverflow: 0, unexpectedConsoleErrors, pageErrors, steps };
 }
 
 function gitClean() {
