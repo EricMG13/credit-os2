@@ -1318,6 +1318,7 @@ def keep_answer(
             pinned = cast(int, receipt["note"]["id"])
             if not host_db.in_transaction:
                 _lock_connector_host(locks, stores, (links[0], pinned))
+                live_op = _locked_operation(op, checks.get("clock"))
             _connector_sources(stores, live_op, policy, (links[0], pinned), _KEEP_USES)
             _authorize_replay(iq_db, host_db, op, policy, receipt)
             return True, receipt
