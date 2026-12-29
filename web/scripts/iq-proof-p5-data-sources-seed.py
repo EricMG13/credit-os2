@@ -13,7 +13,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
 
+from deploy_workflow import update_library
 from deploy_workflow.accounts import entitlements, invites, sessions, store
+from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import connectors, install
 from deploy_workflow.iq.connector_observations import ConnectorObservation, record_observation
 from deploy_workflow.iq.store import FILE as IQ_FILE
@@ -173,6 +175,9 @@ def _serve(workspace: Path, token_file: Path) -> None:
         workspace / name for name in ("root", "accounts", "host", "catalog")
     )
     root.mkdir()
+    engine = Layout(root).engine
+    engine.mkdir(parents=True)
+    update_library.update_library(engine)
     now = datetime.now(UTC)
     stamp = now.isoformat()
     authority = workspace / "authority.json"

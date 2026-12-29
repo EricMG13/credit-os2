@@ -326,6 +326,7 @@ async function observation(page, seed, connector, id) {
 
 async function analystFlow({ page, expectHttpError }, seed, capture) {
   expectHttpError(new URL("/connected/iq/sessions", seed.endpoint).href, 403);
+  expectHttpError(new URL("/connected/iq/topics?q=", seed.endpoint).href, 403);
   await goto(page, seed, "/iq");
   const account = await expectAccount(page, "analyst", "Proof Analyst");
   assert.equal(account.capabilities?.iq_access, true, "The Analyst has an IQ access grant");
