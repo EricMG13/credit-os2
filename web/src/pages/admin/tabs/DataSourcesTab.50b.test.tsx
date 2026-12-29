@@ -73,8 +73,7 @@ it("previews without writing, handles stale and lost replies, and preserves the 
   vi.stubGlobal("fetch", fetcher);
   render(<DataSourcesTab />);
   const health = within(screen.getByRole("region", { name: "Connector health" }));
-  const feedback = health.getByRole("status");
-  expect(feedback).toBeEmptyDOMElement();
+  expect(health.queryByRole("status")).toBeNull();
   press(button("Load data sources"));
   const checkbox = await screen.findByRole("checkbox", { name: /Select Harbour/ });
   const figiReason = screen.getByRole("textbox", { name: "Approval reason" });
@@ -82,6 +81,8 @@ it("previews without writing, handles stale and lost replies, and preserves the 
   fireEvent.change(figiReason, { target: { value: "Verified issuer" } });
   press(button("Refresh connectors"));
   const trigger = await screen.findByRole("button", { name: "Preview impact" });
+  const feedback = health.getByRole("status");
+  expect(feedback).toBeEmptyDOMElement();
   const open = () => {
     press(trigger);
     return screen.findByRole("dialog", { name: "Review impact for Desk rates" });

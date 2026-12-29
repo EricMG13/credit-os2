@@ -129,9 +129,11 @@ export function ConnectorHealthSection() {
           {error}
         </p>
       )}
-      <p role="status" className="text-small empty:sr-only">
-        {status}
-      </p>
+      {(rows !== undefined || Boolean(error) || Boolean(status)) && (
+        <p role="status" className="text-small empty:sr-only">
+          {status}
+        </p>
+      )}
       {rows?.length === 0 && <p className="text-small">No connectors are registered.</p>}
       {connector && (
         <>
