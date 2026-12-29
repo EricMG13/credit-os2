@@ -301,7 +301,7 @@ def test_forecast_reports_comparisons_of_latest_delivery(run_copy: Path, scenari
     first = run_copy / "deliveries/d1"
     if scenario == "unmatched":
         path = first / "CP-2G.md"
-        path.write_text(path.read_text(encoding="utf-8").replace("Downside", "Stress case"))
+        path.write_text(path.read_text(encoding="utf-8").replace("Downside", "Upside case"))
     elif scenario.startswith("newest"):
         newest = shutil.copytree(first, first.with_name("d0"))
         (newest / "forecast_exact.json").write_text(
@@ -533,3 +533,183 @@ def test_s6_does_not_compare_recovery_as_coverage(run_copy: Path) -> None:
 
     forecast = SCAN.scan_run(run_copy)["CP-2G"]
     assert (forecast["S6_rows_compared"], forecast["S6_forecast_mismatches"]) == (0, {})
+
+
+def _scan_forecast(run: Path, outputs: dict, markdown: str) -> dict:
+    delivery = run / "deliveries/d1"
+    (delivery / "forecast_exact.json").write_text(
+        json.dumps({"outputs": outputs}), encoding="utf-8"
+    )
+    (delivery / "CP-2G.md").write_text(markdown, encoding="utf-8")
+    return SCAN.scan_run(run)["CP-2G"]
+
+
+@pytest.mark.parametrize("year", ["FY2025E", "fy 2025e", "**2025E**"])
+@pytest.mark.parametrize("value", [24.5, 31.0])
+def test_estimate_year(run_copy: Path, year: str, value: float) -> None:
+    outputs = {"DOWNSIDE": {"years": [{"year": 2025, "fcf": {"amount": 24.5}}]}}
+    report = _scan_forecast(
+        run_copy, outputs, f"| Case | Year | FCF |\n| Downside | {year} | {value} |"
+    )
+    assert report["S6_complete"] is True
+    assert report["S6_forecast_mismatches"] == (
+        {} if value == 24.5 else {"fcf": {"handoff": 31.0, "python": 24.5}}
+    )
+
+
+@pytest.mark.parametrize("value", [2.5, 3.4])
+def test_drivers_prefer_explicit_rows(run_copy: Path, value: float) -> None:
+    outputs = {"DOWNSIDE_DRIVERS": {"years": [{"year": 2026, "coverage": {"amount": 2.5}}]}}
+    report = _scan_forecast(
+        run_copy,
+        outputs,
+        "| Scenario | Coverage |\n| Downside FY2026E | 8x |\n"
+        f"| **Downside_drivers** FY2026E | {value}x |",
+    )
+    assert report["S6_complete"] is True
+    assert report["S6_forecast_mismatches"] == (
+        {}
+        if value == 2.5
+        else {"DOWNSIDE_DRIVERS coverage FY2026": {"handoff": 3.4, "python": 2.5}}
+    )
+
+
+@pytest.mark.parametrize("last", ["14.0", "29.5", None])
+def test_forecast_coverage_through_final_year(run_copy: Path, last: str | None) -> None:
+    metrics = (
+        "closing_debt",
+        "closing_cash",
+        "total_leverage",
+        "net_leverage",
+        "interest",
+        "coverage",
+        "fcf",
+    )
+    outputs = {}
+    rows = [
+        (
+            "| Case | Year | Closing Debt | Cash | Debt/EBITDA | Net Debt to EBITDA | "
+            "Interest | Coverage | FCF | FCF/debt | FCF % | Interest / Debt |"
+        )
+    ]
+    for case, label, values in [
+        ("REFERENCE", "Base", (500, 80, 3.5, 2.9, 30, 4.8, 65)),
+        ("DOWNSIDE", "Downside", (540, 45, 4.5, 4.1, 36, 3.3, 14)),
+    ]:
+        years = []
+        for year in (2025, 2026, 2027):
+            years.append(
+                {
+                    "year": year,
+                    **{key: {"amount": n} for key, n in zip(metrics, values, strict=True)},
+                }
+            )
+            final = case == "DOWNSIDE" and year == 2027
+            if final and last is None:
+                continue
+            cells = " | ".join(map(str, values[:-1]))
+            fcf = last if final else values[-1]
+            rows.append(f"| {label} | FY{year}E | {cells} | {fcf} | 99 | 99 | 99 |")
+        outputs[case] = {"years": years}
+    report = _scan_forecast(run_copy, outputs, "\n".join(rows))
+    assert report["S6_expected_cells"] == 42
+    assert report["S6_rows_compared"] == (35 if last is None else 42)
+    assert report["S6_complete"] is (last is not None)
+    assert report["S6_missing_years"] == (["DOWNSIDE FY2027"] if last is None else [])
+    assert report["S6_missing_cells"] == (
+        [
+            f"DOWNSIDE FY2027 {kind}"
+            for kind in (
+                "closing_debt",
+                "closing_cash",
+                "interest",
+                "fcf",
+                "total_leverage",
+                "net_leverage",
+                "coverage",
+            )
+        ]
+        if last is None
+        else []
+    )
+    assert report["S6_forecast_mismatches"] == (
+        {"DOWNSIDE fcf FY2027": {"handoff": 29.5, "python": 14.0}} if last == "29.5" else {}
+    )
+
+
+def test_heading_context_and_partial_year(run_copy: Path) -> None:
+    years = [{"year": 2025, "ebitda": {"amount": 120}, "fcf": {"amount": 14}}]
+    outputs = {case: {"years": years} for case in ("REFERENCE", "DOWNSIDE", "DOWNSIDE_DRIVERS")}
+    report = _scan_forecast(
+        run_copy,
+        outputs,
+        "### Base Case\n| Year | Adj. EBITDA | FCF |\n| 2025 | 120 | 14 |\n\n"
+        "| Case | Year | EBITDA | FCF |\n| Downside | FY2025E | 120 | 14x |",
+    )
+    assert report["S6_missing_cells"] == ["DOWNSIDE FY2025 fcf"]
+    assert report["S6_missing_years"] == []
+    assert report["S6_complete"] is False
+
+
+@pytest.mark.parametrize("handoff", [None, ""])
+def test_latest_exact_without_handoff(run_copy: Path, handoff: str | None) -> None:
+    first = run_copy / "deliveries/d1"
+    newest = first.with_name("d2")
+    newest.mkdir()
+    shutil.copyfile(first / "forecast_exact.json", newest / "forecast_exact.json")
+    if handoff is not None:
+        (newest / "CP-2G.md").write_text(handoff, encoding="utf-8")
+    os.utime(first, (10, 10))
+    os.utime(newest, (20, 20))
+    report = SCAN.scan_run(run_copy)["CP-2G"]
+    assert report["S6_rows_compared"] == 0
+    assert report["S6_complete"] is False
+    assert report["S6_missing_years"] == ["DOWNSIDE FY2025"]
+    assert report["S6_missing_cells"] == [
+        f"DOWNSIDE FY2025 {k}" for k in ("interest", "fcf", "coverage")
+    ]
+
+
+def test_fixture_s6_completeness() -> None:
+    report = SCAN.scan_run(ROOT)["CP-2G"]
+    assert report["S6_expected_cells"] == report["S6_rows_compared"] == 3
+    assert report["S6_testable"] is report["S6_complete"] is True
+    assert report["S6_missing_cells"] == report["S6_missing_years"] == []
+
+
+@pytest.mark.parametrize("label", ["Stress", "Stress case", "Downside stress", "Downside case"])
+def test_downside_aliases(run_copy: Path, label: str) -> None:
+    outputs = {"DOWNSIDE": {"years": [{"year": 2025, "fcf": {"amount": 24.5}}]}}
+    report = _scan_forecast(
+        run_copy, outputs, f"| Scenario | Year | FCF |\n| {label} | FY2025 | 24.5 |"
+    )
+    assert report["S6_complete"] is True
+    assert report["S6_forecast_mismatches"] == {}
+
+
+@pytest.mark.parametrize("label", ["FY2025A", "FY2025E-FY2027E", "FY2026"])
+def test_invalid_year_cannot_match_metric_value(run_copy: Path, label: str) -> None:
+    outputs = {"REFERENCE": {"years": [{"year": 2025, "fcf": {"amount": 2025}}]}}
+    report = _scan_forecast(run_copy, outputs, f"| Case | Year | FCF |\n| Base | {label} | 2025 |")
+    assert report["S6_rows_compared"] == 0
+    assert report["S6_missing_years"] == ["REFERENCE FY2025"]
+
+
+def test_no_applicable_cells(run_copy: Path) -> None:
+    years = [{"year": 2025, "interest": {"amount": True}, "fcf": {"amount": "NaN"}}]
+    report = _scan_forecast(run_copy, {"REFERENCE": {"years": years}}, "")
+    assert report["S6_expected_cells"] == report["S6_rows_compared"] == 0
+    assert report["S6_complete"] is False
+    assert report["S6_missing_years"] == report["S6_missing_cells"] == []
+
+
+@pytest.mark.parametrize(
+    ("label", "complete"), [("Downside", True), ("Downside case", True), ("Stress case", False)]
+)
+def test_drivers_fallback_labels(run_copy: Path, label: str, complete: bool) -> None:
+    outputs = {"DOWNSIDE_DRIVERS": {"years": [{"year": 2025, "interest": {"amount": 38}}]}}
+    report = _scan_forecast(
+        run_copy, outputs, f"| Case | Year | Interest |\n| {label} | FY2025 | 38 |"
+    )
+    assert report["S6_complete"] is complete
+    assert report["S6_forecast_mismatches"] == {}
