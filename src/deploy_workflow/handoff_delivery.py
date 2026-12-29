@@ -388,17 +388,71 @@ def table_row(text: str) -> str | None:
     return None if found is None else found[1]
 
 
+_CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
+
+
 def table_cells(line: int, text: str, *, preserve_controls: bool = False) -> list[str]:
     """The cells of one pipe-table row; a row without its closing pipe is refused."""
     if not text.endswith("|"):
         raise ValueError(f"Markdown table rows require both boundary pipes: line {line}")
     return [
         (_CELL_PADDING.sub("", cell) if preserve_controls else cell.strip()).replace(r"\|", "|")
-        for cell in re.split(r"(?<!\\)\|", text[1:-1])
+        for cell in _CELL_SEPARATOR.split(text[1:-1])
     ]
 
 
-def header_fault(head_line: int, head_text: str, headers: list[str], separator: list[str]) -> str:
+_ESCAPES = {
+    **{i: f"\\x{i:02x}" for i in (*range(32), *range(127, 160))},
+    **str.maketrans(
+        {
+            "\\": r"\\",
+            '"': '\\"',
+            "\n": r"\n",
+            "\r": r"\r",
+            "\t": r"\t",
+            "\u2028": r"\u2028",
+            "\u2029": r"\u2029",
+        }
+    ),
+}
+
+
+def _preview(text: str, limit: int = 80, *, reverse: bool = False) -> str:
+    """Clip from the far end, counting whole escaped characters and the ellipsis."""
+    parts: list[str] = []
+    size = 0
+    for char in reversed(text) if reverse else text:
+        escaped = char.translate(_ESCAPES)
+        if size + len(escaped) > limit:
+            while size > limit - 3:
+                size -= len(parts.pop())
+            parts.append("...")
+            break
+        parts.append(escaped)
+        size += len(escaped)
+    return "".join(reversed(parts) if reverse else parts)
+
+
+def _boundary(text: str, expected: int, actual: int) -> str:
+    index = len(text) - 1
+    if actual > expected and expected:
+        for number, match in enumerate(_CELL_SEPARATOR.finditer(text[1:-1]), 1):
+            if number == expected:
+                index = match.start() + 1
+                break
+    left_limit = 41 if index < len(text) - 1 else 79
+    left = _preview(text[max(0, index - left_limit - 1) : index], left_limit, reverse=True)
+    right = _preview(text[index + 1 : index + 81], 79 - len(left))
+    return f' at col {index + 1} ("{left}|{right}")'
+
+
+def header_fault(
+    head_line: int,
+    head_text: str,
+    headers: list[str],
+    separator: list[str],
+    sep_text: str | None = None,
+) -> str:
     """The refusal for a header and separator row that do not make a table; "" when they do."""
     dashes = all(re.fullmatch(r":?-{3,}:?", c) for c in separator)
     if len(headers) >= 2 and len(separator) == len(headers) and dashes:
@@ -408,17 +462,25 @@ def header_fault(head_line: int, head_text: str, headers: list[str], separator: 
         if dashes or len(separator) != len(headers)
         else "the second row is not made of --- cells"
     )
-    return f'Invalid Markdown table header at line {head_line}: {fault} ("{head_text[:80]}")'
+    message = (
+        f'Invalid Markdown table header at line {head_line}: {fault} ("{_preview(head_text)}")'
+    )
+    if len(headers) != len(separator) and sep_text is not None:
+        return message + _boundary(sep_text, len(headers), len(separator))
+    if sep_text is None and 0 < len(separator) < len(headers):
+        return message + _boundary(head_text, len(separator), len(headers))
+    return message
 
 
-def row_fault(line: int, values: list[str], headers: list[str]) -> str:
+def row_fault(line: int, values: list[str], headers: list[str], raw: str | None = None) -> str:
     """The refusal for a body row whose cell count differs from its header; "" when it fits."""
     if len(values) == len(headers):
         return ""
-    return (
+    message = (
         f"Markdown table row does not match its header at line {line}: "
         f"the row has {len(values)} cells and the header has {len(headers)}"
     )
+    return message if raw is None else message + _boundary(raw, len(headers), len(values))
 
 
 def table(
@@ -439,14 +501,14 @@ def table(
     head_line, head_text = selected[0]
     headers = table_cells(head_line, head_text)
     separator = table_cells(*selected[1])
-    if fault := header_fault(head_line, head_text, headers, separator):
+    if fault := header_fault(head_line, head_text, headers, separator, selected[1][1]):
         raise ValueError(fault)
     result = [
         (line, raw, table_cells(line, raw, preserve_controls=preserve_controls))
         for line, raw in selected[2:]
     ]
-    for line, _, values in result:
-        if fault := row_fault(line, values, headers):
+    for line, raw, values in result:
+        if fault := row_fault(line, values, headers, raw):
             raise ValueError(fault)
         if not values[0]:
             raise ValueError(
@@ -519,14 +581,14 @@ def _group_faults(group: list[tuple[int, str]]) -> list[str]:
     headers, separator = cells[0], cells[1]
     if headers is None or separator is None:
         return [fault for _, fault in faults]
-    if fault := header_fault(group[0][0], group[0][1], headers, separator):
+    if fault := header_fault(group[0][0], group[0][1], headers, separator, group[1][1]):
         split = "not made of ---" in fault and not _separator_like(group[1][1])
         hint = BLANK_SPLITS if split else ""
         faults.append((group[0][0], fault + hint))
     faults += [
         (line, fault)
-        for (line, _), values in zip(group[2:], cells[2:], strict=True)
-        if values is not None and (fault := row_fault(line, values, headers))
+        for (line, raw), values in zip(group[2:], cells[2:], strict=True)
+        if values is not None and (fault := row_fault(line, values, headers, raw))
     ]
     return [fault for _, fault in sorted(faults, key=lambda item: item[0])]
 

@@ -2063,8 +2063,14 @@ class ModuleTools:
                 return f"ERROR: edit {i}: old must be nonempty text and new must be text"
             if self.strip_markers:  # the stored draft has none; the model may quote its own answer
                 old, new = strip_citation_markers(old)[0], strip_citation_markers(new)[0]
-            if text.count(old) != 1:
-                return f"ERROR: edit {i}: old text must occur exactly once"
+            count = text.count(old)
+            if count != 1:
+                reason = (
+                    "not found (0 matches)"
+                    if count == 0
+                    else f"matches {count} times; add surrounding context to match once"
+                )
+                return f"ERROR: edit {i}: old text {reason}"
             text = text.replace(old, new, 1)
         if text == original:
             return "ERROR: edits change nothing"
