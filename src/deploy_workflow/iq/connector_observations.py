@@ -42,6 +42,7 @@ type PinRole = Literal["current_basis", "historical_comparison"]
 _TIMES = ("observation_time", "publication_time", "release_vintage", "ingestion_time")
 RETAINED_READ = ("display", "retention")
 _ALL = ConnectorRights(True, True, True, True, True, True)
+_NO_RIGHTS = ConnectorRights()
 _KEY = ("connector_id", "descriptor_version", "observation_id", "observation_version")
 _EXACT = """SELECT * FROM connector_observations
             WHERE (connector_id, descriptor_version, observation_id, observation_version)
@@ -85,7 +86,7 @@ class ConnectorObservation:
     status: ObservationStatus = "fresh"
     observation_version: str = ""
     max_age_seconds: int = 0
-    rights: ConnectorRights = ConnectorRights()
+    rights: ConnectorRights = _NO_RIGHTS
     policy_epoch: int = 0
 
 
@@ -119,9 +120,10 @@ def _latest(host: Connection, connector: str, obs_id: str, *, approved: bool = F
 
 
 def _observation(
-    row: Row, *, policy: Row | None = None, rights: ConnectorRights = ConnectorRights()
+    row: Row, *, policy: Row | None = None, rights: ConnectorRights = _NO_RIGHTS
 ) -> ConnectorObservation:
-    values: dict[str, Any] = {name: row[name] for name in row.keys() if name != "created_at"}
+    values: dict[str, Any] = dict(row)
+    del values["created_at"]
     for name in _TIMES:
         if values[name] is not None:
             values[name] = datetime.fromisoformat(values[name])
