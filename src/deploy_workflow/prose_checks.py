@@ -2295,19 +2295,27 @@ _CONTEXT_KEYS = re.compile(
     r"|tvly-(?:dev-|prod-)?[A-Za-z0-9_-]{12,}"
 )
 _DIAGNOSTIC_SEPARATOR = re.compile(r"(?<!\\)\|")
-_EXTRA_CREDENTIAL = re.compile(
-    r"(?i:Bearer)[ \t]+[A-Za-z0-9._~+/\-=]+"
-    r"|(?i:https?://)[^:/@\s|]+:[^/@\s|]+@"
+_RAW_CREDENTIAL = re.compile(
+    r"(?i:https?://)[^:/@\s|]+:[^/@\s|]+@"
     r"""|(?<![A-Za-z0-9_])(?i:["']?[A-Za-z0-9_]*(?:API_KEY|ACCESS_KEY|SECRET_KEY|SECRET|"""
     r"""TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|AUTH_KEY)["']?\s*[:=]\s*)"""
-    r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s|'"\x60;]+)"""
-    r"|(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\."
-    r"(?:eyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]{6,})?|[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{6,})"
+    r"""(?:"[^"\r\n|]*"|'[^'\r\n|]*'|`[^`\r\n|]*`|["'`]?[^\s|;]+)"""
     r"|-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) [A-Z0-9 ]*KEY)-----"
+)
+_JWT_BODY = re.compile(
+    r"eyJ[A-Za-z0-9_-]{8,}\."
+    r"(?:eyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]{6,})?|[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{6,})"
+)
+_JWT_RUN = re.compile(r"[A-Za-z0-9_-]+")
+_EXTRA_CREDENTIAL = re.compile(
+    r"(?i:Bearer)[ \t]+[A-Za-z0-9._~+/\-=]+"
+    r"|(?<![A-Za-z0-9_-])" + _JWT_BODY.pattern
 )
 _BEARER_VALUE = re.compile(r"[A-Za-z0-9._~+/\-=]+")
 _ACCESS_KEY = re.compile(r"(?=((?:AKIA|ASIA)[0-9A-Z]{16}))")
 _KEY_END = re.compile(r"[ \t]*\|[ \t]*[+-]?\$?\d[\d,.]{0,8}(?:%|x|bps|m|bn)?[ \t]*(?:\||$)")
+_PLAIN_INTEGER = re.compile(r"[ \t]*\|[ \t]*\d+[ \t]*(?:\||$)")
+_FIXED_GITHUB = re.compile(r"gh[pousr]_")
 _FIXED_LABEL = re.compile(r"[ \t]+\|[ \t]+[A-Za-z]{1,9}[ \t]*(?:\||$)")
 _NEGATIVE_CELL = re.compile(r"sk[ \t]+\|[ \t]+-\d+[ \t]*(?:\||$)")
 _PIPE_SEP = re.compile(r"\\?\|[ \t]*")
@@ -2394,14 +2402,14 @@ def _pipe_split_spans(
 
     max_end = 0
     for k in pipe_boundaries:
-        if not _can_cross_boundary(collapsed, k, max_end):
+        if not _can_cross_boundary(collapsed, k, max_end) or _reject_start(
+            text, orig_index[k], intact
+        ):
             continue
         end = _match_key_at(collapsed, k, key_pattern)
-        if end is not None and _keep_candidate(
-            text, orig_index[k], orig_index[end - 1] + 1, intact
-        ):
-            collapsed_spans.append((k, end))
+        if end is not None:
             max_end = max(max_end, end)
+            collapsed_spans.append((k, end))
 
     collapsed_spans.extend(_extra_spans(collapsed, pipe_boundaries))
     collapsed_spans.extend(_split_bearers(collapsed, pipe_boundaries))
@@ -2414,21 +2422,21 @@ def _pipe_split_spans(
     return _merge_orig_spans(candidates, orig_index)
 
 
-def _keep_candidate(text: str, start: int, end: int, intact: dict[int, int]) -> bool:
+def _reject_start(text: str, start: int, intact: dict[int, int]) -> bool:
     if _NEGATIVE_CELL.match(text, start):
-        return False
-    if text.startswith(("ASIA", "AKIA"), start) and "|" in text[start:end]:
-        # A region followed by four years of figures can look like an AWS ID.
-        return not re.fullmatch(r"(?:ASIA|AKIA)[ |\t0-9]+", text[start:end])
-    if start not in intact:
         return True
-    stop = intact[start]
-    if _KEY_END.match(text, stop):
+    stop = intact.get(start)
+    if stop is None:
         return False
-    # A complete 36-character GitHub token can precede a short column label.
-    return not (
-        stop - start == 40 and text.startswith("gh", start) and _FIXED_LABEL.match(text, stop)
-    )
+    if stop - start == 40 and _FIXED_GITHUB.match(text, start):
+        return bool(_KEY_END.match(text, stop) or _FIXED_LABEL.match(text, stop))
+    return bool(_KEY_END.match(text, stop) and not _PLAIN_INTEGER.match(text, stop))
+
+
+def _keep_candidate(text: str, start: int, end: int, intact: dict[int, int]) -> bool:
+    if text.startswith("ASIA", start) and re.fullmatch(r"ASIA[ \t]*\|[ |\t0-9]+", text[start:end]):
+        return False
+    return not _reject_start(text, start, intact)
 
 
 def _split_bearers(text: str, boundaries: list[int]) -> Iterator[tuple[int, int]]:
@@ -2452,13 +2460,17 @@ def _extra_spans(text: str, boundaries: list[int]) -> list[tuple[int, int]]:
             end in edges or end == len(text) or not text[end].isalnum()
         ):
             spans.append((start, end))
-    covered = 0
+    failed_until = 0
     for start in boundaries:
         if key := _ACCESS_KEY.match(text, start):
             spans.append(key.span(1))
-        if start >= covered and (extra := _EXTRA_CREDENTIAL.match(text, start)):
-            spans.append(extra.span())
-            covered = extra.end()
+        if start < failed_until or not text.startswith("eyJ", start):
+            continue
+        if jwt := _JWT_BODY.match(text, start):
+            spans.append(jwt.span())
+            failed_until = jwt.end()
+        elif run := _JWT_RUN.match(text, start):
+            failed_until = run.end()
     return spans
 
 
@@ -2469,8 +2481,24 @@ def redact_diagnostic_text(
     final_pass: Callable[[str], str] | None = None,
 ) -> str:
     """Mask credentials before clipping diagnostic text, retaining each cell separator."""
+    masked = _mask_credentials(text, key_pattern, tracking=False)
+    return final_pass(masked) if final_pass is not None else masked
+
+
+def _tracking_end(text: str, start: int, end: int) -> int:
+    """Keep a figure after a two-cell key, even when diagnostic masking extends over it."""
+    fragment = text[start:end]
+    if fragment.count("|") == 2:
+        first, second, tail = fragment.split("|")
+        if tail.strip().isdigit() and _CONTEXT_KEYS.fullmatch(first.rstrip() + second.strip()):
+            return text.rindex("|", start, end)
+    return end
+
+
+def _mask_credentials(text: str, key_pattern: re.Pattern[str], *, tracking: bool) -> str:
     intact = {match.start(): match.end() for match in key_pattern.finditer(text)}
     spans = [*intact.items(), *_extra_spans(text, [])]
+    spans.extend(match.span() for match in _RAW_CREDENTIAL.finditer(text))
     if "|" in text:
         spans.extend(_pipe_split_spans(text, intact, key_pattern))
     merged: list[tuple[int, int]] = []
@@ -2482,6 +2510,8 @@ def redact_diagnostic_text(
     out: list[str] = []
     pos = 0
     for start, end in merged:
+        if tracking:
+            end = _tracking_end(text, start, end)
         out.append(text[pos:start])
         out.append(
             "|".join(
@@ -2491,8 +2521,7 @@ def redact_diagnostic_text(
         )
         pos = end
     out.append(text[pos:])
-    masked = "".join(out)
-    return final_pass(masked) if final_pass is not None else masked
+    return "".join(out)
 
 
 def _tracked_line(
@@ -2557,8 +2586,9 @@ def lost_values(previous: str, new: str, named: Sequence[str] = ()) -> list[dict
     for number, line in enumerate(_physical_lines(previous), 1):
         # only numbers the repair brought onto the line can be a correction of it
         nearby = twins.get(_shape(line), set()) - set(_tokens(line))
+        masked = _mask_credentials(line, _CONTEXT_KEYS, tracking=True)
         context = ""
-        for key, shown, token, figure in _tracked_line(line, kept):
+        for key, shown, token, figure in _tracked_line(masked, kept):
             excused = _excused_loss(quotes, number, token, nearby)
             fraction = figure is not None and _is_percent_of(
                 figure, twin_figures.get(_shape(line), [])
