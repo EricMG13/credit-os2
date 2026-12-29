@@ -29,7 +29,8 @@ from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_
 from deploy_workflow.storage_core.host_private import open_host_private
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
-from react_frontend import iq_admission, iq_chat, iq_chat_v2, iq_selections
+from react_frontend import _handler, iq_admission, iq_chat, iq_chat_v2, iq_selections
+from react_frontend.auth_routes import AuthRoutes
 from tools.backup_stores import backup, restore
 
 __all__ = ["iq_service"]
@@ -478,13 +479,23 @@ def test_reopened_store_blocks_reads_and_dispatch(pinned_chat, tmp_path, monkeyp
     if not restored:
         monkeypatch.delenv(AUTHORITY_ENV)
     deps = _dep(case)
-    store = ChatStore(target.accounts_dir if target else case.folder)
-    host = replace(deps.runner, store=store, on_complete=None, on_auto_advance=None)
-    live = replace(deps, store=store, runner=host, host_private_dir=target and target.private_dir)
+    accounts = target.accounts_dir if target else case.folder
+    private_dir = target.private_dir if target else None
+    store = ChatStore(accounts)
+    tools = replace(
+        deps.tools, accounts=accounts, chats=store, files=accounts, host_private_dir=private_dir
+    )
+    host = replace(deps.runner, store=store, files=accounts, on_complete=None, on_auto_advance=None)
+    live = replace(
+        deps, store=store, runner=host, tools=tools, files=accounts, host_private_dir=private_dir
+    )
     host.valid_binding = partial(iq_selections.valid_turn, live)
-    handler = case.server.RequestHandlerClass
-    routes = handler._routes._replace(iq_chat=live, iq_chat_v2=live)
-    monkeypatch.setattr(handler, "_routes", routes)
+    # GET and POST close over the routes passed to _handler. Keep the parked turn for _run.
+    routes = case.server.RequestHandlerClass._routes
+    handler = _handler(routes._replace(iq_chat=live, iq_chat_v2=live, host_private_dir=private_dir))
+    handler.accounts = accounts
+    handler.auth_routes = AuthRoutes(accounts, None, {})
+    monkeypatch.setattr(case.server, "RequestHandlerClass", handler)
     before, dispatched = _snapshot(store), list(case.arrivals)
     assert _request(case, "GET", path, status=404) == MISSING
     assert _request(case, "GET", export, status=404) == UNAVAILABLE
