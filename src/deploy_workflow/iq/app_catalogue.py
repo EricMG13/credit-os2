@@ -11,7 +11,7 @@ from sqlite3 import Connection, Row
 from typing import Any
 
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq import app_validator, connectors, skills_catalog
+from deploy_workflow.iq import app_validator, connectors
 from deploy_workflow.iq.app_validator import (
     BLOCK_PORT_CONTRACT,
     AppCatalogue,
@@ -21,6 +21,7 @@ from deploy_workflow.iq.app_validator import (
 )
 from deploy_workflow.iq.connectors import AuthoritySource, ConnectorRights
 from deploy_workflow.iq.notes import _read_snapshot
+from deploy_workflow.iq.skills_catalog import SKILLS
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     AuthorityUnavailableError,
@@ -105,8 +106,13 @@ def _load_fields(
     history: _History = {}
     if not active.display:
         return current, history
-    sql = "SELECT DISTINCT credential_binding_name FROM connector_versions WHERE connector_id = ?"
-    bindings = connectors._cursor(host, sql, connector)
+    sql = """SELECT DISTINCT v.credential_binding_name FROM connector_versions v
+        WHERE v.connector_id = ? AND (v.version = ? OR EXISTS (
+            SELECT 1 FROM connector_audit_ops op WHERE op.connector_id = v.connector_id
+            AND op.action IN ('approve', 'apply_repair')
+            AND json_type(op.result_json, '$.activeVersion') = 'integer'
+            AND json_extract(op.result_json, '$.activeVersion') = v.version))"""
+    bindings = connectors._cursor(host, sql, connector, version)
     forbidden = _metadata_filter(name for (name,) in bindings if isinstance(name, str))
     timing = source["cutoff_policy"], _freshness(source, now)
     for row in connectors._cursor(host, _ATTESTED_FIELDS, connector, version):
@@ -132,32 +138,24 @@ def _load_fields(
                 connector, version, field, label, *descriptor, *timing, rights
             )
         else:
-            history[connector, pinned, field] = HistoricalCapability(
-                connector, pinned, field, *descriptor
-            )
+            key = connector, pinned, field
+            history[key] = HistoricalCapability(*key, *descriptor)
     return current, history
 
 
 def _load_methods(host: Connection) -> dict[str, MethodEntry]:
     forbidden = _metadata_filter()
-    overrides = {
-        key: (version, status)
-        for key, version, status in connectors._cursor(
-            host, "SELECT method_id, method_version, verification_status FROM app_method_registry"
-        )
-        if not isinstance(version, str) or version.strip()
-    }
-    baseline = {
-        skill.id: (skill.available, skill.unavailable_reason) for skill in skills_catalog.SKILLS
-    }
+    sql = "SELECT method_id, method_version, verification_status FROM app_method_registry"
+    overrides = {key: (version, status) for key, version, status in connectors._cursor(host, sql)}
+    baseline = {skill.id: (skill.available, skill.unavailable_reason) for skill in SKILLS}
     baseline["ll-2-loan-grid"] = (False, "Loan grid is held.")
     methods = {}
     for key, (available, reason) in baseline.items():
         version, status = overrides.get(key, ("MV-1", "verified" if available else "held"))
-        if not isinstance(version, str) or not _safe_descriptor((version,), forbidden):
+        trimmed = version.strip() if isinstance(version, str) else ""
+        if not trimmed or not _safe_descriptor((version,), forbidden):
             continue
-        if not available and status == "verified":
-            status = "held"
+        status = "held" if not available and status == "verified" else status
         methods[key] = MethodEntry(key, version, status, available, reason)
     return methods
 

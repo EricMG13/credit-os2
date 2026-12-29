@@ -11,12 +11,13 @@ from sqlite3 import Connection
 from typing import Any, cast
 
 import pytest
+from test_iq_50a_registry_rights import DEFINITION
 from test_iq_60a_validation import app
 
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.iq.app_catalogue import load_app_catalogue, public_catalogue_projection
 from deploy_workflow.iq.app_validator import AppCatalogue, validate_app_definition
-from deploy_workflow.iq.connectors import ConnectorNotFound
+from deploy_workflow.iq.connectors import ConnectorNotFound, register_connector
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     AuthorityUnavailableError,
@@ -87,11 +88,11 @@ def _state(db: Connection, connector: str, version: int = 1, status: str = "appr
 
 
 @pytest.fixture
-def host(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Connection]:
+def host(tmp_path: Path) -> Iterator[Connection]:
     with closing(open_host_private(tmp_path / "host")) as db:
         with db:
-            _version(db, "conn_rv", binding=getattr(request, "param", "OLD_KEY_V1"))
-            _field(db, "conn_rv")
+            _version(db, "conn_rv")
+            _field(db, "conn_rv", label="OAS spread")
             _field(db, "conn_rv", field="lev_x", label="Leverage", digest=B)
             _state(db, "conn_rv")
         yield db
@@ -112,7 +113,6 @@ def _refusal(app: dict[str, Any], catalogue: AppCatalogue) -> bytes:
     return json.dumps(asdict(result.refusals[0]), separators=(",", ":")).encode()
 
 
-@pytest.mark.parametrize("host", ["CONN_RV_KEY"], indirect=True)
 def test_read_only_projection(host: Connection, app: dict[str, Any], tmp_path: Path) -> None:
     trace: list[str] = []
     with closing(open_host_private(tmp_path / "host", read_only=True)) as reader:
@@ -132,12 +132,17 @@ def test_read_only_projection(host: Connection, app: dict[str, Any], tmp_path: P
     assert len(projected["blockKinds"]) == 10
     payload = json.dumps(projected, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     assert catalogue.catalogue_digest == sha256(payload.encode()).hexdigest()
-    for secret in ("CONN_RV_KEY", "ops@example.test", "/Users/", "denied", "retry", "spend"):
+    for secret in ("OLD_KEY_V1", "ops@example.test", "/Users/", "denied", "retry", "spend"):
         assert secret not in payload
-    assert catalogue.credential_binding_names == frozenset({"CONN_RV_KEY"})
-    assert b'"code":"path_or_secret_forbidden"' in _refusal(
-        dict(app, suggestedText="CONN_RV_KEY"), catalogue
-    )
+    assert catalogue.credential_binding_names == frozenset({"OLD_KEY_V1"})
+    unsafe = dict(app, suggestedText="OLD_KEY_V1")
+    assert b'"code":"path_or_secret_forbidden"' in _refusal(unsafe, catalogue)
+    request = {"connector_id": "conn_rv", "expected_rev": 1, "operation_id": "stage-oas"}
+    definition = DEFINITION | {"version": 2, "credential_binding_name": "OAS"}
+    admin = replace(ALICE, profile_type="admin")
+    receipt = register_connector(host, actor=admin, definition=definition, now=NOW, **request)
+    assert (receipt["activeVersion"], receipt["candidateVersion"]) == (1, 2)
+    assert _load(host) == catalogue  # Includes the active fields and catalogue digest.
     host.execute("UPDATE connector_state SET last_success_at = ?", (STAMP,))
     fresh = _load(host)
     assert fresh.capabilities["conn_rv", "oas_bps"].freshness == "fresh"
@@ -192,15 +197,11 @@ def test_private_binding_does_not_change_public_catalogue(host: Connection) -> N
     _field(host, "conn_priv")
     _state(host, "conn_priv")
     after = _load(host)
-    assert json.dumps(public_catalogue_projection(after)) == json.dumps(
-        public_catalogue_projection(before)
-    )
-    assert after.capabilities == before.capabilities
-    assert after.catalogue_digest == before.catalogue_digest
-    assert after.methods == before.methods
+    assert public_catalogue_projection(after) == public_catalogue_projection(before)
+    bindings = before.credential_binding_names | {"MV"}
+    assert after == replace(before, credential_binding_names=bindings)
     for key in ("whats-changed", "ll-2-loan-grid"):
         assert after.methods[key].method_version == "MV-1"
-    assert "MV" in after.credential_binding_names
 
 
 @pytest.mark.parametrize("suffix", ["", "   "])
@@ -283,10 +284,11 @@ def test_field_rights_digests_and_metadata(host: Connection, app: dict[str, Any]
 
 
 def test_method_version_and_holds_are_live(host: Connection, app: dict[str, Any]) -> None:
-    baseline = _load(host).methods["whats-changed"]
     registry = "INSERT OR REPLACE INTO app_method_registry VALUES (?, ?, ?, 100, ?)"
     host.execute(registry, ("whats-changed", " ", "revoked", STAMP))
-    assert _load(host).methods["whats-changed"] == baseline
+    unavailable = _load(host)
+    assert "whats-changed" not in unavailable.methods
+    assert b'"code":"method_unavailable"' in _refusal(app, unavailable)
     host.execute(registry, ("whats-changed", "MV-2", "verified", STAMP))
     catalogue = _load(host)
     ref = app["blocks"][2]["methodRef"]
