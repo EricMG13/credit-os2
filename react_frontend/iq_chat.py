@@ -338,6 +338,18 @@ class Deps:
     screens: screens_store.Store | None = None
     luna_only: bool = True
 
+    def __post_init__(self) -> None:
+        if self.host_private_dir is not None:
+            with self.store.read() as db:
+                if _connector_host_marked(db):
+                    return
+            schema = """CREATE TABLE IF NOT EXISTS schema_meta
+                        (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID"""
+            sql = "INSERT OR IGNORE INTO schema_meta (key, value) VALUES (?, ?)"
+            with self.store.write() as db:
+                db.execute(schema)
+                db.execute(sql, ("connector_host_required", "1"))
+
     def web_search_available(self) -> bool:
         return (
             self.web_search_enabled is not None
@@ -359,6 +371,13 @@ def _error(code: str, reply_type: type[http_base.Reply] = http_base.Reply) -> ht
     return reply_type(entry[0], {"error": code, "message": entry[1]})
 
 
+def _connector_host_marked(db: sqlite3.Connection, *, pins: bool = False) -> bool:
+    exists = workbench_schema.has_table(db, "schema_meta")
+    query = "SELECT 1 FROM schema_meta WHERE key = ? OR key GLOB ? LIMIT 1"
+    markers = ("connector_host_required", "connector_pins_required:*" if pins else None)
+    return exists and db.execute(query, markers).fetchone() is not None
+
+
 def _connector_rights(
     db: sqlite3.Connection, deps: Deps, target: str | int, actor: int
 ) -> ConnectorRights:
@@ -367,18 +386,15 @@ def _connector_rights(
             linked = isinstance(target, int) or bool(
                 connector_observations.resolve_session_pinned_note_ids(db, target)
             )
-            if linked:
+            if linked and (AUTHORITY_ENV in os.environ or _connector_host_marked(db, pins=True)):
                 return ConnectorRights()
             return ConnectorRights(display=True, retention=True, model_processing=True, export=True)
-        with closing(
-            open_host_private(
-                deps.host_private_dir, shared_root=deps.tools.layout.root, read_only=True
-            )
-        ) as host:
+        layout_root = deps.tools.layout.root
+        host_db = open_host_private(deps.host_private_dir, shared_root=layout_root, read_only=True)
+        with closing(host_db) as host:
             now = deps.clock()
-            authority = partial(
-                read_authority, clock=lambda: now, outside=iq_tools.authority_outside(deps.tools)
-            )
+            outside = iq_tools.authority_outside(deps.tools)
+            authority = partial(read_authority, clock=lambda: now, outside=outside)
             if isinstance(target, int):
                 return connector_observations.evaluate_note_connector_rights(
                     host, target, actor_id=actor, authority=authority, now=now
@@ -407,9 +423,11 @@ def _require_connector_access(
         raise _error(f"{use}_not_permitted", _ConnectorRefusal)
 
 
-def _connector_visible(db: sqlite3.Connection, deps: Deps, sid: str, actor: int) -> bool:
+def _connector_visible(
+    db: sqlite3.Connection, deps: Deps, sid: str, actor: int, *, processing: bool = False
+) -> bool:
     rights = _connector_rights(db, deps, sid, actor)
-    return rights.display and rights.retention
+    return rights.display and rights.retention and (not processing or rights.model_processing)
 
 
 def is_chat_path(path: str) -> bool:

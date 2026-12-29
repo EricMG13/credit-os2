@@ -276,12 +276,8 @@ def _mutate_queue(
     created = _write_queue_change(deps, account, sid, leaf, item)
     deps.chat_deps.waiters.bump(sid)
     with deps.chats.read() as db:
-        rights = iq_chat._connector_rights(db, deps.chat_deps, sid, account.id)
-    dispatched = (
-        iq_admission.drain_from_request(deps.chat_deps, sid)
-        if rights.display and rights.retention and rights.model_processing
-        else None
-    )
+        permitted = iq_chat._connector_visible(db, deps.chat_deps, sid, account.id, processing=True)
+    dispatched = iq_admission.drain_from_request(deps.chat_deps, sid) if permitted else None
     with deps.chats.read() as db:
         if handler.command == "DELETE" and not iq_chat._connector_visible(
             db, deps.chat_deps, sid, account.id

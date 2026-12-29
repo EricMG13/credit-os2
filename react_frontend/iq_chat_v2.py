@@ -1817,14 +1817,9 @@ def _auto_target(d: Deps, sid: str, mid: int) -> tuple[cp.Chain, int, str | None
             cid, idx = row
             ch = chains._load_chain(db, cid)
             if _auto_owns_step(ch, sid, idx, mid):
-                model = chat.session(db, sid).model if _auto_connector_permits(db, d, ch) else None
-                return ch, idx, model
+                permitted = iq_chat._connector_visible(db, d, sid, ch.owner_id, processing=True)
+                return ch, idx, chat.session(db, sid).model if permitted else None
     return None
-
-
-def _auto_connector_permits(db: sqlite3.Connection, d: Deps, ch: cp.Chain) -> bool:
-    rights = iq_chat._connector_rights(db, d, ch.session_id, ch.owner_id)
-    return rights.display and rights.retention and rights.model_processing
 
 
 def _auto_in_tx(
@@ -1875,7 +1870,9 @@ def _auto_write(
             "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
             (f"{chains.AUTO_CONSUMED}{cur.id}:{mid}", utc_text(d.clock())),
         )
-        permitted = claimed.rowcount == 1 and _auto_connector_permits(db, d, cur)
+        permitted = claimed.rowcount == 1 and iq_chat._connector_visible(
+            db, d, cur.session_id, cur.owner_id, processing=True
+        )
         return _auto_in_tx(db, d, cur, seat) if permitted else None
 
 

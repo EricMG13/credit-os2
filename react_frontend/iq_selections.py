@@ -1063,17 +1063,17 @@ def admit(
 
 
 def valid_turn(deps: iq_chat.Deps, db: sqlite3.Connection, mid: int) -> bool | None:
-    row = db.execute(
-        "SELECT s.id, s.owner_id FROM sessions s JOIN messages m ON m.session_id = s.id "
-        "WHERE m.id = ?",
-        (mid,),
-    ).fetchone()
-    if row is None:
-        return False
-    sid, actor = row
-    rights = iq_chat._connector_rights(db, deps, sid, actor)
-    if not (rights.display and rights.retention and rights.model_processing):
-        return False
+    query = """SELECT s.id, s.owner_id FROM sessions s
+               JOIN messages m ON m.session_id = s.id WHERE m.id = ?"""
+    row = db.execute(query, (mid,)).fetchone()
+    if row is not None:
+        sid, actor = row
+        if iq_chat._connector_visible(db, deps, sid, actor, processing=True):
+            return _valid_pins(deps, db, actor, mid)
+    return False
+
+
+def _valid_pins(deps: iq_chat.Deps, db: sqlite3.Connection, actor: int, mid: int) -> bool | None:
     binding = turn_prepare.turn_binding(db, mid)
     pins = tuple(
         pin

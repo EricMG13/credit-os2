@@ -55,13 +55,11 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
         steps = [scripted.TurnStart("turn"), scripted.Delta(MARKER), scripted.Idle()]
         return scripted.Script(steps)
 
-    with monkeypatch.context() as patch:
-        patch.setattr(wiring, "make_server", partial(wiring.make_server, host_private_dir=private))
+    with patch.object(wiring, "make_server", partial(wiring.make_server, host_private_dir=private)):
         case.serve(environ={}, iq_client_factory=scripted.factory(script))
     owner = case.sessions["admin"][0]
     deps = _dep(case)
-    store = deps.store
-    with store.write() as db:
+    with deps.store.write() as db:
         deps.spend.set_budget(
             db, owner.id, Decimal("100"), holds.DEFAULT_MODEL, actor_id=owner.id, now=BEFORE
         )
@@ -71,7 +69,7 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
         saved = record_observation(host, actor=owner, observation=SAMPLE, now=BEFORE)
         _pin(db, host, owner, note, saved, now=BEFORE)
     created = _request(case, "POST", "/sessions", {"noteId": note}, status=201)
-    return case, clock, store, private, note, created["id"]
+    return case, clock, deps.store, private, note, created["id"]
 
 
 def _request(case, method, endpoint, body=None, *, status=200):
@@ -90,9 +88,8 @@ def _dep(case):
 
 
 def _turn(case, sid):
-    path = f"/sessions/{sid}"
     body = {"rev": 1, "text": MARKER, "operationId": "first-turn"}
-    sent = _request(case, "POST", path + "/messages", body, status=202)
+    sent = _request(case, "POST", f"/sessions/{sid}/messages", body, status=202)
     message = _wait_complete(case, sid)["messages"][-1]
     assert message["state"] == "complete" and MARKER in message["body"]
     return body, sent
@@ -114,6 +111,14 @@ def _refuses_retention(case, method, path, body=None):
     assert _request(case, method, path, body, status=422)["error"] == "retention_not_permitted"
 
 
+def test_legacy_store_can_link_note(iq_service, monkeypatch):
+    monkeypatch.delenv(AUTHORITY_ENV, raising=False)
+    case = iq_service()
+    with install.connect(case.iq_path) as db:
+        note = _draft(db, case.sessions["admin"][0])
+    assert _request(case, "POST", "/sessions", {"noteId": note}, status=201)["ideaId"] == note
+
+
 def test_same_routes_with_and_without_display(pinned_chat, tmp_path):
     case, _, store, private, _, sid = pinned_chat
     _, sent = _turn(case, sid)
@@ -123,10 +128,9 @@ def test_same_routes_with_and_without_display(pinned_chat, tmp_path):
     turn = outbound.Turn(sid, sent["messageId"], "50a-query")
     with install.connect(case.iq_path) as db:
         query = outbound.Query("web_search", "web_search", MARKER, None, None)
+        policy = outbound.Policy(outbound.Guard(), None)
         with pytest.raises(outbound.OutboundRefused, match="private_session"):
-            outbound.authorise(
-                db, turn, query, now=BEFORE, policy=outbound.Policy(outbound.Guard(), None)
-            )
+            outbound.authorise(db, turn, query, now=BEFORE, policy=policy)
         place = drafts.Place(db, lambda key: tmp_path / key, turn)
         drafts.write(place, drafts.NewDraft(f"{MARKER}.md", MARKER.encode(), "model"), now=BEFORE)
     with store.write() as db:
@@ -175,9 +179,8 @@ def test_audited_read_uses_the_requesting_admin_and_list_omits_the_session(pinne
 def test_second_long_poll_read_rechecks_rights(pinned_chat, monkeypatch):
     case, clock, store, _, _, sid = pinned_chat
     _turn(case, sid)
-    path = f"/sessions/{sid}"
-    cursor = _request(case, "GET", path)["lastSeq"]
-    endpoint = f"{path}/events?after={cursor}&wait=1"
+    cursor = _request(case, "GET", f"/sessions/{sid}")["lastSeq"]
+    endpoint = f"/sessions/{sid}/events?after={cursor}&wait=1"
     waiters = _dep(case).waiters
     assert _request(case, "GET", endpoint)["events"] == []
     wait = waiters.wait
@@ -216,14 +219,8 @@ def test_binding_and_upload_recheck_before_any_file_byte(pinned_chat, monkeypatc
 
 def test_starter_activation_and_safe_discard(pinned_chat):
     case, clock, store, _, _, sid = pinned_chat
-    path = f"/sessions/{sid}"
-    _request(
-        case,
-        "POST",
-        path + "/messages",
-        {"rev": 1, "text": MARKER, "topicIds": ["id:xp"]},
-        status=202,
-    )
+    turn = {"rev": 1, "text": MARKER, "topicIds": ["id:xp"]}
+    _request(case, "POST", f"/sessions/{sid}/messages", turn, status=202)
     _wait_complete(case, sid)
     starter = _request(case, "GET", "/starters")["starters"][0]["starterHandle"]
     body = {"sessionId": sid, "starterHandle": starter}
@@ -263,12 +260,9 @@ def test_queue_writes_and_safe_cancel(pinned_chat, monkeypatch):
     before, dispatched = _snapshot(store), list(case.arrivals)
     assert iq_admission.drain_from_request(_dep(case), sid) is None
     assert clock.now == NOW and _snapshot(store) == before
-    for method, endpoint, data in (
-        ("POST", path, body),
-        ("PATCH", item, body),
-        ("POST", path + "/resume", None),
-    ):
-        _refuses_retention(case, method, endpoint, data)
+    _refuses_retention(case, "POST", path, body)
+    _refuses_retention(case, "PATCH", item, body)
+    _refuses_retention(case, "POST", path + "/resume")
     assert _snapshot(store) == before and case.arrivals == dispatched
     assert _request(case, "DELETE", item) == {"cancelled": True}
 
@@ -329,8 +323,7 @@ def test_stop_still_cancels_the_pending_turn(pinned_chat, expired):
     case, clock, store, _, _, sid = pinned_chat
     mid = _park_turn(case, sid)
     clock.now = NOW if expired else BEFORE
-    path = f"/sessions/{sid}/stop"
-    assert _request(case, "POST", path, {"messageId": mid}) == {"stopped": True}
+    assert _request(case, "POST", f"/sessions/{sid}/stop", {"messageId": mid}) == {"stopped": True}
     with store.read() as db:
         assert chat.transcript(db, sid)[-1].stop_requested
     assert not case.arrivals
@@ -408,7 +401,8 @@ def test_v2_manual_and_auto_chain_admission(pinned_chat, monkeypatch, revoked):
     deps = _dep(case)
     scheduled = []
     monkeypatch.setattr(deps.runner, "start", lambda *args: scheduled.append(args))
-    mid = _request(case, "POST", endpoint, {"rev": chain["rev"]})["messageId"]
+    body = {"rev": chain["rev"]}
+    mid = _request(case, "POST", endpoint, body)["messageId"]
     queued = _request(case, "POST", path + "/queue", {"text": MARKER}, status=201)["item"]
     with store.write() as db:
         assert chat.begin_send(db, mid, chat.acquire_generation(db, mid), 8, now=BEFORE)
@@ -420,9 +414,8 @@ def test_v2_manual_and_auto_chain_admission(pinned_chat, monkeypatch, revoked):
     advanced = deps.runtime.run(iq_chat_v2.auto_advance_after_step(deps, sid, mid)).result(5)
     if revoked:
         assert advanced is None and scheduled == [(sid, mid)]
-        assert _request(case, "POST", endpoint, {"rev": chain["rev"]}, status=422)["error"] == (
-            "model_processing_not_permitted"
-        )
+        denied = _request(case, "POST", endpoint, body, status=422)
+        assert denied["error"] == "model_processing_not_permitted"
         with store.read() as db:
             assert not chains.auto_completion_pending(db, sid)
             assert queue.head(db, sid).id == queued["id"]
@@ -432,13 +425,11 @@ def test_v2_manual_and_auto_chain_admission(pinned_chat, monkeypatch, revoked):
         before = _snapshot(store)
         clock.now = NOW
         assert _request(case, "GET", path + "/chains", status=404) == MISSING
-        for leaf, body in (
-            ("view-first", {"point": "direction", "text": MARKER}),
-            ("evidence-check", {"issuerKey": MEMBERS[0]}),
-            ("chains/plan", plan),
-            ("chains", plan),
-        ):
-            _refuses_retention(case, "POST", f"{path}/{leaf}", body)
+        decision = {"point": "direction", "text": MARKER}
+        _refuses_retention(case, "POST", path + "/view-first", decision)
+        _refuses_retention(case, "POST", path + "/evidence-check", {"issuerKey": MEMBERS[0]})
+        _refuses_retention(case, "POST", path + "/chains/plan", plan)
+        _refuses_retention(case, "POST", path + "/chains", plan)
         assert _snapshot(store) == before
     else:
         assert advanced is not None and scheduled == [(sid, mid), (sid, advanced)]
@@ -465,10 +456,9 @@ def _restore_suspended(case, private, tmp_path):
     assert read_authority(authority_path=authority).generation == 8
     _write_authority(authority, restore_generation=8, revoked_grants=[])
     with closing(open_host_private(target.private_dir)) as host:
-        assert host.execute(state).fetchall() == [
-            (*retired[:3], retired[3] + 1),
-            ("suspended", active[1] + 1, active[2] + 1, active[3] + 2),
-        ]
+        retired_row, active_row = host.execute(state).fetchall()
+        assert retired_row == (*retired[:3], retired[3] + 1)
+        assert active_row == ("suspended", active[1] + 1, active[2] + 1, active[3] + 2)
     return target
 
 
@@ -483,17 +473,17 @@ def test_reopened_store_blocks_reads_and_dispatch(pinned_chat, tmp_path, monkeyp
     assert _request(case, "GET", export)["resultId"] == result["resultId"]
     mid = _park_turn(case, sid)
     target = _restore_suspended(case, private, tmp_path) if restored else None
+    if not restored:
+        monkeypatch.delenv(AUTHORITY_ENV)
     deps = _dep(case)
     store = ChatStore(target.accounts_dir if target else case.folder)
     host = replace(deps.runner, store=store, on_complete=None, on_auto_advance=None)
-    reopened = replace(
-        deps, store=store, runner=host, host_private_dir=target.private_dir if target else None
-    )
+    private_dir = target.private_dir if target else None
+    reopened = replace(deps, store=store, runner=host, host_private_dir=private_dir)
     host.valid_binding = partial(iq_selections.valid_turn, reopened)
     handler = case.server.RequestHandlerClass
-    monkeypatch.setattr(
-        handler, "_routes", handler._routes._replace(iq_chat=reopened, iq_chat_v2=reopened)
-    )
+    routes = handler._routes._replace(iq_chat=reopened, iq_chat_v2=reopened)
+    monkeypatch.setattr(handler, "_routes", routes)
     before, dispatched = _snapshot(store), list(case.arrivals)
     assert _request(case, "GET", path, status=404) == MISSING
     assert _request(case, "GET", export, status=404) == UNAVAILABLE
