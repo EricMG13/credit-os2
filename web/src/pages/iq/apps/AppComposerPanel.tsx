@@ -1,0 +1,340 @@
+import { useEffect, useRef, useState, useTransition } from "react";
+import { Badge } from "@/components/base/badges/badges";
+import { Button } from "@/components/base/buttons/button";
+import { Input } from "@/components/base/input/input";
+import { useResource } from "../../connected/useResource";
+import * as api from "./appsApi";
+import type { AppBlock, AppDefinition, AppPreview, SavedApp } from "./appsApi";
+
+const DRAFT: AppDefinition = {
+  schemaVersion: 1,
+  title: "",
+  purpose: "Review approved observations.",
+  subjectType: "cohort",
+  audienceRequest: "private",
+  defaultCutoffPolicy: "as_of_date",
+  outputType: "metric_summary",
+  updatePolicy: "manual",
+  inputs: [],
+  blocks: [],
+  suggestedText: "",
+  essentialDisclosures: {
+    preserveWarnings: true,
+    preserveExclusions: true,
+    preserveLimitations: true,
+  },
+};
+const BLOCK_LIMIT = 12;
+const LIVE_LABELS = {
+  obsolete_capability_schema: "Obsolete capability schema",
+  unverified_migration_required: "Unverified migration required",
+  capability_unavailable: "Unavailable under current access",
+};
+
+export function AppComposerPanel({ viewerId }: { viewerId?: number }) {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const revalidate = (event: Event) => {
+      if (event.type === "focus" || document.visibilityState === "visible")
+        setRevision((n) => n + 1);
+    };
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+    return () => {
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, []);
+  return <Composer key={`${String(viewerId ?? "")}:${String(revision)}`} />;
+}
+
+function Composer() {
+  const catalogue = useResource(api.getAppCatalogue);
+  const listing = useResource(api.listApps);
+  const form = useRef<HTMLFormElement>(null);
+  const [draftKey, setDraftKey] = useState(0);
+  const [saved, setSaved] = useState<SavedApp>();
+  const [blocks, setBlocks] = useState<AppBlock[]>([]);
+  const [restricted, setRestricted] = useState(false);
+  const [preview, setPreview] = useState<AppPreview>();
+  const [busy, startTransition] = useTransition();
+  const [message, setMessage] = useState<{ text: string; error?: true }>();
+
+  if (catalogue.error || listing.error) return <p role="alert">Apps could not be loaded.</p>;
+  if (!catalogue.value || !listing.value) return <p role="status">Loading apps…</p>;
+
+  const base = saved?.definition ?? DRAFT;
+  const id = saved?.appId;
+  const fields = catalogue.value.capabilities.flatMap((source) =>
+    source.fields.map((field) => ({ source, field })),
+  );
+  const apps = listing.value.apps.filter(({ status }) => status === "private");
+  const appTitles = Object.fromEntries(apps.map(({ appId, title }): Option => [appId, title]));
+  if (id) appTitles[id] = base.title;
+  const fieldOptions = fields.map(({ source, field }, i): Option => [
+    String(i),
+    `${source.connectorId} · ${field.label}`,
+  ]);
+  function blockLabel({ kind, capabilityPin: pin }: AppBlock) {
+    const named =
+      !restricted &&
+      pin &&
+      fields.find(
+        ({ source, field }) =>
+          source.connectorId === pin.connectorId && field.fieldId === pin.fieldId,
+      );
+    return named ? named.field.label : kind.replaceAll("_", " ");
+  }
+
+  function clear() {
+    setPreview(undefined);
+  }
+  function reset(app?: SavedApp) {
+    setSaved(app);
+    setBlocks(app?.definition.blocks ?? []);
+    setDraftKey((key) => key + 1);
+    setRestricted(false);
+    setMessage(undefined);
+    clear();
+  }
+
+  function selectApp(id: string) {
+    clear();
+    if (!id) {
+      reset();
+      return;
+    }
+    startTransition(async () => {
+      try {
+        const app = await api.getApp(id);
+        const ordered = [...app.definition.blocks].sort((a, b) => a.order - b.order);
+        reset({ ...app, definition: { ...app.definition, blocks: ordered } });
+      } catch {
+        setMessage({ text: "The selected app is unavailable.", error: true });
+      }
+    });
+  }
+
+  const move = (index: number, to: number) => () => {
+    const ordered = [...blocks];
+    const [block] = ordered.splice(index, 1);
+    if (!block) return;
+    ordered.splice(to, 0, block);
+    setBlocks(ordered.map((item, order) => ({ ...item, order })));
+    clear();
+  };
+  function addField(id: string) {
+    const entry = fields[Number(id)];
+    if (!id || !entry || blocks.length >= BLOCK_LIMIT) return;
+    const { source, field } = entry;
+    const { connectorId, activeVersion } = source;
+    const { fieldId, schemaSha256 } = field;
+    const capabilityPin = { connectorId, descriptorVersion: activeVersion, fieldId, schemaSha256 };
+    const order = Math.max(-1, ...blocks.map((block) => block.order)) + 1;
+    const block: AppBlock = {
+      blockId: `metric-${crypto.randomUUID()}`,
+      kind: "metric",
+      order,
+      capabilityPin,
+      inputBindings: [],
+      display: { density: "compact", showWarnings: true },
+      optional: false,
+      methodRef: null,
+      pauseRule: null,
+    };
+    setBlocks([...blocks, block]);
+    clear();
+  }
+
+  const run = (task: "preview" | "save" | "attach") => () => {
+    if (busy || !form.current) return;
+    const data = new FormData(form.current);
+    const read = (name: string, trim = true) => {
+      const value = data.get(name);
+      return typeof value !== "string" ? "" : trim ? value.trim() : value;
+    };
+    const title = read("title", false);
+    const definition = { ...base, title, blocks };
+    const edited = blocks !== base.blocks || title !== base.title;
+    setMessage(undefined);
+    if (task === "preview") clear();
+    startTransition(async () => {
+      try {
+        if (task === "preview") {
+          const target = saved && !edited ? { appId: saved.appId } : { definition };
+          const issuers = read("issuers")
+            .split(/\s*,\s*/)
+            .filter(Boolean);
+          const period = read("period") || null;
+          const cutoffDate = read("cutoffDate") || null;
+          const bindings = { issuers, period, cutoffDate };
+          setPreview(await api.previewApp({ ...target, bindings, simulateRestricted: restricted }));
+        } else if (task === "save") {
+          const body = { definition, operationId: crypto.randomUUID() };
+          const receipt = saved
+            ? await api.saveAppVersion(saved.appId, { ...body, expectedRev: saved.rev })
+            : await api.createApp({ ...body, appId: read("appId") });
+          setSaved({ ...receipt, definition, liveStatus: "current" });
+          listing.retry();
+          setMessage({ text: `Saved version ${String(receipt.version)}.` });
+        } else if (saved && !edited) {
+          const operationId = crypto.randomUUID();
+          const screenId = read("screenId");
+          const body = { expectedRev: saved.rev, operationId, screenId };
+          const { rev } = await api.attachScreenRef(saved.appId, body);
+          setSaved({ ...saved, rev });
+          setMessage({ text: "App attached to screen." });
+        } else setMessage({ text: "Save the draft before attaching.", error: true });
+      } catch {
+        setMessage({ text: `Could not ${task} the app.`, error: true });
+      }
+    });
+  };
+
+  return (
+    <form
+      key={draftKey}
+      ref={form}
+      onChange={clear}
+      aria-label="App composer"
+      className="max-h-96 overflow-auto border-t border-border-hairline bg-surface-card p-3 text-small"
+      onSubmit={(event) => {
+        event.preventDefault();
+      }}
+    >
+      <fieldset disabled={busy} className="grid min-w-0 gap-3">
+        <div className="grid gap-2 sm:grid-cols-3">
+          {select("Saved apps", [["", "New draft"], ...Object.entries(appTitles)], selectApp, id)}
+          <Input key={id} label="App ID" name="appId" defaultValue={id} isReadOnly={!!id} />
+          <Input label="Title" name="title" defaultValue={base.title} maxLength={120} />
+        </div>
+        {!restricted && (
+          <details className="rounded-md border border-border-hairline p-2" open>
+            <summary className="cursor-pointer font-semibold">Live capability catalogue</summary>
+            {select("Add a field", [["", "Choose a field"], ...fieldOptions], addField)}
+            <ul aria-label="Methods" className="mt-2 flex flex-wrap gap-2">
+              {catalogue.value.methods.map((method) => (
+                <li key={method.methodId} className="flex items-center gap-1">
+                  {method.methodId} {badge(method.available ? method.verificationStatus : "Held")}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <ol aria-label="Block order" className="divide-y divide-border-hairline">
+          {blocks.map((block, index) => (
+            <li key={block.blockId} className="flex flex-wrap items-center gap-2 py-1">
+              <span className="mr-auto">{blockLabel(block)}</span>
+              {action("Move Up", move(index, index - 1), index === 0)}
+              {action("Move Down", move(index, index + 1), index === blocks.length - 1)}
+            </li>
+          ))}
+        </ol>
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Input label="Issuers" name="issuers" placeholder="issuer_a, issuer_b, issuer_c" />
+          <Input label="Period" name="period" />
+          <Input label="Cutoff date (UTC)" name="cutoffDate" placeholder="2026-12-29T12:00:00Z" />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={restricted}
+              onChange={(event) => {
+                setRestricted(event.target.checked);
+              }}
+            />
+            Simulate restricted viewer
+          </label>
+          {action("Run preview", run("preview"), !blocks.length)}
+        </div>
+        {preview && <SourcePreview result={preview} />}
+        <div className="flex flex-wrap items-end gap-2">
+          {action(saved ? "Save version" : "Save as app", run("save"), !blocks.length)}
+          {action("Drop draft", () => {
+            reset(saved);
+          })}
+          <Input className="max-w-48" label="Screen ID" name="screenId" />
+          {action("Attach to screen", run("attach"), !saved)}
+        </div>
+        {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
+      </fieldset>
+    </form>
+  );
+}
+
+function action(label: string, onPress: () => void, disabled = false) {
+  return (
+    <Button size="sm" color="secondary" isDisabled={disabled} onPress={onPress}>
+      {label}
+    </Button>
+  );
+}
+
+type Option = [value: string, label: string];
+function select(label: string, options: Option[], change: (value: string) => void, value = "") {
+  return (
+    <label className="grid gap-1">
+      {label}
+      <select
+        value={value}
+        className="rounded-md border border-border-hairline bg-surface-card px-2 py-1.5"
+        onChange={(event) => {
+          change(event.target.value);
+        }}
+      >
+        {options.map(([id, text]) => (
+          <option key={id} value={id}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function badge(text: string) {
+  return (
+    <Badge size="sm" color="gray">
+      {text}
+    </Badge>
+  );
+}
+
+function SourcePreview({ result }: { result: AppPreview }) {
+  const unavailable = result.blocks.find((block) => block.status === "unavailable");
+  const { liveStatus, migrationPreview, completionStatus } = result;
+  const changed = completionStatus === "not_run" && migrationPreview;
+  const changes = changed ? Object.entries(changed.fieldChanges) : [];
+  const available = result.blocks.filter((block) => block.status !== "unavailable");
+  return (
+    <section aria-label="Source Preview" className="grid gap-2">
+      <h3 className="font-semibold">Source Preview</h3>
+      <p role="status">Model calls: {result.modelCalls}</p>
+      {badge(result.completionLabel)}
+      {completionStatus === "not_run" && liveStatus && badge(LIVE_LABELS[liveStatus])}
+      {changes.map(([field, [before, after]]) => (
+        <p key={field}>{`${field}: ${before ?? "—"} → ${after ?? "—"}`}</p>
+      ))}
+      {unavailable && <p>{unavailable.message}</p>}
+      {available.map((block) => (
+        <div key={block.blockId} className="border-t border-border-hairline pt-2">
+          <h4 className="font-medium">{block.blockId}</h4>
+          <ul>
+            {block.rows.map((row, index) => (
+              <li key={index} className="flex flex-wrap items-center gap-2">
+                <span>{row.issuerId}</span>
+                <span>{row.displayText ?? "—"}</span>
+                {badge(row.status.replaceAll("_", " "))}
+              </li>
+            ))}
+          </ul>
+          {block.cohortMedian != null && <p>Cohort median: {block.cohortMedian}</p>}
+          {block.warnings.map((warning) => (
+            <p key={warning}>{warning}</p>
+          ))}
+        </div>
+      ))}
+    </section>
+  );
+}
