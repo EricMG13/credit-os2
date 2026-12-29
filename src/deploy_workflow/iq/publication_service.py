@@ -903,6 +903,9 @@ def _checked_editions(iq: _DB, host: _DB, root: int) -> dict[int, str]:
             if notes.has_publication_receipt(host, note):
                 raise ValueError("Withheld edition has a receipt")
             continue
+        # Window A: supersession can precede the replay that marks delivery withheld.
+        if status == "superseded" and op is not None and op["status"] == "committed_iq":
+            continue
         if status == "superseded" or (op is not None and op["status"] == "receipt_recorded"):
             raise ValueError("Missing publication receipt")
     return editions
