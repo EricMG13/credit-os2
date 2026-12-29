@@ -15,8 +15,7 @@ from test_iq_40a_publication_authority import _create, _host
 from test_iq_40a_resolver_and_publish import _interrupt, _other_id
 from test_iq_40b_distribution_and_lineage import _EXPORT, _deliver, _get
 from test_iq_40d_handover_recovery import _backup_wave, _restore_wave
-from test_iq_40d_routes import _register_pair
-from test_iq_40d_routes import live as live
+from test_iq_40d_routes import _register_pair, live
 from test_iq_50a_observations import SAMPLE
 from test_iq_50a_registry_rights import DEFINITION, FIELD, RIGHTS, _change, _checks
 
@@ -25,9 +24,12 @@ from deploy_workflow.iq import chat, doc_versions, holds, install, note_assembly
 from deploy_workflow.iq import connector_observations as obs
 from deploy_workflow.iq import connectors as registry
 from deploy_workflow.iq.store import FILE
+from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_authority
 from react_frontend import routes_notes
 from react_frontend.library import _note_editions
+
+__all__ = ["live"]
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
 _TEXT = "Pinned source marker 4.25x."
@@ -401,6 +403,7 @@ def test_document_pin_and_review_routes(evidence, replay, fail_write):
 def test_first_notes_access_after_ae8_restore(evidence, tmp_path, monkeypatch):
     wave, source = evidence
     _register_pair(wave)  # Creates the library database included in AE-8.
+    signal_store.open_db(wave.root).close()
     path, _ = _draft(wave, source)
     edition, publish = _draft(wave, source)
     wave.post(edition + "/publish", publish)

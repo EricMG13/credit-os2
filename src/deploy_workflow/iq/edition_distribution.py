@@ -9,8 +9,8 @@ from typing import Literal
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text, write_transaction
-from deploy_workflow.iq import doc_versions, edition_export_html, edition_rights, notes
 from deploy_workflow.iq import connector_observations as observations
+from deploy_workflow.iq import doc_versions, edition_export_html, edition_rights, notes
 from deploy_workflow.iq import monitoring_lineage as lineage
 from deploy_workflow.iq import publication_authority as authority
 from deploy_workflow.iq import publication_service as publication

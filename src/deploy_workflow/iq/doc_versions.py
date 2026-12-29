@@ -20,6 +20,7 @@ from deploy_workflow.iq.connectors import ConnectorError, ConnectorRights
 from deploy_workflow.iq.evidence_resolver import EvidenceConfig, Run
 from deploy_workflow.iq.monitoring_lineage import monitoring_writes_enabled
 from deploy_workflow.iq.publication_service import _DIGEST, Refused, _digest
+from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.storage_core import external_authority as authority_store
 from deploy_workflow.storage_core.protocols import StoreError
 
@@ -375,7 +376,7 @@ def evaluate_connector_rights(
     marker = f"connector_pins_required:{note_id}"
     row = iq.execute("SELECT value FROM meta WHERE key = ?", (marker,)).fetchone()
     if row and (required := row[0]):
-        installed = observations.has_table(host, "note_connector_pins")
+        installed = has_table(host, "note_connector_pins")
         pins = _pin_versions(host, note_id) if installed else set()
         if not pins or (required != "1" and not pins.issuperset(json.loads(required))):
             return ConnectorRights()
