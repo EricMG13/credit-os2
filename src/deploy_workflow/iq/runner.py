@@ -882,9 +882,18 @@ class Runner:
                 return
         if self.on_complete is not None:
             with self.store.read() as db:
-                if self._valid_turn(db, live.message_id) is not True:
-                    return
+                valid = self._valid_turn(db, live.message_id)
+            if valid is not True:
+                await asyncio.to_thread(self._pause_queue_after_refusal, live.session_id)
+                return
             await self.on_complete(live.session_id)
+
+    def _pause_queue_after_refusal(self, sid: str) -> None:
+        with self.locks.hold(sid), self.store.write() as db:
+            if queue.head(db, sid) is None or queue.paused(db, sid):
+                return
+            queue.set_paused(db, sid, "refused", now=self.clock())
+        self.waiters.bump(sid)
 
     @staticmethod
     async def _enforced(live: _Live) -> None:

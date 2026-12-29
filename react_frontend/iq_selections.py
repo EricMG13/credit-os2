@@ -15,6 +15,7 @@ from dataclasses import replace
 from datetime import timedelta
 from functools import cached_property
 from hashlib import sha256
+from itertools import islice
 from pathlib import Path
 from typing import Literal, NamedTuple
 from urllib.parse import unquote
@@ -47,6 +48,7 @@ from deploy_workflow.storage_core.external_authority import (
     read_authority,
 )
 from deploy_workflow.storage_core.host_private import (
+    HOST_PRIVATE_FILE,
     iq_workspace_flags,
     open_host_private,
     parse_iq_expiry,
@@ -801,11 +803,12 @@ def _lists(p: Projection) -> list[Payload]:
 def _starters(p: Projection) -> Payload:
     known = {(r.folder, r.digest) for r in p.runs}
     with p.deps.store.read() as db:
-        sessions = [
+        visible = (
             session
             for session in chat.sessions_of(db, p.actor)
             if iq_chat._connector_visible(db, p.deps, session.id, p.actor)
-        ][:10]
+        )
+        sessions = list(islice(visible, 10))
         recent = [
             pin
             for session in sessions
@@ -915,11 +918,19 @@ def _activate(deps: iq_chat.Deps, account: Account, action: str, body: Payload) 
 
 def _workspace_flags_reply(deps: iq_chat.Deps, account: Account) -> http_base.Reply:
     allowed = iq_chat.may_open_iq(account)
-    if deps.host_private_dir is None:
+    host = deps.host_private_dir
+    if host is not None:
+        try:
+            (host / HOST_PRIVATE_FILE).lstat()
+        except FileNotFoundError:
+            host = None
+    if host is None:
         if not allowed:
             raise _error("forbidden")
         return http_base.Reply(200, _flags_payload(False, False, False))
-    with _host(deps) as db:
+    read = open_host_private(host, shared_root=deps.tools.layout.root, read_only=True)
+    with closing(read) as db, db:
+        db.execute("BEGIN")
         if not allowed and not entitlements.has_feature(db, account.id, "iq_research_notes"):
             raise _error("forbidden")
         return http_base.Reply(200, _flags(db, account.id))

@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -379,22 +380,26 @@ def pin_observation_to_note(
     iq: Connection, host: Connection, **pin: Unpack[_NotePin]
 ) -> ConnectorObservation:
     """Retain an exact stored observation on the actor's draft after checking live rights."""
+    from deploy_workflow.iq.doc_versions import remember_connector_pins
+
     _lock_order(host, iq)
     actor, note_id = pin["actor"], pin["note_id"]
-    with store.write_transaction(iq):
+    # Acquire IQ first and commit its pin requirement before releasing the host lock.
+    with ExitStack() as host_lock, store.write_transaction(iq):
         sql = "SELECT 1 FROM research_notes WHERE idea_id=? AND owner_id=? AND status='draft'"
         if not _enabled(actor) or not iq.execute(sql, (note_id, actor.id)).fetchone():
             raise ConnectorNotFound()
-        with store.write_transaction(host):
-            key = tuple(getattr(pin["observation"], name) for name in _KEY)
-            row = _require_visible(host, _cursor(host, _EXACT, *key).fetchone())
-            roots = pin.get("outside", ())
-            live = _authority(pin["authority"], roots)
-            now = _decision_time(live, pin["now"])
-            policy, rights = _live_policy(host, row, actor.id, live, now, outside=roots)
-            require_connector_rights(rights, RETAINED_READ)
-            _save_pin(host, row, pin, now)
-            return _observation(row, policy=policy, rights=rights, now=now)
+        host_lock.enter_context(store.write_transaction(host))
+        key = tuple(getattr(pin["observation"], name) for name in _KEY)
+        row = _require_visible(host, _cursor(host, _EXACT, *key).fetchone())
+        roots = pin.get("outside", ())
+        live = _authority(pin["authority"], roots)
+        now = _decision_time(live, pin["now"])
+        policy, rights = _live_policy(host, row, actor.id, live, now, outside=roots)
+        require_connector_rights(rights, RETAINED_READ)
+        _save_pin(host, row, pin, now)
+        remember_connector_pins((iq, host), note_id)
+        return _observation(row, policy=policy, rights=rights, now=now)
 
 
 def copy_note_connector_pins(host: Connection, source: int, target: int) -> bool:

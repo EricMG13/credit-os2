@@ -7,7 +7,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -282,7 +282,10 @@ def _mutate_queue(
         if handler.command == "DELETE" and not iq_chat._connector_visible(
             db, deps.chat_deps, sid, account.id
         ):
-            return http_base.Reply(200, {"cancelled": True})
+            return http_base.Reply(
+                200,
+                {"cancelled": True, "items": [], "paused": False, "pauseCause": None},
+            )
         iq_chat._require_connector_access(db, deps.chat_deps, sid, account.id)
         payload = queue.list_payload(db, sid)
     if handler.command == "DELETE":
@@ -570,15 +573,27 @@ def _post_fork(
     req = _fork_request(sid, iq_chat._read_write_body(handler))
     account = iq_chat._live_account(handler, deps.chat_deps, account)
     iq_chat._require_admin(account)
+
+    def check_access(db: sqlite3.Connection) -> None:
+        iq_chat._require_connector_access(
+            db,
+            deps.chat_deps,
+            sid,
+            account.id,
+            "model_processing",
+        )
+
     try:
         iq_forks.validate_request(req)
         with deps.chats.read() as db:
             found = _owned_session(db, account, sid)
+            check_access(db)
             iq_chat._require_model(deps.chat_deps, found.model)
             if deps.chat_deps.runner.unproven_history(db, found):
                 raise iq_chat._error("library_unavailable")
         iq_selections.allow_send(deps.chat_deps, account.id)
-        rec = iq_forks.fork(deps.forks, account, req, now=deps.clock())
+        fork_deps = replace(deps.forks, check_access=check_access)
+        rec = iq_forks.fork(fork_deps, account, req, now=deps.clock())
     except chat.Missing:
         raise _error("not_found") from None
     except iq_forks.ForkError as error:

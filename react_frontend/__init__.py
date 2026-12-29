@@ -786,6 +786,19 @@ def _admin_allow(path: str) -> str:
     raise http_base.refuse(404, "not found")
 
 
+def _admin_connector_reply(
+    handler: _SignalReplies, url: SplitResult, routes: _AppRoutes, principal: Principal
+) -> http_base.Reply:
+    iq_state = routes.iq_chat
+    iq_path = iq_state if isinstance(iq_state, iq_routes.Off) else _iq_db_path(routes)
+    host = routes.host_private_dir
+    if handler.command != "POST":
+        return routes_data_sources.admin_reply(url, principal, host, iq_path, None)
+    payload = _admin_json_object(handler)
+    with routes_admin._live_admin_mutation(handler, principal) as live:
+        return routes_data_sources.admin_reply(url, live, host, iq_path, payload)
+
+
 def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     path = url.path
     if not _account_api(path):
@@ -795,11 +808,7 @@ def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRo
     if routes.preview and handler.command == "POST":
         raise http_base.refuse(403, "forbidden")
     if routes_data_sources.admin_allow(path):
-        iq_path = handler.accounts / iq_store.FILE if handler.accounts is not None else None
-        payload = _admin_json_object(handler) if handler.command == "POST" else None
-        raise routes_data_sources.admin_reply(
-            url, principal, routes.host_private_dir, iq_path, payload
-        )
+        raise _admin_connector_reply(handler, url, routes, principal)
     if path == routes_admin.SPEND_PATH:
         chats = routes.iq_chat.store if isinstance(routes.iq_chat, iq_chat.Deps) else None
         signal_root = routes.signal.loop.root if routes.signal is not None else None

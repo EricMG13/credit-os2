@@ -20,6 +20,7 @@ from test_iq_50a_schema_migration import _write_authority
 from test_p4_01e_wiring import CONNECTORS, _request
 from web_serving import serving, write_web_folder
 
+import react_frontend
 from deploy_workflow.accounts import entitlements, sessions, store
 from deploy_workflow.http_base import Reply
 from deploy_workflow.iq import connector_observations, connectors, install
@@ -28,6 +29,7 @@ from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.publications import DealEntitlementDto
 from react_frontend import Server, _SignalReplies, routes_data_sources, routes_notes
+from react_frontend import iq as iq_routes
 
 PICKER = "/connected/iq/data-sources"
 KEY = "internal_library"
@@ -35,7 +37,20 @@ IMPACT = f"{CONNECTORS}/{KEY}/impact-preview"
 REPAIR = f"{CONNECTORS}/{KEY}/repair"
 PRIVATE = "private-suspended"
 UNAVAILABLE = (404, {"error": "unavailable"})
-FIELD_SPEC = FIELD | {"field_id": SAMPLE.field_id, "unit": "x", "limitations": "Reported"}
+SERVICE_UNAVAILABLE = (503, {"error": "unavailable"})
+INVALID_REQUEST = (400, {"error": "invalid_request"})
+STALE_PREVIEW = (
+    409,
+    {"error": "stale_preview", "message": "This source has changed. Review the latest impact."},
+)
+FIELD_SPEC = FIELD | {
+    "field_id": SAMPLE.field_id,
+    "unit": SAMPLE.unit,
+    "scale": SAMPLE.scale,
+    "currency": SAMPLE.currency,
+    "definition": SAMPLE.definition,
+    "limitations": "Reported",
+}
 
 
 class App(NamedTuple):
@@ -144,6 +159,8 @@ def test_impact_preview_writes_nothing_even_when_renewal_is_due(app: App) -> Non
         host_open.assert_called_once_with(app.host, read_only=True)
         iq_open.assert_called_once_with(app.iq, "ro")
     assert status == 200
+    digest = impact.pop("impactDigest")
+    assert len(digest) == 64 and all(char in "0123456789abcdef" for char in digest)
     assert impact == {
         "connectorId": KEY,
         "currentRev": 3,
@@ -173,6 +190,111 @@ def test_impact_preview_rejects_expired_and_disabled_admin_sessions(app: App) ->
         assert _call(app, "GET", path, expired) == (401, {"error": "sign in first"})
         store.disable_account(db, app.admin.id)
     assert _call(app, "GET", path, app.admin_token) == (401, {"error": "sign in first"})
+
+
+def _repair_request(rev: int) -> dict[str, object]:
+    return {
+        "expectedRev": rev,
+        "action": "apply_repair",
+        "operationId": "repair-reviewed",
+        "reason": "Repair after reviewing impact",
+    }
+
+
+def test_preview_and_repair_refuse_iq_startup_failure(
+    app: App, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _source(app, KEY)
+    root, web = tmp_path / "off-root", tmp_path / "off-web"
+    root.mkdir()
+    startup = iq_routes.Off("not_this_build"), None
+    monkeypatch.setattr(react_frontend, "_open_iq", lambda *args, **kwargs: startup)
+    before = _snapshot(app)
+    with serving(
+        root,
+        write_web_folder(web),
+        accounts_dir=app.accounts,
+        host_private_dir=app.host,
+    ) as server:
+        off = app._replace(server=server)
+        path = IMPACT + "?action=apply_repair"
+        assert _call(off, "GET", path, off.admin_token) == SERVICE_UNAVAILABLE
+        repair = partial(_call, off, "POST", REPAIR, off.admin_token)
+        assert repair(_repair_request(3)) == SERVICE_UNAVAILABLE
+        assert _call(off, "GET", CONNECTORS, off.admin_token)[0] == 200
+    assert _snapshot(app) == before
+
+
+def test_impact_and_repair_refuse_missing_iq_with_host_pins(app: App) -> None:
+    saved = _source(app, KEY)
+    with install.connect(app.iq) as iq, closing(open_host_private(app.host)) as host:
+        _pin(iq, host, app.analyst, _draft(iq, app.analyst), saved)
+    app.iq.unlink()
+    path = IMPACT + "?action=apply_repair"
+    assert _call(app, "GET", path, app.admin_token) == SERVICE_UNAVAILABLE
+    request = _repair_request(3)
+    assert _call(app, "POST", REPAIR, app.admin_token, request) == SERVICE_UNAVAILABLE
+    assert _revision(app) == (3, 1, 1)
+    assert not app.iq.exists()
+
+
+def _stage_version(app: App, version: int, rev: int, **field_rights: bool) -> None:
+    field = FIELD_SPEC | {"rights_override": field_rights}
+    definition = DEFINITION | {"version": version, "fields": [field]}
+    with closing(open_host_private(app.host)) as host:
+        change = partial(_change, host, app.admin, connector_id=KEY)
+        change(connectors.register_connector, rev, definition=definition)
+        change(connectors.validate_connector, rev + 1, checks=_checks(app.admin.id))
+
+
+def test_preview_and_repair_use_the_same_explicit_target_version(app: App) -> None:
+    _source(app, KEY)
+    _stage_version(app, 2, 3, display=False)
+    _stage_version(app, 3, 5, quote=False)
+    preview = partial(_call, app, "GET", token=app.admin_token)
+    repair = partial(_call, app, "POST", REPAIR, app.admin_token)
+    path = IMPACT + "?action=apply_repair"
+    status, impact = preview(path + "&targetVersion=2")
+    assert status == 200 and impact["currentRev"] == 7
+    permission = {"before": RIGHTS, "after": RIGHTS | {"display": False}}
+    assert impact["permissionDelta"] == {"fields": {SAMPLE.field_id: permission}}
+    latest_status, latest = preview(path)
+    assert latest_status == 200 and latest["impactDigest"] != impact["impactDigest"]
+    request = _repair_request(7) | {
+        "targetVersion": 2,
+        "expectedImpactDigest": impact["impactDigest"],
+    }
+    before = _snapshot(app)
+    for value in ("", "0", "-1", "2.0", "9223372036854775808", "2&targetVersion=3"):
+        assert preview(path + "&targetVersion=" + value) == INVALID_REQUEST
+    for value in (None, False, 0, -1, "2", 2.0, 2**63):
+        assert repair(request | {"targetVersion": value}) == INVALID_REQUEST
+    assert _snapshot(app) == before
+    status, applied = repair(request)
+    assert (status, applied["activeVersion"], applied["rev"]) == (200, 2, 8)
+    assert repair(request) == (200, applied | {"replayed": True})
+    replay_conflict = (409, {"error": "operation_conflict"})
+    assert repair(request | {"targetVersion": 3}) == replay_conflict
+
+
+def test_repair_checks_impact_digest_after_note_pin_changes(app: App) -> None:
+    saved = _source(app, KEY)
+    path = IMPACT + "?action=apply_repair"
+    status, impact = _call(app, "GET", path, app.admin_token)
+    assert status == 200 and impact["affectedItems"] == []
+    with install.connect(app.iq) as iq, closing(open_host_private(app.host)) as host:
+        note = _draft(iq, app.analyst)
+        _pin(iq, host, app.analyst, note, saved)
+    before = _snapshot(app)
+    request = _repair_request(3) | {"expectedImpactDigest": impact["impactDigest"]}
+    repair = partial(_call, app, "POST", REPAIR, app.admin_token)
+    assert repair(request) == STALE_PREVIEW
+    assert _snapshot(app) == before
+    status, current = _call(app, "GET", path, app.admin_token)
+    assert status == 200 and current["currentRev"] == 3
+    assert current["affectedItems"] == [{"noteId": note, "status": "draft"}]
+    assert current["impactDigest"] != impact["impactDigest"]
+    assert repair(request | {"expectedImpactDigest": current["impactDigest"]})[0] == 200
 
 
 def test_stale_preview_and_idempotent_repair(app: App) -> None:
@@ -294,19 +416,45 @@ def test_admin_auth_and_lifecycle(app: App) -> None:
     """EX-50B-04 includes collection mutations and positive Admin listing."""
     key = "series-a"
     change = partial(_call, app, "POST", CONNECTORS, app.admin_token)
-    base = {"connectorId": key, "definition": DEFINITION, "checks": list(_checks(app.admin.id))}
-    register = base | {"action": "register", "expectedRev": 0, "operationId": "invalid"}
+    base = {"connectorId": key}
+    register = base | {
+        "action": "register",
+        "expectedRev": 0,
+        "operationId": "invalid",
+        "definition": DEFINITION,
+    }
     rejected = (422, {"error": "invalid_connector_id"})
     for invalid in ("bad/id", "bad..id", "bad id", "bad%2Fid", "."):
         assert change(register | {"connectorId": invalid}) == rejected
     for rev, action in enumerate(("register", "validate", "approve", "suspend", "retire")):
-        request = base | {"action": action, "expectedRev": rev, "operationId": f"change-{rev}"}
+        request: dict[str, object] = base | {
+            "action": action,
+            "expectedRev": rev,
+            "operationId": f"change-{rev}",
+        }
+        if action == "register":
+            request["definition"] = DEFINITION
+        if action == "validate":
+            request["checks"] = list(_checks(app.admin.id))
         status, receipt = change(request)
         assert (status, receipt["connectorId"], receipt["rev"]) == (200, key, rev + 1)
     status, payload = _call(app, "GET", CONNECTORS, app.admin_token)
     assert status == 200
     listing = payload["connectors"]
     assert len(listing) == 1 and listing[0]["credentialBindingName"] == "SERIES_KEY"
+    assert set(listing[0]) == {
+        "connector_id",
+        "display_name",
+        "status",
+        "last_success_at",
+        "active_version",
+        "rev",
+        "credentialBindingName",
+        "fields",
+        "rights_json",
+        "audience_json",
+        "supported_dimensions_json",
+    }
     assert "test-value-never-returned" not in json.dumps(payload)
     before = _snapshot(app)
     endpoints = (("GET", CONNECTORS), ("POST", CONNECTORS), ("GET", IMPACT), ("POST", REPAIR))
@@ -314,6 +462,90 @@ def test_admin_auth_and_lifecycle(app: App) -> None:
         assert _call(app, method, path, app.analyst_token) == (403, {"error": "forbidden"})
         assert _call(app, method, path, "")[0] == 401
     assert _snapshot(app) == before
+
+
+def test_registration_rejects_credentials_and_unknown_fields(app: App) -> None:
+    register = {
+        "connectorId": KEY,
+        "action": "register",
+        "expectedRev": 0,
+        "operationId": "register",
+        "definition": DEFINITION,
+    }
+    post = partial(_call, app, "POST", CONNECTORS, app.admin_token)
+    before = _snapshot(app)
+    endpoints = (
+        "https://user:password@example.test/data",
+        "https://example.test?token=secret",
+    )
+    invalid_definition = (422, {"error": "invalid_definition"})
+    for endpoint in endpoints:
+        definition = DEFINITION | {"approved_endpoints": [endpoint]}
+        assert post(register | {"definition": definition}) == invalid_definition
+    field = FIELD | {"secret": "credential"}
+    for payload in (
+        register | {"secret": "credential"},
+        register | {"definition": DEFINITION | {"secret": "credential"}},
+        register | {"definition": DEFINITION | {"fields": [field]}},
+    ):
+        assert post(payload) == INVALID_REQUEST
+    assert _snapshot(app) == before
+    assert post(register)[0] == 200
+
+
+def test_admin_listing_projects_legacy_policies(app: App) -> None:
+    _source(app, KEY)
+    legacy = "legacy-series"
+    with closing(open_host_private(app.host)) as db, store.write_transaction(db):
+        db.execute(
+            """INSERT INTO connector_versions
+               SELECT ?, version, display_name, operator_name, operator_contact, source_class,
+                      approved_endpoints_json, credential_binding_name, schema_sha256,
+                      json_set(audience_json, '$.legacy_secret', 'audience-secret'),
+                      supported_dimensions_json, max_age_seconds, cutoff_policy,
+                      json_set(rights_json, '$.legacy_secret', 'policy-secret'),
+                      created_by, created_at
+               FROM connector_versions WHERE connector_id = ? AND version = 1""",
+            (legacy, KEY),
+        )
+        db.execute(
+            """INSERT INTO connector_state (connector_id, active_version, status, updated_at)
+               VALUES (?, 1, 'registered', ?)""",
+            (legacy, NOW.isoformat()),
+        )
+    status, payload = _call(app, "GET", CONNECTORS, app.admin_token)
+    assert status == 200
+    row = next(row for row in payload["connectors"] if row["connector_id"] == legacy)
+    assert json.loads(row["rights_json"]) == RIGHTS
+    assert json.loads(row["audience_json"]) == DEFINITION["audience"]
+    assert "legacy_secret" not in json.dumps(payload)
+
+
+@pytest.mark.parametrize("change", ["demote", "disable", "revoke"])
+def test_admin_mutation_rechecks_session_and_role_after_body_read(
+    app: App, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    _source(app, KEY)
+    read_body = _SignalReplies.sized_body
+
+    def read_then_change(handler: _SignalReplies, limit: int) -> bytes:
+        body = read_body(handler, limit)
+        with closing(store.open_db(app.accounts, create=False)) as db:
+            if change == "demote":
+                store.set_profile_type(db, app.admin.id, "analyst")
+            elif change == "disable":
+                store.disable_account(db, app.admin.id)
+            else:
+                sessions.end_session(db, app.admin_token)
+        return body
+
+    before = _snapshot(app)[:2]
+    monkeypatch.setattr(_SignalReplies, "sized_body", read_then_change)
+    reply = _call(app, "POST", REPAIR, app.admin_token, _repair_request(3))
+    forbidden, signed_out = (403, {"error": "forbidden"}), (401, {"error": "sign in first"})
+    expected = forbidden if change == "demote" else signed_out
+    assert reply == expected
+    assert _snapshot(app)[:2] == before
 
 
 def test_disabled_session_is_rejected_by_the_http_gate(app: App) -> None:
@@ -324,6 +556,31 @@ def test_disabled_session_is_rejected_by_the_http_gate(app: App) -> None:
         store.disable_account(db, app.analyst.id)
     for path in (PICKER, _observation(KEY)):
         assert get(path) == (401, {"error": "sign in first"})
+
+
+def test_reader_session_cannot_list_or_fetch_observations(app: App) -> None:
+    _source(app, KEY)
+    now = datetime.now(UTC)
+    with closing(store.open_db(app.accounts)) as db:
+        reader = make_account(db, "Reader", "reader@example.test", "reader", now=now)
+        token = sessions.mint_session(db, reader.id, now=now)
+    status, me = _call(app, "GET", "/auth/me", token)
+    assert status == 200 and me["account"]["profile_type"] == "reader"
+    for path in (PICKER, _observation(KEY)):
+        assert _call(app, "GET", path, app.analyst_token)[0] == 200
+        assert _call(app, "GET", path, token) == UNAVAILABLE
+
+
+def test_current_field_display_restriction_withholds_v1(app: App) -> None:
+    _source(app, KEY)
+    get = partial(_call, app, "GET", _observation(KEY), app.analyst_token)
+    status, payload = get()
+    assert status == 200 and payload["observation"]["descriptorVersion"] == 1
+    _stage_version(app, 2, 3, display=False)
+    with closing(open_host_private(app.host)) as host:
+        _change(host, app.admin, connectors.approve_connector, 5, connector_id=KEY)
+    assert _revision(app)[2] == 2
+    assert get() == UNAVAILABLE
 
 
 def test_analyst_request_fails_closed(app: App) -> None:

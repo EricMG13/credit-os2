@@ -1409,7 +1409,7 @@ def handle_notes_keep_post(
     policy = replace(
         stores.attachments,
         admitted_runs=partial(_admitted_runs, deps.layout),
-        authority_outside=(deps.accounts, deps.layout.root),
+        authority_outside=stores.outside or (deps.accounts, deps.layout.root),
         target_readers_can_read=partial(_keep_readers, stores),
         require_authority=True,
     )
@@ -1438,7 +1438,8 @@ def _assembly_route(
     try:
         payload = _payload(handler)
         if path == _BOUND or not payload:
-            read_authority(outside=(routes.iq.accounts, routes.iq.layout.root))
+            outside = stores.outside or (routes.iq.accounts, routes.iq.layout.root)
+            read_authority(outside=outside)
         if path == _BOUND:
             if not isinstance(routes.iq_chat, iq_chat.Deps):
                 raise refuse(409, "iq_unavailable")

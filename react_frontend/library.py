@@ -32,10 +32,10 @@ from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE, UNVERIFIED_DEAL
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import doc_versions, edition_rights, install, note_assembly, notes
+from deploy_workflow.iq import edition_rights, install, note_assembly, notes
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.market_file import MarketIssuer
-from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_authority
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.publications import DelivRevisionDto, MnpiLabel, can_read_private
 from deploy_workflow.valuation_engine import (
@@ -963,6 +963,7 @@ def _note_editions(
 ) -> Iterator[_PublishedEdition]:
     if not has_table(iq, "research_notes"):
         return
+    stores = iq, host
     reader = notes.PublicationReader(actor, outside, source_check=source_check)
     rows = iq.execute(
         """SELECT n.idea_id, n.owner_id, n.mnpi_label, n.updated_at, v.n, v.issuers
@@ -990,17 +991,16 @@ def _note_editions(
         issuers = tuple(keys)
         if not _may_read_edition(host, label, issuers, owner, actor):
             continue
-        connector = doc_versions.evaluate_connector_rights(
-            (iq, host), note_id, actor_id=actor, authority=partial(read_authority, outside=outside)
-        )
-        if not (connector.display and connector.retention):
-            continue
-        if (operation := notes.publication_operation(iq, note_id)) is not None:
+        operation = notes.publication_operation(iq, note_id)
+        if operation is None:
+            listed = notes.retained_connector_readable(stores, note_id, reader)
+        else:
             note = notes._note(iq, note_id)
-            if note is None or not notes.publication_listed(
-                (iq, host), note, issuers, reader, operation
-            ):
-                continue
+            listed = note is not None and notes.publication_listed(
+                stores, note, issuers, reader, operation
+            )
+        if not listed:
+            continue
         receipt = host.execute(
             "SELECT published_at FROM note_publications WHERE note_id = ?", (note_id,)
         ).fetchone()

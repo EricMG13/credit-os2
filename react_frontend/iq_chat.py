@@ -289,9 +289,6 @@ CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "library_unavailable": (409, "The library cannot be read right now."),
         "iq_unavailable": (409, iq._MESSAGES["iq_unavailable"]),
         "will_not_fit": (413, "This chat is too long for its model. Continue in a new chat."),
-        "retention_not_permitted": (422, "This source cannot be retained."),
-        "model_processing_not_permitted": (422, "This source cannot be sent to a model."),
-        "export_not_permitted": (422, "This source cannot be exported."),
     }
 )
 
@@ -302,6 +299,12 @@ _EXTRA_CODES: Final[Mapping[str, tuple[int, str]]] = MappingProxyType(
         "body_length_required": (411, "A request body needs Content-Length."),
         "body_too_large": (413, "A request body is at most 64 KiB."),
         "file_too_large": (413, "A file is at most 10 MiB."),
+        "retention_not_permitted": (422, "This source cannot be retained."),
+        "model_processing_not_permitted": (
+            422,
+            "This source cannot be sent to a model.",
+        ),
+        "export_not_permitted": (422, "This source cannot be exported."),
     }
 )
 

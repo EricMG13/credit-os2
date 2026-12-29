@@ -20,6 +20,8 @@ type Channel = Literal["edition_link", "offline_html"]
 type Viewer = Callable[[int], publication.Edition | None]
 type AuthorBackfill = Callable[[int, str, str], str]
 
+_EXPORT_USES = ("retention", "display", "export")
+
 
 @dataclass(frozen=True)
 class Distribution:
@@ -94,10 +96,10 @@ def _export_request(payload: Mapping[str, object], actor_id: int) -> DeliveryReq
 def _require_edition(
     ctx: Distribution, note_id: int, *, live: bool = False, manager: bool = False
 ) -> tuple[publication.Edition, sqlite3.Row]:
-    _connector_access(ctx, note_id, ctx.actor_id, *observations.RETAINED_READ)
     edition = ctx.viewer(note_id)
     if edition is None or (manager and not ctx.manages(edition)):
         raise publication.Refused(404, "not_found")
+    _connector_access(ctx, note_id, ctx.actor_id, *observations.RETAINED_READ)
     operation = notes.publication_operation(ctx.iq, note_id)
     if operation is None or (
         live
@@ -123,11 +125,11 @@ def narrow_connector_rights(
 ) -> edition_rights.ComponentRights:
     parts: list[edition_rights.Rights] = [rights, *rights["components"]]
     for part in parts:
-        part["display"] &= connector.display
+        part["display"] &= connector.display and connector.retention
         part["process"] &= connector.model_processing
         part["quote"] &= connector.quote
         part["redistribute"] &= connector.onward_distribution
-        part["export"] &= connector.export
+        part["export"] &= connector.export and connector.retention
     return rights
 
 
@@ -213,18 +215,18 @@ def deliver_edition(
     with _delivery_transaction(ctx):
         edition, operation = _require_edition(ctx, note_id, live=True, manager=True)
         request = _link_request(payload)
+        rows = _operation_rows(ctx, request, note_id)
+        audience = set(json.loads(operation["audience_json"]))
+        if not audience.issuperset(request.recipients):
+            raise publication.Refused(422, "recipient_not_in_audience")
         connectors = {
             recipient: _connector_access(
                 ctx, note_id, recipient, "retention", "display", "onward_distribution"
             )
             for recipient in dict.fromkeys((ctx.actor_id, *request.recipients))
         }
-        rows = _operation_rows(ctx, request, note_id)
         replayed = bool(rows)
         if not rows:
-            audience = set(json.loads(operation["audience_json"]))
-            if not audience.issuperset(request.recipients):
-                raise publication.Refused(422, "recipient_not_in_audience")
             decisions = {
                 recipient: narrow_connector_rights(
                     edition_rights.evaluate_rights(
@@ -308,7 +310,6 @@ def export_edition(
 ) -> dict[str, object]:
     with _delivery_transaction(ctx):
         edition, operation = _require_edition(ctx, note_id, live=True)
-        connector = _connector_access(ctx, note_id, ctx.actor_id, "export")
         request = _export_request(payload, ctx.actor_id)
         rows = _operation_rows(ctx, request, note_id)
         if not request.acknowledged:
@@ -316,6 +317,7 @@ def export_edition(
         rights = edition_rights.evaluate_rights(
             ctx.rights, edition, operation, recipient_id=ctx.actor_id
         )
+        connector = _connector_access(ctx, note_id, ctx.actor_id, *_EXPORT_USES)
         narrow_connector_rights(rights, connector)
         if not rights["display"]:
             raise publication.Refused(404, "not_found")

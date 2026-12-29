@@ -59,6 +59,10 @@ def record_identity_candidate(
     if match_kind not in ("exact_figi", "name_candidate", "unmatched"):
         raise ValueError("Invalid identity match kind.")
     issuer_id, name = issuer.get("candidate_issuer_id"), issuer.get("canonical_name")
+    if (issuer_id is not None and not issuer_id.strip()) or (
+        name is not None and not name.strip()
+    ):
+        raise ValueError("Issuer IDs and canonical names cannot be blank.")
     if match_kind == "exact_figi" and (
         not isinstance(figi, str) or not FIGI.fullmatch(figi) or not (issuer_id or "").strip()
     ):

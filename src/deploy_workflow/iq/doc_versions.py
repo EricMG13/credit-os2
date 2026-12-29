@@ -360,13 +360,30 @@ def _pin_versions(host: Db, note_id: int) -> set[str]:
     return {version for (version,) in host.execute(sql, (note_id,))}
 
 
-def copy_connector_pins(stores: Stores, target: int, *sources: int) -> None:
+def _required_pin_versions(iq: Db, marker: str) -> str | None:
+    if not has_table(iq, "meta"):
+        return None
+    row = iq.execute("SELECT value FROM meta WHERE key = ?", (marker,)).fetchone()
+    return str(row[0]) if row is not None else None
+
+
+def remember_connector_pins(stores: Stores, note_id: int) -> None:
+    """Record the host pins in IQ while the caller holds both write locks."""
     iq, host = stores
+    marker = f"connector_pins_required:{note_id}"
+    pins = _pin_versions(host, note_id)
+    required = _required_pin_versions(iq, marker)
+    if required and required != "1":
+        pins.update(json.loads(required))
+    # The IQ requirement survives a failed host commit.
+    iq.execute("REPLACE INTO meta VALUES (?, ?)", (marker, json.dumps(sorted(pins))))
+
+
+def copy_connector_pins(stores: Stores, target: int, *sources: int) -> None:
+    _, host = stores
     copied = [observations.copy_note_connector_pins(host, src, target) for src in sources]
     if any(copied):
-        value = json.dumps(sorted(_pin_versions(host, target)))
-        # IQ commits first. The requirement survives a failed host commit.
-        iq.execute("REPLACE INTO meta VALUES (?, ?)", (f"connector_pins_required:{target}", value))
+        remember_connector_pins(stores, target)
 
 
 def evaluate_connector_rights(
@@ -374,8 +391,7 @@ def evaluate_connector_rights(
 ) -> ConnectorRights:
     iq, host = stores
     marker = f"connector_pins_required:{note_id}"
-    row = iq.execute("SELECT value FROM meta WHERE key = ?", (marker,)).fetchone()
-    if row and (required := row[0]):
+    if required := _required_pin_versions(iq, marker):
         installed = has_table(host, "note_connector_pins")
         pins = _pin_versions(host, note_id) if installed else set()
         if not pins or (required != "1" and not pins.issuperset(json.loads(required))):

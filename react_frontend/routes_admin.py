@@ -7,7 +7,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -18,7 +18,7 @@ from urllib.parse import SplitResult
 
 from deploy_vii.live.schema import too_deep
 from deploy_workflow import http_base
-from deploy_workflow.accounts import entitlements
+from deploy_workflow.accounts import entitlements, sessions
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.cost_visibility import without_costs
 from deploy_workflow.inbox.layout import Layout
@@ -47,7 +47,7 @@ from deploy_workflow.storage_core.caps import RULED_CAPS_USD, new_run_caps_map
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
 
-from . import routes_admin_ops, run_activity
+from . import auth_gate, routes_admin_ops, run_activity
 from .coverage_engine.authz import Principal
 
 if TYPE_CHECKING:
@@ -231,6 +231,34 @@ def _require_admin(handler: _SignalReplies) -> account_store.Account:
             background=getattr(handler, "background", False),
         )
     )
+
+
+@contextmanager
+def _live_admin_mutation(
+    handler: _SignalReplies,
+    principal: Principal,
+) -> Iterator[Principal]:
+    """Serialize connector mutations with changes to the Admin session or role."""
+    actor = routes_admin_ops._require_admin(principal)
+    cookie_name = auth_gate.session_cookie_name(handler)
+    cookies = handler.headers.get_all("Cookie") or []
+    token = auth_gate.session_token(cookies, name=cookie_name)
+    if handler.accounts is None or token is None:
+        raise http_base.refuse(401, "sign in first")
+    try:
+        with (
+            closing(account_store.open_db(handler.accounts, create=False)) as db,
+            account_store.write_transaction(db),
+        ):
+            fresh = sessions.session_account(db, token, now=datetime.now(UTC))
+            if fresh is None or fresh.id != actor.id or fresh.disabled is not False:
+                raise http_base.refuse(401, "sign in first")
+            live = Principal(fresh, principal.mode, background=principal.background)
+            routes_admin_ops._require_admin(live)
+            yield live
+    except (account_store.StoreError, sqlite3.Error, OSError) as error:
+        _LOG.warning("Admin connector session unavailable (%s)", type(error).__name__)
+        raise http_base.refuse(503, "unavailable") from None
 
 
 def _host_private_dir(handler: _SignalReplies, explicit: Path | None) -> Path | None:

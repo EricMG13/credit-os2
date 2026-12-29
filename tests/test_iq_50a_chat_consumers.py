@@ -1,9 +1,10 @@
 """EX-50A-04 and EX-50A-11b [CONTROLLED-OFFLINE-FIXTURE]."""
 
+import asyncio
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from types import SimpleNamespace
@@ -20,8 +21,21 @@ from test_iq_chat_http_files import _disk_files, _std_headers, _upload, _wait_co
 from test_iq_chat_http_wiring import iq_service
 from test_iq_continue import _dest_of
 
+from deploy_workflow.accounts import sessions
+from deploy_workflow.accounts import store as accounts
 from deploy_workflow.accounts.store import utc_text
-from deploy_workflow.iq import chains, chat, drafts, holds, install, outbound, queue, runner
+from deploy_workflow.iq import (
+    chains,
+    chat,
+    drafts,
+    forks,
+    gates,
+    holds,
+    install,
+    outbound,
+    queue,
+    runner,
+)
 from deploy_workflow.iq.chat_store import ChatStore
 from deploy_workflow.iq.connector_observations import record_observation
 from deploy_workflow.iq.connectors import register_connector, retire_connector, suspend_connector
@@ -60,7 +74,7 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
 
     with patch.object(wiring, "make_server", partial(wiring.make_server, host_private_dir=private)):
         case.serve(iq_client_factory=scripted.factory(script))
-    owner = replace(case.sessions["admin"][0], profile_type="admin")
+    owner = _admin(case)
     deps = _dep(case)
     with deps.store.write() as db:
         deps.spend.set_budget(
@@ -90,6 +104,14 @@ def _dep(case):
     return case.server.RequestHandlerClass._routes.iq_chat
 
 
+def _admin(case):
+    _, token = case.sessions["admin"]
+    with closing(accounts.open_db(case.folder, create=False)) as db:
+        admin = sessions.session_account(db, token, now=datetime.now(UTC))
+    assert admin is not None and admin.profile_type == "admin"
+    return admin
+
+
 def _turn(case, sid):
     body = {"rev": 1, "text": MARKER, "operationId": "first-turn"}
     sent = _request(case, "POST", f"/sessions/{sid}/messages", body, status=202)
@@ -99,13 +121,13 @@ def _turn(case, sid):
 
 
 def _change_policy(case, host, *, version=2, **rights):
-    owner, initial = replace(case.sessions["admin"][0], profile_type="admin"), 3 * (version - 1)
+    owner, initial = _admin(case), 3 * (version - 1)
     with closing(open_host_private(host)) as db:
         _approve(db, owner, initial=initial, version=version, rights=POLICY | rights)
 
 
 def _suspend(case, host):
-    owner = replace(case.sessions["admin"][0], profile_type="admin")
+    owner = _admin(case)
     with closing(open_host_private(host)) as db:
         _change(db, owner, suspend_connector, 3, connector_id=SAMPLE.connector_id)
 
@@ -243,7 +265,12 @@ def test_queue_writes_and_safe_cancel(pinned_chat, monkeypatch):
         queue.set_paused(db, sid, "stopped", now=BEFORE)
     body = {"text": MARKER}
     first = _request(case, "POST", path, body, status=201)["item"]
-    _request(case, "POST", path + "/resume")
+    host = _dep(case).runner
+    with patch.object(host, "start") as start:
+        mid = _request(case, "POST", path + "/resume")["dispatchedMessageId"]
+    assert mid is not None
+    start.assert_called_once_with(sid, mid)
+    host.runtime.run(host._run(sid, mid)).result(timeout=5)
     _wait_complete(case, sid)
     with store.write() as db:
         queue.set_paused(db, sid, "stopped", now=BEFORE)
@@ -260,14 +287,105 @@ def test_queue_writes_and_safe_cancel(pinned_chat, monkeypatch):
         return send(*args)
 
     monkeypatch.setattr(iq_chat, "_send_in_tx", expire_at_admission)
-    before, dispatched = _snapshot(store), list(case.arrivals)
+    with store.read() as db:
+        before_admission = install.table_digests(db)
+    dispatched = list(case.arrivals)
     assert iq_admission.drain_from_request(_dep(case), sid) is None
-    assert clock.now == NOW and _snapshot(store) == before
+    assert clock.now == NOW
+    with store.read() as db:
+        after_admission = install.table_digests(db)
+        assert queue.list_payload(db, sid) == {
+            "items": [second],
+            "paused": True,
+            "pauseCause": "connector_restricted",
+        }
+    assert after_admission.pop("queue_pause") != before_admission.pop("queue_pause")
+    assert after_admission == before_admission
+    before = _snapshot(store)
     _refuses_retention(case, "POST", path, body)
     _refuses_retention(case, "PATCH", item, body)
     _refuses_retention(case, "POST", path + "/resume")
     assert _snapshot(store) == before and case.arrivals == dispatched
-    assert _request(case, "DELETE", item) == {"cancelled": True}
+    assert _request(case, "DELETE", item) == {
+        "cancelled": True,
+        "items": [],
+        "paused": False,
+        "pauseCause": None,
+    }
+
+
+def test_queue_can_resume_after_connector_rights_return(pinned_chat):
+    case, clock, store, _, _, sid = pinned_chat
+    host = _dep(case).runner
+    mid = _park_turn(case, sid)
+    host.runtime.run(host._run(sid, mid)).result(timeout=5)
+    assert _wait_complete(case, sid)["messages"][-1]["state"] == "complete"
+    path = f"/sessions/{sid}/queue"
+    with store.write() as db:
+        queue.set_paused(db, sid, "stopped", now=BEFORE)
+    text = "Queued follow-up"
+    item = _request(case, "POST", path, {"text": text}, status=201)["item"]
+    clock.now = NOW
+    with store.write() as db:
+        queue.set_paused(db, sid, None, now=BEFORE)
+
+    arrivals = list(case.arrivals)
+    live = SimpleNamespace(session_id=sid, message_id=mid)
+    asyncio.run(host._after_complete(live))
+    assert case.arrivals == arrivals
+    clock.now = BEFORE
+    assert _request(case, "GET", path) == {
+        "items": [item],
+        "paused": True,
+        "pauseCause": "refused",
+    }
+    resumed = _request(case, "POST", path + "/resume")
+    assert resumed["dispatchedMessageId"] is not None
+    _wait_complete(case, sid)
+    assert case.arrivals == [*arrivals, text]
+    assert _request(case, "GET", path) == {
+        "items": [],
+        "paused": False,
+        "pauseCause": None,
+    }
+
+
+@pytest.mark.parametrize("restriction", ["suspended", "expired", "expires_in_write"])
+def test_fork_refuses_restricted_context(pinned_chat, monkeypatch, restriction):
+    case, clock, store, private, _, sid = pinned_chat
+    monkeypatch.setattr(gates, "ON", frozenset({"fork"}))
+    _turn(case, sid)
+    with store.read() as db:
+        assert chat.session(db, sid).sdk_session_id is not None
+        messages = chat.transcript(db, sid)
+        mid = next(message.id for message in messages if message.role == "analyst")
+        request = forks.ForkRequest(sid, "edit", source_message_id=mid)
+        assert forks.boundary_of(db, request)
+    if restriction == "suspended":
+        _suspend(case, private)
+    elif restriction == "expired":
+        clock.now = NOW
+    else:
+        create_pending = forks._create_pending
+
+        def expire_before_write(*args):
+            clock.now = NOW
+            return create_pending(*args)
+
+        monkeypatch.setattr(forks, "_create_pending", expire_before_write)
+
+    before = _snapshot(store)
+    endpoint = f"/sessions/{sid}/fork"
+    observe = patch.object(scripted.ScriptedClient, "fork_session", new_callable=AsyncMock)
+    with observe as sdk:
+        body = {"kind": "edit", "sourceMessageId": mid}
+        if restriction == "suspended":
+            assert _request(case, "POST", endpoint, body, status=404) == MISSING
+        else:
+            _refuses_retention(case, "POST", endpoint, body)
+            assert clock.now == NOW
+        sdk.assert_not_called()
+    assert _snapshot(store) == before
 
 
 def _park_turn(case, sid):
@@ -438,7 +556,7 @@ def test_v2_manual_and_auto_chain_admission(pinned_chat, monkeypatch, revoked):
 
 
 def _restore_suspended(case, private, tmp_path):
-    owner = replace(case.sessions["admin"][0], profile_type="admin")
+    owner = _admin(case)
     state = "SELECT status, rev, policy_epoch, invalidation_seq FROM connector_state ORDER BY 1"
     with closing(open_host_private(private)) as host:
         change = partial(_change, host, owner, connector_id="retired")

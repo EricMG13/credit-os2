@@ -8,6 +8,7 @@ import logging
 import math
 import sqlite3
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -173,6 +174,7 @@ class ForkDeps:
     system: str
     files_root: Path
     base_bytes: int | None = None
+    check_access: Callable[[sqlite3.Connection], None] | None = None
 
 
 def record_message_event(db: sqlite3.Connection, message_id: int, sdk_event_id: str) -> None:
@@ -277,6 +279,8 @@ def _create_pending(
         source = chat.session(db, req.source_session_id)
         if source.owner_id != actor.id or actor.disabled is not False:
             raise chat.Missing("The chat does not exist.")
+        if deps.check_access is not None:
+            deps.check_access(db)
         if source.state != "open" or signal_carry.closed(db, source.id):
             raise ForkError("closed")
         q = "SELECT 1 FROM messages WHERE session_id = ? AND state IN (?, ?, ?) LIMIT 1"

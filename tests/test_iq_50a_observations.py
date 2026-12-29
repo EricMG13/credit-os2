@@ -17,6 +17,7 @@ from deploy_workflow.accounts import entitlements, invites, store
 from deploy_workflow.iq import (
     chat,
     chat_store,
+    doc_versions,
     holds,
     install,
     note_assembly,
@@ -162,6 +163,59 @@ def _error(kind, expected, call, *args, **kwargs):
 
 
 _missing = partial(_error, registry.ConnectorNotFound, (404, "unavailable"))
+
+
+def test_direct_pin_requires_host_for_bound_note_replay_and_continuation(stores, monkeypatch):
+    iq, host, admin, analyst = stores
+    monkeypatch.delenv(AUTHORITY_ENV, raising=False)
+    _approve(host, admin)
+    saved = _record(host, admin)
+    op = note_assembly.Operation(analyst.id, "bind-draft", NOW)
+    request = note_assembly.BoundNote(0)
+    start = partial(note_assembly.start_bound_note, iq)
+    _, receipt = start(op, request)
+    note = receipt["note"]
+    assert start(op, request) == (True, receipt | {"replayed": True})
+
+    _pin(iq, host, analyst, note["id"], saved)
+    with store.write_transaction(iq):
+        continuation = chat.continue_into(
+            iq, note["session_id"], model=holds.DEFAULT_MODEL, base_bytes=0, opening=None, now=NOW
+        )
+    before = install.table_digests(iq)
+    with pytest.raises(note_assembly.AudienceRestriction):
+        start(op, request)
+    with pytest.raises(note_assembly.AudienceRestriction):
+        start(replace(op, operation_id="bind-child"), replace(request, session_id=continuation.id))
+    assert install.table_digests(iq) == before
+    marker = f"connector_pins_required:{note['id']}"
+    value = iq.execute("SELECT value FROM meta WHERE key = ?", (marker,)).fetchone()
+    assert value is not None and json.loads(value[0]) == [saved.observation_version]
+
+
+def test_direct_pin_requires_missing_observation_after_host_commit_fails(stores):
+    iq, host, admin, analyst = stores
+    _approve(host, admin)
+    saved = _record(host, admin)
+    note_id = _draft(iq, analyst)
+
+    def authorize(action: int, argument: str | None, *_: object) -> int:
+        if action == sqlite3.SQLITE_TRANSACTION and argument == "COMMIT":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    host.set_authorizer(authorize)
+    try:
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            _pin(iq, host, analyst, note_id, saved)
+    finally:
+        host.set_authorizer(None)
+
+    assert host.execute("SELECT observation_version FROM note_connector_pins").fetchall() == []
+    decision = {"actor_id": analyst.id, "authority": AUTH, "now": NOW}
+    assert doc_versions.evaluate_connector_rights((iq, host), note_id, **decision) == DENIED
+    _pin(iq, host, analyst, note_id, saved)
+    assert doc_versions.evaluate_connector_rights((iq, host), note_id, **decision) == ALL
 
 
 def test_coverage_lookup_and_private_draft_share_exact_observation(stores):

@@ -50,6 +50,18 @@ def test_exact_candidate_validation_and_pending_listing(tmp_path: Path) -> None:
         for raw, figi, at in (*bad_identity, ("Acme", FIGI, "not-a-date")):
             with pytest.raises(ValueError):
                 record(raw_name=raw, figi=figi, now_iso=at, **issuer)
+        for invalid in (
+            issuer | {"canonical_name": " \t "},
+            issuer | {"candidate_issuer_id": " \t "},
+        ):
+            with pytest.raises(ValueError, match="cannot be blank"):
+                identity.record_identity_candidate(
+                    db,
+                    match_kind="name_candidate",
+                    raw_name="Acme",
+                    now_iso=AT,
+                    **invalid,
+                )
         assert db.execute("SELECT count(*) FROM issuers").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM issuer_identity_candidates").fetchone() == (0,)
         candidate = record(raw_name="  ACME   Bond ", figi=FIGI, now_iso=AT, **issuer)
@@ -75,7 +87,10 @@ def test_workspace_flags_follows_iq_grant(app: data_sources.App, tmp_path: Path)
             return status, json.loads(body)
 
         assert call(FLAGS, app.admin_token)[0] == 200
+        host_file = app.host / HOST_PRIVATE_FILE
+        host_file.unlink()
         assert call(FLAGS, app.analyst_token)[0] == 403
+        assert not host_file.exists()
         with closing(open_host_private(app.host)) as db:
             grant = UserFeatureGrantDto(app.analyst.id, "iq_research_notes", True, app.admin.id, AT)
             entitlements.grant_feature(db, grant)

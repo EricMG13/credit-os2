@@ -1,20 +1,24 @@
 """Admin connector operations and the analyst's rights-filtered source picker."""
 
+import json
 import logging
 import os
 import re
 import sqlite3
-from contextlib import closing, nullcontext
+from collections.abc import Collection, Iterator
+from contextlib import closing, contextmanager, nullcontext
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import SplitResult, parse_qs, unquote
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account, utc_text
 from deploy_workflow.accounts.store import StoreError as AccountStoreError
 from deploy_workflow.iq import connector_observations, connectors, install
+from deploy_workflow.iq.publication_authority import canonical_json
+from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.storage_core.external_authority import read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
@@ -32,6 +36,31 @@ _OBSERVATION = re.compile(r"/connected/iq/data-sources/([^/]+)/observations/([^/
 _BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
 _BAD_SEGMENT = re.compile(r"[/\\\x00-\x1f\x7f-\x9f]")
 _CONNECTOR_ID = re.compile(r"(?!.*\.\.)(?!\.$)[A-Za-z0-9._~-]+")
+_VERSION = re.compile(r"[1-9][0-9]{0,18}")
+_REGISTER_FIELDS = {"action", "connectorId", "definition", "expectedRev", "operationId"}
+_DEFINITION_FIELDS = {
+    *connectors._DEFINITION_TEXT,
+    "approved_endpoints",
+    "audience",
+    "credential_binding_name",
+    "fields",
+    "max_age_seconds",
+    "rights",
+    "supported_dimensions",
+    "version",
+}
+_FIELD_FIELDS = {*connectors._FIELD_TEXT, "currency", "rights_override"}
+_ADMIN_VIEW_FIELDS = (
+    "connector_id",
+    "display_name",
+    "status",
+    "last_success_at",
+    "active_version",
+    "rev",
+    "credentialBindingName",
+    "fields",
+    "supported_dimensions_json",
+)
 _ACTIONS = {
     "register": connectors.register_connector,
     "validate": connectors.validate_connector,
@@ -82,19 +111,76 @@ def _error(error: connectors.ConnectorError) -> http_base.Reply:
     return _reply(error.status, body)
 
 
-def _preview(host: Path, iq_path: Path | None, url: SplitResult, key: str) -> dict[str, object]:
-    actions = parse_qs(url.query, keep_blank_values=True).get("action", [])
+def _target_version(value: object) -> int:
+    if type(value) is not int or not 0 < value < 2**63:
+        raise connectors.ConnectorError(400, "invalid_request")
+    return value
+
+
+def _preview_target_version(values: list[str]) -> int | None:
+    if not values:
+        return None
+    if len(values) != 1 or not _VERSION.fullmatch(values[0]):
+        raise connectors.ConnectorError(400, "invalid_request")
+    return _target_version(int(values[0]))
+
+
+@contextmanager
+def _impact_stores(
+    host: Path, path: Path | None, mode: Literal["ro", "rw"]
+) -> Iterator[tuple[sqlite3.Connection, sqlite3.Connection | None]]:
+    source = (
+        install.connect(path, mode)
+        if path is not None and os.path.lexists(path)
+        else nullcontext()
+    )
+    with (
+        source as iq_db,
+        closing(open_host_private(host, read_only=mode == "ro")) as db,
+    ):
+        if iq_db is None or not has_table(iq_db, "research_notes"):
+            sql = "SELECT 1 FROM note_connector_pins LIMIT 1"
+            if db.execute(sql).fetchone() is not None:
+                raise connectors.ConnectorUnavailable()
+        yield db, iq_db
+
+
+def _preview(
+    host: Path, iq_path: Path | None, actor: Account, url: SplitResult, key: str
+) -> dict[str, object]:
+    params = parse_qs(url.query, keep_blank_values=True)
+    actions = params.get("action", [])
     if len(actions) != 1 or actions[0] not in connectors._ACTIONS:
         raise connectors.ConnectorError(400, "invalid_action")
-    iq_context = install.connect(iq_path, "ro") if iq_path is not None else nullcontext()
-    with iq_context as iq, closing(open_host_private(host, read_only=True)) as db:
-        return connectors.preview_connector_impact(db, connector_id=key, action=actions[0], iq=iq)
+    target = _preview_target_version(params.get("targetVersion", []))
+    with _impact_stores(host, iq_path, "ro") as (db, iq_db):
+        return connectors.preview_connector_impact(
+            db,
+            actor=actor,
+            connector_id=key,
+            action=actions[0],
+            iq=iq_db,
+            target_version=target,
+        )
 
 
 def _objects(value: object) -> tuple[dict[str, Any], ...]:
     if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
         raise connectors.ConnectorError(400, "invalid_request")
     return tuple(value)
+
+
+def _registration_definition(key: str, payload: dict[str, object]) -> dict[str, Any]:
+    if not _CONNECTOR_ID.fullmatch(key):
+        raise connectors.ConnectorRefused("invalid_connector_id")
+    definition = payload.get("definition")
+    if payload.keys() - _REGISTER_FIELDS or not isinstance(definition, dict):
+        raise connectors.ConnectorError(400, "invalid_request")
+    if definition.keys() - _DEFINITION_FIELDS or any(
+        field.keys() - _FIELD_FIELDS for field in _objects(definition.get("fields", []))
+    ):
+        raise connectors.ConnectorError(400, "invalid_request")
+    return definition
 
 
 def _mutation_request(
@@ -111,21 +197,11 @@ def _mutation_request(
         "now": datetime.now(UTC),
     }
     if action == "register":
-        if not _CONNECTOR_ID.fullmatch(key):
-            raise connectors.ConnectorRefused("invalid_connector_id")
-        definition = payload.get("definition")
-        if not isinstance(definition, dict):
-            raise connectors.ConnectorError(400, "invalid_request")
-        if "fields" in definition:
-            _objects(definition["fields"])
-        request["definition"] = definition
+        request["definition"] = _registration_definition(key, payload)
     if action == "validate":
         request["checks"] = _objects(payload.get("checks", []))
-    if action == "approve" and "targetVersion" in payload:
-        target = payload["targetVersion"]
-        if type(target) is not int:
-            raise connectors.ConnectorError(400, "invalid_request")
-        request["target_version"] = target
+    if action in ("approve", "repair") and "targetVersion" in payload:
+        request["target_version"] = _target_version(payload["targetVersion"])
     return request
 
 
@@ -148,21 +224,43 @@ def _mutate(
     if type(reason) is not str or not reason.strip():
         raise connectors.ConnectorError(400, "reason_required")
     request = _mutation_request(actor, key, "repair", payload)
-    with (
-        install.connect(iq_path) if iq_path is not None else nullcontext() as iq_db,
-        closing(open_host_private(host)) as db,
-    ):
+    if "expectedImpactDigest" in payload:
+        digest = payload["expectedImpactDigest"]
+        if type(digest) is not str:
+            raise connectors.ConnectorError(400, "invalid_request")
+        request["expected_impact_digest"] = digest
+    with _impact_stores(host, iq_path, "rw") as (db, iq_db):
         request["action"] = action
         request["reason"] = reason
         request["iq"] = iq_db
         return connectors.apply_connector_repair(db, **request)
 
 
+def _project_policy(raw: object, fields: Collection[str]) -> str:
+    if not isinstance(raw, str):
+        raise connectors.ConnectorUnavailable()
+    try:
+        policy = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise connectors.ConnectorUnavailable() from error
+    if not isinstance(policy, dict):
+        raise connectors.ConnectorUnavailable()
+    return canonical_json({field: policy[field] for field in fields if field in policy})
+
+
+def _admin_view(row: connectors.Projection) -> connectors.Projection:
+    view = {field: row[field] for field in _ADMIN_VIEW_FIELDS}
+    view["rights_json"] = _project_policy(row["rights_json"], connectors._POLICY_KEYS)
+    audience = row["audience_json"]
+    view["audience_json"] = _project_policy(audience, connectors._AUDIENCE_KEYS)
+    return view
+
+
 def admin_reply(
     url: SplitResult,
     principal: Principal,
     host: Path | None,
-    iq_path: Path | None,
+    iq_source: Path | iq.Off | None,
     payload: dict[str, object] | None,
 ) -> http_base.Reply:
     actor = routes_admin_ops._require_admin(principal)
@@ -172,14 +270,17 @@ def admin_reply(
             raise connectors.ConnectorUnavailable()
         item = _ADMIN_ITEM.fullmatch(url.path)
         key = _segment(item[1], connector=True) if item is not None else None
-        existing_iq = iq_path if iq_path is not None and os.path.lexists(iq_path) else None
+        if key is not None and isinstance(iq_source, iq.Off):
+            raise connectors.ConnectorUnavailable()
+        iq_path = iq_source if isinstance(iq_source, Path) else None
         if payload is not None:
-            result = _mutate(host, existing_iq, actor, key, payload)
+            result = _mutate(host, iq_path, actor, key, payload)
         elif key is not None:
-            result = _preview(host, existing_iq, url, key)
+            result = _preview(host, iq_path, actor, url, key)
         else:
             with closing(open_host_private(host, read_only=True)) as db:
-                result = {"connectors": connectors.list_connectors_admin(db, actor)}
+                rows = connectors.list_connectors_admin(db, actor)
+                result = {"connectors": [_admin_view(row) for row in rows]}
     except connectors.ConnectorError as error:
         return _error(error)
     except (OverflowError, UnicodeError):

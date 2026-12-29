@@ -457,9 +457,6 @@ def test_the_code_table_is_the_plans() -> None:
         "library_unavailable": 409,
         "iq_unavailable": 409,
         "will_not_fit": 413,
-        "retention_not_permitted": 422,
-        "model_processing_not_permitted": 422,
-        "export_not_permitted": 422,
     }
     expected_sentences = {
         "answer_running": "An answer is running. Stop it to send another.",
@@ -469,9 +466,6 @@ def test_the_code_table_is_the_plans() -> None:
         ),
         "will_not_fit": "This chat is too long for its model. Continue in a new chat.",
         "iq_unavailable": iq._refusal("iq_unavailable")["message"],
-        "retention_not_permitted": "This source cannot be retained.",
-        "model_processing_not_permitted": "This source cannot be sent to a model.",
-        "export_not_permitted": "This source cannot be exported.",
     }
     assert set(iq_chat.CODES) == set(expected_statuses)
     for code, status in expected_statuses.items():

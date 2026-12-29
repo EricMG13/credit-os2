@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
-from test_iq_10d_http_and_10c_return import _answer, _enable
+from test_iq_10d_http_and_10c_return import _answer, _enable, _grant, private_note_wave
 from test_iq_40a_publication_authority import _create, _host
 from test_iq_40a_resolver_and_publish import _interrupt, _other_id
 from test_iq_40b_distribution_and_lineage import _EXPORT, _deliver, _get
@@ -19,8 +19,18 @@ from test_iq_40d_routes import _register_pair, live
 from test_iq_50a_observations import SAMPLE
 from test_iq_50a_registry_rights import DEFINITION, FIELD, RIGHTS, _change, _checks
 
+from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import write_transaction
-from deploy_workflow.iq import chat, doc_versions, holds, install, note_assembly
+from deploy_workflow.iq import (
+    chat,
+    doc_versions,
+    edition_distribution,
+    holds,
+    install,
+    memory,
+    note_assembly,
+    notes,
+)
 from deploy_workflow.iq import connector_observations as obs
 from deploy_workflow.iq import connectors as registry
 from deploy_workflow.iq.store import FILE
@@ -29,7 +39,7 @@ from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_
 from react_frontend import routes_notes
 from react_frontend.library import _note_editions
 
-__all__ = ["live"]
+__all__ = ["live", "private_note_wave"]
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
 _TEXT = "Pinned source marker 4.25x."
@@ -95,6 +105,126 @@ def _continue(wave, sid):
         return chat.new_session(
             iq, wave.owner.id, holds.DEFAULT_MODEL, context_bytes=100, source_id=sid, now=_EXPIRY
         ).id
+
+
+def _future_expiry():
+    return max(_EXPIRY, datetime.now(UTC)) + timedelta(days=1)
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_private_keep_holds_entitlement_lock_through_iq_commit(
+    private_note_wave, monkeypatch, replay
+):
+    wave = private_note_wave
+    actor = wave.owner.id
+    _grant(wave, "a")
+    request = _answer(wave, "RUN-AP") | {"operation_id": "locked-keep"}
+    if replay:
+        wave.post("/notes/keep", request, status=201)
+    connect = install.connect
+    attempts = []
+
+    with _host(wave) as writer:
+        writer.execute("PRAGMA busy_timeout=0")
+
+        def revoke_at_commit(sql):
+            if sql == "COMMIT":
+                try:
+                    with write_transaction(writer):
+                        entitlements.revoke_entitlement(writer, "a", actor)
+                except sqlite3.OperationalError as error:
+                    attempts.append(error.sqlite_errorcode)
+                else:
+                    attempts.append(sqlite3.SQLITE_OK)
+
+        @contextmanager
+        def observe(*args, **kwargs):
+            with connect(*args, **kwargs) as db:
+                db.set_trace_callback(revoke_at_commit)
+                yield db
+
+        monkeypatch.setattr(install, "connect", observe)
+        receipt = wave.post("/notes/keep", request, status=200 if replay else 201)
+        assert receipt["replayed"] is replay
+        assert attempts == [sqlite3.SQLITE_BUSY]
+        entitlement = entitlements.get_entitlement_for_issuer(writer, "a", actor)
+        assert entitlement is not None
+        with write_transaction(writer):
+            entitlements.revoke_entitlement(writer, "a", actor)
+    assert wave.post("/notes/keep", request, status=404) == _MISSING
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_keep_rejects_authority_in_host_private_dir(evidence, monkeypatch, replay):
+    wave, _ = evidence
+    request = _answer(wave) | {"operation_id": "outside-host"}
+    if replay:
+        wave.post("/notes/keep", request, status=201)
+    authority = wave.host / "rights.json"
+    authority.write_bytes(wave.authority.read_bytes())
+    monkeypatch.setenv(AUTHORITY_ENV, str(authority))
+    before = _state(wave)
+    result = wave.post("/notes/keep", request, status=409)
+    assert result == {"error": "library_unavailable"}
+    assert _state(wave) == before
+
+
+def test_hostless_binding_checks_authority_and_direct_pins(evidence, monkeypatch):
+    wave, source = evidence
+    op = note_assembly.Operation(wave.owner.id, "hostless", _EXPIRY)
+    request = note_assembly.BoundNote(0)
+    with install.connect(wave.accounts / FILE) as iq, _host(wave) as host:
+        # Exercise an older IQ store without the host requirement set by chat wiring.
+        with write_transaction(iq):
+            iq.execute("DELETE FROM schema_meta WHERE key = 'connector_host_required'")
+        start = partial(note_assembly.start_bound_note, iq, op, request)
+        for path in (str(wave.authority), ""):
+            monkeypatch.setenv(AUTHORITY_ENV, path)
+            with pytest.raises(note_assembly.AudienceRestriction):
+                start()
+        with monkeypatch.context() as legacy:
+            legacy.delenv(AUTHORITY_ENV)
+            replayed, receipt = start()
+            assert not replayed
+        monkeypatch.setenv(AUTHORITY_ENV, str(wave.authority))
+        obs.pin_observation_to_note(
+            iq,
+            host,
+            note_id=receipt["note"]["id"],
+            observation=source,
+            actor=wave.owner,
+            authority=read_authority,
+            now=_EXPIRY,
+        )
+        monkeypatch.delenv(AUTHORITY_ENV)
+        with pytest.raises(note_assembly.AudienceRestriction):
+            start()
+
+
+def test_keep_replay_checks_expiry_after_locking_receipt_target(evidence, monkeypatch):
+    wave, source = evidence
+    request = _answer(wave) | {"operation_id": "replay-expiry"}
+    receipt = wave.post("/notes/keep", request, status=201)
+    _pin(wave, receipt["note"]["id"], source)
+    expiry = _future_expiry()
+    _approve(wave, source, {"retention_expires_at": expiry.isoformat()})
+    now = expiry - timedelta(seconds=1)
+    monkeypatch.setattr(routes_notes.iq_routes, "_now", lambda: now)
+    assert wave.post("/notes/keep", request)["replayed"]
+    before = _state(wave)
+
+    @contextmanager
+    def lock(db):
+        nonlocal now
+        with write_transaction(db):
+            if not db.execute("PRAGMA database_list").fetchone()[2].endswith(FILE):
+                now = expiry
+            yield
+
+    monkeypatch.setattr(note_assembly, "write_transaction", lock)
+    assert wave.post("/notes/keep", request, status=422) == _DENIED
+    assert now == expiry
+    assert _state(wave) == before
 
 
 @pytest.fixture
@@ -269,6 +399,97 @@ def test_publish_and_distribution_surfaces(evidence, monkeypatch, phase):
     assert _state(wave) == before
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("denial", ["suspension", "expiry", "display"])
+def test_listings_recheck_connector_rights(evidence, monkeypatch, legacy, denial):
+    wave, source = evidence
+    path, request = _draft(wave, source)
+    wave.post(path + "/publish", request)
+    expiry = _future_expiry()
+    if denial == "expiry":
+        _approve(wave, source, {"retention_expires_at": expiry.isoformat()})
+    if legacy:
+        # Model a retained FTS edition written before publication operations existed.
+        with wave.deps.store.write() as iq:
+            iq.execute("DELETE FROM pub_operations WHERE note_id = ?", (_id(path),))
+
+    now = expiry - timedelta(seconds=1)
+    clock = partial(read_authority, clock=lambda: now)
+    monkeypatch.setattr(notes, "read_authority", clock)
+    with install.connect(wave.accounts / FILE, "ro") as iq, _host(wave) as host:
+        readers = (notes.search, memory.institutional_recall)
+        for read in readers:
+            [hit] = read(iq, host, "marker", actor_id=wave.owner.id)
+            assert (hit.idea_id, hit.body) == (_id(path), _TEXT)
+        assert _listed(wave)
+        if denial == "suspension":
+            _change_live(wave, source)
+        elif denial == "expiry":
+            now = expiry
+        else:
+            _approve(wave, source, {"display": False})
+        for read in readers:
+            assert read(iq, host, "marker", actor_id=wave.owner.id) == ()
+        assert not _listed(wave)
+
+
+def test_unrelated_account_cannot_distinguish_retention_expiry(evidence, monkeypatch):
+    wave, source = evidence
+    path, request = _draft(wave, source)
+    wave.post(path + "/publish", request | {"intended_audience": [wave.owner.id]})
+    expiry = _future_expiry()
+    _approve(wave, source, {"retention_expires_at": expiry.isoformat()})
+    before = expiry - timedelta(seconds=1)
+    monkeypatch.setattr(routes_notes.iq_routes, "_now", lambda: before)
+    assert _get(wave, path + "/deliveries") == {"deliveries": []}
+    assert _get(wave, path + "/deliveries", token=wave.other, status=404) == _MISSING
+    monkeypatch.setattr(routes_notes.iq_routes, "_now", lambda: expiry)
+    assert _get(wave, path + "/deliveries", token=wave.other, status=404) == _MISSING
+
+
+def test_delivery_checks_audience_and_operation_before_recipient_rights(evidence):
+    wave, source = evidence
+    path, request = _draft(wave, source)
+    owner = wave.owner.id
+    audience = {"scope": "named_accounts", "account_ids": [owner], "issuer_ids": []}
+    _approve(wave, source, {}, audience=audience)
+    wave.post(path + "/publish", request | {"intended_audience": [owner]})
+    _deliver(wave, path, "existing", owner)
+    other = _other_id(wave)
+    before = _state(wave)
+    assert _deliver(wave, path, "fresh", other, status=422) == {
+        "error": "recipient_not_in_audience"
+    }
+    conflict = _deliver(wave, path, "existing", other, status=409)
+    assert conflict == {"error": "operation_conflict"}
+    assert _state(wave) == before
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_export_rechecks_retention_at_expiry(evidence, monkeypatch, replay):
+    wave, source = evidence
+    path, request = _draft(wave, source)
+    wave.post(path + "/publish", request)
+    expiry = _future_expiry()
+    _approve(wave, source, {"retention_expires_at": expiry.isoformat()})
+    now = expiry - timedelta(seconds=1)
+    monkeypatch.setattr(routes_notes.iq_routes, "_now", lambda: now)
+    if replay:
+        assert _TEXT in wave.post(path + "/export", _EXPORT)["html"]
+    parse = edition_distribution._export_request
+
+    def cross_expiry(payload, actor_id):
+        nonlocal now
+        now = expiry
+        return parse(payload, actor_id)
+
+    monkeypatch.setattr(edition_distribution, "_export_request", cross_expiry)
+    before = _state(wave)
+    assert wave.post(path + "/export", _EXPORT, status=422) == _DENIED
+    assert now == expiry
+    assert _state(wave) == before
+
+
 def _assert_distribution_narrowed(wave, path, phase, export, deliver):
     before = _state(wave)
     fresh = _EXPORT | {"operation_id": "fresh-export"}
@@ -350,7 +571,7 @@ def test_draft_rights_narrow_independently(evidence, fail_write, monkeypatch, ri
             if iq.execute("SELECT 1 FROM sqlite_master WHERE name = 'schema_meta'").fetchone():
                 iq.execute("DELETE FROM schema_meta WHERE key = 'connector_host_required'")
                 iq.commit()
-            env.setenv(AUTHORITY_ENV, str(wave.authority) if right == "expiry" else "")
+            env.delenv(AUTHORITY_ENV)
             op = note_assembly.Operation(wave.owner.id, "legacy", _EXPIRY)
             start = partial(note_assembly.start_bound_note, iq, op, note_assembly.BoundNote(0))
             replayed, receipt = start()

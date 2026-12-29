@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import unicodedata
@@ -29,8 +30,8 @@ from deploy_workflow.iq import (
     typed_results,
     workbench_schema,
 )
-from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
     Authority,
     AuthorityUnavailableError,
     issuer_grant_key,
@@ -523,10 +524,16 @@ def _connector_sources(
 
 
 def _connector_host_required(db: sqlite3.Connection) -> bool:
+    if AUTHORITY_ENV in os.environ:
+        return True
     meta = "SELECT 1 FROM meta WHERE key = 'connector_host_required' OR key GLOB ?"
     schema = "SELECT 1 FROM schema_meta WHERE key = 'connector_host_required'"
-    return bool(db.execute(meta, ("connector_pins_required:*",)).fetchone()) or (
-        workbench_schema.has_table(db, "schema_meta") and db.execute(schema).fetchone() is not None
+    return (
+        workbench_schema.has_table(db, "meta")
+        and db.execute(meta, ("connector_pins_required:*",)).fetchone() is not None
+    ) or (
+        workbench_schema.has_table(db, "schema_meta")
+        and db.execute(schema).fetchone() is not None
     )
 
 
@@ -1172,30 +1179,33 @@ def _keep_authority(protected: bool) -> Iterator[None]:
 
 
 def _authorize_replay(
-    iq_db: sqlite3.Connection,
-    host_db: sqlite3.Connection,
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
     op: Operation,
     policy: AccessPolicy,
     receipt: Receipt,
+    locks: ExitStack,
 ) -> None:
+    iq_db, host_db = stores
     note_id = cast(int, receipt["note"]["id"])
-    with read_transaction(host_db):
-        access = _read_comparison_access(policy)
-        snapshot = replace(policy, comparison_access=lambda: access)
-        rows = _linked_results(iq_db, note_id) + _receipt_comparisons(iq_db, receipt)
-        protected = _authorize_comparisons(
-            iq_db, rows, snapshot, host_db=host_db, actor_id=op.actor_id
-        )
-        if policy.require_authority and not protected:
-            read_authority(outside=policy.authority_outside)
-        with _keep_authority(protected):
-            pins = _receipt_pins(iq_db, op, receipt, access, policy)
-            if protected and pins:
-                if not _pins_authorized([{"issuerKey": pin.key} for pin in pins], access):
-                    raise NotFound
-                # The receipt retains historical run pins. Live issuer access governs replay.
-                policy = replace(policy, admitted_runs=None)
-            _private_issuers(host_db, op, pins, policy)
+    rows = _linked_results(iq_db, note_id) + _receipt_comparisons(iq_db, receipt)
+    protected = bool(rows)
+    if protected and not host_db.in_transaction:
+        locks.enter_context(write_transaction(host_db))
+    access = _read_comparison_access(policy)
+    snapshot = replace(policy, comparison_access=lambda: access)
+    _authorize_comparisons(iq_db, rows, snapshot, host_db=host_db, actor_id=op.actor_id)
+    if policy.require_authority and not protected:
+        read_authority(outside=policy.authority_outside)
+    with _keep_authority(protected):
+        pins = _receipt_pins(iq_db, op, receipt, access, policy)
+        if pins and not host_db.in_transaction:
+            locks.enter_context(write_transaction(host_db))
+        if protected and pins:
+            if not _pins_authorized([{"issuerKey": pin.key} for pin in pins], access):
+                raise NotFound
+            # Live issuer access governs replay of historical run pins.
+            policy = replace(policy, admitted_runs=None)
+        _private_issuers(host_db, op, pins, policy)
 
 
 def _check_append_scope(
@@ -1297,7 +1307,7 @@ def _lock_connector_host(
 
 def keep_answer(
     iq_db: sqlite3.Connection,
-    host_db: sqlite3.Connection,
+    host_db: sqlite3.Connection | None,
     op: Operation,
     request: KeepAnswer,
     **checks: Unpack[_LiveChecks],
@@ -1305,21 +1315,23 @@ def keep_answer(
     """Keep an answer and its provenance under the same transaction as its receipt."""
     from deploy_workflow.iq.doc_versions import copy_connector_pins
 
+    if host_db is None:
+        raise AudienceRestriction
     policy = checks.get("policy", _DEFAULT_POLICY)
     _validate_keep(request)
     kind: Kind = "keep_new" if request.note_id is None else "keep_append"
     digest = _keep_digest(kind, request)
     stores, links = (iq_db, host_db), (request.source_session_id, request.note_id)
     with ExitStack() as locks, write_transaction(iq_db):
+        receipt = _replay(iq_db, op, digest)
+        if receipt is not None:
+            links = links[0], cast(int, receipt["note"]["id"])
         _lock_connector_host(locks, stores, links)
         live_op = _locked_operation(op, checks.get("clock"))
         op = live_op if checks.get("clock") or policy.authority_outside else op
-        if (receipt := _replay(iq_db, op, digest)) is not None:
-            pinned = cast(int, receipt["note"]["id"])
-            if not host_db.in_transaction:
-                _lock_connector_host(locks, stores, (links[0], pinned))
-            _connector_sources(stores, live_op, policy, (links[0], pinned), _KEEP_USES)
-            _authorize_replay(iq_db, host_db, op, policy, receipt)
+        if receipt is not None:
+            _connector_sources(stores, live_op, policy, links, _KEEP_USES)
+            _authorize_replay(stores, op, policy, receipt, locks)
             return True, receipt
         target = _edition(iq_db, request.note_id, op.actor_id) if request.note_id else None
         _owned_session(iq_db, request.source_session_id, op.actor_id)
@@ -1346,6 +1358,9 @@ def keep_answer(
         _record_entry(iq_db, op, request, edition, source)
         receipt = _record(iq_db, op, kind, digest, edition)
         if source.pins or protected:
+            # A revocation at receipt insertion must reach this final check.
+            if not host_db.in_transaction:
+                locks.enter_context(write_transaction(host_db))
             with _keep_authority(protected):
                 _private_issuers(host_db, op, source.pins, policy, note_id=note_id)
         if protected:
