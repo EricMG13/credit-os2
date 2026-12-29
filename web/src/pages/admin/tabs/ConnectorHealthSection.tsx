@@ -55,9 +55,11 @@ type Review = { name: string; impact: ConnectorImpact; operationId: string };
 
 export function ConnectorHealthSection() {
   const heading = useId();
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const busy = useRef(false);
   const firstReason = useRef<string>(undefined);
+  const completion = useRef("");
   const [rows, setRows] = useState<AdminConnector[]>();
   const [selected, setSelected] = useState("");
   const [action, setAction] = useState<ConnectorAction>("apply_repair");
@@ -66,11 +68,11 @@ export function ConnectorHealthSection() {
   const [status, setStatus] = useState("");
   const connector = rows?.find((row) => row.connector_id === selected) ?? rows?.[0];
 
-  async function load(source?: AdminConnector) {
-    if (busy.current || review) return;
+  async function load(source?: AdminConnector, announcement = "") {
+    if (busy.current || (review && !announcement)) return;
     busy.current = true;
     setError("");
-    setStatus("Loading connector information…");
+    setStatus(announcement || "Loading connector information…");
     try {
       if (source) {
         const impact = await previewConnectorImpact(source.connector_id, action);
@@ -80,11 +82,14 @@ export function ConnectorHealthSection() {
         setRows(await loadAdminConnectors());
       }
     } catch (failure) {
-      if (!source) setRows(undefined);
+      if (!source) {
+        if (document.activeElement === opener.current) refreshButton.current?.focus();
+        setRows(undefined);
+      }
       setError(dataSourcesError(failure, source ? "Connector impact" : "Connector health"));
     } finally {
       busy.current = false;
-      setStatus("");
+      if (!announcement) setStatus("");
     }
   }
 
@@ -95,20 +100,13 @@ export function ConnectorHealthSection() {
     }
     firstReason.current = reason;
     try {
-      const result = await applyConnectorRepair(impact.connectorId, {
+      await applyConnectorRepair(impact.connectorId, {
         expectedRev: impact.currentRev,
         action: impact.proposedAction,
         operationId,
         reason,
       });
-      if (!result.replayed) {
-        setRows((previous) =>
-          previous?.map((row) =>
-            row.connector_id === impact.connectorId ? { ...row, status: result.status } : row,
-          ),
-        );
-      }
-      setStatus(`${name} ${completedActions[impact.proposedAction]}.`);
+      completion.current = `${name} ${completedActions[impact.proposedAction]}.`;
     } catch (failure) {
       if (!isStalePreview(failure)) return dataSourcesError(failure, "The connector change");
       setError("This source has changed. Review the latest impact.");
@@ -122,13 +120,7 @@ export function ConnectorHealthSection() {
         <h3 id={heading} className="text-h4 font-semibold">
           Connector health
         </h3>
-        <Button
-          size="sm"
-          color="secondary"
-          onPress={() => {
-            void load();
-          }}
-        >
+        <Button ref={refreshButton} size="sm" color="secondary" onPress={() => void load()}>
           Refresh connectors
         </Button>
       </div>
@@ -137,11 +129,9 @@ export function ConnectorHealthSection() {
           {error}
         </p>
       )}
-      {status && (
-        <p role="status" className="text-small">
-          {status}
-        </p>
-      )}
+      <p role="status" className="text-small empty:sr-only">
+        {status}
+      </p>
       {rows?.length === 0 && <p className="text-small">No connectors are registered.</p>}
       {connector && (
         <>
@@ -179,14 +169,7 @@ export function ConnectorHealthSection() {
                 ))}
               </select>
             </label>
-            <Button
-              ref={opener}
-              size="sm"
-              color="secondary"
-              onPress={() => {
-                void load(connector);
-              }}
-            >
+            <Button ref={opener} size="sm" color="secondary" onPress={() => void load(connector)}>
               Preview impact
             </Button>
           </div>
@@ -206,7 +189,9 @@ export function ConnectorHealthSection() {
           onSend={({ text }) => apply(review, text.reason?.trim() ?? "")}
           onClose={setReview.bind(null, undefined)}
           onGone={() => {
-            focusAgainIfLost(() => opener.current);
+            focusAgainIfLost(() => opener.current ?? refreshButton.current);
+            if (completion.current && opener.current) void load(undefined, completion.current);
+            completion.current = "";
           }}
         />
       )}

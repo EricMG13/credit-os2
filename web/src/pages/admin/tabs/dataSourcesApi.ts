@@ -135,10 +135,12 @@ type Observation = {
   observationId: string;
   period: string;
   unit: string;
+  scale: string;
+  currency: string | null;
   status: string;
   definition: string;
   limitations: string;
-  displayText: string | null;
+  displayText?: string | null;
   valueText: string | null;
   rights: Rights;
 };
@@ -174,19 +176,15 @@ export async function loadAdminConnectors(): Promise<AdminConnector[]> {
   return connectorRows(reply).map((row) => {
     if (!isRecord(row)) throw invalidSource();
     const { connector_id, display_name, status, last_success_at } = row;
-    const fields = decode(row.fields);
-    const rights_json = decode(row.rights_json);
-    const audience_json = decode(row.audience_json);
-    const supported_dimensions_json = decode(row.supported_dimensions_json);
     if (
       !isText(connector_id) ||
       !isText(display_name) ||
       !isText(status) ||
       !nullableText(last_success_at) ||
-      !isList(fields, isField) ||
-      !isRights(rights_json) ||
-      !isRecord(audience_json) ||
-      !isList(supported_dimensions_json, isText)
+      !isList(decode(row.fields), isField) ||
+      !isRights(decode(row.rights_json)) ||
+      !isRecord(decode(row.audience_json)) ||
+      !isList(decode(row.supported_dimensions_json), isText)
     ) {
       throw invalidSource();
     }
@@ -210,12 +208,8 @@ function isImpact(value: unknown, id: string, action: ConnectorAction): value is
     value.connectorId === id &&
     value.proposedAction === action &&
     isText(value.currentStatus) &&
-    [
-      value.currentRev,
-      value.affectedDraftCount,
-      value.affectedEditionCount,
-      value.cacheInvalidationCount,
-    ].every(isCount) &&
+    [value.currentRev, value.affectedDraftCount, value.affectedEditionCount].every(isCount) &&
+    isCount(value.cacheInvalidationCount) &&
     isPermissionDelta(value.permissionDelta)
   );
 }
@@ -231,7 +225,7 @@ export async function previewConnectorImpact(
   return result;
 }
 
-export async function applyConnectorRepair(id: string, body: RepairRequest) {
+export async function applyConnectorRepair(id: string, body: RepairRequest): Promise<void> {
   const result = await request<unknown>(
     `${ADMIN_CONNECTORS}/${encodeURIComponent(id)}/repair`,
     postJson(body),
@@ -245,7 +239,6 @@ export async function applyConnectorRepair(id: string, body: RepairRequest) {
   ) {
     throw invalidSource();
   }
-  return { status: result.status, rev: result.rev, replayed: result.replayed };
 }
 
 export function isStalePreview(error: unknown) {
@@ -255,13 +248,8 @@ export function isStalePreview(error: unknown) {
 function isAnalystSource(value: unknown): value is AnalystSource {
   return (
     isRecord(value) &&
-    [
-      value.connectorId,
-      value.displayName,
-      value.sourceClass,
-      value.cutoffPolicy,
-      value.freshness,
-    ].every(isText) &&
+    [value.connectorId, value.displayName, value.sourceClass].every(isText) &&
+    [value.cutoffPolicy, value.freshness].every(isText) &&
     isList(value.coverage, isText) &&
     isList(value.fields, isField) &&
     isRights(value.rights)
@@ -274,15 +262,17 @@ export async function loadAnalystDataSources(signal?: AbortSignal): Promise<Anal
   return rows;
 }
 
-function isObservation(value: unknown): value is Observation {
+function isPermittedObservation(value: unknown, id: string, obs: string): value is Observation {
   return (
     isRecord(value) &&
-    [value.connectorId, value.observationId, value.period, value.unit, value.status].every(
-      isText,
-    ) &&
-    [value.definition, value.limitations].every(isText) &&
-    [value.displayText, value.valueText].every(nullableText) &&
-    isRights(value.rights)
+    value.connectorId === id &&
+    value.observationId === obs &&
+    [value.period, value.status].every(isText) &&
+    [value.unit, value.scale, value.definition, value.limitations].every(isText) &&
+    [value.currency, value.valueText].every(nullableText) &&
+    (value.displayText === undefined || nullableText(value.displayText)) &&
+    isRights(value.rights) &&
+    value.rights.display
   );
 }
 
@@ -293,13 +283,6 @@ export async function loadAnalystObservation(id: string, obs: string, signal?: A
     { signal },
   );
   const item = isRecord(result) ? result.observation : null;
-  if (
-    !isObservation(item) ||
-    item.connectorId !== id ||
-    item.observationId !== obs ||
-    !item.rights.display
-  ) {
-    throw invalidSource();
-  }
+  if (!isPermittedObservation(item, id, obs)) throw invalidSource();
   return item;
 }

@@ -66,15 +66,16 @@ export function DataSourceObservation({ source, obs }: { source: string; obs: st
   const { value, error } = useResource(
     useCallback((signal) => loadAnalystObservation(source, obs, signal), [source, obs]),
   );
+  const raw = value?.valueText
+    ? [value.currency, value.valueText, value.scale, value.unit].filter(Boolean).join(" ")
+    : "–";
   return (
     <section className="mx-auto mt-24 w-full max-w-md px-4">
       <div className="grid gap-3 rounded-xl border border-border-subtle bg-surface-card p-8">
         {value ? (
           <>
             <h1 className="font-display text-h2">Observation</h1>
-            <p className="tabular-nums">
-              {value.displayText ?? value.valueText ?? "–"} {value.unit}
-            </p>
+            <p className="tabular-nums">{value.displayText || raw}</p>
             <p className="text-text-secondary">
               {value.period} · {value.status}
             </p>

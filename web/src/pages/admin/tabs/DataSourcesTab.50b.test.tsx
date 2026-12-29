@@ -52,6 +52,7 @@ it("previews without writing, handles stale and lost replies, and preserves the 
   };
   const stale = "This source has changed. Review the latest impact.";
   const current = { ...preview, currentRev: 2, currentStatus: "suspended" };
+  const receipt = { connectorId: "desk", status: "approved", rev: 3, replayed: true };
   const fetcher = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ candidates: [candidate] }))
@@ -62,14 +63,18 @@ it("previews without writing, handles stale and lost replies, and preserves the 
     )
     .mockResolvedValueOnce(Response.json(current))
     .mockRejectedValueOnce(new TypeError("Failed to fetch"))
-    .mockResolvedValueOnce(
-      Response.json({ connectorId: "desk", status: "approved", rev: 3, replayed: true }),
-    )
+    .mockResolvedValueOnce(Response.json(receipt))
+    .mockResolvedValueOnce(Response.json({ connectors: [{ ...connector, status: "suspended" }] }))
     .mockResolvedValueOnce(Response.json(current))
     .mockResolvedValueOnce(Response.json(current))
+    .mockResolvedValueOnce(Response.json({ ...current, currentRev: 4 }))
+    .mockResolvedValueOnce(Response.json({ ...receipt, rev: 5, replayed: false }))
     .mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 503 }));
   vi.stubGlobal("fetch", fetcher);
   render(<DataSourcesTab />);
+  const health = within(screen.getByRole("region", { name: "Connector health" }));
+  const feedback = health.getByRole("status");
+  expect(feedback).toBeEmptyDOMElement();
   press(button("Load data sources"));
   const checkbox = await screen.findByRole("checkbox", { name: /Select Harbour/ });
   const figiReason = screen.getByRole("textbox", { name: "Approval reason" });
@@ -81,9 +86,9 @@ it("previews without writing, handles stale and lost replies, and preserves the 
     press(trigger);
     return screen.findByRole("dialog", { name: "Review impact for Desk rates" });
   };
-  const send = () => {
+  const send = (reason = "Restore feed") => {
     fireEvent.change(screen.getByRole("textbox", { name: /^Reason/ }), {
-      target: { value: "Restore feed" },
+      target: { value: reason },
     });
     press(button("Apply"));
   };
@@ -100,7 +105,10 @@ it("previews without writing, handles stale and lost replies, and preserves the 
     /connector change could not be confirmed/i,
   );
   press(button("Apply"));
-  expect(await screen.findByRole("status")).toHaveTextContent("Desk rates repaired.");
+  expect(await health.findByText("Desk rates repaired.")).toBe(feedback);
+  expect(health.getByRole("status")).toBe(feedback);
+  expect(await health.findByText(/^Status suspended/)).toBeVisible();
+  expect(fetcher.mock.calls[7]?.[0]).toBe(admin);
   const body = (index: number) => fetcher.mock.calls[index]?.[1]?.body;
   expect(body(6)).toBe(body(5));
   expect(body(6)).toContain('"expectedRev":2');
@@ -117,10 +125,13 @@ it("previews without writing, handles stale and lost replies, and preserves the 
   await focused();
   press(within(await open()).getByRole("button", { name: "Cancel" }));
   await focused();
-  press(button("Refresh connectors"));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
+  await open();
+  send("Restore suspended feed");
+  expect(await health.findByRole("alert")).toHaveTextContent(
     /connector health could not be confirmed/i,
   );
+  expect(feedback).toHaveTextContent("Desk rates repaired.");
+  expect(health.queryByText(/^Status /)).toBeNull();
   expect(screen.queryByText("No unmatched candidates are pending.")).toBeNull();
   expect(checkbox).toBeChecked();
   expect(figiReason).toHaveValue("Verified issuer");
@@ -149,18 +160,35 @@ it("loads permitted metadata only when the mounted IQ picker is opened", async (
   press(button("Data sources"));
   const picker = within(await screen.findByRole("region", { name: "Data sources" }));
   expect(await picker.findByText("Desk rates")).toBeVisible();
-  for (const text of [
-    "as of date",
-    "period",
-    /Yield/,
-    /· bp/,
-    "Business days only",
-    /macro · fresh/,
-  ]) {
+  const details = ["as of date", "period", /Yield/, /· bp/, "Business days only", /macro · fresh/];
+  for (const text of details) {
     expect(picker.getByText(text)).toBeVisible();
   }
   expect(picker.getAllByText(/ · (Allowed|Denied)$/)).toHaveLength(6);
   expect(picker.queryByText("SECRET_VALUE")).toBeNull();
+});
+
+it.each([
+  [{ displayText: "4.3x", valueText: "4.3", unit: "x", scale: "", currency: null }, "4.3x"],
+  [
+    { displayText: "", valueText: "42", unit: "per year", scale: "million", currency: "USD" },
+    "USD 42 million per year",
+  ],
+  [{ valueText: "0", unit: "bp", scale: "", currency: null }, "0 bp"],
+] as const)("formats a permitted observation (%o)", async (amount, expected) => {
+  const observation = {
+    connectorId: "desk",
+    observationId: "one",
+    period: "2026-11",
+    status: "fresh",
+    definition: "Desk observation",
+    limitations: "",
+    rights,
+    ...amount,
+  };
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json({ observation })));
+  render(<IqChat search="?source=desk&obs=one" />);
+  expect(await screen.findByText(expected)).toBeVisible();
 });
 
 it("shows the same unavailable card for restricted and unknown mounted IQ links", async () => {
