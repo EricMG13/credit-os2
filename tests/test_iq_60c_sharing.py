@@ -41,9 +41,8 @@ def _setup(db, definition):
 
 def test_ex_60c_01_hold_and_whole_response_redaction(host, app):
     source, issuer, label = "conn_private_rv", "Dogwood", "Secured spread signal"
-    audience = fixture.PRIVATE | {"issuer_ids": [issuer]}
     with host:
-        _approve(host, source, audience=audience, label=label)
+        _approve(host, source, audience=fixture.PRIVATE | {"issuer_ids": [issuer]}, label=label)
         host.execute(fixture.GRANT, (issuer, ALICE.id, STAMP))
         _record(host, issuer, connector=source)
         _record(host, "issuer_a")
@@ -73,27 +72,45 @@ def test_ex_60c_01_hold_and_whole_response_redaction(host, app):
         assert all(term.casefold() not in payload for term in restricted)
 
 
-@pytest.mark.parametrize(
-    ("private", "title"),
-    [(True, "Acme"), (True, "Field label"), (False, "Spread catalogue"), (False, "Field label")],
-)
-def test_restricted_metadata_blocks_share_and_recipient_access(host, app, private, title):
+@pytest.mark.parametrize("title", ("Acme", "Field label", "Alice Secret V1", "Secret V1 Label"))
+def test_restricted_metadata_blocks_share_and_recipient_access(host, app, title):
     _setup(host, app | {"title": title})
     _share(host)
     with host:
-        audience = fixture.PRIVATE if private else fixture.NAMED
-        _approve(host, "conn_restricted", audience=audience, label="Field label")
+        if title in ("Acme", "Field label"):
+            _approve(host, "conn_private", audience=fixture.PRIVATE, label="Field label")
+        source = "conn_named"
+        sql = """INSERT INTO connector_versions SELECT ?, ?, ?, operator_name, operator_contact,
+            source_class, approved_endpoints_json, credential_binding_name, schema_sha256, ?,
+            supported_dimensions_json, max_age_seconds, cutoff_policy, rights_json, created_by,
+            created_at FROM connector_versions WHERE connector_id='conn_rv' AND version=1"""
+        audit = "INSERT INTO connector_audit_ops VALUES (?,100,?,'approve',?,0,?,'approved',?,?)"
+        for v, name, label in (
+            (1, "Alice Secret V1", "Secret V1 Label"),
+            (2, "Team V2", "Public V2 Label"),
+        ):
+            audience = (
+                fixture.NAMED if v == 1 else fixture.NAMED | {"account_ids": [ALICE.id, BOB.id]}
+            )
+            host.execute(sql, (source, v, name, json.dumps(audience)))
+            host.execute(
+                audit, (source, str(v), fixture.B, v, json.dumps({"activeVersion": v}), STAMP)
+            )
+            fixture._field(host, source, v, label=label)
+        fixture._state(host, source, 2)
     _fails(422, "private_value_forbidden", _share, host)
     _fails(404, "unavailable", _open, host)
     assert _list(host) == []
+    for key, title in (("team", "Team V2"), ("public", "Public V2 Label")):
+        create_app(host, app | {"title": title}, key=key)
+        assert _share(host, app_id=key)["status"] == "active"
 
 
 def test_ex_60c_02_and_03_clone_is_private_and_serializes_with_revoke(host, app, monkeypatch):
     _setup(host, app)
     share = _share(host)
     revoke = partial(sharing.revoke_app_share, app_id=APP, share_id=share["shareId"], **OWNER)
-    create = store._create_app_in_tx
-    path = host.execute("PRAGMA database_list").fetchone()[2]
+    create, path = store._create_app_in_tx, host.execute("PRAGMA database_list").fetchone()[2]
     with closing(connect(path, timeout=0, isolation_level=None)) as other:
 
         def attempt_revoke(db, key, value, req):
@@ -106,8 +123,8 @@ def test_ex_60c_02_and_03_clone_is_private_and_serializes_with_revoke(host, app,
         assert (created["appId"], created["version"]) == (CLONE, 1)
         assert revoke(other)["revokedReason"] == "owner_revoked"
     _fails(404, "unavailable", _clone, host, new_app_id="after_revoke")
-    rows = host.execute("SELECT app_id, owner_id FROM app_state ORDER BY app_id").fetchall()
-    assert rows == [(CLONE, BOB.id), (APP, ALICE.id)]
+    sql = "SELECT app_id, owner_id FROM app_state ORDER BY app_id"
+    assert host.execute(sql).fetchall() == [(CLONE, BOB.id), (APP, ALICE.id)]
     clone = _open(host, app_id=CLONE)
     assert clone["accessRole"] == "owner" and clone["definition"] == app
     changed = app | {"title": "Collaborator copy", "blocks": list(reversed(app["blocks"]))}
@@ -117,8 +134,10 @@ def test_ex_60c_02_and_03_clone_is_private_and_serializes_with_revoke(host, app,
     fixture._state(host, "conn_rv", status="suspended")
     preview = _preview(host, app_id=CLONE, actor=BOB)
     assert preview["blocks"][1:] == [UNAVAILABLE] * 3
-    assert preview["completionStatus"] == "incomplete"
-    assert preview["completionLabel"] == "Not complete"
+    assert (preview["completionStatus"], preview["completionLabel"]) == (
+        "incomplete",
+        "Not complete",
+    )
 
 
 def test_ex_60c_04_05_09_roster_removal_rejoin_and_restore(host, app):
