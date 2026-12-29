@@ -447,7 +447,10 @@ def test_keep_new_replay_recalculates_clock_after_target_host_lock(evidence):
         source_session_id=keep["source_session_id"],
         source_message_id=keep["source_message_id"],
     )
-    with install.connect(wave.accounts / FILE) as iq, _host(wave) as host:
-        with pytest.raises(doc_versions.Refused) as err:
-            note_assembly.keep_answer(iq, host, op, req, clock=lambda: next(ticks))
-    assert (err.value.status, err.value.code) == (422, "retention_not_permitted")
+    with (
+        install.connect(wave.accounts / FILE) as iq,
+        _host(wave) as host,
+        pytest.raises(doc_versions.Refused) as err,
+    ):
+        note_assembly.keep_answer(iq, host, op, req, clock=lambda: next(ticks))
+    assert (err.value.status, err.value.body["error"]) == (422, "retention_not_permitted")
