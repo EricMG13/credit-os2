@@ -922,7 +922,10 @@ def _workspace_flags_reply(deps: iq_chat.Deps, account: Account) -> http_base.Re
     with _host(deps) as db:
         if not allowed and not entitlements.has_feature(db, account.id, "iq_research_notes"):
             raise _error("forbidden")
-        return http_base.Reply(200, _flags(db, account.id))
+        payload = _flags(db, account.id)
+        if not allowed:
+            payload = {**payload, "iqChatAccess": False}
+        return http_base.Reply(200, payload)
 
 
 def reply(

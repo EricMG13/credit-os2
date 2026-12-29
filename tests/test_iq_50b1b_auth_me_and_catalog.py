@@ -74,7 +74,9 @@ def test_workspace_flags_follows_iq_grant(app: data_sources.App, tmp_path: Path)
             status, _, body = _request(server, "GET", path, token, b"")
             return status, json.loads(body)
 
-        assert call(FLAGS, app.admin_token)[0] == 200
+        admin_status, admin_payload = call(FLAGS, app.admin_token)
+        assert admin_status == 200
+        assert "iqChatAccess" not in admin_payload
         assert call(FLAGS, app.analyst_token)[0] == 403
         with closing(open_host_private(app.host)) as db:
             grant = UserFeatureGrantDto(app.analyst.id, "iq_research_notes", True, app.admin.id, AT)
@@ -84,6 +86,7 @@ def test_workspace_flags_follows_iq_grant(app: data_sources.App, tmp_path: Path)
             assert status == 200
             assert payload["workspacePreview"] is False
             assert payload["iqNoteWritesEnabled"] is False
+            assert payload["iqChatAccess"] is False
             assert call(STARTERS, app.analyst_token)[0] == 403
             entitlements.revoke_feature(db, grant.user_id, grant.feature)
             db.commit()
