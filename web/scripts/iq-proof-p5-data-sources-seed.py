@@ -22,6 +22,7 @@ from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from deploy_workflow.storage_core.publications import UserFeatureGrantDto
 from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
+from proof import iq_scripted_runtime
 from react_frontend import make_server
 
 CONNECTOR = "internal_library"
@@ -205,6 +206,7 @@ def _serve(workspace: Path, token_file: Path) -> None:
         for key in (CONNECTOR, RESTRICTED):
             _connector(db, admin, key, now)
 
+    factory = iq_scripted_runtime.factory(lambda _text: iq_scripted_runtime.Script([]))
     with make_server(
         root,
         web=Path(__file__).resolve().parents[1] / "dist",
@@ -213,6 +215,7 @@ def _serve(workspace: Path, token_file: Path) -> None:
         accounts_dir=accounts,
         host_private_dir=host,
         shared_catalog_dir=catalog,
+        iq_client_factory=factory,
     ) as server:
         fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:

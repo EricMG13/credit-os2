@@ -321,12 +321,15 @@ async function observation(page, seed, connector, id) {
 }
 
 async function analystFlow({ page, expectHttpError }, seed, capture) {
+  expectHttpError(new URL("/connected/iq/sessions", seed.endpoint).href, 403);
   await goto(page, seed, "/iq");
   const account = await expectAccount(page, "analyst", "Proof Analyst");
   assert.equal(account.capabilities?.iq_access, true, "The Analyst has an IQ access grant");
+  const trigger = button(page, "Data sources");
+  await trigger.waitFor();
   const [reply] = await Promise.all([
     responseFor(page, new URL(pickerApi, seed.endpoint).href, "GET"),
-    button(page, "Data sources").click(),
+    trigger.click(),
   ]);
   assert.equal(reply.status(), 200);
   // The offline source has no successful provider health check timestamp.
