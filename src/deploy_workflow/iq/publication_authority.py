@@ -271,10 +271,8 @@ def _audit_revoked_digests(db: sqlite3.Connection) -> set[str]:
         before_digest = _try_envelope_digest(before_json)
         if before_digest is None:
             continue
-        if (
-            action == "publication_activation_revoke"
-            or before_digest != _try_envelope_digest(after_json)
-        ):
+        after_digest = _try_envelope_digest(after_json)
+        if action == "publication_activation_revoke" or before_digest != after_digest:
             digests.add(before_digest)
     return digests
 
