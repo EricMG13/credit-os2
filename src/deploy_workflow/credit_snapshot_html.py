@@ -87,8 +87,9 @@ _PUBLICATION_CSS = """\n.snapshot-edition {
   cursor: pointer;
 }
 .snapshot-verify summary:focus-visible { outline: 2px solid var(--color-focus); }
+@media screen { #snapshot-modified-copy { display: none; } }
 @media print {
-  .snapshot-verify, #snapshot-modified-copy { display: none; }
+  .snapshot-verify { display: none; }
 }"""
 # (family, file in web/public/fonts, weight, style). Weight 700 is never embedded.
 FONT_FILES: tuple[tuple[str, str, int, str], ...] = (

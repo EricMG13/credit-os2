@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, localcontext
 from operator import itemgetter
-from typing import Annotated, Literal, TypedDict, Unpack
+from typing import Annotated, Literal, NotRequired, TypedDict, Unpack
 
 from pydantic import Field, model_validator
 
@@ -373,4 +373,176 @@ def dated_runway(**case: Unpack[DatedRunwayInput]) -> ForecastRunwayDto:
         intraperiod_events=tuple(events),
         minimum_liquidity=minimum,
         first_breach_date=first_breach_date,
+    )
+
+
+@dataclass(frozen=True)
+class UndatedReceipt:
+    label: str
+    amount: Decimal
+    dated: Literal[False] = False
+    date: None = None
+
+
+@dataclass(frozen=True)
+class DatedShortfallEvent:
+    event_date: str
+    cash_before_draw: Decimal
+    draw_amount: Decimal
+    projected_available_liquidity: Decimal | None
+    shortfall_amount: Decimal | None
+    breaches_minimum: bool | None
+
+
+@dataclass(frozen=True)
+class DatedLiquidityPeriod:
+    period_end_date: str
+    ending_cash: Decimal
+
+
+@dataclass(frozen=True)
+class DatedLiquidityResult:
+    currency: str
+    unit: str
+    periods: tuple[DatedLiquidityPeriod, ...]
+    events: tuple[DatedShortfallEvent, ...]
+    undated_receipts: tuple[UndatedReceipt, ...]
+    timing_status: Literal["dated", "missing_timing"]
+    revolver_availability_status: Literal["known", "missing"]
+    disclosures: tuple[str, ...]
+
+    @property
+    def first_breach_date(self) -> str | None:
+        return next((event.event_date for event in self.events if event.breaches_minimum), None)
+
+    @property
+    def shortfall_amount(self) -> Decimal | None:
+        return max(
+            (event.shortfall_amount for event in self.events if event.shortfall_amount is not None),
+            default=None,
+        )
+
+    @property
+    def dated_minimum(self) -> DatedShortfallEvent | None:
+        def trough(event: DatedShortfallEvent) -> Decimal:
+            available = event.projected_available_liquidity
+            return event.cash_before_draw if available is None else available
+
+        return min(self.events, key=trough, default=None)
+
+
+class DatedLiquidityInput(TypedDict):
+    currency: str
+    unit: str
+    opening_cash: Decimal
+    quarterly_fcf: Sequence[_DatedAmount]
+    dated_capex: Sequence[tuple[date | None, Decimal]]
+    maturities: Sequence[tuple[date | None, Decimal]]
+    revolver_available: Decimal | None
+    revolver_rate: Decimal
+    minimum_cash: Decimal
+    undated_receipts: NotRequired[Sequence[UndatedReceipt]]
+
+
+def _required_draw(
+    case: DatedLiquidityInput, balance: _RunwayBalance, due: date
+) -> tuple[Decimal, DatedShortfallEvent]:
+    before = balance.cash
+    minimum = case["minimum_cash"]
+    draw = minimum - before
+    balance.drawn += draw
+    balance.cash = minimum
+    available = case["revolver_available"]
+    headroom = None if available is None else available - balance.drawn
+    shortfall = None if headroom is None or headroom >= 0 else _runway_4dp(-headroom)
+    return draw, DatedShortfallEvent(
+        event_date=due.isoformat(),
+        cash_before_draw=_runway_4dp(before),
+        draw_amount=_runway_4dp(draw),
+        projected_available_liquidity=None if headroom is None else _runway_4dp(headroom),
+        shortfall_amount=shortfall,
+        breaches_minimum=None if headroom is None else headroom < 0,
+    )
+
+
+def _liquidity_period(
+    case: DatedLiquidityInput,
+    balance: _RunwayBalance,
+    period: _DatedAmount,
+    days: int,
+    pending: deque[_DatedAmount],
+) -> tuple[DatedLiquidityPeriod, list[DatedShortfallEvent]]:
+    end, fcf = period
+    minimum = case["minimum_cash"]
+    balance_days = balance.drawn * days
+    events: list[DatedShortfallEvent] = []
+    while pending and pending[0][0] <= end:
+        due = pending[0][0]
+        while pending and pending[0][0] == due:
+            balance.cash -= pending.popleft()[1]
+        if balance.cash < minimum:
+            draw, event = _required_draw(case, balance, due)
+            balance_days += draw * (end - due).days
+            events.append(event)
+
+    interest_numerator = balance_days * case["revolver_rate"]
+    with localcontext(cp2g._RATIO):
+        interest = interest_numerator / 365
+    balance.cash += fcf - interest
+    if balance.cash < minimum:
+        _, event = _required_draw(case, balance, end)
+        events.append(event)
+    repayment = min(balance.drawn, max(_ZERO, balance.cash - minimum))
+    balance.drawn -= repayment
+    balance.cash -= repayment
+    return DatedLiquidityPeriod(end.isoformat(), _runway_4dp(balance.cash)), events
+
+
+def evaluate_dated_liquidity(**case: Unpack[DatedLiquidityInput]) -> DatedLiquidityResult:
+    """Calculate required funding at dated outflows and carry that draw through quarter-end."""
+    quarters = sorted(case["quarterly_fcf"], key=itemgetter(0))
+    if not quarters or len({end for end, _ in quarters}) != len(quarters):
+        raise ValueError("quarterly_fcf must have distinct quarter ends")
+    outflows = (*case["dated_capex"], *case["maturities"])
+    missing_timing = any(due is None for due, _ in outflows)
+    missing_revolver = case["revolver_available"] is None
+    disclosures = []
+    if missing_timing:
+        disclosures.append("Timing is missing for a capex outflow or maturity.")
+    if missing_revolver:
+        disclosures.append("Revolver availability is missing.")
+    pending = deque(
+        sorted(((due, amount) for due, amount in outflows if due is not None), key=itemgetter(0))
+    )
+    periods: list[DatedLiquidityPeriod] = []
+    events: list[DatedShortfallEvent] = []
+    balance = _RunwayBalance(case["opening_cash"])
+    # Keep sums and products exact across the supported amount range. Only the interest ratio
+    # uses the model's 38-digit context, matching the browser before presentation rounding.
+    with localcontext(cp2g._RATIO) as context:
+        context.prec = 160
+        previous = quarters[0][0]
+        for quarter in () if missing_timing else quarters:
+            end, _ = quarter
+            period, draws = _liquidity_period(
+                case, balance, quarter, (end - previous).days, pending
+            )
+            periods.append(period)
+            events.extend(draws)
+            previous = end
+        receipts = tuple(
+            UndatedReceipt(receipt.label, _runway_4dp(receipt.amount))
+            for receipt in case.get("undated_receipts", ())
+        )
+    if pending and not missing_timing:
+        disclosures.append("The FCF schedule ends before all dated outflows.")
+    return DatedLiquidityResult(
+        case["currency"],
+        case["unit"],
+        tuple(periods),
+        tuple(events),
+        receipts,
+        "missing_timing" if missing_timing else "dated",
+        "missing" if missing_revolver else "known",
+        tuple(disclosures),
     )

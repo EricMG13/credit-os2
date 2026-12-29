@@ -14,6 +14,7 @@ from typing import Any
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import (
     chat,
+    cohort_compare,
     readiness,
     skill_prompts,
     skills_catalog,
@@ -120,11 +121,17 @@ def _find_active(db: sqlite3.Connection, sid: str, plan_key: str) -> Chain | Non
 
 
 def start_chain(
-    db: sqlite3.Connection, *, session_id: str, owner_id: int, plan: PlannedChain, now: datetime
+    db: sqlite3.Connection,
+    *,
+    session_id: str,
+    owner_id: int,
+    plan: PlannedChain,
+    now: datetime,
 ) -> StartResult:
     """Create a chain row or return the active chain matching `(session_id, plan_key)`."""
     sid, oid = view_first._vtext(session_id, "session_id"), view_first._pint(owner_id, "owner_id")
     steps = _validate_plan(plan)
+    cohort_members = _plan_cohort_members(steps)
     ts = utc_text(now)
     with _tx(db):
         view_first._check_scope(db, oid, sid, None, plan.thesis_version_id)
@@ -141,11 +148,28 @@ def start_chain(
             with chat._savepoint(db):
                 db.execute("INSERT INTO iq_chains VALUES(?,?,?,?,?,?,?,'queued',1,?,?)", cv)
                 db.executemany(q_st, rows)
+                if cohort_members:
+                    db.execute(
+                        "INSERT INTO meta (key, value) VALUES (?, ?)",
+                        (typed_results.cohort_members_key(cid), jd(sorted(cohort_members))),
+                    )
         except sqlite3.IntegrityError:
             if (winner := _find_active(db, sid, plan.plan_key)) is not None:
                 return StartResult(winner, False)
             raise
         return StartResult(_load_chain(db, cid), True)
+
+
+def _plan_cohort_members(steps: tuple[PlannedStep, ...]) -> tuple[str, ...]:
+    if steps[-1].skill_id != cohort_compare.JOINT_SKILL:
+        return ()
+    topics = {step.topic_key for step in steps if step.topic_key is not None}
+    members = tuple(sorted(topics))
+    if any(not key.startswith("id:") or len(key) <= 3 for key in members):
+        raise ValueError("Invalid canonical cohort members.")
+    if cohort_compare.contains_desk_text(json.dumps(members)):
+        raise ValueError("Invalid canonical cohort members.")
+    return members
 
 
 def _next_runnable(steps: tuple[ChainStep, ...]) -> ChainStep | None:
@@ -192,6 +216,8 @@ def reconcile_auto_completions(db: sqlite3.Connection, *, now: datetime) -> None
 
 
 def _step_subject_key(ch: Chain, step: ChainStep) -> str | None:
+    if step.skill_id == cohort_compare.JOINT_SKILL:
+        return cohort_compare.JOINT_SUBJECT
     return step.topic_key if len({s.topic_key for s in ch.steps if s.topic_key}) > 1 else None
 
 
@@ -216,6 +242,67 @@ def _step_display(name: str, chat_label: chat.Label, topic: str | None, req: Adv
     return req.step_prompt or (f"{name} — {label}" if label else name)
 
 
+def _joint_order(db: sqlite3.Connection, ch: Chain) -> dict[str, Any]:
+    row = db.execute(
+        """SELECT id, text FROM iq_view_first
+           WHERE owner_id = ? AND session_id = ? AND chain_id = ? AND thesis_version_id IS ?
+             AND subject_key = ? AND point = 'order_of_names' ORDER BY id DESC LIMIT 1""",
+        (ch.owner_id, ch.session_id, ch.id, ch.thesis_version_id, cohort_compare.JOINT_SUBJECT),
+    ).fetchone()
+    if row is None or cohort_compare.contains_desk_text(row["text"]):
+        raise cohort_compare.CohortOrderingError("Invalid cohort order of names.")
+    return {"entryId": row["id"], "text": row["text"]}
+
+
+def _joint_prompt(
+    db: sqlite3.Connection, ch: Chain, step: ChainStep, req: AdvanceRequest
+) -> tuple[turn_prepare.TurnPrompt, typed_results.JointAttempt]:
+    order = _joint_order(db, ch)
+    rows = typed_results.joint_parent_rows(db, ch.session_id, ch.id, step.depends_on)
+    if tuple(row["idx"] for row in rows) != step.depends_on or any(
+        row["step_id"] != f"step-{row['idx']}" for row in rows
+    ):
+        raise typed_results.StaleInputError("Cohort requires exactly one result per parent step.")
+    parents = tuple(typed_results.JointParent.from_row(row) for row in rows)
+    live = tuple(parent.pair() for parent in parents)
+    expected = req.expected_parents
+    if expected is not None and (len(expected) != len(live) or set(expected) != set(live)):
+        raise typed_results.StaleInputError("Cohort parent inputs changed.")
+    typed_results.assert_parent_versions_current(db, live)
+    upstream = [pin.to_payload() for pin in parents]
+    members = typed_results.chain_cohort_members(db, ch.id)
+    if not members:
+        raise typed_results.StaleInputError("Cohort members are unavailable.")
+    typed_results.validate_joint_sources(members, rows)
+    comparison = typed_results.joint_verified_comparison(parents, members)
+    prompt = cohort_compare.build_joint_step_prompt(sorted(members), upstream, order, comparison)
+    return (
+        turn_prepare.TurnPrompt(
+            "Compare issuers",
+            prompt,
+            (step.skill_id,),
+            f"{ch.id}:{step.idx}",
+            cos_enabled=False,
+            web_enabled=False,
+        ),
+        typed_results.JointAttempt(parents, order),
+    )
+
+
+def _step_prompt(
+    db: sqlite3.Connection, ch: Chain, step: ChainStep, req: AdvanceRequest, label: chat.Label
+) -> tuple[turn_prepare.TurnPrompt, typed_results.JointAttempt | None]:
+    if step.skill_id == cohort_compare.JOINT_SKILL:
+        return _joint_prompt(db, ch, step, req)
+    skill = skills_catalog.get_skill(step.skill_id)
+    if workbench.has_workbench_tables(db):
+        display = _step_display(skill.name, label, req.topic_label or step.topic_key, req)
+        prompt = skill_prompts.prompt_for(skill.id, step.topic_key, user_text=req.step_prompt)
+    else:
+        display = prompt = req.step_prompt or f"/{step.skill_id} {step.topic_key or ''}".strip()
+    return turn_prepare.TurnPrompt(display, prompt, (skill.id,), f"{ch.id}:{step.idx}"), None
+
+
 def _send_step(
     db: sqlite3.Connection,
     ctx: tuple[spend.Spend, Chain, ChainStep],
@@ -224,18 +311,12 @@ def _send_step(
 ) -> AdvanceResult:
     sp, ch, step = ctx
     ts, sess = utc_text(now), chat.session(db, ch.session_id)
-    skill = skills_catalog.get_skill(step.skill_id)
-    step_ref = f"{ch.id}:{step.idx}"
-    if workbench.has_workbench_tables(db):
-        label = req.topic_label or step.topic_key
-        display = _step_display(skill.name, sess.label, label, req)
-        prompt = skill_prompts.prompt_for(skill.id, step.topic_key, user_text=req.step_prompt)
-    else:
-        display = prompt = req.step_prompt or f"/{step.skill_id} {step.topic_key or ''}".strip()
+    prompt, joint = _step_prompt(db, ch, step, req, sess.label)
     prepared = turn_prepare.prepare_turn(
         db,
         sess,
-        turn_prepare.TurnPrompt(display, prompt, (skill.id,), step_ref),
+        prompt,
+        include_memory=joint is None,
         current_system=req.system,
         current_base_bytes=req.base_bytes,
         memory_allowed=req.memory_allowed,
@@ -265,8 +346,12 @@ def _send_step(
         turn_prepare.commit_prepared_in_tx(db, ch.session_id, sent.answer.id, prepared, now=now)
         if workbench.has_typed_result_tables(db):
             _remember_step_sources(db, ch, step, sent.answer)
+        if joint is not None:
+            joint.persist(db, ch.id, step.idx, sent.answer.id)
         if step.message_id is not None and step.message_id != sent.answer.id:
-            turn_prepare.preserve_chain_step(db, step.message_id, skill.id, step_ref, now=now)
+            turn_prepare.preserve_chain_step(
+                db, step.message_id, step.skill_id, f"{ch.id}:{step.idx}", now=now
+            )
         db.execute(
             "UPDATE iq_chain_steps SET state = 'running', message_id = ?, hold_id = ?, "
             "cause = NULL WHERE chain_id = ? AND idx = ?",
@@ -361,11 +446,12 @@ def _step_sources(
     members = readiness._read_meta(db, f"chain_topic_members:{cid}") or {}
     topic = step.topic_key
     if topic is None:
-        return {}
-    own_issuer = (
-        topic in bindings or topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"
-    )
-    keys = members.get(topic, [topic] if own_issuer else [p.key for p in pins])
+        keys = sorted(typed_results.chain_cohort_members(db, cid))
+    else:
+        own_issuer = (
+            topic in bindings or topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"
+        )
+        keys = members.get(topic, [topic] if own_issuer else [p.key for p in pins])
     by_key = {p.key: p for p in pins}
     return {
         key: (readiness.load_snapshot(db, receipts[key]) if key in receipts else None)
@@ -535,6 +621,70 @@ def _record_chain_joint(db: sqlite3.Connection, chain: Chain, now: datetime) -> 
         )
 
 
+def _complete_joint(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep, mid: int, now: datetime
+) -> bool:
+    try:
+        answer = db.execute("SELECT body, pins FROM messages WHERE id = ?", (mid,)).fetchone()
+        sources = _step_sources(db, chain, step, chat._pins(answer["pins"]))
+        label = chat.session(db, chain.session_id).label
+        pins = [
+            {
+                "issuerKey": issuer,
+                "folder": source.get("folder"),
+                "digest": source.get("digest"),
+                "label": source.get("label") or label,
+            }
+            for issuer, source in sources.items()
+        ]
+        step_id = cohort_compare.JOINT_STEP
+        result = typed_results.ResultInput(
+            chain.session_id,
+            "comparison",
+            {"answer": answer["body"]},
+            pins,
+            message_id=mid,
+            chain_id=chain.id,
+            step_id=step_id,
+            label=label,
+        )
+        edges = _source_edges(chain.session_id, step_id, sources)
+        observed = (readiness._read_meta(db, _step_source_key(mid)) or {}).get("observed", {})
+        if not isinstance(observed, dict):
+            raise typed_results.StaleInputError("Invalid joint source metadata.")
+        changes = typed_results.observed_source_changes(db, edges, observed)
+        typed_results.record_joint_comparison(
+            db,
+            result,
+            step,
+            now=now,
+            sources=typed_results.JointSources(edges, changes),
+        )
+    except (ValueError, TypeError, KeyError, RecursionError):
+        # Attempt metadata can be invalid independently of the settled turn.
+        return False
+    return True
+
+
+def _finish_step_state(
+    db: sqlite3.Connection, chain: Chain, step: ChainStep, end_state: str, now: datetime
+) -> tuple[str, str | None]:
+    mid = step.message_id
+    if end_state in ("ready", "complete"):
+        if step.skill_id == cohort_compare.JOINT_SKILL and (
+            mid is None or not _complete_joint(db, chain, step, mid, now)
+        ):
+            return "failed", "invalid_parent_pins"
+        return "ready", None
+    if end_state == "interrupted":
+        return "stopped", "interrupted"
+    row = db.execute("SELECT cause FROM messages WHERE id = ?", (mid,)).fetchone()
+    cause = row[0] if row is not None else None
+    return "failed", str(cause) if cause is not None else (
+        None if end_state == "failed" else end_state
+    )
+
+
 def on_step_finished(
     db: sqlite3.Connection, message_id: int, end_state: str, *, now: datetime
 ) -> Chain | None:
@@ -554,15 +704,9 @@ def on_step_finished(
         cid, idx, cur = str(row[0]), int(row[1]), str(row[2])
         if cur != "running":
             return _load_chain(db, cid)
-        if end_state in ("ready", "complete"):
-            step_state, cause = "ready", None
-        elif end_state == "interrupted":
-            step_state, cause = "stopped", "interrupted"
-        else:
-            mrow = db.execute("SELECT cause FROM messages WHERE id = ?", (mid,)).fetchone()
-            mc = None if mrow is None else mrow[0]
-            step_state = "failed"
-            cause = str(mc) if mc is not None else (None if end_state == "failed" else end_state)
+        before = _load_chain(db, cid)
+        step = before.steps[idx]
+        step_state, cause = _finish_step_state(db, before, step, end_state, now)
         db.execute(_UP_ST_C, (step_state, cause, cid, idx))
         ch = _load_chain(db, cid)
         if step_state == "failed":
@@ -570,12 +714,19 @@ def on_step_finished(
             _block_dependents(db, cid, idx, ch.steps)
             ch = _load_chain(db, cid)
         state = _aggregate_state(ch.mode, ch.steps)
-        if step_state == "ready" and workbench.has_typed_result_tables(db):
+        if (
+            step_state == "ready"
+            and step.skill_id != cohort_compare.JOINT_SKILL
+            and workbench.has_typed_result_tables(db)
+        ):
             _record_step_result(db, ch, ch.steps[idx], mid, now)
             if state == "ready":
                 _record_chain_joint(db, ch, now)
         if state == "ready":
             _clear_step_prompt(db, cid)
+        # Interrupted attempts retain their own pins across retries.
+        if step.skill_id == cohort_compare.JOINT_SKILL and step_state != "stopped":
+            typed_results.JointAttempt.discard(db, cid, idx, mid)
         db.execute("DELETE FROM meta WHERE key = ?", (_step_source_key(mid),))
         db.execute(_UP_CH, (state, ch.rev + 1, ts, cid))
         return _load_chain(db, cid)

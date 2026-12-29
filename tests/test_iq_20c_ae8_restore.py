@@ -57,7 +57,7 @@ def test_populated_v6_migrates_to_v7(tmp_path):
         before = install.table_digests(db)
     install.ensure(tmp_path, family)
     with chats.read() as db:
-        assert install.installed(db, live, family) and family.version == 7
+        assert install.installed(db, live, family) and family.version == 8
         after = install.table_digests(db)
         old_tables = before.keys() - {"meta", "sqlite_master"}
         assert all(before[key] == after[key] for key in old_tables)

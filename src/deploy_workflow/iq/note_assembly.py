@@ -5,27 +5,33 @@ import json
 import logging
 import re
 import sqlite3
-from collections.abc import Callable
-from contextlib import ExitStack
-from dataclasses import asdict, dataclass
+import unicodedata
+from collections.abc import Callable, Container, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
-from typing import Literal, NamedTuple, TypedDict, cast
+from typing import Any, Literal, NamedTuple, TypedDict, cast
 
 from deploy_workflow.accounts import entitlements
-from deploy_workflow.accounts.store import utc_text, write_transaction
+from deploy_workflow.accounts.store import _UNPRINTABLE, utc_text, write_transaction
 from deploy_workflow.iq import (
     chat,
+    cohort_compare,
     event_serializer,
     holds,
     inputs,
     notes,
     store,
+    theme_claims,
     thesis,
+    typed_results,
     workbench_schema,
 )
 from deploy_workflow.storage_core.external_authority import (
     Authority,
+    AuthorityUnavailableError,
     issuer_grant_key,
     read_authority,
 )
@@ -59,6 +65,10 @@ class InvalidRequest(ValueError):
     """The request cannot be used to assemble a note."""
 
 
+class ProvenanceMismatch(ValueError):
+    """The previous thesis version has unreadable claims."""
+
+
 @dataclass(frozen=True)
 class Operation:
     actor_id: int
@@ -85,13 +95,90 @@ class BoundNote:
 @dataclass(frozen=True)
 class KeepAnswer:
     source_session_id: str
-    source_message_id: int
+    source_message_id: int | None = None
     note_id: int | None = None
     expected_rev: int | None = None
     body: str | None = None
     title: str = "Research note"
     issuer_id: str | None = None
     mnpi_label: MnpiLabel = "private"
+    source_result_id: str | None = None
+    source_result_version: int | None = None
+
+
+@dataclass(frozen=True)
+class ComparisonAccess:
+    entitled: Container[str] | None
+    admitted: frozenset[str]
+
+    @cached_property
+    def admitted_ids(self) -> set[str]:
+        # The library keys are case-folded. Stored pins keep their original spelling.
+        return {
+            canon.casefold()
+            for key in self.admitted
+            if (canon := entitlements.canonical_issuer_id(key)) is not None
+        }
+
+    def view(self, db: sqlite3.Connection, sid: str) -> event_serializer.SessionEntitlementView:
+        return event_serializer.session_entitlement_view(
+            db,
+            sid,
+            entitled_issuers=self.entitled,
+            admitted_issuers=self.admitted,
+            include_results=False,
+        )
+
+    def project(
+        self,
+        db: sqlite3.Connection,
+        row: sqlite3.Row,
+        view: event_serializer.SessionEntitlementView,
+    ) -> dict[str, Any]:
+        rid, mid = row["id"], row["message_id"]
+        withheld = rid in view.withheld_result_ids or (
+            mid is not None and mid in view.withheld_assistant_ids
+        )
+        projected = typed_results.project_for_actor(
+            db,
+            rid,
+            entitled_issuers=self.entitled,
+            admitted_issuers=self.admitted,
+            expected_session_id=row["session_id"],
+            force_withheld=withheld,
+        )
+        if not projected.get("available"):
+            return {}
+        projected["reviewReason"] = row["review_reason"]
+        if row["kind"] == "comparison":
+            pins = projected["sourcePins"]
+            if not self.entitled or not self.admitted:
+                return {}
+            if pins and not _pins_authorized(pins, self):
+                return {}
+            projected.update(_comparison_fields(projected["payload"], row["step_id"]))
+        return projected
+
+
+def _comparison_fields(payload: dict[str, Any], step_id: str | None) -> dict[str, Any]:
+    matrix: dict[str, Any] | None = None
+    if payload.get("state") == "pending":
+        variant = "pending"
+    elif step_id == cohort_compare.JOINT_STEP and "parentResults" in payload:
+        variant = "joint"
+        nested = payload.get("comparison")
+        if nested is not None:
+            matrix = {**nested, "cohortMembers": payload["cohortMembers"]}
+        payload = {**payload, "comparison": matrix}
+    elif step_id is None and "rows" in payload:
+        variant, matrix = "direct", payload
+    else:
+        variant = "legacy"
+    return {"variant": variant, "payload": payload, "comparison": payload, "matrix": matrix}
+
+
+def is_completed_comparison(result: Mapping[str, Any]) -> bool:
+    return result.get("variant") in ("direct", "joint")
 
 
 @dataclass(frozen=True)
@@ -101,6 +188,8 @@ class AccessPolicy:
     admitted_runs: Callable[[], tuple[inputs.RunRef, ...]] | None = None
     authority_outside: tuple[Path, ...] = ()
     target_readers_can_read: Callable[[int, frozenset[str], Authority], bool] | None = None
+    comparison_access: Callable[[], ComparisonAccess] | None = None
+    require_authority: bool = False
 
 
 _DEFAULT_POLICY = AccessPolicy()
@@ -132,7 +221,8 @@ class _Source(NamedTuple):
     body: str
     label: MnpiLabel
     pins: tuple[chat.Pin, ...]
-    all_pins: tuple[chat.Pin, ...]
+    result: dict[str, Any] | None = None
+    all_pins: tuple[chat.Pin, ...] = ()
 
 
 def read_binding(iq_db: sqlite3.Connection, note_id: int) -> str | None:
@@ -153,10 +243,98 @@ def read_entries(
     cursor.row_factory = sqlite3.Row
     rows = cursor.execute(
         "SELECT id, author_id, source_session_id, source_message_id, source_label, "
-        "verification_state, body, created_at FROM note_entries WHERE note_id=? ORDER BY id",
+        "verification_state, body, created_at FROM note_entries "
+        "WHERE note_id=? AND body != '' ORDER BY id",
         (note_id,),
     )
-    return [dict(row) for row in rows if retained_text is None or row["body"] in retained_text]
+    entries = [dict(row) for row in rows if retained_text is None or row["body"] in retained_text]
+    if not entries or not workbench_schema.has_note_entry_result_table(iq_db):
+        return entries
+    attachments = {
+        row["entry_id"]: _entry_result(row)
+        for row in cursor.execute(
+            "SELECT r.* FROM note_entry_results r JOIN note_entries e ON e.id=r.entry_id "
+            "WHERE e.note_id=? AND e.body != ''",
+            (note_id,),
+        )
+    }
+    retained_copies: dict[str, int] = {}
+    retained = []
+    for entry in entries:
+        entry_id, body = entry["id"], entry["body"]
+        if entry_id in attachments:
+            if retained_text is not None:
+                # Identical summaries retain one attachment per occurrence, in append order.
+                if body not in retained_copies:
+                    retained_copies[body] = retained_text.count(body)
+                if retained_copies[body] == 0:
+                    continue
+                retained_copies[body] -= 1
+            entry["typed_result"] = attachments[entry_id]
+        retained.append(entry)
+    return retained
+
+
+def _entry_result(row: sqlite3.Row) -> dict[str, object]:
+    binding = json.loads(row["claim_binding_json"])
+    fields = _comparison_fields(json.loads(row["structured_json"]), binding["stepId"])
+    return {
+        "resultId": row["result_id"],
+        "resultVersion": row["result_version"],
+        "kind": row["kind"],
+        "stepId": binding["stepId"],
+        "variant": fields["variant"],
+        "structured": fields["payload"],
+        "sourcePins": json.loads(row["source_pins_json"]),
+        "claimBinding": binding,
+    }
+
+
+def prune_unretained_entries(db: sqlite3.Connection, note_id: int, retained_text: str) -> None:
+    """Drop attachments and clear passage bodies while preserving their entry IDs."""
+    if not workbench_schema.has_table(db, "note_entries"):
+        return
+    retained = read_entries(db, note_id, retained_text=retained_text)
+    params = (note_id, json.dumps([entry["id"] for entry in retained]))
+    if workbench_schema.has_note_entry_result_table(db):
+        db.execute(
+            """DELETE FROM note_entry_results WHERE entry_id IN (
+                   SELECT id FROM note_entries
+                   WHERE note_id=? AND body != '' AND id NOT IN (SELECT value FROM json_each(?))
+               )""",
+            params,
+        )
+    db.execute(
+        "UPDATE note_entries SET body='' "
+        "WHERE note_id=? AND body != '' AND id NOT IN (SELECT value FROM json_each(?))",
+        params,
+    )
+
+
+def copy_retained_entries(
+    db: sqlite3.Connection, prior_id: int, prior_text: str, note_id: int, version_id: int
+) -> None:
+    """Carry retained passages and their immutable results into the new edition."""
+    if not workbench_schema.has_table(db, "note_entries"):
+        return
+    for entry in read_entries(db, prior_id, retained_text=prior_text):
+        (entry_id,) = db.execute(
+            """INSERT INTO note_entries (
+                   note_id, version_id, author_id, source_session_id, source_message_id,
+                   source_label, verification_state, body, created_at
+               ) SELECT ?, ?, author_id, source_session_id, source_message_id, source_label,
+                        verification_state, body, created_at
+                 FROM note_entries WHERE id=? AND body != '' RETURNING id""",
+            (note_id, version_id, entry["id"]),
+        ).fetchone()
+        if "typed_result" in entry:
+            db.execute(
+                """INSERT INTO note_entry_results
+                   SELECT ?, result_id, result_version, kind, structured_json, source_pins_json,
+                          claim_binding_json, created_at
+                   FROM note_entry_results WHERE entry_id=?""",
+                (entry_id, entry["id"]),
+            )
 
 
 def _edition(db: sqlite3.Connection, note_id: int, actor_id: int) -> _Edition:
@@ -252,8 +430,8 @@ def _draft_issuer(issuer_id: str | None) -> str | None:
 
 def _append_version(
     db: sqlite3.Connection, idea: thesis.Idea, text: str, issuers: tuple[str, ...]
-) -> None:
-    row = db.execute(
+) -> int:
+    (version_id,) = db.execute(
         "INSERT INTO thesis_versions (idea_id, n, text, issuers, created_at) "
         "SELECT ?, COALESCE(MAX(n), 0) + 1, ?, ?, ? FROM thesis_versions WHERE idea_id=? "
         "RETURNING id",
@@ -261,8 +439,9 @@ def _append_version(
     ).fetchone()
     db.execute(
         "INSERT INTO thesis_version_topics (version_id, topic_ids) VALUES (?, ?)",
-        (row[0], json.dumps(idea.topic_ids)),
+        (version_id, json.dumps(idea.topic_ids)),
     )
+    return int(version_id)
 
 
 def _create_draft(db: sqlite3.Connection, op: Operation, draft: _Draft) -> int:
@@ -444,6 +623,31 @@ def _context_pins(db: sqlite3.Connection, sid: str, mid: int, seq: int) -> tuple
     )
 
 
+def _keep_withheld_messages(
+    db: sqlite3.Connection, sid: str, access: ComparisonAccess
+) -> frozenset[int]:
+    entitled = access.entitled
+    hidden = event_serializer._withheld_notices(db, sid)
+    hidden |= event_serializer._withheld_chain_messages(db, sid, (entitled, access.admitted))
+    if entitled is not None:
+        # Legacy message pins carry issuer keys without run or digest fields.
+        hidden |= frozenset(
+            mid
+            for mid, raw in db.execute(
+                "SELECT id, pins FROM messages WHERE session_id=? AND pins<>'[]'", (sid,)
+            )
+            if any(pin["key"] not in entitled for pin in json.loads(raw))
+        )
+    rows = typed_results.withheld_result_rows(
+        db,
+        sid,
+        entitled_issuers=entitled,
+        withheld_messages=hidden,
+        admitted_issuers=access.admitted,
+    )
+    return hidden | frozenset(row["message_id"] for row in rows if row["message_id"] is not None)
+
+
 def _message_chain_issuers(db: sqlite3.Connection, sid: str, mid: int) -> set[str]:
     if not workbench_schema.has_table(db, "iq_chain_steps"):
         return set()
@@ -550,14 +754,182 @@ def _assert_source_not_withheld(
         raise NotFound("source answer not found")
 
 
-def _source(db: sqlite3.Connection, op: Operation, request: KeepAnswer) -> _Source:
+def _prose_source(
+    db: sqlite3.Connection,
+    op: Operation,
+    request: KeepAnswer,
+    policy: AccessPolicy,
+    protected: bool,
+) -> _Source:
     sid, mid = request.source_session_id, request.source_message_id
+    if mid is None:
+        raise InvalidRequest
+    cohort_step = typed_results.is_cohort_step_message(db, mid) and (
+        db.execute("SELECT 1 FROM messages WHERE id=? AND session_id=?", (mid, sid)).fetchone()
+        is not None
+    )
+    if policy.require_authority and not (protected or cohort_step):
+        read_authority(outside=policy.authority_outside)
     session = _owned_session(db, sid, op.actor_id)
+    access = _read_comparison_access(policy)
+    if cohort_step and (not access.entitled or not access.admitted):
+        raise NotFound
+    if mid in _keep_withheld_messages(db, sid, access):
+        raise NotFound
+    if cohort_step or request.source_result_version is not None:
+        raise InvalidRequest
     row = _answer_row(db, sid, mid)
     all_pins = _context_pins(db, sid, mid, row["seq"])
     pins = tuple(pin for pin in all_pins if pin.label != "public")
     label: MnpiLabel = "private" if session.label == "private" or pins else "public"
-    return _Source(str(row["body"]), label, pins, all_pins)
+    return _Source(str(row["body"]), label, pins, all_pins=all_pins)
+
+
+def _keep_result(db: sqlite3.Connection, request: KeepAnswer) -> sqlite3.Row | None:
+    rid, sid, mid = request.source_result_id, request.source_session_id, request.source_message_id
+    row: sqlite3.Row | None = None
+    if workbench_schema.has_typed_result_tables(db):
+        if rid is not None:
+            row = db.execute(
+                "SELECT * FROM typed_results WHERE id=? AND session_id=?", (rid, sid)
+            ).fetchone()
+        elif mid is not None:
+            row = db.execute(
+                "SELECT * FROM typed_results WHERE session_id=? AND message_id=? "
+                "AND kind='comparison' ORDER BY created_at DESC, id DESC LIMIT 1",
+                (sid, mid),
+            ).fetchone()
+    if rid is not None and row is None:
+        raise NotFound
+    return row
+
+
+def _comparison_basis_label(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    clean = "".join(
+        ch for ch in value if ch.isspace() or unicodedata.category(ch) not in _UNPRINTABLE
+    )
+    return " ".join(clean.split())
+
+
+def _comparison_body(result: Mapping[str, Any]) -> str:
+    if result["variant"] == "joint":
+        return "Kept joint cohort synthesis."
+    basis = result["matrix"].get("basis") or {}
+    metric = _comparison_basis_label(basis.get("metric"))
+    period = _comparison_basis_label(basis.get("period"))
+    fallback = "Kept cohort comparison."
+    if "_" in metric and " " not in metric:
+        metric = " ".join(metric.replace("_", " ").split()).capitalize()
+    if not metric or not period:
+        return fallback
+    body = f"Kept cohort comparison: {metric} ({period})."
+    if cohort_compare.contains_desk_text(body):
+        return fallback
+    try:
+        _valid_text(body, field="text")
+    except InvalidRequest:
+        return fallback
+    return body
+
+
+def _comparison_source(
+    db: sqlite3.Connection,
+    request: KeepAnswer,
+    session: chat.Session,
+    row: sqlite3.Row,
+    access: ComparisonAccess,
+) -> _Source:
+    projected = _project_keep_result(db, row, access)
+    mid = row["message_id"]
+    if (
+        (request.source_message_id is not None and request.source_message_id != mid)
+        or request.source_result_version not in (None, projected["resultVersion"])
+        or not _neutral_comparison(projected)
+        or not workbench_schema.has_note_entry_result_table(db)
+    ):
+        raise InvalidRequest
+    history: tuple[chat.Pin, ...] = ()
+    all_history: tuple[chat.Pin, ...] = ()
+    if mid is not None:
+        if row["step_id"] == cohort_compare.JOINT_STEP and typed_results.is_cohort_step_message(
+            db, mid
+        ):
+            step = db.execute(
+                "SELECT state FROM iq_chain_steps WHERE message_id=?", (mid,)
+            ).fetchone()
+            if step["state"] != "ready":
+                raise InvalidRequest
+        all_history = _context_pins(db, session.id, mid, _answer_row(db, session.id, mid)["seq"])
+        history = tuple(pin for pin in all_history if pin.label != "public")
+    private = row["label"] == "private" or session.label == "private" or bool(history)
+    private_pins = _comparison_pins(projected["sourcePins"]) if private else ()
+    label: MnpiLabel = "private" if private else "public"
+    return _Source(
+        _comparison_body(projected), label, (*private_pins, *history), projected, all_history
+    )
+
+
+def _project_keep_result(
+    db: sqlite3.Connection, row: sqlite3.Row, access: ComparisonAccess
+) -> dict[str, Any]:
+    if not access.entitled or not access.admitted:
+        raise NotFound
+    projected = access.project(db, row, access.view(db, row["session_id"]))
+    if not projected:
+        raise NotFound
+    if not is_completed_comparison(projected):
+        raise InvalidRequest
+    return projected
+
+
+def _neutral_comparison(result: Mapping[str, Any]) -> bool:
+    payload, matrix = result["payload"], result["matrix"]
+    if cohort_compare.contains_desk_fields((payload, result["sourcePins"])):
+        return False
+    members = payload["cohortMembers"]
+    if members != sorted(members):
+        return False
+    if result["variant"] == "joint":
+        parents = payload["parentResults"]
+        if parents != cohort_compare.ordered_joint_parent_payloads(parents):
+            return False
+    if matrix is None:
+        return True
+    subject = matrix["basis"]["subjectIssuerId"]
+    keys = [row["issuerId"] for row in matrix["rows"]]
+    return matrix["order"] == "neutral" and keys == sorted(
+        keys, key=lambda key: (key != subject, key)
+    )
+
+
+def _comparison_pins(pins: list[dict[str, Any]]) -> tuple[chat.Pin, ...]:
+    return tuple(
+        chat.Pin(pin["issuerKey"], pin.get("folder") or "", pin.get("digest") or "", "private")
+        for pin in pins
+        if "issuerKey" in pin
+    )
+
+
+def _read_comparison_access(policy: AccessPolicy) -> ComparisonAccess:
+    if policy.comparison_access is not None:
+        return policy.comparison_access()
+    return ComparisonAccess(None, frozenset())
+
+
+def _source(
+    db: sqlite3.Connection,
+    op: Operation,
+    request: KeepAnswer,
+    policy: AccessPolicy,
+    protected: bool,
+) -> _Source:
+    row = _keep_result(db, request)
+    if row is None:
+        return _prose_source(db, op, request, policy, protected)
+    session = _owned_session(db, request.source_session_id, op.actor_id)
+    return _comparison_source(db, request, session, row, _read_comparison_access(policy))
 
 
 def _passage(answer: str, requested: str | None) -> str:
@@ -568,33 +940,201 @@ def _passage(answer: str, requested: str | None) -> str:
     return body
 
 
-def _receipt_sources(
-    db: sqlite3.Connection, op: Operation, receipt: Receipt
-) -> list[tuple[str, int, tuple[chat.Pin, ...]]]:
+def _linked_results(db: sqlite3.Connection, note_id: int) -> list[sqlite3.Row]:
+    if not workbench_schema.has_typed_result_tables(db) or not workbench_schema.has_table(
+        db, "note_entries"
+    ):
+        return []
+    legacy = db.execute(
+        """SELECT DISTINCT r.*, r.source_pins_json AS kept_pins, e.source_label AS kept_label,
+                  e.source_session_id AS kept_session, e.source_message_id AS kept_message
+           FROM note_entries e JOIN typed_results r
+             ON r.session_id=e.source_session_id AND r.message_id=e.source_message_id
+           WHERE e.note_id=? AND e.body != '' AND r.kind='comparison'""",
+        (note_id,),
+    ).fetchall()
+    if not workbench_schema.has_note_entry_result_table(db):
+        return legacy
+    return (
+        legacy
+        + db.execute(
+            """SELECT DISTINCT r.*, kept.source_pins_json AS kept_pins,
+                  e.source_label AS kept_label, e.source_session_id AS kept_session,
+                  e.source_message_id AS kept_message
+           FROM note_entries e JOIN note_entry_results kept ON kept.entry_id=e.id
+           LEFT JOIN typed_results r ON r.id=kept.result_id
+           WHERE e.note_id=? AND e.body != ''""",
+            (note_id,),
+        ).fetchall()
+    )
+
+
+def _pins_authorized(pins: list[object], access: ComparisonAccess) -> bool:
+    keys = [pin.get("issuerKey") for pin in pins if isinstance(pin, dict) and "issuerKey" in pin]
+    entitled = access.entitled
+    return bool(keys) and all(
+        isinstance(key, str)
+        and (canon := entitlements.canonical_issuer_id(key)) is not None
+        and canon.casefold() in access.admitted_ids
+        and (entitled is None or (key in entitled and canon in entitled))
+        for key in keys
+    )
+
+
+def _require_private_attachment_grants(
+    host_db: sqlite3.Connection, actor_id: int, pins: list[dict[str, Any]], label: str
+) -> None:
+    for pin in pins:
+        # Attachment access always requires a grant, including for the note owner.
+        if (
+            "issuerKey" in pin
+            and (label == "private" or pin.get("label") == "private")
+            and entitlements.get_entitlement_for_issuer(host_db, pin["issuerKey"], actor_id) is None
+        ):
+            raise NotFound
+
+
+def authorize_note_attachments(
+    db: sqlite3.Connection,
+    note_id: int,
+    policy: AccessPolicy,
+    *,
+    host_db: sqlite3.Connection,
+    actor_id: int,
+) -> bool:
+    """Require live access to every linked comparison, including pre-v8 message keeps."""
+    return _authorize_comparisons(
+        db, _linked_results(db, note_id), policy, host_db=host_db, actor_id=actor_id
+    )
+
+
+def _authorize_comparisons(
+    db: sqlite3.Connection,
+    rows: list[sqlite3.Row],
+    policy: AccessPolicy,
+    *,
+    host_db: sqlite3.Connection,
+    actor_id: int,
+) -> bool:
+    if not rows:
+        return False
+    access = _read_comparison_access(policy)
+    if not access.entitled or not access.admitted:
+        raise NotFound
+    views: dict[str, event_serializer.SessionEntitlementView] = {}
+    for row in rows:
+        sid = row["session_id"]
+        if (
+            row["kind"] != "comparison"
+            or sid != row["kept_session"]
+            or row["message_id"] != row["kept_message"]
+        ):
+            raise NotFound
+        if sid not in views:
+            views[sid] = access.view(db, sid)
+        projected = access.project(db, row, views[sid])
+        kept_pins = json.loads(row["kept_pins"])
+        if not projected or not _pins_authorized(kept_pins, access):
+            raise NotFound
+        current_pins = projected["sourcePins"]
+        if not current_pins:
+            raise NotFound
+        _require_private_attachment_grants(host_db, actor_id, kept_pins, row["kept_label"])
+        _require_private_attachment_grants(host_db, actor_id, current_pins, row["label"])
+    return True
+
+
+def _receipt_comparisons(db: sqlite3.Connection, receipt: Receipt) -> list[sqlite3.Row]:
+    # A committed receipt can still contain entries that were removed from the draft.
+    if not workbench_schema.has_typed_result_tables(db):
+        return []
+    return db.execute(
+        """WITH kept AS (
+               SELECT json_extract(value, '$.typed_result.resultId') AS rid,
+                      json_extract(value, '$.typed_result.sourcePins') AS pins,
+                      json_extract(value, '$.source_label') AS label,
+                      json_extract(value, '$.source_session_id') AS sid,
+                      json_extract(value, '$.source_message_id') AS mid
+               FROM json_each(?)
+           )
+           SELECT DISTINCT r.*,
+                  CASE WHEN kept.rid IS NULL THEN r.source_pins_json
+                       ELSE COALESCE(kept.pins, '[]') END AS kept_pins,
+                  kept.label AS kept_label, kept.sid AS kept_session, kept.mid AS kept_message
+           FROM kept LEFT JOIN typed_results r ON r.id=kept.rid OR (
+               kept.rid IS NULL AND r.session_id=kept.sid AND r.message_id=kept.mid
+               AND r.kind='comparison'
+           ) WHERE kept.rid IS NOT NULL OR r.id IS NOT NULL""",
+        (json.dumps(receipt["note"]["entries"]),),
+    ).fetchall()
+
+
+def _receipt_pins(
+    db: sqlite3.Connection,
+    op: Operation,
+    receipt: Receipt,
+    access: ComparisonAccess,
+    policy: AccessPolicy,
+) -> tuple[chat.Pin, ...]:
     entries = cast(list[dict[str, object]], receipt["note"]["entries"])
     sources = {
         (cast(str, entry["source_session_id"]), cast(int, entry["source_message_id"]))
         for entry in entries
+        if entry["source_message_id"] is not None
     }
-    result: list[tuple[str, int, tuple[chat.Pin, ...]]] = []
+    pins: set[chat.Pin] = set()
+    withheld: dict[str, frozenset[int]] = {}
     for sid, mid in sources:
-        _owned_session(db, sid, op.actor_id)
-        result.append((sid, mid, _context_pins(db, sid, mid, _answer_row(db, sid, mid)["seq"])))
-    return result
-
-
-def _verify_replay(
-    iq_db: sqlite3.Connection,
-    op: Operation,
-    receipt: Receipt,
-    policy: AccessPolicy,
-) -> tuple[chat.Pin, ...]:
-    sources = _receipt_sources(iq_db, op, receipt)
-    pins: list[chat.Pin] = []
-    for source_row in sources:
-        _assert_source_not_withheld(iq_db, op, source_row, policy)
-        pins.extend(pin for pin in source_row[2] if pin.label != "public")
+        if sid not in withheld:
+            _owned_session(db, sid, op.actor_id)
+            withheld[sid] = _keep_withheld_messages(db, sid, access)
+        if mid in withheld[sid]:
+            raise NotFound
+        all_pins = _context_pins(db, sid, mid, _answer_row(db, sid, mid)["seq"])
+        _assert_source_not_withheld(db, op, (sid, mid, all_pins), policy)
+        pins.update(pin for pin in all_pins if pin.label != "public")
+    for entry in entries:
+        result = entry.get("typed_result")
+        if isinstance(result, dict) and entry["source_label"] == "private":
+            pins.update(_comparison_pins(result["sourcePins"]))
     return tuple(pins)
+
+
+@contextmanager
+def _keep_authority(protected: bool) -> Iterator[None]:
+    try:
+        yield
+    except AuthorityUnavailableError:
+        if protected:
+            raise NotFound from None
+        raise
+
+
+def _authorize_replay(
+    iq_db: sqlite3.Connection,
+    host_db: sqlite3.Connection,
+    op: Operation,
+    policy: AccessPolicy,
+    receipt: Receipt,
+) -> None:
+    note_id = cast(int, receipt["note"]["id"])
+    with write_transaction(host_db):
+        access = _read_comparison_access(policy)
+        snapshot = replace(policy, comparison_access=lambda: access)
+        rows = _linked_results(iq_db, note_id) + _receipt_comparisons(iq_db, receipt)
+        protected = _authorize_comparisons(
+            iq_db, rows, snapshot, host_db=host_db, actor_id=op.actor_id
+        )
+        if policy.require_authority and not protected:
+            read_authority(outside=policy.authority_outside)
+        with _keep_authority(protected):
+            pins = _receipt_pins(iq_db, op, receipt, access, policy)
+            if protected and pins:
+                if not _pins_authorized([{"issuerKey": pin.key} for pin in pins], access):
+                    raise NotFound
+                # The receipt retains historical run pins. Live issuer access governs replay.
+                policy = replace(policy, admitted_runs=None)
+            _private_issuers(host_db, op, pins, policy)
 
 
 def _check_append_scope(
@@ -621,14 +1161,56 @@ def _require_draft(edition: _Edition, expected_rev: int | None) -> None:
         raise RevisionConflict(edition.idea.rev, edition.text)
 
 
-def _append(db: sqlite3.Connection, op: Operation, edition: _Edition, body: str) -> None:
+def _unique_comparison_body(body: str, text: str, bodies: set[str]) -> str:
+    heading, separator, detail = body.removesuffix(".").partition(": ")
+    candidate, ordinal = body, 2
+    while candidate in text or candidate in bodies:
+        candidate = f"{heading} ({ordinal}){separator}{detail}."
+        ordinal += 1
+    return candidate
+
+
+def _append(db: sqlite3.Connection, op: Operation, edition: _Edition, source: _Source) -> _Source:
+    try:
+        saved = theme_claims.read(db, edition.version_id)
+    except ValueError:
+        raise ProvenanceMismatch from None
+    prune_unretained_entries(db, edition.idea.id, edition.text)
+    body = source.body
+    if source.result is not None:
+        rows = db.execute(
+            "SELECT body FROM note_entries WHERE note_id=? AND body != ''", (edition.idea.id,)
+        )
+        bodies = {str(row[0]) for row in rows}
+        body = _unique_comparison_body(body, edition.text, bodies)
     text = edition.text + "\n\n" + body if edition.text else body
     _valid_text(text, field="text")
     updated = thesis._update(db, edition.idea, op.now)
-    _append_version(db, updated, text, edition.issuers)
+    version_id = _append_version(db, updated, text, edition.issuers)
+    if saved:
+        theme_claims.save(db, version_id, saved)
     db.execute(
         "UPDATE research_notes SET updated_at=? WHERE idea_id=?", (updated.updated_at, updated.id)
     )
+    return source._replace(body=body)
+
+
+def _verify_source_access(
+    iq_db: sqlite3.Connection,
+    op: Operation,
+    request: KeepAnswer,
+    source: _Source,
+    policy: AccessPolicy,
+) -> None:
+    mid = (
+        request.source_message_id
+        if source.result is None
+        else cast(int | None, source.result.get("messageId"))
+    )
+    if mid is not None:
+        _assert_source_not_withheld(
+            iq_db, op, (request.source_session_id, mid, source.all_pins), policy
+        )
 
 
 def keep_answer(
@@ -639,47 +1221,63 @@ def keep_answer(
     *,
     policy: AccessPolicy = _DEFAULT_POLICY,
 ) -> tuple[bool, Receipt]:
-    """Keep retained prose in a new or existing draft with its original provenance."""
+    """Keep an answer and its provenance under the same transaction as its receipt."""
+    _validate_keep(request)
     kind: Kind = "keep_new" if request.note_id is None else "keep_append"
-    if not thesis._positive_id(request.source_message_id) or (
-        (request.note_id is not None or request.expected_rev is not None)
-        and not (thesis._positive_id(request.note_id) and thesis._positive_id(request.expected_rev))
-    ):
-        raise InvalidRequest
     digest = _keep_digest(kind, request)
     # Acquire locks IQ then host. Take the host lock after inserting the receipt
     # and retain it until the IQ commit has made the draft and receipt durable.
     with ExitStack() as locks, write_transaction(iq_db):
         if (receipt := _replay(iq_db, op, digest)) is not None:
-            if pins := _verify_replay(iq_db, op, receipt, policy):
-                locks.enter_context(write_transaction(host_db))
-                _private_issuers(host_db, op, pins, policy)
+            _authorize_replay(iq_db, host_db, op, policy, receipt)
             return True, receipt
-        source = _source(iq_db, op, request)
-        _assert_source_not_withheld(
-            iq_db,
-            op,
-            (request.source_session_id, request.source_message_id, source.all_pins),
-            policy,
+        target = _edition(iq_db, request.note_id, op.actor_id) if request.note_id else None
+        protected = target is not None and authorize_note_attachments(
+            iq_db, target.idea.id, policy, host_db=host_db, actor_id=op.actor_id
         )
-        issuers = _private_issuers(host_db, op, source.pins, policy)
-        source = source._replace(body=_passage(source.body, request.body))
-        if request.note_id is None:
+        source = _source(iq_db, op, request, policy, protected)
+        protected = protected or source.result is not None
+        with _keep_authority(protected):
+            _verify_source_access(iq_db, op, request, source, policy)
+            issuers = _private_issuers(host_db, op, source.pins, policy)
+        if source.result is None:
+            source = source._replace(body=_passage(source.body, request.body))
+        if target is None:
             note_id = _keep_new(iq_db, op, request, source, issuers)
         else:
-            note_id = request.note_id
-            target = _edition(iq_db, note_id, op.actor_id)
+            note_id = target.idea.id
             _require_draft(target, request.expected_rev)
             if source.label == "private":
                 _check_append_scope(iq_db, target, request.source_session_id, issuers)
-            _append(iq_db, op, target, source.body)
+            source = _append(iq_db, op, target, source)
         edition = _edition(iq_db, note_id, op.actor_id)
         _record_entry(iq_db, op, request, edition, source)
         receipt = _record(iq_db, op, kind, digest, edition)
-        if source.pins:
+        if source.pins or protected:
             locks.enter_context(write_transaction(host_db))
-            _private_issuers(host_db, op, source.pins, policy, note_id=note_id)
+            with _keep_authority(protected):
+                _private_issuers(host_db, op, source.pins, policy, note_id=note_id)
+        if protected:
+            authorize_note_attachments(
+                iq_db, note_id, policy, host_db=host_db, actor_id=op.actor_id
+            )
         return False, receipt
+
+
+def _validate_keep(request: KeepAnswer) -> None:
+    mid, rid, version = (
+        request.source_message_id,
+        request.source_result_id,
+        request.source_result_version,
+    )
+    if (mid is None and rid is None) or (mid is not None and not thesis._positive_id(mid)):
+        raise InvalidRequest
+    if version is not None and not thesis._positive_id(version):
+        raise InvalidRequest
+    if (request.note_id is not None or request.expected_rev is not None) and not (
+        thesis._positive_id(request.note_id) and thesis._positive_id(request.expected_rev)
+    ):
+        raise InvalidRequest
 
 
 def _keep_digest(kind: Kind, request: KeepAnswer) -> str:
@@ -689,6 +1287,8 @@ def _keep_digest(kind: Kind, request: KeepAnswer) -> str:
         ("title", "Research note"),
         ("issuer_id", None),
         ("mnpi_label", "private"),
+        ("source_result_id", None),
+        ("source_result_version", None),
     ):
         if fields[key] == default:
             del fields[key]
@@ -706,6 +1306,12 @@ def _keep_new(
     issuer = _draft_issuer(request.issuer_id)
     if source.label == "private" and (request.mnpi_label == "public" or (issuer and not issuers)):
         raise AudienceRestriction
+    if source.result is not None:
+        issuers |= frozenset(
+            pin["issuerKey"].removeprefix("id:")
+            for pin in source.result["sourcePins"]
+            if "issuerKey" in pin
+        )
     scope = tuple(sorted(issuers | {issuer})) if issuer else tuple(sorted(issuers))
     return _create_draft(db, op, _Draft(request.title, source.body, scope, request.mnpi_label))
 
@@ -713,10 +1319,58 @@ def _keep_new(
 def _record_entry(
     db: sqlite3.Connection, op: Operation, request: KeepAnswer, edition: _Edition, source: _Source
 ) -> None:
-    origin = (request.source_session_id, request.source_message_id, source.label)
-    db.execute(
+    result = source.result
+    mid = request.source_message_id if result is None else result["messageId"]
+    origin = (request.source_session_id, mid, source.label)
+    (entry_id,) = db.execute(
         "INSERT INTO note_entries (note_id, version_id, author_id, source_session_id, "
         "source_message_id, source_label, verification_state, body, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, 'unchecked', ?, ?)",
+        "VALUES (?, ?, ?, ?, ?, ?, 'unchecked', ?, ?) RETURNING id",
         (edition.idea.id, edition.version_id, op.actor_id, *origin, source.body, utc_text(op.now)),
+    ).fetchone()
+    if result is not None:
+        db.execute(
+            """INSERT INTO note_entry_results
+               SELECT ?, id, result_version, kind, ?, source_pins_json, ?, ?
+                 FROM typed_results WHERE id=?""",
+            (
+                entry_id,
+                json.dumps(result["payload"]),
+                json.dumps(_claim_binding(result)),
+                utc_text(op.now),
+                result["resultId"],
+            ),
+        )
+
+
+_CLAIM_FIELDS = (
+    "issuerId",
+    "issuerName",
+    "value",
+    "display",
+    "eligible",
+    "exclusionReason",
+    "flag",
+    "sourceRef",
+)
+
+
+def _claim_binding(result: Mapping[str, Any]) -> dict[str, Any]:
+    matrix, payload = result["matrix"] or {}, result["payload"]
+    rows = matrix.get("rows", [])
+    binding = {
+        key: result[key]
+        for key in ("resultId", "resultVersion", "kind", "stepId", "variant", "sourcePins")
+    }
+    binding.update(
+        order="neutral",
+        cohortMembers=payload["cohortMembers"],
+        basis=matrix.get("basis"),
+        subjectIncluded=matrix.get("subjectIncluded"),
+        peersOnly=matrix.get("peersOnly"),
+        rowCount=len(rows),
+        claims=[{key: row[key] for key in _CLAIM_FIELDS} for row in rows],
     )
+    if result["variant"] == "joint":
+        binding.update(parentResults=payload["parentResults"], orderOfNames=payload["orderOfNames"])
+    return binding

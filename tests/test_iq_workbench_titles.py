@@ -51,8 +51,8 @@ def test_workbench_is_additive_and_install_is_idempotent(tmp_path: Path) -> None
         assert workbench_schema.get_title(db, sid) is None
 
     install.ensure(folder, workbench_schema.FAMILY)
-    assert workbench_schema.FAMILY.backup == "iq.db.before-iq2workbench-5"
-    backup = folder / "iq.db.before-iq2workbench-5"
+    assert workbench_schema.FAMILY.backup == "iq.db.before-iq2workbench-8"
+    backup = folder / workbench_schema.FAMILY.backup
     with closing(sqlite3.connect(backup.as_uri() + "?mode=ro", uri=True)) as old:
         assert not workbench_schema.has_workbench_tables(old)
         assert old.execute("SELECT id FROM sessions").fetchone() == (sid,)

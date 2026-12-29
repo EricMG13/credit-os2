@@ -269,6 +269,7 @@ def save_draft(
     *,
     base_version: int,
     analyst_state_json: str,
+    run_digest: str | None = None,
 ) -> DelivRevisionDto:
     """Insert a new draft under the caller's BEGIN IMMEDIATE transaction."""
     if not db.in_transaction:
@@ -281,6 +282,7 @@ def save_draft(
     saved = replace(
         revision,
         id=str(randbelow(2**52) + 1),
+        run_digest=revision.run_digest if run_digest is None else run_digest,
         state="draft",
         base_version=base_version,
         version=base_version + 1,

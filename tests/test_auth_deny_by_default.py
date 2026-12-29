@@ -98,7 +98,18 @@ DATA_401 = (
     "/report/..",
     "/connected/iq/notes",
     "/connected/iq/notes/1",
+    "/connected/iq/notes/1/deliver",
+    "/connected/iq/notes/1/deliveries",
+    "/connected/iq/notes/1/export",
     "/connected/iq/evidence",
+    "/connected/iq/doc-versions",
+    "/connected/iq/doc-versions/aliases",
+    "/connected/iq/doc-replacements",
+    "/connected/iq/notes/1/doc-pins",
+    "/connected/iq/notes/1/reviews",
+    "/connected/iq/notes/1/reviews/event-1/disposition",
+    "/connected/iq/review-queue",
+    "/connected/iq/admin/monitoring/status",
 )
 FIXED_ODD = (
     "/auth/../x",
@@ -346,6 +357,11 @@ class Spies:
             return original_coverage(handler, *args, **kwargs)
 
         monkeypatch.setattr(react_frontend, "_coverage_v2_request", coverage_spy)
+        monkeypatch.setattr(
+            react_frontend,
+            "_scenario_request",
+            self._wrap("scenarios", react_frontend._scenario_request, other_only=True),
+        )
         for name, label in (
             ("_admin_api_request", "admin"),
             ("_iq_1b_request", "iq"),
@@ -457,9 +473,30 @@ def _admin_own_answer(path: str) -> bool:
     )
 
 
+def _monitoring_suffix(suffix: str) -> bool:
+    return suffix in {
+        "/doc-versions",
+        "/doc-versions/aliases",
+        "/doc-replacements",
+        "/review-queue",
+        "/admin/monitoring/status",
+    } or bool(
+        re.fullmatch(
+            r"/notes/[1-9][0-9]{0,15}/(?:doc-pins|reviews(?:/[A-Za-z0-9_-]+/disposition)?)",
+            suffix,
+        )
+    )
+
+
 def _iq_reader_status(path: str) -> int:
     suffix = path.removeprefix("/connected/iq")
-    if re.fullmatch(r"/notes(?:/[1-9][0-9]{0,15}(?:/(?:publish|withdraw))?)?", suffix):
+    if re.fullmatch(r"/notes(?:/[1-9][0-9]{0,15})?/keep", suffix):
+        return 409  # Keeping evidence requires the library.
+    if re.fullmatch(
+        r"/notes(?:/[1-9][0-9]{0,15}"
+        r"(?:/(?:publish-preview|publish|withdraw|deliver|deliveries|export))?)?",
+        suffix,
+    ):
         return 503  # This fixture has no host-private store.
     if re.match(r"/admin/mcp-servers(?:/|$)", suffix):
         return 409
@@ -471,7 +508,7 @@ def _iq_reader_status(path: str) -> int:
         r"/(?:inputs/[^/]+/withdraw|unmatched/[^/]+/assign)", suffix
     ):
         return 405
-    return 404
+    return 405 if _monitoring_suffix(suffix) else 404
 
 
 def _assert_coverage_reader(
@@ -510,6 +547,13 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
             r"/admin/api/spend/iq-step-holds/[^/]+/settle", own
         )
         return ["admin"], 405 if mounted else 404
+    scenarios = "/connected/iq/scenarios"
+    if own == scenarios or own.startswith(scenarios + "/"):
+        suffix = own.removeprefix(scenarios)
+        mounted = suffix in {"/context", "/checkpoints"} or re.fullmatch(
+            r"/checkpoints/[0-9a-f]{32}(?:/transfer)?", suffix
+        )
+        return ["scenarios"], 405 if mounted else 404
     if own.startswith("/connected/iq/"):
         return ["iq"], _iq_reader_status(own)
     return (["market"], 403) if _market_own_answer(path, method) else ([], 501)
@@ -689,6 +733,16 @@ def test_the_same_rows_reach_their_routes_with_a_session(
         refused += status == 501
     assert fired == client.sent - refused
     assert refused > 0
+
+
+def test_monitoring_routes_keep_the_session_gate(places: Places, monkeypatch: pytest.MonkeyPatch):
+    with application(places, hosted=True, monkeypatch=monkeypatch) as server:
+        reader = Client(server, _mint(places.accounts))
+        path = "/connected/iq/admin/monitoring/status"
+        for method in ("GET", "POST"):
+            assert reader.send(path, method)[0] == 403
+        assert reader.send("/connected/iq/notes/0/reviews", "GET")[0] == 404
+        assert Client(server, None).send(path, "TRACE")[0] == 401
 
 
 def test_reader_can_use_coverage_v2(places: Places, monkeypatch: pytest.MonkeyPatch) -> None:

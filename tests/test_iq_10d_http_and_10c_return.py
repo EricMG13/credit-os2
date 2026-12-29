@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import test_iq_10b_e2e_controls
 from test_iq_10b_e2e_controls import NOT_FOUND, NOW, complete
-from test_p4_01c_notes_evidence_routes import _POLICY
+from test_iq_40a_publication_authority import activate_wave
 from test_screens_v2_http import V2
 
 from deploy_workflow.accounts import entitlements, sessions, store
@@ -19,7 +19,7 @@ from deploy_workflow.signal import issuers as signal_issuers
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.publications import DealEntitlementDto, UserFeatureGrantDto
 from proof import iq_seed
-from react_frontend import iq, iq_selections, routes_notes
+from react_frontend import iq, iq_selections
 
 wave = test_iq_10b_e2e_controls.wave
 
@@ -785,7 +785,7 @@ def test_published_note_hides_removed_entries_and_private_session_metadata(wave,
     assert kept["note"]["entries"][0]["body"] == "Preliminary passage."
     wave.call("POST", path + "/keep", approved | {"operation_id": "OP-APPROVED", "expected_rev": 2})
     wave.call("PATCH", path, {"rev": 3, "text": "Approved text."})
-    monkeypatch.setattr(routes_notes, "PublicationPolicy", lambda: _POLICY)
+    activate_wave(wave, monkeypatch, include_other=True)
     wave.call("POST", path + "/publish", {"rev": 4})
     assert [entry["body"] for entry in wave.call("GET", path)["entries"]] == ["Approved text."]
     other = wave.call("GET", path, token=wave.other)

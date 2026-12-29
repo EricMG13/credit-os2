@@ -162,6 +162,7 @@ function CurrentPage({
   navigate,
   signIn,
   signedIn,
+  viewerId,
   signal,
   admin,
   accessPending,
@@ -179,6 +180,7 @@ function CurrentPage({
   navigate: (path: string) => void;
   signIn: boolean;
   signedIn: boolean;
+  viewerId?: number;
   signal: boolean;
   admin: boolean;
   accessPending: boolean;
@@ -236,6 +238,7 @@ function CurrentPage({
         search={search}
         navigationNonce={navigationNonce}
         readOnly={readOnly}
+        viewerId={viewerId}
         navigate={navigate}
       />
     );
@@ -560,6 +563,7 @@ export function ConnectedApp({
                 navigate={pageNavigate}
                 signIn={signIn}
                 signedIn={signedIn}
+                viewerId={account?.id}
                 signal={hasSignal}
                 admin={admin}
                 accessPending={accessPending}

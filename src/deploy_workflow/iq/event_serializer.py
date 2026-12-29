@@ -6,9 +6,9 @@ import json
 import sqlite3
 from collections.abc import Container, Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NotRequired, TypedDict, Unpack
 
-from deploy_workflow.iq import chat, typed_results, workbench_schema
+from deploy_workflow.iq import chat, cohort_compare, typed_results, workbench_schema
 
 
 @dataclass
@@ -29,48 +29,86 @@ class SessionEntitlementView:
         return self.withheld_assistant_ids | self.withheld_prompt_ids
 
 
+class _EventProjection(TypedDict):
+    entitled_issuers: Container[str] | None
+    replayed: bool
+    withheld_message_ids: frozenset[int]
+    session_id: NotRequired[str | None]
+    admitted_issuers: NotRequired[Container[str] | None]
+
+
 def project_event(
     db: sqlite3.Connection,
     event: chat.Event,
-    *,
-    entitled_issuers: Container[str] | None,
-    replayed: bool,
-    withheld_message_ids: frozenset[int],
+    **projection: Unpack[_EventProjection],
 ) -> dict[str, Any]:
+    withheld_message_ids = projection["withheld_message_ids"]
     body = event.body
-    if event.kind == "notice" and body.lstrip().startswith("{"):
-        try:
-            ref = json.loads(body)
-        except (ValueError, RecursionError):
-            ref = None
-        match ref:
-            case {"type": "typed_result_ref", "resultId": str(rid), "resultVersion": int(v)} if (
-                type(v) is int
-            ):
-                projected = typed_results.project_for_actor(
-                    db,
-                    rid,
-                    entitled_issuers=entitled_issuers,
-                    force_withheld=event.message_id in withheld_message_ids,
-                )
-                if not projected:
-                    projected = {
-                        "schemaVersion": 1,
-                        "resultId": rid,
-                        "resultVersion": v,
-                        "available": False,
-                        "status": "unavailable",
-                    }
-                return {
-                    "seq": event.seq,
-                    "messageId": event.message_id,
-                    "kind": "typed_result",
-                    "replayed": replayed,
-                    "body": json.dumps(projected, separators=(",", ":"), sort_keys=True),
-                }
+    if event.kind == "notice" and (reference := _result_reference(body)) is not None:
+        rid, version = reference
+        projected = typed_results.project_for_actor(
+            db,
+            rid,
+            entitled_issuers=projection["entitled_issuers"],
+            admitted_issuers=projection.get("admitted_issuers"),
+            expected_session_id=projection.get("session_id"),
+            force_withheld=event.message_id in withheld_message_ids,
+        )
+        if not projected:
+            projected = {
+                "schemaVersion": 1,
+                "resultId": rid,
+                "resultVersion": version,
+                "available": False,
+                "status": "unavailable",
+            }
+        return {
+            "seq": event.seq,
+            "messageId": event.message_id,
+            "kind": "typed_result",
+            "replayed": projection["replayed"],
+            "body": json.dumps(projected, separators=(",", ":"), sort_keys=True),
+        }
     if event.kind == "delta" and event.message_id in withheld_message_ids:
         body = ""
     return {"seq": event.seq, "messageId": event.message_id, "kind": event.kind, "body": body}
+
+
+def _result_reference(body: str) -> tuple[str, int] | None:
+    if not body.lstrip().startswith("{"):
+        return None
+    try:
+        ref = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    match ref:
+        case {"type": "typed_result_ref", "resultId": str(rid), "resultVersion": int(v)} if (
+            type(v) is int
+        ):
+            return rid, v
+    return None
+
+
+def _withheld_notices(db: sqlite3.Connection, session_id: str) -> frozenset[int]:
+    own = (
+        {
+            row[0]
+            for row in db.execute(
+                "SELECT id FROM typed_results WHERE session_id = ?", (session_id,)
+            )
+        }
+        if workbench_schema.has_typed_result_tables(db)
+        else set()
+    )
+    return frozenset(
+        mid
+        for mid, body in db.execute(
+            "SELECT message_id, body FROM events WHERE session_id = ? AND kind = 'notice' "
+            "AND message_id IS NOT NULL",
+            (session_id,),
+        )
+        if (reference := _result_reference(body)) is not None and reference[0] not in own
+    )
 
 
 def _decode_meta_dict(db: sqlite3.Connection, key: str) -> tuple[bool, dict[str, object]]:
@@ -104,7 +142,7 @@ def _chain_message_topics(db: sqlite3.Connection, session_id: str) -> Iterator[s
     if not workbench_schema.has_table(db, "iq_chain_steps"):
         return
     yield from db.execute(
-        """SELECT s.message_id, s.topic_key, s.chain_id FROM iq_chain_steps s
+        """SELECT s.message_id, s.topic_key, s.skill_id, s.chain_id FROM iq_chain_steps s
            JOIN iq_chains c ON c.id = s.chain_id
            WHERE c.session_id = ? AND s.message_id IS NOT NULL""",
         (session_id,),
@@ -112,7 +150,7 @@ def _chain_message_topics(db: sqlite3.Connection, session_id: str) -> Iterator[s
     if workbench_schema.has_workbench_tables(db):
         # A retry may replace the step's message ID. Retained prompts still bind to that step.
         yield from db.execute(
-            """SELECT t.message_id, s.topic_key, s.chain_id FROM turn_inputs t
+            """SELECT t.message_id, s.topic_key, s.skill_id, s.chain_id FROM turn_inputs t
                JOIN messages m ON m.id = t.message_id
                JOIN iq_chain_steps s ON t.chain_step_ref = s.chain_id || ':' || s.idx
                JOIN iq_chains c ON c.id = s.chain_id AND c.session_id = m.session_id
@@ -132,20 +170,39 @@ def _withheld_pinned_messages(
         )
         if any(pin.key not in entitled for pin in chat._pins(pins))
     }
-    cache: dict[str, frozenset[str] | None] = {}
-    for mid, topic, chain_id in _chain_message_topics(db, session_id):
-        if chain_id not in cache:
-            cache[chain_id] = chain_binding_issuers(db, chain_id)
-        bound = cache[chain_id]
-        is_issuer = bool(topic) and (
-            topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"
-        )
-        if (
-            (is_issuer and topic not in entitled)
-            or bound is None
-            or any(key not in entitled for key in bound)
-        ):
-            messages.add(mid)
+    return frozenset(messages)
+
+
+def _withheld_chain_messages(
+    db: sqlite3.Connection,
+    session_id: str,
+    access: tuple[Container[str] | None, Container[str] | None],
+) -> frozenset[int]:
+    entitled, admitted = access
+    hidden: dict[str, bool] = {}
+    bindings: dict[str, frozenset[str] | None] = {}
+    messages = set()
+    for mid, topic, skill_id, cid in _chain_message_topics(db, session_id):
+        if skill_id == cohort_compare.JOINT_SKILL:
+            if cid not in hidden:
+                hidden[cid] = not typed_results.cohort_members_visible(
+                    typed_results.chain_cohort_members(db, cid), entitled, admitted
+                )
+            if hidden[cid]:
+                messages.add(mid)
+        if entitled is not None:
+            if cid not in bindings:
+                bindings[cid] = chain_binding_issuers(db, cid)
+            bound = bindings[cid]
+            is_issuer = bool(topic) and (
+                topic[:3].casefold() == "id:" or topic[:5].casefold() == "name:"
+            )
+            if (
+                (is_issuer and topic not in entitled)
+                or bound is None
+                or any(key not in entitled for key in bound)
+            ):
+                messages.add(mid)
     return frozenset(messages)
 
 
@@ -155,17 +212,27 @@ def session_entitlement_view(
     *,
     entitled_issuers: Container[str] | None,
     include_results: bool = True,
+    admitted_issuers: Container[str] | None = None,
 ) -> SessionEntitlementView:
     pinned = (
         _withheld_pinned_messages(db, session_id, entitled_issuers)
         if entitled_issuers is not None
         else frozenset()
     )
+    hidden = (
+        pinned
+        | _withheld_notices(db, session_id)
+        | _withheld_chain_messages(db, session_id, (entitled_issuers, admitted_issuers))
+    )
     rows = typed_results.withheld_result_rows(
-        db, session_id, entitled_issuers=entitled_issuers, withheld_messages=pinned
+        db,
+        session_id,
+        entitled_issuers=entitled_issuers,
+        withheld_messages=hidden,
+        admitted_issuers=admitted_issuers,
     )
     withheld = tuple(row["id"] for row in rows)
-    assistants = pinned | {row["message_id"] for row in rows if row["message_id"] is not None}
+    assistants = hidden | {row["message_id"] for row in rows if row["message_id"] is not None}
     prompts: frozenset[int] = frozenset()
     if assistants and workbench_schema.has_workbench_tables(db):
         prompts = frozenset(
@@ -188,7 +255,12 @@ def session_entitlement_view(
             (session_id,),
         ):
             projected = typed_results.project_for_actor(
-                db, rid, entitled_issuers=entitled_issuers, force_withheld=rid in denied
+                db,
+                rid,
+                entitled_issuers=entitled_issuers,
+                force_withheld=rid in denied,
+                expected_session_id=session_id,
+                admitted_issuers=admitted_issuers,
             )
             if mid is None:
                 view.pending_results.append(projected)

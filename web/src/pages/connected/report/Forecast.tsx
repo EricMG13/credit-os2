@@ -19,7 +19,12 @@ import { DRIVER_BOUNDS } from "@/snapshot/engines/modelEngine";
 import { periodKinds } from "@/utils/periodKinds";
 import { moduleName } from "../api";
 import { deliverablesApi } from "../api/deliverablesApi";
-import { useForecastSandbox, type SandboxDriver } from "../forecast/useForecastSandbox";
+import { DatedLiquidityCard, ScenarioCheckpointPanel } from "../forecast/DatedLiquidityCard";
+import {
+  COMBINED_TAX_WC_LABEL,
+  useForecastSandbox,
+  type SandboxDriver,
+} from "../forecast/useForecastSandbox";
 import { asOfDate } from "../runFigures";
 import { field, label } from "../layout";
 import {
@@ -1019,6 +1024,8 @@ const SANDBOX_DRIVERS = {
   ebitdaMarginPp: "EBITDA margin (pp)",
   capexPctRevenuePp: "Capex (% of sales, pp)",
   taxWcPp: "Tax & working capital (pp)",
+  cashTaxPct: "Cash tax (pp)",
+  workingCapitalPct: "Working capital (pp)",
 } satisfies Record<SandboxDriver, string>;
 const SANDBOX_TABLE =
   "w-full table-fixed text-small wrap-anywhere text-text-small-strong tabular-nums";
@@ -1028,15 +1035,22 @@ function SandboxDriverInput({
   value,
   disabled,
   setDelta,
+  finishDriverEdit,
 }: {
   driver: SandboxDriver;
   value: number;
   disabled: boolean;
-  setDelta: (driver: SandboxDriver, value: number) => void;
+  setDelta: (driver: SandboxDriver, value: number, unit: string) => void;
+  finishDriverEdit: () => void;
 }) {
   const id = useId();
   const { min, max, step } = DRIVER_BOUNDS[driver];
-  const [draft, setDraft] = useState<{ value: string; invalid: boolean } | null>(null);
+  const [draft, setDraft] = useState<{
+    value: string;
+    invalid: boolean;
+    committedValue: number;
+  } | null>(null);
+  const currentDraft = draft?.committedValue === value ? draft : null;
   return (
     <div className="grid min-w-0 content-start gap-1">
       <label htmlFor={id} className="text-small font-medium text-text-small-strong">
@@ -1049,10 +1063,10 @@ function SandboxDriverInput({
         min={min}
         max={max}
         step={step}
-        value={draft?.value ?? value}
+        value={currentDraft?.value ?? value}
         disabled={disabled}
-        aria-invalid={draft?.invalid || undefined}
-        aria-describedby={draft?.invalid ? `${id}-error` : undefined}
+        aria-invalid={currentDraft?.invalid || undefined}
+        aria-describedby={currentDraft?.invalid ? `${id}-error` : undefined}
         className={
           `${field} min-h-8 py-1 text-small text-text-small-strong tabular-nums ` +
           "disabled:text-text-disabled max-[480px]:min-h-11"
@@ -1060,14 +1074,20 @@ function SandboxDriverInput({
         onChange={(event) => {
           const target = event.currentTarget;
           const valid = target.validity.valid;
-          setDraft({ value: target.value, invalid: !valid });
-          if (valid) setDelta(driver, target.value === "" ? 0 : target.valueAsNumber);
+          const amount = target.value === "" ? 0 : target.valueAsNumber;
+          setDraft({
+            value: target.value,
+            invalid: !valid,
+            committedValue: valid ? amount : value,
+          });
+          if (valid) setDelta(driver, amount, "pp");
         }}
         onBlur={() => {
           setDraft(null);
+          finishDriverEdit();
         }}
       />
-      {draft?.invalid && (
+      {currentDraft?.invalid && (
         <p id={`${id}-error`} className="text-small text-error-primary">
           Use {min} to {max} in steps of {step}.
         </p>
@@ -1088,6 +1108,12 @@ function SandboxPanel({
   source: ForecastSource;
 }) {
   const { available, comparison, deltas, setDelta } = sandbox;
+  const split = comparison?.some(
+    ({ label }) => label === "Cash tax" || label === "Working capital",
+  );
+  const drivers = (Object.keys(SANDBOX_DRIVERS) as SandboxDriver[]).filter((driver) =>
+    split ? driver !== "taxWcPp" : driver !== "cashTaxPct" && driver !== "workingCapitalPct",
+  );
   return (
     <Tile span={12} label="Sandbox drivers" title="Sandbox drivers">
       {available && comparison ? (
@@ -1096,17 +1122,18 @@ function SandboxPanel({
             <legend className="mb-2 text-small text-text-small-strong">
               Apply percentage-point changes to each year of the published base case
             </legend>
-            {(Object.keys(SANDBOX_DRIVERS) as SandboxDriver[]).map((driver) => (
+            {drivers.map((driver) => (
               <SandboxDriverInput
                 key={driver}
                 driver={driver}
                 value={deltas[driver]}
                 disabled={!available[driver]}
                 setDelta={setDelta}
+                finishDriverEdit={sandbox.finishDriverEdit}
               />
             ))}
           </fieldset>
-          {Object.values(available).some((enabled) => !enabled) && (
+          {drivers.some((driver) => !available[driver]) && (
             <p className="text-small text-text-small-strong">
               Some drivers require figures that the published model did not record.
             </p>
@@ -1114,6 +1141,13 @@ function SandboxPanel({
           {canOpenSnapshot && sandbox.dirty && (
             <p className="text-small text-text-small-strong">
               Sandbox edits stay in this tab when Credit Snapshot opens.
+            </p>
+          )}
+          {comparison.some(
+            ({ label, exact }) => label === COMBINED_TAX_WC_LABEL && exact !== null,
+          ) && (
+            <p className="text-small text-text-small-strong">
+              Combined cash taxes and working capital (legacy run)
             </p>
           )}
           <div className="min-w-0">
@@ -1133,37 +1167,43 @@ function SandboxPanel({
                   <th scope="col" className="px-2 py-2 text-right font-medium">
                     Analyst sandbox
                   </th>
+                  <th scope="col" className="px-2 py-2 text-right font-medium">
+                    Change
+                  </th>
                   <th scope="col" className="w-12 px-1">
                     <span className="sr-only">Trace</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {comparison.map(({ period, label, sourceLabel, baseline, sandbox: adjusted }) => {
-                  const trace = sourceLabel
-                    ? source(label, {
-                        row: sourceLabel,
-                        period,
-                        case: BASE_GROUP,
-                        rawGroup: BASE_GROUP,
-                      })
-                    : undefined;
-                  return (
-                    <tr
-                      key={`${period}:${label}`}
-                      data-trace-item={trace ? true : undefined}
-                      className="border-b border-border-hairline"
-                    >
-                      <th scope="row" className="px-2 py-1 text-left font-medium">
-                        {label}
-                      </th>
-                      <td className="px-2 py-1">{periodLabel(period)}</td>
-                      <td className="px-2 py-1 text-right">{baseline}</td>
-                      <td className="px-2 py-1 text-right">{adjusted}</td>
-                      <td className="w-12 px-1 py-1">{trace}</td>
-                    </tr>
-                  );
-                })}
+                {comparison.map(
+                  ({ period, label, sourceLabel, baseline, sandbox: adjusted, difference }) => {
+                    const trace = sourceLabel
+                      ? source(label, {
+                          row: sourceLabel,
+                          period,
+                          case: BASE_GROUP,
+                          rawGroup: BASE_GROUP,
+                        })
+                      : undefined;
+                    return (
+                      <tr
+                        key={`${period}:${label}`}
+                        data-trace-item={trace ? true : undefined}
+                        className="border-b border-border-hairline"
+                      >
+                        <th scope="row" className="px-2 py-1 text-left font-medium">
+                          {label}
+                        </th>
+                        <td className="px-2 py-1">{periodLabel(period)}</td>
+                        <td className="px-2 py-1 text-right">{baseline}</td>
+                        <td className="px-2 py-1 text-right">{adjusted}</td>
+                        <td className="px-2 py-1 text-right">{difference ?? "–"}</td>
+                        <td className="w-12 px-1 py-1">{trace}</td>
+                      </tr>
+                    );
+                  },
+                )}
               </tbody>
             </table>
           </div>
@@ -1203,16 +1243,25 @@ function ForecastForRun({ view, run, preview = false }: ForecastProps) {
   const input = useMemo(() => forecastInput(handoff), [handoff]);
   const units = model ? modelUnits(model, input, view) : "";
   const source = forecastSources(model, input, href, selectedCase, units);
-  const sandbox = useForecastSandbox(preview ? null : model?.cashflow, input?.value, units);
+  const sandbox = useForecastSandbox(
+    preview ? null : model?.cashflow,
+    input?.value,
+    units,
+    preview ? undefined : run.folder,
+    run.issuer,
+    preview ? undefined : run.deliveryDigest,
+  );
   const snapshotHref =
     !preview && run.publicationVerified && view.folder === run.folder
       ? deliverablesApi.snapshotHref(run.folder)
       : undefined;
   const sandboxControls =
-    model && !preview
+    !preview && (model || sandbox.context)
       ? {
           mode: sandbox.mode,
+          showSnapshotWhenClean: Boolean(snapshotHref),
           dirty: sandbox.dirty,
+          isSavedToCheckpoint: sandbox.isSavedToCheckpoint,
           onModeChange: sandbox.setMode,
           onReset: sandbox.reset,
           ...(snapshotHref
@@ -1252,6 +1301,11 @@ function ForecastForRun({ view, run, preview = false }: ForecastProps) {
           }
         >
           {!model && !replay && <NoModel withheld={run.forecastWithheld} />}
+          {sandbox.scenarioContextError !== null && (
+            <InlineLimitation tone="warning" role="status" ariaLabel="Dated liquidity context">
+              Dated liquidity context is unavailable. The dated shortfall could not be assessed.
+            </InlineLimitation>
+          )}
           {model && !input && (
             <InlineLimitation tone="warning">
               The model could not be matched to a single readable record of its inputs. Check
@@ -1259,7 +1313,11 @@ function ForecastForRun({ view, run, preview = false }: ForecastProps) {
             </InlineLimitation>
           )}
         </ForecastHeader>
-        {model && !preview && sandbox.mode === "sandbox" && (
+        {!preview && <DatedLiquidityCard sandbox={sandbox} />}
+        {!preview && (sandbox.mode === "sandbox" || sandbox.transfer.status !== "idle") && (
+          <ScenarioCheckpointPanel sandbox={sandbox} />
+        )}
+        {!preview && model && sandbox.mode === "sandbox" && (
           <SandboxPanel
             sandbox={sandbox}
             units={units}

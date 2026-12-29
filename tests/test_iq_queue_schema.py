@@ -409,6 +409,9 @@ def _assert_startup_timeline(timeline: list[tuple[str, str]]) -> None:
         "iq2workbench",
         "iq2stepholds",
         "iq2notes",
+        "publications",
+        "monitoring",
+        "scenarios",
     ]
     assert [n for _, n in ensure_start] == [n for _, n in ensure_done] == families
     assert len(recover_at) == 1

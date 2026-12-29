@@ -10,15 +10,15 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
 from datetime import UTC, datetime
-from typing import Literal
+from pathlib import Path
+from typing import Literal, Unpack
 from unicodedata import category
 
-from deploy_workflow.iq import signal_carry, workbench_schema
+from deploy_workflow.iq import evidence_resolver, notes, signal_carry, workbench_schema
 from deploy_workflow.iq.outbound import Label, is_session_id
 from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.iq.signal_carry import Holder
 from deploy_workflow.storage_core.fts import sanitize_fts5_query
-from deploy_workflow.storage_core.publications import DealEntitlementDto, can_read_private
 
 MAX_TEXT = 2000
 _MAX_LOAD_BYTES = 8192
@@ -526,25 +526,16 @@ class RecallHit:
     body: str
 
 
-def _read_entitlements(
-    host_db: sqlite3.Connection, encoded_issuers: str, actor_id: int
-) -> dict[str, DealEntitlementDto]:
-    rows = host_db.execute(
-        """SELECT issuer_id, user_id, clearance, granted_by, updated_at
-           FROM deal_entitlements
-           WHERE user_id = ? AND issuer_id IN (SELECT value FROM json_each(?))""",
-        (actor_id, encoded_issuers),
-    )
-    return {row[0]: DealEntitlementDto(*row) for row in rows}
-
-
 def _can_recall(
     iq_db: sqlite3.Connection,
     host_db: sqlite3.Connection,
     note_id: int | str,
     issuer_id: str,
-    actor_id: int,
+    reader: notes.PublicationReader,
 ) -> bool:
+    actor_id = reader.actor_id
+    if actor_id is None:
+        return False
     live = iq_db.execute(
         """SELECT note.mnpi_label, note.owner_id, v.issuers
            FROM research_notes note
@@ -561,34 +552,40 @@ def _can_recall(
     issuers = json.loads(encoded_issuers)
     if not isinstance(issuers, list) or issuer_id not in issuers:
         return False
-    if can_read_private(
-        mnpi_label=label,
-        issuer_id=issuer_id,
-        owner_id=owner_id,
-        actor_id=actor_id,
-        entitlement=None,
-    ):
+    if (operation := notes.publication_operation(iq_db, int(note_id))) is not None:
+        note = notes._note(iq_db, note_id)
+        if note is None or not notes.publication_listed(
+            (iq_db, host_db), note, tuple(issuers), reader, operation
+        ):
+            return False
+    if label == "public" or (label == "private" and owner_id == actor_id):
         return True
     # A whole Note can include private information about every issuer in its current edition.
-    grants = _read_entitlements(host_db, encoded_issuers, actor_id)
-    return all(
-        isinstance(key, str)
-        and can_read_private(
-            mnpi_label=label,
-            issuer_id=key,
-            owner_id=owner_id,
-            actor_id=actor_id,
-            entitlement=grants.get(key),
-        )
+    return label == "private" and all(
+        isinstance(key, str) and evidence_resolver.has_issuer_grant(host_db, key, actor_id)
         for key in issuers
     )
 
 
+def _database_directory(db: sqlite3.Connection) -> tuple[Path, ...]:
+    for _, schema, filename in db.execute("PRAGMA database_list"):
+        if schema == "main" and filename:
+            return (Path(filename).parent,)
+    return ()
+
+
 def institutional_recall(
-    iq_db: sqlite3.Connection, host_db: sqlite3.Connection, query: str, *, actor_id: int
+    iq_db: sqlite3.Connection,
+    host_db: sqlite3.Connection,
+    query: str,
+    *,
+    actor_id: int,
+    **scope: Unpack[notes.SourceLookup],
 ) -> tuple[RecallHit, ...]:
     """Search the FTS projection and check the current Note and deal permissions for each hit.
 
+    Supply the shared root in outside and a live source check when evidence is configured.
+    Local store directories are inferred.
     Raise ValueError for an active transaction or if sanitize_fts5_query rejects a query
     containing NUL or exceeding 512 characters.
     """
@@ -598,6 +595,11 @@ def institutional_recall(
         match = sanitize_fts5_query(query)
         if not match or not _sqlite_int(actor_id) or actor_id < 1:
             return ()
+        reader = notes.PublicationReader(
+            actor_id,
+            (*scope.get("outside", ()), *_database_directory(iq_db), *_database_directory(host_db)),
+            source_check=scope.get("source_check"),
+        )
         # Finish the search cursor so entitlement reads use current state, outside its snapshot.
         rows = host_db.execute(
             """SELECT note_id, issuer_id, title, body
@@ -608,7 +610,7 @@ def institutional_recall(
         for row in rows:
             try:
                 note_id, issuer_id, title, body = row
-                if _can_recall(iq_db, host_db, note_id, issuer_id, actor_id):
+                if _can_recall(iq_db, host_db, note_id, issuer_id, reader):
                     hits.append(RecallHit(int(note_id), issuer_id, title, body))
             except (TypeError, ValueError, LookupError) as error:
                 _LOGGER.warning("Skipping malformed IQ recall candidate: %s", type(error).__name__)

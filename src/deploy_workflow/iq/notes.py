@@ -1,25 +1,30 @@
 """Own the Research Note lifecycle and authorize reads from its search index."""
 
 import hmac
+import json
 import logging
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TypedDict, Unpack
+from pathlib import Path
+from typing import Any, TypedDict, Unpack
 
-from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import utc_text, write_transaction
-from deploy_workflow.iq import claims, claims_policy, thesis
+from deploy_workflow.iq import claims, claims_policy, evidence_resolver, thesis
+from deploy_workflow.storage_core.external_authority import (
+    AuthorityUnavailableError,
+    issuer_grant_key,
+    read_authority,
+)
 from deploy_workflow.storage_core.fts import sanitize_fts5_query
 from deploy_workflow.storage_core.publications import (
     MnpiLabel,
     NoteKind,
     NoteStatus,
     ResearchNoteDto,
-    can_read_private,
     derived_idea_state,
 )
 
@@ -43,6 +48,22 @@ class _DraftOptions(TypedDict, total=False):
 class _PublishAction(TypedDict):
     actor_id: int
     now: datetime
+
+
+type SourceCheck = Callable[[ResearchNoteDto, sqlite3.Row], bool]
+
+
+class SourceLookup(TypedDict, total=False):
+    outside: tuple[Path, ...]
+    source_check: SourceCheck | None
+
+
+@dataclass(frozen=True)
+class PublicationReader:
+    actor_id: int | None
+    outside: tuple[Path, ...] = ()
+    admin: bool = False
+    source_check: SourceCheck | None = None
 
 
 @dataclass(frozen=True)
@@ -166,10 +187,7 @@ def _record_publication(
     version: thesis.ThesisVersion,
     stamp: str,
 ) -> None:
-    receipt = host_db.execute(
-        "SELECT 1 FROM note_publications WHERE note_id = ?", (note.idea_id,)
-    ).fetchone()
-    if receipt is not None:
+    if has_publication_receipt(host_db, note.idea_id):
         return
     host_db.execute(
         "INSERT INTO note_publications (note_id, published_at) VALUES (?, ?)",
@@ -183,6 +201,38 @@ def _record_publication(
             for issuer in version.issuers
         ),
     )
+
+
+@dataclass(frozen=True)
+class PublicationReceiptInput:
+    note: ResearchNoteDto
+    idea: thesis.Idea
+    version: thesis.ThesisVersion
+    stamp: str
+    lineage_root_id: int
+    operation_id: str
+    event_verdicts_json: str = "[]"
+
+
+def _has_withdrawal_order(host_db: sqlite3.Connection, note_id: int) -> bool:
+    sql = "SELECT 1 FROM note_lineage_order WHERE note_id = ? AND kind = 'withdrawal'"
+    return host_db.execute(sql, (note_id,)).fetchone() is not None
+
+
+def record_publication_receipt(
+    host_db: sqlite3.Connection, receipt: PublicationReceiptInput
+) -> None:
+    note, stamp = receipt.note, receipt.stamp
+    if note.status == "withdrawn" or _has_withdrawal_order(host_db, note.idea_id):
+        raise thesis.InvalidTransition("A withdrawn note cannot receive publication.")
+    if not has_publication_receipt(host_db, note.idea_id):
+        if note.status == "superseded":
+            raise thesis.InvalidTransition("A superseded note cannot receive publication.")
+        _record_publication(host_db, note, receipt.idea, receipt.version, stamp)
+        sql = """INSERT INTO note_lineage_order (lineage_root_id, note_id, kind, operation_id,
+                 event_verdicts_json, recorded_at) VALUES (?, ?, 'receipt', ?, ?, ?)"""
+        data = (receipt.lineage_root_id, note.idea_id, receipt.operation_id)
+        host_db.execute(sql, (*data, receipt.event_verdicts_json, stamp))
 
 
 def publish(
@@ -212,21 +262,34 @@ def publish(
     stamp = utc_text(action["now"])
     # The host receipt and index become visible only after the IQ authority is durable.
     # If the host commit fails after that point, a retry projects the same edition and time.
+    from deploy_workflow.iq import monitoring_lineage, publication_service
+
     with write_transaction(iq_db):
         note = _owned_note(iq_db, idea_id, actor_id)
-        if note.status not in ("draft", "in_review", "published"):
+        if note.status not in ("draft", "in_review", "published") or _has_withdrawal_order(
+            host_db, idea_id
+        ):
             raise thesis.InvalidTransition("Only a draft or in-review note can be published.")
         idea = thesis.idea(iq_db, idea_id)
         version = thesis.latest_version(iq_db, idea_id)
         if version is None:
             raise thesis.NoVersion("Publishing requires a thesis version.")
+        root = monitoring_lineage.lineage_root(iq_db, idea_id)
+        if not publication_service.repair_withdrawal_order(iq_db, host_db, root, check_only=True):
+            raise PublishRefused((("lineage_reconciliation_required", ""),))
+        if publication_service.publication_pins(iq_db, host_db, idea_id):
+            raise PublishRefused((("monitored_publish_required", ""),))
         if note.status == "published":
             stamp = idea.updated_at
         else:
             _supersede(iq_db, note, stamp)
             _set_status(iq_db, idea_id, "published", stamp)
     with write_transaction(host_db):
-        _record_publication(host_db, note, idea, version, stamp)
+        if not publication_service.repair_withdrawal_order(iq_db, host_db, root):
+            raise PublishRefused((("lineage_reconciliation_required", ""),))
+        note = _owned_note(iq_db, idea_id, actor_id)
+        receipt = PublicationReceiptInput(note, idea, version, stamp, root, f"legacy:{idea_id}")
+        record_publication_receipt(host_db, receipt)
 
 
 def withdraw(iq_db: sqlite3.Connection, idea_id: int, *, actor_id: int, now: datetime) -> None:
@@ -243,28 +306,150 @@ def _can_read(
 ) -> bool:
     if note.mnpi_label == "public" or actor_id == note.owner_id:
         return True
-    if not version.issuers:
+    return bool(version.issuers) and all(
+        evidence_resolver.has_issuer_grant(host_db, issuer, actor_id) for issuer in version.issuers
+    )
+
+
+def publication_operation(
+    iq_db: sqlite3.Connection,
+    note_id: int | None = None,
+    *,
+    operation_id: str | None = None,
+) -> sqlite3.Row | None:
+    if (
+        iq_db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='pub_operations'"
+        ).fetchone()
+        is None
+    ):
+        return None
+    cursor = iq_db.cursor()
+    cursor.row_factory = sqlite3.Row
+    if operation_id is not None:
+        row = cursor.execute(
+            "SELECT * FROM pub_operations WHERE operation_id = ?", (operation_id,)
+        ).fetchone()
+    else:
+        row = cursor.execute(
+            "SELECT * FROM pub_operations WHERE note_id = ?", (note_id,)
+        ).fetchone()
+    return row if isinstance(row, sqlite3.Row) else None
+
+
+def has_publication_receipt(host_db: sqlite3.Connection, note_id: int) -> bool:
+    return (
+        host_db.execute("SELECT 1 FROM note_publications WHERE note_id = ?", (note_id,)).fetchone()
+        is not None
+    )
+
+
+def publication_delivery(host: sqlite3.Connection, note_id: int, operation: sqlite3.Row) -> str:
+    if operation["status"] == "delivery_withheld":
+        return "publication_recorded_delivery_withheld"
+    if operation["status"] == "receipt_recorded" or has_publication_receipt(host, note_id):
+        return "published"
+    return "publication_recorded_delivery_pending"
+
+
+def publication_visible(
+    host: sqlite3.Connection,
+    note: ResearchNoteDto,
+    issuers: tuple[str, ...],
+    reader: PublicationReader,
+    operation: sqlite3.Row | None,
+) -> bool:
+    actor_id = reader.actor_id
+    withdrawn_for_reader = (
+        note.status == "withdrawn" and actor_id != note.owner_id and not reader.admin
+    )
+    if withdrawn_for_reader or operation is None or actor_id is None:
+        return not withdrawn_for_reader and operation is None
+    delivery = publication_delivery(host, note.idea_id, operation)
+    # Only the author can access an edition before delivery, subject to live authority.
+    if delivery != "published" and actor_id != note.owner_id:
         return False
-    for issuer in version.issuers:
-        canonical = entitlements.canonical_issuer_id(issuer)
-        if canonical is None:
-            return False
-        if not can_read_private(
-            mnpi_label=note.mnpi_label,
-            issuer_id=canonical,
-            owner_id=note.owner_id,
-            actor_id=actor_id,
-            entitlement=entitlements.get_entitlement_for_issuer(host_db, canonical, actor_id),
+    if actor_id != note.owner_id and actor_id not in json.loads(operation["audience_json"]):
+        return False
+    try:
+        authority = read_authority(outside=reader.outside)
+    except AuthorityUnavailableError:
+        return False
+    if actor_id == note.owner_id:
+        issuers = _author_publication_issuers(note, issuers, operation)
+    if note.mnpi_label == "public":
+        revoked = authority.revoked_issuers(actor_id)
+        return all(issuer_grant_key(issuer) not in revoked for issuer in issuers)
+    return all(
+        evidence_resolver.private_readers(host, authority, issuer, note.owner_id, (actor_id,))
+        for issuer in issuers
+    )
+
+
+def _author_publication_issuers(
+    note: ResearchNoteDto, issuers: tuple[str, ...], operation: sqlite3.Row
+) -> tuple[str, ...]:
+    projection = json.loads(operation["projection_json"]) if operation["eligible_rows_only"] else {}
+    return _retained_publication_issuers(note, issuers, projection)
+
+
+def _retained_publication_issuers(
+    note: ResearchNoteDto, issuers: tuple[str, ...], projection: Mapping[str, Any]
+) -> tuple[str, ...]:
+    """Use retained comparison pins for the author when they are the edition's sole evidence."""
+    if note.snapshot_revision_id is not None or not projection:
+        return issuers
+    entries = projection["entries"]
+    if projection["claims"] or not entries:
+        return issuers
+    comparisons = [entry.get("typed_result") for entry in entries]
+    if any(result is None or result["kind"] != "comparison" for result in comparisons):
+        return issuers
+    retained = tuple(
+        pin["issuerKey"]
+        for result in comparisons
+        for pin in result["sourcePins"]
+        if "issuerKey" in pin
+    )
+    return retained or issuers
+
+
+def publication_listed(
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    note: ResearchNoteDto,
+    issuers: tuple[str, ...],
+    reader: PublicationReader,
+    operation: sqlite3.Row,
+) -> bool:
+    from deploy_workflow.iq import edition_rights
+
+    iq, host = stores
+    try:
+        if note.status != "published" or (
+            publication_delivery(host, note.idea_id, operation) != "published"
         ):
             return False
-    return True
+        if not publication_visible(host, note, issuers, reader, operation):
+            return False
+        if reader.source_check is not None:
+            return reader.source_check(note, operation)
+        return edition_rights.source_independent(iq, host, note, operation)
+    except (LookupError, TypeError, ValueError) as error:
+        _LOG.warning("Invalid publication listing records (%s).", type(error).__name__)
+        return False
 
 
 def _live_hit(
-    iq_db: sqlite3.Connection, host_db: sqlite3.Connection, indexed_id: str, actor_id: int
+    iq_db: sqlite3.Connection,
+    host_db: sqlite3.Connection,
+    indexed_id: str,
+    reader: PublicationReader,
 ) -> NoteHit | None:
+    actor_id = reader.actor_id
     note = _note(iq_db, indexed_id)
-    if note is None or note.status != "published" or str(note.idea_id) != indexed_id:
+    if actor_id is None or note is None or note.status != "published":
+        return None
+    if str(note.idea_id) != indexed_id:
         return None
     idea = thesis.idea(iq_db, note.idea_id)
     if idea.state != "published" or idea.owner_id != note.owner_id:
@@ -272,7 +457,19 @@ def _live_hit(
     version = thesis.latest_version(iq_db, note.idea_id)
     if version is None or not _can_read(host_db, note, version, actor_id):
         return None
-    return NoteHit(note.idea_id, version.issuers, note.mnpi_label, idea.title, version.text)
+    operation = publication_operation(iq_db, note.idea_id)
+    if operation is not None and not publication_listed(
+        (iq_db, host_db), note, version.issuers, reader, operation
+    ):
+        return None
+    projection = json.loads(operation["projection_json"]) if operation is not None else {}
+    return NoteHit(
+        note.idea_id,
+        version.issuers,
+        note.mnpi_label,
+        idea.title,
+        projection.get("text", version.text),
+    )
 
 
 @contextmanager
@@ -285,9 +482,14 @@ def _read_snapshot(db: sqlite3.Connection) -> Iterator[None]:
 
 
 def search(
-    iq_db: sqlite3.Connection, host_db: sqlite3.Connection, query: str, *, actor_id: int
+    iq_db: sqlite3.Connection,
+    host_db: sqlite3.Connection,
+    query: str,
+    *,
+    actor_id: int,
+    **scope: Unpack[SourceLookup],
 ) -> tuple[NoteHit, ...]:
-    """Use FTS for candidate IDs and retrieve content only from authorized live editions."""
+    """Retrieve authorized FTS hits. Supply a live source check when evidence is configured."""
     if type(actor_id) is not int or not 1 <= actor_id < 2**63:
         raise ValueError("A valid actor ID is required.")
     if iq_db.in_transaction or host_db.in_transaction:
@@ -295,6 +497,9 @@ def search(
     match = sanitize_fts5_query(query)
     if not match:
         return ()
+    reader = PublicationReader(
+        actor_id, scope.get("outside", ()), source_check=scope.get("source_check")
+    )
     try:
         with _read_snapshot(host_db), _read_snapshot(iq_db):
             candidates = host_db.execute(
@@ -306,7 +511,7 @@ def search(
                 if not isinstance(indexed_id, str):
                     continue
                 try:
-                    hit = _live_hit(iq_db, host_db, indexed_id, actor_id)
+                    hit = _live_hit(iq_db, host_db, indexed_id, reader)
                 except (ValueError, LookupError) as error:
                     _LOG.warning("Skipping malformed research note (%s).", type(error).__name__)
                     continue

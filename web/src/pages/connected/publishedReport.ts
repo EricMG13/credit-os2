@@ -471,6 +471,7 @@ export type PublishedRun = {
     firstModelCall?: { started: string; attempt: number | null };
   };
   publicationVerified?: boolean;
+  deliveryDigest?: string | null;
   lead?: PublishedLead | null;
   assessmentScope?: AssessmentScope;
   publishedAt?: string | null;

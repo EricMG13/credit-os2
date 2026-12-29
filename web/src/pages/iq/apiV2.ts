@@ -231,3 +231,126 @@ export async function getRunDraft(
     signal,
   });
 }
+
+type CohortDimensions = {
+  metric: string;
+  period: string;
+  unit: string;
+  definition: string | null;
+  currency: string | null;
+  scale: string | null;
+  instrumentScope: string | null;
+};
+type CohortBasis = CohortDimensions & {
+  quantityFamily: "ratio" | "monetary";
+  subjectIssuerId: string;
+  expectedInstruments: Readonly<Record<string, string>>;
+};
+type CohortObservation = CohortDimensions & {
+  issuerId: string;
+  issuerName: string;
+  instrumentId: string | null;
+  sourceRef: string | null;
+};
+export type CohortComparisonRow = CohortObservation & {
+  value: string | null;
+  display: string;
+  eligible: boolean;
+  exclusionReason: string | null;
+  flag: string | null;
+};
+type CohortView = {
+  median: string | null;
+  includedCount: number;
+  withheld: boolean;
+  withheldReason: string | null;
+};
+export type CohortComparisonPayload = {
+  order: "neutral";
+  basis: CohortBasis;
+  cohortMembers: readonly string[];
+  rows: readonly CohortComparisonRow[];
+  subjectIncluded: CohortView;
+  peersOnly: CohortView;
+};
+export type JointComparisonPayload = {
+  cohortMembers: readonly string[];
+  parentResults: readonly {
+    stepId: string;
+    resultId: string;
+    resultVersion: number;
+    topicKey: string;
+    answer: string;
+  }[];
+  orderOfNames: "neutral" | { entryId: number; text: string };
+  answer: string;
+  comparison: CohortComparisonPayload | null;
+};
+type ResultIdentity = { resultId: string; resultVersion: number };
+type ResultDetail = ResultIdentity & {
+  messageId: number | null;
+  stepId: string | null;
+  reviewState: "current" | "needs_review";
+  reviewReason: string | null;
+  requiresFreshDecision: boolean;
+  sourcePins: readonly Record<string, unknown>[];
+};
+export type TypedComparisonItem = ResultDetail & { kind: "comparison" } & (
+    | {
+        variant: "direct";
+        stepId: null;
+        payload: CohortComparisonPayload;
+        comparison: CohortComparisonPayload;
+        matrix: CohortComparisonPayload;
+      }
+    | {
+        variant: "joint";
+        stepId: "W-J";
+        payload: JointComparisonPayload;
+        comparison: JointComparisonPayload;
+        matrix: CohortComparisonPayload | null;
+      }
+  );
+type PendingJointDetail = ResultDetail & {
+  kind: "comparison";
+  variant: "pending";
+  payload: { state: "pending" };
+  comparison: { state: "pending" };
+  matrix: null;
+};
+type LegacyComparisonDetail = ResultDetail & {
+  kind: "comparison";
+  variant: "legacy";
+  payload: Record<string, unknown>;
+  comparison: Record<string, unknown>;
+  matrix: null;
+};
+type NonComparisonResultDetail = ResultDetail & {
+  kind: "step_output" | "analysis" | "legacy_text";
+  payload: Record<string, unknown>;
+};
+export type TypedResultDetail =
+  TypedComparisonItem | PendingJointDetail | LegacyComparisonDetail | NonComparisonResultDetail;
+
+export const isCompletedComparison = (detail: TypedResultDetail): detail is TypedComparisonItem =>
+  detail.kind === "comparison" && (detail.variant === "direct" || detail.variant === "joint");
+
+type ComparisonRequest = {
+  target: Pick<CohortBasis, "metric" | "period" | "unit" | "quantityFamily" | "subjectIssuerId"> &
+    Partial<CohortBasis>;
+  observations: readonly (Pick<
+    CohortObservation,
+    "issuerId" | "issuerName" | "metric" | "period" | "unit"
+  > &
+    Partial<CohortObservation> & { value: string | number | null })[];
+};
+
+const resultPath = (sid: string, rid: string) => u(sid, `results/${encodeURIComponent(rid)}`);
+export const listSessionResults = (sid: string, signal?: AbortSignal) =>
+  call<{ results: readonly TypedComparisonItem[] }>(u(sid, "results"), { signal });
+export const getSessionResult = (sid: string, rid: string, signal?: AbortSignal) =>
+  call<TypedResultDetail>(resultPath(sid, rid), { signal });
+export const createCohortComparison = (sid: string, body: ComparisonRequest) =>
+  post<ResultIdentity & { comparison: CohortComparisonPayload }>(u(sid, "compare"), body);
+export const exportSessionResult = (sid: string, rid: string) =>
+  call<TypedComparisonItem>(`${resultPath(sid, rid)}/export`);

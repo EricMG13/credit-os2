@@ -338,29 +338,43 @@ _TYPED_RESULT_TABLES = (
     "CREATE INDEX result_source_edges_by_result ON result_source_edges(result_id, node_key)",
 )
 _V6 = (*_V5, *_NOTE_TABLES)
-_ADD_V7_TABLES = (*_NOTE_TABLES, *_TYPED_RESULT_TABLES)
-_UPGRADE_TO_V7 = (*_INSTALL_HISTORY, *_ADD_V7_TABLES)
+_V7 = (*_V6, *_TYPED_RESULT_TABLES)
+_NOTE_RESULT_TABLE = """CREATE TABLE note_entry_results (
+    entry_id INTEGER PRIMARY KEY REFERENCES note_entries(id),
+    result_id TEXT NOT NULL REFERENCES typed_results(id),
+    result_version INTEGER NOT NULL CHECK (result_version > 0),
+    kind TEXT NOT NULL CHECK (kind IN ('comparison', 'step_output', 'analysis')),
+    structured_json TEXT NOT NULL CHECK (json_valid(structured_json)),
+    source_pins_json TEXT NOT NULL CHECK (
+        json_valid(source_pins_json) AND json_type(source_pins_json) = 'array'
+    ),
+    claim_binding_json TEXT NOT NULL CHECK (json_valid(claim_binding_json)),
+    created_at TEXT NOT NULL
+)"""
+_ADD_V8_TABLES = (*_NOTE_TABLES, *_TYPED_RESULT_TABLES, _NOTE_RESULT_TABLE)
+_UPGRADE_TO_V8 = (*_INSTALL_HISTORY, *_ADD_V8_TABLES)
 FAMILY: Final[install.Family] = install.Family(
     name="iq2workbench",
-    version=7,
-    ddl=(*_V6, *_TYPED_RESULT_TABLES),
+    version=8,
+    ddl=(*_V7, _NOTE_RESULT_TABLE),
     migrations=(
         install.Migration(
-            1, DDL, (f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}", *_UPGRADE_TO_V7)
+            1, DDL, (f"ALTER TABLE turn_inputs ADD COLUMN {_TURN_FIELDS}", *_UPGRADE_TO_V8)
         ),
         install.Migration(
             2,
             (*DDL[:7], _TURN_TABLE, DDL[8], _TURN_GUARD, *DDL[10:]),
-            _UPGRADE_TO_V7,
+            _UPGRADE_TO_V8,
         ),
         install.Migration(
             3,
             (*DDL[:7], _TURN_TABLE, DDL[8], _REFUSAL_GUARD, *DDL[10:]),
-            _UPGRADE_TO_V7,
+            _UPGRADE_TO_V8,
         ),
-        install.Migration(4, _V4, _UPGRADE_TO_V7),
-        install.Migration(5, _V5, _ADD_V7_TABLES),
-        install.Migration(6, _V6, _TYPED_RESULT_TABLES),
+        install.Migration(4, _V4, _UPGRADE_TO_V8),
+        install.Migration(5, _V5, _ADD_V8_TABLES),
+        install.Migration(6, _V6, (*_TYPED_RESULT_TABLES, _NOTE_RESULT_TABLE)),
+        install.Migration(7, _V7, (_NOTE_RESULT_TABLE,)),
     ),
 )
 
@@ -381,6 +395,11 @@ def has_workbench_tables(db: sqlite3.Connection) -> bool:
 def has_typed_result_tables(db: sqlite3.Connection) -> bool:
     """Both v7 tables are installed in the same transaction."""
     return has_table(db, "typed_results")
+
+
+def has_note_entry_result_table(db: sqlite3.Connection) -> bool:
+    """Check whether kept entries can hold structured result snapshots."""
+    return has_table(db, "note_entry_results")
 
 
 def validate_title(value: object) -> str | None:

@@ -6,14 +6,17 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Container, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass, replace
 from datetime import datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text
-from deploy_workflow.iq import chat
-from deploy_workflow.iq.workbench_schema import has_typed_result_tables
+from deploy_workflow.iq import chat, cohort_compare
+from deploy_workflow.iq.workbench_schema import has_table, has_typed_result_tables
+
+if TYPE_CHECKING:
+    from deploy_workflow.iq.chains_plan import ChainStep
 
 NodeKind = Literal["step", "cell", "claim", "scenario", "note"]
 SourceKind = Literal["run", "document", "file", "step", "cell", "claim", "result"]
@@ -378,6 +381,404 @@ def assert_inputs_current(db: sqlite3.Connection, result_ids: Sequence[str]) -> 
             raise StaleInputError("An upstream result is unavailable or needs review.")
 
 
+def assert_parent_versions_current(
+    db: sqlite3.Connection, expected_parents: Sequence[tuple[str, int]]
+) -> None:
+    """Require each requested result to be current at exactly the pinned version."""
+    if len({rid for rid, _ in expected_parents}) != len(expected_parents):
+        raise StaleInputError("Duplicate parent results.")
+    if expected_parents and not has_typed_result_tables(db):
+        raise StaleInputError("An upstream result is unavailable.")
+    for rid, version in expected_parents:
+        if (
+            db.execute(
+                "SELECT 1 FROM typed_results WHERE id = ? AND result_version = ? "
+                "AND review_state = 'current'",
+                (rid, version),
+            ).fetchone()
+            is None
+        ):
+            raise StaleInputError("An upstream result changed or is unavailable.")
+
+
+@dataclass(frozen=True)
+class JointParent:
+    """An upstream identity and the content supplied to one joint attempt."""
+
+    idx: int
+    step_id: str
+    result_id: str
+    version: int
+    topic_key: str
+    answer: str
+    observation: Mapping[str, Any] | None
+
+    def pair(self) -> tuple[str, int]:
+        return self.result_id, self.version
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> JointParent:
+        payload = json.loads(row["payload_json"])
+        body = payload.get("body") if isinstance(payload, dict) else None
+        topic = row["topic_key"]
+        if not isinstance(body, str) or not isinstance(topic, str):
+            raise StaleInputError("Invalid parent answer.")
+        data = payload.get("verifiedCohortObservation")
+        observation = None
+        if isinstance(data, dict) and not cohort_compare.contains_desk_fields(data):
+            observation = data
+        return cls(
+            row["idx"],
+            row["step_id"],
+            row["id"],
+            row["result_version"],
+            topic,
+            cohort_compare.scrub_desk_text(body),
+            observation,
+        )
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "stepId": self.step_id,
+            "resultId": self.result_id,
+            "resultVersion": self.version,
+            "topicKey": self.topic_key,
+            "answer": self.answer,
+        }
+
+
+def joint_parent_rows(
+    db: sqlite3.Connection, session_id: str, chain_id: str, depends_on: Sequence[int]
+) -> tuple[sqlite3.Row, ...]:
+    if not has_typed_result_tables(db):
+        raise StaleInputError("Cohort parents are unavailable.")
+    return tuple(
+        db.execute(
+            """SELECT r.*, s.idx, s.topic_key FROM typed_results r
+           JOIN iq_chain_steps s ON s.chain_id = r.chain_id AND s.message_id = r.message_id
+           WHERE r.chain_id = ? AND r.session_id = ? AND r.kind = 'step_output'
+             AND s.idx IN (SELECT value FROM json_each(?))
+           ORDER BY s.idx, r.id""",
+            (chain_id, session_id, _json(depends_on)),
+        )
+    )
+
+
+def cohort_members_key(chain_id: str) -> str:
+    return f"chain_cohort_members:{chain_id}"
+
+
+def _canonical_members(value: object) -> frozenset[str]:
+    if not isinstance(value, list) or not all(
+        isinstance(key, str) and key.startswith("id:") and len(key) > 3 for key in value
+    ):
+        return frozenset()
+    members = frozenset(value)
+    return members if len(members) == len(value) and len(members) >= 2 else frozenset()
+
+
+def chain_cohort_members(db: sqlite3.Connection, chain_id: str) -> frozenset[str]:
+    row = db.execute(
+        "SELECT value FROM meta WHERE key = ?", (cohort_members_key(chain_id),)
+    ).fetchone()
+    if row is None or not has_table(db, "iq_chain_steps"):
+        return frozenset()
+    try:
+        members = _canonical_members(json.loads(row[0]))
+    except (ValueError, RecursionError):
+        return frozenset()
+    topics = {
+        item[0]
+        for item in db.execute(
+            "SELECT DISTINCT topic_key FROM iq_chain_steps WHERE chain_id = ? "
+            "AND topic_key IS NOT NULL",
+            (chain_id,),
+        )
+    }
+    return members if topics == members else frozenset()
+
+
+def cohort_members_visible(
+    members: frozenset[str], entitled: Container[str] | None, admitted: Container[str] | None
+) -> bool:
+    return (
+        bool(members)
+        and admitted is not None
+        and all(key in admitted and (entitled is None or key in entitled) for key in members)
+    )
+
+
+def is_cohort_step_message(db: sqlite3.Connection, message_id: int) -> bool:
+    return (
+        has_table(db, "iq_chain_steps")
+        and db.execute(
+            "SELECT 1 FROM iq_chain_steps WHERE message_id = ? "
+            "AND skill_id = ? AND topic_key IS NULL",
+            (message_id, cohort_compare.JOINT_SKILL),
+        ).fetchone()
+        is not None
+    )
+
+
+@dataclass(frozen=True)
+class JointAttempt:
+    parents: tuple[JointParent, ...]
+    order: Mapping[str, Any]
+
+    @staticmethod
+    def key(kind: str, cid: str, idx: int, mid: int) -> str:
+        return f"chain_joint_{kind}:{cid}:{idx}:{mid}"
+
+    def persist(self, db: sqlite3.Connection, cid: str, idx: int, mid: int) -> None:
+        parents = [astuple(parent) for parent in self.parents]
+        db.executemany(
+            "INSERT INTO meta (key, value) VALUES (?, ?)",
+            [
+                (self.key(kind, cid, idx, mid), _json(value))
+                for kind, value in (("parents", parents), ("order", self.order))
+            ],
+        )
+
+    @classmethod
+    def discard(cls, db: sqlite3.Connection, cid: str, idx: int, mid: int) -> None:
+        db.execute(
+            "DELETE FROM meta WHERE key IN (?, ?)",
+            (cls.key("parents", cid, idx, mid), cls.key("order", cid, idx, mid)),
+        )
+
+    @classmethod
+    def read(cls, db: sqlite3.Connection, cid: str, idx: int, mid: int) -> JointAttempt:
+        def load(kind: str) -> Any:
+            row = db.execute(
+                "SELECT value FROM meta WHERE key = ?", (cls.key(kind, cid, idx, mid),)
+            ).fetchone()
+            if row is None:
+                raise StaleInputError("Missing joint attempt pins.")
+            return json.loads(row[0])
+
+        parents = load("parents")
+        if not isinstance(parents, list) or not all(_valid_parent_pin(pin) for pin in parents):
+            raise StaleInputError("Invalid joint parent pins.")
+        order = load("order")
+        if (
+            not isinstance(order, dict)
+            or set(order) != {"entryId", "text"}
+            or type(order["entryId"]) is not int
+            or not isinstance(order["text"], str)
+            or cohort_compare.contains_desk_text(order["text"])
+        ):
+            raise StaleInputError("Invalid joint ordering pin.")
+        return cls(tuple(JointParent(*pin) for pin in parents), order)
+
+
+def _valid_parent_pin(pin: object) -> bool:
+    return (
+        isinstance(pin, list)
+        and len(pin) == 7
+        and type(pin[0]) is int
+        and isinstance(pin[1], str)
+        and isinstance(pin[2], str)
+        and type(pin[3]) is int
+        and pin[3] > 0
+        and isinstance(pin[4], str)
+        and isinstance(pin[5], str)
+        and (pin[6] is None or isinstance(pin[6], dict))
+        and not cohort_compare.contains_desk_fields(pin)
+    )
+
+
+def _decode_pins(row: sqlite3.Row) -> list[Mapping[str, Any]]:
+    pins = json.loads(row["source_pins_json"])
+    if not isinstance(pins, list) or not all(isinstance(pin, dict) for pin in pins):
+        raise StaleInputError("Invalid joint source pins.")
+    return pins
+
+
+@dataclass(frozen=True)
+class JointSources:
+    edges: Sequence[SourceEdge] = ()
+    changes: Sequence[SourceTransition] = ()
+
+
+_EMPTY_JOINT_SOURCES = JointSources()
+
+
+def validate_joint_sources(members: frozenset[str], rows: Sequence[sqlite3.Row]) -> None:
+    for row in rows:
+        for pin in _decode_pins(row):
+            key = pin.get("issuerKey")
+            if not isinstance(key, str) or key not in members:
+                raise StaleInputError("A parent pin does not belong to the cohort.")
+
+
+def _joint_pins(
+    members: frozenset[str], rows: Sequence[sqlite3.Row], pins: Sequence[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    merged: list[Mapping[str, Any]] = []
+    for source in (*pins, *(pin for row in rows for pin in _decode_pins(row))):
+        key = source.get("issuerKey")
+        if not isinstance(key, str) or key not in members:
+            raise StaleInputError("A parent pin does not belong to the cohort.")
+        if source not in merged and not cohort_compare.contains_desk_fields(source):
+            merged.append(source)
+    pinned = {pin["issuerKey"] for pin in merged}
+    return [*merged, *({"issuerKey": key} for key in sorted(members - pinned))]
+
+
+def joint_verified_comparison(
+    parents: Sequence[JointParent], members: frozenset[str]
+) -> dict[str, Any] | None:
+    """Use only verified parent observations. Checked dimensions may still lack a verified value."""
+    return cohort_compare.compare_verified_parent_observations(
+        [(parent.topic_key, parent.observation) for parent in parents], members
+    )
+
+
+def record_joint_comparison(
+    db: sqlite3.Connection,
+    result: ResultInput,
+    step: ChainStep,
+    *,
+    now: datetime,
+    sources: JointSources = _EMPTY_JOINT_SOURCES,
+) -> str:
+    """Commit the comparison from immutable dispatch pins and authoritative parent identities."""
+    cid, mid = result.chain_id, result.message_id
+    if cid is None or mid is None:
+        raise StaleInputError("Missing joint attempt identity.")
+    attempt = JointAttempt.read(db, cid, step.idx, mid)
+    depends_on = step.depends_on
+    if sorted(pin.idx for pin in attempt.parents) != sorted(depends_on):
+        raise StaleInputError("Joint pins must cover every dependency exactly once.")
+    live = joint_parent_rows(db, result.session_id, cid, depends_on)
+    if tuple(row["idx"] for row in live) != depends_on:
+        raise StaleInputError("Joint parent rows no longer match the dependency steps.")
+    lookup = {(row["idx"], row["step_id"], row["id"]): row for row in live}
+    parent_rows, parent_edges, changes = [], [], []
+    for pin in attempt.parents:
+        row = lookup.get((pin.idx, pin.step_id, pin.result_id))
+        if (
+            row is None
+            or row["topic_key"] != pin.topic_key
+            or pin.step_id != f"step-{pin.idx}"
+            or row["result_version"] < pin.version
+        ):
+            raise StaleInputError("Invalid joint parent identity or version.")
+        parent_rows.append(row)
+        edge = replace(
+            parent_result_edge(cohort_compare.JOINT_STEP, row), pinned_version=str(pin.version)
+        )
+        parent_edges.append(edge)
+        if row["result_version"] != pin.version or row["review_state"] != "current":
+            changes.append(
+                SourceTransition("result", edge.depends_on_key, str(row["result_version"]))
+            )
+    members = chain_cohort_members(db, cid)
+    if not members or cohort_compare.contains_desk_text(_json(sorted(members))):
+        raise StaleInputError("Invalid joint cohort members.")
+    payload = {
+        "cohortMembers": sorted(members),
+        "parentResults": cohort_compare.ordered_joint_parent_payloads(
+            [pin.to_payload() for pin in attempt.parents]
+        ),
+        "orderOfNames": dict(attempt.order),
+        "answer": cohort_compare.scrub_desk_text(result.payload["answer"]),
+    }
+    structured = joint_verified_comparison(attempt.parents, members)
+    if structured is not None:
+        payload["comparison"] = structured
+    label: chat.Label = (
+        "private" if any(row["label"] == "private" for row in parent_rows) else result.label
+    )
+    comparison = replace(
+        result,
+        payload=payload,
+        source_pins=_joint_pins(members, parent_rows, result.source_pins),
+        label=label,
+    )
+    return record_result(
+        db,
+        comparison,
+        edges=(*sources.edges, *parent_edges),
+        now=now,
+        changes=(*sources.changes, *changes),
+    )
+
+
+def has_cohort_references(db: sqlite3.Connection, session_id: str | None) -> bool:
+    if (
+        has_typed_result_tables(db)
+        and db.execute(
+            """SELECT 1 FROM typed_results WHERE (? IS NULL OR session_id = ?)
+           AND kind = 'comparison' AND (
+             json_type(payload_json, '$.rows') IS NOT NULL
+             OR json_type(payload_json, '$.cohortMembers') IS NOT NULL
+             OR (step_id = 'W-J' AND json_extract(payload_json, '$.state') IS NOT 'pending')
+           ) LIMIT 1""",
+            (session_id, session_id),
+        ).fetchone()
+        is not None
+    ):
+        return True
+    return (
+        has_table(db, "iq_chain_steps")
+        and db.execute(
+            """SELECT 1 FROM iq_chain_steps s JOIN iq_chains c ON c.id = s.chain_id
+           WHERE s.skill_id = ? AND (? IS NULL OR c.session_id = ?) LIMIT 1""",
+            (cohort_compare.JOINT_SKILL, session_id, session_id),
+        ).fetchone()
+        is not None
+    )
+
+
+def _structured_members(
+    db: sqlite3.Connection, row: sqlite3.Row, payload: object
+) -> frozenset[str] | None:
+    if row["kind"] != "comparison":
+        return None
+    if not isinstance(payload, dict):
+        return frozenset()
+    joint = row["step_id"] == cohort_compare.JOINT_STEP and payload.get("state") != "pending"
+    if not (joint or "rows" in payload or "cohortMembers" in payload):
+        return None
+    members = _canonical_members(payload.get("cohortMembers"))
+    if (row["chain_id"] is not None and chain_cohort_members(db, row["chain_id"]) != members) or (
+        (not joint or "rows" in payload) and _row_members(payload.get("rows")) != members
+    ):
+        return frozenset()
+    if "comparison" in payload:
+        nested = payload["comparison"]
+        if not isinstance(nested, dict) or _row_members(nested.get("rows")) != members:
+            return frozenset()
+    return members
+
+
+def _row_members(rows: object) -> frozenset[str]:
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return frozenset()
+    return _canonical_members([row.get("issuerId", row.get("issuer_id")) for row in rows])
+
+
+def _result_withheld(
+    db: sqlite3.Connection,
+    row: sqlite3.Row,
+    access: tuple[Container[str] | None, Container[str] | None],
+) -> bool:
+    entitled, admitted = access
+    pins = json.loads(row["source_pins_json"])
+    if _withheld(pins, entitled):
+        return True
+    members = _structured_members(db, row, json.loads(row["payload_json"]))
+    if members is None:
+        return False
+    pin_keys = {
+        pin.get("issuerKey")
+        for pin in pins
+        if isinstance(pin, dict) and isinstance(pin.get("issuerKey"), str)
+    }
+    return not cohort_members_visible(members, entitled, admitted) or members != pin_keys
+
+
 def _withheld(pins: Sequence[object], entitled_issuers: Container[str] | None) -> bool:
     return entitled_issuers is not None and any(
         not isinstance(pin, dict)
@@ -389,26 +790,35 @@ def _withheld(pins: Sequence[object], entitled_issuers: Container[str] | None) -
     )
 
 
+class _ResultAccess(TypedDict, total=False):
+    expected_session_id: str | None
+    admitted_issuers: Container[str] | None
+
+
 def project_for_actor(
     db: sqlite3.Connection,
     result_id: str,
     *,
     entitled_issuers: Container[str] | None,
     force_withheld: bool = False,
+    **access: Unpack[_ResultAccess],
 ) -> dict[str, Any]:
     """Project one result, returning an empty mapping for an absent result."""
+    expected_session_id = access.get("expected_session_id")
+    admitted_issuers = access.get("admitted_issuers")
     if not has_typed_result_tables(db):
         return {}
     row = db.execute("SELECT * FROM typed_results WHERE id = ?", (result_id,)).fetchone()
-    if row is None:
+    if row is None or (
+        expected_session_id is not None and row["session_id"] != expected_session_id
+    ):
         return {}
     identity = {
         "schemaVersion": row["schema_version"],
         "resultId": row["id"],
         "resultVersion": row["result_version"],
     }
-    pins = json.loads(row["source_pins_json"])
-    if force_withheld or _withheld(pins, entitled_issuers):
+    if force_withheld or _result_withheld(db, row, (entitled_issuers, admitted_issuers)):
         return {**identity, "available": False, "status": "unavailable"}
     return {
         **identity,
@@ -419,7 +829,7 @@ def project_for_actor(
         "reviewState": row["review_state"],
         "requiresFreshDecision": bool(row["requires_fresh_decision"]),
         "available": True,
-        "sourcePins": pins,
+        "sourcePins": json.loads(row["source_pins_json"]),
         "payload": json.loads(row["payload_json"]),
     }
 
@@ -430,18 +840,16 @@ def withheld_result_rows(
     *,
     entitled_issuers: Container[str] | None,
     withheld_messages: frozenset[int] = frozenset(),
+    admitted_issuers: Container[str] | None = None,
 ) -> tuple[sqlite3.Row, ...]:
-    if entitled_issuers is None or not has_typed_result_tables(db):
+    if not has_typed_result_tables(db):
         return ()
     rows = db.execute(
-        "SELECT id, message_id, source_pins_json FROM typed_results "
-        "WHERE session_id = ? ORDER BY id",
+        "SELECT * FROM typed_results WHERE session_id = ? ORDER BY id",
         (session_id,),
     ).fetchall()
     denied = {
-        row["id"]
-        for row in rows
-        if _withheld(json.loads(row["source_pins_json"]), entitled_issuers)
+        row["id"] for row in rows if _result_withheld(db, row, (entitled_issuers, admitted_issuers))
     }
     messages = withheld_messages | {
         row["message_id"] for row in rows if row["id"] in denied and row["message_id"] is not None

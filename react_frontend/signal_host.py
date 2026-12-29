@@ -63,6 +63,7 @@ from deploy_workflow.accounts import watchlists
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply, refuse
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq.safelog import error_frames
 from deploy_workflow.research import weblookup, websearch
 from deploy_workflow.signal import ai_briefing, ai_run, briefings, fetch, service, store
 from deploy_workflow.signal.briefings import ScopePrincipal
@@ -596,6 +597,7 @@ class SignalHost:
         environ: Mapping[str, str],
         library: Callable[[], Sequence[Any]] | None = None,
         projection_path: Path | None = None,
+        on_pass_hook: Callable[[], None] | None = None,
         **options: Unpack[_HostOptions],
     ) -> None:
         if projection_path is not None and projection_path.resolve(
@@ -606,6 +608,7 @@ class SignalHost:
             )
         self.publisher = SignalProjectionPublisher(root)
         self._library = library
+        self._on_pass_hook = on_pass_hook
         ai_env = ai_environ(environ)
         self.projection_path = projection_path
         self._local_user_id = options.get("local_user_id")
@@ -667,6 +670,11 @@ class SignalHost:
     def _on_pass(self) -> None:
         self.publish_projection()
         self._refresh_coverage_projection()
+        if self._on_pass_hook is not None:
+            try:
+                self._on_pass_hook()
+            except Exception as err:  # noqa: BLE001 - fail-open: redact pass-hook errors
+                error_frames(log, "Monitoring on-pass hook", err)
 
     def _executor(self) -> _DaemonPool:
         with self._executor_lock:

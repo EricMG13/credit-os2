@@ -51,8 +51,13 @@ from deploy_workflow.iq import forks as iq_forks
 from deploy_workflow.iq import holds as iq_holds
 from deploy_workflow.iq import (
     install,
+    monitoring_job,
+    monitoring_schema,
     notes_schema,
     outbound_policy,
+    publication_service,
+    publications_schema,
+    scenarios_schema,
     schema_1b,
     step_holds_schema,
     workbench_schema,
@@ -65,6 +70,7 @@ from deploy_workflow.iq import spend as iq_spend
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq import thesis as iq_thesis
 from deploy_workflow.iq.chat_store import ChatStore
+from deploy_workflow.iq.publication_authority import PublicationConfig
 from deploy_workflow.platform_io import runtime_asset_path
 from deploy_workflow.run_start import (
     public_sources,
@@ -164,11 +170,14 @@ from .routes_deliverables import _valid_report_folder as _valid_report_folder
 from .routes_deliverables import _visible_publication as _visible_publication
 from .routes_deliverables import _visible_scope as _visible_scope
 from .routes_deliverables import _without_workspace as _without_workspace
+from .routes_notes import _MONITOR_PATH as _MONITOR_PATH
 from .routes_notes import _iq_1b_request as _iq_1b_request
 from .routes_notes import _iq_chat_any_request as _iq_chat_any_request
 from .routes_notes import _iq_chat_request as _iq_chat_request
 from .routes_notes import _iq_chat_v2_request as _iq_chat_v2_request
 from .routes_notes import _iq_request as _iq_request
+from .routes_scenarios import is_path as _scenario_path
+from .routes_scenarios import scenario_request as _scenario_request
 
 PROJECT = Path(__file__).resolve().parent.parent
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
@@ -414,9 +423,10 @@ class _SignalReplies(service.Handler):
         self.account = None
         parsed = super().parse_request()
         routes = self._routes
-        admin = parsed and _account_api(self._safe_request_target(self.path))
-        if admin and routes is not None and not hasattr(self, f"do_{self.command}"):
-            self.serve_request(lambda url: _admin_api_request(self, url, routes))
+        path = self._safe_request_target(self.path) if parsed else ""
+        guarded = _account_api(path) or _MONITOR_PATH.fullmatch(path)
+        if guarded and routes is not None and not hasattr(self, f"do_{self.command}"):
+            _other_method(self, routes.signal, routes)
             return False
         return parsed
 
@@ -534,6 +544,7 @@ class _AppRoutes(NamedTuple):
     host_private_dir: Path | None = None
     shared_catalog_dir: Path | None = None
     session_hmac_key: bytes = b""
+    publication_config: PublicationConfig = PublicationConfig("", "unconfigured")
 
 
 _PAGE_HEADERS = {
@@ -820,6 +831,8 @@ def _other_method(
         handler.serve_request(lambda url: _admin_api_request(handler, url, routes))
     elif watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif _scenario_path(path):
+        handler.serve_request(lambda url: _scenario_request(handler, url, routes))
     elif iq_1b.is_1b_path(path):
         handler.serve_request(lambda url: _iq_1b_request(handler, url, routes))
     elif iq_chat_v2.is_v2_path(path) or iq_chat.is_chat_path(path):
@@ -846,6 +859,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     path = url.path
     handler._auth_get(url)
     _snapshot_get(handler, url, routes)
+    _scenario_request(handler, url, routes)
     _admin_api_request(handler, url, routes)
     _watchlists_request(handler, url, routes)
     _iq_1b_request(handler, url, routes)
@@ -1001,6 +1015,7 @@ def _handler(
             self._auth_post(url)
             _admin_api_request(self, url, routes)
             _snapshot_post(self, url, routes)
+            _scenario_request(self, url, routes)
             _watchlists_request(self, url, routes)
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
@@ -1019,6 +1034,7 @@ def _handler(
 
         def _delete(self, url: SplitResult) -> None:
             _admin_api_request(self, url, routes)
+            _scenario_request(self, url, routes)
             _watchlists_request(self, url, routes)
             _iq_1b_request(self, url, routes)
             _iq_chat_v2_request(self, url, routes)
@@ -1409,6 +1425,22 @@ def _hosted_signal(
     local_account: account_store.Account | None,
     coverage_service: CoverageService,
 ) -> Iterator[signal_host.SignalHost | None]:
+    def monitor() -> None:
+        if accounts is None or (private := scheduler.settings.host_private_dir) is None:
+            return
+        root, iq_path = scheduler.layout.root, accounts / iq_store.FILE
+        if not iq_path.is_file() or not (private / HOST_PRIVATE_FILE).is_file():
+            return
+        with (
+            install.connect(iq_path) as iq,
+            closing(open_host_private(private, shared_root=root)) as db,
+        ):
+            sync = publication_service.reconcile_lineage_chronology
+            context = monitoring_job.MonitoringContext(
+                iq, db, root, iq_routes._now, chronology_sync=sync
+            )
+            monitoring_job.on_signal_updated(context)
+
     portfolio_store = reference_portfolios.Store(
         reference_portfolio.standing_root(scheduler.layout)
     )
@@ -1422,6 +1454,7 @@ def _hosted_signal(
         run_owner_lookup=scheduler.run_account_id,
         principal_lookup=_principal_lookup(accounts, local_account),
         local_user_id=local_account.id if local_account is not None else None,
+        on_pass_hook=monitor,
     )
     with nullcontext() if host is None else closing(host):
         yield host
@@ -1489,6 +1522,9 @@ def _open_iq(
         install.ensure(accounts, workbench_schema.FAMILY)
         install.ensure(accounts, step_holds_schema.FAMILY)
         install.ensure(accounts, notes_schema.FAMILY)
+        install.ensure(accounts, publications_schema.FAMILY)
+        install.ensure(accounts, monitoring_schema.FAMILY)
+        install.ensure(accounts, scenarios_schema.FAMILY)
         deps = iq_routes.Deps(store, layout, accounts, desk, host_private_dir=host_private_dir)
         return deps, chat_store
     except iq_store.StoreRefused as error:
@@ -1612,6 +1648,17 @@ def _iq_chat_deps(  # noqa: PLR0913 - preserve the original positional dependenc
     return chat_deps
 
 
+def _publication_config(dist: Path) -> PublicationConfig:
+    manifest = dist / "connected-assets" / "source-provenance.json"
+    try:
+        provenance = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        provenance = None
+    commit = provenance.get("git_commit") if isinstance(provenance, dict) else None
+    sha = commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit) else ""
+    return PublicationConfig(sha, "unconfigured")
+
+
 @contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
@@ -1629,6 +1676,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     shared_catalog_dir: Path | None = None,
     local_user: str | None = None,
     iq_client_factory: iq_runtime.ClientFactory = iq_runtime.real_client,
+    publication_config: PublicationConfig | None = None,
     _front_build: tuple[bytes, dict[str, Path]] | None = None,
 ) -> Iterator[Server]:
     """Hold the upstream scheduler for the lifetime of the React HTTP server.
@@ -1737,6 +1785,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                 host_private_dir=host_private_dir,
                 shared_catalog_dir=shared_catalog_dir,
                 session_hmac_key=secrets.token_bytes(32),
+                publication_config=publication_config or _publication_config(dist),
             ),
             read_only=read_only,
         )

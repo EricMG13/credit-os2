@@ -151,6 +151,8 @@ def _library_get_request(handler: _SignalReplies, url: SplitResult, routes: _App
     library.check_principal(principal)
     if url.path == "/connected/library/evidence":
         raise library_evidence.evidence_reply_for_layout(handler._layout, url, principal)
+    from .routes_notes import note_comparison_policy
+
     sig_root = routes.signal.loop.root if routes.signal is not None else None
     iq, viewer = routes.iq, principal.account
     ctx = library.LibraryContext(
@@ -168,6 +170,8 @@ def _library_get_request(handler: _SignalReplies, url: SplitResult, routes: _App
         accounts_dir=handler.accounts,
         viewer_user_id=viewer.id if viewer is not None else None,
         viewer_is_admin=viewer is not None and viewer.profile_type == "admin",
+        shared_catalog_dir=routes.shared_catalog_dir,
+        note_comparison_access=note_comparison_policy(routes),
     )
     raise _library_index(handler._layout, library_ctx=ctx)
 
