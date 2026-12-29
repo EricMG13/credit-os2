@@ -801,7 +801,11 @@ def _lists(p: Projection) -> list[Payload]:
 def _starters(p: Projection) -> Payload:
     known = {(r.folder, r.digest) for r in p.runs}
     with p.deps.store.read() as db:
-        sessions = chat.sessions_of(db, p.actor)[:10]
+        sessions = [
+            session
+            for session in chat.sessions_of(db, p.actor)
+            if iq_chat._connector_visible(db, p.deps, session.id, p.actor)
+        ][:10]
         recent = [
             pin
             for session in sessions
@@ -890,19 +894,21 @@ def _starter_pins(p: Projection, handle: object) -> tuple[chat.Pin, ...]:
         raise _error("invalid_request", LOST_STARTER) from None
 
 
-def _activate(p: Projection, action: str, body: Payload) -> Payload:
+def _activate(deps: iq_chat.Deps, account: Account, action: str, body: Payload) -> Payload:
     fields = {"sessionId", "starterHandle"} if action == "activate" else {"sessionId"}
     if body.keys() - fields:
         raise SelectionError("invalid_request")
     sid = _string(body, "sessionId")
-    with p.deps.store.write() as db:
-        iq_chat._access(db, p.account, sid, "write")
+    with deps.store.write() as db:
+        iq_chat._access(db, account, sid, "write")
         key = f"chat_pending_starter:{sid}"
         if action == "discard":
             db.execute("DELETE FROM meta WHERE key = ?", (key,))
             return {"discarded": True}
+        iq_chat._require_connector_access(db, deps, sid, account.id, "write")
         handle = body.get("starterHandle")
-        _starter_pins(p, handle)
+        with _host(deps) as host:
+            _starter_pins(Projection(host, deps, account), handle)
         db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, handle))
         return {"starterHandle": handle}
 
@@ -917,11 +923,13 @@ def reply(
     if path == "/starters" and deps.host_private_dir is None and AUTHORITY_ENV not in os.environ:
         return http_base.Reply(200, {"starters": []})
     try:
+        action = path.rsplit("/", 1)[1]
+        if path in ("/starters/activate", "/starters/discard"):
+            return http_base.Reply(200, _activate(deps, account, action, body))
         with _host(deps) as db:
             if path == "/workspace-flags":
                 return http_base.Reply(200, _flags(db, account.id))
             p = Projection(db, deps, account)
-            action = path.rsplit("/", 1)[1]
             if path.startswith("/selections/"):
                 routes = getattr(handler, "_routes", None)
                 local = getattr(handler, "local_user_id", None) is not None
@@ -932,8 +940,6 @@ def reply(
                     principal,
                 )
                 out = _selection(p, views, action, body)
-            elif action in ("activate", "discard"):
-                out = _activate(p, action, body)
             else:
                 out = _starters(p)
             return http_base.Reply(200, out)
@@ -1057,6 +1063,17 @@ def admit(
 
 
 def valid_turn(deps: iq_chat.Deps, db: sqlite3.Connection, mid: int) -> bool | None:
+    query = """SELECT s.id, s.owner_id FROM sessions s
+               JOIN messages m ON m.session_id = s.id WHERE m.id = ?"""
+    row = db.execute(query, (mid,)).fetchone()
+    if row is not None:
+        sid, actor = row
+        if iq_chat._connector_visible(db, deps, sid, actor, processing=True):
+            return _valid_pins(deps, db, actor, mid)
+    return False
+
+
+def _valid_pins(deps: iq_chat.Deps, db: sqlite3.Connection, actor: int, mid: int) -> bool | None:
     binding = turn_prepare.turn_binding(db, mid)
     pins = tuple(
         pin
@@ -1065,10 +1082,6 @@ def valid_turn(deps: iq_chat.Deps, db: sqlite3.Connection, mid: int) -> bool | N
     )
     if not any(binding) and not pins:
         return True
-    actor = db.execute(
-        "SELECT s.owner_id FROM sessions s JOIN messages m ON m.session_id = s.id WHERE m.id = ?",
-        (mid,),
-    ).fetchone()[0]
     try:
         if pins != iq_tools.eligible_pins(deps.tools, actor, pins, strict=True):
             return False
