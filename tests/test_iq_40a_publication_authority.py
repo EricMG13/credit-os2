@@ -385,6 +385,152 @@ def test_revoked_activation_envelope_cannot_be_replayed(wave, monkeypatch):
     assert wave.post(_ACTIVATION, signed, status=422) == {"error": "authority_revoked"}
 
 
+def _seed_setting(db, key, raw):
+    db.execute(
+        "INSERT OR REPLACE INTO adm_settings (key, value_json, updated_at) VALUES (?, ?, ?)",
+        (key, raw, store.utc_text(datetime.now(UTC))),
+    )
+
+
+def _signed_digest(signed):
+    return hashlib.sha256(authority.canonical_json(signed).encode("ascii")).hexdigest()
+
+
+def test_superseded_activation_envelopes_cannot_be_replayed(wave, monkeypatch):
+    key = configure(wave, monkeypatch)
+    audience = [wave.owner.id]
+    first = key.envelope(audience, audience)
+    expiry = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+    second = key.envelope(audience, audience, expires_at=expiry)
+    activated = {"authorityState": "d04a_controlled_proof"}
+
+    assert wave.post(_ACTIVATION, first) == activated
+    assert wave.post(_ACTIVATION, second) == activated
+    assert wave.post(_ACTIVATION, second) == activated
+    assert wave.post(_ACTIVATION, first, status=422) == {"error": "authority_revoked"}
+    with _host(wave) as db:
+        row = db.execute(
+            "SELECT value_json FROM adm_settings WHERE key = ?", (authority.REVOKED_ENVELOPES_KEY,)
+        ).fetchone()
+        assert json.loads(row[0]) == [_signed_digest(first)]
+        grant = authority.active_grant(db, config=key.config, now=datetime.now(UTC))
+        assert grant is not None and grant.expires_at == datetime.fromisoformat(expiry)
+
+    assert wave.post(_ACTIVATION + "/revoke", {}) == {"revoked": True}
+    for signed in (first, second):
+        assert wave.post(_ACTIVATION, signed, status=422) == {"error": "authority_revoked"}
+
+
+@pytest.mark.parametrize("historical_action", ["revoke", "record"])
+def test_pre_upgrade_activation_audit_blocks_replay(wave, monkeypatch, historical_action):
+    key = configure(wave, monkeypatch)
+    audience = [wave.owner.id]
+    now = datetime.now(UTC)
+    stamp = store.utc_text(now)
+    old = key.envelope(audience, audience)
+    fresh = key.envelope(audience, audience, expires_at=(now + timedelta(hours=2)).isoformat())
+    marker = {"revoked": True, "revoked_at": stamp}
+    current = marker if historical_action == "revoke" else fresh
+    old_json = authority.canonical_json(old)
+    current_json = authority.canonical_json(current)
+    with _host(wave) as db, db:
+        _seed_setting(db, authority.ACTIVATION_KEY, current_json)
+        db.execute(
+            """INSERT INTO adm_audit_log
+               (actor_id, action, target, before_json, after_json, reason, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                wave.owner.id,
+                f"publication_activation_{historical_action}",
+                authority.ACTIVATION_KEY,
+                old_json,
+                current_json,
+                "IQ controlled publication proof",
+                stamp,
+            ),
+        )
+    assert wave.post(_ACTIVATION, old, status=422) == {"error": "authority_revoked"}
+    with _host(wave) as db, db:
+        _seed_setting(db, authority.ACTIVATION_KEY, old_json)
+        assert authority.active_grant(db, config=key.config, now=now) is None
+        _seed_setting(db, authority.ACTIVATION_KEY, current_json)
+    assert wave.post(_ACTIVATION, fresh) == {"authorityState": "d04a_controlled_proof"}
+    with _host(wave) as db:
+        row = db.execute(
+            "SELECT value_json FROM adm_settings WHERE key = ?", (authority.REVOKED_ENVELOPES_KEY,)
+        ).fetchone()
+        assert json.loads(row[0]) == [_signed_digest(old)]
+
+
+@pytest.mark.parametrize(
+    ("raw_register", "refusal"),
+    [
+        (None, "authority_revoked"),
+        ("corrupt", "invalid_activation"),
+        ('["not-hex"]', "invalid_activation"),
+    ],
+)
+def test_active_grant_fails_closed_for_revoked_or_invalid_register(
+    wave, monkeypatch, raw_register, refusal
+):
+    key = configure(wave, monkeypatch)
+    audience = [wave.owner.id]
+    signed = key.envelope(audience, audience)
+    assert wave.post(_ACTIVATION, signed) == {"authorityState": "d04a_controlled_proof"}
+    now = datetime.now(UTC)
+    with _host(wave) as db:
+        with db:
+            db.execute("PRAGMA ignore_check_constraints = ON")
+            if raw_register is None:
+                raw_register = json.dumps([_signed_digest(signed)])
+            _seed_setting(db, authority.REVOKED_ENVELOPES_KEY, raw_register)
+            db.execute("PRAGMA ignore_check_constraints = OFF")
+        assert authority.active_grant(db, config=key.config, now=now) is None
+        with pytest.raises(authority.ActivationRefused, match=f"^{refusal}$"):
+            authority.record_activation(
+                db, signed, actor_id=wave.owner.id, config=key.config, now=now
+            )
+
+
+@pytest.mark.parametrize("corrupt_activation", [False, True])
+def test_emergency_revoke_rebuilds_corrupt_register(wave, monkeypatch, caplog, corrupt_activation):
+    key = configure(wave, monkeypatch)
+    audience = [wave.owner.id]
+    first = key.envelope(audience, audience)
+    expiry = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+    second = key.envelope(audience, audience, expires_at=expiry)
+    wave.post(_ACTIVATION, first)
+    wave.post(_ACTIVATION, second)
+    with _host(wave) as db, db:
+        db.execute("PRAGMA ignore_check_constraints = ON")
+        _seed_setting(db, authority.REVOKED_ENVELOPES_KEY, "corrupt")
+        if corrupt_activation:
+            _seed_setting(db, authority.ACTIVATION_KEY, "corrupt")
+
+    assert wave.post(_ACTIVATION + "/revoke", {}) == {"revoked": True}
+    with _host(wave) as db:
+        raw, stamp = db.execute(
+            "SELECT value_json, updated_at FROM adm_settings WHERE key = ?",
+            (authority.ACTIVATION_KEY,),
+        ).fetchone()
+        assert json.loads(raw) == {"revoked": True, "revoked_at": stamp}
+        before, after = db.execute(
+            "SELECT before_json, after_json FROM adm_audit_log WHERE target = ? AND action = ?",
+            (authority.ACTIVATION_KEY, "publication_activation_revoke"),
+        ).fetchone()
+        assert before == ("corrupt" if corrupt_activation else authority.canonical_json(second))
+        assert after == raw
+        row = db.execute(
+            "SELECT value_json FROM adm_settings WHERE key = ?", (authority.REVOKED_ENVELOPES_KEY,)
+        ).fetchone()
+        revoked = (first,) if corrupt_activation else (first, second)
+        assert json.loads(row[0]) == sorted(_signed_digest(envelope) for envelope in revoked)
+    malformed = "Existing publication activation value was malformed during revoke."
+    malformed_register = "Existing publication revocation register was malformed during revoke."
+    assert (malformed in caplog.messages) is corrupt_activation
+    assert malformed_register in caplog.messages
+
+
 @pytest.mark.parametrize("venue", ["production", "desk", "unconfigured"])
 def test_ex_40a_04_forbidden_venues(wave, monkeypatch, venue):
     key = configure(wave, monkeypatch)

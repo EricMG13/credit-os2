@@ -59,6 +59,8 @@ _ENTRY_FIELDS = {
 _UNCHECKED_PROSE = claims_policy.SHIPPED_V2.unchecked_prose_label
 _CLAIM_LABELS = {"sourced": "Cited", "derived": "Derived"}
 _CLAIM_CURRENCY_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥"}
+_DIMENSIONLESS_UNITS = frozenset({"x", "%", "bps", "pp", "multiple", "ratio", claims.RATIO_UNIT})
+_BARE_CLAIM_NUMBER = re.compile(r"[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?")
 _STYLE = """
 :root { color-scheme: light; font: 16px/1.55 Geist, system-ui, sans-serif;
   background: #f4f5f6; color: #182029; }
@@ -335,20 +337,43 @@ def _reader_content(payload: Mapping[str, object]) -> str:
 {_reader_omissions(cast(list[dict[str, object]], payload["omittedOperations"]))}"""
 
 
+def _claim_currency(unit: str, currency: str) -> str:
+    if unit.casefold() in _DIMENSIONLESS_UNITS:
+        return ""
+    if currency:
+        return currency
+    first, _, _ = unit.partition(" ")
+    code = claims._CURRENCY_CODES.get(first.casefold(), first).upper()
+    return code if code in _CLAIM_CURRENCY_SYMBOLS or code == "CHF" else ""
+
+
+def _has_claim_currency(text: str, currency: str) -> bool:
+    code = currency.upper()
+    symbol = _CLAIM_CURRENCY_SYMBOLS.get(code)
+    if symbol and symbol in text:
+        return True
+    # A currency code can touch a digit, as in USD450m.
+    return re.search(rf"(?<![A-Z]){re.escape(code)}(?![A-Z])", text.upper()) is not None
+
+
 def _format_claim_value(claim: Mapping[str, object]) -> str:
     """Preserve the display's scale or append context to the exact recorded value."""
-    display = claim.get("display_text")
-    currency = str(claim.get("currency") or "").strip()
-    if isinstance(display, str) and (text := display.strip()):
-        code = currency.upper()
-        symbol = _CLAIM_CURRENCY_SYMBOLS.get(code, code)
-        if not currency or code in text.upper() or symbol in text:
-            return text
-        return f"{text} ({currency})"
-
-    raw = claim.get("value", claim.get("result"))
     unit = str(claim.get("unit") or "").strip()
-    return " ".join(filter(None, (str(raw), currency, unit)))
+    currency = _claim_currency(unit, str(claim.get("currency") or "").strip())
+    display = claim.get("display_text")
+    text = display.strip() if isinstance(display, str) else ""
+    if text and _BARE_CLAIM_NUMBER.fullmatch(text) is None:
+        if currency and not _has_claim_currency(text, currency):
+            return f"{text} ({currency})"
+        return text
+    if not text:
+        raw = claim.get("value", claim.get("result"))
+        if raw is None:
+            raise ValueError("Missing edition claim value.")
+        text = str(raw)
+    if currency and not _has_claim_currency(unit, currency):
+        return " ".join(filter(None, (text, currency, unit)))
+    return " ".join(filter(None, (text, unit)))
 
 
 def _reader_claims(items: list[dict[str, object]]) -> str:

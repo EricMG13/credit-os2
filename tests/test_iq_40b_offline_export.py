@@ -259,6 +259,36 @@ def test_offline_reader_claims_include_issuer_currency_and_unit_without_duplicat
     assert "Issuer A · EBITDA · FY25 · usd 450m</li>" in visible
     assert "Issuer A &amp; Co · Net leverage · FY25 · 0.000 x</li>" in visible
 
+    for fields, expected in (
+        ({"display_text": "450"}, "450 USD millions"),
+        ({"display_text": "450", "currency": None, "unit": "USD millions"}, "450 USD millions"),
+        ({"display_text": "0"}, "0 USD millions"),
+        ({"display_text": "-12.5"}, "-12.5 USD millions"),
+        ({"display_text": "1,250.50"}, "1,250.50 USD millions"),
+        ({"display_text": "450m", "currency": None, "unit": "USD millions"}, "450m (USD)"),
+        ({"display_text": "USD450m"}, "USD450m"),
+        ({"unit": "USD millions"}, "450 USD millions"),
+        ({"display_text": "4.2", "unit": "x"}, "4.2 x"),
+        ({"display_text": "12.5", "unit": "%"}, "12.5 %"),
+        ({"display_text": "4.2x", "unit": "x"}, "4.2x"),
+        ({"display_text": "12.5%", "unit": "%"}, "12.5%"),
+    ):
+        visible = _reader_claims([sourced | fields])
+        assert f"Issuer A · EBITDA · FY25 · {expected}</li>" in visible
+
+    for fields, expected in (
+        ({}, "3.75 x"),
+        ({"display_text": "1.1053x", "unit": "ratio"}, "1.1053x"),
+        ({"display_text": "1.1053x", "unit": claims.RATIO_UNIT}, "1.1053x"),
+    ):
+        visible = _reader_claims([derived | {"currency": "USD"} | fields])
+        assert f"Issuer A · Net leverage · FY25 · {expected}</li>" in visible
+
+    missing = {key: value for key, value in sourced.items() if key != "value"}
+    for invalid in (missing, sourced | {"value": None, "display_text": "   "}):
+        with pytest.raises(ValueError, match=r"^Missing edition claim value\.$"):
+            _reader_claims([invalid])
+
 
 def test_ex_40b_07_first_read_freezes_author_of_legacy_edition(wave, monkeypatch):
     _activate(wave, monkeypatch)
@@ -454,6 +484,8 @@ def test_stage_seven_offline_verifier_protects_prose_and_claim_classifications(
     assert rendered
     for label in ("Cited", "Derived", "Analyst"):
         assert f">{label}</span>" in rendered[1]
+    assert "acme · leverage · FY26 · 4.2x</li>" in rendered[1]
+    assert "acme · leverage · FY26 · 1.1053x</li>" in rendered[1]
     assert statement in rendered[1]
     assert "row-1" not in rendered[1] and "override" not in rendered[1]
     assert _verify_html(html) == _VERIFIED

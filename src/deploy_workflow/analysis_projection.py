@@ -269,11 +269,11 @@ def new_issue_hold(run_type: object, case_kind: object) -> str | None:
 def published_run_hold(run: Mapping[str, Any]) -> str | None:
     """The hold for a published run record, from facts the publisher took from its context.
 
-    A pre-migration record lacking run_type/case_kind preserves any stored deal_hold."""
+    A pre-migration record without a non-blank run type preserves any stored deal_hold."""
     if run.get("contextUnverified") is True:
         return UNVERIFIED_DEAL
     run_type, case_kind = run.get("run_type"), run.get("case_kind")
-    if run_type is not None or case_kind is not None:
+    if isinstance(run_type, str) and run_type.strip():
         return new_issue_hold(run_type, case_kind)
     if isinstance(stored := run.get("deal_hold"), str) and stored.strip():
         return stored

@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import re
 import sqlite3
 from collections.abc import Sequence
@@ -21,6 +22,7 @@ HELD = "owner_decisions_pending"
 _SHA = re.compile(r"[0-9a-f]{40}")
 _ENVELOPE_DIGEST = re.compile(r"[0-9a-f]{64}")
 _HEX = re.compile(r"[0-9a-fA-F]+")
+_LOG = logging.getLogger(__name__)
 _ENVELOPE_FIELDS = {"signed_payload", "public_key_hex", "signature_hex"}
 _FIELDS = frozenset(
     {
@@ -151,6 +153,18 @@ def _envelope_digest(envelope: dict[str, object]) -> str:
     return hashlib.sha256(canonical_json(normalized).encode("ascii")).hexdigest()
 
 
+def _try_envelope_digest(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict) and parsed.keys() == _ENVELOPE_FIELDS:
+            return _envelope_digest(parsed)
+    except (ValueError, RecursionError):
+        return None
+    return None
+
+
 def audience_ids(value: object) -> tuple[int, ...]:
     if not isinstance(value, list) or not value:
         raise ActivationRefused("invalid_audience")
@@ -246,6 +260,29 @@ def _revoked_digests(db: sqlite3.Connection) -> set[str]:
     return set(digests)
 
 
+def _audit_revoked_digests(db: sqlite3.Connection) -> set[str]:
+    rows = db.execute(
+        """SELECT action, before_json, after_json FROM adm_audit_log
+           WHERE target = ? AND action IN (?, ?) AND before_json IS NOT NULL""",
+        (ACTIVATION_KEY, "publication_activation_revoke", "publication_activation_record"),
+    ).fetchall()
+    digests: set[str] = set()
+    for action, before_json, after_json in rows:
+        before_digest = _try_envelope_digest(before_json)
+        if before_digest is None:
+            continue
+        if (
+            action == "publication_activation_revoke"
+            or before_digest != _try_envelope_digest(after_json)
+        ):
+            digests.add(before_digest)
+    return digests
+
+
+def _all_revoked_digests(db: sqlite3.Connection) -> set[str]:
+    return _revoked_digests(db) | _audit_revoked_digests(db)
+
+
 def active_grant(
     host_db: sqlite3.Connection, *, config: PublicationConfig, now: datetime
 ) -> Grant | None:
@@ -254,7 +291,7 @@ def active_grant(
     try:
         parsed = json.loads(raw)
         grant = _validate(parsed, config, now)
-        return None if _envelope_digest(parsed) in _revoked_digests(host_db) else grant
+        return None if _envelope_digest(parsed) in _all_revoked_digests(host_db) else grant
     except (ValueError, RecursionError):
         return None
 
@@ -318,38 +355,49 @@ def record_activation(
         _validate(envelope, config, now)
         if not isinstance(envelope, dict):
             raise ActivationRefused("invalid_activation")
-        if _envelope_digest(envelope) in _revoked_digests(db):
+        current = _setting(db)
+        new_digest = _envelope_digest(envelope)
+        digests = _all_revoked_digests(db)
+        if new_digest in digests:
             raise ActivationRefused("authority_revoked")
-        _write_activation(db, envelope, actor_id, utc_text(now), "publication_activation_record")
+        if (old_digest := _try_envelope_digest(current)) is not None and old_digest != new_digest:
+            digests.add(old_digest)
+        stamp = utc_text(now)
+        if digests:
+            _write_setting(
+                db, REVOKED_ENVELOPES_KEY, canonical_json(sorted(digests)), actor_id, stamp
+            )
+        _write_activation(db, envelope, actor_id, stamp, "publication_activation_record")
 
 
-def _revocation_digest(raw: str) -> str | None:
+def _is_revoked_marker(raw: str) -> bool:
     try:
         current = json.loads(raw)
-        if isinstance(current, dict):
-            if current.keys() == _ENVELOPE_FIELDS:
-                return _envelope_digest(current)
-            if (
-                current.keys() == {"revoked", "revoked_at"}
-                and current["revoked"] is True
-                and isinstance(current["revoked_at"], str)
-            ):
-                return None
     except (ValueError, RecursionError):
-        raise ActivationRefused("invalid_activation") from None
-    raise ActivationRefused("invalid_activation")
+        return False
+    return (
+        isinstance(current, dict)
+        and current.keys() == {"revoked", "revoked_at"}
+        and current["revoked"] is True
+        and isinstance(current["revoked_at"], str)
+    )
 
 
 def revoke_activation(db: sqlite3.Connection, *, actor_id: int, now: datetime) -> None:
     stamp = utc_text(now)
     with write_transaction(db):
         current = _setting(db)
-        if current is not None and (digest := _revocation_digest(current)) is not None:
-            digests = _revoked_digests(db)
+        digest = _try_envelope_digest(current)
+        if current is not None and digest is None and not _is_revoked_marker(current):
+            _LOG.warning("Existing publication activation value was malformed during revoke.")
+        try:
+            digests = _all_revoked_digests(db)
+        except ActivationRefused:
+            _LOG.warning("Existing publication revocation register was malformed during revoke.")
+            digests = _audit_revoked_digests(db)
+        if digest is not None:
             digests.add(digest)
-            _write_setting(
-                db, REVOKED_ENVELOPES_KEY, canonical_json(sorted(digests)), actor_id, stamp
-            )
+        _write_setting(db, REVOKED_ENVELOPES_KEY, canonical_json(sorted(digests)), actor_id, stamp)
         _write_activation(
             db,
             {"revoked": True, "revoked_at": stamp},
