@@ -1,5 +1,6 @@
 import json
 from dataclasses import replace
+from timeit import repeat
 
 import pytest
 
@@ -12,24 +13,21 @@ _A, _B, _C = "a" * 64, "b" * 64, "c" * 64
 def _block(name: str, kind: str, order: int, bindings: str) -> dict:
     block = {"blockId": name, "kind": kind, "order": order, "optional": False}
     block.update(capabilityPin=None, methodRef=None, pauseRule=None)
-    block["display"] = {"density": "compact", "showWarnings": True}
     keys = ("slot", "from", "expectedKind")
-    block["inputBindings"] = [dict(zip(keys, s.split(","), strict=True)) for s in bindings.split()]
-    return block
+    inputs = [dict(zip(keys, s.split(","), strict=True)) for s in bindings.split()]
+    return dict(block, display={"density": "compact", "showWarnings": True}, inputBindings=inputs)
 
 
 @pytest.fixture
 def app() -> dict:
     definition = json.loads("""{
   "schemaVersion":1,"title":"Relative value challenge","subjectType":"cohort",
-  "purpose":"Compare subject and peer spreads with reasons.",
-  "defaultCutoffPolicy":"as_of_date","audienceRequest":"private",
+  "purpose":"Compare subject and peer spreads with reasons.","audienceRequest":"private",
+  "defaultCutoffPolicy":"as_of_date","outputType":"comparison_matrix","updatePolicy":"manual",
   "inputs":[{"inputId":"subject","kind":"issuer_ref","required":true,"defaultRef":null},
             {"inputId":"peers","kind":"cohort_ref","required":true,"defaultRef":null}],
   "suggestedText":"Summarize included and excluded instruments.",
-  "outputType":"comparison_matrix","updatePolicy":"manual",
-  "essentialDisclosures":
-    {"preserveWarnings":true,"preserveExclusions":true,"preserveLimitations":true},
+  "essentialDisclosures":{"preserveWarnings":true,"preserveExclusions":true,"preserveLimitations":true},
   "statusTaxonomy":{"notAttempted":"Not attempted","refused":"Refused",
                     "absentFullSearch":"Absent in fully searched document",
                     "unreadableEvidence":"Unreadable evidence"}
@@ -39,8 +37,8 @@ def app() -> dict:
     m1, m2 = _block("m1", "metric", 1, cohort), _block("m2", "metric", 2, cohort)
     pin = {"connectorId": "conn_rv", "descriptorVersion": 1, "fieldId": "oas_bps"}
     m1["capabilityPin"], m2["capabilityPin"] = [pin | {"schemaSha256": _A} for _ in range(2)]
-    m2["methodRef"] = {"methodId": "whats-changed", "methodVersion": "MV-1"}
-    m2["pauseRule"] = {"trigger": "on_missing", "mode": "pause"}
+    method = {"methodId": "whats-changed", "methodVersion": "MV-1"}
+    m2.update(methodRef=method, pauseRule={"trigger": "on_missing", "mode": "pause"})
     series = "left,block:m1,observation_series right,block:m2,observation_series"
     cmp = _block("cmp", "comparison", 3, series)
     cmp["display"]["density"] = "comfortable"
@@ -49,14 +47,13 @@ def app() -> dict:
 
 @pytest.fixture
 def catalogue() -> validator.AppCatalogue:
-    rights = ConnectorRights(True, True, True, True, True)
-    source = ("as_of_date", "unavailable", rights)
+    source = ("as_of_date", "unavailable", ConnectorRights(True, True, True, True, True))
     spread = ("conn_rv", 1, "oas_bps", "OAS", "decimal", "bp", "1", "USD", "point_in_time", _A)
     leverage = ("conn_rv", 1, "lev_x", "Leverage", "ratio", "x", "1", None, "ltm", _B)
     fields = {(r[0], r[2]): validator.CapabilityField(*r, *source) for r in (spread, leverage)}
     method = validator.MethodEntry("whats-changed", "MV-1", "verified", True, None)
-    methods = {method.method_id: method}
-    return validator.AppCatalogue(fields, {}, frozenset(), methods, frozenset({"CONN_RV_KEY"}), _A)
+    bindings = frozenset({"CONN_RV_KEY", "ＣＯＮＮ  R\u200bV KEY"})
+    return validator.AppCatalogue(fields, {}, frozenset(), {method.method_id: method}, bindings, _A)
 
 
 def test_parser_and_graph(app: dict, catalogue: validator.AppCatalogue) -> None:
@@ -107,31 +104,34 @@ type_mismatch blocks.1.order "1"
 type_mismatch blocks.2.inputBindings.0.expectedKind "evidence_ref"
 embedded_observation_forbidden inputs.0.defaultRef {"value":"4.2x"}
 executable_content_forbidden blocks.2.pauseRule.script "return true"
-executable_content_forbidden blocks.2.pauseRule.trigger "eval(1)"
+executable_content_forbidden blocks.2.pauseRule.trigger ["eval(1)","return(1)","return;"]
 obsolete_schema schemaVersion 0
 unsupported_schema_version schemaVersion 2
 disclosure_weakened blocks.1.display.showWarnings false
 disclosure_weakened essentialDisclosures.preserveWarnings false
 disclosure_weakened essentialDisclosures.preserveExclusions false
 disclosure_weakened essentialDisclosures.preserveLimitations false
-invalid_status_taxonomy statusTaxonomy.refused "Not attempted"
-invalid_status_taxonomy statusTaxonomy.absentFullSearch "Unreadable evidence"
+invalid_status_taxonomy statusTaxonomy.refused ["Not attempted","not attempted"]
+invalid_status_taxonomy statusTaxonomy.absentFullSearch ["Unreadable evidence","Refu\u200bsed"]
 desk_field_forbidden purpose ["P\u200beer 3Y DM","Peer Basis","DM vs Peer","RV Signal","rv.signal"]
 path_or_secret_forbidden purpose ["/Users/a/b","C:\\x","\\\\?\\c","file:///a","https://x.test"]
-path_or_secret_forbidden purpose ["s3://b","%2e%2e"]
+path_or_secret_forbidden purpose ["s3://b","%2e%2e","%252e%252e","&#x25;2e&#x25;2e","C:/x","..\\x"]
 path_or_secret_forbidden purpose ["sk-1234567890","Bearer abc","ghp_abc","AKIA123","-----BEGIN"]
-path_or_secret_forbidden suggestedText ["secret=1","CONN_RV_KEY"]
+path_or_secret_forbidden suggestedText ["secret=1","CONN_RV_KEY","conn rv key","secret = 1"]
 query_forbidden suggestedText ["SELECT * FROM screens","PRAGMA user_version","ATTACH 'x'"]
-query_forbidden suggestedText "WITH a AS (SELECT 1)"
+query_forbidden suggestedText ["WITH a AS (SELECT 1)","ATTACH'x'","ATTACH\"x\"","UPDATE t SET x=1"]
 private_value_forbidden suggestedText ["private_issuer:ACME","mnpi:deal"]
 executable_content_forbidden purpose ["<script>alert(1)</script>","&#x3c;script>","%3Cscript>"]
 executable_content_forbidden purpose ["\\u003cscript>","<iframe>","<svg>","srcdoc="]
 executable_content_forbidden purpose ["javascript:x","onerror =x","eval(x)","exec(x)"]
-executable_content_forbidden purpose ["__import__('os')","subprocess"]
+executable_content_forbidden purpose ["__import__('os')","subprocess","java%09script:alert(1)"]
 executable_content_forbidden purpose ["Function('x')","require('fs')","onerror&Tab;=x"]
 executable_content_forbidden purpose ["{{x}}","\u0024{x}","<%x%>","{%x%}","$(id)"]
 unapproved_operation blocks.1.kind ["outside_mcp","web_search","sandbox","fork","run_code"]
 unapproved_operation blocks.1.kind ["calculate_table","mcp_call","mcp_tools"]
+executable_content_forbidden purpose ["<scr%00ipt>","<scr\\u0000ipt>","\\ud800","&#0;","%ED%A0%80"]
+desk_field_forbidden purpose ["Peer\u200bBasis","Peer\u200b3Y\u200bDM","peerbasis"]
+invalid_status_taxonomy statusTaxonomy.absentFullSearch ["Refu\u200bsed","\uff32efused","\u200b"]
 """
 
 
@@ -171,9 +171,8 @@ def test_catalogue_refusals(app: dict, catalogue: validator.AppCatalogue) -> Non
     result = validator.validate_app_definition(app, drift)
     assert not result.valid and result.refusals[0].code == "obsolete_capability_schema"
     preview = """{"connectorId":"conn_rv","fieldId":"oas_bps","pinnedVersion":1,"activeVersion":2,
-  "pinnedSchemaSha256":"$old","activeSchemaSha256":"$new","fieldChanges":{"scale":["1","100"]}}"""
-    expected = json.loads(preview.replace("$old", _A).replace("$new", _C))
-    assert result.migration_preview == (expected,)
+  "pinnedSchemaSha256":"$a","activeSchemaSha256":"$c","fieldChanges":{"scale":["1","100"]}}"""
+    assert result.migration_preview == (json.loads(preview.replace("$a", _A).replace("$c", _C)),)
     for name, version, status, available, code in (
         ("document-grid", "MV-1", "verified", False, "method_unavailable"),
         ("ll-2-loan-grid", "MV-1", "verified", False, "method_unavailable"),
@@ -183,6 +182,16 @@ def test_catalogue_refusals(app: dict, catalogue: validator.AppCatalogue) -> Non
         app["blocks"][2]["methodRef"]["methodId"] = name
         method = validator.MethodEntry(name, version, status, available, None)
         _refuse(app, replace(catalogue, methods={name: method}), code)
+
+
+@pytest.mark.parametrize("encoded", (True, False), ids=("nested-encoding", "sql-prefixes"))
+def test_scan_work_is_bounded(app: dict, catalogue: validator.AppCatalogue, encoded: bool) -> None:
+    code = "executable_content_forbidden" if encoded else "limit_exceeded"
+    samples = []
+    for size in (250, 1000):
+        app["suggestedText"] = "%" + "25" * size + "3c" if encoded else "select " * size
+        samples.append(min(repeat(lambda: _refuse(app, catalogue, code), number=1)))
+    assert samples[1] <= 8 * samples[0]
 
 
 def test_frozen_selective_dependency_hashes(app: dict) -> None:
