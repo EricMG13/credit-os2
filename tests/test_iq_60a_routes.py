@@ -2,14 +2,14 @@
 
 import json
 from collections.abc import Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from sqlite3 import Connection, OperationalError
 from types import SimpleNamespace
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple, Never, cast
 
 import pytest
 from account_fixtures import make_account
@@ -32,12 +32,14 @@ APPS = "/connected/iq/apps"
 CATALOGUE = "/connected/iq/app-catalogue"
 VALIDATE = APPS + "/validate"
 ITEM = APPS + "/rv_app_1"
+VERSIONS = ITEM + "/versions"
+UNAVAILABLE = b'{"error": "unavailable"}'
 WRONG_METHODS = (
     ("POST", CATALOGUE, "GET"),
     ("GET", VALIDATE, "POST"),
     ("DELETE", APPS, "GET, POST"),
     ("POST", ITEM, "GET"),
-    ("DELETE", ITEM + "/versions", "GET, POST"),
+    ("DELETE", VERSIONS, "GET, POST"),
     ("GET", ITEM + "/rollback-pointer", "POST"),
     ("GET", ITEM + "/archive", "POST"),
     ("GET", ITEM + "/screen-ref", "POST"),
@@ -84,16 +86,14 @@ def live(tmp_path: Path, host: Connection, monkeypatch: pytest.MonkeyPatch) -> I
         )
     web = write_web_folder(tmp_path / "web")
     with (
-        short_root() as root,
+        contextmanager(short_root)() as root,
         serving(root, web, accounts_dir=accounts, host_private_dir=tmp_path / "host") as server,
     ):
         yield Live(server, accounts, tmp_path / "host", owner.id, other.id, *tokens)
 
 
-def _create(
-    definition: object, key: str = "rv_app_1", op: str = "op-create-1"
-) -> dict[str, object]:
-    return {"appId": key, "operationId": op, "definition": definition}
+def _create(draft: object, key: str = "rv_app_1", op: str = "op-create-1") -> dict[str, object]:
+    return {"appId": key, "operationId": op, "definition": draft}
 
 
 def _operation(rev: int, op: str, **fields: object) -> dict[str, object]:
@@ -122,10 +122,7 @@ def test_catalogue_validation_and_create(live: Live, app: dict, host: Connection
     changed = app | {"title": "Second draft"}
     assert live.call("POST", APPS, _create(changed)) == (409, {"error": "operation_conflict"})
     assert live.call("POST", APPS, _create(app, op="different")) == (409, {"error": "app_exists"})
-    assert live.request("POST", APPS, payload, token=live.other)[::2] == (
-        404,
-        b'{"error": "unavailable"}',
-    )
+    assert live.request("POST", APPS, payload, token=live.other)[::2] == (404, UNAVAILABLE)
     assert live.call("GET", ITEM)[1]["liveStatus"] == "current"
     assert live.call("GET", APPS)[1]["apps"][0]["title"] == app["title"]
     for table in ("app_definitions", "app_state", "app_validation_ops"):
@@ -212,10 +209,14 @@ def test_definition_refusal_parity(live: Live, host: Connection, app: dict, case
 
 
 def test_json_traps_and_reserved_app_id(live: Live, app: dict) -> None:
+    assert live.call("POST", APPS, _create(app))[0] == 201
     deep = b'{"a":' + b"[" * 12 + b"0" + b"]" * 12 + b"}"
     for raw in (b'{"a":1,"a":2}', b'{"a":NaN}', b"\xff", b"\x00", deep):
         status, result = live.call("POST", VALIDATE, raw)
-        assert status == 422 and result["refusals"][0]["code"] == "invalid_json"
+        assert status == 422 and result["valid"] is False
+        assert result["refusals"][0]["code"] == "invalid_json"
+        expected = 422, {"error": "invalid_json", "refusals": result["refusals"]}
+        assert live.call("POST", APPS, raw) == live.call("POST", VERSIONS, raw) == expected
     assert live.call("POST", APPS, _create(app, "validate")) == (422, {"error": "invalid_app_id"})
     assert live.call("GET", APPS + "/%76alidate") == (404, {"error": "unavailable"})
 
@@ -303,12 +304,10 @@ def test_versions_rollback_and_archive(live: Live, host: Connection, app: dict) 
     assert live.call("POST", APPS, _create(app))[0] == 201
     v2 = app | {"title": "Updated definition"}
     save = _operation(1, "save", definition=v2)
-    assert live.call("POST", ITEM + "/versions", save) == (201, FIRST | {"rev": 2, "version": 2})
-    assert live.call("POST", ITEM + "/versions", save) == (
-        200,
-        FIRST | {"rev": 2, "version": 2, "replayed": True},
-    )
-    status, result = live.call("GET", ITEM + "/versions")
+    saved = FIRST | {"rev": 2, "version": 2}
+    assert live.call("POST", VERSIONS, save) == (201, saved)
+    assert live.call("POST", VERSIONS, save) == (200, saved | {"replayed": True})
+    status, result = live.call("GET", VERSIONS)
     assert status == 200
     assert [(v["version"], v["definition"]) for v in result["versions"]] == [(1, app), (2, v2)]
     with host:
@@ -316,10 +315,8 @@ def test_versions_rollback_and_archive(live: Live, host: Connection, app: dict) 
     rollback = partial(live.call, "POST", ITEM + "/rollback-pointer")
     assert rollback(_operation(2, "rollback", targetVersion=1)) == (200, FIRST | {"rev": 3})
     assert live.call("GET", ITEM)[1]["liveStatus"] == "capability_unavailable"
-    assert rollback(_operation(3, "same", targetVersion=1)) == (
-        422,
-        {"error": "invalid_target_version"},
-    )
+    invalid_target = {"error": "invalid_target_version"}
+    assert rollback(_operation(3, "same", targetVersion=1)) == (422, invalid_target)
     assert live.call("POST", ITEM + "/archive", _operation(3, "archive"))[1]["status"] == "archived"
     assert rollback(_operation(4, "archived", targetVersion=2)) == (409, {"error": "app_archived"})
 
@@ -374,11 +371,10 @@ def test_auth_precedence_and_d17(live: Live, app: dict, monkeypatch: pytest.Monk
         routes_apps.request(cast("_SignalReplies", mock), ITEM, cast("_AppRoutes", None))
     assert (disabled.value.status, disabled.value.body) == (404, {"error": "unavailable"})
 
+    reader = partial(live.request, token=live.reader)
     for method, path in (("GET", APPS), ("POST", APPS), ("POST", VALIDATE), ("GET", CATALOGUE)):
-        assert live.request(method, path, b"{", token=live.reader)[::2] == (
-            403,
-            b'{"error": "forbidden"}',
-        )
+        assert reader(method, path, b"{")[::2] == (403, b'{"error": "forbidden"}')
+    denied = ((ITEM, live.reader), (ITEM, live.other), (APPS + "/unknown", live.other))
     for method, suffix in (
         ("GET", ""),
         ("GET", "/versions"),
@@ -387,22 +383,28 @@ def test_auth_precedence_and_d17(live: Live, app: dict, monkeypatch: pytest.Monk
         ("POST", "/archive"),
         ("POST", "/screen-ref"),
     ):
-        for payload in (b"{", _operation(99, "stale", targetVersion=1)):
+        payloads = [b"{", _operation(99, "stale", targetVersion=1)]
+        if (method, suffix) == ("POST", "/versions"):
+            payloads.append(b" " * 65537)
+        for payload in payloads:
             responses = [
-                live.request(method, path + suffix, payload, token=token)
-                for path, token in (
-                    (ITEM, live.reader),
-                    (ITEM, live.other),
-                    (APPS + "/unknown", live.other),
-                )
+                live.request(method, path + suffix, payload, token=token) for path, token in denied
             ]
             for status, headers, body in responses:
-                assert (status, body) == (404, b'{"error": "unavailable"}')
+                assert (status, body) == (404, UNAVAILABLE)
                 headers.pop("Date")  # Generated by the HTTP server at send time.
             assert responses[0] == responses[1] == responses[2]
     monkeypatch.delenv(AUTHORITY_ENV)
     for path in (ITEM, APPS + "/unknown", APPS, CATALOGUE):
-        assert live.request("GET", path, token=live.reader)[::2] == (
-            503,
-            b'{"error": "unavailable"}',
-        )
+        assert reader("GET", path)[::2] == (503, UNAVAILABLE)
+
+
+def test_host_open_failure_precedes_grants(live: Live, monkeypatch: pytest.MonkeyPatch) -> None:
+    def unavailable(*args: object, read_only: bool, **kwargs: object) -> Never:
+        assert read_only
+        raise OperationalError("host store is unreadable")
+
+    monkeypatch.setattr(routes_apps, "open_host_private", unavailable)
+    for token in (live.reader, live.owner):
+        for method, path in (("GET", APPS), ("GET", ITEM), ("POST", APPS), ("POST", VERSIONS)):
+            assert live.request(method, path, token=token)[::2] == (503, UNAVAILABLE)

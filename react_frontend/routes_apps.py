@@ -99,26 +99,25 @@ def _body(handler: http_base.Handler) -> dict[str, Any]:
         if error.status != 413:
             raise
         raise http_base.refuse(413, "payload_too_large") from None
-    except app_validator.InvalidAppJsonError as error:
-        raise http_base.Reply(422, {"valid": False, "refusals": [asdict(error.refusal)]}) from None
 
 
 def _definition_reply(
     handler: http_base.Handler, db: sqlite3.Connection, scope: app_store._Scope
 ) -> http_base.Reply:
-    definition = _body(handler)
+    try:
+        definition = _body(handler)
+    except app_validator.InvalidAppJsonError as error:
+        return http_base.Reply(422, {"valid": False, "refusals": [asdict(error.refusal)]})
     catalogue = app_catalogue.load_app_catalogue(db, **scope)
     result = app_validator.validate_app_definition(definition, catalogue)
     if result.valid:
-        return http_base.Reply(
-            200,
-            {
-                "valid": True,
-                "executionOrder": result.execution_order,
-                "dependencyHashes": dict(result.dependency_hashes),
-                "capabilityPins": result.capability_pins,
-            },
-        )
+        success = {
+            "valid": True,
+            "executionOrder": result.execution_order,
+            "dependencyHashes": dict(result.dependency_hashes),
+            "capabilityPins": result.capability_pins,
+        }
+        return http_base.Reply(200, success)
     body: dict[str, object] = {"valid": False, "refusals": [asdict(r) for r in result.refusals]}
     if result.migration_preview:
         body["migrationPreview"] = result.migration_preview[0]
@@ -136,7 +135,11 @@ def _app_reply(error: app_store.AppError) -> http_base.Reply:
 
 
 def _envelope(handler: http_base.Handler, action: str) -> dict[str, Any]:
-    payload = _body(handler)
+    try:
+        payload = _body(handler)
+    except app_validator.InvalidAppJsonError as error:
+        body = {"error": "invalid_json", "refusals": [asdict(error.refusal)]}
+        raise http_base.Reply(422, body) from None
     fields: dict[str, type] = {"operationId": str, **_EXTRA_FIELDS[action]}
     if action != "apps":
         fields["expectedRev"] = int
@@ -169,9 +172,8 @@ def _write(
     elif action == "versions":
         result = app_store.save_app_version(db, key, definition=payload["definition"], **request)
     elif action == "rollback-pointer":
-        result = app_store.rollback_app_pointer(
-            db, key, target_version=payload["targetVersion"], **request
-        )
+        target = payload["targetVersion"]
+        result = app_store.rollback_app_pointer(db, key, target_version=target, **request)
     elif action == "archive":
         result = app_store.archive_app(db, key, **request)
     else:
@@ -206,23 +208,23 @@ def request(handler: "_SignalReplies", path: str, routes: "_AppRoutes") -> None:
     if actor is None or actor.disabled is not False:
         raise http_base.refuse(404, "unavailable")
     host = routes.host_private_dir
-    if host is None or routes.preview:
+    if host is None or routes.preview or (route.action == "screen-ref" and routes.screens is None):
         raise http_base.refuse(503, "unavailable")
     root = handler._layout.root
     outside = routes_data_sources.authority_outside(
         handler.accounts, root, host, routes.shared_catalog_dir
     )
-    read_only = handler.command == "GET" or route.action == "validate"
     try:
         authority = read_authority(outside=outside)
         scope: app_store._Scope = {"actor": actor, "authority": authority, "now": authority.now}
-        if not connectors._enabled(actor):
-            raise app_store.AppNotFound() if route.segment else app_store.AppForbidden()
-        with closing(open_host_private(host, shared_root=root, read_only=read_only)) as db:
+        with closing(open_host_private(host, shared_root=root, read_only=True)) as db:
+            if not connectors._enabled(actor):
+                raise app_store.AppNotFound() if route.segment else app_store.AppForbidden()
             if route.action == "validate":
                 raise _definition_reply(handler, db, scope)
-            if read_only:
+            if handler.command == "GET":
                 raise http_base.Reply(200, _read(db, route, scope))
+        with closing(open_host_private(host, shared_root=root, read_only=False)) as db:
             raise _write(handler, routes, db, route, scope)
     except app_store.AppError as error:
         raise _app_reply(error) from None
