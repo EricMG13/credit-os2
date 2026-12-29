@@ -248,16 +248,37 @@ def _records(source: Path | str | Sequence[Record]) -> Iterator[Record]:
     if not isinstance(source, (str, Path)):
         yield from source
         return
+    if isinstance(source, str) and not source.strip():
+        raise Refused("empty record path")
     path = Path(source)
-    if any(part.is_symlink() for part in (path, *path.parents)):
+    if path.is_symlink():
         raise Refused(f"symlink in record path: {path}")
     if path.is_dir():
         path = path / RECORD
-    if not _regular(path):
+    if path.is_symlink() or not _regular(path):
         raise Refused(f"expected a regular record file: {path}")
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             yield json.loads(line)
+
+
+def _is_record(row: object) -> bool:
+    return isinstance(row, Mapping)
+
+
+def _attempt_key(row: Record) -> tuple[int, str, str]:
+    if not _is_record(row):
+        raise ValueError("record must be an object")
+    stage, module, arm = row.get("stage"), row.get("module"), row.get("arm")
+    if type(stage) is not int or stage not in (1, 2):
+        raise ValueError("stage must be 1 or 2")
+    if not isinstance(module, str) or not module:
+        raise ValueError("module must be a non-empty string")
+    if arm is None:
+        arm = "default"
+    if not isinstance(arm, str) or not arm:
+        raise ValueError("arm must be a non-empty string")
+    return stage, module, arm
 
 
 def _group_attempts(
@@ -265,17 +286,7 @@ def _group_attempts(
 ) -> dict[str, dict[tuple[int, str], list[Record]]]:
     arms: dict[str, dict[tuple[int, str], list[Record]]] = {}
     for row in _records(source):
-        if not isinstance(row, Mapping):
-            raise ValueError("record must be an object")  # noqa: TRY004 - JSONL value error
-        stage, module, arm = row.get("stage"), row.get("module"), row.get("arm")
-        if type(stage) is not int or stage not in (1, 2):
-            raise ValueError("stage must be 1 or 2")
-        if not isinstance(module, str) or not module:
-            raise ValueError("module must be a non-empty string")
-        if arm is None:
-            arm = "default"
-        if not isinstance(arm, str) or not arm:
-            raise ValueError("arm must be a non-empty string")
+        stage, module, arm = _attempt_key(row)
         arms.setdefault(arm, {}).setdefault((stage, module), []).append(row)
     return arms or {"default": {}}
 
@@ -418,6 +429,18 @@ def _report(stage1: dict[str, Any], stage2: dict[str, Any], **details: Any) -> d
     }
 
 
+def _expected_modules(modules: Sequence[str] | None) -> tuple[str, ...]:
+    if modules is None:
+        return ()
+    match modules:
+        case str() | bytes():
+            raise ValueError("expected a sequence of module IDs")
+    expected = tuple(modules)
+    if any(not isinstance(module, str) or not module.strip() for module in expected):
+        raise ValueError("expected non-empty string module IDs")
+    return expected
+
+
 def score_eligibility(
     source: Path | str | Sequence[Mapping[str, Any]],
     *,
@@ -425,11 +448,12 @@ def score_eligibility(
     independent_attribution: bool = False,
 ) -> dict[str, Any]:
     """Score terminal attempts per arm, disclosing excluded inputs to CP-5."""
+    expected = _expected_modules(expected_stage1_modules)
     grouped = _group_attempts(source)
     arms: dict[str, dict[str, Any]] = {}
     combined: dict[str, dict[str, Any]] = {}
     for name, attempts in grouped.items():
-        for module in expected_stage1_modules or ():
+        for module in expected:
             attempts.setdefault((1, module), [])
         modules = {
             module: _module_result(rows) for (stage, module), rows in attempts.items() if stage == 1
@@ -474,7 +498,7 @@ class _RetestParser(argparse.ArgumentParser):
 
 def _parser() -> argparse.ArgumentParser:
     parser = _RetestParser(description=__doc__)
-    parser.add_argument("--score-eligibility", type=Path, metavar="PATH")
+    parser.add_argument("--score-eligibility", type=str, metavar="PATH")
     parser.add_argument("--independent-attribution", action="store_true")
     parser.add_argument("--frozen", type=Path)
     parser.add_argument("--out", type=Path)

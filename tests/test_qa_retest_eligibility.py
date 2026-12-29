@@ -211,3 +211,36 @@ def test_exclusive_modes(flag: str) -> None:
 def test_invalid_rows(row: Any) -> None:
     with pytest.raises(ValueError):
         retest.score_eligibility([row])
+
+
+def test_symlinked_parent(tmp_path: Path) -> None:
+    parent = tmp_path / "real"
+    parent.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(parent, target_is_directory=True)
+    rows = [record(), record("CP-5")]
+    path = link / retest.RECORD
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert retest.score_eligibility(path) == retest.score_eligibility(rows)
+    assert retest.main(["--score-eligibility", str(path)]) == 0
+    leaf = link / "leaf"
+    leaf.symlink_to(path)
+    for source in (link, leaf):
+        with pytest.raises(retest.Refused):
+            retest.score_eligibility(source)
+        assert retest.main(["--score-eligibility", str(source)]) == 2
+
+
+@pytest.mark.parametrize("source", ["", "   "])
+def test_blank_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / retest.RECORD).write_text(json.dumps(record()) + "\n")
+    assert retest.main(["--score-eligibility", source]) == 2
+    with pytest.raises(retest.Refused, match="empty record path"):
+        retest.score_eligibility(source)
+
+
+@pytest.mark.parametrize("modules", ["CP-01", b"CP-01", [""], ["  "], [None], ["CP-01", 1]])
+def test_invalid_expected_modules(modules: Any) -> None:
+    with pytest.raises(ValueError):
+        retest.score_eligibility([record()], expected_stage1_modules=modules)
