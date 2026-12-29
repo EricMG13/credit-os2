@@ -313,7 +313,9 @@ async function adminFlow({ page, expectHttpError }, seed, capture) {
   assert.equal(failure.status(), 503);
   await text(health.getByRole("alert"), "Connector health could not be confirmed.").waitFor();
   await expectFigi();
-  await capture(page, "connector-refresh-refused");
+  await capture(page, "connector-refresh-refused", {
+    simulatedFailure: "playwright-route-503-frontend-error-handling",
+  });
 }
 
 async function observation(page, seed, connector, id) {
@@ -406,13 +408,13 @@ async function proveViewport(browser, out, viewport) {
   const guards = [];
   const errors = { unexpectedConsoleErrors: 0, pageErrors: 0, details: [] };
   const steps = {};
-  const capture = async (page, step) => {
+  const capture = async (page, step, meta = {}) => {
     await park(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     assert.equal(Math.max(0, overflow), 0, `Horizontal overflow at ${step}`);
     const filename = `${viewport.width}x${viewport.height}-${step}.png`;
     await page.screenshot({ path: path.join(out, filename), animations: "disabled" });
-    steps[step] = { outcome: "passed", screenshot: filename };
+    steps[step] = { outcome: "passed", screenshot: filename, ...meta };
   };
   const admin = await openAccount(resources, browser, seed, "admin_a", viewport, guards, errors);
   const analyst = await openAccount(resources, browser, seed, "analyst", viewport, guards, errors);
@@ -447,12 +449,24 @@ const browser = await chromium.launch({ channel, proxy: proxy.settings });
 resources.defer(() => browser.close());
 const results = [];
 for (const viewport of viewports) results.push(await proveViewport(browser, out, viewport));
+const chromeBackgroundHost =
+  /(?:^|\.)(?:google\.com|googleapis\.com|gstatic\.com|gvt1\.com|gvt2\.com|chromium\.org)$/iu;
+const appProxyAttempts = proxy.attempts.filter(({ target }) => {
+  try {
+    const host = target.includes("://") ? new URL(target).hostname : target.split(":")[0];
+    return !chromeBackgroundHost.test(host);
+  } catch {
+    return true;
+  }
+});
+assert.deepEqual(appProxyAttempts, [], "No external application proxy attempts permitted");
 assert.ok(gitClean(), "Proof left the checkout clean");
 const proof = {
   git_clean: true,
   sha,
   browser: `Chrome ${browser.version()}`,
-  browserProxyBlocks: proxy.attempts.length,
+  appProxyAttempts: appProxyAttempts.length,
+  chromeBackgroundProxyBlocks: proxy.attempts.length,
   viewports: results,
 };
 await writeFile(path.join(out, "proof.json"), JSON.stringify(proof, null, 2) + "\n");
