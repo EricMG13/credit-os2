@@ -450,7 +450,7 @@ export function ConnectedApp({
   const draftIssuer = params.get("issuer");
   const startKey = JSON.stringify([prior, draftIssuer, params.get("draft"), params.get("purpose")]);
   const title = accessPending ? "Loading" : routeTitle(route);
-  const tracksHistory = route.kind === "admin" || spaPath !== null;
+  const tracksHistory = (!accessPending && route.kind === "admin") || spaPath !== null;
   useEffect(() => {
     if (!tracksHistory) return;
     const onPopState = () => {
