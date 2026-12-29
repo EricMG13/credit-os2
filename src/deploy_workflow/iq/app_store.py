@@ -16,7 +16,7 @@ from deploy_workflow.iq import app_validator as validator
 from deploy_workflow.iq.app_catalogue import load_app_catalogue
 from deploy_workflow.iq.connectors import AuthoritySource, _cursor, _enabled
 from deploy_workflow.iq.notes import _read_snapshot
-from deploy_workflow.storage_core.external_authority import Authority, AuthorityUnavailableError
+from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
 from deploy_workflow.storage_core.protocols import StoreError
 
 
@@ -76,21 +76,23 @@ class _Projection(_Write):
 
 
 type _Result = dict[str, Any]
-type _Claim = tuple[str, str, str, int, int]
 type _Action = Literal["create", "save_version", "rollback_pointer", "archive"]
-_APP_ID = re.compile(r"[a-z][a-z0-9_-]{0,47}")
 _MAX_INT = (1 << 63) - 1
-_MATCH = "app_id=? AND screen_id=? AND ref_token=? AND projected_version=? AND projection_seq=?"
+_MATCH = """app_id=:appId AND screen_id=:screenId AND ref_token=:refToken
+    AND projected_version=:version AND projection_seq=:projectionSeq"""
+_SCREEN_OWNER = "SELECT 1 FROM screens WHERE id = ? AND owner = ?"
 
 
-def _authority(source: AuthoritySource) -> Authority:
+def _resolve_authority(scope: _Scope) -> None:
+    actor, source = scope["actor"], scope["authority"]
+    if not isinstance(actor, Account) or actor.disabled is not False:
+        raise AppNotFound()
     try:
-        auth = source() if callable(source) else source
+        if (auth := source() if callable(source) else source) is None:
+            raise AppUnavailable()
     except AuthorityUnavailableError as error:
         raise AppUnavailable() from error
-    if auth is None:
-        raise AppUnavailable()
-    return auth
+    scope["authority"] = auth
 
 
 def _json(value: object) -> str:
@@ -108,28 +110,28 @@ def _owned(host: Connection, key: str, actor: Account, *, creating: bool = False
     return row
 
 
-def _digest(action: str, payload: object, request: _Write) -> str:
+def _operation(
+    host: Connection, key: str, action: str, payload: object, request: _Write
+) -> tuple[str, _Result | None]:
     op, rev = request["operation_id"], request["expected_rev"]
     if not isinstance(op, str) or not 1 <= len(op) <= 128:
         raise AppRefused("invalid_operation_id")
-    if type(rev) is not int or not 0 <= rev <= _MAX_INT:
+    if type(rev) is not int:
         raise AppRefused("invalid_expected_rev")
     try:
-        body = _json([action, op, rev, payload]).encode("utf-8")
+        digest = sha256(_json([action, op, rev, payload]).encode("utf-8")).hexdigest()
     except (ValueError, TypeError, RecursionError) as error:
         raise AppRefused("invalid_json") from error
-    return sha256(body).hexdigest()
-
-
-def _replay(host: Connection, key: str, digest: str, request: _Write) -> _Result | None:
     sql = """SELECT payload_digest, result_json FROM app_validation_ops
         WHERE app_id = ? AND actor_id = ? AND operation_id = ?"""
-    row = host.execute(sql, (key, request["actor"].id, request["operation_id"])).fetchone()
-    if row is None:
-        return None
-    if row[0] != digest:
-        raise AppConflict("operation_conflict")
-    return dict(json.loads(row[1]), replayed=True)
+    row = host.execute(sql, (key, request["actor"].id, op)).fetchone()
+    if row is not None:
+        if row[0] != digest:
+            raise AppConflict("operation_conflict")
+        return digest, dict(json.loads(row[1]), replayed=True)
+    if not 0 <= rev <= _MAX_INT:
+        raise AppRefused("invalid_expected_rev")
+    return digest, None
 
 
 def _record(
@@ -138,9 +140,9 @@ def _record(
     at = request["now"].isoformat()
     key, rev, version, status = (result[k] for k in ("appId", "rev", "version", "status"))
     identity = key, request["actor"].id, request["operation_id"]
-    values = (*identity, action, digest, request["expected_rev"], rev, version, status)
+    outcome = rev, version, status, _json(result), at
     insert = "INSERT INTO app_validation_ops VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    host.execute(insert, (*values, _json(result), at))
+    host.execute(insert, (*identity, action, digest, request["expected_rev"], *outcome))
     update = "UPDATE app_state SET active_version=?, status=?, rev=?, updated_at=? WHERE app_id=?"
     host.execute(update, (version, status, rev, at, key))
     return result
@@ -164,11 +166,10 @@ def _save(host: Connection, key: str, version: int, definition: object, scope: _
     columns = ["title", "purpose", "subjectType", "defaultCutoffPolicy", "audienceRequest"]
     identity = key, version, definition["schemaVersion"], owner
     metadata = tuple(definition[k] for k in columns)
-    digests = sha256(body.encode()).hexdigest(), catalogue.catalogue_digest
-    content = body, _json(result.capability_pins), *digests
-    sql = """INSERT INTO app_definitions VALUES
-        (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
-    host.execute(sql, (*identity, *metadata, *content, owner, now.isoformat()))
+    content = body, _json(result.capability_pins), sha256(body.encode()).hexdigest()
+    sql = "INSERT INTO app_definitions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    values = (*identity, *metadata, *content, catalogue.catalogue_digest, owner)
+    host.execute(sql, (*values, now.isoformat()))
 
 
 def _active(row: Row) -> None:
@@ -177,50 +178,43 @@ def _active(row: Row) -> None:
 
 
 def _change(host: Connection, key: str, action: _Action, value: object, req: _Write) -> _Result:
+    _resolve_authority(req)
     with write_transaction(host):
         creating = action == "create"
         row = _owned(host, key, req["actor"], creating=creating)
-        req["authority"] = _authority(req["authority"])
-        if creating and (key == "validate" or not _APP_ID.fullmatch(key)):
+        if creating and (key == "validate" or not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", key)):
             raise AppRefused("invalid_app_id")
         if action == "rollback_pointer" and row is not None:
             _active(row)
-        digest = _digest(action, value, req)
-        if replay := _replay(host, key, digest, req):
+        digest, replay = _operation(host, key, action, value, req)
+        if replay is not None:
             return replay
-        if row is None:
-            if req["expected_rev"] != 0:
-                raise AppConflict("stale_revision")
-            _save(host, key, 1, value, req)
-            sql = """INSERT INTO app_state (app_id, owner_id, active_version, status, updated_at)
-                VALUES (?, ?, 1, 'private', ?)"""
-            host.execute(sql, (key, req["actor"].id, req["now"].isoformat()))
-            result = _receipt(key, 1, 1)
-        else:
+        rev, version = 0, 1
+        if row is not None:
             if creating:
                 raise AppConflict("app_exists")
             _active(row)
-            if row["rev"] != req["expected_rev"]:
-                raise AppConflict("stale_revision")
-            version = int(row["active_version"])
-            if action == "save_version":
-                sql = "SELECT MAX(version) + 1 FROM app_definitions WHERE app_id = ?"
-                version = int(host.execute(sql, (key,)).fetchone()[0])
-                _save(host, key, version, value, req)
-            if action == "rollback_pointer":
-                version = _rollback_version(host, row, value)
-            status = "archived" if action == "archive" else "private"
-            result = _receipt(key, version, row["rev"] + 1, status)
-        return _record(host, action, digest, result, req)
-
-
-def _rollback_version(host: Connection, row: Row, target: object) -> int:
-    if type(target) is not int or not 1 <= target <= _MAX_INT or target == row["active_version"]:
-        raise AppRefused("invalid_target_version")
-    sql = "SELECT 1 FROM app_definitions WHERE app_id = ? AND version = ?"
-    if host.execute(sql, (row["app_id"], target)).fetchone() is None:
-        raise AppRefused("invalid_target_version")
-    return target
+            rev, version = row["rev"], row["active_version"]
+        if rev != req["expected_rev"]:
+            raise AppConflict("stale_revision")
+        if action == "save_version":
+            sql = "SELECT MAX(version) + 1 FROM app_definitions WHERE app_id = ?"
+            version = int(host.execute(sql, (key,)).fetchone()[0])
+        if action in ("create", "save_version"):
+            _save(host, key, version, value, req)
+        if creating:
+            sql = """INSERT INTO app_state (app_id, owner_id, active_version, status, updated_at)
+                VALUES (?, ?, 1, 'private', ?)"""
+            host.execute(sql, (key, req["actor"].id, req["now"].isoformat()))
+        if action == "rollback_pointer":
+            if type(value) is not int or not 1 <= value <= _MAX_INT or value == version:
+                raise AppRefused("invalid_target_version")
+            sql = "SELECT 1 FROM app_definitions WHERE app_id = ? AND version = ?"
+            if host.execute(sql, (key, value)).fetchone() is None:
+                raise AppRefused("invalid_target_version")
+            version = value
+        status = "archived" if action == "archive" else "private"
+        return _record(host, action, digest, _receipt(key, version, rev + 1, status), req)
 
 
 def create_app(host: Connection, app_id: str, **request: Unpack[_Save]) -> _Result:
@@ -241,12 +235,20 @@ def archive_app(host: Connection, app_id: str, **request: Unpack[_Write]) -> _Re
     return _change(host, app_id, "archive", None, request)
 
 
-def _live_status(host: Connection, definition: _Result, scope: _Scope) -> _Result:
-    scope["authority"] = _authority(scope["authority"])
-    catalogue = load_app_catalogue(host, **scope)
+def get_app(host: Connection, app_id: str, **scope: Unpack[_Scope]) -> _Result:
+    _resolve_authority(scope)
+    with nullcontext() if host.in_transaction else _read_snapshot(host):
+        row = _owned(host, app_id, scope["actor"])
+        assert row is not None
+        version = row["active_version"]
+        sql = "SELECT definition_json FROM app_definitions WHERE app_id = ? AND version = ?"
+        definition = json.loads(host.execute(sql, (app_id, version)).fetchone()[0])
+        app = {"appId": app_id, "version": version, "rev": row["rev"], "status": row["status"]}
+        catalogue = load_app_catalogue(host, **scope)
+    app["definition"] = definition
     result = validator.validate_app_definition(definition, catalogue)
     if result.valid:
-        return {"liveStatus": "current"}
+        return dict(app, liveStatus="current")
     code = result.refusals[0].code
     if code == "obsolete_capability_schema":
         # The first stale pin can hide a later method version mismatch.
@@ -255,22 +257,12 @@ def _live_status(host: Connection, definition: _Result, scope: _Scope) -> _Resul
                 entry = catalogue.methods.get(ref["methodId"])
                 actual = (entry.verification_status, entry.method_version) if entry else None
                 if actual != ("verified", ref["methodVersion"]):
-                    return {"liveStatus": "unverified_migration_required"}
-        return {"liveStatus": code, "migrationPreview": result.migration_preview[0]}
-    if code.startswith("method_"):
-        return {"liveStatus": "unverified_migration_required"}
-    return {"liveStatus": "capability_unavailable"}
-
-
-def get_app(host: Connection, app_id: str, **scope: Unpack[_Scope]) -> _Result:
-    with nullcontext() if host.in_transaction else _read_snapshot(host):
-        row = _owned(host, app_id, scope["actor"])
-        assert row is not None
-        version = row["active_version"]
-        sql = "SELECT definition_json FROM app_definitions WHERE app_id = ? AND version = ?"
-        definition = json.loads(host.execute(sql, (app_id, version)).fetchone()[0])
-        details = {"appId": app_id, "version": version, "rev": row["rev"], "status": row["status"]}
-        return dict(details, definition=definition, **_live_status(host, definition, scope))
+                    return dict(app, liveStatus="unverified_migration_required")
+        return dict(app, liveStatus=code, migrationPreview=result.migration_preview[0])
+    status = (
+        "unverified_migration_required" if code.startswith("method_") else "capability_unavailable"
+    )
+    return dict(app, liveStatus=status)
 
 
 def evaluate_app_live_status(host: Connection, app_id: str, **scope: Unpack[_Scope]) -> _Result:
@@ -279,65 +271,61 @@ def evaluate_app_live_status(host: Connection, app_id: str, **scope: Unpack[_Sco
 
 
 def list_apps(host: Connection, **scope: Unpack[_Scope]) -> list[_Result]:
-    if not _enabled(scope["actor"]):
-        raise AppForbidden()
-    _authority(scope["authority"])
-    sql = """SELECT s.app_id AS appId, s.active_version AS version, s.rev, s.status, d.title
-        FROM app_state s JOIN app_definitions d
-        ON (d.app_id, d.version) = (s.app_id, s.active_version)
-        WHERE s.owner_id = ? ORDER BY s.app_id"""
-    return [dict(row) for row in _cursor(host, sql, scope["actor"].id)]
+    _resolve_authority(scope)
+    with nullcontext() if host.in_transaction else _read_snapshot(host):
+        if not _enabled(scope["actor"]):
+            raise AppForbidden()
+        sql = """SELECT s.app_id AS appId, s.active_version AS version, s.rev, s.status, d.title
+            FROM app_state s JOIN app_definitions d
+            ON (d.app_id, d.version) = (s.app_id, s.active_version)
+            WHERE s.owner_id = ? ORDER BY s.app_id"""
+        return [dict(row) for row in _cursor(host, sql, scope["actor"].id)]
 
 
 def list_app_versions(host: Connection, app_id: str, **scope: Unpack[_Scope]) -> list[_Result]:
-    _owned(host, app_id, scope["actor"])
-    _authority(scope["authority"])
-    sql = """SELECT version, definition_json, created_at FROM app_definitions
-        WHERE app_id = ? ORDER BY version"""
-    rows = host.execute(sql, (app_id,))
+    _resolve_authority(scope)
+    with nullcontext() if host.in_transaction else _read_snapshot(host):
+        _owned(host, app_id, scope["actor"])
+        sql = """SELECT version, definition_json, created_at FROM app_definitions
+            WHERE app_id = ? ORDER BY version"""
+        rows = host.execute(sql, (app_id,)).fetchall()
     return [{"version": v, "definition": json.loads(body), "createdAt": at} for v, body, at in rows]
 
 
-def _claim(result: _Result) -> _Claim:
-    key, screen, token = result["appId"], result["screenId"], result["refToken"]
-    return key, screen, token, result["version"], result["projectionSeq"]
-
-
-def _claim_state(host: Connection, claim: _Claim) -> str | None:
-    row = host.execute("SELECT projection_state FROM app_screen_refs WHERE " + _MATCH, claim)
-    match = row.fetchone()
+def _claim_state(host: Connection, result: _Result) -> str | None:
+    sql = "SELECT projection_state FROM app_screen_refs WHERE " + _MATCH
+    match = host.execute(sql, result).fetchone()
     return str(match[0]) if match is not None else None
 
 
-def _next_sequence(host: Connection) -> int:
-    row = host.execute("SELECT value FROM schema_meta WHERE key = 'app_projection_seq'").fetchone()
-    value = row[0] if row else None
-    if not isinstance(value, str) or not re.fullmatch(r"0|[1-9][0-9]{0,18}", value):
-        raise StoreError("Invalid app projection counter.")
-    if (seq := int(value)) >= _MAX_INT:
-        raise StoreError("App projection counter exhausted.")
-    host.execute("UPDATE schema_meta SET value=? WHERE key='app_projection_seq'", (str(seq + 1),))
-    return seq + 1
-
-
 def _projection(
-    host: Connection, key: str, request: _Projection, *, allocate: bool
+    host: Connection, key: str, request: _Projection, *, phase: Literal["check", "miss", "claim"]
 ) -> tuple[_Result | None, str | None]:
     row = _owned(host, key, request["actor"])
     assert row is not None
     _active(row)
     action, screen = "project_screen_ref", request["screen_id"]
-    digest = _digest(action, screen, request)
-    if result := _replay(host, key, digest, request):
-        state = _claim_state(host, _claim(result))
+    digest, result = _operation(host, key, action, screen, request)
+    if result is not None:
+        state = _claim_state(host, result)
         if state not in ("projected", "pending"):
             raise AppConflict("projection_invalidated")
         return result, state
+    if phase == "miss":
+        raise AppNotFound()
     if row["rev"] != request["expected_rev"]:
         raise AppConflict("stale_revision")
-    if not allocate:
+    if phase == "check":
         return None, None
-    at, seq = request["now"].isoformat(), _next_sequence(host)
+    counter_sql = "SELECT value FROM schema_meta WHERE key='app_projection_seq'"
+    counter = host.execute(counter_sql).fetchone()
+    value = counter[0] if counter else None
+    if not isinstance(value, str) or not re.fullmatch(r"0|[1-9][0-9]{0,18}", value):
+        raise StoreError("Invalid app projection counter.")
+    if (seq := int(value) + 1) > _MAX_INT:
+        raise StoreError("App projection counter exhausted.")
+    host.execute("UPDATE schema_meta SET value=? WHERE key='app_projection_seq'", (str(seq),))
+    at = request["now"].isoformat()
     displace = """UPDATE app_screen_refs SET projection_state='invalidated', updated_at=?
         WHERE screen_id=? AND app_id!=? AND projection_state IN ('pending', 'projected')"""
     host.execute(displace, (at, screen, key))
@@ -347,24 +335,23 @@ def _projection(
         ON CONFLICT(app_id, screen_id) DO UPDATE SET ref_token=excluded.ref_token,
         projected_version=excluded.projected_version, projection_seq=excluded.projection_seq,
         projection_state='pending', updated_at=excluded.updated_at"""
-    ref = key, screen, row["owner_id"], result["refToken"], result["version"], seq
-    host.execute(upsert, (*ref, at))
+    values = key, screen, row["owner_id"], result["refToken"], result["version"], seq, at
+    host.execute(upsert, values)
     return _record(host, action, digest, result, request), "pending"
 
 
-def _write_screen(screens: Store, owner: int, claim: _Claim, at: str) -> bool:
-    _, screen, token, version, seq = claim
+def _write_screen(screens: Store, owner: int, result: _Result, at: str) -> bool:
+    screen, token = result["screenId"], result["refToken"]
+    version, seq = result["version"], result["projectionSeq"]
     with screens._write() as db:
-        row = db.execute("SELECT owner FROM screens WHERE id = ?", (screen,)).fetchone()
-        if row is None or row[0] != owner:
+        if db.execute(_SCREEN_OWNER, (screen, owner)).fetchone() is None:
             return False
         upsert = """INSERT INTO screen_app_refs VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(screen_id) DO UPDATE SET owner=excluded.owner,
             ref_token=excluded.ref_token, app_version=excluded.app_version,
             projection_seq=excluded.projection_seq, updated_at=excluded.updated_at
             WHERE excluded.projection_seq > screen_app_refs.projection_seq"""
-        written = db.execute(upsert, (screen, owner, token, version, seq, at))
-        if written.rowcount == 0:
+        if db.execute(upsert, (screen, owner, token, version, seq, at)).rowcount == 0:
             sql = "SELECT owner, ref_token, app_version, projection_seq FROM screen_app_refs"
             kept = db.execute(sql + " WHERE screen_id = ?", (screen,)).fetchone()
             if kept is None or tuple(kept) != (owner, token, version, seq):
@@ -372,51 +359,44 @@ def _write_screen(screens: Store, owner: int, claim: _Claim, at: str) -> bool:
     return True
 
 
-def _finish(host: Connection, claim: _Claim, *, exists: bool, at: str) -> bool:
-    state = "projected" if exists else "invalidated"
-    with write_transaction(host):
-        sql = f"""UPDATE app_screen_refs SET projection_state=?, updated_at=?
-            WHERE {_MATCH} AND projection_state='pending'"""
-        changed = host.execute(sql, (state, at, *claim)).rowcount
-        if exists and changed != 1:
-            if _claim_state(host, claim) == "projected":
-                return True
-            raise AppConflict("projection_invalidated")
-    if not exists:
-        raise AppConflict("screen_missing")
-    return False
-
-
-def _check_screen(screens: Store, screen_id: str, owner: int) -> None:
+def _check_screen(screens: Store, screen_id: str, owner: int) -> bool:
     path = screens._path.absolute()
-    if path.is_file():
-        with closing(connect(path.as_uri() + "?mode=ro", uri=True)) as reader:
-            row = reader.execute("SELECT owner FROM screens WHERE id = ?", (screen_id,)).fetchone()
-            if row is not None and row[0] == owner:
-                return
-    raise AppNotFound()
+    if not path.is_file():
+        return False
+    with closing(connect(path.as_uri() + "?mode=ro", uri=True)) as reader:
+        return reader.execute(_SCREEN_OWNER, (screen_id, owner)).fetchone() is not None
 
 
 def project_screen_app_ref(
     host: Connection, screens: Store, app_id: str, **request: Unpack[_Projection]
 ) -> _Result:
-    _authority(request["authority"])
+    _resolve_authority(request)
     with _read_snapshot(host):
-        result, state = _projection(host, app_id, request, allocate=False)
+        result, state = _projection(host, app_id, request, phase="check")
     owner = request["actor"].id
     if result is None:
-        _check_screen(screens, request["screen_id"], owner)
-        with write_transaction(host):
-            result, state = _projection(host, app_id, request, allocate=True)
+        owned_screen = _check_screen(screens, request["screen_id"], owner)
+        # A competing request may have recorded a receipt before the screen disappeared.
+        with write_transaction(host) if owned_screen else _read_snapshot(host):
+            phase: Literal["claim", "miss"] = "claim" if owned_screen else "miss"
+            result, state = _projection(host, app_id, request, phase=phase)
     assert result is not None
     if state == "pending":
-        claim, at = _claim(result), request["now"].isoformat()
+        at = request["now"].isoformat()
         if before := request.get("before_screen_write"):
             before()
-        exists = _write_screen(screens, owner, claim, at)
+        exists = _write_screen(screens, owner, result, at)
         if exists and (after := request.get("after_screen_write")):
             after()
-        if _finish(host, claim, exists=exists, at=at):
-            result["replayed"] = True
+        with write_transaction(host):
+            sql = f"""UPDATE app_screen_refs SET projection_state=:target, updated_at=:at
+                WHERE {_MATCH} AND projection_state='pending'"""
+            target = "projected" if exists else "invalidated"
+            if host.execute(sql, dict(result, target=target, at=at)).rowcount != 1 and exists:
+                if _claim_state(host, result) != "projected":
+                    raise AppConflict("projection_invalidated")
+                result["replayed"] = True
+        if not exists:
+            raise AppConflict("screen_missing")
     del result["projectionSeq"]
     return result

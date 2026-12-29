@@ -3,8 +3,10 @@
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing
+from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 from threading import Barrier
 
 import pytest
@@ -16,7 +18,7 @@ from test_iq_60a_schema_migration import _seed_screens
 
 from deploy_workflow.accounts.screens import Store
 from deploy_workflow.iq import app_store as store
-from deploy_workflow.storage_core.external_authority import read_authority
+from deploy_workflow.storage_core import external_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 from tools import backup_stores
 
@@ -24,6 +26,7 @@ __all__ = ["app", "host"]
 SCOPE = {"actor": fixture.ALICE, "authority": fixture.AUTH, "now": NOW}
 A, B = "rv_app_1", "rv_app_2"
 COUNTER = "SELECT value FROM schema_meta WHERE key='app_projection_seq'"
+METHOD = "INSERT INTO app_method_registry VALUES ('whats-changed',?,'verified',10,?)"
 
 
 def _request(op, rev=1, **changes):
@@ -34,11 +37,25 @@ def _create(db, definition, key=A, op="op-create-1", **scope):
     return store.create_app(db, key, definition=definition, **_request(op, 0, **scope))
 
 
-@contextmanager
-def _fails(status, code):
-    with pytest.raises(store.AppError) as caught:
-        yield
+def _fails(status, code, call, *args, **kwargs):
+    caught = pytest.raises(store.AppError, call, *args, **kwargs)
     assert (caught.value.status, caught.value.code) == (status, code)
+
+
+def test_authority_precedence(host, app, tmp_path):
+    _create(host, app, "bob_app", actor=BOB)
+
+    def outage():
+        assert not host.in_transaction
+        raise external_authority.AuthorityUnavailableError
+
+    for key in ("bob_app", "new_app"):
+        _fails(503, "unavailable", _create, host, app, key, authority=outage)
+    scope = SCOPE | {"actor": replace(BOB, disabled=True), "authority": None}
+    _fails(404, "unavailable", store.list_apps, host, **scope)
+    _fails(404, "unavailable", _project, host, Store(tmp_path), **scope)
+    reader = SCOPE | {"actor": replace(BOB, profile_type="reader")}
+    _fails(403, "forbidden", store.list_apps, host, **reader)
 
 
 def test_versions_and_owner_parity(host, app):
@@ -47,15 +64,15 @@ def test_versions_and_owner_parity(host, app):
     writes = host.total_changes
     assert _create(host, app) == original | {"replayed": True}
     edited = app | {"title": "New perspective"}
-    with _fails(409, "operation_conflict"):
-        _create(host, edited)
-    with _fails(409, "app_exists"):
-        _create(host, app, op="other")
+    for definition, rev in ((edited, 0), (app, -1)):
+        _fails(409, "operation_conflict", _create, host, definition, expected_rev=rev)
+    _fails(422, "invalid_expected_rev", _create, host, app, op="fresh", expected_rev=-1)
+    _fails(409, "app_exists", _create, host, app, op="other")
+    rollback = partial(store.rollback_app_pointer, host)
+    bob = _request("", actor=BOB)
     for key in (A, "absent"):
-        with _fails(404, "unavailable"):
-            store.rollback_app_pointer(host, key, target_version=-1, **_request("", actor=BOB))
-    with _fails(404, "unavailable"):
-        _create(host, app, op="another", actor=BOB)
+        _fails(404, "unavailable", rollback, key, target_version=-1, **bob)
+    _fails(404, "unavailable", _create, host, app, op="another", actor=BOB)
     assert not store.list_apps(host, **(SCOPE | {"actor": BOB}))
     assert store.get_app(host, A, **SCOPE)["liveStatus"] == "current"
     assert host.total_changes == writes
@@ -63,15 +80,13 @@ def test_versions_and_owner_parity(host, app):
     assert [v["definition"] for v in store.list_app_versions(host, A, **SCOPE)] == [app, edited]
     with host:
         fixture._state(host, "conn_rv", status="suspended")
-    store.rollback_app_pointer(host, A, target_version=1, **_request("back", 2))
+    rollback(A, target_version=1, **_request("back", 2))
     rolled = store.get_app(host, A, **SCOPE)
     assert (rolled["version"], rolled["rev"]) == (1, 3)
     assert rolled["liveStatus"] == "capability_unavailable"
-    with _fails(422, "invalid_target_version"):
-        store.rollback_app_pointer(host, A, target_version=1, **_request("same", 3))
+    _fails(422, "invalid_target_version", rollback, A, target_version=1, **_request("same", 3))
     store.archive_app(host, A, **_request("archive", 3))
-    with _fails(409, "app_archived"):
-        store.rollback_app_pointer(host, A, target_version=2, **_request("back-again", 4))
+    _fails(409, "app_archived", rollback, A, target_version=2, **_request("back-again", 4))
     for sql in (
         "UPDATE app_definitions SET title='Changed'",
         "DELETE FROM app_definitions",
@@ -87,21 +102,14 @@ def test_live_drift(host, app):
         fixture._version(host, "conn_rv", 2)
         fixture._field(host, "conn_rv", 2, digest="c" * 64, scale="100")
         fixture._state(host, "conn_rv", 2)
-    assert store.evaluate_app_live_status(host, A, **SCOPE) == {
-        "liveStatus": "obsolete_capability_schema",
-        "migrationPreview": {
-            "connectorId": "conn_rv",
-            "fieldId": "oas_bps",
-            "pinnedVersion": 1,
-            "activeVersion": 2,
-            "pinnedSchemaSha256": "a" * 64,
-            "activeSchemaSha256": "c" * 64,
-            "fieldChanges": {"scale": ["1", "100"]},
-        },
-    }
-    registry = "INSERT INTO app_method_registry VALUES ('whats-changed','MV-2','verified',10,?)"
+    preview = {"connectorId": "conn_rv", "fieldId": "oas_bps"}
+    preview.update(pinnedVersion=1, activeVersion=2)
+    preview.update(pinnedSchemaSha256="a" * 64, activeSchemaSha256="c" * 64)
+    preview["fieldChanges"] = {"scale": ["1", "100"]}
+    expected = {"liveStatus": "obsolete_capability_schema", "migrationPreview": preview}
+    assert store.evaluate_app_live_status(host, A, **SCOPE) == expected
     with host:
-        host.execute(registry, (fixture.STAMP,))
+        host.execute(METHOD, ("MV-2", fixture.STAMP))
     result = store.get_app(host, A, **SCOPE)
     assert result["liveStatus"] == "unverified_migration_required" and result["definition"] == app
 
@@ -181,28 +189,43 @@ def test_replacement_d_d2_b2(host, app, tmp_path, hook):
         saved = _refs(screens)
         if hook:
             release.wait()
-            with _fails(409, "projection_invalidated"):
-                worker.result(timeout=5)
+            _fails(409, "projection_invalidated", worker.result, timeout=5)
     assert _claims(host) == [(A, 1, "invalidated"), (B, 2, "projected")]
     assert saved[0][2:5] == (winner["refToken"], 1, 2) and _refs(screens) == saved
     assert "projectionSeq" not in winner
     writes = host.total_changes
     assert _project(host, screens, B) == winner | {"replayed": True}
-    with _fails(409, "projection_invalidated"):
-        _project(host, screens)
+    _fails(409, "projection_invalidated", _project, host, screens)
     assert host.total_changes == writes and _refs(screens) == saved
 
 
 def test_screen_ownership_and_deletion(host, app, tmp_path):
     screens = _screens(tmp_path)
     _create(host, app, actor=BOB)
-    with _fails(404, "unavailable"):
-        _project(host, screens, actor=BOB)
+    _fails(404, "unavailable", _project, host, screens, actor=BOB)
     assert _claims(host) == [] and host.execute(COUNTER).fetchone() == ("0",)
     _create(host, app, B)
-    with _fails(409, "screen_missing"):
-        _project(host, screens, B, before_screen_write=lambda: screens.delete(10, "screen_1"))
+    delete = partial(screens.delete, 10, "screen_1")
+    _fails(409, "screen_missing", _project, host, screens, B, before_screen_write=delete)
     assert _claims(host) == [(B, 1, "invalidated")] and _refs(screens) == []
+
+
+def test_projection_receipt_committed_before_screen_miss(host, app, tmp_path, monkeypatch):
+    screens = _screens(tmp_path)
+    _create(host, app)
+    check_screen = store._check_screen
+    recorded = {}
+
+    def complete_then_delete(*args):
+        monkeypatch.setattr(store, "_check_screen", check_screen)
+        with closing(open_host_private(tmp_path / "host")) as other:
+            recorded.update(_project(other, screens))
+        screens.delete(10, "screen_1")
+        return check_screen(*args)
+
+    monkeypatch.setattr(store, "_check_screen", complete_then_delete)
+    assert _project(host, screens) == recorded | {"replayed": True}
+    assert _claims(host) == [(A, 1, "projected")] and _refs(screens) == []
 
 
 def test_restore_replays_and_fence(app, tmp_path):
@@ -219,10 +242,7 @@ def test_restore_replays_and_fence(app, tmp_path):
             fixture._state(db, "retired", status="retired")
             db.execute(fixture.GRANT, ("acme", 10, fixture.STAMP))
             db.execute("INSERT INTO host_restore_state VALUES (1, 7, 'original')")
-            registry = (
-                "INSERT INTO app_method_registry VALUES ('whats-changed','MV-1','verified',10,?)"
-            )
-            db.execute(registry, (fixture.STAMP,))
+            db.execute(METHOD, ("MV-1", fixture.STAMP))
         _create(db, app)
         for block in app["blocks"]:
             if pin := block["capabilityPin"]:
@@ -237,7 +257,7 @@ def test_restore_replays_and_fence(app, tmp_path):
     grants = [{"actor_id": 10, "issuer_id": "acme"}]
     _write_authority(authority, revoked_grants=grants, suspended_connectors=["conn_rv", "retired"])
     backup_stores.restore(backup, drill.files(), authority_path=authority)
-    current = read_authority(authority_path=authority)
+    current = external_authority.read_authority(authority_path=authority)
     assert current.generation == 8
     restored = Store(drill.accounts_dir)
     assert _refs(restored) == saved
@@ -247,10 +267,10 @@ def test_restore_replays_and_fence(app, tmp_path):
         assert db.execute("SELECT invalidation_seq FROM app_state").fetchall() == [(1,), (1,)]
         status = "SELECT status FROM connector_state WHERE connector_id='retired'"
         assert db.execute(status).fetchone() == ("retired",)
+        project = partial(_project, db, restored, authority=current)
         for fields in ({}, second):
-            with _fails(409, "projection_invalidated"):
-                _project(db, restored, authority=current, **fields)
-        result = _project(db, restored, operation_id="fresh", expected_rev=3, authority=current)
+            _fails(409, "projection_invalidated", project, **fields)
+        result = project(operation_id="fresh", expected_rev=3)
         assert _refs(restored)[0][2:5] == (result["refToken"], 1, 3)
         assert db.execute(COUNTER).fetchone() == ("3",)
         scope = SCOPE | {"authority": current}
