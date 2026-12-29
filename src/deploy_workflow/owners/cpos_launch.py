@@ -29,7 +29,7 @@ import tempfile
 import textwrap
 import warnings
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from itertools import pairwise
@@ -100,6 +100,7 @@ from deploy_workflow.handoff_delivery import (
     MarkdownLayout,
     MarkdownRoute,
     comment_opener,
+    heading_of,
     hide_comments,
     hide_fenced,
     physical_lines,
@@ -293,6 +294,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     READER_METADATA_RULES,
     READER_PERSONA,
     ROUTING_RULES,
+    SOURCES_PROVENANCE_CONTRACT,
     SOURCES_RULES,
     STRESS_BLOCK,
     TEST_DISTRESS_BLOCK,
@@ -1610,11 +1612,9 @@ def _instructions(
     )
     return (
         f"# {module} for {run.issuer_name} ({run.issuer_id}), as of {run.as_of}\n\n"
-        f"Pathway: {run.pathway}. Run the complete selected method below on the supplied sources "
-        "and current handoffs. Markdown overrides JSON, typed-ID, connector and fact-chip "
-        "mechanics. Keep every analytical duty. Method issuers are examples, never evidence.\n\n"
-        f"Source `{CONTEXT_SOURCE_ID}` gives dated run settings and inputs, never issuer evidence. "
-        "A blank input is missing.\n\n"
+        f"Pathway: {run.pathway}. Apply the full method to supplied sources and handoffs. "
+        "Markdown overrides JSON, typed IDs, connectors and chips. Method issuers are examples. "
+        f"`{CONTEXT_SOURCE_ID}` holds settings, never evidence. Blanks mean missing.\n\n"
         + (f"{_SOURCE_GATE}\n\n" if module == "CP-4" and no_legal_documents(context) else "")
         + LIVE_READING
         + TRANSPORT_RULES
@@ -1622,10 +1622,10 @@ def _instructions(
         + scope
         + (PRESENCE_RULE if phases or has_scope(module, run.pathway) else "")
         + "A handoff is rejected unless it does all of this:\n"
-        f"- name {run.issuer_name} in `## Request`, and state the as-of date {run.as_of} there;\n"
+        f"- name {run.issuer_name} and state the as-of date {run.as_of} in `## Request`;\n"
         "- list each issuer source it relied on in `## Sources`, naming the exact file and its "
         "sha256;\n"
-        "- list each supplied handoff in `## Sources`, with its module and exact sha256.\n\n"
+        "- follow these rules.\n\n"
         + SOURCES_RULES
         + READER_PERSONA
         + (DATA_PASSAGE if module in DATA_MODULES else PROSE_PASSAGES)
@@ -3303,19 +3303,87 @@ def _ocr_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     return tuple(issue for issue in issues if prior is None or issue in prior)
 
 
+def _source_lines(text: str) -> list[str]:
+    """Keep subsections and ignore headings and examples inside fenced code."""
+    lines: list[str] = []
+    fence = None
+    inside = False
+    for line in physical_lines(text):
+        if fence is not None:
+            if _closes_fence(line, fence):
+                fence = None
+            continue
+        if (fence := _fence_opener(line)) is not None:
+            continue
+        heading = heading_of(line)
+        if heading and heading[0] <= 2:
+            if inside:
+                break
+            inside = heading == (2, "Sources")
+        elif inside:
+            lines.append(line)
+    return lines
+
+
+def _source_owners(line: str, producers: re.Pattern[str]) -> list[str]:
+    """A list item has one owner. A table's first producer cell can name several."""
+    if re.match(r"^\s*(?:[-+*]|\d+[.)])\s", line) or "|" not in line:
+        first = producers.search(line)
+        return [first.group()] if first else []
+    for cell in re.split(r"(?<!\\)\|", line):
+        if names := producers.findall(cell):
+            return names
+    return []
+
+
+def _ordinal_issues(lines: list[str], sources: Mapping[str, bytes]) -> Iterator[str]:
+    pinned = sorted((name for name in sources if name), key=len, reverse=True)
+    body = "\n".join(lines)
+    if pinned:
+        names = "|".join(map(re.escape, pinned))
+        body = re.sub(rf"(?<![A-Za-z0-9_./-])(?:{names})(?![A-Za-z0-9_./-])", " ", body)
+    locators = re.findall(r"\binput-\d+(?:/[^\s|\x60,)]*)?", body)
+    for locator in dict.fromkeys(locators):
+        yield f"Replace `{locator}` in ## Sources with the module code or exact file name."
+
+
+def _handoff_source_issues(task: HandoffTask, text: str) -> Iterator[str]:
+    if SOURCES_PROVENANCE_CONTRACT not in task.instructions.decode("utf-8"):
+        for name, handoff in task.handoffs.items():
+            if not is_audit_id(name) and _sha(handoff) not in text:
+                yield f"List the current {name} handoff with its exact sha256."
+        return
+
+    lines = _source_lines(text)
+    yield from _ordinal_issues(lines, task.sources)
+    required = {name: _sha(raw) for name, raw in task.handoffs.items() if not is_audit_id(name)}
+    if not required:
+        return
+    codes = "|".join(map(re.escape, required))
+    producers = re.compile(rf"(?<![A-Za-z0-9-])(?:{codes})(?![A-Za-z0-9-])")
+    for line in lines:
+        for name in _source_owners(line, producers):
+            if name in required and re.search(
+                rf"(?<![0-9a-fA-F]){required[name]}(?![0-9a-fA-F])", line
+            ):
+                del required[name]
+    for name in required:
+        yield f"List the current {name} handoff with its exact sha256."
+
+
 def checker(layout: MarkdownLayout) -> Check:
     """Anchors and report selectors for one module's answer, so a defect is repaired inside the
     module's loop rather than found at delivery after every module was paid for."""
     from deploy_workflow.owners.cpos_launch_tables import parser_parity_issues
 
     def check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
+        if isinstance(task.instructions, str):
+            task = replace(task, instructions=task.instructions.encode("utf-8"))
         text = raw.decode("utf-8")
         issues = list(_source_gate_issues(task, text))  # first: a gated draft is rewritten
         if task.run.as_of.isoformat() not in text:
             issues.append(f"State the as-of date {task.run.as_of} in ## Request.")
-        for name, handoff in task.handoffs.items():
-            if not is_audit_id(name) and _sha(handoff) not in text:
-                issues.append(f"List the current {name} handoff with its exact sha256.")
+        issues.extend(_handoff_source_issues(task, text))
         evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
         if not any(digest in text for digest in evidence):
             issues.append("List each issuer source relied on with its exact name and sha256.")
