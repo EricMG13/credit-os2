@@ -247,10 +247,10 @@ _CASES = {
 
 
 def _case(label: str) -> str:
-    if _CASES["REFERENCE"].search(label) and (
-        _CASES["DOWNSIDE"].search(label) or _CASES["DOWNSIDE_DRIVERS"].search(label)
-    ):
-        return ""
+    if _CASES["DOWNSIDE"].search(label) or _CASES["DOWNSIDE_DRIVERS"].search(label):
+        label = re.sub(r"\((?:vs|from|(?:shock )?on) base(?: drivers)?\)", "", label)
+        if _CASES["REFERENCE"].search(label):
+            return ""
     return next((case for case, pattern in _CASES.items() if pattern.search(label)), "")
 
 
@@ -273,13 +273,14 @@ def _markdown_tables(markdown: str) -> list[tuple[str, list[str], list[list[str]
             tables.append((heading, header, rows))
             header, rows = None, []
         if line.startswith("#"):
-            heading = _case(line.translate(_MARKUP).lower())
+            label = _clean(line)
+            heading = "" if _NONANNUAL.search(label) else _case(label)
     return tables
 
 
 def _forecast_kind(label: str) -> str | None:
     label = _clean(label)
-    if _METRIC_EXCLUSIONS.search(label):
+    if "+" in label or _METRIC_EXCLUSIONS.search(label):
         return None
     if re.search(r"\bnet\s+(?:leverage|debt\s*(?:/|to)\s*ebitda)\b", label):
         return "net_leverage"
@@ -341,12 +342,12 @@ def _column_kinds(label: str) -> tuple[str, ...]:
 
 
 def _identifier_fields(
-    header: list[str], row: list[str], heading: str
+    header: list[str], kinds: list[tuple[str, ...]], row: list[str], heading: str
 ) -> tuple[list[str], str, str]:
     periods: list[str] = []
     case_cells: list[str] = []
-    for label, cell in zip(header, row, strict=True):
-        if _column_kinds(label):
+    for label, column, cell in zip(header, kinds, row, strict=True):
+        if column:
             continue
         base = re.sub(r"\s*\+\s*", "/", label.partition("(")[0].strip())
         if base in _PERIOD_COLUMNS:
@@ -360,16 +361,22 @@ def _identifier_fields(
     return periods, scenarios, heading
 
 
-def _row_identifier(header: list[str], row: list[str], heading: str) -> tuple[str, str] | None:
-    periods, scenarios, heading = _identifier_fields(header, row, heading)
-    if len(periods) > 1 or re.search(
-        r"\b(?:q\s*[1-4]|[1-4]q|quarter(?:ly)?|h\s*[12]|[12]h|(?:3|6|9)\s*m|ytd|ttm|ltm|n/a)\b",
-        scenarios,
-    ):
+_NONANNUAL = re.compile(
+    r"\b(?:q\s*[1-4]|[1-4]\s*q|quarter(?:ly)?|h\s*[12]|[12]\s*h|(?:3|6|9)\s*m|ytd|ttm|ltm|n/a)\b"
+)
+
+
+def _row_identifier(
+    header: list[str], kinds: list[tuple[str, ...]], row: list[str], heading: str
+) -> tuple[str, str] | None:
+    periods, scenarios, heading = _identifier_fields(header, kinds, row, heading)
+    if len(periods) > 1 or _NONANNUAL.search(scenarios):
         return None
     text = periods[0] if periods else scenarios
     match = _YEAR.fullmatch(text) if periods else _YEAR.search(text)
     if not match or len(re.findall(r"\d{4}", text)) != 1:
+        return None
+    if periods and set(re.findall(r"\d{4}", scenarios)) - {match[1]}:
         return None
     case = _case(scenarios)
     if not case and (not scenarios or _YEAR.fullmatch(scenarios)):
@@ -380,11 +387,18 @@ def _row_identifier(header: list[str], row: list[str], heading: str) -> tuple[st
 type _Observations = dict[tuple[str, str], dict[str, list[tuple[float, int]]]]
 
 
+def _paired_parts(cell: str) -> list[str]:
+    parts = re.split(r"\s+/\s+", cell.strip())
+    if len(parts) == 2:
+        return parts
+    return cell.split("/") if cell.count("/") == 1 else []
+
+
 def _record_row(
     stated: _Observations, identifier: tuple[str, str], kinds: list[tuple[str, ...]], row: list[str]
 ) -> None:
     for column, cell in zip(kinds, row, strict=True):
-        parts = cell.split("/") if len(column) == 2 else [cell]
+        parts = _paired_parts(cell) if len(column) == 2 else [cell]
         if len(parts) != len(column):
             continue
         for kind, part in zip(column, parts, strict=True):
@@ -403,7 +417,7 @@ def _stated_forecast_values(markdown: str) -> _Observations:
         for row in rows:
             if len(row) != len(header):
                 continue
-            identifier = _row_identifier(header, row, heading)
+            identifier = _row_identifier(header, kinds, row, heading)
             if identifier:
                 _record_row(stated, identifier, kinds, row)
     return stated

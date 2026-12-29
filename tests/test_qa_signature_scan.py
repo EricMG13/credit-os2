@@ -1132,3 +1132,105 @@ def test_plus_metric_headers_are_not_leverage_ratios(run_copy: Path) -> None:
         "REFERENCE FY2025 total_leverage",
         "REFERENCE FY2025 net_leverage",
     }
+
+
+@pytest.mark.parametrize(
+    ("pair", "metric"),
+    [("999 / N/A", "closing_debt"), ("N/A / 999", "closing_cash")],
+)
+def test_partial_pair_preserves_duplicate_mismatch(run_copy: Path, pair: str, metric: str) -> None:
+    report = _annual_scan(
+        run_copy,
+        "| Case | Year | Debt / Cash |\n"
+        "| Base | 2025 | 500/80 |\n"
+        "| Base | 2025 | N/A / 80 |\n"
+        f"| Base | 2025 | {pair} |",
+        closing_debt=500,
+        closing_cash=80,
+    )
+    assert report["S6_complete"] is True
+    assert report["S6_forecast_mismatches"] == {
+        f"REFERENCE {metric} FY2025": {
+            "handoff": 999,
+            "python": 500 if metric == "closing_debt" else 80,
+        }
+    }
+
+
+def test_numeric_plus_metrics_do_not_override_amounts(run_copy: Path) -> None:
+    report = _annual_scan(
+        run_copy,
+        "| Case + Year | EBITDA | Interest | Closing Cash | Debt + EBITDA | Net Debt + EBITDA |"
+        " Cash + Revolver | EBITDA + Interest |\n"
+        "| Base FY2025E | 300 | 30 | 80 | 800 | 720 | 100 | 330 |",
+        ebitda=300,
+        interest=30,
+        closing_cash=80,
+    )
+    assert report["S6_complete"] is True
+    assert report["S6_forecast_mismatches"] == {}
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        "Q1",
+        "Q2",
+        "Q3",
+        "Q4",
+        "1Q",
+        "2Q",
+        "3Q",
+        "4Q",
+        "H1",
+        "H2",
+        "1H",
+        "2H",
+        "3M",
+        "6M",
+        "9M",
+        "YTD",
+        "TTM",
+        "LTM",
+        "Quarterly",
+    ],
+)
+def test_nonannual_heading_cannot_supply_case(run_copy: Path, period: str) -> None:
+    report = _annual_scan(
+        run_copy, f"### Base case {period}\n| Year | FCF |\n| FY2025E | 14 |", fcf=14
+    )
+    assert report["S6_rows_compared"] == 0
+    assert report["S6_complete"] is False
+
+
+@pytest.mark.parametrize("years", ["FY2024E", "FY2024E FY2025E"])
+def test_conflicting_scenario_years(run_copy: Path, years: str) -> None:
+    report = _annual_scan(
+        run_copy, f"| Case + Year | Year | FCF |\n| Base {years} | 2025 | 14 |", fcf=14
+    )
+    assert report["S6_rows_compared"] == 0
+    assert report["S6_complete"] is False
+
+
+@pytest.mark.parametrize(
+    "note", ["shock on base drivers", "vs base", "from base", "on base drivers"]
+)
+def test_downside_annotation_preserves_duplicate_mismatch(run_copy: Path, note: str) -> None:
+    report = _annual_scan(
+        run_copy,
+        "| Case + Year | FCF |\n"
+        "| Downside FY2025E | 14 |\n"
+        f"| Downside stress ({note}) FY2025E | 99 |",
+        case="DOWNSIDE",
+        fcf=14,
+    )
+    assert report["S6_complete"] is True
+    assert report["S6_forecast_mismatches"] == {"fcf": {"handoff": 99, "python": 14}}
+
+
+@pytest.mark.parametrize("label", ["Base vs Downside", "Downside vs Base"])
+def test_case_comparison_is_ambiguous(run_copy: Path, label: str) -> None:
+    report = _annual_scan(
+        run_copy, f"### {label}\n| Year | FCF |\n| 2025 | 14 |", case="DOWNSIDE", fcf=14
+    )
+    assert report["S6_rows_compared"] == 0
