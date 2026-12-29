@@ -24,7 +24,7 @@ from test_iq_40b_distribution_and_lineage import _comparison_audience, _get, _re
 from deploy_workflow.accounts import store
 from deploy_workflow.credit_snapshot_html import STANDALONE_CSP
 from deploy_workflow.iq import claims, theme_claims, theme_evidence
-from deploy_workflow.iq.edition_export_html import _comparison_table
+from deploy_workflow.iq.edition_export_html import _comparison_table, _reader_claims
 from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
@@ -219,6 +219,45 @@ def test_d33_comparison_table_shows_shared_scope_and_humanized_metrics(mixed):
     assert ('<th scope="col">Period</th>' in visible) == (mixed == "period")
     if mixed is None:
         assert "Net leverage · FY2025" in visible
+
+
+def test_offline_reader_claims_include_issuer_currency_and_unit_without_duplication() -> None:
+    sourced: dict[str, object] = {
+        "kind": "sourced",
+        "issuer": "Issuer A",
+        "metric": "EBITDA",
+        "period": "FY25",
+        "value": "450",
+        "currency": "USD",
+        "unit": "millions",
+    }
+    derived: dict[str, object] = {
+        "kind": "derived",
+        "issuer": "Issuer A",
+        "metric": "Net leverage",
+        "periods": ["FY25"],
+        "result": "3.75",
+        "unit": "x",
+        "currency": None,
+    }
+    visible = _reader_claims(
+        [
+            sourced,
+            sourced | {"issuer": "Issuer B", "currency": "EUR"},
+            derived,
+            sourced | {"display_text": "$450m"},
+            sourced | {"issuer": "Issuer B", "currency": "EUR", "display_text": "450m"},
+            sourced | {"display_text": "  usd 450m  "},
+            derived | {"issuer": "Issuer A & Co", "result": "0.000", "display_text": "   "},
+        ]
+    )
+    assert "Issuer A · EBITDA · FY25 · 450 USD millions</li>" in visible
+    assert "Issuer B · EBITDA · FY25 · 450 EUR millions</li>" in visible
+    assert "Issuer A · Net leverage · FY25 · 3.75 x</li>" in visible
+    assert "Issuer A · EBITDA · FY25 · $450m</li>" in visible
+    assert "Issuer B · EBITDA · FY25 · 450m (EUR)</li>" in visible
+    assert "Issuer A · EBITDA · FY25 · usd 450m</li>" in visible
+    assert "Issuer A &amp; Co · Net leverage · FY25 · 0.000 x</li>" in visible
 
 
 def test_ex_40b_07_first_read_freezes_author_of_legacy_edition(wave, monkeypatch):

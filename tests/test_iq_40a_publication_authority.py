@@ -350,6 +350,41 @@ def test_ex_40a_03_04_ordinary_author_and_atomic_admin_audit(wave, monkeypatch):
     assert wave.post(path + "/publish", request, status=422)["error"] == "owner_decisions_pending"
 
 
+def test_revoked_activation_envelope_cannot_be_replayed(wave, monkeypatch):
+    key = configure(wave, monkeypatch)
+    audience = [wave.owner.id]
+    signed = key.envelope(audience, audience)
+    assert wave.post(_ACTIVATION, signed) == {"authorityState": "d04a_controlled_proof"}
+
+    with _host(wave) as db:
+        db.execute(
+            "CREATE TRIGGER fail_audit BEFORE INSERT ON adm_audit_log "
+            "BEGIN SELECT RAISE(ABORT, 'test rollback'); END"
+        )
+        assert wave.post(_ACTIVATION + "/revoke", {}, status=503) == {"error": "notes_unavailable"}
+        revoked = db.execute(
+            "SELECT value_json FROM adm_settings WHERE key = ?",
+            ("iq_publication_revoked_envelopes",),
+        ).fetchone()
+        assert revoked is None
+        assert authority.active_grant(db, config=key.config, now=datetime.now(UTC)) is not None
+        db.execute("DROP TRIGGER fail_audit")
+
+    assert wave.post(_ACTIVATION + "/revoke", {}) == {"revoked": True}
+    uppercase = signed | {
+        "public_key_hex": signed["public_key_hex"].upper(),
+        "signature_hex": signed["signature_hex"].upper(),
+    }
+    assert uppercase != signed
+    for replay in (signed, uppercase):
+        assert wave.post(_ACTIVATION, replay, status=422) == {"error": "authority_revoked"}
+
+    expires_at = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+    fresh = key.envelope(audience, audience, expires_at=expires_at)
+    assert wave.post(_ACTIVATION, fresh) == {"authorityState": "d04a_controlled_proof"}
+    assert wave.post(_ACTIVATION, signed, status=422) == {"error": "authority_revoked"}
+
+
 @pytest.mark.parametrize("venue", ["production", "desk", "unconfigured"])
 def test_ex_40a_04_forbidden_venues(wave, monkeypatch, venue):
     key = configure(wave, monkeypatch)

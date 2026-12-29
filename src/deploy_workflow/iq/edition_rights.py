@@ -261,22 +261,15 @@ def _retained_signal(
 def _signal_withhold(
     config: evidence_resolver.EvidenceConfig,
     sources: tuple[signal_carry.Carried, ...],
-    *,
-    require_store: bool = False,
 ) -> signal_carry.Withhold | None:
     if not sources:
         return None
-    root = config.layout.root
-    if not require_store:
-        try:
-            (root / "signal" / "signal.db").lstat()
-        except FileNotFoundError:
-            return None
-        except OSError as error:
-            _LOG.warning("Edition Signal store unavailable (%s).", type(error).__name__)
-            return signal_carry.Withhold(signal_carry.CAUSE, confirmed=False)
-    outcome = signal_carry.before_release(root, sources)
-    return outcome if isinstance(outcome, signal_carry.Withhold) else None
+    outcome = signal_carry.before_release(config.layout.root, sources)
+    if not isinstance(outcome, signal_carry.Withhold):
+        return None
+    if not outcome.confirmed:
+        _LOG.warning("Edition Signal store unavailable.")
+    return outcome
 
 
 def _is_revoked(entry: object) -> bool:
@@ -308,7 +301,7 @@ def publication_sources_available(
             return False
         if evidence is None:
             return not folders and not sources
-        outcome = _signal_withhold(evidence, sources, require_store=recovery)
+        outcome = _signal_withhold(evidence, sources)
         if outcome is not None:
             if recovery and not outcome.confirmed:
                 raise Refused(422, "resolver_unavailable")

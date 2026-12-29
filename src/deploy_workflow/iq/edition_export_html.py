@@ -58,6 +58,7 @@ _ENTRY_FIELDS = {
 }
 _UNCHECKED_PROSE = claims_policy.SHIPPED_V2.unchecked_prose_label
 _CLAIM_LABELS = {"sourced": "Cited", "derived": "Derived"}
+_CLAIM_CURRENCY_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥"}
 _STYLE = """
 :root { color-scheme: light; font: 16px/1.55 Geist, system-ui, sans-serif;
   background: #f4f5f6; color: #182029; }
@@ -334,6 +335,22 @@ def _reader_content(payload: Mapping[str, object]) -> str:
 {_reader_omissions(cast(list[dict[str, object]], payload["omittedOperations"]))}"""
 
 
+def _format_claim_value(claim: Mapping[str, object]) -> str:
+    """Preserve the display's scale or append context to the exact recorded value."""
+    display = claim.get("display_text")
+    currency = str(claim.get("currency") or "").strip()
+    if isinstance(display, str) and (text := display.strip()):
+        code = currency.upper()
+        symbol = _CLAIM_CURRENCY_SYMBOLS.get(code, code)
+        if not currency or code in text.upper() or symbol in text:
+            return text
+        return f"{text} ({currency})"
+
+    raw = claim.get("value", claim.get("result"))
+    unit = str(claim.get("unit") or "").strip()
+    return " ".join(filter(None, (str(raw), currency, unit)))
+
+
 def _reader_claims(items: list[dict[str, object]]) -> str:
     if not items:
         return ""
@@ -349,13 +366,12 @@ def _reader_claims(items: list[dict[str, object]]) -> str:
         label = _CLAIM_LABELS.get(str(kind))
         if label is None:
             raise ValueError("Unknown edition claim kind.")
-        value = claim.get("display_text") or claim.get("value", claim.get("result"))
+        issuer = str(claim.get("issuer") or "").strip()
         periods = cast(list[str], claim.get("periods", []))
         period = claim.get("period") or ", ".join(periods)
-        rows.append(
-            f'<li><span class="claim-pill">{label}</span> '
-            f"{_cell(claim['metric'])} · {_cell(period)} · {_cell(value)}</li>"
-        )
+        parts = (issuer, str(claim["metric"]), str(period), _format_claim_value(claim))
+        details = " · ".join(_cell(part) for part in filter(None, parts))
+        rows.append(f'<li><span class="claim-pill">{label}</span> {details}</li>')
     return f"<section><h2>Claims</h2><ul>{''.join(rows)}</ul></section>"
 
 

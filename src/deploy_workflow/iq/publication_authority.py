@@ -15,10 +15,13 @@ from deploy_workflow.iq import claims_policy
 
 OWNER_VERIFICATION_KEY_FINGERPRINT: Final[str] = ""
 ACTIVATION_KEY = "iq_publication_activation"
+REVOKED_ENVELOPES_KEY = "iq_publication_revoked_envelopes"
 CONTROLLED_PROOF = "d04a_controlled_proof"
 HELD = "owner_decisions_pending"
 _SHA = re.compile(r"[0-9a-f]{40}")
+_ENVELOPE_DIGEST = re.compile(r"[0-9a-f]{64}")
 _HEX = re.compile(r"[0-9a-fA-F]+")
+_ENVELOPE_FIELDS = {"signed_payload", "public_key_hex", "signature_hex"}
 _FIELDS = frozenset(
     {
         "version",
@@ -139,6 +142,15 @@ def canonical_json(value: object) -> str:
     )
 
 
+def _envelope_digest(envelope: dict[str, object]) -> str:
+    normalized = {
+        "signed_payload": envelope["signed_payload"],
+        "public_key_hex": str(envelope["public_key_hex"]).lower(),
+        "signature_hex": str(envelope["signature_hex"]).lower(),
+    }
+    return hashlib.sha256(canonical_json(normalized).encode("ascii")).hexdigest()
+
+
 def audience_ids(value: object) -> tuple[int, ...]:
     if not isinstance(value, list) or not value:
         raise ActivationRefused("invalid_audience")
@@ -193,11 +205,7 @@ def _validate_expiry(value: object, now: datetime) -> datetime:
 def _validate(envelope: object, config: PublicationConfig, now: datetime) -> Grant:
     if not config.trusted_key_fingerprint:
         raise ActivationRefused(HELD)
-    if not isinstance(envelope, dict) or set(envelope) != {
-        "signed_payload",
-        "public_key_hex",
-        "signature_hex",
-    }:
+    if not isinstance(envelope, dict) or envelope.keys() != _ENVELOPE_FIELDS:
         raise ActivationRefused("invalid_activation")
     payload = envelope["signed_payload"]
     if not isinstance(payload, dict):
@@ -217,11 +225,25 @@ def _validate(envelope: object, config: PublicationConfig, now: datetime) -> Gra
     return grant
 
 
-def _setting(db: sqlite3.Connection) -> str | None:
-    row = db.execute(
-        "SELECT value_json FROM adm_settings WHERE key = ?", (ACTIVATION_KEY,)
-    ).fetchone()
+def _setting(db: sqlite3.Connection, key: str = ACTIVATION_KEY) -> str | None:
+    row = db.execute("SELECT value_json FROM adm_settings WHERE key = ?", (key,)).fetchone()
     return str(row[0]) if row is not None else None
+
+
+def _revoked_digests(db: sqlite3.Connection) -> set[str]:
+    raw = _setting(db, REVOKED_ENVELOPES_KEY)
+    if raw is None:
+        return set()
+    try:
+        digests = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise ActivationRefused("invalid_activation") from None
+    if not isinstance(digests, list) or any(
+        not isinstance(digest, str) or _ENVELOPE_DIGEST.fullmatch(digest) is None
+        for digest in digests
+    ):
+        raise ActivationRefused("invalid_activation")
+    return set(digests)
 
 
 def active_grant(
@@ -230,7 +252,9 @@ def active_grant(
     if not config.trusted_key_fingerprint or (raw := _setting(host_db)) is None:
         return None
     try:
-        return _validate(json.loads(raw), config, now)
+        parsed = json.loads(raw)
+        grant = _validate(parsed, config, now)
+        return None if _envelope_digest(parsed) in _revoked_digests(host_db) else grant
     except (ValueError, RecursionError):
         return None
 
@@ -258,16 +282,22 @@ def permits(grant: Grant, actor_id: int, intended: Sequence[int]) -> bool:
     )
 
 
-def _write_activation(
-    db: sqlite3.Connection, value: object, actor_id: int, stamp: str, action: str
+def _write_setting(
+    db: sqlite3.Connection, key: str, value_json: str, actor_id: int, stamp: str
 ) -> None:
-    before, after = _setting(db), canonical_json(value)
     db.execute(
         """INSERT INTO adm_settings (key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)
            ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,
            updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
-        (ACTIVATION_KEY, after, actor_id, stamp),
+        (key, value_json, actor_id, stamp),
     )
+
+
+def _write_activation(
+    db: sqlite3.Connection, value: object, actor_id: int, stamp: str, action: str
+) -> None:
+    before, after = _setting(db), canonical_json(value)
+    _write_setting(db, ACTIVATION_KEY, after, actor_id, stamp)
     db.execute(
         """INSERT INTO adm_audit_log
            (actor_id, action, target, before_json, after_json, reason, created_at)
@@ -286,12 +316,40 @@ def record_activation(
 ) -> None:
     with write_transaction(db):
         _validate(envelope, config, now)
+        if not isinstance(envelope, dict):
+            raise ActivationRefused("invalid_activation")
+        if _envelope_digest(envelope) in _revoked_digests(db):
+            raise ActivationRefused("authority_revoked")
         _write_activation(db, envelope, actor_id, utc_text(now), "publication_activation_record")
+
+
+def _revocation_digest(raw: str) -> str | None:
+    try:
+        current = json.loads(raw)
+        if isinstance(current, dict):
+            if current.keys() == _ENVELOPE_FIELDS:
+                return _envelope_digest(current)
+            if (
+                current.keys() == {"revoked", "revoked_at"}
+                and current["revoked"] is True
+                and isinstance(current["revoked_at"], str)
+            ):
+                return None
+    except (ValueError, RecursionError):
+        raise ActivationRefused("invalid_activation") from None
+    raise ActivationRefused("invalid_activation")
 
 
 def revoke_activation(db: sqlite3.Connection, *, actor_id: int, now: datetime) -> None:
     stamp = utc_text(now)
     with write_transaction(db):
+        current = _setting(db)
+        if current is not None and (digest := _revocation_digest(current)) is not None:
+            digests = _revoked_digests(db)
+            digests.add(digest)
+            _write_setting(
+                db, REVOKED_ENVELOPES_KEY, canonical_json(sorted(digests)), actor_id, stamp
+            )
         _write_activation(
             db,
             {"revoked": True, "revoked_at": stamp},

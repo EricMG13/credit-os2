@@ -440,11 +440,11 @@ def test_round_one_source_loss_suppresses_all_listings_and_preserves_governance(
 
 def test_round_one_revision_refuses_a_revoked_predecessor(wave, monkeypatch):
     path, draft, _, request, _, _ = _comparison_audience(wave, monkeypatch)
-    _carry_session_source(wave, draft)
+    source = _carry_session_source(wave, draft)
     edition = wave.post(path + "/publish", request)
     assert edition["entries"]
     entry_count = len(wave.rows("SELECT id FROM note_entries"))
-    _set_licences(wave, '{"signal_id:12": {"revoked": true}}')
+    _set_licences(wave, json.dumps({f"signal_id:{source.source_id}": {"revoked": True}}))
     assert _get(wave, path, status=404) == {"error": "not_found"}
     assert wave.post(
         "/notes",
@@ -1050,13 +1050,13 @@ def _replace_seal(wave, folder, pins):
         release.run_sources(run, digest)
 
 
-_SOURCE = signal_carry.Carried(12, "news", "https://example.test/feed", True, 1, 1, "a" * 16)
-
-
 def _carry_session_source(wave, draft):
+    with closing(signal_store.open_db(wave.root)) as db:
+        source = _admit_signal(db)
     with wave.deps.store.write() as db:
         holder = signal_carry.Holder("session", draft["entries"][0]["source_session_id"])
-        signal_carry.carry(db, holder, (_SOURCE,), now=datetime.now(UTC))
+        signal_carry.carry(db, holder, (source,), now=datetime.now(UTC))
+    return source
 
 
 def _signal_note(wave, monkeypatch):
@@ -1085,6 +1085,40 @@ def test_round_two_signal_source_controls_library_search_and_recall(wave, monkey
     with closing(signal_store.open_db(wave.root)) as db:
         signal_store.set_source_policy(db, source.source_id, ai_permitted=False)
     _assert_source_listings(wave, None, edition["id"], visible=False)
+
+
+def test_missing_signal_store_blocks_ordinary_read_listing_and_export(wave, monkeypatch):
+    path, request, source = _signal_note(wave, monkeypatch)
+    licence = {
+        "ai_allowed": True,
+        "share_excerpts": True,
+        "redistribute_allowed": True,
+        "export_allowed": True,
+        "login_only": False,
+    }
+    _set_licences(wave, json.dumps({f"signal_id:{source.source_id}": licence}))
+    edition = wave.post(path + "/publish", request)
+    assert _get(wave, path)["id"] == edition["id"]
+    assert [note["id"] for note in _get(wave, "/notes")["notes"]] == [edition["id"]]
+    _assert_source_listings(wave, None, edition["id"], visible=True)
+    exported = wave.post(path + "/export", _EXPORT)
+    assert exported["replayed"] is False
+
+    signal = wave.root / "signal" / "signal.db"
+    backup = signal.read_bytes()
+    signal.unlink()
+    assert _get(wave, path, status=404) == {"error": "not_found"}
+    assert _get(wave, "/notes") == {"notes": []}
+    _assert_source_listings(wave, None, edition["id"], visible=False)
+    assert wave.post(path + "/export", _EXPORT, status=404) == {"error": "not_found"}
+
+    signal.write_bytes(backup)
+    assert _get(wave, path)["id"] == edition["id"]
+    assert [note["id"] for note in _get(wave, "/notes")["notes"]] == [edition["id"]]
+    _assert_source_listings(wave, None, edition["id"], visible=True)
+    replayed = wave.post(path + "/export", _EXPORT)
+    assert replayed["replayed"] is True
+    assert replayed["exportSha256"] == exported["exportSha256"]
 
 
 def test_round_two_comparison_is_listed_with_live_comparison_access(wave, monkeypatch):
@@ -1122,22 +1156,26 @@ def test_round_two_signal_recovery_distinguishes_read_failure_from_revocation(
         assert wave.post(path + "/publish", request)["publicationStatus"] == "published"
 
 
-@pytest.mark.parametrize("fault", ["source_id", "source_kind", "unavailable_signal_store"])
+@pytest.mark.parametrize(
+    "fault", ["source_id", "source_kind", "unavailable_signal_store", "missing_signal_store"]
+)
 def test_round_one_blocks_revoked_carried_signal_before_commit(wave, monkeypatch, fault):
     path, draft, _, request, _, _ = _comparison_audience(wave, monkeypatch)
-    _carry_session_source(wave, draft)
+    source = _carry_session_source(wave, draft)
     assert wave.post(path + "/publish-preview", request)["eligible"]
+    signal = wave.root / "signal" / "signal.db"
+    licence_key = f"signal_id:{source.source_id}"
     if fault == "unavailable_signal_store":
-        directory = wave.root / "signal"
-        directory.mkdir(exist_ok=True)
-        (directory / "signal.db").write_text("unreadable", encoding="utf-8")
+        signal.write_text("unreadable", encoding="utf-8")
+    elif fault == "missing_signal_store":
+        signal.unlink()
     elif fault == "source_kind":
         _set_licences(
             wave,
-            json.dumps({"signal:news": {"revoked": True}, "signal_id:12": {"revoked": False}}),
+            json.dumps({"signal:news": {"revoked": True}, licence_key: {"revoked": False}}),
         )
     else:
-        _set_licences(wave, '{"signal_id:12": {"revoked": true}}')
+        _set_licences(wave, json.dumps({licence_key: {"revoked": True}}))
     _assert_precommit_refusal(wave, path, request)
     assert wave.rows("SELECT status FROM research_notes") == [("draft",)]
     assert wave.rows("SELECT operation_id FROM pub_operations") == []
@@ -1167,6 +1205,8 @@ def test_ex_40b_03_signal_holder_collision_and_live_signal_restrictions(wave, mo
     mid = _answer(wave, sid=entry["source_session_id"], body="A retained source.")[
         "source_message_id"
     ]
+    with closing(signal_store.open_db(wave.root)) as db:
+        source = _admit_signal(db)
     now = datetime.now(UTC)
     with wave.deps.store.write() as db:
         db.execute("UPDATE typed_results SET message_id=? WHERE id=?", (mid, saved["resultId"]))
@@ -1176,28 +1216,27 @@ def test_ex_40b_03_signal_holder_collision_and_live_signal_restrictions(wave, mo
                VALUES (?, ?, 'Signal draft', ?, ?, 'public', 'model', ?)""",
             (note["id"], entry["source_session_id"], "a" * 64, "b" * 32, _AT),
         )
-        signal_carry.carry(db, signal_carry.Holder("draft", note["id"]), (_SOURCE,), now=now)
+        signal_carry.carry(db, signal_carry.Holder("draft", note["id"]), (source,), now=now)
     assert _right_flags(wave.post(path + "/publish", request)["rights"]) == _RIGHTS
     with wave.deps.store.write() as db:
         holder = signal_carry.Holder("message", mid)
-        signal_carry.carry(db, holder, (_SOURCE,), now=now)
+        signal_carry.carry(db, holder, (source,), now=now)
     rights = _get(wave, path, token=token)["rights"]
     assert _right_flags(rights) == {"display"}
     assert any(item["reasons"] == ["unknown_source_licence"] for item in rights["components"])
     assert wave.post(path + "/export", _EXPORT, status=403, token=token)["error"] == (
         "export_not_permitted"
     )
-    _set_licences(wave, json.dumps({"signal_id:12": {"revoked": True}}))
+    licence_key = f"signal_id:{source.source_id}"
+    _set_licences(wave, json.dumps({licence_key: {"revoked": True}}))
     assert _get(wave, path, status=404, token=token) == {"error": "not_found"}
     _set_licences(
         wave,
-        json.dumps({"signal:news": {"revoked": True}, "signal_id:12": {"revoked": False}}),
+        json.dumps({"signal:news": {"revoked": True}, licence_key: {"revoked": False}}),
     )
     assert _get(wave, path, status=404, token=token) == {"error": "not_found"}
     _set_licences(wave, "{}")
-    signal_dir = wave.root / "signal"
-    signal_dir.mkdir(exist_ok=True)
-    (signal_dir / "signal.db").write_text("unreadable", encoding="utf-8")
+    (wave.root / "signal" / "signal.db").write_text("unreadable", encoding="utf-8")
     assert _get(wave, path, status=404, token=token) == {"error": "not_found"}
 
 

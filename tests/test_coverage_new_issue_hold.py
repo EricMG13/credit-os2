@@ -70,6 +70,20 @@ def test_unverified_context_holds_with_the_library_sentence() -> None:
     assert analysis_projection.published_run_hold({}) is None
 
 
+def test_pre_migration_record_preserves_stored_deal_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", True)
+    assert analysis_projection.published_run_hold({"deal_hold": HOLD}) == HOLD
+    assert analysis_projection.published_run_hold({"analysis": {"deal_hold": HOLD}}) == HOLD
+    assert analysis_projection.published_run_hold({"deal_hold": "   "}) is None
+    nested = {"deal_hold": "   ", "analysis": {"deal_hold": HOLD}}
+    assert analysis_projection.published_run_hold(nested) == HOLD
+
+    migrated = {"run_type": "primary", "case_kind": "synthetic", "deal_hold": HOLD}
+    assert analysis_projection.published_run_hold(migrated) is None
+    monkeypatch.setattr(analysis_projection, "RELEASE_PRIMARY_DEALS", False)
+    assert analysis_projection.published_run_hold(migrated) == HOLD
+
+
 def _mark(layout: Any, **fields: Any) -> None:
     path = layout.engine / "library" / "data.js"
     prefix = "window.CREDIT_OS_DATA="
