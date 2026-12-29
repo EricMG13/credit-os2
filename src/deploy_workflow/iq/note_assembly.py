@@ -7,7 +7,7 @@ import re
 import sqlite3
 import unicodedata
 from collections.abc import Callable, Container, Iterator, Mapping
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from functools import cached_property, partial
@@ -29,7 +29,6 @@ from deploy_workflow.iq import (
     typed_results,
     workbench_schema,
 )
-from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     AuthorityUnavailableError,
@@ -1179,7 +1178,7 @@ def _authorize_replay(
     receipt: Receipt,
 ) -> None:
     note_id = cast(int, receipt["note"]["id"])
-    with read_transaction(host_db):
+    with nullcontext() if host_db.in_transaction else write_transaction(host_db):
         access = _read_comparison_access(policy)
         snapshot = replace(policy, comparison_access=lambda: access)
         rows = _linked_results(iq_db, note_id) + _receipt_comparisons(iq_db, receipt)
@@ -1347,6 +1346,8 @@ def keep_answer(
         _record_entry(iq_db, op, request, edition, source)
         receipt = _record(iq_db, op, kind, digest, edition)
         if source.pins or protected:
+            if not host_db.in_transaction:
+                locks.enter_context(write_transaction(host_db))
             with _keep_authority(protected):
                 _private_issuers(host_db, op, source.pins, policy, note_id=note_id)
         if protected:
