@@ -113,7 +113,8 @@ def test_rollup_requires_each_arm_to_have_stage1() -> None:
     result = retest.score_eligibility(rows)
     assert list(result["arms"]) == ["z", "a"]
     assert result["stage1"]["eligible_modules"] == ["z/CP-01"]
-    assert result["stage2"]["aggregate_status"] == "eligible"
+    assert result["stage2"]["per_arm_status"] == {"z": "eligible", "a": "ungraded"}
+    assert result["stage2"]["aggregate_status"] == "ungraded"
     assert not result["admissible_sample"]
     result = retest.score_eligibility(rows, expected_stage1_modules=["CP-01"])
     assert result["stage2"]["excluded_upstream_modules"] == ["a/CP-01"]
@@ -244,3 +245,175 @@ def test_blank_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
 def test_invalid_expected_modules(modules: Any) -> None:
     with pytest.raises(ValueError):
         retest.score_eligibility([record()], expected_stage1_modules=modules)
+
+
+def test_incomplete_harness_output_dir_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_call(
+        route: retest.CodexRoute,
+        bundle: Path,
+        events: Path,
+        telemetry: retest.Telemetry,
+        options: retest.CallOptions,
+    ) -> bytes:
+        telemetry.observed.update(model=route.model, effort=route.effort, tier=route.tier)
+        telemetry.exit_code = 0
+        return b"FAKE ANSWER\n"
+
+    monkeypatch.setattr(retest, "call_codex", fake_call)
+    frozen, out = tmp_path / "frozen", tmp_path / "out"
+    handoffs = frozen / "handoffs"
+    handoffs.mkdir(parents=True)
+    modules = ["CP-1", "CP-2", "CP-2A"]
+    for module in modules:
+        (handoffs / f"{module}.md").write_text(f"# {module}")
+    args = retest._parser().parse_args(
+        [
+            "--frozen",
+            str(frozen),
+            "--out",
+            str(out),
+            "--stage1-model",
+            "gpt-6-luna",
+            "--stage1-effort",
+            "high",
+            "--stage1-tier",
+            "fast",
+            "--stage2-model",
+            "gpt-6.2-sol",
+            "--stage2-effort",
+            "medium",
+            "--stage2-tier",
+            "ultrafast",
+        ]
+    )
+    assert retest.retest(args) == 0
+    assert sorted(p.stem for p in (out / "stage1").glob("*.md")) == modules
+    assert (out / "stage2/CP-5.md").is_file()
+    path = out / retest.RECORD
+    lines = path.read_text().splitlines(keepends=True)
+    assert [json.loads(line)["module"] for line in lines] == [*modules, "CP-5"]
+    for missing in (["CP-2"], modules):
+        path.write_text(
+            "".join(line for line in lines if json.loads(line)["module"] not in missing)
+        )
+        for source in (out, path):
+            assert retest.main(["--score-eligibility", str(source)]) == 0
+            result = json.loads(capsys.readouterr().out)
+            assert result["total_modules"] == 3
+            assert result["excluded_count"] == len(missing)
+            assert result["exclusion_breakdown"]["error"] == len(missing)
+            assert result["stage2"]["excluded_upstream_modules"] == missing
+            assert result["stage2"]["aggregate_status"] == "ungraded"
+            assert result["stage2"]["eligible_for_aggregate"] is False
+            assert result["admissible_sample"] is False
+
+
+@pytest.mark.parametrize("independent_attribution", [False, True])
+def test_stage2_without_stage1_is_ungraded(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], independent_attribution: bool
+) -> None:
+    rows = [record("CP-5")]
+    (tmp_path / retest.RECORD).write_text(json.dumps(rows[0]) + "\n")
+    args = ["--score-eligibility", str(tmp_path)]
+    if independent_attribution:
+        args.append("--independent-attribution")
+    assert retest.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result == retest.score_eligibility(rows, independent_attribution=independent_attribution)
+    assert result["total_modules"] == 0
+    assert result["stage2"]["present"] is True
+    assert result["stage2"]["direct_eligible"] is True
+    assert result["stage2"]["aggregate_status"] == "ungraded"
+    assert result["stage2"]["eligible_for_aggregate"] is False
+    assert result["admissible_sample"] is False
+
+
+def test_cli_expected_stage1_modules_and_exclusivity(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / retest.RECORD
+    path.write_text("".join(json.dumps(row) + "\n" for row in [record(), record("CP-5")]))
+    args = ["--score-eligibility", str(tmp_path)]
+    flag = "--expected-stage1-modules"
+    for extra in ([flag, "CP-01", "CP-02"], [flag, "CP-01", flag, "CP-02"]):
+        assert retest.main([*args, *extra]) == 0
+        result = json.loads(capsys.readouterr().out)
+        assert result["total_modules"] == 2
+        assert result["exclusion_breakdown"]["error"] == 1
+        assert result["stage2"]["excluded_upstream_modules"] == ["CP-02"]
+        assert result["stage2"]["aggregate_status"] == "ungraded"
+        assert result["admissible_sample"] is False
+    assert retest.main([*args, flag, "a/CP-01"]) == 1
+    with pytest.raises(SystemExit) as exc:
+        retest._parser().parse_args([flag, "CP-01"])
+    assert exc.value.code == 2
+
+
+def test_symlinked_stage1_answer(tmp_path: Path) -> None:
+    path = tmp_path / retest.RECORD
+    path.write_text(json.dumps(record()) + "\n")
+    stage1 = tmp_path / "stage1"
+    stage1.mkdir()
+    (stage1 / "CP-01.md").symlink_to(path)
+    with pytest.raises(retest.Refused):
+        retest.score_eligibility(tmp_path)
+    assert retest.main(["--score-eligibility", str(tmp_path)]) == 2
+
+
+def legacy_record(count: object) -> dict[str, Any]:
+    row = record(truncated_outputs=count)
+    del row["truncated_unresolved"]
+    return row
+
+
+@pytest.mark.parametrize(
+    "bad_row",
+    [
+        record(compacted="true"),
+        record(compacted=1),
+        record(compacted=None),
+        record(truncated_unresolved=1),
+        record(truncated_unresolved="true"),
+        record(truncated_unresolved=None),
+        record(retry="true"),
+        record(retry=1),
+        legacy_record(True),
+        legacy_record(-1),
+        legacy_record("1"),
+        legacy_record(0.0),
+        legacy_record([]),
+        legacy_record(""),
+    ],
+)
+def test_malformed_exclusion_flags_rejected(bad_row: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        retest.score_eligibility([bad_row, record("CP-5")])
+
+
+def test_malformed_flags_cli(tmp_path: Path) -> None:
+    rows = [record(compacted="true", truncated_unresolved=1), record("CP-5")]
+    with pytest.raises(ValueError):
+        retest.score_eligibility(rows)
+    (tmp_path / retest.RECORD).write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert retest.main(["--score-eligibility", str(tmp_path)]) == 1
+
+
+@pytest.mark.parametrize("count", [None, 0])
+def test_legacy_clean_truncation(count: int | None) -> None:
+    assert retest.score_eligibility([legacy_record(count), record("CP-5")])["admissible_sample"]
+
+
+def test_slash_and_blank_identifiers_rejected() -> None:
+    collision = [
+        record(arm="a", module="b/CP-01", compacted=True),
+        record(arm="a/b", module="CP-01"),
+    ]
+    with pytest.raises(ValueError):
+        retest.score_eligibility(collision)
+    for row in (record(module="  "), record(arm="  "), record(arm="a/b"), record(module="b/CP-01")):
+        with pytest.raises(ValueError):
+            retest.score_eligibility([row])
+    with pytest.raises(ValueError):
+        retest.score_eligibility([record()], expected_stage1_modules=["a/CP-01"])
