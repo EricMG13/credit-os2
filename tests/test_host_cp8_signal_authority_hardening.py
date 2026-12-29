@@ -287,7 +287,20 @@ def test_seal_check_attempt_ancestors_refuses_all_linked_ancestors(
     assert not list(outside.iterdir())
 
 
-def test_launch_seal_refuses_linked_attempt_dir(
+def test_launch_refuses_linked_attempt_dir(
+    pending: PendingAnswer, capsys: Capture, tmp_path: Path
+) -> None:
+    argv, ask = pending
+    folder = ask.request_path.parent
+    folder.rename(tmp_path / "saved")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    folder.symlink_to(outside, target_is_directory=True)
+    _assert_stopped(host.launch(argv, capsys), "signal_authority_symlink")
+    assert not list(outside.iterdir())
+
+
+def test_launch_seal_refuses_linked_seal_file(
     pending: PendingAnswer, capsys: Capture, tmp_path: Path
 ) -> None:
     # _request_records checks every directory through the fingerprint. Link the

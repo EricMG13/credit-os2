@@ -301,7 +301,7 @@ def test_forecast_reports_comparisons_of_latest_delivery(run_copy: Path, scenari
     first = run_copy / "deliveries/d1"
     if scenario == "unmatched":
         path = first / "CP-2G.md"
-        path.write_text(path.read_text(encoding="utf-8").replace("Downside", "Upside case"))
+        path.write_text(path.read_text(encoding="utf-8").replace("Downside", "Stress case"))
     elif scenario.startswith("newest"):
         newest = shutil.copytree(first, first.with_name("d0"))
         (newest / "forecast_exact.json").write_text(
@@ -677,7 +677,9 @@ def test_fixture_s6_completeness() -> None:
     assert report["S6_missing_cells"] == report["S6_missing_years"] == []
 
 
-@pytest.mark.parametrize("label", ["Stress", "Stress case", "Downside stress", "Downside case"])
+@pytest.mark.parametrize(
+    "label", ["Downside stress", "Downside case", "Downside", "Downside (CP-2G drivers)"]
+)
 def test_downside_aliases(run_copy: Path, label: str) -> None:
     outputs = {"DOWNSIDE": {"years": [{"year": 2025, "fcf": {"amount": 24.5}}]}}
     report = _scan_forecast(
@@ -712,4 +714,181 @@ def test_drivers_fallback_labels(run_copy: Path, label: str, complete: bool) -> 
         run_copy, outputs, f"| Case | Year | Interest |\n| {label} | FY2025 | 38 |"
     )
     assert report["S6_complete"] is complete
+    assert report["S6_forecast_mismatches"] == {}
+
+
+@pytest.mark.parametrize("mutated", [False, True])
+def test_canonical_pairs(run_copy: Path, mutated: bool) -> None:
+    markdown = (ROOT.parents[1] / "s6/ak29_cp2g.md").read_text(encoding="utf-8")
+    if mutated:
+        markdown = markdown.replace("5.347619x", "9.347619x")
+    year = {
+        "year": 2025,
+        "closing_debt": {"amount": 24306},
+        "closing_cash": {"amount": 2693.303300},
+        "total_leverage": {"amount": 6.014021},
+        "net_leverage": {"amount": 5.347619},
+    }
+    report = _scan_forecast(run_copy, {"REFERENCE": {"years": [year]}}, markdown)
+    assert report["S6_rows_compared"] == 4
+    assert report["S6_complete"] is True
+    assert report["S6_forecast_mismatches"] == (
+        {"REFERENCE net_leverage FY2025": {"handoff": 9.347619, "python": 5.347619}}
+        if mutated
+        else {}
+    )
+
+
+@pytest.mark.parametrize("period", ["N/A", "Q1 FY2025", "Q2 2025", "LTM", "2025.0", "$2025"])
+@pytest.mark.parametrize("column", ["Revenue", "Net Debt", "CapEx", "Notes", "Source"])
+def test_nonannual_period(run_copy: Path, period: str, column: str) -> None:
+    outputs = {"REFERENCE": {"years": [{"year": 2025, "fcf": {"amount": 14}}]}}
+    report = _scan_forecast(
+        run_copy, outputs, f"| Case | Year | {column} | FCF |\n| Base | {period} | 2025 | 14 |"
+    )
+    assert report["S6_rows_compared"] == 0
+    assert report["S6_complete"] is False
+
+
+@pytest.mark.parametrize("label", ["Period", "** Year **", "__Fiscal Year__", "`FY`"])
+def test_period_with_net_debt(run_copy: Path, label: str) -> None:
+    year = {"year": 2025, "ebitda": {"amount": 300}, "fcf": {"amount": 14}}
+    report = _scan_forecast(
+        run_copy,
+        {"REFERENCE": {"years": [year]}},
+        f"| Case | {label} | Net Debt | EBITDA | FCF |\n| Base | FY2025E | 1250 | 300 | 999 |",
+    )
+    assert report["S6_rows_compared"] == 2
+    assert report["S6_forecast_mismatches"] == {
+        "REFERENCE fcf FY2025": {"handoff": 999, "python": 14}
+    }
+
+
+@pytest.mark.parametrize("label", ["Forecast", "Case / Year", "Scenario"])
+def test_combined_identifier(run_copy: Path, label: str) -> None:
+    outputs = {"DOWNSIDE_DRIVERS": {"years": [{"year": 2025, "fcf": {"amount": 14}}]}}
+    report = _scan_forecast(
+        run_copy,
+        outputs,
+        f"| {label} | Revenue | Notes | Source | FCF |\n"
+        "| Downside Drivers FY2025E | 2400 | vs Base | Ref: Table 2 | 14 |",
+    )
+    assert report["S6_complete"] is True
+
+
+@pytest.mark.parametrize("label", ["Closing", "Ending", "Total"])
+def test_cash_flow_is_not_cash(run_copy: Path, label: str) -> None:
+    outputs = {"REFERENCE": {"years": [{"year": 2025, "closing_cash": {"amount": 14}}]}}
+    report = _scan_forecast(
+        run_copy, outputs, f"| Case | Year | {label} Cash Flow |\n| Base | 2025 | 14 |"
+    )
+    assert report["S6_rows_compared"] == 0
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Net leverage change (%)",
+        "Net Debt / EBITDA YoY",
+        "Debt/EBITDA Change",
+        "EBITDA margin",
+        "Gross leverage bps",
+    ],
+)
+def test_excluded_metric_heading(run_copy: Path, heading: str) -> None:
+    year = {
+        "year": 2025,
+        "net_leverage": {"amount": 3},
+        "total_leverage": {"amount": 3.5},
+        "ebitda": {"amount": 300},
+    }
+    report = _scan_forecast(
+        run_copy,
+        {"REFERENCE": {"years": [year]}},
+        f"| Case | Year | {heading} | Net leverage | Total leverage | EBITDA |\n"
+        "| Base | FY2025 | 3 | 9x | 3.5x | 300 |",
+    )
+    assert report["S6_rows_compared"] == 3
+    assert report["S6_forecast_mismatches"] == {
+        "REFERENCE net_leverage FY2025": {"handoff": 9, "python": 3}
+    }
+
+
+def test_duplicate_fcf(run_copy: Path) -> None:
+    outputs = {"REFERENCE": {"years": [{"year": 2025, "fcf": {"amount": 14}}]}}
+    report = _scan_forecast(
+        run_copy, outputs, "| Case | Year | FCF |\n| Base | 2025 | 14 |\n| Base | 2025 | 29.5 |"
+    )
+    assert report["S6_rows_compared"] == 1
+    assert report["S6_forecast_mismatches"] == {
+        "REFERENCE fcf FY2025": {"handoff": 29.5, "python": 14}
+    }
+
+
+@pytest.mark.parametrize("case", ["DOWNSIDE", "DOWNSIDE_DRIVERS"])
+def test_qualitative_then_split_tables(run_copy: Path, case: str) -> None:
+    year = {
+        "year": 2025,
+        "total_leverage": {"amount": 3.5},
+        "net_leverage": {"amount": 2.9},
+        "fcf": {"amount": 14},
+    }
+    report = _scan_forecast(
+        run_copy,
+        {case: {"years": [year]}},
+        "| Case | Year | Key Driver |\n| Downside Drivers | 2025 | Volume -8% |\n\n"
+        "| Case | Year | FCF |\n| Downside Drivers | 2025 | N/A |\n"
+        "| Downside | 2025 | 29.5 |\n\n"
+        "| Case | Year | Total/net leverage |\n| Downside stress | 2025 | 3.5x / 2.9x |",
+    )
+    assert report["S6_rows_compared"] == 3
+    key = "fcf" if case == "DOWNSIDE" else "DOWNSIDE_DRIVERS fcf FY2025"
+    assert report["S6_forecast_mismatches"] == {key: {"handoff": 29.5, "python": 14}}
+
+
+def test_ambiguous_heading(run_copy: Path) -> None:
+    outputs = {"REFERENCE": {"years": [{"year": 2025, "fcf": {"amount": 14}}]}}
+    report = _scan_forecast(
+        run_copy, outputs, "### Base vs Downside\n| Year | FCF |\n| 2025 | 14 |"
+    )
+    assert report["S6_rows_compared"] == 0
+
+
+def test_dangling_forecast_link(run_copy: Path) -> None:
+    newest = run_copy / "deliveries/d2"
+    newest.mkdir()
+    (newest / "forecast_exact.json").symlink_to(newest / "missing")
+    report = SCAN.scan_run(run_copy)
+    assert "forecast_exact.json" in str(report["read_errors"])
+    assert report["CP-2G"]["S6_rows_compared"] == 0
+
+
+def test_unlabelled_combined_first_column(run_copy: Path) -> None:
+    outputs = {"REFERENCE": {"years": [{"year": 2025, "fcf": {"amount": 14}}]}}
+    report = _scan_forecast(run_copy, outputs, "| | Revenue | FCF |\n| Base FY2025E | 2025 | 14 |")
+    assert report["S6_complete"] is True
+
+
+@pytest.mark.parametrize("label", ["Stress", "Stress case"])
+def test_bare_stress_is_unmatched(run_copy: Path, label: str) -> None:
+    outputs = {"DOWNSIDE": {"years": [{"year": 2025, "fcf": {"amount": 14}}]}}
+    report = _scan_forecast(run_copy, outputs, f"| Case | Year | FCF |\n| {label} | 2025 | 14 |")
+    assert report["S6_rows_compared"] == 0
+
+
+def test_paired_aliases(run_copy: Path) -> None:
+    year = {
+        "year": 2025,
+        "closing_debt": {"amount": 24306},
+        "closing_cash": {"amount": 2693.30},
+        "total_leverage": {"amount": 6.01},
+        "net_leverage": {"amount": 5.35},
+    }
+    report = _scan_forecast(
+        run_copy,
+        {"REFERENCE": {"years": [year]}},
+        "| Case / Year | Debt / Cash | Total/net leverage |\n"
+        "| Base FY2025 | 24,306 / 2,693.30 | 6.01x / 5.35x |",
+    )
+    assert report["S6_rows_compared"] == 4
     assert report["S6_forecast_mismatches"] == {}
