@@ -465,3 +465,43 @@ def test_score_rejects_execution_timeout() -> None:
     with pytest.raises(SystemExit) as exc:
         retest._parser().parse_args(["--score-eligibility", "x", "--call-timeout", "1"])
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("digest", ["a" * 64, None])
+@pytest.mark.parametrize(("first", "second"), [(True, True), (False, False), (True, False)])
+def test_duplicate_runs_rejected(digest: str | None, first: bool, second: bool) -> None:
+    rows = [
+        record(retry=first, truncated_unresolved=True, frozen_sha256=digest),
+        record("CP-5", frozen_sha256=digest),
+        record(retry=second, frozen_sha256=digest),
+    ]
+    with pytest.raises(ValueError, match="attempts from more than one run for one module"):
+        retest.score_eligibility(rows)
+
+
+def test_lone_retries_in_separate_arms() -> None:
+    rows = [
+        record(module, arm=arm, retry=True, frozen_sha256="a" * 64)
+        for arm in ("a", "b")
+        for module in ("CP-01", "CP-5")
+    ]
+    assert retest.score_eligibility(rows)["admissible_sample"]
+
+
+def test_positive_truncation_count_overrides_false_flag() -> None:
+    rows = [record(truncated_unresolved=False, truncated_outputs=2), record("CP-5")]
+    result = retest.score_eligibility(rows)
+    assert result["stage1"]["excluded_modules"] == {"CP-01": ["truncated_unresolved"]}
+
+
+def test_upstream_error_blocks_independent_attribution() -> None:
+    rows = [record(error="RuntimeError", exit=1), record("CP-02"), record("CP-5")]
+    result = retest.score_eligibility(rows, independent_attribution=True)
+    assert result["stage2"]["aggregate_status"] == "ungraded"
+
+
+def test_missing_compacted_is_excluded() -> None:
+    row = record()
+    del row["compacted"]
+    result = retest.score_eligibility([row, record("CP-5")])
+    assert result["stage1"]["excluded_modules"] == {"CP-01": ["compacted"]}

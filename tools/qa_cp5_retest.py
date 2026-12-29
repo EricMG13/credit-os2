@@ -330,7 +330,10 @@ def _group_attempts(
         digests.add(None if digest is None else _valid_identifier(digest, "frozen_sha256"))
         if len(digests) > 1:
             raise ValueError("mixed frozen_sha256 identities in scoring input")
-        arms.setdefault(arm, {}).setdefault((stage, module), []).append(row)
+        attempts = arms.setdefault(arm, {}).setdefault((stage, module), [])
+        if attempts and (attempts[-1].get("retry") is True or row.get("retry") is not True):
+            raise ValueError("attempts from more than one run for one module")
+        attempts.append(row)
     return arms or {"default": {}}
 
 
@@ -355,13 +358,13 @@ def _exclusions(attempts: list[Record]) -> list[str]:
     if not attempts:
         return ["error"]
     row = attempts[-1]
-    truncated = row.get("truncated_unresolved") is True
-    if "truncated_unresolved" not in row and row.get("error") is None:
-        truncated = int(row.get("truncated_outputs") or 0) > 0
+    truncated = row.get("truncated_unresolved") is True or (
+        row.get("error") is None and int(row.get("truncated_outputs") or 0) > 0
+    )
     code = row.get("exit")
     checks = {
         "truncated_unresolved": truncated,
-        "compacted": row.get("compacted") is True,
+        "compacted": row.get("compacted") is not False,
         "unverifiable_route": not _verified_route(row.get("requested"), row.get("observed")),
         "error": row.get("error") is not None or isinstance(code, bool) or code != 0,
     }
@@ -416,6 +419,7 @@ def _stage2_result(
     elif (
         stage1["observed_count"] == 0
         or stage1["missing_modules"]
+        or any("error" in reasons for reasons in stage1["excluded_modules"].values())
         or (upstream and not independent_attribution)
     ):
         status = "ungraded"
