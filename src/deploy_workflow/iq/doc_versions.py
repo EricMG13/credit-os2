@@ -1,13 +1,14 @@
 """Register verified document versions and bind them to draft Research Notes."""
 
+import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Unpack
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -324,9 +325,8 @@ def pin_note_document(
         if note is None or note.owner_id != data.actor_id:
             raise Refused(404, "not_found")
         locks.enter_context(write_transaction(stores[1]))
-        if clock is not None:
-            data = replace(data, now=max(data.now, clock()))
-        scope = stores[1], data.note_id, data.actor_id, evidence.outside, data.now
+        data = replace(data, now=max(data.now, (clock or partial(datetime.now, UTC))()))
+        scope = stores, data.note_id, data.actor_id, evidence.outside, data.now
         connector_rights(*scope, "retention", "display")
         idea = thesis.idea(iq, data.note_id)
         op = (data.note_id, data.actor_id, data.operation_id)
@@ -354,13 +354,44 @@ def pin_note_document(
         return {"replayed": False, "rev": rev, "doc_id": data.doc_id}
 
 
+def connector_pin_requirement(iq: Db, note_id: int) -> str | None:
+    sql = "SELECT value FROM meta WHERE key = ?"
+    row = iq.execute(sql, (f"connector_pins_required:{note_id}",)).fetchone()
+    return str(row[0]) if row is not None else None
+
+
+def _pin_versions(host: Db, note_id: int) -> set[str]:
+    sql = "SELECT observation_version FROM note_connector_pins WHERE note_id = ?"
+    return {version for (version,) in host.execute(sql, (note_id,))}
+
+
+def copy_connector_pins(stores: Stores, target: int, *sources: int) -> None:
+    iq, host = stores
+    copied = [observations.copy_note_connector_pins(host, src, target) for src in sources]
+    if any(copied):
+        required = json.dumps(sorted(_pin_versions(host, target)))
+        # IQ commits first. The requirement survives a failed host commit.
+        sql = "REPLACE INTO meta VALUES ('connector_pins_required:' || ?, ?)"
+        iq.execute(sql, (target, required))
+
+
+def evaluate_connector_rights(
+    stores: Stores, note_id: int, **decision: Unpack[observations._Decision]
+) -> ConnectorRights:
+    iq, host = stores
+    if required := connector_pin_requirement(iq, note_id):
+        installed = observations.has_table(host, "note_connector_pins")
+        pins = _pin_versions(host, note_id) if installed else set()
+        if not pins or (required != "1" and not pins.issuperset(json.loads(required))):
+            return ConnectorRights()
+    return observations.evaluate_note_connector_rights(host, note_id, **decision)
+
+
 def connector_rights(
-    host: Db, note_id: int, actor_id: int, outside: tuple[Path, ...], now: datetime, *uses: str
+    stores: Stores, note_id: int, actor_id: int, outside: tuple[Path, ...], now: datetime, *uses: str
 ) -> ConnectorRights:
     authority = partial(authority_store.read_authority, outside=outside)
-    rights = observations.evaluate_note_connector_rights(
-        host, note_id, actor_id=actor_id, now=now, authority=authority
-    )
+    rights = evaluate_connector_rights(stores, note_id, actor_id=actor_id, now=now, authority=authority)
     try:
         observations.require_connector_rights(rights, uses)
     except ConnectorError as error:

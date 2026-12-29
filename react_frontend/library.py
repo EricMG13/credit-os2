@@ -32,8 +32,7 @@ from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE, UNVERIFIED_DEAL
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq import edition_rights, install, note_assembly, notes
-from deploy_workflow.iq.connector_observations import evaluate_note_connector_rights
+from deploy_workflow.iq import doc_versions, edition_rights, install, note_assembly, notes
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_authority
@@ -991,8 +990,8 @@ def _note_editions(
         issuers = tuple(keys)
         if not _may_read_edition(host, label, issuers, owner, actor):
             continue
-        connector = evaluate_note_connector_rights(
-            host, note_id, actor_id=actor, authority=partial(read_authority, outside=outside)
+        connector = doc_versions.evaluate_connector_rights(
+            (iq, host), note_id, actor_id=actor, authority=partial(read_authority, outside=outside)
         )
         if not (connector.display and connector.retention):
             continue

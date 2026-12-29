@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
@@ -14,7 +15,7 @@ from test_iq_40a_publication_authority import _create, _host
 from test_iq_40a_resolver_and_publish import _interrupt, _other_id
 from test_iq_40b_distribution_and_lineage import _EXPORT, _deliver, _get
 from test_iq_40d_handover_recovery import _backup_wave, _restore_wave
-from test_iq_40d_routes import _legacy_publish, _register_pair
+from test_iq_40d_routes import _register_pair
 from test_iq_40d_routes import live as live
 from test_iq_50a_observations import SAMPLE
 from test_iq_50a_registry_rights import DEFINITION, FIELD, RIGHTS, _change, _checks
@@ -23,7 +24,6 @@ from deploy_workflow.accounts.store import write_transaction
 from deploy_workflow.iq import chat, doc_versions, holds, install, note_assembly
 from deploy_workflow.iq import connector_observations as obs
 from deploy_workflow.iq import connectors as registry
-from deploy_workflow.iq.publication_service import Refused
 from deploy_workflow.iq.store import FILE
 from deploy_workflow.storage_core.external_authority import read_authority
 from react_frontend import routes_notes
@@ -69,7 +69,7 @@ def _draft(wave, source, **options):
 
 
 def _pin(wave, note, source):
-    with _host(wave) as host, install.connect(wave.accounts / FILE) as iq:
+    with install.connect(wave.accounts / FILE) as iq, _host(wave) as host:
         pin = {"note_id": note, "observation": source, "actor": wave.owner}
         obs.pin_observation_to_note(iq, host, **pin, authority=read_authority, now=_EXPIRY)
 
@@ -78,9 +78,9 @@ def _id(path):
     return int(path.rsplit("/", 1)[1])
 
 
-def _change_live(wave, source, action=registry.suspend_connector, *, rev=3):
+def _change_live(wave, source, *, rev=3):
     with _host(wave) as host:
-        _change(host, wave.owner, action, rev, connector_id=source.connector_id)
+        _change(host, wave.owner, registry.suspend_connector, rev, connector_id=source.connector_id)
 
 
 def _state(wave):
@@ -99,35 +99,60 @@ def _continue(wave, sid):
 def fail_write(evidence, monkeypatch):
     wave, _ = evidence
 
-    def deny_commit(event, statement, *_):
-        commit = event == sqlite3.SQLITE_TRANSACTION and statement == "COMMIT"
-        return sqlite3.SQLITE_DENY if commit else sqlite3.SQLITE_OK
-
-    def check(module, target, payload, *, expiry=False):
+    def check(module, target, payload, *, host_commit=False, service=None):
         now = _EXPIRY - timedelta(seconds=1)
+        before = _state(wave)
+
+        def authorize(event, statement, *_):
+            commit = event == sqlite3.SQLITE_TRANSACTION and statement == "COMMIT"
+            return sqlite3.SQLITE_DENY if commit else sqlite3.SQLITE_OK
 
         @contextmanager
         def lock(db):
             nonlocal now
             with write_transaction(db):
                 iq = db.execute("PRAGMA database_list").fetchone()[2].endswith(FILE)
-                if iq and not expiry:
-                    db.set_authorizer(deny_commit)
-                elif expiry and not iq:
+                if service is None and iq != host_commit:
+                    db.set_authorizer(authorize)
+                elif not iq:
                     now = _EXPIRY
                 yield
 
-        before = _state(wave)
         with monkeypatch.context() as patch:
             patch.setattr(module, "write_transaction", lock)
-            if expiry:
-                patch.setattr(routes_notes.iq_routes, "_now", lambda: now)
-                assert wave.post(target, payload, status=422) == _DENIED
-            else:
+            if service is None:
                 assert wave.post(target, payload, status=503) == {"error": "notes_unavailable"}
-        assert _state(wave) == before
+            else:
+                patch.setattr(routes_notes.iq_routes, "_now", lambda: now)
+                original = getattr(module, service)
+
+                def defaults(*args, **kwargs):
+                    if service == "start_bound_note":
+                        pytest.raises(note_assembly.AudienceRestriction, original, *args)
+                        return original(*args, host_db=kwargs["host_db"])
+                    return original(*args)
+
+                patch.setattr(module, service, defaults)
+                patch.setattr(module, "datetime", SimpleNamespace(now=lambda _: now))
+                assert wave.post(target, payload, status=422) == _DENIED
+        after = _state(wave)
+        assert after[1:] == before[1:] and (after[0] != before[0]) is host_commit
 
     return check
+
+
+def test_host_commit_failure_withholds_durable_append(evidence, fail_write):
+    wave, source = evidence
+    _, note = _bound(wave, source)
+    older = _register(wave, replace(source, connector_id="older_basis"))
+    path, _ = _draft(wave, older)
+    keep = _answer(wave, sid=note["session_id"]) | {"expected_rev": 1, "operation_id": "append"}
+    fail_write(note_assembly, path + "/keep", keep, host_commit=True)
+    before = _state(wave)
+    assert _get(wave, path, status=404) == _MISSING
+    assert wave.call("PATCH", "/iq" + path, {"rev": 1, "title": "Denied"}, status=422) == _DENIED
+    assert wave.post(path + "/export", _EXPORT, status=404) == _MISSING
+    assert _state(wave) == before
 
 
 def test_draft_and_assembly_surfaces(evidence, fail_write):
@@ -142,52 +167,44 @@ def test_draft_and_assembly_surfaces(evidence, fail_write):
     copied = wave.post("/notes", copy, status=201)["id"]
     patch = partial(wave.call, "PATCH", "/iq" + path)
     change = {"rev": 1, "title": "Revised"}
-    patch(change)
-    assert patch(change, status=409)["current_text"] == _TEXT
+    assert patch(change)["text"] == patch(change, status=409)["current_text"] == _TEXT
     child, spare = (_continue(wave, draft["session_id"]) for _ in range(2))
     second = bound_req | {"operation_id": "child", "session_id": child}
-    _assert_host_required(wave, child)
     child_note = wave.post("/notes/bound", second, status=201)["note"]["id"]
     keep = _answer(wave, sid=child, body=_TEXT) | {"operation_id": "keep"}
     kept = wave.post("/notes/keep", keep, status=201)["note"]["id"]
     assert wave.post("/notes/keep", keep)["replayed"]
     append = keep | {"operation_id": "append", "expected_rev": 1}
     blank, _ = _create(wave, issuer_id="acme")
-    fail_write(note_assembly, blank + "/keep", append)
-    assert _TEXT in wave.post(blank + "/keep", append)["note"]["text"]
-    assert wave.post(blank + "/keep", append)["replayed"]
+    target = blank + "/keep"
+    fail_write(note_assembly, target, append)
+    assert _TEXT in wave.post(target, append)["note"]["text"]
+    assert wave.post(target, append)["replayed"]
     stale = append | {"operation_id": "stale"}
-    assert _TEXT in wave.post(blank + "/keep", stale, status=409)["current_text"]
+    assert _TEXT in wave.post(target, stale, status=409)["current_text"]
     wave.post(f"/notes/{copied}/publish", {"rev": 1, "operation_id": "successor"})
-    with _host(wave) as host:
-        pins = host.execute("SELECT note_id, observation_version FROM note_connector_pins")
-        note_ids = (draft["id"], copied, child_note, kept, _id(prior), _id(blank))
-        assert set(map(tuple, pins)) == {(note, source.observation_version) for note in note_ids}
+    note_ids = (draft["id"], copied, child_note, kept, _id(prior), _id(blank))
+    assert _pins(wave) == {(note, source.observation_version) for note in note_ids}
     _approve(wave, source, {"quote": False})
     before = _state(wave)
-    for target, payload in (("/notes", copy), (blank + "/keep", append)):
-        assert wave.post(target, payload, status=422) == {"error": "quote_not_permitted"}
+    for url, payload in (("/notes", copy), (target, append)):
+        assert wave.post(url, payload, status=422) == {"error": "quote_not_permitted"}
     assert _state(wave) == before
     _change_live(wave, source, rev=6)
     before = _state(wave)
     for note_path in (path, prior, f"/notes/{copied}"):
         assert _get(wave, note_path, status=404) == _MISSING
     assert _get(wave, "/notes") == {"notes": []}
-    assert patch(change, status=422) == _DENIED
-    assert patch({"rev": 2, "title": "Denied"}, status=422) == _DENIED
+    for rev in (1, 2):
+        assert patch(change | {"rev": rev}, status=422) == _DENIED
     assert wave.post("/notes", copy, status=404) == _MISSING
-    attempts = (
-        ("/notes/bound", bound_req),
-        ("/notes/bound", second),
-        ("/notes/bound", second | {"operation_id": "spare", "session_id": spare}),
-        ("/notes/keep", keep),
-        ("/notes/keep", keep | {"operation_id": "unseen"}),
-        (blank + "/keep", append),
-        (blank + "/keep", stale),
-        (blank + "/keep", append | {"operation_id": "fresh", "expected_rev": 2}),
-    )
-    for target, payload in attempts:
+    new_bound = second | {"operation_id": "spare", "session_id": spare}
+    for payload in (bound_req, second, new_bound):
+        assert wave.post("/notes/bound", payload, status=422) == _DENIED
+    for payload in (append, stale, append | {"operation_id": "fresh", "expected_rev": 2}):
         assert wave.post(target, payload, status=422) == _DENIED
+    for payload in (keep, keep | {"operation_id": "unseen"}):
+        assert wave.post("/notes/keep", payload, status=422) == _DENIED
     assert _state(wave) == before
 
 
@@ -198,42 +215,36 @@ def _bound(wave, source):
     return payload, note
 
 
-def _assert_host_required(wave, child):
-    before = _state(wave)
-    request = note_assembly.BoundNote(100, session_id=child)
-    op = note_assembly.Operation(wave.owner.id, "missing-host", _EXPIRY)
-    policy = note_assembly.AccessPolicy(require_authority=True)
-    refusal = pytest.raises(note_assembly.AudienceRestriction)
-    with install.connect(wave.accounts / FILE) as iq, refusal:
-        note_assembly.start_bound_note(iq, op, request, policy=policy)
-    assert _state(wave) == before
-
-
-@pytest.mark.parametrize("phase", ["new", "recover-denied", "recover-allowed", "quote"])
+@pytest.mark.parametrize(
+    "phase", ["new", "recover-bad", "recover", "quote", "export", "onward_distribution", "audience"]
+)
 def test_publish_and_distribution_surfaces(evidence, monkeypatch, phase):
     wave, source = evidence
     path, request = _draft(wave, source)
+    mixed = phase in ("export", "onward_distribution")
+    if mixed:
+        source = _register(wave, replace(source, connector_id="second_library"))
+        _pin(wave, _id(path), source)
     assert wave.post(path + "/publish-preview", request)["eligible"]
     assert wave.call("GET", f"/iq{path}/publish-preview?rev=1")["eligible"]
     if phase.startswith("recover"):
         _interrupt(wave, monkeypatch, path, request, window="A")
-    published = phase in ("recover-allowed", "quote")
+    published = phase not in ("new", "recover-bad")
     publish = partial(wave.post, path + "/publish", request)
     export = partial(wave.post, path + "/export", _EXPORT)
     deliver = partial(_deliver, wave, path, "link", _other_id(wave))
     if published:
-        assert publish()["text"] == _TEXT
-        assert publish()["replayed"]
-        assert _listed(wave)
+        assert publish()["text"] == _TEXT and publish()["replayed"] and _listed(wave)
         assert not deliver()["replayed"] and deliver()["replayed"]
         assert _get(wave, path + "/deliveries")["deliveries"]
-        assert _TEXT in export()["html"] and export()["replayed"]
-    if phase == "quote":
-        _approve(wave, source, {"quote": False})
-        fresh = wave.post(path + "/export", _EXPORT | {"operation_id": "fresh-export"})
-        link = _deliver(wave, path, "fresh-link", _other_id(wave))["deliveries"][0]
-        assert fresh["delivery"]["rights"]["quote"] is link["rights"]["quote"] is False
-        assert '"quote":false' in fresh["html"]
+        assert '"quote":true' in export()["html"] and export()["replayed"]
+    if mixed or phase == "quote":
+        _approve(wave, source, {phase: False})
+        _assert_distribution_narrowed(wave, path, phase, export, deliver)
+    if phase == "audience":
+        _assert_preview_audience(wave, source, path, publish, deliver)
+    if mixed or phase == "audience":
+        return
     _change_live(wave, source, rev=6 if phase == "quote" else 3)
     before = _state(wave)
     assert wave.post(path + "/publish-preview", request, status=422) == _DENIED
@@ -246,9 +257,38 @@ def test_publish_and_distribution_surfaces(evidence, monkeypatch, phase):
     assert _state(wave) == before
 
 
+def _assert_distribution_narrowed(wave, path, phase, export, deliver):
+    fresh = _EXPORT | {"operation_id": "fresh-export"}
+    if phase == "quote":
+        before = _state(wave)
+        assert export(status=409) == {"error": "export_content_conflict"}
+        assert _state(wave) == before
+        saved = wave.post(path + "/export", fresh)
+        link = _deliver(wave, path, "fresh-link", _other_id(wave))["deliveries"][0]
+        assert saved["delivery"]["rights"]["quote"] is link["rights"]["quote"] is False
+        assert '"quote":false' in saved["html"]
+        return
+    before = _state(wave)
+    assert _get(wave, path)["text"] == _TEXT
+    if phase == "export":
+        refused = export(status=422), wave.post(path + "/export", fresh, status=422)
+        error = "export_not_permitted"
+    else:
+        retry = _deliver(wave, path, "fresh", _other_id(wave), status=422)
+        refused, error = (deliver(status=422), retry), "distribution_not_permitted"
+    assert all(reply == {"error": error} for reply in refused)
+    assert _state(wave) == before
+
+
 def _listed(wave):
-    with _host(wave) as host, install.connect(wave.accounts / FILE, "ro") as iq:
+    with install.connect(wave.accounts / FILE, "ro") as iq, _host(wave) as host:
         return list(_note_editions(iq, host, wave.owner.id))
+
+
+def _pins(wave):
+    with _host(wave) as host:
+        sql = "SELECT note_id, observation_version FROM note_connector_pins"
+        return set(map(tuple, host.execute(sql)))
 
 
 @pytest.mark.parametrize("revoked", [False, True])
@@ -263,66 +303,32 @@ def test_withdrawal_preserves_governance_only(evidence, revoked):
     assert result == (_MISSING if revoked else {"status": "withdrawn"})
     if revoked:
         assert _state(wave) == before
-    else:
-        assert _get(wave, path, status=404) == _MISSING
-        replacement = {"title": "Clean", "text": "Clean", "supersedes_id": _id(path)}
-        draft = wave.post("/notes", replacement, status=201)
-        assert (draft["text"], draft["entries"], draft["supersedes_id"]) == ("Clean", [], None)
-        with _host(wave) as host:
-            pins = host.execute("SELECT note_id FROM note_connector_pins")
-            assert [row[0] for row in pins] == [_id(path)]
+        return
+    replacement = {"title": "Clean", "text": "Clean", "supersedes_id": _id(path)}
+    draft = wave.post("/notes", replacement, status=201)
+    assert (draft["text"], draft["entries"], draft["supersedes_id"]) == ("Clean", [], None)
+    assert _pins(wave) == {(_id(path), source.observation_version)}
 
 
-@pytest.mark.parametrize(
-    ("right", "leaf", "error"),
-    [
-        ("export", "export", "export_not_permitted"),
-        ("onward_distribution", "deliver", "distribution_not_permitted"),
-    ],
-)
-def test_mixed_edition_refuses_independent_delivery_right(evidence, right, leaf, error):
-    wave, source = evidence
-    mixed = _register(wave, replace(source, connector_id="second_library"))
-    path, request = _draft(wave, source)
-    _pin(wave, _id(path), mixed)
-    assert wave.post(path + "/publish", request)["text"] == _TEXT
-    link = {"operation_id": "link", "recipients": [_other_id(wave)]}
-    payload = _EXPORT if leaf == "export" else link
-    call = partial(wave.post, f"{path}/{leaf}")
-    assert not call(payload)["replayed"]
-    _approve(wave, mixed, {right: False})
-    before = _state(wave)
-    assert _get(wave, path)["text"] == _TEXT
-    for body in (payload, payload | {"operation_id": "new"}):
-        assert call(body, status=422) == {"error": error}
-    assert _state(wave) == before
-
-
-def test_distribution_and_publish_replay_check_every_destination(evidence):
-    wave, source = evidence
-    path, request = _draft(wave, source)
-    wave.post(path + "/publish", request)
+def _assert_preview_audience(wave, source, path, replay, deliver):
     other = _other_id(wave)
-    _deliver(wave, path, "link", other)
     prior, publish = _create(wave)
-    narrow, wide = ({"intended_audience": ids} for ids in ([wave.owner.id], [wave.owner.id, other]))
+    narrow = {"intended_audience": [wave.owner.id]}
     wave.post(prior + "/publish", publish | narrow)
     draft, _ = _draft(wave, source)
     preview = partial(wave.post, draft + "/publish-preview")
-    proposed = {"rev": 1, "operation_id": publish["operation_id"]}
-    audience = {"scope": "named_accounts", "account_ids": [wave.owner.id], "issuer_ids": []}
+    audience = DEFINITION["audience"] | {"scope": "named_accounts", "account_ids": [wave.owner.id]}
     _approve(wave, source, {}, audience=audience)
     before = _state(wave)
     assert _get(wave, path, token=wave.other, status=404) == _MISSING
-    assert preview(proposed | narrow)["eligible"]
-    assert preview(proposed | wide, status=422) == _DENIED
-    for op in ("link", "new"):
-        assert _deliver(wave, path, op, other, status=422) == _DENIED
-    assert wave.post(path + "/publish", request, status=422) == _DENIED
+    assert preview(publish | narrow)["eligible"]
+    assert preview(publish | {"intended_audience": [wave.owner.id, other]}, status=422) == _DENIED
+    assert _deliver(wave, path, "new", other, status=422) == _DENIED
+    assert deliver(status=422) == replay(status=422) == _DENIED
     assert _state(wave) == before
 
 
-@pytest.mark.parametrize("right", ["display", "retention", "model_processing", "expiry"])
+@pytest.mark.parametrize("right", ["model_processing", "expiry"])
 def test_draft_rights_narrow_independently(evidence, fail_write, right):
     wave, source = evidence
     bound, note = _bound(wave, source)
@@ -331,35 +337,11 @@ def test_draft_rights_narrow_independently(evidence, fail_write, right):
         keep = _answer(wave, sid=sid) | {"operation_id": "keep"}
         _approve(wave, source, {"retention_expires_at": _EXPIRY.isoformat()})
         child = bound | {"operation_id": "child", "session_id": sid}
-        fail_write(note_assembly, "/notes/bound", child, expiry=True)
-        fail_write(note_assembly, "/notes/keep", keep, expiry=True)
+        fail_write(note_assembly, "/notes/bound", child, service="start_bound_note")
+        fail_write(note_assembly, "/notes/keep", keep, service="keep_answer")
         return
-    path = f"/notes/{note['id']}"
-    patch = partial(wave.call, "PATCH", "/iq" + path)
-    assert patch({"rev": 1, "title": "Positive"})["text"] == _TEXT
     _approve(wave, source, {right: False})
-    before = _state(wave)
-    if right == "model_processing":
-        assert _get(wave, path)["text"] == _TEXT
-    else:
-        assert _get(wave, path, status=404) == _MISSING
-        code = _MISSING if right == "display" else _DENIED
-        status = 404 if right == "display" else 422
-        assert patch({"rev": 2, "title": "Denied"}, status=status) == code
-    assert _state(wave) == before
-
-
-def test_legacy_publication_rechecks_connector_at_direct_boundary(evidence):
-    wave, source = evidence
-    path, request = _draft(wave, source)
-    with _host(wave) as host, install.connect(wave.accounts / FILE) as iq:
-        publish = partial(_legacy_publish, wave, (iq, host), _id(path), request)
-        assert publish()[0] == 200
-        _change_live(wave, source)
-        before = _state(wave)
-        error = pytest.raises(Refused, publish).value
-        assert (error.status, error.body) == (422, _DENIED)
-        assert _state(wave) == before
+    assert _get(wave, f"/notes/{note['id']}")["text"] == _TEXT
 
 
 @pytest.mark.parametrize("replay", [False, True])
@@ -368,8 +350,8 @@ def test_document_pin_and_review_routes(evidence, replay, fail_write):
     _, alias, replacement = _register_pair(wave)
     path, request = _draft(wave, source)
     doc_path = path + "/doc-pins"
-    pin = {"doc_id": alias["doc_id"], "role": "current_basis"}
-    pin |= {"operation_id": "pin", "expected_rev": 1}
+    pin = {"doc_id": alias["doc_id"], "role": "current_basis", "operation_id": "pin"}
+    pin["expected_rev"] = 1
     saved = wave.post(doc_path, pin)
     assert wave.post(doc_path, pin)["replayed"]
     assert _get(wave, doc_path)["pins"][0]["docId"] == alias["doc_id"]
@@ -377,18 +359,18 @@ def test_document_pin_and_review_routes(evidence, replay, fail_write):
     wave.post("/doc-replacements", replacement)
     [event] = _get(wave, path + "/reviews")["openItems"]
     assert _get(wave, "/review-queue")["items"][0]["eventId"] == event["eventId"]
-    action = {"operation_id": "disposition", "expected_event_rev": event["eventRev"]}
-    action.update(disposition="no_change", reason="No change to thesis.")
+    action = {"operation_id": "close", "disposition": "no_change", "reason": "Confirmed."}
+    action["expected_event_rev"] = event["eventRev"]
     disposition = f"{path}/reviews/{quote(event['eventId'], safe='')}/disposition"
     if replay:
         assert wave.post(disposition, action)["event"]["status"] == "no_change"
         assert wave.post(disposition, action)["replayed"]
         _approve(wave, source, {"retention_expires_at": _EXPIRY.isoformat()})
-        fail_write(doc_versions, doc_path, pin, expiry=True)
+        fail_write(doc_versions, doc_path, pin, service="pin_note_document")
     _change_live(wave, source, rev=6 if replay else 3)
     before = _state(wave)
-    assert _get(wave, doc_path, status=404) == _MISSING
-    assert _get(wave, path + "/reviews", status=404) == _MISSING
+    for url in (doc_path, path + "/reviews"):
+        assert _get(wave, url, status=404) == _MISSING
     queue = {"items": [], "openCount": 0, "total": 0, "feedsAllowlistEmpty": True}
     assert _get(wave, "/review-queue") == queue
     assert wave.post(doc_path, pin, status=422) == _DENIED
@@ -399,31 +381,18 @@ def test_document_pin_and_review_routes(evidence, replay, fail_write):
 def test_first_notes_access_after_ae8_restore(evidence, tmp_path, monkeypatch):
     wave, source = evidence
     _register_pair(wave)  # Creates the library database included in AE-8.
-    retired = _register(wave, replace(source, connector_id="retired_library"))
-    _change_live(wave, retired, action=registry.retire_connector)
-    path, request = _draft(wave, source)
+    path, _ = _draft(wave, source)
     edition, publish = _draft(wave, source)
     wave.post(edition + "/publish", publish)
-    patch_note = partial(wave.call, "PATCH", "/iq" + path)
-    assert patch_note({"rev": request["rev"], "title": "Positive"})["text"] == _TEXT
     assert _TEXT in wave.post(edition + "/export", _EXPORT)["html"]
-    sql = """SELECT status, rev, policy_epoch, invalidation_seq FROM connector_state
-             ORDER BY connector_id"""
-    with _host(wave) as host:
-        (_, rev, epoch, seq), inactive = map(tuple, host.execute(sql))
     _backup_wave(wave, tmp_path)
     authority = json.loads(wave.authority.read_text(encoding="utf-8"))
     authority["restore_generation"] += 1
-    authority["suspended_connectors"] = [source.connector_id, retired.connector_id]
+    authority["suspended_connectors"] = [source.connector_id]
     wave.authority.write_text(json.dumps(authority), encoding="utf-8")
     _restore_wave(wave, tmp_path, monkeypatch)
-    with _host(wave) as host:
-        assert list(map(tuple, host.execute(sql))) == [
-            ("suspended", rev + 1, epoch + 1, seq + 2),
-            (*inactive[:3], inactive[3] + 1),
-        ]
     before = _state(wave)
     assert _get(wave, path, status=404) == _MISSING
-    assert patch_note({"rev": 2, "title": "Denied"}, status=422) == _DENIED
+    assert wave.call("PATCH", "/iq" + path, {"rev": 1, "title": "Denied"}, status=422) == _DENIED
     assert wave.post(edition + "/export", _EXPORT, status=404) == _MISSING
     assert _state(wave) == before

@@ -44,7 +44,6 @@ from deploy_workflow.iq import (
     thesis,
     workbench_schema,
 )
-from deploy_workflow.iq import connector_observations as observations
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.iq.connectors import ConnectorError, ConnectorRights
 from deploy_workflow.iq.inputs import RunRef, issuers
@@ -160,7 +159,7 @@ def _connector_rights(
     stores: NoteStores, note: int, actor: int, *uses: str, now: datetime | None = None
 ) -> ConnectorRights:
     return doc_versions.connector_rights(
-        stores.host, note, actor, stores.outside, now or iq_routes._now(), *uses
+        (stores.iq, stores.host), note, actor, stores.outside, now or iq_routes._now(), *uses
     )
 
 
@@ -177,6 +176,7 @@ def _note_attachments_authorized(stores: NoteStores, note_id: int, actor_id: int
 
 
 def _require_attachment_access(stores: NoteStores, note_id: int, actor_id: int) -> None:
+    _connector_rights(stores, note_id, actor_id, *_PUBLISH_USES)
     if not _note_attachments_authorized(stores, note_id, actor_id):
         raise refuse(404, "not_found")
 
@@ -722,7 +722,7 @@ def handle_notes_create_post(
         if prior is not None and not clean:
             _copy_edition_entries(stores.iq, prior, note_id, version_id)
             _copy_basis(stores, prior, note_id, version_id, stamp)
-            observations.copy_note_connector_pins(stores.host, prior.note.idea_id, note_id)
+            doc_versions.copy_connector_pins((stores.iq, stores.host), note_id, prior.note.idea_id)
         return 201, _read_edition(stores.iq, note_id).dto(stores, actor_id=actor.id)
 
 
@@ -877,7 +877,6 @@ def _legacy_publish(
             edition = _read_edition(stores.iq, _id(note_id))
             if edition.note.owner_id != actor.id:
                 raise refuse(404, "not_found")
-            _connector_rights(stores, note_id, actor.id, *_PUBLISH_USES)
             _require_attachment_access(stores, note_id, actor.id)
             status = edition.note.status
             # The original revision can retry a receipt after the IQ commit.
@@ -919,7 +918,6 @@ def _project_publication(stores: NoteStores, edition: _Edition, actor_id: int) -
     note, idea, version = edition
     # The caller holds the host lock after the IQ commit.
     with read_transaction(stores.iq):
-        _connector_rights(stores, note.idea_id, actor_id, *_PUBLISH_USES)
         _require_attachment_access(stores, note.idea_id, actor_id)
         if notes._note(stores.iq, note.idea_id) != note:
             _LOG.info("Research Note changed before its publication projection.")
@@ -962,10 +960,8 @@ def handle_note_publish_preview(
 ) -> Result:
     with notes._read_snapshot(stores.iq), notes._read_snapshot(stores.host):
         status, body = _publication_action(principal, note_id, stores, payload, preview_only=True)
-        if isinstance(payload, str) and body.get("error") in (
-            "retention_not_permitted",
-            "distribution_not_permitted",
-        ):
+        denied = ("retention_not_permitted", "distribution_not_permitted")
+        if isinstance(payload, str) and body.get("error") in denied:
             return 404, {"error": "not_found"}
         return status, body
 

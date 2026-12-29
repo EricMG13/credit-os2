@@ -114,7 +114,7 @@ def _require_edition(
 
 def _connector_access(ctx: Distribution, note: int, actor: int, *uses: str) -> ConnectorRights:
     return doc_versions.connector_rights(
-        ctx.rights.host, note, actor, ctx.venue.evidence.outside, ctx.venue.clock(), *uses
+        (ctx.iq, ctx.rights.host), note, actor, ctx.venue.evidence.outside, ctx.venue.clock(), *uses
     )
 
 
@@ -323,6 +323,9 @@ def export_edition(
             raise publication.Refused(403, "export_not_permitted", rights=rights)
         replayed = bool(rows)
         recorded = json.loads(rows[0]["rights_json"]) if replayed else rights
+        narrow_connector_rights(recorded, connector)
+        if replayed and authority.canonical_json(recorded) != rows[0]["rights_json"]:
+            raise publication.Refused(409, "export_content_conflict")
         rendered = _render(ctx, edition, operation, recorded)
         if replayed and rows[0]["export_sha256"] != rendered.export_sha256:
             raise publication.Refused(409, "export_content_conflict")
