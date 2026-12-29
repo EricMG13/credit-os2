@@ -93,6 +93,7 @@ def _approve(host, admin, **options):
     field = FIELD | {"field_id": SAMPLE.field_id, "unit": SAMPLE.unit}
     scope = options.get("scope", "all_analysts")
     definition = DEFINITION | {
+        "version": options.get("version", 1),
         "source_class": "internal_documents",
         "max_age_seconds": 3600,
         "rights": options.get("rights", POLICY),
@@ -190,7 +191,7 @@ def test_corrections_and_staged_descriptors(stores):
         record(observation=replace(SAMPLE, descriptor_version=2, value_text="5.25"))
         assert (lookup().descriptor_version, lookup().value_text) == (1, "0")
 
-    _approve(host, admin, initial=3, before_validate=stage)
+    _approve(host, admin, initial=3, version=2, before_validate=stage)
     assert (lookup().descriptor_version, lookup().value_text) == (2, "5.25")
 
 
@@ -234,7 +235,7 @@ def test_session_checks_binding_and_idea_links_across_continuations(stores):
     assert observations.resolve_session_pinned_note_ids(iq, leaf) == (bound, idea)
     access = partial(observations.evaluate_session_connector_rights, iq, host, leaf)
     assert access(actor_id=analyst.id, authority=AUTH) == ALL
-    _approve(host, admin, initial=3, rights=POLICY | {"model_processing": False})
+    _approve(host, admin, initial=3, version=2, rights=POLICY | {"model_processing": False})
     narrowed = replace(ALL, model_processing=False)
     assert access(actor_id=analyst.id, authority=AUTH) == narrowed
     note_rights = observations.evaluate_note_connector_rights
@@ -254,12 +255,11 @@ def test_session_checks_binding_and_idea_links_across_continuations(stores):
 def test_outage_is_transient_and_revocation_matches_missing(stores, tmp_path, revoked_issuer):
     """EX-50A-10 [CONTROLLED-OFFLINE-FIXTURE]."""
     iq, host, admin, analyst = stores
-    sample = replace(SAMPLE, issuer_id=" issuer ", raw_issuer=" ALIAS ")
+    sample = replace(SAMPLE, issuer_id=" ID: Issuer ", raw_issuer=" ALIAS ")
     _approve(host, admin, scope="private_issuer", issuer=sample.issuer_id)
     saved = observations.record_observation(host, actor=admin, observation=sample, now=NOW)
     note_id, session_id = _bound(iq, analyst)
-    lookup = partial(observations.resolve_observation, host, requested_use="display")
-    lookup = partial(lookup, **_scope(analyst))
+    lookup = partial(observations.project_coverage_observation, host, **_scope(analyst))
     _missing(lookup)
     with store.write_transaction(host):
         grant = DealEntitlementDto("issuer", analyst.id, "private_read", admin.id, NOW.isoformat())
@@ -286,7 +286,6 @@ def test_ae8_restore_rechecks_suspension_for_pinned_observation(tmp_path):
     """EX-50A-11b observation layer [CONTROLLED-OFFLINE-FIXTURE]."""
     live, drill = _make_nine(tmp_path / "live"), _zones(tmp_path / "drill")
     admin, analyst = _accounts(live.accounts_dir)
-    connector = SAMPLE.connector_id
     with (
         install.connect(live.files()["iq.db"]) as iq,
         closing(open_host_private(live.private_dir)) as host,
@@ -297,7 +296,7 @@ def test_ae8_restore_rechecks_suspension_for_pinned_observation(tmp_path):
         assert _pin(iq, host, analyst, note_id, saved).rights == ALL
     destination, path = tmp_path / "backup", tmp_path / "authority.json"
     backup(live.files(), destination)
-    _write_authority(path, suspended_connectors=[connector], revoked_grants=[])
+    _write_authority(path, suspended_connectors=[SAMPLE.connector_id], revoked_grants=[])
     restore(destination, drill.files(), authority_path=path)
     authority = read_authority(authority_path=path)
     assert authority.generation == 8

@@ -188,12 +188,13 @@ def _live_policy(
     host: Connection, row: Row, actor: int, authority: Authority, now: datetime
 ) -> tuple[Row, ConnectorRights]:
     connector, issuer = row["connector_id"], row["issuer_id"]
-    revoked = authority.revoked_issuers(actor)
     issuers = (issuer, row["raw_issuer"])
     canonical = tuple(map(entitlements.canonical_issuer_id, issuers))
-    if connector in authority.suspended_connectors or revoked.intersection(
-        issuer_grant_key(key) for key in (*issuers, *canonical) if key is not None
-    ):
+    ids = {key for key in (*issuers, *canonical) if key is not None}
+    trimmed = {issuer_grant_key(key.strip()).strip() for key in ids}
+    forms = (*map(issuer_grant_key, ids), *trimmed, *map(entitlements.canonical_issuer_id, trimmed))
+    revoked = {key.strip() for key in authority.revoked_issuers(actor)}
+    if connector in authority.suspended_connectors or not revoked.isdisjoint(forms):
         raise ConnectorNotFound()
     sql = """SELECT p.audience_json, a.audience_json AS active_audience, a.max_age_seconds,
                     s.policy_epoch FROM connector_state s
