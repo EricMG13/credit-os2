@@ -3,16 +3,18 @@
 import json
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from sqlite3 import Connection, OperationalError
 from types import SimpleNamespace
-from typing import Any, NamedTuple, Never, cast
+from typing import NamedTuple, Never, cast
+from unittest.mock import patch
 
 import pytest
 from account_fixtures import make_account
+from test_ae8_storage_isolation_backup_answer_key import _rows
+from test_auth_deny_by_default import APP_CATALOGUE, APP_METHODS, APPS, GATE_BODY
 from test_iq_50a_schema_migration import _write_authority
 from test_iq_60a_catalogue import GRANT, RIGHTS, STAMP, _field, _state, _version, host
 from test_iq_60a_validation import app
@@ -22,28 +24,26 @@ from web_serving import serving, short_root, write_web_folder
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.accounts.screens import Store
 from deploy_workflow.http_base import Reply
-from deploy_workflow.iq import install
-from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
+from deploy_workflow.iq import app_store, install
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
+from deploy_workflow.storage_core.reconciler import _reconcile_app_state
 from react_frontend import Server, _AppRoutes, _SignalReplies, routes_apps
 
 __all__ = ["app", "host"]
-APPS = "/connected/iq/apps"
-CATALOGUE = "/connected/iq/app-catalogue"
 VALIDATE = APPS + "/validate"
 ITEM = APPS + "/rv_app_1"
 VERSIONS = ITEM + "/versions"
 UNAVAILABLE = b'{"error": "unavailable"}'
-WRONG_METHODS = (
-    ("POST", CATALOGUE, "GET"),
-    ("GET", VALIDATE, "POST"),
-    ("DELETE", APPS, "GET, POST"),
-    ("POST", ITEM, "GET"),
-    ("DELETE", VERSIONS, "GET, POST"),
-    ("GET", ITEM + "/rollback-pointer", "POST"),
-    ("GET", ITEM + "/archive", "POST"),
-    ("GET", ITEM + "/screen-ref", "POST"),
-)
+UNAVAILABLE_BODY = {"error": "unavailable"}
+INVALIDATED = 409, {"error": "projection_invalidated"}
+WRONG_METHODS = [
+    (next(m for m in ("GET", "POST", "DELETE") if m not in allow.split(", ")), path, allow)
+    for path, allow in APP_METHODS.items()
+]
+SESSION_TIMES = "SELECT last_used_at, expires_at FROM sessions ORDER BY token_hash"
+DATA_VERSION = "PRAGMA data_version"
+METHOD = "INSERT INTO app_method_registry VALUES ('whats-changed',?,?,10,?)"
 FIRST = {"appId": "rv_app_1", "version": 1, "rev": 1, "status": "private", "replayed": False}
 
 
@@ -57,14 +57,11 @@ class Live(NamedTuple):
     other: str
     reader: str
 
-    def request(
-        self, method: str, path: str, body: object = None, *, token: str | None = None
-    ) -> tuple[int, dict[str, str], bytes]:
+    def request(self, method: str, path: str, body: object = None, *, token: str | None = None):
         raw = body if isinstance(body, bytes) else json.dumps(body).encode()
-        cookie = self.owner if token is None else token
-        return _request(self.server, method, path, token=cookie, body=raw)
+        return _request(self.server, method, path, self.owner if token is None else token, raw)
 
-    def call(self, method: str, path: str, body: object = None) -> tuple[int, dict[str, Any]]:
+    def call(self, method: str, path: str, body: object = None):
         status, _, raw = self.request(method, path, body)
         return status, json.loads(raw)
 
@@ -73,23 +70,20 @@ class Live(NamedTuple):
 def live(tmp_path: Path, host: Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator[Live]:
     sql = "SELECT last_success_at FROM connector_state WHERE connector_id='conn_rv'"
     assert host.execute(sql).fetchone() == (None,)
-    accounts, authority = tmp_path / "accounts", tmp_path / "authority.json"
-    _write_authority(authority, dated_at="2025-01-01T00:00:00Z", revoked_grants=[])
-    monkeypatch.setenv(AUTHORITY_ENV, str(authority))
+    accounts, policy, private = (tmp_path / name for name in ("accounts", "authority.json", "host"))
+    _write_authority(policy, dated_at="2025-01-01T00:00:00Z", revoked_grants=[])
+    monkeypatch.setenv(AUTHORITY_ENV, str(policy))
     now = datetime.now(UTC)
     with closing(store.open_db(accounts)) as db:
         owner = make_account(db, "Owner", "owner@example.test", "analyst", now=now)
         other = make_account(db, "Other", "other@example.test", "analyst", now=now)
         reader = make_account(db, "Reader", "reader@example.test", "reader", now=now)
-        tokens = tuple(
-            sessions.mint_session(db, user.id, now=now) for user in (owner, other, reader)
-        )
-    web = write_web_folder(tmp_path / "web")
-    with (
-        contextmanager(short_root)() as root,
-        serving(root, web, accounts_dir=accounts, host_private_dir=tmp_path / "host") as server,
-    ):
-        yield Live(server, accounts, tmp_path / "host", owner.id, other.id, *tokens)
+        mint = partial(sessions.mint_session, db, now=now - 2 * sessions.REFRESH_AFTER)
+        tokens = mint(owner.id, now=now), mint(other.id), mint(reader.id)
+    with contextmanager(short_root)() as root:
+        web = write_web_folder(tmp_path / "web")
+        with serving(root, web, accounts_dir=accounts, host_private_dir=private) as server:
+            yield Live(server, accounts, private, owner.id, other.id, *tokens)
 
 
 def _create(draft: object, key: str = "rv_app_1", op: str = "op-create-1") -> dict[str, object]:
@@ -101,16 +95,14 @@ def _operation(rev: int, op: str, **fields: object) -> dict[str, object]:
 
 
 def test_catalogue_validation_and_create(live: Live, app: dict, host: Connection) -> None:
-    status, _, raw = live.request("GET", CATALOGUE)
-    assert status == 200
-    catalogue = json.loads(raw)
-    (source,) = catalogue["capabilities"]
+    status, _, raw = live.request("GET", APP_CATALOGUE)
+    result = json.loads(raw)
+    assert status == 200 and len(result["blockKinds"]) == 10
+    (source,) = result["capabilities"]
     assert (source["connectorId"], source["freshness"]) == ("conn_rv", "unavailable")
     assert [field["fieldId"] for field in source["fields"]] == ["lev_x", "oas_bps"]
-    assert len(catalogue["blockKinds"]) == 10
     for private in (b"OLD_KEY_V1", b"ops@example.test", b"/Users/", b"retry", b"spend"):
         assert private not in raw
-
     status, result = live.call("POST", VALIDATE, app)
     assert status == 200 and result["valid"] is True
     assert result["executionOrder"] == ["ctx", "m1", "m2", "cmp"]
@@ -119,8 +111,8 @@ def test_catalogue_validation_and_create(live: Live, app: dict, host: Connection
     payload = _create(app)
     assert live.call("POST", APPS, payload) == (201, FIRST)
     assert live.call("POST", APPS, payload) == (200, FIRST | {"replayed": True})
-    changed = app | {"title": "Second draft"}
-    assert live.call("POST", APPS, _create(changed)) == (409, {"error": "operation_conflict"})
+    changed = payload | {"definition": app | {"title": "Second draft"}}
+    assert live.call("POST", APPS, changed) == (409, {"error": "operation_conflict"})
     assert live.call("POST", APPS, _create(app, op="different")) == (409, {"error": "app_exists"})
     assert live.request("POST", APPS, payload, token=live.other)[::2] == (404, UNAVAILABLE)
     assert live.call("GET", ITEM)[1]["liveStatus"] == "current"
@@ -129,9 +121,7 @@ def test_catalogue_validation_and_create(live: Live, app: dict, host: Connection
         assert host.execute(f"SELECT count(*) FROM {table}").fetchone() == (1,)
 
 
-def test_validate_size_read_only_and_aged_session(
-    live: Live, app: dict, host: Connection, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_validate_size_read_only_and_aged_session(live, app, host, monkeypatch) -> None:
     opens = []
 
     def open_reader(folder: Path, *, shared_root: Path, read_only: bool) -> Connection:
@@ -143,29 +133,27 @@ def test_validate_size_read_only_and_aged_session(
         return db
 
     monkeypatch.setattr(routes_apps, "open_host_private", open_reader)
-    now = datetime.now(UTC)
     with closing(store.open_db(live.accounts)) as db:
+        now = datetime.now(UTC)
         token = sessions.mint_session(db, live.owner_id, now=now - 2 * sessions.REFRESH_AFTER)
         assert sessions.refresh_due(db, token, now=now)
-        sql = "SELECT last_used_at, expires_at FROM sessions ORDER BY token_hash"
-        before = db.execute(sql).fetchall()
+        prior = db.execute(SESSION_TIMES).fetchall()
         digest = install.table_digests(host)
         post = partial(live.request, "POST", VALIDATE, token=token)
         raw = json.dumps(app).encode().ljust(65536)
-        assert post(raw)[0] == 200
-        assert db.execute(sql).fetchall() == before
-        assert post(b"{}")[0] == 422
-        assert db.execute(sql).fetchall() == before
+        for body, expected in ((raw, 200), (b"{}", 422)):
+            assert post(body)[0] == expected and db.execute(SESSION_TIMES).fetchall() == prior
         assert post(raw + b" ")[::2] == (413, b'{"error": "payload_too_large"}')
-        for method, path, allow in WRONG_METHODS:
-            status, headers, _ = live.request(method, path, token=token)
-            assert (status, headers["Allow"]) == (405, allow)
-            assert "Set-Cookie" not in headers and db.execute(sql).fetchall() == before
+        for cookie in ("", token):
+            for method, path, allow in WRONG_METHODS:
+                status, headers, _ = live.request(method, path, token=cookie)
+                assert (status, headers["Allow"]) == (405, allow)
+                assert "Set-Cookie" not in headers and db.execute(SESSION_TIMES).fetchall() == prior
         assert live.request("TRACE", ITEM, token=token)[1]["Allow"] == "GET"
-        assert db.execute(sql).fetchall() == before
+        assert db.execute(SESSION_TIMES).fetchall() == prior
         assert install.table_digests(host) == digest
         assert opens == [live.host] * 3
-        assert live.request("GET", CATALOGUE, token=token)[0] == 200
+        assert live.request("GET", APP_CATALOGUE, token=token)[0] == 200
         assert not sessions.refresh_due(db, token, now=datetime.now(UTC))
 
 
@@ -179,6 +167,7 @@ def test_validate_size_read_only_and_aged_session(
         (("schemaVersion",), True, "type_mismatch"),
         (("schemaVersion",), 0, "obsolete_schema"),
         (("schemaVersion",), 2, "unsupported_schema_version"),
+        (("purpose",), ..., "missing_field"),
         (("inputs", 0, "defaultRef"), {"value": "4.2x"}, "embedded_observation_forbidden"),
         (("suggestedText",), "P\u200beer 3Y DM", "desk_field_forbidden"),
         (("suggestedText",), "OLD_KEY_V1", "path_or_secret_forbidden"),
@@ -189,6 +178,8 @@ def test_validate_size_read_only_and_aged_session(
         (("audienceRequest",), "shared", "unapproved_operation"),
         (("essentialDisclosures", "preserveExclusions"), False, "disclosure_weakened"),
         (("statusTaxonomy", "notAttempted"), "Refused", "invalid_status_taxonomy"),
+        (("blocks", 2, "methodRef", "methodId"), "ll-2-loan-grid", "method_unavailable"),
+        (("blocks", 2, "methodRef", "methodId"), "whats-changed", "method_revoked"),
     ],
 )
 def test_definition_refusal_parity(live: Live, host: Connection, app: dict, case: tuple) -> None:
@@ -196,16 +187,20 @@ def test_definition_refusal_parity(live: Live, host: Connection, app: dict, case
     target = app
     for part in parts[:-1]:
         target = target[part]
-    target[parts[-1]] = value
-    before = install.table_digests(host)
+    if value is ...:
+        del target[parts[-1]]
+    else:
+        target[parts[-1]] = value
+    if code == "method_revoked":
+        with host:
+            host.execute(METHOD, ("MV-1", "revoked", STAMP))
+    before = install.table_digests(host), host.execute(DATA_VERSION).fetchone()
     status, validation = live.call("POST", VALIDATE, app)
     assert status == 422 and validation["valid"] is False
     assert validation["refusals"][0]["code"] == code
-    assert live.call("POST", APPS, _create(app)) == (
-        422,
-        {"error": code, "refusals": validation["refusals"]},
-    )
-    assert install.table_digests(host) == before
+    expected = 422, {"error": code, "refusals": validation["refusals"]}
+    assert live.call("POST", APPS, _create(app)) == expected
+    assert (install.table_digests(host), host.execute(DATA_VERSION).fetchone()) == before
 
 
 def test_json_traps_and_reserved_app_id(live: Live, app: dict) -> None:
@@ -218,7 +213,7 @@ def test_json_traps_and_reserved_app_id(live: Live, app: dict) -> None:
         expected = 422, {"error": "invalid_json", "refusals": result["refusals"]}
         assert live.call("POST", APPS, raw) == live.call("POST", VERSIONS, raw) == expected
     assert live.call("POST", APPS, _create(app, "validate")) == (422, {"error": "invalid_app_id"})
-    assert live.call("GET", APPS + "/%76alidate") == (404, {"error": "unavailable"})
+    assert live.call("GET", APPS + "/%76alidate") == (404, UNAVAILABLE_BODY)
 
 
 def test_live_drift_over_http(live: Live, host: Connection, app: dict) -> None:
@@ -227,15 +222,9 @@ def test_live_drift_over_http(live: Live, host: Connection, app: dict) -> None:
         _version(host, "conn_rv", 2)
         _field(host, "conn_rv", 2, digest="c" * 64, scale="100")
         _state(host, "conn_rv", 2)
-    expected = {
-        "connectorId": "conn_rv",
-        "fieldId": "oas_bps",
-        "pinnedVersion": 1,
-        "activeVersion": 2,
-        "pinnedSchemaSha256": "a" * 64,
-        "activeSchemaSha256": "c" * 64,
-        "fieldChanges": {"scale": ["1", "100"]},
-    }
+    expected = {"connectorId": "conn_rv", "fieldId": "oas_bps", "pinnedVersion": 1, "activeVersion": 2}
+    expected.update(pinnedSchemaSha256="a" * 64, activeSchemaSha256="c" * 64)
+    expected["fieldChanges"] = {"scale": ["1", "100"]}
     status, result = live.call("POST", VALIDATE, app)
     assert status == 422 and result["refusals"][0]["code"] == "obsolete_capability_schema"
     assert result["migrationPreview"] == expected
@@ -243,57 +232,35 @@ def test_live_drift_over_http(live: Live, host: Connection, app: dict) -> None:
     assert status == 200 and result["liveStatus"] == "obsolete_capability_schema"
     assert result["migrationPreview"] == expected and result["definition"] == app
     with host:
-        sql = "INSERT INTO app_method_registry VALUES ('whats-changed','MV-2','verified',10,?)"
-        host.execute(sql, (STAMP,))
+        host.execute(METHOD, ("MV-2", "verified", STAMP))
     for block in app["blocks"][1:3]:
         block["capabilityPin"].update(descriptorVersion=2, schemaSha256="c" * 64)
     assert live.call("POST", VALIDATE, app)[1]["refusals"][0]["code"] == "method_unverified"
     assert live.call("GET", ITEM)[1]["liveStatus"] == "unverified_migration_required"
 
 
-def test_private_connector_refusals_are_byte_identical(
-    live: Live, host: Connection, app: dict
-) -> None:
-    audience = {
-        "scope": "private_issuer",
-        "account_ids": [live.owner_id],
-        "issuer_ids": ["ID:Acme"],
-    }
+def test_private_connector_refusals_are_byte_identical(live: Live, host: Connection, app: dict):
+    audience = {"scope": "private_issuer", "account_ids": [live.owner_id], "issuer_ids": ["ID:Acme"]}
     with host:
         _version(host, "conn_priv", audience=audience)
         _version(host, "conn_draft", action="register")
         _version(host, "conn_denied", rights=RIGHTS | {"display": False})
-        for key, state in (
-            ("conn_priv", "approved"),
-            ("conn_draft", "registered"),
-            ("conn_denied", "approved"),
-        ):
+        for key in ("conn_priv", "conn_draft", "conn_denied"):
             _field(host, key)
-            _state(host, key, status=state)
+            _state(host, key, status="registered" if key == "conn_draft" else "approved")
         host.execute(GRANT, ("acme", live.other_id, STAMP))
-    expected = {
-        "valid": False,
-        "refusals": [
-            {
-                "code": "unknown_field",
-                "path": "blocks[1].capabilityPin",
-                "message": "Capability or field is unavailable in the approved catalogue.",
-            }
-        ],
+    refusal = {
+        "code": "unknown_field",
+        "path": "blocks[1].capabilityPin",
+        "message": "Capability or field is unavailable in the approved catalogue.",
     }
+    expected = 422, json.dumps({"valid": False, "refusals": [refusal]}).encode()
     pin = app["blocks"][1]["capabilityPin"]
-    for key, user in (
-        ("conn_nope", live.owner),
-        ("conn_priv", live.other),
-        ("conn_priv", live.owner),
-        ("conn_draft", live.owner),
-        ("conn_denied", live.owner),
-    ):
+    owner_keys = ("conn_nope", "conn_priv", "conn_draft", "conn_denied")
+    cases = [(key, live.owner) for key in owner_keys] + [("conn_priv", live.other)]
+    for key, user in cases:
         pin["connectorId"] = key
-        assert live.request("POST", VALIDATE, app, token=user)[::2] == (
-            422,
-            json.dumps(expected).encode(),
-        )
+        assert live.request("POST", VALIDATE, app, token=user)[::2] == expected
     with host:
         host.execute(GRANT, ("acme", live.owner_id, STAMP))
     pin["connectorId"] = "conn_priv"
@@ -308,8 +275,8 @@ def test_versions_rollback_and_archive(live: Live, host: Connection, app: dict) 
     assert live.call("POST", VERSIONS, save) == (201, saved)
     assert live.call("POST", VERSIONS, save) == (200, saved | {"replayed": True})
     status, result = live.call("GET", VERSIONS)
-    assert status == 200
-    assert [(v["version"], v["definition"]) for v in result["versions"]] == [(1, app), (2, v2)]
+    versions = [(v["version"], v["definition"]) for v in result["versions"]]
+    assert (status, versions) == (200, [(1, app), (2, v2)])
     with host:
         _state(host, "conn_rv", status="suspended")
     rollback = partial(live.call, "POST", ITEM + "/rollback-pointer")
@@ -324,10 +291,8 @@ def test_versions_rollback_and_archive(live: Live, host: Connection, app: dict) 
 def test_projection_receipts_and_displacement(live: Live, host: Connection, app: dict) -> None:
     screens = Store(live.accounts)
     with screens._write() as db:
-        sql = """INSERT INTO screens
-            (id, owner, record, shared, desk_default, created_at, updated_at)
-            VALUES ('screen_1', ?, '{}', 0, 0, ?, ?)"""
-        db.execute(sql, (live.owner_id, STAMP, STAMP))
+        screen = {"shared": False, "deskDefault": False}
+        screens._insert(db, "screen_1", live.owner_id, screen, datetime.now(UTC))
     assert live.call("POST", APPS, _create(app))[0] == 201
     assert live.call("POST", APPS, _create(app, "rv_app_2"))[0] == 201
     body = _operation(1, "project", screenId="screen_1")
@@ -335,68 +300,80 @@ def test_projection_receipts_and_displacement(live: Live, host: Connection, app:
     status, receipt = live.call("POST", first, body)
     assert status == 200 and "projectionSeq" not in receipt
     assert live.call("POST", first, body) == (200, receipt | {"replayed": True})
-    status, winner = live.call("POST", second, body)
-    assert status == 200 and "projectionSeq" not in winner
-    with screens._write() as db:
-        before = tuple(db.execute("SELECT * FROM screen_app_refs").fetchone())
-    assert len(before) == 6
-    assert before[:5] == ("screen_1", live.owner_id, winner["refToken"], 1, 2)
-    assert live.call("POST", first, body) == (409, {"error": "projection_invalidated"})
-    assert live.call("POST", second, body) == (200, winner | {"replayed": True})
-    with screens._write() as db:
-        assert tuple(db.execute("SELECT * FROM screen_app_refs").fetchone()) == before
+    with patch.object(app_store, "_write_screen", side_effect=InterruptedError):
+        assert live.call("POST", second, body) == (503, UNAVAILABLE_BODY)
     sql = "SELECT app_id, projection_state FROM app_screen_refs ORDER BY projection_seq"
+    assert host.execute(sql).fetchall() == [("rv_app_1", "invalidated"), ("rv_app_2", "pending")]
+    status, winner = live.call("POST", second, body)
+    assert status == 200 and "projectionSeq" not in winner and winner["replayed"] is True
+    screen_refs = partial(_rows, screens._path, "SELECT * FROM screen_app_refs")
+    (before,) = screen_refs()
+    assert len(before) == 6 and before[:5] == ("screen_1", live.owner_id, winner["refToken"], 1, 2)
+    assert live.call("POST", first, body) == INVALIDATED
+    assert live.call("POST", second, body) == (200, winner | {"replayed": True})
+    assert screen_refs() == [before]
     assert host.execute(sql).fetchall() == [("rv_app_1", "invalidated"), ("rv_app_2", "projected")]
+    with host:
+        _reconcile_app_state(host, read_authority(), same_generation=False)
+    assert live.call("POST", second, body) == INVALIDATED
+    status, fresh = live.call("POST", second, _operation(2, "after-restore", screenId="screen_1"))
+    assert status == 200 and fresh["replayed"] is False and "projectionSeq" not in fresh
 
 
 def test_auth_precedence_and_d17(live: Live, app: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     assert live.call("POST", APPS, _create(app))[0] == 201
-    for method, path, allow in WRONG_METHODS:
-        status, headers, _ = live.request(method, path, token="")
-        assert (status, headers["Allow"]) == (405, allow)
     with closing(store.open_db(live.accounts)) as db:
         with db:
             db.execute("UPDATE accounts SET disabled=1 WHERE id=?", (live.other_id,))
+        actor = store.account_by_id(db, live.other_id)
         for token in ("", live.other):
-            assert live.request("GET", ITEM, token=token)[::2] == (
-                401,
-                b'{"error": "sign in first"}',
-            )
+            assert live.request("GET", ITEM, token=token)[::2] == (401, GATE_BODY)
         with db:
             db.execute("UPDATE accounts SET disabled=0 WHERE id=?", (live.other_id,))
-        actor = store.account_by_id(db, live.owner_id)
+        _assert_d17_aged_sessions(live, db, app)
     assert actor is not None
-    mock = SimpleNamespace(command="GET", account=replace(actor, disabled=True))
+    mock = SimpleNamespace(command="GET", account=actor)
     with pytest.raises(Reply) as disabled:
         routes_apps.request(cast("_SignalReplies", mock), ITEM, cast("_AppRoutes", None))
-    assert (disabled.value.status, disabled.value.body) == (404, {"error": "unavailable"})
-
+    assert (disabled.value.status, disabled.value.body) == (404, UNAVAILABLE_BODY)
     reader = partial(live.request, token=live.reader)
-    for method, path in (("GET", APPS), ("POST", APPS), ("POST", VALIDATE), ("GET", CATALOGUE)):
+    for method, path in (("GET", APPS), ("POST", APPS), ("POST", VALIDATE), ("GET", APP_CATALOGUE)):
         assert reader(method, path, b"{")[::2] == (403, b'{"error": "forbidden"}')
-    denied = ((ITEM, live.reader), (ITEM, live.other), (APPS + "/unknown", live.other))
-    for method, suffix in (
-        ("GET", ""),
-        ("GET", "/versions"),
-        ("POST", "/versions"),
-        ("POST", "/rollback-pointer"),
-        ("POST", "/archive"),
-        ("POST", "/screen-ref"),
-    ):
-        payloads = [b"{", _operation(99, "stale", targetVersion=1)]
-        if (method, suffix) == ("POST", "/versions"):
-            payloads.append(b" " * 65537)
-        for payload in payloads:
-            responses = [
-                live.request(method, path + suffix, payload, token=token) for path, token in denied
-            ]
-            for status, headers, body in responses:
-                assert (status, body) == (404, UNAVAILABLE)
-                headers.pop("Date")  # Generated by the HTTP server at send time.
-            assert responses[0] == responses[1] == responses[2]
     monkeypatch.delenv(AUTHORITY_ENV)
-    for path in (ITEM, APPS + "/unknown", APPS, CATALOGUE):
+    for path in (ITEM, APPS + "/unknown", APPS, APP_CATALOGUE):
         assert reader("GET", path)[::2] == (503, UNAVAILABLE)
+
+
+def _assert_d17_aged_sessions(live: Live, db: Connection, app: dict) -> None:
+    now = datetime.now(UTC)
+    owner = sessions.mint_session(db, live.owner_id, now=now - 2 * sessions.REFRESH_AFTER)
+    assert all(sessions.refresh_due(db, t, now=now) for t in (live.reader, live.other, owner))
+    version = db.execute(DATA_VERSION).fetchone()
+    _assert_d17_items(live)
+    status, headers, body = live.request("POST", APPS, _create(app), token=live.other)
+    assert (status, body) == (404, UNAVAILABLE) and "Set-Cookie" not in headers
+    assert db.execute(DATA_VERSION).fetchone() == version
+    status, headers, _ = live.request("GET", ITEM, token=owner)
+    assert status == 200 and "Set-Cookie" in headers
+    assert not sessions.refresh_due(db, owner, now=datetime.now(UTC))
+
+
+def _assert_d17_items(live: Live) -> None:
+    for path, allow in APP_METHODS.items():
+        if not path.startswith(ITEM):
+            continue
+        unknown = path.replace(ITEM, APPS + "/unknown", 1)
+        denied = ((path, live.reader), (path, live.other), (unknown, live.other))
+        for method in allow.split(", "):
+            payloads = [b"{", _operation(99, "stale", targetVersion=1)]
+            if (method, path) == ("POST", VERSIONS):
+                payloads.append(b" " * 65537)
+            for payload in payloads:
+                replies = [live.request(method, url, payload, token=t) for url, t in denied]
+                for status, headers, body in replies:
+                    assert (status, body) == (404, UNAVAILABLE) and "Set-Cookie" not in headers
+                    headers.pop("Date")  # Generated by the HTTP server at send time.
+                assert replies[0] == replies[1] == replies[2]
 
 
 def test_host_open_failure_precedes_grants(live: Live, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -418,10 +418,12 @@ class _SignalReplies(service.Handler):
     auth_routes: auth_routes.AuthRoutes | None = None
     local_user_id: int | None = None
     renewed: str | None = None  # the session token the gate extended in this request, if any
+    deferred_renewal_token: str | None = None
     _routes: _AppRoutes | None = None
 
     def parse_request(self) -> bool:
         self.renewed = None  # one request's state: a kept-alive connection starts the next clean
+        self.deferred_renewal_token = None
         self.account = None
         parsed = super().parse_request()
         routes = self._routes
@@ -464,16 +466,19 @@ class _SignalReplies(service.Handler):
             return
         router = self.auth_routes
         if router is not None:
-            self.account, _token, self.renewed = auth_gate.check_and_renew(
+            defer = routes_apps.defer_session_renewal(path, self.command)
+            self.account, token, self.renewed = auth_gate.check_and_renew(
                 self,
                 router.accounts,
                 lambda path: _app_page(path, signal=self.hosted is not None, sign_in=True),
                 is_open=router.is_open,
                 renew_session=not (
-                    routes_apps.skip_session_renewal(path, self.command)
+                    defer
+                    or routes_apps.skip_session_renewal(path, self.command)
                     or routes_data_sources.skip_session_renewal(path, self.command)
                 ),
             )
+            self.deferred_renewal_token = token if defer else None
         elif self.accounts is not None:
             # A store with no sign-in routes cannot read a session: refuse, do not serve unchecked.
             logging.getLogger(__name__).warning(
@@ -998,6 +1003,10 @@ def _prepare_reply(handler: _SignalReplies, reply: http_base.Reply) -> http_base
     if not (spend or settlement):
         reply = _working_json_reply(reply, path=path)
     renewed, handler.renewed = handler.renewed, None  # taken once: an error reply never renews
+    deferred, handler.deferred_renewal_token = handler.deferred_renewal_token, None
+    if renewed is None and deferred is not None and handler.accounts is not None:
+        if reply.status != 404 and reply.status < 500:
+            renewed = auth_gate.renew(handler, handler.accounts, deferred)
     if renewed is not None and handler.accounts is not None and reply.status < 500:
         reply = with_renewal(handler, reply, renewed, handler.accounts)
     return reply

@@ -73,6 +73,13 @@ def skip_session_renewal(path: str, method: str) -> bool:
     return path == "/connected/iq/apps/validate" or _wrong_method(allow_header(path), method)
 
 
+def defer_session_renewal(path: str, method: str) -> bool:
+    route = _match(path)
+    if route is None or _wrong_method(_METHODS[route.action], method):
+        return False
+    return bool(route.segment) or (route.action == "apps" and method == "POST")
+
+
 def _check_method(allow: str | None, method: str) -> None:
     if allow is not None and _wrong_method(allow, method):
         raise iq._method_not_allowed(allow)
