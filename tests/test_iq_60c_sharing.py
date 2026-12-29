@@ -9,9 +9,9 @@ from sqlite3 import OperationalError, connect
 import pytest
 import test_iq_60a_catalogue as fixture
 from test_iq_60a_catalogue import ALICE, AUTH, BOB, NOW, STAMP, app, host
-from test_iq_60a_store import _fails
+from test_iq_60a_store import _fails, _request
 from test_iq_60b_preview import UNAVAILABLE, _approve, _preview, _record
-from test_iq_60c_roster import APP, DESK, _create, _create_request, _default, _update
+from test_iq_60c_roster import APP, DESK, _default, _update, create_app
 
 from deploy_workflow.accounts.store import write_transaction
 from deploy_workflow.iq import app_sharing as sharing
@@ -22,84 +22,75 @@ __all__ = ["app", "host"]
 
 OWNER = {"actor": ALICE, "authority": AUTH, "now": NOW}
 COLLABORATOR = {**OWNER, "actor": BOB}
+GRANT = {**OWNER, "expected_roster_rev": 2, "recipients": {BOB.id: BOB}, "sharing_enabled": True}
 CLONE = "coll_app_1"
-_share = partial(
-    sharing.share_app,
-    app_id=APP,
-    recipient_id=BOB.id,
-    desk_id=DESK,
-    expected_roster_rev=2,
-    recipients={BOB.id: BOB},
-    **OWNER,
-)
+_share = partial(sharing.share_app, app_id=APP, recipient_id=BOB.id, desk_id=DESK, **GRANT)
+_confirm = partial(sharing.confirm_share_version, app_id=APP, target_version=2, **GRANT)
 _open = partial(sharing.open_shared_or_owned_app, app_id=APP, **COLLABORATOR)
 _clone = partial(
     sharing.clone_app, source_app_id=APP, new_app_id=CLONE, operation_id="clone", **COLLABORATOR
 )
+_list = partial(sharing.list_accessible_apps, **COLLABORATOR)
 
 
-def _members(db):
+def _setup(db, definition):
+    create_app(db, definition)
     _update(db, 0, account_id=ALICE.id)
     _update(db, 1)
 
 
 def test_ex_60c_01_hold_and_whole_response_redaction(host, app):
-    source, issuer = "conn_dogwood", "Dogwood"
+    source, issuer, label = "conn_private_rv", "Dogwood", "Secured spread signal"
     audience = fixture.PRIVATE | {"issuer_ids": [issuer]}
     with host:
-        _approve(host, source, audience=audience, label="Dogwood Tiles Rate")
+        _approve(host, source, audience=audience, label=label)
         host.execute(fixture.GRANT, (issuer, ALICE.id, STAMP))
         _record(host, issuer, connector=source)
-    for block in app["blocks"][1:3]:
-        block["capabilityPin"]["connectorId"] = source
-    _create(host, app)
-    _members(host)
-    _fails(409, "sharing_held_pending_d04a", _share, host)
-    _fails(409, "sharing_held_pending_d04a", _share, host, sharing_enabled=1)
-    _create(host, app | {"title": "Review Dogwood quarterly"}, "titled")
-    _fails(422, "private_value_forbidden", _share, host, app_id="titled", sharing_enabled=True)
+        _record(host, "issuer_a")
+    app["blocks"][2]["capabilityPin"]["connectorId"] = source
+    _setup(host, app)
+    for held in (False, 1):
+        _fails(409, "sharing_held_pending_d04a", _share, host, sharing_enabled=held)
     assert sharing.list_app_shares(host, APP, **OWNER) == []
-    share = _share(host, sharing_enabled=True)
+    share = _share(host)
     assert (share["grantedVersion"], share["grantedRosterRev"], share["status"]) == (1, 2, "active")
-    assert _preview(host, (issuer,), app_id=APP)["blocks"][1]["rows"][0]["valueText"] == "180"
-    opened = _open(host)
-    assert opened["definition"]["blocks"][1]["capabilityPin"] == {"unavailable": True}
-    assert opened["liveStatus"] == "capability_unavailable"
-    preview = _preview(host, (issuer,), app_id=APP, actor=BOB)
-    assert preview["blocks"][1:] == [UNAVAILABLE] * 3
-    assert preview["completionStatus"] == "incomplete"
-    assert all(term not in json.dumps([opened, preview]).lower() for term in ("dogwood", "oas_bps"))
+    assert _preview(host, (issuer,), app_id=APP)["blocks"][2]["rows"][0]["valueText"] == "180"
+    created = _clone(host)
+    assert (created["version"], created["status"]) == (1, "private")
+    assert _clone(host) == created | {"replayed": True}
+    for key, role in ((APP, "shared"), (CLONE, "owner")):
+        opened = _open(host, app_id=key)
+        assert opened["definition"]["blocks"][2]["capabilityPin"] == {"unavailable": True}
+        assert (opened["accessRole"], opened["liveStatus"]) == (role, "capability_unavailable")
+        preview = _preview(host, app_id=key, actor=BOB)
+        entitled = preview["blocks"][1]
+        assert (entitled["status"], entitled["rows"][0]["valueText"]) == ("available", "180")
+        assert preview["blocks"][2:] == [UNAVAILABLE] * 2
+        assert (preview["completionStatus"], preview["modelCalls"]) == ("incomplete", 0)
+        assert preview["completionLabel"] == "Not complete"
+        payload = json.dumps([opened, preview]).casefold()
+        restricted = (source, issuer, "Spread catalogue", label, "__unavailable__")
+        assert all(term.casefold() not in payload for term in restricted)
 
 
-def test_ex_60c_02_and_03_clone_is_private_and_has_live_results(host, app):
-    _record(host, "issuer_a")
-    host.commit()
-    _create(host, app)
-    _members(host)
-    assert _preview(host, app_id=APP)["blocks"][1]["rows"][0]["valueText"] == "180"
-    _share(host, sharing_enabled=True)
-    assert _clone(host)["version"] == 1
-    clone = _open(host, app_id=CLONE)
-    assert clone["accessRole"] == "owner" and clone["definition"] == app
-    changed = app | {"title": "Collaborator copy", "blocks": list(reversed(app["blocks"]))}
-    store.save_app_version(
-        host, CLONE, definition=changed, **_create_request(BOB, rev=1, op="edit-clone")
-    )
-    assert _open(host, app_id=CLONE)["definition"] == changed
-    assert _open(host, actor=ALICE)["definition"] == app
-    fixture._state(host, "conn_rv", status="suspended")
-    preview = _preview(host, app_id=CLONE, actor=BOB)
-    assert preview["blocks"][1:] == [UNAVAILABLE] * 3
-    assert (preview["completionStatus"], preview["completionLabel"]) == (
-        "incomplete",
-        "Not complete",
-    )
+@pytest.mark.parametrize(
+    ("private", "title"),
+    [(True, "Acme"), (True, "Field label"), (False, "Spread catalogue"), (False, "Field label")],
+)
+def test_restricted_metadata_blocks_share_and_recipient_access(host, app, private, title):
+    _setup(host, app | {"title": title})
+    _share(host)
+    with host:
+        audience = fixture.PRIVATE if private else fixture.NAMED
+        _approve(host, "conn_restricted", audience=audience, label="Field label")
+    _fails(422, "private_value_forbidden", _share, host)
+    _fails(404, "unavailable", _open, host)
+    assert _list(host) == []
 
 
-def test_ex_60c_02_clone_serializes_with_revoke(host, app, monkeypatch):
-    _create(host, app)
-    _members(host)
-    share = _share(host, sharing_enabled=True)
+def test_ex_60c_02_and_03_clone_is_private_and_serializes_with_revoke(host, app, monkeypatch):
+    _setup(host, app)
+    share = _share(host)
     revoke = partial(sharing.revoke_app_share, app_id=APP, share_id=share["shareId"], **OWNER)
     create = store._create_app_in_tx
     path = host.execute("PRAGMA database_list").fetchone()[2]
@@ -111,91 +102,84 @@ def test_ex_60c_02_clone_serializes_with_revoke(host, app, monkeypatch):
             return create(db, key, value, req)
 
         monkeypatch.setattr(store, "_create_app_in_tx", attempt_revoke)
-        assert _clone(host)["appId"] == CLONE
+        created = _clone(host)
+        assert (created["appId"], created["version"]) == (CLONE, 1)
         assert revoke(other)["revokedReason"] == "owner_revoked"
-        _fails(404, "unavailable", _clone, host, new_app_id="after_revoke")
-        rows = host.execute("SELECT app_id, owner_id FROM app_state ORDER BY app_id").fetchall()
-        assert rows == [(CLONE, BOB.id), (APP, ALICE.id)]
+    _fails(404, "unavailable", _clone, host, new_app_id="after_revoke")
+    rows = host.execute("SELECT app_id, owner_id FROM app_state ORDER BY app_id").fetchall()
+    assert rows == [(CLONE, BOB.id), (APP, ALICE.id)]
+    clone = _open(host, app_id=CLONE)
+    assert clone["accessRole"] == "owner" and clone["definition"] == app
+    changed = app | {"title": "Collaborator copy", "blocks": list(reversed(app["blocks"]))}
+    store.save_app_version(host, CLONE, definition=changed, **_request("edit-clone", actor=BOB))
+    assert _open(host, app_id=CLONE)["definition"] == changed
+    assert _open(host, actor=ALICE)["definition"] == app
+    fixture._state(host, "conn_rv", status="suspended")
+    preview = _preview(host, app_id=CLONE, actor=BOB)
+    assert preview["blocks"][1:] == [UNAVAILABLE] * 3
+    assert preview["completionStatus"] == "incomplete"
+    assert preview["completionLabel"] == "Not complete"
 
 
-def test_ex_60c_04_roster_and_deal_grants(host, app):
-    _create(host, app)
-    enabled = partial(_share, sharing_enabled=True)
-    _fails(409, "roster_unavailable_or_stale", enabled, host, expected_roster_rev=0)
+def test_ex_60c_04_05_09_roster_removal_rejoin_and_restore(host, app):
+    create_app(host, app)
+    _fails(409, "roster_unavailable_or_stale", _share, host, expected_roster_rev=0)
     _update(host, 0, account_id=ALICE.id)
     _update(host, 1, desk_id="DESK-2")
     host.execute(fixture.GRANT, ("issuer_a", BOB.id, STAMP))
     host.commit()
-    _fails(403, "cross_desk_forbidden", enabled, host)
-    _fails(409, "roster_unavailable_or_stale", enabled, host, expected_roster_rev=1)
+    _fails(403, "cross_desk_forbidden", _share, host)
+    _fails(409, "roster_unavailable_or_stale", _share, host, expected_roster_rev=1)
     assert sharing.list_app_shares(host, APP, **OWNER) == []
-
-
-def test_ex_60c_05_removal_rejoin_and_fresh_grant(host, app):
-    _create(host, app)
-    _members(host)
-    share = _share(host, sharing_enabled=True)
+    _update(host, 2)
+    share = _share(host, expected_roster_rev=3)
     _fails(404, "unavailable", sharing.list_app_shares, host, APP, **COLLABORATOR)
     revoke = partial(sharing.revoke_app_share, app_id=APP, share_id=share["shareId"])
     _fails(404, "unavailable", revoke, host, **COLLABORATOR)
-    for rev, action in ((2, "remove"), (3, "add")):
+    for rev, action in ((3, "remove"), (4, "add")):
         _update(host, rev, action)
         for key in (APP, "unknown"):
             _fails(404, "unavailable", _open, host, app_id=key)
-        assert sharing.list_accessible_apps(host, **COLLABORATOR) == []
-    renewed = _share(host, sharing_enabled=True, expected_roster_rev=4)
+        assert _list(host) == []
+    renewed = _share(host, expected_roster_rev=5)
     assert renewed["shareId"] != share["shareId"]
+    _default(host, sharing_enabled=True, recipients={ALICE.id: ALICE, BOB.id: BOB})
     assert _open(host)["accessRole"] == "shared"
+    sharing.revoke_app_share(host, APP, share_id=renewed["shareId"], **OWNER)
+    (listed,) = _list(host)
+    assert (listed["accessRole"], listed["approvedVersion"]) == ("desk_default", 1)
+    assert _open(host)["accessRole"] == "desk_default"
+    _share(host, expected_roster_rev=5)
+    restored = replace(AUTH, generation=AUTH.generation + 1)
+    with write_transaction(host):
+        _reconcile_app_state(host, restored, same_generation=False)
+    rev = _update(host, 6, desk_id="DESK-2")["rosterRev"]
+    _fails(404, "unavailable", _open, host)
+    assert _list(host) == []
+    _fails(403, "cross_desk_forbidden", _share, host, expected_roster_rev=rev)
 
 
 def test_ex_60c_06_explicit_upgrade_and_rollback(host, app):
-    _create(host, app)
-    _members(host)
-    share = _share(host, sharing_enabled=True)
+    with host:
+        audience = fixture.PRIVATE | {"issuer_ids": ["ID:Complete", "ID:ON"]}
+        fixture._version(host, "conn_aliases", audience=audience)
+    _setup(host, app)
+    share = _share(host)
     v2 = app | {"title": "New version"}
-    store.save_app_version(host, APP, definition=v2, **_create_request(rev=1, op="v2"))
+    store.save_app_version(host, APP, definition=v2, **_request("v2"))
     assert _open(host)["grantedVersion"] == 1
-    confirm = partial(
-        sharing.confirm_share_version,
-        host,
-        APP,
-        share_id=share["shareId"],
-        target_version=2,
-        expected_roster_rev=2,
-        recipients={BOB.id: BOB},
-        **OWNER,
-    )
-    _fails(409, "sharing_held_pending_d04a", confirm)
-    _fails(422, "invalid_target_version", confirm, sharing_enabled=True, target_version=3)
-    _fails(422, "recipient_unavailable", confirm, sharing_enabled=True, recipients={BOB.id: ALICE})
+    confirm = partial(_confirm, host, share_id=share["shareId"])
+    _fails(409, "sharing_held_pending_d04a", confirm, sharing_enabled=False)
+    _fails(422, "invalid_target_version", confirm, target_version=3)
+    _fails(422, "recipient_unavailable", confirm, recipients={BOB.id: ALICE})
     assert _open(host)["grantedVersion"] == 1
-    assert confirm(sharing_enabled=True)["grantedVersion"] == 2
+    assert confirm()["grantedVersion"] == 2
     assert _open(host)["definition"] == v2
     fixture._state(host, "conn_rv", status="suspended")
     host.commit()
-    store.rollback_app_pointer(host, APP, target_version=1, **_create_request(rev=2, op="rollback"))
+    store.rollback_app_pointer(host, APP, target_version=1, **_request("rollback", rev=2))
     for actor, version in ((ALICE, 1), (BOB, 2)):
         opened = _open(host, actor=actor)
         assert (opened["version"], opened["liveStatus"]) == (version, "capability_unavailable")
         preview = _preview(host, app_id=APP, actor=actor)
         assert preview["completionLabel"] == "Not complete" and preview["blocks"][1] == UNAVAILABLE
-
-
-def test_ex_60c_09_restore_and_unrelated_roster_edit(host, app):
-    _create(host, app)
-    _members(host)
-    share = _share(host, sharing_enabled=True)
-    _default(host, sharing_enabled=True, recipients={ALICE.id: ALICE, BOB.id: BOB})
-    assert _open(host)["accessRole"] == "shared"
-    sharing.revoke_app_share(host, APP, share_id=share["shareId"], **OWNER)
-    (listed,) = sharing.list_accessible_apps(host, **COLLABORATOR)
-    assert (listed["accessRole"], listed["approvedVersion"]) == ("desk_default", 1)
-    assert _open(host)["accessRole"] == "desk_default"
-    _share(host, sharing_enabled=True)
-    restored = replace(AUTH, generation=AUTH.generation + 1)
-    with write_transaction(host):
-        _reconcile_app_state(host, restored, same_generation=False)
-    rev = _update(host, 3, desk_id="DESK-2")["rosterRev"]
-    _fails(404, "unavailable", _open, host)
-    assert sharing.list_accessible_apps(host, **COLLABORATOR) == []
-    _fails(403, "cross_desk_forbidden", _share, host, sharing_enabled=True, expected_roster_rev=rev)

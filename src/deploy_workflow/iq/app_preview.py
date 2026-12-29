@@ -20,6 +20,7 @@ type _Payload = dict[str, Any]
 type _Pin = tuple[str, int, str]
 _DIMENSIONS = ("period", "unit", "scale", "currency", "definition")
 _CUTOFF = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|\+00:00)", re.ASCII)
+_REDACTED = "__unavailable__"
 _POLICY = """SELECT p.audience_json, a.audience_json AS active_audience,
                     p.cutoff_policy AS pinned_cutoff_policy,
                     p.max_age_seconds AS pinned_max_age_seconds,
@@ -78,6 +79,8 @@ class _Access(NamedTuple):
         return cast("Row", row)
 
     def can_preview(self, pin: _Pin, issuers: set[str]) -> bool:
+        if pin[0] == _REDACTED:
+            return False
         try:
             self.policy(pin, issuers)
         except connectors.ConnectorNotFound:
@@ -267,6 +270,17 @@ def _access(db: Connection, scope: app_store._Scope, restricted: bool) -> _Acces
     return _Access(db, actor, authority, now, grants, revoked, restricted)
 
 
+def _preview_definition(saved: _Payload) -> _Payload:
+    # A marker supplies a pin for shape validation without restoring source metadata.
+    identity = {"connectorId": _REDACTED, "fieldId": _REDACTED}
+    pin = {**identity, "descriptorVersion": 1, "schemaSha256": "0" * 64}
+    blocks = [
+        b | {"capabilityPin": pin} if b["capabilityPin"] == {"unavailable": True} else b
+        for b in saved["blocks"]
+    ]
+    return saved | {"blocks": blocks}
+
+
 def preview_app(
     db: Connection,
     *,
@@ -289,9 +303,8 @@ def preview_app(
             from deploy_workflow.iq import app_sharing
 
             saved = app_sharing.open_shared_or_owned_app(db, app_id, **scope)
-            definition = saved["definition"]
-            if saved["accessRole"] != "owner":
-                definition = app_sharing._load_definition(db, app_id, saved["grantedVersion"])
+            version = saved["grantedVersion"]
+            definition = _preview_definition(app_sharing._load_definition(db, app_id, version))
         access = _access(db, scope, simulate_restricted)
         catalogue = load_app_catalogue(db, **scope)
         issuers = set(bound.issuers)
