@@ -204,7 +204,7 @@ async function preview(page, opener, impactUrl, seed, rev, currentStatus) {
 }
 
 async function apply(page, dialog, repairUrl, expectedRev, expectedStatus) {
-  await dialog.getByRole("textbox", { name: "Reason", exact: true }).fill(repairReason);
+  await dialog.getByRole("textbox", { name: /^Reason(?:\s*\*)?$/u }).fill(repairReason);
   const [reply] = await Promise.all([
     responseFor(page, repairUrl, "POST"),
     button(dialog, "Apply").click(),
@@ -349,14 +349,18 @@ async function analystFlow({ page, expectHttpError }, seed, capture) {
   for (const label of [
     "internal documents · unavailable",
     "Coverage issuer, period · Cutoff policy as of date",
-    "Reported spread · bp",
-    limitations,
     ...Object.entries(rights).map(
       ([right, allowed]) => `${right.replaceAll("_", " ")} · ${allowed ? "Allowed" : "Denied"}`,
     ),
   ]) {
     await text(picker, label).waitFor();
   }
+  const field = picker.getByRole("listitem").filter({ hasText: /^Reported spread · /u });
+  await text(field, limitations).waitFor();
+  assert.equal(
+    (await field.innerText()).replace(/\s+/gu, " "),
+    `Reported spread · bp ${limitations}`,
+  );
   const pickerText = await picker.innerText();
   const privateDetails = /private proof|private_library|operator|@example\.test|binding/iu;
   const internalDetails = /\/tmp\/|host_private|retr(?:y|ies)|spend|cost|denied count|\$/iu;
