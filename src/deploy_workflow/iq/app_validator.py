@@ -1,0 +1,474 @@
+"""Validate declarative research apps against an already authorized catalogue."""
+
+import hashlib
+import heapq
+import html
+import json
+import math
+import re
+import unicodedata
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
+from typing import TYPE_CHECKING, Any, NoReturn
+from urllib.parse import unquote
+
+from deploy_workflow.iq import gates
+
+if TYPE_CHECKING:
+    from deploy_workflow.iq.connectors import ConnectorRights
+
+type _Object = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class CapabilityField:
+    connector_id: str
+    active_version: int
+    field_id: str
+    label: str
+    value_kind: str
+    unit: str | None
+    scale: str | None
+    currency: str | None
+    period_kind: str | None
+    schema_sha256: str
+    cutoff_policy: str
+    freshness: str
+    rights: "ConnectorRights"
+
+
+@dataclass(frozen=True)
+class HistoricalCapability:
+    connector_id: str
+    descriptor_version: int
+    field_id: str
+    value_kind: str
+    unit: str | None
+    scale: str | None
+    currency: str | None
+    period_kind: str | None
+    schema_sha256: str
+
+
+@dataclass(frozen=True)
+class MethodEntry:
+    method_id: str
+    method_version: str
+    verification_status: str
+    available: bool
+    unavailable_reason: str | None
+
+
+@dataclass(frozen=True)
+class AppCatalogue:
+    capabilities: Mapping[tuple[str, str], CapabilityField]
+    historical: Mapping[tuple[str, int, str], HistoricalCapability]
+    unavailable_public_connectors: frozenset[str]
+    methods: Mapping[str, MethodEntry]
+    credential_binding_names: frozenset[str]
+    catalogue_digest: str
+
+
+@dataclass(frozen=True)
+class ValidationRefusal:
+    code: str
+    path: str
+    message: str
+
+
+@dataclass(frozen=True)
+class ValidationResult:
+    valid: bool
+    execution_order: tuple[str, ...]
+    dependency_hashes: Mapping[str, str]
+    capability_pins: tuple[dict[str, Any], ...]
+    refusals: tuple[ValidationRefusal, ...]
+    migration_preview: tuple[dict[str, Any], ...]
+
+
+_ISSUER_COHORT = frozenset({"issuer_ref", "cohort_ref"})
+_INPUTS = _ISSUER_COHORT | {"period_ref"}
+_SERIES = _ISSUER_COHORT | {"observation_series"}
+_TABLE = frozenset({"observation_series", "comparison_table"})
+_EVIDENCE = frozenset({"evidence_ref"})
+_TEXT = _EVIDENCE | {"comparison_table", "scenario_ref"}
+BLOCK_PORT_CONTRACT = {
+    "context_selector": (_INPUTS, "cohort_ref", "forbidden"),
+    "metric": (_INPUTS, "observation_series", "required"),
+    "cited_table": (_SERIES | _EVIDENCE, "comparison_table", "optional"),
+    "comparison": (_TABLE | {"cohort_ref"}, "comparison_table", "optional"),
+    "maturity_strip": (_SERIES, "comparison_table", "optional"),
+    "timeline": (_ISSUER_COHORT | _EVIDENCE, "evidence_ref", "optional"),
+    "scenario": (_TABLE | {"issuer_ref"}, "scenario_ref", "forbidden"),
+    "evidence_link": (_SERIES, "evidence_ref", "optional"),
+    "instruction": (_TEXT | _ISSUER_COHORT, "text_instruction", "forbidden"),
+    "draft_destination": (_TEXT | {"text_instruction"}, "draft_ref", "forbidden"),
+}
+_ID = re.compile(r"[a-z][a-z0-9_-]{0,47}")
+_BAD_TEXT = re.compile(r"[\x00\ud800-\udfff]")
+_ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2})")
+_AUTO_PAUSES = {"retry", "rerun", "auto_run", "trigger_block"}
+_AUTO_POLICIES = {"auto", "on_change", "on_output", "scheduled"}
+_SCRIPT_KEYS = {"script", "code", "expression", "handler", "eval", "exec"}
+_EXECUTABLE = re.compile(
+    r"</?script|<iframe|<svg|srcdoc=|javascript:|vbscript:|data:text/html|\bon[a-z]+\s*=|"
+    r"\b(?:eval|exec|function|require)\s*\(|__import__|\bsubprocess\b|"
+    r"\{\{|\}\}|\$\{|<%|%>|\{%|%\}|\x60|\$\("
+)
+_SEP = r"[\s_.\-/]+"
+_DESK = re.compile(_SEP.join(r"(?:peer 3y dm|peer basis|dm vs peer|rv signal)".split()) + r"|rv\.")
+_PATH_SECRET = (
+    r"/(?:users|home|etc|var|private)/|c:\\|\\\\|(?:file|https?|ftp|s3)://|%2e%2e|\.\./|"
+    r"sk-|bearer |ghp_|akia|xoxb-|eyj|-----begin|api_key|(?:secret|token|password)="
+)
+_SQL = re.compile(
+    r"\b(?:select\b.+\bfrom\b|insert into|update\b.+\bset\b|delete from|drop table|union select|"
+    r"pragma |attach |alter table|create table|with\b.+\bas\s*\()"
+)
+
+
+class PayloadTooLargeError(ValueError):
+    pass
+
+
+class InvalidAppJsonError(ValueError):
+    pass
+
+
+class _Refused(ValueError):
+    def __init__(self, code: str, path: str, message: str = "", **preview: Any) -> None:
+        self.refusal = ValidationRefusal(code, path, message or code)
+        self.preview = (preview,) if preview else ()
+        super().__init__(code)
+
+
+def _require(ok: bool, code: str, path: str) -> None:
+    if not ok:
+        raise _Refused(code, path)
+
+
+def _walk(value: object, depth: int = 1, scope: str = "") -> Iterator[tuple[str, bool, str]]:
+    if isinstance(value, (dict, list)) and depth > 12:
+        raise InvalidAppJsonError("invalid_json")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise InvalidAppJsonError("invalid_json")
+            yield key, True, scope
+            child_scope = "blocks" if depth == 1 and key == "blocks" else scope
+            yield from _walk(item, depth + 1, "pause" if key == "pauseRule" else child_scope)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _walk(item, depth + 1, scope)
+    elif isinstance(value, str):
+        yield value, False, scope
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise InvalidAppJsonError("invalid_json")
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        raise InvalidAppJsonError("invalid_json")
+    return members
+
+
+def _reject_constant(_value: str) -> NoReturn:
+    raise InvalidAppJsonError("invalid_json")
+
+
+def parse_app_json(raw: bytes) -> _Object:
+    if len(raw) > 65536:
+        raise PayloadTooLargeError("payload_too_large")
+    try:
+        value: object = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=_unique_object, parse_constant=_reject_constant
+        )
+    except (ValueError, RecursionError):
+        raise InvalidAppJsonError("invalid_json") from None
+    if not isinstance(value, dict) or any(_BAD_TEXT.search(s) for s, _, _ in _walk(value)):
+        raise InvalidAppJsonError("invalid_json")
+    return value
+
+
+def _normalize(text: str) -> str:
+    canonical = unicodedata.normalize("NFKC", text)
+    return re.sub(r"\s+", " ", "".join(c for c in canonical if unicodedata.category(c) != "Cf"))
+
+
+def _scan(definition: object, catalogue: AppCatalogue) -> None:
+    values = []
+    for raw, key, scope in _walk(definition):
+        if _BAD_TEXT.search(raw):
+            raise InvalidAppJsonError("invalid_json")
+        original = text = _normalize(raw)
+        while True:
+            decoded = _ESCAPE.sub(lambda m: chr(int(m[0][2:], 16)), unquote(html.unescape(text)))
+            decoded = _normalize(decoded)
+            if decoded == text:
+                break
+            text = decoded
+        text = text.casefold()
+        script = key and scope and text in _SCRIPT_KEYS
+        _require(not (script or _EXECUTABLE.search(text)), "executable_content_forbidden", "$")
+        _require(not (scope == "pause" and "return " in text), "executable_content_forbidden", "$")
+        values.extend((original.casefold(), text))
+    names = [re.escape(name.casefold()) for name in catalogue.credential_binding_names if name]
+    secrets = re.compile("|".join([_PATH_SECRET, *filter(None, names)]))
+    for code, pattern in (
+        ("desk_field_forbidden", _DESK),
+        ("path_or_secret_forbidden", secrets),
+        ("query_forbidden", _SQL),
+        ("private_value_forbidden", re.compile(r"private_issuer:|mnpi:")),
+    ):
+        _require(not any(pattern.search(text) for text in values), code, "$")
+
+
+def _closed(value: object, path: str, **schema: type) -> _Object:
+    if type(value) is not dict:
+        raise _Refused("type_mismatch", path)
+    _require(schema.keys() <= value.keys(), "missing_field", path)
+    _require(value.keys() <= schema.keys(), "unknown_field", path)
+    for key, expected in schema.items():
+        correct = expected is object or type(value[key]) is expected
+        _require(correct, "type_mismatch", f"{path}.{key}")
+    return value
+
+
+def _limit(value: str | list[Any], minimum: int, maximum: int, path: str) -> None:
+    _require(minimum <= len(value) <= maximum, "limit_exceeded", path)
+
+
+def _header(value: object) -> _Object:
+    strings = "title purpose subjectType defaultCutoffPolicy audienceRequest suggestedText"
+    schema: dict[str, type] = dict.fromkeys(f"{strings} outputType updatePolicy".split(), str)
+    if isinstance(value, dict) and "statusTaxonomy" in value:
+        schema["statusTaxonomy"] = dict
+    schema.update(schemaVersion=int, inputs=list, blocks=list, essentialDisclosures=dict)
+    app = _closed(value, "$", **schema)
+    _require(app["schemaVersion"] >= 1, "obsolete_schema", "schemaVersion")
+    _require(app["schemaVersion"] == 1, "unsupported_schema_version", "schemaVersion")
+    lengths = dict(title=(1, 120), purpose=(1, 400), suggestedText=(0, 1000), inputs=(0, 12))
+    lengths["blocks"] = (1, 12)
+    for key, (minimum, maximum) in lengths.items():
+        _limit(app[key], minimum, maximum, key)
+    for key, allowed in (
+        ("subjectType", "issuer cohort instrument period_review"),
+        ("defaultCutoffPolicy", "as_of_date accepted_utc_inclusive release_vintage_inclusive"),
+        (
+            "outputType",
+            "comparison_matrix metric_summary evidence_brief scenario_review draft_note",
+        ),
+    ):
+        _require(app[key] in allowed.split(), "type_mismatch", key)
+    _require(app["audienceRequest"] == "private", "unapproved_operation", "audienceRequest")
+    policy = app["updatePolicy"]
+    code = "self_triggering_action" if policy in _AUTO_POLICIES else "type_mismatch"
+    _require(policy == "manual", code, "updatePolicy")
+    flags = dict.fromkeys("preserveWarnings preserveExclusions preserveLimitations".split(), bool)
+    disclosures = _closed(app["essentialDisclosures"], "essentialDisclosures", **flags)
+    _require(all(disclosures.values()), "disclosure_weakened", "essentialDisclosures")
+    if "statusTaxonomy" in app:
+        names = "notAttempted refused absentFullSearch unreadableEvidence"
+        labels = _closed(
+            app["statusTaxonomy"], "statusTaxonomy", **dict.fromkeys(names.split(), str)
+        )
+        distinct = {label.strip() for label in labels.values()}
+        _require(len(distinct - {""}) == 4, "invalid_status_taxonomy", "statusTaxonomy")
+    return app
+
+
+def _inputs(items: list[Any]) -> dict[str, str]:
+    inputs: dict[str, str] = {}
+    for idx, raw in enumerate(items):
+        path = f"inputs[{idx}]"
+        item = _closed(raw, path, inputId=str, kind=str, required=bool, defaultRef=object)
+        name, kind = item["inputId"], item["kind"]
+        reference = f"input:{name}"
+        _require(_ID.fullmatch(name) is not None and kind in _INPUTS, "type_mismatch", path)
+        _require(reference not in inputs, "duplicate_identifier", f"{path}.inputId")
+        _require(item["defaultRef"] is None, "embedded_observation_forbidden", f"{path}.defaultRef")
+        inputs[reference] = kind
+    return inputs
+
+
+def _disabled(name: str) -> bool:
+    disabled_parts = (part for part in gates.PARTS if not gates.enabled(part))
+    return any(name == part or name in gates.PART_TOOLS[part] for part in disabled_parts)
+
+
+def _block(raw: object, path: str) -> _Object:
+    schema = dict(blockId=str, kind=str, order=int, inputBindings=list, display=dict, optional=bool)
+    block = _closed(raw, path, capabilityPin=object, methodRef=object, pauseRule=object, **schema)
+    well_formed = _ID.fullmatch(block["blockId"]) is not None and block["order"] >= 0
+    _require(well_formed, "type_mismatch", path)
+    _require(not _disabled(block["kind"]), "unapproved_operation", f"{path}.kind")
+    _require(block["kind"] in BLOCK_PORT_CONTRACT, "type_mismatch", f"{path}.kind")
+    display = _closed(block["display"], f"{path}.display", density=str, showWarnings=bool)
+    _require(display["density"] in {"compact", "comfortable"}, "type_mismatch", f"{path}.display")
+    _require(display["showWarnings"], "disclosure_weakened", f"{path}.display.showWarnings")
+    if block["pauseRule"] is not None:
+        rule_path = f"{path}.pauseRule"
+        rule = _closed(block["pauseRule"], rule_path, trigger=str, mode=str)
+        triggers = {"on_missing", "on_mismatch", "on_human_review"}
+        _require(rule["trigger"] in triggers, "type_mismatch", rule_path)
+        mode = rule["mode"]
+        code = "self_triggering_action" if mode in _AUTO_PAUSES else "type_mismatch"
+        _require(mode == "pause", code, rule_path)
+    bindings = block["inputBindings"]
+    path = f"{path}.inputBindings"
+    _limit(bindings, 0, 3, path)
+    for binding in bindings:
+        _closed(binding, path, slot=str, expectedKind=str, **{"from": str})
+    return block
+
+
+def _order(blocks: Mapping[str, _Object]) -> tuple[str, ...]:
+    dependencies: dict[str, list[str]] = {}
+    for name, block in blocks.items():
+        parents = [b["from"][6:] for b in block["inputBindings"] if b["from"].startswith("block:")]
+        _require(all(parent in blocks for parent in parents), "missing_dependency", "blocks")
+        dependencies[name] = parents
+    graph = TopologicalSorter(dependencies)
+    try:
+        graph.prepare()
+    except CycleError:
+        raise _Refused("cycle_detected", "blocks") from None
+    ready: list[tuple[int, str]] = []
+    order: list[str] = []
+    while graph:
+        for name in graph.get_ready():
+            heapq.heappush(ready, (blocks[name]["order"], name))
+        _, name = heapq.heappop(ready)
+        order.append(name)
+        graph.done(name)
+    return tuple(order)
+
+
+def _dimensions(field: CapabilityField | HistoricalCapability) -> tuple[str | None, ...]:
+    return (field.unit, field.scale, field.currency, field.period_kind, field.value_kind)
+
+
+def _pin(block: _Object, path: str, catalogue: AppCatalogue) -> CapabilityField | None:
+    policy = BLOCK_PORT_CONTRACT[block["kind"]][2]
+    pin = block["capabilityPin"]
+    if pin is None:
+        _require(policy != "required", "missing_field", path)
+        return None
+    _require(policy != "forbidden", "unapproved_operation", path)
+    pin = _closed(pin, path, connectorId=str, descriptorVersion=int, fieldId=str, schemaSha256=str)
+    connector, field, version = pin["connectorId"], pin["fieldId"], pin["descriptorVersion"]
+    _require(version >= 1, "type_mismatch", path)
+    denied = _disabled(connector) or connector in catalogue.unavailable_public_connectors
+    _require(not denied, "unapproved_operation", path)
+    current = catalogue.capabilities.get((connector, field))
+    if current and current.rights.display:
+        digest = pin["schemaSha256"]
+        if version == current.active_version and digest == current.schema_sha256:
+            return current
+        old = catalogue.historical.get((connector, version, field))
+        if old and version < current.active_version and digest == old.schema_sha256:
+            if old.schema_sha256 != current.schema_sha256:
+                names = ("unit", "scale", "currency", "periodKind", "valueKind")
+                pairs = zip(names, _dimensions(old), _dimensions(current), strict=True)
+                preview = {
+                    "connectorId": connector,
+                    "fieldId": field,
+                    "pinnedVersion": version,
+                    "activeVersion": current.active_version,
+                    "pinnedSchemaSha256": digest,
+                    "activeSchemaSha256": current.schema_sha256,
+                    "fieldChanges": {key: [a, b] for key, a, b in pairs if a != b},
+                }
+                raise _Refused("obsolete_capability_schema", path, **preview)
+            return current
+    message = "Capability or field is unavailable in the approved catalogue."
+    raise _Refused("unknown_field", path, message)
+
+
+def _ports(
+    block: _Object, path: str, kinds: dict[str, str], fields: Mapping[str, CapabilityField]
+) -> None:
+    kind = block["kind"]
+    allowed, output, _ = BLOCK_PORT_CONTRACT[kind]
+    bound: list[str] = []
+    dimensions: set[tuple[str | None, ...]] = set()
+    for binding in block["inputBindings"]:
+        source = binding["from"]
+        actual = kinds.get(source)
+        if actual is None:
+            raise _Refused("missing_dependency", path)
+        _require(actual == binding["expectedKind"] and actual in allowed, "type_mismatch", path)
+        bound.append(actual)
+        if kind == "comparison" and actual == "observation_series":
+            dimensions.add(_dimensions(fields[source]))
+    if kind == "context_selector" and bound.count("issuer_ref") == 1 and "cohort_ref" not in bound:
+        output = "issuer_ref"
+    _require(len(dimensions) <= 1, "incompatible_dimension", path)
+    kinds["block:" + block["blockId"]] = output
+
+
+def validate_app_definition(
+    definition: object, catalogue: AppCatalogue, *, input_revisions: Mapping[str, str] | None = None
+) -> ValidationResult:
+    try:
+        _scan(definition, catalogue)
+        app = _header(definition)
+        kinds = _inputs(app["inputs"])
+        blocks = [_block(raw, f"blocks[{i}]") for i, raw in enumerate(app["blocks"])]
+        by_id = {block["blockId"]: block for block in blocks}
+        unique = len(by_id) == len({b["order"] for b in blocks}) == len(blocks)
+        _require(unique, "duplicate_identifier", "blocks")
+        paths = {block["blockId"]: f"blocks[{i}]" for i, block in enumerate(blocks)}
+        order = _order(by_id)
+        fields: dict[str, CapabilityField] = {}
+        for name in order:
+            block, path = by_id[name], paths[name]
+            _ports(block, path, kinds, fields)
+            if field := _pin(block, f"{path}.capabilityPin", catalogue):
+                fields[f"block:{name}"] = field
+            if block["methodRef"] is not None:
+                path = f"{path}.methodRef"
+                ref = _closed(block["methodRef"], path, methodId=str, methodVersion=str)
+                entry = catalogue.methods.get(ref["methodId"])
+                if entry is None or not entry.available or entry.verification_status == "held":
+                    raise _Refused("method_unavailable", path)
+                _require(entry.verification_status != "revoked", "method_revoked", path)
+                _require(entry.verification_status == "verified", "method_unverified", path)
+                _require(entry.method_version == ref["methodVersion"], "method_unverified", path)
+        pins = tuple(dict(pin) for b in blocks if (pin := b["capabilityPin"]) is not None)
+        hashes = _hashes(by_id, order, input_revisions or {})
+        return ValidationResult(True, order, hashes, pins, (), ())
+    except _Refused as error:
+        return ValidationResult(False, (), {}, (), (error.refusal,), error.preview)
+    except InvalidAppJsonError:
+        refusal = ValidationRefusal("invalid_json", "$", "invalid_json")
+        return ValidationResult(False, (), {}, (), (refusal,), ())
+
+
+def _hashes(
+    blocks: Mapping[str, _Object], order: tuple[str, ...], revisions: Mapping[str, str]
+) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for name in order:
+        block = blocks[name]
+        refs = [binding["from"] for binding in block["inputBindings"]]
+        pin, method = block["capabilityPin"], block["methodRef"]
+        payload = {
+            "block": block,
+            "capabilitySchemaSha256": pin["schemaSha256"] if pin is not None else None,
+            "inputRevisions": {s[6:]: revisions.get(s[6:]) for s in refs if s[:6] == "input:"},
+            "methodVersion": method["methodVersion"] if method is not None else None,
+            "upstream": {b[6:]: hashes[b[6:]] for b in refs if b.startswith("block:")},
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        hashes[name] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return hashes
+
+
+def compute_block_dependency_hashes(
+    definition: Mapping[str, Any], input_revisions: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    blocks = {block["blockId"]: block for block in definition["blocks"]}
+    return _hashes(blocks, _order(blocks), input_revisions or {})
