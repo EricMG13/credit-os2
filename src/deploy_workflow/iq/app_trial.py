@@ -2,8 +2,6 @@
 
 import hmac
 import re
-from collections.abc import Mapping
-from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
 from typing import NotRequired, TypedDict, TypeGuard, Unpack, cast
@@ -16,6 +14,7 @@ from deploy_workflow.storage_core.external_authority import AuthorityUnavailable
 TRIAL_LIMIT = 3
 _HEX = re.compile(r"[0-9a-f]{64}")
 _GRID_KINDS = {"metric", "cited_table", "comparison", "evidence_link"}
+type _PriorCell = dict[str, object]
 _LABELS = {
     "not_attempted": ("notAttempted", "Not attempted"),
     "refused": ("refused", "Refused"),
@@ -37,7 +36,7 @@ class _Document(TypedDict):
 
 class _Request(app_store._Scope):
     hmac_key: bytes
-    prior_cells: NotRequired[Mapping[str, object] | None]
+    prior_cells: NotRequired[dict[str, dict[str, _PriorCell]] | None]
     trial_confirmed: NotRequired[bool]
     trial_receipt: NotRequired[str | None]
 
@@ -79,10 +78,9 @@ def _text(value: object) -> TypeGuard[str]:
 def _document(raw: object) -> _Document:
     if not isinstance(raw, dict) or raw.keys() != _Document.__required_keys__:
         raise app_store.AppRefused("invalid_request")
-    if any(not _text(raw[key]) or not raw[key].strip() for key in ("docId", "revision", "label")):
-        raise app_store.AppRefused("invalid_request")
+    bad_text = any(not _text(raw[k]) or not raw[k].strip() for k in ("docId", "revision", "label"))
     digest = raw["contentSha256"]
-    if not isinstance(digest, str) or not _HEX.fullmatch(digest):
+    if bad_text or not isinstance(digest, str) or not _HEX.fullmatch(digest):
         raise app_store.AppRefused("invalid_request")
     access, readability = raw["access"], raw["readability"]
     if access not in ("permitted", "denied") or readability not in ("readable", "unreadable"):
@@ -130,11 +128,19 @@ def _status(doc: _Document, clause: str | None) -> str:
     return "absent_full_search" if clause is None else "found"
 
 
-def _prior_hash(prior: object) -> str | None:
-    if not isinstance(prior, Mapping):
-        return None
-    digest = prior.get("depHash")
-    status = prior.get("status")
+def _valid_prior_row(row: object) -> bool:
+    return isinstance(row, dict) and all(
+        _text(block)
+        and block.strip()
+        and isinstance(cell, dict)
+        and cell.keys() <= _Cell.__annotations__.keys()
+        and all(not isinstance(value, str) or _text(value) for value in cell.values())
+        for block, cell in row.items()
+    )
+
+
+def _prior_hash(prior: _PriorCell) -> str | None:
+    digest, status = prior.get("depHash"), prior.get("status")
     if not isinstance(digest, str) or not _HEX.fullmatch(digest):
         return None
     if not isinstance(status, str) or status not in _LABELS or status == "not_attempted":
@@ -143,50 +149,47 @@ def _prior_hash(prior: object) -> str | None:
 
 
 def _cell(
-    doc: _Document, block: str, block_hash: str, prior: object, labels: Mapping[str, str]
+    doc: _Document, block: str, block_hash: str | None, prior: _PriorCell, labels: dict[str, str]
 ) -> _Cell:
-    clause = doc["clauses"].get(block)
-    keys = ("docId", "revision", "contentSha256", "access", "readability")
-    content = {key: doc[key] for key in keys}
-    digest = _digest(dict(content, clauseValue=clause, blockDepHash=block_hash))
-    status = _status(doc, clause)
-    prior_hash = _prior_hash(prior)
+    if block_hash is None:
+        clause, digest, prior_hash, status = None, None, None, "not_attempted"
+    else:
+        clause = doc["clauses"].get(block)
+        content = {
+            "docId": doc["docId"],
+            "revision": doc["revision"],
+            "contentSha256": doc["contentSha256"],
+            "access": doc["access"],
+            "readability": doc["readability"],
+            "clauseValue": clause,
+            "blockDepHash": block_hash,
+        }
+        digest, status, prior_hash = _digest(content), _status(doc, clause), _prior_hash(prior)
     cell = _Cell(
         blockId=block,
         status=status,
         statusLabel=labels[status],
         depHash=digest,
-        resultId=f"res-{digest[:16]}",
+        resultId=f"res-{digest[:16]}" if digest is not None else None,
         valueText=clause if status == "found" else None,
-        reused=prior_hash == digest,
+        reused=digest is not None and prior_hash == digest,
     )
     if prior_hash is not None and prior_hash != digest:
         cell["replacedPriorResultId"] = f"res-{prior_hash[:16]}"
     return cell
 
 
-def _queued(block: str, labels: Mapping[str, str]) -> _Cell:
-    return _Cell(
-        blockId=block,
-        status="not_attempted",
-        statusLabel=labels["not_attempted"],
-        valueText=None,
-        depHash=None,
-        resultId=None,
-        reused=False,
-    )
-
-
 def _digest(value: object) -> str:
     return sha256(app_store._json(value).encode()).hexdigest()
 
 
-def _matches(cell: _Cell, prior: object) -> bool:
+def _matches(cell: _Cell, prior: _PriorCell) -> bool:
     return (
         cell["reused"]
-        and isinstance(prior, Mapping)
         and prior.get("status") == cell["status"]
-        and prior.get("valueText", cell["valueText"]) == cell["valueText"]
+        and "valueText" in prior
+        and prior["valueText"] == cell["valueText"]
+        and (prior.get("blockId") is None or prior.get("blockId") == cell["blockId"])
     )
 
 
@@ -219,29 +222,26 @@ def _grid(
     count = min(len(docs), TRIAL_LIMIT)
     previous = request.get("prior_cells") or {}
     rows: list[_Row] = []
-    receipt_cells = []
+    entries = []
     matching = bool(columns)
     for i, doc in enumerate(docs):
         doc_id = doc["docId"]
-        prior_row = previous.get(doc_id)
-        prior_row = prior_row if isinstance(prior_row, Mapping) else {}
+        prior_row = previous.get(doc_id, {})
         evaluated = i < count
         cells = []
         for block in columns:
+            old = prior_row.get(block, {})
+            block_hash = validation.dependency_hashes[block] if evaluated else None
+            cell = _cell(doc, block, block_hash, old, labels)
             if evaluated:
-                old = prior_row.get(block)
-                cell = _cell(doc, block, validation.dependency_hashes[block], old, labels)
                 matching = matching and _matches(cell, old)
-                receipt_cells.append(
-                    (doc_id, block, cell["depHash"], cell["resultId"], cell["status"])
-                )
-            else:
-                cell = _queued(block, labels)
+                entries.append((doc_id, block, cell["depHash"], cell["resultId"], cell["status"]))
             cells.append(cell)
         row_status = "evaluated" if evaluated else "queued_for_bulk"
         rows.append(_Row(docId=doc_id, label=doc["label"], rowStatus=row_status, cells=cells))
-    message = app_store._json((request["actor"].id, _digest(definition), receipt_cells)).encode()
-    receipt = hmac.digest(request["hmac_key"], message, "sha256").hex()
+    queued = [(d["docId"], d["revision"], d["contentSha256"]) for d in docs[count:]]
+    payload = ("iq.app_trial.v1", request["actor"].id, _digest(definition), entries, queued)
+    receipt = hmac.digest(request["hmac_key"], app_store._json(payload).encode(), "sha256").hex()
     remaining = len(rows) - count
     return TrialGrid(
         columns=columns,
@@ -261,18 +261,21 @@ def evaluate_trial_grid(
 ) -> TrialGrid:
     """Evaluate supplied evidence. Prior cells are keyed by docId, then blockId."""
     actor = request["actor"]
-    if not connectors._enabled(actor):
-        raise app_store.AppForbidden()
     scope = app_store._Scope(actor=actor, authority=request["authority"], now=request["now"])
     app_store._resolve_authority(scope)
+    if not connectors._enabled(actor):
+        raise app_store.AppForbidden()
     if not isinstance(request["hmac_key"], bytes) or not request["hmac_key"]:
         raise app_store.AppUnavailable()
     validation = _validated_app(db, definition, scope)
     prior, receipt = request.get("prior_cells"), request.get("trial_receipt")
-    if (
-        not isinstance(request.get("trial_confirmed", False), bool)
-        or (receipt is not None and not isinstance(receipt, str))
-        or (prior is not None and not isinstance(prior, Mapping))
+    if not isinstance(request.get("trial_confirmed", False), bool) or (
+        receipt is not None and not isinstance(receipt, str)
+    ):
+        raise app_store.AppRefused("invalid_request")
+    if prior is not None and (
+        type(prior) is not dict
+        or not all(_text(k) and k.strip() and _valid_prior_row(row) for k, row in prior.items())
     ):
         raise app_store.AppRefused("invalid_request")
     return _grid(cast("dict[str, object]", definition), validation, _documents(documents), request)

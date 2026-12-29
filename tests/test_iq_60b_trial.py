@@ -5,18 +5,16 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_iq_60a_catalogue import ALICE, AUTH, BOB, NOW, app, host
+from test_iq_60a_catalogue import ALICE, AUTH, BOB, NOW
 from test_iq_60a_validation import _block
 
 from deploy_workflow.iq import app_store, app_trial
 from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
 
-__all__ = ["app", "host"]
-
 
 @pytest.fixture
 def definition(app):
-    return dict(app, blocks=[_block("leverage", "evidence_link", 0, "")], inputs=[])
+    return app | {"blocks": [_block("leverage", "evidence_link", 0, "")], "inputs": []}
 
 
 @pytest.fixture
@@ -39,14 +37,8 @@ def docs():
 def run(host, definition, docs):
     host.execute("PRAGMA query_only = ON")
     writes = host.total_changes
-    inputs = {
-        "definition": definition,
-        "documents": docs,
-        "actor": ALICE,
-        "authority": AUTH,
-        "now": NOW,
-        "hmac_key": b"offline-fixture",
-    }
+    context = {"actor": ALICE, "authority": AUTH, "now": NOW, "hmac_key": b"offline-fixture"}
+    inputs = context | {"definition": definition, "documents": docs}
 
     def evaluate(**changes):
         try:
@@ -63,11 +55,11 @@ def _cells(grid):
 
 
 def _confirm(grid):
-    prior = {row["docId"]: {c["blockId"]: dict(c) for c in row["cells"]} for row in grid["rows"]}
-    return dict(prior_cells=prior, trial_receipt=grid["trialReceipt"], trial_confirmed=True)
+    prior = {r["docId"]: {c["blockId"]: c.copy() for c in r["cells"]} for r in grid["rows"]}
+    return {"prior_cells": prior, "trial_receipt": grid["trialReceipt"], "trial_confirmed": True}
 
 
-def test_ex_60b_06_trial_cap_and_states(run):
+def test_ex_60b_06_and_07_states_and_confirmation(run, docs, definition):
     grid = run()
     assert grid["columns"] == ["leverage"]
     assert (grid["trialLimit"], grid["trialCount"], grid["remainingCount"]) == (3, 3, 2)
@@ -81,27 +73,24 @@ def test_ex_60b_06_trial_cap_and_states(run):
         ("not_attempted", "Not attempted", None),
     ]
     assert all(c["depHash"] is None and c["resultId"] is None for c in _cells(grid)[3:])
-
-
-def test_ex_60b_07_refused_and_positive_confirmation(run, docs, definition):
-    denied = [dict(docs[0], access="denied", clauses={"leverage": "withheld"}), *docs[1:]]
-    cells = _cells(run(documents=denied))
-    assert (cells[0]["status"], cells[0]["statusLabel"], cells[0]["valueText"]) == (
-        "refused",
-        "Refused",
-        None,
-    )
-    assert cells[3]["status"] == "not_attempted"
-    confirmation = _confirm(run())
+    denied = [docs[0] | {"access": "denied", "clauses": {"leverage": "withheld"}}, *docs[1:]]
+    cell, _, _, queued, _ = _cells(run(documents=denied))
+    assert (cell["status"], cell["statusLabel"], cell["valueText"]) == ("refused", "Refused", None)
+    assert queued["status"] == "not_attempted"
+    confirmation = _confirm(grid)
     assert run(**confirmation)["bulkOfferAllowed"] is True
     assert not run(**(confirmation | {"trial_confirmed": False}))["bulkOfferAllowed"]
     assert not run(**confirmation, documents=docs[:3])["bulkOfferAllowed"]
+    assert not run(**_confirm(run(documents=docs[:3])))["bulkOfferAllowed"]
+    assert not run(**confirmation, documents=[*docs[:3], docs[4], docs[3]])["bulkOfferAllowed"]
     assert not run(**confirmation, actor=BOB)["bulkOfferAllowed"]
     definition["statusTaxonomy"]["refused"] = "Access refused"
     assert _cells(run(documents=denied))[0]["statusLabel"] == "Access refused"
 
 
-@pytest.mark.parametrize("change", ["receipt", "unicode", "resultId", "valueText", "omitted"])
+@pytest.mark.parametrize(
+    "change", ["receipt", "unicode", "resultId", "valueText", "omitted", "missing", "blockId"]
+)
 def test_ex_60b_07_reject_tampering_without_changing_results(run, change):
     initial = run()
     submitted = _confirm(initial)
@@ -109,6 +98,8 @@ def test_ex_60b_07_reject_tampering_without_changing_results(run, change):
         submitted["trial_receipt"] += "0" if change == "receipt" else "é"
     elif change == "omitted":
         del submitted["prior_cells"]
+    elif change == "missing":
+        del submitted["prior_cells"]["L1"]["leverage"]["valueText"]
     else:
         submitted["prior_cells"]["L3"]["leverage"][change] = "altered"
     grid = run(**submitted)
@@ -158,27 +149,31 @@ def test_ex_60b_08_selective_recheck(run, docs):
 
 
 @pytest.mark.parametrize(
-    "update",
+    ("argument", "update"),
     [
-        {"revision": None},
-        {"revision": " "},
-        {"revision": "rev\x00"},
-        {"label": ""},
-        {"docId": "L2"},
-        {"contentSha256": "A" * 64},
-        {"access": []},
-        {"readability": "partial"},
-        {"clauses": {"leverage": "\x00"}},
-        {"clauses": {"bad\x00field": None}},
-        {"extra": True},
+        ("documents", {"revision": None}),
+        ("documents", {"revision": " "}),
+        ("documents", {"revision": "rev\x00"}),
+        ("documents", {"label": ""}),
+        ("documents", {"docId": "L2"}),
+        ("documents", {"contentSha256": "A" * 64}),
+        ("documents", {"access": []}),
+        ("documents", {"readability": "partial"}),
+        ("documents", {"clauses": {"leverage": "\x00"}}),
+        ("documents", {"clauses": {"bad\x00field": None}}),
+        ("documents", {"extra": True}),
+        ("prior_cells", []),
+        ("prior_cells", {"L\x00": {}}),
+        ("prior_cells", {"L1": {"leverage": {"extra": True}}}),
+        ("prior_cells", {"L1": {"leverage": {"valueText": "\ud800"}}}),
     ],
 )
-def test_closed_document_schema(run, docs, update):
-    doc = docs[0] | update
-    if update == {"revision": None}:
-        del doc["revision"]
+def test_closed_input_schema(run, docs, argument, update):
+    if argument == "documents":
+        doc = {key: value for key, value in (docs[0] | update).items() if value is not None}
+        update = [doc, *docs[1:]]
     with pytest.raises(app_store.AppRefused, match="^invalid_request$") as error:
-        run(documents=[doc, *docs[1:]])
+        run(**{argument: update})
     assert error.value.status == 422
 
 
@@ -186,17 +181,22 @@ def test_definition_and_runtime_refusals(run, definition):
     def unavailable():
         raise AuthorityUnavailableError
 
-    method = {"methodId": "ll-2-loan-grid", "methodVersion": "MV-1"}
-    definition["blocks"][0]["methodRef"] = method
+    definition["blocks"][0]["methodRef"] = {"methodId": "ll-2-loan-grid", "methodVersion": "MV-1"}
     with pytest.raises(app_store.AppRefused, match="^method_unavailable$") as held:
         run(documents=[])
     assert held.value.status == 422
     with pytest.raises(app_store.AppRefused, match="^executable_content_forbidden$"):
-        run(definition=dict(definition, suggestedText="<script>"))
+        run(definition=definition | {"suggestedText": "<script>"})
+    reader = replace(ALICE, profile_type="reader")
     with pytest.raises(app_store.AppForbidden):
-        run(actor=replace(ALICE, profile_type="reader"))
-    with pytest.raises(app_store.AppUnavailable):
-        run(authority=unavailable)
+        run(actor=reader)
+    with pytest.raises(app_store.AppNotFound, match="^unavailable$") as disabled:
+        run(actor=replace(ALICE, disabled=True), authority=unavailable)
+    assert disabled.value.status == 404
+    for actor in (ALICE, reader):
+        with pytest.raises(app_store.AppUnavailable, match="^unavailable$") as offline:
+            run(actor=actor, authority=unavailable)
+        assert offline.value.status == 503
     with pytest.raises(app_store.AppUnavailable):
         run(hmac_key=b"")
 
@@ -208,8 +208,6 @@ def test_no_provider_imports():
     assert imports <= {
         "import hmac",
         "import re",
-        "from collections.abc import Mapping",
-        "from datetime import datetime",
         "from hashlib import sha256",
         "from sqlite3 import Connection",
         "from typing import NotRequired, TypedDict, TypeGuard, Unpack, cast",
