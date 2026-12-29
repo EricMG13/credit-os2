@@ -14,6 +14,7 @@ from deploy_workflow.accounts.store import Account, utc_text, write_transaction
 from deploy_workflow.iq.edition_rights import Rights
 from deploy_workflow.iq.notes import _read_snapshot
 from deploy_workflow.iq.publication_authority import canonical_json
+from deploy_workflow.iq.thesis import _positive_id
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.storage_core.external_authority import Authority, AuthorityUnavailableError
 
@@ -72,9 +73,8 @@ class ConnectorRights:
     @classmethod
     def from_policy(cls, policy: object, *, now: datetime | None = None) -> "ConnectorRights":
         flags = {name: isinstance(policy, Mapping) and policy.get(name) is True for name in _RIGHTS}
-        if now is not None and isinstance(policy, Mapping):
-            expiry = _expiry(policy)
-            flags["retention"] = flags["retention"] and (expiry is None or now < expiry)
+        if now is not None and isinstance(policy, Mapping) and (expiry := _expiry(policy)):
+            flags["retention"] = flags["retention"] and now < expiry
         return cls(**flags)
 
     def require(self, right: str) -> None:
@@ -106,8 +106,7 @@ def intersect_connector_and_edition_rights(
 
 
 def _expiry(policy: Mapping[str, object]) -> datetime | None:
-    raw = policy.get("retention_expires_at")
-    if raw is None:
+    if (raw := policy.get("retention_expires_at")) is None:
         return None
     try:
         expiry = datetime.fromisoformat(raw) if isinstance(raw, str) else None
@@ -132,12 +131,8 @@ class _Request(TypedDict):
     target_version: NotRequired[int | None]
 
 
-def _valid_id(value: object) -> bool:
-    return type(value) is int and 0 < value < 2**63
-
-
 def _enabled(actor: Account) -> bool:
-    return isinstance(actor, Account) and actor.disabled is False and _valid_id(actor.id)
+    return isinstance(actor, Account) and actor.disabled is False and _positive_id(actor.id)
 
 
 def _require_admin(actor: Account) -> None:
@@ -157,18 +152,17 @@ def _audience(raw: object) -> bool:
     scope, accounts, issuers = (raw.get(key) for key in ("scope", "account_ids", "issuer_ids"))
     if type(scope) is not str or not isinstance(accounts, list) or not isinstance(issuers, list):
         return False
-    ids = all(map(_valid_id, accounts)) and all(type(i) is str and i.strip() for i in issuers)
-    valid_scopes = ("all_analysts", "named_accounts", "private_issuer")
+    ids = all(map(_positive_id, accounts)) and all(type(i) is str and i.strip() for i in issuers)
     return (
         ids
-        and scope in valid_scopes
+        and scope in ("all_analysts", "named_accounts", "private_issuer")
         and (scope != "named_accounts" or bool(accounts))
         and (scope != "private_issuer" or bool(issuers))
     )
 
 
 def _permits(audience: dict[str, Any], account: object, issuer: str | None = None) -> bool:
-    if not _valid_id(account) or not _audience(audience):
+    if not _positive_id(account) or not _audience(audience):
         return False
     scope, accounts = audience["scope"], audience["account_ids"]
     if scope != "private_issuer":
@@ -195,16 +189,14 @@ def effective_connector_rights(
     row = host.execute(sql, (connector_id, descriptor_version, field_id)).fetchone()
     if row is None:
         raise ConnectorNotFound()
-    pinned, active, override = map(json.loads, (row[0], row[1], row[2] or "{}"))
+    pinned, active, field = map(json.loads, (row[0], row[1], row[2] or "{}"))
     old, live = (asdict(ConnectorRights.from_policy(p, now=now)) for p in (pinned, active))
-    field = override or {}
-    return ConnectorRights(
-        **{r: old[r] and live[r] and field.get(r, True) is True for r in _RIGHTS}
-    )
+    flags = {r: old[r] and live[r] and (field or {}).get(r, True) is True for r in _RIGHTS}
+    return ConnectorRights(**flags)
 
 
 def _save_definition(host: Db, data: dict[str, Any], version: int) -> None:
-    if not _valid_id(data.get("version")) or data["version"] != version:
+    if not _positive_id(data.get("version")) or data["version"] != version:
         raise ConnectorRefused("invalid_version")
     binding = data.get("credential_binding_name")
     if binding is not None and (type(binding) is not str or not _BINDING.fullmatch(binding)):
@@ -259,7 +251,7 @@ def _target(host: Db, state: Row, action: str, target: int | None) -> tuple[str,
         raise ConnectorRefused("invalid_transition")
     if target is None and (action == "retire" or (action == "suspend" and status == "approved")):
         return ("retired" if action == "retire" else "suspended"), active
-    if action in ("approve", "apply_repair") and (target is None or _valid_id(target)):
+    if action in ("approve", "apply_repair") and (target is None or _positive_id(target)):
         version = _verified(host, state["connector_id"], target)
         restoring = status in ("validated", "suspended") or action == "apply_repair"
         if version is not None and (version > active or (version == active and restoring)):
@@ -308,8 +300,7 @@ def _record(host: Db, action: str, req: _Request, at: str, digest: str) -> Conne
         if replay[0] != digest:
             raise ConnectorConflict(409, "operation_conflict")
         return cast(ConnectorResult, json.loads(replay[1]) | {"replayed": True})
-    state = _state(host, key)
-    if state is None and action != "register":
+    if (state := _state(host, key)) is None and action != "register":
         raise ConnectorNotFound()
     if expected != (0 if state is None else state["rev"]):
         message = "This source has changed. Review the latest impact."
@@ -317,10 +308,9 @@ def _record(host: Db, action: str, req: _Request, at: str, digest: str) -> Conne
     if state is not None and state["status"] == "retired":
         raise ConnectorRefused("invalid_transition")
     result = _transition(host, action, req, state, at)
-    outcome = (result["rev"], result["status"], canonical_json(result))
-    audit = (action, digest, expected, *outcome, at)
+    audit = (action, digest, expected, result["rev"], result["status"], canonical_json(result))
     sql = "INSERT INTO connector_audit_ops VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    host.execute(sql, identity + audit)
+    host.execute(sql, (*identity, *audit, at))
     return result
 
 
@@ -333,21 +323,12 @@ def _permissions(host: Db, key: str, ver: int, status: str, now: datetime) -> Pr
     return asdict(flags) | audience | {"retention_expires_at": rights.get("retention_expires_at")}
 
 
-def _impact_items(host: Db, iq: Db, key: str) -> list[dict[str, object]]:
-    pins_sql = "SELECT json_group_array(note_id) FROM note_connector_pins WHERE connector_id = ?"
-    pins = host.execute(pins_sql, (key,)).fetchone()[0]
-    sql = """SELECT idea_id, status FROM research_notes
-             WHERE idea_id IN (SELECT value FROM json_each(?)) ORDER BY idea_id"""
-    return [{"noteId": note, "status": status} for note, status in iq.execute(sql, (pins,))]
-
-
 def _verify_checks(state: Row, request: _Request) -> None:
     audience = json.loads(state["audience_json"])
     rights = ConnectorRights.from_policy(json.loads(state["rights_json"]), now=request["now"])
     outcomes = set()
     for check in request.get("checks", ()):
-        right = check.get("right")
-        if right not in _RIGHTS:
+        if (right := check.get("right")) not in _RIGHTS:
             raise ConnectorRefused("invalid_validation_right")
         eligible = _permits(audience, check.get("account_id"), check.get("issuer_id"))
         allowed = eligible and getattr(rights, right) is True
@@ -376,8 +357,7 @@ def _lifecycle(action: str, /, host: Db, **request: Unpack[_Request]) -> Connect
     identifiers = request["connector_id"], request["operation_id"]
     if not all(type(value) is str and value.strip() for value in identifiers):
         raise ConnectorRefused("invalid_operation")
-    expected = request["expected_rev"]
-    if type(expected) is not int or not 0 <= expected < 2**63:
+    if type(expected := request["expected_rev"]) is not int or not 0 <= expected < 2**63:
         raise ConnectorRefused("invalid_revision")
     payload = (action, expected, request.get("definition"), request.get("checks"), reason)
     try:
@@ -414,14 +394,20 @@ def preview_connector_impact(
         if iq is not None and not has_table(iq, "research_notes"):
             iq = None
         with _read_snapshot(host) if not host.in_transaction else nullcontext():
-            state = _state(host, connector_id)
-            if state is None:
+            if (state := _state(host, connector_id)) is None:
                 raise ConnectorNotFound()
             status, version = _target(host, state, action, target_version)
             now = datetime.now(UTC)
             before = _permissions(host, connector_id, state["active_version"], state["status"], now)
             after = _permissions(host, connector_id, version, status, now)
-            items = _impact_items(host, iq, connector_id) if iq is not None else []
+            items = []
+            if iq is not None:
+                sql = """SELECT json_group_array(note_id) FROM note_connector_pins
+                    WHERE connector_id = ?"""
+                pins = host.execute(sql, (connector_id,)).fetchone()[0]
+                sql = """SELECT idea_id AS noteId, status FROM research_notes
+                    WHERE idea_id IN (SELECT value FROM json_each(?)) ORDER BY idea_id"""
+                items = [dict(row) for row in _cursor(iq, sql, pins)]
     drafts = sum(item["status"] in ("draft", "in_review") for item in items)
     changed = (key for key in after if before[key] != after[key])
     delta = {key: {"before": before[key], "after": after[key]} for key in changed}
@@ -466,8 +452,10 @@ def _accessible(db: Db, actor: Account, auth: AuthoritySource, key: str | None) 
     for row in _cursor(db, _REGISTRY, key, key):
         if row["status"] not in ("approved", "suspended") or row["connector_id"] in denied:
             continue
-        if _permits(json.loads(row["audience_json"]), actor.id):
-            yield row
+        audience = json.loads(row["audience_json"])
+        if _permits(audience, actor.id):
+            if row["status"] == "approved" or audience["scope"] != "private_issuer":
+                yield row
 
 
 def _project(row: Row, now: datetime) -> Projection | None:
@@ -494,16 +482,15 @@ def list_connectors_analyst(host: Db, actor: Account) -> list[Projection]:
 
 def lookup_connector_analyst(host: Db, **scope: Unpack[_Lookup]) -> Projection:
     rows = _accessible(host, scope["actor"], scope.get("authority"), scope["connector_id"])
-    row = next(rows, None)
-    if row is not None and (view := _project(row, scope.get("now") or datetime.now(UTC))):
-        return view
+    if (row := next(rows, None)) is not None and row["status"] == "approved":
+        if view := _project(row, scope.get("now") or datetime.now(UTC)):
+            return view
     raise ConnectorNotFound()
 
 
 def project_connector_for_model[T](host: Db, *, payload: T, **scope: Unpack[_Lookup]) -> T:
     rows = _accessible(host, scope["actor"], scope.get("authority"), scope["connector_id"])
-    row = next(rows, None)
-    if row is None:
+    if (row := next(rows, None)) is None:
         raise ConnectorNotFound()
     policy = ConnectorRights.from_policy(json.loads(row["rights_json"]))
     if row["status"] == "approved" and policy.model_processing:

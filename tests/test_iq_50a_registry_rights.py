@@ -4,29 +4,28 @@ from datetime import UTC, datetime
 from functools import partial
 
 import pytest
+from test_iq_40d_schema_lineage import _edition
+from test_iq_40d_schema_lineage import iq_path as iq_path
+from test_iq_50a_schema_migration import _INSERT_OBSERVATION
 
 from deploy_workflow.accounts import invites, store
 from deploy_workflow.iq import connectors as c
 from deploy_workflow.iq import edition_rights, install
-from deploy_workflow.iq.store import FILE, Store
 from deploy_workflow.storage_core.external_authority import Authority, read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 
 NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
-DEFINITION = json.loads("""{
-  "version": 1, "display_name": "Series", "source_class": "macro", "operator_name": "Desk",
-  "operator_contact": "desk@example.test", "credential_binding_name": "SERIES_KEY",
-  "approved_endpoints": [], "supported_dimensions": ["period"], "max_age_seconds": 0,
-  "cutoff_policy": "as_of_date",
+DEFINITION = json.loads("""{"version": 1, "display_name": "Series", "source_class": "macro",
+  "operator_name": "Desk", "operator_contact": "desk@example.test",
+  "credential_binding_name": "SERIES_KEY", "supported_dimensions": ["period"],
+  "approved_endpoints": [], "max_age_seconds": 0, "cutoff_policy": "as_of_date",
   "audience": {"scope":"all_analysts","account_ids":[],"issuer_ids":[]},
   "rights": {"display":true,"model_processing":true,"retention":true,"quote":true,
              "export":true,"onward_distribution":true},
   "fields": [{"field_id":"spread","label":"Spread","unit":"bp","scale":"1","currency":"USD",
-              "period_kind":"day","definition":"Spread","limitations":"","value_kind":"decimal"}]
-}""")
-FIELD = DEFINITION["fields"][0]
+          "period_kind":"day","definition":"Spread","limitations":"","value_kind":"decimal"}]}""")
+FIELD, RIGHTS = DEFINITION["fields"][0], DEFINITION["rights"]
 FIELD["schema_sha256"] = DEFINITION["schema_sha256"] = "a" * 64
-RIGHTS = DEFINITION["rights"]
 
 
 @pytest.fixture
@@ -41,7 +40,7 @@ def registry(tmp_path):
 
 
 def _change(host, actor, action, rev, **kwargs):
-    params = {"connector_id": "series", "actor": actor, "expected_rev": rev}
+    params = {"connector_id": "active", "actor": actor, "expected_rev": rev}
     return action(host, now=NOW, **(params | {"operation_id": f"op-{rev}"} | kwargs))
 
 
@@ -51,16 +50,15 @@ def _checks(actor_id, right="display"):
 
 
 def _error(error, expected, call, *args, **kwargs):
-    with pytest.raises(error) as caught:
-        call(*args, **kwargs)
+    caught = pytest.raises(error, call, *args, **kwargs)
     assert (caught.value.status, caught.value.code) == expected
 
 
 def test_incomplete_policies_and_admin_guard(registry):
     """EX-50A-02/05/07 [CONTROLLED-OFFLINE-FIXTURE]."""
-    host, reader, change, _ = registry
+    host, reader, change, actor_id = registry
     register = partial(change, c.register_connector, 0)
-    lookup = partial(c.lookup_connector_analyst, host, connector_id="series", actor=reader)
+    lookup = partial(c.lookup_connector_analyst, host, connector_id="active", actor=reader)
     for display in ({}, {"display": "yes"}, {"display": 1}, {"display": None}):
         policy = {key: flag for key, flag in RIGHTS.items() if key != "display"} | display
         assert not c.ConnectorRights.from_policy(policy).display
@@ -77,6 +75,12 @@ def test_incomplete_policies_and_admin_guard(registry):
     widened = DEFINITION | {"fields": fields, "rights": RIGHTS | {"quote": False}}
     _error(c.ConnectorRefused, (422, "invalid_rights_override"), register, definition=widened)
     assert host.execute("SELECT count(*) FROM connector_audit_ops").fetchone() == (0,)
+    hidden = partial(change, connector_id="hidden")
+    hidden(c.register_connector, 0, definition=DEFINITION | {"rights": RIGHTS | {"display": False}})
+    hidden(c.validate_connector, 1, checks=_checks(actor_id, "retention"))
+    hidden(c.approve_connector, 2)
+    assert "hidden" not in {item["connectorId"] for item in c.list_connectors_analyst(host, reader)}
+    _error(c.ConnectorNotFound, (404, "unavailable"), lookup, connector_id="hidden")
 
 
 def test_independent_rights_and_compatibility():
@@ -85,34 +89,42 @@ def test_independent_rights_and_compatibility():
     keys = ("display", "process", "retention_allowed", "quote", "export", "redistribute")
     intersect = partial(c.intersect_connector_and_edition_rights, edition_rights=edition, now=NOW)
     for right, key in zip(RIGHTS, keys, strict=True):
-        flags = c.ConnectorRights(**{right: True})
-        result = intersect(flags, retention_expires_at=None)
+        result = intersect(c.ConnectorRights(**{right: True}), retention_expires_at=None)
         assert {name for name, allowed in result.items() if allowed} == {key}
     flags = c.ConnectorRights(display=True, model_processing=True, retention=True)
     assert not intersect(flags, retention_expires_at=NOW)["retention_allowed"]
     expected = {"expected_currency": "USD", "expected_definition": "Spread"}
-    matching = {"actual_currency": "USD", "actual_definition": "Spread"}
-    for value in ("0", "0.00", None):
-        status = "missing" if value is None else "fresh"
-        result = {"status": status, "value_text": value}
-        assert c.evaluate_value_compatibility(value_text=value, **expected, **matching) == result
-    incompatible = {"status": "incompatible", "value_text": None}
-    for mismatch in ({"actual_currency": "EUR"}, {"actual_definition": "Nominal"}):
-        value = c.evaluate_value_compatibility(value_text="0", **expected, **(matching | mismatch))
-        assert value == incompatible
+    compare = partial(c.evaluate_value_compatibility, **expected)
+    for value, status in (("0", "fresh"), ("0.00", "fresh"), (None, "missing")):
+        actual = compare(value_text=value, actual_currency="USD", actual_definition="Spread")
+        assert actual == {"status": status, "value_text": value}
+    for currency, definition in (("EUR", "Spread"), ("USD", "Nominal")):
+        actual = compare(value_text="0", actual_currency=currency, actual_definition=definition)
+        assert actual == {"status": "incompatible", "value_text": None}
 
 
-def _check_readonly_preview(tmp_path, audience):
-    Store(tmp_path)
-    host = open_host_private(tmp_path / "host", read_only=True)
-    with closing(host) as ro, install.connect(tmp_path / FILE, "ro") as iq:
-        options = {"connector_id": "series", "action": "approve", "iq": iq}
+def _check_readonly_preview(iq_path, host, actor_id, audience):
+    with install.connect(iq_path) as iq, iq, host:
+        _edition(iq, 41, None, "draft")
+        stamp = NOW.isoformat()
+        host.execute(_INSERT_OBSERVATION, ("v1", "spread", "4.25", stamp, stamp, "fresh", stamp))
+        pin = "INSERT INTO note_connector_pins VALUES (41, 'active', 1, 'obs', 'v1', ?, ?, ?)"
+        host.execute(pin, ("current_basis", actor_id, stamp))
+    host_ro = open_host_private(iq_path.parent / "host", read_only=True)
+    with closing(host_ro) as ro, install.connect(iq_path, "ro") as iq:
+        options = {"connector_id": "active", "action": "approve", "iq": iq}
         ro.execute("BEGIN")
         with pytest.raises(ValueError, match="IQ before host"):
             c.preview_connector_impact(ro, **options)
         assert ro.in_transaction and not iq.in_transaction
         ro.rollback()
+        statements = []
+        iq.set_trace_callback(lambda sql: statements.append(("iq", sql)))
+        ro.set_trace_callback(lambda sql: statements.append(("host", sql)))
         impact = c.preview_connector_impact(ro, **options)
+        reads = [source for source, sql in statements if sql.startswith("SELECT")]
+        assert statements[0][0] == reads[0] == "iq" and "host" in reads
+        assert (impact["affectedDraftCount"], impact["affectedEditionCount"]) == (1, 0)
         assert impact["currentRev"] == 11 and ro.total_changes == iq.total_changes == 0
         assert impact["permissionDelta"] == {
             f"audience.{key}": {"before": DEFINITION["audience"][key], "after": value}
@@ -120,16 +132,15 @@ def _check_readonly_preview(tmp_path, audience):
         }
 
 
-def test_registry_changes_and_readonly_preview(registry, tmp_path):
-    """M1–M4, EX-50A-03/04(a)/05/10 [CONTROLLED-OFFLINE-FIXTURE]."""
+def test_registry_changes_and_readonly_preview(registry, iq_path):
+    """M1–M5, EX-50A-03/04(a)/05/10 [CONTROLLED-OFFLINE-FIXTURE]."""
     host, reader, change, actor_id = registry
     register = partial(change, c.register_connector)
-    fields = [FIELD | {"rights_override": {"quote": False}}]
-    register(0, definition=DEFINITION | {"fields": fields})
+    register(0, definition=DEFINITION | {"fields": [FIELD | {"rights_override": {"quote": False}}]})
     change(c.validate_connector, 1, checks=_checks(actor_id))
     change(c.approve_connector, 2)
-    payload = {"value": "4.25", "label": "Spread", "excerpt": "marker", "filter": ["series"]}
-    context = {"connector_id": "series", "actor": reader, "now": NOW}
+    payload = {"value": "4.25", "label": "Spread", "excerpt": "marker", "filter": ["active"]}
+    context = {"connector_id": "active", "actor": reader, "now": NOW}
     project = partial(c.project_connector_for_model, host, payload=payload, **context)
     assert project() == payload
     register(3, definition=DEFINITION | {"version": 2, "rights": dict.fromkeys(RIGHTS, False)})
@@ -150,20 +161,22 @@ def test_registry_changes_and_readonly_preview(registry, tmp_path):
     lookup = partial(c.lookup_connector_analyst, host, **context)
     assert lookup()["displayName"] == "Series"
     _error(c.ConnectorRefused, (403, "model_processing_not_permitted"), project)
-    pin = partial(c.effective_connector_rights, host, connector_id="series", field_id="spread")
+    pin = partial(c.effective_connector_rights, host, connector_id="active", field_id="spread")
     rights = pin(descriptor_version=1, now=NOW)
     assert rights.display and not (rights.retention or rights.quote or rights.model_processing)
     _error(c.ConnectorNotFound, (404, "unavailable"), pin, descriptor_version=2, now=NOW)
     change(c.validate_connector, 10, checks=_checks(actor_id))
-    _check_readonly_preview(tmp_path, audience)
+    _check_readonly_preview(iq_path, host, actor_id, audience)
     view, writes = lookup(), host.total_changes
     assert {"credentialBindingName", "operator_contact"}.isdisjoint(view)
-    absent = partial(read_authority, authority_path=tmp_path / "absent.json")
+    absent = partial(read_authority, authority_path=iq_path.parent / "absent.json")
     _error(c.ConnectorUnavailable, (503, "unavailable"), lookup, authority=absent)
     assert lookup() == view and host.total_changes == writes
-    suspended = Authority("1", 0, NOW, frozenset(), frozenset({"series"}))
+    suspended = Authority("1", 0, NOW, frozenset(), frozenset({"active"}))
     _error(c.ConnectorNotFound, (404, "unavailable"), lookup, authority=suspended)
     change(c.suspend_connector, 11)
+    _error(c.ConnectorNotFound, (404, "unavailable"), lookup)
+    assert c.list_connectors_analyst(host, reader)[0]["freshness"] == "unavailable"
     repair_request = {"action": "apply_repair", "reason": "Fix", "operation_id": "repair"}
     repair = partial(change, c.apply_connector_repair, **repair_request)
     _error(c.ConnectorConflict, (409, "stale_preview"), repair, 11)
