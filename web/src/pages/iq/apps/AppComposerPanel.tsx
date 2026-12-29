@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { useResource } from "../../connected/useResource";
 import * as api from "./appsApi";
 import type { AppBlock, AppDefinition, AppPreview, SavedApp } from "./appsApi";
+import { TrialGridPanel } from "./TrialGridPanel";
 
 const DRAFT: AppDefinition = {
   schemaVersion: 1,
@@ -54,15 +55,18 @@ function Composer() {
   const form = useRef<HTMLFormElement>(null);
   const [draftKey, setDraftKey] = useState(0);
   const [saved, setSaved] = useState<SavedApp>();
+  const [title, setTitle] = useState(DRAFT.title);
   const [blocks, setBlocks] = useState<AppBlock[]>([]);
+  const [gridOpen, setGridOpen] = useState(false);
   const [restricted, setRestricted] = useState(false);
   const [preview, setPreview] = useState<AppPreview>();
   const [busy, startTransition] = useTransition();
   const [message, setMessage] = useState<{ text: string; error?: true }>();
 
+  const base = saved?.definition ?? DRAFT;
+  const definition = useMemo(() => ({ ...base, title, blocks }), [base, title, blocks]);
   if (catalogue.error || listing.error) return <p role="alert">Apps could not be loaded.</p>;
   if (!catalogue.value || !listing.value) return <p role="status">Loading apps…</p>;
-  const base = saved?.definition ?? DRAFT;
   const id = saved?.appId;
   const saveLabel = saved ? "Save version" : "Save as app";
   const fields = catalogue.value.capabilities.flatMap((source) =>
@@ -86,6 +90,7 @@ function Composer() {
   const clear = setPreview.bind(null, undefined);
   function reset(app?: SavedApp) {
     setSaved(app);
+    setTitle(app?.definition.title ?? DRAFT.title);
     setBlocks(app?.definition.blocks ?? []);
     setDraftKey((key) => key + 1);
     setRestricted(false);
@@ -139,12 +144,10 @@ function Composer() {
   const run = (task: Task) => {
     if (busy || !form.current) return;
     const data = new FormData(form.current);
-    const read = (name: string, trim = true) => {
+    const read = (name: string) => {
       const value = data.get(name);
-      return typeof value !== "string" ? "" : trim ? value.trim() : value;
+      return typeof value === "string" ? value.trim() : "";
     };
-    const title = read("title", false);
-    const definition = { ...base, title, blocks };
     const edited = blocks !== base.blocks || title !== base.title;
     setMessage(undefined);
     if (task === "preview") clear();
@@ -181,10 +184,11 @@ function Composer() {
     });
   };
 
-  return (
+  const composerForm = (
     <form
       key={draftKey}
       ref={form}
+      hidden={gridOpen}
       onChange={clear}
       aria-label="App composer"
       className="max-h-96 overflow-auto border-t border-border-hairline bg-surface-card p-3 text-small"
@@ -196,7 +200,7 @@ function Composer() {
         <div className="grid gap-2 sm:grid-cols-3">
           {select("Saved apps", [["", "New draft"], ...Object.entries(appTitles)], selectApp, id)}
           <Input key={id} label="App ID" name="appId" defaultValue={id} isReadOnly={!!id} />
-          <Input label="Title" name="title" defaultValue={base.title} maxLength={120} />
+          <Input label="Title" name="title" value={title} onChange={setTitle} maxLength={120} />
         </div>
         {!restricted && (
           <details className="rounded-md border border-border-hairline p-2" open>
@@ -250,6 +254,30 @@ function Composer() {
         {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
       </fieldset>
     </form>
+  );
+  return (
+    <>
+      <div role="group" aria-label="App views" className="flex gap-2 p-2">
+        {(["Composer", "Trial-3 Grid"] as const).map((label) => (
+          <Button
+            key={label}
+            color="secondary"
+            size="sm"
+            aria-pressed={gridOpen === (label === "Trial-3 Grid")}
+            className="aria-pressed:bg-surface-subtle"
+            onPress={() => {
+              setGridOpen(label === "Trial-3 Grid");
+            }}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {composerForm}
+      <div hidden={!gridOpen}>
+        <TrialGridPanel definition={definition} />
+      </div>
+    </>
   );
 }
 
