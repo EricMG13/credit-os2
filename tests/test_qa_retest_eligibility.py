@@ -1,0 +1,213 @@
+"""Offline scoring controls for CP-5 retest records."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tools import qa_cp5_retest as retest
+
+
+def record(module: str = "CP-01", **fields: Any) -> dict[str, Any]:
+    route = {"model": "luna", "effort": "high", "tier": "default"}
+    return {
+        "stage": 2 if module == "CP-5" else 1,
+        "module": module,
+        "requested": route,
+        "observed": route.copy(),
+        "exit": 0,
+        "error": None,
+        "retry": False,
+        "compacted": False,
+        "truncated_unresolved": False,
+        **fields,
+    }
+
+
+def test_clean_controls() -> None:
+    for retry in (False, True):
+        rows = [record("CP-02"), record("CP-5")]
+        if retry:
+            rows.append(record(error="TruncatedRead", truncated_outputs=1))
+        rows.append(record(retry=retry))
+        result = retest.score_eligibility(rows)
+        assert result["admissible_sample"]
+        assert result["stage1"]["eligible_modules"] == ["CP-01", "CP-02"]
+        assert result["retry_clean_count"] == int(retry)
+        assert result["arms"]["default"]["stage1"]["modules"]["CP-01"]["attempts"] == 1 + retry
+        assert result["stage2"]["aggregate_status"] == "eligible"
+
+
+@pytest.mark.parametrize("attributed", [False, True])
+def test_truncated_retry_d09(attributed: bool) -> None:
+    rows = [
+        record(error="TruncatedRead"),
+        record(retry=True, truncated_unresolved=True),
+        record("CP-02"),
+        record("CP-5"),
+    ]
+    result = retest.score_eligibility(rows, independent_attribution=attributed)
+    assert result["retry_truncated_count"] == 1
+    assert result["stage1"]["excluded_modules"] == {"CP-01": ["truncated_unresolved"]}
+    assert not result["admissible_sample"]
+    aggregate = result["stage2"]
+    assert aggregate["mixed_eligibility"]
+    assert aggregate["excluded_upstream_modules"] == ["CP-01"]
+    assert aggregate["eligible_for_aggregate"] is attributed
+    assert aggregate["aggregate_status"] == ("eligible" if attributed else "ungraded")
+
+
+def test_independent_reasons() -> None:
+    unknown = dict.fromkeys(("model", "effort", "tier"))
+    mismatch = {**record()["requested"], "effort": "medium"}
+    rows = [
+        record(compacted=True),
+        record("CP-02", observed=unknown),
+        record("CP-03", observed=mismatch),
+        record("CP-04", compacted=True, observed=None, exit=False, truncated_unresolved=True),
+        record("CP-5"),
+    ]
+    result = retest.score_eligibility(rows)
+    assert result["excluded_count"] == 4
+    assert result["exclusion_breakdown"] == {
+        "truncated_unresolved": 1,
+        "compacted": 2,
+        "unverifiable_route": 3,
+        "error": 1,
+    }
+    assert result["stage1"]["excluded_modules"] == {
+        "CP-01": ["compacted"],
+        "CP-02": ["unverifiable_route"],
+        "CP-03": ["unverifiable_route"],
+        "CP-04": ["truncated_unresolved", "compacted", "unverifiable_route", "error"],
+    }
+    assert result["stage2"]["aggregate_status"] == "ungraded"
+
+
+def test_error_and_missing_records() -> None:
+    rows = [record(error="RuntimeError", exit=1), record("CP-5")]
+    result = retest.score_eligibility(rows, expected_stage1_modules=["CP-02", "CP-01"])
+    assert result["exclusion_breakdown"]["error"] == 2
+    assert result["stage2"]["excluded_upstream_modules"] == ["CP-01", "CP-02"]
+    assert result["arms"]["default"]["stage1"]["modules"]["CP-02"]["attempts"] == 0
+    empty = retest.score_eligibility([])
+    assert empty["stage2"]["exclusion_reasons"] == ["error"]
+    assert not empty["stage2"]["present"]
+    assert not empty["admissible_sample"]
+
+
+def test_legacy_truncation() -> None:
+    row = record(truncated_outputs=1)
+    del row["truncated_unresolved"]
+    assert retest.score_eligibility([row])["stage1"]["excluded_modules"] == {
+        "CP-01": ["truncated_unresolved"]
+    }
+    assert retest.score_eligibility([{**row, "error": "failure"}])["stage1"][
+        "excluded_modules"
+    ] == {"CP-01": ["error"]}
+
+
+def test_rollup_requires_each_arm_to_have_stage1() -> None:
+    rows = [record(arm="z"), record("CP-5", arm="z"), record("CP-5", arm="a")]
+    result = retest.score_eligibility(rows)
+    assert list(result["arms"]) == ["z", "a"]
+    assert result["stage1"]["eligible_modules"] == ["z/CP-01"]
+    assert result["stage2"]["aggregate_status"] == "eligible"
+    assert not result["admissible_sample"]
+    result = retest.score_eligibility(rows, expected_stage1_modules=["CP-01"])
+    assert result["stage2"]["excluded_upstream_modules"] == ["a/CP-01"]
+    assert result["stage2"]["per_arm_status"] == {"z": "eligible", "a": "ungraded"}
+    assert result["stage2"]["aggregate_status"] == "ungraded"
+
+
+def test_ak46() -> None:
+    rows = []
+    for arm, count in (("luna-high", 18), ("luna-medium", 18), ("sol-medium", 10)):
+        model, effort = arm.split("-")
+        route = {"model": model, "effort": effort, "tier": "default"}
+        for index in range(1, 19):
+            row = record(f"CP-{index:02d}", arm=arm, requested=route, observed=dict.fromkeys(route))
+            if index <= count:
+                rows.append(dict(row, error="TruncatedRead"))
+                row.update(retry=True, truncated_unresolved=True)
+            rows.append(row)
+        aggregate = record("CP-5", arm=arm, requested=route, observed=route)
+        if model == "sol":
+            rows.append(dict(aggregate, error="TruncatedRead"))
+            aggregate.update(retry=True, truncated_unresolved=True)
+        rows.append(aggregate)
+
+    # B0 includes every terminal output. Count each inadmissible output once,
+    # including the eight route-only exclusions and all three aggregates.
+    terminal = {(row["arm"], row["stage"], row["module"]): row for row in rows}
+    assert len(terminal) == 57
+    assert sum(row["truncated_unresolved"] for row in terminal.values() if row["stage"] == 1) == 46
+    result = retest.score_eligibility(rows)
+    assert result["total_modules"] == result["excluded_count"] == 54
+    assert result["retry_truncated_count"] == 46
+    assert result["exclusion_breakdown"]["truncated_unresolved"] == 46
+    assert result["exclusion_breakdown"]["unverifiable_route"] == 54
+    assert len(result["stage2"]["excluded_upstream_modules"]) == 54
+    assert result["stage2"]["aggregate_status"] == "ungraded"
+    for name in ("luna-high", "luna-medium"):
+        arm_report = result["arms"][name]
+        assert arm_report["total_modules"] == 18
+        assert arm_report["eligible_count"] == 0
+        assert arm_report["stage2"]["mixed_eligibility"]
+        assert arm_report["stage2"]["aggregate_status"] == "ungraded"
+    assert result["stage2"]["per_arm_status"]["sol-medium"] == "excluded"
+    assert (
+        retest.score_eligibility(rows, independent_attribution=True)["stage2"]["per_arm_status"][
+            "sol-medium"
+        ]
+        == "excluded"
+    )
+    assert result["eligible_count"] + result["stage2"]["eligible_count"] == 0
+
+
+def test_read_only_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = [record(compacted=True), record("CP-5")]
+    path = tmp_path / retest.RECORD
+    data = "".join(json.dumps(row) + "\n" for row in rows)
+    path.write_text(data)
+    monkeypatch.setattr(retest, "call_codex", pytest.fail)
+    for source in (tmp_path, path):
+        args = ["--score-eligibility", str(source), "--independent-attribution"]
+        assert retest.main(args) == 0
+        expected = retest.score_eligibility(rows, independent_attribution=True)
+        assert capsys.readouterr().out == json.dumps(expected, indent=2, sort_keys=True) + "\n"
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_text() == data
+    path.write_text("{")
+    assert retest.main(["--score-eligibility", str(path)]) == 1
+
+
+def test_refused_paths(tmp_path: Path) -> None:
+    target = tmp_path / "data"
+    target.touch()
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path)
+    for path in (tmp_path / "missing", tmp_path, link):
+        assert retest.main(["--score-eligibility", str(path)]) == 2
+    (tmp_path / retest.RECORD).symlink_to(target)
+    for path in (tmp_path, tmp_path / retest.RECORD):
+        with pytest.raises(retest.Refused):
+            retest.score_eligibility(path)
+        assert retest.main(["--score-eligibility", str(path)]) == 2
+
+
+@pytest.mark.parametrize("flag", ["--frozen", "--out", "--stage1-model", "--stage2-tier"])
+def test_exclusive_modes(flag: str) -> None:
+    for args in ([], ["--independent-attribution"], ["--score-eligibility", "p", flag, "default"]):
+        with pytest.raises(SystemExit) as exc:
+            retest._parser().parse_args(args)
+        assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("row", [None, {}, record(stage=True), record(stage=3), record(module="")])
+def test_invalid_rows(row: Any) -> None:
+    with pytest.raises(ValueError):
+        retest.score_eligibility([row])

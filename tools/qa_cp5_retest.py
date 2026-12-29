@@ -15,10 +15,10 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 for _path in (ROOT, ROOT / "src"):
@@ -240,14 +240,248 @@ def retest(args: argparse.Namespace) -> int:
     return 0
 
 
+_REASONS = ("truncated_unresolved", "compacted", "unverifiable_route", "error")
+Record = Mapping[str, Any]
+
+
+def _records(source: Path | str | Sequence[Record]) -> Iterator[Record]:
+    if not isinstance(source, (str, Path)):
+        yield from source
+        return
+    path = Path(source)
+    if any(part.is_symlink() for part in (path, *path.parents)):
+        raise Refused(f"symlink in record path: {path}")
+    if path.is_dir():
+        path = path / RECORD
+    if not _regular(path):
+        raise Refused(f"expected a regular record file: {path}")
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            yield json.loads(line)
+
+
+def _group_attempts(
+    source: Path | str | Sequence[Record],
+) -> dict[str, dict[tuple[int, str], list[Record]]]:
+    arms: dict[str, dict[tuple[int, str], list[Record]]] = {}
+    for row in _records(source):
+        if not isinstance(row, Mapping):
+            raise ValueError("record must be an object")  # noqa: TRY004 - JSONL value error
+        stage, module, arm = row.get("stage"), row.get("module"), row.get("arm")
+        if type(stage) is not int or stage not in (1, 2):
+            raise ValueError("stage must be 1 or 2")
+        if not isinstance(module, str) or not module:
+            raise ValueError("module must be a non-empty string")
+        if arm is None:
+            arm = "default"
+        if not isinstance(arm, str) or not arm:
+            raise ValueError("arm must be a non-empty string")
+        arms.setdefault(arm, {}).setdefault((stage, module), []).append(row)
+    return arms or {"default": {}}
+
+
+def _verified_route(requested: object, observed: object) -> bool:
+    if not isinstance(requested, Mapping) or not isinstance(observed, Mapping):
+        return False
+    for key in ("model", "effort", "tier"):
+        value = requested.get(key)
+        actual = observed.get(key)
+        if (
+            not isinstance(value, str)
+            or not value
+            or not isinstance(actual, str)
+            or actual != value
+        ):
+            return False
+    return True
+
+
+def _exclusions(attempts: list[Record]) -> list[str]:
+    if not attempts:
+        return ["error"]
+    row = attempts[-1]
+    truncated = row.get("truncated_unresolved") is True
+    if "truncated_unresolved" not in row and row.get("error") is None:
+        truncated = int(row.get("truncated_outputs") or 0) > 0
+    code = row.get("exit")
+    checks = {
+        "truncated_unresolved": truncated,
+        "compacted": row.get("compacted") is True,
+        "unverifiable_route": not _verified_route(row.get("requested"), row.get("observed")),
+        "error": row.get("error") is not None or isinstance(code, bool) or code != 0,
+    }
+    return [reason for reason in _REASONS if checks[reason]]
+
+
+def _module_result(attempts: list[Record]) -> dict[str, Any]:
+    reasons = _exclusions(attempts)
+    retry = bool(attempts) and attempts[-1].get("retry") is True
+    return {
+        "attempts": len(attempts),
+        "eligible": not reasons,
+        "exclusion_reasons": reasons,
+        "terminal_retry": retry,
+        "retry_clean": retry and not reasons,
+        "retry_truncated": retry and "truncated_unresolved" in reasons,
+    }
+
+
+def _stage1_summary(modules: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    eligible = sorted(name for name, result in modules.items() if result["eligible"])
+    excluded = {
+        name: modules[name]["exclusion_reasons"]
+        for name in sorted(modules)
+        if not modules[name]["eligible"]
+    }
+    return {
+        "total_modules": len(modules),
+        "eligible_count": len(eligible),
+        "eligible_modules": eligible,
+        "excluded_count": len(excluded),
+        "excluded_modules": excluded,
+        "exclusion_breakdown": {
+            reason: sum(reason in reasons for reasons in excluded.values()) for reason in _REASONS
+        },
+        "retry_clean_count": sum(result["retry_clean"] for result in modules.values()),
+        "retry_truncated_count": sum(result["retry_truncated"] for result in modules.values()),
+    }
+
+
+def _stage2_result(
+    attempts: list[Record], upstream: list[str], independent_attribution: bool
+) -> dict[str, Any]:
+    result = _module_result(attempts)
+    status = "eligible"
+    if not result["eligible"]:
+        status = "excluded"
+    elif upstream and not independent_attribution:
+        status = "ungraded"
+    return {
+        "module": "CP-5",
+        "present": bool(attempts),
+        "attempts": result["attempts"],
+        "terminal_retry": result["terminal_retry"],
+        "direct_eligible": result["eligible"],
+        "exclusion_reasons": result["exclusion_reasons"],
+        "excluded_upstream_modules": upstream,
+        "mixed_eligibility": bool(upstream),
+        "independent_attribution": independent_attribution,
+        "aggregate_status": status,
+        "eligible_for_aggregate": status == "eligible",
+    }
+
+
+def _stage2_summary(
+    arms: dict[str, dict[str, Any]], upstream: list[str], independent_attribution: bool
+) -> dict[str, Any]:
+    aggregates = {name: arm["stage2"] for name, arm in arms.items()}
+    statuses = {name: result["aggregate_status"] for name, result in aggregates.items()}
+    outcomes = list(statuses.values())
+    status = outcomes[0] if len(set(outcomes)) == 1 else "ungraded"
+    return {
+        "aggregate_status": status,
+        "eligible_for_aggregate": status == "eligible",
+        "per_arm_status": statuses,
+        "total_aggregates": len(arms),
+        "eligible_count": outcomes.count("eligible"),
+        "excluded_count": outcomes.count("excluded"),
+        "ungraded_count": outcomes.count("ungraded"),
+        "present": all(result["present"] for result in aggregates.values()),
+        "direct_eligible": all(result["direct_eligible"] for result in aggregates.values()),
+        "exclusion_reasons": [
+            reason
+            for reason in _REASONS
+            if any(reason in result["exclusion_reasons"] for result in aggregates.values())
+        ],
+        "excluded_upstream_modules": upstream,
+        "mixed_eligibility": bool(upstream),
+        "independent_attribution": independent_attribution,
+    }
+
+
+def _report(stage1: dict[str, Any], stage2: dict[str, Any], **details: Any) -> dict[str, Any]:
+    counts = {
+        key: value
+        for key, value in stage1.items()
+        if key not in ("eligible_modules", "excluded_modules", "modules")
+    }
+    return {
+        **counts,
+        **details,
+        "stage1": stage1,
+        "stage2": stage2,
+        "admissible_sample": (
+            stage1["total_modules"] > 0
+            and stage1["excluded_count"] == 0
+            and stage2["eligible_for_aggregate"]
+        ),
+    }
+
+
+def score_eligibility(
+    source: Path | str | Sequence[Mapping[str, Any]],
+    *,
+    expected_stage1_modules: Sequence[str] | None = None,
+    independent_attribution: bool = False,
+) -> dict[str, Any]:
+    """Score terminal attempts per arm, disclosing excluded inputs to CP-5."""
+    grouped = _group_attempts(source)
+    arms: dict[str, dict[str, Any]] = {}
+    combined: dict[str, dict[str, Any]] = {}
+    for name, attempts in grouped.items():
+        for module in expected_stage1_modules or ():
+            attempts.setdefault((1, module), [])
+        modules = {
+            module: _module_result(rows) for (stage, module), rows in attempts.items() if stage == 1
+        }
+        summary = _stage1_summary(modules)
+        aggregate = _stage2_result(
+            attempts.get((2, "CP-5"), []),
+            list(summary["excluded_modules"]),
+            independent_attribution,
+        )
+        arms[name] = _report({**summary, "modules": modules}, aggregate)
+        prefix = f"{name}/" if len(grouped) > 1 else ""
+        combined.update({prefix + module: result for module, result in modules.items()})
+
+    stage1 = _stage1_summary(combined)
+    stage2 = _stage2_summary(arms, list(stage1["excluded_modules"]), independent_attribution)
+    report = _report(stage1, stage2, arms=arms)
+    report["admissible_sample"] = all(arm["admissible_sample"] for arm in arms.values())
+    return report
+
+
+class _RetestParser(argparse.ArgumentParser):
+    def parse_args(self, args: Iterable[str] | None = None, namespace: Any = None) -> Any:
+        parsed = super().parse_args(args, namespace)
+        execution = (
+            parsed.frozen,
+            parsed.out,
+            parsed.stage1_model,
+            parsed.stage1_effort,
+            parsed.stage1_tier,
+            parsed.stage2_model,
+            parsed.stage2_effort,
+            parsed.stage2_tier,
+        )
+        if parsed.score_eligibility is not None:
+            if any(value is not None for value in execution):
+                self.error("--score-eligibility cannot be combined with retest flags")
+        elif parsed.independent_attribution or any(value is None for value in execution):
+            self.error("retest requires --frozen, --out and both stage routes")
+        return parsed
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--frozen", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser = _RetestParser(description=__doc__)
+    parser.add_argument("--score-eligibility", type=Path, metavar="PATH")
+    parser.add_argument("--independent-attribution", action="store_true")
+    parser.add_argument("--frozen", type=Path)
+    parser.add_argument("--out", type=Path)
     for stage in ("stage1", "stage2"):
-        parser.add_argument(f"--{stage}-model", required=True)
-        parser.add_argument(f"--{stage}-effort", choices=EFFORTS, required=True)
-        parser.add_argument(f"--{stage}-tier", choices=TIERS, required=True)
+        parser.add_argument(f"--{stage}-model")
+        parser.add_argument(f"--{stage}-effort", choices=EFFORTS)
+        parser.add_argument(f"--{stage}-tier", choices=TIERS)
     parser.add_argument("--call-timeout", type=float, default=2700)
     return parser
 
@@ -255,6 +489,12 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str]) -> int:
     args = _parser().parse_args(list(argv))
     try:
+        if args.score_eligibility is not None:
+            report = score_eligibility(
+                args.score_eligibility, independent_attribution=args.independent_attribution
+            )
+            print(json.dumps(report, indent=2, sort_keys=True))
+            return 0
         return retest(args)
     except Refused as refusal:
         print(f"refused: {refusal}", file=sys.stderr)
