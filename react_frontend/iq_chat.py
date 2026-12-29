@@ -372,10 +372,46 @@ def _error(code: str, reply_type: type[http_base.Reply] = http_base.Reply) -> ht
 
 
 def _connector_host_marked(db: sqlite3.Connection, *, pins: bool = False) -> bool:
-    exists = workbench_schema.has_table(db, "schema_meta")
-    query = "SELECT 1 FROM schema_meta WHERE key = ? OR key GLOB ? LIMIT 1"
     markers = ("connector_host_required", "connector_pins_required:*" if pins else None)
-    return exists and db.execute(query, markers).fetchone() is not None
+    for table in ("schema_meta", "meta"):
+        if not workbench_schema.has_table(db, table):
+            continue
+        query = f"SELECT 1 FROM {table} WHERE key = ? OR key GLOB ? LIMIT 1"
+        if db.execute(query, markers).fetchone() is not None:
+            return True
+    return False
+
+
+def _missing_required_pins(
+    db: sqlite3.Connection, host: sqlite3.Connection, notes: tuple[int, ...]
+) -> bool:
+    if not workbench_schema.has_table(db, "meta"):
+        return False
+    installed = workbench_schema.has_table(host, "note_connector_pins")
+    for note_id in notes:
+        row = db.execute(
+            "SELECT value FROM meta WHERE key = ?", (f"connector_pins_required:{note_id}",)
+        ).fetchone()
+        if not row or not row[0]:
+            continue
+        if not installed:
+            return True
+        pins = {
+            version
+            for (version,) in host.execute(
+                "SELECT observation_version FROM note_connector_pins WHERE note_id = ?", (note_id,)
+            )
+        }
+        try:
+            required = None if row[0] == "1" else json.loads(row[0])
+            if not pins or (
+                required is not None
+                and (not isinstance(required, list) or not pins.issuperset(required))
+            ):
+                return True
+        except (ValueError, TypeError):
+            return True
+    return False
 
 
 def _connector_rights(
@@ -396,6 +432,8 @@ def _connector_rights(
         layout_root = deps.tools.layout.root
         host_db = open_host_private(deps.host_private_dir, shared_root=layout_root, read_only=True)
         with closing(host_db) as host:
+            if _missing_required_pins(db, host, linked):
+                return ConnectorRights()
             now = deps.clock()
             outside = iq_tools.authority_outside(deps.tools)
             authority = partial(read_authority, clock=lambda: now, outside=outside)
