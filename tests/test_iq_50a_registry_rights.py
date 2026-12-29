@@ -4,16 +4,16 @@ from datetime import UTC, datetime
 from functools import partial
 
 import pytest
-from test_iq_40d_schema_lineage import _edition
-from test_iq_40d_schema_lineage import iq_path as iq_path
+from test_iq_40d_schema_lineage import _edition, iq_path
 from test_iq_50a_schema_migration import _INSERT_OBSERVATION
 
 from deploy_workflow.accounts import invites, store
-from deploy_workflow.iq import edition_rights, install
 from deploy_workflow.iq import connectors as c
+from deploy_workflow.iq import edition_rights, install
 from deploy_workflow.storage_core.external_authority import Authority, read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 
+__all__ = ["iq_path"]
 NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
 DEFINITION = json.loads("""{"version": 1, "display_name": "Series", "source_class": "macro",
   "operator_name": "Desk", "operator_contact": "desk@example.test",

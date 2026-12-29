@@ -17,7 +17,7 @@ from test_iq_50a_observations import NOW, POLICY, SAMPLE, _approve, _draft, _pin
 from test_iq_50a_registry_rights import DEFINITION, _change
 from test_iq_50a_schema_migration import _write_authority
 from test_iq_chat_http_files import _disk_files, _std_headers, _upload, _wait_complete
-from test_iq_chat_http_wiring import iq_service as iq_service
+from test_iq_chat_http_wiring import iq_service
 from test_iq_continue import _dest_of
 
 from deploy_workflow.accounts.store import utc_text
@@ -29,8 +29,11 @@ from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_
 from deploy_workflow.storage_core.host_private import open_host_private
 from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
-from react_frontend import iq_admission, iq_chat, iq_chat_v2, iq_selections
+from react_frontend import _handler, iq_admission, iq_chat, iq_chat_v2, iq_selections
+from react_frontend.auth_routes import AuthRoutes
 from tools.backup_stores import backup, restore
+
+__all__ = ["iq_service"]
 
 MARKER = "Pinned connector marker 4.25x"
 BEFORE = NOW - timedelta(seconds=1)
@@ -57,11 +60,11 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
 
     with patch.object(wiring, "make_server", partial(wiring.make_server, host_private_dir=private)):
         case.serve(iq_client_factory=scripted.factory(script))
-    owner = case.sessions["admin"][0]
+    owner = replace(case.sessions["admin"][0], profile_type="admin")
     deps = _dep(case)
     with deps.store.write() as db:
         deps.spend.set_budget(
-            db, owner.id, Decimal("100"), holds.DEFAULT_MODEL, actor_id=owner.id, now=BEFORE
+            db, owner.id, Decimal(100), holds.DEFAULT_MODEL, actor_id=owner.id, now=BEFORE
         )
     with install.connect(case.iq_path) as db, closing(open_host_private(private)) as host:
         note = _draft(db, owner)
@@ -96,13 +99,13 @@ def _turn(case, sid):
 
 
 def _change_policy(case, host, *, version=2, **rights):
-    owner, initial = case.sessions["admin"][0], 3 * (version - 1)
+    owner, initial = replace(case.sessions["admin"][0], profile_type="admin"), 3 * (version - 1)
     with closing(open_host_private(host)) as db:
         _approve(db, owner, initial=initial, version=version, rights=POLICY | rights)
 
 
 def _suspend(case, host):
-    owner = case.sessions["admin"][0]
+    owner = replace(case.sessions["admin"][0], profile_type="admin")
     with closing(open_host_private(host)) as db:
         _change(db, owner, suspend_connector, 3, connector_id=SAMPLE.connector_id)
 
@@ -435,7 +438,7 @@ def test_v2_manual_and_auto_chain_admission(pinned_chat, monkeypatch, revoked):
 
 
 def _restore_suspended(case, private, tmp_path):
-    owner = case.sessions["admin"][0]
+    owner = replace(case.sessions["admin"][0], profile_type="admin")
     state = "SELECT status, rev, policy_epoch, invalidation_seq FROM connector_state ORDER BY 1"
     with closing(open_host_private(private)) as host:
         change = partial(_change, host, owner, connector_id="retired")
@@ -476,13 +479,23 @@ def test_reopened_store_blocks_reads_and_dispatch(pinned_chat, tmp_path, monkeyp
     if not restored:
         monkeypatch.delenv(AUTHORITY_ENV)
     deps = _dep(case)
-    store = ChatStore(target.accounts_dir if target else case.folder)
-    host = replace(deps.runner, store=store, on_complete=None, on_auto_advance=None)
-    live = replace(deps, store=store, runner=host, host_private_dir=target and target.private_dir)
+    accounts = target.accounts_dir if target else case.folder
+    private_dir = target.private_dir if target else None
+    store = ChatStore(accounts)
+    tools = replace(
+        deps.tools, accounts=accounts, chats=store, files=accounts, host_private_dir=private_dir
+    )
+    host = replace(deps.runner, store=store, files=accounts, on_complete=None, on_auto_advance=None)
+    live = replace(
+        deps, store=store, runner=host, tools=tools, files=accounts, host_private_dir=private_dir
+    )
     host.valid_binding = partial(iq_selections.valid_turn, live)
-    handler = case.server.RequestHandlerClass
-    routes = handler._routes._replace(iq_chat=live, iq_chat_v2=live)
-    monkeypatch.setattr(handler, "_routes", routes)
+    # GET and POST close over the routes passed to _handler. Keep the parked turn for _run.
+    routes = case.server.RequestHandlerClass._routes
+    handler = _handler(routes._replace(iq_chat=live, iq_chat_v2=live, host_private_dir=private_dir))
+    handler.accounts = accounts
+    handler.auth_routes = AuthRoutes(accounts, None, {})
+    monkeypatch.setattr(case.server, "RequestHandlerClass", handler)
     before, dispatched = _snapshot(store), list(case.arrivals)
     assert _request(case, "GET", path, status=404) == MISSING
     assert _request(case, "GET", export, status=404) == UNAVAILABLE
