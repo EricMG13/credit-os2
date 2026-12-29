@@ -287,6 +287,12 @@ const badge = (text: string) => (
   </Badge>
 );
 
+function previewValue(row: AppPreview["blocks"][number]["rows"][number]) {
+  const { displayText, valueText, currency, scale, unit } = row;
+  const parts = [currency, valueText, scale === "1" ? "" : scale, unit === currency ? "" : unit];
+  return displayText ?? (valueText == null ? "—" : parts.filter(Boolean).join(" "));
+}
+
 function SourcePreview({ result, blockOrder }: { result: AppPreview; blockOrder: string[] }) {
   const { blocks, liveStatus, migrationPreview, completionStatus } = result;
   const notRun = completionStatus === "not_run";
@@ -312,10 +318,7 @@ function SourcePreview({ result, blockOrder }: { result: AppPreview; blockOrder:
             {block.rows.map((row, index) => (
               <li key={index} className="flex flex-wrap items-center gap-2">
                 <span>{row.issuerId}</span>
-                <span>
-                  {row.displayText ||
-                    (row.valueText ? [row.valueText, row.unit].filter(Boolean).join(" ") : "—")}
-                </span>
+                <span>{previewValue(row)}</span>
                 {badge(row.status.replaceAll("_", " "))}
               </li>
             ))}

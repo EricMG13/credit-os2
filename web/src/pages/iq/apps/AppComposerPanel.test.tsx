@@ -18,9 +18,14 @@ const catalogue = {
 };
 const label = "Unavailable under current access.";
 const unavailable = { status: "unavailable", message: label, rows: [], warnings: [] };
-const fresh = { issuerId: "a", status: "fresh", valueText: "385", displayText: null, unit: "bp" };
-const missing = { issuerId: "b", status: "missing", valueText: null, displayText: null };
-const src = { status: "available", blockId: "src", warnings: [], rows: [fresh, missing] };
+const rows = [
+  { issuerId: "a", valueText: "385", unit: "bp" },
+  { issuerId: "b", valueText: null, status: "missing" },
+  { issuerId: "c", valueText: "125", currency: "USD", scale: "millions", unit: "USD" },
+  { issuerId: "d", valueText: "" },
+  { issuerId: "e", valueText: "42", displayText: "" },
+].map((row) => ({ displayText: null, status: "fresh", ...row }));
+const src = { status: "available", blockId: "src", warnings: [], rows };
 const sparse = { issuerId: "issuer_sparse", status: "not_recorded", displayText: "Not recorded" };
 const cmp = { status: "sparse", blockId: "cmp", rows: [sparse], cohortMedian: "220", warnings: [] };
 const restrictedBlocks = [{ ...unavailable, blockId: "Dogwood conn_dogwood oas_bps" }, unavailable];
@@ -76,7 +81,7 @@ it("previews reordered blocks, redacts restricted results, and reloads for a new
   expect(screen.getByRole("option", { name: /Dogwood spread/ })).toBeInTheDocument();
   expect(screen.getByText("ll-2-loan-grid").closest("li")).toHaveTextContent("Held");
   click("Move Up", order()[1]);
-  fill("Issuers", "a, b, c, issuer_sparse");
+  fill("Issuers", "a, b, c, d, e, issuer_sparse");
   click("Run preview");
   await screen.findByText("Model calls: 0");
   const reordered = [cmpBlock, srcBlock].map((block, order) => ({ ...block, order }));
@@ -84,8 +89,8 @@ it("previews reordered blocks, redacts restricted results, and reloads for a new
   const source = within(screen.getByRole("region", { name: "Source Preview" }));
   const headings = source.getAllByRole("heading", { level: 4 });
   expect(headings.map(({ textContent }) => textContent)).toEqual(["cmp", "src"]);
-  expect(source.getByText("fresh").closest("li")).toHaveTextContent("385 bp");
-  expect(source.getByText("missing").closest("li")).toHaveTextContent("—");
+  const values = source.getAllByRole("listitem").map((row) => row.children.item(1)?.textContent);
+  expect(values).toEqual(["Not recorded", "385 bp", "—", "USD 125 millions", "", ""]);
   for (const text of ["Complete", "Cohort median: 220", "Not recorded"])
     expect(screen.getByText(text)).toBeVisible();
   fireEvent.click(screen.getByRole("checkbox", { name: "Simulate restricted viewer" }));
