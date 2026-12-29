@@ -78,9 +78,11 @@ def _text(value: object) -> TypeGuard[str]:
 def _document(raw: object) -> _Document:
     if not isinstance(raw, dict) or raw.keys() != _Document.__required_keys__:
         raise app_store.AppRefused("invalid_request")
-    bad_text = any(not _text(raw[k]) or not raw[k].strip() for k in ("docId", "revision", "label"))
-    digest = raw["contentSha256"]
-    if bad_text or not isinstance(digest, str) or not _HEX.fullmatch(digest):
+    bad_id = any(not _text(raw[k]) or not raw[k].strip() for k in ("docId", "revision"))
+    label, digest = raw["label"], raw["contentSha256"]
+    if bad_id or not isinstance(label, str) or "\x00" in label:
+        raise app_store.AppRefused("invalid_request")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
         raise app_store.AppRefused("invalid_request")
     access, readability = raw["access"], raw["readability"]
     if access not in ("permitted", "denied") or readability not in ("readable", "unreadable"):
@@ -134,6 +136,7 @@ def _valid_prior_row(row: object) -> bool:
         and block.strip()
         and isinstance(cell, dict)
         and cell.keys() <= _Cell.__annotations__.keys()
+        and ("reused" not in cell or isinstance(cell["reused"], bool))
         and all(value is None or isinstance(value, bool) or _text(value) for value in cell.values())
         for block, cell in row.items()
     )
