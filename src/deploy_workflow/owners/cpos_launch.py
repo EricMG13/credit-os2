@@ -869,6 +869,7 @@ def _pin_one_issuer_file(
 
 
 class _IssuerFileOptions(TypedDict, total=False):
+    pricing_bytes: dict[str, bytes]
     cover_only: bool
     host: bool
     unpinned_pdfs: frozenset[str]
@@ -949,6 +950,8 @@ def _issuer_files(
             pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(data))
         else:
             pinned[key] = HandoffInput(path=os.path.relpath(path, directory), sha256=_sha(data))
+            if "pricing_bytes" in options:
+                options["pricing_bytes"][pinned[key].path] = data
     if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
@@ -2111,17 +2114,24 @@ def _refuse_provider_settings(given: Mapping[str, bool]) -> None:
         raise LaunchRefused(f"--config host calls no provider and does not take {', '.join(named)}")
 
 
+def _pricing_file(directory: Path, relative: str) -> bytes:
+    # Issuer pins can start with ".." before the output directory exists.
+    path = Path(os.path.abspath(directory / relative))
+    for component in (*reversed(path.parents), path):
+        if component.is_symlink() or component.is_junction():
+            raise ValueError(f"pricing input crosses a symlink or junction: {component}")
+    return _read_regular_bytes(path)
+
+
 def _cp0_page_counts(
     directory: Path, sources: Mapping[str, HandoffInput], staged: Mapping[str, bytes]
 ) -> dict[str, int]:
     counts = {}
     for name, spec in sources.items():
         # Converted filings and refreshed workbooks are pinned before they reach disk.
-        raw = (
-            staged[spec.path]
-            if spec.path in staged
-            else Path(os.path.normpath(directory / spec.path)).read_bytes()
-        )
+        if Path(spec.path).is_absolute():
+            raise ValueError(f"absolute pricing input path: {spec.path}")
+        raw = staged[spec.path] if spec.path in staged else _pricing_file(directory, spec.path)
         if _sha(raw) != spec.sha256:
             raise ValueError(f"cpos_input_changed: {name}")
         counts[name] = len(_pages(name, raw))
@@ -2739,10 +2749,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         requested_modules=requested,
         phase_selection=phase_selection,
     )
+    pricing_bytes: dict[str, bytes] = {}
     pinned, converted, ignored, covers = _issuer_files(
         folder,
         context_path,
         directory,
+        pricing_bytes=pricing_bytes,
         host=host,
         unpinned_pdfs=unpinned_pdfs,
         pinned_pdfs=pinned_pdfs or {},
@@ -2858,13 +2870,14 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
     }
     high = sent_at_high(config, high_modules, ordered)
+    pricing_bytes[own_sources[CONTEXT_SOURCE_ID].path] = raw_context
     hold = _first_call_hold(
         config,
         run,
         texts,
         own_sources,
         directory=directory,
-        staged={**converted, **staged_rv},
+        staged={**pricing_bytes, **converted, **staged_rv},
         high=high,
         web_search=web_search,
     )

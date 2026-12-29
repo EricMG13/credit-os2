@@ -191,3 +191,95 @@ def test_compact_limit_counts_page_metadata(
         loop(current)
     assert not adapter.requests
     assert not list(tmp_path.glob("modules/*/invocation.json"))
+
+
+def test_parse_once_after_cache_eviction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sources = {"a.txt": b"aaaaaa", "b.txt": b"bbbbbb"}
+    current = replace(task(), module_id="CP-0", sources=sources, handoffs={})
+    adapter = Adapter(turn(handoff.ToolCall("w", "write_handoff", {"markdown": GOOD.decode()})))
+    loop = handoff.HandoffExecutor(tmp_path, adapter=adapter, cap_usd=Decimal(10), check=check)
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    monkeypatch.setattr(handoff, "_PAGE_TEXT_CHARS", 10)
+    parsed = []
+    reader = handoff._read_pages
+
+    def record(name: str, raw: bytes, **options) -> list[str]:
+        parsed.append(name)
+        return reader(name, raw, **options)
+
+    monkeypatch.setattr(handoff, "_read_pages", record)
+    assert loop(current) == GOOD
+    assert len(handoff._PAGE_TEXT) == 1
+    assert parsed == list(sources)
+
+
+def test_pricing_refuses_swapped_symlink(tmp_path: Path) -> None:
+    issuer = tmp_path / "issuer"
+    issuer.mkdir()
+    note = issuer / "note.txt"
+    note.write_bytes(b"notes")
+    directory = tmp_path / "out"
+    pins, staged, _, _ = cpos_launch._issuer_files(issuer, tmp_path / "context", directory)
+    outside = tmp_path / "outside.txt"
+    outside.write_bytes(note.read_bytes())
+    note.unlink()
+    note.symlink_to(outside)
+    config = next(k for k in cpos_launch.CONFIGS if k != cpos_launch.HOST)
+    with pytest.raises(ValueError, match="symlink"):
+        cpos_launch._first_call_hold(
+            config,
+            task().run,
+            {"CP-0": b"read notes"},
+            pins,
+            directory=directory,
+            staged=staged,
+            high=frozenset(),
+            web_search=False,
+        )
+
+
+@pytest.mark.parametrize("count", [True, False, -1, 1.5])
+def test_seed_refuses_invalid_page_counts(count: float) -> None:
+    with pytest.raises(ValueError, match="non-negative integers"):
+        handoff._seed_history(
+            "system",
+            task().run,
+            "CP-0",
+            {"note.txt": "a" * 64},
+            source_pages={"note.txt": count},
+        )
+
+
+def test_pricing_refuses_absolute_path(tmp_path: Path) -> None:
+    note = tmp_path / "note.txt"
+    raw = b"notes"
+    note.write_bytes(raw)
+    pins = {"note.txt": HandoffInput(path=str(note), sha256=hashlib.sha256(raw).hexdigest())}
+    with pytest.raises(ValueError, match="absolute"):
+        cpos_launch._cp0_page_counts(tmp_path, pins, {})
+
+
+def test_non_host_first_hold_matches_seed(tmp_path: Path) -> None:
+    current = task()
+    config = next(k for k in cpos_launch.CONFIGS if k != cpos_launch.HOST)
+    raw = b"x" * 12000 + b"closing"
+    digest = hashlib.sha256(raw).hexdigest()
+    pins = {"notes.txt": HandoffInput(path="notes.txt", sha256=digest)}
+    assert cpos_launch._first_call_hold(
+        config,
+        current.run,
+        {"CP-0": current.instructions},
+        pins,
+        directory=tmp_path,
+        staged={"notes.txt": raw},
+        high=frozenset(),
+        web_search=False,
+    ) == handoff.first_handoff_reservation(
+        current.run,
+        current.instructions,
+        {"notes.txt": digest},
+        source_pages={"notes.txt": 2},
+        config=config,
+        max_output=cpos_launch.output_limit(config),
+        effort=cpos_launch.CONFIGS[config].effort,
+    )

@@ -23,6 +23,7 @@ import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, DecimalException, Inexact, localcontext
@@ -1460,6 +1461,7 @@ class ModuleTools:
         issuer_aliases: Sequence[str] = (),
         run_budget: RunWebBudget | None = None,
         audit_check: Check | None = None,
+        preparsed_pages: Mapping[str, list[str]] | None = None,
     ) -> None:
         self.task, self.directory, self.check = task, directory, check
         self.audit_check = audit_check
@@ -1484,8 +1486,10 @@ class ModuleTools:
         self.admitted_signal: AdmittedSignalSet = admitted_signal or AdmittedSignalSet()
         self._signal_authority_verifier = task.signal_verifier(signal_authority_verifier)
         self._on_admitted_signal = on_admitted_signal
+        if preparsed_pages is None:
+            preparsed_pages = _parsed_source_pages(task.sources)
         self.sources: dict[str, dict[str, Any]] = {
-            name: {"sha256": hashlib.sha256(raw).hexdigest(), "pages": _pages(name, raw)}
+            name: {"sha256": hashlib.sha256(raw).hexdigest(), "pages": preparsed_pages[name]}
             for name, raw in task.sources.items()
         }
         # Lookup is on for this module when it holds the run's one WebLookup. ``web`` is every page
@@ -2898,8 +2902,22 @@ def _module_system(
     )
 
 
-def _source_pages(sources: Mapping[str, bytes]) -> dict[str, int]:
-    return {name: len(_pages(name, raw)) for name, raw in sources.items()}
+def _parsed_source_pages(sources: Mapping[str, bytes]) -> dict[str, list[str]]:
+    return {name: _pages(name, raw) for name, raw in sources.items()}
+
+
+# Keep two-argument instrumentation of _init_module_tools working across concurrent runs.
+_pending_pages: ContextVar[tuple[HandoffTask, Mapping[str, list[str]]] | None] = ContextVar(
+    "_pending_pages", default=None
+)
+
+
+def _validated_page_counts(counts: Mapping[str, int]) -> dict[str, int]:
+    result = dict(counts)
+    for count in result.values():
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValueError("source_pages counts must be non-negative integers")
+    return result
 
 
 def _seed_history(  # noqa: PLR0913 -- the seed's run data and exact first/repair input
@@ -2945,7 +2963,7 @@ def _seed_history(  # noqa: PLR0913 -- the seed's run data and exact first/repai
         "handoffs": {} if handoffs is None else handoffs,
     }
     if source_pages is not None:
-        context["source_pages"] = dict(source_pages)
+        context["source_pages"] = _validated_page_counts(source_pages)
     return [Message("system", system), Message("user", dump_json(context))]
 
 
@@ -3512,7 +3530,25 @@ class HandoffExecutor:
         client._count = counts[task.module_id]
         return client
 
-    def _init_module_tools(self, task: HandoffTask, folder: Path) -> ModuleTools:
+    def _init_with_pages(
+        self, task: HandoffTask, folder: Path, parsed_pages: Mapping[str, list[str]]
+    ) -> ModuleTools:
+        token = _pending_pages.set((task, parsed_pages))
+        try:
+            return self._init_module_tools(task, folder)
+        finally:
+            _pending_pages.reset(token)
+
+    def _init_module_tools(
+        self,
+        task: HandoffTask,
+        folder: Path,
+        *,
+        preparsed_pages: Mapping[str, list[str]] | None = None,
+    ) -> ModuleTools:
+        pending = _pending_pages.get()
+        if preparsed_pages is None and pending is not None and pending[0] is task:
+            preparsed_pages = pending[1]
         searching = web_search_offered(self.web_search, task.module_id, task.run.case_kind)
         looking = web_lookup_offered(self.web_lookup, task.module_id, task.run.case_kind)
         host_searching = looking and host_web_search_offered(
@@ -3551,6 +3587,7 @@ class HandoffExecutor:
             extra_protected_prose=_for_module_strings(self._extra_protected_prose, task.module_id),
             extra_protected_files=_for_module_strings(self._extra_protected_files, task.module_id),
             issuer_aliases=self._issuer_aliases,
+            preparsed_pages=preparsed_pages,
             run_budget=self._run_budget if looking else None,
             audit_check=self.audit_check,
         )
@@ -3624,7 +3661,8 @@ class HandoffExecutor:
             host_searching=host_searching,
             module_id=task.module_id,
         )
-        source_pages = _source_pages(task.sources)
+        parsed_pages = _parsed_source_pages(task.sources)
+        source_pages = {name: len(pages) for name, pages in parsed_pages.items()}
         history = _seed_history(
             system,
             task.run,
@@ -3652,7 +3690,7 @@ class HandoffExecutor:
         self.written_after_compaction = None
         self._digest = digest
         self._record_first_prompt(task, len(encoded))
-        module = self._init_module_tools(task, folder)
+        module = self._init_with_pages(task, folder, parsed_pages)
         self._query_check = (
             (
                 # the run's own files only: retained web pages are public, not the run's material
