@@ -481,6 +481,7 @@ __all__ = [
     "has_scope",
     "host_request",
     "host_review_lines",
+    "instructions",
     "method_heading",
     "method_sections",
     "methods_for",
@@ -1580,6 +1581,19 @@ def _instructions(
     # CP-4's source gate reads its legal documents; Plan 3 (Primary scope) will read its run type.
     context: RunContext,
 ) -> bytes:
+    return instructions(run, module, routes, context=context)
+
+
+def instructions(
+    run: Run,
+    module: str,
+    routes: Sequence[MarkdownRoute] = (),
+    *,
+    context: RunContext | None = None,
+) -> bytes:
+    """Assemble a module prompt, including report selectors when routes are supplied."""
+    if module == "CP-4" and context is None:
+        raise ValueError("CP-4 instructions require the run context")
     asked: list[MarkdownRoute | OwnerTable] = [r for r in routes if r.module_id == module]
     # A report selector named like a reader passage (CP-2's `Key findings`) is that passage: it
     # is written once, as the passage, or the section would repeat and delivery would refuse it.
@@ -1616,7 +1630,11 @@ def _instructions(
         "mechanics. Keep every analytical duty. Method issuers are examples, never evidence.\n\n"
         f"Source `{CONTEXT_SOURCE_ID}` gives dated run settings and inputs, never issuer evidence. "
         "A blank input is missing.\n\n"
-        + (f"{_SOURCE_GATE}\n\n" if module == "CP-4" and no_legal_documents(context) else "")
+        + (
+            f"{_SOURCE_GATE}\n\n"
+            if module == "CP-4" and context is not None and no_legal_documents(context)
+            else ""
+        )
         + LIVE_READING
         + transport_rules(module)
         + ROUTING_RULES

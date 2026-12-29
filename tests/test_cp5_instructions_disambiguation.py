@@ -1,6 +1,7 @@
 """Offline CP-5 transport and handoff checks against the selected method."""
 
 import inspect
+import re
 from datetime import date
 
 import pytest
@@ -41,9 +42,12 @@ def test_cp5_distinguishes_upstream_status_from_its_own_verdict(
         pathway=pathway,
     )
     context = cpos_launch.load_context(context_file(tmp_path, pathway).read_bytes())
+    with pytest.raises(ValueError, match="CP-4 instructions require the run context"):
+        cpos_launch.instructions(run, "CP-4")
     assert cpos_launch.TRANSPORT_RULES is cpos_launch_prompts.TRANSPORT_RULES
     for module in ("CP-5", "CP-2"):
         text = cpos_launch._instructions(run, module, (), context=context).decode()
+        assert text == cpos_launch.instructions(run, module).decode()
         header, method = text.split(cpos_launch.METHOD_MARK, 1)
         assert OVERRIDE in header
         assert "Audit Summary score" in header
@@ -55,6 +59,7 @@ def test_cp5_distinguishes_upstream_status_from_its_own_verdict(
         assert cpos_launch.transport_rules("CP-5") + cpos_launch.ROUTING_RULES in header
         assert "T5.1" in method and "QA Status" in method
         assert "a QA status:" not in header
+        assert not re.search(r"do not state\b[^.\n]*\ba QA status:", header, re.IGNORECASE)
         assert "a QA status as your own front-matter self-verdict (`qa_status:`)" in header
         assert "it supplies before passing it on, and pins each by its sha256" in header
         assert "by the rules in the method block, and do not block for it" in header
@@ -94,9 +99,9 @@ def _register(status, omitted=None):
     return "\n".join(lines) + "\n\n"
 
 
-@pytest.fixture
-def check_cp5(tmp_path):
-    prepared, task, context = good_task(tmp_path, "CP-5", "earnings_update")
+@pytest.fixture(params=["earnings_update", "deep_credit_assessment"])
+def check_cp5(tmp_path, request):
+    prepared, task, context = good_task(tmp_path, "CP-5", request.param)
     raw = _without_placeholders(answer(context, list(prepared.plan.layout.routes)), ("T5.1",))
     check = cpos_launch.checker(prepared.layout)
 
@@ -107,7 +112,14 @@ def check_cp5(tmp_path):
     return issues
 
 
-@pytest.mark.parametrize("status", ["PASS", "Not supplied: the upstream handoff has no QA result"])
+@pytest.mark.parametrize(
+    "status",
+    [
+        "PASS",
+        "Not supplied: the upstream handoff has no QA result",
+        "Not supplied: CP-1 reported no QA status",
+    ],
+)
 def test_upstream_status_is_accepted(check_cp5, status):
     assert check_cp5(_register(status)) == ()
 
