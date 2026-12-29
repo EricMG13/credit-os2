@@ -14,7 +14,7 @@ def _block(name: str, kind: str, order: int, bindings: str) -> dict:
     block = {"blockId": name, "kind": kind, "order": order, "optional": False}
     block.update(capabilityPin=None, methodRef=None, pauseRule=None)
     keys = ("slot", "from", "expectedKind")
-    inputs = [dict(zip(keys, s.split(","), strict=True)) for s in bindings.split()]
+    inputs = [dict(zip(keys, item.split(","), strict=True)) for item in bindings.split()]
     return dict(block, display={"density": "compact", "showWarnings": True}, inputBindings=inputs)
 
 
@@ -30,8 +30,7 @@ def app() -> dict:
   "essentialDisclosures":{"preserveWarnings":true,"preserveExclusions":true,"preserveLimitations":true},
   "statusTaxonomy":{"notAttempted":"Not attempted","refused":"Refused",
                     "absentFullSearch":"Absent in fully searched document",
-                    "unreadableEvidence":"Unreadable evidence"}
-}""")
+                    "unreadableEvidence":"Unreadable evidence"}}""")
     subjects = "subject,input:subject,issuer_ref peers,input:peers,cohort_ref"
     cohort = "cohort,block:ctx,cohort_ref"
     m1, m2 = _block("m1", "metric", 1, cohort), _block("m2", "metric", 2, cohort)
@@ -57,9 +56,12 @@ def catalogue() -> validator.AppCatalogue:
 
 
 def test_parser_and_graph(app: dict, catalogue: validator.AppCatalogue) -> None:
-    body = json.dumps(app).encode().ljust(65536)
+    ctx, m1, m2, cmp = app["blocks"]
+    cmp["order"], m1["order"], m2["order"] = 1, 2, 3
+    independent = _block("independent", "context_selector", 4, "")
+    body = json.dumps(dict(app, blocks=[independent, cmp, m2, m1, ctx])).encode().ljust(65536)
     result = validator.validate_app_definition(validator.parse_app_json(body), catalogue)
-    assert result.valid and result.execution_order == ("ctx", "m1", "m2", "cmp")
+    assert result.valid and result.execution_order == ("ctx", "m1", "m2", "cmp", "independent")
     with pytest.raises(validator.PayloadTooLargeError, match="^payload_too_large$"):
         validator.parse_app_json(body + b" ")
     invalid = b'{"a":1,"a":2}|{"a":NaN}|{"a":Infinity}|{"a":-Infinity}|{"a":1e999}|[]|{'.split(b"|")
@@ -67,16 +69,23 @@ def test_parser_and_graph(app: dict, catalogue: validator.AppCatalogue) -> None:
     for raw in [*invalid, b"\xff", b"\x00", b'{"a":"\\u0000"}', deep]:
         with pytest.raises(validator.InvalidAppJsonError, match="^invalid_json$"):
             validator.parse_app_json(raw)
-    first, second = (app["blocks"][i]["inputBindings"][0] for i in (1, 2))
+    first, second = (metric["inputBindings"][0] for metric in (m1, m2))
     first["from"], second["from"] = "block:m2", "block:m1"
     _refuse(app, catalogue, "cycle_detected")
     first["from"] = second["from"] = "block:ctx"
-    app["blocks"][2]["capabilityPin"].update(fieldId="lev_x", schemaSha256=_B)
+    m2["capabilityPin"].update(fieldId="lev_x", schemaSha256=_B)
     _refuse(app, catalogue, "incompatible_dimension")
-    app["blocks"] += [app["blocks"][0]] * 9
+    right = _block("right", "cited_table", 4, "series,block:m2,observation_series")
+    tables = "left,block:cmp,comparison_table right,block:right,comparison_table"
+    cmp["inputBindings"].pop()
+    nested = dict(app, blocks=[ctx, m1, m2, cmp, right, _block("outer", "comparison", 5, tables)])
+    for kind in ("cited_table", "maturity_strip", "comparison"):
+        right["kind"] = kind
+        assert _refuse(nested, catalogue, "incompatible_dimension").path == "blocks[5]"
+    app["blocks"].extend([ctx] * 9)
     _refuse(app, catalogue, "limit_exceeded")
     app["blocks"] = app["blocks"][:4]
-    app["blocks"][1]["inputBindings"] *= 4
+    m1["inputBindings"] *= 4
     _refuse(app, catalogue, "limit_exceeded")
     del app["purpose"]
     _refuse(app, catalogue, "missing_field")
@@ -114,7 +123,7 @@ disclosure_weakened essentialDisclosures.preserveLimitations false
 invalid_status_taxonomy statusTaxonomy.refused ["Not attempted","not attempted"]
 invalid_status_taxonomy statusTaxonomy.absentFullSearch ["Unreadable evidence","Refu\u200bsed"]
 desk_field_forbidden purpose ["P\u200beer 3Y DM","Peer Basis","DM vs Peer","RV Signal","rv.signal"]
-path_or_secret_forbidden purpose ["/Users/a/b","C:\\x","\\\\?\\c","file:///a","https://x.test"]
+path_or_secret_forbidden purpose ["/Users/a/b","C:\\x","\\\\?\\c","file:///a","https://x.test","https\t://example.invalid","file\t:///a","http\n://x.test"]
 path_or_secret_forbidden purpose ["s3://b","%2e%2e","%252e%252e","&#x25;2e&#x25;2e","C:/x","..\\x"]
 path_or_secret_forbidden purpose ["sk-1234567890","Bearer abc","ghp_abc","AKIA123","-----BEGIN"]
 path_or_secret_forbidden suggestedText ["secret=1","CONN_RV_KEY","conn rv key","secret = 1"]
@@ -130,8 +139,11 @@ executable_content_forbidden purpose ["{{x}}","\u0024{x}","<%x%>","{%x%}","$(id)
 unapproved_operation blocks.1.kind ["outside_mcp","web_search","sandbox","fork","run_code"]
 unapproved_operation blocks.1.kind ["calculate_table","mcp_call","mcp_tools"]
 executable_content_forbidden purpose ["<scr%00ipt>","<scr\\u0000ipt>","\\ud800","&#0;","%ED%A0%80"]
+executable_content_forbidden purpose ["hello%00world","%be%00","%be%ed%af%bf","<%73cript>%be"]
 desk_field_forbidden purpose ["Peer\u200bBasis","Peer\u200b3Y\u200bDM","peerbasis"]
 invalid_status_taxonomy statusTaxonomy.absentFullSearch ["Refu\u200bsed","\uff32efused","\u200b"]
+valid purpose ["Compare issuers trading 8%below par.","Compare risk-adjusted spreads."]
+valid purpose "Review Slovakia exposure."
 """
 
 
@@ -145,7 +157,8 @@ def test_schema(app: dict, catalogue: validator.AppCatalogue, case: str) -> None
     values = json.loads(value)
     for value in values if isinstance(values, list) else [values]:
         node[parts[-1]] = value
-        _refuse(app, catalogue, code)
+        result = validator.validate_app_definition(app, catalogue)
+        assert ("valid" if result.valid else result.refusals[0].code) == code
 
 
 def test_catalogue_refusals(app: dict, catalogue: validator.AppCatalogue) -> None:
@@ -199,17 +212,17 @@ def test_frozen_selective_dependency_hashes(app: dict) -> None:
     docs = [_block(f"doc_{i}", "evidence_link", i - 1, ref) for i, ref in enumerate(targets, 1)]
     summary = _block("summary_2", "instruction", 3, "evidence,block:doc_2,evidence_ref")
     summary["methodRef"] = app["blocks"][2]["methodRef"]
-    fixture = {"blocks": [*docs, summary]}
+    app["blocks"] = [*docs, summary]
     before = {"doc_1_ref": "rev-a1", "doc_2_ref": "rev-b1", "doc_3_ref": "rev-c1"}
-    assert validator.compute_block_dependency_hashes(fixture, before) == {
+    expected = {
         "doc_1": "824752d31b519eff88fdb403a0919818371e7cc0ccba7de96e36f0e5b0a8c43d",
         "doc_2": "406fe9a2e82880f81570769c836e585e8dc8eb89f1759047c9d8f437593be3df",
         "doc_3": "704bc5bfc67b0607b171b2ee2f23def0709d3e12c190a513db46e73c9989c7ce",
         "summary_2": "3e4fc8af8b05c7c191cd782af357a1c2f1be9610f0393cb7bd9604998294071f",
     }
-    assert validator.compute_block_dependency_hashes(fixture, before | {"doc_2_ref": "rev-b2"}) == {
-        "doc_1": "824752d31b519eff88fdb403a0919818371e7cc0ccba7de96e36f0e5b0a8c43d",
+    assert validator.compute_block_dependency_hashes(app, before) == expected
+    changed = before | {"doc_2_ref": "rev-b2"}
+    assert validator.compute_block_dependency_hashes(app, changed) == expected | {
         "doc_2": "de18acf0a6fd27e28eeacf387716fd0f59cbfd55402a9b98d5a47676f802382d",
-        "doc_3": "704bc5bfc67b0607b171b2ee2f23def0709d3e12c190a513db46e73c9989c7ce",
         "summary_2": "ca17daab9dcb1fb87899c079d18995cd97a1186eef6669eb50b3e757e322aae4",
     }

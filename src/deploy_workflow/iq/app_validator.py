@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from deploy_workflow.iq.connectors import ConnectorRights
 
 type _Object = dict[str, Any]
+type _Port = tuple[str, set[tuple[str | None, ...]]]
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,8 @@ BLOCK_PORT_CONTRACT = {
 }
 _ID = re.compile(r"[a-z][a-z0-9_-]{0,47}")
 _BAD_TEXT = re.compile(r"[\x00\ud800-\udfff]")
+_BAD_PERCENT = re.compile(r"%00|%ed%[ab][0-9a-f]%[89ab][0-9a-f]", re.IGNORECASE)
+_ESCAPED_BYTES = re.compile(r"[\udc80-\udcff]")
 _HEX = re.compile(r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))")
 _AUTO_PAUSES = {"retry", "rerun", "auto_run", "trigger_block"}
 _AUTO_POLICIES = {"auto", "on_change", "on_output", "scheduled"}
@@ -120,7 +123,8 @@ _DESK_WORDS = ("(?:peer", "3y", "dm|peer", "basis|dm", "vs", "peer|rv", "signal)
 _DESK = re.compile(r"[\s_.\-/]*".join(_DESK_WORDS) + r"|rv\.")
 _PATH_SECRET = (
     r"/(?:users|home|etc|var|private)/|c:[/\\]|\\\\|(?:file|https?|ftp|s3)://|%2e%2e|\.\.[/\\]|"
-    r"sk-|bearer |ghp_|akia|xoxb-|eyj|-----begin|api_key|(?:secret|token|password)\s*="
+    r"-----begin|(?<![a-z0-9])(?:sk-|bearer |ghp_|akia|xoxb-|eyj|api_key|"
+    r"(?:secret|token|password)\s*=)"
 )
 _SQL = re.compile(
     r"""\b(?:insert into|delete from|drop table|union select|pragma |attach[\s'"]|"""
@@ -128,6 +132,7 @@ _SQL = re.compile(
 )
 _SQL_ENDS = {"select": r"\bfrom\b", "update": r"\bset\b", "with": r"\bas\s*\("}
 _RETURN = re.compile(r"""\breturn[\s(;'"]""")
+_PRIVATE = re.compile(r"private_issuer:|mnpi:")
 _WHITESPACE = re.compile(r"\s+")
 _BROWSER_STRIP = str.maketrans("", "", "\t\n\r")
 
@@ -145,7 +150,7 @@ class _Refused(ValueError):
 class InvalidAppJsonError(_Refused): ...
 
 
-def _require(ok: bool, code: str, path: str) -> None:
+def _require(ok: bool, code: str, path: str = "$") -> None:
     if not ok:
         raise _Refused(code, path)
 
@@ -170,8 +175,7 @@ def _walk(value: object, depth: int = 1, scope: str = "") -> Iterator[tuple[str,
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    members = dict(pairs)
-    if len(members) != len(pairs):
+    if len(members := dict(pairs)) != len(pairs):
         raise InvalidAppJsonError("invalid_json")
     return members
 
@@ -180,9 +184,7 @@ def parse_app_json(raw: bytes) -> _Object:
     if len(raw) > 65536:
         raise PayloadTooLargeError("payload_too_large")
     try:
-        value: object = json.loads(
-            raw.decode(), object_pairs_hook=_unique_object, parse_constant=float
-        )
+        value = json.loads(raw.decode(), object_pairs_hook=_unique_object, parse_constant=float)
     except (ValueError, RecursionError):
         raise InvalidAppJsonError("invalid_json") from None
     if not isinstance(value, dict) or any(_BAD_TEXT.search(s) for s, _, _ in _walk(value)):
@@ -204,41 +206,39 @@ def _is_query(text: str) -> bool:
 
 def _scan(definition: object, catalogue: AppCatalogue) -> None:
     values: set[str] = set()
+    browser_forms: set[str] = set()
     forbidden = "executable_content_forbidden"
     for raw, key, scope in _walk(definition):
         if _BAD_TEXT.search(raw):
             raise InvalidAppJsonError("invalid_json")
         for _ in range(8):
             canonical = _canonical(raw)
-            try:
-                entities = html.unescape(canonical)
-                urls = unquote(entities, errors="strict")
-            except ValueError:
-                raise _Refused(forbidden, "$") from None
+            entities = html.unescape(canonical)
+            _require(_BAD_PERCENT.search(entities) is None, forbidden)
+            # Keep malformed octets literal while decoding adjacent valid escapes.
+            octets = unquote(entities, errors="surrogateescape")
+            urls = _ESCAPED_BYTES.sub(lambda m: f"%{ord(m[0]) - 0xDC00:02x}", octets)
             decoded = _HEX.sub(lambda m: chr(int(m[1] or m[2], 16)), urls)
             bad = _BAD_TEXT.search(decoded) or entities.count("\ufffd") > canonical.count("\ufffd")
-            _require(not bad, forbidden, "$")
+            _require(not bad, forbidden)
             for value in dict.fromkeys((raw, entities, urls)):
                 folded = _canonical(value).casefold()
-                text = _WHITESPACE.sub(" ", folded)
-                for form in (text, _WHITESPACE.sub(" ", folded.translate(_BROWSER_STRIP))):
+                for browser, candidate in enumerate((folded, folded.translate(_BROWSER_STRIP))):
+                    form = _WHITESPACE.sub(" ", candidate)
                     script = key and scope and form in _SCRIPT_KEYS
                     returns = scope == "pause" and _RETURN.search(form)
-                    _require(not (script or returns or _EXECUTABLE.search(form)), forbidden, "$")
-                values.update((value.casefold(), text))
+                    _require(not (script or returns or _EXECUTABLE.search(form)), forbidden)
+                    (browser_forms if browser else values).add(form)
             if (raw := decoded) == canonical:
                 break
         else:
-            raise _Refused(forbidden, "$")
+            raise _Refused(forbidden)
     names = {" ".join(_canonical(n).casefold().split()) for n in catalogue.credential_binding_names}
     secrets = re.compile("|".join([_PATH_SECRET, *map(re.escape, names - {""})]))
-    for code, matches in (
-        ("desk_field_forbidden", _DESK.search),
-        ("path_or_secret_forbidden", secrets.search),
-        ("query_forbidden", _is_query),
-        ("private_value_forbidden", re.compile(r"private_issuer:|mnpi:").search),
-    ):
-        _require(not any(matches(text) for text in values), code, "$")
+    _require(not any(map(_DESK.search, values)), "desk_field_forbidden")
+    _require(not any(map(secrets.search, values | browser_forms)), "path_or_secret_forbidden")
+    _require(not any(map(_is_query, values)), "query_forbidden")
+    _require(not any(map(_PRIVATE.search, values)), "private_value_forbidden")
 
 
 def _closed(value: object, path: str, **schema: type) -> _Object:
@@ -252,7 +252,7 @@ def _closed(value: object, path: str, **schema: type) -> _Object:
     return value
 
 
-def _header(value: object) -> _Object:
+def _header(value: object) -> tuple[_Object, dict[str, _Port]]:
     strings = "title purpose subjectType defaultCutoffPolicy audienceRequest suggestedText"
     schema: dict[str, type] = dict.fromkeys(f"{strings} outputType updatePolicy".split(), str)
     if isinstance(value, dict) and "statusTaxonomy" in value:
@@ -261,9 +261,8 @@ def _header(value: object) -> _Object:
     app = _closed(value, "$", **schema)
     _require(app["schemaVersion"] >= 1, "obsolete_schema", "schemaVersion")
     _require(app["schemaVersion"] == 1, "unsupported_schema_version", "schemaVersion")
-    limits = {"title": (1, 120), "purpose": (1, 400), "suggestedText": (0, 1000), "inputs": (0, 12)}
-    limits["blocks"] = (1, 12)
-    for key, (minimum, maximum) in limits.items():
+    limits = (("title", 1, 120), ("purpose", 1, 400), ("suggestedText", 0, 1000))
+    for key, minimum, maximum in (*limits, ("inputs", 0, 12), ("blocks", 1, 12)):
         _require(minimum <= len(app[key]) <= maximum, "limit_exceeded", key)
     outputs = "comparison_matrix metric_summary evidence_brief scenario_review draft_note"
     for key, allowed in (
@@ -284,21 +283,16 @@ def _header(value: object) -> _Object:
         labels = _closed(app["statusTaxonomy"], "statusTaxonomy", **dict.fromkeys(names, str))
         distinct = {" ".join(_canonical(label).casefold().split()) for label in labels.values()}
         _require(len(distinct - {""}) == 4, "invalid_status_taxonomy", "statusTaxonomy")
-    return app
-
-
-def _inputs(items: list[Any]) -> dict[str, str]:
-    inputs: dict[str, str] = {}
-    for idx, raw in enumerate(items):
+    inputs: dict[str, _Port] = {}
+    for idx, raw in enumerate(app["inputs"]):
         path = f"inputs[{idx}]"
         item = _closed(raw, path, inputId=str, kind=str, required=bool, defaultRef=object)
         name, kind = item["inputId"], item["kind"]
-        reference = f"input:{name}"
         _require(_ID.fullmatch(name) is not None and kind in _INPUTS, "type_mismatch", path)
-        _require(reference not in inputs, "duplicate_identifier", f"{path}.inputId")
+        _require((ref := f"input:{name}") not in inputs, "duplicate_identifier", f"{path}.inputId")
         _require(item["defaultRef"] is None, "embedded_observation_forbidden", f"{path}.defaultRef")
-        inputs[reference] = kind
-    return inputs
+        inputs[ref] = kind, set()
+    return app, inputs
 
 
 def _disabled(name: str) -> bool:
@@ -310,8 +304,7 @@ def _block(raw: object, path: str) -> _Object:
     nullable = dict.fromkeys(("capabilityPin", "methodRef", "pauseRule"), object)
     schema = {"blockId": str, "kind": str, "order": int, "inputBindings": list, "display": dict}
     block = _closed(raw, path, **nullable, **schema, optional=bool)
-    well_formed = _ID.fullmatch(block["blockId"]) is not None and block["order"] >= 0
-    _require(well_formed, "type_mismatch", path)
+    _require(bool(_ID.fullmatch(block["blockId"])) and block["order"] >= 0, "type_mismatch", path)
     _require(not _disabled(block["kind"]), "unapproved_operation", f"{path}.kind")
     _require(block["kind"] in BLOCK_PORT_CONTRACT, "type_mismatch", f"{path}.kind")
     display = _closed(block["display"], f"{path}.display", density=str, showWarnings=bool)
@@ -347,9 +340,8 @@ def _order(blocks: Mapping[str, _Object]) -> tuple[str, ...]:
     while graph:
         for name in graph.get_ready():
             heapq.heappush(ready, (blocks[name]["order"], name))
-        _, name = heapq.heappop(ready)
-        order.append(name)
-        graph.done(name)
+        order.append(heapq.heappop(ready)[1])
+        graph.done(order[-1])
     return tuple(order)
 
 
@@ -357,9 +349,8 @@ def _dimensions(field: CapabilityField | HistoricalCapability) -> tuple[str | No
     return (field.unit, field.scale, field.currency, field.period_kind, field.value_kind)
 
 
-def _pin(block: _Object, path: str, catalogue: AppCatalogue) -> CapabilityField | None:
-    policy = BLOCK_PORT_CONTRACT[block["kind"]][2]
-    if (pin := block["capabilityPin"]) is None:
+def _pin(pin: object, path: str, catalogue: AppCatalogue, policy: str) -> CapabilityField | None:
+    if pin is None:
         _require(policy != "required", "missing_field", path)
         return None
     _require(policy != "forbidden", "unapproved_operation", path)
@@ -387,25 +378,25 @@ def _pin(block: _Object, path: str, catalogue: AppCatalogue) -> CapabilityField 
     raise _Refused("unknown_field", path, message)
 
 
-def _ports(
-    block: _Object, path: str, kinds: dict[str, str], fields: Mapping[str, CapabilityField]
-) -> None:
+def _bind(block: _Object, path: str, ports: dict[str, _Port], catalogue: AppCatalogue) -> None:
     kind = block["kind"]
-    allowed, output, _ = BLOCK_PORT_CONTRACT[kind]
+    allowed, output, policy = BLOCK_PORT_CONTRACT[kind]
     bound: list[str] = []
     dimensions: set[tuple[str | None, ...]] = set()
     for binding in block["inputBindings"]:
         source = binding["from"]
-        _require(source in kinds, "missing_dependency", path)
-        actual = kinds[source]
+        _require(source in ports, "missing_dependency", path)
+        actual, upstream = ports[source]
         _require(actual == binding["expectedKind"] and actual in allowed, "type_mismatch", path)
         bound.append(actual)
-        if kind == "comparison" and actual == "observation_series":
-            dimensions.add(_dimensions(fields[source]))
+        dimensions.update(upstream)
     if kind == "context_selector" and bound.count("issuer_ref") == 1 and "cohort_ref" not in bound:
         output = "issuer_ref"
-    _require(len(dimensions) <= 1, "incompatible_dimension", path)
-    kinds["block:" + block["blockId"]] = output
+    _require(kind != "comparison" or len(dimensions) <= 1, "incompatible_dimension", path)
+    field = _pin(block["capabilityPin"], f"{path}.capabilityPin", catalogue, policy)
+    if field is not None and output in _TABLE:
+        dimensions.add(_dimensions(field))
+    ports[f"block:{block['blockId']}"] = output, dimensions if output in _TABLE else set()
 
 
 def validate_app_definition(
@@ -413,20 +404,16 @@ def validate_app_definition(
 ) -> ValidationResult:
     try:
         _scan(definition, catalogue)
-        app = _header(definition)
-        kinds = _inputs(app["inputs"])
+        app, ports = _header(definition)
         blocks = [_block(raw, f"blocks[{i}]") for i, raw in enumerate(app["blocks"])]
         by_id = {block["blockId"]: block for block in blocks}
         unique = len(by_id) == len({b["order"] for b in blocks}) == len(blocks)
         _require(unique, "duplicate_identifier", "blocks")
         paths = {block["blockId"]: f"blocks[{i}]" for i, block in enumerate(blocks)}
         order = _order(by_id)
-        fields: dict[str, CapabilityField] = {}
         for name in order:
             block, path = by_id[name], paths[name]
-            _ports(block, path, kinds, fields)
-            if field := _pin(block, f"{path}.capabilityPin", catalogue):
-                fields[f"block:{name}"] = field
+            _bind(block, path, ports, catalogue)
             if (method := block["methodRef"]) is not None:
                 path = f"{path}.methodRef"
                 ref = _closed(method, path, methodId=str, methodVersion=str)
