@@ -1004,9 +1004,14 @@ def _prepare_reply(handler: _SignalReplies, reply: http_base.Reply) -> http_base
         reply = _working_json_reply(reply, path=path)
     renewed, handler.renewed = handler.renewed, None  # taken once: an error reply never renews
     deferred, handler.deferred_renewal_token = handler.deferred_renewal_token, None
-    if renewed is None and deferred is not None and handler.accounts is not None:
-        if reply.status != 404 and reply.status < 500:
-            renewed = auth_gate.renew(handler, handler.accounts, deferred)
+    if (
+        renewed is None
+        and deferred is not None
+        and handler.accounts is not None
+        and reply.status != 404
+        and reply.status < 500
+    ):
+        renewed = auth_gate.renew(handler, handler.accounts, deferred)
     if renewed is not None and handler.accounts is not None and reply.status < 500:
         reply = with_renewal(handler, reply, renewed, handler.accounts)
     return reply

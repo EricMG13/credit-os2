@@ -222,7 +222,12 @@ def test_live_drift_over_http(live: Live, host: Connection, app: dict) -> None:
         _version(host, "conn_rv", 2)
         _field(host, "conn_rv", 2, digest="c" * 64, scale="100")
         _state(host, "conn_rv", 2)
-    expected = {"connectorId": "conn_rv", "fieldId": "oas_bps", "pinnedVersion": 1, "activeVersion": 2}
+    expected = {
+        "connectorId": "conn_rv",
+        "fieldId": "oas_bps",
+        "pinnedVersion": 1,
+        "activeVersion": 2,
+    }
     expected.update(pinnedSchemaSha256="a" * 64, activeSchemaSha256="c" * 64)
     expected["fieldChanges"] = {"scale": ["1", "100"]}
     status, result = live.call("POST", VALIDATE, app)
@@ -240,7 +245,11 @@ def test_live_drift_over_http(live: Live, host: Connection, app: dict) -> None:
 
 
 def test_private_connector_refusals_are_byte_identical(live: Live, host: Connection, app: dict):
-    audience = {"scope": "private_issuer", "account_ids": [live.owner_id], "issuer_ids": ["ID:Acme"]}
+    audience = {
+        "scope": "private_issuer",
+        "account_ids": [live.owner_id],
+        "issuer_ids": ["ID:Acme"],
+    }
     with host:
         _version(host, "conn_priv", audience=audience)
         _version(host, "conn_draft", action="register")
