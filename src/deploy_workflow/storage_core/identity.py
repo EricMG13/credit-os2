@@ -5,6 +5,7 @@ import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal, NamedTuple, NotRequired, TypedDict, Unpack
 
 from deploy_vii.inputs.portfolio_export import FIGI
@@ -53,8 +54,8 @@ def record_identity_candidate(
     **issuer: Unpack[_CandidateIssuer],
 ) -> int:
     """Queue a pending identity in the caller's catalog transaction."""
-    if not raw_name.strip() or not now_iso.strip():
-        raise ValueError("A raw name and timestamp are required.")
+    if not raw_name.strip() or datetime.fromisoformat(now_iso).tzinfo is None:
+        raise ValueError("A raw name and timezone-aware timestamp are required.")
     if match_kind not in ("exact_figi", "name_candidate", "unmatched"):
         raise ValueError("Invalid identity match kind.")
     issuer_id, name = issuer.get("candidate_issuer_id"), issuer.get("canonical_name")
