@@ -223,7 +223,7 @@ def _number(cell: str, kind: str) -> tuple[float, int] | None:
 
 
 _MARKUP = str.maketrans("", "", "*_`")
-_YEAR = re.compile(r"(?<![0-9a-z])(?:fy\s*)?(\d{4})e?(?![0-9a-z])", re.IGNORECASE)
+_YEAR = re.compile(r"(?<![0-9a-z.,$])(?:fy\s*)?(\d{4})e?(?![0-9a-z.])", re.IGNORECASE)
 _METRICS = (
     "closing_debt",
     "closing_cash",
@@ -236,13 +236,14 @@ _METRICS = (
 )
 _CASES = {
     "REFERENCE": re.compile(r"\b(?:base|reference|ref)\b"),
-    "DOWNSIDE_DRIVERS": re.compile(r"\bdownside[\s-]*drivers?\b"),
-    "DOWNSIDE_STRESS": re.compile(r"\bstress\b"),
+    "DOWNSIDE_DRIVERS": re.compile(r"\bdownside[\s-]*(?:\(cp-2g\s+)?drivers?\b"),
     "DOWNSIDE": re.compile(r"\bdownside\b"),
 }
 
 
 def _case(label: str) -> str:
+    if _CASES["REFERENCE"].search(label) and _CASES["DOWNSIDE"].search(label):
+        return ""
     return next((case for case, pattern in _CASES.items() if pattern.search(label)), "")
 
 
@@ -269,13 +270,16 @@ def _markdown_tables(markdown: str) -> list[tuple[str, list[str], list[list[str]
     return tables
 
 
+def _normalize_label(label: str) -> str:
+    return " ".join(label.translate(_MARKUP).lower().split())
+
+
 def _forecast_kind(label: str) -> str | None:
-    label = " ".join(label.translate(_MARKUP).lower().split())
+    if re.search(r"%|\b(change|delta|yoy|bps|growth|margin|yield|to\s+debt)\b", label):
+        return None
     if re.search(r"\bnet\s+(?:leverage|debt\s*(?:/|to)\s*ebitda)\b", label):
         return "net_leverage"
-    if re.search(r"\bdebt\s*(?:/|to)\s*ebitda\b", label):
-        return "total_leverage"
-    if re.search(r"\bleverage\b", label) and not re.search(r"%|\b(net|change|delta|yoy)\b", label):
+    if re.search(r"\b(?:debt\s*(?:/|to)\s*ebitda|leverage)\b", label):
         return "total_leverage"
     if _COVERAGE_LABEL.search(label) or _INTEREST_COVERAGE_RATIO.search(label):
         return "coverage"
@@ -289,49 +293,80 @@ _AMOUNT_LABELS = {
     "fcf": re.compile(r"\b(?:free\s+cash\s+flow|fcf)\b"),
     "closing_debt": re.compile(r"\b(?:closing|ending|total|gross)\s+debt\b|^debt(?:\s*\(.*\))?$"),
     "closing_cash": re.compile(
-        r"\b(?:closing|ending|total)\s+cash\b|^cash(?:\s*&\s*equivalents)?(?:\s*\(.*\))?$"
+        r"\b(?:closing|ending|total)\s+cash(?!\s+flow\b)\b|^cash(?:\s*&\s*equivalents)?(?:\s*\(.*\))?$"
     ),
     "ebitda": re.compile(r"\bebitda\b"),
 }
 
 
-def _row_identifier(
-    header: list[str], kinds: list[str | None], row: list[str], heading: str
-) -> tuple[str, str] | None:
-    identifiers = [
-        (label.translate(_MARKUP).lower(), cell.translate(_MARKUP).lower())
-        for label, kind, cell in zip(header, kinds, row, strict=True)
-        if kind is None and not _AMOUNT_EXCLUSIONS.search(label.lower())
+_IDENTIFIERS = {"case", "scenario", "year", "fy", "period", "fiscal year", "forecast", "case/year"}
+_NON_ANNUAL = re.compile(r"\b(?:q[1-4]|[1-4]q|quarter(?:ly)?|ltm|ttm|n/a)\b")
+_Observations = dict[tuple[str, str, str], list[tuple[float, int]]]
+
+
+def _column_metrics(label: str) -> tuple[str, ...]:
+    if re.fullmatch(r"(?:closing )?debt/cash(?: \(.*\))?", label):
+        return ("closing_debt", "closing_cash")
+    if re.fullmatch(r"(?:gross|total)/net leverage(?: \(x\))?", label):
+        return ("total_leverage", "net_leverage")
+    kind = _forecast_kind(label)
+    return (kind,) if kind else ()
+
+
+def _row_identifier(header: list[str], row: list[str], heading: str) -> tuple[str, str] | None:
+    fields = [
+        (label, _normalize_label(cell))
+        for label, cell in zip(header, row, strict=True)
+        if label in _IDENTIFIERS
     ]
-    fields = [cell for label, cell in identifiers if label in {"case", "scenario", "year", "fy"}]
-    if not any(_YEAR.search(cell) for cell in fields):
-        fields = [cell for _, cell in identifiers]
-    text = " ".join(fields)
+    if not fields and (
+        not header[0] or re.fullmatch(r"(?:case|scenario)\s*[+/]\s*(?:year|fy)", header[0])
+    ):
+        fields = [("case", _normalize_label(row[0]))]
+    text = " ".join(cell for _, cell in fields)
     match = _YEAR.search(text)
-    if match is None or len(re.findall(r"\d{4}", text)) != 1:
+    if not match or _NON_ANNUAL.search(text) or len(re.findall(r"\d{4}", text)) != 1:
         return None
-    for label, cell in identifiers:
+    if any(
+        not _YEAR.fullmatch(cell)
+        for label, cell in fields
+        if label in {"year", "fy", "period", "fiscal year"}
+    ):
+        return None
+    for label, cell in fields:
         if label in {"case", "scenario"} and cell:
-            return _case(cell), match[1]
-    return _case(text) or heading, match[1]
+            case = _case(cell)
+            return (case, match[1]) if case else None
+    case = _case(text) or (heading if _YEAR.fullmatch(text.strip()) else "")
+    return (case, match[1]) if case else None
 
 
-def _stated_forecast_values(markdown: str) -> dict[tuple[str, str], dict[str, tuple[float, int]]]:
-    stated: dict[tuple[str, str], dict[str, tuple[float, int]]] = {}
-    for heading, header, rows in _markdown_tables(markdown):
-        kinds = [_forecast_kind(label) for label in header]
+def _record_row(
+    stated: _Observations, identifier: tuple[str, str], kinds: list[tuple[str, ...]], row: list[str]
+) -> None:
+    for metrics, cell in zip(kinds, row, strict=True):
+        parts = cell.split("/") if len(metrics) == 2 else [cell]
+        if len(parts) != len(metrics):
+            continue
+        for kind, part in zip(metrics, parts, strict=True):
+            value = _number(part, kind)
+            if value is not None and isfinite(value[0]):
+                stated.setdefault((*identifier, kind), []).append(value)
+
+
+def _stated_forecast_values(markdown: str) -> _Observations:
+    stated: _Observations = {}
+    for heading, labels, rows in _markdown_tables(markdown):
+        header = [re.sub(r"\s*/\s*", "/", _normalize_label(label)) for label in labels]
+        kinds = [_column_metrics(label) for label in header]
+        if not any(kinds):
+            continue
         for row in rows:
             if len(row) != len(header):
                 continue
-            identifier = _row_identifier(header, kinds, row, heading)
-            if not identifier or not identifier[0]:
-                continue
-            values = stated.setdefault(identifier, {})
-            for kind, cell in zip(kinds, row, strict=True):
-                if kind and kind not in values:
-                    value = _number(cell, kind)
-                    if value is not None and isfinite(value[0]):
-                        values[kind] = value
+            identifier = _row_identifier(header, row, heading)
+            if identifier:
+                _record_row(stated, identifier, kinds, row)
     return stated
 
 
@@ -388,21 +423,19 @@ def _compare_forecast_years(outputs: dict[str, Any], markdown: str) -> dict[str,
     for (case, year, kind), (index, python_value) in expected.items():
         label = f"{case} FY{year}"
         years.setdefault(label, False)
-        values = stated.get((case, year))
-        if values is None and case == "DOWNSIDE_DRIVERS":
-            values = stated.get(("DOWNSIDE", year))
-        if values is None and case == "DOWNSIDE":
-            values = stated.get(("DOWNSIDE_STRESS", year))
-        if not values or kind not in values:
+        values = stated.get((case, year, kind))
+        if not values and case == "DOWNSIDE_DRIVERS":
+            values = stated.get(("DOWNSIDE", year, kind))
+        if not values:
             missing.append(f"{label} {kind}")
             continue
         years[label] = True
-        handoff, decimals = values[kind]
-        if abs(handoff - python_value) > 10.0**-decimals + 1e-9:
-            key = f"{case} {kind} FY{year}"
-            if cases.keys() == {"DOWNSIDE"}:
-                key = f"{kind} FY{year}" if index else kind
-            mismatches[key] = {"handoff": handoff, "python": python_value}
+        key = f"{case} {kind} FY{year}"
+        if cases.keys() == {"DOWNSIDE"}:
+            key = f"{kind} FY{year}" if index else kind
+        for handoff, decimals in values:
+            if abs(handoff - python_value) > 10.0**-decimals + 1e-9:
+                mismatches[key] = {"handoff": handoff, "python": python_value}
     compared = len(expected) - len(missing)
     return {
         "S6_expected_cells": len(expected),
@@ -424,7 +457,7 @@ def _s6_mismatches(reader: _RunReader) -> dict[str, Any] | None:
     )
     for delivery in deliveries:
         path = delivery / "forecast_exact.json"
-        if not path.exists():
+        if not path.exists() and not path.is_symlink():
             continue
         exact = reader.load_json(path, dict) or {}
         outputs = exact.get("outputs")
