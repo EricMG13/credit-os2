@@ -221,7 +221,11 @@ def _save(db: Connection, vintage: MacroVintage) -> None:
 def _csv_rows(body: str, series: MacroSeries) -> list[tuple[MacroPoint, str]]:
     """Read normalized archive columns or a single-series current CSV."""
     rows = csv.DictReader(io.StringIO(body), strict=True)
-    headers = rows.fieldnames or []
+    headers = [
+        key if (key := header.strip().lower()) in ("date", "observation_date") else header
+        for header in rows.fieldnames or []
+    ]
+    rows.fieldnames = headers
     day_key = "observation_date" if "observation_date" in headers else "date"
     value_key = "value_text" if "value_text" in headers else series.series_id
     if len(headers) != len(set(headers)) or {day_key, value_key} - set(headers):
@@ -289,7 +293,8 @@ def query_macro_as_of(
         return MacroAsOf("intraday_precision_unavailable")
     known = next(iter(released), None)
     available = next((v for v in released if _eligible(v.ingestion_time_utc, as_of)), None)
-    return MacroAsOf("ok", MacroHistory(known, vintages[0], available))
+    history = MacroHistory(known, vintages[0], available)
+    return MacroAsOf("vintage_unavailable" if known is None else "ok", history)
 
 
 @dataclass(frozen=True)
@@ -319,7 +324,8 @@ def record_macro_observation(
     release = vintage.release_vintage_utc
     instant = release if isinstance(release, datetime) else None
     basis = f"Release vintage: {release.isoformat()} ({vintage.precision_kind})"
-    observation_id = f"{field.field_id}:{vintage.series.series_id}:{day}:{release.isoformat()}"
+    key = (field.issuer_id, field.field_id, vintage.series.series_id, str(day), release.isoformat())
+    observation_id = hashlib.sha256(json.dumps(key).encode()).hexdigest()
     observation = ConnectorObservation(
         connector_id=field.connector_id,
         descriptor_version=field.descriptor_version,

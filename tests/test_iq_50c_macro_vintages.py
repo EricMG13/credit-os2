@@ -12,11 +12,12 @@ import test_iq_40d_routes as note_routes
 import test_iq_50a_chat_consumers as chat_cases
 import test_iq_50a_notes_consumers as note_cases
 from test_iq_40a_publication_authority import _create, _host
-from test_iq_50a_observations import NOW, POLICY, SAMPLE
+from test_iq_50a_observations import AUTH, NOW, POLICY, SAMPLE
 from test_iq_50a_registry_rights import DEFINITION, FIELD, _change, _checks
 
 from deploy_workflow.accounts.store import write_transaction
 from deploy_workflow.iq import connectors, notes, thesis
+from deploy_workflow.iq.connector_observations import resolve_observation
 from deploy_workflow.iq.macro_vintages import (
     MacroConnectorField,
     MacroSeries,
@@ -68,19 +69,13 @@ SOURCE = "synthetic:release-control"
 MARKER = "Synthetic DGS10 release 2026-01-30 at 1330 UTC 2.40 percent"
 HEADER = "observation_date,release_vintage_utc,value_text\n"
 CONNECTOR = MacroConnectorField("macro_control", 1, "yield", "acme", "Synthetic Treasury yield")
-MACRO_POLICY = DEFINITION | {
-    "source_class": "macro",
-    "cutoff_policy": "release_vintage_inclusive",
-    "fields": [
-        FIELD
-        | {
-            "field_id": CONNECTOR.field_id,
-            "unit": PERCENT,
-            "currency": None,
-            "definition": CONNECTOR.definition,
-        }
-    ],
+MACRO_FIELD = FIELD | {
+    "field_id": CONNECTOR.field_id,
+    "unit": PERCENT,
+    "currency": None,
+    "definition": CONNECTOR.definition,
 }
+MACRO_POLICY = DEFINITION | {"cutoff_policy": "release_vintage_inclusive", "fields": [MACRO_FIELD]}
 
 
 @pytest.fixture
@@ -100,7 +95,6 @@ def _query(db, cutoff=RECEIVED_FIRST):
 
 
 def test_ex_50c_01_exact_changes_use_each_series_observed_dates(vintage_db):
-    """[SYNTHETIC-UNIT]"""
     series = (MacroSeries("fred", "HY", PERCENT), MacroSeries("fred", "TEN", PERCENT))
     csvs = (
         "observation_date,HY\n2026-11-20,3.08\n2026-11-23,.\n2026-11-24,3.12\n",
@@ -129,9 +123,10 @@ def test_ex_50c_01_exact_changes_use_each_series_observed_dates(vintage_db):
     assert (ten_before.value_text, ten_after.value_text) == ("4.335", "4.30")
 
 
-def test_ex_50c_02_current_snapshot_cannot_be_staged_for_a_draft(vintage_db, live):
+@pytest.mark.parametrize("body", [f"{HEADER}{DAY},,2.40\n", f"DATE,DGS10\n{DAY},2.40\n"])
+def test_ex_50c_02_current_snapshot_cannot_be_staged_for_a_draft(vintage_db, live, body):
     """[SYNTHETIC-UNIT] Current CSV and [CONTROLLED-OFFLINE-FIXTURE] draft staging."""
-    snapshot = _ingest(vintage_db, release="")
+    snapshot = ingest_macro_csv(vintage_db, SERIES, body, ingested_at=NOW, source_ref=SOURCE)
     before = tuple(vintage_db.iterdump())
     result = query_macro_as_of(vintage_db, SERIES, DAY, cutoff=NOW, current_snapshot=snapshot)
     assert result.status == "vintage_unavailable" and result.historical is None
@@ -151,28 +146,29 @@ def test_ex_50c_02_current_snapshot_cannot_be_staged_for_a_draft(vintage_db, liv
 @pytest.mark.parametrize(
     ("cutoff", "known", "available", "lagged"),
     [
+        ("2026-02-27T13:29:59Z", None, None, False),
         ("2026-02-27T13:29:59Z", "2.40", "2.40", False),
         ("2026-02-27T13:30:00Z", "2.65", "2.40", True),
         ("2026-02-27T14:00:00Z", "2.65", "2.65", False),
     ],
 )
-def test_ex_50c_03_distinguishes_release_and_ingestion(
-    vintage_db, cutoff, known, available, lagged
-):
-    """[SYNTHETIC-UNIT]"""
-    _ingest(vintage_db)
+def test_ex_50c_03_release_and_ingestion_cutoffs(vintage_db, cutoff, known, available, lagged):
+    if known is not None:
+        _ingest(vintage_db)
     _ingest(vintage_db, SECOND, "2.65", ingested=RECEIVED_SECOND)
     result = _query(vintage_db, datetime.fromisoformat(cutoff))
-    assert result.status == "ok" and result.current_snapshot is None
+    assert result.status == ("vintage_unavailable" if known is None else "ok")
+    assert result.current_snapshot is None
     history = result.historical
     assert history.released_by_then is history.known_then
-    assert history.known_then.point.value_text == known
-    assert history.available_in_workspace_then.point.value_text == available
+    released, ingested = history.known_then, history.available_in_workspace_then
+    assert (released.point.value_text if released else None) == known
+    assert (ingested.point.value_text if ingested else None) == available
     assert history.latest.point.value_text == "2.65" and history.ingestion_lag is lagged
+    assert history.latest.release_vintage_utc == datetime.fromisoformat(SECOND)
 
 
 def test_ex_50c_03_date_only_release_refuses_intraday(vintage_db):
-    """[SYNTHETIC-UNIT]"""
     _ingest(vintage_db, "2026-01-30")
     result = _query(vintage_db)
     assert result.status == "intraday_precision_unavailable" and result.historical is None
@@ -183,7 +179,6 @@ def test_ex_50c_03_date_only_release_refuses_intraday(vintage_db):
 
 
 def test_ex_50c_03_retries_keep_first_ingestion_and_conflicts_roll_back(vintage_db):
-    """[SYNTHETIC-UNIT]"""
     _ingest(vintage_db)
     first = _query(vintage_db).historical.latest
     _ingest(vintage_db, ingested=RECEIVED_SECOND)
@@ -225,6 +220,22 @@ def evidence(live, monkeypatch, archived_release):
             host, archived_release, actor=live.owner, field=CONNECTOR, now=NOW
         )
     return live, saved
+
+
+def test_same_macro_release_resolves_for_both_issuers(evidence, archived_release):
+    wave, first = evidence
+    actor, field = wave.owner, replace(CONNECTOR, issuer_id="other")
+    scope = {"actor": actor, "authority": AUTH, "now": NOW, "requested_use": "display"}
+    with _host(wave) as host:
+        second = record_macro_observation(host, archived_release, actor=actor, field=field, now=NOW)
+        for saved, issuer in ((first, "acme"), (second, "other")):
+            link = {
+                "observation_id": saved.observation_id,
+                "expected_version": saved.observation_version,
+            }
+            resolved = resolve_observation(host, connector_id=field.connector_id, **scope, **link)
+            assert (resolved.issuer_id, resolved.value_text) == (issuer, "2.40")
+    assert first.observation_id != second.observation_id
 
 
 def _chat_draft(iq, actor):
