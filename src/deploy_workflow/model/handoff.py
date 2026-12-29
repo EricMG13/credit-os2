@@ -2898,12 +2898,17 @@ def _module_system(
     )
 
 
+def _source_pages(sources: Mapping[str, bytes]) -> dict[str, int]:
+    return {name: len(_pages(name, raw)) for name, raw in sources.items()}
+
+
 def _seed_history(  # noqa: PLR0913 -- the seed's run data and exact first/repair input
     system: str,
     run: Run,
     module_id: str,
     source_hashes: Mapping[str, str],
     *,
+    source_pages: Mapping[str, int] | None = None,
     attempt: int = 1,
     feedback: tuple[str, ...] = (),
     draft: bytes | None = None,
@@ -2939,6 +2944,8 @@ def _seed_history(  # noqa: PLR0913 -- the seed's run data and exact first/repai
         "sources": source_hashes,
         "handoffs": {} if handoffs is None else handoffs,
     }
+    if source_pages is not None:
+        context["source_pages"] = dict(source_pages)
     return [Message("system", system), Message("user", dump_json(context))]
 
 
@@ -2951,6 +2958,7 @@ def first_handoff_reservation(  # noqa: PLR0913 -- the initial request and its p
     instructions: bytes,
     source_hashes: Mapping[str, str],
     *,
+    source_pages: Mapping[str, int] | None = None,
     config: str,
     max_output: int,
     effort: str,
@@ -2960,7 +2968,7 @@ def first_handoff_reservation(  # noqa: PLR0913 -- the initial request and its p
     CP-0 has no upstream handoffs and is offered only the base tools.
     """
     system = _module_system(instructions, searching=False, looking=False, compact=False)
-    history = _seed_history(system, run, "CP-0", source_hashes)
+    history = _seed_history(system, run, "CP-0", source_hashes, source_pages=source_pages)
     seed = redacted_request(Redactor(), TurnRequest(tuple(history), TOOLS, max_output, effort))
     return handoff_reservation_usd(config, len(_request_bytes(seed)), max_output)
 
@@ -3616,11 +3624,13 @@ class HandoffExecutor:
             host_searching=host_searching,
             module_id=task.module_id,
         )
+        source_pages = _source_pages(task.sources)
         history = _seed_history(
             system,
             task.run,
             task.module_id,
             {name: hashlib.sha256(raw).hexdigest() for name, raw in task.sources.items()},
+            source_pages=source_pages,
             attempt=task.attempt,
             feedback=task.feedback,
             draft=task.draft,

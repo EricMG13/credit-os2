@@ -2111,12 +2111,31 @@ def _refuse_provider_settings(given: Mapping[str, bool]) -> None:
         raise LaunchRefused(f"--config host calls no provider and does not take {', '.join(named)}")
 
 
+def _cp0_page_counts(
+    directory: Path, sources: Mapping[str, HandoffInput], staged: Mapping[str, bytes]
+) -> dict[str, int]:
+    counts = {}
+    for name, spec in sources.items():
+        # Converted filings and refreshed workbooks are pinned before they reach disk.
+        raw = (
+            staged[spec.path]
+            if spec.path in staged
+            else Path(os.path.normpath(directory / spec.path)).read_bytes()
+        )
+        if _sha(raw) != spec.sha256:
+            raise ValueError(f"cpos_input_changed: {name}")
+        counts[name] = len(_pages(name, raw))
+    return counts
+
+
 def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
     config: str,
     run: Run,
     texts: Mapping[str, bytes],
     sources: Mapping[str, HandoffInput],
     *,
+    directory: Path,
+    staged: Mapping[str, bytes],
     high: frozenset[str],
     web_search: bool,
 ) -> Decimal:
@@ -2141,6 +2160,7 @@ def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
         run,
         texts["CP-0"],
         {name: spec.sha256 for name, spec in cp0_sources.items()},
+        source_pages=_cp0_page_counts(directory, cp0_sources, staged),
         config=config,
         max_output=output_limit(config),
         effort="high" if "CP-0" in high else CONFIGS[config].effort,
@@ -2838,7 +2858,16 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
     }
     high = sent_at_high(config, high_modules, ordered)
-    hold = _first_call_hold(config, run, texts, own_sources, high=high, web_search=web_search)
+    hold = _first_call_hold(
+        config,
+        run,
+        texts,
+        own_sources,
+        directory=directory,
+        staged={**converted, **staged_rv},
+        high=high,
+        web_search=web_search,
+    )
     frozen = held is not None or approved is not None
     direction_comparison = prior is not None
     if not host and prior is not None and history.runs:
