@@ -890,7 +890,13 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     if _app_page(path, signal=routes.signal is not None, sign_in=handler.accounts is not None):
         raise http_base.Reply(200, routes.page, _PAGE_HEADERS)
     signal_host.divert(routes.signal, handler, url)
-    _auth_me(handler.accounts, url, handler.account, local=handler.local_user_id is not None)
+    _auth_me(
+        handler.accounts,
+        url,
+        handler.account,
+        local=handler.local_user_id is not None,
+        host_private_dir=routes.host_private_dir,
+    )
     run_access = _run_access(handler.accounts, handler.account)
     account_id, csrf = (
         _snapshot_identity(handler)
