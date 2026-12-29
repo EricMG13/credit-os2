@@ -2,6 +2,7 @@ export interface WorkspaceFlagsReply {
   workspacePreview: boolean;
   previewSendEnabled: boolean;
   selectionWritesEnabled: boolean;
+  iqChatAccess?: boolean;
   activeModel: {
     id: "copilot-luna-xhigh";
     label: "Luna · Extra high";

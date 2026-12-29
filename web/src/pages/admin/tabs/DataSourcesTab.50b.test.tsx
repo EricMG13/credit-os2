@@ -210,3 +210,38 @@ it("shows the same unavailable card for restricted and unknown mounted IQ links"
     `${analyst}/missing/observations/two`,
   ]);
 });
+
+it("renders Data sources without chat fetches when iqChatAccess is false", async () => {
+  const fetcher = vi.fn<typeof fetch>((input) =>
+    urlOf(input) === analyst
+      ? Promise.resolve(Response.json({ connectors: [source] }))
+      : Promise.reject(new Error(`unexpected fetch ${urlOf(input)}`)),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  render(
+    <IqChat
+      search=""
+      flags={{
+        workspacePreview: false,
+        previewSendEnabled: false,
+        selectionWritesEnabled: false,
+        iqChatAccess: false,
+        activeModel: {
+          id: "copilot-luna-xhigh",
+          label: "Luna · Extra high",
+          vendor: "OpenAI",
+          family: "GPT-6 Luna",
+          route: "via Copilot",
+          thinking: "Extra high",
+        },
+        catalogAlternatives: [],
+      }}
+    />,
+  );
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(screen.queryByText("Could not load chats.")).toBeNull();
+  press(button("Data sources"));
+  const picker = within(await screen.findByRole("region", { name: "Data sources" }));
+  expect(await picker.findByText("Desk rates")).toBeVisible();
+  expect(fetcher.mock.calls.map(([input]) => urlOf(input))).toEqual([analyst]);
+});

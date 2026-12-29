@@ -65,7 +65,7 @@ import {
 import * as V2 from "./apiV2";
 import { IqWorkspacePreview } from "./IqWorkspacePreview";
 import { SelectionUnavailable } from "./SelectionUnavailable";
-import { DataSourceObservation, DataSourcePicker } from "./DataSourcePicker";
+import { DataSourceObservation, DataSourcePicker, DataSourcesWorkspace } from "./DataSourcePicker";
 import { BlankPicker } from "./BlankPicker";
 import {
   LIBRARY_UNAVAILABLE,
@@ -918,6 +918,7 @@ export function IqChat(props: ComponentProps<typeof IqChatWorkspace>) {
   const source = query.get("source");
   const obs = query.get("obs");
   if (source?.trim() && obs?.trim()) return <DataSourceObservation source={source} obs={obs} />;
+  if (props.flags?.iqChatAccess === false) return <DataSourcesWorkspace />;
   return <IqChatWorkspace {...props} />;
 }
 

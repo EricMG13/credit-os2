@@ -1,5 +1,6 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
+import { Button } from "@/components/base/buttons/button";
 import {
   loadAnalystDataSources,
   loadAnalystObservation,
@@ -59,6 +60,33 @@ export function DataSourcePicker() {
         </ul>
       )}
     </section>
+  );
+}
+
+export function DataSourcesWorkspace() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="grid min-h-full content-start bg-surface-page">
+      <header className="flex items-center justify-between gap-3 border-b border-border-hairline bg-surface-card px-4 py-3">
+        <div className="grid gap-0.5">
+          <h1 className="font-display text-h3 text-text-primary">Research data sources</h1>
+          <p className="text-small text-text-secondary">
+            Inspect approved sources, field definitions, and live access rights.
+          </p>
+        </div>
+        <Button
+          size="sm"
+          color="secondary"
+          aria-expanded={open}
+          onPress={() => {
+            setOpen((value) => !value);
+          }}
+        >
+          Data sources
+        </Button>
+      </header>
+      {open && <DataSourcePicker />}
+    </div>
   );
 }
 
