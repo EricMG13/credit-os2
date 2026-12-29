@@ -36,7 +36,7 @@ import react_frontend
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.run_start import service as run_start_service
 from deploy_workflow.signal import service as signal_service
-from react_frontend import Server, routes_data_sources, signal_host
+from react_frontend import Server, signal_host
 
 REPO = Path(__file__).resolve().parent.parent
 METHODS = ("GET", "POST", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS")
@@ -362,16 +362,18 @@ class Spies:
             "_scenario_request",
             self._wrap("scenarios", react_frontend._scenario_request, other_only=True),
         )
-        monkeypatch.setattr(
-            routes_data_sources,
-            "analyst_request",
-            self._wrap("data_sources", routes_data_sources.analyst_request),
-        )
+        iq_request = react_frontend._iq_request
+
+        def iq_spy(handler: Any, url: urllib.parse.SplitResult, routes: Any) -> None:
+            if handler.command in OTHER_METHODS or _data_sources_path(url.path):
+                calls.append("iq")
+            iq_request(handler, url, routes)
+
+        monkeypatch.setattr(react_frontend, "_iq_request", iq_spy)
         for name, label in (
             ("_admin_api_request", "admin"),
             ("_iq_1b_request", "iq"),
             ("_iq_chat_any_request", "iq"),
-            ("_app_iq_request", "iq"),
         ):
             spy = self._wrap(label, getattr(react_frontend, name), other_only=True)
             monkeypatch.setattr(react_frontend, name, spy)
@@ -566,8 +568,7 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
         )
         return ["scenarios"], 405 if mounted else 404
     if own.startswith("/connected/iq/"):
-        calls = ["iq", "data_sources"] if _data_sources_path(own) else ["iq"]
-        return calls, _iq_reader_status(own)
+        return ["iq"], _iq_reader_status(own)
     return (["market"], 403) if _market_own_answer(path, method) else ([], 501)
 
 
@@ -742,7 +743,7 @@ def test_the_same_rows_reach_their_routes_with_a_session(
         else:
             assert (calls, status) == _closed_row(path, method), row
         if _data_sources_path(_own_path(path)):
-            assert calls[-1:] == ["data_sources"], row
+            assert calls[-1:] == ["iq"], row
             assert status == (503 if method == "GET" else 405), row
         fired += bool(calls)
         refused += status == 501

@@ -31,6 +31,7 @@ _ANALYST_PATH = "/connected/iq/data-sources"
 _OBSERVATION = re.compile(r"/connected/iq/data-sources/([^/]+)/observations/([^/]+)")
 _BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
 _BAD_SEGMENT = re.compile(r"[/\\\x00-\x1f\x7f-\x9f]")
+_CONNECTOR_ID = re.compile(r"(?!.*\.\.)(?!\.$)[A-Za-z0-9._~-]+")
 _ACTIONS = {
     "register": connectors.register_connector,
     "validate": connectors.validate_connector,
@@ -54,12 +55,14 @@ def is_analyst_path(path: str) -> bool:
     return path == _ANALYST_PATH or _OBSERVATION.fullmatch(path) is not None
 
 
-def _segment(raw: str) -> str:
+def _segment(raw: str, *, connector: bool = False) -> str:
     try:
         key = unquote(raw, errors="strict")
     except UnicodeDecodeError as error:
         raise connectors.ConnectorNotFound() from error
     if _BAD_ESCAPE.search(raw) or _BAD_SEGMENT.search(key) or key in {".", ".."}:
+        raise connectors.ConnectorNotFound()
+    if connector and not _CONNECTOR_ID.fullmatch(key):
         raise connectors.ConnectorNotFound()
     return key
 
@@ -104,6 +107,8 @@ def _mutation_request(
         "now": datetime.now(UTC),
     }
     if action == "register":
+        if not _CONNECTOR_ID.fullmatch(key):
+            raise connectors.ConnectorRefused("invalid_connector_id")
         definition = payload.get("definition")
         if not isinstance(definition, dict):
             raise connectors.ConnectorError(400, "invalid_request")
@@ -162,7 +167,7 @@ def admin_reply(
         if host is None:
             raise connectors.ConnectorUnavailable()
         item = _ADMIN_ITEM.fullmatch(url.path)
-        key = _segment(item[1]) if item is not None else None
+        key = _segment(item[1], connector=True) if item is not None else None
         existing_iq = iq_path if iq_path is not None and os.path.lexists(iq_path) else None
         if payload is not None:
             result = _mutate(host, existing_iq, actor, key, payload)
@@ -225,7 +230,7 @@ def analyst_request(handler: "_SignalReplies", url: SplitResult, routes: "_AppRo
             if match := _OBSERVATION.fullmatch(url.path):
                 item = connector_observations.resolve_observation(
                     db,
-                    connector_id=_segment(match[1]),
+                    connector_id=_segment(match[1], connector=True),
                     observation_id=_segment(match[2]),
                     actor=actor,
                     authority=authority,

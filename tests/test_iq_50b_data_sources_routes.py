@@ -8,8 +8,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import pytest
 from account_fixtures import make_account
@@ -20,12 +21,13 @@ from test_p4_01e_wiring import CONNECTORS, _request
 from web_serving import serving, write_web_folder
 
 from deploy_workflow.accounts import entitlements, sessions, store
+from deploy_workflow.http_base import Reply
 from deploy_workflow.iq import connector_observations, connectors, install
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.publications import DealEntitlementDto
-from react_frontend import Server, routes_data_sources
+from react_frontend import Server, _SignalReplies, routes_data_sources
 
 PICKER = "/connected/iq/data-sources"
 KEY = "internal_library"
@@ -101,12 +103,13 @@ def _source(app: App, key: str, **overrides: Any) -> connector_observations.Conn
         )
 
 
-def _snapshot(app: App) -> tuple[dict[str, str], dict[str, str]]:
+def _snapshot(app: App) -> tuple[dict[str, str], ...]:
     with (
         install.connect(app.iq, "ro") as iq,
         closing(open_host_private(app.host, read_only=True)) as host,
+        closing(store.open_db(app.accounts, create=False)) as accounts,
     ):
-        return install.table_digests(iq), install.table_digests(host)
+        return tuple(map(install.table_digests, (iq, host, accounts)))
 
 
 def _revision(app: App, key: str = KEY) -> tuple[int, int, int]:
@@ -120,14 +123,18 @@ def _observation(key: str, observation_id: str = SAMPLE.observation_id) -> str:
     return f"{PICKER}/{key}/observations/{observation_id}"
 
 
-def test_impact_preview_uses_two_read_only_stores(app: App) -> None:
+def test_impact_preview_writes_nothing_even_when_renewal_is_due(app: App) -> None:
     """EX-50B-01 includes a real IQ draft linked by a durable observation pin."""
     saved = _source(app, KEY)
     with install.connect(app.iq) as iq, closing(open_host_private(app.host)) as host:
         note_id = _draft(iq, app.analyst)
         _pin(iq, host, app.analyst, note_id, saved)
+    now = datetime.now(UTC)
+    with closing(store.open_db(app.accounts)) as db:
+        token = sessions.mint_session(db, app.admin.id, now=now - 2 * sessions.REFRESH_AFTER)
+        assert sessions.refresh_due(db, token, now=now)
     before = _snapshot(app)
-    get = partial(_call, app, "GET", token=app.admin_token)
+    get = partial(_call, app, "GET", token=token)
     observe_host = patch.object(routes_data_sources, "open_host_private", wraps=open_host_private)
     with (
         observe_host as host_open,
@@ -266,6 +273,10 @@ def test_admin_auth_and_lifecycle(app: App) -> None:
     key = "series-a"
     change = partial(_call, app, "POST", CONNECTORS, app.admin_token)
     base = {"connectorId": key, "definition": DEFINITION, "checks": list(_checks(app.admin.id))}
+    register = base | {"action": "register", "expectedRev": 0, "operationId": "invalid"}
+    rejected = (422, {"error": "invalid_connector_id"})
+    for invalid in ("bad/id", "bad..id", "bad id", "bad%2Fid", "."):
+        assert change(register | {"connectorId": invalid}) == rejected
     for rev, action in enumerate(("register", "validate", "approve", "suspend", "retire")):
         request = base | {"action": action, "expectedRev": rev, "operationId": f"change-{rev}"}
         status, receipt = change(request)
@@ -283,19 +294,31 @@ def test_admin_auth_and_lifecycle(app: App) -> None:
     assert _snapshot(app) == before
 
 
-def test_preview_and_disabled_accounts_cannot_read_sources(app: App, tmp_path: Path) -> None:
+def test_disabled_session_is_rejected_by_the_http_gate(app: App) -> None:
     _source(app, KEY)
     get = partial(_call, app, "GET", token=app.analyst_token)
     assert get(_observation(KEY))[0] == 200
     with closing(store.open_db(app.accounts)) as db:
         store.disable_account(db, app.analyst.id)
     for path in (PICKER, _observation(KEY)):
-        assert get(path)[0] == 401  # The shared session gate rejects the revoked session first.
-    with serving(
-        tmp_path / "shared", tmp_path / "web", host_private_dir=app.host, read_only=True
-    ) as preview:
+        assert get(path) == (401, {"error": "sign in first"})
+
+
+def test_analyst_request_fails_closed(app: App) -> None:
+    handler = object.__new__(cast(type[_SignalReplies], app.server.RequestHandlerClass))
+    routes = handler._routes
+    assert routes is not None and not routes.preview and routes.host_private_dir == app.host
+    handler.command = "GET"
+    for actor, config, status in (
+        (replace(app.analyst, disabled=True), routes, 404),
+        (app.analyst, routes._replace(host_private_dir=None), 503),
+        (app.analyst, routes._replace(preview=True), 503),
+    ):
+        handler.account = actor
         for path in (PICKER, _observation(KEY)):
-            assert _request(preview, "GET", path)[0] == 404
+            with pytest.raises(Reply) as denied:
+                routes_data_sources.analyst_request(handler, urlsplit(path), config)
+            assert (denied.value.status, denied.value.body) == (status, {"error": "unavailable"})
 
 
 def test_repair_requires_an_action_revision_operation_and_reason(app: App) -> None:
