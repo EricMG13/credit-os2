@@ -21,31 +21,15 @@ from deploy_workflow.iq.connectors import (
     ConnectorRights,
     lookup_connector_analyst,
 )
+from deploy_workflow.iq.notes import _read_snapshot
 from deploy_workflow.research.webfetch import ConnectionTarget
 
 Operation = Literal["catalogue", "call", "reopen"]
 _REQUEST_ID = "offline"
 
 
-def _schema_json(value: object) -> str:
-    if type(value) is Decimal:
-        if not value.is_finite():
-            raise ValueError("non-finite decimal")
-        return str(value)
-    if type(value) is list:
-        return "[" + ",".join(_schema_json(item) for item in value) + "]"
-    if type(value) is dict:
-        if not all(type(key) is str for key in value):
-            raise ValueError("schema keys must be strings")
-        body = ",".join(
-            f"{mcp_client._canonical(key)}:{_schema_json(value[key])}" for key in sorted(value)
-        )
-        return "{" + body + "}"
-    return mcp_client._canonical(value)
-
-
 def canonical_schema_sha256(input_schema: object, output_schema: object) -> str:
-    body = _schema_json({"inputSchema": input_schema, "outputSchema": output_schema})
+    body = mcp_client._canonical({"inputSchema": input_schema, "outputSchema": output_schema})
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
@@ -73,8 +57,10 @@ class _Response:
         self._delay = reply.body_seconds
 
     def read(self, size: int) -> bytes:
-        self._transport.seconds += self._delay
-        self._delay = 0.0
+        delay, self._delay = self._delay, 0.0
+        self._transport.seconds += delay
+        if delay > mcp_client.SOCKET_TIMEOUT_S:
+            raise TimeoutError("replay socket timeout")
         return self._body.read(size)
 
     def getheader(self, name: str) -> str | None:
@@ -248,13 +234,18 @@ class OfflineQualification:
             raise QualificationRefused("unavailable", status=503)
         try:
             server = mcp_servers.get(self._iq, self._scope.server_id)
-            view = lookup_connector_analyst(
-                self._host,
-                actor=self._scope.actor,
-                connector_id=self._scope.connector_id,
-                authority=self._scope.authority,
-                now=now,
-            )
+            with _read_snapshot(self._host):
+                view = lookup_connector_analyst(
+                    self._host,
+                    actor=self._scope.actor,
+                    connector_id=self._scope.connector_id,
+                    authority=self._scope.authority,
+                    now=now,
+                )
+                sql = """SELECT v.schema_sha256 FROM connector_state s JOIN connector_versions v
+                         ON (v.connector_id, v.version) = (s.connector_id, s.active_version)
+                         WHERE s.connector_id = ?"""
+                digest = self._host.execute(sql, (self._scope.connector_id,)).fetchone()[0]
         except mcp_servers.Missing as error:
             raise QualificationRefused("unavailable", status=404) from error
         except ConnectorError as error:
@@ -265,15 +256,19 @@ class OfflineQualification:
             or view["sourceClass"] != "external_mcp"
         ):
             raise QualificationRefused("unavailable", status=404)
+        self._check_pin(digest)
         rights = ConnectorRights.from_policy(view["rights"])
         for right in use.rights():
             if not getattr(rights, right):
                 raise QualificationRefused(f"{right}_not_permitted")
         return server
 
-    def _require_ready(self) -> None:
-        if self._status == "invalidated":
+    def _check_pin(self, digest: str) -> None:
+        if self._status == "invalidated" or digest != self._scope.schema_sha256:
+            self._status = "invalidated"
             raise QualificationRefused("schema_pin_mismatch", status=409)
+
+    def _require_ready(self) -> None:
         if self._status != "ready":
             raise QualificationRefused("tool_unavailable", status=404)
 
@@ -299,8 +294,6 @@ class OfflineQualification:
     def inspect_catalogue(self, *, now: datetime, admin_toggle: bool) -> None:
         with self._measure("catalogue"):
             server = self._access(now, admin_toggle, ReadUse())
-            if self._status == "invalidated":
-                raise QualificationRefused("schema_pin_mismatch", status=409)
             self._status = "pending"
             # Read the raw JSON-RPC envelope before the client list projection normalizes decimals.
             request_id, body, media = mcp_client._post(
@@ -311,9 +304,7 @@ class OfflineQualification:
                 digest = _tool_schema(self._scope, result)
             except (ValueError, RecursionError):
                 raise QualificationRefused("bad_reply", status=503) from None
-            if digest != self._scope.schema_sha256:
-                self._status = "invalidated"
-                raise QualificationRefused("schema_pin_mismatch", status=409)
+            self._check_pin(digest)
             self._access(now, admin_toggle, ReadUse())
             self._status = "ready"
 

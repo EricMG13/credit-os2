@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from sqlite3 import Connection
+from unittest.mock import patch
 
 import pytest
 from iq_1b_fixtures import iq_db
@@ -66,10 +67,18 @@ class Case:
     harness: OfflineQualification
 
 
-def _register(host, admin, server, **policy):
+def _register(
+    host: Connection,
+    admin: Account,
+    server: mcp_servers.Server,
+    *,
+    version: int = 1,
+    schema_sha256: str = HASH,
+    **policy: object,
+) -> None:
     rights = asdict(connectors.ConnectorRights(display=True, retention=True)) | policy
     definition = {
-        "version": 1,
+        "version": version,
         "display_name": f"Macro archive for {ISSUER}",
         "source_class": "external_mcp",
         "operator_name": "Fixture operator",
@@ -77,22 +86,24 @@ def _register(host, admin, server, **policy):
         "credential_binding_name": "FIXTURE_KEY",
         "supported_dimensions": ["period"],
         "approved_endpoints": [server.url],
-        "schema_sha256": HASH,
+        "schema_sha256": schema_sha256,
         "max_age_seconds": 0,
         "cutoff_policy": "release_vintage_inclusive",
         "audience": {"scope": "all_analysts", "account_ids": [], "issuer_ids": []},
         "rights": rights,
     }
     scope = {"actor": admin, "connector_id": CONNECTOR, "now": NOW}
+    rev, op = (version - 1) * 3, f"v{version}"
     connectors.register_connector(
-        host, **scope, expected_rev=0, operation_id="add", definition=definition
+        host, **scope, expected_rev=rev, operation_id=f"{op}-add", definition=definition
     )
     allowed = {"account_id": admin.id, "right": "display", "permitted": True}
     denied = allowed | {"right": "export", "permitted": False}
+    checks = (allowed, denied)
     connectors.validate_connector(
-        host, **scope, expected_rev=1, operation_id="verify", checks=[allowed, denied]
+        host, **scope, expected_rev=rev + 1, operation_id=f"{op}-verify", checks=checks
     )
-    connectors.approve_connector(host, **scope, expected_rev=2, operation_id="approve")
+    connectors.approve_connector(host, **scope, expected_rev=rev + 2, operation_id=f"{op}-ok")
 
 
 @pytest.fixture
@@ -115,11 +126,11 @@ def case(tmp_path, request, monkeypatch):
 
 
 @pytest.fixture
-def enabled(monkeypatch):
+def enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gates, "ON", frozenset({"outside_mcp"}))
 
 
-def _tool(**changes):
+def _tool(**changes: object) -> dict[str, object]:
     return {
         "name": TOOL,
         "annotations": {"readOnlyHint": True},
@@ -133,7 +144,7 @@ def _reply(method, result, **delays):
     return ReplayReply(method, body, **delays)
 
 
-def _catalogue(case, *tools, admin_toggle=True):
+def _catalogue(case: Case, *tools: dict[str, object], admin_toggle: bool = True) -> None:
     response = {"tools": list(tools) or [_tool()]}
     case.replay.replies.append(_reply("tools/list", response))
     case.harness.inspect_catalogue(now=NOW, admin_toggle=admin_toggle)
@@ -149,8 +160,8 @@ def _refuses(call, code, status, *args, **kwargs):
     assert (str(caught.value), caught.value.code, caught.value.status) == (code, code, status)
 
 
-def test_switches_with_real_approved_catalogue(case, monkeypatch):
-    """EX-50E-01 — both switches must permit the same offline replay path."""
+def test_switches_with_real_approved_catalogue(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    """EX-50E-01 [SYNTHETIC-UNIT] Both switches must permit offline replay."""
     assert gates.ON == feeds.LIVE_FEEDS == frozenset()
     assert not feeds.FEEDS and not feeds.WITNESS and claims_policy.SHIPPED_V2.approved is False
     assert not gates.enabled("outside_mcp")
@@ -167,8 +178,8 @@ def test_switches_with_real_approved_catalogue(case, monkeypatch):
     assert case.replay.dispatch_count == 1 and case.harness.status == "ready"
 
 
-def test_canonical_schema_sha256_preserves_decimal_and_orders_keys():
-    """EX-50E-02 — the canonical bytes are an independent literal oracle."""
+def test_canonical_schema_sha256_preserves_decimal_and_orders_keys() -> None:
+    """EX-50E-02 [SYNTHETIC-UNIT] The canonical bytes are an independent literal oracle."""
     value = Decimal("0.1000000000000000000000000000000001")
     left = {"type": "number", "minimum": value}
     right = {"minimum": value, "type": "number"}
@@ -178,11 +189,19 @@ def test_canonical_schema_sha256_preserves_decimal_and_orders_keys():
     )
     assert canonical_schema_sha256(left, None) == canonical_schema_sha256(right, None)
     assert canonical_schema_sha256(left, None) == hashlib.sha256(body).hexdigest()
-    assert canonical_schema_sha256(left, None) != canonical_schema_sha256({"minimum": 0.1}, None)
+    assert canonical_schema_sha256(left, None) != canonical_schema_sha256(
+        {"minimum": 0.1, "type": "number"}, None
+    )
+    reply = b'{"jsonrpc":"2.0","id":"offline","result":{"minimum":1e-06}}'
+    float_schema = json.loads(reply)["result"]
+    decimal_schema = mcp_client._response(reply, "application/json", "offline")["result"]
+    assert type(float_schema["minimum"]) is float and type(decimal_schema["minimum"]) is Decimal
+    float_digest = canonical_schema_sha256(float_schema, None)
+    assert canonical_schema_sha256(decimal_schema, None) == float_digest
 
 
-def test_schema_drift_blocks_saved_calls_and_templates(case, enabled):
-    """EX-50E-02 — a fresh listing cannot silently clear a failed pin."""
+def test_schema_drift_blocks_saved_calls_and_templates(case: Case, enabled: None) -> None:
+    """EX-50E-02 [SYNTHETIC-UNIT] A fresh listing cannot silently clear a failed pin."""
     _catalogue(case)
     case.replay.replies.append(_reply("tools/call", VALUES))
     assert _invoke(case).values == ("4.25", "0")
@@ -195,7 +214,8 @@ def test_schema_drift_blocks_saved_calls_and_templates(case, enabled):
     assert case.replay.dispatch_count == 3 and len(case.replay.replies) == 1
 
 
-def test_failed_refresh_removes_prior_catalogue_admission(case, enabled):
+def test_failed_refresh_removes_prior_catalogue_admission(case: Case, enabled: None) -> None:
+    """EX-50E-02 [SYNTHETIC-UNIT] A failed catalogue refresh clears readiness."""
     _catalogue(case)
     case.replay.replies.append(ReplayReply("tools/list", b"\xff"))
     _refuses(case.harness.inspect_catalogue, "bad_reply", 503, now=NOW, admin_toggle=True)
@@ -203,9 +223,25 @@ def test_failed_refresh_removes_prior_catalogue_admission(case, enabled):
     assert case.replay.dispatch_count == 2
 
 
+@pytest.mark.parametrize("operation", ["invoke", "reopen"])
+def test_new_active_schema_invalidates_saved_use(case: Case, enabled: None, operation: str) -> None:
+    """EX-50E-02 [SYNTHETIC-UNIT] Each saved-use path detects approval independently."""
+    _catalogue(case)
+    case.replay.replies.extend([_reply("tools/call", VALUES)] * 2)
+    read = _invoke(case, use=ReadUse(retain=True))
+    assert read.record_id is not None and case.harness.status == "ready"
+    _register(case.host, case.admin, case.server, version=2, schema_sha256="f" * 64)
+    if operation == "invoke":
+        _refuses(_invoke, "schema_pin_mismatch", 409, case)
+    else:
+        reopen = case.harness.reopen
+        _refuses(reopen, "schema_pin_mismatch", 409, read.record_id, now=NOW, admin_toggle=True)
+    assert case.harness.status == "invalidated" and case.replay.dispatch_count == 2
+
+
 @pytest.mark.parametrize("revocation", ["server", "connector"])
 def test_revocation_refuses_call_and_cached_read_but_keeps_history(case, enabled, revocation):
-    """EX-50E-03 — real catalogue or registry change after a successful retained read."""
+    """EX-50E-03 [CONTROLLED-OFFLINE-FIXTURE] Revoke access after a retained read."""
     _catalogue(case)
     case.replay.replies.append(_reply("tools/call", VALUES))
     read = _invoke(case, use=ReadUse(retain=True))
@@ -233,15 +269,22 @@ def test_revocation_refuses_call_and_cached_read_but_keeps_history(case, enabled
 
 @pytest.mark.parametrize(
     ("delays", "elapsed_ms"),
-    [({"socket_seconds": 10.01}, 10010), ({"body_seconds": 30.01}, 30010)],
+    [
+        ({"socket_seconds": 10.01}, 10010),
+        ({"body_seconds": 11.0}, 11000),
+        ({"socket_seconds": 8.0, "body_seconds": 8.0}, 16000),
+    ],
 )
-def test_timeout_is_one_post_and_no_automatic_resend(case, enabled, delays, elapsed_ms):
-    """EX-50E-04 — the client's socket and total bounds use a deterministic replay clock."""
+def test_timeout_is_one_post_and_no_automatic_resend(
+    case: Case, enabled: None, delays: dict[str, float], elapsed_ms: int
+) -> None:
+    """EX-50E-04 [SYNTHETIC-UNIT] Replay a timeout with a deterministic clock."""
     assert (mcp_client.SOCKET_TIMEOUT_S, mcp_client.TOTAL_TIMEOUT_S) == (10.0, 30.0)
     _catalogue(case)
     timed_out = _reply("tools/call", VALUES, **delays)
     case.replay.replies.extend((timed_out, _reply("tools/call", VALUES)))
-    _refuses(_invoke, "fetch_refused", 503, case, use=ReadUse(retain=True))
+    with patch.object(mcp_client, "TOTAL_TIMEOUT_S", 15.0):
+        _refuses(_invoke, "fetch_refused", 503, case, use=ReadUse(retain=True))
     receipt = case.harness.receipt()
     assert receipt.dispatch_counts == {"call": 1, "catalogue": 1}
     assert receipt.elapsed_ms["call"] == elapsed_ms
@@ -260,15 +303,15 @@ def test_timeout_is_one_post_and_no_automatic_resend(case, enabled, delays, elap
     ],
 )
 def test_unsafe_tools_are_never_offered_or_invoked(case, enabled, changes):
-    """EX-50E-05 — strict readOnlyHint identity and nested header annotations."""
+    """EX-50E-05 [SYNTHETIC-UNIT] Strict readOnlyHint and nested header annotations."""
     _refuses(_catalogue, "tool_unavailable", 404, case, _tool(**changes))
     _refuses(_invoke, "tool_unavailable", 404, case)
     assert case.replay.dispatch_count == 1
 
 
 @pytest.mark.parametrize("case", [{"retention": False}], indirect=True)
-def test_disallowed_uses_refuse_before_post_or_logging(case, enabled):
-    """EX-50E-05 — retention and export are independently enforced before dispatch."""
+def test_disallowed_uses_refuse_before_post_or_logging(case: Case, enabled: None) -> None:
+    """EX-50E-05 [SYNTHETIC-UNIT] Enforce retention and export before dispatch."""
     _catalogue(case)
     case.replay.replies.append(_reply("tools/call", VALUES))
     before = (case.iq.total_changes, case.host.total_changes)
@@ -283,10 +326,12 @@ def test_disallowed_uses_refuse_before_post_or_logging(case, enabled):
 @pytest.mark.parametrize(
     "case", [{"retention_expires_at": (NOW + timedelta(seconds=1)).isoformat()}], indirect=True
 )
-def test_retention_expiry_withholds_cached_result(case, enabled):
+def test_retention_expiry_withholds_cached_result(case: Case, enabled: None) -> None:
+    """EX-50E-05 [SYNTHETIC-UNIT] Retention expiry withholds a cached result."""
     _catalogue(case)
     case.replay.replies.append(_reply("tools/call", VALUES))
     read = _invoke(case, use=ReadUse(retain=True))
+    assert read.record_id is not None
     expires = NOW + timedelta(seconds=1)
     _refuses(
         case.harness.reopen,
@@ -301,7 +346,7 @@ def test_retention_expiry_withholds_cached_result(case, enabled):
 
 
 def test_only_public_values_and_anonymized_deferred_receipt(case, monkeypatch):
-    """EX-50E-05/06 — the count, credentials and issuer context cannot cross the projection."""
+    """EX-50E-05 [SYNTHETIC-UNIT], EX-50E-06 [SYNTHETIC-UNIT] Anonymized receipt."""
     blocked = _tool(name="another_tool", **{"x-mcp-header": "Authorization"})
     listing = {"tools": [_tool(), blocked]}
     assert mcp_client.LEFT_OUT.format(n=1) in mcp_client._listing(listing)
