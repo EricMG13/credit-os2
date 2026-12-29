@@ -593,15 +593,6 @@ def _collect_strings(value: object, out: list[str], *, depth: int = 0) -> None:
             _collect_strings(item, out, depth=depth + 1)
 
 
-def _claim_text(claim: claims.Claim) -> tuple[object, ...]:
-    if isinstance(claim, claims.Accepted):
-        return (claim.statement,)
-    common = (claim.issuer, claim.metric, claim.display_text, claim.unit, claim.currency)
-    if isinstance(claim, claims.Sourced):
-        return (*common, claim.period, claim.value)
-    return (*common, claim.periods, claim.result)
-
-
 def _mnpi(db: sqlite3.Connection, edition: Edition, candidate: Candidate) -> bool:
     if edition.note.mnpi_label == "private":
         return False
@@ -614,14 +605,17 @@ def _mnpi(db: sqlite3.Connection, edition: Edition, candidate: Candidate) -> boo
     try:
         _collect_strings((edition.idea.title, edition.version.text, candidate.text), strings)
         _collect_strings(candidate.entries, strings)
+        _collect_strings(candidate.omissions, strings)
         _collect_strings(candidate.projection.get("entries"), strings)
         for claim in candidate.saved:
-            _collect_strings(_claim_text(claim), strings)
-        body = "\n".join(strings).encode("utf-8")
+            _collect_strings(claims._claim_body_v2(claim), strings)
+        for text in strings:
+            status, _ = file_classifier.classify_bytes("note.txt", text.encode("utf-8"))
+            if status != "clean":
+                return True
     except (RecursionError, UnicodeEncodeError):
         return True
-    status, _ = file_classifier.classify_bytes("note.txt", body)
-    return status != "clean"
+    return False
 
 
 def _audience(
@@ -1433,9 +1427,8 @@ def _recoverable(
     # rights control whether its still-missing receipt may be delivered.
     if evaluated.resolver_status == "unavailable":
         raise Refused(422, "resolver_unavailable")
-    if author_revoked or resolver.snapshot_access_lost or any(
-        item["code"] == "mnpi_breach" for item in evaluated.blockers
-    ):
+    mnpi_blocked = any(item["code"] == "mnpi_breach" for item in evaluated.blockers)
+    if author_revoked or resolver.snapshot_access_lost or mnpi_blocked:
         return False
     if evaluated.blockers:
         raise Refused(422, evaluated.blockers[0]["code"])

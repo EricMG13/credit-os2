@@ -451,6 +451,60 @@ def test_public_publication_blocks_mnpi_markers_in_structured_attachments_and_cl
     assert wave.rows("SELECT COUNT(*) FROM pub_operations") == [(0,)]
 
 
+def test_public_eligible_rows_only_blocks_mnpi_in_omitted_claim(wave, monkeypatch):
+    _activate(wave, monkeypatch)
+    path, request = _create(wave, **_NOTE, mnpi_label="public")
+    request |= {"eligible_rows_only": True}
+    label = "CONFIDENTIAL leverage"
+    claim = claims.Derived("calculation", "median", (), _ISSUER, label, ("FY26",), "x", "4.2")
+    _save(wave, path, (claim,))
+
+    preview = wave.post(path + "/publish-preview", request)
+    assert preview["claims"] == []
+    assert preview["omittedOperations"] == [
+        {"id": "calculation", "operation": "median", "label": label}
+    ]
+    assert preview["eligible"] is False
+    assert [reason["code"] for reason in preview["blockingReasons"]] == ["mnpi_breach"]
+    assert wave.post(path + "/publish", request, status=422) == {"error": "mnpi_breach"}
+    assert wave.rows("SELECT COUNT(*) FROM pub_operations") == [(0,)]
+
+
+def test_public_publication_blocks_mnpi_in_verified_source_address(wave, tmp_path, monkeypatch):
+    catalog = tmp_path / "catalog"
+    _activate(wave, monkeypatch, catalog=catalog)
+    pin = _indexed_run(wave)
+    address = "CONFIDENTIAL row-1"
+    with closing(open_shared_catalog(catalog)) as db, db:
+        _facts(db, pin)
+        db.execute(
+            "UPDATE public_lib_facts SET source_locator=? WHERE source_locator='row-1'",
+            (address,),
+        )
+    path, request = _create(wave, **_NOTE, mnpi_label="public")
+    _save(wave, path, (replace(_claims(pin)[0], address=address),))
+
+    preview = wave.post(path + "/publish-preview", request)
+    assert [row["status"] for row in preview["claims"]] == ["verified"]
+    assert preview["eligible"] is False
+    assert [reason["code"] for reason in preview["blockingReasons"]] == ["mnpi_breach"]
+    assert wave.post(path + "/publish", request, status=422) == {"error": "mnpi_breach"}
+    assert wave.rows("SELECT COUNT(*) FROM pub_operations") == [(0,)]
+
+
+def test_public_publication_scans_duplicate_prose_as_separate_fields(wave, monkeypatch):
+    _activate(wave, monkeypatch)
+    text = "Side businesses remain private"
+    path, request = _create(wave, issuer_id=_ISSUER, text=text, mnpi_label="public")
+
+    preview = wave.post(path + "/publish-preview", request)
+    assert preview["eligible"] is True
+    request |= {"preview_digest": preview["previewDigest"]}
+    published = wave.post(path + "/publish", request)
+    assert published["publicationStatus"] == "published"
+    assert published["text"] == text
+
+
 @pytest.mark.parametrize("variant", ["direct", "joint"])
 def test_ex_40a_08_09_immutable_renderer_projection(wave, monkeypatch, variant):
     path, note, saved, _ = _comparison_note(wave, monkeypatch, variant=variant)

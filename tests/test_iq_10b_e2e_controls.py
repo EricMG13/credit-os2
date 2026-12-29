@@ -23,6 +23,7 @@ from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import chat, holds, install, memory, turn_prepare, workbench_schema
 from deploy_workflow.iq import selections as selections_mod
 from deploy_workflow.iq.spend import Usage
+from deploy_workflow.storage_core.external_authority import read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 from proof import iq_scripted_runtime as sdk
 from proof import iq_seed
@@ -364,9 +365,17 @@ def test_screens_listing_batches_selection_create_capabilities(wave):
         assert screen["revisionToken"]
         created_ids.add(screen["id"])
 
-    with patch.object(
-        selections_mod, "purge_iq_retention", wraps=selections_mod.purge_iq_retention
-    ) as purge:
+    with (
+        patch.object(
+            selections_mod, "purge_iq_retention", wraps=selections_mod.purge_iq_retention
+        ) as purge,
+        patch.object(
+            selections_mod.SelectionStore,
+            "_transaction",
+            autospec=True,
+            side_effect=selections_mod.SelectionStore._transaction,
+        ) as tx,
+    ):
         listed = wave.call("GET", path)["screens"]
 
     assert len(listed) == 3
@@ -380,6 +389,49 @@ def test_screens_listing_batches_selection_create_capabilities(wave):
     expected = {(operation, wave.owner.id, "create", key) for key, operation in issued.items()}
     assert set(rows) == expected
     assert purge.call_count == 1
+    assert tx.call_count == 1
+
+
+def test_selection_capability_batch_issues_one_token_per_target(wave):
+    wave.start("base")
+    auth = read_authority(authority_path=wave.authority)
+    with closing(open_host_private(wave.host, shared_root=wave.root)) as db:
+        selections = selections_mod.SelectionStore(db, auth, lambda *_: None)
+        issued = selections.capabilities(wave.owner.id, "create", ("first", "second", "first"))
+        rows = db.execute(
+            "SELECT target, operation_id FROM iq_operation_capabilities ORDER BY target"
+        ).fetchall()
+
+    assert list(issued) == ["first", "second"]
+    assert rows == [("first", issued["first"]), ("second", issued["second"])]
+
+
+def test_selection_capability_batch_rolls_back_on_second_insert_failure(wave):
+    wave.start("base")
+    auth = read_authority(authority_path=wave.authority)
+    targets = ("screen-1", "screen-2", "screen-3")
+    query = "SELECT target FROM iq_operation_capabilities"
+    with closing(open_host_private(wave.host, shared_root=wave.root)) as db:
+        assert db.execute(query).fetchall() == []
+        selections = selections_mod.SelectionStore(db, auth, lambda *_: None)
+        issue = selections._issue_capability
+
+        def fail_second(actor, action, target):
+            if target == targets[1]:
+                assert db.execute(query).fetchall() == [(targets[0],)]
+                raise sqlite3.OperationalError("capability insert failed")
+            return issue(actor, action, target)
+
+        with (
+            patch.object(selections, "_issue_capability", side_effect=fail_second) as insert,
+            pytest.raises(sqlite3.OperationalError, match="capability insert failed"),
+        ):
+            selections.capabilities(wave.owner.id, "create", targets)
+        assert insert.call_count == 2
+        assert db.execute(query).fetchall() == []
+
+    with closing(open_host_private(wave.host, shared_root=wave.root, read_only=True)) as db:
+        assert db.execute(query).fetchall() == []
 
 
 @pytest.mark.parametrize("preview", [False, True], ids=["current", "preview"])
