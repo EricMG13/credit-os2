@@ -552,12 +552,16 @@ def _can_recall(
     issuers = json.loads(encoded_issuers)
     if not isinstance(issuers, list) or issuer_id not in issuers:
         return False
-    if (operation := notes.publication_operation(iq_db, int(note_id))) is not None:
-        note = notes._note(iq_db, note_id)
-        if note is None or not notes.publication_listed(
-            (iq_db, host_db), note, tuple(issuers), reader, operation
-        ):
-            return False
+    stores, idea_id = (iq_db, host_db), int(note_id)
+    if (operation := notes.publication_operation(iq_db, idea_id)) is None:
+        listed = notes.retained_connector_readable(stores, idea_id, reader)
+    else:
+        note = notes._note(iq_db, idea_id)
+        listed = note is not None and notes.publication_listed(
+            stores, note, tuple(issuers), reader, operation
+        )
+    if not listed:
+        return False
     if label == "public" or (label == "private" and owner_id == actor_id):
         return True
     # A whole Note can include private information about every issuer in its current edition.

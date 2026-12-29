@@ -20,6 +20,7 @@ import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { PageNotFound } from "../../clean-sheet/RecoveryStates";
+import { readAccountState, type Account } from "../connected/account";
 import { RequestError } from "../connected/api";
 import {
   editionGovernance,
@@ -65,6 +66,7 @@ import {
 import * as V2 from "./apiV2";
 import { IqWorkspacePreview } from "./IqWorkspacePreview";
 import { SelectionUnavailable } from "./SelectionUnavailable";
+import { DataSourceObservation, DataSourcePicker } from "./DataSourcePicker";
 import { BlankPicker } from "./BlankPicker";
 import {
   LIBRARY_UNAVAILABLE,
@@ -912,7 +914,95 @@ function SessionPoller(p: {
   return null;
 }
 
-export function IqChat({
+type IqChatProps = Omit<ComponentProps<typeof IqChatWorkspace>, "notesOnly">;
+type IqChatEntryProps = IqChatProps & { verifyAccount?: boolean; viewerAccount?: Account | null };
+type QueueCancellation = { cancelled: true };
+type QueueUpdate = SessionReply["queued"] | QueueCancellation;
+
+function isQueueCancellation(queued: NonNullable<QueueUpdate>): queued is QueueCancellation {
+  return "cancelled" in queued && !("items" in queued);
+}
+
+async function loadResearchAccount(signal: AbortSignal) {
+  const result = await readAccountState(signal);
+  if (result.kind === "unavailable") throw new Error("Could not verify research workspace access.");
+  return result;
+}
+
+function AccountResearchWorkspace(props: IqChatProps) {
+  const { value, error, retry } = useResource(loadResearchAccount);
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") retry();
+    };
+    window.addEventListener("focus", retry);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", retry);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [retry]);
+  if (error && value === undefined) {
+    return (
+      <div className="p-4" role="alert">
+        Could not verify research workspace access.{" "}
+        <Button size="sm" color="secondary" onPress={retry}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  if (value === undefined) return <p role="status">Loading research workspace…</p>;
+  return renderResearchWorkspace(props, value.kind === "authenticated" ? value.account : null);
+}
+
+function renderResearchWorkspace(props: IqChatProps, account: Account | null) {
+  if (account === null || account.id !== props.viewerId) {
+    return <PageNotFound readOnly={Boolean(props.readOnly)} />;
+  }
+  if (account.profile_type === "admin" || account.local === true) {
+    return <IqChatWorkspace key="chat" {...props} />;
+  }
+  if (account.capabilities?.iq_access !== true)
+    return <PageNotFound readOnly={Boolean(props.readOnly)} />;
+  return (
+    <IqChatWorkspace
+      {...props}
+      key="notes"
+      notesOnly
+      sessionId={undefined}
+      selectionRef={undefined}
+      savedView={undefined}
+    />
+  );
+}
+
+export function IqChat({ verifyAccount = false, viewerAccount, ...props }: IqChatEntryProps) {
+  // Verify the live route's initial viewer. Local mode can learn its ID after mounting.
+  const [accountRoute] = useState(() => verifyAccount && props.viewerId !== undefined);
+  const query = new URLSearchParams(props.search ?? window.location.search);
+  const source = query.get("source");
+  const obs = query.get("obs");
+  if (source?.trim() && obs?.trim()) {
+    return (
+      <DataSourceObservation
+        key={JSON.stringify([props.viewerId, props.readOnly, verifyAccount])}
+        source={source}
+        obs={obs}
+      />
+    );
+  }
+  // The connected shell owns profile refreshes for its verified viewer.
+  if (!props.readOnly && viewerAccount !== undefined) {
+    return renderResearchWorkspace(props, viewerAccount);
+  }
+  if (accountRoute && props.viewerId !== undefined && !props.readOnly) {
+    return <AccountResearchWorkspace key={props.viewerId} {...props} />;
+  }
+  return <IqChatWorkspace key="chat" {...props} />;
+}
+
+function IqChatWorkspace({
   sessionId,
   readOnly = false,
   selectionRef,
@@ -921,6 +1011,7 @@ export function IqChat({
   savedView,
   flags,
   iqNoteWritesEnabled = false,
+  notesOnly = false,
   viewerId,
   navigate = defaultNavigate,
 }: {
@@ -931,6 +1022,7 @@ export function IqChat({
   savedView?: { request: SelectionCreateRequest; savedRevision?: string };
   flags?: WorkspaceFlagsReply;
   iqNoteWritesEnabled?: boolean;
+  notesOnly?: boolean;
   viewerId?: number;
   readOnly?: boolean;
   navigate?: (path: string) => void;
@@ -938,7 +1030,7 @@ export function IqChat({
   const workspace = !readOnly && flags?.workspacePreview === true ? flags : undefined;
   const sendBlocked = Boolean(workspace) && flags?.previewSendEnabled !== true;
   const selectionWritesEnabled = workspace?.selectionWritesEnabled === true;
-  const noteWritesEnabled = Boolean(workspace) && iqNoteWritesEnabled;
+  const noteWritesEnabled = (Boolean(workspace) || notesOnly) && iqNoteWritesEnabled;
   const keepItems = useSyncExternalStore(KeepQueue.subscribe, KeepQueue.getItems);
   const [replacement, setReplacement] = useState<{
     route?: string;
@@ -946,6 +1038,7 @@ export function IqChat({
   }>();
   const [lookup, setLookup] = useState<{ ref?: string; route?: string }>();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [dataSourcesOpen, setDataSourcesOpen] = useState(false);
   const [starter, setStarter] = useState<string>();
   const [lastPane, setLastPane] = useState("nav");
   const resolution = useResource(
@@ -1047,14 +1140,8 @@ export function IqChat({
     workspace && sessionId && routeQuery.get("mode") === "ask" && routeQuery.has("noteId"),
   );
   const routeNoteId = initialNoteId(routeQuery, resumeDraft);
-  const routeMode =
-    routeNoteId === null
-      ? routeQuery.get("mode") === "published"
-        ? "published"
-        : "ask"
-      : resumeDraft
-        ? "ask"
-        : "note";
+  const defaultMode = notesOnly || routeQuery.get("mode") === "published" ? "published" : "ask";
+  const routeMode = routeNoteId === null ? defaultMode : resumeDraft ? "ask" : "note";
   const [queryNoteId, setQueryNoteId] = useState(routeNoteId);
   const [previousRouteMode, setPreviousRouteMode] = useState(routeMode);
   const [prevNavigationNonce, setPrevNavigationNonce] = useState(navigationNonce);
@@ -2074,6 +2161,7 @@ export function IqChat({
     if (comparisonList.value) acceptComparisonList(comparisonList.value);
   }, [comparisonList.value]);
   useLayoutEffect(() => {
+    if (notesOnly) return;
     const controller = new AbortController();
     refreshLinkedComparisons.current = (sessionIds) => {
       for (const sid of sessionIds) {
@@ -2092,7 +2180,7 @@ export function IqChat({
       refreshLinkedComparisons.current = undefined;
       controller.abort();
     };
-  }, [loadComparisonSnapshot]);
+  }, [loadComparisonSnapshot, notesOnly]);
   useLayoutEffect(() => {
     if (comparisonDetail.value) acceptComparisonDetail(comparisonDetail.value);
   }, [comparisonDetail.value]);
@@ -2173,6 +2261,9 @@ export function IqChat({
     if (readOnly) return undefined;
     return notes?.map(({ id, title, status }) => ({ id, title, status }));
   }, [notes, readOnly]);
+  const visibleDrafts = notesOnly
+    ? sidebarNotes?.filter(({ status }) => status === "draft" || status === "in_review")
+    : undefined;
   useLayoutEffect(() => {
     if (!wideRail || !inspector?.focus) return;
     if (inspector.tab === null) {
@@ -2389,9 +2480,10 @@ export function IqChat({
       return payload && "parentResults" in payload && payload.comparison === null;
     });
   const catalogScope =
-    jointComparisonNeedsNames ||
-    jointNoteNeedsNames ||
-    [...grillAnswers.values()].some(({ dimensions }) => hasIssuerDimensions(dimensions))
+    !notesOnly &&
+    (jointComparisonNeedsNames ||
+      jointNoteNeedsNames ||
+      [...grillAnswers.values()].some(({ dimensions }) => hasIssuerDimensions(dimensions)))
       ? `${transcriptSessionId ?? ""}:${String(entitlementEpoch)}`
       : null;
   const { value: grillCatalog } = useResource(
@@ -3617,14 +3709,18 @@ export function IqChat({
     setNotice({ kind: "message", text });
     handleReload();
   }
-  async function runQueue(request: (sid: string) => Promise<SessionReply["queued"]>) {
+  async function runQueue(request: (sid: string) => Promise<QueueUpdate>) {
     if (!session || queueBusy) return false;
     const token = epochRef.current;
     setQueueBusy(true);
     try {
       const queued = await request(session.id);
       if (epochRef.current !== token || !queued) return false;
-      setSession((prev) => prev && { ...prev, queued });
+      // The cancel endpoint can acknowledge a write after access to the queue has ended.
+      const queueState = isQueueCancellation(queued)
+        ? { items: [], paused: false, pauseCause: null }
+        : queued;
+      setSession((prev) => prev && { ...prev, queued: queueState });
       handleReload();
       return true;
     } catch (error: unknown) {
@@ -3749,8 +3845,11 @@ export function IqChat({
     if (!boundId) return;
     setSelectedNoteId(note.id);
     selectMode("note");
-    setReloadReq((previous) => ({ id: boundId, nonce: (previous?.nonce ?? 0) + 1 }));
-    navigate(`/iq/s/${encodeURIComponent(boundId)}?mode=note&noteId=${String(note.id)}`);
+    if (!notesOnly) {
+      setReloadReq((previous) => ({ id: boundId, nonce: (previous?.nonce ?? 0) + 1 }));
+    }
+    const path = notesOnly ? "/iq" : `/iq/s/${encodeURIComponent(boundId)}`;
+    navigate(`${path}?mode=note&noteId=${String(note.id)}`);
   }
   function selectEdition(id: number) {
     setPromotion(null);
@@ -3998,6 +4097,18 @@ export function IqChat({
       ))}
     </div>
   );
+  const dataSourcesToggle = (
+    <Button
+      size="sm"
+      color="secondary"
+      aria-expanded={dataSourcesOpen}
+      onPress={() => {
+        setDataSourcesOpen((open) => !open);
+      }}
+    >
+      Data sources
+    </Button>
+  );
   const header = (
     <div className="shrink-0 border-b border-border-subtle">
       <header
@@ -4030,7 +4141,9 @@ export function IqChat({
           </div>
         )}
         {workspace ? workControls : paneToggle("Inspector")}
+        {dataSourcesToggle}
       </header>
+      {dataSourcesOpen && <DataSourcePicker viewerId={viewerId} />}
     </div>
   );
   const transcript = (
@@ -4818,17 +4931,30 @@ export function IqChat({
       onSelectionChange={selectMode}
       className="h-[calc(100dvh-var(--cs-topbar-h))] min-h-96 bg-surface-card"
     >
+      {notesOnly && (
+        <div className="shrink-0 border-b border-border-subtle">
+          <header className="flex flex-wrap items-center gap-2 px-4 py-2">
+            <h1 className="cs-heading font-display text-h4">IQ</h1>
+            {dataSourcesToggle}
+          </header>
+          {dataSourcesOpen && <DataSourcePicker viewerId={viewerId} />}
+        </div>
+      )}
       <TabList aria-label="Research Notes modes" className="shrink-0 overflow-x-auto px-4 pt-1">
-        <Tab id="ask" className="min-h-8 px-3">
-          Ask
-        </Tab>
+        {!notesOnly && (
+          <Tab id="ask" className="min-h-8 px-3">
+            Ask
+          </Tab>
+        )}
         <Tab id="note" className="min-h-8 px-3">
           Note
         </Tab>
-        <Tab id="compare" className="min-h-8 px-3">
-          Compare
-        </Tab>
-        {workspace && (
+        {!notesOnly && (
+          <Tab id="compare" className="min-h-8 px-3">
+            Compare
+          </Tab>
+        )}
+        {!notesOnly && workspace && (
           <Tab id="model" className="min-h-8 px-3">
             Model
           </Tab>
@@ -4851,31 +4977,33 @@ export function IqChat({
             : ASK_PANEL
         }
       >
-        <TabPanel
-          id="ask"
-          ref={askPanelRef}
-          shouldForceMount={split || visitedModes.has("ask")}
-          hidden={!split && noteMode !== "ask"}
-          className={({ isInert }) => (isInert ? "hidden" : ASK_PANEL)}
-          render={(props) =>
-            split ? (
-              <div
-                {...props}
-                inert={false}
-                data-inert={undefined}
-                className={`${ASK_PANEL} col-start-2 row-start-1 border-s border-border-hairline`}
-                role="region"
-                aria-labelledby={undefined}
-                aria-label="Ask alongside note"
-              />
-            ) : (
-              <div {...props} tabIndex={props.tabIndex ?? -1} />
-            )
-          }
-        >
-          {ask}
-        </TabPanel>
-        {NOTE_MODES.map(([id, label, chunk]) => (
+        {!notesOnly && (
+          <TabPanel
+            id="ask"
+            ref={askPanelRef}
+            shouldForceMount={split || visitedModes.has("ask")}
+            hidden={!split && noteMode !== "ask"}
+            className={({ isInert }) => (isInert ? "hidden" : ASK_PANEL)}
+            render={(props) =>
+              split ? (
+                <div
+                  {...props}
+                  inert={false}
+                  data-inert={undefined}
+                  className={`${ASK_PANEL} col-start-2 row-start-1 border-s border-border-hairline`}
+                  role="region"
+                  aria-labelledby={undefined}
+                  aria-label="Ask alongside note"
+                />
+              ) : (
+                <div {...props} tabIndex={props.tabIndex ?? -1} />
+              )
+            }
+          >
+            {ask}
+          </TabPanel>
+        )}
+        {NOTE_MODES.filter(([id]) => !notesOnly || id !== "compare").map(([id, label, chunk]) => (
           <TabPanel
             key={id}
             id={id}
@@ -4885,7 +5013,7 @@ export function IqChat({
               isInert ? "hidden" : "col-start-1 row-start-1 min-h-0 min-w-0 flex-1 overflow-y-auto"
             }
           >
-            {id === "note" && !workspace && (
+            {id === "note" && !workspace && !notesOnly && (
               <div className="hidden justify-end px-5 pt-3 min-[1440px]:flex">
                 <button
                   type="button"
@@ -4913,6 +5041,23 @@ export function IqChat({
               >
                 {id === "note" && (
                   <>
+                    {noteId === null && visibleDrafts && visibleDrafts.length > 0 && (
+                      <ul aria-label="Draft notes" className="flex flex-wrap gap-2 px-5 pt-5">
+                        {visibleDrafts.map(({ id, title }) => (
+                          <li key={id}>
+                            <Button
+                              size="sm"
+                              color="secondary"
+                              onPress={() => {
+                                selectEdition(id);
+                              }}
+                            >
+                              {title}
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     {(note || noteId === null || (noteUnavailable && noteMode === "note")) && (
                       <NoteModeChunk.Loaded
                         key={noteId ?? activeId}
@@ -4925,7 +5070,7 @@ export function IqChat({
                         policyHoldDisabled={Boolean(workspace)}
                         boundSessionId={activeId}
                         onBoundNoteCreated={openBoundNote}
-                        onBackToSession={workspace ? backToSession : undefined}
+                        onBackToSession={workspace && !notesOnly ? backToSession : undefined}
                         onBackToPublished={backToPublished}
                         onSelectNote={selectEdition}
                         onNoteUpdated={(edition) => {
@@ -4989,7 +5134,8 @@ export function IqChat({
                         onPromotionApplied={clearPromotion}
                         staleness={noteStaleness ?? undefined}
                         onAssessImpact={
-                          reviewToken || isLinkedToSession || note?.mnpi_label === "public"
+                          reviewToken ||
+                          (!notesOnly && (isLinkedToSession || note?.mnpi_label === "public"))
                             ? assessImpact
                             : undefined
                         }
@@ -5120,7 +5266,7 @@ export function IqChat({
             </TabLoadBoundary>
           </TabPanel>
         ))}
-        {workspace && (
+        {!notesOnly && workspace && (
           <TabPanel id="model" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
             <ModelMode workspace={workspace} />
           </TabPanel>

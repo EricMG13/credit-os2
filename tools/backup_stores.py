@@ -28,11 +28,7 @@ from deploy_workflow.storage_core.external_authority import (
     advance_generation,
     read_authority,
 )
-from deploy_workflow.storage_core.host_private import (
-    IQ_SELECTION_TABLES,
-    _check_windows_folder,
-    _is_inside,
-)
+from deploy_workflow.storage_core.host_private import _check_windows_folder, _is_inside
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
 _LOG = logging.getLogger(__name__)
@@ -50,13 +46,16 @@ _EDITIONS = "editions"
 _RECONCILER = "deploy_workflow.storage_core.reconciler"
 _MAX_RESTORE_GENERATION = 2**63 - 1
 _RestoreAuthority = tuple[Path | None, bool]
-_IQ_STATE_TABLE_SQL: dict[str, str] = {
+_AUTHORITY_STATE_TABLE_SQL: dict[str, str] = {
     "iq_selections": "SELECT 1 FROM iq_selections LIMIT 1",
     "iq_selection_versions": "SELECT 1 FROM iq_selection_versions LIMIT 1",
     "iq_selection_receipts": "SELECT 1 FROM iq_selection_receipts LIMIT 1",
     "iq_operation_capabilities": "SELECT 1 FROM iq_operation_capabilities LIMIT 1",
     "iq_starter_handles": "SELECT 1 FROM iq_starter_handles LIMIT 1",
     "host_restore_state": "SELECT 1 FROM host_restore_state LIMIT 1",
+    "connector_audit_ops": "SELECT 1 FROM connector_audit_ops LIMIT 1",
+    "connector_state": "SELECT 1 FROM connector_state LIMIT 1",
+    "connector_versions": "SELECT 1 FROM connector_versions LIMIT 1",
 }
 
 
@@ -392,7 +391,7 @@ def _stage_restore(source: Path, target: Path, scratch: ExitStack, *, private: b
     return stage
 
 
-def _host_private_has_iq_selection_state(path: Path) -> bool:
+def _host_private_requires_authority(path: Path) -> bool:
     with closing(_open(path, "ro")) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
         sql = "SELECT value_json FROM adm_settings WHERE key='iq_selection_writes_enabled'"
@@ -405,8 +404,8 @@ def _host_private_has_iq_selection_state(path: Path) -> bool:
             ).fetchone()
         ):
             return True
-        relevant = tables & IQ_SELECTION_TABLES
-        return any(db.execute(_IQ_STATE_TABLE_SQL[table]).fetchone() for table in relevant)
+        relevant = tables & _AUTHORITY_STATE_TABLE_SQL.keys()
+        return any(db.execute(_AUTHORITY_STATE_TABLE_SQL[table]).fetchone() for table in relevant)
 
 
 def _reconcile(
@@ -416,7 +415,7 @@ def _reconcile(
 ) -> None:
     authority_path, require_authority = authority
     configured = require_authority or authority_path is not None or bool(os.getenv(AUTHORITY_ENV))
-    needs_authority = configured or _host_private_has_iq_selection_state(paths["host_private.db"])
+    needs_authority = configured or _host_private_requires_authority(paths["host_private.db"])
     try:
         reconcile = importlib.import_module(_RECONCILER).reconcile
     except (ImportError, AttributeError) as error:
@@ -436,10 +435,14 @@ def _reconcile(
         current = read_authority(outside=outside, authority_path=authority_path)
         if current.generation == _MAX_RESTORE_GENERATION:
             raise AuthorityUnavailableError("The library cannot be read right now.")
-        reconcile(paths, replace(current, generation=current.generation + 1), restoring=True)
+        expected = replace(current, generation=current.generation + 1)
+        reconcile(paths, expected, restoring=True)
         advanced = advance_generation(outside, authority_path=authority_path)
-        if advanced.generation != current.generation + 1:
-            reconcile(paths, advanced, restoring=True)
+        # Each read samples the clock separately. Compare persisted authority state.
+        if replace(advanced, now=current.now) != expected:
+            # The first pass already bound this copy to the expected generation.
+            new_generation = advanced.generation != expected.generation
+            reconcile(paths, advanced, restoring=new_generation)
     else:
         reconcile(paths)
 

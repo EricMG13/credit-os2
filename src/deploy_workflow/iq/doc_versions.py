@@ -1,20 +1,31 @@
 """Register verified document versions and bind them to draft Research Notes."""
 
+import json
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict, dataclass
-from datetime import datetime
-from typing import Any
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
+from typing import Any, Unpack
 from urllib.parse import quote
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.iq import chat, edition_rights, notes, theme_claims, thesis
+from deploy_workflow.iq import connector_observations as observations
+from deploy_workflow.iq.connectors import (
+    ConnectorConflict,
+    ConnectorError,
+    ConnectorRefused,
+    ConnectorRights,
+)
 from deploy_workflow.iq.evidence_resolver import EvidenceConfig, Run
 from deploy_workflow.iq.monitoring_lineage import monitoring_writes_enabled
 from deploy_workflow.iq.publication_service import _DIGEST, Refused, _digest
+from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.storage_core import external_authority as authority_store
 from deploy_workflow.storage_core.protocols import StoreError
 
@@ -307,12 +318,22 @@ def _save_pin(iq: Db, data: PinInput, doc: sqlite3.Row, *, promote: bool) -> Non
             iq.execute(sql, (data.note_id,))
 
 
-def pin_note_document(stores: Stores, evidence: EvidenceConfig, data: PinInput) -> dict[str, Any]:
-    with write_transaction(stores[0]):
+def pin_note_document(
+    stores: Stores,
+    evidence: EvidenceConfig,
+    data: PinInput,
+    *,
+    clock: Callable[[], datetime] | None = None,
+) -> dict[str, Any]:
+    with ExitStack() as locks, write_transaction(stores[0]):
         iq = _writable_iq(stores)
         note = notes._note(iq, data.note_id)
         if note is None or note.owner_id != data.actor_id:
             raise Refused(404, "not_found")
+        locks.enter_context(write_transaction(stores[1]))
+        data = replace(data, now=max(data.now, (clock or partial(datetime.now, UTC))()))
+        scope = stores, data.note_id, data.actor_id, evidence.outside, data.now
+        connector_rights(*scope, "retention", "display")
         idea = thesis.idea(iq, data.note_id)
         op = (data.note_id, data.actor_id, data.operation_id)
         digest = _digest((data.doc_id, data.role, data.claim_id))
@@ -337,3 +358,109 @@ def pin_note_document(stores: Stores, evidence: EvidenceConfig, data: PinInput) 
         sql = "INSERT INTO note_doc_pin_ops VALUES (?, ?, ?, ?, ?, ?)"
         iq.execute(sql, (*op, digest, rev, utc_text(data.now)))
         return {"replayed": False, "rev": rev, "doc_id": data.doc_id}
+
+
+type _PinRef = tuple[str, str]
+
+
+def _pin_refs(host: Db, note_id: int) -> set[_PinRef]:
+    sql = "SELECT observation_version, role FROM note_connector_pins WHERE note_id = ?"
+    return {(version, role) for version, role in host.execute(sql, (note_id,))}
+
+
+def _parse_required_pins(raw: str) -> tuple[set[str], set[_PinRef]]:
+    legacy: set[str] = set()
+    exact: set[_PinRef] = set()
+    if raw == "1":
+        return legacy, exact
+    try:
+        entries: object = json.loads(raw)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise ConnectorRefused("invalid_observation_pin") from error
+    if not isinstance(entries, list):
+        raise ConnectorRefused("invalid_observation_pin")
+    for entry in entries:
+        match entry:
+            case str() as version:
+                legacy.add(version)
+            case [str() as version, ("current_basis" | "historical_comparison") as role]:
+                exact.add((version, role))
+            case _:
+                raise ConnectorRefused("invalid_observation_pin")
+    return legacy, exact
+
+
+def _pin_marker(note_id: int) -> str:
+    return f"connector_pins_required:{note_id}"
+
+
+def _required_pins(iq: Db, note_id: int) -> tuple[set[str], set[_PinRef]] | None:
+    if not has_table(iq, "meta"):
+        return None
+    row = iq.execute("SELECT value FROM meta WHERE key = ?", (_pin_marker(note_id),)).fetchone()
+    return _parse_required_pins(row[0]) if row and row[0] else None
+
+
+def require_connector_pin_role(iq: Db, note_id: int, version: str, role: str) -> None:
+    """Reject changing the role of a pin that IQ already requires."""
+    required = _required_pins(iq, note_id)
+    if required is not None and any(
+        pinned == version and required_role != role for pinned, required_role in required[1]
+    ):
+        raise ConnectorConflict(409, "pin_role_conflict")
+
+
+def remember_connector_pins(stores: Stores, note_id: int) -> None:
+    """Record the host pins in IQ while the caller holds both write locks."""
+    iq, host = stores
+    legacy, required = _required_pins(iq, note_id) or (set(), set())
+    pins = _pin_refs(host, note_id) | required
+    versions = {version for version, _ in pins}
+    if len(pins) != len(versions):
+        raise ConnectorConflict(409, "pin_role_conflict")
+    entries = [*sorted(legacy - versions), *sorted(pins)]
+    # The IQ requirement survives a failed host commit.
+    iq.execute("REPLACE INTO meta VALUES (?, ?)", (_pin_marker(note_id), json.dumps(entries)))
+
+
+def copy_connector_pins(stores: Stores, target: int, *sources: int) -> None:
+    _, host = stores
+    copied = [observations.copy_note_connector_pins(host, src, target) for src in sources]
+    if any(copied):
+        remember_connector_pins(stores, target)
+
+
+def missing_required_connector_pins(iq: Db, host: Db, note_id: int) -> bool:
+    """Check that host pins satisfy the durable IQ requirements for a note."""
+    try:
+        required = _required_pins(iq, note_id)
+    except ConnectorRefused:
+        return True
+    if required is None:
+        return False
+    if not has_table(host, "note_connector_pins"):
+        return True
+    legacy, exact = required
+    pins = _pin_refs(host, note_id)
+    return not pins or not exact <= pins or not legacy <= {version for version, _ in pins}
+
+
+def evaluate_connector_rights(
+    stores: Stores, note_id: int, **decision: Unpack[observations._Decision]
+) -> ConnectorRights:
+    iq, host = stores
+    if missing_required_connector_pins(iq, host, note_id):
+        return ConnectorRights()
+    return observations.evaluate_note_connector_rights(host, note_id, **decision)
+
+
+def connector_rights(
+    stores: Stores, note: int, actor: int, outside: tuple[Path, ...], now: datetime, *uses: str
+) -> ConnectorRights:
+    authority = partial(authority_store.read_authority, outside=outside)
+    rights = evaluate_connector_rights(stores, note, actor_id=actor, now=now, authority=authority)
+    try:
+        observations.require_connector_rights(rights, uses)
+    except ConnectorError as error:
+        raise Refused(error.status, "not_found" if error.status == 404 else error.code) from None
+    return rights

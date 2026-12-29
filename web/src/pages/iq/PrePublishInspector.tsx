@@ -26,6 +26,7 @@ type LivePreview = {
   retryable: boolean;
   eligibleRowsOnly: boolean;
   onAudienceChange: (audience: readonly number[]) => void;
+  onPreviewAuthorOnly?: () => void;
   onRowsOnlyChange: (rowsOnly: boolean) => void;
   onRetry: () => void;
 };
@@ -373,6 +374,18 @@ export default function PrePublishInspector({
         Pre-publish checks
       </h2>
       {live && <PreviewDetails live={live} busy={busy} audienceLabels={audienceLabels} />}
+      {live?.onPreviewAuthorOnly && (
+        <Button
+          type="button"
+          color="secondary"
+          size="sm"
+          className="justify-self-start"
+          isDisabled={busy}
+          onPress={live.onPreviewAuthorOnly}
+        >
+          Preview for author only
+        </Button>
+      )}
       {live &&
         !live.changed &&
         !live.checking &&

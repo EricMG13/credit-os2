@@ -590,11 +590,12 @@ def _readiness_error(err: readiness.Refused) -> http_base.Reply:
     return _r(409, {"error": err.code, "message": str(err)})
 
 
-def _post_ev(d: Deps, sid: str, raw: bytes | None) -> http_base.Reply:
+def _post_ev(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_base.Reply:
     b = _j(raw)
     key = cast("str", _str(b, "issuerKey"))
     query = {"issuerKey": key} | {k: _query_value(b, k) for k in readiness.QUERY_FIELDS}
     with d.store.write() as db, _iq_errors():
+        iq_chat._require_connector_access(db, d, sid, a.id, "write")
         try:
             issued = iq_tools_s2.issue_evidence(_evidence_deps(d), db, chat.session(db, sid), query)
         except readiness.Refused as err:
@@ -620,6 +621,7 @@ def _post_view_first(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_b
     b = _j(raw)
     cid = _str(b, "chainId", req=False, lim=64)
     with d.store.write() as db, _iq_errors():
+        iq_chat._require_connector_access(db, d, sid, a.id, "write")
         if cid is not None:
             _load_action_chain(db, d, a, sid, cid)
         pt = cast("str", _str(b, "point", lim=64))
@@ -720,6 +722,7 @@ def _cohort_chain_visible(
 
 
 def _load_action_chain(db: sqlite3.Connection, d: Deps, a: Account, sid: str, cid: str) -> cp.Chain:
+    iq_chat._require_connector_access(db, d, sid, a.id)
     try:
         ch = chains._load_chain(db, cid)
     except LookupError:
@@ -1040,6 +1043,7 @@ def _start_bound_chain(
 
 def _list_chains(d: Deps, a: Account, sid: str) -> http_base.Reply:
     with d.store.read() as db, _iq_errors():
+        iq_chat._require_connector_access(db, d, sid, a.id)
         if not has_table(db, "iq_chains"):
             return _r(200, {"chains": []})
         query = "SELECT id FROM iq_chains WHERE session_id = ? ORDER BY created_at, id"
@@ -1090,6 +1094,7 @@ def _chains_ep(d: Deps, a: Account, sid: str, raw: bytes | None, mode: str) -> h
     issuers = tuple(dict.fromkeys(key for pick in picks.values() for key in pick[0]))
     priv = any(pp or any(p.label != "public" for p in ps) for _, ps, pp in picks.values())
     with d.store.read() if planning else d.store.write() as db, _iq_errors():
+        iq_chat._require_connector_access(db, d, sid, a.id, "model_processing")
         found = chat.session(db, sid)
         if not planning and priv and found.label == "public" and not ap:
             raise _e("label_would_rise")
@@ -1718,6 +1723,7 @@ def _lock_continue(
     initial, seat = preflight
     sid = ch.session_id
     with d.runner.locks.hold(sid), d.store.write() as db, _iq_errors():
+        iq_chat._require_connector_access(db, d, sid, a.id, "model_processing")
         cur = _load_action_chain(db, d, a, sid, ch.id)
         if cur.rev != ch.rev:
             raise cp.ChainRevisionConflict(cur.rev)
@@ -1745,6 +1751,7 @@ def _post_continue(
 ) -> http_base.Reply:
     sid, cid = ids
     with d.store.read() as db, _iq_errors():
+        iq_chat._require_connector_access(db, d, sid, a.id, "model_processing")
         _load_action_chain(db, d, a, sid, cid)
         found = chat.session(db, sid)
     b = _j(raw)
@@ -1761,6 +1768,7 @@ def _post_continue(
     try:
         meta = (vfm, ap, ci, sp, ack_warn, _expected_parents(b.get("expectedParents")))
         with d.store.read() as db:
+            iq_chat._require_connector_access(db, d, sid, a.id, "model_processing")
             ch = _load_action_chain(db, d, a, sid, cid)
             if ch.rev != rev:
                 raise cp.ChainRevisionConflict(ch.rev)
@@ -1798,7 +1806,7 @@ def _auto_owns_step(ch: cp.Chain, sid: str, idx: int, mid: int) -> bool:
     )
 
 
-def _auto_target(d: Deps, sid: str, mid: int) -> tuple[cp.Chain, int, str] | None:
+def _auto_target(d: Deps, sid: str, mid: int) -> tuple[cp.Chain, int, str | None] | None:
     with d.store.read() as db:
         if not has_table(db, "iq_chain_steps"):
             return None
@@ -1809,7 +1817,8 @@ def _auto_target(d: Deps, sid: str, mid: int) -> tuple[cp.Chain, int, str] | Non
             cid, idx = row
             ch = chains._load_chain(db, cid)
             if _auto_owns_step(ch, sid, idx, mid):
-                return ch, idx, chat.session(db, sid).model
+                permitted = iq_chat._connector_visible(db, d, sid, ch.owner_id, processing=True)
+                return ch, idx, chat.session(db, sid).model if permitted else None
     return None
 
 
@@ -1861,7 +1870,10 @@ def _auto_write(
             "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
             (f"{chains.AUTO_CONSUMED}{cur.id}:{mid}", utc_text(d.clock())),
         )
-        return _auto_in_tx(db, d, cur, seat) if claimed.rowcount == 1 else None
+        permitted = claimed.rowcount == 1 and iq_chat._connector_visible(
+            db, d, cur.session_id, cur.owner_id, processing=True
+        )
+        return _auto_in_tx(db, d, cur, seat) if permitted else None
 
 
 def _check_auto_seat(d: Deps, owner_id: int, model: str) -> int | None:
@@ -1917,9 +1929,10 @@ async def auto_advance_after_step(d: Deps, sid: str, completed_message_id: int) 
     if target is None:
         return None
     ch, idx, model = target
-    seat: int | None | http_base.Reply
+    seat: int | None | http_base.Reply = _e("not_found")
     try:
-        seat = await asyncio.to_thread(_check_auto_seat, d, ch.owner_id, model)
+        if model is not None:
+            seat = await asyncio.to_thread(_check_auto_seat, d, ch.owner_id, model)
     except http_base.Reply as reply:
         seat = reply
     outcome = await _auto_write_safe(d, ch, (idx, completed_message_id), seat)
@@ -2009,6 +2022,7 @@ def _verify_draft_run(d: Deps, draft: rh.RunDraft, rid: str, dig: str) -> None:
 
 def _list_run_drafts(d: Deps, a: Account, sid: str) -> http_base.Reply:
     with d.store.read() as db:
+        iq_chat._require_connector_access(db, d, sid, a.id)
         rows = db.execute(
             "SELECT * FROM iq_run_drafts WHERE session_id=? ORDER BY created_at, id", (sid,)
         ).fetchall()
@@ -2034,6 +2048,7 @@ def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) 
         if not isinstance(dig, str) or len(dig) != 64:
             raise _e("invalid_request")
         with d.store.write() as db, _iq_errors(bound_409=True):
+            iq_chat._require_connector_access(db, d, s, a.id, "write")
             row = db.execute(
                 "SELECT issuer_key FROM iq_run_drafts WHERE id = ? AND session_id = ?", (did, s)
             ).fetchone()
@@ -2055,6 +2070,7 @@ def _drafts_ep(d: Deps, a: Account, s: str, raw: bytes | None, did: str | None) 
         raise _e("invalid_request")
     inm, ilbl = _draft_issuer(d, ik)
     with d.store.write() as db, _iq_errors():
+        iq_chat._require_connector_access(db, d, s, a.id, "write")
         entitled = iq_chat._read_entitled_issuers(d, a.id)
         if entitled is not None and ik not in entitled:
             raise iq_chat._revoked_issuer()
@@ -2144,6 +2160,7 @@ def _comparison_run_sources(
 
 def _post_compare(d: Deps, a: Account, sid: str, raw: bytes | None) -> http_base.Reply:
     with d.store.write() as db, _iq_errors():
+        iq_chat._require_connector_access(db, d, sid, a.id, "write")
         session = chat.session(db, sid)
         payload, picks = _canonical_comparison(d, a, raw)
         refs = {pin.key: pin for _, pins, _ in picks.values() for pin in pins}
@@ -2200,6 +2217,7 @@ def _get_results(
     access = comparison_access(d, a.id)
     results = []
     with d.store.read() as db:
+        iq_chat._require_connector_access(db, d, sid, a.id, "export" if export else "read")
         rows = _result_rows(db, sid, rid)
         if rows and (access.entitled is not None or not completed_only):
             view = access.view(db, sid)
@@ -2228,7 +2246,7 @@ def _route(method: str, sub: str) -> tuple[str, Any]:
     if m := _LEAF_RX.fullmatch(sub):
         table: dict[tuple[str, str], Any] = {
             ("POST", "compare"): lambda _h, d, a, s, r: _post_compare(d, a, s, r),
-            ("POST", "evidence-check"): lambda _h, d, _a, s, r: _post_ev(d, s, r),
+            ("POST", "evidence-check"): lambda _h, d, a, s, r: _post_ev(d, a, s, r),
             ("POST", "view-first"): lambda _h, d, a, s, r: _post_view_first(d, a, s, r),
             ("POST", "chains/plan"): lambda _h, d, a, s, r: _chains_ep(d, a, s, r, "PLAN"),
             ("GET", "chains"): lambda _h, d, a, s, _r: _chains_ep(d, a, s, None, "GET"),
@@ -2268,6 +2286,7 @@ def _get_draft(deps: Deps, acct: Account, sub: str, method: str) -> http_base.Re
         row = db.execute(query, (draft[1], acct.id, acct.id)).fetchone()
         if row is None or not forks.is_offered(db, row["session_id"]):
             raise _e("not_found")
+        iq_chat._require_connector_access(db, deps, row["session_id"], acct.id)
         entitled = iq_chat._read_entitled_issuers(deps, acct.id)
         if entitled is not None and row["issuer_key"] not in entitled:
             raise _e("not_found")
@@ -2309,8 +2328,8 @@ def reply(
     sid, fn = _route(method, sub)
     try:
         _require_owned_session(deps, acct, sid)
+        return cast("http_base.Reply", fn(h, deps, acct, sid, iq_chat._read_write_body(h)))
     except http_base.Reply as error:
         if error.status == 404 and (_RESULT_RX.fullmatch(sub) or sub.endswith("/compare")):
             raise _cohort_unavailable() from None
         raise
-    return cast("http_base.Reply", fn(h, deps, acct, sid, iq_chat._read_write_body(h)))

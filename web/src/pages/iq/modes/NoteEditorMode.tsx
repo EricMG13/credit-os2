@@ -160,6 +160,19 @@ const CLEARABLE_DRAFT_REFUSALS = new Set([
   "provenance_mismatch",
   "ambiguous_source",
 ]);
+const RESTRICTED_DRAFT_SAVE_REFUSALS = new Set([
+  "retention_not_permitted",
+  "display_not_permitted",
+  "connector_restricted",
+]);
+
+function isRestrictedDraftSave(error: unknown) {
+  return (
+    error instanceof RequestError &&
+    error.status === 422 &&
+    RESTRICTED_DRAFT_SAVE_REFUSALS.has(error.message)
+  );
+}
 
 function isClearableDraftRefusal(error: RequestError) {
   return (
@@ -866,17 +879,35 @@ function NoteEdition({
   const dirty = changed || Boolean(recovery);
   const canCheckPublication =
     livePublishFlow && canPublish && !dirty && !pendingPublication && refusal !== "retry_preview";
+  const authorOnlyViewer =
+    edition.status === "draft" && mnpiLabel === "public" && intendedAudience === undefined
+      ? viewerId
+      : undefined;
   const { id: editionId, rev: editionRev } = edition;
   const previewInput = useMemo(
-    () => (canCheckPublication ? { rev: editionRev, intendedAudience, eligibleRowsOnly } : null),
-    [canCheckPublication, editionRev, intendedAudience, eligibleRowsOnly],
+    () =>
+      canCheckPublication
+        ? { rev: editionRev, intendedAudience, eligibleRowsOnly, authorOnlyViewer }
+        : null,
+    [canCheckPublication, editionRev, intendedAudience, eligibleRowsOnly, authorOnlyViewer],
   );
   const previewResource = useResource(
     useCallback(
       async (signal: AbortSignal) => {
         if (!previewInput) return null;
-        const reply = await notesApi.publishPreview(editionId, previewInput, signal);
-        return { input: previewInput, reply };
+        try {
+          const reply = await notesApi.publishPreview(editionId, previewInput, signal);
+          return { input: previewInput, reply };
+        } catch (failure) {
+          if (
+            previewInput.authorOnlyViewer !== undefined &&
+            failure instanceof RequestError &&
+            failure.status === 404
+          ) {
+            return { input: previewInput, reply: undefined };
+          }
+          throw failure;
+        }
       },
       [editionId, previewInput],
     ),
@@ -885,13 +916,21 @@ function NoteEdition({
   const [previewBeforeRetry, setPreviewBeforeRetry] = useState<typeof previewResource.value>();
   const lastPreview = previewResource.value;
   // Keep the controls visible while only the current request can supply a publish digest.
-  const preview =
+  const currentPreview =
     lastPreview && lastPreview.input === previewInput && lastPreview !== previewBeforeRetry
-      ? lastPreview.reply
+      ? lastPreview
       : undefined;
+  const preview = currentPreview?.reply;
+  const broadPreviewRefused = currentPreview !== undefined && preview === undefined;
+  const previewFailed = broadPreviewRefused || Boolean(previewResource.error);
   const displayedPreview = lastPreview?.input.rev === editionRev ? lastPreview : undefined;
-  const checkingPreview = canCheckPublication && !preview && !previewResource.error;
+  const checkingPreview = canCheckPublication && !preview && !previewFailed;
   const evidenceUnavailable = preview?.resolverStatus === "unavailable";
+
+  function changePreviewAudience(audience: readonly number[]) {
+    setIntendedAudience(audience);
+    setRefusal(null);
+  }
 
   function retryPreview() {
     setRefusal(null);
@@ -939,6 +978,11 @@ function NoteEdition({
     onNoteUnavailable?.(edition.id);
   }
 
+  function reportEditionUnavailable(generation: number, receiptError?: string) {
+    if (generation === revocationGeneration.current) markEditionUnavailable(receiptError);
+    else onNoteUnavailable?.(edition.id);
+  }
+
   async function act(action: Action, run: (generation: number) => Promise<unknown>) {
     if (inFlight.current || writePending || !writesAllowed) return;
     const generation = revocationGeneration.current;
@@ -948,16 +992,11 @@ function NoteEdition({
     try {
       await run(generation);
     } catch (failure) {
-      const current = generation === revocationGeneration.current;
       if (isMissingNote(failure, action)) {
-        if (current) {
-          markEditionUnavailable(action === "receipt" ? NOTE_UNAVAILABLE : undefined);
-        } else {
-          onNoteUnavailable?.(edition.id);
-        }
+        reportEditionUnavailable(generation, action === "receipt" ? NOTE_UNAVAILABLE : undefined);
         return;
       }
-      if (!current) return;
+      if (generation !== revocationGeneration.current) return;
       if (action === "receipt") {
         setError(RECEIPT_RETRY);
         return;
@@ -989,6 +1028,11 @@ function NoteEdition({
         mnpi_label: mnpiLabel,
       })
       .catch(async (failure: unknown) => {
+        // The legacy publish flow can also save a dirty draft before submitting publication.
+        if (isRestrictedDraftSave(failure)) {
+          reportEditionUnavailable(generation);
+          return null;
+        }
         if (failure instanceof RequestError && failure.status === 404) throw failure;
         if (generation !== revocationGeneration.current) return null;
         if (
@@ -1259,6 +1303,10 @@ function NoteEdition({
   async function withdraw(generation: number, reason?: string) {
     const withdrawn = await notesApi.withdraw(edition.id, edition.rev, { reason, successorNoteId });
     if (generation !== revocationGeneration.current) return;
+    if (withdrawn.status === "withdrawn" && Object.keys(withdrawn).length === 1) {
+      markEditionUnavailable();
+      return;
+    }
     if (!confirmsEdition(withdrawn, "withdrawn", mnpiLabel) || withdrawn.id !== edition.id) {
       throw new Error("The service did not confirm withdrawal.");
     }
@@ -1691,13 +1739,16 @@ function NoteEdition({
                   reply: displayedPreview?.reply,
                   changed: dirty,
                   checking: checkingPreview,
-                  failed: Boolean(previewResource.error),
+                  failed: previewFailed,
                   retryable: refusal === "retry_preview",
                   eligibleRowsOnly: displayedPreview?.input.eligibleRowsOnly ?? eligibleRowsOnly,
-                  onAudienceChange: (audience) => {
-                    setIntendedAudience(audience);
-                    setRefusal(null);
-                  },
+                  onAudienceChange: changePreviewAudience,
+                  onPreviewAuthorOnly:
+                    broadPreviewRefused && authorOnlyViewer !== undefined
+                      ? () => {
+                          changePreviewAudience([authorOnlyViewer]);
+                        }
+                      : undefined,
                   onRowsOnlyChange: (rowsOnly) => {
                     setEligibleRowsOnly(rowsOnly);
                     setRefusal(null);

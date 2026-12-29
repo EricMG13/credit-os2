@@ -309,6 +309,7 @@ def test_h1_keep_readers_normalizes_mixed_case_revocation(
             iq_db,
             note_assembly.Operation(AUTHOR, "OP-NOTE", NOW),
             note_assembly.BoundNote(0, title="N", issuer_id="ACME"),
+            host_db=host_db,
         )
         note_id = int(receipt["note"]["id"])
         stores = routes_notes.NoteStores(iq_db, host_db)
