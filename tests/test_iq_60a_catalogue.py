@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from test_iq_60a_validation import app
@@ -27,21 +27,17 @@ from deploy_workflow.storage_core.host_private import open_host_private
 __all__ = ["app"]
 
 NOW = datetime(2026, 12, 29, 15, tzinfo=UTC)
+STAMP = NOW.isoformat()
 ALICE = Account(10, "alice", "Alice", "alice@example.test", None, None, "analyst", NOW, False)
 BOB = replace(ALICE, id=11, identity_key="bob")
 AUTH = Authority("catalogue-fixture", 0, NOW, frozenset())
 A, B, C = "a" * 64, "b" * 64, "c" * 64
-RIGHTS = {
-    "display": True,
-    "model_processing": True,
-    "retention": True,
-    "quote": True,
-    "export": True,
-    "onward_distribution": False,
-}
+RIGHTS = dict.fromkeys(("display", "model_processing", "retention", "quote", "export"), True)
+RIGHTS["onward_distribution"] = False
 PUBLIC = {"scope": "all_analysts", "account_ids": [], "issuer_ids": []}
 PRIVATE = {"scope": "private_issuer", "account_ids": [10], "issuer_ids": ["ID:Acme"]}
 NAMED = {"scope": "named_accounts", "account_ids": [10], "issuer_ids": []}
+GRANT = "INSERT INTO deal_entitlements VALUES (?, ?, 'private_read', NULL, ?)"
 UNKNOWN = (
     b'{"code":"unknown_field","path":"blocks[1].capabilityPin",'
     b'"message":"Capability or field is unavailable in the approved catalogue."}'
@@ -51,18 +47,17 @@ UNKNOWN = (
 def _version(db: Connection, connector: str, version: int = 1, **overrides: Any) -> None:
     fixture = {"audience": PUBLIC, "rights": RIGHTS, "action": "approve"} | overrides
     audience, rights = json.dumps(fixture["audience"]), json.dumps(fixture["rights"])
+    binding = fixture.get("binding", "OLD_KEY_V1")
     db.execute(
-        """INSERT INTO connector_versions VALUES (
-           ?, ?, 'Spread catalogue', 'Operator', 'ops@example.test', 'coverage_rv',
-           '["file:///Users/operator/feed"]', 'CONN_RV_KEY', ?, ?, '[]', 60,
-           'as_of_date', ?, 100, ?)""",
-        (connector, version, A, audience, rights, NOW.isoformat()),
+        """INSERT INTO connector_versions VALUES (?, ?, 'Spread catalogue', 'Operator',
+           'ops@example.test', 'coverage_rv', '["file:///Users/operator/feed"]',
+           ?, ?, ?, '[]', 60, 'as_of_date', ?, 100, ?)""",
+        (connector, version, binding, A, audience, rights, STAMP),
     )
     receipt = json.dumps({"activeVersion": fixture.get("attested", version)})
     db.execute(
-        """INSERT INTO connector_audit_ops VALUES
-           (?, 100, ?, ?, ?, 0, ?, 'approved', ?, ?)""",
-        (connector, f"op-{version}", fixture["action"], B, version, receipt, NOW.isoformat()),
+        "INSERT INTO connector_audit_ops VALUES (?, 100, ?, ?, ?, 0, ?, 'approved', ?, ?)",
+        (connector, f"op-{version}", fixture["action"], B, version, receipt, STAMP),
     )
 
 
@@ -87,15 +82,15 @@ def _state(db: Connection, connector: str, version: int = 1, status: str = "appr
         """INSERT INTO connector_state (connector_id, active_version, status, updated_at)
            VALUES (?, ?, ?, ?) ON CONFLICT(connector_id) DO UPDATE SET
            active_version = excluded.active_version, status = excluded.status""",
-        (connector, version, status, NOW.isoformat()),
+        (connector, version, status, STAMP),
     )
 
 
 @pytest.fixture
-def host(tmp_path: Path) -> Iterator[Connection]:
+def host(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Connection]:
     with closing(open_host_private(tmp_path / "host")) as db:
         with db:
-            _version(db, "conn_rv")
+            _version(db, "conn_rv", binding=getattr(request, "param", "OLD_KEY_V1"))
             _field(db, "conn_rv")
             _field(db, "conn_rv", field="lev_x", label="Leverage", digest=B)
             _state(db, "conn_rv")
@@ -107,7 +102,7 @@ def _load(host: Connection, actor: Account = ALICE, auth: Authority = AUTH) -> A
 
 
 def _pin(app: dict[str, Any]) -> dict[str, Any]:
-    return app["blocks"][1]["capabilityPin"]
+    return cast("dict[str, Any]", app["blocks"][1]["capabilityPin"])
 
 
 def _refusal(app: dict[str, Any], catalogue: AppCatalogue) -> bytes:
@@ -117,9 +112,8 @@ def _refusal(app: dict[str, Any], catalogue: AppCatalogue) -> bytes:
     return json.dumps(asdict(result.refusals[0]), separators=(",", ":")).encode()
 
 
-def test_baseline_read_only_projection_and_digest(
-    host: Connection, app: dict[str, Any], tmp_path: Path
-) -> None:
+@pytest.mark.parametrize("host", ["CONN_RV_KEY"], indirect=True)
+def test_read_only_projection(host: Connection, app: dict[str, Any], tmp_path: Path) -> None:
     trace: list[str] = []
     with closing(open_host_private(tmp_path / "host", read_only=True)) as reader:
         reader.set_trace_callback(trace.append)
@@ -144,7 +138,7 @@ def test_baseline_read_only_projection_and_digest(
     assert b'"code":"path_or_secret_forbidden"' in _refusal(
         dict(app, suggestedText="CONN_RV_KEY"), catalogue
     )
-    host.execute("UPDATE connector_state SET last_success_at = ?", (NOW.isoformat(),))
+    host.execute("UPDATE connector_state SET last_success_at = ?", (STAMP,))
     fresh = _load(host)
     assert fresh.capabilities["conn_rv", "oas_bps"].freshness == "fresh"
     assert fresh.catalogue_digest != catalogue.catalogue_digest
@@ -154,8 +148,11 @@ def test_baseline_read_only_projection_and_digest(
 
 def test_history_attestation_and_diff_only_preview(host: Connection, app: dict[str, Any]) -> None:
     assert validate_app_definition(app, _load(host)).valid
-    _version(host, "conn_rv", 2, action="apply_repair")
+    _field(host, "conn_rv", field="rotated", scale="OLD_KEY_V1")
+    _version(host, "conn_rv", 2, action="apply_repair", binding="NEW_KEY_V2")
     _field(host, "conn_rv", 2, digest=C, scale="100")
+    _field(host, "conn_rv", 2, field="rotated", digest=C)
+    _field(host, "conn_rv", 2, field="copied", label="OLD_KEY_V1")
     _state(host, "conn_rv", 2)
     before = json.dumps(app)
     catalogue = _load(host)
@@ -174,6 +171,10 @@ def test_history_attestation_and_diff_only_preview(host: Connection, app: dict[s
     )
     assert json.dumps(app) == before
     assert ("conn_rv", 1, "oas_bps") in catalogue.historical
+    _pin(app)["fieldId"] = "rotated"
+    assert _refusal(app, catalogue) == UNKNOWN
+    assert "OLD_KEY_V1" not in json.dumps(public_catalogue_projection(catalogue))
+    _pin(app)["fieldId"] = "oas_bps"
     _version(host, "conn_rv", 3, action="validate")
     _field(host, "conn_rv", 3)
     _version(host, "conn_rv", 4)
@@ -182,6 +183,33 @@ def test_history_attestation_and_diff_only_preview(host: Connection, app: dict[s
     _pin(app)["descriptorVersion"] = 3
     assert _refusal(app, _load(host)) == UNKNOWN
     assert ("conn_rv", 3, "oas_bps") not in _load(host).historical
+
+
+def test_private_binding_does_not_change_public_catalogue(host: Connection) -> None:
+    _field(host, "conn_rv", field="spread", label="MV spread")
+    before = _load(host)
+    _version(host, "conn_priv", audience=PRIVATE, binding="MV")
+    _field(host, "conn_priv")
+    _state(host, "conn_priv")
+    after = _load(host)
+    assert json.dumps(public_catalogue_projection(after)) == json.dumps(
+        public_catalogue_projection(before)
+    )
+    assert after.capabilities == before.capabilities
+    assert after.catalogue_digest == before.catalogue_digest
+    assert after.methods == before.methods
+    for key in ("whats-changed", "ll-2-loan-grid"):
+        assert after.methods[key].method_version == "MV-1"
+    assert "MV" in after.credential_binding_names
+
+
+@pytest.mark.parametrize("suffix", ["", "   "])
+def test_blank_grant_denies_private_connector(host: Connection, suffix: str) -> None:
+    _version(host, "c_empty", audience=PRIVATE | {"issuer_ids": ["ID:" + suffix]})
+    _field(host, "c_empty")
+    _state(host, "c_empty")
+    host.execute(GRANT, ("id:" + suffix, ALICE.id, STAMP))
+    assert ("c_empty", "oas_bps") not in _load(host).capabilities
 
 
 def test_audiences_and_five_way_zero_existence(host: Connection, app: dict[str, Any]) -> None:
@@ -200,29 +228,18 @@ def test_audiences_and_five_way_zero_existence(host: Connection, app: dict[str, 
         )
         _field(host, connector)
         _state(host, connector, status=status)
-    host.execute(
-        "INSERT INTO deal_entitlements VALUES ('acme', 11, 'private_read', NULL, ?)",
-        (NOW.isoformat(),),
-    )
-    for connector, actor in (
-        ("conn_nope", ALICE),
-        ("conn_priv", BOB),
-        ("conn_priv", ALICE),
-        ("conn_draft", ALICE),
-        ("conn_nodisplay", ALICE),
-        ("conn_named", BOB),
-        ("conn_unattested", ALICE),
-    ):
-        _pin(app)["connectorId"] = connector
-        assert _refusal(app, _load(host, actor)) == UNKNOWN
+    host.execute(GRANT, ("acme", BOB.id, STAMP))
     hidden = {"conn_priv", "conn_draft", "conn_nodisplay", "conn_unattested"}
+    for connector in hidden | {"conn_nope"}:
+        _pin(app)["connectorId"] = connector
+        assert _refusal(app, _load(host)) == UNKNOWN
+    for connector in ("conn_priv", "conn_named"):
+        _pin(app)["connectorId"] = connector
+        assert _refusal(app, _load(host, BOB)) == UNKNOWN
     suspended = replace(AUTH, suspended_connectors=frozenset(hidden | {"conn_rv"}))
-    assert _load(host, auth=suspended).unavailable_public_connectors == {
-        "conn_named",
-        "conn_retired",
-        "conn_rv",
-    }
-    for connector in ("conn_named", "conn_retired", "conn_rv"):
+    public = {"conn_named", "conn_retired", "conn_rv"}
+    assert _load(host, auth=suspended).unavailable_public_connectors == public
+    for connector in public:
         _pin(app)["connectorId"] = connector
         assert b'"code":"unapproved_operation"' in _refusal(app, _load(host, auth=suspended))
     for connector in hidden:
@@ -230,11 +247,10 @@ def test_audiences_and_five_way_zero_existence(host: Connection, app: dict[str, 
         assert _refusal(app, _load(host, auth=suspended)) == UNKNOWN
 
     _pin(app)["connectorId"] = "conn_priv"
-    grant = "INSERT INTO deal_entitlements VALUES (?, 10, 'private_read', NULL, ?)"
-    host.execute(grant, ("acme", NOW.isoformat()))
+    host.execute(GRANT, ("acme", ALICE.id, STAMP))
     assert validate_app_definition(app, _load(host)).valid
     host.execute("DELETE FROM deal_entitlements WHERE user_id = 10")
-    host.execute(grant, ("ID:ACME", NOW.isoformat()))
+    host.execute(GRANT, ("ID:ACME", ALICE.id, STAMP))
     assert validate_app_definition(app, _load(host)).valid
     revoked = replace(AUTH, revoked_grants=frozenset({(10, "Acme")}))
     assert _refusal(app, _load(host, auth=revoked)) == UNKNOWN
@@ -242,37 +258,45 @@ def test_audiences_and_five_way_zero_existence(host: Connection, app: dict[str, 
 
 
 def test_field_rights_digests_and_metadata(host: Connection, app: dict[str, Any]) -> None:
-    _version(host, "conn_rv", 2, rights=RIGHTS | {"retention_expires_at": NOW.isoformat()})
+    _version(host, "conn_rv", 2, rights=RIGHTS | {"retention_expires_at": STAMP})
     _field(host, "conn_rv", 2, override={"quote": False, "export": False})
     _field(host, "conn_rv", 2, field="hidden", override={"display": False})
-    _field(host, "conn_rv", 2, field="nondigest", digest=A + "\x00")
-    _field(host, "conn_rv", 2, field="upper", digest=A.upper())
-    _field(host, "conn_rv", 2, field="blob", digest=A.encode())
+    # Simulate legacy rows that bypassed the current schema's digest check.
+    host.execute("PRAGMA ignore_check_constraints = ON")
+    try:
+        for field, digest in (
+            ("nondigest", A + "\x00"),
+            ("upper", A.upper()),
+            ("blob", A.encode()),
+        ):
+            _field(host, "conn_rv", 2, field=field, digest=digest)
+    finally:
+        host.execute("PRAGMA ignore_check_constraints = OFF")
     _field(host, "conn_rv", 2, field="desk", label="Peer 3Y DM")
     _field(host, "conn_rv", 2, field="path", label="/Users/operator/feed")
     _state(host, "conn_rv", 2)
     fields = _load(host).capabilities
     assert set(fields) == {("conn_rv", "oas_bps")}
-    assert asdict(fields["conn_rv", "oas_bps"].rights) == RIGHTS | {
-        "retention": False,
-        "quote": False,
-        "export": False,
-    }
+    expected = RIGHTS | {"retention": False, "quote": False, "export": False}
+    assert asdict(fields["conn_rv", "oas_bps"].rights) == expected
     assert validate_app_definition(app, _load(host)).valid
 
 
 def test_method_version_and_holds_are_live(host: Connection, app: dict[str, Any]) -> None:
-    registry = "INSERT OR REPLACE INTO app_method_registry VALUES (?, 'MV-2', ?, 100, ?)"
-    host.execute(registry, ("whats-changed", "verified", NOW.isoformat()))
+    baseline = _load(host).methods["whats-changed"]
+    registry = "INSERT OR REPLACE INTO app_method_registry VALUES (?, ?, ?, 100, ?)"
+    host.execute(registry, ("whats-changed", " ", "revoked", STAMP))
+    assert _load(host).methods["whats-changed"] == baseline
+    host.execute(registry, ("whats-changed", "MV-2", "verified", STAMP))
     catalogue = _load(host)
     ref = app["blocks"][2]["methodRef"]
     assert b'"code":"method_unverified"' in _refusal(app, catalogue)
     ref["methodVersion"] = "MV-2"
     assert validate_app_definition(app, catalogue).valid
-    host.execute(registry, ("whats-changed", "revoked", NOW.isoformat()))
+    host.execute(registry, ("whats-changed", "MV-2", "revoked", STAMP))
     assert b'"code":"method_revoked"' in _refusal(app, _load(host))
     for method in ("document-grid", "ll-2-loan-grid"):
-        host.execute(registry, (method, "verified", NOW.isoformat()))
+        host.execute(registry, (method, "MV-2", "verified", STAMP))
         ref["methodId"] = method
         catalogue = _load(host)
         assert catalogue.methods[method].verification_status == "held"
@@ -281,14 +305,10 @@ def test_method_version_and_holds_are_live(host: Connection, app: dict[str, Any]
 
 
 def test_authority_failure_and_inactive_actor(host: Connection, tmp_path: Path) -> None:
-    with pytest.raises(AuthorityUnavailableError):
-        load_app_catalogue(host, actor=ALICE, authority=None, now=NOW)
-    with pytest.raises(AuthorityUnavailableError):
-        load_app_catalogue(
-            host,
-            actor=ALICE,
-            authority=lambda: read_authority(authority_path=tmp_path / "absent"),
-            now=NOW,
-        )
+    with pytest.raises(ValueError, match="timezone-aware"):
+        load_app_catalogue(host, actor=ALICE, authority=AUTH, now=NOW.replace(tzinfo=None))
+    for source in (None, lambda: read_authority(authority_path=tmp_path / "absent")):
+        with pytest.raises(AuthorityUnavailableError):
+            load_app_catalogue(host, actor=ALICE, authority=source, now=NOW)
     with pytest.raises(ConnectorNotFound):
         _load(host, replace(ALICE, disabled=True))
