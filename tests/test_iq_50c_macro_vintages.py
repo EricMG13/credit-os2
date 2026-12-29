@@ -8,6 +8,7 @@ from decimal import localcontext
 from functools import partial
 
 import pytest
+import test_iq_10d_store as legacy
 import test_iq_40d_routes as note_routes
 import test_iq_50a_chat_consumers as chat_cases
 import test_iq_50a_notes_consumers as note_cases
@@ -16,7 +17,7 @@ from test_iq_50a_observations import AUTH, NOW, POLICY, SAMPLE
 from test_iq_50a_registry_rights import DEFINITION, FIELD, _change, _checks
 
 from deploy_workflow.accounts.store import write_transaction
-from deploy_workflow.iq import connectors, notes, thesis
+from deploy_workflow.iq import connectors, note_assembly, notes, store, thesis
 from deploy_workflow.iq.connector_observations import resolve_observation
 from deploy_workflow.iq.macro_vintages import (
     MacroConnectorField,
@@ -29,13 +30,15 @@ from deploy_workflow.iq.macro_vintages import (
     record_macro_observation,
 )
 from deploy_workflow.signal.market import PERCENT
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from react_frontend import iq as iq_routes
 
 pytest_plugins = ["test_iq_10b_e2e_controls"]
 
 live = note_routes.live
 fail_write = note_cases.fail_write
-iq_service = chat_cases.iq_service
+legacy_stores = legacy.stores
+chat_service = chat_cases.iq_service
 chat_base = chat_cases.pinned_chat
 
 # EX-50C-05 reuses the frozen 50A comparisons with the macro fixtures defined below.
@@ -43,7 +46,6 @@ test_note_assembly = note_cases.test_draft_and_assembly_surfaces
 test_note_publishing = note_cases.test_publish_and_distribution_surfaces
 test_note_withdrawal = note_cases.test_withdrawal_preserves_governance_only
 test_note_monitor = note_cases.test_document_pin_and_review_routes
-test_note_rights = note_cases.test_draft_rights_narrow_independently
 test_chat_suspend = chat_cases.test_same_routes_with_and_without_display
 test_chat_audited_read = (
     chat_cases.test_audited_read_uses_the_requesting_admin_and_list_omits_the_session
@@ -240,9 +242,54 @@ def test_same_macro_release_resolves_for_both_issuers(evidence, archived_release
     assert first.observation_id != second.observation_id
 
 
+@pytest.mark.parametrize("configured", [True, False])
+def test_legacy_bound_replay_before_host_setup(legacy_stores, monkeypatch, configured):
+    iq, _, authority = legacy_stores
+    monkeypatch.setenv(AUTHORITY_ENV, str(authority) if configured else "")
+    op = note_assembly.Operation(legacy.AUTHOR, "legacy", NOW)
+    start = partial(note_assembly.start_bound_note, iq, op, note_assembly.BoundNote(0))
+    replayed, receipt = start()
+    assert not replayed and start() == (True, receipt | {"replayed": True})
+
+
+@pytest.mark.parametrize("right", ["model_processing", "expiry", "expiry-schema"])
+def test_note_rights(evidence, fail_write, monkeypatch, right):
+    if right == "model_processing":
+        note_cases.test_draft_rights_narrow_independently(evidence, fail_write, monkeypatch, right)
+        return
+    wave, source = evidence
+    bound, note = note_cases._bound(wave, source)
+    # Chat startup marks schema_meta and the bound write marks meta. Exercise each alone.
+    with wave.deps.store.write() as iq:
+        if right == "expiry-schema":
+            iq.execute("DELETE FROM meta WHERE key = 'connector_host_required'")
+        else:
+            iq.execute("DELETE FROM schema_meta WHERE key = 'connector_host_required'")
+    sid = note_cases._continue(wave, note["session_id"])
+    keep = note_cases._answer(wave, sid=sid) | {"operation_id": "keep"}
+    note_cases._approve(wave, source, {"retention_expires_at": NOW.isoformat()})
+    child = bound | {"operation_id": "child", "session_id": sid}
+    fail_write(note_assembly, "/notes/bound", child, service="start_bound_note")
+    fail_write(note_assembly, "/notes/keep", keep, service="keep_answer")
+
+
+@pytest.fixture
+def iq_service(chat_service):
+    def start(**options):
+        case = chat_service(**options)
+        owner, token = case.sessions["admin"]
+        case.sessions["admin"] = replace(owner, profile_type="admin"), token
+        return case
+
+    return start
+
+
 def _chat_draft(iq, actor):
     with write_transaction(iq):
-        idea = thesis.create_idea(iq, owner_id=actor.id, title=MARKER, topic_ids=(1,), now=NOW)
+        key = "id:" + SAMPLE.issuer_id
+        topic = store._topic_for(iq, key, "issuer") or store._make_topic(iq, key)
+        topics = (topic.id,)
+        idea = thesis.create_idea(iq, owner_id=actor.id, title=MARKER, topic_ids=topics, now=NOW)
     return notes.create(iq, idea.id, actor_id=actor.id, now=NOW, mnpi_label="private").idea_id
 
 
@@ -256,14 +303,11 @@ def pinned_chat(request, monkeypatch, archived_release):
         return record_macro_observation(host, archived_release, actor=actor, field=field, now=now)
 
     sample = replace(SAMPLE, connector_id=CONNECTOR.connector_id, field_id=CONNECTOR.field_id)
-    for name, value in {
-        "SAMPLE": sample,
-        "MARKER": MARKER,
-        "_approve": _approve,
-        "_draft": _chat_draft,
-        "record_observation": record,
-    }.items():
-        monkeypatch.setattr(chat_cases, name, value)
+    monkeypatch.setattr(chat_cases, "SAMPLE", sample)
+    monkeypatch.setattr(chat_cases, "MARKER", MARKER)
+    monkeypatch.setattr(chat_cases, "_approve", _approve)
+    monkeypatch.setattr(chat_cases, "_draft", _chat_draft)
+    monkeypatch.setattr(chat_cases, "record_observation", record)
     return request.getfixturevalue("chat_base")
 
 
@@ -327,22 +371,17 @@ def test_ex_50c_05_copied_draft_and_export_respect_retention_expiry(evidence, mo
         (note_cases._id(path), first.observation_version),
         (draft["id"], first.observation_version),
     }
-    with _host(wave) as host:
-        _approve(
-            host,
-            wave.owner,
-            initial=3,
-            version=2,
-            rights=POLICY | {"retention_expires_at": expiry.isoformat()},
-        )
+    note_cases._approve(wave, first, {"retention_expires_at": expiry.isoformat()})
     assert wave.call("GET", "/iq" + draft_path)["text"] == MARKER
     now = expiry
     before = note_cases._state(wave)
     assert wave.call("GET", "/iq" + draft_path, status=404) == {"error": "not_found"}
+    assert export(status=422) == note_cases._DENIED
+    assert patch({"rev": draft["rev"], "text": MARKER}, status=422) == note_cases._DENIED
+    assert note_cases._state(wave) == before
+    note_cases._change_live(wave, first, rev=6)
+    before = note_cases._state(wave)
     assert export(status=404) == {"error": "not_found"}
-    assert patch({"rev": draft["rev"], "text": MARKER}, status=422) == {
-        "error": "retention_not_permitted"
-    }
     assert note_cases._state(wave) == before
 
 

@@ -315,7 +315,8 @@ def record_macro_observation(
     """Stage only the workspace-known historical release for the existing Notes pin service."""
     if result.status != "ok":
         raise ConnectorRefused(result.status)
-    vintage = result.historical and result.historical.available_in_workspace_then
+    history = result.historical
+    vintage = history.available_in_workspace_then if history is not None else None
     if vintage is None:
         raise ConnectorRefused("vintage_unavailable")
     day, value = vintage.point.day, vintage.point.value_text
