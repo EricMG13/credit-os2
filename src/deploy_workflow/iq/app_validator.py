@@ -107,7 +107,7 @@ BLOCK_PORT_CONTRACT = {
 }
 _ID = re.compile(r"[a-z][a-z0-9_-]{0,47}")
 _BAD_TEXT = re.compile(r"[\x00\ud800-\udfff]")
-_ESCAPE = re.compile(r"\\(?:u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2})")
+_HEX = re.compile(r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))")
 _AUTO_PAUSES = {"retry", "rerun", "auto_run", "trigger_block"}
 _AUTO_POLICIES = {"auto", "on_change", "on_output", "scheduled"}
 _SCRIPT_KEYS = {"script", "code", "expression", "handler", "eval", "exec"}
@@ -116,8 +116,8 @@ _EXECUTABLE = re.compile(
     r"\b(?:eval|exec|function|require)\s*\(|__import__|\bsubprocess\b|"
     r"\{\{|\}\}|\$\{|<%|%>|\{%|%\}|\x60|\$\("
 )
-_SEP = r"[\s_.\-/]+"
-_DESK = re.compile(_SEP.join(r"(?:peer 3y dm|peer basis|dm vs peer|rv signal)".split()) + r"|rv\.")
+_DESK_WORDS = ("(?:peer", "3y", "dm|peer", "basis|dm", "vs", "peer|rv", "signal)")
+_DESK = re.compile(r"[\s_.\-/]+".join(_DESK_WORDS) + r"|rv\.")
 _PATH_SECRET = (
     r"/(?:users|home|etc|var|private)/|c:\\|\\\\|(?:file|https?|ftp|s3)://|%2e%2e|\.\./|"
     r"sk-|bearer |ghp_|akia|xoxb-|eyj|-----begin|api_key|(?:secret|token|password)="
@@ -198,15 +198,14 @@ def _normalize(text: str) -> str:
 
 
 def _scan(definition: object, catalogue: AppCatalogue) -> None:
-    values = []
+    values: list[str] = []
     for raw, key, scope in _walk(definition):
         if _BAD_TEXT.search(raw):
             raise InvalidAppJsonError("invalid_json")
         original = text = _normalize(raw)
         while True:
-            decoded = _ESCAPE.sub(lambda m: chr(int(m[0][2:], 16)), unquote(html.unescape(text)))
-            decoded = _normalize(decoded)
-            if decoded == text:
+            decoded = _HEX.sub(lambda m: chr(int(m[1] or m[2], 16)), unquote(html.unescape(text)))
+            if (decoded := _normalize(decoded)) == text:
                 break
             text = decoded
         text = text.casefold()
@@ -249,9 +248,9 @@ def _header(value: object) -> _Object:
     app = _closed(value, "$", **schema)
     _require(app["schemaVersion"] >= 1, "obsolete_schema", "schemaVersion")
     _require(app["schemaVersion"] == 1, "unsupported_schema_version", "schemaVersion")
-    lengths = dict(title=(1, 120), purpose=(1, 400), suggestedText=(0, 1000), inputs=(0, 12))
-    lengths["blocks"] = (1, 12)
-    for key, (minimum, maximum) in lengths.items():
+    limits = {"title": (1, 120), "purpose": (1, 400), "suggestedText": (0, 1000), "inputs": (0, 12)}
+    limits["blocks"] = (1, 12)
+    for key, (minimum, maximum) in limits.items():
         _limit(app[key], minimum, maximum, key)
     for key, allowed in (
         ("subjectType", "issuer cohort instrument period_review"),
@@ -266,7 +265,7 @@ def _header(value: object) -> _Object:
     policy = app["updatePolicy"]
     code = "self_triggering_action" if policy in _AUTO_POLICIES else "type_mismatch"
     _require(policy == "manual", code, "updatePolicy")
-    flags = dict.fromkeys("preserveWarnings preserveExclusions preserveLimitations".split(), bool)
+    flags = dict.fromkeys(("preserveWarnings", "preserveExclusions", "preserveLimitations"), bool)
     disclosures = _closed(app["essentialDisclosures"], "essentialDisclosures", **flags)
     _require(all(disclosures.values()), "disclosure_weakened", "essentialDisclosures")
     if "statusTaxonomy" in app:
@@ -299,8 +298,9 @@ def _disabled(name: str) -> bool:
 
 
 def _block(raw: object, path: str) -> _Object:
-    schema = dict(blockId=str, kind=str, order=int, inputBindings=list, display=dict, optional=bool)
-    block = _closed(raw, path, capabilityPin=object, methodRef=object, pauseRule=object, **schema)
+    nullable = dict.fromkeys(("capabilityPin", "methodRef", "pauseRule"), object)
+    schema = {"blockId": str, "kind": str, "order": int, "inputBindings": list, "display": dict}
+    block = _closed(raw, path, **nullable, **schema, optional=bool)
     well_formed = _ID.fullmatch(block["blockId"]) is not None and block["order"] >= 0
     _require(well_formed, "type_mismatch", path)
     _require(not _disabled(block["kind"]), "unapproved_operation", f"{path}.kind")

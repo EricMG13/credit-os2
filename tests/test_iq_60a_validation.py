@@ -10,7 +10,7 @@ _A, _B, _C = "a" * 64, "b" * 64, "c" * 64
 
 
 def _block(name: str, kind: str, order: int, bindings: str) -> dict:
-    block = dict(blockId=name, kind=kind, order=order, optional=False)
+    block = {"blockId": name, "kind": kind, "order": order, "optional": False}
     block.update(capabilityPin=None, methodRef=None, pauseRule=None)
     block["display"] = {"density": "compact", "showWarnings": True}
     keys = ("slot", "from", "expectedKind")
@@ -37,8 +37,8 @@ def app() -> dict:
     subjects = "subject,input:subject,issuer_ref peers,input:peers,cohort_ref"
     cohort = "cohort,block:ctx,cohort_ref"
     m1, m2 = _block("m1", "metric", 1, cohort), _block("m2", "metric", 2, cohort)
-    pin = dict(connectorId="conn_rv", descriptorVersion=1, fieldId="oas_bps", schemaSha256=_A)
-    m1["capabilityPin"], m2["capabilityPin"] = dict(pin), dict(pin)
+    pin = {"connectorId": "conn_rv", "descriptorVersion": 1, "fieldId": "oas_bps"}
+    m1["capabilityPin"], m2["capabilityPin"] = [pin | {"schemaSha256": _A} for _ in range(2)]
     m2["methodRef"] = {"methodId": "whats-changed", "methodVersion": "MV-1"}
     m2["pauseRule"] = {"trigger": "on_missing", "mode": "pause"}
     series = "left,block:m1,observation_series right,block:m2,observation_series"
