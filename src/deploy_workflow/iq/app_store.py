@@ -182,7 +182,10 @@ def _change(host: Connection, key: str, action: _Action, value: object, req: _Wr
     with write_transaction(host):
         creating = action == "create"
         row = _owned(host, key, req["actor"], creating=creating)
-        if creating and (key == "validate" or not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", key)):
+        if creating and (
+            key in {"validate", "preview", "trial-grid"}
+            or not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", key)
+        ):
             raise AppRefused("invalid_app_id")
         if action == "rollback_pointer" and row is not None:
             _active(row)

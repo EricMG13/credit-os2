@@ -7,7 +7,7 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from typing import TYPE_CHECKING, Any
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 type _Object = dict[str, Any]
 type _Port = tuple[str, set[tuple[str | None, ...]]]
+type _Permit = Callable[[tuple[str, int, str]], bool]
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,15 @@ class ValidationResult:
     capability_pins: tuple[dict[str, Any], ...]
     refusals: tuple[ValidationRefusal, ...]
     migration_preview: tuple[dict[str, Any], ...]
+
+
+@dataclass(frozen=True)
+class PreviewValidationResult:
+    execution_order: tuple[str, ...]
+    dependency_hashes: Mapping[str, str]
+    unavailable_block_ids: frozenset[str]
+    blocking_refusals: tuple[ValidationRefusal, ...]
+    migration_previews: tuple[_Object, ...]
 
 
 _ISSUER_COHORT = frozenset({"issuer_ref", "cohort_ref"})
@@ -351,7 +361,9 @@ def _dimensions(field: CapabilityField | HistoricalCapability) -> tuple[str | No
     return (field.unit, field.scale, field.currency, field.period_kind, field.value_kind)
 
 
-def _pin(pin: object, path: str, catalogue: AppCatalogue, policy: str) -> CapabilityField | None:
+def _pin(
+    pin: object, path: str, catalogue: AppCatalogue, policy: str, *, permit: _Permit | None = None
+) -> CapabilityField | None:
     if pin is None:
         _require(policy != "required", "missing_field", path)
         return None
@@ -359,13 +371,20 @@ def _pin(pin: object, path: str, catalogue: AppCatalogue, policy: str) -> Capabi
     pin = _closed(pin, path, connectorId=str, descriptorVersion=int, fieldId=str, schemaSha256=str)
     connector, field, version = pin["connectorId"], pin["fieldId"], pin["descriptorVersion"]
     _require(version >= 1, "type_mismatch", path)
+    prior_key = connector, version, field
+    current = catalogue.capabilities.get((connector, field))
+    if permit is not None:
+        if current is None or not current.rights.display:
+            raise _Refused("capability_unavailable", path)
+        entitled_version = version if prior_key in catalogue.historical else current.active_version
+        _require(permit((connector, entitled_version, field)), "capability_unavailable", path)
     denied = _disabled(connector) or connector in catalogue.unavailable_public_connectors
     _require(not denied, "unapproved_operation", path)
-    if (current := catalogue.capabilities.get((connector, field))) and current.rights.display:
+    if current and current.rights.display:
         digest = pin["schemaSha256"]
         if version == current.active_version and digest == current.schema_sha256:
             return current
-        old = catalogue.historical.get((connector, version, field))
+        old = catalogue.historical.get(prior_key)
         if old and version < current.active_version and digest == old.schema_sha256:
             if old.schema_sha256 != current.schema_sha256:
                 names = ("unit", "scale", "currency", "periodKind", "valueKind")
@@ -376,13 +395,13 @@ def _pin(pin: object, path: str, catalogue: AppCatalogue, policy: str) -> Capabi
                 preview["fieldChanges"] = {key: [a, b] for key, a, b in pairs if a != b}
                 raise _Refused("obsolete_capability_schema", path, **preview)
             return current
-    message = "Capability or field is unavailable in the approved catalogue."
-    raise _Refused("unknown_field", path, message)
+    code = "unknown_field" if permit is None else "capability_unavailable"
+    raise _Refused(code, path, "Capability or field is unavailable in the approved catalogue.")
 
 
-def _bind(block: _Object, path: str, ports: dict[str, _Port], catalogue: AppCatalogue) -> None:
+def _bound_port(block: _Object, path: str, ports: dict[str, _Port]) -> _Port:
     kind = block["kind"]
-    allowed, output, policy = BLOCK_PORT_CONTRACT[kind]
+    allowed, output, _ = BLOCK_PORT_CONTRACT[kind]
     bound: list[str] = []
     dimensions: set[tuple[str | None, ...]] = set()
     for binding in block["inputBindings"]:
@@ -395,6 +414,12 @@ def _bind(block: _Object, path: str, ports: dict[str, _Port], catalogue: AppCata
     if kind == "context_selector" and bound.count("issuer_ref") == 1 and "cohort_ref" not in bound:
         output = "issuer_ref"
     _require(kind != "comparison" or len(dimensions) <= 1, "incompatible_dimension", path)
+    return output, dimensions
+
+
+def _bind(block: _Object, path: str, ports: dict[str, _Port], catalogue: AppCatalogue) -> None:
+    output, dimensions = _bound_port(block, path, ports)
+    policy = BLOCK_PORT_CONTRACT[block["kind"]][2]
     field = _pin(block["capabilityPin"], f"{path}.capabilityPin", catalogue, policy)
     if field is not None and output in _TABLE:
         dimensions.add(_dimensions(field))
@@ -430,6 +455,77 @@ def validate_app_definition(
         return ValidationResult(True, order, hashes, pins, (), ())
     except _Refused as error:
         return ValidationResult(False, (), {}, (), (error.refusal,), error.preview)
+
+
+def _preview_method(method: object, path: str, catalogue: AppCatalogue) -> None:
+    if method is None:
+        return
+    ref = _closed(method, path, methodId=str, methodVersion=str)
+    entry = catalogue.methods.get(ref["methodId"])
+    if entry is None or not entry.available or entry.verification_status == "held":
+        raise _Refused("method_unavailable", path)
+    _require(entry.verification_status != "revoked", "method_revoked", path)
+    verified = (entry.verification_status, entry.method_version)
+    _require(verified == ("verified", ref["methodVersion"]), "method_unverified", path)
+
+
+def _preview_blocks(
+    blocks: dict[str, _Object],
+    order: tuple[str, ...],
+    ports: dict[str, _Port],
+    catalogue: AppCatalogue,
+    permit: _Permit,
+) -> tuple[frozenset[str], tuple[ValidationRefusal, ...], tuple[_Object, ...]]:
+    unavailable: set[str] = set()
+    refusals: list[ValidationRefusal] = []
+    migrations: list[_Object] = []
+    paths = {name: f"blocks[{i}]" for i, name in enumerate(blocks)}
+    for name in order:
+        block, path = blocks[name], paths[name]
+        try:
+            output, dimensions = _bound_port(block, path, ports)
+        except _Refused as error:
+            refusals.append(error.refusal)
+            output, dimensions = BLOCK_PORT_CONTRACT[block["kind"]][1], set()
+        try:
+            policy = BLOCK_PORT_CONTRACT[block["kind"]][2]
+            field = _pin(
+                block["capabilityPin"], f"{path}.capabilityPin", catalogue, policy, permit=permit
+            )
+            if field is not None and output in _TABLE:
+                dimensions.add(_dimensions(field))
+        except _Refused as error:
+            if error.refusal.code == "capability_unavailable":
+                unavailable.add(name)
+            elif error.preview:
+                migrations.extend(error.preview)
+            else:
+                refusals.append(error.refusal)
+        ports[f"block:{name}"] = output, dimensions if output in _TABLE else set()
+        try:
+            _preview_method(block["methodRef"], f"{path}.methodRef", catalogue)
+        except _Refused as error:
+            refusals.append(error.refusal)
+    return frozenset(unavailable), tuple(refusals), tuple(migrations)
+
+
+def validate_app_for_preview(
+    definition: object, catalogue: AppCatalogue, *, permit: _Permit = lambda _: True
+) -> PreviewValidationResult:
+    """Check the DAG and all live pins and methods before any observation is read."""
+    try:
+        _scan(definition, catalogue)
+        app, ports = _header(definition)
+        blocks = [_block(raw, f"blocks[{i}]") for i, raw in enumerate(app["blocks"])]
+        by_id = {block["blockId"]: block for block in blocks}
+        unique = len(by_id) == len({b["order"] for b in blocks}) == len(blocks)
+        _require(unique, "duplicate_identifier", "blocks")
+        order = _order(by_id)
+    except _Refused as error:
+        return PreviewValidationResult((), {}, frozenset(), (error.refusal,), ())
+    unavailable, refusals, migrations = _preview_blocks(by_id, order, ports, catalogue, permit)
+    hashes = {} if refusals else compute_block_dependency_hashes(app)
+    return PreviewValidationResult(order, hashes, unavailable, refusals, migrations)
 
 
 def compute_block_dependency_hashes(
