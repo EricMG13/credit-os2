@@ -99,6 +99,18 @@ def test_workspace_flags_follows_iq_grant(app: data_sources.App, tmp_path: Path)
             status, payload = call(FLAGS, app.analyst_token)
             assert status == 200
             assert payload["workspacePreview"] is False
+            preview_grant = UserFeatureGrantDto(
+                app.analyst.id, "iq_workspace_preview", True, app.admin.id, AT
+            )
+            entitlements.grant_feature(db, preview_grant)
+            db.commit()
+            preview_status, preview_payload = call(FLAGS, app.analyst_token)
+            assert preview_status == 200
+            assert preview_payload["workspacePreview"] is False
+            assert preview_payload["previewSendEnabled"] is False
+            assert preview_payload["selectionWritesEnabled"] is False
+            entitlements.revoke_feature(db, preview_grant.user_id, preview_grant.feature)
+            db.commit()
             assert payload["iqNoteWritesEnabled"] is False
             assert call(STARTERS, app.analyst_token)[0] == 403
             entitlements.revoke_feature(db, grant.user_id, grant.feature)

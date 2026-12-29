@@ -960,11 +960,7 @@ function renderResearchWorkspace(props: IqChatProps, account: Account | null) {
   if (account === null || account.id !== props.viewerId) {
     return <PageNotFound readOnly={Boolean(props.readOnly)} />;
   }
-  if (
-    account.profile_type === "admin" ||
-    account.local === true ||
-    (account.capabilities?.iq_access === true && props.flags?.workspacePreview === true)
-  ) {
+  if (account.profile_type === "admin" || account.local === true) {
     return <IqChatWorkspace key="chat" {...props} />;
   }
   if (account.capabilities?.iq_access !== true)
