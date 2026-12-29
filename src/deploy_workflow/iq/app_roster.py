@@ -4,7 +4,7 @@ import json
 import os
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -125,24 +125,16 @@ def update_desk_roster(db: Connection, **req: Unpack[_RosterUpdate]) -> dict[str
                 updated_at=? WHERE desk_id=? AND status='active'
                 AND (owner_id=? OR recipient_id=?)"""
             revoked = db.execute(sql, (stamp, desk, account, account)).rowcount
-    return {
-        "deskId": desk,
-        "accountId": account,
-        "action": action,
-        "status": status,
-        "rosterRev": rev,
-        "revokedShares": revoked,
-    }
+    member = {"deskId": desk, "accountId": account, "action": action}
+    return {**member, "status": status, "rosterRev": rev, "revokedShares": revoked}
 
 
 def list_desk_defaults(db: Connection, **scope: Unpack[app_store._Scope]) -> dict[str, object]:
     _authorize(scope)
     with read_transaction(db):
-        ordered = "SELECT * FROM app_desk_defaults ORDER BY desk_id, app_id"
-        return {
-            "rosterRev": current_roster_rev(db),
-            "defaults": [{**row} for row in connectors._cursor(db, ordered)],
-        }
+        rev = current_roster_rev(db)
+        rows = connectors._cursor(db, "SELECT * FROM app_desk_defaults ORDER BY desk_id, app_id")
+        return {"rosterRev": rev, "defaults": [{**row} for row in rows]}
 
 
 def _norm(text: str) -> str:
@@ -173,22 +165,53 @@ def _reject_disclosure(
             raise app_store.AppRefused("private_value_forbidden") from error
 
 
+def _copy_objects(data: dict[str, object], key: str) -> Iterator[dict[str, object]]:
+    if isinstance(items := data.get(key), list):
+        data[key] = copies = [obj.copy() if isinstance(obj, dict) else obj for obj in items]
+        yield from (item for item in copies if isinstance(item, dict))
+
+
 def _check_free_text(pattern: re.Pattern[str] | None, definition: dict[str, object]) -> None:
-    # Typed capability pins have their own entitlement check in the recipient preview.
+    if pattern is None:
+        return
     text = definition.copy()
-    if isinstance(blocks := text.get("blocks"), list):
-        text["blocks"] = [
-            {key: value for key, value in block.items() if key != "capabilityPin"}
-            if isinstance(block, dict)
-            else block
-            for block in blocks
-        ]
+    for key in ("subjectType", "defaultCutoffPolicy", "audienceRequest"):
+        text.pop(key, None)
+    for block in _copy_objects(text, "blocks"):
+        for key in ("kind", "capabilityPin", "methodRef"):
+            block.pop(key, None)
+        if isinstance(pause := block.get("pauseRule"), dict):
+            block["pauseRule"] = {k: v for k, v in pause.items() if k not in ("trigger", "mode")}
+    for pause in _copy_objects(text, "pauseRules"):
+        pause.pop("trigger", None)
+        pause.pop("action", None)
+    if isinstance(labels := text.get("statusTaxonomy"), dict):
+        text["statusTaxonomy"] = labels = labels.copy()
+        for key in ("notAttempted", "refused", "absentFullSearch", "unreadableEvidence"):
+            _reject_disclosure(pattern, labels.pop(key, None), scan_keys=True)
     _reject_disclosure(pattern, text, scan_keys=True)
 
 
 def check_private_text_disclosure(db: Connection, definition: dict[str, object]) -> None:
     """Reject private source and issuer names in a template's free text."""
     _check_free_text(_private_pattern(db), definition)
+
+
+def _check_preview(pattern: re.Pattern[str] | None, preview: dict[str, object]) -> None:
+    if pattern is None:
+        return
+    data = preview.copy()
+    for key in ("completionStatus", "completionLabel", "liveStatus"):
+        data.pop(key, None)
+    for block in _copy_objects(data, "blocks"):
+        block.pop("status", None)
+        if block.get("message") == "Unavailable under current access.":
+            del block["message"]
+        for row in _copy_objects(block, "rows"):
+            status = row.pop("status", None)
+            if status == "not_recorded" and row.get("displayText") == "Not recorded":
+                del row["displayText"]
+    _reject_disclosure(pattern, data)
 
 
 def member_account(account_id: int, now: datetime, *, accounts_dir: Path | None = None) -> Account:
@@ -239,15 +262,13 @@ def _check_activation(
         definition = json.loads(saved["definition_json"])
         if not isinstance(definition, dict):
             raise app_store.AppRefused("invalid_json")
+        _reject_disclosure(pattern, scope["app_id"], scan_keys=False)
         _check_free_text(pattern, definition)
         owner_id = saved["owner_id"]
-        if owner_id in recipients:
-            owner = recipients[owner_id]
-        elif owner_id == actor.id:
-            owner = actor
-        else:
+        owner = recipients.get(owner_id, actor if owner_id == actor.id else None)
+        if owner is None and owner_id not in recipients:
             owner = member_account(owner_id, now, accounts_dir=accounts_dir)
-        if not connectors._enabled(owner) or owner.id != owner_id:
+        if owner is None or not connectors._enabled(owner) or owner.id != owner_id:
             raise app_store.AppRefused("recipient_unavailable")
         catalogue = load_app_catalogue(db, actor=owner, authority=authority, now=now)
         validation = app_validator.validate_app_definition(definition, catalogue)
@@ -270,8 +291,7 @@ def _check_activation(
             authority=authority,
             now=now,
         )
-        # Preview keys come from the server schema. Check the values for private text.
-        _reject_disclosure(pattern, preview, scan_keys=False)
+        _check_preview(pattern, preview)
 
 
 def set_desk_default(
@@ -305,10 +325,5 @@ def set_desk_default(
             status=excluded.status, approved_by=excluded.approved_by, reason=excluded.reason,
             updated_at=excluded.updated_at"""
         db.execute(upsert, (desk, app_id, version, status, actor.id, reason, now.isoformat()))
-    return {
-        "deskId": desk,
-        "appId": app_id,
-        "approvedVersion": version,
-        "status": status,
-        "rosterRev": rev,
-    }
+    target = {"deskId": desk, "appId": app_id, "approvedVersion": version}
+    return {**target, "status": status, "rosterRev": rev}
