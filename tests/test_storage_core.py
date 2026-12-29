@@ -271,7 +271,7 @@ def _assert_writer_pragmas(
 def test_private_schema_constraints_and_reopen(tmp_path: Path) -> None:
     folder = tmp_path / "private"
     version = host_private.HOST_PRIVATE_SCHEMA_VERSION
-    meta = [("app_projection_seq", "0"), ("schema_version", str(version))]
+    meta = [("app_projection_seq", "0"), ("desk_roster_rev", "0"), ("schema_version", str(version))]
     with closing(open_host_private(folder)) as db, db:
         _assert_writer_pragmas(db, version=version, meta=meta)
         db.execute(
