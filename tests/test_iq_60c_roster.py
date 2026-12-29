@@ -39,7 +39,7 @@ def test_admin_only(host, actor):
     for read in (roster.get_desk_roster, roster.list_desk_defaults):
         _fails(403, "forbidden", read, host, **scope)
     _fails(403, "forbidden", _update, host, 0, **scope)
-    _fails(403, "forbidden", _default, host, **scope)
+    _fails(403, "forbidden", _default, host, reason="  ", sharing_enabled=False, **scope)
 
 
 def test_request_validation_and_stale_roster(host):
@@ -47,7 +47,7 @@ def test_request_validation_and_stale_roster(host):
         _fails(422, "invalid_request", _update, host, 0, **changes)
     _fails(422, "invalid_request", _update, host, True)
     for changes in ({"reason": "  "}, {"desk_id": "DESK.1"}, {"desk_id": "DESK-1\n"}):
-        _fails(422, "invalid_request", _default, host, **changes)
+        _fails(422, "invalid_request", _default, host, sharing_enabled=True, **changes)
     _fails(422, "invalid_request", _update, host, 0, now=NOW.replace(tzinfo=None))
     _fails(409, "stale_roster_rev", _update, host, 1)
     assert roster.get_desk_roster(host, **SCOPE) == {"rosterRev": 0, "members": [], "audit": []}
@@ -156,6 +156,7 @@ def test_ex_60c_07_hold_disclosure_and_withdrawal(host, private_app, monkeypatch
     _update(host, 1, account_id=ALICE.id)
     for held in (False, "false"):
         _fails(409, "sharing_held_pending_d04a", _default, host, sharing_enabled=held)
+    _fails(409, "sharing_held_pending_d04a", _default, host, reason="  ", sharing_enabled=False)
     activate = partial(_activate, host)
     create_app(host, private_app | {"title": "Review DoGwOoD trends"}, key="private_title")
     _fails(422, "private_value_forbidden", activate, app_id="private_title")

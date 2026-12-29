@@ -303,13 +303,15 @@ def set_desk_default(
     **req: Unpack[_DefaultUpdate],
 ) -> dict[str, object]:
     _authorize(req)
-    desk, app_id, reason = _desk_id(req["desk_id"]), _text(req["app_id"]), _text(req["reason"])
-    version, status = req["approved_version"], req["status"]
-    valid_version = type(version) is int and 1 <= version <= app_store._MAX_INT
-    if not valid_version or status not in ("active", "withdrawn"):
-        raise app_store.AppRefused("invalid_request")
+    status = req["status"]
     if status == "active" and sharing_enabled is not True:
         raise app_store.AppConflict("sharing_held_pending_d04a")
+    if status not in ("active", "withdrawn"):
+        raise app_store.AppRefused("invalid_request")
+    desk, app_id, reason = _desk_id(req["desk_id"]), _text(req["app_id"]), _text(req["reason"])
+    version = req["approved_version"]
+    if type(version) is not int or not 1 <= version <= app_store._MAX_INT:
+        raise app_store.AppRefused("invalid_request")
     req["app_id"] = app_id
     actor, now = req["actor"], req["now"]
     with write_transaction(db):
