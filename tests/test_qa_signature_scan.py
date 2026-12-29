@@ -1079,7 +1079,13 @@ def test_plural_cash_flows_is_not_cash(run_copy: Path, header: str) -> None:
 
 @pytest.mark.parametrize(
     ("header", "period"),
-    [("Case/Year", "H1 FY2025"), ("Case + Year", "H2 2025E"), ("Case/Year", "9M FY2025")],
+    [
+        ("Case/Year", "H1 FY2025"),
+        ("Case + Year", "H2 2025E"),
+        ("Case/Year", "9M FY2025"),
+        ("Case + Year", "1H FY2025"),
+        ("Case + Year", "YTD FY2025"),
+    ],
 )
 def test_combined_nonannual_period(run_copy: Path, header: str, period: str) -> None:
     outputs = {"REFERENCE": {"years": [{"year": 2025, "fcf": {"amount": 10}}]}}
@@ -1110,3 +1116,19 @@ def test_empty_trailing_notes_preserve_conflicting_fcf(run_copy: Path) -> None:
 def test_combined_plus_header(run_copy: Path, markdown: str) -> None:
     outputs = {"REFERENCE": {"years": [{"year": 2025, "fcf": {"amount": 10}}]}}
     assert _scan_forecast(run_copy, outputs, markdown)["S6_complete"] is True
+
+
+def test_plus_metric_headers_are_not_leverage_ratios(run_copy: Path) -> None:
+    report = _annual_scan(
+        run_copy,
+        "| Case + Year | Debt + EBITDA | Net Debt + EBITDA | FCF |\n"
+        "| Base FY2025 | 3.5x | 2.9x | 14 |",
+        total_leverage=3.5,
+        net_leverage=2.9,
+        fcf=14,
+    )
+    assert report["S6_rows_compared"] == 1
+    assert set(report["S6_missing_cells"]) == {
+        "REFERENCE FY2025 total_leverage",
+        "REFERENCE FY2025 net_leverage",
+    }

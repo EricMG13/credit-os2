@@ -348,7 +348,7 @@ def _identifier_fields(
     for label, cell in zip(header, row, strict=True):
         if _column_kinds(label):
             continue
-        base = label.partition("(")[0].strip()
+        base = re.sub(r"\s*\+\s*", "/", label.partition("(")[0].strip())
         if base in _PERIOD_COLUMNS:
             periods.append(_clean(cell))
         elif base in _CASE_COLUMNS:
@@ -363,7 +363,8 @@ def _identifier_fields(
 def _row_identifier(header: list[str], row: list[str], heading: str) -> tuple[str, str] | None:
     periods, scenarios, heading = _identifier_fields(header, row, heading)
     if len(periods) > 1 or re.search(
-        r"\b(?:q\s*[1-4]|[1-4]q|quarter(?:ly)?|h\s*[12]|(?:3|6|9)\s*m|ttm|ltm|n/a)\b", scenarios
+        r"\b(?:q\s*[1-4]|[1-4]q|quarter(?:ly)?|h\s*[12]|[12]h|(?:3|6|9)\s*m|ytd|ttm|ltm|n/a)\b",
+        scenarios,
     ):
         return None
     text = periods[0] if periods else scenarios
@@ -395,7 +396,7 @@ def _record_row(
 def _stated_forecast_values(markdown: str) -> _Observations:
     stated: _Observations = {}
     for heading, labels, rows in _markdown_tables(markdown):
-        header = [re.sub(r"\s*[+/]\s*", "/", _clean(label)) for label in labels]
+        header = [re.sub(r"\s*/\s*", "/", _clean(label)) for label in labels]
         kinds = [_column_kinds(label) for label in header]
         if not any(kinds):
             continue
