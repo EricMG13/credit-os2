@@ -44,7 +44,7 @@ from deploy_vii.model._cells import no_negative_zero
 from deploy_vii.registry import modules
 from deploy_vii.report_view import FactCoord, ReportView, build, pathways
 from deploy_workflow.handoff_contract import HEADINGS, LegacySignalOrigin
-from deploy_workflow.model.redact import Redactor
+from deploy_workflow.model.redact import KEY_PATTERN, REPLACEMENT, Redactor
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 
 __all__ = ["HEADINGS"]
@@ -437,6 +437,115 @@ def _preview(text: str, limit: int = 80, *, reverse: bool = False) -> str:
 _REDACTOR = Redactor()
 
 
+_PIPE_SEP = re.compile(r"\\?\|")
+_PIPE_PROBE_WINDOW = 128
+_LOOKBEHIND_PREFIX = 10  # Longest lookbehind in KEY_PATTERN is \UXXXXXXXX (10 chars).
+_OVERLAP_BACKTRACK = 32  # Covers any KEY_PATTERN prefix before '_' or '-' across a pipe.
+
+
+def _collapse_pipes(text: str) -> tuple[str, list[int], list[int]]:
+    """Strip ``|`` and ``\\|`` separators while mapping collapsed offsets back to ``text``."""
+    chunks: list[str] = []
+    orig_index: list[int] = []
+    pipe_boundaries: list[int] = []
+    spans = [match.span() for match in _PIPE_SEP.finditer(text)]
+    spans.append((len(text), len(text)))
+    pos = 0
+    total = 0
+    for start, end in spans:
+        if start > pos:
+            if pos > 0:
+                pipe_boundaries.append(total)
+            chunks.append(text[pos:start])
+            orig_index.extend(range(pos, start))
+            total += start - pos
+        pos = end
+    return "".join(chunks), orig_index, pipe_boundaries
+
+
+def _match_key_at(collapsed: str, start: int) -> int | None:
+    """Match ``KEY_PATTERN`` at ``start`` with geometric window growth (O(match))."""
+    window = _PIPE_PROBE_WINDOW
+    remaining = len(collapsed) - start
+    while True:
+        chunk = collapsed[start : start + window]
+        match = KEY_PATTERN.match(chunk)
+        if match is None:
+            return None
+        if match.end() < len(chunk) or window >= remaining:
+            return start + match.end()
+        window *= 2
+
+
+def _can_cross_boundary(collapsed: str, pos: int, max_end: int) -> bool:
+    """True if a match at ``pos`` can extend past ``max_end``."""
+    return pos >= max_end or (
+        max_end < len(collapsed)
+        and collapsed[max_end] in ("_", "-")
+        and max_end - pos <= _OVERLAP_BACKTRACK
+    )
+
+
+def _merge_orig_spans(
+    collapsed_spans: list[tuple[int, int]], orig_index: list[int]
+) -> list[tuple[int, int]]:
+    """Merge overlapping collapsed spans and project them onto original string indices."""
+    merged: list[tuple[int, int]] = []
+    for cs, ce in sorted(collapsed_spans):
+        if merged and cs < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], ce))
+        elif ce > cs:
+            merged.append((cs, ce))
+    return [(orig_index[cs], orig_index[ce - 1] + 1) for cs, ce in merged]
+
+
+def _pipe_split_spans(text: str) -> list[tuple[int, int]]:
+    """Original ``(start, end)`` spans of ``KEY_PATTERN`` matches, including across pipes."""
+    collapsed, orig_index, pipe_boundaries = _collapse_pipes(text)
+    if not collapsed:
+        return []
+
+    collapsed_spans: list[tuple[int, int]] = []
+    for match in KEY_PATTERN.finditer(collapsed):
+        cs, ce = match.span()
+        orig_start = orig_index[cs]
+        prefix_len = min(orig_start, _LOOKBEHIND_PREFIX)
+        if KEY_PATTERN.match(
+            text[orig_start - prefix_len : orig_start] + collapsed[cs:ce], prefix_len
+        ):
+            collapsed_spans.append((cs, ce))
+
+    max_end = 0
+    for k in pipe_boundaries:
+        if not _can_cross_boundary(collapsed, k, max_end):
+            continue
+        end = _match_key_at(collapsed, k)
+        if end is not None:
+            collapsed_spans.append((k, end))
+            max_end = max(max_end, end)
+
+    return _merge_orig_spans(collapsed_spans, orig_index)
+
+
+def _redact_row(text: str) -> str:
+    """Redact credentials (including pipe-split tokens) while preserving cell pipes."""
+    if "|" not in text:
+        return _REDACTOR.text(text)
+    spans = _pipe_split_spans(text)
+    if not spans:
+        return _REDACTOR.text(text)
+    out: list[str] = []
+    pos = 0
+    for start, end in spans:
+        out.append(text[pos:start])
+        out.append(
+            "|".join(REPLACEMENT if part else "" for part in _CELL_SEPARATOR.split(text[start:end]))
+        )
+        pos = end
+    out.append(text[pos:])
+    return _REDACTOR.text("".join(out))
+
+
 def _boundary_index(text: str, expected: int, actual: int) -> int:
     if actual > expected and expected:
         for number, match in enumerate(_CELL_SEPARATOR.finditer(text[1:-1]), 1):
@@ -449,7 +558,7 @@ def _boundary(text: str, expected: int, actual: int) -> str:
     stripped = text.lstrip(" ")
     leading = len(text) - len(stripped)
     col = leading + _boundary_index(stripped, expected, actual) + 1
-    text = _REDACTOR.text(stripped)
+    text = _redact_row(stripped)
     index = _boundary_index(text, expected, actual)
     left_limit = 41 if index < len(text) - 1 else 79
     left = _preview(text[max(0, index - left_limit - 1) : index], left_limit, reverse=True)
@@ -473,7 +582,7 @@ def header_fault(
         if dashes or len(separator) != len(headers)
         else "the second row is not made of --- cells"
     )
-    preview = _preview(_REDACTOR.text(head_text))
+    preview = _preview(_redact_row(head_text))
     message = f'Invalid Markdown table header at line {head_line}: {fault} ("{preview}")'
     if len(headers) != len(separator) and sep_text is not None:
         return message + _boundary(sep_text, len(headers), len(separator))

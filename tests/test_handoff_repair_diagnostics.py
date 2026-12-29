@@ -6,7 +6,7 @@ import pytest
 
 from deploy_workflow import handoff_delivery as hd
 from deploy_workflow.model.handoff import ModuleTools
-from deploy_workflow.model.redact import Redactor
+from deploy_workflow.model.redact import REPLACEMENT, Redactor
 from deploy_workflow.prose_checks import lost_values
 
 HEADER = "| A | B | C | D | E | F | G | H | Notes |"
@@ -206,3 +206,119 @@ def test_physical_column(indent: int, line: int, row: str, column: int) -> None:
     issue = str(error.value)
     assert hd.table_faults("\n".join(rows)) == (issue,)
     assert f"col {column + indent} " in issue
+
+
+def _diagnostic(line: int, row: str, column: int) -> str:
+    rows = ["|a|b|", "|---|---|", "|1|2|"]
+    if line == 0:
+        rows[2] = "|1|2|3|"
+    rows[line] = row
+    with pytest.raises(ValueError) as error:
+        hd.table(list(enumerate(rows, 1)))
+    message = str(error.value)
+    assert hd.table_faults("\n".join(rows)) == (message,)
+    assert f"col {column} " in message
+    assert not re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", message)
+    snippets = re.findall(r'\("(.*?)"\)', message)
+    assert snippets and all(len(part) <= 80 for part in snippets)
+    assert "|" in snippets[-1]
+    return message
+
+
+def _assert_redacted(message: str, prefix: str) -> None:
+    assert prefix not in message
+    assert "A" * 6 not in message
+    assert REPLACEMENT in message
+
+
+@pytest.mark.parametrize("prefix", ["ghp_", "sk-", "github_pat_"])
+@pytest.mark.parametrize("line", [0, 2], ids=["header", "body"])
+@pytest.mark.parametrize("length", [36, 120])
+@pytest.mark.parametrize("mode", ["split", "intact", "escaped"])
+def test_credential_diagnostics(prefix: str, line: int, length: int, mode: str) -> None:
+    payload = "A" * length
+    if mode == "intact":
+        row = "|x|y|" + prefix + payload + "|"
+    elif mode == "escaped":
+        row = "|x|y|" + prefix + payload[:10] + r"\|" + payload[10:] + "|"
+    else:
+        row = "|x|" + prefix + payload[:10] + "|" + payload[10:] + "|"
+    column = 9 if line == 0 else row.index("|", 3) + 1
+    message = _diagnostic(line, row, column)
+    _assert_redacted(message, prefix)
+    if mode == "split":
+        assert REPLACEMENT + "|" + REPLACEMENT in message
+
+
+@pytest.mark.parametrize("prefix", ["ghp_", "sk-", "github_pat_"])
+@pytest.mark.parametrize("line,padding", [(0, 60), (2, 50)])
+def test_long_split_credential(prefix: str, line: int, padding: int) -> None:
+    left = "|" + "p" * padding + "|" + prefix + "A" * 60
+    row = left + "|" + "A" * 60 + "|"
+    message = _diagnostic(line, row, 9 if line == 0 else len(left) + 1)
+    _assert_redacted(message, prefix)
+    assert REPLACEMENT + "|" in message
+
+
+@pytest.mark.parametrize(
+    "row,marker",
+    [
+        ("   |x|ghp_" + "A" * 10 + "|" + "A" * 26 + "|", "[redacted]|[redacted]"),
+        (
+            "|x|ghp_|" + "A" * 10 + "|" + "A" * 10 + "|" + "A" * 16 + "|",
+            "[redacted]|[redacted]|[redacted]|[redacted]",
+        ),
+        ("|x|ghp_" + "A" * 10 + "|||" + "A" * 26 + "|", "[redacted]|||[redacted]"),
+        ("|x|gh|p_" + "A" * 36 + "|", "[redacted]|[redacted]"),
+        ("|x|tvly-prod-" + "A" * 6 + "|" + "A" * 6 + "|", "[redacted]|[redacted]"),
+        ("|x|\x00ghp_" + "A" * 10 + "|" + "A" * 26 + "\x07|", r"\x00[redacted]|[redacted]\x07"),
+        (
+            "|ghp_" + "A" * 10 + "|" + "A" * 26 + "|sk-" + "B" * 10 + "|" + "B" * 10 + "|",
+            "[redacted]|[redacted]|[redacted]|[redacted]",
+        ),
+    ],
+)
+def test_unusual_credential_splits(row: str, marker: str) -> None:
+    message = _diagnostic(2, row, row.index("|", row.index("|", row.index("|") + 1) + 1) + 1)
+    _assert_redacted(message, "ghp_")
+    assert "tvly-" not in message and "sk-" not in message and "B" * 6 not in message
+    assert marker in message
+
+
+def test_separator_and_header_boundary_redaction() -> None:
+    row = "|---|ghp_" + "A" * 10 + "|" + "A" * 26 + "|"
+    _assert_redacted(_diagnostic(1, row, 20), "ghp_")
+    message = hd.header_fault(1, row, hd.table_cells(1, row), ["---", "---"])
+    _assert_redacted(message, "ghp_")
+    assert "col 20 " in message
+    assert message.count(REPLACEMENT + "|" + REPLACEMENT) == 2
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "| EBITDA | 120 | 98765 |",
+        r"| IFRS \| Adj | 120 | 98765 |",
+        "| AR24 p.12 | 120 | 98765 |",
+        "| Note A | Note B | 120 |",
+        "| Risk | -12345678901234567890 | extra |",
+        "|%2|0sk-" + "A" * 20 + "|extra|",
+        "| sk | -12345678901234567890 | extra |",
+    ],
+)
+def test_financial_diagnostics_preserved(row: str) -> None:
+    message = _diagnostic(2, row, row.rindex("|", 0, -1) + 1)
+    assert REPLACEMENT not in message
+    assert row.replace("\\", r"\\") in message
+    if "98765" in row:
+        new = "|a|b|\n|---|---|\n|1|2|"
+        old = new.rsplit("\n", 1)[0] + "\n" + row
+        assert any(loss["value"] == "98765" for loss in lost_values(old, new, (message,)))
+
+
+@pytest.mark.parametrize("neighbor", ["EBITDA", "98765"])
+def test_spaced_credential_neighbor(neighbor: str) -> None:
+    row = "| x | ghp_" + "A" * 36 + " | " + neighbor + " |"
+    message = _diagnostic(2, row, row.rindex("|", 0, -1) + 1)
+    _assert_redacted(message, "ghp_")
+    assert neighbor in message
