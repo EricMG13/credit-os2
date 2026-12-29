@@ -256,7 +256,9 @@ def test_pricing_refuses_absolute_path(tmp_path: Path) -> None:
     note.write_bytes(raw)
     pins = {"note.txt": HandoffInput(path=str(note), sha256=hashlib.sha256(raw).hexdigest())}
     with pytest.raises(ValueError, match="absolute"):
-        cpos_launch._cp0_page_counts(tmp_path, pins, {})
+        cpos_launch._cp0_page_counts(
+            tmp_path, pins, {}, page_counts={"note.txt": (pins["note.txt"].sha256, 1)}
+        )
 
 
 def test_non_host_first_hold_matches_seed(tmp_path: Path) -> None:
@@ -283,3 +285,92 @@ def test_non_host_first_hold_matches_seed(tmp_path: Path) -> None:
         max_output=cpos_launch.output_limit(config),
         effort=cpos_launch.CONFIGS[config].effort,
     )
+
+
+def test_launch_parse_once_above_cache_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.test_cpos_launch import context_file
+
+    folder = tmp_path / "issuer"
+    folder.mkdir()
+    for letter in ("a", "b"):
+        (folder / f"{letter}.txt").write_text(letter * 25_000_001)
+    context = context_file(tmp_path)
+    monkeypatch.setattr(handoff, "_PAGE_TEXT", OrderedDict())
+    parsed = []
+    reader = handoff._read_pages
+
+    def record(name: str, raw: bytes, **options) -> list[str]:
+        parsed.append(name)
+        return reader(name, raw, **options)
+
+    def check_price(run, instructions, hashes, **options):
+        source_pages = options["source_pages"]
+        max_output = options["max_output"]
+        assert source_pages == {
+            "a.txt": 2084,
+            "b.txt": 2084,
+            cpos_launch.CONTEXT_SOURCE_ID: 1,
+        }
+        system = handoff._module_system(instructions, searching=False, looking=False, compact=False)
+        history = handoff._seed_history(system, run, "CP-0", hashes, source_pages=source_pages)
+        seed = handoff.redacted_request(
+            handoff.Redactor(),
+            handoff.TurnRequest(tuple(history), handoff.TOOLS, max_output, options["effort"]),
+        )
+        expected = handoff.handoff_reservation_usd(
+            options["config"], len(handoff._request_bytes(seed)), max_output
+        )
+        prices.append(expected)
+        return handoff.first_handoff_reservation(run, instructions, hashes, **options)
+
+    prices = []
+    monkeypatch.setattr(handoff, "_read_pages", record)
+    monkeypatch.setattr(cpos_launch, "first_handoff_reservation", check_price)
+    prepared = cpos_launch.prepare(context, folder, tmp_path / "out", config="sol-medium", cap="15")
+    assert prices == [prepared.hold]
+    assert [name for name in parsed if name.endswith(".txt")] == ["a.txt", "b.txt"]
+
+
+def test_refreshed_workbook_rejects_stale_page_count(tmp_path: Path) -> None:
+    from deploy_workflow.sector_rv_refresh import RefreshReceipt, SectorRvCheck
+
+    folder = tmp_path / "issuer"
+    folder.mkdir()
+    name = "figures.xlsx"
+    Workbook().save(folder / name)
+    counts = {}
+    pins, _, _, covers = cpos_launch._issuer_files(
+        folder, tmp_path / "context.json", tmp_path / "out", page_counts=counts
+    )
+    original = pins[name].sha256
+    assert counts == {name: (original, 1)}
+    snapshot = _inputs()[name]
+    digest = hashlib.sha256(snapshot).hexdigest()
+    refresh = SectorRvCheck(
+        workbooks=(RefreshReceipt("refreshed", name, original, digest),),
+        snapshots={name: snapshot},
+    )
+    staged = cpos_launch._apply_sector_rv(pins, covers, refresh)
+    assert cpos_launch._cp0_page_counts(tmp_path, pins, staged, page_counts=counts) == {name: 2}
+
+
+@pytest.mark.parametrize("count", [True, 0, -1, 1.5])
+def test_invalid_retained_count_requires_verified_bytes(tmp_path: Path, count: int) -> None:
+    name = "note.txt"
+    digest = hashlib.sha256(b"original").hexdigest()
+    pins = {name: HandoffInput(path=name, sha256=digest)}
+    with pytest.raises(ValueError, match="cpos_input_changed"):
+        cpos_launch._cp0_page_counts(
+            tmp_path, pins, {name: b"changed"}, page_counts={name: (digest, count)}
+        )
+
+
+def test_cover_only_skips_page_counts(tmp_path: Path) -> None:
+    (tmp_path / "note.txt").write_text("notes")
+    counts = {}
+    cpos_launch._issuer_files(
+        tmp_path, tmp_path / "context.json", tmp_path / "out", cover_only=True, page_counts=counts
+    )
+    assert counts == {}
