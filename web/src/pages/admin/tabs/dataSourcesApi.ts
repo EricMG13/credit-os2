@@ -82,3 +82,224 @@ export function dataSourcesError(error: unknown, resource: string) {
   }
   return `${resource} could not be confirmed.`;
 }
+
+const ADMIN_CONNECTORS = "/admin/api/data/connectors";
+const ANALYST_SOURCES = "/connected/iq/data-sources";
+export const SOURCE_RIGHTS = [
+  "display",
+  "model_processing",
+  "retention",
+  "quote",
+  "export",
+  "onward_distribution",
+] as const;
+type Rights = Record<(typeof SOURCE_RIGHTS)[number], boolean>;
+type Field = { fieldId: string; label: string; unit: string; limitations: string };
+
+export type AdminConnector = {
+  connector_id: string;
+  display_name: string;
+  status: string;
+  last_success_at: string | null;
+};
+type AnalystSource = {
+  connectorId: string;
+  displayName: string;
+  sourceClass: string;
+  cutoffPolicy: string;
+  freshness: string;
+  coverage: string[];
+  fields: Field[];
+  rights: Rights;
+};
+export type ConnectorAction = "apply_repair" | "suspend" | "approve";
+type PermissionValue = boolean | string | null | (number | string)[];
+export type ConnectorImpact = {
+  connectorId: string;
+  currentRev: number;
+  currentStatus: string;
+  proposedAction: ConnectorAction;
+  affectedDraftCount: number;
+  affectedEditionCount: number;
+  cacheInvalidationCount: number;
+  permissionDelta: Record<string, { before: PermissionValue; after: PermissionValue }>;
+};
+type RepairRequest = {
+  expectedRev: number;
+  operationId: string;
+  action: ConnectorAction;
+  reason: string;
+};
+type Observation = {
+  connectorId: string;
+  observationId: string;
+  period: string;
+  unit: string;
+  status: string;
+  definition: string;
+  limitations: string;
+  displayText: string | null;
+  valueText: string | null;
+  rights: Rights;
+};
+
+const isText = (value: unknown): value is string => typeof value === "string";
+const nullableText = (value: unknown): value is string | null => value === null || isText(value);
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const isList = <T>(value: unknown, item: (entry: unknown) => entry is T): value is T[] =>
+  Array.isArray(value) && value.every(item);
+const isRights = (value: unknown): value is Rights =>
+  isRecord(value) && SOURCE_RIGHTS.every((key) => typeof value[key] === "boolean");
+const isField = (value: unknown): value is Field =>
+  isRecord(value) && [value.fieldId, value.label, value.unit, value.limitations].every(isText);
+const invalidSource = () => new RequestError("The data source response could not be read.", 502);
+
+function decode(value: unknown): unknown {
+  if (!isText(value)) return value;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    throw invalidSource();
+  }
+}
+
+function connectorRows(reply: unknown): unknown[] {
+  if (!isRecord(reply) || !Array.isArray(reply.connectors)) throw invalidSource();
+  return reply.connectors;
+}
+
+export async function loadAdminConnectors(): Promise<AdminConnector[]> {
+  const reply = await request<unknown>(ADMIN_CONNECTORS);
+  return connectorRows(reply).map((row) => {
+    if (!isRecord(row)) throw invalidSource();
+    const { connector_id, display_name, status, last_success_at } = row;
+    const fields = decode(row.fields);
+    const rights_json = decode(row.rights_json);
+    const audience_json = decode(row.audience_json);
+    const supported_dimensions_json = decode(row.supported_dimensions_json);
+    if (
+      !isText(connector_id) ||
+      !isText(display_name) ||
+      !isText(status) ||
+      !nullableText(last_success_at) ||
+      !isList(fields, isField) ||
+      !isRights(rights_json) ||
+      !isRecord(audience_json) ||
+      !isList(supported_dimensions_json, isText)
+    ) {
+      throw invalidSource();
+    }
+    return { connector_id, display_name, status, last_success_at };
+  });
+}
+
+const isAudienceMember = (value: unknown): value is number | string =>
+  isText(value) || isCount(value);
+const isPermissionValue = (value: unknown): value is PermissionValue =>
+  nullableText(value) || typeof value === "boolean" || isList(value, isAudienceMember);
+const isPermissionDelta = (value: unknown): value is ConnectorImpact["permissionDelta"] =>
+  isRecord(value) &&
+  Object.values(value).every(
+    (pair) => isRecord(pair) && isPermissionValue(pair.before) && isPermissionValue(pair.after),
+  );
+
+function isImpact(value: unknown, id: string, action: ConnectorAction): value is ConnectorImpact {
+  return (
+    isRecord(value) &&
+    value.connectorId === id &&
+    value.proposedAction === action &&
+    isText(value.currentStatus) &&
+    [
+      value.currentRev,
+      value.affectedDraftCount,
+      value.affectedEditionCount,
+      value.cacheInvalidationCount,
+    ].every(isCount) &&
+    isPermissionDelta(value.permissionDelta)
+  );
+}
+
+export async function previewConnectorImpact(
+  id: string,
+  action: ConnectorAction,
+): Promise<ConnectorImpact> {
+  const result = await request<unknown>(
+    `${ADMIN_CONNECTORS}/${encodeURIComponent(id)}/impact-preview?action=${encodeURIComponent(action)}`,
+  );
+  if (!isImpact(result, id, action)) throw invalidSource();
+  return result;
+}
+
+export async function applyConnectorRepair(id: string, body: RepairRequest) {
+  const result = await request<unknown>(
+    `${ADMIN_CONNECTORS}/${encodeURIComponent(id)}/repair`,
+    postJson(body),
+  );
+  if (
+    !isRecord(result) ||
+    result.connectorId !== id ||
+    !isText(result.status) ||
+    !isCount(result.rev) ||
+    typeof result.replayed !== "boolean"
+  ) {
+    throw invalidSource();
+  }
+  return { status: result.status, rev: result.rev, replayed: result.replayed };
+}
+
+export function isStalePreview(error: unknown) {
+  return error instanceof RequestError && error.status === 409 && error.message === "stale_preview";
+}
+
+function isAnalystSource(value: unknown): value is AnalystSource {
+  return (
+    isRecord(value) &&
+    [
+      value.connectorId,
+      value.displayName,
+      value.sourceClass,
+      value.cutoffPolicy,
+      value.freshness,
+    ].every(isText) &&
+    isList(value.coverage, isText) &&
+    isList(value.fields, isField) &&
+    isRights(value.rights)
+  );
+}
+
+export async function loadAnalystDataSources(signal?: AbortSignal): Promise<AnalystSource[]> {
+  const rows = connectorRows(await request<unknown>(ANALYST_SOURCES, { signal }));
+  if (!isList(rows, isAnalystSource)) throw invalidSource();
+  return rows;
+}
+
+function isObservation(value: unknown): value is Observation {
+  return (
+    isRecord(value) &&
+    [value.connectorId, value.observationId, value.period, value.unit, value.status].every(
+      isText,
+    ) &&
+    [value.definition, value.limitations].every(isText) &&
+    [value.displayText, value.valueText].every(nullableText) &&
+    isRights(value.rights)
+  );
+}
+
+export async function loadAnalystObservation(id: string, obs: string, signal?: AbortSignal) {
+  if ([id, obs].some((part) => part === "." || part === "..")) throw invalidSource();
+  const result = await request<unknown>(
+    `${ANALYST_SOURCES}/${encodeURIComponent(id)}/observations/${encodeURIComponent(obs)}`,
+    { signal },
+  );
+  const item = isRecord(result) ? result.observation : null;
+  if (
+    !isObservation(item) ||
+    item.connectorId !== id ||
+    item.observationId !== obs ||
+    !item.rights.display
+  ) {
+    throw invalidSource();
+  }
+  return item;
+}

@@ -65,6 +65,7 @@ import {
 import * as V2 from "./apiV2";
 import { IqWorkspacePreview } from "./IqWorkspacePreview";
 import { SelectionUnavailable } from "./SelectionUnavailable";
+import { DataSourceObservation, DataSourcePicker } from "./DataSourcePicker";
 import { BlankPicker } from "./BlankPicker";
 import {
   LIBRARY_UNAVAILABLE,
@@ -912,7 +913,15 @@ function SessionPoller(p: {
   return null;
 }
 
-export function IqChat({
+export function IqChat(props: ComponentProps<typeof IqChatWorkspace>) {
+  const query = new URLSearchParams(props.search ?? window.location.search);
+  const source = query.get("source");
+  const obs = query.get("obs");
+  if (source?.trim() && obs?.trim()) return <DataSourceObservation source={source} obs={obs} />;
+  return <IqChatWorkspace {...props} />;
+}
+
+function IqChatWorkspace({
   sessionId,
   readOnly = false,
   selectionRef,
@@ -946,6 +955,7 @@ export function IqChat({
   }>();
   const [lookup, setLookup] = useState<{ ref?: string; route?: string }>();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [dataSourcesOpen, setDataSourcesOpen] = useState(false);
   const [starter, setStarter] = useState<string>();
   const [lastPane, setLastPane] = useState("nav");
   const resolution = useResource(
@@ -4030,7 +4040,18 @@ export function IqChat({
           </div>
         )}
         {workspace ? workControls : paneToggle("Inspector")}
+        <Button
+          size="sm"
+          color="secondary"
+          aria-expanded={dataSourcesOpen}
+          onPress={() => {
+            setDataSourcesOpen((open) => !open);
+          }}
+        >
+          Data sources
+        </Button>
       </header>
+      {dataSourcesOpen && <DataSourcePicker />}
     </div>
   );
   const transcript = (
