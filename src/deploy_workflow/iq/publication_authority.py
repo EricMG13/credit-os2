@@ -279,6 +279,19 @@ def _audit_revoked_digests(db: sqlite3.Connection) -> set[str]:
     return digests
 
 
+def _audit_recorded_digests(db: sqlite3.Connection) -> set[str]:
+    rows = db.execute(
+        """SELECT after_json FROM adm_audit_log
+           WHERE target = ? AND action = ? AND after_json IS NOT NULL""",
+        (ACTIVATION_KEY, "publication_activation_record"),
+    )
+    digests: set[str] = set()
+    for (after_json,) in rows:
+        if (digest := _try_envelope_digest(after_json)) is not None:
+            digests.add(digest)
+    return digests
+
+
 def _all_revoked_digests(db: sqlite3.Connection) -> set[str]:
     return _revoked_digests(db) | _audit_revoked_digests(db)
 
@@ -291,7 +304,10 @@ def active_grant(
     try:
         parsed = json.loads(raw)
         grant = _validate(parsed, config, now)
-        return None if _envelope_digest(parsed) in _all_revoked_digests(host_db) else grant
+        if _envelope_digest(parsed) in _all_revoked_digests(host_db):
+            _LOG.warning("Stored publication activation is revoked by history.")
+            return None
+        return grant
     except (ValueError, RecursionError):
         return None
 
@@ -397,6 +413,7 @@ def revoke_activation(db: sqlite3.Connection, *, actor_id: int, now: datetime) -
             digests = _audit_revoked_digests(db)
         if digest is not None:
             digests.add(digest)
+        digests.update(_audit_recorded_digests(db))
         _write_setting(db, REVOKED_ENVELOPES_KEY, canonical_json(sorted(digests)), actor_id, stamp)
         _write_activation(
             db,

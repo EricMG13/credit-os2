@@ -264,6 +264,8 @@ def test_offline_reader_claims_include_issuer_currency_and_unit_without_duplicat
         ({"display_text": "450", "currency": None, "unit": "USD millions"}, "450 USD millions"),
         ({"display_text": "0"}, "0 USD millions"),
         ({"display_text": "-12.5"}, "-12.5 USD millions"),
+        ({"display_text": "- 450"}, "- 450 USD millions"),
+        ({"display_text": "- 450", "currency": None, "unit": "USD millions"}, "- 450 USD millions"),
         ({"display_text": "1,250.50"}, "1,250.50 USD millions"),
         ({"display_text": "450m", "currency": None, "unit": "USD millions"}, "450m (USD)"),
         ({"display_text": "USD450m"}, "USD450m"),
@@ -284,8 +286,14 @@ def test_offline_reader_claims_include_issuer_currency_and_unit_without_duplicat
         visible = _reader_claims([derived | {"currency": "USD"} | fields])
         assert f"Issuer A · Net leverage · FY25 · {expected}</li>" in visible
 
-    missing = {key: value for key, value in sourced.items() if key != "value"}
-    for invalid in (missing, sourced | {"value": None, "display_text": "   "}):
+    missing_value = {key: value for key, value in sourced.items() if key != "value"}
+    missing_result = {key: value for key, value in derived.items() if key != "result"}
+    for invalid in (
+        missing_value,
+        sourced | {"value": None, "display_text": "   "},
+        missing_value | {"display_text": "$450m", "result": "450"},
+        missing_result | {"display_text": "3.75x", "value": "3.75"},
+    ):
         with pytest.raises(ValueError, match=r"^Missing edition claim value\.$"):
             _reader_claims([invalid])
 

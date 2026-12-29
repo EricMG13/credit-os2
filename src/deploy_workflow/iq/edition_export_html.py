@@ -60,7 +60,7 @@ _UNCHECKED_PROSE = claims_policy.SHIPPED_V2.unchecked_prose_label
 _CLAIM_LABELS = {"sourced": "Cited", "derived": "Derived"}
 _CLAIM_CURRENCY_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥"}
 _DIMENSIONLESS_UNITS = frozenset({"x", "%", "bps", "pp", "multiple", "ratio", claims.RATIO_UNIT})
-_BARE_CLAIM_NUMBER = re.compile(r"[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?")
+_BARE_CLAIM_NUMBER = re.compile(r"[+-]? *(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?")
 _STYLE = """
 :root { color-scheme: light; font: 16px/1.55 Geist, system-ui, sans-serif;
   background: #f4f5f6; color: #182029; }
@@ -356,20 +356,34 @@ def _has_claim_currency(text: str, currency: str) -> bool:
     return re.search(rf"(?<![A-Z]){re.escape(code)}(?![A-Z])", text.upper()) is not None
 
 
+def _is_bare_display(text: str) -> bool:
+    match = claims._V2_DISPLAY.fullmatch(text)
+    if match is not None:
+        return not match.group("currency") and not match.group("suffix")
+    return _BARE_CLAIM_NUMBER.fullmatch(text) is not None
+
+
 def _format_claim_value(claim: Mapping[str, object]) -> str:
     """Preserve the display's scale or append context to the exact recorded value."""
+    kind = claim.get("kind")
+    if kind == "sourced":
+        raw = claim.get("value")
+    elif kind == "derived":
+        raw = claim.get("result")
+    else:
+        raw = claim.get("value", claim.get("result"))
+    if raw is None:
+        raise ValueError("Missing edition claim value.")
+
     unit = str(claim.get("unit") or "").strip()
     currency = _claim_currency(unit, str(claim.get("currency") or "").strip())
     display = claim.get("display_text")
     text = display.strip() if isinstance(display, str) else ""
-    if text and _BARE_CLAIM_NUMBER.fullmatch(text) is None:
+    if text and not _is_bare_display(text):
         if currency and not _has_claim_currency(text, currency):
             return f"{text} ({currency})"
         return text
     if not text:
-        raw = claim.get("value", claim.get("result"))
-        if raw is None:
-            raise ValueError("Missing edition claim value.")
         text = str(raw)
     if currency and not _has_claim_currency(unit, currency):
         return " ".join(filter(None, (text, currency, unit)))

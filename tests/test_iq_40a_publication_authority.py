@@ -422,7 +422,7 @@ def test_superseded_activation_envelopes_cannot_be_replayed(wave, monkeypatch):
 
 
 @pytest.mark.parametrize("historical_action", ["revoke", "record"])
-def test_pre_upgrade_activation_audit_blocks_replay(wave, monkeypatch, historical_action):
+def test_pre_upgrade_activation_audit_blocks_replay(wave, monkeypatch, caplog, historical_action):
     key = configure(wave, monkeypatch)
     audience = [wave.owner.id]
     now = datetime.now(UTC)
@@ -454,6 +454,7 @@ def test_pre_upgrade_activation_audit_blocks_replay(wave, monkeypatch, historica
         _seed_setting(db, authority.ACTIVATION_KEY, old_json)
         assert authority.active_grant(db, config=key.config, now=now) is None
         _seed_setting(db, authority.ACTIVATION_KEY, current_json)
+    assert "Stored publication activation is revoked by history." in caplog.messages
     assert wave.post(_ACTIVATION, fresh) == {"authorityState": "d04a_controlled_proof"}
     with _host(wave) as db:
         row = db.execute(
@@ -508,6 +509,7 @@ def test_emergency_revoke_rebuilds_corrupt_register(wave, monkeypatch, caplog, c
             _seed_setting(db, authority.ACTIVATION_KEY, "corrupt")
 
     assert wave.post(_ACTIVATION + "/revoke", {}) == {"revoked": True}
+    revoked = (first, second)
     with _host(wave) as db:
         raw, stamp = db.execute(
             "SELECT value_json, updated_at FROM adm_settings WHERE key = ?",
@@ -523,8 +525,9 @@ def test_emergency_revoke_rebuilds_corrupt_register(wave, monkeypatch, caplog, c
         row = db.execute(
             "SELECT value_json FROM adm_settings WHERE key = ?", (authority.REVOKED_ENVELOPES_KEY,)
         ).fetchone()
-        revoked = (first,) if corrupt_activation else (first, second)
         assert json.loads(row[0]) == sorted(_signed_digest(envelope) for envelope in revoked)
+    for envelope in revoked:
+        assert wave.post(_ACTIVATION, envelope, status=422) == {"error": "authority_revoked"}
     malformed = "Existing publication activation value was malformed during revoke."
     malformed_register = "Existing publication revocation register was malformed during revoke."
     assert (malformed in caplog.messages) is corrupt_activation
