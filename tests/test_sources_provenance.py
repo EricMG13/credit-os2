@@ -470,3 +470,42 @@ def test_full_ordinal_locator(review: Review, line: str, locator: str) -> None:
     assert review(f"{ROWS}\n{line}") == (
         f"Replace `{locator}` in ## Sources with the module code or exact file name.",
     )
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        f"- Credit context (CP-2) {TWO}",
+        f"| Source | Document | sha256 |\n| --- | --- | --- |\n| Upstream context | CP-2 | {TWO} |",
+    ],
+)
+def test_context_in_handoff_description(review: Review, entry: str) -> None:
+    assert review(f"{OTHER_ROWS}\n{entry}") == ()
+
+
+@pytest.mark.parametrize(
+    ("entry", "issues"),
+    [
+        (f"- CP-2 {TWO}\n  sha256: {ONE}", (CONFLICT,)),
+        (f"- CP-2\n  - sha256: {TWO}\n  - sha256: {ONE}", (CONFLICT,)),
+        (f"- CP-2 {TWO}\n  superseded {ONE}", (CONFLICT,)),
+        (f"- CP-2\n  - Prior comparison: prior/CP-2.md {FILING}\n  - sha256: {TWO}", ()),
+        (f"- CP-2\n  - sha256: {TWO}\n  - Prior comparison: prior/CP-2.md {FILING}", ()),
+        (f"- CP-2\n  - Prior comparison: prior/CP-2.md {TWO}", (MISSING,)),
+        (f"- CP-1 (Foundation)\n  - Use: baseline for CP-2\n  - sha256: {ONE}", ()),
+    ],
+    ids=["wrapped", "repeated", "superseded", "prior-first", "prior-last", "counterfeit", "use"],
+)
+def test_handoff_continuations(review: Review, entry: str, issues: tuple[str, ...]) -> None:
+    others = f"- CP-2 {TWO}\n- CP-2A {STRESS}" if entry.startswith("- CP-1") else OTHER_ROWS
+    assert review(f"{others}\n{entry}", pinned=("prior/CP-2.md",)) == issues
+
+
+def test_prior_document_fallback(review: Review) -> None:
+    table = (
+        "| Source | Document | Document date | sha256 | Use |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        f"| Prior run | prior/CP-2.md, Credit metrics (CP-2) | "
+        f"2026-09-30 | {FILING} | Prior comparison |"
+    )
+    assert review(f"{ROWS}\n{table}", pinned=("prior/CP-2.md",)) == ()

@@ -3387,17 +3387,11 @@ def _continues_item(line: str, indent: int) -> bool:
 
 
 def _item_continuation(
-    line: str,
-    indent: int,
-    has_producer: bool,
-    producers: re.Pattern[str],
-    pinned: re.Pattern[str] | None,
+    line: str, indent: int, producers: re.Pattern[str], pinned: re.Pattern[str] | None
 ) -> bool:
-    if not _continues_item(line, indent):
+    if not _continues_item(line, indent) or heading_of(line.lstrip()):
         return False
-    if _LIST_ITEM.match(line) and not has_producer:
-        return False
-    return not producers.search(_strip_pinned(line, pinned))
+    return not (_SOURCE_DIGEST.search(line) and producers.search(_strip_pinned(line, pinned)))
 
 
 def _join_list_items(
@@ -3408,18 +3402,21 @@ def _join_list_items(
         line = lines[index]
         index += 1
         bullet = _LIST_ITEM.match(line)
-        if not bullet or "|" in line:
+        if not bullet or "|" in line or not producers.search(_strip_pinned(line, pinned)):
             yield line
             continue
         indent = len(bullet[1].expandtabs(4))
         parts = [line]
-        has_producer = bool(producers.search(_strip_pinned(line, pinned)))
-        while index < len(lines) and not _SOURCE_DIGEST.search(parts[-1]):
-            if not _item_continuation(lines[index], indent, has_producer, producers, pinned):
-                break
-            parts.append(lines[index].strip())
+        isolated: list[str] = []
+        while index < len(lines) and _item_continuation(lines[index], indent, producers, pinned):
+            cont = lines[index]
+            if pinned and pinned.search(cont):
+                isolated.append(cont)
+            else:
+                parts.append(cont.strip())
             index += 1
         yield " ".join(parts)
+        yield from isolated
 
 
 def _source_fields(
@@ -3495,15 +3492,17 @@ def _row_producer(
     fallback: str,
     producers: re.Pattern[str],
     pinned: re.Pattern[str] | None,
-) -> re.Match[str] | None:
+) -> tuple[re.Match[str] | None, str]:
     explicit = producers.search(_strip_pinned(primary, pinned))
     if explicit:
-        return explicit
+        return explicit, "primary"
     if pinned and pinned.search(source):
-        return None
-    return producers.search(_strip_pinned(source, pinned)) or producers.search(
-        _strip_pinned(fallback, pinned)
-    )
+        return None, ""
+    match = producers.search(source)
+    if match:
+        return match, "source"
+    match = producers.search(_strip_pinned(fallback, pinned))
+    return (match, "fallback") if match else (None, "")
 
 
 def _handoff_rows(
@@ -3515,16 +3514,16 @@ def _handoff_rows(
         rf"(?:{codes}|CP-[A-Z0-9]+(?:-[A-Z0-9]+)*)"
         rf"(?![A-Za-z0-9/\\-]|[._](?=[A-Za-z0-9]))"
     )
-    pinned = _pinned_pattern(list(sources.keys() - required.keys()))
+    pinned = _pinned_pattern(list(sources.keys() - required.keys() - {CONTEXT_SOURCE_ID}))
     pinned_hashes: dict[str, str] = {}
     for primary, source, fallback, field in _source_fields(lines, producers, pinned):
-        producer = _row_producer(primary, source, fallback, producers, pinned)
+        producer, role = _row_producer(primary, source, fallback, producers, pinned)
         if not producer:
             continue
         name = producer.group()
         digests = set(_SOURCE_DIGEST.findall(field))
         expected = required.get(name)
-        if pinned and not primary and not source:
+        if pinned and role == "fallback":
             pins = _pinned_digests(fallback, pinned, sources, pinned_hashes)
             _discard_pinned_digests(fallback, pins, digests, expected, producers)
         yield name, digests
