@@ -9,8 +9,8 @@ from test_iq_40d_schema_lineage import iq_path as iq_path
 from test_iq_50a_schema_migration import _INSERT_OBSERVATION
 
 from deploy_workflow.accounts import invites, store
-from deploy_workflow.iq import connectors as c
 from deploy_workflow.iq import edition_rights, install
+from deploy_workflow.iq import connectors as c
 from deploy_workflow.storage_core.external_authority import Authority, read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 
@@ -39,9 +39,9 @@ def registry(tmp_path):
         yield host, reader, partial(_change, host, admin), admin.id
 
 
-def _change(host, actor, action, rev, **kwargs):
+def _change(host, actor, mutate, rev, **kwargs):
     params = {"connector_id": "active", "actor": actor, "expected_rev": rev}
-    return action(host, now=NOW, **(params | {"operation_id": f"op-{rev}"} | kwargs))
+    return mutate(host, now=NOW, **(params | {"operation_id": f"op-{rev}"} | kwargs))
 
 
 def _checks(actor_id, right="display"):
@@ -103,7 +103,7 @@ def test_independent_rights_and_compatibility():
         assert actual == {"status": "incompatible", "value_text": None}
 
 
-def _check_readonly_preview(iq_path, host, actor_id, audience):
+def _check_preview_and_authority(iq_path, host, actor_id, audience, lookup):
     with install.connect(iq_path) as iq, iq, host:
         _edition(iq, 41, None, "draft")
         stamp = NOW.isoformat()
@@ -130,6 +130,13 @@ def _check_readonly_preview(iq_path, host, actor_id, audience):
             f"audience.{key}": {"before": DEFINITION["audience"][key], "after": value}
             for key, value in audience.items()
         }
+    view, writes = lookup(), host.total_changes
+    assert {"credentialBindingName", "operator_contact"}.isdisjoint(view)
+    absent = partial(read_authority, authority_path=iq_path.parent / "absent.json")
+    _error(c.ConnectorUnavailable, (503, "unavailable"), lookup, authority=absent)
+    assert lookup() == view and host.total_changes == writes
+    suspended = Authority("1", 0, NOW, frozenset(), frozenset({"active"}))
+    _error(c.ConnectorNotFound, (404, "unavailable"), lookup, authority=suspended)
 
 
 def test_registry_changes_and_readonly_preview(registry, iq_path):
@@ -166,14 +173,7 @@ def test_registry_changes_and_readonly_preview(registry, iq_path):
     assert rights.display and not (rights.retention or rights.quote or rights.model_processing)
     _error(c.ConnectorNotFound, (404, "unavailable"), pin, descriptor_version=2, now=NOW)
     change(c.validate_connector, 10, checks=_checks(actor_id))
-    _check_readonly_preview(iq_path, host, actor_id, audience)
-    view, writes = lookup(), host.total_changes
-    assert {"credentialBindingName", "operator_contact"}.isdisjoint(view)
-    absent = partial(read_authority, authority_path=iq_path.parent / "absent.json")
-    _error(c.ConnectorUnavailable, (503, "unavailable"), lookup, authority=absent)
-    assert lookup() == view and host.total_changes == writes
-    suspended = Authority("1", 0, NOW, frozenset(), frozenset({"active"}))
-    _error(c.ConnectorNotFound, (404, "unavailable"), lookup, authority=suspended)
+    _check_preview_and_authority(iq_path, host, actor_id, audience, lookup)
     change(c.suspend_connector, 11)
     _error(c.ConnectorNotFound, (404, "unavailable"), lookup)
     assert c.list_connectors_analyst(host, reader)[0]["freshness"] == "unavailable"

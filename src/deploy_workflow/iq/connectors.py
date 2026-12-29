@@ -6,8 +6,8 @@ from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from functools import partial
-from sqlite3 import Connection as Db
 from sqlite3 import Cursor, IntegrityError, Row
+from sqlite3 import Connection as Db
 from typing import Any, NotRequired, TypedDict, Unpack, cast
 
 from deploy_workflow.accounts.store import Account, utc_text, write_transaction
@@ -270,14 +270,14 @@ def _transition(host: Db, action: str, req: _Request, row: Row | None, at: str) 
             _save_definition(host, req.get("definition", {}) | params, candidate)
         except (KeyError, IntegrityError, TypeError, UnicodeError) as error:
             raise ConnectorRefused("invalid_definition") from error
+    elif row is None:
+        raise ConnectorNotFound()
     elif action == "validate":
-        assert row is not None
         if _verified(host, key, candidate) is not None:
             raise ConnectorRefused("invalid_transition")
         _verify_checks(row, req)
         status = "validated" if status == "registered" else status
     else:
-        assert row is not None
         status, active = _target(host, row, action, req.get("target_version"))
     bump = int(action not in ("register", "validate"))
     sql = """INSERT INTO connector_state (connector_id, active_version, status, updated_at)
@@ -453,9 +453,9 @@ def _accessible(db: Db, actor: Account, auth: AuthoritySource, key: str | None) 
         if row["status"] not in ("approved", "suspended") or row["connector_id"] in denied:
             continue
         audience = json.loads(row["audience_json"])
-        if _permits(audience, actor.id):
-            if row["status"] == "approved" or audience["scope"] != "private_issuer":
-                yield row
+        eligible = _permits(audience, actor.id)
+        if eligible and (row["status"] == "approved" or audience["scope"] != "private_issuer"):
+            yield row
 
 
 def _project(row: Row, now: datetime) -> Projection | None:
@@ -482,9 +482,9 @@ def list_connectors_analyst(host: Db, actor: Account) -> list[Projection]:
 
 def lookup_connector_analyst(host: Db, **scope: Unpack[_Lookup]) -> Projection:
     rows = _accessible(host, scope["actor"], scope.get("authority"), scope["connector_id"])
-    if (row := next(rows, None)) is not None and row["status"] == "approved":
-        if view := _project(row, scope.get("now") or datetime.now(UTC)):
-            return view
+    row, now = next(rows, None), scope.get("now")
+    if row and row["status"] == "approved" and (view := _project(row, now or datetime.now(UTC))):
+        return view
     raise ConnectorNotFound()
 
 
