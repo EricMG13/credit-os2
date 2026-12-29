@@ -103,13 +103,25 @@ def test_workspace_flags_follows_iq_grant(app: data_sources.App, tmp_path: Path)
                 app.analyst.id, "iq_workspace_preview", True, app.admin.id, AT
             )
             entitlements.grant_feature(db, preview_grant)
+            setting_keys = ("iq_preview_send_enabled", "iq_selection_writes_enabled")
+            for key in setting_keys:
+                db.execute(
+                    "INSERT OR REPLACE INTO adm_settings "
+                    "(key, value_json, updated_by, updated_at) VALUES (?, 'true', ?, ?)",
+                    (key, app.admin.id, AT),
+                )
             db.commit()
+            admin_status, admin_payload = call(FLAGS, app.admin_token)
+            assert admin_status == 200
+            assert admin_payload["previewSendEnabled"] is True
+            assert admin_payload["selectionWritesEnabled"] is True
             preview_status, preview_payload = call(FLAGS, app.analyst_token)
             assert preview_status == 200
             assert preview_payload["workspacePreview"] is False
             assert preview_payload["previewSendEnabled"] is False
             assert preview_payload["selectionWritesEnabled"] is False
             entitlements.revoke_feature(db, preview_grant.user_id, preview_grant.feature)
+            db.execute("DELETE FROM adm_settings WHERE key IN (?, ?)", setting_keys)
             db.commit()
             assert payload["iqNoteWritesEnabled"] is False
             assert call(STARTERS, app.analyst_token)[0] == 403
