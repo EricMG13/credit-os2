@@ -1,5 +1,6 @@
 """Exercise the launch checker with a complete answer and independently hashed inputs."""
 
+import re
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -50,6 +51,8 @@ def review(tmp_path: Path) -> Review:
         outside: str = "",
     ) -> tuple[str, ...]:
         sources = {**task.sources, **dict.fromkeys(pinned, b"filing")}
+        if "shared.md" in pinned:
+            sources["shared.md"] = UPSTREAM["CP-2"]
         current = replace(
             task,
             instructions=instructions,
@@ -113,7 +116,7 @@ def test_missing_pair(review: Review, body: str) -> None:
 
 def test_fenced_headings_do_not_change_scope() -> None:
     text = "~~~md\n## Sources\n~~~\n## Sources\n```md\n## Other\ninput-9\n```\n- CP-2\n# End"
-    assert cpos_launch._source_lines(text) == ["- CP-2"]
+    assert cpos_launch._source_lines(text) == (["- CP-2"], ["- CP-2"])
 
 
 def test_missing_sources_and_fenced_heading(review: Review) -> None:
@@ -391,7 +394,8 @@ def test_separator_linear_time() -> None:
 @pytest.mark.parametrize("separator", ["- | ---", "| :--- | :---: | ---: |"])
 def test_separator_preserves_headers(separator: str) -> None:
     lines = ["sha256 | Producer | Use", separator, f"| {TWO} | CP-2 | Notes |"]
-    assert list(cpos_launch._source_fields(lines)) == [("CP-2", TWO)]
+    fields = cpos_launch._source_fields(lines, re.compile("CP-2"), None)
+    assert list(fields) == [("CP-2", "", "", TWO)]
 
 
 @pytest.mark.parametrize("item", ["- CP-2\n  sha256:", "- CP-2 (Credit metrics)\n  - sha256:"])
@@ -399,3 +403,70 @@ def test_wrapped_list_items(review: Review, item: str) -> None:
     assert review(f"{OTHER_ROWS}\n{item} {TWO}") == ()
     assert review(f"{ROWS}\n{item} {ONE}") == (CONFLICT,)
     assert review(f"{ROWS}\n{item} {TWO}\n- CP-1 {ONE}") == ()
+
+
+def test_prior_source_role(review: Review) -> None:
+    table = (
+        "| Source | Document | Document date | sha256 | Use |\n"
+        "|---|---|---|---|---|\n"
+        "| prior/CP-2.md | Credit metrics (CP-2), earlier run | "
+        "2026-09-30 | {} | Prior comparison |"
+    )
+    pins = ("prior/CP-2.md",)
+    assert review(f"{OTHER_ROWS}\n{table.format(TWO)}", pinned=pins) == (MISSING,)
+    assert review(f"{ROWS}\n{table.format(FILING)}", pinned=pins) == ()
+
+
+@pytest.mark.parametrize("column", ["Document", "Source"])
+def test_explicit_producer_keeps_pinned_digest(review: Review, column: str) -> None:
+    table = f"| Producer | {column} | sha256 |\n|---|---|---|\n| CP-2 | prior/CP-2.md | {FILING} |"
+    assert review(f"{ROWS}\n{table}", pinned=("prior/CP-2.md",)) == (CONFLICT,)
+
+
+def test_shared_digest_counts_for_producer(review: Review) -> None:
+    assert review(f"{OTHER_ROWS}\n- CP-2 (shared.md) {TWO}", pinned=("shared.md",)) == ()
+
+
+@pytest.mark.parametrize("row", ["- prior/CP-2.md (CP-2)", "| prior/CP-2.md | (CP-2) |"])
+def test_prior_filename_cannot_supply_current_digest(review: Review, row: str) -> None:
+    assert review(f"{OTHER_ROWS}\n{row} {TWO}", pinned=("prior/CP-2.md",)) == (MISSING,)
+
+
+def test_nested_handoffs(review: Review) -> None:
+    assert review(f"- Upstream handoffs\n  - CP-1 {ONE}\n  - CP-2 {TWO}\n  - CP-2A {STRESS}") == ()
+
+
+def test_nested_sibling_digests(review: Review) -> None:
+    assert review(f"{OTHER_ROWS}\n- Upstream\n  - CP-2\n  - {TWO}") == (MISSING,)
+
+
+def test_indented_followup(review: Review) -> None:
+    assert review(f"- CP-1 {ONE}\n  Feeds CP-2 ({TWO})\n- CP-2A {STRESS}") == ()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"  ### CP-2 {TWO}",
+        f"## Next <!-- table-id: x -->\n- CP-2 {TWO}",
+        f"- archive/CP-2 {TWO}",
+        f"- archive\\CP-2 {TWO}",
+        f"- CP-2/archive {TWO}",
+        f"- CP-2\\archive {TWO}",
+    ],
+)
+def test_non_producer_context(review: Review, line: str) -> None:
+    assert MISSING in review(f"{OTHER_ROWS}\n{line}")
+
+
+@pytest.mark.parametrize(
+    ("line", "locator"),
+    [
+        ("### input-9", "input-9"),
+        ("- input-9/my_file.md", "input-9/my_file.md"),
+    ],
+)
+def test_full_ordinal_locator(review: Review, line: str, locator: str) -> None:
+    assert review(f"{ROWS}\n{line}") == (
+        f"Replace `{locator}` in ## Sources with the module code or exact file name.",
+    )
