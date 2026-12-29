@@ -62,7 +62,6 @@ function Composer() {
 
   if (catalogue.error || listing.error) return <p role="alert">Apps could not be loaded.</p>;
   if (!catalogue.value || !listing.value) return <p role="status">Loading apps…</p>;
-
   const base = saved?.definition ?? DRAFT;
   const id = saved?.appId;
   const saveLabel = saved ? "Save version" : "Save as app";
@@ -77,19 +76,14 @@ function Composer() {
     `${source.connectorId} · ${field.label}`,
   ]);
   function blockLabel({ kind, capabilityPin: pin }: AppBlock) {
-    const named =
-      !restricted &&
-      pin &&
-      fields.find(
-        ({ source, field }) =>
-          source.connectorId === pin.connectorId && field.fieldId === pin.fieldId,
-      );
-    return named ? named.field.label : kind.replaceAll("_", " ");
+    if (restricted || !pin) return kind.replaceAll("_", " ");
+    const match = fields.find(
+      ({ source, field }) =>
+        source.connectorId === pin.connectorId && field.fieldId === pin.fieldId,
+    );
+    return match?.field.label ?? kind.replaceAll("_", " ");
   }
-
-  function clear() {
-    setPreview(undefined);
-  }
+  const clear = setPreview.bind(null, undefined);
   function reset(app?: SavedApp) {
     setSaved(app);
     setBlocks(app?.definition.blocks ?? []);
@@ -98,7 +92,6 @@ function Composer() {
     setMessage(undefined);
     clear();
   }
-
   function selectApp(id: string) {
     clear();
     if (!id) {
@@ -115,7 +108,6 @@ function Composer() {
       }
     });
   }
-
   const move = (index: number, to: number) => () => {
     const ordered = [...blocks];
     const [block] = ordered.splice(index, 1);
@@ -127,16 +119,14 @@ function Composer() {
   function addField(id: string) {
     const entry = fields[Number(id)];
     if (!id || !entry || blocks.length >= BLOCK_LIMIT) return;
-    const { source, field } = entry;
-    const { connectorId, activeVersion } = source;
-    const { fieldId, schemaSha256 } = field;
-    const capabilityPin = { connectorId, descriptorVersion: activeVersion, fieldId, schemaSha256 };
+    const { connectorId, activeVersion: descriptorVersion } = entry.source;
+    const { fieldId, schemaSha256 } = entry.field;
     const order = Math.max(-1, ...blocks.map((block) => block.order)) + 1;
     const block: AppBlock = {
       blockId: `metric-${crypto.randomUUID()}`,
       kind: "metric",
       order,
-      capabilityPin,
+      capabilityPin: { connectorId, descriptorVersion, fieldId, schemaSha256 },
       inputBindings: [],
       display: { density: "compact", showWarnings: true },
       optional: false,
@@ -146,7 +136,6 @@ function Composer() {
     setBlocks([...blocks, block]);
     clear();
   }
-
   const run = (task: Task) => {
     if (busy || !form.current) return;
     const data = new FormData(form.current);
@@ -163,12 +152,12 @@ function Composer() {
       try {
         if (task === "preview") {
           const target = saved && !edited ? { appId: saved.appId } : { definition };
-          const issuers = read("issuers")
-            .split(/\s*,\s*/)
-            .filter(Boolean);
-          const period = read("period") || null;
-          const cutoffDate = read("cutoffDate") || null;
-          const bindings = { issuers, period, cutoffDate };
+          const issuerList = read("issuers");
+          const bindings = {
+            issuers: issuerList.split(/\s*,\s*/).filter(Boolean),
+            period: read("period") || null,
+            cutoffDate: read("cutoffDate") || null,
+          };
           setPreview(await api.previewApp({ ...target, bindings, simulateRestricted: restricted }));
         } else if (task === "save") {
           const body = { definition, operationId: crypto.randomUUID() };
@@ -249,12 +238,12 @@ function Composer() {
           </label>
           <TaskAction task="preview" label="Run preview" run={run} disabled={!blocks.length} />
         </div>
-        {preview && <SourcePreview result={preview} />}
+        {preview && (
+          <SourcePreview result={preview} blockOrder={blocks.map(({ blockId }) => blockId)} />
+        )}
         <div className="flex flex-wrap items-end gap-2">
           <TaskAction task="save" label={saveLabel} run={run} disabled={!blocks.length} />
-          {action("Drop draft", () => {
-            reset(saved);
-          })}
+          {action("Drop draft", reset.bind(null, saved))}
           <Input className="max-w-48" label="Screen ID" name="screenId" />
           <TaskAction task="attach" label="Attach to screen" run={run} disabled={!saved} />
         </div>
@@ -268,69 +257,65 @@ type Task = "preview" | "save" | "attach";
 type TaskActionProps = { task: Task; run: (task: Task) => void; label: string; disabled: boolean };
 const TaskAction = ({ task, run, label, disabled }: TaskActionProps) =>
   action(label, run.bind(null, task), disabled);
-
-function action(label: string, onPress: () => void, disabled = false) {
-  return (
-    <Button size="sm" color="secondary" isDisabled={disabled} onPress={onPress}>
-      {label}
-    </Button>
-  );
-}
-
+const action = (label: string, onPress: () => void, disabled = false) => (
+  <Button size="sm" color="secondary" isDisabled={disabled} onPress={onPress}>
+    {label}
+  </Button>
+);
 type Option = [value: string, label: string];
-function select(label: string, options: Option[], change: (value: string) => void, value = "") {
-  return (
-    <label className="grid gap-1">
-      {label}
-      <select
-        value={value}
-        className="rounded-md border border-border-hairline bg-surface-card px-2 py-1.5"
-        onChange={(event) => {
-          change(event.target.value);
-        }}
-      >
-        {options.map(([id, text]) => (
-          <option key={id} value={id}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
+const select = (label: string, options: Option[], change: (value: string) => void, value = "") => (
+  <label className="grid gap-1">
+    {label}
+    <select
+      value={value}
+      className="rounded-md border border-border-hairline bg-surface-card px-2 py-1.5"
+      onChange={(event) => {
+        change(event.target.value);
+      }}
+    >
+      {options.map(([id, text]) => (
+        <option key={id} value={id}>
+          {text}
+        </option>
+      ))}
+    </select>
+  </label>
+);
+const badge = (text: string) => (
+  <Badge size="sm" color="gray">
+    {text}
+  </Badge>
+);
 
-function badge(text: string) {
-  return (
-    <Badge size="sm" color="gray">
-      {text}
-    </Badge>
-  );
-}
-
-function SourcePreview({ result }: { result: AppPreview }) {
-  const unavailable = result.blocks.find((block) => block.status === "unavailable");
-  const { liveStatus, migrationPreview, completionStatus } = result;
-  const changed = completionStatus === "not_run" && migrationPreview;
-  const changes = changed ? Object.entries(changed.fieldChanges) : [];
-  const available = result.blocks.filter((block) => block.status !== "unavailable");
+function SourcePreview({ result, blockOrder }: { result: AppPreview; blockOrder: string[] }) {
+  const { blocks, liveStatus, migrationPreview, completionStatus } = result;
+  const notRun = completionStatus === "not_run";
+  const changes = notRun ? Object.entries(migrationPreview?.fieldChanges ?? {}) : [];
+  const unavailable = blocks.find((block) => block.status === "unavailable");
+  const available = blocks.filter((block) => block.status !== "unavailable");
+  const byId = new Map(available.map((block) => [block.blockId, block]));
+  const ordered = [...new Set([...blockOrder, ...byId.keys()])].flatMap((id) => byId.get(id) ?? []);
   return (
     <section aria-label="Source Preview" className="grid gap-2">
       <h3 className="font-semibold">Source Preview</h3>
       <p role="status">Model calls: {result.modelCalls}</p>
       {badge(result.completionLabel)}
-      {completionStatus === "not_run" && liveStatus && badge(LIVE_LABELS[liveStatus])}
+      {notRun && liveStatus && badge(LIVE_LABELS[liveStatus])}
       {changes.map(([field, [before, after]]) => (
         <p key={field}>{`${field}: ${before ?? "—"} → ${after ?? "—"}`}</p>
       ))}
       {unavailable && <p>{unavailable.message}</p>}
-      {available.map((block) => (
+      {ordered.map((block) => (
         <div key={block.blockId} className="border-t border-border-hairline pt-2">
           <h4 className="font-medium">{block.blockId}</h4>
           <ul>
             {block.rows.map((row, index) => (
               <li key={index} className="flex flex-wrap items-center gap-2">
                 <span>{row.issuerId}</span>
-                <span>{row.displayText ?? "—"}</span>
+                <span>
+                  {row.displayText ||
+                    (row.valueText ? [row.valueText, row.unit].filter(Boolean).join(" ") : "—")}
+                </span>
                 {badge(row.status.replaceAll("_", " "))}
               </li>
             ))}

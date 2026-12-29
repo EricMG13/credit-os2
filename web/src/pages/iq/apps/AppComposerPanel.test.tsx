@@ -1,31 +1,35 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppComposerPanel } from "./AppComposerPanel";
+import { validateApp } from "./appsApi";
+import type { AppDefinition } from "./appsApi";
 
 const APPS = "/connected/iq/apps";
 const CATALOGUE = "/connected/iq/app-catalogue";
 const APP = `${APPS}/review`;
 const field = { fieldId: "oas_bps", schemaSha256: "a".repeat(64), label: "Dogwood spread" };
-const blocks = ["metric", "comparison"].map((kind, order) => ({ kind, blockId: kind, order }));
-const definition = { title: "Relative value", blocks };
+const srcBlock = { blockId: "src", kind: "metric", order: 0 };
+const cmpBlock = { blockId: "cmp", kind: "comparison", order: 1 };
+const definition = { title: "Relative value", blocks: [srcBlock, cmpBlock] };
 const saved = { appId: "review", version: 1, rev: 1, status: "private", title: definition.title };
 const catalogue = {
   capabilities: [{ connectorId: "conn_dogwood", activeVersion: 1, fields: [field] }],
   methods: [{ methodId: "ll-2-loan-grid", verificationStatus: "held", available: false }],
 };
-const sparse = { issuerId: "issuer_sparse", status: "not_recorded", displayText: "Not recorded" };
 const label = "Unavailable under current access.";
 const unavailable = { status: "unavailable", message: label, rows: [], warnings: [] };
-const available = { status: "sparse", blockId: "comparison", rows: [sparse], cohortMedian: "220" };
+const fresh = { issuerId: "a", status: "fresh", valueText: "385", displayText: null, unit: "bp" };
+const missing = { issuerId: "b", status: "missing", valueText: null, displayText: null };
+const src = { status: "available", blockId: "src", warnings: [], rows: [fresh, missing] };
+const sparse = { issuerId: "issuer_sparse", status: "not_recorded", displayText: "Not recorded" };
+const cmp = { status: "sparse", blockId: "cmp", rows: [sparse], cohortMedian: "220", warnings: [] };
 const restrictedBlocks = [{ ...unavailable, blockId: "Dogwood conn_dogwood oas_bps" }, unavailable];
-function previewReply(restricted: boolean) {
-  return {
-    modelCalls: 0,
-    completionStatus: restricted ? "incomplete" : "complete",
-    completionLabel: restricted ? "Not complete" : "Complete",
-    blocks: restricted ? restrictedBlocks : [{ ...available, warnings: [] }],
-  };
-}
+const previewReply = (restricted: boolean) => ({
+  modelCalls: 0,
+  ...(restricted
+    ? { completionStatus: "incomplete", completionLabel: "Not complete", blocks: restrictedBlocks }
+    : { completionStatus: "complete", completionLabel: "Complete", blocks: [src, cmp] }),
+});
 
 function setup() {
   const requests: { path: string; body: unknown }[] = [];
@@ -54,35 +58,34 @@ afterEach(() => {
 
 const click = (name: string, root: HTMLElement = document.body) =>
   fireEvent.click(within(root).getByRole("button", { name }));
+const input = (label: string) => screen.getByLabelText(label, { exact: false });
 const fill = (label: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(label, { exact: false }), { target: { value } });
+  fireEvent.change(input(label), { target: { value } });
 const order = () =>
   within(screen.getByRole("list", { name: "Block order" })).getAllByRole("listitem");
 async function openSaved() {
   await screen.findByRole("option", { name: "Relative value" });
   fill("Saved apps", "review");
   await waitFor(() => {
-    expect(screen.getByLabelText("Title", { exact: false })).toHaveValue("Relative value");
+    expect(input("Title")).toHaveValue("Relative value");
   });
 }
-function preview() {
-  fill("Issuers", "issuer_a, issuer_b, issuer_c, issuer_sparse");
-  click("Run preview");
-  return screen.findByText("Model calls: 0");
-}
-
 it("previews reordered blocks, redacts restricted results, and reloads for a new viewer", async () => {
   const { requests, rerender } = setup();
   await openSaved();
   expect(screen.getByRole("option", { name: /Dogwood spread/ })).toBeInTheDocument();
   expect(screen.getByText("ll-2-loan-grid").closest("li")).toHaveTextContent("Held");
   click("Move Up", order()[1]);
-  await preview();
-  const reordered = [
-    { kind: "comparison", order: 0 },
-    { kind: "metric", order: 1 },
-  ];
+  fill("Issuers", "a, b, c, issuer_sparse");
+  click("Run preview");
+  await screen.findByText("Model calls: 0");
+  const reordered = [cmpBlock, srcBlock].map((block, order) => ({ ...block, order }));
   expect(requests.at(-1)?.body).toMatchObject({ definition: { blocks: reordered } });
+  const source = within(screen.getByRole("region", { name: "Source Preview" }));
+  const headings = source.getAllByRole("heading", { level: 4 });
+  expect(headings.map(({ textContent }) => textContent)).toEqual(["cmp", "src"]);
+  expect(source.getByText("fresh").closest("li")).toHaveTextContent("385 bp");
+  expect(source.getByText("missing").closest("li")).toHaveTextContent("—");
   for (const text of ["Complete", "Cohort median: 220", "Not recorded"])
     expect(screen.getByText(text)).toBeVisible();
   fireEvent.click(screen.getByRole("checkbox", { name: "Simulate restricted viewer" }));
@@ -111,8 +114,8 @@ it("drops edits without writes, then saves a version and attaches using its revi
   fill("Issuers", "issuer_a");
   click("Drop draft");
   expect(order()[0]).toHaveTextContent("metric");
-  expect(screen.getByLabelText("Title", { exact: false })).toHaveValue("Relative value");
-  expect(screen.getByLabelText("Issuers", { exact: false })).toHaveValue("");
+  expect(input("Title")).toHaveValue("Relative value");
+  expect(input("Issuers")).toHaveValue("");
   expect(requests.every(({ body }) => body === undefined)).toBe(true);
   fill("Title", "Updated");
   click("Save version");
@@ -135,4 +138,12 @@ it("creates a new app from a live field", async () => {
   expect(await screen.findByText("Saved version 1.")).toBeVisible();
   const write = requests.find(({ body }) => body);
   expect(write).toMatchObject({ path: APPS, body: { appId: "new-review" } });
+});
+
+it("returns structured validation refusals", async () => {
+  const migrationPreview = { fieldChanges: { scale: ["1", "100"] } };
+  const refusal = { code: "obsolete_capability_schema", path: "$.blocks[0]", message: "Obsolete" };
+  const body = { valid: false, refusals: [refusal], migrationPreview };
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(body, { status: 422 })));
+  await expect(validateApp(definition as AppDefinition)).resolves.toEqual(body);
 });

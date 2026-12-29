@@ -1,14 +1,12 @@
 import type { SourceRights } from "../../admin/tabs/dataSourcesApi";
-import { call, json } from "../api";
+import { RequestError } from "../../connected/api";
+import { call, callStatus, json } from "../api";
 
 type CutoffPolicy = "as_of_date" | "accepted_utc_inclusive" | "release_vintage_inclusive";
 type CapabilityKey = Record<"connectorId" | "fieldId", string>;
 type CapabilityPin = CapabilityKey & { descriptorVersion: number; schemaSha256: string };
 type MethodRef = { methodId: string; methodVersion: string };
-
-export interface AppBlock {
-  blockId: string;
-  kind: string;
+export interface AppBlock extends Record<"blockId" | "kind", string> {
   order: number;
   inputBindings: { slot: string; from: string; expectedKind: string }[];
   display: { density: "compact" | "comfortable"; showWarnings: true };
@@ -17,14 +15,11 @@ export interface AppBlock {
   methodRef: MethodRef | null;
   pauseRule: { trigger: "on_missing" | "on_mismatch" | "on_human_review"; mode: "pause" } | null;
 }
-
 type AppInput = { inputId: string; kind: string; required: boolean; defaultRef: null };
 type Disclosure = "preserveWarnings" | "preserveExclusions" | "preserveLimitations";
 type TrialLabel = "notAttempted" | "refused" | "absentFullSearch" | "unreadableEvidence";
-export interface AppDefinition {
+export interface AppDefinition extends Record<"title" | "purpose" | "suggestedText", string> {
   schemaVersion: 1;
-  title: string;
-  purpose: string;
   subjectType: "issuer" | "cohort" | "instrument" | "period_review";
   audienceRequest: "private";
   defaultCutoffPolicy: CutoffPolicy;
@@ -33,7 +28,6 @@ export interface AppDefinition {
   updatePolicy: "manual";
   inputs: AppInput[];
   blocks: AppBlock[];
-  suggestedText: string;
   essentialDisclosures: Record<Disclosure, true>;
   statusTaxonomy?: Record<TrialLabel, string>;
 }
@@ -41,20 +35,15 @@ export interface AppDefinition {
 type FieldDimension = "valueKind" | "unit" | "scale" | "currency" | "periodKind";
 type FieldMetadata = Record<"fieldId" | "label" | "schemaSha256", string>;
 type AppField = FieldMetadata & Record<FieldDimension, string | null> & { rights: SourceRights };
-
-type PinPolicy = "required" | "optional" | "forbidden";
-type BlockContract = {
-  kind: string;
-  outputKind: string;
+type BlockContract = Record<"kind" | "outputKind", string> & {
   inputKinds: string[];
-  capabilityPin: PinPolicy;
+  capabilityPin: "required" | "optional" | "forbidden";
 };
-type MethodStatus = {
+type AppMethod = MethodRef & {
   verificationStatus: string;
   available: boolean;
   unavailableReason: string | null;
 };
-type AppMethod = MethodRef & MethodStatus;
 export interface AppCatalogue {
   capabilities: {
     connectorId: string;
@@ -66,7 +55,6 @@ export interface AppCatalogue {
   methods: AppMethod[];
   blockKinds: BlockContract[];
 }
-
 type LiveStatus =
   "obsolete_capability_schema" | "unverified_migration_required" | "capability_unavailable";
 type SchemaPins = { pinnedVersion: number; activeVersion: number };
@@ -74,19 +62,21 @@ type SchemaDigests = { pinnedSchemaSha256: string; activeSchemaSha256: string };
 type FieldChanges = Record<string, [string | null, string | null]>;
 type MigrationPreview = CapabilityKey & SchemaPins & SchemaDigests & { fieldChanges: FieldChanges };
 type AppRevision = { appId: string; version: number; rev: number; status: "private" | "archived" };
-type LiveApp = { liveStatus: LiveStatus | "current"; migrationPreview?: MigrationPreview };
+type MigrationInfo = { migrationPreview?: MigrationPreview };
+type LiveApp = MigrationInfo & { liveStatus: LiveStatus | "current" };
 export type SavedApp = AppRevision & LiveApp & { definition: AppDefinition };
 type AppReceipt = AppRevision & { replayed: boolean };
 type ScreenReceipt = AppReceipt & { screenId: string; refToken: string };
 type WriteRequest = { expectedRev: number; operationId: string };
 type DefinitionRequest = { operationId: string; definition: AppDefinition };
-type ValidationReply = {
+type ValidationRefusal = { code: string; path: string; message: string };
+type ValidApp = {
   valid: true;
   executionOrder: string[];
   dependencyHashes: Record<string, string>;
   capabilityPins: CapabilityPin[];
 };
-
+type InvalidApp = MigrationInfo & { valid: false; refusals: ValidationRefusal[] };
 export type PreviewBindings = {
   issuers: string[];
   period: string | null;
@@ -95,11 +85,9 @@ export type PreviewBindings = {
 export type PreviewAppRequest = { bindings: PreviewBindings; simulateRestricted?: boolean } & (
   { appId: string; definition?: never } | { definition: AppDefinition; appId?: never }
 );
-type PreviewRow = {
-  issuerId: string;
-  status: string;
+type PreviewRow = Record<"issuerId" | "status", string> & {
   valueText: string | null;
-  displayText: string | null;
+  displayText?: string | null;
 } & Partial<Record<"period" | "unit" | "scale" | "currency" | "definition", string | null>>;
 type PreviewRows = { rows: PreviewRow[]; warnings: string[]; cohortMedian?: string | null };
 type UnavailableBlock = { status: "unavailable"; message: string; rows: []; warnings: [] };
@@ -155,13 +143,19 @@ export const getAppCatalogue = (signal?: AbortSignal) =>
   call<AppCatalogue>("/connected/iq/app-catalogue", { signal });
 export const listApps = (signal?: AbortSignal) =>
   call<{ apps: (AppRevision & { title: string })[] }>(APPS, { signal });
-export const getApp = (appId: string, signal?: AbortSignal) =>
-  call<SavedApp>(appPath(appId), { signal });
+export const getApp = (id: string, signal?: AbortSignal) => call<SavedApp>(appPath(id), { signal });
 type AppVersion = { version: number; definition: AppDefinition; createdAt: string };
 export const listAppVersions = (appId: string, signal?: AbortSignal) =>
   call<{ versions: AppVersion[] }>(`${appPath(appId)}/versions`, { signal });
-export const validateApp = (definition: AppDefinition) =>
-  call<ValidationReply>(`${APPS}/validate`, json("POST", definition));
+export async function validateApp(definition: AppDefinition) {
+  const { status, body } = await callStatus<ValidApp | InvalidApp>(
+    `${APPS}/validate`,
+    json("POST", definition),
+    (status, body) => status === 422 && (body as Partial<InvalidApp> | null)?.valid === false,
+  );
+  if (status !== 200 && status !== 422) throw new RequestError("request_failed", status);
+  return body;
+}
 export const createApp = (body: DefinitionRequest & { appId: string }) =>
   call<AppReceipt>(APPS, json("POST", body));
 export const saveAppVersion = (appId: string, body: DefinitionRequest & WriteRequest) =>
