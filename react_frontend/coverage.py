@@ -13,6 +13,7 @@ import sqlite3
 from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
@@ -23,6 +24,7 @@ from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.handoff_fields import READER_STATED_GAP, STATED_GAP
 from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq.connector_observations import ObservationScope, project_coverage_observation
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from deploy_workflow.prose_checks import without_lead_lines
@@ -36,6 +38,7 @@ from react_frontend import (
 )
 from react_frontend import market as market_desk
 from react_frontend import screens as screen_service
+from react_frontend.coverage_engine.service_projections import json_safe
 from react_frontend.failure_streak import FailureStreak
 from react_frontend.library_cards import _blocked, _bottom_line, _designated_output, lead_summary
 
@@ -810,23 +813,13 @@ def coverage_for_layout(
     return coverage(snapshot, desk=desk, signal_root=signal_root)
 
 
-def coverage(
-    snapshot: dict[str, Any] | None,
-    *,
-    desk: market_desk.Desk | None = None,
-    signal_root: Path | None = None,
-) -> dict[str, Any] | None:
-    """The page's whole reply for an admitted publication; None when nothing is published.
-
-    `desk` and `signal_root` are the market desk and Signal's root the service threads here; the
-    reply's `market` is null until the market read is attached (preview has no desk)."""
-    if snapshot is None:
-        return None
+def _coverage_runs(
+    snapshot: dict[str, Any], cols: list[dict[str, str]]
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     workspace = snapshot["workspace"]
     by_folder = {
         record.get("folder"): (key, record) for key, record in workspace.get("runs", {}).items()
     }
-    cols = columns()
     fixed = tuple(column["code"] for column in cols)
     fixed_columns = (fixed, frozenset(fixed))
     issuers: dict[str, dict[str, Any]] = {}
@@ -853,6 +846,23 @@ def coverage(
             },
         )
         issuer["runs"].append(entry)
+    return issuers, assessed, records, by_catalogue
+
+
+def coverage(
+    snapshot: dict[str, Any] | None,
+    *,
+    desk: market_desk.Desk | None = None,
+    signal_root: Path | None = None,
+    host_private: sqlite3.Connection | None = None,
+    connector_refs: Sequence[ObservationScope] = (),
+) -> dict[str, Any] | None:
+    """The page's whole reply for an admitted publication; None when nothing is published."""
+    if snapshot is None:
+        return None
+    workspace = snapshot["workspace"]
+    cols = columns()
+    issuers, assessed, records, by_catalogue = _coverage_runs(snapshot, cols)
     fields: dict[str, dict[str, Any]] = {}
     facts = []
     periods: dict[str, tuple[str, list[coverage_periods.Period], list[dict[str, Any]]]] = {}
@@ -904,6 +914,12 @@ def coverage(
     buckets.update({k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()})
     ordered = sorted(issuers.values(), key=lambda item: str(item["name"]).casefold())
     news, news_error = _news(snapshot, signal_root, desk)
+    connector_reply = {}
+    if host_private is not None and connector_refs:
+        connector_reply["connectorObservations"] = [
+            json_safe(asdict(project_coverage_observation(host_private, **ref)))
+            for ref in connector_refs
+        ]
     return {
         "columns": cols,
         "issuers": ordered,
@@ -916,4 +932,5 @@ def coverage(
         "preview": snapshot.get("preview"),
         **({} if news is None else {"news": news}),
         **({} if news_error is None else {"newsError": news_error}),
+        **connector_reply,
     }

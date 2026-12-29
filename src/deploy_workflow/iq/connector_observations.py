@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from sqlite3 import Connection, Row
 from typing import Any, Literal, NotRequired, TypedDict, Unpack, cast
 
+from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import Account, utc_text, write_transaction
 from deploy_workflow.iq import evidence_resolver
 from deploy_workflow.iq.connectors import (
@@ -48,7 +49,7 @@ _EXACT = """SELECT * FROM connector_observations
 _WITHHELD = ("withheld", "suspended", "unavailable")
 
 
-class _ObservationScope(TypedDict):
+class ObservationScope(TypedDict):
     connector_id: str
     observation_id: str
     actor: Account
@@ -57,7 +58,7 @@ class _ObservationScope(TypedDict):
     expected_version: NotRequired[str | None]
 
 
-class _Lookup(_ObservationScope):
+class _Lookup(ObservationScope):
     requested_use: str
 
 
@@ -107,10 +108,18 @@ class _Decision(TypedDict):
     now: NotRequired[datetime | None]
 
 
-def _latest(host: Connection, connector: str, observation: str) -> Row | None:
-    sql = """SELECT * FROM connector_observations WHERE connector_id=? AND observation_id=?
-             ORDER BY created_at DESC LIMIT 1"""
-    return cast(Row | None, _cursor(host, sql, connector, observation).fetchone())
+def _latest(host: Connection, connector: str, obs_id: str, *, approved: bool = False) -> Row | None:
+    sql = """SELECT o.* FROM connector_observations o
+             LEFT JOIN connector_state s USING (connector_id)
+             WHERE o.connector_id=? AND o.observation_id=? AND (NOT ? OR (
+                 s.status='approved' AND o.descriptor_version<=s.active_version
+                 AND (o.descriptor_version=s.active_version OR EXISTS (
+                     SELECT 1 FROM connector_audit_ops op WHERE op.connector_id=o.connector_id
+                     AND op.action IN ('approve', 'apply_repair')
+                     AND json_extract(op.result_json, '$.activeVersion')=o.descriptor_version
+                 ))
+             )) ORDER BY o.created_at DESC LIMIT 1"""
+    return cast(Row | None, _cursor(host, sql, connector, obs_id, approved).fetchone())
 
 
 def _observation(
@@ -180,8 +189,10 @@ def _live_policy(
 ) -> tuple[Row, ConnectorRights]:
     connector, issuer = row["connector_id"], row["issuer_id"]
     revoked = authority.revoked_issuers(actor)
-    if connector in authority.suspended_connectors or any(
-        issuer_grant_key(key) in revoked for key in (issuer, row["raw_issuer"])
+    issuers = (issuer, row["raw_issuer"])
+    canonical = tuple(map(entitlements.canonical_issuer_id, issuers))
+    if connector in authority.suspended_connectors or revoked.intersection(
+        issuer_grant_key(key) for key in (*issuers, *canonical) if key is not None
     ):
         raise ConnectorNotFound()
     sql = """SELECT p.audience_json, a.audience_json AS active_audience, a.max_age_seconds,
@@ -195,20 +206,18 @@ def _live_policy(
         raise ConnectorNotFound()
     for raw in (policy["audience_json"], policy["active_audience"]):
         audience = json.loads(raw)
-        if not _permits(audience, actor, issuer):
-            raise ConnectorNotFound()
-        if audience["scope"] == "private_issuer" and not evidence_resolver.has_issuer_grant(
-            host, issuer, actor
+        if not _permits(audience, actor, issuer) or (
+            audience["scope"] == "private_issuer"
+            and (None in canonical or not evidence_resolver.has_issuer_grant(host, issuer, actor))
         ):
             raise ConnectorNotFound()
-    rights = effective_connector_rights(
+    return policy, effective_connector_rights(
         host,
         connector_id=connector,
         descriptor_version=row["descriptor_version"],
         field_id=row["field_id"],
         now=now,
     )
-    return policy, rights
 
 
 def resolve_observation(host: Connection, **lookup: Unpack[_Lookup]) -> ConnectorObservation:
@@ -218,7 +227,7 @@ def resolve_observation(host: Connection, **lookup: Unpack[_Lookup]) -> Connecto
         raise ConnectorNotFound()
     with read_transaction(host):
         authority = _authority(lookup["authority"])
-        row = _latest(host, lookup["connector_id"], lookup["observation_id"])
+        row = _latest(host, lookup["connector_id"], lookup["observation_id"], approved=True)
         if row is None or row["status"] in _WITHHELD:
             raise ConnectorNotFound()
         policy, rights = _live_policy(host, row, actor.id, authority, lookup["now"])
@@ -229,7 +238,7 @@ def resolve_observation(host: Connection, **lookup: Unpack[_Lookup]) -> Connecto
 
 
 def project_coverage_observation(
-    host: Connection, **scope: Unpack[_ObservationScope]
+    host: Connection, **scope: Unpack[ObservationScope]
 ) -> ConnectorObservation:
     """Use the shared display decision and observation fields for Coverage."""
     return resolve_observation(host, requested_use="display", **scope)

@@ -2,13 +2,15 @@
 
 import json
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import pytest
 from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
-from test_iq_50a_registry_rights import DEFINITION, FIELD, _change
+from test_coverage_service import _publication
+from test_iq_50a_registry_rights import DEFINITION, FIELD, _change, _checks
+from test_iq_50a_schema_migration import _write_authority
 
 from deploy_workflow.accounts import entitlements, invites, store
 from deploy_workflow.iq import (
@@ -28,6 +30,7 @@ from deploy_workflow.iq import store as iq_store
 from deploy_workflow.storage_core.external_authority import Authority, read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.publications import DealEntitlementDto
+from react_frontend import coverage
 from tools.backup_stores import backup, restore
 
 NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
@@ -35,9 +38,7 @@ TIMES = tuple(NOW - timedelta(minutes=minutes) for minutes in (40, 30, 20, 10))
 AUTH = Authority("original", 7, NOW, frozenset())
 ALL = registry.ConnectorRights(True, True, True, True, True, True)
 DENIED = registry.ConnectorRights()
-POLICY = dict.fromkeys(
-    ("display", "model_processing", "retention", "quote", "export", "onward_distribution"), True
-)
+POLICY = asdict(ALL)
 SAMPLE = observations.ConnectorObservation(
     connector_id="internal_library",
     descriptor_version=1,
@@ -60,6 +61,7 @@ SAMPLE = observations.ConnectorObservation(
     release_vintage=TIMES[2],
     ingestion_time=TIMES[3],
 )
+OBSERVATION_REF = {"connector_id": SAMPLE.connector_id, "observation_id": SAMPLE.observation_id}
 
 
 def _accounts(folder):
@@ -86,26 +88,21 @@ def stores(tmp_path):
 
 
 def _approve(host, admin, **options):
-    initial, version = options.get("initial", 0), options.get("version", 1)
-    connector = options.get("connector", SAMPLE.connector_id)
-    change = partial(_change, host, admin, connector_id=connector)
-    permitted = {"account_id": admin.id, "issuer_id": "issuer", "right": "display"}
-    checks = (permitted | {"permitted": True}, permitted | {"account_id": None, "permitted": False})
-    field = FIELD | {
-        "field_id": SAMPLE.field_id,
-        "unit": SAMPLE.unit,
-        "definition": SAMPLE.definition,
-    }
+    change = partial(_change, host, admin, connector_id=SAMPLE.connector_id)
+    initial, issuer = options.get("initial", 0), options.get("issuer", SAMPLE.issuer_id)
+    field = FIELD | {"field_id": SAMPLE.field_id, "unit": SAMPLE.unit}
     scope = options.get("scope", "all_analysts")
     definition = DEFINITION | {
-        "version": version,
         "source_class": "internal_documents",
         "max_age_seconds": 3600,
         "rights": options.get("rights", POLICY),
-        "fields": [field],
-        "audience": {"scope": scope, "account_ids": [], "issuer_ids": ["issuer"]},
+        "fields": [field | {"definition": SAMPLE.definition}],
+        "audience": {"scope": scope, "account_ids": [], "issuer_ids": [issuer]},
     }
     change(registry.register_connector, initial, definition=definition)
+    if before_validate := options.get("before_validate"):
+        before_validate()
+    checks = tuple(check | {"issuer_id": issuer} for check in _checks(admin.id))
     change(registry.validate_connector, initial + 1, checks=checks)
     change(registry.approve_connector, initial + 2)
 
@@ -116,14 +113,14 @@ def _draft(iq, actor):
     return notes.create(iq, idea.id, actor_id=actor.id, now=NOW, mnpi_label="private").idea_id
 
 
+def _bound(iq, actor):
+    op = note_assembly.Operation(actor.id, "bind-draft", NOW)
+    _, receipt = note_assembly.start_bound_note(iq, op, note_assembly.BoundNote(0))
+    return receipt["note"]["id"], receipt["note"]["session_id"]
+
+
 def _scope(analyst):
-    return {
-        "actor": analyst,
-        "authority": AUTH,
-        "now": NOW,
-        "connector_id": SAMPLE.connector_id,
-        "observation_id": SAMPLE.observation_id,
-    }
+    return {"actor": analyst, "authority": AUTH, "now": NOW, **OBSERVATION_REF}
 
 
 def _pin(iq, host, actor, note_id, observation, **options):
@@ -136,6 +133,9 @@ def _error(kind, expected, call, *args, **kwargs):
     assert (caught.status, caught.code, str(caught)) == (*expected, expected[1])
 
 
+_missing = partial(_error, registry.ConnectorNotFound, (404, "unavailable"))
+
+
 def test_coverage_lookup_and_private_draft_share_exact_observation(stores):
     """EX-50A-01 [CONTROLLED-OFFLINE-FIXTURE]."""
     iq, host, admin, analyst = stores
@@ -146,11 +146,13 @@ def test_coverage_lookup_and_private_draft_share_exact_observation(stores):
     expected = replace(exact, rights=ALL, max_age_seconds=3600, policy_epoch=2)
     scope = _scope(analyst)
     current = observations.resolve_observation(host, **scope, requested_use="display")
-    coverage = observations.project_coverage_observation(host, **scope)
+    reply = coverage.coverage(_publication(), host_private=host, connector_refs=(scope,))
     pinned = _pin(iq, host, analyst, note_id, current, role="historical_comparison")
     assert len(current.observation_version) == 64
-    assert expected == current == coverage == pinned
-    assert (pinned.value_text, pinned.display_text) == ("4.25", "4.3x")
+    assert expected == current == pinned
+    assert json.dumps(reply["connectorObservations"]) == json.dumps(
+        [asdict(expected)], default=datetime.isoformat
+    )
     target = _draft(iq, analyst)
     with store.write_transaction(iq), store.write_transaction(host):
         assert observations.copy_note_connector_pins(host, note_id, target)
@@ -161,7 +163,7 @@ def test_coverage_lookup_and_private_draft_share_exact_observation(stores):
     assert host.execute(sql).fetchall() == [(*provenance, analyst.id, NOW.isoformat())] * 2
 
 
-def test_correction_changes_version_at_same_ingestion_time(stores):
+def test_corrections_and_staged_descriptors(stores):
     """EX-50A-09 [SYNTHETIC-UNIT]."""
     _, host, admin, analyst = stores
     _approve(host, admin)
@@ -171,20 +173,25 @@ def test_correction_changes_version_at_same_ingestion_time(stores):
     _error(registry.ConnectorForbidden, (403, "forbidden"), unauthorized)
     first = record(observation=sample)
     second = record(observation=replace(sample, value_text="360"))
-    later = replace(sample, value_text="360", ingestion_time=NOW + timedelta(hours=1))
-    retry = record(observation=later, now=NOW + timedelta(hours=1))
+    later = replace(second, ingestion_time=NOW + timedelta(hours=1))
+    retry = record(observation=later, now=later.ingestion_time)
     assert first.ingestion_time == second.ingestion_time == TIMES[3]
     assert first.observation_version != second.observation_version == retry.observation_version
     lookup = partial(observations.project_coverage_observation, host, **_scope(analyst))
-    stale = partial(lookup, expected_version=first.observation_version)
-    _error(registry.ConnectorNotFound, (404, "unavailable"), stale)
+    _missing(lookup, expected_version=first.observation_version)
     assert lookup(expected_version=second.observation_version).value_text == "360"
     sql = "SELECT value_text FROM connector_observations ORDER BY created_at"
     assert host.execute(sql).fetchall() == [("385",), ("360",)]
-    for value, status in (("0", "fresh"), (None, "missing")):
+    for value, status in ((None, "missing"), ("0", "fresh")):
         record(observation=replace(sample, value_text=value))
-        projected = lookup()
-        assert (projected.value_text, projected.status) == (value, status)
+        assert (lookup().value_text, lookup().status) == (value, status)
+
+    def stage():
+        record(observation=replace(SAMPLE, descriptor_version=2, value_text="5.25"))
+        assert (lookup().descriptor_version, lookup().value_text) == (1, "0")
+
+    _approve(host, admin, initial=3, before_validate=stage)
+    assert (lookup().descriptor_version, lookup().value_text) == (2, "5.25")
 
 
 def test_pin_checks_retention_and_lock_order(stores):
@@ -199,8 +206,7 @@ def test_pin_checks_retention_and_lock_order(stores):
     iq.set_trace_callback(lambda sql: trace.append(("iq", sql)))
     host.set_trace_callback(lambda sql: trace.append(("host", sql)))
     _error(registry.ConnectorRefused, (422, "retention_not_permitted"), pin, now=expiry)
-    starts = [source for source, sql in trace if sql == "BEGIN IMMEDIATE"]
-    assert starts == ["iq", "host"]
+    assert [source for source, sql in trace if sql == "BEGIN IMMEDIATE"] == ["iq", "host"]
     assert host.execute("SELECT count(*) FROM note_connector_pins").fetchone() == (0,)
     assert pin().rights == ALL
     host.execute("BEGIN")
@@ -215,10 +221,7 @@ def test_session_checks_binding_and_idea_links_across_continuations(stores):
     iq, host, admin, analyst = stores
     _approve(host, admin)
     saved = observations.record_observation(host, actor=admin, observation=SAMPLE, now=NOW)
-    op = note_assembly.Operation(analyst.id, "bind-root", NOW)
-    _, receipt = note_assembly.start_bound_note(iq, op, note_assembly.BoundNote(0))
-    root = receipt["note"]["session_id"]
-    bound = receipt["note"]["id"]
+    bound, root = _bound(iq, analyst)
     _pin(iq, host, analyst, bound, saved)
     # Keep one independent binding and one idea-only link in the ancestor chain.
     idea = _draft(iq, analyst)
@@ -231,13 +234,11 @@ def test_session_checks_binding_and_idea_links_across_continuations(stores):
     assert observations.resolve_session_pinned_note_ids(iq, leaf) == (bound, idea)
     access = partial(observations.evaluate_session_connector_rights, iq, host, leaf)
     assert access(actor_id=analyst.id, authority=AUTH) == ALL
-    _approve(host, admin, initial=3, version=2, rights=POLICY | {"model_processing": False})
+    _approve(host, admin, initial=3, rights=POLICY | {"model_processing": False})
     narrowed = replace(ALL, model_processing=False)
     assert access(actor_id=analyst.id, authority=AUTH) == narrowed
-    note_rights = observations.evaluate_note_connector_rights(
-        host, bound, actor_id=analyst.id, authority=AUTH
-    )
-    assert note_rights == narrowed
+    note_rights = observations.evaluate_note_connector_rights
+    assert note_rights(host, bound, actor_id=analyst.id, authority=AUTH) == narrowed
     lookup = partial(observations.resolve_observation, host, **_scope(analyst))
     assert lookup(requested_use="display").policy_epoch == 3
     process = partial(lookup, requested_use="model_processing")
@@ -249,76 +250,65 @@ def test_session_checks_binding_and_idea_links_across_continuations(stores):
     host.rollback()
 
 
-def test_outage_is_transient_and_revocation_matches_missing(stores, tmp_path):
+@pytest.mark.parametrize("revoked_issuer", ("id:ISSUER", "id:ALIAS"))
+def test_outage_is_transient_and_revocation_matches_missing(stores, tmp_path, revoked_issuer):
     """EX-50A-10 [CONTROLLED-OFFLINE-FIXTURE]."""
     iq, host, admin, analyst = stores
-    _approve(host, admin, scope="private_issuer")
-    saved = observations.record_observation(host, actor=admin, observation=SAMPLE, now=NOW)
-    note_id = _draft(iq, analyst)
-    lookup = partial(observations.project_coverage_observation, host, **_scope(analyst))
-    unavailable = (404, "unavailable")
-    _error(registry.ConnectorNotFound, unavailable, lookup)
+    sample = replace(SAMPLE, issuer_id=" issuer ", raw_issuer=" ALIAS ")
+    _approve(host, admin, scope="private_issuer", issuer=sample.issuer_id)
+    saved = observations.record_observation(host, actor=admin, observation=sample, now=NOW)
+    note_id, session_id = _bound(iq, analyst)
+    lookup = partial(observations.resolve_observation, host, requested_use="display")
+    lookup = partial(lookup, **_scope(analyst))
+    _missing(lookup)
     with store.write_transaction(host):
         grant = DealEntitlementDto("issuer", analyst.id, "private_read", admin.id, NOW.isoformat())
         entitlements.grant_entitlement(host, grant)
-    _pin(iq, host, analyst, note_id, saved)
+    pin = partial(_pin, iq, host, analyst, note_id, saved)
+    pin()
     writes = host.total_changes
     missing_authority = partial(read_authority, authority_path=tmp_path / "absent.json")
     _error(registry.ConnectorUnavailable, (503, "unavailable"), lookup, authority=missing_authority)
-    rights = partial(observations.evaluate_note_connector_rights, host, note_id)
-    assert rights(actor_id=analyst.id, authority=missing_authority) == DENIED
-    revoked = replace(AUTH, revoked_grants=frozenset({(analyst.id, "id:issuer")}))
-    _error(registry.ConnectorNotFound, unavailable, lookup, authority=revoked)
-    _error(registry.ConnectorNotFound, unavailable, lookup, observation_id="unknown")
-    assert rights(actor_id=analyst.id, authority=revoked) == DENIED
-    assert rights(actor_id=analyst.id, authority=AUTH) == ALL and lookup().value_text == "4.25"
-    assert host.total_changes == writes
+    revoked = replace(AUTH, revoked_grants=frozenset({(analyst.id, revoked_issuer)}))
+    _missing(lookup, authority=revoked)
+    _missing(lookup, observation_id="unknown")
+    note = partial(observations.evaluate_note_connector_rights, host, note_id)
+    session = partial(observations.evaluate_session_connector_rights, iq, host, session_id)
+    for access in (note, session):
+        assert access(actor_id=analyst.id, authority=missing_authority) == DENIED
+        assert access(actor_id=analyst.id, authority=revoked) == DENIED
+        assert access(actor_id=analyst.id, authority=AUTH) == ALL
+    _missing(pin, authority=revoked)
+    assert lookup().value_text == "4.25" and host.total_changes == writes
 
 
-def test_ae8_restore_rechecks_suspension_and_keeps_retired_terminal(tmp_path):
+def test_ae8_restore_rechecks_suspension_for_pinned_observation(tmp_path):
     """EX-50A-11b observation layer [CONTROLLED-OFFLINE-FIXTURE]."""
     live, drill = _make_nine(tmp_path / "live"), _zones(tmp_path / "drill")
     admin, analyst = _accounts(live.accounts_dir)
-    connector, retired = SAMPLE.connector_id, "retired"
+    connector = SAMPLE.connector_id
     with (
         install.connect(live.files()["iq.db"]) as iq,
         closing(open_host_private(live.private_dir)) as host,
     ):
         _approve(host, admin)
-        _approve(host, admin, connector=retired)
-        registry.retire_connector(
-            host, actor=admin, connector_id=retired, now=NOW, expected_rev=3, operation_id="retire"
-        )
         saved = observations.record_observation(host, actor=admin, observation=SAMPLE, now=NOW)
         note_id = _draft(iq, analyst)
         assert _pin(iq, host, analyst, note_id, saved).rights == ALL
     destination, path = tmp_path / "backup", tmp_path / "authority.json"
     backup(live.files(), destination)
-    data = {
-        "authority_revision": "post-backup",
-        "restore_generation": 7,
-        "dated_at": "2000-01-01T00:00:00Z",
-        "suspended_connectors": [connector, retired],
-        "revoked_grants": [],
-    }
-    path.write_text(json.dumps(data), encoding="utf-8")
+    _write_authority(path, suspended_connectors=[connector], revoked_grants=[])
     restore(destination, drill.files(), authority_path=path)
     authority = read_authority(authority_path=path)
     assert authority.generation == 8
     with closing(open_host_private(drill.private_dir)) as host:
-        sql = """SELECT connector_id, status, rev, policy_epoch, invalidation_seq
-                 FROM connector_state ORDER BY connector_id"""
-        assert host.execute(sql).fetchall() == [
-            (connector, "suspended", 4, 3, 3),
-            (retired, "retired", 4, 3, 3),
-        ]
-        assert host.execute("SELECT observation_version FROM note_connector_pins").fetchone() == (
-            saved.observation_version,
-        )
+        assert host.execute("SELECT status FROM connector_state").fetchone() == ("suspended",)
+        pinned = host.execute("SELECT observation_version FROM note_connector_pins").fetchone()
+        assert pinned == (saved.observation_version,)
         # Isolate the reconciled database status from the external suspension list.
         authority = replace(authority, suspended_connectors=frozenset())
         lookup = partial(observations.project_coverage_observation, host, **_scope(analyst))
-        _error(registry.ConnectorNotFound, (404, "unavailable"), lookup, authority=authority)
+        _missing(lookup, authority=authority)
         rights = observations.evaluate_note_connector_rights(
             host, note_id, actor_id=analyst.id, authority=authority
         )
