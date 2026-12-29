@@ -1075,3 +1075,38 @@ def test_plural_cash_flows_is_not_cash(run_copy: Path, header: str) -> None:
     outputs = {"REFERENCE": {"years": [{"year": 2025, "closing_cash": {"amount": 14}}]}}
     report = _scan_forecast(run_copy, outputs, f"| Case | Year | {header} |\n| Base | 2025 | 14 |")
     assert report["S6_rows_compared"] == 0
+
+
+@pytest.mark.parametrize(
+    ("header", "period"),
+    [("Case/Year", "H1 FY2025"), ("Case + Year", "H2 2025E"), ("Case/Year", "9M FY2025")],
+)
+def test_combined_nonannual_period(run_copy: Path, header: str, period: str) -> None:
+    outputs = {"REFERENCE": {"years": [{"year": 2025, "fcf": {"amount": 10}}]}}
+    report = _scan_forecast(run_copy, outputs, f"| {header} | FCF |\n| Base {period} | 10 |")
+    assert report["S6_rows_compared"] == 0
+    assert report["S6_complete"] is False
+
+
+def test_empty_trailing_notes_preserve_conflicting_fcf(run_copy: Path) -> None:
+    outputs = {"REFERENCE": {"years": [{"year": 2025, "fcf": {"amount": 10}}]}}
+    report = _scan_forecast(
+        run_copy,
+        outputs,
+        "| Case | Year | FCF | Notes |\n| Base | FY2025 | 10.0 | ok |\n| Base | FY2025 | 55.0 ||",
+    )
+    assert report["S6_forecast_mismatches"] == {
+        "REFERENCE fcf FY2025": {"handoff": 55.0, "python": 10.0}
+    }
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "| FCF | Scenario + Period (forecast) |\n| 10 | Base FY2025 |",
+        "### Base Case\n| Case + Year | FCF |\n| FY2025 | 10 |",
+    ],
+)
+def test_combined_plus_header(run_copy: Path, markdown: str) -> None:
+    outputs = {"REFERENCE": {"years": [{"year": 2025, "fcf": {"amount": 10}}]}}
+    assert _scan_forecast(run_copy, outputs, markdown)["S6_complete"] is True

@@ -262,7 +262,7 @@ def _markdown_tables(markdown: str) -> list[tuple[str, list[str], list[list[str]
     for line in markdown.splitlines() + [""]:
         line = line.strip()
         if line.startswith("|"):
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            cells = [cell.strip() for cell in line[1:].removesuffix("|").split("|")]
             if header is None:
                 header, rows = cells, []
             elif set("".join(cells)) <= set("-: "):
@@ -357,20 +357,13 @@ def _identifier_fields(
     if not scenarios and not header[0]:
         scenarios = _clean(row[0])
         heading = heading if periods else ""
-    elif (
-        not periods
-        and not case_cells
-        and re.fullmatch(r"(?:case|scenario)\s*\+\s*(?:year|fy)", header[0])
-    ):
-        scenarios = _clean(row[0])
-        heading = ""
     return periods, scenarios, heading
 
 
 def _row_identifier(header: list[str], row: list[str], heading: str) -> tuple[str, str] | None:
     periods, scenarios, heading = _identifier_fields(header, row, heading)
     if len(periods) > 1 or re.search(
-        r"\b(?:q\s*[1-4]|[1-4]q|quarter(?:ly)?|ttm|ltm|n/a)\b", scenarios
+        r"\b(?:q\s*[1-4]|[1-4]q|quarter(?:ly)?|h\s*[12]|(?:3|6|9)\s*m|ttm|ltm|n/a)\b", scenarios
     ):
         return None
     text = periods[0] if periods else scenarios
@@ -402,7 +395,7 @@ def _record_row(
 def _stated_forecast_values(markdown: str) -> _Observations:
     stated: _Observations = {}
     for heading, labels, rows in _markdown_tables(markdown):
-        header = [re.sub(r"\s*/\s*", "/", _clean(label)) for label in labels]
+        header = [re.sub(r"\s*[+/]\s*", "/", _clean(label)) for label in labels]
         kinds = [_column_kinds(label) for label in header]
         if not any(kinds):
             continue
