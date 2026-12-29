@@ -5,11 +5,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_iq_60a_catalogue import ALICE, AUTH, BOB, NOW
-from test_iq_60a_validation import _block
+from test_iq_60a_catalogue import ALICE, AUTH, BOB, NOW, host
+from test_iq_60a_validation import _block, app
 
 from deploy_workflow.iq import app_store, app_trial
 from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
+
+__all__ = ["app", "host"]
 
 
 @pytest.fixture
@@ -44,8 +46,7 @@ def run(host, definition, docs):
         try:
             return app_trial.evaluate_trial_grid(host, **(inputs | changes))
         finally:
-            assert host.total_changes == writes
-            assert not host.in_transaction
+            assert host.total_changes == writes and not host.in_transaction
 
     return evaluate
 
