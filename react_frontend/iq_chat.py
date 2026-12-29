@@ -417,6 +417,7 @@ def _missing_required_pins(
 def _connector_rights(
     db: sqlite3.Connection, deps: Deps, target: str | int, actor: int
 ) -> ConnectorRights:
+    allow_all = ConnectorRights(display=True, retention=True, model_processing=True, export=True)
     try:
         linked = (
             (target,)
@@ -424,11 +425,10 @@ def _connector_rights(
             else connector_observations.resolve_session_pinned_note_ids(db, target)
         )
         if not linked:
-            return ConnectorRights(display=True, retention=True, model_processing=True, export=True)
+            return allow_all
         if deps.host_private_dir is None:
-            if AUTHORITY_ENV in os.environ or _connector_host_marked(db, pins=True):
-                return ConnectorRights()
-            return ConnectorRights(display=True, retention=True, model_processing=True, export=True)
+            blocked = AUTHORITY_ENV in os.environ or _connector_host_marked(db, pins=True)
+            return ConnectorRights() if blocked else allow_all
         layout_root = deps.tools.layout.root
         host_db = open_host_private(deps.host_private_dir, shared_root=layout_root, read_only=True)
         with closing(host_db) as host:
@@ -438,12 +438,14 @@ def _connector_rights(
             outside = iq_tools.authority_outside(deps.tools)
             authority = partial(read_authority, clock=lambda: now, outside=outside)
             if isinstance(target, int):
-                return connector_observations.evaluate_note_connector_rights(
+                result = connector_observations.evaluate_note_connector_rights(
                     host, target, actor_id=actor, authority=authority, now=now
                 )
-            return connector_observations.evaluate_session_connector_rights(
-                db, host, target, actor_id=actor, authority=authority, now=now
-            )
+            else:
+                result = connector_observations.evaluate_session_connector_rights(
+                    db, host, target, actor_id=actor, authority=authority, now=now
+                )
+            return result
     except (OSError, StoreError, sqlite3.Error) as error:
         _LOG.warning("IQ connector rights unavailable (%s).", type(error).__name__)
         return ConnectorRights()
