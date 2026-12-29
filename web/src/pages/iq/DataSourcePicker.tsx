@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import {
   loadAnalystDataSources,
@@ -69,36 +69,55 @@ export function DataSourcePicker() {
   );
 }
 
-export function DataSourceObservation({ source, obs }: { source: string; obs: string }) {
+type ObservationRef = { source: string; obs: string };
+
+export function DataSourceObservation(observation: ObservationRef) {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const revalidate = () => setRevision((current) => current + 1);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") revalidate();
+    };
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  return (
+    <section className="mx-auto mt-24 w-full max-w-md px-4">
+      <div className="grid gap-3 rounded-xl border border-border-subtle bg-surface-card p-8">
+        <ObservationContent key={revision} {...observation} />
+        <a className="text-text-link" href="/iq">
+          Open research workspace
+        </a>
+      </div>
+    </section>
+  );
+}
+
+function ObservationContent({ source, obs }: ObservationRef) {
   const { value, error } = useResource(
     useCallback((signal) => loadAnalystObservation(source, obs, signal), [source, obs]),
   );
   const raw = value?.valueText
     ? [value.currency, value.valueText, value.scale, value.unit].filter(Boolean).join(" ")
     : "–";
-  return (
-    <section className="mx-auto mt-24 w-full max-w-md px-4">
-      <div className="grid gap-3 rounded-xl border border-border-subtle bg-surface-card p-8">
-        {value && !error ? (
-          <>
-            <h1 className="font-display text-h2">Observation</h1>
-            <p className="tabular-nums">{value.displayText || raw}</p>
-            <p className="text-text-secondary">
-              {value.period} · {value.status}
-            </p>
-            <p>{value.definition}</p>
-            {value.limitations && <p className="text-text-secondary">{value.limitations}</p>}
-          </>
-        ) : (
-          <div role="status" className="grid justify-items-center gap-3 text-center">
-            {error && <h1 className="font-display text-h2">Unavailable</h1>}
-            <p>{error ? "This item is unavailable." : "Loading observation…"}</p>
-          </div>
-        )}
-        <a className="text-text-link" href="/iq">
-          Open research workspace
-        </a>
-      </div>
-    </section>
+  return value && !error ? (
+    <>
+      <h1 className="font-display text-h2">Observation</h1>
+      <p className="tabular-nums">{value.displayText || raw}</p>
+      <p className="text-text-secondary">
+        {value.period} · {value.status}
+      </p>
+      <p>{value.definition}</p>
+      {value.limitations && <p className="text-text-secondary">{value.limitations}</p>}
+    </>
+  ) : (
+    <div role="status" className="grid justify-items-center gap-3 text-center">
+      {error && <h1 className="font-display text-h2">Unavailable</h1>}
+      <p>{error ? "This item is unavailable." : "Loading observation…"}</p>
+    </div>
   );
 }

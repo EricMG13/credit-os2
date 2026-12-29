@@ -1079,7 +1079,9 @@ def _publication_action(
         if isinstance(payload, str):
             payload = _preview_query_payload(payload)
         request = publication_service.Request.parse(payload, _id(payload.get("rev")))
-        venue = _connector_publication_venue(stores, edition, request, venue)
+        venue = _connector_publication_venue(
+            stores, edition, request, venue, preview_only=preview_only
+        )
         ids = request.addressed_event_ids
         if "addressed_event_ids" in payload and (ids is None or len(set(ids)) != len(ids)):
             raise refuse(400, "invalid_request")
@@ -1105,14 +1107,20 @@ def _connector_publication_venue(
     edition: publication_service.Edition,
     request: publication_service.Request,
     venue: publication_service.Venue,
+    *,
+    preview_only: bool,
 ) -> publication_service.Venue:
     def clock() -> datetime:
         now = venue.clock()
         if not stores.host.in_transaction:
             return now
-        existing = publication_service._existing_operation(stores.iq, edition, request)
-        identity = edition.note.idea_id, request.payload_digest()
-        if existing is not None and (existing["note_id"], existing["payload_digest"]) == identity:
+        existing = None
+        if not preview_only and request.operation_id is not None:
+            existing = publication_service._existing_operation(stores.iq, edition, request)
+        if existing is not None and (existing["note_id"], existing["payload_digest"]) == (
+            edition.note.idea_id,
+            request.payload_digest(),
+        ):
             audience = tuple(json.loads(existing["audience_json"]))
         else:
             grant = publication_authority.active_grant(stores.host, config=venue.config, now=now)
@@ -1995,7 +2003,9 @@ def _note_request(
             if ro and action != "publish-preview":
                 iq.execute("BEGIN")
             stores = _note_stores(iq, db, routes, actor.id)._replace(
-                outside=(routes.iq.accounts, root, configured)
+                outside=routes_data_sources.authority_outside(
+                    routes.iq.accounts, root, configured, routes.shared_catalog_dir
+                )
             )
             if assembly:
                 raise Reply(*_assembly_route(handler, url.path, stores, routes, note_path))

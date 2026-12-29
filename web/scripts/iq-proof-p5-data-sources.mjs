@@ -12,6 +12,7 @@ import { chromium } from "playwright";
 import { createIqArtifacts, proofRevision } from "./iq-proof-harness.mjs";
 import { button, park, runGuarded } from "./iq-proof-steps.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
+import { assertManifestMatches, builtBundleHashes, sourceProvenance } from "./source-provenance.mjs";
 
 const project = fileURLToPath(new URL("../../", import.meta.url));
 const seedScript = fileURLToPath(new URL("./iq-proof-p5-data-sources-seed.py", import.meta.url));
@@ -73,11 +74,17 @@ async function startSeed(resources, out) {
   const exited = new Promise((resolve, reject) => {
     child.once("error", reject).once("close", resolve);
   });
+  const metrics = {};
   resources.defer(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
     const code = await exited.finally(() => clearTimeout(timer));
-    assert.equal(code, 0, "Phase 5 seed stopped cleanly with zero IQ provider invocations");
+    assert.equal(code, 0, "Phase 5 seed stopped cleanly");
+    const invocations = JSON.parse(
+      await readFile(path.join(workspace, "provider-invocations.json"), "utf8"),
+    );
+    assert.equal(invocations, 0, "Phase 5 seed measured zero IQ provider invocations");
+    metrics.providerInvocations = invocations;
   });
   const lines = createInterface({ input: child.stdout });
   let timer;
@@ -126,6 +133,7 @@ async function startSeed(resources, out) {
   return {
     ...seed,
     tokens,
+    metrics,
     async snapshot() {
       await run(python, [...args, "--snapshot"], { ...options, timeout: 15000 });
       return readFile(path.join(workspace, "snapshot.json"), "utf8");
@@ -205,6 +213,7 @@ async function preview(page, opener, impactUrl, seed, rev, currentStatus) {
   assert.equal(impact.affectedDraftCount, 0);
   assert.equal(impact.affectedEditionCount, 0);
   assert.equal(impact.cacheInvalidationCount, 1);
+  assert.match(impact.impactDigest, /^[0-9a-f]{64}$/u);
   assert.deepEqual(impact.affectedItems, []);
   assert.deepEqual(
     impact.permissionDelta.display,
@@ -236,10 +245,10 @@ async function preview(page, opener, impactUrl, seed, rev, currentStatus) {
     await text(dialog, "No permission changes.").waitFor();
   }
   expectUnchanged(before, await seed.snapshot(), "Impact preview");
-  return dialog;
+  return { dialog, impactDigest: impact.impactDigest };
 }
 
-async function apply(page, dialog, repairUrl, expectedRev, expectedStatus) {
+async function apply(page, { dialog, impactDigest }, repairUrl, expectedRev, expectedStatus) {
   await dialog.getByRole("textbox", { name: /^Reason(?:\s*\*)?$/u }).fill(repairReason);
   const [reply] = await Promise.all([
     responseFor(page, repairUrl, "POST"),
@@ -248,6 +257,7 @@ async function apply(page, dialog, repairUrl, expectedRev, expectedStatus) {
   assert.equal(reply.status(), expectedStatus);
   const request = reply.request().postDataJSON();
   assert.equal(request.expectedRev, expectedRev);
+  assert.equal(request.expectedImpactDigest, impactDigest);
   assert.equal(request.action, "apply_repair");
   assert.equal(request.reason, repairReason);
   assert.match(request.operationId, /^[\w-]+$/u);
@@ -535,17 +545,40 @@ async function proveViewport(browser, out, viewport) {
     assert.deepEqual(counts, { unexpectedConsoleErrors: 0, pageErrors: 0 }, details.join("\n"));
   }, guards);
   const { unexpectedConsoleErrors, pageErrors } = errors;
-  // The seed disposer requires a clean exit after checking the provider counter.
-  return { ...viewport, horizontalOverflow: 0, unexpectedConsoleErrors, pageErrors, steps };
+  await resources.disposeAsync();
+  return {
+    ...viewport,
+    horizontalOverflow: 0,
+    unexpectedConsoleErrors,
+    pageErrors,
+    providerInvocations: seed.metrics.providerInvocations,
+    steps,
+  };
 }
 
 function gitClean() {
   return execFileSync("git", ["status", "--porcelain"], { cwd: project, encoding: "utf8" }) === "";
 }
 
+async function verifyBuild(sha) {
+  const assets = path.join(project, "web", "dist", "connected-assets");
+  const [source, retained, compiled, bundles] = await Promise.all([
+    sourceProvenance(project),
+    readFile(path.join(project, "proof-artifacts", "connected-build-manifest.json"), "utf8"),
+    readFile(path.join(assets, "source-provenance.json"), "utf8"),
+    builtBundleHashes(assets),
+  ]);
+  assert.equal(source.git_commit, sha, "Build source matches the proof revision");
+  assert.equal(source.git_clean, true, "Build source has a clean worktree");
+  const manifest = JSON.parse(retained);
+  assertManifestMatches(JSON.parse(compiled), manifest);
+  assertManifestMatches({ ...source, built_bundles: bundles }, manifest);
+}
+
 const sha = proofRevision(project);
 assert.equal(process.env.CREDIT_OS_PROOF_SHA ?? sha, sha, "Proof SHA matches checkout");
 assert.ok(gitClean(), "Proof requires a clean checkout");
+await verifyBuild(sha);
 const outEnv = process.env.CREDIT_OS_IQ_PROOF_OUT;
 const output = outEnv
   ? path.resolve(project, outEnv, "p5-data-sources")
@@ -580,8 +613,8 @@ const proof = {
   browser: `Chrome ${browser.version()}`,
   browserProxyBlocks: proxy.attempts.length,
   appProxyAttempts: appProxyAttempts.length,
-  chromeBackgroundProxyBlocks: proxy.attempts.length,
-  providerInvocations: 0,
+  chromeBackgroundProxyBlocks: proxy.attempts.length - appProxyAttempts.length,
+  providerInvocations: results.reduce((count, result) => count + result.providerInvocations, 0),
   viewports: results,
 };
 await writeFile(path.join(out, "proof.json"), JSON.stringify(proof, null, 2) + "\n");

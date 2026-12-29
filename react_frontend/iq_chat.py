@@ -374,12 +374,17 @@ def _error(code: str, reply_type: type[http_base.Reply] = http_base.Reply) -> ht
     return reply_type(entry[0], {"error": code, "message": entry[1]})
 
 
+_MARKER_SQL = {
+    "schema_meta": "SELECT 1 FROM schema_meta WHERE key = ? OR key GLOB ? LIMIT 1",
+    "meta": "SELECT 1 FROM meta WHERE key = ? OR key GLOB ? LIMIT 1",
+}
+
+
 def _connector_host_marked(db: sqlite3.Connection, *, pins: bool = False) -> bool:
     markers = ("connector_host_required", "connector_pins_required:*" if pins else None)
-    for table in ("schema_meta", "meta"):
+    for table, query in _MARKER_SQL.items():
         if not workbench_schema.has_table(db, table):
             continue
-        query = f"SELECT 1 FROM {table} WHERE key = ? OR key GLOB ? LIMIT 1"
         if db.execute(query, markers).fetchone() is not None:
             return True
     return False

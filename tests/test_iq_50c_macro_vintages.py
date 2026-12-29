@@ -317,6 +317,27 @@ def test_staging_gets_definition_from_registered_descriptor(
             )
 
 
+def test_old_date_only_release_is_stale_even_when_ingested_today(live, vintage_db) -> None:
+    release = date(2026, 1, 30)
+    _ingest(vintage_db, release.isoformat(), ingested=NOW)
+    result = _query(vintage_db, cutoff=NOW)
+    with _host(live) as host:
+        _approve(host, live.owner)
+        saved = record_macro_observation(host, result, actor=live.owner, field=CONNECTOR, now=NOW)
+        resolved = resolve_observation(
+            host,
+            actor=live.owner,
+            connector_id=CONNECTOR.connector_id,
+            observation_id=saved.observation_id,
+            authority=AUTH,
+            requested_use="display",
+            now=NOW,
+        )
+    end_of_day = datetime(2026, 1, 30, 23, 59, 59, 999999, tzinfo=UTC)
+    assert resolved.publication_time == resolved.release_vintage == end_of_day
+    assert (resolved.status, resolved.ingestion_time, resolved.value_text) == ("stale", NOW, "2.40")
+
+
 @pytest.fixture
 def evidence(live, monkeypatch, archived_release):
     """EX-50C-05 [CONTROLLED-OFFLINE-FIXTURE] Run the Notes matrix with the macro pin."""

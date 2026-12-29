@@ -300,13 +300,14 @@ def root() -> Iterator[Path]:
     yield from short_root()
 
 
-def _mint(accounts_dir: Path) -> str:
+def _mint(accounts_dir: Path, profile_type: str = "reader") -> str:
     db = store.open_db(accounts_dir)
     try:
         account = make_account(
             db,
             "A. Kovac",
             "a.kovac@example.org",
+            profile_type,
             now=datetime.now(UTC),
             tenant_id="t-1",
             object_id="o-1",
@@ -745,11 +746,20 @@ def test_the_same_rows_reach_their_routes_with_a_session(
             assert (calls, status) == _closed_row(path, method), row
         if _data_sources_path(_own_path(path)):
             assert calls[-1:] == ["iq"], row
-            assert status == (503 if method == "GET" else 405), row
+            assert status == (404 if method == "GET" else 405), row
         fired += bool(calls)
         refused += status == 501
     assert fired == client.sent - refused
     assert refused > 0
+
+
+def test_data_sources_unavailable_for_an_authorized_analyst(
+    places: Places, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with application(places, hosted=True, monkeypatch=monkeypatch) as server:
+        analyst = Client(server, _mint(places.accounts, "analyst"))
+        status, body, _ = analyst.send("/connected/iq/data-sources", "GET")
+        assert (status, json.loads(body)) == (503, {"error": "unavailable"})
 
 
 def test_monitoring_routes_keep_the_session_gate(places: Places, monkeypatch: pytest.MonkeyPatch):

@@ -974,7 +974,15 @@ export function IqChat({ verifyAccount = false, ...props }: IqChatEntryProps) {
   const query = new URLSearchParams(props.search ?? window.location.search);
   const source = query.get("source");
   const obs = query.get("obs");
-  if (source?.trim() && obs?.trim()) return <DataSourceObservation source={source} obs={obs} />;
+  if (source?.trim() && obs?.trim()) {
+    return (
+      <DataSourceObservation
+        key={JSON.stringify([props.viewerId, props.readOnly, verifyAccount])}
+        source={source}
+        obs={obs}
+      />
+    );
+  }
   if (accountRoute && props.viewerId !== undefined && !props.readOnly) {
     return <AccountResearchWorkspace key={props.viewerId} {...props} />;
   }

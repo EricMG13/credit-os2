@@ -123,6 +123,7 @@ export type ConnectorImpact = {
   affectedDraftCount: number;
   affectedEditionCount: number;
   cacheInvalidationCount: number;
+  impactDigest: string;
   permissionDelta: [string, PermissionChange][];
 };
 const repairStatuses = {
@@ -134,6 +135,7 @@ const repairStatuses = {
 } as const;
 type RepairRequest = {
   expectedRev: number;
+  expectedImpactDigest: string;
   operationId: string;
   action: ConnectorAction;
   reason: string;
@@ -240,6 +242,8 @@ function isImpact(value: unknown, id: string, action: ConnectorAction): value is
     value.connectorId === id &&
     value.proposedAction === action &&
     isText(value.currentStatus) &&
+    isText(value.impactDigest) &&
+    value.impactDigest.trim() !== "" &&
     [value.currentRev, value.affectedDraftCount, value.affectedEditionCount].every(isCount) &&
     isCount(value.cacheInvalidationCount)
   );
@@ -294,7 +298,7 @@ export async function loadAnalystDataSources(signal?: AbortSignal): Promise<Anal
   return rows;
 }
 
-const displayableStatuses = new Set(["fresh", "stale", "missing", "incompatible"]);
+const displayableStatuses = new Set(["fresh", "stale", "partial", "missing", "incompatible"]);
 
 function isPermittedObservation(value: unknown, id: string, obs: string): value is Observation {
   return (

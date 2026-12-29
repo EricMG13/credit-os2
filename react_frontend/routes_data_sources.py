@@ -7,6 +7,7 @@ import re
 import sqlite3
 from collections.abc import Collection, Iterator
 from contextlib import closing, contextmanager, nullcontext
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -19,7 +20,7 @@ from deploy_workflow.accounts.store import StoreError as AccountStoreError
 from deploy_workflow.iq import connector_observations, connectors, install
 from deploy_workflow.iq.publication_authority import canonical_json
 from deploy_workflow.iq.workbench_schema import has_table
-from deploy_workflow.storage_core.external_authority import read_authority
+from deploy_workflow.storage_core.external_authority import Authority, read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
 
@@ -70,6 +71,9 @@ _ACTIONS = {
 }
 _STORE_ERRORS = (StoreError, AccountStoreError, sqlite3.Error, OSError)
 _LOG = logging.getLogger(__name__)
+_ADMIN_OUTSIDE: ContextVar[tuple[Path, ...] | None] = ContextVar(
+    "admin_connector_authority_outside", default=None
+)
 
 
 def admin_allow(path: str) -> str | None:
@@ -81,11 +85,39 @@ def admin_allow(path: str) -> str | None:
 
 
 def skip_session_renewal(path: str, method: str) -> bool:
+    """Suppress renewal on impact-preview GETs and connector repair POSTs."""
     return path != ADMIN_PATH and admin_allow(path) == method
 
 
 def is_analyst_path(path: str) -> bool:
     return path == _ANALYST_PATH or _OBSERVATION.fullmatch(path) is not None
+
+
+def authority_outside(
+    accounts: Path | None, shared_root: Path, host: Path | None, catalog: Path | None
+) -> tuple[Path, ...]:
+    return tuple(root for root in (accounts, shared_root, host, catalog) if root is not None)
+
+
+def bind_admin_authority_outside(handler: http_base.Handler, accounts: Path, path: str) -> None:
+    """Carry configured roots from authentication to the connector mutation on this request."""
+    _ADMIN_OUTSIDE.set(None)
+    if handler.command != "POST" or admin_allow(path) is None:
+        return
+    from . import _SignalReplies
+
+    if isinstance(handler, _SignalReplies) and (routes := handler._routes) is not None:
+        _ADMIN_OUTSIDE.set(
+            authority_outside(
+                accounts, handler._layout.root, routes.host_private_dir, routes.shared_catalog_dir
+            )
+        )
+
+
+def _read_admin_authority(outside: tuple[Path, ...] | None) -> Authority:
+    if outside is None:
+        raise connectors.ConnectorUnavailable()
+    return read_authority(outside=outside)
 
 
 def _segment(raw: str, *, connector: bool = False) -> str:
@@ -186,12 +218,16 @@ def _mutation_request(
     revision, operation = payload.get("expectedRev"), payload.get("operationId")
     if type(revision) is not int or type(operation) is not str or type(key) is not str:
         raise connectors.ConnectorError(400, "invalid_request")
+    outside = _ADMIN_OUTSIDE.get()
+    _ADMIN_OUTSIDE.set(None)
     request: connectors._Request = {
         "actor": actor,
         "connector_id": key,
         "expected_rev": revision,
         "operation_id": operation,
         "now": datetime.now(UTC),
+        "authority": partial(_read_admin_authority, outside),
+        "outside": outside or (),
     }
     if action == "register":
         request["definition"] = _registration_definition(key, payload)
@@ -322,9 +358,9 @@ def analyst_request(handler: "_SignalReplies", url: SplitResult, routes: "_AppRo
         raise _reply(404, {"error": "unavailable"})
     if routes.preview or host is None or not isinstance(routes.iq, iq.Deps):
         raise _reply(503, {"error": "unavailable"})
-    outside: tuple[Path, ...] = (routes.iq.accounts, routes.iq.layout.root, host)
-    if routes.shared_catalog_dir is not None:
-        outside += (routes.shared_catalog_dir,)
+    outside = authority_outside(
+        routes.iq.accounts, routes.iq.layout.root, host, routes.shared_catalog_dir
+    )
     authority = partial(read_authority, outside=outside)
     response: dict[str, object]
     try:
@@ -336,14 +372,17 @@ def analyst_request(handler: "_SignalReplies", url: SplitResult, routes: "_AppRo
                     observation_id=_segment(match[2]),
                     actor=actor,
                     authority=authority,
+                    outside=outside,
                     now=datetime.now(UTC),
                     requested_use="display",
                 )
                 response = {"observation": _observation_dto(item)}
             else:
-                suspended = authority().suspended_connectors
-                views = connectors.list_connectors_analyst(db, actor)
-                response = {"connectors": [r for r in views if r["connectorId"] not in suspended]}
+                response = {
+                    "connectors": connectors.list_connectors_analyst(
+                        db, actor, authority=authority, outside=outside
+                    )
+                }
     except connectors.ConnectorError as error:
         raise _reply(503 if error.status == 503 else 404, {"error": "unavailable"}) from error
     except _STORE_ERRORS as error:

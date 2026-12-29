@@ -355,7 +355,8 @@ def record_macro_observation(
     definition = _macro_definition(host, field, vintage.series.unit)
     day, value = vintage.point.day, vintage.point.value_text
     release = vintage.release_vintage_utc
-    instant = release if isinstance(release, datetime) else None
+    # Date-only releases are known to have occurred by the end of their UTC day.
+    instant = release if isinstance(release, datetime) else datetime.combine(release, time.max, UTC)
     basis = f"Release vintage: {release.isoformat()} ({vintage.precision_kind})"
     key = (field.issuer_id, field.field_id, vintage.series.series_id, str(day), release.isoformat())
     observation_id = hashlib.sha256(json.dumps(key).encode()).hexdigest()

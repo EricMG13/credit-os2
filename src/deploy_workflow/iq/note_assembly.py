@@ -1305,6 +1305,24 @@ def _lock_connector_host(
         locks.enter_context(write_transaction(host_db))
 
 
+def _prepare_kept_source(
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    op: Operation,
+    request: KeepAnswer,
+    policy: AccessPolicy,
+    protected: bool,
+) -> tuple[_Source, frozenset[str], bool]:
+    iq_db, host_db = stores
+    source = _source(iq_db, op, request, policy, protected)
+    protected = protected or source.result is not None
+    with _keep_authority(protected):
+        _verify_source_access(iq_db, op, request, source, policy)
+        issuers = _private_issuers(host_db, op, source.pins, policy)
+    if source.result is None:
+        source = source._replace(body=_passage(source.body, request.body))
+    return source, issuers, protected
+
+
 def keep_answer(
     iq_db: sqlite3.Connection,
     host_db: sqlite3.Connection | None,
@@ -1339,13 +1357,7 @@ def keep_answer(
         protected = target is not None and authorize_note_attachments(
             iq_db, target.idea.id, policy, host_db=host_db, actor_id=op.actor_id
         )
-        source = _source(iq_db, op, request, policy, protected)
-        protected = protected or source.result is not None
-        with _keep_authority(protected):
-            _verify_source_access(iq_db, op, request, source, policy)
-            issuers = _private_issuers(host_db, op, source.pins, policy)
-        if source.result is None:
-            source = source._replace(body=_passage(source.body, request.body))
+        source, issuers, protected = _prepare_kept_source(stores, op, request, policy, protected)
         if target is None:
             note_id = _keep_new(iq_db, op, request, source, issuers)
         else:
@@ -1367,7 +1379,8 @@ def keep_answer(
             authorize_note_attachments(
                 iq_db, note_id, policy, host_db=host_db, actor_id=op.actor_id
             )
-        copy_connector_pins(stores, note_id, *sources)
+        if host_db.in_transaction:
+            copy_connector_pins(stores, note_id, *sources)
         return False, receipt
 
 

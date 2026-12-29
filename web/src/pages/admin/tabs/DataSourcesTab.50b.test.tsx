@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../../connected/ConnectedApp";
 import { press } from "../../connected/MarketFileSettings.support";
 import { IqChat } from "../../iq/IqChat";
+import NoteEditorMode from "../../iq/modes/NoteEditorMode";
 import {
   jsonReply,
   makeDeferred,
@@ -48,11 +49,17 @@ const preview = {
   affectedDraftCount: 1,
   affectedEditionCount: 2,
   cacheInvalidationCount: 1,
+  impactDigest: "a".repeat(64),
   affectedItems: [],
   permissionDelta: { quote: { before: true, after: false } },
 };
 const stale = "This source has changed. Review the latest impact.";
-const current = { ...preview, currentRev: 2, currentStatus: "suspended" };
+const current = {
+  ...preview,
+  currentRev: 2,
+  currentStatus: "suspended",
+  impactDigest: "b".repeat(64),
+};
 const receipt = { connectorId: "desk", status: "approved", rev: 3, replayed: true };
 const suspended = { ...connector, status: "suspended" };
 
@@ -130,8 +137,16 @@ it("previews without writing, handles stale and lost replies, and preserves the 
   expect(await health.findByText(/^Status suspended/)).toBeVisible();
   expect(fetcher.mock.calls[8]?.[0]).toBe(admin);
   const body = (index: number) => fetcher.mock.calls[index]?.[1]?.body;
+  expect(parseRequestBody(fetcher.mock.calls[3]?.[1])).toMatchObject({
+    expectedImpactDigest: preview.impactDigest,
+  });
   expect(body(7)).toBe(body(6));
   expect(body(7)).toContain('"expectedRev":2');
+  for (const index of [6, 7]) {
+    expect(parseRequestBody(fetcher.mock.calls[index]?.[1])).toMatchObject({
+      expectedImpactDigest: current.impactDigest,
+    });
+  }
   const operationId = (index: number) =>
     (parseRequestBody(fetcher.mock.calls[index]?.[1]) as { operationId: string }).operationId;
   expect(operationId(7)).toBeTruthy();
@@ -229,6 +244,39 @@ it("displays the reloaded health after cancelling the fresh preview", async () =
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText(/^Status suspended/)).toBeVisible();
   expect(screen.queryByText(/^Status approved/)).toBeNull();
+});
+
+it("requires a fresh preview when the affected notes change at the same connector revision", async () => {
+  const changed = { ...preview, affectedDraftCount: 2, impactDigest: "c".repeat(64) };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ connectors: [connector] }))
+    .mockResolvedValueOnce(Response.json(preview))
+    .mockResolvedValueOnce(Response.json({ error: "stale_preview" }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ connectors: [connector] }))
+    .mockResolvedValueOnce(Response.json(changed))
+    .mockResolvedValueOnce(Response.json({ ...receipt, rev: 2 }))
+    .mockResolvedValueOnce(Response.json({ connectors: [connector] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<DataSourcesTab />);
+  press(await refreshConnectors());
+  await screen.findByRole("dialog");
+  sendRepair();
+  expect(await screen.findByRole("alert")).toHaveTextContent(stale);
+  expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  press(await screen.findByRole("button", { name: "Preview impact" }));
+  await screen.findByRole("dialog");
+  sendRepair();
+  expect(await screen.findByText("Desk rates repaired.")).toBeVisible();
+  const expectedRev = preview.currentRev;
+  expect(parseRequestBody(fetcher.mock.calls[2]?.[1])).toMatchObject({
+    expectedRev,
+    expectedImpactDigest: preview.impactDigest,
+  });
+  expect(parseRequestBody(fetcher.mock.calls[5]?.[1])).toMatchObject({
+    expectedRev,
+    expectedImpactDigest: changed.impactDigest,
+  });
 });
 
 it("identifies duplicate connector names through selection, preview, and Apply", async () => {
@@ -432,6 +480,80 @@ it("shows the same unavailable card for restricted and unknown mounted IQ links"
     `${analyst}/restricted/observations/one`,
     `${analyst}/missing/observations/two`,
   ]);
+});
+
+it.each(["focus", "visibilitychange", "viewer"])(
+  "clears a partial observation while rechecking after %s",
+  async (trigger) => {
+    const observation = {
+      connectorId: "desk",
+      observationId: "one",
+      period: "2026-11",
+      status: "partial",
+      definition: "Desk observation",
+      limitations: "Business days only",
+      rights,
+      valueText: "42",
+      displayText: "42 bp",
+      unit: "bp",
+      scale: "",
+      currency: null,
+    };
+    const denied = makeDeferred();
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ observation }))
+      .mockReturnValueOnce(denied.promise);
+    vi.stubGlobal("fetch", fetcher);
+    const search = "?source=desk&obs=one";
+    const { rerender } = render(<IqChat search={search} viewerId={7} />);
+    expect(await screen.findByText("42 bp")).toBeVisible();
+    expect(screen.getByText("2026-11 · partial")).toBeVisible();
+    expect(screen.getByText(observation.limitations)).toBeVisible();
+
+    if (trigger === "viewer") {
+      rerender(<IqChat search={search} viewerId={8} />);
+    } else if (trigger === "visibilitychange") {
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+      fireEvent(document, new Event(trigger));
+      visibility.mockRestore();
+    } else {
+      fireEvent(window, new Event(trigger));
+    }
+    expect(screen.getByText("Loading observation…")).toBeVisible();
+    for (const value of ["42 bp", observation.definition, observation.limitations]) {
+      expect(screen.queryByText(value)).toBeNull();
+    }
+    denied.resolve(Response.json({ error: "unavailable" }, { status: 404 }));
+    expect(await screen.findByRole("heading", { name: "Unavailable" })).toBeVisible();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("clears the edition when the withdrawal reply contains only its status", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ status: "withdrawn" }));
+  vi.stubGlobal("fetch", fetcher);
+  const onNoteUnavailable = vi.fn();
+  const note = {
+    id: 23,
+    rev: 4,
+    status: "published",
+    title: "Restricted edition title",
+    text: "Restricted edition body",
+    mnpi_label: "private",
+    entries: [],
+    session_id: null,
+  } as const;
+  render(<NoteEditorMode note={note} noteWritesEnabled onNoteUnavailable={onNoteUnavailable} />);
+  expect(screen.getByText(note.text)).toBeVisible();
+  press(button("Withdraw"));
+  expect(await screen.findByText("This note is unavailable.")).toBeVisible();
+  expect(onNoteUnavailable).toHaveBeenCalledWith(note.id);
+  expect(screen.queryByText(note.title)).toBeNull();
+  expect(screen.queryByText(note.text)).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it.each([

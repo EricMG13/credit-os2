@@ -11,6 +11,7 @@ import stat
 import sys
 from contextlib import closing
 from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
 from types import FrameType
 from typing import Never
@@ -222,11 +223,10 @@ def _serve(workspace: Path) -> None:
         for key in (CONNECTOR, RESTRICTED):
             _connector(db, admin, key, now)
 
-    provider_attempts = 0
+    provider_attempts = count()
 
     def reject_provider(_request: ClientRequest) -> Never:
-        nonlocal provider_attempts
-        provider_attempts += 1
+        next(provider_attempts)
         raise RuntimeError("IQ provider invocation in the offline data sources proof")
 
     with make_server(
@@ -239,6 +239,7 @@ def _serve(workspace: Path) -> None:
         shared_catalog_dir=catalog,
         iq_client_factory=reject_provider,
     ) as server:
+        server.daemon_threads = False  # Join request threads before taking the final count.
         # The parent reserves fd 3 for session tokens. Stdout carries public fixture metadata.
         with os.fdopen(3, "w", encoding="utf-8") as stream:
             stream.write(json.dumps(tokens) + "\n")
@@ -255,8 +256,10 @@ def _serve(workspace: Path) -> None:
             server.serve_forever()
         except KeyboardInterrupt:
             pass  # The parent sends SIGTERM to shut down and check the invocation counter.
-    if provider_attempts:
-        raise RuntimeError(f"Unexpected IQ provider invocations: {provider_attempts}")
+    invocations = next(provider_attempts)
+    (workspace / "provider-invocations.json").write_text(json.dumps(invocations), encoding="utf-8")
+    if invocations:
+        raise RuntimeError(f"Unexpected IQ provider invocations: {invocations}")
 
 
 def main() -> None:

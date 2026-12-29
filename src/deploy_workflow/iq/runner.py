@@ -735,7 +735,7 @@ class Runner:
 
     def _live_basis(self, db: sqlite3.Connection, live: _Live) -> bool | None:
         valid = self._valid_turn(db, live.message_id)
-        if valid is True and live.inherited_basis:
+        if valid is True and live.protected and live.inherited_basis:
             return self._eligible_history(db, live.session_id)
         return valid
 
@@ -1531,7 +1531,9 @@ class Runner:
     def _release_tool(self, live: _Live, labelled: Labelled) -> tuple[str | None, _End | None]:
         self._guarded(live, self._flush, live)
         with ExitStack() as intake, self.store.write() as db:
-            if live.protected and (failure := _invalid_basis(self._live_basis(db, live))):
+            if (live.protected or self.valid_binding is not None) and (
+                failure := _invalid_basis(self._live_basis(db, live))
+            ):
                 return None, failure
             row = db.execute(
                 "SELECT stop_requested, host_requests FROM messages WHERE id = ?",

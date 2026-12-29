@@ -20,6 +20,8 @@ from pathlib import Path
 from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions, store
 
+from . import routes_data_sources
+
 log = logging.getLogger(__name__)
 RENEWAL_WAIT_MS = 1000
 
@@ -188,9 +190,9 @@ def check_and_renew(
     renew_session: bool = True,
 ) -> tuple[store.Account | None, str | None, str | None]:
     """``check`` and ``renew`` on one open of the store per request: the session lookup and the
-    renewal-due read share a connection, and nothing is kept between requests, so a session
-    revoked or expired before this request is refused by it. Read-only routes can disable the
-    renewal write. Returns (account, token, renewed)."""
+    renewal-due read share a connection. Each request rechecks the session for revocation or
+    expiry. Read-only routes and the Admin connector repair POST can disable the renewal write.
+    Returns (account, token, renewed)."""
     path = urllib.parse.urlsplit(handler.path).path
     cookie_name = session_cookie_name(handler)
     token = session_token(handler.headers.get_all("Cookie") or [], name=cookie_name)
@@ -205,6 +207,7 @@ def check_and_renew(
         finally:
             db.close()
     if account is not None:
+        routes_data_sources.bind_admin_authority_outside(handler, folder, path)
         return account, token, renewed
     if is_open(handler.command, path):
         return None, None, None

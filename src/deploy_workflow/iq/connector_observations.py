@@ -2,10 +2,11 @@
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from sqlite3 import Connection, IntegrityError, Row
 from typing import Any, Literal, NotRequired, TypedDict, Unpack, cast
@@ -151,9 +152,13 @@ def _observation(
         values["max_age_seconds"] = policy["max_age_seconds"]
         values["policy_epoch"] = policy["policy_epoch"]
         if now is not None and values["status"] == "fresh":
-            basis = values[_FRESHNESS_TIME[policy["cutoff_policy"]]]
-            age = (now - (basis or values["ingestion_time"])).total_seconds()
-            if not 0 <= age <= policy["max_age_seconds"]:
+            time_field = _FRESHNESS_TIME[policy["cutoff_policy"]]
+            basis = values[time_field]
+            if basis is None and time_field != "release_vintage":
+                basis = values["ingestion_time"]
+            if basis is None or not (
+                0 <= (now - basis).total_seconds() <= policy["max_age_seconds"]
+            ):
                 values["status"] = "stale"
     return ConnectorObservation(**values, rights=rights)
 
@@ -252,17 +257,17 @@ def _authority(
     return authority
 
 
-def _decision_time(authority: Authority, now: datetime | None) -> datetime:
-    live = authority.now
-    if live.utcoffset() is None or (now is not None and now.utcoffset() is None):
+def _decision_time(authority: Authority, *bounds: datetime | None) -> datetime:
+    times = (authority.now, *(at for at in bounds if at is not None))
+    if any(at.utcoffset() is None for at in times):
         raise ConnectorRefused("invalid_observation_time")
-    return live if now is None else max(now, live)
+    return max(times)
 
 
 def _require_visible(host: Connection, row: Row | None) -> Row:
     if row is None or row["connector_id"] is None or row["status"] in _WITHHELD:
         raise ConnectorNotFound()
-    latest = _latest(host, row["connector_id"], row["observation_id"])
+    latest = _latest(host, row["connector_id"], row["observation_id"], approved=True)
     if latest is None or latest["status"] in _WITHHELD:
         raise ConnectorNotFound()
     return row
@@ -382,7 +387,11 @@ def _save_pin(host: Connection, row: Row, pin: _NotePin, at: datetime) -> None:
 
 
 def pin_observation_to_note(
-    iq: Connection, host: Connection, **pin: Unpack[_NotePin]
+    iq: Connection,
+    host: Connection,
+    *,
+    clock: Callable[[], datetime] | None = None,
+    **pin: Unpack[_NotePin],
 ) -> ConnectorObservation:
     """Retain an exact stored observation on the actor's draft after checking live rights."""
     from deploy_workflow.iq.doc_versions import remember_connector_pins
@@ -398,8 +407,12 @@ def pin_observation_to_note(
         key = tuple(getattr(pin["observation"], name) for name in _KEY)
         row = _require_visible(host, _cursor(host, _EXACT, *key).fetchone())
         roots = pin.get("outside", ())
-        live = _authority(pin.get("authority"), roots, now=pin["now"])
-        now = _decision_time(live, pin["now"])
+        source = pin.get("authority")
+        if source is None and clock is None:
+            clock = partial(datetime.now, UTC)
+        post_lock_now = clock() if clock is not None else None
+        live = _authority(source, roots, now=post_lock_now)
+        now = _decision_time(live, pin["now"], post_lock_now)
         policy, rights = _live_policy(host, row, actor.id, live, now, outside=roots)
         require_connector_rights(rights, RETAINED_READ)
         _save_pin(host, row, pin, now)

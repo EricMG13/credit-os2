@@ -1259,6 +1259,10 @@ function NoteEdition({
   async function withdraw(generation: number, reason?: string) {
     const withdrawn = await notesApi.withdraw(edition.id, edition.rev, { reason, successorNoteId });
     if (generation !== revocationGeneration.current) return;
+    if (withdrawn.status === "withdrawn" && Object.keys(withdrawn).length === 1) {
+      markEditionUnavailable();
+      return;
+    }
     if (!confirmsEdition(withdrawn, "withdrawn", mnpiLabel) || withdrawn.id !== edition.id) {
       throw new Error("The service did not confirm withdrawal.");
     }

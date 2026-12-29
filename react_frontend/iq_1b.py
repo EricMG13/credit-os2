@@ -575,13 +575,12 @@ def _post_fork(
     iq_chat._require_admin(account)
 
     def check_access(db: sqlite3.Connection) -> None:
-        iq_chat._require_connector_access(
-            db,
-            deps.chat_deps,
-            sid,
-            account.id,
-            "model_processing",
-        )
+        try:
+            iq_chat._require_connector_access(
+                db, deps.chat_deps, sid, account.id, "model_processing"
+            )
+        except iq_chat._ConnectorRefusal as refusal:
+            raise iq_forks.ForkAccessRefused(refusal) from None
 
     try:
         iq_forks.validate_request(req)
@@ -596,6 +595,8 @@ def _post_fork(
         rec = iq_forks.fork(fork_deps, account, req, now=deps.clock())
     except chat.Missing:
         raise _error("not_found") from None
+    except iq_forks.ForkAccessRefused as error:
+        raise error.refusal from None
     except iq_forks.ForkError as error:
         if error.code == "closed":
             raise iq_chat._error("session_closed") from None

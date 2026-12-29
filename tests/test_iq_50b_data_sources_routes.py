@@ -88,7 +88,11 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[App]:
             sessions.mint_session(db, actor.id, now=now) for actor in (admin, other, analyst)
         )
     with serving(
-        root, write_web_folder(tmp_path / "web"), accounts_dir=accounts, host_private_dir=host
+        root,
+        write_web_folder(tmp_path / "web"),
+        accounts_dir=accounts,
+        host_private_dir=host,
+        shared_catalog_dir=tmp_path / "catalog",
     ) as server:
         yield App(server, accounts, host, authority, admin, analyst, *tokens)
 
@@ -136,6 +140,40 @@ def _revision(app: App, key: str = KEY) -> tuple[int, int, int]:
 
 def _observation(key: str, observation_id: str = SAMPLE.observation_id) -> str:
     return f"{PICKER}/{key}/observations/{observation_id}"
+
+
+def _publication_draft(app: App, stores: routes_notes.NoteStores) -> int:
+    status, body = routes_notes.handle_notes_create_post(
+        app.admin,
+        stores=stores,
+        payload={
+            "title": "Draft",
+            "text": "Analyst prose",
+            "issuer_id": SAMPLE.issuer_id,
+            "mnpi_label": "private",
+        },
+    )
+    assert status == 201
+    note_id = body["id"]
+    assert isinstance(note_id, int)
+    return note_id
+
+
+def test_draft_publish_preview_does_not_need_an_operation_id(app: App) -> None:
+    handler = object.__new__(cast(type[_SignalReplies], app.server.RequestHandlerClass))
+    routes = handler._routes
+    assert routes is not None and isinstance(routes.iq, iq_routes.Deps)
+    with install.connect(app.iq) as iq, closing(open_host_private(app.host)) as host:
+        stores = routes_notes._with_publication(
+            routes_notes.NoteStores(iq, host), routes, routes.iq, app.admin.id, ro=True
+        )
+        note = _publication_draft(app, stores)
+        status, body = routes_notes.handle_note_publish_preview(
+            app.admin, note, stores=stores, payload="rev=1&eligible_rows_only=false"
+        )
+    assert status == 200
+    assert body["authorityState"] == "held"
+    assert body["eligible"] is False
 
 
 def test_impact_preview_writes_nothing_even_when_renewal_is_due(app: App) -> None:
@@ -295,6 +333,41 @@ def test_repair_checks_impact_digest_after_note_pin_changes(app: App) -> None:
     assert current["affectedItems"] == [{"noteId": note, "status": "draft"}]
     assert current["impactDigest"] != impact["impactDigest"]
     assert repair(request | {"expectedImpactDigest": current["impactDigest"]})[0] == 200
+
+
+@pytest.mark.parametrize("boundary", [None, "accounts", "shared", "private", "catalog"])
+def test_http_authority_outage_blocks_access_and_activation_but_allows_revocation(
+    app: App, monkeypatch: pytest.MonkeyPatch, boundary: str | None
+) -> None:
+    saved = _source(app, KEY)
+    _stage_version(app, 2, 3)
+    with install.connect(app.iq) as iq, closing(open_host_private(app.host)) as host:
+        note = _publication_draft(app, routes_notes.NoteStores(iq, host))
+        _pin(iq, host, app.admin, note, saved)
+    get_note = partial(_call, app, "GET", f"/connected/iq/notes/{note}", app.admin_token)
+    assert get_note()[0] == 200
+    if boundary is None:
+        monkeypatch.delenv(AUTHORITY_ENV)
+    else:
+        misplaced = app.authority.parent / boundary / "authority.json"
+        misplaced.write_bytes(app.authority.read_bytes())
+        monkeypatch.setenv(AUTHORITY_ENV, str(misplaced))
+
+    assert get_note() == (404, {"error": "not_found"})
+    for path in (PICKER, _observation(KEY)):
+        assert _call(app, "GET", path, app.analyst_token) == SERVICE_UNAVAILABLE
+    mutate = partial(_call, app, "POST", CONNECTORS, app.admin_token)
+    action = {"connectorId": KEY, "expectedRev": 5, "operationId": "authority-outage-approve"}
+    assert mutate(action | {"action": "approve", "targetVersion": 2}) == SERVICE_UNAVAILABLE
+    repair = partial(_call, app, "POST", REPAIR, app.admin_token)
+    assert repair(_repair_request(5)) == SERVICE_UNAVAILABLE
+    assert _revision(app)[0] == 5
+    status, suspended = mutate(action | {"action": "suspend", "operationId": "outage-suspend"})
+    assert (status, suspended["status"], suspended["rev"]) == (200, "suspended", 6)
+    assert repair(_repair_request(6)) == SERVICE_UNAVAILABLE
+    retire = action | {"action": "retire", "expectedRev": 6, "operationId": "outage-retire"}
+    status, retired = mutate(retire)
+    assert (status, retired["status"], retired["rev"]) == (200, "retired", 7)
 
 
 def test_stale_preview_and_idempotent_repair(app: App) -> None:

@@ -457,6 +457,11 @@ def test_repair_binds_note_status_and_records_reason(registry, iq_path):
         {"approved_endpoints": ["https://user:password@example.test"]},
         {"approved_endpoints": ["https://example.test?%61pi_key=value"]},
         {"approved_endpoints": ["https://example.test?access_token"]},
+        {"approved_endpoints": ["https://example.test?sig=abc"]},
+        {"approved_endpoints": ["https://example.test?sv=2024-01-01&sig=xyz"]},
+        {"approved_endpoints": ["https://example.test?X-Amz-Signature=deadbeef"]},
+        {"approved_endpoints": ["https://example.test?api_key=123"]},
+        {"approved_endpoints": ["https://example.test?format=json"]},
         {"approved_endpoints": ["https://example.test#"]},
         {"audience": DEFINITION["audience"] | {"unexpected": True}},
         {"rights": RIGHTS | {"unexpected": True}},
@@ -464,6 +469,7 @@ def test_repair_binds_note_status_and_records_reason(registry, iq_path):
         {"max_age_seconds": 2**63},
         {"fields": [None]},
         {"fields": [{key: value for key, value in FIELD.items() if key != "scale"}]},
+        {"fields": [FIELD | {"rights_overide": {"retention": False}}]},
     ],
 )
 def test_definition_shape_refused_before_sql(registry, bad):

@@ -377,6 +377,42 @@ def test_latest_withholding_denies_historical_pins_and_consumers(stores, status)
     assert host.execute(sql).fetchall() == [(note_id,)]
 
 
+def test_staged_observation_cannot_unmask_withheld_historical_pin(stores):
+    iq, host, admin, analyst = stores
+    _approve(host, admin)
+    saved = _record(host, admin)
+    note_id, session_id = _bound(iq, analyst)
+    _pin(iq, host, analyst, note_id, saved, role="historical_comparison")
+    _record(host, admin, replace(SAMPLE, status="withheld"))
+    field = FIELD | {
+        "field_id": SAMPLE.field_id,
+        "unit": SAMPLE.unit,
+        "definition": SAMPLE.definition,
+    }
+    staged_definition = DEFINITION | {
+        "version": 2,
+        "source_class": "internal_documents",
+        "fields": [field],
+    }
+    _change(
+        host,
+        admin,
+        registry.register_connector,
+        3,
+        connector_id=SAMPLE.connector_id,
+        definition=staged_definition,
+    )
+    staged = _record(host, admin, replace(SAMPLE, descriptor_version=2))
+    assert staged.status == "fresh"
+    _missing(observations.project_coverage_observation, host, **_scope(analyst))
+    _missing(_pin, iq, host, analyst, _draft(iq, analyst), saved, role="historical_comparison")
+    decision = {"actor_id": analyst.id, "authority": AUTH}
+    assert observations.evaluate_note_connector_rights(host, note_id, **decision) == DENIED
+    assert (
+        observations.evaluate_session_connector_rights(iq, host, session_id, **decision) == DENIED
+    )
+
+
 def test_current_basis_rejects_superseded_row_but_historical_pin_can_keep_it(stores):
     iq, host, admin, analyst = stores
     _approve(host, admin)
@@ -469,6 +505,15 @@ def test_projection_recomputes_freshness_without_mutating_row(stores, cutoff, ba
     assert fresh.observation_version == stale.observation_version == version
     sql = "SELECT status FROM connector_observations"
     assert host.execute(sql).fetchall() == [("fresh",)]
+
+
+def test_missing_release_vintage_does_not_use_ingestion_for_freshness(stores):
+    _, host, admin, analyst = stores
+    _approve(host, admin, cutoff_policy="release_vintage_inclusive")
+    sample = replace(SAMPLE, publication_time=None, release_vintage=None, ingestion_time=NOW)
+    _record(host, admin, sample)
+    result = observations.project_coverage_observation(host, **_scope(analyst))
+    assert (result.release_vintage, result.status, result.value_text) == (None, "stale", "4.25")
 
 
 def test_missing_pin_table_only_defaults_to_all_for_legacy_host(stores):
@@ -570,6 +615,34 @@ def test_pin_and_existing_rights_use_authority_time_after_lock(stores):
     access = observations.evaluate_note_connector_rights
     rights = access(host, bound, authority=live, **decision)
     assert rights == narrowed
+
+
+def test_default_pin_authority_checks_retention_after_host_lock(stores, tmp_path, monkeypatch):
+    iq, host, admin, analyst = stores
+    authority_path = tmp_path / "authority.json"
+    _write_authority(authority_path, dated_at="2000-01-01T00:00:00Z", revoked_grants=[])
+    monkeypatch.setenv(AUTHORITY_ENV, str(authority_path))
+    expiry = NOW + timedelta(seconds=1)
+    _approve(host, admin, rights=POLICY | {"retention_expires_at": expiry.isoformat()})
+    saved, note_id = _record(host, admin), _draft(iq, analyst)
+    sampled = []
+
+    def clock():
+        sampled.append((iq.in_transaction, host.in_transaction))
+        return expiry if host.in_transaction else NOW
+
+    pin = partial(observations.pin_observation_to_note, iq, host, clock=clock)
+    _error(
+        registry.ConnectorRefused,
+        (422, "retention_not_permitted"),
+        pin,
+        actor=analyst,
+        note_id=note_id,
+        observation=saved,
+        now=NOW,
+    )
+    assert sampled == [(True, True)]
+    assert host.execute("SELECT count(*) FROM note_connector_pins").fetchone() == (0,)
 
 
 @pytest.mark.parametrize("removed", (False, True))

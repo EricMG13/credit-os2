@@ -13,10 +13,15 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from deploy_workflow.accounts.store import Account
-from deploy_workflow.iq.connector_observations import _authority, resolve_observation
+from deploy_workflow.iq.connector_observations import (
+    ConnectorObservation,
+    _authority,
+    resolve_observation,
+)
 from deploy_workflow.iq.connectors import (
     AuthoritySource,
     ConnectorError,
+    ConnectorNotFound,
     ConnectorRights,
     ConnectorUnavailable,
 )
@@ -79,6 +84,33 @@ class SecView:
                 raise ValueError("utc_instant_required")
 
 
+def _require_filing_metadata(
+    host: Connection, connector_id: str, filing: SecFiling, observation: ConnectorObservation
+) -> None:
+    if (
+        observation.connector_id != connector_id
+        or observation.observation_id != filing.accession
+        or observation.publication_time != filing.accepted_utc
+        or not _DOCUMENT.fullmatch(filing.primary_document)
+    ):
+        raise ConnectorNotFound()
+    try:
+        target = _link_target(observation.source_locator)
+    except SecAccessError:
+        raise ConnectorNotFound() from None
+    if target != (filing.accession, filing._archive_path(filing.primary_document)):
+        raise ConnectorNotFound()
+    sql = "SELECT source_class FROM connector_versions WHERE (connector_id, version) = (?, ?)"
+    row = host.execute(sql, (connector_id, observation.descriptor_version)).fetchone()
+    if row is None or row[0] != "sec_filings":
+        raise ConnectorNotFound()
+    if observation.field_id == "filing_form" or observation.unit == "form":
+        value = observation.value_text
+        form = value if value is not None else observation.display_text
+        if form != filing.form:
+            raise ConnectorNotFound()
+
+
 @contextmanager
 def connector_filing_rights(
     host: Connection,
@@ -92,7 +124,7 @@ def connector_filing_rights(
         pinned = _authority(authority)
 
         def rights(filing: SecFiling, now: datetime) -> ConnectorRights:
-            return resolve_observation(
+            observation = resolve_observation(
                 host,
                 actor=actor,
                 connector_id=connector_id,
@@ -100,7 +132,9 @@ def connector_filing_rights(
                 authority=pinned,
                 requested_use="display",
                 now=now,
-            ).rights
+            )
+            _require_filing_metadata(host, connector_id, filing, observation)
+            return observation.rights
 
         yield rights
 

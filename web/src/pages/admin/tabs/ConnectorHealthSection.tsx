@@ -130,6 +130,7 @@ export function ConnectorHealthSection() {
     try {
       await applyConnectorRepair(impact.connectorId, {
         expectedRev: impact.currentRev,
+        expectedImpactDigest: impact.impactDigest,
         action: impact.proposedAction,
         operationId,
         reason,

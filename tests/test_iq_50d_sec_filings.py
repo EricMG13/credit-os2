@@ -344,7 +344,7 @@ def test_sec_amendment_is_not_an_admin_verified_terms_replacement(synthetic, liv
     assert live.rows(_TERMS_COUNT) == [(1,)]
 
 
-def _filing_policy(registry, *filings: sec_filings.SecFiling):
+def _filing_policy(registry, *filings: sec_filings.SecFiling, source_class: str = "sec_filings"):
     host, reader, change, admin = registry
     field = DEFINITION["fields"][0] | {
         "field_id": "filing_form",
@@ -356,7 +356,7 @@ def _filing_policy(registry, *filings: sec_filings.SecFiling):
     }
     definition = DEFINITION | {
         "display_name": "Archived SEC filings",
-        "source_class": "sec_filings",
+        "source_class": source_class,
         "cutoff_policy": "accepted_utc_inclusive",
         "fields": [field],
     }
@@ -426,6 +426,27 @@ def test_reopen_revalidates_cutoff_and_live_access(synthetic, registry) -> None:
     _unavailable(synthetic.open_link, _SYNTHETIC_LINK, view)
     for use in ("display", "cache", "add_to"):
         _unavailable(synthetic.open_accession, _MISSING, view, use=use)
+        _unavailable(synthetic.open_accession, _AMENDMENT, view, use=use)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "source_class"),
+    [
+        ({"accepted_utc": _instant(_ACCEPTED_ORIGINAL)}, "sec_filings"),
+        ({"primary_document": "different.htm"}, "sec_filings"),
+        ({"form": "10-Q"}, "sec_filings"),
+        ({}, "internal_documents"),
+    ],
+)
+def test_inconsistent_observation_cannot_authorize_filing(
+    synthetic, registry, metadata, source_class
+) -> None:
+    indexed = synthetic.open_accession(_AMENDMENT, _view())
+    snapshot = _filing_policy(registry, replace(indexed, **metadata), source_class=source_class)
+    view = replace(_view(), rights_snapshot=snapshot)
+    assert synthetic.list_filings(view) == ()
+    _unavailable(synthetic.open_link, _SYNTHETIC_LINK, view)
+    for use in ("display", "cache", "add_to"):
         _unavailable(synthetic.open_accession, _AMENDMENT, view, use=use)
 
 

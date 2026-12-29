@@ -10,7 +10,7 @@ from pathlib import Path
 from sqlite3 import Connection as Db
 from sqlite3 import Cursor, IntegrityError, Row
 from typing import Any, NotRequired, TypedDict, Unpack, cast
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 
 from deploy_workflow.accounts.store import Account, utc_text, write_transaction
 from deploy_workflow.iq.edition_rights import Rights
@@ -31,10 +31,6 @@ _RIGHTS = ("display", "model_processing", "retention", "quote", "export", "onwar
 _ACTIONS = ("approve", "apply_repair", "suspend")
 _SHA = re.compile("[0-9a-f]{64}")
 _BINDING = re.compile("[A-Z][A-Z0-9_]{1,63}")
-_SECRET_PARAM = re.compile(
-    r"token|key|secret|auth|credential|password|signature",
-    re.IGNORECASE,
-)
 _AUDIENCE_KEYS = frozenset({"scope", "account_ids", "issuer_ids"})
 _POLICY_KEYS = frozenset((*_RIGHTS, "retention_expires_at"))
 _DEFINITION_TEXT = (
@@ -56,6 +52,7 @@ _FIELD_TEXT = (
     "value_kind",
     "schema_sha256",
 )
+_FIELD_KEYS = frozenset((*_FIELD_TEXT, "currency", "rights_override"))
 type ConnectorResult = dict[str, Any]
 type Projection = dict[str, object]
 type AuthoritySource = Authority | Callable[[], Authority] | None
@@ -284,9 +281,7 @@ def _approved_endpoint(url: object) -> bool:
         check_url(url)
     except UrlRefused:
         return False
-    query = urlsplit(url).query.replace(";", "&")
-    params = parse_qsl(query, keep_blank_values=True)
-    return not any(_SECRET_PARAM.search(key) for key, _ in params)
+    return not urlsplit(url).query
 
 
 def _text_columns(data: dict[str, Any], columns: Sequence[str]) -> bool:
@@ -302,7 +297,11 @@ def _text_columns(data: dict[str, Any], columns: Sequence[str]) -> bool:
 
 
 def _validate_field(field: object, policy: dict[str, Any]) -> None:
-    if not isinstance(field, dict) or not _text_columns(field, _FIELD_TEXT):
+    if (
+        not isinstance(field, dict)
+        or field.keys() - _FIELD_KEYS
+        or not _text_columns(field, _FIELD_TEXT)
+    ):
         raise ConnectorRefused("invalid_definition")
     currency = field.get("currency")
     if "currency" not in field:

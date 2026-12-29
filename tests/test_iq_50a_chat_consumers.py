@@ -70,10 +70,13 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
     clock = SimpleNamespace(now=BEFORE)
     monkeypatch.setattr(iq_chat, "_now", lambda: clock.now)
     case.arrivals = []
+    case.script_steps = []
 
     def script(text):
         if text:
             case.arrivals.append(text)
+            if case.script_steps:
+                return scripted.Script(case.script_steps)
         return scripted.Script([scripted.TurnStart("t1"), scripted.Delta(MARKER), scripted.Idle()])
 
     with patch.object(wiring, "make_server", partial(wiring.make_server, host_private_dir=private)):
@@ -95,6 +98,7 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
             note_id=note,
             observation=saved,
             now=BEFORE,
+            clock=lambda: clock.now,
         )
     created = _request(case, "POST", "/sessions", {"noteId": note}, status=201)
     return case, clock, deps.store, private, note, created["id"]
@@ -399,6 +403,46 @@ def test_fork_refuses_restricted_context(pinned_chat, monkeypatch, restriction):
     assert _snapshot(store) == before
 
 
+@pytest.mark.parametrize("revoke_during", ["client_for", "fork_session"])
+def test_fork_rechecks_processing_at_sdk_boundaries(pinned_chat, monkeypatch, revoke_during):
+    case, _, store, private, _, sid = pinned_chat
+    monkeypatch.setattr(gates, "ON", frozenset({"fork"}))
+    _turn(case, sid)
+    with store.read() as db:
+        mid = next(message.id for message in chat.transcript(db, sid) if message.role == "analyst")
+    runtime = _dep(case).runner.runtime
+    client_for = runtime.client_for
+    sdk_fork = scripted.ScriptedClient.fork_session
+    forked = []
+
+    async def acquire(*args):
+        client = await client_for(*args)
+        if revoke_during == "client_for":
+            _change_policy(case, private, model_processing=False)
+        return client
+
+    async def fork_client(*args, **kwargs):
+        session = await sdk_fork(*args, **kwargs)
+        forked.append(session)
+        if revoke_during == "fork_session":
+            _change_policy(case, private, model_processing=False)
+        return session
+
+    monkeypatch.setattr(runtime, "client_for", acquire)
+    monkeypatch.setattr(scripted.ScriptedClient, "fork_session", fork_client)
+    body = {"kind": "edit", "sourceMessageId": mid}
+    denied = _request(case, "POST", f"/sessions/{sid}/fork", body, status=422)
+    assert denied["error"] == "model_processing_not_permitted"
+    assert len(forked) == int(revoke_during == "fork_session")
+    assert all(session.disconnected for session in forked)
+    with store.read() as db:
+        sql = "SELECT target_session_id, state, error_code FROM forks WHERE source_session_id = ?"
+        [(target, state, error)] = db.execute(sql, (sid,)).fetchall()
+        assert (state, error) == ("failed", "fork_failed")
+        assert chat.session(db, target).sdk_session_id is None
+        assert not forks.is_offered(db, target)
+
+
 def _park_turn(case, sid):
     path = f"/sessions/{sid}"
     body = {"rev": _request(case, "GET", path)["rev"], "text": MARKER, "operationId": "parked"}
@@ -446,6 +490,38 @@ def test_processing_narrowing_applies_to_continuations_replay_and_worker(pinned_
         denied = _request(case, "POST", endpoint, data, status=422)
         assert denied["error"] == "model_processing_not_permitted" and MARKER not in str(denied)
     assert _snapshot(store) == before and case.arrivals == dispatched
+
+
+def test_tool_completion_rechecks_processing_on_unprotected_continuation(pinned_chat, monkeypatch):
+    case, _, store, private, _, root = pinned_chat
+    _turn(case, root)
+    rev = _request(case, "GET", f"/sessions/{root}")["rev"]
+    _request(case, "POST", f"/sessions/{root}/continue", {"rev": rev}, status=202)
+    assert _wait_complete(case, root)["messages"][-1]["state"] == "complete"
+    sid, host = _dest_of(case, root), _dep(case).runner
+    pending = _park_turn(case, sid)
+    calls = []
+
+    def run_tool(_args, context):
+        _change_policy(case, private, model_processing=False)
+        calls.append((context.session_id, host._latest[sid].protected))
+        return chat.Labelled("Tool output withheld after revocation", "public")
+
+    tool = runner.Tool("connector_test", "Test release boundary", {}, True, run_tool)
+    monkeypatch.setattr(host, "tools", (tool,))
+    case.script_steps = [
+        scripted.TurnStart("t2"),
+        scripted.Call("c1", tool.name, {}),
+        scripted.Idle(),
+    ]
+    release = patch.object(host, "_reserve_follow_up", wraps=host._reserve_follow_up)
+    with release as reserve:
+        host.runtime.run(host._run(sid, pending)).result(timeout=5)
+        reserve.assert_not_called()
+    assert calls == [(sid, False)]
+    with store.read() as db:
+        answer = chat.transcript(db, sid)[-1]
+        assert (answer.id, answer.cause, answer.host_requests) == (pending, chat.REFUSED_CAUSE, 1)
 
 
 @pytest.mark.parametrize("expired", [False, True])

@@ -658,6 +658,24 @@ def test_first_notes_access_after_ae8_restore(evidence, tmp_path, monkeypatch):
     assert _state(wave) == before
 
 
+def test_keep_from_unpinned_note_leaves_host_transaction_closed(evidence):
+    wave, _ = evidence
+    note_path, _ = _create(wave)
+    keep = _answer(wave)
+    sid = keep["source_session_id"]
+    with wave.deps.store.write() as db:
+        db.execute("UPDATE sessions SET idea_id=? WHERE id=?", (_id(note_path), sid))
+    op = note_assembly.Operation(wave.owner.id, "keep-unpinned", _EXPIRY)
+    req = note_assembly.KeepAnswer(
+        source_session_id=sid, source_message_id=keep["source_message_id"]
+    )
+    with install.connect(wave.accounts / FILE) as iq, _host(wave) as host:
+        assert not host.in_transaction
+        replayed, receipt = note_assembly.keep_answer(iq, host, op, req)
+        assert not replayed and receipt["note"]["id"] != _id(note_path)
+        assert not host.in_transaction
+
+
 def test_keep_new_replay_recalculates_clock_after_target_host_lock(evidence):
     wave, source = evidence
     keep = _answer(wave) | {"operation_id": "keep-replay-clock"}
@@ -677,4 +695,4 @@ def test_keep_new_replay_recalculates_clock_after_target_host_lock(evidence):
 
         with pytest.raises(doc_versions.Refused) as err:
             note_assembly.keep_answer(iq, host, op, req, clock=clock)
-    assert (err.value.status, err.value.code) == (422, "retention_not_permitted")
+    assert (err.value.status, err.value.error) == (422, "retention_not_permitted")
