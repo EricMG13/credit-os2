@@ -268,6 +268,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP3_DESK_VIEW_BLOCK,
     CP3_MODE_BLOCK,
     CP3_MODE_LABELS,
+    CP5_REGISTER_RULE,
     CP6A_BLOCK,
     CP8_BLOCK,
     CP8_TRAJECTORY_BLOCK,
@@ -297,7 +298,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     STRESS_BLOCK,
     TEST_DISTRESS_BLOCK,
     TEST_SCOPE_PREFIX,
-    TRANSPORT_RULES,
+    TRANSPORT_COMMON,
     UPSTREAM_SCOPE_NOTE,
     VOICE_RULES,
     _and_list,
@@ -306,6 +307,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     cp2_scorecard_block,
     cp2a_pinned_block,
     scoped_cp2_scorecard_block,
+    transport_rules,
     voice_rules,
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
@@ -392,6 +394,9 @@ from deploy_workflow.rv_history_pin import RvSnapshotPin
 from deploy_workflow.workflow import _put
 
 log = logging.getLogger(__name__)
+
+# The invariant transport block immediately preceding routing in every assembled prompt.
+TRANSPORT_RULES = TRANSPORT_COMMON
 # Names moved to the cpos_launch_* modules that callers and tests still import from here. Patch
 # a moved name in its own module: a patch here does not reach the moved code that reads it.
 __all__ = [
@@ -480,6 +485,7 @@ __all__ = [
     "has_scope",
     "host_request",
     "host_review_lines",
+    "instructions",
     "method_heading",
     "method_sections",
     "methods_for",
@@ -1571,14 +1577,30 @@ def upstream_scope_note(
     return UPSTREAM_SCOPE_NOTE.format(lines="\n".join(lines)) if lines else ""
 
 
-def _instructions(
+def _cp5_register_rule(pathway: str) -> str:
+    """Name the upstream QA register from CP-5's own output profile."""
+    profile = method_scripts_completeness.contract("CP-5", pathway)
+    if isinstance(profile, str):
+        raise TypeError(profile)
+    (register,) = (
+        ident
+        for ident in required_registers("CP-5", pathway)
+        if "QA Status" in profile["registers"][ident]["columns"]
+    )
+    return CP5_REGISTER_RULE.format(register=register)
+
+
+def instructions(
     run: Run,
     module: str,
-    routes: Sequence[MarkdownRoute],
+    routes: Sequence[MarkdownRoute] = (),
     *,
     # CP-4's source gate reads its legal documents; Plan 3 (Primary scope) will read its run type.
-    context: RunContext,
+    context: RunContext | None = None,
 ) -> bytes:
+    """Assemble a module prompt, including report selectors when routes are supplied."""
+    if module == "CP-4" and context is None:
+        raise ValueError("CP-4 instructions require the run context")
     asked: list[MarkdownRoute | OwnerTable] = [r for r in routes if r.module_id == module]
     # A report selector named like a reader passage (CP-2's `Key findings`) is that passage: it
     # is written once, as the passage, or the section would repeat and delivery would refuse it.
@@ -1615,9 +1637,14 @@ def _instructions(
         "mechanics. Keep every analytical duty. Method issuers are examples, never evidence.\n\n"
         f"Source `{CONTEXT_SOURCE_ID}` gives dated run settings and inputs, never issuer evidence. "
         "A blank input is missing.\n\n"
-        + (f"{_SOURCE_GATE}\n\n" if module == "CP-4" and no_legal_documents(context) else "")
+        + (
+            f"{_SOURCE_GATE}\n\n"
+            if module == "CP-4" and context is not None and no_legal_documents(context)
+            else ""
+        )
         + LIVE_READING
-        + TRANSPORT_RULES
+        + (_cp5_register_rule(run.pathway) if module == "CP-5" else "")
+        + transport_rules(module)
         + ROUTING_RULES
         + scope
         + (PRESENCE_RULE if phases or has_scope(module, run.pathway) else "")
@@ -1652,6 +1679,9 @@ def _instructions(
         + (BASIS if module in {"CP-2", "CP-2A", "CP-2D", "CP-3C", "CP-6"} else "")
         + f"{METHOD_MARK}{method}\n"
     ).encode()
+
+
+_instructions = instructions
 
 
 def pathway_modules(settings: RunContext) -> tuple[str, ...]:

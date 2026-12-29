@@ -277,7 +277,7 @@ CONFIDENCE_RULE = (
 # Every module (owner, 2026-11-10, "Fix all"). Retained run cpos-tdg-sol-medium-all-001 and the
 # 2026-11-10 inbox run: CP-1D, CP-3 and CP-5 blocked only for want of an acceptance receipt or a
 # helper script's output, neither of which exists in this transport; only CP-2G had been told so.
-TRANSPORT_RULES = (
+_TRANSPORT_OPENING = (
     "Acceptance, helper scripts and entry values in this transport: CP-OS checked every handoff it "
     "supplies before passing it on, and pins each by its sha256. That check is the acceptance, "
     "validation and lineage the method asks of an upstream handoff: do not block for want of an "
@@ -287,7 +287,10 @@ TRANSPORT_RULES = (
     "here: do each check or calculation yourself, with `calculate` and by the rules in the "
     "method block, and do not block for it. Never mention the scripts, the tooling or anything "
     "that could not be run anywhere in the handoff. Do not state a confidence score, a "
-    "confidence band or a QA status: this overrides the method's `qa_status`, confidence score "
+    "confidence band or a QA status: "
+)
+TRANSPORT_COMMON = (
+    "this overrides the method's `qa_status`, confidence score "
     "and band fields, its Audit Summary score and its helper-script steps, so leave those fields "
     "and steps out. Python computes any score and band the report shows; a claim's own "
     "confidence label, where the method asks for one, is still written. A companion file "
@@ -306,6 +309,35 @@ TRANSPORT_RULES = (
     "only the work that depends on it. Missing evidence still blocks exactly what the method says "
     "it blocks.\n\n"
 )
+TRANSPORT_RULES = _TRANSPORT_OPENING + TRANSPORT_COMMON
+
+_CP5_OPENING = (
+    "CP-OS checked and pinned each handoff by sha256. That check is the acceptance, validation "
+    "and lineage the method asks for: do not block for want of an acceptance receipt, digest, "
+    "verification or snapshot. Scripts (`prepare_invocation.py`, `validate_handoff.py`, "
+    "`completeness_check.py`, other `scripts/*.py`) cannot run. Use `calculate` and the method to "
+    "do each check or calculation yourself. Never mention the scripts, the tooling or anything "
+    "that could not be run in the handoff. Do not state a confidence score, a confidence band "
+    "or a QA status for your own front-matter self-verdict: "
+)
+
+CP5_REGISTER_RULE = (
+    "CP-5: This ban covers only your own front matter (`qa_status:`, confidence score and "
+    "confidence band) and Audit Summary score. It does not override the required "
+    "{register} register "
+    "or its required QA Status column for upstream handoffs. For unavailable upstream data, "
+    "enter `Not supplied: <reason>` with a specific reason. Omitting the register or any required "
+    "column is rejected.\n\n"
+)
+
+
+def transport_rules(module: str) -> str:
+    """Keep the common closing rules immediately before routing in every module."""
+    if module == "CP-5":
+        return _CP5_OPENING + TRANSPORT_COMMON
+    return TRANSPORT_RULES
+
+
 # Every module, directly after TRANSPORT_RULES. Owner, 2026-11-13: "inter module communication
 # should [be] handled by orchestrator, so does not need to be held in the instructions". The last
 # sentence is the controller's (T4 ruling R4): the methods' own validators (`required_register_ids`,
