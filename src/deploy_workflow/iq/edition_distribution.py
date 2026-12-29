@@ -5,18 +5,16 @@ import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from functools import partial
 from typing import Literal
 from uuid import uuid4
 
 from deploy_workflow.accounts.store import utc_text, write_transaction
-from deploy_workflow.iq import edition_export_html, edition_rights, notes
+from deploy_workflow.iq import doc_versions, edition_export_html, edition_rights, notes
 from deploy_workflow.iq import connector_observations as observations
 from deploy_workflow.iq import monitoring_lineage as lineage
 from deploy_workflow.iq import publication_authority as authority
 from deploy_workflow.iq import publication_service as publication
-from deploy_workflow.iq.connectors import ConnectorError
-from deploy_workflow.storage_core.external_authority import read_authority
+from deploy_workflow.iq.connectors import ConnectorRights
 
 type Channel = Literal["edition_link", "offline_html"]
 type Viewer = Callable[[int], publication.Edition | None]
@@ -114,17 +112,23 @@ def _require_edition(
     return edition, operation
 
 
-def _connector_access(ctx: Distribution, note: int, actor: int, *uses: str) -> None:
-    source = partial(read_authority, outside=ctx.venue.evidence.outside)
-    rights = observations.evaluate_note_connector_rights(
-        ctx.rights.host, note, actor_id=actor, authority=source, now=ctx.venue.clock()
+def _connector_access(ctx: Distribution, note: int, actor: int, *uses: str) -> ConnectorRights:
+    return doc_versions.connector_rights(
+        ctx.rights.host, note, actor, ctx.venue.evidence.outside, ctx.venue.clock(), *uses
     )
-    try:
-        observations.require_connector_rights(rights, uses)
-    except ConnectorError as error:
-        raise publication.Refused(
-            error.status, "not_found" if error.status == 404 else error.code
-        ) from None
+
+
+def narrow_connector_rights(
+    rights: edition_rights.ComponentRights, connector: ConnectorRights
+) -> edition_rights.ComponentRights:
+    parts: list[edition_rights.Rights] = [rights, *rights["components"]]
+    for part in parts:
+        part["display"] &= connector.display
+        part["process"] &= connector.model_processing
+        part["quote"] &= connector.quote
+        part["redistribute"] &= connector.onward_distribution
+        part["export"] &= connector.export
+    return rights
 
 
 def _receipt(row: sqlite3.Row, labels: Mapping[int, str]) -> dict[str, object]:
@@ -209,10 +213,12 @@ def deliver_edition(
     with _delivery_transaction(ctx):
         edition, operation = _require_edition(ctx, note_id, live=True, manager=True)
         request = _link_request(payload)
-        for recipient in dict.fromkeys((ctx.actor_id, *request.recipients)):
-            _connector_access(
+        connectors = {
+            recipient: _connector_access(
                 ctx, note_id, recipient, "retention", "display", "onward_distribution"
             )
+            for recipient in dict.fromkeys((ctx.actor_id, *request.recipients))
+        }
         rows = _operation_rows(ctx, request, note_id)
         replayed = bool(rows)
         if not rows:
@@ -220,8 +226,11 @@ def deliver_edition(
             if not audience.issuperset(request.recipients):
                 raise publication.Refused(422, "recipient_not_in_audience")
             decisions = {
-                recipient: edition_rights.evaluate_rights(
-                    ctx.rights, edition, operation, recipient_id=recipient
+                recipient: narrow_connector_rights(
+                    edition_rights.evaluate_rights(
+                        ctx.rights, edition, operation, recipient_id=recipient
+                    ),
+                    connectors[recipient],
                 )
                 for recipient in request.recipients
             }
@@ -299,7 +308,7 @@ def export_edition(
 ) -> dict[str, object]:
     with _delivery_transaction(ctx):
         edition, operation = _require_edition(ctx, note_id, live=True)
-        _connector_access(ctx, note_id, ctx.actor_id, "export")
+        connector = _connector_access(ctx, note_id, ctx.actor_id, "export")
         request = _export_request(payload, ctx.actor_id)
         rows = _operation_rows(ctx, request, note_id)
         if not request.acknowledged:
@@ -307,6 +316,7 @@ def export_edition(
         rights = edition_rights.evaluate_rights(
             ctx.rights, edition, operation, recipient_id=ctx.actor_id
         )
+        narrow_connector_rights(rights, connector)
         if not rights["display"]:
             raise publication.Refused(404, "not_found")
         if not rights["export"]:

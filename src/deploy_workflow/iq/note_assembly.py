@@ -9,10 +9,10 @@ import unicodedata
 from collections.abc import Callable, Container, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import cached_property, partial
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, TypedDict, cast
+from typing import Any, Literal, NamedTuple, TypedDict, Unpack, cast
 
 from deploy_workflow.accounts import entitlements
 from deploy_workflow.accounts.store import _UNPRINTABLE, utc_text, write_transaction
@@ -29,6 +29,7 @@ from deploy_workflow.iq import (
     typed_results,
     workbench_schema,
 )
+from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     AuthorityUnavailableError,
@@ -194,6 +195,11 @@ class AccessPolicy:
 
 _DEFAULT_POLICY = AccessPolicy()
 _LOG = logging.getLogger(__name__)
+
+
+class _LiveChecks(TypedDict, total=False):
+    policy: AccessPolicy
+    clock: Callable[[], datetime] | None
 
 
 class Receipt(TypedDict):
@@ -494,7 +500,7 @@ def _bind(db: sqlite3.Connection, op: Operation, note_id: int, sid: str) -> None
 
 
 def _connector_sources(
-    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    stores: tuple[sqlite3.Connection, sqlite3.Connection | None],
     op: Operation,
     policy: AccessPolicy,
     links: tuple[str | None, int | None],
@@ -503,6 +509,8 @@ def _connector_sources(
     from deploy_workflow.iq import connector_observations as observations
 
     db, host = stores
+    if host is None:
+        return ()
     session, target = links
     linked = observations.resolve_session_pinned_note_ids(db, session) if session else ()
     authority = partial(read_authority, outside=policy.authority_outside)
@@ -518,14 +526,19 @@ def _connector_sources(
 
 def _copy_connector_sources(
     host: sqlite3.Connection, sources: tuple[int, ...], target: int
-) -> bool:
+) -> None:
     from deploy_workflow.iq.connector_observations import copy_note_connector_pins
 
-    copied = False
     for source in sources:
         if source != target:
-            copied = copy_note_connector_pins(host, source, target) or copied
-    return copied
+            copy_note_connector_pins(host, source, target)
+
+
+def _locked_operation(
+    op: Operation, policy: AccessPolicy, clock: Callable[[], datetime] | None
+) -> Operation:
+    clock = clock or (partial(datetime.now, UTC) if policy.authority_outside else None)
+    return op if clock is None else replace(op, now=max(op.now, clock()))
 
 
 _BOUND_USES = ("retention", "display")
@@ -538,9 +551,12 @@ def start_bound_note(
     request: BoundNote,
     *,
     host_db: sqlite3.Connection | None = None,
-    policy: AccessPolicy = _DEFAULT_POLICY,
+    **checks: Unpack[_LiveChecks],
 ) -> tuple[bool, Receipt]:
     """Create or bind a Luna conversation and return the durable draft receipt."""
+    policy = checks.get("policy", _DEFAULT_POLICY)
+    if host_db is None and policy is not _DEFAULT_POLICY:
+        raise AudienceRestriction
     _valid_text(request.title, field="title")
     if request.text:
         _valid_text(request.text, field="text")
@@ -555,18 +571,14 @@ def start_bound_note(
     if request.mnpi_label != "private":
         fields["mnpi_label"] = request.mnpi_label
     digest = _digest("start_bound", fields)
+    stores = iq_db, host_db
     with ExitStack() as host_lock, write_transaction(iq_db):
         if host_db is not None:
             host_lock.enter_context(write_transaction(host_db))
+            op = _locked_operation(op, policy, checks.get("clock"))
         if (receipt := _replay(iq_db, op, digest)) is not None:
-            if host_db is not None:
-                _connector_sources(
-                    (iq_db, host_db),
-                    op,
-                    policy,
-                    (request.session_id, cast(int, receipt["note"]["id"])),
-                    _BOUND_USES,
-                )
+            links = request.session_id, cast(int, receipt["note"]["id"])
+            _connector_sources(stores, op, policy, links, _BOUND_USES)
             return True, receipt
         if request.session_id is None:
             session = chat.new_session(
@@ -583,11 +595,7 @@ def start_bound_note(
                 raise InvalidRequest
         if session.label == "private" and request.mnpi_label == "public":
             raise AudienceRestriction
-        sources = ()
-        if host_db is not None:
-            sources = _connector_sources(
-                (iq_db, host_db), op, policy, (request.session_id, None), _BOUND_USES
-            )
+        sources = _connector_sources(stores, op, policy, (request.session_id, None), _BOUND_USES)
         draft = _Draft(request.title, request.text, (issuer,) if issuer else (), request.mnpi_label)
         note_id = _create_draft(iq_db, op, draft)
         _bind(iq_db, op, note_id, session.id)
@@ -595,9 +603,8 @@ def start_bound_note(
             chat.raise_label(iq_db, session.id, now=op.now)
         edition = _edition(iq_db, note_id, op.actor_id)
         receipt = _record(iq_db, op, "start_bound", digest, edition)
-        if host_db is not None and _copy_connector_sources(host_db, sources, note_id):
-            # A reader must never see committed IQ content before its connector pins.
-            host_lock.close()
+        if host_db is not None:
+            _copy_connector_sources(host_db, sources, note_id)
         return False, receipt
 
 
@@ -1174,16 +1181,14 @@ def _keep_authority(protected: bool) -> Iterator[None]:
 
 
 def _authorize_replay(
-    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    iq_db: sqlite3.Connection,
+    host_db: sqlite3.Connection,
     op: Operation,
     policy: AccessPolicy,
     receipt: Receipt,
-    session_id: str,
 ) -> None:
-    iq_db, host_db = stores
     note_id = cast(int, receipt["note"]["id"])
-    with write_transaction(host_db):
-        _connector_sources(stores, op, policy, (session_id, note_id), _KEEP_USES)
+    with read_transaction(host_db):
         access = _read_comparison_access(policy)
         snapshot = replace(policy, comparison_access=lambda: access)
         rows = _linked_results(iq_db, note_id) + _receipt_comparisons(iq_db, receipt)
@@ -1283,21 +1288,24 @@ def keep_answer(
     host_db: sqlite3.Connection,
     op: Operation,
     request: KeepAnswer,
-    *,
-    policy: AccessPolicy = _DEFAULT_POLICY,
+    **checks: Unpack[_LiveChecks],
 ) -> tuple[bool, Receipt]:
     """Keep an answer and its provenance under the same transaction as its receipt."""
+    policy = checks.get("policy", _DEFAULT_POLICY)
     _validate_keep(request)
     kind: Kind = "keep_new" if request.note_id is None else "keep_append"
     digest = _keep_digest(kind, request)
     stores, links = (iq_db, host_db), (request.source_session_id, request.note_id)
     with ExitStack() as locks, write_transaction(iq_db):
+        locks.enter_context(write_transaction(host_db))
+        op = _locked_operation(op, policy, checks.get("clock"))
         if (receipt := _replay(iq_db, op, digest)) is not None:
-            _authorize_replay(stores, op, policy, receipt, request.source_session_id)
+            pinned = cast(int, receipt["note"]["id"])
+            _connector_sources(stores, op, policy, (links[0], pinned), _KEEP_USES)
+            _authorize_replay(iq_db, host_db, op, policy, receipt)
             return True, receipt
         target = _edition(iq_db, request.note_id, op.actor_id) if request.note_id else None
         _owned_session(iq_db, request.source_session_id, op.actor_id)
-        locks.enter_context(write_transaction(host_db))
         sources = _connector_sources(stores, op, policy, links, _KEEP_USES)
         protected = target is not None and authorize_note_attachments(
             iq_db, target.idea.id, policy, host_db=host_db, actor_id=op.actor_id
@@ -1327,9 +1335,7 @@ def keep_answer(
             authorize_note_attachments(
                 iq_db, note_id, policy, host_db=host_db, actor_id=op.actor_id
             )
-        if _copy_connector_sources(host_db, sources, note_id):
-            # Publish the protected content only after its pins are durable.
-            locks.close()
+        _copy_connector_sources(host_db, sources, note_id)
         return False, receipt
 
 

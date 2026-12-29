@@ -3,9 +3,10 @@
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
@@ -14,7 +15,7 @@ from deploy_workflow.accounts.store import utc_text, write_transaction
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.iq import chat, edition_rights, notes, theme_claims, thesis
 from deploy_workflow.iq import connector_observations as observations
-from deploy_workflow.iq.connectors import ConnectorError
+from deploy_workflow.iq.connectors import ConnectorError, ConnectorRights
 from deploy_workflow.iq.evidence_resolver import EvidenceConfig, Run
 from deploy_workflow.iq.monitoring_lineage import monitoring_writes_enabled
 from deploy_workflow.iq.publication_service import _DIGEST, Refused, _digest
@@ -310,14 +311,23 @@ def _save_pin(iq: Db, data: PinInput, doc: sqlite3.Row, *, promote: bool) -> Non
             iq.execute(sql, (data.note_id,))
 
 
-def pin_note_document(stores: Stores, evidence: EvidenceConfig, data: PinInput) -> dict[str, Any]:
+def pin_note_document(
+    stores: Stores,
+    evidence: EvidenceConfig,
+    data: PinInput,
+    *,
+    clock: Callable[[], datetime] | None = None,
+) -> dict[str, Any]:
     with ExitStack() as locks, write_transaction(stores[0]):
         iq = _writable_iq(stores)
         note = notes._note(iq, data.note_id)
         if note is None or note.owner_id != data.actor_id:
             raise Refused(404, "not_found")
         locks.enter_context(write_transaction(stores[1]))
-        _require_connector_retention(stores[1], evidence, data)
+        if clock is not None:
+            data = replace(data, now=max(data.now, clock()))
+        scope = stores[1], data.note_id, data.actor_id, evidence.outside, data.now
+        connector_rights(*scope, "retention", "display")
         idea = thesis.idea(iq, data.note_id)
         op = (data.note_id, data.actor_id, data.operation_id)
         digest = _digest((data.doc_id, data.role, data.claim_id))
@@ -344,15 +354,15 @@ def pin_note_document(stores: Stores, evidence: EvidenceConfig, data: PinInput) 
         return {"replayed": False, "rev": rev, "doc_id": data.doc_id}
 
 
-def _require_connector_retention(host: Db, evidence: EvidenceConfig, data: PinInput) -> None:
+def connector_rights(
+    host: Db, note_id: int, actor_id: int, outside: tuple[Path, ...], now: datetime, *uses: str
+) -> ConnectorRights:
+    authority = partial(authority_store.read_authority, outside=outside)
     rights = observations.evaluate_note_connector_rights(
-        host,
-        data.note_id,
-        actor_id=data.actor_id,
-        authority=partial(authority_store.read_authority, outside=evidence.outside),
-        now=data.now,
+        host, note_id, actor_id=actor_id, now=now, authority=authority
     )
     try:
-        observations.require_connector_rights(rights, ("retention", "display"))
+        observations.require_connector_rights(rights, uses)
     except ConnectorError as error:
         raise Refused(error.status, "not_found" if error.status == 404 else error.code) from None
+    return rights
