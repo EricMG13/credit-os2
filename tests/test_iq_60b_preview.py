@@ -3,14 +3,16 @@ import ast
 import json
 from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from unittest.mock import Mock
 
-import pytest
 import test_iq_60a_catalogue as fixture
+from pytest import mark, raises
 from test_iq_60a_catalogue import ALICE, AUTH, BOB, NOW, STAMP, app, host
 
 from deploy_workflow.iq import app_preview, app_store
+from deploy_workflow.iq.app_store import AppNotFound, AppRefused
 from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
 
 __all__ = ["app", "host"]
@@ -18,15 +20,12 @@ SCOPE = {"actor": ALICE, "authority": AUTH, "now": NOW}
 ISSUERS = ("issuer_a", "issuer_b", "issuer_c")
 UNAVAILABLE_MESSAGE = "Unavailable under current access."
 UNAVAILABLE = {"status": "unavailable", "message": UNAVAILABLE_MESSAGE, "rows": [], "warnings": []}
+_save = partial(app_store.create_app, app_id="rv_app", operation_id="save", expected_rev=0, **SCOPE)
 
 
 def _preview(host, issuers=ISSUERS[:1], *, bindings=None, **options):
     bound = {"issuers": list(issuers), "period": None, "cutoffDate": None} | (bindings or {})
     return app_preview.preview_app(host, bindings=bound, **(SCOPE | options))
-
-
-def _save(db, app, key="rv_app"):
-    app_store.create_app(db, key, definition=app, operation_id="save", expected_rev=0, **SCOPE)
 
 
 def _approve(host, connector, version=1, *, audience=fixture.PUBLIC, **field):
@@ -47,10 +46,8 @@ def _record(host, issuer, value="180", **changes):
 
 def test_cohort_read_only(host, app):
     with host:
-        for issuer, value in zip(
-            (*ISSUERS, "issuer_zero"), ["180", "220", "260", "0"], strict=True
-        ):
-            _record(host, issuer, value)
+        for issuer, val in zip((*ISSUERS, "issuer_zero"), ["180", "220", "260", "0"], strict=True):
+            _record(host, issuer, val)
         _record(host, "issuer_prior", period="2025")
     writes = host.total_changes
     host.execute("PRAGMA query_only = ON")
@@ -67,51 +64,47 @@ def test_cohort_read_only(host, app):
         assert comparison["warnings"] == ([warning] if expected is None else [])
     assert host.total_changes == writes and not host.in_transaction
     for issuer in ("ID:", "id:  "):
-        with pytest.raises(app_store.AppRefused, match="^invalid_request$"):
-            _preview(host, (issuer,), definition=app)
+        raises(AppRefused, _preview, host, (issuer,), definition=app).match("^invalid_request$")
 
 
-@pytest.mark.parametrize("version", [1, 2])
+@mark.parametrize("version", [1, 2])
 def test_saved_switch_sparse_cutoff_and_latest_revision(host, app, version):
     app["defaultCutoffPolicy"] = "accepted_utc_inclusive"
-    _save(host, app)
+    _save(host, definition=app)
     later = (NOW + timedelta(hours=1)).isoformat()
     with host:
         _record(host, "issuer_a", ingested=later)
         _record(host, "issuer_b", "220")
         _record(host, "issuer_c", published=None)
         _record(host, "issuer_d", published=later)
-    bound = {"app_id": "rv_app", "bindings": {"cutoffDate": STAMP, "period": "2026"}}
-    block = _preview(host, ISSUERS[1:], **bound)["blocks"][1]
-    assert block["status"] == "sparse"
-    recorded, sparse = block["rows"]
-    assert (recorded["issuerId"], recorded["valueText"]) == ("issuer_b", "220")
+    run = partial(_preview, host, app_id="rv_app", bindings={"cutoffDate": STAMP, "period": "2026"})
+    block = run(ISSUERS[1:])["blocks"][1]
+    hit, sparse = block["rows"]
+    assert (block["status"], hit["issuerId"], hit["valueText"]) == ("sparse", "issuer_b", "220")
     assert (sparse["status"], sparse["displayText"]) == ("not_recorded", "Not recorded")
     users = ("issuer_a", "issuer_d", "issuer_sparse")
-    rows = _preview(host, users, **bound)["blocks"][1]["rows"]
-    assert [row["valueText"] for row in rows] == ["180", None, None]
+    assert [row["valueText"] for row in run(users)["blocks"][1]["rows"]] == ["180", None, None]
     with host:
         fixture._version(host, "conn_rv", 2, action="register")
         fixture._field(host, "conn_rv", 2)
         _record(host, "issuer_a", version=version, rev="r2", status="withheld", created=later)
         _record(host, "issuer_naive", published=NOW.replace(tzinfo=None).isoformat())
-    assert _preview(host, users, **bound)["blocks"][1:] == [UNAVAILABLE] * 3
-    naive = _preview(host, ("issuer_naive",), **bound)["blocks"][1]["rows"][0]
+    assert run(users)["blocks"][1:] == [UNAVAILABLE] * 3
+    naive = run(("issuer_naive",))["blocks"][1]["rows"][0]
     assert naive["status"] == "not_recorded" and naive["valueText"] is None
 
 
-@pytest.mark.parametrize(("active", "age"), [(90, 75), (30, 45)])
+@mark.parametrize(("active", "age"), [(90, 75), (30, 45)])
 def test_dual_freshness_and_null_display(host, app, active, age):
-    _save(host, app)
+    _save(host, definition=app)
     with host:
-        version = """INSERT INTO connector_versions
-            SELECT connector_id, 2, display_name, operator_name, operator_contact, source_class,
-                   approved_endpoints_json, credential_binding_name, schema_sha256, audience_json,
-                   supported_dimensions_json, ?, cutoff_policy, rights_json, created_by, created_at
-            FROM connector_versions WHERE connector_id='conn_rv' AND version=1"""
+        sql = """INSERT INTO connector_versions SELECT connector_id, 2, display_name, operator_name,
+        operator_contact, source_class, approved_endpoints_json, credential_binding_name,
+        schema_sha256, audience_json, supported_dimensions_json, ?, cutoff_policy, rights_json,
+        created_by, created_at FROM connector_versions WHERE connector_id='conn_rv' AND version=1"""
         approval = """INSERT INTO connector_audit_ops VALUES
             ('conn_rv', 100, 'op-2', 'approve', ?, 0, 2, 'approved', '{"activeVersion":2}', ?)"""
-        host.execute(version, (active,))
+        host.execute(sql, (active,))
         host.execute(approval, (fixture.B, STAMP))
         fixture._field(host, "conn_rv", 2)
         fixture._state(host, "conn_rv", 2)
@@ -120,13 +113,8 @@ def test_dual_freshness_and_null_display(host, app, active, age):
             _record(host, f"issuer_{letter}", None if status == "fresh" else "180", status=status)
         _record(host, "issuer_e", currency="EUR")
     rows = _preview(host, (*ISSUERS, "issuer_d", "issuer_e"), app_id="rv_app")["blocks"][1]["rows"]
-    assert [r["status"] for r in rows] == [
-        "stale",
-        "missing",
-        "incompatible",
-        "fresh",
-        "incompatible",
-    ]
+    statuses = ["stale", "missing", "incompatible", "fresh", "incompatible"]
+    assert [r["status"] for r in rows] == statuses
     assert all(row["valueText"] is row["displayText"] is None for row in rows[1:])
 
 
@@ -140,26 +128,24 @@ def test_private_preview_has_uniform_unavailability(host, app):
         _record(host, issuer, connector=source, obs="raw-other", raw="other", period="2025")
     for block in app["blocks"][1:3]:
         block["capabilityPin"]["connectorId"] = source
-    _save(host, app)
-    scope = {"definition": app, "bindings": {"period": "2026"}}
-    assert _preview(host, (issuer,), **scope)["blocks"][1]["rows"][0]["valueText"] == "180"
-    denied = _preview(host, (issuer,), actor=BOB, **scope)
-    assert _preview(host, (issuer,), simulate_restricted=True, **scope) == denied
-    assert _preview(host, (issuer, "other"), **scope) == denied
+    _save(host, definition=app)
+    draft = partial(_preview, host, issuers=(issuer,), definition=app, bindings={"period": "2026"})
+    assert draft()["blocks"][1]["rows"][0]["valueText"] == "180"
+    denied = draft(actor=BOB)
+    assert draft(simulate_restricted=True) == denied == draft(issuers=(issuer, "other"))
     assert _preview(host, (issuer,), app_id="rv_app") == denied
     for key in ("rv_app", "unknown"):
-        with pytest.raises(app_store.AppNotFound, match="^unavailable$"):
-            _preview(host, app_id=key, actor=BOB)
+        raises(AppNotFound, _preview, host, app_id=key, actor=BOB).match("^unavailable$")
     for block in app["blocks"][1:3]:
         block["capabilityPin"]["connectorId"] = "conn_nope"
-    assert denied == _preview(host, (issuer,), **scope)
+    assert denied == draft()
     assert denied["blocks"][1:] == [UNAVAILABLE] * 3
     assert (denied["completionStatus"], denied["completionLabel"]) == ("incomplete", "Not complete")
     assert all(word not in json.dumps(denied).lower() for word in ("dogwood", "oas_bps"))
 
 
-@pytest.mark.parametrize("connector", ["conn_rv", "conn_named"])
-@pytest.mark.parametrize("issuer", ["issuer_a", "raw_a"])
+@mark.parametrize("connector", ["conn_rv", "conn_named"])
+@mark.parametrize("issuer", ["issuer_a", "raw_a"])
 def test_preview_honors_issuer_revocation(host, app, connector, issuer):
     with host:
         if connector == "conn_named":
@@ -176,7 +162,7 @@ def test_unavailable_pin_does_not_hide_obsolete_schema(host, app):
     app["blocks"][1]["capabilityPin"]["connectorId"] = "conn_old"
     with host:
         _approve(host, "conn_old")
-    _save(host, app)
+    _save(host, definition=app)
     with host:
         fixture._state(host, "conn_old", status="suspended")
         _approve(host, "conn_rv", 2, scale="100", digest=fixture.C)
@@ -186,9 +172,7 @@ def test_unavailable_pin_does_not_hide_obsolete_schema(host, app):
     assert result["migrationPreview"]["fieldChanges"] == {"scale": ["1", "100"]}
 
 
-@pytest.mark.parametrize(
-    "code", ["executable_content_forbidden", "method_unavailable", "cycle_detected"]
-)
+@mark.parametrize("code", ["executable_content_forbidden", "method_unavailable", "cycle_detected"])
 def test_invalid_blocks_refuse_before_observations(host, app, code):
     first, second = app["blocks"][1:3]
     first["capabilityPin"]["connectorId"] = "conn_nope"
@@ -200,20 +184,18 @@ def test_invalid_blocks_refuse_before_observations(host, app, code):
         second["inputBindings"][0]["from"] = "block:cmp"
     statements = []
     host.set_trace_callback(statements.append)
-    with pytest.raises(app_store.AppRefused, match=f"^{code}$"):
-        _preview(host, definition=app)
+    raises(AppRefused, _preview, host, definition=app).match(f"^{code}$")
     assert not any("connector_observations" in sql for sql in statements)
 
 
 def test_reserved_ids_and_authority(host, app):
     for key in ("validate", "preview", "trial-grid"):
-        with pytest.raises(app_store.AppRefused, match="^invalid_app_id$"):
-            _save(host, app, key)
+        raises(AppRefused, _save, host, app_id=key, definition=app).match("^invalid_app_id$")
     outage = Mock(side_effect=AuthorityUnavailableError)
-    _save(host, app)
+    _save(host, definition=app)
     for target in ({"definition": app}, {"app_id": "rv_app"}, {"app_id": "missing"}):
-        pytest.raises(app_store.AppUnavailable, _preview, host, authority=outage, **target)
-    with pytest.raises(app_store.AppRefused, match="^invalid_request$"):
+        raises(app_store.AppUnavailable, _preview, host, authority=outage, **target)
+    with raises(AppRefused, match="^invalid_request$"):
         _preview(host, app_id="missing", bindings={"extra": None})
 
 
