@@ -6,8 +6,8 @@ from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from functools import partial
-from sqlite3 import Cursor, IntegrityError, Row
 from sqlite3 import Connection as Db
+from sqlite3 import Cursor, IntegrityError, Row
 from typing import Any, NotRequired, TypedDict, Unpack, cast
 
 from deploy_workflow.accounts.store import Account, utc_text, write_transaction
