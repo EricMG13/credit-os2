@@ -231,7 +231,9 @@ def test_restore_rejects_invalid_revision(db: sqlite3.Connection, value: str | b
     assert db.total_changes == changes
 
 
-@pytest.mark.parametrize("evidence", ["all", "desk_roster", "desk_roster_audit", "app_shares"])
+@pytest.mark.parametrize(
+    "evidence", ["all", "desk_roster", "desk_roster_audit", "app_shares", "app_desk_defaults"]
+)
 def test_restore_rejects_missing_revision_with_roster_history(
     db: sqlite3.Connection, evidence: str
 ) -> None:
