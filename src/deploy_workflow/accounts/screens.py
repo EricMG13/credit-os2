@@ -359,6 +359,16 @@ CREATE TABLE IF NOT EXISTS screens(
     CHECK (desk_default = 0 OR shared = 1)
 );
 CREATE INDEX IF NOT EXISTS idx_screens_owner ON screens(owner);
+CREATE TABLE IF NOT EXISTS screen_app_refs(
+    screen_id TEXT PRIMARY KEY REFERENCES screens(id) ON DELETE CASCADE,
+    owner INTEGER NOT NULL CHECK (typeof(owner) = 'integer' AND owner > 0),
+    ref_token TEXT NOT NULL UNIQUE,
+    app_version INTEGER NOT NULL CHECK (typeof(app_version) = 'integer' AND app_version >= 1),
+    projection_seq INTEGER NOT NULL CHECK (
+        typeof(projection_seq) = 'integer' AND projection_seq > 0
+    ),
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS baselines(
     screen_id TEXT PRIMARY KEY REFERENCES screens(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,

@@ -52,9 +52,9 @@ _INITIAL = [
 
 
 def _assert_v4(db: sqlite3.Connection) -> None:
-    assert db.execute("PRAGMA user_version").fetchone() == (4,)
+    assert db.execute("PRAGMA user_version").fetchone() == (5,)
     sql = "SELECT value FROM schema_meta WHERE key='schema_version'"
-    assert db.execute(sql).fetchone() == ("4",)
+    assert db.execute(sql).fetchone() == ("5",)
     objects = {tuple(row) for row in db.execute("SELECT type, name FROM sqlite_schema")}
     assert {("table", table) for table in _TABLES} <= objects
     assert {("trigger", trigger) for trigger in _TRIGGERS} <= objects

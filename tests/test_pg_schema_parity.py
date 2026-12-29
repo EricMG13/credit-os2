@@ -103,15 +103,20 @@ def test_iq_money_and_percent_checks_reject_infinity() -> None:
         assert re.search(check, definition), (table, column)
 
 
-def _normalize_index(sql: str) -> str:
-    return re.sub(r"\s+", "", sql.lower()).replace("iq.", "").replace("ifnull(", "coalesce(")
+def _normalize_index(sql: str, schema: str) -> str:
+    compact = re.sub(r"\s+", "", sql.lower())
+    return compact.replace(f"{schema}.", "").replace("ifnull(", "coalesce(")
 
 
-def test_iq_unique_indexes_match_sqlite() -> None:
-    sqlite_indexes = {sql for sql in chat_schema.DDL if sql.startswith("CREATE UNIQUE INDEX ")}
-    pg_indexes = re.findall(r"^CREATE UNIQUE INDEX [^;]+;", _PG_DDL, re.MULTILINE)
-    assert {_normalize_index(sql[:-1]) for sql in pg_indexes} == {
-        _normalize_index(sql) for sql in sqlite_indexes
+@pytest.mark.parametrize("schema", ["iq", "host_private"])
+def test_iq_unique_indexes_match_sqlite(schema: str) -> None:
+    ddl = chat_schema.DDL if schema == "iq" else host_private._DDL
+    sqlite_indexes = {sql for sql in ddl if sql.startswith("CREATE UNIQUE INDEX ")}
+    pg_indexes = re.findall(
+        rf"^CREATE UNIQUE INDEX \w+ ON {schema}\.\w+[^;]*;", _PG_DDL, re.MULTILINE
+    )
+    assert {_normalize_index(sql[:-1], schema) for sql in pg_indexes} == {
+        _normalize_index(sql, schema) for sql in sqlite_indexes
     }
 
 
