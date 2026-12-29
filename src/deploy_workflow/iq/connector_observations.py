@@ -154,8 +154,6 @@ def _observation(
         if now is not None and values["status"] == "fresh":
             time_field = _FRESHNESS_TIME[policy["cutoff_policy"]]
             basis = values[time_field]
-            if basis is None and time_field != "release_vintage":
-                basis = values["ingestion_time"]
             if basis is None or not (
                 0 <= (now - basis).total_seconds() <= policy["max_age_seconds"]
             ):
@@ -217,10 +215,12 @@ def record_observation(
     stamp = _utc_stamp(now)
     with store.write_transaction(host):
         _check_field(host, data)
-        latest = _latest(host, observation.connector_id, observation.observation_id)
+        connector, obs_id = observation.connector_id, observation.observation_id
+        latest = _latest(host, connector, obs_id)
         key = tuple(data[name] for name in _KEY)
         if (saved := _cursor(host, _EXACT, *key).fetchone()) is not None:
-            if saved != latest:
+            # A staged record leaves the current approved correction eligible for retry.
+            if saved != latest and saved != _latest(host, connector, obs_id, approved=True):
                 raise ConnectorConflict(409, "observation_version_conflict")
             return _observation(saved)
         if latest is not None and stamp <= latest["created_at"]:
@@ -267,9 +267,11 @@ def _decision_time(authority: Authority, *bounds: datetime | None) -> datetime:
 def _require_visible(host: Connection, row: Row | None) -> Row:
     if row is None or row["connector_id"] is None or row["status"] in _WITHHELD:
         raise ConnectorNotFound()
-    latest = _latest(host, row["connector_id"], row["observation_id"], approved=True)
-    if latest is None or latest["status"] in _WITHHELD:
-        raise ConnectorNotFound()
+    connector, obs_id = row["connector_id"], row["observation_id"]
+    for approved in (True, False):
+        latest = _latest(host, connector, obs_id, approved=approved)
+        if latest is None or latest["status"] in _WITHHELD:
+            raise ConnectorNotFound()
     return row
 
 
@@ -408,9 +410,9 @@ def pin_observation_to_note(
         row = _require_visible(host, _cursor(host, _EXACT, *key).fetchone())
         roots = pin.get("outside", ())
         source = pin.get("authority")
-        if source is None and clock is None:
+        if clock is None:
             clock = partial(datetime.now, UTC)
-        post_lock_now = clock() if clock is not None else None
+        post_lock_now = clock()
         live = _authority(source, roots, now=post_lock_now)
         now = _decision_time(live, pin["now"], post_lock_now)
         policy, rights = _live_policy(host, row, actor.id, live, now, outside=roots)
@@ -424,6 +426,13 @@ def copy_note_connector_pins(host: Connection, source: int, target: int) -> bool
     """Carry provenance inside the calling service's authorized write boundary."""
     if not has_table(host, "note_connector_pins"):
         return False
+    conflict = """SELECT 1 FROM note_connector_pins incoming
+                  JOIN note_connector_pins existing
+                    USING (connector_id, descriptor_version, observation_id, observation_version)
+                  WHERE incoming.note_id=? AND existing.note_id=?
+                    AND incoming.role<>existing.role LIMIT 1"""
+    if host.execute(conflict, (source, target)).fetchone() is not None:
+        raise ConnectorConflict(409, "pin_role_conflict")
     sql = """INSERT INTO note_connector_pins
              SELECT ?, connector_id, descriptor_version, observation_id, observation_version,
                     role, pinned_by, pinned_at

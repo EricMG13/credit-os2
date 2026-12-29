@@ -28,6 +28,16 @@ const rights = {
 const fields = [
   { fieldId: "yield", label: "Yield", unit: "bp", limitations: "Business days only" },
 ];
+const permittedSource = {
+  connectorId: "desk",
+  displayName: "Desk rates",
+  sourceClass: "macro",
+  cutoffPolicy: "as_of_date",
+  freshness: "fresh",
+  coverage: ["period"],
+  fields,
+  rights,
+};
 const button = (name: string) => screen.getByRole("button", { name });
 afterEach(vi.unstubAllGlobals);
 
@@ -202,7 +212,9 @@ it.each([
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("combobox", { name: "Connector" })).toBeNull();
   expect(screen.queryByText(/^Status /)).toBeNull();
-  await waitFor(() => expect(button("Refresh connectors")).toHaveFocus());
+  await waitFor(() => {
+    expect(button("Refresh connectors")).toHaveFocus();
+  });
 
   press(await refreshConnectors());
   const dialog = await screen.findByRole("dialog");
@@ -333,17 +345,7 @@ it.each([
 });
 
 it("loads permitted metadata only when the mounted IQ picker is opened", async () => {
-  const source = {
-    connectorId: "desk",
-    displayName: "Desk rates",
-    sourceClass: "macro",
-    cutoffPolicy: "as_of_date",
-    freshness: "fresh",
-    coverage: ["period"],
-    fields,
-    rights,
-    credentialBindingName: "SECRET_VALUE",
-  };
+  const source = { ...permittedSource, credentialBindingName: "SECRET_VALUE" };
   const fetcher = vi.fn<typeof fetch>((input) =>
     urlOf(input) === analyst
       ? Promise.resolve(Response.json({ connectors: [source] }))
@@ -363,6 +365,78 @@ it("loads permitted metadata only when the mounted IQ picker is opened", async (
   }
   expect(picker.getAllByText(/ · (Allowed|Denied)$/)).toHaveLength(6);
   expect(picker.queryByText("SECRET_VALUE")).toBeNull();
+});
+
+it.each([
+  ["focus", "suspension"],
+  ["visibilitychange", "audience removal"],
+  ["viewer", "authority failure"],
+] as const)("clears the open picker on %s after %s", async (trigger, change) => {
+  const pending = makeDeferred();
+  const loadSources = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ connectors: [permittedSource] }))
+    .mockReturnValueOnce(pending.promise);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((input) => (urlOf(input) === analyst ? loadSources() : pendingResponse())),
+  );
+  const { rerender } = render(<IqChat viewerId={7} />);
+  press(button("Data sources"));
+  expect(await screen.findByText("Desk rates")).toBeVisible();
+
+  if (trigger === "viewer") {
+    rerender(<IqChat viewerId={8} />);
+  } else if (trigger === "visibilitychange") {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    fireEvent(document, new Event(trigger));
+    visibility.mockRestore();
+  } else {
+    fireEvent(window, new Event(trigger));
+  }
+  const picker = within(screen.getByRole("region", { name: "Data sources" }));
+  expect(picker.getByRole("status")).toHaveTextContent("Loading data sources…");
+  expect(picker.queryByText("Desk rates")).toBeNull();
+  if (change === "authority failure") {
+    pending.resolve(Response.json({ error: "unavailable" }, { status: 503 }));
+    expect(await picker.findByRole("alert")).toHaveTextContent("Data sources could not be loaded.");
+  } else {
+    pending.resolve(Response.json({ connectors: [] }));
+    expect(await picker.findByText("No data sources are available.")).toBeVisible();
+  }
+  expect(picker.queryByText("Desk rates")).toBeNull();
+  expect(loadSources).toHaveBeenCalledTimes(2);
+});
+
+it("shows field permissions separately from permissive connector defaults", async () => {
+  const defaults = { ...rights, quote: true, export: true };
+  const source = {
+    ...permittedSource,
+    rights: defaults,
+    fields: [
+      { ...fields[0], rights: { ...defaults, quote: false, export: false } },
+      { fieldId: "tenor", label: "Tenor", unit: "years", limitations: "Full years" },
+    ],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((input) =>
+      urlOf(input) === analyst ? jsonReply({ connectors: [source] }) : pendingResponse(),
+    ),
+  );
+  render(<IqChat />);
+  press(button("Data sources"));
+  const picker = within(screen.getByRole("region", { name: "Data sources" }));
+  expect(await picker.findByText("Connector defaults")).toBeVisible();
+  const yieldField = picker.getByText("Yield").closest("li");
+  if (!yieldField) throw new Error("Yield field is missing its list item");
+  expect(within(yieldField).getByText("quote · Denied")).toBeVisible();
+  expect(within(yieldField).getByText("export · Denied")).toBeVisible();
+  expect(picker.getByText("quote · Allowed")).toBeVisible();
+  expect(picker.getByText("export · Allowed")).toBeVisible();
+  const tenorField = picker.getByText("Tenor").closest("li");
+  expect(tenorField).toHaveTextContent("Full years");
+  expect(tenorField).not.toHaveTextContent(/Allowed|Denied/u);
 });
 
 it("opens permitted Research Notes without mounting Admin chat for a granted analyst", async () => {
@@ -399,7 +473,72 @@ it("opens permitted Research Notes without mounting Admin chat for a granted ana
   expect(chatRequests).toHaveLength(0);
 });
 
-it("clears the queue and reloads on a cancellation-only acknowledgement", async () => {
+const notesAnalyst = {
+  id: 7,
+  display_name: "Proof Analyst",
+  profile_type: "analyst",
+  capabilities: { iq_access: true },
+};
+const memoryPath = "/connected/iq/memory";
+
+it("refuses direct Memory navigation for a Notes-granted Analyst", async () => {
+  const fetcher = vi.fn<typeof fetch>((input) =>
+    urlOf(input) === "/auth/me" ? jsonReply({ account: notesAnalyst }) : pendingResponse(),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  render(<ConnectedApp path="/iq/memory" mode="live" signIn />);
+  expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+  expect(fetcher.mock.calls.some(([input]) => urlOf(input) === memoryPath)).toBe(false);
+});
+
+it("opens Memory when the service confirms local mode", async () => {
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const path = urlOf(input);
+    if (path === "/auth/me") return jsonReply({ account: { ...notesAnalyst, local: true } });
+    if (path === memoryPath) return jsonReply({ rows: [], privatePartExists: false });
+    return pendingResponse();
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<ConnectedApp path="/iq/memory" mode="live" />);
+  expect(await screen.findByText("No saved memory")).toBeVisible();
+});
+
+it("clears Memory during profile refresh and unmounts it after same-account demotion", async () => {
+  const profileRefresh = makeDeferred();
+  const row = {
+    id: 13,
+    label: "private",
+    text: "Retained private Memory row",
+    state: "active",
+    rev: 1,
+    writtenInSession: null,
+    createdAt: "2026-12-27T02:00:00Z",
+    changedAt: "2026-12-27T02:00:00Z",
+  };
+  let refreshing = false;
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const path = urlOf(input);
+    if (path === "/auth/me") {
+      return refreshing
+        ? profileRefresh.promise
+        : jsonReply({ account: { ...notesAnalyst, profile_type: "admin" } });
+    }
+    if (path === memoryPath) return jsonReply({ rows: [row], privatePartExists: true });
+    return pendingResponse();
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<ConnectedApp path="/iq/memory" mode="live" signIn />);
+  expect(await screen.findByText(row.text)).toBeVisible();
+  refreshing = true;
+  fireEvent(window, new Event("focus"));
+  expect(screen.queryByText(row.text)).toBeNull();
+  profileRefresh.resolve(Response.json({ account: notesAnalyst }));
+  expect(await screen.findByRole("heading", { name: "Page not found" })).toBeVisible();
+  expect(screen.queryByText(row.text)).toBeNull();
+  expect(fetcher.mock.calls.filter(([input]) => urlOf(input) === memoryPath)).toHaveLength(1);
+});
+
+it("clears the queue and reloads on a production cancellation receipt", async () => {
   const sessionPath = `/connected/iq/sessions/${TEST_SID}`;
   const session = makeSession({
     queued: {
@@ -425,7 +564,7 @@ it("clears the queue and reloads on a cancellation-only acknowledgement", async 
     const path = urlOf(input);
     if (path === sessionPath) return loadSession();
     if (path === `${sessionPath}/queue/32` && init?.method === "DELETE") {
-      return jsonReply({ cancelled: true });
+      return jsonReply({ cancelled: true, items: [], paused: false, pauseCause: null });
     }
     return pendingResponse();
   });
@@ -442,6 +581,7 @@ it("clears the queue and reloads on a cancellation-only acknowledgement", async 
 
 it.each([
   [{ displayText: "4.3x", valueText: "4.3", unit: "x", scale: "", currency: null }, "4.3x"],
+  [{ displayText: null, valueText: "385", unit: "bp", scale: "1", currency: "USD" }, "USD 385 bp"],
   [
     { displayText: "", valueText: "42", unit: "per year", scale: "million", currency: "USD" },
     "USD 42 million per year",

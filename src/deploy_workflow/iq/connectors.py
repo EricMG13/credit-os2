@@ -707,8 +707,10 @@ def _impact(
 _REGISTRY = """SELECT s.*, v.display_name, v.source_class, v.audience_json, v.rights_json,
     v.credential_binding_name AS credentialBindingName, v.operator_contact, v.operator_name,
     v.cutoff_policy, v.supported_dimensions_json, v.max_age_seconds,
-    (SELECT json_group_array(json_object('fieldId', field_id, 'label', label, 'unit', unit,
-                'limitations', limitations)) FROM field_descriptors f
+    (SELECT json_group_array(json_patch(
+        json_object('fieldId', field_id, 'label', label, 'unit', unit, 'limitations', limitations),
+        CASE WHEN ? THEN json_object('rightsOverride', f.rights_override_json) ELSE '{}' END
+    )) FROM field_descriptors f
      WHERE (f.connector_id, f.descriptor_version) = (s.connector_id, s.active_version)
        AND coalesce(json_type(f.rights_override_json, '$.display'), 'true') = 'true') AS fields
     FROM connector_state s JOIN connector_versions v
@@ -718,7 +720,7 @@ _REGISTRY = """SELECT s.*, v.display_name, v.source_class, v.audience_json, v.ri
 
 def list_connectors_admin(host: Db, actor: Account) -> list[Projection]:
     _require_admin(actor)
-    return [dict(row) for row in _cursor(host, _REGISTRY, None, None)]
+    return [dict(row) for row in _cursor(host, _REGISTRY, False, None, None)]
 
 
 class _AnalystScope(_AuthorityScope, total=False):
@@ -767,7 +769,7 @@ def _accessible(
     if not _enabled(actor):
         raise ConnectorNotFound()
     denied = live.suspended_connectors if live is not None else frozenset()
-    for row in _cursor(db, _REGISTRY, key, key):
+    for row in _cursor(db, _REGISTRY, True, key, key):
         if row["status"] not in ("approved", "suspended") or row["connector_id"] in denied:
             continue
         audience = json.loads(row["audience_json"])
@@ -789,8 +791,13 @@ def _project(row: Row, now: datetime) -> Projection | None:
     identity = {"connectorId": row["connector_id"], "displayName": row["display_name"]}
     source = {"sourceClass": row["source_class"], "cutoffPolicy": row["cutoff_policy"]}
     scope = {"coverage": json.loads(row["supported_dimensions_json"]), "freshness": freshness}
-    fields = {"fields": json.loads(row["fields"]), "rights": asdict(rights)}
-    return identity | source | scope | fields
+    flags = asdict(rights)
+    fields: list[Projection] = json.loads(row["fields"])
+    for field in fields:
+        override = cast(str | None, field.pop("rightsOverride", None))
+        if (effective := _field_rights(rights, override)) != flags:
+            field["rights"] = effective
+    return identity | source | scope | {"fields": fields, "rights": flags}
 
 
 def list_connectors_analyst(

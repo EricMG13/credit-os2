@@ -74,7 +74,9 @@ RECEIVED_SECOND = datetime.fromisoformat("2026-02-27T14:00:00Z")
 SOURCE = "synthetic:release-control"
 MARKER = "Synthetic DGS10 release 2026-01-30 at 1330 UTC 2.40 percent"
 HEADER = "observation_date,release_vintage_utc,value_text\n"
-CONNECTOR = MacroConnectorField("macro_control", 1, "yield", "acme", "Synthetic Treasury yield")
+CONNECTOR = MacroConnectorField(
+    "macro_control", 1, "fred:DGS10", "acme", "Synthetic Treasury yield"
+)
 MACRO_FIELD = FIELD | {
     "field_id": CONNECTOR.field_id,
     "unit": PERCENT,
@@ -310,6 +312,7 @@ def test_staging_gets_definition_from_registered_descriptor(
             host, archived_release, actor=live.owner, field=field, now=NOW
         )
         assert staged.definition == "Synthetic Treasury yield"
+        assert staged.source_locator == f"fred:DGS10 | {SOURCE}"
         missing = replace(field, descriptor_version=2)
         with pytest.raises(ConnectorRefused, match="^incompatible_macro_field$"):
             record_macro_observation(
@@ -317,10 +320,31 @@ def test_staging_gets_definition_from_registered_descriptor(
             )
 
 
-def test_old_date_only_release_is_stale_even_when_ingested_today(live, vintage_db) -> None:
-    release = date(2026, 1, 30)
+def test_staging_refuses_another_series_with_the_same_unit(live, vintage_db) -> None:
+    spread = MacroSeries("fred", "BAMLH0A0HYM2", PERCENT)
+    body = HEADER + f"{DAY},{FIRST},2.40\n"
+    ingest_macro_csv(vintage_db, spread, body, ingested_at=RECEIVED_FIRST, source_ref=SOURCE)
+    result = query_macro_as_of(vintage_db, spread, DAY, cutoff=RECEIVED_FIRST)
+    assert result.status == "ok"
+    with _host(live) as host:
+        _approve(host, live.owner)
+        before = tuple(host.iterdump())
+        with pytest.raises(ConnectorRefused, match="^incompatible_macro_field$"):
+            record_macro_observation(host, result, actor=live.owner, field=CONNECTOR, now=NOW)
+        assert tuple(host.iterdump()) == before
+
+
+@pytest.mark.parametrize(
+    ("release", "expected_instant", "status"),
+    (
+        (date(2026, 1, 30), datetime(2026, 1, 30, 23, 59, 59, 999999, tzinfo=UTC), "stale"),
+        (NOW.date(), NOW, "fresh"),
+    ),
+)
+def test_date_only_release_freshness(live, vintage_db, release, expected_instant, status) -> None:
     _ingest(vintage_db, release.isoformat(), ingested=NOW)
-    result = _query(vintage_db, cutoff=NOW)
+    cutoff = NOW.date() if release == NOW.date() else NOW
+    result = _query(vintage_db, cutoff=cutoff)
     with _host(live) as host:
         _approve(host, live.owner)
         saved = record_macro_observation(host, result, actor=live.owner, field=CONNECTOR, now=NOW)
@@ -333,9 +357,8 @@ def test_old_date_only_release_is_stale_even_when_ingested_today(live, vintage_d
             requested_use="display",
             now=NOW,
         )
-    end_of_day = datetime(2026, 1, 30, 23, 59, 59, 999999, tzinfo=UTC)
-    assert resolved.publication_time == resolved.release_vintage == end_of_day
-    assert (resolved.status, resolved.ingestion_time, resolved.value_text) == ("stale", NOW, "2.40")
+    assert resolved.publication_time == resolved.release_vintage == expected_instant
+    assert (resolved.status, resolved.ingestion_time, resolved.value_text) == (status, NOW, "2.40")
 
 
 @pytest.fixture

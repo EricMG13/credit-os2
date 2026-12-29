@@ -41,6 +41,7 @@ import {
   RunProgress,
   SignalLive,
   StartRun,
+  canOpenIqMemory,
   routeOf,
   type Route,
 } from "./connectedRoutes";
@@ -109,7 +110,7 @@ function isAdminOnlyRoute(route: Route): boolean {
 }
 
 function isIqUserRoute(route: Route): boolean {
-  return route.kind === "iq" || route.kind === "iq-session" || route.kind === "iq-memory";
+  return route.kind === "iq" || route.kind === "iq-session";
 }
 
 function areaOf(route: Route): Area | null {
@@ -256,6 +257,9 @@ function useRouteAccount(
   const [verdict, setVerdict] = useState<{ revision: number; account: Account | null } | null>(
     null,
   );
+  const [profileCheck, setProfileCheck] = useState<"pending" | "verified" | "unavailable">(
+    "pending",
+  );
   const verdictRef = useRef<typeof verdict>(null);
   const pending = useRef<AbortController | null>(null);
   if (!signedIn && !local && verdict !== null) setVerdict(null);
@@ -269,6 +273,7 @@ function useRouteAccount(
       pending.current?.abort();
       const controller = new AbortController();
       pending.current = controller;
+      setProfileCheck("pending");
       const wasEnded = sessionEndedStore.snapshot();
       return readAccountState(controller.signal)
         .catch((error: unknown) => {
@@ -278,6 +283,7 @@ function useRouteAccount(
         })
         .then((result) => {
           if (controller.signal.aborted || (!wasEnded && sessionEndedStore.snapshot())) return;
+          setProfileCheck(result.kind === "unavailable" ? "unavailable" : "verified");
           if (result.kind === "unavailable") {
             // Only a verdict for this revision can survive a signed-in refresh failure.
             const previous = verdictRef.current;
@@ -326,6 +332,7 @@ function useRouteAccount(
     adminAccess: access === "admin" && restoring ? "loading" : access,
     iqAccess: iqAccess && !restoring,
     iqPending: access === "loading" || (iqAccess && restoring),
+    profileCheck: restoring ? "pending" : profileCheck,
     refreshAccount,
   };
 }
@@ -393,23 +400,21 @@ export function ConnectedApp({
   const routed = routeOf(spaUrl?.pathname ?? path, hasSignal, signedIn);
   const adminOnly = isAdminOnlyRoute(routed);
   const iqUser = isIqUserRoute(routed);
-  const local = !signIn && mode === "live" && !readOnly && iqUser;
-  const { account, adminAccess, iqAccess, iqPending, refreshAccount } = useRouteAccount(
-    signedIn,
-    accountRestores,
-    local,
-    acceptActor,
-  );
+  const iqMemory = routed.kind === "iq-memory";
+  const local = !signIn && mode === "live" && !readOnly && (iqUser || iqMemory);
+  const { account, adminAccess, iqAccess, iqPending, profileCheck, refreshAccount } =
+    useRouteAccount(signedIn, accountRestores, local, acceptActor);
   const admin = adminAccess === "admin";
   const iq = !readOnly && iqAccess;
   const accessPending =
     (adminOnly && adminAccess === "loading") ||
-    (iqUser && (iqPending || (local && !account && shellAccount.id !== null)));
+    (iqUser && (iqPending || (local && !account && shellAccount.id !== null))) ||
+    (iqMemory && (signedIn || local) && profileCheck === "pending");
   const canOpenAdmin = admin || (!readOnly && adminAccess === "off");
-  const route: Route =
-    !accessPending && ((adminOnly && !canOpenAdmin) || (iqUser && !iq))
-      ? { kind: "missing" }
-      : routed;
+  const canOpenMemory = !readOnly && profileCheck === "verified" && canOpenIqMemory(account);
+  const accessDenied =
+    (adminOnly && !canOpenAdmin) || (iqUser && !iq) || (iqMemory && !canOpenMemory);
+  const route: Route = !accessPending && accessDenied ? { kind: "missing" } : routed;
   const navigateInApp = useCallback((nextPath: string) => {
     window.history.pushState(null, "", nextPath);
     setSpaPath(nextPath);

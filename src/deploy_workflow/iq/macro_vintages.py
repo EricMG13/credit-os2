@@ -313,6 +313,8 @@ def query_macro_as_of(
 
 @dataclass(frozen=True)
 class MacroConnectorField:
+    """A connector field registered with the canonical provider:series_id as its field ID."""
+
     connector_id: str
     descriptor_version: int
     field_id: str
@@ -320,7 +322,9 @@ class MacroConnectorField:
     definition: str
 
 
-def _macro_definition(host: Connection, field: MacroConnectorField, unit: str) -> str:
+def _macro_definition(host: Connection, field: MacroConnectorField, series: MacroSeries) -> str:
+    if field.field_id != f"{series.provider}:{series.series_id}":
+        raise ConnectorRefused("incompatible_macro_field")
     sql = """SELECT v.source_class, f.unit, f.scale, f.currency,
                     f.value_kind, f.definition
              FROM field_descriptors f JOIN connector_versions v
@@ -329,7 +333,7 @@ def _macro_definition(host: Connection, field: MacroConnectorField, unit: str) -
     row = host.execute(
         sql, (field.connector_id, field.descriptor_version, field.field_id)
     ).fetchone()
-    expected = ("macro", unit, "1", None, "decimal")
+    expected = ("macro", series.unit, "1", None, "decimal")
     if row is None or tuple(row)[:5] != expected:
         raise ConnectorRefused("incompatible_macro_field")
     definition: str = row[5]
@@ -352,11 +356,15 @@ def record_macro_observation(
     if vintage is None:
         raise ConnectorRefused("vintage_unavailable")
     _require_admin(actor)
-    definition = _macro_definition(host, field, vintage.series.unit)
+    definition = _macro_definition(host, field, vintage.series)
     day, value = vintage.point.day, vintage.point.value_text
     release = vintage.release_vintage_utc
-    # Date-only releases are known to have occurred by the end of their UTC day.
-    instant = release if isinstance(release, datetime) else datetime.combine(release, time.max, UTC)
+    # First ingestion and the end of the release day both bound a date-only release.
+    instant = (
+        release
+        if isinstance(release, datetime)
+        else min(datetime.combine(release, time.max, UTC), vintage.ingestion_time_utc)
+    )
     basis = f"Release vintage: {release.isoformat()} ({vintage.precision_kind})"
     key = (field.issuer_id, field.field_id, vintage.series.series_id, str(day), release.isoformat())
     observation_id = hashlib.sha256(json.dumps(key).encode()).hexdigest()
@@ -369,7 +377,7 @@ def record_macro_observation(
         raw_issuer=field.issuer_id,
         perimeter="macro",
         period=day.isoformat(),
-        source_locator=vintage.source_ref,
+        source_locator=f"{field.field_id} | {vintage.source_ref}",
         value_text=value,
         display_text=None if value is None else value_text(value, vintage.series.unit),
         unit=vintage.series.unit,

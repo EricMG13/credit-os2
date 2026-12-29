@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from account_fixtures import make_account
+from test_iq_40a_publication_authority import ProofKey
 from test_iq_50a_observations import SAMPLE, _draft, _pin
 from test_iq_50a_registry_rights import DEFINITION, FIELD, NOW, RIGHTS, _change, _checks
 from test_iq_50a_schema_migration import _write_authority
@@ -23,13 +24,14 @@ from web_serving import serving, write_web_folder
 import react_frontend
 from deploy_workflow.accounts import entitlements, sessions, store
 from deploy_workflow.http_base import Reply
-from deploy_workflow.iq import connector_observations, connectors, install
+from deploy_workflow.iq import connector_observations, connectors, install, notes
 from deploy_workflow.iq import store as iq_store
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.host_private import open_host_private
-from deploy_workflow.storage_core.publications import DealEntitlementDto
+from deploy_workflow.storage_core.publications import DealEntitlementDto, UserFeatureGrantDto
 from react_frontend import Server, _SignalReplies, routes_data_sources, routes_notes
 from react_frontend import iq as iq_routes
+from react_frontend.coverage_engine.authz import Principal
 
 PICKER = "/connected/iq/data-sources"
 KEY = "internal_library"
@@ -142,7 +144,9 @@ def _observation(key: str, observation_id: str = SAMPLE.observation_id) -> str:
     return f"{PICKER}/{key}/observations/{observation_id}"
 
 
-def _publication_draft(app: App, stores: routes_notes.NoteStores) -> int:
+def _publication_draft(
+    app: App, stores: routes_notes.NoteStores, *, label: str = "private"
+) -> int:
     status, body = routes_notes.handle_notes_create_post(
         app.admin,
         stores=stores,
@@ -150,7 +154,7 @@ def _publication_draft(app: App, stores: routes_notes.NoteStores) -> int:
             "title": "Draft",
             "text": "Analyst prose",
             "issuer_id": SAMPLE.issuer_id,
-            "mnpi_label": "private",
+            "mnpi_label": label,
         },
     )
     assert status == 201
@@ -174,6 +178,50 @@ def test_draft_publish_preview_does_not_need_an_operation_id(app: App) -> None:
     assert status == 200
     assert body["authorityState"] == "held"
     assert body["eligible"] is False
+
+
+def test_implicit_publication_retry_rechecks_the_original_audience(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = _source(app, KEY)
+    handler = cast(type[_SignalReplies], app.server.RequestHandlerClass)
+    routes = handler._routes
+    assert routes is not None
+    signing = ProofKey()
+    monkeypatch.setattr(handler, "_routes", routes._replace(publication_config=signing.config))
+    post = partial(_call, app, "POST", token=app.admin_token)
+    audience = [app.admin.id, app.analyst.id]
+    activation = routes_notes._ACTIVATION
+    assert post(activation, payload=signing.envelope([app.admin.id], audience))[0] == 200
+    with install.connect(app.iq) as iq, closing(open_host_private(app.host)) as host:
+        note = _publication_draft(app, routes_notes.NoteStores(iq, host), label="public")
+        _pin(iq, host, app.admin, note, saved)
+
+    path = f"/connected/iq/notes/{note}/publish"
+    request: dict[str, object] = {"rev": 1}
+    with patch.object(notes, "_record_publication", side_effect=OSError("interrupted")):
+        assert post(path, payload=request) == (503, {"error": "notes_unavailable"})
+    with install.connect(app.iq, "ro") as iq:
+        operation = notes.publication_operation(iq, note)
+        assert operation is not None and operation["status"] == "committed_iq"
+        assert json.loads(operation["audience_json"]) == audience
+
+    assert post(activation, payload=signing.envelope([app.admin.id], [app.admin.id]))[0] == 200
+    _restrict_to_author(app)
+    assert _call(app, "GET", _observation(KEY), app.analyst_token) == UNAVAILABLE
+    before = _snapshot(app)[:2]
+    assert post(path, payload=request) == (404, {"error": "not_found"})
+    assert _snapshot(app)[:2] == before
+
+
+def _restrict_to_author(app: App) -> None:
+    audience = {"scope": "named_accounts", "account_ids": [app.admin.id], "issuer_ids": []}
+    definition = DEFINITION | {"version": 2, "fields": [FIELD_SPEC], "audience": audience}
+    with closing(open_host_private(app.host)) as host:
+        change = partial(_change, host, app.admin, connector_id=KEY)
+        change(connectors.register_connector, 3, definition=definition)
+        change(connectors.validate_connector, 4, checks=_checks(app.admin.id))
+        change(connectors.approve_connector, 5)
 
 
 def test_impact_preview_writes_nothing_even_when_renewal_is_due(app: App) -> None:
@@ -230,13 +278,20 @@ def test_impact_preview_rejects_expired_and_disabled_admin_sessions(app: App) ->
     assert _call(app, "GET", path, app.admin_token) == (401, {"error": "sign in first"})
 
 
-def _repair_request(rev: int) -> dict[str, object]:
+def _repair_request(rev: int, digest: object) -> dict[str, object]:
     return {
         "expectedRev": rev,
+        "expectedImpactDigest": digest,
         "action": "apply_repair",
         "operationId": "repair-reviewed",
         "reason": "Repair after reviewing impact",
     }
+
+
+def _reviewed_repair(app: App) -> dict[str, object]:
+    status, impact = _call(app, "GET", IMPACT + "?action=apply_repair", app.admin_token)
+    assert status == 200
+    return _repair_request(impact["currentRev"], impact["impactDigest"])
 
 
 def test_preview_and_repair_refuse_iq_startup_failure(
@@ -246,6 +301,7 @@ def test_preview_and_repair_refuse_iq_startup_failure(
     root, web = tmp_path / "off-root", tmp_path / "off-web"
     root.mkdir()
     startup = iq_routes.Off("not_this_build"), None
+    request = _reviewed_repair(app)
     monkeypatch.setattr(react_frontend, "_open_iq", lambda *args, **kwargs: startup)
     before = _snapshot(app)
     with serving(
@@ -258,7 +314,7 @@ def test_preview_and_repair_refuse_iq_startup_failure(
         path = IMPACT + "?action=apply_repair"
         assert _call(off, "GET", path, off.admin_token) == SERVICE_UNAVAILABLE
         repair = partial(_call, off, "POST", REPAIR, off.admin_token)
-        assert repair(_repair_request(3)) == SERVICE_UNAVAILABLE
+        assert repair(request) == SERVICE_UNAVAILABLE
         assert _call(off, "GET", CONNECTORS, off.admin_token)[0] == 200
     assert _snapshot(app) == before
 
@@ -267,10 +323,10 @@ def test_impact_and_repair_refuse_missing_iq_with_host_pins(app: App) -> None:
     saved = _source(app, KEY)
     with install.connect(app.iq) as iq, closing(open_host_private(app.host)) as host:
         _pin(iq, host, app.analyst, _draft(iq, app.analyst), saved)
+    request = _reviewed_repair(app)
     app.iq.unlink()
     path = IMPACT + "?action=apply_repair"
     assert _call(app, "GET", path, app.admin_token) == SERVICE_UNAVAILABLE
-    request = _repair_request(3)
     assert _call(app, "POST", REPAIR, app.admin_token, request) == SERVICE_UNAVAILABLE
     assert _revision(app) == (3, 1, 1)
     assert not app.iq.exists()
@@ -298,10 +354,7 @@ def test_preview_and_repair_use_the_same_explicit_target_version(app: App) -> No
     assert impact["permissionDelta"] == {"fields": {SAMPLE.field_id: permission}}
     latest_status, latest = preview(path)
     assert latest_status == 200 and latest["impactDigest"] != impact["impactDigest"]
-    request = _repair_request(7) | {
-        "targetVersion": 2,
-        "expectedImpactDigest": impact["impactDigest"],
-    }
+    request = _repair_request(7, impact["impactDigest"]) | {"targetVersion": 2}
     before = _snapshot(app)
     for value in ("", "0", "-1", "2.0", "9223372036854775808", "2&targetVersion=3"):
         assert preview(path + "&targetVersion=" + value) == INVALID_REQUEST
@@ -324,7 +377,7 @@ def test_repair_checks_impact_digest_after_note_pin_changes(app: App) -> None:
         note = _draft(iq, app.analyst)
         _pin(iq, host, app.analyst, note, saved)
     before = _snapshot(app)
-    request = _repair_request(3) | {"expectedImpactDigest": impact["impactDigest"]}
+    request = _repair_request(3, impact["impactDigest"])
     repair = partial(_call, app, "POST", REPAIR, app.admin_token)
     assert repair(request) == STALE_PREVIEW
     assert _snapshot(app) == before
@@ -360,11 +413,11 @@ def test_http_authority_outage_blocks_access_and_activation_but_allows_revocatio
     action = {"connectorId": KEY, "expectedRev": 5, "operationId": "authority-outage-approve"}
     assert mutate(action | {"action": "approve", "targetVersion": 2}) == SERVICE_UNAVAILABLE
     repair = partial(_call, app, "POST", REPAIR, app.admin_token)
-    assert repair(_repair_request(5)) == SERVICE_UNAVAILABLE
+    assert repair(_reviewed_repair(app)) == SERVICE_UNAVAILABLE
     assert _revision(app)[0] == 5
     status, suspended = mutate(action | {"action": "suspend", "operationId": "outage-suspend"})
     assert (status, suspended["status"], suspended["rev"]) == (200, "suspended", 6)
-    assert repair(_repair_request(6)) == SERVICE_UNAVAILABLE
+    assert repair(_reviewed_repair(app)) == SERVICE_UNAVAILABLE
     retire = action | {"action": "retire", "expectedRev": 6, "operationId": "outage-retire"}
     status, retired = mutate(retire)
     assert (status, retired["status"], retired["rev"]) == (200, "retired", 7)
@@ -385,6 +438,7 @@ def test_stale_preview_and_idempotent_repair(app: App) -> None:
     assert _snapshot(app) == before
     request = {
         "expectedRev": impact["currentRev"],
+        "expectedImpactDigest": impact["impactDigest"],
         "action": "apply_repair",
         "operationId": "repair-1",
         "reason": "Restore after review",
@@ -403,6 +457,7 @@ def test_stale_preview_and_idempotent_repair(app: App) -> None:
     assert status == 200 and impact["currentRev"] == rev + 1
     assert impact["permissionDelta"]["display"] == {"before": False, "after": True}
     request["expectedRev"] = impact["currentRev"]
+    request["expectedImpactDigest"] = impact["impactDigest"]
     status, applied = apply(request)
     assert (status, applied["rev"], applied["status"], applied["replayed"]) == (
         200,
@@ -613,8 +668,9 @@ def test_admin_mutation_rechecks_session_and_role_after_body_read(
         return body
 
     before = _snapshot(app)[:2]
+    request = _reviewed_repair(app)
     monkeypatch.setattr(_SignalReplies, "sized_body", read_then_change)
-    reply = _call(app, "POST", REPAIR, app.admin_token, _repair_request(3))
+    reply = _call(app, "POST", REPAIR, app.admin_token, request)
     forbidden, signed_out = (403, {"error": "forbidden"}), (401, {"error": "sign in first"})
     expected = forbidden if change == "demote" else signed_out
     assert reply == expected
@@ -656,17 +712,66 @@ def test_current_field_display_restriction_withholds_v1(app: App) -> None:
     assert get() == UNAVAILABLE
 
 
-def test_analyst_request_fails_closed(app: App) -> None:
+def test_analyst_picker_returns_effective_field_rights(app: App) -> None:
+    _source(app, KEY, fields=[FIELD_SPEC | {"rights_override": {"quote": False, "export": False}}])
+    status, payload = _call(app, "GET", PICKER, app.analyst_token)
+    assert status == 200
+    [source] = payload["connectors"]
+    assert source["rights"] == RIGHTS
+    assert source["fields"] == [
+        {
+            "fieldId": SAMPLE.field_id,
+            "label": "Spread",
+            "unit": SAMPLE.unit,
+            "limitations": "Reported",
+            "rights": RIGHTS | {"quote": False, "export": False},
+        }
+    ]
+
+
+def test_connector_routes_use_scheduler_host_directory(
+    app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _source(app, KEY)
+    handler = cast(type[_SignalReplies], app.server.RequestHandlerClass)
+    routes = handler._routes
+    assert routes is not None and app.server.scheduler.settings.host_private_dir == app.host
+    monkeypatch.setattr(handler, "_routes", routes._replace(host_private_dir=None))
+    with closing(open_host_private(app.host)) as db, store.write_transaction(db):
+        grant = UserFeatureGrantDto(
+            app.analyst.id, "iq_research_notes", True, app.admin.id, NOW.isoformat()
+        )
+        entitlements.grant_feature(db, grant)
+
+    status, payload = _call(app, "GET", "/auth/me", app.analyst_token)
+    assert status == 200 and payload["account"]["capabilities"] == {"iq_access": True}
+    assert _call(app, "GET", _observation(KEY), app.analyst_token)[0] == 200
+    request = _reviewed_repair(app)
+    assert _call(app, "POST", REPAIR, app.admin_token, request)[0] == 200
+
+
+def test_admin_reply_requires_explicit_boundary(app: App) -> None:
+    reply = routes_data_sources.admin_reply(
+        urlsplit(CONNECTORS), Principal(app.admin, "account"), (app.host, app.iq), None
+    )
+    assert (reply.status, reply.body) == SERVICE_UNAVAILABLE
+
+
+def test_analyst_request_fails_closed(app: App, monkeypatch: pytest.MonkeyPatch) -> None:
     handler = object.__new__(cast(type[_SignalReplies], app.server.RequestHandlerClass))
     routes = handler._routes
     assert routes is not None and not routes.preview and routes.host_private_dir == app.host
+    handler.server = app.server
     handler.command = "GET"
+    scheduler = app.server.scheduler
+    monkeypatch.setattr(scheduler, "settings", replace(scheduler.settings, host_private_dir=None))
     for actor, config, status in (
         (replace(app.analyst, disabled=True), routes, 404),
         (app.analyst, routes._replace(host_private_dir=None), 503),
         (app.analyst, routes._replace(preview=True), 503),
     ):
         handler.account = actor
+        handler._routes = config
         for path in (PICKER, _observation(KEY)):
             with pytest.raises(Reply) as denied:
                 routes_notes._iq_request(handler, urlsplit(path), config)
@@ -677,11 +782,23 @@ def test_repair_requires_an_action_revision_operation_and_reason(app: App) -> No
     _source(app, KEY)
     apply = partial(_call, app, "POST", REPAIR, app.admin_token)
     before = _snapshot(app)
-    op = "repair-2"
-    request = {"expectedRev": 3, "action": "apply_repair", "operationId": op, "reason": "Repair"}
+    request = _reviewed_repair(app)
     for field in request:
         payload = {key: value for key, value in request.items() if key != field}
         assert apply(payload)[0] == 400
     assert apply(request | {"expectedRev": True}) == (400, {"error": "invalid_request"})
     assert apply(request | {"reason": " "}) == (400, {"error": "reason_required"})
+    assert _snapshot(app) == before
+
+
+@pytest.mark.parametrize("action", ["apply_repair", "approve"])
+def test_reviewed_repairs_require_a_valid_impact_digest(app: App, action: str) -> None:
+    _source(app, KEY)
+    request = _reviewed_repair(app) | {"action": action}
+    del request["expectedImpactDigest"]
+    apply = partial(_call, app, "POST", REPAIR, app.admin_token)
+    before = _snapshot(app)
+    assert apply(request) == INVALID_REQUEST
+    for digest in (None, True, "a" * 63, "a" * 65, "g" * 64):
+        assert apply(request | {"expectedImpactDigest": digest}) == INVALID_REQUEST
     assert _snapshot(app) == before

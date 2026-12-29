@@ -4,11 +4,48 @@ import {
   loadAnalystDataSources,
   loadAnalystObservation,
   SOURCE_RIGHTS,
+  type SourceRights,
 } from "../admin/tabs/dataSourcesApi";
 import { useResource } from "../connected/useResource";
 
-export function DataSourcePicker() {
-  const { value, error } = useResource(loadAnalystDataSources);
+function useRevalidationRevision() {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const revalidate = () => {
+      setRevision((current) => current + 1);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") revalidate();
+    };
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  return revision;
+}
+
+function RightsBadges({ rights }: { rights: SourceRights }) {
+  return (
+    <div className="flex flex-wrap gap-1">
+      {SOURCE_RIGHTS.map((right) => (
+        <Badge
+          key={right}
+          size="sm"
+          color={rights[right] ? "brand" : "gray"}
+          className="capitalize"
+        >
+          {right.replaceAll("_", " ")} · {rights[right] ? "Allowed" : "Denied"}
+        </Badge>
+      ))}
+    </div>
+  );
+}
+
+export function DataSourcePicker({ viewerId }: { viewerId?: number }) {
+  const revision = useRevalidationRevision();
   return (
     <div
       role="region"
@@ -21,70 +58,57 @@ export function DataSourcePicker() {
         "focus-visible:-outline-offset-2"
       }
     >
-      {error ? (
-        <p role="alert" className="text-error-text">
-          Data sources could not be loaded.
-        </p>
-      ) : !value ? (
-        <p role="status">Loading data sources…</p>
-      ) : value.length === 0 ? (
-        <p>No data sources are available.</p>
-      ) : (
-        <ul className="grid gap-3 divide-y divide-border-hairline">
-          {value.map((source) => (
-            <li key={source.connectorId} className="grid gap-2 wrap-anywhere pb-3 last:pb-0">
-              <h2 className="font-semibold text-text-primary">{source.displayName}</h2>
-              <p className="text-text-secondary">
-                {source.sourceClass.replaceAll("_", " ")} · {source.freshness}
-              </p>
-              <p className="text-text-secondary">
-                Coverage <span>{source.coverage.join(", ") || "–"}</span> · Cutoff policy{" "}
-                <span>{source.cutoffPolicy.replaceAll("_", " ")}</span>
-              </p>
-              <ul className="grid gap-1 text-text-secondary">
-                {source.fields.map((field) => (
-                  <li key={field.fieldId}>
-                    <strong>{field.label}</strong> · {field.unit}
-                    {field.limitations && <p>{field.limitations}</p>}
-                  </li>
-                ))}
-              </ul>
-              <div className="flex flex-wrap gap-1">
-                {SOURCE_RIGHTS.map((right) => (
-                  <Badge
-                    key={right}
-                    size="sm"
-                    color={source.rights[right] ? "brand" : "gray"}
-                    className="capitalize"
-                  >
-                    {right.replaceAll("_", " ")} · {source.rights[right] ? "Allowed" : "Denied"}
-                  </Badge>
-                ))}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+      <PickerContent key={`${viewerId ?? ""}:${revision}`} />
     </div>
+  );
+}
+
+function PickerContent() {
+  const { value, error } = useResource(loadAnalystDataSources);
+  if (error)
+    return (
+      <p role="alert" className="text-error-text">
+        Data sources could not be loaded.
+      </p>
+    );
+  if (!value) return <p role="status">Loading data sources…</p>;
+  if (value.length === 0) return <p>No data sources are available.</p>;
+
+  return (
+    <ul className="grid gap-3 divide-y divide-border-hairline">
+      {value.map((source) => (
+        <li key={source.connectorId} className="grid gap-2 wrap-anywhere pb-3 last:pb-0">
+          <h2 className="font-semibold text-text-primary">{source.displayName}</h2>
+          <p className="text-text-secondary">
+            {source.sourceClass.replaceAll("_", " ")} · {source.freshness}
+          </p>
+          <p className="text-text-secondary">
+            Coverage <span>{source.coverage.join(", ") || "–"}</span> · Cutoff policy{" "}
+            <span>{source.cutoffPolicy.replaceAll("_", " ")}</span>
+          </p>
+          <ul className="grid gap-1 text-text-secondary">
+            {source.fields.map((field) => (
+              <li key={field.fieldId}>
+                <strong>{field.label}</strong> · {field.unit}
+                {field.limitations && <p>{field.limitations}</p>}
+                {field.rights && <RightsBadges rights={field.rights} />}
+              </li>
+            ))}
+          </ul>
+          {source.fields.some((field) => field.rights) && (
+            <p className="font-semibold text-text-secondary">Connector defaults</p>
+          )}
+          <RightsBadges rights={source.rights} />
+        </li>
+      ))}
+    </ul>
   );
 }
 
 type ObservationRef = { source: string; obs: string };
 
 export function DataSourceObservation(observation: ObservationRef) {
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    const revalidate = () => setRevision((current) => current + 1);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") revalidate();
-    };
-    window.addEventListener("focus", revalidate);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("focus", revalidate);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, []);
+  const revision = useRevalidationRevision();
   return (
     <section className="mx-auto mt-24 w-full max-w-md px-4">
       <div className="grid gap-3 rounded-xl border border-border-subtle bg-surface-card p-8">
@@ -102,7 +126,9 @@ function ObservationContent({ source, obs }: ObservationRef) {
     useCallback((signal) => loadAnalystObservation(source, obs, signal), [source, obs]),
   );
   const raw = value?.valueText
-    ? [value.currency, value.valueText, value.scale, value.unit].filter(Boolean).join(" ")
+    ? [value.currency, value.valueText, value.scale === "1" ? "" : value.scale, value.unit]
+        .filter(Boolean)
+        .join(" ")
     : "–";
   return value && !error ? (
     <>

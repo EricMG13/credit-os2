@@ -406,10 +406,12 @@ def _filing_observation(
     )
 
 
-def test_reopen_revalidates_cutoff_and_live_access(synthetic, registry) -> None:
+@pytest.mark.parametrize("period_format", ("%Y-%m-%d", "%Y%m%d"))
+def test_reopen_revalidates_cutoff_and_live_access(synthetic, registry, period_format) -> None:
     """EX-50D-06 [SYNTHETIC-UNIT], backed by a real connector suspension."""
     first = synthetic.open_accession(_AMENDMENT, _view())
-    snapshot = _filing_policy(registry, first)
+    period = date.fromisoformat(first.report_date).strftime(period_format)
+    snapshot = _filing_policy(registry, replace(first, report_date=period))
     view = replace(_view(), rights_snapshot=snapshot)
     assert _ids(synthetic.list_filings(view, search=_AMENDMENT)) == (_AMENDMENT,)
     assert synthetic.open_link(_SYNTHETIC_LINK, view) == first
@@ -435,6 +437,8 @@ def test_reopen_revalidates_cutoff_and_live_access(synthetic, registry) -> None:
         ({"accepted_utc": _instant(_ACCEPTED_ORIGINAL)}, "sec_filings"),
         ({"primary_document": "different.htm"}, "sec_filings"),
         ({"form": "10-Q"}, "sec_filings"),
+        ({"report_date": "2024-09-30"}, "sec_filings"),
+        ({"report_date": ""}, "sec_filings"),
         ({}, "internal_documents"),
     ],
 )

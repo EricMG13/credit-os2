@@ -84,6 +84,15 @@ class SecView:
                 raise ValueError("utc_instant_required")
 
 
+def _report_period(value: str) -> date | None:
+    if not (period := value.strip()):
+        return None
+    try:
+        return date.fromisoformat(period)
+    except ValueError:
+        raise ConnectorNotFound() from None
+
+
 def _require_filing_metadata(
     host: Connection, connector_id: str, filing: SecFiling, observation: ConnectorObservation
 ) -> None:
@@ -91,6 +100,7 @@ def _require_filing_metadata(
         observation.connector_id != connector_id
         or observation.observation_id != filing.accession
         or observation.publication_time != filing.accepted_utc
+        or _report_period(observation.period) != _report_period(filing.report_date)
         or not _DOCUMENT.fullmatch(filing.primary_document)
     ):
         raise ConnectorNotFound()

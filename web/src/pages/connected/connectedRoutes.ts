@@ -3,6 +3,7 @@ import { LIBRARY_UNAVAILABLE } from "../iq/selectionAdapter";
 import { useResource } from "./useResource";
 import { createContext, createElement, lazy, type ComponentProps, type ComponentType } from "react";
 import { LIBRARY_ADDRESS, snapshotAddress, trackAhead } from "./ahead";
+import type { Account } from "./account";
 import { watchSessionEnd } from "./api";
 import { adminApi } from "./api/adminApi";
 import { deliverablesApi } from "./api/deliverablesApi";
@@ -95,6 +96,9 @@ function ResearchRoute(p: ResearchRouteProps) {
 }
 export const IqChat = Object.assign(ResearchRoute, { ask: IqChatPage.ask });
 export const IqMemory = page(() => import("../iq/Memory").then((file) => file.Memory));
+export function canOpenIqMemory(account: Account | null): boolean {
+  return account?.profile_type === "admin" || account?.local === true;
+}
 export const IqAdmin = page(() => import("../iq/IqAdmin").then((file) => file.IqAdmin));
 export const SignalLive = page(() =>
   import("../signal/live/SignalLive").then((file) => file.SignalLive),

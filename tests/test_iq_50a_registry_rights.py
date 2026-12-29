@@ -85,6 +85,30 @@ def test_incomplete_policies_and_admin_guard(registry):
     _error(c.ConnectorNotFound, (404, "unavailable"), lookup, connector_id="hidden")
 
 
+def test_picker_projects_rights_only_for_restricted_fields(registry):
+    host, reader, change, admin = registry
+    override = {"quote": False, "export": False}
+    restricted = FIELD | {
+        "field_id": "restricted",
+        "label": "Restricted",
+        "rights_override": override,
+    }
+    hidden = FIELD | {"field_id": "hidden", "rights_override": {"display": False}}
+    change(c.register_connector, 0, definition=DEFINITION | {"fields": [FIELD, restricted, hidden]})
+    change(c.validate_connector, 1, checks=_checks(admin.id))
+    change(c.approve_connector, 2)
+
+    (projection,) = c.list_connectors_analyst(host, reader)
+    assert projection["rights"] == RIGHTS
+    fields = {field["fieldId"]: field for field in projection["fields"]}
+    spread = {"fieldId": "spread", "label": "Spread", "unit": "bp", "limitations": ""}
+    assert fields == {
+        "spread": spread,
+        "restricted": spread
+        | {"fieldId": "restricted", "label": "Restricted", "rights": RIGHTS | override},
+    }
+
+
 def test_independent_rights_and_compatibility():
     """EX-50A-04(a)/05/06 [SYNTHETIC-UNIT]."""
     edition = dict.fromkeys(("display", "process", "quote", "export", "redistribute"), True)

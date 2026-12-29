@@ -154,7 +154,8 @@ def _record(host, actor, sample=SAMPLE):
 
 def _pin(iq, host, actor, note_id, observation, **options):
     args = {"actor": actor, "note_id": note_id, "observation": observation, "authority": AUTH}
-    return observations.pin_observation_to_note(iq, host, **(args | {"now": NOW} | options))
+    timing = {"now": NOW, "clock": lambda: NOW}
+    return observations.pin_observation_to_note(iq, host, **(args | timing | options))
 
 
 def _error(kind, expected, call, *args, **kwargs):
@@ -325,12 +326,27 @@ def test_corrections_and_staged_descriptors(stores):
         assert (lookup().value_text, lookup().status) == (value, status)
 
     def stage():
-        record(observation=replace(sample, descriptor_version=2, value_text="5.25"))
+        active = replace(sample, value_text="0")
+        staged = record(observation=replace(sample, descriptor_version=2, value_text="5.25"))
         assert (lookup().descriptor_version, lookup().value_text) == (1, "0")
+        assert record(observation=active).observation_version == lookup().observation_version
+        assert record(observation=staged) == staged
+        _error(
+            registry.ConnectorConflict,
+            (409, "observation_version_conflict"),
+            record,
+            observation=second,
+        )
 
     options = {"field": SPREAD_FIELD, "before_validate": stage}
     _approve(host, admin, initial=3, version=2, **options)
     assert (lookup().descriptor_version, lookup().value_text) == (2, "5.25")
+    _error(
+        registry.ConnectorConflict,
+        (409, "observation_version_conflict"),
+        record,
+        observation=replace(sample, value_text="0"),
+    )
 
 
 def test_rerecording_superseded_value_conflicts(stores):
@@ -413,6 +429,28 @@ def test_staged_observation_cannot_unmask_withheld_historical_pin(stores):
     )
 
 
+def test_staged_withholding_hides_approved_observation_before_approval(stores):
+    iq, host, admin, analyst = stores
+    _approve(host, admin)
+    saved = _record(host, admin)
+    note_id, session_id = _bound(iq, analyst)
+    _pin(iq, host, analyst, note_id, saved)
+    lookup = partial(observations.project_coverage_observation, host, **_scope(analyst))
+    assert lookup().observation_version == saved.observation_version
+    decision = {"actor_id": analyst.id, "authority": AUTH}
+    assert observations.evaluate_note_connector_rights(host, note_id, **decision) == ALL
+
+    def stage():
+        _record(host, admin, replace(SAMPLE, descriptor_version=2, status="withheld"))
+        _missing(lookup)
+        _missing(_pin, iq, host, analyst, _draft(iq, analyst), saved, role="historical_comparison")
+        assert observations.evaluate_note_connector_rights(host, note_id, **decision) == DENIED
+        rights = observations.evaluate_session_connector_rights(iq, host, session_id, **decision)
+        assert rights == DENIED
+
+    _approve(host, admin, initial=3, version=2, before_validate=stage)
+
+
 def test_current_basis_rejects_superseded_row_but_historical_pin_can_keep_it(stores):
     iq, host, admin, analyst = stores
     _approve(host, admin)
@@ -438,6 +476,24 @@ def test_pin_role_is_idempotent_and_cannot_change_silently(stores, role):
     assert pin(role=role) == pin(role=role)
     _error(registry.ConnectorConflict, (409, "pin_role_conflict"), pin, role=other_role)
     assert host.execute("SELECT role FROM note_connector_pins").fetchall() == [(role,)]
+
+
+@pytest.mark.parametrize("role", ("current_basis", "historical_comparison"))
+def test_copy_pin_role_is_idempotent_and_cannot_change_silently(stores, role):
+    iq, host, admin, analyst = stores
+    _approve(host, admin)
+    saved = _record(host, admin)
+    source, same, conflict = (_draft(iq, analyst) for _ in range(3))
+    other_role = "historical_comparison" if role == "current_basis" else "current_basis"
+    _pin(iq, host, analyst, source, saved, role=role)
+    _pin(iq, host, analyst, conflict, saved, role=other_role)
+    copy = partial(observations.copy_note_connector_pins, host, source)
+    with store.write_transaction(host):
+        assert copy(same)
+        assert not copy(same)
+        _error(registry.ConnectorConflict, (409, "pin_role_conflict"), copy, conflict)
+    rows = host.execute("SELECT note_id, role FROM note_connector_pins ORDER BY note_id")
+    assert rows.fetchall() == [(source, role), (same, role), (conflict, other_role)]
 
 
 def test_observation_and_pin_validation_map_storage_errors(stores):
@@ -507,13 +563,20 @@ def test_projection_recomputes_freshness_without_mutating_row(stores, cutoff, ba
     assert host.execute(sql).fetchall() == [("fresh",)]
 
 
-def test_missing_release_vintage_does_not_use_ingestion_for_freshness(stores):
+@pytest.mark.parametrize(
+    ("cutoff", "basis"),
+    (
+        ("accepted_utc_inclusive", "publication_time"),
+        ("release_vintage_inclusive", "release_vintage"),
+    ),
+)
+def test_missing_freshness_basis_does_not_use_ingestion(stores, cutoff, basis):
     _, host, admin, analyst = stores
-    _approve(host, admin, cutoff_policy="release_vintage_inclusive")
+    _approve(host, admin, cutoff_policy=cutoff)
     sample = replace(SAMPLE, publication_time=None, release_vintage=None, ingestion_time=NOW)
     _record(host, admin, sample)
     result = observations.project_coverage_observation(host, **_scope(analyst))
-    assert (result.release_vintage, result.status, result.value_text) == (None, "stale", "4.25")
+    assert (getattr(result, basis), result.status, result.value_text) == (None, "stale", "4.25")
 
 
 def test_missing_pin_table_only_defaults_to_all_for_legacy_host(stores):
@@ -640,6 +703,36 @@ def test_default_pin_authority_checks_retention_after_host_lock(stores, tmp_path
         note_id=note_id,
         observation=saved,
         now=NOW,
+    )
+    assert sampled == [(True, True)]
+    assert host.execute("SELECT count(*) FROM note_connector_pins").fetchone() == (0,)
+
+
+def test_static_pin_authority_uses_default_clock_after_host_lock(stores, monkeypatch):
+    iq, host, admin, analyst = stores
+    expiry = NOW + timedelta(seconds=1)
+    _approve(host, admin, rights=POLICY | {"retention_expires_at": expiry.isoformat()})
+    saved, note_id = _record(host, admin), _draft(iq, analyst)
+    sampled = []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is UTC
+            sampled.append((iq.in_transaction, host.in_transaction))
+            return expiry if host.in_transaction else NOW
+
+    monkeypatch.setattr(observations, "datetime", Clock)
+    _error(
+        registry.ConnectorRefused,
+        (422, "retention_not_permitted"),
+        _pin,
+        iq,
+        host,
+        analyst,
+        note_id,
+        saved,
+        clock=None,
     )
     assert sampled == [(True, True)]
     assert host.execute("SELECT count(*) FROM note_connector_pins").fetchone() == (0,)

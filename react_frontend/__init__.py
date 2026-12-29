@@ -791,12 +791,16 @@ def _admin_connector_reply(
 ) -> http_base.Reply:
     iq_state = routes.iq_chat
     iq_path = iq_state if isinstance(iq_state, iq_routes.Off) else _iq_db_path(routes)
-    host = routes.host_private_dir
+    host = routes_admin._host_private_dir(handler, routes.host_private_dir)
+    outside = routes_data_sources.authority_outside(
+        handler.accounts, handler._layout.root, host, routes.shared_catalog_dir
+    )
+    paths = host, iq_path
     if handler.command != "POST":
-        return routes_data_sources.admin_reply(url, principal, host, iq_path, None)
+        return routes_data_sources.admin_reply(url, principal, paths, None, outside=outside)
     payload = _admin_json_object(handler)
     with routes_admin._live_admin_mutation(handler, principal) as live:
-        return routes_data_sources.admin_reply(url, live, host, iq_path, payload)
+        return routes_data_sources.admin_reply(url, live, paths, payload, outside=outside)
 
 
 def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
@@ -904,7 +908,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         url,
         handler.account,
         local=handler.local_user_id is not None,
-        host_private_dir=routes.host_private_dir,
+        host_private_dir=routes_admin._host_private_dir(handler, routes.host_private_dir),
     )
     run_access = _run_access(handler.accounts, handler.account)
     account_id, csrf = (

@@ -93,8 +93,9 @@ export const SOURCE_RIGHTS = [
   "export",
   "onward_distribution",
 ] as const;
-type Rights = Record<(typeof SOURCE_RIGHTS)[number], boolean>;
+export type SourceRights = Record<(typeof SOURCE_RIGHTS)[number], boolean>;
 type Field = { fieldId: string; label: string; unit: string; limitations: string };
+type AnalystDataSourceField = Field & { rights?: SourceRights };
 
 export type AdminConnector = {
   connector_id: string;
@@ -109,8 +110,8 @@ type AnalystSource = {
   cutoffPolicy: string;
   freshness: string;
   coverage: string[];
-  fields: Field[];
-  rights: Rights;
+  fields: AnalystDataSourceField[];
+  rights: SourceRights;
 };
 export type ConnectorAction = "apply_repair" | "suspend" | "approve";
 type PermissionValue = boolean | string | null | (number | string)[];
@@ -152,7 +153,7 @@ type Observation = {
   limitations: string;
   displayText?: string | null;
   valueText: string | null;
-  rights: Rights;
+  rights: SourceRights;
 };
 
 const isText = (value: unknown): value is string => typeof value === "string";
@@ -161,10 +162,12 @@ const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const isList = <T>(value: unknown, item: (entry: unknown) => entry is T): value is T[] =>
   Array.isArray(value) && value.every(item);
-const isRights = (value: unknown): value is Rights =>
+const isRights = (value: unknown): value is SourceRights =>
   isRecord(value) && SOURCE_RIGHTS.every((key) => typeof value[key] === "boolean");
 const isField = (value: unknown): value is Field =>
   isRecord(value) && [value.fieldId, value.label, value.unit, value.limitations].every(isText);
+const isAnalystField = (value: unknown): value is AnalystDataSourceField =>
+  isRecord(value) && (value.rights === undefined || isRights(value.rights)) && isField(value);
 const invalidSource = () => new RequestError("The data source response could not be read.", 502);
 
 function decode(value: unknown): unknown {
@@ -287,7 +290,7 @@ function isAnalystSource(value: unknown): value is AnalystSource {
     [value.connectorId, value.displayName, value.sourceClass].every(isText) &&
     [value.cutoffPolicy, value.freshness].every(isText) &&
     isList(value.coverage, isText) &&
-    isList(value.fields, isField) &&
+    isList(value.fields, isAnalystField) &&
     isRights(value.rights)
   );
 }

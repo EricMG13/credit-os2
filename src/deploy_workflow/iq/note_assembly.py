@@ -541,6 +541,22 @@ def _locked_operation(op: Operation, clock: Callable[[], datetime] | None) -> Op
     return replace(op, now=max(op.now, (clock or partial(datetime.now, UTC))()))
 
 
+def _bound_session(db: sqlite3.Connection, op: Operation, request: BoundNote) -> chat.Session:
+    if request.session_id is None:
+        return chat.new_session(
+            db,
+            op.actor_id,
+            holds.DEFAULT_MODEL,
+            context_bytes=request.context_bytes,
+            label=request.mnpi_label,
+            now=op.now,
+        )
+    session = _owned_session(db, request.session_id, op.actor_id)
+    if session.model != holds.DEFAULT_MODEL or session.state != "open":
+        raise InvalidRequest
+    return session
+
+
 def start_bound_note(
     iq_db: sqlite3.Connection,
     op: Operation,
@@ -550,8 +566,6 @@ def start_bound_note(
     **checks: Unpack[_LiveChecks],
 ) -> tuple[bool, Receipt]:
     """Create or bind a Luna conversation and return the durable draft receipt."""
-    from deploy_workflow.iq.doc_versions import copy_connector_pins
-
     policy = checks.get("policy", _DEFAULT_POLICY)
     _valid_text(request.title, field="title")
     if request.text:
@@ -578,19 +592,7 @@ def start_bound_note(
             links = request.session_id, cast(int, receipt["note"]["id"])
             _connector_sources(stores, op, policy, links, _BOUND_USES)
             return True, receipt
-        if request.session_id is None:
-            session = chat.new_session(
-                iq_db,
-                op.actor_id,
-                holds.DEFAULT_MODEL,
-                context_bytes=request.context_bytes,
-                label=request.mnpi_label,
-                now=op.now,
-            )
-        else:
-            session = _owned_session(iq_db, request.session_id, op.actor_id)
-            if session.model != holds.DEFAULT_MODEL or session.state != "open":
-                raise InvalidRequest
+        session = _bound_session(iq_db, op, request)
         if session.label == "private" and request.mnpi_label == "public":
             raise AudienceRestriction
         sources = _connector_sources(stores, op, policy, (request.session_id, None), _BOUND_USES)
@@ -602,7 +604,7 @@ def start_bound_note(
         edition = _edition(iq_db, note_id, op.actor_id)
         if host_db is not None:
             iq_db.execute("INSERT OR IGNORE INTO meta VALUES ('connector_host_required', '1')")
-            copy_connector_pins((iq_db, host_db), note_id, *sources)
+            _copy_connector_pins((iq_db, host_db), note_id, sources)
         return False, _record(iq_db, op, "start_bound", digest, edition)
 
 
@@ -1284,6 +1286,33 @@ def _verify_source_access(
         )
 
 
+def _has_connector_pins(host: sqlite3.Connection, notes: tuple[int, ...]) -> bool:
+    if not notes or not workbench_schema.has_table(host, "note_connector_pins"):
+        return False
+    sql = (
+        "SELECT 1 FROM note_connector_pins "
+        "WHERE note_id IN (SELECT value FROM json_each(?)) LIMIT 1"
+    )
+    return host.execute(sql, (json.dumps(notes),)).fetchone() is not None
+
+
+def _copy_connector_pins(
+    stores: tuple[sqlite3.Connection, sqlite3.Connection], target: int, sources: tuple[int, ...]
+) -> None:
+    from deploy_workflow.iq import doc_versions
+    from deploy_workflow.iq.connectors import ConnectorConflict
+
+    _, host = stores
+    if not _has_connector_pins(host, sources):
+        return
+    if not host.in_transaction:
+        raise doc_versions.Refused(409, "library_unavailable")
+    try:
+        doc_versions.copy_connector_pins(stores, target, *sources)
+    except ConnectorConflict as error:
+        raise doc_versions.Refused(error.status, error.code) from None
+
+
 def _lock_connector_host(
     locks: ExitStack,
     stores: tuple[sqlite3.Connection, sqlite3.Connection],
@@ -1295,13 +1324,7 @@ def _lock_connector_host(
     notes = observations.resolve_session_pinned_note_ids(iq_db, links[0])
     if links[1] is not None:
         notes = (*notes, links[1])
-    if not notes or not workbench_schema.has_table(host_db, "note_connector_pins"):
-        return
-    sql = (
-        "SELECT 1 FROM note_connector_pins "
-        "WHERE note_id IN (SELECT value FROM json_each(?)) LIMIT 1"
-    )
-    if host_db.execute(sql, (json.dumps(notes),)).fetchone() is not None:
+    if _has_connector_pins(host_db, notes):
         locks.enter_context(write_transaction(host_db))
 
 
@@ -1323,6 +1346,20 @@ def _prepare_kept_source(
     return source, issuers, protected
 
 
+def _append_to_draft(
+    db: sqlite3.Connection,
+    op: Operation,
+    target: _Edition,
+    request: KeepAnswer,
+    content: tuple[_Source, frozenset[str]],
+) -> _Source:
+    source, issuers = content
+    _require_draft(target, request.expected_rev)
+    if source.label == "private":
+        _check_append_scope(db, target, request.source_session_id, issuers)
+    return _append(db, op, target, source)
+
+
 def keep_answer(
     iq_db: sqlite3.Connection,
     host_db: sqlite3.Connection | None,
@@ -1331,8 +1368,6 @@ def keep_answer(
     **checks: Unpack[_LiveChecks],
 ) -> tuple[bool, Receipt]:
     """Keep an answer and its provenance under the same transaction as its receipt."""
-    from deploy_workflow.iq.doc_versions import copy_connector_pins
-
     if host_db is None:
         raise AudienceRestriction
     policy = checks.get("policy", _DEFAULT_POLICY)
@@ -1362,10 +1397,7 @@ def keep_answer(
             note_id = _keep_new(iq_db, op, request, source, issuers)
         else:
             note_id = target.idea.id
-            _require_draft(target, request.expected_rev)
-            if source.label == "private":
-                _check_append_scope(iq_db, target, request.source_session_id, issuers)
-            source = _append(iq_db, op, target, source)
+            source = _append_to_draft(iq_db, op, target, request, (source, issuers))
         edition = _edition(iq_db, note_id, op.actor_id)
         _record_entry(iq_db, op, request, edition, source)
         receipt = _record(iq_db, op, kind, digest, edition)
@@ -1379,8 +1411,7 @@ def keep_answer(
             authorize_note_attachments(
                 iq_db, note_id, policy, host_db=host_db, actor_id=op.actor_id
             )
-        if host_db.in_transaction:
-            copy_connector_pins(stores, note_id, *sources)
+        _copy_connector_pins(stores, note_id, sources)
         return False, receipt
 
 

@@ -4130,7 +4130,7 @@ function IqChatWorkspace({
         {workspace ? workControls : paneToggle("Inspector")}
         {dataSourcesToggle}
       </header>
-      {dataSourcesOpen && <DataSourcePicker />}
+      {dataSourcesOpen && <DataSourcePicker viewerId={viewerId} />}
     </div>
   );
   const transcript = (
@@ -4924,7 +4924,7 @@ function IqChatWorkspace({
             <h1 className="cs-heading font-display text-h4">Research Notes</h1>
             {dataSourcesToggle}
           </header>
-          {dataSourcesOpen && <DataSourcePicker />}
+          {dataSourcesOpen && <DataSourcePicker viewerId={viewerId} />}
         </div>
       )}
       <TabList aria-label="Research Notes modes" className="shrink-0 overflow-x-auto px-4 pt-1">

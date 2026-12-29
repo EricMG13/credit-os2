@@ -1,6 +1,7 @@
 // EX-50-PROOF-01 [HOSTED-4VP-BROWSER]. The hosted Linux seed uses an inherited pipe.
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,7 +13,12 @@ import { chromium } from "playwright";
 import { createIqArtifacts, proofRevision } from "./iq-proof-harness.mjs";
 import { button, park, runGuarded } from "./iq-proof-steps.mjs";
 import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
-import { assertManifestMatches, builtBundleHashes, sourceProvenance } from "./source-provenance.mjs";
+import {
+  assertManifestMatches,
+  builtBundleHashes,
+  sourceProvenance,
+  verifyServedBundle,
+} from "./source-provenance.mjs";
 
 const project = fileURLToPath(new URL("../../", import.meta.url));
 const seedScript = fileURLToPath(new URL("./iq-proof-p5-data-sources-seed.py", import.meta.url));
@@ -168,6 +174,41 @@ async function openAccount(resources, browser, seed, role, viewport, guardList, 
     }
   });
   return { page, expectHttpError: (url, status) => expected.set(url, status) };
+}
+
+function observeConnectedAssets(page, endpoint, builtBundles) {
+  const origin = new URL(endpoint).origin;
+  const observed = new Map();
+  const pending = [];
+  const failures = [];
+  const observe = (response) => {
+    const url = new URL(response.url());
+    const pathname = url.pathname;
+    if (
+      url.origin !== origin ||
+      !pathname.startsWith("/connected-assets/") ||
+      !/\.(?:js|css)$/u.test(pathname)
+    )
+      return;
+
+    const capture = (async () => {
+      assert.equal(response.status(), 200, `Connected asset ${pathname} loaded`);
+      const sha256 = verifyServedBundle(pathname, await response.body(), builtBundles);
+      observed.set(pathname, sha256);
+    })().catch((error) => failures.push(error));
+    pending.push(capture);
+  };
+  page.on("response", observe);
+  return async () => {
+    page.off("response", observe);
+    await Promise.all(pending);
+    if (failures.length) throw new AggregateError(failures, "Connected bundle verification failed");
+    const assets = [...observed].sort(([left], [right]) => left.localeCompare(right));
+    for (const extension of [".js", ".css"]) {
+      assert.ok(assets.some(([name]) => name.endsWith(extension)), `Chrome loaded ${extension}`);
+    }
+    return assets.map(([pathname, sha256]) => ({ path: pathname, sha256 }));
+  };
 }
 
 async function goto(page, seed, route) {
@@ -522,7 +563,7 @@ async function analystFlow({ page, expectHttpError }, seed, capture) {
   assert.deepEqual(chatRequests, [], "Research Notes grant did not activate Admin chat routes");
 }
 
-async function proveViewport(browser, out, viewport) {
+async function proveViewport(browser, out, viewport, builtBundles) {
   await using resources = new AsyncDisposableStack();
   const seed = await startSeed(resources, out);
   const guards = [];
@@ -538,12 +579,15 @@ async function proveViewport(browser, out, viewport) {
   };
   const admin = await openAccount(resources, browser, seed, "admin_a", viewport, guards, errors);
   const analyst = await openAccount(resources, browser, seed, "analyst", viewport, guards, errors);
+  const adminAssets = observeConnectedAssets(admin.page, seed.endpoint, builtBundles);
+  const analystAssets = observeConnectedAssets(analyst.page, seed.endpoint, builtBundles);
   await runGuarded(async () => {
     await adminFlow(admin, seed, capture);
     await analystFlow(analyst, seed, capture);
     const { details, ...counts } = errors;
     assert.deepEqual(counts, { unexpectedConsoleErrors: 0, pageErrors: 0 }, details.join("\n"));
   }, guards);
+  const [adminBundles, analystBundles] = await Promise.all([adminAssets(), analystAssets()]);
   const { unexpectedConsoleErrors, pageErrors } = errors;
   await resources.disposeAsync();
   return {
@@ -552,6 +596,7 @@ async function proveViewport(browser, out, viewport) {
     unexpectedConsoleErrors,
     pageErrors,
     providerInvocations: seed.metrics.providerInvocations,
+    servedBundles: { admin: adminBundles, analyst: analystBundles },
     steps,
   };
 }
@@ -564,21 +609,25 @@ async function verifyBuild(sha) {
   const assets = path.join(project, "web", "dist", "connected-assets");
   const [source, retained, compiled, bundles] = await Promise.all([
     sourceProvenance(project),
-    readFile(path.join(project, "proof-artifacts", "connected-build-manifest.json"), "utf8"),
+    readFile(path.join(project, "proof-artifacts", "connected-build-manifest.json")),
     readFile(path.join(assets, "source-provenance.json"), "utf8"),
     builtBundleHashes(assets),
   ]);
   assert.equal(source.git_commit, sha, "Build source matches the proof revision");
   assert.equal(source.git_clean, true, "Build source has a clean worktree");
-  const manifest = JSON.parse(retained);
+  const manifest = JSON.parse(retained.toString("utf8"));
   assertManifestMatches(JSON.parse(compiled), manifest);
   assertManifestMatches({ ...source, built_bundles: bundles }, manifest);
+  return {
+    bundles: manifest.built_bundles,
+    sha256: createHash("sha256").update(retained).digest("hex"),
+  };
 }
 
 const sha = proofRevision(project);
 assert.equal(process.env.CREDIT_OS_PROOF_SHA ?? sha, sha, "Proof SHA matches checkout");
 assert.ok(gitClean(), "Proof requires a clean checkout");
-await verifyBuild(sha);
+const build = await verifyBuild(sha);
 const outEnv = process.env.CREDIT_OS_IQ_PROOF_OUT;
 const output = outEnv
   ? path.resolve(project, outEnv, "p5-data-sources")
@@ -594,7 +643,9 @@ assert.equal(channel, "chrome", "EX-50-PROOF-01 requires Chrome");
 const browser = await chromium.launch({ channel, proxy: proxy.settings });
 resources.defer(() => browser.close());
 const results = [];
-for (const viewport of viewports) results.push(await proveViewport(browser, out, viewport));
+for (const viewport of viewports) {
+  results.push(await proveViewport(browser, out, viewport, build.bundles));
+}
 const chromeBackgroundHost =
   /(?:^|\.)(?:google\.com|googleapis\.com|gstatic\.com|gvt1\.com|gvt2\.com|chromium\.org)$/iu;
 const appProxyAttempts = proxy.attempts.filter(({ target }) => {
@@ -610,6 +661,7 @@ assert.ok(gitClean(), "Proof left the checkout clean");
 const proof = {
   git_clean: true,
   sha,
+  buildManifestSha256: build.sha256,
   browser: `Chrome ${browser.version()}`,
   browserProxyBlocks: proxy.attempts.length,
   appProxyAttempts: appProxyAttempts.length,

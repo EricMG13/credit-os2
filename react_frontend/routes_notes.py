@@ -1115,7 +1115,7 @@ def _connector_publication_venue(
         if not stores.host.in_transaction:
             return now
         existing = None
-        if not preview_only and request.operation_id is not None:
+        if not preview_only:
             existing = publication_service._existing_operation(stores.iq, edition, request)
         if existing is not None and (existing["note_id"], existing["payload_digest"]) == (
             edition.note.idea_id,

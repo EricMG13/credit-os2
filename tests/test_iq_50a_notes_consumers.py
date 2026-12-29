@@ -80,10 +80,12 @@ def _draft(wave, source, **options):
     return path, request
 
 
-def _pin(wave, note, source):
+def _pin(wave, note, source, *, role="current_basis"):
     with install.connect(wave.accounts / FILE) as iq, _host(wave) as host:
         pin = {"note_id": note, "observation": source, "actor": wave.owner}
-        obs.pin_observation_to_note(iq, host, **pin, authority=read_authority, now=_EXPIRY)
+        obs.pin_observation_to_note(
+            iq, host, **pin, authority=read_authority, now=_EXPIRY, role=role
+        )
 
 
 def _id(path):
@@ -294,6 +296,17 @@ def test_host_commit_failure_withholds_durable_append(evidence, fail_write):
     assert _get(wave, path, status=404) == _MISSING
     assert wave.call("PATCH", "/iq" + path, {"rev": 1, "title": "Denied"}, status=422) == _DENIED
     assert wave.post(path + "/export", _EXPORT, status=404) == _MISSING
+    assert _state(wave) == before
+
+
+def test_keep_pin_role_conflict_rolls_back_append_and_receipt(evidence):
+    wave, source = evidence
+    _, note = _bound(wave, source)
+    path, _ = _create(wave, issuer_id="acme")
+    _pin(wave, _id(path), source, role="historical_comparison")
+    keep = _answer(wave, sid=note["session_id"]) | {"expected_rev": 1, "operation_id": "role"}
+    before = _state(wave)
+    assert wave.post(path + "/keep", keep, status=409) == {"error": "pin_role_conflict"}
     assert _state(wave) == before
 
 
@@ -682,17 +695,21 @@ def test_keep_new_replay_recalculates_clock_after_target_host_lock(evidence):
     created = wave.post("/notes/keep", keep, status=201)
     note_id = created["note"]["id"]
     _pin(wave, note_id, source)
-    _approve(wave, source, {"retention_expires_at": _EXPIRY.isoformat()})
-    op = note_assembly.Operation(wave.owner.id, "keep-replay-clock", _EXPIRY - timedelta(seconds=5))
+    expiry = _future_expiry()
+    before_lock = expiry - timedelta(seconds=5)
+    _approve(wave, source, {"retention_expires_at": expiry.isoformat()})
+    op = note_assembly.Operation(wave.owner.id, "keep-replay-clock", before_lock)
     req = note_assembly.KeepAnswer(
         source_session_id=keep["source_session_id"],
         source_message_id=keep["source_message_id"],
     )
     with install.connect(wave.accounts / FILE) as iq, _host(wave) as host:
+        assert note_assembly.keep_answer(iq, host, op, req, clock=lambda: before_lock)[0]
+
         # Retention expires when the host write transaction is acquired.
         def clock():
-            return _EXPIRY if host.in_transaction else _EXPIRY - timedelta(seconds=1)
+            return expiry if host.in_transaction else before_lock
 
         with pytest.raises(doc_versions.Refused) as err:
             note_assembly.keep_answer(iq, host, op, req, clock=clock)
-    assert (err.value.status, err.value.error) == (422, "retention_not_permitted")
+    assert (err.value.status, err.value.body["error"]) == (422, "retention_not_permitted")

@@ -20,8 +20,6 @@ from pathlib import Path
 from deploy_workflow import http_base
 from deploy_workflow.accounts import sessions, store
 
-from . import routes_data_sources
-
 log = logging.getLogger(__name__)
 RENEWAL_WAIT_MS = 1000
 
@@ -207,7 +205,6 @@ def check_and_renew(
         finally:
             db.close()
     if account is not None:
-        routes_data_sources.bind_admin_authority_outside(handler, folder, path)
         return account, token, renewed
     if is_open(handler.command, path):
         return None, None, None

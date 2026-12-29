@@ -7,7 +7,6 @@ import re
 import sqlite3
 from collections.abc import Collection, Iterator
 from contextlib import closing, contextmanager, nullcontext
-from contextvars import ContextVar
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -20,11 +19,11 @@ from deploy_workflow.accounts.store import StoreError as AccountStoreError
 from deploy_workflow.iq import connector_observations, connectors, install
 from deploy_workflow.iq.publication_authority import canonical_json
 from deploy_workflow.iq.workbench_schema import has_table
-from deploy_workflow.storage_core.external_authority import Authority, read_authority
+from deploy_workflow.storage_core.external_authority import read_authority
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
 
-from . import iq, routes_admin_ops
+from . import iq, routes_admin, routes_admin_ops
 from .coverage_engine.authz import Principal
 
 if TYPE_CHECKING:
@@ -71,9 +70,6 @@ _ACTIONS = {
 }
 _STORE_ERRORS = (StoreError, AccountStoreError, sqlite3.Error, OSError)
 _LOG = logging.getLogger(__name__)
-_ADMIN_OUTSIDE: ContextVar[tuple[Path, ...] | None] = ContextVar(
-    "admin_connector_authority_outside", default=None
-)
 
 
 def admin_allow(path: str) -> str | None:
@@ -97,27 +93,6 @@ def authority_outside(
     accounts: Path | None, shared_root: Path, host: Path | None, catalog: Path | None
 ) -> tuple[Path, ...]:
     return tuple(root for root in (accounts, shared_root, host, catalog) if root is not None)
-
-
-def bind_admin_authority_outside(handler: http_base.Handler, accounts: Path, path: str) -> None:
-    """Carry configured roots from authentication to the connector mutation on this request."""
-    _ADMIN_OUTSIDE.set(None)
-    if handler.command != "POST" or admin_allow(path) is None:
-        return
-    from . import _SignalReplies
-
-    if isinstance(handler, _SignalReplies) and (routes := handler._routes) is not None:
-        _ADMIN_OUTSIDE.set(
-            authority_outside(
-                accounts, handler._layout.root, routes.host_private_dir, routes.shared_catalog_dir
-            )
-        )
-
-
-def _read_admin_authority(outside: tuple[Path, ...] | None) -> Authority:
-    if outside is None:
-        raise connectors.ConnectorUnavailable()
-    return read_authority(outside=outside)
 
 
 def _segment(raw: str, *, connector: bool = False) -> str:
@@ -213,21 +188,19 @@ def _registration_definition(key: str, payload: dict[str, object]) -> dict[str, 
 
 
 def _mutation_request(
-    actor: Account, key: object, action: str, payload: dict[str, object]
+    actor: Account, key: object, action: str, payload: dict[str, object], outside: tuple[Path, ...]
 ) -> connectors._Request:
     revision, operation = payload.get("expectedRev"), payload.get("operationId")
     if type(revision) is not int or type(operation) is not str or type(key) is not str:
         raise connectors.ConnectorError(400, "invalid_request")
-    outside = _ADMIN_OUTSIDE.get()
-    _ADMIN_OUTSIDE.set(None)
     request: connectors._Request = {
         "actor": actor,
         "connector_id": key,
         "expected_rev": revision,
         "operation_id": operation,
         "now": datetime.now(UTC),
-        "authority": partial(_read_admin_authority, outside),
-        "outside": outside or (),
+        "authority": partial(read_authority, outside=outside),
+        "outside": outside,
     }
     if action == "register":
         request["definition"] = _registration_definition(key, payload)
@@ -239,29 +212,29 @@ def _mutation_request(
 
 
 def _mutate(
-    host: Path,
-    iq_path: Path | None,
+    paths: tuple[Path, Path | None],
     actor: Account,
     key: str | None,
     payload: dict[str, object],
+    outside: tuple[Path, ...],
 ) -> dict[str, object]:
+    host, iq_path = paths
     action = payload.get("action")
     allowed = connectors._ACTIONS if key is not None else _ACTIONS
     if type(action) is not str or action not in allowed:
         raise connectors.ConnectorError(400, "invalid_action")
     if key is None:
-        request = _mutation_request(actor, payload.get("connectorId"), action, payload)
+        request = _mutation_request(actor, payload.get("connectorId"), action, payload, outside)
         with closing(open_host_private(host)) as db:
             return _ACTIONS[action](db, **request)
+    digest = payload.get("expectedImpactDigest")
+    if type(digest) is not str or not connectors._SHA.fullmatch(digest):
+        raise connectors.ConnectorError(400, "invalid_request")
     reason = payload.get("reason")
     if type(reason) is not str or not reason.strip():
         raise connectors.ConnectorError(400, "reason_required")
-    request = _mutation_request(actor, key, "repair", payload)
-    if "expectedImpactDigest" in payload:
-        digest = payload["expectedImpactDigest"]
-        if type(digest) is not str:
-            raise connectors.ConnectorError(400, "invalid_request")
-        request["expected_impact_digest"] = digest
+    request = _mutation_request(actor, key, "repair", payload, outside)
+    request["expected_impact_digest"] = digest
     with _impact_stores(host, iq_path, "rw") as (db, iq_db):
         request["action"] = action
         request["reason"] = reason
@@ -292,14 +265,16 @@ def _admin_view(row: connectors.Projection) -> connectors.Projection:
 def admin_reply(
     url: SplitResult,
     principal: Principal,
-    host: Path | None,
-    iq_source: Path | iq.Off | None,
+    paths: tuple[Path | None, Path | iq.Off | None],
     payload: dict[str, object] | None,
+    *,
+    outside: tuple[Path, ...] | None = None,
 ) -> http_base.Reply:
     actor = routes_admin_ops._require_admin(principal)
+    host, iq_source = paths
     try:
         connectors._require_admin(actor)
-        if host is None:
+        if host is None or outside is None:
             raise connectors.ConnectorUnavailable()
         item = _ADMIN_ITEM.fullmatch(url.path)
         key = _segment(item[1], connector=True) if item is not None else None
@@ -307,7 +282,7 @@ def admin_reply(
             raise connectors.ConnectorUnavailable()
         iq_path = iq_source if isinstance(iq_source, Path) else None
         if payload is not None:
-            result = _mutate(host, iq_path, actor, key, payload)
+            result = _mutate((host, iq_path), actor, key, payload, outside)
         elif key is not None:
             result = _preview(host, iq_path, actor, url, key)
         else:
@@ -353,10 +328,13 @@ def _observation_dto(item: connector_observations.ConnectorObservation) -> dict[
 def analyst_request(handler: "_SignalReplies", url: SplitResult, routes: "_AppRoutes") -> None:
     if handler.command != "GET":
         raise iq._method_not_allowed("GET")
-    actor, host = handler.account, routes.host_private_dir
+    actor = handler.account
     if actor is None or not connectors._enabled(actor):
         raise _reply(404, {"error": "unavailable"})
-    if routes.preview or host is None or not isinstance(routes.iq, iq.Deps):
+    if routes.preview or not isinstance(routes.iq, iq.Deps):
+        raise _reply(503, {"error": "unavailable"})
+    host = routes_admin._host_private_dir(handler, routes.host_private_dir)
+    if host is None:
         raise _reply(503, {"error": "unavailable"})
     outside = authority_outside(
         routes.iq.accounts, routes.iq.layout.root, host, routes.shared_catalog_dir
