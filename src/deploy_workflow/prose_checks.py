@@ -2228,6 +2228,14 @@ def _issue_quotes(issue: str) -> tuple[frozenset[int] | None, bool, set[str]]:
     """The lines an issue names (None if none), whether it quotes, and the numbers and dates it
     quotes: those inside "..." or backticks, or, for an issue that quotes nothing, those of its
     text outside the `line N` label."""
+    # Table previews locate a shape error and never authorize dropping a value.
+    if issue.startswith(
+        (
+            "Markdown table row does not match its header at line ",
+            "Invalid Markdown table header at line ",
+        )
+    ):
+        return _named_lines(issue), False, set()
     spans = [a or b for a, b in _QUOTED.findall(issue)]
     text = " ".join(spans) if spans else _LINE_LABEL.sub(" ", issue)
     return _named_lines(issue), bool(spans), _tokens(text)

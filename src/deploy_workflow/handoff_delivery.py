@@ -44,6 +44,7 @@ from deploy_vii.model._cells import no_negative_zero
 from deploy_vii.registry import modules
 from deploy_vii.report_view import FactCoord, ReportView, build, pathways
 from deploy_workflow.handoff_contract import HEADINGS, LegacySignalOrigin
+from deploy_workflow.model.redact import Redactor
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 
 __all__ = ["HEADINGS"]
@@ -433,17 +434,27 @@ def _preview(text: str, limit: int = 80, *, reverse: bool = False) -> str:
     return "".join(reversed(parts) if reverse else parts)
 
 
-def _boundary(text: str, expected: int, actual: int) -> str:
-    index = len(text) - 1
+_REDACTOR = Redactor()
+
+
+def _boundary_index(text: str, expected: int, actual: int) -> int:
     if actual > expected and expected:
         for number, match in enumerate(_CELL_SEPARATOR.finditer(text[1:-1]), 1):
             if number == expected:
-                index = match.start() + 1
-                break
+                return match.start() + 1
+    return len(text) - 1
+
+
+def _boundary(text: str, expected: int, actual: int) -> str:
+    stripped = text.lstrip(" ")
+    leading = len(text) - len(stripped)
+    col = leading + _boundary_index(stripped, expected, actual) + 1
+    text = _REDACTOR.text(stripped)
+    index = _boundary_index(text, expected, actual)
     left_limit = 41 if index < len(text) - 1 else 79
     left = _preview(text[max(0, index - left_limit - 1) : index], left_limit, reverse=True)
     right = _preview(text[index + 1 : index + 81], 79 - len(left))
-    return f' at col {index + 1} ("{left}|{right}")'
+    return f' at col {col} ("{left}|{right}")'
 
 
 def header_fault(
@@ -462,9 +473,8 @@ def header_fault(
         if dashes or len(separator) != len(headers)
         else "the second row is not made of --- cells"
     )
-    message = (
-        f'Invalid Markdown table header at line {head_line}: {fault} ("{_preview(head_text)}")'
-    )
+    preview = _preview(_REDACTOR.text(head_text))
+    message = f'Invalid Markdown table header at line {head_line}: {fault} ("{preview}")'
     if len(headers) != len(separator) and sep_text is not None:
         return message + _boundary(sep_text, len(headers), len(separator))
     if sep_text is None and 0 < len(separator) < len(headers):
@@ -491,7 +501,7 @@ def table(
     for line, line_text in rows:
         text = table_row(line_text)
         if text is not None:
-            selected.append((line, text))
+            selected.append((line, line_text.rstrip()))
         elif selected:
             break
 
@@ -499,16 +509,18 @@ def table(
         where = f": the table starts at line {selected[0][0]}" if selected else ""
         raise ValueError(f"Expected a populated Markdown table{where}")
     head_line, head_text = selected[0]
+    head_text = head_text.lstrip(" ")
     headers = table_cells(head_line, head_text)
-    separator = table_cells(*selected[1])
+    separator = table_cells(selected[1][0], selected[1][1].lstrip(" "))
     if fault := header_fault(head_line, head_text, headers, separator, selected[1][1]):
         raise ValueError(fault)
+    body = [(line, text.lstrip(" ")) for line, text in selected[2:]]
     result = [
         (line, raw, table_cells(line, raw, preserve_controls=preserve_controls))
-        for line, raw in selected[2:]
+        for line, raw in body
     ]
-    for line, raw, values in result:
-        if fault := row_fault(line, values, headers, raw):
+    for (_, physical), (line, _, values) in zip(selected[2:], result, strict=True):
+        if fault := row_fault(line, values, headers, physical):
             raise ValueError(fault)
         if not values[0]:
             raise ValueError(
@@ -535,7 +547,7 @@ def table_faults(text: str) -> tuple[str, ...]:
     for number, line in enumerate([*lines, ""], 1):
         row = table_row(line)
         if row is not None:
-            group.append((number, row))
+            group.append((number, line.rstrip()))
             continue
         if len(group) >= 2:
             faults += _group_faults(group)
@@ -552,7 +564,7 @@ BLANK_SPLITS = (
 
 
 def _separator_like(row: str) -> bool:
-    return _SEPARATOR_LIKE.fullmatch(row) is not None
+    return _SEPARATOR_LIKE.fullmatch(row.lstrip(" ")) is not None
 
 
 def _group_faults(group: list[tuple[int, str]]) -> list[str]:
@@ -566,22 +578,20 @@ def _group_faults(group: list[tuple[int, str]]) -> list[str]:
         group = group[
             next((k - 1 for k in range(2, len(group)) if _separator_like(group[k][1])), 0) :
         ]
-    if _SEPARATOR_LIKE.fullmatch(group[1][1]) is None and not all(
-        row.endswith("|") for _, row in group
-    ):
+    if not _separator_like(group[1][1]) and not all(row.endswith("|") for _, row in group):
         return []
     cells: list[list[str] | None] = []
     faults: list[tuple[int, str]] = []
     for line, row in group:
         try:
-            cells.append(table_cells(line, row))
+            cells.append(table_cells(line, row.lstrip(" ")))
         except ValueError as error:
             cells.append(None)
             faults.append((line, str(error)))
     headers, separator = cells[0], cells[1]
     if headers is None or separator is None:
         return [fault for _, fault in faults]
-    if fault := header_fault(group[0][0], group[0][1], headers, separator, group[1][1]):
+    if fault := header_fault(group[0][0], group[0][1].lstrip(" "), headers, separator, group[1][1]):
         split = "not made of ---" in fault and not _separator_like(group[1][1])
         hint = BLANK_SPLITS if split else ""
         faults.append((group[0][0], fault + hint))

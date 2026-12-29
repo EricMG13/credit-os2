@@ -6,6 +6,8 @@ import pytest
 
 from deploy_workflow import handoff_delivery as hd
 from deploy_workflow.model.handoff import ModuleTools
+from deploy_workflow.model.redact import Redactor
+from deploy_workflow.prose_checks import lost_values
 
 HEADER = "| A | B | C | D | E | F | G | H | Notes |"
 SEP = "|" + "---|" * 9
@@ -166,3 +168,41 @@ def test_fixed_repair_sequence() -> None:
         draft.draft
         == f"{HEADER}\n{SEP}\n{VALID}\n\n{expected}\n\n## Rating\nRating: A- (Stable)".encode()
     )
+
+
+@pytest.mark.parametrize("line", [0, 2])
+def test_table_preview_does_not_excuse_lost_value(line: int) -> None:
+    rows = ["|x|y|", "|---|---|", "|a|b|"]
+    new = "\n".join(rows)
+    rows[line] += "98765|"
+    old = "\n".join(rows)
+    faults = hd.table_faults(old)
+    assert "98765" in faults[0]
+    assert any(loss["value"] == "98765" for loss in lost_values(old, new, faults))
+
+
+@pytest.mark.parametrize("prefix", ["ghp_", "sk-"])
+@pytest.mark.parametrize("padding", [1, 50])
+@pytest.mark.parametrize("line", [0, 2])
+def test_table_preview_redacts_before_clipping(prefix: str, padding: int, line: int) -> None:
+    key = prefix + "A" * 36
+    rows = ["|x|y|", "|---|---|", "|a|b|"]
+    rows[line] = "|" + "a" * padding + "|b|" + key + "|"
+    issue = hd.table_faults("\n".join(rows))[0]
+    assert prefix not in issue
+    assert key not in issue
+    assert Redactor().text(issue) == issue
+
+
+@pytest.mark.parametrize("indent", [1, 2, 3])
+@pytest.mark.parametrize(
+    ("line", "row", "column"), [(2, "|a|b|c|", 5), (2, "|a|", 3), (1, "|---|---|---|", 9)]
+)
+def test_physical_column(indent: int, line: int, row: str, column: int) -> None:
+    rows = ["|x|y|", "|---|---|", "|a|b|"]
+    rows[line] = " " * indent + row
+    with pytest.raises(ValueError) as error:
+        hd.table(list(enumerate(rows, 1)))
+    issue = str(error.value)
+    assert hd.table_faults("\n".join(rows)) == (issue,)
+    assert f"col {column + indent} " in issue
