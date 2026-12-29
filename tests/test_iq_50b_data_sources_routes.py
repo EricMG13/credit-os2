@@ -191,7 +191,7 @@ def test_stale_preview_and_idempotent_repair(app: App) -> None:
     request = {
         "expectedRev": impact["currentRev"],
         "action": "apply_repair",
-        "operationId": "op-1",
+        "operationId": "repair-1",
         "reason": "Restore after review",
     }
     rev, invalidations, version = _revision(app)
@@ -219,7 +219,7 @@ def test_stale_preview_and_idempotent_repair(app: App) -> None:
     with closing(open_host_private(app.host, read_only=True)) as host:
         sql = """SELECT action, expected_rev, result_rev FROM connector_audit_ops
                  WHERE operation_id=?"""
-        assert host.execute(sql, ("op-1",)).fetchall() == [("apply_repair", rev + 1, rev + 2)]
+        assert host.execute(sql, ("repair-1",)).fetchall() == [("apply_repair", rev + 1, rev + 2)]
     after = _snapshot(app)
     assert after[2] == before[2]
     assert apply(request) == (200, applied | {"replayed": True})
@@ -347,7 +347,8 @@ def test_repair_requires_an_action_revision_operation_and_reason(app: App) -> No
     _source(app, KEY)
     apply = partial(_call, app, "POST", REPAIR, app.admin_token)
     before = _snapshot(app)
-    request = {"expectedRev": 3, "action": "apply_repair", "operationId": "id", "reason": "Repair"}
+    op = "repair-2"
+    request = {"expectedRev": 3, "action": "apply_repair", "operationId": op, "reason": "Repair"}
     for field in request:
         payload = {key: value for key, value in request.items() if key != field}
         assert apply(payload)[0] == 400
