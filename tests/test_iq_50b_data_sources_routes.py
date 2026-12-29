@@ -178,10 +178,16 @@ def test_impact_preview_rejects_expired_and_disabled_admin_sessions(app: App) ->
 def test_stale_preview_and_idempotent_repair(app: App) -> None:
     """EX-50B-02/03 use two Admin sessions and compare the persisted state after each step."""
     _source(app, KEY)
-    preview = partial(_call, app, "GET", IMPACT + "?action=apply_repair", app.admin_token)
-    apply = partial(_call, app, "POST", REPAIR, app.admin_token)
+    now = datetime.now(UTC)
+    with closing(store.open_db(app.accounts)) as db:
+        token = sessions.mint_session(db, app.admin.id, now=now - 2 * sessions.REFRESH_AFTER)
+        assert sessions.refresh_due(db, token, now=now)
+    preview = partial(_call, app, "GET", IMPACT + "?action=apply_repair", token)
+    apply = partial(_call, app, "POST", REPAIR, token)
+    before = _snapshot(app)
     status, impact = preview()
-    assert status == 200
+    assert status == 200 and impact["currentRev"] == 3
+    assert _snapshot(app) == before
     request = {
         "expectedRev": impact["currentRev"],
         "action": "apply_repair",
@@ -215,7 +221,9 @@ def test_stale_preview_and_idempotent_repair(app: App) -> None:
                  WHERE operation_id=?"""
         assert host.execute(sql, ("op-1",)).fetchall() == [("apply_repair", rev + 1, rev + 2)]
     after = _snapshot(app)
+    assert after[2] == before[2]
     assert apply(request) == (200, applied | {"replayed": True})
+    assert _snapshot(app) == after
     assert apply(request | {"reason": "Different reason"}) == (409, {"error": "operation_conflict"})
     assert _snapshot(app) == after
 

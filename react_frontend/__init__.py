@@ -465,9 +465,7 @@ class _SignalReplies(service.Handler):
                 router.accounts,
                 lambda path: _app_page(path, signal=self.hosted is not None, sign_in=True),
                 is_open=router.is_open,
-                renew_session=not (
-                    self.command == "GET" and routes_data_sources.is_impact_preview(path)
-                ),
+                renew_session=not routes_data_sources.skip_session_renewal(path, self.command),
             )
         elif self.accounts is not None:
             # A store with no sign-in routes cannot read a session: refuse, do not serve unchecked.

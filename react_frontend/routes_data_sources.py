@@ -51,9 +51,8 @@ def admin_allow(path: str) -> str | None:
     return None
 
 
-def is_impact_preview(path: str) -> bool:
-    item = _ADMIN_ITEM.fullmatch(path)
-    return item is not None and item[2] == "impact-preview"
+def skip_session_renewal(path: str, method: str) -> bool:
+    return path != ADMIN_PATH and admin_allow(path) == method
 
 
 def is_analyst_path(path: str) -> bool:
