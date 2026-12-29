@@ -18,6 +18,7 @@ from test_iq_50a_registry_rights import DEFINITION, _change
 from test_iq_50a_schema_migration import _write_authority
 from test_iq_chat_http_files import _disk_files, _std_headers, _upload, _wait_complete
 from test_iq_chat_http_wiring import iq_service as iq_service
+from test_iq_continue import _dest_of
 
 from deploy_workflow.accounts.store import utc_text
 from deploy_workflow.iq import chains, chat, drafts, holds, install, outbound, queue, runner
@@ -39,7 +40,7 @@ MISSING = {"error": "not_found", "message": "Not found."}
 @pytest.fixture
 def pinned_chat(iq_service, tmp_path, monkeypatch):
     case = iq_service(listen=False)
-    runs = tuple(iq_seed._Run(f"{key}1", f"ISS-{key}", key) for key in "ABCDEF")
+    runs = tuple(iq_seed._Run(f"{k}1", f"ISS-{k}", MARKER if k == "G" else k) for k in "ABCDEFG")
     monkeypatch.setitem(iq_seed._SCENARIOS, "connector", iq_seed._BASE + runs)
     iq_seed.publish(case.layout, "connector")
     private, authority = tmp_path / "host", tmp_path / "authority.json"
@@ -52,11 +53,10 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
     def script(text):
         if text:
             case.arrivals.append(text)
-        steps = [scripted.TurnStart("turn"), scripted.Delta(MARKER), scripted.Idle()]
-        return scripted.Script(steps)
+        return scripted.Script([scripted.TurnStart("t1"), scripted.Delta(MARKER), scripted.Idle()])
 
     with patch.object(wiring, "make_server", partial(wiring.make_server, host_private_dir=private)):
-        case.serve(environ={}, iq_client_factory=scripted.factory(script))
+        case.serve(iq_client_factory=scripted.factory(script))
     owner = case.sessions["admin"][0]
     deps = _dep(case)
     with deps.store.write() as db:
@@ -269,8 +269,7 @@ def test_queue_writes_and_safe_cancel(pinned_chat, monkeypatch):
 
 def _park_turn(case, sid):
     path = f"/sessions/{sid}"
-    rev = _request(case, "GET", path)["rev"]
-    body = {"rev": rev, "text": MARKER, "operationId": f"turn-{rev}"}
+    body = {"rev": _request(case, "GET", path)["rev"], "text": MARKER, "operationId": "parked"}
     with patch.object(_dep(case).runner, "start") as start:
         sent = _request(case, "POST", path + "/messages", body, status=202)
     start.assert_called_once_with(sid, sent["messageId"])
@@ -280,11 +279,10 @@ def _park_turn(case, sid):
 def test_processing_narrowing_applies_to_continuations_replay_and_worker(pinned_chat, monkeypatch):
     case, _, store, private, _, root = pinned_chat
     body, _ = _turn(case, root)
-    with store.write() as db:
-        leaf = chat.continue_into(
-            db, root, model=holds.DEFAULT_MODEL, base_bytes=0, opening=MARKER, now=BEFORE
-        )
-    sid, host = leaf.id, _dep(case).runner
+    rev = _request(case, "GET", f"/sessions/{root}")["rev"]
+    _request(case, "POST", f"/sessions/{root}/continue", {"rev": rev}, status=202)
+    assert _wait_complete(case, root)["messages"][-1]["state"] == "complete"
+    sid, host = _dest_of(case, root), _dep(case).runner
     pending = _park_turn(case, sid)
     sdk_open = AsyncMock(wraps=host._open_session)
     prepare_client = host.runtime.client_for
@@ -357,14 +355,15 @@ def test_v2_run_drafts_create_open_replay_attach_and_list(pinned_chat):
     path = f"/sessions/{sid}/run-drafts"
     body = {"issuerKey": "id:xp", "purpose": "credit_snapshot"}
     draft = _request(case, "POST", path, body, status=201)
-    detail = f"/run-drafts/{draft['id']}"
     attach = f"{path}/{draft['id']}/attach"
     with closing(sqlite3.connect(case.layout.engine / "library" / "library.db")) as db:
         digest = db.execute("SELECT delivery_sha256 FROM runs WHERE folder='P2'").fetchone()[0]
     binding = {"runId": "P2", "deliveryDigest": digest}
-    assert _request(case, "GET", detail)["id"] == draft["id"]
     assert _request(case, "GET", path)["drafts"][0]["id"] == draft["id"]
     assert _request(case, "POST", attach, binding)["deliveryDigest"] == digest
+    second = _request(case, "POST", path, body | {"issuerKey": "id:iss-g"}, status=201)
+    detail = f"/run-drafts/{second['id']}"
+    assert _request(case, "GET", detail)["issuerName"] == MARKER
     clock.now = NOW
     before = _snapshot(store)
     for endpoint in (path, detail):
@@ -472,21 +471,22 @@ def test_reopened_store_blocks_reads_and_dispatch(pinned_chat, tmp_path, monkeyp
     export = f"{path}/results/{result['resultId']}/export"
     assert _request(case, "GET", export)["resultId"] == result["resultId"]
     mid = _park_turn(case, sid)
+    fresh = {"rev": _request(case, "GET", path)["rev"], "text": "New question"}
     target = _restore_suspended(case, private, tmp_path) if restored else None
     if not restored:
         monkeypatch.delenv(AUTHORITY_ENV)
     deps = _dep(case)
     store = ChatStore(target.accounts_dir if target else case.folder)
     host = replace(deps.runner, store=store, on_complete=None, on_auto_advance=None)
-    private_dir = target.private_dir if target else None
-    reopened = replace(deps, store=store, runner=host, host_private_dir=private_dir)
-    host.valid_binding = partial(iq_selections.valid_turn, reopened)
+    live = replace(deps, store=store, runner=host, host_private_dir=target and target.private_dir)
+    host.valid_binding = partial(iq_selections.valid_turn, live)
     handler = case.server.RequestHandlerClass
-    routes = handler._routes._replace(iq_chat=reopened, iq_chat_v2=reopened)
+    routes = handler._routes._replace(iq_chat=live, iq_chat_v2=live)
     monkeypatch.setattr(handler, "_routes", routes)
     before, dispatched = _snapshot(store), list(case.arrivals)
     assert _request(case, "GET", path, status=404) == MISSING
     assert _request(case, "GET", export, status=404) == UNAVAILABLE
+    assert _request(case, "POST", path + "/messages", fresh, status=404) == MISSING
     assert _request(case, "POST", path + "/messages", body, status=404) == MISSING
     assert _snapshot(store) == before
     deps.runtime.run(host._run(sid, mid)).result(timeout=5)
