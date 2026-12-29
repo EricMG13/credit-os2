@@ -110,7 +110,10 @@ def _approve(host, admin, **options):
 
 def _draft(iq, actor):
     with store.write_transaction(iq):
-        idea = thesis.create_idea(iq, owner_id=actor.id, title="Draft", topic_ids=(), now=NOW)
+        key = "id:" + SAMPLE.issuer_id
+        topic = iq_store._topic_for(iq, key, "issuer") or iq_store._make_topic(iq, key)
+        topics = (topic.id,)
+        idea = thesis.create_idea(iq, owner_id=actor.id, title="Draft", topic_ids=topics, now=NOW)
     return notes.create(iq, idea.id, actor_id=actor.id, now=NOW, mnpi_label="private").idea_id
 
 

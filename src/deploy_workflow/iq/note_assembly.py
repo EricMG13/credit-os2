@@ -508,8 +508,8 @@ def _connector_sources(
     links: tuple[str | None, int | None],
     uses: tuple[str, ...],
 ) -> tuple[int, ...]:
-    from deploy_workflow.iq import doc_versions
     from deploy_workflow.iq import connector_observations as observations
+    from deploy_workflow.iq import doc_versions
 
     db, host = stores
     if host is None:
