@@ -3,6 +3,8 @@
 import json
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 
 import pytest
@@ -11,18 +13,14 @@ from test_iq_50a_schema_migration import _INSERT_VERSION, _durable_rows, _seed, 
 from test_pg_schema_parity import _PG_DDL, _PG_TABLES
 
 from deploy_workflow.accounts.screens import Store as ScreenStore
-from deploy_workflow.storage_core import _open_sqlite
+from deploy_workflow.storage_core import _open_sqlite, external_authority
 from deploy_workflow.storage_core import host_private as host
-from deploy_workflow.storage_core.external_authority import (
-    AUTHORITY_ENV,
-    AuthorityUnavailableError,
-    read_authority,
-)
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.reconciler import _reconcile_restore
-from tools.backup_stores import backup, restore
+from tools import backup_stores
 
 _AT = "2026-12-01T00:00:00+00:00"
+_RESTORED_AT = "2026-12-25T08:15:30+00:00"
 _SEQUENCE = "SELECT value FROM schema_meta WHERE key = 'app_projection_seq'"
 _TABLES = {
     "app_definitions",
@@ -59,16 +57,13 @@ _APP = {
     "updatePolicy": "manual",
     "essentialDisclosures": dict.fromkeys(_DISCLOSURES, True),
 }
+_METADATA_KEYS = ("title", "purpose", "subjectType", "defaultCutoffPolicy", "audienceRequest")
 _DEFINITION = (
     "rv_app_1",
     1,
     1,
     10,
-    "Relative value challenge",
-    "Compare spreads.",
-    "cohort",
-    "as_of_date",
-    "private",
+    *(_APP[key] for key in _METADATA_KEYS),
     json.dumps(_APP),
     json.dumps([_PIN]),
     "a" * 64,
@@ -76,37 +71,26 @@ _DEFINITION = (
     10,
     _AT,
 )
-_OPERATION = (
-    "rv_app_1",
-    10,
-    "op-1",
-    "project_screen_ref",
-    "c" * 64,
-    1,
-    2,
-    1,
-    "private",
-    '{"refToken":"ref-1","version":1,"projectionSeq":1}',
-    _AT,
-)
-_PENDING_OPERATION = (
-    "rv_app_1",
-    10,
-    "op-2",
-    "project_screen_ref",
-    "d" * 64,
-    2,
-    3,
-    1,
-    "private",
-    '{"refToken":"ref-2","version":1,"projectionSeq":2}',
-    _AT,
-)
+
+
+def _projection_operation(seq: int, digest: str) -> tuple[object, ...]:
+    operation = ("rv_app_1", 10, f"op-{seq}", "project_screen_ref", digest * 64)
+    result = {"refToken": f"ref-{seq}", "version": 1, "projectionSeq": seq}
+    return (*operation, seq, seq + 1, 1, "private", json.dumps(result, separators=(",", ":")), _AT)
+
+
+_OPERATION = _projection_operation(1, "c")
+_PENDING_OPERATION = _projection_operation(2, "d")
 _STATE = ("rv_app_1", 10, 1, "private", 3, 4, _AT)
 _METHOD = ("whats-changed", "MV-1", "verified", 10, _AT)
 _CLAIM = ("rv_app_1", "screen_1", 10, "ref-1", 1, 1, "projected", _AT)
 _PENDING_CLAIM = ("rv_app_1", "screen_2", 10, "ref-2", 1, 2, "pending", _AT)
 _SCREEN_REF = ("screen_1", 10, "ref-1", 1, 1, _AT)
+
+
+def _v4_snapshot(db: sqlite3.Connection) -> dict[str, list[tuple[object, ...]]]:
+    connectors = db.execute("SELECT * FROM connector_state ORDER BY connector_id").fetchall()
+    return {**_durable_rows(db), "connector_state": connectors}
 
 
 def _legacy_host(folder: Path, version: int) -> dict[str, list[tuple[object, ...]]]:
@@ -120,7 +104,7 @@ def _legacy_host(folder: Path, version: int) -> dict[str, list[tuple[object, ...
         if version < 4:
             return {}
         _seed(db)
-        return _durable_rows(db)
+        return _v4_snapshot(db)
 
 
 @pytest.mark.parametrize("version", [0, 1, 2, 3, 4])
@@ -135,9 +119,9 @@ def test_v5_installs_additively(tmp_path: Path, version: int) -> None:
         assert {name for (name,) in tables if name.startswith("app_")} == _TABLES
         receipts = db.execute("SELECT * FROM note_publications").fetchall()
         assert receipts == ([(41, _AT)] if version else [])
-        if durable:
-            assert _durable_rows(db) == durable
-            assert db.execute("SELECT count(*) FROM connector_state").fetchone() == (3,)
+        if version == 4:
+            assert len(durable["connector_state"]) == 3
+            assert _v4_snapshot(db) == durable
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
@@ -283,14 +267,8 @@ def test_screen_ref_has_only_opaque_fields_and_cascades(tmp_path: Path) -> None:
     with store._write() as db:
         _insert(db, "screen_app_refs", _SCREEN_REF)
         columns = db.execute("SELECT name FROM pragma_table_info('screen_app_refs')")
-        assert [row[0] for row in columns] == [
-            "screen_id",
-            "owner",
-            "ref_token",
-            "app_version",
-            "projection_seq",
-            "updated_at",
-        ]
+        expected = "screen_id owner ref_token app_version projection_seq updated_at"
+        assert [row[0] for row in columns] == expected.split()
     assert _rows(tmp_path / "screens.db", "SELECT * FROM screens ORDER BY id") == before
     store.delete(10, "screen_1")
     assert _rows(tmp_path / "screens.db", "SELECT * FROM screen_app_refs") == []
@@ -307,30 +285,34 @@ def _seed_apps(db: sqlite3.Connection) -> None:
     db.execute("UPDATE schema_meta SET value = '2' WHERE key = 'app_projection_seq'")
 
 
-def _seed_screen_projection(folder: Path) -> None:
-    with ScreenStore(folder)._write() as db:
-        _seed_screens(db)
-        _insert(db, "screen_app_refs", _SCREEN_REF)
-
-
+@pytest.mark.parametrize(
+    ("table", "row"), [("app_method_registry", _METHOD), ("app_validation_ops", _OPERATION)]
+)
 def test_app_only_restore_refuses_missing_authority(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, table: str, row: tuple[object, ...]
 ) -> None:
-    monkeypatch.delenv(AUTHORITY_ENV, raising=False)
+    assert _TABLES <= backup_stores._AUTHORITY_STATE_TABLE_SQL.keys()
+    monkeypatch.delenv(external_authority.AUTHORITY_ENV, raising=False)
     live = _make_nine(tmp_path / "live")
     destination, targets = tmp_path / "backup", _zones(tmp_path / "drill").files()
     with closing(host.open_host_private(live.private_dir)) as db, db:
-        _seed_apps(db)
-    _seed_screen_projection(live.accounts_dir)
-    backup(live.files(), destination)
-    with pytest.raises(AuthorityUnavailableError):
-        restore(destination, targets)
+        _insert(db, table, row)
+    backup_stores.backup(live.files(), destination)
+    with pytest.raises(external_authority.AuthorityUnavailableError):
+        backup_stores.restore(destination, targets)
     assert not any(path.exists() for path in targets.values())
 
 
+class _AuthorityClock(datetime):
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:
+        return cls.fromisoformat(_RESTORED_AT).astimezone(tz)
+
+
 def test_authorized_restore_invalidates_host_claims_and_preserves_screen_fence(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(external_authority, "datetime", _AuthorityClock)
     live = _make_nine(tmp_path / "live")
     drill = _zones(tmp_path / "drill")
     destination, authority_path = tmp_path / "backup", tmp_path / "authority.json"
@@ -344,11 +326,13 @@ def test_authorized_restore_invalidates_host_claims_and_preserves_screen_fence(
                 (connector, status, _AT),
             )
         db.execute("INSERT INTO host_restore_state VALUES (1, 7, 'original')")
-    _seed_screen_projection(live.accounts_dir)
-    backup(live.files(), destination)
+    with ScreenStore(live.accounts_dir)._write() as db:
+        _seed_screens(db)
+        _insert(db, "screen_app_refs", _SCREEN_REF)
+    backup_stores.backup(live.files(), destination)
     _write_authority(authority_path, suspended_connectors=["conn_rv", "retired"])
-    restore(destination, drill.files(), authority_path=authority_path)
-    auth = read_authority(authority_path=authority_path)
+    backup_stores.restore(destination, drill.files(), authority_path=authority_path)
+    auth = external_authority.read_authority(authority_path=authority_path)
     assert auth.generation == 8
     assert _rows(drill.files()["screens.db"], "SELECT * FROM screen_app_refs") == [_SCREEN_REF]
     with closing(host.open_host_private(drill.private_dir)) as db, db:
@@ -358,23 +342,21 @@ def test_authorized_restore_invalidates_host_claims_and_preserves_screen_fence(
         operations = db.execute("SELECT * FROM app_validation_ops ORDER BY operation_id")
         assert operations.fetchall() == [_OPERATION, _PENDING_OPERATION]
         assert db.execute("SELECT * FROM app_method_registry").fetchall() == [_METHOD]
-        claims = _assert_restored_claims(db)
-        _reconcile_restore(db, auth)
-        assert _assert_restored_claims(db) == claims
+        _assert_restored_claims(db)
+        _reconcile_restore(db, replace(auth, now=auth.now + timedelta(days=1)))
+        _assert_restored_claims(db)
 
 
-def _assert_restored_claims(db: sqlite3.Connection) -> list[tuple[object, ...]]:
+def _assert_restored_claims(db: sqlite3.Connection) -> None:
     state = db.execute("SELECT active_version, rev, invalidation_seq FROM app_state")
     assert state.fetchall() == [(1, 3, 5)]
     claims = db.execute("SELECT * FROM app_screen_refs ORDER BY screen_id").fetchall()
-    assert [row[:7] for row in claims] == [
-        (*_CLAIM[:6], "invalidated"),
-        (*_PENDING_CLAIM[:6], "invalidated"),
+    assert claims == [
+        (*_CLAIM[:6], "invalidated", _RESTORED_AT),
+        (*_PENDING_CLAIM[:6], "invalidated", _RESTORED_AT),
     ]
-    assert claims[0][7] == claims[1][7] > _AT
     status = db.execute("SELECT connector_id, status FROM connector_state ORDER BY connector_id")
     assert status.fetchall() == [
         ("conn_rv", "suspended"),
         ("retired", "retired"),
     ]
-    return claims
