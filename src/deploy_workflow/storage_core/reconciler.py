@@ -31,6 +31,11 @@ _RUN_SQL = {
         "DELETE FROM fts_public_passages WHERE rowid = ?",
     ),
 }
+_ROSTER_REVISION_PROBES = {
+    "desk_roster": "SELECT 1 FROM desk_roster LIMIT 1",
+    "desk_roster_audit": "SELECT 1 FROM desk_roster_audit LIMIT 1",
+    "app_shares": "SELECT 1 FROM app_shares LIMIT 1",
+}
 
 
 def _purge_search(db: sqlite3.Connection, files: Mapping[str, Path], zone: TrustZone) -> None:
@@ -128,9 +133,11 @@ def _reconcile_app_state(db: sqlite3.Connection, auth: Authority, *, same_genera
         for (name,) in db.execute(
             "SELECT name FROM sqlite_schema WHERE type = 'table'"
             " AND name IN ('app_state', 'app_screen_refs', 'app_shares', 'app_desk_defaults',"
-            " 'desk_roster', 'schema_meta')"
+            " 'desk_roster', 'desk_roster_audit', 'schema_meta')"
         )
     }
+    if "schema_meta" in tables and tables & _ROSTER_REVISION_PROBES.keys():
+        _bump_desk_roster_rev(db, tables)
     updated_at = (auth.now.isoformat(),)
     if "app_state" in tables:
         db.execute("UPDATE app_state SET invalidation_seq = invalidation_seq + 1")
@@ -156,12 +163,16 @@ def _reconcile_app_state(db: sqlite3.Connection, auth: Authority, *, same_genera
             "UPDATE desk_roster SET status = 'removed', updated_at = ? WHERE status = 'active'",
             updated_at,
         )
-    if {"schema_meta", "desk_roster"} <= tables:
-        _bump_desk_roster_rev(db)
 
 
-def _bump_desk_roster_rev(db: sqlite3.Connection) -> None:
+def _bump_desk_roster_rev(db: sqlite3.Connection, tables: set[str]) -> None:
     row = db.execute("SELECT value FROM schema_meta WHERE key = 'desk_roster_rev'").fetchone()
+    if row is None and any(
+        db.execute(query).fetchone() is not None
+        for table, query in _ROSTER_REVISION_PROBES.items()
+        if table in tables
+    ):
+        raise StoreError("Invalid desk roster revision.")
     value = "0" if row is None else row[0]
     if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
         raise StoreError("Invalid desk roster revision.")

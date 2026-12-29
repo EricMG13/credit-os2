@@ -142,6 +142,17 @@ def test_roster_id_and_audited_reasons_require_text(
             _insert(db, table, row)
 
 
+@pytest.mark.parametrize("desk_id", ["", " ", "Desk\0ID", b"Desk"])
+def test_related_tables_require_valid_desk_id(db: sqlite3.Connection, desk_id: str | bytes) -> None:
+    for table, row in (
+        ("desk_roster_audit", (None, desk_id, _RECIPIENT, "add", 2, "Member", _OWNER, _BEFORE)),
+        ("app_shares", (*_SHARE[:4], desk_id, *_SHARE[5:])),
+        ("app_desk_defaults", (desk_id, *_DEFAULT[1:])),
+    ):
+        with pytest.raises(sqlite3.IntegrityError, match=r"(?s)CHECK constraint failed:.*desk_id"):
+            _insert(db, table, row)
+
+
 def test_roster_audit_is_append_only(db: sqlite3.Connection) -> None:
     row = (_DESK, _RECIPIENT, "add", 2, "New member", _OWNER, _BEFORE)
     _insert(db, "desk_roster_audit", (None, *row))
@@ -212,10 +223,34 @@ def test_restore_rejects_invalid_revision(db: sqlite3.Connection, value: str | b
     db.execute("UPDATE schema_meta SET value = ? WHERE key = 'desk_roster_rev'", (value,))
     db.commit()
     before = _grants(db)
+    changes = db.total_changes
     with pytest.raises(StoreError, match="Invalid desk roster revision"), db:
         db.execute("BEGIN IMMEDIATE")
         _reconcile_app_state(db, _AUTHORITY, same_generation=False)
     assert _grants(db) == before
+    assert db.total_changes == changes
+
+
+@pytest.mark.parametrize("evidence", ["all", "desk_roster", "desk_roster_audit", "app_shares"])
+def test_restore_rejects_missing_revision_with_roster_history(
+    db: sqlite3.Connection, evidence: str
+) -> None:
+    for table, row in (
+        ("desk_roster", (_DESK, _RECIPIENT, "active", 5, _OWNER, _BEFORE)),
+        ("desk_roster_audit", (None, _DESK, _RECIPIENT, "add", 5, "Member", _OWNER, _BEFORE)),
+        ("app_shares", (*_SHARE[:5], 5, *_SHARE[6:])),
+    ):
+        if evidence in ("all", table):
+            _insert(db, table, row)
+    _insert(db, "app_desk_defaults", _DEFAULT)
+    db.execute("UPDATE schema_meta SET value = '5' WHERE key = 'desk_roster_rev'")
+    db.execute("DELETE FROM schema_meta WHERE key = 'desk_roster_rev'")
+    before = _grants(db)
+    changes = db.total_changes
+    with pytest.raises(StoreError, match=r"^Invalid desk roster revision\.$"):
+        _reconcile_app_state(db, _AUTHORITY, same_generation=False)
+    assert _grants(db) == before
+    assert db.total_changes == changes
 
 
 def test_restore_initializes_missing_revision(db: sqlite3.Connection) -> None:

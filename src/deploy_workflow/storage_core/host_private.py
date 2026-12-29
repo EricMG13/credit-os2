@@ -550,7 +550,9 @@ _V6 = (
     ) WITHOUT ROWID""",
     """CREATE TABLE desk_roster_audit (
         audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
-        desk_id TEXT NOT NULL,
+        desk_id TEXT NOT NULL CHECK (
+            typeof(desk_id) = 'text' AND length(trim(desk_id)) > 0 AND instr(desk_id, char(0)) = 0
+        ),
         account_id INTEGER NOT NULL CHECK (typeof(account_id) = 'integer' AND account_id > 0),
         action TEXT NOT NULL CHECK (action IN ('add', 'remove')),
         roster_rev INTEGER NOT NULL CHECK (typeof(roster_rev) = 'integer' AND roster_rev >= 1),
@@ -570,7 +572,9 @@ _V6 = (
         recipient_id INTEGER NOT NULL CHECK (
             typeof(recipient_id) = 'integer' AND recipient_id > 0 AND recipient_id != owner_id
         ),
-        desk_id TEXT NOT NULL,
+        desk_id TEXT NOT NULL CHECK (
+            typeof(desk_id) = 'text' AND length(trim(desk_id)) > 0 AND instr(desk_id, char(0)) = 0
+        ),
         granted_roster_rev INTEGER NOT NULL CHECK (
             typeof(granted_roster_rev) = 'integer' AND granted_roster_rev >= 1
         ),
@@ -588,7 +592,9 @@ _V6 = (
         FOREIGN KEY (app_id, granted_version) REFERENCES app_definitions(app_id, version)
     ) WITHOUT ROWID""",
     """CREATE TABLE app_desk_defaults (
-        desk_id TEXT NOT NULL,
+        desk_id TEXT NOT NULL CHECK (
+            typeof(desk_id) = 'text' AND length(trim(desk_id)) > 0 AND instr(desk_id, char(0)) = 0
+        ),
         app_id TEXT NOT NULL,
         approved_version INTEGER NOT NULL CHECK (
             typeof(approved_version) = 'integer' AND approved_version >= 1
