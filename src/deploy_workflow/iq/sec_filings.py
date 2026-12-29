@@ -142,9 +142,8 @@ def _indexed_rows(columns: dict[str, list[object]]) -> dict[str, dict[str, objec
             raise SecSubmissionsError("invalid_accession")
         existing = rows.setdefault(accession, row)
         # Python equality conflates JSON booleans and numbers, including in nested metadata.
-        if (
-            existing is not row
-            and json.dumps(existing, sort_keys=True) != json.dumps(row, sort_keys=True)
+        if existing is not row and json.dumps(existing, sort_keys=True) != json.dumps(
+            row, sort_keys=True
         ):
             raise SecSubmissionsError("conflicting_accession")
     return rows

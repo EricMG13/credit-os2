@@ -11,18 +11,18 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from test_iq_10b_e2e_controls import wave as wave
+from test_iq_10b_e2e_controls import wave
 from test_iq_40a_publication_authority import _create
-from test_iq_40d_routes import _register_pair
-from test_iq_40d_routes import live as live
-from test_iq_50a_registry_rights import DEFINITION, NOW, _checks
-from test_iq_50a_registry_rights import registry as registry
+from test_iq_40d_routes import _register_pair, live
+from test_iq_50a_registry_rights import DEFINITION, NOW, _checks, registry
 
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.iq import connector_observations, connectors, sec_filings
 from deploy_workflow.run_start import public_sources
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.external_authority import Authority
+
+__all__ = ["live", "registry", "wave"]
 
 _CZR = Path(__file__).parent / "fixtures" / "sec-edgar" / "czr-submissions.json"
 _CZR_DIGEST = "c0408af58f780bf371ecd264b4eb3f04b8cacea7c68dcb0905a7db433b2c3923"
@@ -134,8 +134,7 @@ def test_legacy_date_cutoff_still_excludes_july_second(czr_bytes, tmp_path, monk
     after = public_sources.filings_of(desk, "0001590895", date(2024, 7, 2))
     assert _CZR_ORIGINAL not in {row["accession"] for row in before["rows"]}
     assert any(
-        row["accession"] == _CZR_ORIGINAL and row["filed"] == "2024-07-02"
-        for row in after["rows"]
+        row["accession"] == _CZR_ORIGINAL and row["filed"] == "2024-07-02" for row in after["rows"]
     )
 
 
