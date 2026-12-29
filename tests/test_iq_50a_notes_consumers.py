@@ -67,11 +67,13 @@ def _approve(wave, source, rights=None, **policy):
     rights = RIGHTS | (rights or {})
     definition = _DEFINITION | policy | {"version": 1 if rev == 0 else 2, "rights": rights}
     permitted = "display" if rights["display"] else "retention"
+    clock = (lambda: _EXPIRY) if rights.get("retention_expires_at") == _EXPIRY.isoformat() else None
     with _host(wave) as host:
         change = partial(_change, host, wave.owner, connector_id=source.connector_id)
         change(registry.register_connector, rev, definition=definition)
-        change(registry.validate_connector, rev + 1, checks=_checks(wave.owner.id, permitted))
-        change(registry.approve_connector, rev + 2)
+        checks = _checks(wave.owner.id, permitted)
+        change(registry.validate_connector, rev + 1, checks=checks, clock=clock)
+        change(registry.approve_connector, rev + 2, clock=clock)
 
 
 def _draft(wave, source, **options):
@@ -92,9 +94,16 @@ def _id(path):
     return int(path.rsplit("/", 1)[1])
 
 
-def _change_live(wave, source, *, rev=3):
+def _change_live(wave, source, *, rev=3, clock=None):
     with _host(wave) as host:
-        _change(host, wave.owner, registry.suspend_connector, rev, connector_id=source.connector_id)
+        _change(
+            host,
+            wave.owner,
+            registry.suspend_connector,
+            rev,
+            connector_id=source.connector_id,
+            clock=clock,
+        )
 
 
 def _state(wave):
@@ -651,7 +660,8 @@ def test_document_pin_and_review_routes(evidence, replay, fail_write):
         assert wave.post(disposition, action)["replayed"]
         _approve(wave, source, {"retention_expires_at": _EXPIRY.isoformat()})
         fail_write(doc_versions, doc_path, pin, service="pin_note_document")
-    _change_live(wave, source, rev=6 if replay else 3)
+    clock = (lambda: _EXPIRY) if replay else None
+    _change_live(wave, source, rev=6 if replay else 3, clock=clock)
     before = _state(wave)
     for url in (doc_path, path + "/reviews"):
         assert _get(wave, url, status=404) == _MISSING

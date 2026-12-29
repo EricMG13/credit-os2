@@ -152,7 +152,9 @@ def _change_policy(case, host, *, version=2, **rights):
 def _suspend(case, host):
     owner = _admin(case)
     with closing(open_host_private(host)) as db:
-        _change(db, owner, suspend_connector, 3, connector_id=SAMPLE.connector_id)
+        _change(
+            db, owner, suspend_connector, 3, connector_id=SAMPLE.connector_id, clock=lambda: NOW
+        )
 
 
 def _refuses_retention(case, method, path, body=None):

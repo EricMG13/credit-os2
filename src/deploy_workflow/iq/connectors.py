@@ -159,7 +159,7 @@ class _Request(_AuthorityScope):
     expected_rev: int
     operation_id: str
     now: datetime
-    clock: NotRequired[Callable[[], datetime]]
+    clock: NotRequired[Callable[[], datetime] | None]
     definition: NotRequired[dict[str, Any]]
     checks: NotRequired[tuple[dict[str, Any], ...]]
     action: NotRequired[str]
@@ -607,11 +607,13 @@ def _request_digest(action: str, request: _Request, *, repair: bool) -> str:
         raise ConnectorRefused("invalid_operation") from error
 
 
-def _locked_lifecycle_time(action: str, request: _Request, *, repair: bool) -> datetime:
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _locked_lifecycle_time(action: str, request: _Request) -> datetime:
     clock = request.get("clock")
-    if clock is None and repair:
-        clock = partial(datetime.now, UTC)
-    times = (request["now"],) if clock is None else (request["now"], clock())
+    times = (request["now"], _utc_now() if clock is None else clock())
     if any(at.utcoffset() is None for at in times):
         raise ConnectorRefused("invalid_operation")
     now = max(times)
@@ -631,7 +633,7 @@ def _lifecycle(action: str, /, host: Db, **request: Unpack[_Request]) -> Connect
     digest = _request_digest(action, request, repair=repair)
     _lock_order(host, iq)
     with write_transaction(iq) if iq is not None else nullcontext(), write_transaction(host):
-        request["now"] = _locked_lifecycle_time(action, request, repair=repair)
+        request["now"] = _locked_lifecycle_time(action, request)
         return _record(host, action, request, digest)
 
 

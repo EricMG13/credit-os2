@@ -197,13 +197,13 @@ def test_registry_changes_and_readonly_preview(registry, iq_path):
     expiry = {"model_processing": False, "retention_expires_at": NOW.isoformat()}
     current = DEFINITION | {"version": 3, "rights": RIGHTS | expiry}
     register(6, definition=current)
-    validate = partial(change, c.validate_connector, 7)
+    validate = partial(change, c.validate_connector, 7, clock=lambda: NOW)
     retention_check = _checks(actor_id, "retention")
     _error(c.ConnectorRefused, (422, "validation_check_mismatch"), validate, checks=retention_check)
     validate(checks=_checks(actor_id))
     audience = {"scope": "named_accounts", "account_ids": [actor_id], "issuer_ids": ["issuer"]}
     register(8, definition=current | {"version": 4, "audience": audience})
-    assert change(c.approve_connector, 9)["activeVersion"] == 3
+    assert change(c.approve_connector, 9, clock=lambda: NOW)["activeVersion"] == 3
     lookup = partial(c.lookup_connector_analyst, host, **context)
     assert lookup()["displayName"] == "Series"
     _error(
@@ -213,9 +213,9 @@ def test_registry_changes_and_readonly_preview(registry, iq_path):
     rights = pin(descriptor_version=1, now=NOW)
     assert rights.display and not (rights.retention or rights.quote or rights.model_processing)
     _error(c.ConnectorNotFound, (404, "unavailable"), pin, descriptor_version=2, now=NOW)
-    change(c.validate_connector, 10, checks=_checks(actor_id))
+    change(c.validate_connector, 10, checks=_checks(actor_id), clock=lambda: NOW)
     _check_preview_and_authority(iq_path, host, admin, audience, lookup)
-    change(c.suspend_connector, 11)
+    change(c.suspend_connector, 11, clock=lambda: NOW)
     _error(c.ConnectorNotFound, (404, "unavailable"), lookup)
     assert c.list_connectors_analyst(host, reader)[0]["freshness"] == "unavailable"
     repair_request = {"action": "apply_repair", "reason": "Fix", "operation_id": "repair"}
@@ -233,7 +233,8 @@ def _stage(change, actor, rev, definition):
     change(c.register_connector, rev, definition=definition)
     issuer = next(iter(definition["audience"]["issuer_ids"]), None)
     checks = tuple(item | {"issuer_id": issuer} for item in _checks(actor.id))
-    change(c.validate_connector, rev + 1, checks=checks)
+    clock = (lambda: NOW) if "retention_expires_at" in definition["rights"] else None
+    change(c.validate_connector, rev + 1, checks=checks, clock=clock)
 
 
 def test_default_live_authority_controls_all_analyst_paths_and_activation(
@@ -401,7 +402,7 @@ def test_model_projection_requires_unexpired_retention_and_one_safe_field(regist
     host, analyst, change, admin = registry
     rights = RIGHTS | {"retention_expires_at": NOW.isoformat()}
     _stage(change, admin, 0, DEFINITION | {"rights": rights})
-    change(c.approve_connector, 2)
+    change(c.approve_connector, 2, clock=lambda: NOW)
     project = partial(c.project_connector_for_model, host, connector_id="active", actor=analyst)
     field = {"field_id": "spread", "descriptor_version": 1}
     value = {"value": "0.00"}
@@ -432,7 +433,8 @@ def test_model_projection_uses_live_time_for_both_policies(registry, expiring_ve
         definition = DEFINITION | {"version": version, "rights": rights}
         rev = (version - 1) * 3
         _stage(change, admin, rev, definition)
-        change(c.approve_connector, rev + 2)
+        clock = (lambda: NOW) if version == expiring_version else None
+        change(c.approve_connector, rev + 2, clock=clock)
 
     project = partial(
         c.project_connector_for_model,
@@ -478,6 +480,50 @@ def test_validate_uses_rights_and_audit_time_after_write_lock(registry):
     assert host.execute(sql).fetchone() == (_LIFECYCLE_EXPIRY.isoformat(),)
 
 
+def test_direct_validate_defaults_to_post_lock_time(registry, monkeypatch):
+    host, _, change, admin = registry
+    rights = RIGHTS | {"retention_expires_at": _LIFECYCLE_EXPIRY.isoformat()}
+    change(c.register_connector, 0, definition=DEFINITION | {"rights": rights})
+
+    def after_lock() -> datetime:
+        assert host.in_transaction
+        return _LIFECYCLE_EXPIRY
+
+    monkeypatch.setattr(c, "_utc_now", after_lock, raising=False)
+    before = install.table_digests(host)
+    with pytest.raises(c.ConnectorRefused) as caught:
+        c.validate_connector(
+            host,
+            actor=admin,
+            connector_id="active",
+            expected_rev=1,
+            operation_id="validate-at-expiry",
+            now=NOW,
+            checks=_checks(admin.id, "retention"),
+        )
+    assert (caught.value.status, caught.value.code) == (422, "validation_check_mismatch")
+    assert install.table_digests(host) == before
+
+
+def test_direct_suspend_defaults_to_post_lock_audit_time(registry, monkeypatch):
+    host, _, change, admin = registry
+    rights = RIGHTS | {"retention_expires_at": _LIFECYCLE_EXPIRY.isoformat()}
+    _stage(change, admin, 0, DEFINITION | {"rights": rights})
+    change(c.approve_connector, 2, clock=lambda: NOW)
+
+    def after_lock() -> datetime:
+        assert host.in_transaction
+        return _LIFECYCLE_EXPIRY
+
+    monkeypatch.setattr(c, "_utc_now", after_lock, raising=False)
+    result = c.suspend_connector(
+        host, actor=admin, connector_id="active", expected_rev=3, operation_id="suspend", now=NOW
+    )
+    assert result["status"] == "suspended"
+    sql = "SELECT recorded_at FROM connector_audit_ops WHERE operation_id = 'suspend'"
+    assert host.execute(sql).fetchone() == (_LIFECYCLE_EXPIRY.isoformat(),)
+
+
 @pytest.mark.parametrize(
     "scenario",
     [
@@ -494,7 +540,8 @@ def test_reviewed_repair_uses_time_after_both_locks(registry, iq_path, monkeypat
     rights = RIGHTS | {"retention_expires_at": _LIFECYCLE_EXPIRY.isoformat()}
     expiring = DEFINITION | {"rights": rights}
     _stage(change, admin, 0, expiring if action == "suspend" else DEFINITION)
-    change(c.approve_connector, 2)
+    clock = (lambda: NOW) if action == "suspend" else None
+    change(c.approve_connector, 2, clock=clock)
     if action == "apply_repair":
         _stage(change, admin, 3, expiring | {"version": 2})
     host_path = host.execute("PRAGMA database_list").fetchone()[2]

@@ -112,11 +112,12 @@ def _approve(host, admin, **options):
     }
     field = FIELD | metadata | options.get("field", {})
     scope = options.get("scope", "all_analysts")
+    rights = options.get("rights", POLICY)
     definition = DEFINITION | {
         "version": options.get("version", 1),
         "source_class": "internal_documents",
         "max_age_seconds": options.get("max_age_seconds", 3600),
-        "rights": options.get("rights", POLICY),
+        "rights": rights,
         "cutoff_policy": options.get("cutoff_policy", "as_of_date"),
         "fields": [field],
         "audience": {"scope": scope, "account_ids": [], "issuer_ids": [issuer]},
@@ -125,8 +126,9 @@ def _approve(host, admin, **options):
     if before_validate := options.get("before_validate"):
         before_validate()
     checks = tuple(check | {"issuer_id": issuer} for check in _checks(admin.id))
-    change(registry.validate_connector, initial + 1, checks=checks)
-    change(registry.approve_connector, initial + 2)
+    clock = (lambda: NOW) if "retention_expires_at" in rights else None
+    change(registry.validate_connector, initial + 1, checks=checks, clock=clock)
+    change(registry.approve_connector, initial + 2, clock=clock)
 
 
 def _draft(iq, actor):

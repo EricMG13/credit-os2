@@ -109,10 +109,13 @@ def _register(
     )
     allowed = {"account_id": admin.id, "right": "display", "permitted": True}
     checks = (allowed, allowed | {"right": "export", "permitted": False})
+    clock = (lambda: NOW) if "retention_expires_at" in policy else None
     connectors.validate_connector(
-        host, **scope, expected_rev=rev + 1, operation_id=f"{op}-verify", checks=checks
+        host, **scope, expected_rev=rev + 1, operation_id=f"{op}-verify", checks=checks, clock=clock
     )
-    connectors.approve_connector(host, **scope, expected_rev=rev + 2, operation_id=f"{op}-ok")
+    connectors.approve_connector(
+        host, **scope, expected_rev=rev + 2, operation_id=f"{op}-ok", clock=clock
+    )
 
 
 @pytest.fixture
