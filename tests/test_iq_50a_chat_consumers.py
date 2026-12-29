@@ -17,7 +17,7 @@ from test_iq_50a_observations import NOW, POLICY, SAMPLE, _approve, _draft, _pin
 from test_iq_50a_registry_rights import DEFINITION, _change
 from test_iq_50a_schema_migration import _write_authority
 from test_iq_chat_http_files import _disk_files, _std_headers, _upload, _wait_complete
-from test_iq_chat_http_wiring import iq_service as iq_service
+from test_iq_chat_http_wiring import iq_service
 from test_iq_continue import _dest_of
 
 from deploy_workflow.accounts.store import utc_text
@@ -31,6 +31,8 @@ from proof import iq_scripted_runtime as scripted
 from proof import iq_seed
 from react_frontend import iq_admission, iq_chat, iq_chat_v2, iq_selections
 from tools.backup_stores import backup, restore
+
+__all__ = ["iq_service"]
 
 MARKER = "Pinned connector marker 4.25x"
 BEFORE = NOW - timedelta(seconds=1)
@@ -61,7 +63,7 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
     deps = _dep(case)
     with deps.store.write() as db:
         deps.spend.set_budget(
-            db, owner.id, Decimal("100"), holds.DEFAULT_MODEL, actor_id=owner.id, now=BEFORE
+            db, owner.id, Decimal(100), holds.DEFAULT_MODEL, actor_id=owner.id, now=BEFORE
         )
     with install.connect(case.iq_path) as db, closing(open_host_private(private)) as host:
         note = _draft(db, owner)
