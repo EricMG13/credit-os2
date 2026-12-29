@@ -339,21 +339,33 @@ def _assert_preview_audience(wave, source, path, replay, deliver):
 
 
 @pytest.mark.parametrize("right", ["model_processing", "expiry", "expiry-schema"])
-def test_draft_rights_narrow_independently(evidence, fail_write, monkeypatch, right):
+def test_draft_rights_narrow_independently(evidence, fail_write, monkeypatch, tmp_path, right):
     wave, source = evidence
     if right.startswith("expiry"):
-        with monkeypatch.context() as env, install.connect(wave.accounts / FILE) as iq:
-            env.setenv(AUTHORITY_ENV, str(wave.authority) if right == "expiry" else "")
-            op = note_assembly.Operation(wave.owner.id, "legacy", _EXPIRY)
-            start = partial(note_assembly.start_bound_note, iq, op, note_assembly.BoundNote(0))
-            replayed, receipt = start()
-            assert not replayed and start() == (True, receipt | {"replayed": True})
+        legacy = tmp_path / "legacy-iq.sqlite"
+        with install.connect(wave.accounts / FILE) as src, install.connect(legacy) as iq:
+            src.backup(iq)
+            if iq.execute("SELECT 1 FROM sqlite_master WHERE name = 'schema_meta'").fetchone():
+                iq.execute("DELETE FROM schema_meta WHERE key = 'connector_host_required'")
+                iq.commit()
+            with monkeypatch.context() as env:
+                env.setenv(AUTHORITY_ENV, str(wave.authority) if right == "expiry" else "")
+                op = note_assembly.Operation(wave.owner.id, "legacy", _EXPIRY)
+                start = partial(note_assembly.start_bound_note, iq, op, note_assembly.BoundNote(0))
+                replayed, receipt = start()
+                assert not replayed and start() == (True, receipt | {"replayed": True})
     bound, note = _bound(wave, source)
     if right.startswith("expiry"):
         if right == "expiry-schema":
             with wave.deps.store.write() as iq:
                 key = "connector_host_required"
-                iq.execute("CREATE TABLE schema_meta AS SELECT * FROM meta WHERE key = ?", (key,))
+                iq.execute(
+                    "CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)"
+                )
+                iq.execute(
+                    "INSERT OR REPLACE INTO schema_meta SELECT key, value FROM meta WHERE key = ?",
+                    (key,),
+                )
                 iq.execute("DELETE FROM meta WHERE key = ?", (key,))
         sid = _continue(wave, note["session_id"])
         keep = _answer(wave, sid=sid) | {"operation_id": "keep"}

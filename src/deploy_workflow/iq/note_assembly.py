@@ -1274,6 +1274,27 @@ def _verify_source_access(
         )
 
 
+def _lock_connector_host(
+    locks: ExitStack,
+    stores: tuple[sqlite3.Connection, sqlite3.Connection],
+    links: tuple[str, int | None],
+) -> None:
+    from deploy_workflow.iq import connector_observations as observations
+
+    iq_db, host_db = stores
+    notes = observations.resolve_session_pinned_note_ids(iq_db, links[0])
+    if links[1] is not None:
+        notes = (*notes, links[1])
+    if not notes or not workbench_schema.has_table(host_db, "note_connector_pins"):
+        return
+    sql = (
+        "SELECT 1 FROM note_connector_pins "
+        "WHERE note_id IN (SELECT value FROM json_each(?)) LIMIT 1"
+    )
+    if host_db.execute(sql, (json.dumps(notes),)).fetchone() is not None:
+        locks.enter_context(write_transaction(host_db))
+
+
 def keep_answer(
     iq_db: sqlite3.Connection,
     host_db: sqlite3.Connection,
@@ -1290,11 +1311,13 @@ def keep_answer(
     digest = _keep_digest(kind, request)
     stores, links = (iq_db, host_db), (request.source_session_id, request.note_id)
     with ExitStack() as locks, write_transaction(iq_db):
-        locks.enter_context(write_transaction(host_db))
+        _lock_connector_host(locks, stores, links)
         live_op = _locked_operation(op, checks.get("clock"))
         op = live_op if checks.get("clock") or policy.authority_outside else op
         if (receipt := _replay(iq_db, op, digest)) is not None:
             pinned = cast(int, receipt["note"]["id"])
+            if not host_db.in_transaction:
+                _lock_connector_host(locks, stores, (links[0], pinned))
             _connector_sources(stores, live_op, policy, (links[0], pinned), _KEEP_USES)
             _authorize_replay(iq_db, host_db, op, policy, receipt)
             return True, receipt

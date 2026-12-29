@@ -1162,7 +1162,7 @@ def handle_note_withdraw_post(
 
     _record_withdrawal(stores, load, payload, actor, reader)
     edition = _read_edition(stores.iq, note_id)
-    if not _viewer_access(stores, edition, reader)[0]:
+    if not _viewer_access(stores, edition, reader, governance=True)[0]:
         return 200, {"status": edition.note.status}
     return 200, edition.dto(stores, actor_id=actor.id, admin=reader.admin)
 
