@@ -1,8 +1,17 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { ConnectedApp } from "../../connected/ConnectedApp";
 import { press } from "../../connected/MarketFileSettings.support";
 import { IqChat } from "../../iq/IqChat";
-import { parseRequestBody, pendingResponse, urlOf } from "../../iq/iqTestHelpers";
+import {
+  jsonReply,
+  makeDeferred,
+  makeSession,
+  parseRequestBody,
+  pendingResponse,
+  TEST_SID,
+  urlOf,
+} from "../../iq/iqTestHelpers";
 import DataSourcesTab from "./DataSourcesTab";
 // [SYNTHETIC-UNIT] UI assertions for EX-50B-01 through EX-50B-05 using mocked HTTP.
 const admin = "/admin/api/data/connectors";
@@ -21,6 +30,44 @@ const fields = [
 const button = (name: string) => screen.getByRole("button", { name });
 afterEach(vi.unstubAllGlobals);
 
+const connector = {
+  connector_id: "desk",
+  display_name: "Desk rates",
+  status: "approved",
+  last_success_at: null,
+  fields: JSON.stringify(fields),
+  rights_json: rights,
+  supported_dimensions_json: ["period"],
+  audience_json: '{"scope":"all_analysts"}',
+};
+const preview = {
+  connectorId: "desk",
+  currentRev: 1,
+  currentStatus: "approved",
+  proposedAction: "apply_repair",
+  affectedDraftCount: 1,
+  affectedEditionCount: 2,
+  cacheInvalidationCount: 1,
+  affectedItems: [],
+  permissionDelta: { quote: { before: true, after: false } },
+};
+const stale = "This source has changed. Review the latest impact.";
+const current = { ...preview, currentRev: 2, currentStatus: "suspended" };
+const receipt = { connectorId: "desk", status: "approved", rev: 3, replayed: true };
+const suspended = { ...connector, status: "suspended" };
+
+function refreshConnectors() {
+  press(button("Refresh connectors"));
+  return screen.findByRole("button", { name: "Preview impact" });
+}
+
+function sendRepair(reason = "Restore feed") {
+  fireEvent.change(screen.getByRole("textbox", { name: /^Reason/ }), {
+    target: { value: reason },
+  });
+  press(button("Apply"));
+}
+
 it("previews without writing, handles stale and lost replies, and preserves the FIGI review", async () => {
   const candidate = {
     id: 11,
@@ -29,30 +76,6 @@ it("previews without writing, handles stale and lost replies, and preserves the 
     figi: "BBG000BLNNH6",
     match_kind: "exact_figi",
   };
-  const connector = {
-    connector_id: "desk",
-    display_name: "Desk rates",
-    status: "approved",
-    last_success_at: null,
-    fields: JSON.stringify(fields),
-    rights_json: rights,
-    supported_dimensions_json: ["period"],
-    audience_json: '{"scope":"all_analysts"}',
-  };
-  const preview = {
-    connectorId: "desk",
-    currentRev: 1,
-    currentStatus: "approved",
-    proposedAction: "apply_repair",
-    affectedDraftCount: 1,
-    affectedEditionCount: 2,
-    cacheInvalidationCount: 1,
-    affectedItems: [],
-    permissionDelta: { quote: { before: true, after: false } },
-  };
-  const stale = "This source has changed. Review the latest impact.";
-  const current = { ...preview, currentRev: 2, currentStatus: "suspended" };
-  const receipt = { connectorId: "desk", status: "approved", rev: 3, replayed: true };
   const fetcher = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ candidates: [candidate] }))
@@ -61,10 +84,11 @@ it("previews without writing, handles stale and lost replies, and preserves the 
     .mockResolvedValueOnce(
       Response.json({ error: "stale_preview", message: stale }, { status: 409 }),
     )
+    .mockResolvedValueOnce(Response.json({ connectors: [suspended] }))
     .mockResolvedValueOnce(Response.json(current))
     .mockRejectedValueOnce(new TypeError("Failed to fetch"))
     .mockResolvedValueOnce(Response.json(receipt))
-    .mockResolvedValueOnce(Response.json({ connectors: [{ ...connector, status: "suspended" }] }))
+    .mockResolvedValueOnce(Response.json({ connectors: [suspended] }))
     .mockResolvedValueOnce(Response.json(current))
     .mockResolvedValueOnce(Response.json(current))
     .mockResolvedValueOnce(Response.json({ ...current, currentRev: 4 }))
@@ -79,29 +103,24 @@ it("previews without writing, handles stale and lost replies, and preserves the 
   const figiReason = screen.getByRole("textbox", { name: "Approval reason" });
   fireEvent.click(checkbox);
   fireEvent.change(figiReason, { target: { value: "Verified issuer" } });
-  press(button("Refresh connectors"));
-  const trigger = await screen.findByRole("button", { name: "Preview impact" });
+  await refreshConnectors();
   const feedback = health.getByRole("status");
   expect(feedback).toBeEmptyDOMElement();
   const open = () => {
-    press(trigger);
+    press(button("Preview impact"));
     return screen.findByRole("dialog", { name: "Review impact for Desk rates" });
-  };
-  const send = (reason = "Restore feed") => {
-    fireEvent.change(screen.getByRole("textbox", { name: /^Reason/ }), {
-      target: { value: reason },
-    });
-    press(button("Apply"));
   };
   expect(await open()).toHaveTextContent("quote true → false");
   expect(fetcher.mock.calls[2]?.[0]).toBe(`${admin}/desk/impact-preview?action=apply_repair`);
   expect(fetcher.mock.calls[2]?.[1]?.method ?? "GET").toBe("GET");
   expect(fetcher).toHaveBeenCalledTimes(3);
-  send();
+  sendRepair();
   expect(await screen.findByRole("alert")).toHaveTextContent(stale);
   expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  expect(fetcher.mock.calls[4]?.[0]).toBe(admin);
+  expect(await health.findByText(/^Status suspended/)).toBeVisible();
   await open();
-  send();
+  sendRepair();
   expect(await screen.findByRole("alert")).toHaveTextContent(
     /connector change could not be confirmed/i,
   );
@@ -109,17 +128,17 @@ it("previews without writing, handles stale and lost replies, and preserves the 
   expect(await health.findByText("Desk rates repaired.")).toBe(feedback);
   expect(health.getByRole("status")).toBe(feedback);
   expect(await health.findByText(/^Status suspended/)).toBeVisible();
-  expect(fetcher.mock.calls[7]?.[0]).toBe(admin);
+  expect(fetcher.mock.calls[8]?.[0]).toBe(admin);
   const body = (index: number) => fetcher.mock.calls[index]?.[1]?.body;
-  expect(body(6)).toBe(body(5));
-  expect(body(6)).toContain('"expectedRev":2');
+  expect(body(7)).toBe(body(6));
+  expect(body(7)).toContain('"expectedRev":2');
   const operationId = (index: number) =>
     (parseRequestBody(fetcher.mock.calls[index]?.[1]) as { operationId: string }).operationId;
-  expect(operationId(6)).toBeTruthy();
-  expect(operationId(6)).not.toBe(operationId(3));
+  expect(operationId(7)).toBeTruthy();
+  expect(operationId(7)).not.toBe(operationId(3));
   const focused = () =>
     waitFor(() => {
-      expect(trigger).toHaveFocus();
+      expect(button("Preview impact")).toHaveFocus();
     });
   await focused();
   fireEvent.keyDown(await open(), { key: "Escape" });
@@ -127,15 +146,142 @@ it("previews without writing, handles stale and lost replies, and preserves the 
   press(within(await open()).getByRole("button", { name: "Cancel" }));
   await focused();
   await open();
-  send("Restore suspended feed");
+  sendRepair("Restore suspended feed");
   expect(await health.findByRole("alert")).toHaveTextContent(
     /connector health could not be confirmed/i,
   );
   expect(feedback).toHaveTextContent("Desk rates repaired.");
   expect(health.queryByText(/^Status /)).toBeNull();
+  expect(health.queryByRole("button", { name: "Preview impact" })).toBeNull();
   expect(screen.queryByText("No unmatched candidates are pending.")).toBeNull();
   expect(checkbox).toBeChecked();
   expect(figiReason).toHaveValue("Verified issuer");
+});
+
+it.each([
+  ["preview", 401],
+  ["preview", 403],
+  ["apply", 401],
+  ["apply", 403],
+] as const)("clears protected connector state when %s returns %s", async (step, status) => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ connectors: [connector] }));
+  if (step === "apply") fetcher.mockResolvedValueOnce(Response.json(preview));
+  fetcher
+    .mockResolvedValueOnce(Response.json({ error: "forbidden" }, { status }))
+    .mockResolvedValueOnce(Response.json({ connectors: [connector] }))
+    .mockResolvedValueOnce(Response.json(preview))
+    .mockResolvedValueOnce(Response.json({ ...receipt, rev: 2, replayed: false }))
+    .mockResolvedValueOnce(Response.json({ connectors: [connector] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<DataSourcesTab />);
+  press(await refreshConnectors());
+  if (step === "apply") {
+    await screen.findByRole("dialog");
+    sendRepair();
+  }
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "An authenticated Admin session is required.",
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Connector" })).toBeNull();
+  expect(screen.queryByText(/^Status /)).toBeNull();
+  await waitFor(() => expect(button("Refresh connectors")).toHaveFocus());
+
+  press(await refreshConnectors());
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByRole("textbox", { name: /^Reason/ })).toHaveValue("");
+  sendRepair("New review reason");
+  expect(await screen.findByText("Desk rates repaired.")).toBeVisible();
+  if (step === "apply") {
+    const bodies = fetcher.mock.calls
+      .filter(([input]) => urlOf(input) === `${admin}/desk/repair`)
+      .map(([, init]) => parseRequestBody(init) as { operationId: string });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]?.operationId).not.toBe(bodies[1]?.operationId);
+  }
+});
+
+it("displays the reloaded health after cancelling the fresh preview", async () => {
+  const reload = makeDeferred();
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ connectors: [connector] }))
+    .mockResolvedValueOnce(Response.json(preview))
+    .mockResolvedValueOnce(Response.json({ error: "stale_preview" }, { status: 409 }))
+    .mockReturnValueOnce(reload.promise)
+    .mockResolvedValueOnce(Response.json(current));
+  vi.stubGlobal("fetch", fetcher);
+  render(<DataSourcesTab />);
+  const trigger = await refreshConnectors();
+  press(trigger);
+  await screen.findByRole("dialog");
+  sendRepair();
+  expect(await screen.findByRole("alert")).toHaveTextContent(stale);
+  expect(screen.queryByText(/^Status approved/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Preview impact" })).toBeNull();
+  reload.resolve(Response.json({ connectors: [suspended] }));
+  expect(await screen.findByText(/^Status suspended/)).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent(stale);
+  press(button("Preview impact"));
+  press(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText(/^Status suspended/)).toBeVisible();
+  expect(screen.queryByText(/^Status approved/)).toBeNull();
+});
+
+it("identifies duplicate connector names through selection, preview, and Apply", async () => {
+  const other = { ...connector, connector_id: "other-desk" };
+  const unique = { ...connector, connector_id: "unique", display_name: "Unique rates" };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ connectors: [connector, other, unique] }))
+    .mockResolvedValueOnce(Response.json({ ...preview, connectorId: "other-desk" }))
+    .mockResolvedValueOnce(Response.json({ ...receipt, connectorId: "other-desk", rev: 2 }))
+    .mockResolvedValueOnce(Response.json({ connectors: [connector, other, unique] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<DataSourcesTab />);
+  const trigger = await refreshConnectors();
+  const select = screen.getByRole("combobox", { name: "Connector" });
+  expect(within(select).getByRole("option", { name: "Desk rates (desk)" })).toHaveValue("desk");
+  expect(within(select).getByRole("option", { name: "Unique rates" })).toHaveValue("unique");
+  expect(within(select).getByRole("option", { name: "Desk rates (other-desk)" })).toHaveValue(
+    "other-desk",
+  );
+  fireEvent.change(select, { target: { value: "other-desk" } });
+  press(trigger);
+  await screen.findByRole("dialog", { name: "Review impact for Desk rates (other-desk)" });
+  sendRepair();
+  expect(await screen.findByText("Desk rates (other-desk) repaired.")).toBeVisible();
+  expect(fetcher.mock.calls[1]?.[0]).toBe(`${admin}/other-desk/impact-preview?action=apply_repair`);
+  expect(fetcher.mock.calls[2]?.[0]).toBe(`${admin}/other-desk/repair`);
+});
+
+it.each([
+  { status: "approved", rev: 2, replayed: false },
+  { status: "suspended", rev: 1, replayed: false },
+  { status: "suspended", rev: 3, replayed: true },
+])("refuses a contradictory suspend receipt (%o)", async (outcome) => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ connectors: [connector] }))
+    .mockResolvedValueOnce(Response.json({ ...preview, proposedAction: "suspend" }))
+    .mockResolvedValueOnce(Response.json({ connectorId: "desk", ...outcome }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<DataSourcesTab />);
+  const trigger = await refreshConnectors();
+  fireEvent.change(screen.getByRole("combobox", { name: "Action" }), {
+    target: { value: "suspend" },
+  });
+  press(trigger);
+  const dialog = await screen.findByRole("dialog");
+  sendRepair();
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    "The connector change could not be confirmed.",
+  );
+  expect(screen.queryByText("Desk rates suspended.")).toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
 it("loads permitted metadata only when the mounted IQ picker is opened", async () => {
@@ -159,7 +305,9 @@ it("loads permitted metadata only when the mounted IQ picker is opened", async (
   render(<IqChat search="?source=desk" />);
   expect(fetcher.mock.calls.some(([input]) => urlOf(input).startsWith(analyst))).toBe(false);
   press(button("Data sources"));
-  const picker = within(await screen.findByRole("region", { name: "Data sources" }));
+  const region = await screen.findByRole("region", { name: "Data sources" });
+  expect(region).toHaveAttribute("tabindex", "0");
+  const picker = within(region);
   expect(await picker.findByText("Desk rates")).toBeVisible();
   const details = ["as of date", "period", /Yield/, /· bp/, "Business days only", /macro · fresh/];
   for (const text of details) {
@@ -167,6 +315,79 @@ it("loads permitted metadata only when the mounted IQ picker is opened", async (
   }
   expect(picker.getAllByText(/ · (Allowed|Denied)$/)).toHaveLength(6);
   expect(picker.queryByText("SECRET_VALUE")).toBeNull();
+});
+
+it("opens permitted Research Notes without mounting Admin chat for a granted analyst", async () => {
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const path = urlOf(input);
+    if (path === "/auth/me") {
+      return jsonReply({
+        account: {
+          id: 7,
+          display_name: "Proof Analyst",
+          profile_type: "analyst",
+          capabilities: { iq_access: true },
+        },
+      });
+    }
+    if (path === "/connected/iq/workspace-flags") {
+      return jsonReply({ workspacePreview: false });
+    }
+    if (path === "/connected/iq/notes?optional=1") return jsonReply({ notes: [] });
+    if (path === analyst) return jsonReply({ connectors: [] });
+    return pendingResponse();
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<ConnectedApp path="/iq" search="" mode="live" signIn />);
+  expect(await screen.findByRole("tab", { name: "Published", selected: true })).toBeVisible();
+  expect(await screen.findByText("No published editions.")).toBeVisible();
+  expect(screen.queryByRole("tab", { name: "Ask" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /memory/i })).toBeNull();
+  press(button("Data sources"));
+  expect(await screen.findByText("No data sources are available.")).toBeVisible();
+  const chatRequests = fetcher.mock.calls.filter(([url]) =>
+    /\/iq\/(sessions|memory|topics|starters)/u.test(urlOf(url)),
+  );
+  expect(chatRequests).toHaveLength(0);
+});
+
+it("clears the queue and reloads on a cancellation-only acknowledgement", async () => {
+  const sessionPath = `/connected/iq/sessions/${TEST_SID}`;
+  const session = makeSession({
+    queued: {
+      items: [
+        {
+          id: 32,
+          position: 1,
+          body: "Queued follow-up",
+          topicIds: [],
+          acceptPrivate: false,
+          createdAt: "2026-12-27T02:00:00Z",
+        },
+      ],
+      paused: false,
+      pauseCause: null,
+    },
+  });
+  const loadSession = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json(session))
+    .mockImplementation(pendingResponse);
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const path = urlOf(input);
+    if (path === sessionPath) return loadSession();
+    if (path === `${sessionPath}/queue/32` && init?.method === "DELETE") {
+      return jsonReply({ cancelled: true });
+    }
+    return pendingResponse();
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<IqChat sessionId={TEST_SID} />);
+  const queue = await screen.findByRole("region", { name: "Queued follow-ups" });
+  expect(within(queue).getByText("Queued follow-up")).toBeVisible();
+  press(within(queue).getByRole("button", { name: "Cancel follow-up 1" }));
+  await waitFor(() => expect(loadSession).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("region", { name: "Queued follow-ups" })).toBeNull();
 });
 
 it.each([
@@ -209,4 +430,34 @@ it("shows the same unavailable card for restricted and unknown mounted IQ links"
     `${analyst}/restricted/observations/one`,
     `${analyst}/missing/observations/two`,
   ]);
+});
+
+it.each([
+  ["withheld", true],
+  ["suspended", true],
+  ["unavailable", true],
+  ["unknown", true],
+  ["fresh", false],
+] as const)("withholds observation status %s with display %s", async (status, display) => {
+  const observation = {
+    connectorId: "desk",
+    observationId: "one",
+    period: "2026-11",
+    status,
+    definition: "Restricted series",
+    limitations: "Restricted note",
+    rights: { ...rights, display },
+    valueText: "999",
+    displayText: "999 bp",
+    unit: "bp",
+    scale: "",
+    currency: null,
+  };
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json({ observation })));
+  render(<IqChat search="?source=desk&obs=one" />);
+  expect(await screen.findByRole("heading", { name: "Unavailable" })).toBeVisible();
+  expect(screen.getByText("This item is unavailable.")).toBeVisible();
+  for (const secret of ["999 bp", observation.definition, observation.limitations]) {
+    expect(screen.queryByText(secret)).toBeNull();
+  }
 });

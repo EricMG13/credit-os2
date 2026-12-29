@@ -114,6 +114,7 @@ type AnalystSource = {
 };
 export type ConnectorAction = "apply_repair" | "suspend" | "approve";
 type PermissionValue = boolean | string | null | (number | string)[];
+type PermissionChange = { before: PermissionValue; after: PermissionValue };
 export type ConnectorImpact = {
   connectorId: string;
   currentRev: number;
@@ -122,8 +123,15 @@ export type ConnectorImpact = {
   affectedDraftCount: number;
   affectedEditionCount: number;
   cacheInvalidationCount: number;
-  permissionDelta: Record<string, { before: PermissionValue; after: PermissionValue }>;
+  permissionDelta: [string, PermissionChange][];
 };
+const repairStatuses = {
+  apply_repair: "approved",
+  approve: "approved",
+  suspend: "suspended",
+  retire: "retired",
+  validate: "validated",
+} as const;
 type RepairRequest = {
   expectedRev: number;
   operationId: string;
@@ -196,21 +204,44 @@ const isAudienceMember = (value: unknown): value is number | string =>
   isText(value) || isCount(value);
 const isPermissionValue = (value: unknown): value is PermissionValue =>
   nullableText(value) || typeof value === "boolean" || isList(value, isAudienceMember);
-const isPermissionDelta = (value: unknown): value is ConnectorImpact["permissionDelta"] =>
-  isRecord(value) &&
-  Object.values(value).every(
-    (pair) => isRecord(pair) && isPermissionValue(pair.before) && isPermissionValue(pair.after),
-  );
+const isPermissionChange = (value: unknown): value is PermissionChange =>
+  isRecord(value) && isPermissionValue(value.before) && isPermissionValue(value.after);
 
-function isImpact(value: unknown, id: string, action: ConnectorAction): value is ConnectorImpact {
+function fieldChanges(value: unknown): ConnectorImpact["permissionDelta"] {
+  if (!isRecord(value)) throw invalidSource();
+  return Object.entries(value).flatMap(([field, change]) => {
+    if (!isRecord(change)) throw invalidSource();
+    const { before, after } = change;
+    if ((before !== null && !isRights(before)) || (after !== null && !isRights(after))) {
+      throw invalidSource();
+    }
+    return SOURCE_RIGHTS.flatMap((right): ConnectorImpact["permissionDelta"] => {
+      const previous = before?.[right] ?? null;
+      const next = after?.[right] ?? null;
+      return previous === next ? [] : [[`${field}: ${right}`, { before: previous, after: next }]];
+    });
+  });
+}
+
+function permissionChanges(value: unknown): ConnectorImpact["permissionDelta"] {
+  if (!isRecord(value)) throw invalidSource();
+  return Object.entries(value).flatMap(([key, change]): ConnectorImpact["permissionDelta"] => {
+    if (key === "fields") return fieldChanges(change);
+    if (!isPermissionChange(change)) throw invalidSource();
+    return [[key, change]];
+  });
+}
+
+type ImpactReply = Omit<ConnectorImpact, "permissionDelta"> & { permissionDelta: unknown };
+
+function isImpact(value: unknown, id: string, action: ConnectorAction): value is ImpactReply {
   return (
     isRecord(value) &&
     value.connectorId === id &&
     value.proposedAction === action &&
     isText(value.currentStatus) &&
     [value.currentRev, value.affectedDraftCount, value.affectedEditionCount].every(isCount) &&
-    isCount(value.cacheInvalidationCount) &&
-    isPermissionDelta(value.permissionDelta)
+    isCount(value.cacheInvalidationCount)
   );
 }
 
@@ -222,7 +253,7 @@ export async function previewConnectorImpact(
     `${ADMIN_CONNECTORS}/${encodeURIComponent(id)}/impact-preview?action=${encodeURIComponent(action)}`,
   );
   if (!isImpact(result, id, action)) throw invalidSource();
-  return result;
+  return { ...result, permissionDelta: permissionChanges(result.permissionDelta) };
 }
 
 export async function applyConnectorRepair(id: string, body: RepairRequest): Promise<void> {
@@ -233,8 +264,9 @@ export async function applyConnectorRepair(id: string, body: RepairRequest): Pro
   if (
     !isRecord(result) ||
     result.connectorId !== id ||
-    !isText(result.status) ||
+    result.status !== repairStatuses[body.action] ||
     !isCount(result.rev) ||
+    result.rev !== body.expectedRev + 1 ||
     typeof result.replayed !== "boolean"
   ) {
     throw invalidSource();
@@ -262,17 +294,21 @@ export async function loadAnalystDataSources(signal?: AbortSignal): Promise<Anal
   return rows;
 }
 
+const displayableStatuses = new Set(["fresh", "stale", "missing", "incompatible"]);
+
 function isPermittedObservation(value: unknown, id: string, obs: string): value is Observation {
   return (
     isRecord(value) &&
     value.connectorId === id &&
     value.observationId === obs &&
-    [value.period, value.status].every(isText) &&
+    isText(value.period) &&
+    isText(value.status) &&
+    displayableStatuses.has(value.status) &&
     [value.unit, value.scale, value.definition, value.limitations].every(isText) &&
     [value.currency, value.valueText].every(nullableText) &&
     (value.displayText === undefined || nullableText(value.displayText)) &&
     isRights(value.rights) &&
-    value.rights.display
+    value.rights.display === true
   );
 }
 

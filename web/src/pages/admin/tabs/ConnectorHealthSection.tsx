@@ -5,6 +5,7 @@ import { FormDialog } from "../../signal/parts/FormDialog";
 import {
   applyConnectorRepair,
   dataSourcesError,
+  isAdminAuthError,
   isStalePreview,
   loadAdminConnectors,
   previewConnectorImpact,
@@ -15,6 +16,7 @@ import {
 
 const actionLabels = { apply_repair: "Repair", suspend: "Suspend", approve: "Approve" };
 const completedActions = { apply_repair: "repaired", suspend: "suspended", approve: "approved" };
+const stalePreview = "This source has changed. Review the latest impact.";
 const selectClass =
   "min-h-8 w-full rounded-ds-sm border border-border-control bg-surface-card px-2 text-text-primary outline-focus-ring focus-visible:outline-2";
 
@@ -36,11 +38,11 @@ function Impact({ impact }: { impact: ConnectorImpact }) {
         ))}
       </span>
       <strong className="font-medium">Permission changes</strong>
-      {Object.keys(impact.permissionDelta).length === 0 ? (
+      {impact.permissionDelta.length === 0 ? (
         <span>No permission changes.</span>
       ) : (
         <span className="wrap-anywhere text-text-secondary">
-          {Object.entries(impact.permissionDelta).map(([key, { before, after }]) => (
+          {impact.permissionDelta.map(([key, { before, after }]) => (
             <span key={key} className="block">
               {key.replaceAll("_", " ")} {JSON.stringify(before)} → {JSON.stringify(after)}
             </span>
@@ -52,6 +54,13 @@ function Impact({ impact }: { impact: ConnectorImpact }) {
 }
 
 type Review = { name: string; impact: ConnectorImpact; operationId: string };
+
+function connectorLabel(row: AdminConnector, rows?: AdminConnector[]) {
+  const duplicate = rows?.some(
+    (other) => other.display_name === row.display_name && other.connector_id !== row.connector_id,
+  );
+  return duplicate ? `${row.display_name} (${row.connector_id})` : row.display_name;
+}
 
 export function ConnectorHealthSection() {
   const heading = useId();
@@ -68,25 +77,44 @@ export function ConnectorHealthSection() {
   const [status, setStatus] = useState("");
   const connector = rows?.find((row) => row.connector_id === selected) ?? rows?.[0];
 
-  async function load(source?: AdminConnector, announcement = "") {
-    if (busy.current || (review && !announcement)) return;
+  function closeReview() {
+    firstReason.current = undefined;
+    setReview(undefined);
+  }
+
+  function refuseAdmin(failure: unknown) {
+    setRows(undefined);
+    closeReview();
+    completion.current = "";
+    setStatus("");
+    setError(dataSourcesError(failure, "Connector health"));
+    if (!review) refreshButton.current?.focus();
+  }
+
+  async function load(source?: AdminConnector, { announcement = "", conflict = "" } = {}) {
+    if (busy.current || (review && !announcement && !conflict)) return;
     busy.current = true;
-    setError("");
+    setError(conflict);
     setStatus(announcement || "Loading connector information…");
     try {
       if (source) {
         const impact = await previewConnectorImpact(source.connector_id, action);
-        firstReason.current = undefined;
-        setReview({ name: source.display_name, impact, operationId: crypto.randomUUID() });
+        const name = connectorLabel(source, rows);
+        setReview({ name, impact, operationId: crypto.randomUUID() });
       } else {
         setRows(await loadAdminConnectors());
       }
     } catch (failure) {
+      if (isAdminAuthError(failure)) {
+        refuseAdmin(failure);
+        return;
+      }
       if (!source) {
         if (document.activeElement === opener.current) refreshButton.current?.focus();
         setRows(undefined);
       }
-      setError(dataSourcesError(failure, source ? "Connector impact" : "Connector health"));
+      const message = dataSourcesError(failure, source ? "Connector impact" : "Connector health");
+      setError(conflict ? `${conflict} ${message}` : message);
     } finally {
       busy.current = false;
       if (!announcement) setStatus("");
@@ -108,8 +136,14 @@ export function ConnectorHealthSection() {
       });
       completion.current = `${name} ${completedActions[impact.proposedAction]}.`;
     } catch (failure) {
-      if (!isStalePreview(failure)) return dataSourcesError(failure, "The connector change");
-      setError("This source has changed. Review the latest impact.");
+      if (isAdminAuthError(failure)) {
+        refuseAdmin(failure);
+      } else if (isStalePreview(failure)) {
+        setRows(undefined);
+        void load(undefined, { conflict: stalePreview });
+      } else {
+        return dataSourcesError(failure, "The connector change");
+      }
     }
     return null;
   }
@@ -147,9 +181,9 @@ export function ConnectorHealthSection() {
                   setSelected(event.currentTarget.value);
                 }}
               >
-                {rows?.map((row) => (
+                {rows?.map((row, _index, connectors) => (
                   <option key={row.connector_id} value={row.connector_id}>
-                    {row.display_name}
+                    {connectorLabel(row, connectors)}
                   </option>
                 ))}
               </select>
@@ -189,10 +223,12 @@ export function ConnectorHealthSection() {
           fields={[{ key: "reason", kind: "text", label: "Reason", missing: "Enter a reason." }]}
           action="Apply"
           onSend={({ text }) => apply(review, text.reason?.trim() ?? "")}
-          onClose={setReview.bind(null, undefined)}
+          onClose={closeReview}
           onGone={() => {
             focusAgainIfLost(() => opener.current ?? refreshButton.current);
-            if (completion.current && opener.current) void load(undefined, completion.current);
+            if (completion.current && opener.current) {
+              void load(undefined, { announcement: completion.current });
+            }
             completion.current = "";
           }}
         />

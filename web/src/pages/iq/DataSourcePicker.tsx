@@ -12,7 +12,12 @@ export function DataSourcePicker() {
   return (
     <section
       aria-label="Data sources"
-      className="grid max-h-80 gap-3 overflow-y-auto border-t border-border-hairline bg-surface-card px-4 py-3 text-small"
+      tabIndex={0}
+      className={
+        "grid max-h-80 gap-3 overflow-y-auto border-t border-border-hairline bg-surface-card " +
+        "px-4 py-3 text-small outline-focus-ring focus-visible:outline-2 " +
+        "focus-visible:-outline-offset-2"
+      }
     >
       {error ? (
         <p role="alert" className="text-error-text">
@@ -72,7 +77,7 @@ export function DataSourceObservation({ source, obs }: { source: string; obs: st
   return (
     <section className="mx-auto mt-24 w-full max-w-md px-4">
       <div className="grid gap-3 rounded-xl border border-border-subtle bg-surface-card p-8">
-        {value ? (
+        {value && !error ? (
           <>
             <h1 className="font-display text-h2">Observation</h1>
             <p className="tabular-nums">{value.displayText || raw}</p>

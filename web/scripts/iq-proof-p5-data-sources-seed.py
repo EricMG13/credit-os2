@@ -7,28 +7,31 @@ import json
 import os
 import signal
 import sqlite3
+import stat
 import sys
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
+from typing import Never
 
 from deploy_workflow import update_library
 from deploy_workflow.accounts import entitlements, invites, sessions, store
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import connectors, install
 from deploy_workflow.iq.connector_observations import ConnectorObservation, record_observation
+from deploy_workflow.iq.runtime import ClientRequest
 from deploy_workflow.iq.store import FILE as IQ_FILE
 from deploy_workflow.storage_core import identity
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
-from deploy_workflow.storage_core.publications import UserFeatureGrantDto
+from deploy_workflow.storage_core.publications import DealEntitlementDto, UserFeatureGrantDto
 from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
-from proof import iq_scripted_runtime
 from react_frontend import make_server
 
 CONNECTOR = "internal_library"
 RESTRICTED = "private_library"
+RESTRICTED_ISSUER = "private-proof"
 PUBLIC_OBS = "reported-spread"
 RESTRICTED_OBS = "private-spread"
 FIELD = {
@@ -80,7 +83,8 @@ def _accounts(folder: Path, now: datetime) -> tuple[store.Account, store.Account
 
 def _connector(db: sqlite3.Connection, admin: store.Account, key: str, now: datetime) -> None:
     private = key == RESTRICTED
-    issuer = "private-proof" if private else None
+    issuer = RESTRICTED_ISSUER if private else None
+    field = {**FIELD, "definition": "Restricted proof spread definition"} if private else FIELD
     definition = {
         "version": 1,
         "display_name": "Private Proof Library" if private else "Internal Research Library",
@@ -106,7 +110,7 @@ def _connector(db: sqlite3.Connection, admin: store.Account, key: str, now: date
             "export": True,
             "onward_distribution": False,
         },
-        "fields": [FIELD],
+        "fields": [field],
     }
     check = {"account_id": admin.id, "issuer_id": issuer, "right": "display", "permitted": True}
     connectors.register_connector(
@@ -130,6 +134,7 @@ def _connector(db: sqlite3.Connection, admin: store.Account, key: str, now: date
     connectors.approve_connector(
         db, actor=admin, connector_id=key, now=now, expected_rev=2, operation_id="seed-approve"
     )
+    amount = "999999937" if private else "42"
     observation = ConnectorObservation(
         connector_id=key,
         descriptor_version=1,
@@ -140,12 +145,12 @@ def _connector(db: sqlite3.Connection, admin: store.Account, key: str, now: date
         perimeter="consolidated",
         period=now.date().isoformat(),
         source_locator="fixture:spread",
-        value_text="42",
-        display_text="42 bp",
+        value_text=amount,
+        display_text=f"{amount} bp",
         unit=FIELD["unit"],
         scale=FIELD["scale"],
         currency=FIELD["currency"],
-        definition=FIELD["definition"],
+        definition=field["definition"],
         limitations=FIELD["limitations"],
         observation_time=now,
         publication_time=now,
@@ -170,7 +175,10 @@ def _snapshot(workspace: Path) -> None:
     (workspace / "snapshot.json").write_text(json.dumps(snapshot, sort_keys=True), encoding="utf-8")
 
 
-def _serve(workspace: Path, token_file: Path) -> None:
+def _serve(workspace: Path) -> None:
+    mode = os.fstat(3).st_mode
+    if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)):
+        raise RuntimeError("Phase 5 seed requires a session pipe on fd 3")
     root, accounts, host, catalog = (
         workspace / name for name in ("root", "accounts", "host", "catalog")
     )
@@ -208,10 +216,19 @@ def _serve(workspace: Path, token_file: Path) -> None:
         with db:
             grant = UserFeatureGrantDto(analyst.id, "iq_research_notes", True, admin.id, stamp)
             entitlements.grant_feature(db, grant)
+            entitlements.grant_entitlement(
+                db, DealEntitlementDto(RESTRICTED_ISSUER, admin.id, "private_read", admin.id, stamp)
+            )
         for key in (CONNECTOR, RESTRICTED):
             _connector(db, admin, key, now)
 
-    factory = iq_scripted_runtime.factory(lambda _text: iq_scripted_runtime.Script([]))
+    provider_attempts = 0
+
+    def reject_provider(_request: ClientRequest) -> Never:
+        nonlocal provider_attempts
+        provider_attempts += 1
+        raise RuntimeError("IQ provider invocation in the offline data sources proof")
+
     with make_server(
         root,
         web=Path(__file__).resolve().parents[1] / "dist",
@@ -220,20 +237,26 @@ def _serve(workspace: Path, token_file: Path) -> None:
         accounts_dir=accounts,
         host_private_dir=host,
         shared_catalog_dir=catalog,
-        iq_client_factory=factory,
+        iq_client_factory=reject_provider,
     ) as server:
-        fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(tokens, stream)
+        # The parent reserves fd 3 for session tokens. Stdout carries public fixture metadata.
+        with os.fdopen(3, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(tokens) + "\n")
         metadata = {
             "endpoint": f"http://127.0.0.1:{server.server_address[1]}/",
             "connector_id": CONNECTOR,
             "restricted_connector_id": RESTRICTED,
             "restricted_obs_id": RESTRICTED_OBS,
             "unknown_obs_id": "does-not-exist",
+            "observation_time": stamp,
         }
         print(json.dumps(metadata), flush=True)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass  # The parent sends SIGTERM to shut down and check the invocation counter.
+    if provider_attempts:
+        raise RuntimeError(f"Unexpected IQ provider invocations: {provider_attempts}")
 
 
 def main() -> None:
@@ -241,7 +264,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", required=True, type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--token-file", type=Path)
+    mode.add_argument("--serve", action="store_true")
     mode.add_argument("--snapshot", action="store_true")
     args = parser.parse_args()
     workspace: Path = args.workspace.resolve(strict=True)
@@ -249,19 +272,10 @@ def main() -> None:
     if args.snapshot:
         _snapshot(workspace)
         return
-    token_file: Path = args.token_file.absolute()
-    output = os.environ.get("CREDIT_OS_IQ_PROOF_OUT")
-    if token_file.parent.resolve() != workspace or (
-        output and token_file.resolve().is_relative_to(Path(output).resolve())
-    ):
-        parser.error("--token-file must be in the temporary workspace outside proof output")
     if any(workspace.iterdir()):
         parser.error("The seed workspace must be empty")
     signal.signal(signal.SIGTERM, _interrupt)
-    try:
-        _serve(workspace, token_file)
-    except KeyboardInterrupt:
-        return
+    _serve(workspace)
 
 
 if __name__ == "__main__":

@@ -17,17 +17,25 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 from deploy_workflow import analysis_projection
+from deploy_workflow.accounts.entitlements import canonical_issuer_id
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.handoff_fields import READER_STATED_GAP, STATED_GAP
 from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.iq.connector_observations import ObservationScope, project_coverage_observation
+from deploy_workflow.iq.connector_observations import (
+    ObservationAccess,
+    ObservationScope,
+    _authority,
+    project_coverage_observation,
+)
+from deploy_workflow.iq.connectors import ConnectorError, ConnectorUnavailable
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from deploy_workflow.prose_checks import without_lead_lines
+from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.signal.store import StoreError
 from react_frontend import (
     admission,
@@ -849,15 +857,85 @@ def _coverage_runs(
     return issuers, assessed, records, by_catalogue
 
 
+def _unavailable_observation(ref: ObservationScope) -> dict[str, Any]:
+    return {
+        "connector_id": ref["connector_id"],
+        "observation_id": ref["observation_id"],
+        "status": "unavailable",
+    }
+
+
+def _coverage_observation(
+    host: sqlite3.Connection,
+    ref: ObservationScope,
+    scope: ObservationAccess,
+    issuers: set[str],
+) -> dict[str, Any]:
+    if ref["actor"] != scope["actor"]:
+        return _unavailable_observation(ref)
+    try:
+        item = project_coverage_observation(
+            host,
+            connector_id=ref["connector_id"],
+            observation_id=ref["observation_id"],
+            expected_version=ref.get("expected_version"),
+            **scope,
+        )
+    except ConnectorError:
+        return _unavailable_observation(ref)
+    if canonical_issuer_id(item.issuer_id) not in issuers:
+        return _unavailable_observation(ref)
+    projected: dict[str, Any] = json_safe(asdict(item))
+    return projected
+
+
+def _coverage_connector_reply(
+    host: sqlite3.Connection | None,
+    refs: Sequence[ObservationScope],
+    scope: ObservationAccess | None,
+    records: Mapping[str, dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    if not refs:
+        return {}
+    unavailable = [_unavailable_observation(ref) for ref in refs]
+    if host is None or scope is None:
+        return {"connectorObservations": unavailable}
+    admitted = {
+        key
+        for record in records.values()
+        if isinstance(issuer := record.get("issuerKey"), str)
+        and (key := canonical_issuer_id(issuer)) is not None
+    }
+    outside = scope.get("outside", ())
+    with read_transaction(host):
+        try:
+            authority = _authority(scope["authority"], outside)
+        except ConnectorUnavailable:
+            return {"connectorObservations": unavailable}
+        pinned = ObservationAccess(
+            actor=scope["actor"], authority=authority, now=scope["now"], outside=outside
+        )
+        return {
+            "connectorObservations": [
+                _coverage_observation(host, ref, pinned, admitted) for ref in refs
+            ]
+        }
+
+
+class _CoverageConnectorOptions(TypedDict, total=False):
+    host_private: sqlite3.Connection | None
+    connector_refs: Sequence[ObservationScope]
+    connector_scope: ObservationAccess | None
+
+
 def coverage(
     snapshot: dict[str, Any] | None,
     *,
     desk: market_desk.Desk | None = None,
     signal_root: Path | None = None,
-    host_private: sqlite3.Connection | None = None,
-    connector_refs: Sequence[ObservationScope] = (),
+    **connectors: Unpack[_CoverageConnectorOptions],
 ) -> dict[str, Any] | None:
-    """The page's whole reply for an admitted publication; None when nothing is published."""
+    """Project admitted runs and connector observations in the request's scope."""
     if snapshot is None:
         return None
     workspace = snapshot["workspace"]
@@ -914,12 +992,12 @@ def coverage(
     buckets.update({k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()})
     ordered = sorted(issuers.values(), key=lambda item: str(item["name"]).casefold())
     news, news_error = _news(snapshot, signal_root, desk)
-    connector_reply = {}
-    if host_private is not None and connector_refs:
-        connector_reply["connectorObservations"] = [
-            json_safe(asdict(project_coverage_observation(host_private, **ref)))
-            for ref in connector_refs
-        ]
+    connector_reply = _coverage_connector_reply(
+        connectors.get("host_private"),
+        connectors.get("connector_refs", ()),
+        connectors.get("connector_scope"),
+        records,
+    )
     return {
         "columns": cols,
         "issuers": ordered,
