@@ -913,13 +913,28 @@ def _activate(deps: iq_chat.Deps, account: Account, action: str, body: Payload) 
         return {"starterHandle": handle}
 
 
+def _workspace_flags_reply(deps: iq_chat.Deps, account: Account) -> http_base.Reply:
+    allowed = iq_chat.may_open_iq(account)
+    if deps.host_private_dir is None:
+        if not allowed:
+            raise _error("forbidden")
+        return http_base.Reply(200, _flags_payload(False, False, False))
+    with _host(deps) as db:
+        if not allowed and not entitlements.has_feature(db, account.id, "iq_research_notes"):
+            raise _error("forbidden")
+        return http_base.Reply(200, _flags(db, account.id))
+
+
 def reply(
     handler: http_base.Handler, deps: iq_chat.Deps, account: Account, path: str, body: Payload
 ) -> http_base.Reply:
+    if path == "/workspace-flags":
+        try:
+            return _workspace_flags_reply(deps, account)
+        except _UNAVAILABLE:
+            raise _error("library_unavailable") from None
     if not iq_chat.may_open_iq(account):
         raise _error("forbidden")
-    if path == "/workspace-flags" and deps.host_private_dir is None:
-        return http_base.Reply(200, _flags_payload(False, False, False))
     if path == "/starters" and deps.host_private_dir is None and AUTHORITY_ENV not in os.environ:
         return http_base.Reply(200, {"starters": []})
     try:
@@ -927,8 +942,6 @@ def reply(
         if path in ("/starters/activate", "/starters/discard"):
             return http_base.Reply(200, _activate(deps, account, action, body))
         with _host(deps) as db:
-            if path == "/workspace-flags":
-                return http_base.Reply(200, _flags(db, account.id))
             p = Projection(db, deps, account)
             if path.startswith("/selections/"):
                 routes = getattr(handler, "_routes", None)
