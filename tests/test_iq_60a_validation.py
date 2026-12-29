@@ -56,14 +56,17 @@ def catalogue() -> validator.AppCatalogue:
 
 
 def test_parser_and_graph(app: dict, catalogue: validator.AppCatalogue) -> None:
-    ctx, m1, m2, cmp = app["blocks"]
-    cmp["order"], m1["order"], m2["order"] = 1, 2, 3
-    independent = _block("independent", "context_selector", 4, "")
-    body = json.dumps(dict(app, blocks=[independent, cmp, m2, m1, ctx])).encode().ljust(65536)
+    body = json.dumps(app).encode().ljust(65536)
     result = validator.validate_app_definition(validator.parse_app_json(body), catalogue)
-    assert result.valid and result.execution_order == ("ctx", "m1", "m2", "cmp", "independent")
+    assert result.valid and result.execution_order == ("ctx", "m1", "m2", "cmp")
     with pytest.raises(validator.PayloadTooLargeError, match="^payload_too_large$"):
         validator.parse_app_json(body + b" ")
+    _refuse({k: v for k, v in app.items() if k != "purpose"}, catalogue, "missing_field")
+    ctx, m1, m2, cmp = app["blocks"]
+    cmp["order"], m1["order"], m2["order"] = 1, 2, 3
+    reordered = [_block("independent", "context_selector", 4, ""), cmp, m2, m1, ctx]
+    result = validator.validate_app_definition(dict(app, blocks=reordered), catalogue)
+    assert result.valid and result.execution_order == ("ctx", "m1", "m2", "cmp", "independent")
     invalid = b'{"a":1,"a":2}|{"a":NaN}|{"a":Infinity}|{"a":-Infinity}|{"a":1e999}|[]|{'.split(b"|")
     deep = b'{"a":' + b"[" * 12 + b"0" + b"]" * 12 + b"}"
     for raw in [*invalid, b"\xff", b"\x00", b'{"a":"\\u0000"}', deep]:
@@ -75,20 +78,15 @@ def test_parser_and_graph(app: dict, catalogue: validator.AppCatalogue) -> None:
     first["from"] = second["from"] = "block:ctx"
     m2["capabilityPin"].update(fieldId="lev_x", schemaSha256=_B)
     _refuse(app, catalogue, "incompatible_dimension")
-    right = _block("right", "cited_table", 4, "series,block:m2,observation_series")
     tables = "left,block:cmp,comparison_table right,block:right,comparison_table"
     cmp["inputBindings"].pop()
-    nested = dict(app, blocks=[ctx, m1, m2, cmp, right, _block("outer", "comparison", 5, tables)])
     for kind in ("cited_table", "maturity_strip", "comparison"):
-        right["kind"] = kind
+        right = _block("right", kind, 4, "series,block:m2,observation_series")
+        nested = dict(app, blocks=[*app["blocks"], right, _block("outer", "comparison", 5, tables)])
         assert _refuse(nested, catalogue, "incompatible_dimension").path == "blocks[5]"
-    app["blocks"].extend([ctx] * 9)
-    _refuse(app, catalogue, "limit_exceeded")
-    app["blocks"] = app["blocks"][:4]
+    _refuse(dict(app, blocks=app["blocks"] + [ctx] * 9), catalogue, "limit_exceeded")
     m1["inputBindings"] *= 4
     _refuse(app, catalogue, "limit_exceeded")
-    del app["purpose"]
-    _refuse(app, catalogue, "missing_field")
 
 
 def _refuse(app: dict, catalogue: validator.AppCatalogue, code: str) -> validator.ValidationRefusal:
@@ -106,7 +104,7 @@ self_triggering_action updatePolicy "auto"
 self_triggering_action blocks.2.pauseRule.mode "rerun"
 unknown_field blocks.1.capabilityPin.fieldId "removed_field"
 unknown_field blocks.1.capabilityPin.schemaSha256 "unattested"
-unknown_field extra 1
+unknown_field extra [1,"Scenario A\nKia exposure"]
 unknown_field blocks.1.display.foo 1
 type_mismatch schemaVersion ["1",true]
 type_mismatch blocks.1.order "1"
@@ -121,7 +119,6 @@ disclosure_weakened essentialDisclosures.preserveWarnings false
 disclosure_weakened essentialDisclosures.preserveExclusions false
 disclosure_weakened essentialDisclosures.preserveLimitations false
 invalid_status_taxonomy statusTaxonomy.refused ["Not attempted","not attempted"]
-invalid_status_taxonomy statusTaxonomy.absentFullSearch ["Unreadable evidence","Refu\u200bsed"]
 desk_field_forbidden purpose ["P\u200beer 3Y DM","Peer Basis","DM vs Peer","RV Signal","rv.signal"]
 path_or_secret_forbidden purpose ["/Users/a/b","C:\\x","\\\\?\\c","file:///a","https://x.test","https\t://example.invalid","file\t:///a","http\n://x.test"]
 path_or_secret_forbidden purpose ["s3://b","%2e%2e","%252e%252e","&#x25;2e&#x25;2e","C:/x","..\\x"]
@@ -130,20 +127,21 @@ path_or_secret_forbidden suggestedText ["secret=1","CONN_RV_KEY","conn rv key","
 query_forbidden suggestedText ["SELECT * FROM screens","PRAGMA user_version","ATTACH 'x'"]
 query_forbidden suggestedText ["WITH a AS (SELECT 1)","ATTACH'x'","ATTACH\"x\"","UPDATE t SET x=1"]
 private_value_forbidden suggestedText ["private_issuer:ACME","mnpi:deal"]
-executable_content_forbidden purpose ["<script>alert(1)</script>","&#x3c;script>","%3Cscript>"]
-executable_content_forbidden purpose ["\\u003cscript>","<iframe>","<svg>","srcdoc="]
-executable_content_forbidden purpose ["javascript:x","onerror =x","eval(x)","exec(x)"]
-executable_content_forbidden purpose ["__import__('os')","subprocess","java%09script:alert(1)"]
-executable_content_forbidden purpose ["Function('x')","require('fs')","onerror&Tab;=x"]
-executable_content_forbidden purpose ["{{x}}","\u0024{x}","<%x%>","{%x%}","$(id)"]
+executable_content_forbidden purpose ["<script>alert(1)</script>","<svg>","java%09script:alert(1)"]
+executable_content_forbidden purpose ["\\u003cscript>","__import__('os')","onerror&Tab;=x","{{x}}"]
+executable_content_forbidden purpose ["&#x3c;script>","%3Cscript>","Function('x')","require('fs')"]
+executable_content_forbidden purpose ["javascript:x","onerror =x","subprocess","\u0024{x}","<%x%>"]
+executable_content_forbidden purpose ["<iframe>","srcdoc=","eval(x)","exec(x)","{%x%}","$(id)"]
 unapproved_operation blocks.1.kind ["outside_mcp","web_search","sandbox","fork","run_code"]
 unapproved_operation blocks.1.kind ["calculate_table","mcp_call","mcp_tools"]
 executable_content_forbidden purpose ["<scr%00ipt>","<scr\\u0000ipt>","\\ud800","&#0;","%ED%A0%80"]
 executable_content_forbidden purpose ["hello%00world","%be%00","%be%ed%af%bf","<%73cript>%be"]
 desk_field_forbidden purpose ["Peer\u200bBasis","Peer\u200b3Y\u200bDM","peerbasis"]
+invalid_status_taxonomy statusTaxonomy.absentFullSearch "Unreadable evidence"
 invalid_status_taxonomy statusTaxonomy.absentFullSearch ["Refu\u200bsed","\uff32efused","\u200b"]
 valid purpose ["Compare issuers trading 8%below par.","Compare risk-adjusted spreads."]
 valid purpose "Review Slovakia exposure."
+valid suggestedText ["Scenario A\nKia exposure","CONN_RV_\nKEY"]
 """
 
 

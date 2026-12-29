@@ -114,6 +114,7 @@ _HEX = re.compile(r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))")
 _AUTO_PAUSES = {"retry", "rerun", "auto_run", "trigger_block"}
 _AUTO_POLICIES = {"auto", "on_change", "on_output", "scheduled"}
 _SCRIPT_KEYS = {"script", "code", "expression", "handler", "eval", "exec"}
+_EXECUTABLE_FORBIDDEN = "executable_content_forbidden"
 _EXECUTABLE = re.compile(
     r"</?script|<iframe|<svg|srcdoc=|javascript:|vbscript:|data:text/html|\bon[a-z]+\s*=|"
     r"\b(?:eval|exec|function|require)\s*\(|__import__|\bsubprocess\b|"
@@ -121,8 +122,8 @@ _EXECUTABLE = re.compile(
 )
 _DESK_WORDS = ("(?:peer", "3y", "dm|peer", "basis|dm", "vs", "peer|rv", "signal)")
 _DESK = re.compile(r"[\s_.\-/]*".join(_DESK_WORDS) + r"|rv\.")
-_PATH_SECRET = (
-    r"/(?:users|home|etc|var|private)/|c:[/\\]|\\\\|(?:file|https?|ftp|s3)://|%2e%2e|\.\.[/\\]|"
+_PATH = r"/(?:users|home|etc|var|private)/|c:[/\\]|\\\\|(?:file|https?|ftp|s3)://|%2e%2e|\.\.[/\\]"
+_SECRET = (
     r"-----begin|(?<![a-z0-9])(?:sk-|bearer |ghp_|akia|xoxb-|eyj|api_key|"
     r"(?:secret|token|password)\s*=)"
 )
@@ -204,39 +205,40 @@ def _is_query(text: str) -> bool:
     )
 
 
+def _decoded_forms(raw: str) -> Iterator[str]:
+    if _BAD_TEXT.search(raw):
+        raise InvalidAppJsonError("invalid_json")
+    for _ in range(8):
+        entities = html.unescape(canonical := _canonical(raw))
+        _require(_BAD_PERCENT.search(entities) is None, _EXECUTABLE_FORBIDDEN)
+        # Keep malformed octets literal while decoding adjacent valid escapes.
+        octets = unquote(entities, errors="surrogateescape")
+        urls = _ESCAPED_BYTES.sub(lambda m: f"%{ord(m[0]) - 0xDC00:02x}", octets)
+        decoded = _HEX.sub(lambda m: chr(int(m[1] or m[2], 16)), urls)
+        bad = _BAD_TEXT.search(decoded) or entities.count("\ufffd") > canonical.count("\ufffd")
+        _require(not bad, _EXECUTABLE_FORBIDDEN)
+        yield from dict.fromkeys((raw, entities, urls))
+        if (raw := decoded) == canonical:
+            return
+    raise _Refused(_EXECUTABLE_FORBIDDEN)
+
+
 def _scan(definition: object, catalogue: AppCatalogue) -> None:
-    values: set[str] = set()
-    browser_forms: set[str] = set()
-    forbidden = "executable_content_forbidden"
+    values, browser_forms = set[str](), set[str]()
     for raw, key, scope in _walk(definition):
-        if _BAD_TEXT.search(raw):
-            raise InvalidAppJsonError("invalid_json")
-        for _ in range(8):
-            canonical = _canonical(raw)
-            entities = html.unescape(canonical)
-            _require(_BAD_PERCENT.search(entities) is None, forbidden)
-            # Keep malformed octets literal while decoding adjacent valid escapes.
-            octets = unquote(entities, errors="surrogateescape")
-            urls = _ESCAPED_BYTES.sub(lambda m: f"%{ord(m[0]) - 0xDC00:02x}", octets)
-            decoded = _HEX.sub(lambda m: chr(int(m[1] or m[2], 16)), urls)
-            bad = _BAD_TEXT.search(decoded) or entities.count("\ufffd") > canonical.count("\ufffd")
-            _require(not bad, forbidden)
-            for value in dict.fromkeys((raw, entities, urls)):
-                folded = _canonical(value).casefold()
-                for browser, candidate in enumerate((folded, folded.translate(_BROWSER_STRIP))):
-                    form = _WHITESPACE.sub(" ", candidate)
-                    script = key and scope and form in _SCRIPT_KEYS
-                    returns = scope == "pause" and _RETURN.search(form)
-                    _require(not (script or returns or _EXECUTABLE.search(form)), forbidden)
-                    (browser_forms if browser else values).add(form)
-            if (raw := decoded) == canonical:
-                break
-        else:
-            raise _Refused(forbidden)
+        for value in _decoded_forms(raw):
+            folded = _canonical(value).casefold()
+            for browser, candidate in enumerate((folded, folded.translate(_BROWSER_STRIP))):
+                form = _WHITESPACE.sub(" ", candidate)
+                script = key and scope and form in _SCRIPT_KEYS
+                returns = scope == "pause" and _RETURN.search(form)
+                _require(not (script or returns or _EXECUTABLE.search(form)), _EXECUTABLE_FORBIDDEN)
+                (browser_forms if browser else values).add(form)
     names = {" ".join(_canonical(n).casefold().split()) for n in catalogue.credential_binding_names}
-    secrets = re.compile("|".join([_PATH_SECRET, *map(re.escape, names - {""})]))
+    secrets = re.compile("|".join([_SECRET, *map(re.escape, names - {""})]))
     _require(not any(map(_DESK.search, values)), "desk_field_forbidden")
-    _require(not any(map(secrets.search, values | browser_forms)), "path_or_secret_forbidden")
+    has_path = any(map(re.compile(_PATH).search, values | browser_forms))
+    _require(not (has_path or any(map(secrets.search, values))), "path_or_secret_forbidden")
     _require(not any(map(_is_query, values)), "query_forbidden")
     _require(not any(map(_PRIVATE.search, values)), "private_value_forbidden")
 
