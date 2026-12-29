@@ -59,7 +59,7 @@ def pinned_chat(iq_service, tmp_path, monkeypatch):
 
     with patch.object(wiring, "make_server", partial(wiring.make_server, host_private_dir=private)):
         case.serve(iq_client_factory=scripted.factory(script))
-    owner = case.sessions["admin"][0]
+    owner = replace(case.sessions["admin"][0], profile_type="admin")
     deps = _dep(case)
     with deps.store.write() as db:
         deps.spend.set_budget(
@@ -98,13 +98,13 @@ def _turn(case, sid):
 
 
 def _change_policy(case, host, *, version=2, **rights):
-    owner, initial = case.sessions["admin"][0], 3 * (version - 1)
+    owner, initial = replace(case.sessions["admin"][0], profile_type="admin"), 3 * (version - 1)
     with closing(open_host_private(host)) as db:
         _approve(db, owner, initial=initial, version=version, rights=POLICY | rights)
 
 
 def _suspend(case, host):
-    owner = case.sessions["admin"][0]
+    owner = replace(case.sessions["admin"][0], profile_type="admin")
     with closing(open_host_private(host)) as db:
         _change(db, owner, suspend_connector, 3, connector_id=SAMPLE.connector_id)
 
@@ -437,7 +437,7 @@ def test_v2_manual_and_auto_chain_admission(pinned_chat, monkeypatch, revoked):
 
 
 def _restore_suspended(case, private, tmp_path):
-    owner = case.sessions["admin"][0]
+    owner = replace(case.sessions["admin"][0], profile_type="admin")
     state = "SELECT status, rev, policy_epoch, invalidation_seq FROM connector_state ORDER BY 1"
     with closing(open_host_private(private)) as host:
         change = partial(_change, host, owner, connector_id="retired")
