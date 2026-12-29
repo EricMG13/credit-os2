@@ -105,6 +105,7 @@ from . import (
     routes_admin,
     routes_admin_ops,
     routes_admin_users,
+    routes_apps,
     routes_data_sources,
     screens,
     signal_host,
@@ -425,7 +426,9 @@ class _SignalReplies(service.Handler):
         parsed = super().parse_request()
         routes = self._routes
         path = self._safe_request_target(self.path) if parsed else ""
-        guarded = _account_api(path) or _MONITOR_PATH.fullmatch(path)
+        guarded = (
+            _account_api(path) or _MONITOR_PATH.fullmatch(path) or routes_apps.allow_header(path)
+        )
         if guarded and routes is not None and not hasattr(self, f"do_{self.command}"):
             _other_method(self, routes.signal, routes)
             return False
@@ -441,6 +444,7 @@ class _SignalReplies(service.Handler):
     def check_origin(self) -> None:
         super().check_origin()
         path = self._safe_request_target(self.path)
+        routes_apps.check_method(path, self.command)
         if _account_api(path) and (self.auth_routes is None or self.local_user_id is not None):
             raise http_base.refuse(403, "auth_required")
         if self.local_user_id is not None and self.accounts is not None:
@@ -465,7 +469,10 @@ class _SignalReplies(service.Handler):
                 router.accounts,
                 lambda path: _app_page(path, signal=self.hosted is not None, sign_in=True),
                 is_open=router.is_open,
-                renew_session=not routes_data_sources.skip_session_renewal(path, self.command),
+                renew_session=not (
+                    routes_apps.skip_session_renewal(path, self.command)
+                    or routes_data_sources.skip_session_renewal(path, self.command)
+                ),
             )
         elif self.accounts is not None:
             # A store with no sign-in routes cannot read a session: refuse, do not serve unchecked.

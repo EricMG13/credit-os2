@@ -111,6 +111,18 @@ DATA_401 = (
     "/connected/iq/review-queue",
     "/connected/iq/admin/monitoring/status",
 )
+APPS = "/connected/iq/apps"
+APP_CATALOGUE = "/connected/iq/app-catalogue"
+APP_METHODS = {
+    APP_CATALOGUE: "GET",
+    APPS + "/validate": "POST",
+    APPS: "GET, POST",
+    APPS + "/rv_app_1": "GET",
+    APPS + "/rv_app_1/versions": "GET, POST",
+    APPS + "/rv_app_1/rollback-pointer": "POST",
+    APPS + "/rv_app_1/archive": "POST",
+    APPS + "/rv_app_1/screen-ref": "POST",
+}
 FIXED_ODD = (
     "/auth/../x",
     "/sign-in/../connected/reports",
@@ -264,6 +276,7 @@ def build_paths() -> list[str]:
     paths.update(path for _, path in OPEN_STATUSES)
     paths.update(PAGES_303, SIGNAL_PAGES, DATA_401)
     paths.update(ADMIN_METHODS)
+    paths.update(APP_METHODS)
     paths.update(COVERAGE_PREFIX + endpoint for endpoint in COVERAGE_METHODS)
     return sorted(paths)
 
@@ -367,7 +380,11 @@ class Spies:
         assert iq_request is routes_notes._iq_request
 
         def iq_spy(handler: Any, url: urllib.parse.SplitResult, routes: Any) -> None:
-            if handler.command in OTHER_METHODS or _data_sources_path(url.path):
+            if (
+                handler.command in OTHER_METHODS
+                or _data_sources_path(url.path)
+                or _apps_path(url.path)
+            ):
                 calls.append("iq")
             iq_request(handler, url, routes)
 
@@ -501,6 +518,15 @@ def _data_sources_path(path: str) -> bool:
     return bool(re.fullmatch(r"/connected/iq/data-sources(?:/[^/]+/observations/[^/]+)?", path))
 
 
+def _apps_path(path: str) -> str | None:
+    """Expected Allow header for a mounted app route."""
+    if path in APP_METHODS:
+        return APP_METHODS[path]
+    if item := re.fullmatch(r"/connected/iq/apps/[^/]+(?P<suffix>/[^/]+)?", path):
+        return APP_METHODS.get(APPS + "/rv_app_1" + (item["suffix"] or ""))
+    return None
+
+
 def _iq_reader_status(path: str) -> int:
     suffix = path.removeprefix("/connected/iq")
     if re.fullmatch(r"/notes(?:/[1-9][0-9]{0,15})?/keep", suffix):
@@ -583,7 +609,8 @@ def expected_without_session(path: str, method: str, *, hosted: bool) -> int | N
         or _admin_own_answer(path)
         or own.startswith("/connected/iq/")
     ):
-        return 401
+        allow = _apps_path(own)
+        return 405 if allow is not None and method not in allow.split(", ") else 401
     if method == "GET":
         if (
             own in PAGES_303
@@ -683,6 +710,9 @@ def test_no_route_runs_without_a_session(
         row = f"{method} {path} -> {status}"
         if _assert_open_row(path, method, status, calls):
             continue
+        if (allow := _apps_path(_own_path(path))) is not None and method not in allow.split(", "):
+            assert (status, headers.get("Allow"), calls) == (405, allow, []), row
+            continue
         assert status not in (400, 403), f"never reached the gate: {row}"
         assert calls == [], f"a route ran without a session: {row} {calls}"
         assert status in {401, 303, 501}, row
@@ -726,12 +756,18 @@ def test_the_same_rows_reach_their_routes_with_a_session(
     assert client.sent == len(paths) * len(METHODS)
     fired = 0
     refused = 0
+    method_refused = 0
     for path, method, status, calls, headers, body in rows:
         row = f"{method} {path} -> {status} {calls}"
         assert not (status == 303 and headers.get("Location") == "/sign-in"), row
         # 401 with the gate's own body is the gate; Signal's own 401 (a route that needs a name)
         # has another body
         assert not (status == 401 and body == GATE_BODY), row
+        apps_allow = _apps_path(_own_path(path))
+        if apps_allow is not None and method not in apps_allow.split(", "):
+            assert (status, headers.get("Allow"), calls) == (405, apps_allow, []), row
+            method_refused += 1
+            continue
         if _coverage_own_answer(path):
             _assert_coverage_reader(path, method, status, calls, headers)
         elif method == "GET":
@@ -747,9 +783,11 @@ def test_the_same_rows_reach_their_routes_with_a_session(
         if _data_sources_path(_own_path(path)):
             assert calls[-1:] == ["iq"], row
             assert status == (404 if method == "GET" else 405), row
+        if apps_allow is not None:
+            assert (status, body, calls[-1:]) == (503, b'{"error": "unavailable"}', ["iq"]), row
         fired += bool(calls)
         refused += status == 501
-    assert fired == client.sent - refused
+    assert fired == client.sent - refused - method_refused
     assert refused > 0
 
 
