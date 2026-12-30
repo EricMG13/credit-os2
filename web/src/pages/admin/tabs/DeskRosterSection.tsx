@@ -60,10 +60,12 @@ export default function DeskRosterSection({
   accounts,
   Sheet,
   onBusyChange,
+  onPermissionDenied,
 }: {
   accounts: Account[];
   Sheet: ComponentType<SheetProps>;
   onBusyChange?: (busy: boolean) => void;
+  onPermissionDenied?: (message: string) => void;
 }) {
   const [data, setData] = useState<DeskData | null>(null);
   const [busy, setBusy] = useState(true);
@@ -76,21 +78,24 @@ export default function DeskRosterSection({
 
   useEffect(() => {
     let active = true;
+    onBusyChange?.(true);
     void loadDeskData().then((snapshot) => {
       if (!active) return;
       setData(snapshot);
       setBusy(false);
+      onBusyChange?.(false);
+      if (snapshot.error) onPermissionDenied?.(snapshot.error);
     });
     return () => {
       active = false;
       onBusyChange?.(false);
     };
-  }, [onBusyChange]);
+  }, [onBusyChange, onPermissionDenied]);
 
   async function refresh(change?: () => Promise<string>) {
     if (locked.current || busy) return;
     locked.current = true;
-    if (change) onBusyChange?.(true);
+    onBusyChange?.(true);
     setBusy(true);
     setFeedback({});
     try {
@@ -98,13 +103,18 @@ export default function DeskRosterSection({
       const snapshot = await loadDeskData();
       setData(snapshot);
       setFeedback(snapshot.error ? {} : { notice });
+      if (snapshot.error) onPermissionDenied?.(snapshot.error);
     } catch (failure) {
-      if (permissionDenied(failure)) setData(null);
-      setFeedback({ error: failureMessage(failure) });
+      const error = failureMessage(failure);
+      if (permissionDenied(failure)) {
+        setData(null);
+        onPermissionDenied?.(error);
+      }
+      setFeedback({ error });
     } finally {
       locked.current = false;
       setBusy(false);
-      if (change) onBusyChange?.(false);
+      onBusyChange?.(false);
     }
   }
 

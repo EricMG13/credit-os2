@@ -1572,6 +1572,7 @@ def _attached_app(
                 store,
                 screen_id,
                 expected_owner=expected_owner,
+                accounts_dir=store.save_journal.folder,
                 actor=actor,
                 authority=authority,
                 now=authority.now,

@@ -15,6 +15,7 @@ from test_iq_50a_registry_rights import DEFINITION
 from test_iq_60a_validation import app
 
 from deploy_workflow.accounts.store import Account
+from deploy_workflow.iq import app_store, app_templates
 from deploy_workflow.iq.app_catalogue import load_app_catalogue, public_catalogue_projection
 from deploy_workflow.iq.app_validator import AppCatalogue, validate_app_definition
 from deploy_workflow.iq.connectors import ConnectorNotFound, register_connector
@@ -69,7 +70,7 @@ def _field(
     ratio, spread = ("x", None, "ltm", "ratio"), ("bp", "USD", "point_in_time", "decimal")
     unit, currency, period, kind = ratio if field == "lev_x" else spread
     identity = connector, version, field, fixture["label"]
-    dimensions = unit, fixture["scale"], currency, period, kind
+    dimensions = unit, fixture["scale"], currency, period, fixture.get("value_kind", kind)
     override = json.dumps(fixture["override"]) if fixture["override"] is not None else None
     db.execute(
         """INSERT INTO field_descriptors VALUES
@@ -190,9 +191,18 @@ def test_history_attestation_and_diff_only_preview(host: Connection, app: dict[s
     assert ("conn_rv", 3, "oas_bps") not in _load(host).historical
 
 
-def test_private_binding_does_not_change_public_catalogue(host: Connection) -> None:
+def test_private_binding_does_not_change_public_catalogue(
+    host: Connection, app: dict[str, Any]
+) -> None:
     _field(host, "conn_rv", field="spread", label="MV spread")
     before = _load(host)
+    expected = validate_app_definition(app, before)
+    assert expected.valid
+    scope: app_store._Scope = {"actor": ALICE, "authority": AUTH, "now": NOW}
+    instantiate = app_templates.instantiate_template
+    template = "tpl-rv-challenge"
+    initial = instantiate(host, template, app_id="starter_before", operation_id="before", **scope)
+    saved = app_store.get_app(host, "starter_before", **scope)
     _version(host, "conn_priv", audience=PRIVATE, binding="MV")
     _field(host, "conn_priv")
     _state(host, "conn_priv")
@@ -202,6 +212,14 @@ def test_private_binding_does_not_change_public_catalogue(host: Connection) -> N
     assert after == replace(before, credential_binding_names=bindings)
     for key in ("whats-changed", "ll-2-loan-grid"):
         assert after.methods[key].method_version == "MV-1"
+    assert validate_app_definition(app, after) == expected
+    repeat = instantiate(host, template, app_id="starter_after", operation_id="after", **scope)
+    expected_receipt = cast("dict[str, object]", initial["app"]) | {"appId": "starter_after"}
+    assert repeat == initial | {"app": expected_receipt}
+    assert app_store.get_app(host, "starter_after", **scope) == saved | {"appId": "starter_after"}
+    assert validate_app_definition(app | {"purpose": "Remove expired MV-1 data."}, after).valid
+    leak = validate_app_definition(app | {"purpose": "Uses MV for access."}, after)
+    assert not leak.valid and leak.refusals[0].code == "path_or_secret_forbidden"
 
 
 @pytest.mark.parametrize("suffix", ["", "   "])

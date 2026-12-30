@@ -102,6 +102,7 @@ _ISSUER_COHORT = frozenset({"issuer_ref", "cohort_ref"})
 _INPUTS = _ISSUER_COHORT | {"period_ref"}
 _SERIES = _ISSUER_COHORT | {"observation_series"}
 _TABLE = frozenset({"observation_series", "comparison_table"})
+_NUMERIC_VALUE_KINDS = frozenset({"decimal", "ratio"})
 _EVIDENCE = frozenset({"evidence_ref"})
 _ROW_PORTS = _TABLE | _EVIDENCE
 _TEXT = _EVIDENCE | {"comparison_table", "scenario_ref"}
@@ -139,6 +140,36 @@ _CREDENTIAL_LEAK_RE = (
     r"(?:secret|token|password)\s*=)"
 )
 _SECRET = _CREDENTIAL_LEAK_RE  # Used by app_catalogue's metadata filter.
+_CREDENTIAL_LEAK = re.compile(_CREDENTIAL_LEAK_RE)
+_STRUCTURAL_MEMBERS = frozenset(
+    {
+        "methodVersion",
+        "methodId",
+        "connectorId",
+        "sourceId",
+        "fieldId",
+        "blockId",
+        "inputId",
+        "type",
+        "kind",
+        "subjectType",
+        "defaultCutoffPolicy",
+        "audienceRequest",
+        "schemaVersion",
+        "role",
+        "mode",
+        "operation",
+        "inputs",
+        "from",
+        "slot",
+        "expectedKind",
+        "schemaSha256",
+        "updatePolicy",
+        "outputType",
+        "density",
+        "trigger",
+    }
+)
 _SQL = re.compile(
     r"""\b(?:insert into|delete from|drop table|union select|pragma |attach[\s'"]|"""
     r"alter table|create table)"
@@ -168,21 +199,23 @@ def _require(ok: bool, code: str, path: str = "$") -> None:
         raise _Refused(code, path)
 
 
-def _walk(value: object, depth: int = 1, scope: str = "") -> Iterator[tuple[str, bool, str]]:
+def _walk(
+    value: object, depth: int = 1, scope: str = "", member: str = ""
+) -> Iterator[tuple[str, bool, str, str]]:
     if isinstance(value, (dict, list)) and depth > 12:
         raise InvalidAppJsonError("invalid_json")
     if isinstance(value, dict):
         for key, item in value.items():
             if not isinstance(key, str):
                 raise InvalidAppJsonError("invalid_json")
-            yield key, True, scope
+            yield key, True, scope, key
             child_scope = "blocks" if depth == 1 and key == "blocks" else scope
-            yield from _walk(item, depth + 1, "pause" if key == "pauseRule" else child_scope)
+            yield from _walk(item, depth + 1, "pause" if key == "pauseRule" else child_scope, key)
     elif isinstance(value, list):
         for item in value:
             yield from _walk(item, depth + 1, scope)
     elif isinstance(value, str):
-        yield value, False, scope
+        yield value, False, scope, member
     elif isinstance(value, float) and not math.isfinite(value):
         raise InvalidAppJsonError("invalid_json")
 
@@ -200,7 +233,7 @@ def parse_app_json(raw: bytes) -> _Object:
         value = json.loads(raw.decode(), object_pairs_hook=_unique_object, parse_constant=float)
     except (ValueError, RecursionError):
         raise InvalidAppJsonError("invalid_json") from None
-    if not isinstance(value, dict) or any(_BAD_TEXT.search(s) for s, _, _ in _walk(value)):
+    if not isinstance(value, dict) or any(_BAD_TEXT.search(s) for s, _, _, _ in _walk(value)):
         raise InvalidAppJsonError("invalid_json")
     return value
 
@@ -235,22 +268,46 @@ def _decoded_forms(raw: str) -> Iterator[str]:
     raise _Refused(_EXECUTABLE_FORBIDDEN)
 
 
-def _scan(definition: object, catalogue: AppCatalogue) -> None:
-    values, browser_forms = set[str](), set[str]()
-    for raw, key, scope in _walk(definition):
+def _scan_value(value: str, key: bool, scope: str) -> tuple[str, str]:
+    folded = _canonical(value).casefold()
+    normal = _WHITESPACE.sub(" ", folded)
+    browser = _WHITESPACE.sub(" ", folded.translate(_BROWSER_STRIP))
+    for form in (normal, browser):
+        script = key and scope and form in _SCRIPT_KEYS
+        returns = scope == "pause" and _RETURN.search(form)
+        _require(not (script or returns or _EXECUTABLE.search(form)), _EXECUTABLE_FORBIDDEN)
+    return normal, browser
+
+
+def _scan_forms(definition: object) -> tuple[set[str], set[str], set[str]]:
+    values, browser_forms, binding_text = set[str](), set[str](), set[str]()
+    for raw, key, scope, member in _walk(definition):
         for value in _decoded_forms(raw):
-            folded = _canonical(value).casefold()
-            for browser, candidate in enumerate((folded, folded.translate(_BROWSER_STRIP))):
-                form = _WHITESPACE.sub(" ", candidate)
-                script = key and scope and form in _SCRIPT_KEYS
-                returns = scope == "pause" and _RETURN.search(form)
-                _require(not (script or returns or _EXECUTABLE.search(form)), _EXECUTABLE_FORBIDDEN)
-                (browser_forms if browser else values).add(form)
+            normal, browser = _scan_value(value, key, scope)
+            values.add(normal)
+            browser_forms.add(browser)
+            if member not in _STRUCTURAL_MEMBERS:
+                binding_text.add(normal)
+    return values, browser_forms, binding_text
+
+
+def _has_binding_name(text: set[str], catalogue: AppCatalogue) -> bool:
     names = {" ".join(_canonical(n).casefold().split()) for n in catalogue.credential_binding_names}
-    secrets = re.compile("|".join([_CREDENTIAL_LEAK_RE, *map(re.escape, names - {""})]))
+    terms = "|".join(map(re.escape, sorted(names - {""})))
+    if not terms:
+        return False
+    pattern = re.compile(rf"(?<![a-z0-9_-])(?:{terms})(?![a-z0-9_-])")
+    return any(map(pattern.search, text))
+
+
+def _scan(definition: object, catalogue: AppCatalogue) -> None:
+    values, browser_forms, binding_text = _scan_forms(definition)
     _require(not any(map(_DESK.search, values)), "desk_field_forbidden")
     has_path = any(map(re.compile(_PATH).search, values | browser_forms))
-    _require(not (has_path or any(map(secrets.search, values))), "path_or_secret_forbidden")
+    forbidden = has_path or any(map(_CREDENTIAL_LEAK.search, values))
+    _require(
+        not (forbidden or _has_binding_name(binding_text, catalogue)), "path_or_secret_forbidden"
+    )
     _require(not any(map(_is_query, values)), "query_forbidden")
     _require(not any(map(_PRIVATE.search, values)), "private_value_forbidden")
 
@@ -423,12 +480,23 @@ def _bound_port(block: _Object, path: str, ports: dict[str, _Port]) -> _Port:
     return output, dimensions
 
 
+def _check_comparison(kind: str, dimensions: set[tuple[str | None, ...]], path: str) -> None:
+    if kind != "comparison":
+        return
+    _require(len(dimensions) <= 1, "incompatible_dimension", path)
+    _require(
+        all(dimension[-1] in _NUMERIC_VALUE_KINDS for dimension in dimensions),
+        "non_numeric_comparison",
+        path,
+    )
+
+
 def _bind(block: _Object, path: str, ports: dict[str, _Port], catalogue: AppCatalogue) -> None:
     output, dimensions = _bound_port(block, path, ports)
     policy = BLOCK_PORT_CONTRACT[block["kind"]][2]
     field = _pin(block["capabilityPin"], f"{path}.capabilityPin", catalogue, policy)
     dimensions.update(_pin_dimensions(output, field))
-    _require(block["kind"] != "comparison" or len(dimensions) <= 1, "incompatible_dimension", path)
+    _check_comparison(block["kind"], dimensions, path)
     ports[f"block:{block['blockId']}"] = output, dimensions if output in _ROW_PORTS else set()
 
 
@@ -530,11 +598,7 @@ def _preview_blocks(
                 block["capabilityPin"], f"{path}.capabilityPin", catalogue, policy, permit=permit
             )
             dimensions.update(_pin_dimensions(output, field))
-            _require(
-                block["kind"] != "comparison" or len(dimensions) <= 1,
-                "incompatible_dimension",
-                path,
-            )
+            _check_comparison(block["kind"], dimensions, path)
         except _Refused as error:
             if error.refusal.code == "capability_unavailable":
                 unavailable.add(name)

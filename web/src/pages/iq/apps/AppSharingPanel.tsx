@@ -11,6 +11,8 @@ type SharingProps<App = SavedApp> = {
   app: App;
   onReloadApp: (appId: string, signal: AbortSignal) => Promise<void>;
   onBusyChange: (mutating: boolean) => void;
+  onCloned?: (newAppId: string) => void;
+  onAccessError?: (failure: unknown) => void;
   busy?: boolean;
 };
 type Notice = { text: string; error?: true };
@@ -34,7 +36,7 @@ const REFUSALS: Partial<Record<number, string>> = {
 function refusal(error: unknown) {
   if (error instanceof RequestError && REFUSALS[error.status] === error.message)
     return `${String(error.status)} ${error.message}`;
-  return "The app request could not be completed.";
+  return api.appFailureMessage(error, "The app request could not be completed. Try again.");
 }
 
 export function AppSharingPanel({ app, ...props }: SharingProps<SavedApp | null>) {
@@ -42,13 +44,25 @@ export function AppSharingPanel({ app, ...props }: SharingProps<SavedApp | null>
   return <SharingDetails key={`${app.appId}:${app.accessRole ?? "owner"}`} app={app} {...props} />;
 }
 const aborted = (signal: AbortSignal) => signal.aborted;
-function SharingDetails({ app, onReloadApp, onBusyChange, busy = false }: SharingProps) {
+function SharingDetails({
+  app,
+  onReloadApp,
+  onBusyChange,
+  onCloned,
+  onAccessError,
+  busy = false,
+}: SharingProps) {
   const { appId, accessRole = "owner", liveStatus, rev } = app;
   const [rollbackRev, setRollbackRev] = useState(0);
   const version = rev >= rollbackRev ? app.version : undefined;
   const heading = version === undefined ? appId : `${appId} v${String(version)}`;
   const [notice, setNotice] = useState<Notice>();
   const [held, setHeld] = useState(false);
+  const pendingRollback = useRef<{
+    expectedRev: number;
+    targetVersion: number;
+    operationId: string;
+  }>(null);
   const lifetime = useRef<{ signal: AbortSignal; busy: boolean }>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -69,6 +83,7 @@ function SharingDetails({ app, onReloadApp, onBusyChange, busy = false }: Sharin
       if (!aborted(active.signal)) setNotice({ text });
     } catch (error) {
       if (aborted(active.signal)) return;
+      onAccessError?.(error);
       if (error instanceof RequestError && error.status === 409 && error.message === HOLD_CODE)
         setHeld(true);
       else setNotice({ error: true, text: refusal(error) });
@@ -79,8 +94,17 @@ function SharingDetails({ app, onReloadApp, onBusyChange, busy = false }: Sharin
   };
   function rollback(targetVersion: number) {
     void run(async (signal) => {
-      const body = { targetVersion, expectedRev: rev, operationId: crypto.randomUUID() };
-      const result = await api.rollbackApp(appId, body);
+      const pending = pendingRollback.current;
+      const body =
+        pending?.expectedRev === rev && pending.targetVersion === targetVersion
+          ? pending
+          : { targetVersion, expectedRev: rev, operationId: crypto.randomUUID() };
+      pendingRollback.current = body;
+      const result = await api.rollbackApp(appId, body).catch((failure: unknown) => {
+        if (api.definitiveAppFailure(failure)) pendingRollback.current = null;
+        throw failure;
+      });
+      pendingRollback.current = null;
       if (!signal.aborted) {
         setRollbackRev(result.rev);
         await onReloadApp(appId, signal);
@@ -110,6 +134,7 @@ function SharingDetails({ app, onReloadApp, onBusyChange, busy = false }: Sharin
           const newAppId = read(new FormData(event.currentTarget), "newAppId");
           void run(async () => {
             const copy = await api.cloneApp(appId, { newAppId, operationId: crypto.randomUUID() });
+            if (!signal.aborted) onCloned?.(copy.appId);
             return `Cloned to ${copy.appId} v${String(copy.version)}`;
           });
         }}
@@ -119,7 +144,9 @@ function SharingDetails({ app, onReloadApp, onBusyChange, busy = false }: Sharin
           Clone to private copy
         </Button>
       </form>
-      {accessRole === "owner" && <OwnerControls {...{ app, version, busy, held, run, rollback }} />}
+      {accessRole === "owner" && (
+        <OwnerControls {...{ app, version, busy, held, run, rollback, onAccessError }} />
+      )}
     </section>
   );
 }
@@ -130,17 +157,23 @@ type OwnerProps = {
   held: boolean;
   run: Run;
   rollback: (targetVersion: number) => void;
+  onAccessError?: (failure: unknown) => void;
 };
 const action = (label: string, onPress: () => void, disabled: boolean) => (
   <Button size="sm" color="secondary" isDisabled={disabled} onPress={onPress}>
     {label}
   </Button>
 );
-function OwnerControls({ app, version, busy, held, run, rollback }: OwnerProps) {
+function OwnerControls({ app, version, busy, held, run, rollback, onAccessError }: OwnerProps) {
   const { appId } = app;
   const [invalidShare, setInvalidShare] = useState(false);
-  const shares = useResource(useMemo(() => api.listAppShares.bind(null, appId), [appId]));
-  const versions = useResource(useMemo(() => api.listAppVersions.bind(null, app.appId), [app]));
+  const shares = useResource(useMemo(() => api.listAppShares.bind(null, appId), [appId]), {
+    clearOnRetry: true,
+    onError: onAccessError,
+  });
+  const versions = useResource(useMemo(() => api.listAppVersions.bind(null, app.appId), [app]), {
+    onError: onAccessError,
+  });
   const rollbackDisabled = busy || version === undefined;
   function mutateShare(request: () => Promise<unknown>, text: string) {
     void run(async (signal) => {
@@ -156,7 +189,12 @@ function OwnerControls({ app, version, busy, held, run, rollback }: OwnerProps) 
     <>
       <section className="grid gap-2 border-t border-border-hairline pt-3">
         <h4 className="font-semibold">App shares</h4>
-        {shares.error && <p role="alert">Shares could not be loaded.</p>}
+        {shares.error && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="alert">Shares could not be loaded.</p>
+            {action("Retry shares", shares.retry, busy)}
+          </div>
+        )}
         {!shares.error && !shares.value && <p role="status">Loading shares…</p>}
         {shares.value?.shares.length === 0 && <p>No shares yet.</p>}
         {!!shares.value?.shares.length && (

@@ -1092,9 +1092,7 @@ def _prepare_reply(handler: _SignalReplies, reply: http_base.Reply) -> http_base
         renewed is None
         and deferred is not None
         and handler.accounts is not None
-        and reply.status != 404
-        and reply.status < 500
-        and (reply.status, reply.body) != (409, {"error": "sharing_held_pending_d04a"})
+        and 200 <= reply.status < 300
     ):
         renewed = auth_gate.renew(handler, handler.accounts, deferred)
     if renewed is not None and handler.accounts is not None and reply.status < 500:

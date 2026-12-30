@@ -57,6 +57,24 @@ def _error(run, kind, **changes):
     return str(error), error.status
 
 
+def test_missing_clause_is_not_attempted_and_can_be_confirmed(run, docs):
+    missing = docs[1] | {"clauses": {}, "readability": "readable"}
+    documents = [docs[0], missing, *docs[2:]]
+    grid = run(documents=documents)
+    searched, omitted = _cells(grid)[:2]
+    assert (searched["status"], searched["valueText"]) == ("absent_full_search", None)
+    assert (omitted["status"], omitted["statusLabel"], omitted["valueText"]) == (
+        "not_attempted",
+        "Not attempted",
+        None,
+    )
+    assert omitted["depHash"] is omitted["resultId"] is None
+    confirmation = _confirm(grid)
+    assert run(documents=documents, **confirmation)["bulkOfferAllowed"]
+    revised = [docs[0], missing | {"revision": "rev-2"}, *docs[2:]]
+    assert not run(documents=revised, **confirmation)["bulkOfferAllowed"]
+
+
 def test_ex_60b_06_and_07_states_and_confirmation(run, docs, definition):
     docs[0].update(label="", contentSha256="A" * 64)
     grid = run()
@@ -219,6 +237,7 @@ def test_no_provider_imports():
     nodes = ast.walk(ast.parse(Path(app_trial.__file__).read_text()))
     assert {ast.unparse(n) for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))} <= {
         "import hmac",
+        "import json",
         "import re",
         "from hashlib import sha256",
         "from sqlite3 import Connection",

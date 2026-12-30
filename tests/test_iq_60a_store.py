@@ -18,6 +18,7 @@ from test_iq_60a_routes import APPS, ITEM, Live, live
 from test_iq_60a_schema_migration import _seed_screens
 
 from deploy_workflow.accounts.screens import Store
+from deploy_workflow.accounts.store import disable_account, open_db
 from deploy_workflow.iq import app_roster, app_sharing
 from deploy_workflow.iq import app_store as store
 from deploy_workflow.storage_core import external_authority
@@ -208,7 +209,7 @@ def test_owner_attachment_requires_current_active_version(host, app, tmp_path, a
     }
 
 
-@pytest.mark.parametrize("granted,projected", [(1, 2), (2, 1)])
+@pytest.mark.parametrize("granted,projected", [(1, 2), (2, 1), (1, 1)])
 def test_shared_attachment_requires_exact_granted_version(host, app, tmp_path, granted, projected):
     screens = _screens(tmp_path)
     _create(host, app)
@@ -237,11 +238,31 @@ def test_shared_attachment_requires_exact_granted_version(host, app, tmp_path, g
         **SCOPE,
     )
     assert share["grantedVersion"] == granted
-    viewer = SCOPE | {"actor": BOB}
+    accounts_dir = tmp_path / "accounts"
+    with closing(open_db(accounts_dir)) as accounts, accounts:
+        accounts.execute(
+            """INSERT INTO accounts
+            (id, identity_key, display_name, email, profile_type, created_at, disabled)
+            VALUES (?, 'alice', 'Alice', ?, 'analyst', ?, 0)""",
+            (fixture.ALICE.id, fixture.ALICE.email, fixture.STAMP),
+        )
+    viewer = SCOPE | {"actor": BOB, "accounts_dir": accounts_dir}
     assert app_sharing.open_shared_or_owned_app(host, A, **viewer)["version"] == granted
-    assert store.resolve_screen_app_ref(host, screens, "screen_1", **viewer) == {
-        "status": "unavailable",
-    }
+    resolve = partial(store.resolve_screen_app_ref, host, screens, "screen_1", **viewer)
+    unavailable = {"status": "unavailable"}
+    if granted == projected:
+        assert resolve() == {
+            "status": "resolved",
+            "appId": A,
+            "version": granted,
+            "refToken": ref["refToken"],
+            "liveStatus": "current",
+            "accessRole": "shared",
+        }
+        assert resolve(accounts_dir=None) == unavailable
+        with closing(open_db(accounts_dir)) as accounts:
+            disable_account(accounts, fixture.ALICE.id)
+    assert resolve() == unavailable
 
 
 def test_screen_get_resolves_live_attachment(live: Live, host, app, monkeypatch):

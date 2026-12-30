@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { evaluateTrialGrid } from "./appsApi";
+import { appFailureMessage, appPermissionDenied, evaluateTrialGrid } from "./appsApi";
 import type {
   AppDefinition,
   TrialCell,
@@ -11,7 +11,7 @@ import type {
 } from "./appsApi";
 
 type FixtureEdits = { replaced: boolean; denied: boolean };
-type TrialInputs = { definition: AppDefinition; edits: FixtureEdits };
+type TrialInputs = { definition: AppDefinition; source: FixtureEdits | string };
 type TrialResult = TrialInputs & { grid: TrialGrid };
 
 const statusColors = {
@@ -22,7 +22,7 @@ const statusColors = {
   found: "success",
 } as const;
 
-function sampleDocuments({ definition, edits }: TrialInputs): TrialDocument[] {
+function sampleDocuments(definition: AppDefinition, edits: FixtureEdits): TrialDocument[] {
   return [1, 2, 3, 4, 5].map((number) => {
     const id = String(number);
     const replaced = number === 2 && edits.replaced;
@@ -39,6 +39,47 @@ function sampleDocuments({ definition, edits }: TrialInputs): TrialDocument[] {
   });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isTrialDocument(value: unknown): value is TrialDocument {
+  if (!isRecord(value) || Object.keys(value).length !== 7) return false;
+  const { docId, label, revision, contentSha256, access, readability, clauses } = value;
+  return (
+    typeof docId === "string" &&
+    !!docId.trim() &&
+    typeof label === "string" &&
+    typeof revision === "string" &&
+    !!revision.trim() &&
+    typeof contentSha256 === "string" &&
+    /^[a-f0-9]{64}$/i.test(contentSha256) &&
+    (access === "permitted" || access === "denied") &&
+    (readability === "readable" || readability === "unreadable") &&
+    isRecord(clauses) &&
+    Object.values(clauses).every((clause) => clause === null || typeof clause === "string")
+  );
+}
+
+function parseDocuments(json: string): { documents: TrialDocument[] } | { error: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return { error: "Enter valid JSON containing an array of supplied documents." };
+  }
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 20)
+    return { error: "Supply a JSON array of 1 to 20 documents." };
+  if (!raw.every(isTrialDocument))
+    return {
+      error: "Each document needs ID, label, revision, SHA-256, access, readability and clauses.",
+    };
+  if (new Set(raw.map(({ docId }) => docId)).size !== raw.length)
+    return { error: "Each supplied document must have a unique docId." };
+  return { documents: raw };
+}
+
 function priorCells(grid?: TrialGrid): TrialGridRequest["priorCells"] {
   if (!grid) return undefined;
   return Object.fromEntries(
@@ -51,37 +92,65 @@ function priorCells(grid?: TrialGrid): TrialGridRequest["priorCells"] {
   );
 }
 
-export function TrialGridPanel({ definition }: { definition: AppDefinition }) {
+export function TrialGridPanel({
+  definition,
+  onAccessError,
+}: {
+  definition: AppDefinition;
+  onAccessError?: (failure: unknown) => void;
+}) {
+  const modeName = useId();
+  const [sample, setSample] = useState(true);
+  const [supplied, setSupplied] = useState("");
   const [edits, setEdits] = useState<FixtureEdits>({ replaced: false, denied: false });
   const [result, setResult] = useState<TrialResult>();
-  const [failure, setFailure] = useState<TrialInputs>();
+  const [failure, setFailure] = useState<TrialInputs & { message: string }>();
   const [busy, setBusy] = useState(false);
+  const source = sample ? edits : supplied;
   // Keep earlier cells for rechecks, but only display a result for the current inputs.
   const grid =
-    result?.definition === definition && result.edits === edits ? result.grid : undefined;
-  const failed = failure?.definition === definition && failure.edits === edits;
+    result?.definition === definition && result.source === source ? result.grid : undefined;
+  const failed = failure?.definition === definition && failure.source === source;
   const offer = !busy && !failed && grid?.bulkOfferAllowed === true;
   const canConfirm = !busy && !failed && !!grid?.trialReceipt && grid.remainingCount > 0 && !offer;
 
   async function run(trialConfirmed: boolean) {
     if (busy || !definition.blocks.length || (trialConfirmed && !canConfirm)) return;
-    const inputs = { definition, edits };
+    const inputs = { definition, source };
+    const parsed = sample
+      ? { documents: sampleDocuments(definition, edits) }
+      : parseDocuments(supplied);
+    if ("error" in parsed) {
+      setFailure({ ...inputs, message: parsed.error });
+      return;
+    }
     setBusy(true);
     setFailure(undefined);
     try {
       const next = await evaluateTrialGrid({
         definition,
-        documents: sampleDocuments(inputs),
-        priorCells: priorCells(result?.grid),
+        documents: parsed.documents,
+        priorCells: priorCells(sample ? result?.grid : grid),
         trialConfirmed,
         ...(trialConfirmed ? { trialReceipt: grid?.trialReceipt } : {}),
       });
       setResult({ ...inputs, grid: next });
-    } catch {
-      setFailure(inputs);
+    } catch (error) {
+      if (appPermissionDenied(error)) setResult(undefined);
+      onAccessError?.(error);
+      setFailure({
+        ...inputs,
+        message: appFailureMessage(error, "The Trial-3 request failed. Run Trial-3 to try again."),
+      });
     } finally {
       setBusy(false);
     }
+  }
+
+  function switchMode(useSample: boolean) {
+    setSample(useSample);
+    setResult(undefined);
+    setFailure(undefined);
   }
 
   return (
@@ -90,30 +159,64 @@ export function TrialGridPanel({ definition }: { definition: AppDefinition }) {
       aria-busy={busy}
       className="grid max-h-96 gap-3 overflow-auto bg-surface-card p-3 text-small"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="font-semibold">Offline sample documents</p>
-        <Button
-          size="sm"
-          color="secondary"
-          isDisabled={busy}
-          onPress={() => {
-            setEdits({ ...edits, replaced: !edits.replaced });
-          }}
-        >
-          {edits.replaced ? "Restore L2" : "Replace L2"}
-        </Button>
+      <fieldset disabled={busy} className="flex flex-wrap gap-x-4 gap-y-2">
+        <legend className="font-semibold">Trial-3 documents</legend>
+        <label className="flex items-center gap-2">
+          <input type="radio" name={modeName} checked={sample} onChange={() => switchMode(true)} />
+          Offline sample
+        </label>
         <label className="flex items-center gap-2">
           <input
-            type="checkbox"
-            checked={edits.denied}
+            type="radio"
+            name={modeName}
+            checked={!sample}
+            onChange={() => switchMode(false)}
+          />
+          Supplied documents
+        </label>
+      </fieldset>
+      {sample ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="w-full">
+            Sample fixture only — operational bulk requires supplied documents
+          </p>
+          <Button
+            size="sm"
+            color="secondary"
+            isDisabled={busy}
+            onPress={() => {
+              setEdits({ ...edits, replaced: !edits.replaced });
+            }}
+          >
+            {edits.replaced ? "Restore L2" : "Replace L2"}
+          </Button>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={edits.denied}
+              disabled={busy}
+              onChange={(event) => {
+                setEdits({ ...edits, denied: event.target.checked });
+              }}
+            />
+            Deny access to L1
+          </label>
+        </div>
+      ) : (
+        <label className="grid gap-1">
+          Supplied Trial-3 documents JSON
+          <textarea
+            aria-label="Supplied Trial-3 documents JSON"
+            className="rounded-md border border-border-control bg-surface-card p-2 font-mono"
+            rows={4}
+            value={supplied}
             disabled={busy}
             onChange={(event) => {
-              setEdits({ ...edits, denied: event.target.checked });
+              setSupplied(event.target.value);
             }}
           />
-          Deny access to L1
         </label>
-      </div>
+      )}
       {!definition.blocks.length && <p>Add a block in Composer to run the trial.</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Button
@@ -127,8 +230,13 @@ export function TrialGridPanel({ definition }: { definition: AppDefinition }) {
           Confirm Trial-3 &amp; unlock bulk
         </Button>
         <span role="status">{offer ? "Bulk offered" : "Bulk locked until Trial-3 confirmed"}</span>
+        {offer && (
+          <Badge size="sm" color={sample ? "gray" : "success"}>
+            {sample ? "Sample confirmation only (offline fixture)" : "Operational bulk eligible"}
+          </Badge>
+        )}
       </div>
-      {failed && <p role="alert">The Trial-3 request failed. Run Trial-3 to try again.</p>}
+      {failed && <p role="alert">{failure.message}</p>}
       {grid && <GridResults grid={grid} />}
     </section>
   );

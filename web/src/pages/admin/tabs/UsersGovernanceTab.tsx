@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
+import { useCallback, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import { DataTable } from "@/components/application/table/data-table";
 import { Button, type ButtonProps } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
@@ -397,6 +397,14 @@ export default function UsersGovernanceTab() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
+  const clearDirectory = useCallback((message: string) => {
+    setData(null);
+    setPending(null);
+    setIssued(null);
+    setBusy(false);
+    setRosterBusy(false);
+    setError(message);
+  }, []);
   const directoryBlocked = busy || pending !== null || issued !== null;
   const blocked = directoryBlocked || rosterBusy;
   async function run(action?: Action) {
@@ -413,14 +421,13 @@ export default function UsersGovernanceTab() {
       reading = true;
       setData(await loadDirectory());
     } catch (failure) {
-      const denied = permissionDenied(failure);
-      if (reading || denied) setData(null);
-      if (denied) {
-        setPending(null);
-        setIssued(null);
+      if (permissionDenied(failure)) {
+        clearDirectory(failureMessage(failure));
+        return;
       }
+      if (reading) setData(null);
       setError(
-        reading && action && !denied
+        reading && action
           ? "Change accepted. Refresh the directory to see the current records."
           : failureMessage(failure),
       );
@@ -515,7 +522,12 @@ export default function UsersGovernanceTab() {
             <IssuerAccess data={data} coverage stage={setPending} />
           )}
           {section === "Desk roster & defaults" && (
-            <DeskRoster accounts={data.accounts} Sheet={Sheet} onBusyChange={setRosterBusy} />
+            <DeskRoster
+              accounts={data.accounts}
+              Sheet={Sheet}
+              onBusyChange={setRosterBusy}
+              onPermissionDenied={clearDirectory}
+            />
           )}
           {section === "Audit log" && <Audit data={data} />}
         </div>

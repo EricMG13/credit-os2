@@ -163,6 +163,10 @@ it("uses the server receipt and prior cells and only shows the bulk offer after 
     .mockReturnValueOnce(checked)
     .mockReturnValueOnce({ ...checked, bulkOfferAllowed: true });
   render(<TrialGridPanel definition={definition} />);
+  expect(screen.getByRole("radio", { name: "Offline sample" })).toBeChecked();
+  expect(
+    screen.getByText("Sample fixture only — operational bulk requires supplied documents"),
+  ).toBeVisible();
   click("Run Trial-3");
   await screen.findByText("Model calls: 0");
   click(confirm);
@@ -179,12 +183,92 @@ it("uses the server receipt and prior cells and only shows the bulk offer after 
   expect(screen.queryByText("Bulk offered")).toBeNull();
   click(confirm);
   expect(await screen.findByText("Bulk offered")).toBeVisible();
+  expect(screen.getByText("Sample confirmation only (offline fixture)")).toBeVisible();
+  expect(screen.queryByText("Operational bulk eligible")).toBeNull();
   expect(request(2).trialReceipt).toBe("replacement-receipt");
   click("Replace L2");
   expect(screen.getByText(locked)).toBeVisible();
   expect(button(confirm)).toBeDisabled();
   click("Restore L2");
   expect(screen.getByText(locked)).toBeVisible();
+});
+
+it("uses supplied document evidence and withholds eligibility after switching modes", async () => {
+  const { reply, request } = mockServer();
+  const documents = ["A101", "A102", "A103", "A104"].map((docId) => ({
+    docId,
+    label: `Executed facility ${docId}`,
+    revision: "signed-v4",
+    contentSha256: docId.repeat(16),
+    access: "permitted",
+    readability: "readable",
+    clauses: { leverage: "5.10x" },
+  }));
+  const evaluated: TrialGrid = {
+    ...initial,
+    rows: documents.map(({ docId, label }, index) => ({
+      docId,
+      label,
+      rowStatus: index < 3 ? "evaluated" : "queued_for_bulk",
+      cells: [index < 3 ? cell("found", "Found", "5.10x", "c") : queued],
+    })),
+    remainingCount: 1,
+    trialReceipt: "supplied-receipt",
+  };
+  reply.mockReturnValueOnce(evaluated).mockReturnValueOnce({
+    ...evaluated,
+    bulkOfferAllowed: true,
+  });
+  render(<TrialGridPanel definition={definition} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Supplied documents" }));
+  const input = screen.getByRole("textbox", { name: "Supplied Trial-3 documents JSON" });
+  fireEvent.change(input, { target: { value: JSON.stringify(documents) } });
+  click("Run Trial-3");
+  await screen.findByText("Executed facility A101");
+  expect(within(row("A101")).getByText("5.10x")).toBeVisible();
+  expect(request(0)).toEqual({ definition, documents, trialConfirmed: false });
+  click(confirm);
+  expect(await screen.findByText("Operational bulk eligible")).toBeVisible();
+  expect(request(1)).toMatchObject({
+    documents,
+    trialConfirmed: true,
+    trialReceipt: "supplied-receipt",
+  });
+  expect(screen.queryByText("Sample confirmation only (offline fixture)")).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Offline sample" }));
+  expect(screen.getByText(locked)).toBeVisible();
+  expect(screen.queryByText("Operational bulk eligible")).toBeNull();
+  expect(screen.queryByText("Executed facility A101")).toBeNull();
+});
+
+it("tells the analyst to reduce the input when the server refuses a large request", async () => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(Response.json({ error: "payload_too_large" }, { status: 413 })),
+  );
+  render(<TrialGridPanel definition={definition} />);
+  click("Run Trial-3");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The request is too large. Reduce the amount of input and try again.",
+  );
+  expect(button(confirm)).toBeDisabled();
+});
+
+it.each([
+  ["", "Enter valid JSON"],
+  ["{", "Enter valid JSON"],
+  ["[]", "Supply a JSON array of 1 to 20 documents"],
+  [JSON.stringify([{ docId: "document-1" }]), "Each document needs ID"],
+])("rejects malformed or empty supplied documents (%s) before sending them", (json, message) => {
+  const { reply } = mockServer();
+  render(<TrialGridPanel definition={definition} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Supplied documents" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Supplied Trial-3 documents JSON" }), {
+    target: { value: json },
+  });
+  click("Run Trial-3");
+  expect(screen.getByRole("alert")).toHaveTextContent(message);
+  expect(reply).not.toHaveBeenCalled();
+  expect(button(confirm)).toBeDisabled();
 });
 
 it("replaces L2 and shows the server's selective recheck of the prior results", async () => {

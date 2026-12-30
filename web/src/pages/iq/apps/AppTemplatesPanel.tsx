@@ -12,6 +12,7 @@ type Props = {
   onOpenApp: (id: string, title: string, signal: AbortSignal, clauses: string[]) => Promise<void>;
   onOpenSafeAlternative: (label: string) => void;
   onBusyChange: (busy: boolean) => void;
+  onAccessError?: (failure: unknown) => void;
   busy?: boolean;
 };
 const REFUSALS: Partial<Record<string, string>> = {
@@ -54,13 +55,18 @@ export function TemplateHolds({ clauses }: { clauses: string[] }) {
 }
 
 export function AppTemplatesPanel(props: Props) {
-  const { onOpenApp, onOpenSafeAlternative, onBusyChange, busy = false, loadTemplates } = props;
-  const gallery = useResource(loadTemplates ?? api.listAppTemplates);
+  const { onOpenApp, onOpenSafeAlternative, onBusyChange, onAccessError, loadTemplates } = props;
+  const { busy = false } = props;
   const [onboarding, setOnboarding] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [custom, setCustom] = useState<{ templateId: string; appId: string }>();
+  const gallery = useResource(loadTemplates ?? api.listAppTemplates, {
+    keepPreviousValue: custom !== undefined,
+    onError: onAccessError,
+  });
   const [error, setError] = useState("");
   const lifetime = useRef<{ controller: AbortController; locked: boolean }>(null);
+  const pending = useRef<{ key: string; body: InstantiateTemplateRequest }>(null);
   useEffect(() => {
     const active = { controller: new AbortController(), locked: false };
     lifetime.current = active;
@@ -80,24 +86,40 @@ export function AppTemplatesPanel(props: Props) {
     onBusyChange(true);
     setError("");
     try {
-      const operationId = crypto.randomUUID();
-      const body: InstantiateTemplateRequest = overrides
+      const suggestedText = overrides ? formValue(overrides, "suggestedText") : "";
+      const inputs = overrides
         ? {
-            operationId,
             appId: formValue(overrides, "appId"),
             title: formValue(overrides, "title"),
             purpose: formValue(overrides, "purpose"),
+            ...(suggestedText ? { suggestedText } : {}),
           }
-        : { operationId, appId: newAppId(template.templateId) };
+        : {};
+      const key = JSON.stringify([template.templateId, inputs]);
+      if (pending.current?.key !== key) {
+        pending.current = {
+          key,
+          body: {
+            ...inputs,
+            appId: inputs.appId ?? newAppId(template.templateId),
+            operationId: crypto.randomUUID(),
+          },
+        };
+      }
+      const { body } = pending.current;
       const { app, heldClauses } = await api.instantiateAppTemplate(template.templateId, body);
+      pending.current = null;
       if (aborted(signal)) return;
       await onOpenApp(app.appId, body.title ?? template.title, signal, heldClauses);
       if (!aborted(signal)) setCustom(undefined);
     } catch (failure) {
       if (aborted(signal)) return;
+      if (api.definitiveAppFailure(failure)) pending.current = null;
+      onAccessError?.(failure);
       const key =
         failure instanceof RequestError ? `${String(failure.status)} ${failure.message}` : "";
-      setError(REFUSALS[key] ?? "Could not create an app from this template.");
+      const fallback = "Could not create an app from this template.";
+      setError(REFUSALS[key] ?? api.appFailureMessage(failure, fallback));
     } finally {
       active.locked = false;
       if (!aborted(signal)) {
@@ -110,7 +132,7 @@ export function AppTemplatesPanel(props: Props) {
   const dismissOnboarding = () => {
     setOnboarding(false);
   };
-  const disabled = busy || submitting;
+  const disabled = busy || submitting || !!gallery.error;
   return (
     <section aria-label="Starter templates" className={PANEL}>
       {onboarding && (
@@ -127,9 +149,8 @@ export function AppTemplatesPanel(props: Props) {
         </section>
       )}
       {error && <p role="alert">{error}</p>}
-      {gallery.error ? (
-        <p role="alert">Starter templates could not be loaded.</p>
-      ) : gallery.value ? (
+      {gallery.error && <p role="alert">Starter templates could not be loaded.</p>}
+      {gallery.value ? (
         <div className="grid gap-3 sm:grid-cols-2">
           {gallery.value.templates.map((template) => {
             const { templateId, title, purpose, methodId, methodVersion, heldClauses } = template;
@@ -162,6 +183,7 @@ export function AppTemplatesPanel(props: Props) {
                     aria-expanded={open}
                     isDisabled={blocked}
                     onPress={() => {
+                      pending.current = null;
                       setCustom(open ? undefined : { templateId, appId: newAppId(templateId) });
                     }}
                   >
@@ -170,6 +192,9 @@ export function AppTemplatesPanel(props: Props) {
                 </div>
                 {open && (
                   <form
+                    onChange={() => {
+                      pending.current = null;
+                    }}
                     onSubmit={(event) => {
                       event.preventDefault();
                       void instantiate(template, new FormData(event.currentTarget));
@@ -179,6 +204,7 @@ export function AppTemplatesPanel(props: Props) {
                       {fields.map((field) => (
                         <Input key={field.name} {...field} isRequired />
                       ))}
+                      <Input label="Suggested text (optional)" name="suggestedText" />
                       <Button {...SECONDARY} type="submit" className="justify-self-start">
                         Create private app
                       </Button>
@@ -212,7 +238,7 @@ export function AppTemplatesPanel(props: Props) {
             </article>
           ))}
         </div>
-      ) : (
+      ) : gallery.error ? null : (
         <p role="status">Loading starter templates…</p>
       )}
     </section>

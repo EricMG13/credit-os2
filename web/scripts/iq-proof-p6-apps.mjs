@@ -251,7 +251,7 @@ async function expectAnalystDom(page, seed) {
   );
 }
 
-async function addDeskMember(page, seed) {
+async function enrollDeskAnalysts(page, seed) {
   await goto(page, seed, "/admin/users");
   const account = await expectAccount(page, "admin", "Proof Admin");
   assert.equal(account.id, seed.admin_id);
@@ -261,30 +261,35 @@ async function addDeskMember(page, seed) {
   const reason = "Assign analyst to HY credit desk for Phase 6 proof";
   await text(page, "Roster rev 0").waitFor();
   assert.equal(await page.getByRole("alert").count(), 0);
-  await fill(form, "desk", desk);
-  await form.locator('select[name="account"]').selectOption(String(seed.analyst_a_id));
-  await form.locator('select[name="action"]').selectOption("add");
-  await fill(form, "reason", reason);
-  const reply = await submit(button(form, "Save membership"), seed, roster, 200, 201);
-  assert.deepEqual(reply.request().postDataJSON(), {
-    desk_id: desk,
-    account_id: seed.analyst_a_id,
-    action: "add",
-    reason,
-    expected_roster_rev: 0,
-  });
-  const receipt = await reply.json();
-  assert.equal(receipt.rosterRev, 1);
-  assert.equal(receipt.status, "active");
-  const row = page
+  const analystIds = [seed.analyst_a_id, seed.analyst_b_id];
+  for (const [expectedRev, analystId] of analystIds.entries()) {
+    await fill(form, "desk", desk);
+    await form.locator('select[name="account"]').selectOption(String(analystId));
+    await form.locator('select[name="action"]').selectOption("add");
+    await fill(form, "reason", reason);
+    const reply = await submit(button(form, "Save membership"), seed, roster, 200, 201);
+    assert.deepEqual(reply.request().postDataJSON(), {
+      desk_id: desk,
+      account_id: analystId,
+      action: "add",
+      reason,
+      expected_roster_rev: expectedRev,
+    });
+    const receipt = await reply.json();
+    assert.equal(receipt.rosterRev, expectedRev + 1);
+    assert.equal(receipt.status, "active");
+    await text(page, `Roster rev ${expectedRev + 1}`).waitFor();
+  }
+  const rows = page
     .locator('table[aria-label="Desk memberships"]')
     .getByRole("row")
-    .filter({ hasText: desk })
-    .filter({ hasText: "Analyst A (analyst-a@example.test)" });
-  await text(row, "Active").waitFor();
-  await text(page, "Roster rev 1").waitFor();
+    .filter({ hasText: desk });
+  const analystA = rows.filter({ hasText: "Analyst A (analyst-a@example.test)" });
+  const analystB = rows.filter({ hasText: "Analyst B (analyst-b@example.test)" });
+  await text(analystA, "Active").waitFor();
+  await text(analystB, "Active").waitFor();
   assert.equal(await page.getByRole("alert").count(), 0);
-  return row;
+  return analystA;
 }
 
 async function expectDeskDefaultHold({ page, expectHttpError }, seed, appId) {
@@ -399,10 +404,15 @@ async function previewAndSave(page, seed, capture) {
   await fill(form, "cutoffDate", seed.cutoff_date);
   const before = await seed.snapshot();
   const reply = await submit(button(form, "Run preview"), seed, `${apps}/preview`);
-  assert.equal(reply.request().postDataJSON().appId, app.appId);
+  const request = reply.request().postDataJSON();
+  assert.equal(request.appId, app.appId);
+  assert.equal(request.expectedVersion, app.version);
+  assert.equal(request.expectedRev, app.rev);
   const raw = await reply.text();
   expectNoPrivateData(raw, seed, "preview response");
   const preview = JSON.parse(raw);
+  assert.equal(preview.appVersion, app.version);
+  assert.equal(preview.appRev, app.rev);
   assert.equal(preview.modelCalls, 0);
   assert.equal(preview.completionStatus, "complete");
   const rendered = form.getByRole("region", { name: "Source Preview" });
@@ -439,7 +449,7 @@ async function shareCloneAndRollback({ page, expectHttpError }, seed, appId, cap
   const share = panel.locator("form").filter({ has: input(page, "recipientId") });
   await fill(share, "recipientId", String(seed.analyst_b_id));
   await fill(share, "deskId", desk);
-  await fill(share, "rosterRev", "1");
+  await fill(share, "rosterRev", "2");
   const appPath = `${apps}/${appId}`;
   const shares = `${appPath}/shares`;
   expectHttpError(endpoint(seed, shares), 409);
@@ -546,7 +556,7 @@ async function proveViewport(browser, proxy, out, viewport, builtBundles) {
   };
 
   await runGuarded(async () => {
-    const member = await addDeskMember(admin.page, seed);
+    const member = await enrollDeskAnalysts(admin.page, seed);
     const appId = await analystFlow(analyst, seed, capture);
     await expectDeskDefaultHold(admin, seed, appId);
     await member.scrollIntoViewIfNeeded();

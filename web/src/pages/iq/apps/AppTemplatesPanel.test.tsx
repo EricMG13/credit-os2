@@ -168,11 +168,56 @@ it.each(gallery.templates)("opens $title as a private app in Composer", async (t
   expect(fetch.mock.calls.filter(([path]) => path === appPath)).toHaveLength(1);
   if (customize) {
     refocus();
-    expect(await screen.findByLabelText("Saved apps")).toHaveValue("");
-    fireEvent.change(savedApps(), { target: { value: appId } });
+    await waitFor(() => {
+      expect(fetch.mock.calls.filter(([path]) => path === appsPath)).toHaveLength(3);
+    });
+    expect(savedApps()).toHaveValue(appId);
     expect(await screen.findByText("Held clauses (K3, 40D K9a)")).toBeVisible();
     expect(screen.getByText(heldClauses.join(", "))).toBeVisible();
   }
+});
+
+it("preserves unsaved template customization when the gallery refreshes on focus", async () => {
+  const fetch = fixture();
+  render(<AppComposerPanel />);
+  await openTemplates();
+  const choice = card(relativeValue.title);
+  fireEvent.click(choice.getByRole("button", { name: "Customize & instantiate" }));
+  const title = choice.getByLabelText(/^Title/);
+  const purpose = choice.getByLabelText(/^Purpose/);
+  fireEvent.change(title, { target: { value: "Unsaved starter" } });
+  fireEvent.change(purpose, { target: { value: "Revisit the spread." } });
+  refocus();
+  await waitFor(() => {
+    expect(fetch.mock.calls.filter(([path]) => path === templatePath)).toHaveLength(2);
+  });
+  expect(choice.getByLabelText(/^Title/)).toBe(title);
+  expect(title).toHaveValue("Unsaved starter");
+  expect(purpose).toHaveValue("Revisit the spread.");
+  expect(writes(fetch)).toHaveLength(0);
+});
+
+it("replays an ambiguous template instantiation with the same app and operation IDs", async () => {
+  let attempts = 0;
+  const fetch = fixture((path) => {
+    if (!path.endsWith("/instantiate")) return;
+    if (++attempts === 1) return refusal(503, "unavailable");
+    return created(relativeValue);
+  });
+  const onOpenApp = renderGallery();
+  await screen.findByRole("heading", { name: relativeValue.title });
+  fireEvent.click(defaults());
+  expect(await screen.findByRole("alert")).toHaveTextContent("currently unavailable");
+  expect(onOpenApp).not.toHaveBeenCalled();
+  fireEvent.click(defaults());
+  await waitFor(() => expect(onOpenApp).toHaveBeenCalledTimes(1));
+  expect(writes(fetch)).toHaveLength(2);
+  const first = bodyOf(writes(fetch)[0]?.[1]);
+  expect(first).toMatchObject({
+    appId: expect.stringMatching(/^tpl-rv-challenge-[a-f0-9]{16}$/) as unknown,
+    operationId: expect.stringMatching(/^[a-f0-9-]{36}$/) as unknown,
+  });
+  expect(bodyOf(writes(fetch)[1]?.[1])).toEqual(first);
 });
 it("disables a method awaiting requalification while keeping other starters usable", async () => {
   const drift = { ...relativeValue, qualificationStatus: "unverified_requalification_required" };
@@ -258,8 +303,9 @@ it("recovers from dual post-create failures and defers focus through save and at
   const fetch = fixture((path) => {
     if (path === appsPath) {
       if (++listReads === 2) return refusal(503, "unavailable");
-      const current = { ...receipt, title: relativeValue.title, status: "archived" };
-      return Response.json({ apps: archived ? [old, current] : [old] });
+      const status = archived ? "archived" : "private";
+      const current = { ...receipt, title: relativeValue.title, status };
+      return Response.json({ apps: appReads >= 2 ? [old, current] : [old] });
     }
     if (path === `${appsPath}/${old.appId}`)
       return Response.json({ ...old, definition: { title: old.title, blocks: [context] } });

@@ -94,9 +94,7 @@ def test_v1_upgrade_is_additive_and_atomic(tmp_path):
         db.execute("DROP TABLE iq_starter_handles")
     for _ in range(2):
         with closing(host.open_host_private(tmp_path)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (
-                host.HOST_PRIVATE_SCHEMA_VERSION,
-            )
+            assert db.execute("PRAGMA user_version").fetchone() == (6,)
             saved = db.execute("SELECT key,updated_at FROM adm_settings").fetchall()
             assert saved == [("existing", "unchanged")]
             assert host.iq_workspace_flags(db, _ACTOR) == (False, False, False)

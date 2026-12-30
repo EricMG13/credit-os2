@@ -22,22 +22,58 @@ __all__ = ["app", "host"]
 
 OWNER = {"actor": ALICE, "authority": AUTH, "now": NOW}
 COLLABORATOR = {**OWNER, "actor": BOB}
+OWNERS = {ALICE.id: ALICE}
 GRANT = {**OWNER, "expected_roster_rev": 2, "recipients": {BOB.id: BOB}, "sharing_enabled": True}
 CLONE = "coll_app_1"
 TITLES = ("Acme", "Field label", "Alice Secret V1", "Secret V1 Label", "Title overview", None)
 _share = partial(sharing.share_app, app_id=APP, recipient_id=BOB.id, desk_id=DESK, **GRANT)
 _confirm = partial(sharing.confirm_share_version, app_id=APP, target_version=2, **GRANT)
-_open = partial(sharing.open_shared_or_owned_app, app_id=APP, **COLLABORATOR)
+_open = partial(sharing.open_shared_or_owned_app, app_id=APP, owners=OWNERS, **COLLABORATOR)
 _clone = partial(
-    sharing.clone_app, source_app_id=APP, new_app_id=CLONE, operation_id="clone", **COLLABORATOR
+    sharing.clone_app,
+    source_app_id=APP,
+    new_app_id=CLONE,
+    operation_id="clone",
+    owners=OWNERS,
+    **COLLABORATOR,
 )
-_list = partial(sharing.list_accessible_apps, **COLLABORATOR)
+_list = partial(sharing.list_accessible_apps, owners=OWNERS, **COLLABORATOR)
 
 
 def _setup(db, definition):
     create_app(db, definition)
     _update(db, 0, account_id=ALICE.id)
     _update(db, 1)
+
+
+@pytest.mark.parametrize("owners", [None, {}, {ALICE.id: BOB}])
+def test_recipient_access_requires_current_owner_authority(host, app, owners):
+    _setup(host, app)
+    _share(host)
+    assert _open(host)["accessRole"] == "shared"
+    assert _list(host, owners=owners) == []
+    for operation in (_open, _clone):
+        _fails(404, "unavailable", operation, host, owners=owners)
+    _fails(404, "unavailable", _preview, host, app_id=APP, actor=BOB, owners=owners)
+
+
+def test_restricted_observation_text_blocks_commit_and_live_recipient_preview(host, app):
+    with host:
+        _approve(host, "conn_named", audience=fixture.NAMED, label="Granite Vault Signal")
+        _record(host, "issuer_a")
+    _setup(host, app)
+    share = _share(host)
+    viewer = {"app_id": APP, "actor": BOB, "owners": OWNERS}
+    assert _preview(host, **viewer)["blocks"][1]["rows"][0]["displayText"] == "Display"
+    with host:
+        _record(host, "issuer_b", display="Attributed to Granite Vault Signal")
+    owner = _preview(host, ("issuer_b",), app_id=APP)
+    assert owner["blocks"][1]["rows"][0]["displayText"] == "Attributed to Granite Vault Signal"
+    _fails(
+        422, "private_value_forbidden", _confirm, host, share_id=share["shareId"], target_version=1
+    )
+    _fails(404, "unavailable", _preview, host, ("issuer_b",), **viewer)
+    assert _preview(host, **viewer)["completionStatus"] == "complete"
 
 
 def test_ex_60c_01_hold_and_whole_response_redaction(host, app):
@@ -69,7 +105,7 @@ def test_ex_60c_01_hold_and_whole_response_redaction(host, app):
         assert opened["version"] == version
         assert opened["definition"]["blocks"][index]["capabilityPin"] == {"unavailable": True}
         assert (opened["accessRole"], opened["liveStatus"]) == (role, "capability_unavailable")
-        preview = _preview(host, app_id=key, actor=BOB)
+        preview = _preview(host, app_id=key, actor=BOB, owners=OWNERS)
         observed = preview["blocks"][1]
         assert (observed["status"], observed["rows"][0]["valueText"]) == ("available", "180")
         assert preview["blocks"][2:] == [UNAVAILABLE] * 2
@@ -239,12 +275,12 @@ def test_ex_60c_06_explicit_upgrade_and_rollback(host, app):
     _fails(422, "recipient_unavailable", confirm, recipients={BOB.id: ALICE})
     assert (_open(host)["grantedVersion"], confirm()["grantedVersion"]) == (1, 2)
     assert _open(host)["definition"] == v2 and _list(host)[0]["title"] == "Credit Check"
-    assert _preview(host, app_id=APP, actor=BOB)["completionStatus"] == "complete"
+    assert _preview(host, app_id=APP, actor=BOB, owners=OWNERS)["completionStatus"] == "complete"
     fixture._state(host, "conn_rv", status="suspended")
     host.commit()
     store.rollback_app_pointer(host, APP, target_version=1, **_request("rollback", rev=2))
     for actor, version in ((ALICE, 1), (BOB, 2)):
         opened = _open(host, actor=actor)
         assert (opened["version"], opened["liveStatus"]) == (version, "capability_unavailable")
-        preview = _preview(host, app_id=APP, actor=actor)
+        preview = _preview(host, app_id=APP, actor=actor, owners=OWNERS)
         assert preview["completionLabel"] == "Not complete" and preview["blocks"][1] == UNAVAILABLE

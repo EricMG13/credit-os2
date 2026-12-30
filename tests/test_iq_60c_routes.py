@@ -281,6 +281,31 @@ def test_offline_share_version_clone_and_revoke(
     assert as_other("GET", APPS + "/private_copy")[0] == 200
 
 
+@pytest.mark.parametrize("role", ["shared", "desk_default"])
+def test_disabling_owner_revokes_recipient_access(live, admin, app, host, monkeypatch, role):
+    approved = replace(claims_policy.SHIPPED_V2, approved=True)
+    monkeypatch.setattr(claims_policy, "SHIPPED_V2", approved)
+    share = _grant_private_app(live, admin, app, host)
+    if role == "desk_default":
+        assert live.request("POST", DEFAULTS, DEFAULT, token=admin)[0] == 200
+        assert live.call("POST", f"{SHARES}/{share}/revoke", b"")[0] == 200
+    recipient = partial(live.request, token=live.other)
+    preview = {
+        "appId": APP_ID,
+        "bindings": {"issuers": ["issuer_a"], "period": None, "cutoffDate": None},
+    }
+    clone = {"newAppId": "copy_after_revocation", "operationId": "clone-disabled"}
+    assert json.loads(recipient("GET", APPS)[2])["apps"][0]["accessRole"] == role
+    assert recipient("GET", ITEM)[0] == 200
+    assert recipient("POST", APPS + "/preview", preview)[0] == 200
+    with closing(store.open_db(live.accounts)) as accounts:
+        store.disable_account(accounts, live.owner_id)
+    assert json.loads(recipient("GET", APPS)[2]) == {"apps": []}
+    assert recipient("GET", ITEM)[::2] == (404, UNAVAILABLE)
+    assert recipient("POST", APPS + "/preview", preview)[::2] == (404, UNAVAILABLE)
+    assert recipient("POST", CLONE, clone)[::2] == (404, UNAVAILABLE)
+
+
 @pytest.mark.parametrize(
     ("path", "allow"),
     [

@@ -1,6 +1,7 @@
 """Evaluate a read-only three-document trial over supplied clause evidence."""
 
 import hmac
+import json
 import re
 from hashlib import sha256
 from sqlite3 import Connection
@@ -12,6 +13,8 @@ from deploy_workflow.iq.values import InvalidValue, aware_utc
 from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
 
 TRIAL_LIMIT = 3
+TRIAL_REQUEST_LIMIT = 65536
+_EVIDENCE_LIMIT = 24_576
 _HEX = re.compile(r"[0-9a-f]{64}")
 _RESULT_ID = re.compile(r"res-[0-9a-f]{16}")
 _GRID_KINDS = {"metric", "cited_table", "comparison", "evidence_link"}
@@ -102,7 +105,14 @@ def _documents(raw: object) -> list[_Document]:
     documents = [_document(item) for item in raw]
     if len({doc["docId"] for doc in documents}) != len(documents):
         raise app_store.AppRefused("invalid_request")
+    if _wire_size(documents) > _EVIDENCE_LIMIT:
+        raise app_store.AppRefused("trial_evidence_too_large")
     return documents
+
+
+def _wire_size(value: object) -> int:
+    # Count spaced ASCII JSON, which also bounds the browser's compact UTF-8 JSON.
+    return len(json.dumps(value).encode("utf-8"))
 
 
 def _validated_app(
@@ -162,10 +172,10 @@ def _prior_hash(prior: _PriorCell) -> str | None:
 def _cell(
     doc: _Document, block: str, block_hash: str | None, prior: _PriorCell, labels: dict[str, str]
 ) -> _Cell:
-    if block_hash is None:
+    if block_hash is None or block not in doc["clauses"]:
         clause, digest, prior_hash, status = None, None, None, "not_attempted"
     else:
-        clause = doc["clauses"].get(block)
+        clause = doc["clauses"][block]
         content = {
             "docId": doc["docId"],
             "revision": doc["revision"],
@@ -197,7 +207,7 @@ def _digest(value: object) -> str:
 def _matches(cell: _Cell, prior: _PriorCell) -> bool:
     replaced = prior.get("replacedPriorResultId")
     return (
-        cell["reused"]
+        (cell["reused"] or _matches_unattempted(cell, prior))
         and isinstance(prior.get("reused"), bool)
         and (replaced is None or (prior["reused"] is False and replaced != cell["resultId"]))
         and prior.get("status") == cell["status"]
@@ -205,6 +215,15 @@ def _matches(cell: _Cell, prior: _PriorCell) -> bool:
         and prior.get("blockId") == cell["blockId"]
         and "valueText" in prior
         and prior["valueText"] == cell["valueText"]
+    )
+
+
+def _matches_unattempted(cell: _Cell, prior: _PriorCell) -> bool:
+    return (
+        cell["status"] == "not_attempted"
+        and prior.get("reused") is False
+        and "replacedPriorResultId" not in prior
+        and all(field in prior and prior[field] is None for field in ("depHash", "resultId"))
     )
 
 
@@ -260,9 +279,8 @@ def _grid(
             cells.append(cell)
         row_status = "evaluated" if evaluated else "queued_for_bulk"
         rows.append(_Row(docId=doc_id, label=doc["label"], rowStatus=row_status, cells=cells))
-    queued = [(d["docId"], d["revision"], d["contentSha256"]) for d in docs[count:]]
     # Confirm the metadata previously issued, which can differ from this response's reuse flags.
-    context = ("iq.app_trial.v2", request["actor"].id, _digest(definition), queued)
+    context = ("iq.app_trial.v3", request["actor"].id, _digest(definition), _digest(docs))
     remaining = len(rows) - count
     return TrialGrid(
         columns=columns,
@@ -275,6 +293,24 @@ def _grid(
         bulkOfferAllowed=matching and _offered(request, remaining, (*context, prior_entries)),
         modelCalls=0,
     )
+
+
+def _check_confirmation_size(
+    definition: dict[str, object], docs: list[_Document], grid: TrialGrid
+) -> None:
+    prior = {
+        row["docId"]: {cell["blockId"]: cell for cell in row["cells"]}
+        for row in grid["rows"][:TRIAL_LIMIT]
+    }
+    confirmation = {
+        "definition": definition,
+        "documents": docs,
+        "priorCells": prior,
+        "trialConfirmed": True,
+        "trialReceipt": grid["trialReceipt"],
+    }
+    if _wire_size(confirmation) > TRIAL_REQUEST_LIMIT:
+        raise app_store.AppRefused("trial_evidence_too_large")
 
 
 def evaluate_trial_grid(
@@ -299,4 +335,8 @@ def evaluate_trial_grid(
         or not all(_text(k) and k.strip() and _valid_prior_row(row) for k, row in prior.items())
     ):
         raise app_store.AppRefused("invalid_request")
-    return _grid(cast("dict[str, object]", definition), validation, _documents(documents), request)
+    app = cast("dict[str, object]", definition)
+    docs = _documents(documents)
+    grid = _grid(app, validation, docs, request)
+    _check_confirmation_size(app, docs, grid)
+    return grid

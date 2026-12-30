@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from decimal import Context, Decimal, localcontext
 from sqlite3 import Connection, Row
 from statistics import median
-from typing import Any, NamedTuple, Unpack, cast
+from typing import Any, NamedTuple, NotRequired, Unpack, cast
 
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.iq import app_store, app_validator, cohort_compare, connectors
@@ -23,7 +23,7 @@ _CUTOFF = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?(?:Z|\+0
 _POLICY = """SELECT p.audience_json, a.audience_json AS active_audience,
                     p.cutoff_policy AS pinned_cutoff_policy,
                     p.max_age_seconds AS pinned_max_age_seconds,
-                    a.cutoff_policy, a.max_age_seconds, f.schema_sha256
+                    a.cutoff_policy, a.max_age_seconds, f.schema_sha256, f.value_kind
              FROM connector_state s
              JOIN connector_versions p ON p.connector_id=s.connector_id AND p.version=?
              JOIN connector_versions a ON a.connector_id=s.connector_id
@@ -37,6 +37,12 @@ class _Bindings(NamedTuple):
     issuers: dict[str, str]
     period: str | None
     cutoff: datetime | None
+
+
+class _PreviewRequest(app_store._AccessScope):
+    simulate_restricted: NotRequired[bool]
+    expected_version: NotRequired[int | None]
+    expected_rev: NotRequired[int | None]
 
 
 class _Access(NamedTuple):
@@ -55,7 +61,9 @@ class _Access(NamedTuple):
             if allowed is None or (self.restricted and audience["scope"] != "all_analysts"):
                 return False
             if audience["scope"] == "private_issuer" and (
-                not issuers <= allowed or (raw is not None and raw not in self.grants)
+                not issuers
+                or not issuers <= allowed
+                or (raw is not None and raw not in self.grants)
             ):
                 return False
         return True
@@ -181,13 +189,17 @@ def _project(
     ):
         status = "stale"
     clear = status in observations._NO_DISPLAY_VALUE or row["value_text"] is None
-    return {
+    result = {
         "issuerId": row["issuer_id"],
         "status": status,
         "valueText": None if clear else row["value_text"],
         "displayText": None if clear else row["display_text"],
+        "_valueKind": policy["value_kind"],
         **{key: row[key] for key in _DIMENSIONS},
     }
+    if limitations := row["limitations"]:
+        result["limitations"] = limitations
+    return result
 
 
 def _median(values: list[Decimal]) -> str:
@@ -198,7 +210,8 @@ def _median(values: list[Decimal]) -> str:
 
 
 def _cohort_value(row: _Payload) -> Decimal | None:
-    if row["status"] in ("missing", "incompatible", "not_recorded"):
+    numeric = row.get("_valueKind") in app_validator._NUMERIC_VALUE_KINDS
+    if not numeric or row["status"] in ("missing", "incompatible", "not_recorded"):
         return None
     try:
         return cohort_compare._exact(row.get("valueText"))
@@ -288,6 +301,22 @@ def _cohort_analysis(rows: Sequence[_Payload]) -> tuple[str | None, _Payload, li
     return midpoint, basis, [warning]
 
 
+def _comparison(rows: list[_Payload]) -> _Payload:
+    midpoint, basis, warnings = _cohort_analysis(rows)
+    result: _Payload = {"cohortMedian": midpoint, "calculationBasis": basis, "warnings": warnings}
+    limits = dict.fromkeys(row["limitations"] for row in rows if "limitations" in row)
+    if limits:
+        result["limitations"] = list(limits)
+    return result
+
+
+def _public_blocks(blocks: list[_Payload]) -> list[_Payload]:
+    for block in blocks:
+        for row in block["rows"]:
+            row.pop("_valueKind", None)
+    return blocks
+
+
 def _run(
     app: _Payload, checked: app_validator.PreviewValidationResult, access: _Access, bound: _Bindings
 ) -> _Payload:
@@ -314,14 +343,13 @@ def _run(
         status = "sparse" if any(row["status"] == "not_recorded" for row in rows) else "available"
         result: _Payload = {"blockId": name, "status": status, "rows": rows, "warnings": []}
         if block["kind"] == "comparison":
-            midpoint, basis, warnings = _cohort_analysis(rows)
-            result.update(cohortMedian=midpoint, calculationBasis=basis, warnings=warnings)
+            result.update(_comparison(rows))
         results[name] = result
     incomplete = any(block["status"] == "unavailable" for block in results.values())
     return {
         "completionStatus": "incomplete" if incomplete else "complete",
         "completionLabel": "Not complete" if incomplete else "Complete",
-        "blocks": list(results.values()),
+        "blocks": _public_blocks(list(results.values())),
         "modelCalls": 0,
     }
 
@@ -350,53 +378,94 @@ def _normalize_redactions(definition: object) -> object:
     return definition
 
 
+def _evaluate_preview(
+    definition: object,
+    bound: _Bindings,
+    access: _Access,
+    scope: app_store._Scope,
+    saved: app_store._Result | None,
+) -> _Payload:
+    from deploy_workflow.iq import app_roster, app_sharing
+
+    definition = _normalize_redactions(definition)
+    catalogue = load_app_catalogue(access.db, **scope)
+    issuers = set(bound.issuers)
+    checked = app_validator.validate_app_for_preview(
+        definition,
+        catalogue,
+        permit=lambda pin: pin[0] != app_store._REDACTED and access.can_preview(pin, issuers),
+    )
+    refusals, migrations = checked.blocking_refusals, checked.migration_previews
+    if not (refusals or migrations):
+        result = _run(app_store._require_object(definition), checked, access, bound)
+    elif saved is None:
+        code = refusals[0].code if refusals else "obsolete_capability_schema"
+        raise app_store.AppRefused(code)
+    else:
+        result = _unrun_preview(refusals, migrations)
+    if saved is not None and saved["accessRole"] != "owner":
+        pattern = app_sharing._restricted_pattern(access.db, catalogue)
+        try:
+            app_roster._check_preview(pattern, result)
+        except app_store.AppRefused as error:
+            raise app_store.AppNotFound() from error
+    return result
+
+
+def _unrun_preview(
+    refusals: tuple[app_validator.ValidationRefusal, ...], migrations: tuple[_Payload, ...]
+) -> _Payload:
+    migration = next(iter(migrations), None)
+    status = "obsolete_capability_schema" if migration else "capability_unavailable"
+    if any(r.code in {"method_revoked", "method_unverified"} for r in refusals):
+        status = "unverified_migration_required"
+    return {
+        "completionStatus": "not_run",
+        "completionLabel": "Not run",
+        "liveStatus": status,
+        "migrationPreview": migration,
+        "blocks": [],
+        "modelCalls": 0,
+    }
+
+
 def preview_app(
     db: Connection,
     *,
     app_id: str | None = None,
     definition: object = None,
     bindings: object,
-    simulate_restricted: bool = False,
-    **scope: Unpack[app_store._Scope],
+    **request: Unpack[_PreviewRequest],
 ) -> _Payload:
     """Evaluate an accessible saved version or the caller's current draft."""
+    from deploy_workflow.iq import app_sharing
+
+    scope = app_store._actor_scope(request)
     app_store._resolve_authority(scope)
     if (app_id is None) == (definition is None):
         raise app_store.AppRefused("invalid_request")
-    bound = _bindings(bindings)
+    bound = bindings if isinstance(bindings, _Bindings) else _bindings(bindings)
     actor = scope["actor"]
     if not connectors._enabled(actor):
         raise app_store.AppForbidden() if app_id is None else app_store.AppNotFound()
+    expected_version, expected_rev = request.get("expected_version"), request.get("expected_rev")
     with read_transaction(db):
+        saved = None
         if app_id is not None:
-            from deploy_workflow.iq import app_sharing
-
-            saved = app_sharing.open_shared_or_owned_app(db, app_id, **scope)
+            saved = app_sharing.open_shared_or_owned_app(
+                db,
+                app_id,
+                accounts_dir=request.get("accounts_dir"),
+                owners=request.get("owners"),
+                **scope,
+            )
+            if (expected_version is not None and saved["version"] != expected_version) or (
+                expected_rev is not None and saved["rev"] != expected_rev
+            ):
+                raise app_store.AppConflict("stale_revision")
             definition = app_sharing._load_definition(db, app_id, saved["grantedVersion"])
-        definition = _normalize_redactions(definition)
-        access = _access(db, scope, simulate_restricted)
-        catalogue = load_app_catalogue(db, **scope)
-        issuers = set(bound.issuers)
-        checked = app_validator.validate_app_for_preview(
-            definition,
-            catalogue,
-            permit=lambda pin: pin[0] != app_store._REDACTED and access.can_preview(pin, issuers),
-        )
-        refusals, migrations = checked.blocking_refusals, checked.migration_previews
-        if not (refusals or migrations):
-            return _run(app_store._require_object(definition), checked, access, bound)
-        if app_id is None:
-            code = refusals[0].code if refusals else "obsolete_capability_schema"
-            raise app_store.AppRefused(code)
-        migration = next(iter(migrations), None)
-        status = "obsolete_capability_schema" if migration else "capability_unavailable"
-        if any(r.code in {"method_revoked", "method_unverified"} for r in refusals):
-            status = "unverified_migration_required"
-        return {
-            "completionStatus": "not_run",
-            "completionLabel": "Not run",
-            "liveStatus": status,
-            "migrationPreview": migration,
-            "blocks": [],
-            "modelCalls": 0,
-        }
+        access = _access(db, scope, request.get("simulate_restricted", False))
+        result = _evaluate_preview(definition, bound, access, scope, saved)
+        if saved is not None:
+            result.update(appVersion=saved["version"], appRev=saved["rev"])
+        return result

@@ -51,7 +51,7 @@ _COLLECTIONS = {
     **_READ_ONLY_POST,
 }
 _TRIAL_SECRET = secrets.token_bytes(32)
-_LIMIT = 65536
+_LIMIT = app_trial.TRIAL_REQUEST_LIMIT
 _SHARING_WRITES = {"shares", "share-revoke", "clone"}
 _METHODS = {
     "catalogue": "GET",
@@ -216,13 +216,16 @@ def _envelope(handler: http_base.Handler, action: str) -> dict[str, Any]:
 
 def _preview_envelope(handler: http_base.Handler) -> dict[str, Any]:
     payload = _json_body(handler)
+    pins = payload.keys() & {"expectedVersion", "expectedRev"}
     if (
-        payload.keys() - {"appId", "definition", "bindings", "simulateRestricted"}
+        payload.keys() - {"appId", "definition", "bindings", "simulateRestricted"} - pins
         or "bindings" not in payload
         or ("appId" in payload) == ("definition" in payload)
         or ("appId" in payload and not isinstance(payload["appId"], str))
         or ("definition" in payload and not isinstance(payload["definition"], dict))
         or not isinstance(payload.get("simulateRestricted", False), bool)
+        or (pins and "appId" not in payload)
+        or any(type(payload[key]) is not int for key in pins)
     ):
         raise app_store.AppRefused("invalid_request")
     # Closed bindings are part of the 422 envelope, before 404/403 access checks.
@@ -231,7 +234,7 @@ def _preview_envelope(handler: http_base.Handler) -> dict[str, Any]:
 
 
 def _preview_reply(
-    handler: http_base.Handler, db: sqlite3.Connection, scope: app_store._Scope
+    handler: "_SignalReplies", db: sqlite3.Connection, scope: app_store._Scope
 ) -> http_base.Reply:
     payload = _preview_envelope(handler)
     result = app_preview.preview_app(
@@ -240,6 +243,9 @@ def _preview_reply(
         definition=payload.get("definition"),
         bindings=payload["bindings"],
         simulate_restricted=payload.get("simulateRestricted", False),
+        accounts_dir=handler.accounts,
+        expected_version=payload.get("expectedVersion"),
+        expected_rev=payload.get("expectedRev"),
         **scope,
     )
     return http_base.Reply(200, result)
@@ -380,9 +386,11 @@ def _post_share(
     return http_base.Reply(201, result)
 
 
-def _check_sharing_access(db: sqlite3.Connection, route: _Route, scope: app_store._Scope) -> None:
+def _check_sharing_access(
+    db: sqlite3.Connection, route: _Route, scope: app_store._Scope, accounts_dir: "Path | None"
+) -> None:
     if route.action == "clone":
-        app_sharing.open_shared_or_owned_app(db, route.segment, **scope)
+        app_sharing.open_shared_or_owned_app(db, route.segment, accounts_dir=accounts_dir, **scope)
         return
     app_store._owned(db, route.segment, scope["actor"])
     if route.action == "shares" and claims_policy.SHIPPED_V2.approved is not True:
@@ -397,7 +405,12 @@ def _sharing_write(
         payload = _json_body(handler)
         _require_fields(payload, {"newAppId": str, "operationId": str})
         result = app_sharing.clone_app(
-            db, key, new_app_id=payload["newAppId"], operation_id=payload["operationId"], **scope
+            db,
+            key,
+            new_app_id=payload["newAppId"],
+            operation_id=payload["operationId"],
+            accounts_dir=handler.accounts,
+            **scope,
         )
         return http_base.Reply(200 if result["replayed"] else 201, result)
     if route.action == "shares":
@@ -409,12 +422,14 @@ def _sharing_write(
     return http_base.Reply(200, result)
 
 
-def _read(db: sqlite3.Connection, route: _Route, scope: app_store._Scope) -> dict[str, object]:
+def _read(
+    db: sqlite3.Connection, route: _Route, scope: app_store._Scope, accounts_dir: "Path | None"
+) -> dict[str, object]:
     if route.action == "catalogue":
         catalogue = app_catalogue.load_app_catalogue(db, **scope)
         return app_catalogue.public_catalogue_projection(catalogue)
     if route.action == "apps":
-        return {"apps": app_sharing.list_accessible_apps(db, **scope)}
+        return {"apps": app_sharing.list_accessible_apps(db, accounts_dir=accounts_dir, **scope)}
     if route.action == "templates":
         return app_templates.list_templates(db, **scope)
     key = _app_id(route.segment)
@@ -422,7 +437,7 @@ def _read(db: sqlite3.Connection, route: _Route, scope: app_store._Scope) -> dic
         return {"versions": app_store.list_app_versions(db, key, **scope)}
     if route.action == "shares":
         return {"shares": app_sharing.list_app_shares(db, key, **scope)}
-    return app_sharing.open_shared_or_owned_app(db, key, **scope)
+    return app_sharing.open_shared_or_owned_app(db, key, accounts_dir=accounts_dir, **scope)
 
 
 def request(handler: "_SignalReplies", path: str, routes: "_AppRoutes") -> None:
@@ -452,12 +467,12 @@ def request(handler: "_SignalReplies", path: str, routes: "_AppRoutes") -> None:
             if route.action == "validate":
                 raise _definition_reply(handler, db, scope)
             if handler.command == "GET":
-                raise http_base.Reply(200, _read(db, route, scope))
+                raise http_base.Reply(200, _read(db, route, scope, handler.accounts))
             if route.segment:
                 decode = _segment if route.action == "instantiate-template" else _app_id
                 route = route._replace(segment=decode(route.segment))
             if route.action in _SHARING_WRITES:
-                _check_sharing_access(db, route, scope)
+                _check_sharing_access(db, route, scope, handler.accounts)
         with closing(open_host_private(host, shared_root=root, read_only=False)) as db:
             raise _write(handler, routes, db, route, scope)
     except app_store.AppError as error:

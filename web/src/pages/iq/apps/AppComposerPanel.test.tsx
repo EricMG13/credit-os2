@@ -56,7 +56,8 @@ const previewReply = (restricted: boolean) => ({
     : { completionStatus: "complete", completionLabel: "Complete", blocks: [src, cmp] }),
 });
 
-function setup(redacted = false) {
+type Reply = (path: string, body: unknown) => Response | Promise<Response> | undefined;
+function setup(redacted = false, reply?: Reply) {
   const requests: { path: string; body: unknown }[] = [];
   const opened = redacted
     ? { ...definition, blocks: [{ ...srcBlock, capabilityPin: { unavailable: true } }, cmpBlock] }
@@ -64,6 +65,8 @@ function setup(redacted = false) {
   vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
     requests.push({ path, body });
+    const override = reply?.(path, body);
+    if (override) return Promise.resolve(override);
     const restricted =
       body && typeof body === "object" && "simulateRestricted" in body && body.simulateRestricted;
     const replies: Record<string, unknown> = {
@@ -168,6 +171,90 @@ it("drops edits without writes, then saves a version and attaches using its revi
   expect(requests.at(-1)?.body).toMatchObject({ screenId: "screen-1", expectedRev: 2 });
 });
 
+it.each(["conflict", "version", "revision"])(
+  "reloads a pinned app and discards the preview on %s mismatch",
+  async (mismatch) => {
+    let updated = false;
+    const { requests } = setup(false, (path) => {
+      if (path === APP && updated)
+        return Response.json({
+          ...saved,
+          version: 2,
+          rev: 3,
+          definition: { title: "Latest definition", blocks: [cmpBlock] },
+          liveStatus: "current",
+        });
+      if (path === `${APPS}/preview`) {
+        updated = true;
+        if (mismatch === "conflict")
+          return Response.json({ error: "stale_revision" }, { status: 409 });
+        return Response.json({
+          ...previewReply(false),
+          appVersion: mismatch === "version" ? 2 : 1,
+          appRev: mismatch === "revision" ? 3 : 1,
+        });
+      }
+    });
+    await openSaved();
+    fill("Issuers", "issuer_a");
+    click("Run preview");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This app was updated in another session; reloaded the latest version before previewing.",
+    );
+    expect(requests.find(({ path }) => path === `${APPS}/preview`)?.body).toMatchObject({
+      appId: "review",
+      expectedVersion: 1,
+      expectedRev: 1,
+      bindings: { issuers: ["issuer_a"], period: null, cutoffDate: null },
+    });
+    expect(requests.filter(({ path }) => path === APP)).toHaveLength(2);
+    expect(input("Title")).toHaveValue("Latest definition");
+    expect(input("Issuers")).toHaveValue("issuer_a");
+    expect(order()).toHaveLength(1);
+    expect(screen.queryByRole("region", { name: "Source Preview" })).toBeNull();
+  },
+);
+
+it("preserves the same viewer's draft on focus and clears it if access is revoked", async () => {
+  let revoked = false;
+  const { requests } = setup(false, (path) => {
+    if (revoked && path === CATALOGUE)
+      return Response.json({ error: "forbidden" }, { status: 403 });
+  });
+  await openSaved();
+  fill("Title", "Unsaved issuer review");
+  fill("Add a field", "0");
+  click("Move Up", order()[2]);
+  fill("Issuers", "issuer_a, issuer_b");
+  fill("Period", "2026");
+  fill("Cutoff date", "2026-12-29T12:00:00Z");
+  const form = screen.getByRole("form", { name: "App composer" });
+  fireEvent.focus(window);
+  await waitFor(() => {
+    for (const path of [CATALOGUE, APPS])
+      expect(requests.filter((request) => request.path === path)).toHaveLength(2);
+  });
+  expect(screen.getByRole("form", { name: "App composer" })).toBe(form);
+  expect(input("Title")).toHaveValue("Unsaved issuer review");
+  expect(order()).toHaveLength(3);
+  expect(order()[1]).toHaveTextContent("Dogwood spread");
+  expect(input("Issuers")).toHaveValue("issuer_a, issuer_b");
+  expect(input("Period")).toHaveValue("2026");
+  expect(input("Cutoff date")).toHaveValue("2026-12-29T12:00:00Z");
+  click("Run preview");
+  expect(await screen.findByRole("region", { name: "Source Preview" })).toBeVisible();
+  revoked = true;
+  fireEvent.focus(window);
+  expect(await screen.findByRole("alert")).toHaveTextContent("You no longer have access");
+  expect(screen.queryByRole("region", { name: "Source Preview" })).toBeNull();
+  expect(screen.queryByRole("form", { name: "App composer" })).toBeNull();
+  revoked = false;
+  click("Retry app access");
+  expect(await screen.findByLabelText("Saved apps")).toHaveValue("");
+  expect(input("Title")).toHaveValue("");
+  expect(input("Issuers")).toHaveValue("");
+});
+
 it("creates a new app from a live field", async () => {
   const { requests } = setup();
   await screen.findByText("Held");
@@ -178,6 +265,55 @@ it("creates a new app from a live field", async () => {
   expect(await screen.findByText("Saved version 1.")).toBeVisible();
   const write = requests.find(({ body }) => body);
   expect(write).toMatchObject({ path: APPS, body: { appId: "new-review" } });
+});
+
+it("replays an ambiguous create with the same generated app and operation IDs", async () => {
+  let attempts = 0;
+  const { requests } = setup(false, (path, body) => {
+    if (path === APPS && body && typeof body === "object" && "appId" in body) {
+      if (++attempts === 1) return Promise.reject(new TypeError("Failed to fetch"));
+      return Response.json({ ...saved, appId: body.appId }, { status: 201 });
+    }
+  });
+  await screen.findByText("Held");
+  fill("Title", "New review");
+  fill("Add a field", "0");
+  click("Save as app");
+  expect(await screen.findByRole("alert")).toHaveTextContent("connection to the server failed");
+  click("Save as app");
+  expect(await screen.findByText("Saved version 1.")).toBeVisible();
+  const writes = requests.filter(({ path, body }) => path === APPS && body);
+  expect(writes).toHaveLength(2);
+  expect(writes[0]?.body).toMatchObject({
+    appId: expect.stringMatching(/^app-[a-f0-9-]{36}$/) as unknown,
+    operationId: expect.stringMatching(/^[a-f0-9-]{36}$/) as unknown,
+  });
+  expect(writes[1]?.body).toEqual(writes[0]?.body);
+});
+
+it.each([
+  ["Save version", "versions", "Saved version 2."],
+  ["Attach to screen", "screen-ref", "App attached to screen."],
+])("replays an ambiguous %s write", async (action, endpoint, success) => {
+  const target = `${APP}/${endpoint}`;
+  let attempts = 0;
+  const { requests } = setup(false, (path) => {
+    if (path === target && ++attempts === 1)
+      return Response.json({ error: "unavailable" }, { status: 503 });
+  });
+  await openSaved();
+  fill("Screen ID", "screen-1");
+  click(action);
+  expect(await screen.findByRole("alert")).toHaveTextContent("The service is unavailable");
+  click(action);
+  expect(await screen.findByText(success)).toBeVisible();
+  const writes = requests.filter(({ path }) => path === target);
+  expect(writes).toHaveLength(2);
+  expect(writes[0]?.body).toMatchObject({
+    expectedRev: 1,
+    operationId: expect.any(String) as unknown,
+  });
+  expect(writes[1]?.body).toEqual(writes[0]?.body);
 });
 
 it("keeps the unavailable status after saving an edited redacted clone", async () => {

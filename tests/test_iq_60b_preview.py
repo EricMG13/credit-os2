@@ -36,12 +36,48 @@ def _approve(host, connector, version=1, *, audience=fixture.PUBLIC, **field):
 
 def _record(host, issuer, value="180", **changes):
     sql = """INSERT INTO connector_observations VALUES (:connector, :version, :obs, :rev, 'oas_bps',
-        :issuer, :raw, 'issuer', NULL, :period, 'Source', :value, 'Display', 'bp', '1', :currency,
-        'Definition', 'None', :observed, :published, NULL, :ingested, 'UTC', :status, :created)"""
+        :issuer, :raw, 'issuer', NULL, :period, 'Source', :value, :display, 'bp', '1', :currency,
+        'Definition', :limitations, :observed, :published, NULL, :ingested, 'UTC', :status,
+        :created)"""
     times = dict.fromkeys(("observed", "published", "ingested", "created"), STAMP)
     keys = {"connector": "conn_rv", "version": 1, "obs": issuer, "issuer": issuer, "raw": issuer}
-    values = {"value": value, "period": "2026", "status": "fresh", "currency": "USD", "rev": "r1"}
+    values = {
+        "value": value,
+        "period": "2026",
+        "status": "fresh",
+        "currency": "USD",
+        "rev": "r1",
+        "display": "Display",
+        "limitations": "None",
+    }
     host.execute(sql, keys | values | times | changes)
+
+
+@mark.parametrize("kind", ["text", "date"])
+def test_preview_refuses_median_for_numeric_looking_non_numeric_values(host, app, kind):
+    with host:
+        _approve(host, "conn_non_numeric", value_kind=kind)
+        for issuer, value in zip(ISSUERS, ("100", "200", "300"), strict=True):
+            _record(host, issuer, value, connector="conn_non_numeric")
+    for block in app["blocks"][1:3]:
+        block["capabilityPin"]["connectorId"] = "conn_non_numeric"
+    draft = app | {"blocks": app["blocks"][:-1]}
+    rows = _preview(host, ISSUERS, definition=draft)["blocks"][1]["rows"]
+    assert [row["valueText"] for row in rows] == ["100", "200", "300"]
+    with raises(AppRefused, match="^non_numeric_comparison$"):
+        _preview(host, ISSUERS, definition=app)
+
+
+def test_preview_preserves_observation_and_comparison_limitations(host, app):
+    limit = "Preliminary source covers secured debt only."
+    with host:
+        for issuer in ISSUERS:
+            _record(host, issuer, status="partial", limitations=limit)
+    observation, _, comparison = _preview(host, ISSUERS, definition=app)["blocks"][1:]
+    assert observation["rows"][0]["limitations"] == limit
+    assert observation["rows"][0]["status"] == "partial"
+    assert comparison["rows"][0]["limitations"] == limit
+    assert comparison["limitations"] == [limit]
 
 
 def test_cohort_read_only(host, app):

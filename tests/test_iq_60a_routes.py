@@ -348,6 +348,23 @@ def test_auth_precedence_and_d17(live: Live, app: dict, monkeypatch: pytest.Monk
         assert reader("GET", path)[::2] == (503, UNAVAILABLE)
 
 
+def test_refused_writes_do_not_renew_aged_session(live, app):
+    assert live.call("POST", APPS, _create(app))[0] == 201
+    with closing(store.open_db(live.accounts)) as db:
+        now = datetime.now(UTC)
+        token = sessions.mint_session(db, live.owner_id, now=now - 2 * sessions.REFRESH_AFTER)
+        assert sessions.refresh_due(db, token, now=now)
+        prior = db.execute(SESSION_TIMES).fetchall()
+        version = db.execute(DATA_VERSION).fetchone()
+        versions = ITEM + "/versions"
+        stale = _operation(0, "stale-write", definition=app)
+        for body, code in (({}, 422), (stale, 409)):
+            status, headers, _ = live.request("POST", versions, body, token=token)
+            assert status == code and "Set-Cookie" not in headers
+            assert db.execute(SESSION_TIMES).fetchall() == prior
+            assert db.execute(DATA_VERSION).fetchone() == version
+
+
 def _assert_d17_aged_sessions(live: Live, db: Connection, app: dict) -> None:
     now = datetime.now(UTC)
     owner = sessions.mint_session(db, live.owner_id, now=now - 2 * sessions.REFRESH_AFTER)

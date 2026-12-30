@@ -155,7 +155,7 @@ def _reject_disclosure(
 ) -> None:
     if pattern is None:
         return
-    for raw, key, _ in app_validator._walk(payload):
+    for raw, key, _, _ in app_validator._walk(payload):
         if key and not scan_keys:
             continue
         try:
@@ -171,7 +171,9 @@ def _copy_objects(data: dict[str, object], key: str) -> Iterator[dict[str, objec
         yield from (item for item in copies if isinstance(item, dict))
 
 
-def _check_free_text(pattern: re.Pattern[str] | None, definition: dict[str, object]) -> None:
+def _check_free_text(
+    pattern: re.Pattern[str] | None, definition: dict[str, object], *, scan_keys: bool = False
+) -> None:
     if pattern is None:
         return
     text = definition.copy()
@@ -189,12 +191,28 @@ def _check_free_text(pattern: re.Pattern[str] | None, definition: dict[str, obje
         text["statusTaxonomy"] = labels = labels.copy()
         for key in ("notAttempted", "refused", "absentFullSearch", "unreadableEvidence"):
             _reject_disclosure(pattern, labels.pop(key, None), scan_keys=True)
-    _reject_disclosure(pattern, text, scan_keys=True)
+    if isinstance(text.get("displaySettings"), dict):
+        _reject_disclosure(pattern, text.pop("displaySettings"), scan_keys=True)
+    _reject_disclosure(pattern, text, scan_keys=scan_keys)
 
 
 def check_private_text_disclosure(db: Connection, definition: dict[str, object]) -> None:
     """Reject private source and issuer names in a template's free text."""
-    _check_free_text(_private_pattern(db), definition)
+    _check_free_text(_private_pattern(db), definition, scan_keys=True)
+
+
+def _strip_binding_echoes(block: dict[str, object]) -> None:
+    for row in _copy_objects(block, "rows"):
+        if row.pop("status", None) != "not_recorded":
+            continue
+        row.pop("issuerId", None)  # The unrecorded issuer comes from the preview bindings.
+        if row.get("displayText") == "Not recorded":
+            del row["displayText"]
+    if isinstance(basis := block.get("calculationBasis"), dict):
+        block["calculationBasis"] = basis = basis.copy()
+        for exclusion in _copy_objects(basis, "exclusions"):
+            if exclusion.get("reason") == "not_recorded":
+                exclusion.pop("issuerId", None)
 
 
 def _check_preview(pattern: re.Pattern[str] | None, preview: dict[str, object]) -> None:
@@ -207,11 +225,24 @@ def _check_preview(pattern: re.Pattern[str] | None, preview: dict[str, object]) 
         block.pop("status", None)
         if block.get("message") == "Unavailable under current access.":
             del block["message"]
-        for row in _copy_objects(block, "rows"):
-            status = row.pop("status", None)
-            if status == "not_recorded" and row.get("displayText") == "Not recorded":
-                del row["displayText"]
+        _strip_binding_echoes(block)
     _reject_disclosure(pattern, data)
+
+
+def _check_recipient_preview(
+    db: Connection,
+    definition: dict[str, object],
+    pattern: re.Pattern[str] | None,
+    **scope: Unpack[app_store._Scope],
+) -> None:
+    sql = "SELECT DISTINCT issuer_id FROM connector_observations ORDER BY issuer_id LIMIT 50"
+    issuers = [issuer for (issuer,) in db.execute(sql)]
+    # Preview each issuer independently so another issuer's access cannot suppress its rows.
+    for issuer in issuers or [None]:
+        binding = {} if issuer is None else {app_preview._issuer_key(issuer): issuer}
+        bound = app_preview._Bindings(binding, None, None)
+        result = app_preview.preview_app(db, definition=definition, bindings=bound, **scope)
+        _check_preview(pattern, result)
 
 
 def member_account(account_id: int, now: datetime, *, accounts_dir: Path | None = None) -> Account:
@@ -231,7 +262,7 @@ def member_account(account_id: int, now: datetime, *, accounts_dir: Path | None 
             db.row_factory = Row
             accounts._check_made_here(db, path)
             account = accounts.account_by_id(db, account_id)
-    except (Error, OSError, accounts.StoreError) as error:
+    except (Error, OSError, TypeError, ValueError) as error:
         raise app_store.AppRefused("recipient_unavailable") from error
     if account is None or not connectors._enabled(account):
         raise app_store.AppRefused("recipient_unavailable")
@@ -245,6 +276,8 @@ def _check_activation(
     recipients: Mapping[int, Account],
     accounts_dir: Path | None,
 ) -> None:
+    from deploy_workflow.iq import app_sharing
+
     sql = """SELECT account_id FROM desk_roster
         WHERE desk_id=? AND status='active' ORDER BY account_id"""
     if rev < 1 or not (members := db.execute(sql, (scope["desk_id"],)).fetchall()):
@@ -256,42 +289,46 @@ def _check_activation(
         raise app_store.AppConflict("app_archived")
     if saved is None or saved["definition_json"] is None:
         raise app_store.AppNotFound()
-    authority, now, actor = scope["authority"], scope["now"], scope["actor"]
-    pattern = _private_pattern(db)
-    try:
-        definition = json.loads(saved["definition_json"])
-        if not isinstance(definition, dict):
-            raise app_store.AppRefused("invalid_json")
-        _reject_disclosure(pattern, scope["app_id"], scan_keys=False)
-        _check_free_text(pattern, definition)
-        owner_id = saved["owner_id"]
-        owner = recipients.get(owner_id, actor if owner_id == actor.id else None)
-        if owner is None and owner_id not in recipients:
-            owner = member_account(owner_id, now, accounts_dir=accounts_dir)
-        if owner is None or not connectors._enabled(owner) or owner.id != owner_id:
-            raise app_store.AppRefused("recipient_unavailable")
-        catalogue = load_app_catalogue(db, actor=owner, authority=authority, now=now)
-        validation = app_validator.validate_app_definition(definition, catalogue)
-    except (app_validator.InvalidAppJsonError, json.JSONDecodeError, RecursionError) as error:
-        raise app_store.AppRefused("invalid_json") from error
-    if not validation.valid:
-        raise app_store.AppRefused(validation.refusals[0].code, validation)
-    bindings = {"issuers": ["__commit_check__"], "period": None, "cutoffDate": None}
+    authority, now = scope["authority"], scope["now"]
+    definition = _validated_default(db, saved, scope, recipients, accounts_dir)
     for (member_id,) in members:
         recipient = recipients.get(member_id) or member_account(
             member_id, now, accounts_dir=accounts_dir
         )
         if not connectors._enabled(recipient) or recipient.id != member_id:
             raise app_store.AppRefused("recipient_unavailable")
-        preview = app_preview.preview_app(
-            db,
-            definition=definition,
-            bindings=bindings,
-            actor=recipient,
-            authority=authority,
-            now=now,
-        )
-        _check_preview(pattern, preview)
+        viewer = app_store._Scope(actor=recipient, authority=authority, now=now)
+        pattern = app_sharing._restricted_pattern(db, load_app_catalogue(db, **viewer))
+        _reject_disclosure(pattern, scope["app_id"])
+        _check_free_text(pattern, definition)
+        _check_recipient_preview(db, definition, pattern, **viewer)
+
+
+def _validated_default(
+    db: Connection,
+    saved: Row,
+    scope: _DefaultUpdate,
+    recipients: Mapping[int, Account],
+    accounts_dir: Path | None,
+) -> dict[str, object]:
+    authority, now, actor = scope["authority"], scope["now"], scope["actor"]
+    owner_id = saved["owner_id"]
+    owner = recipients.get(owner_id, actor if owner_id == actor.id else None)
+    if owner is None and owner_id not in recipients:
+        owner = member_account(owner_id, now, accounts_dir=accounts_dir)
+    if owner is None or not connectors._enabled(owner) or owner.id != owner_id:
+        raise app_store.AppRefused("recipient_unavailable")
+    try:
+        definition = json.loads(saved["definition_json"])
+        if not isinstance(definition, dict):
+            raise app_store.AppRefused("invalid_json")
+        catalogue = load_app_catalogue(db, actor=owner, authority=authority, now=now)
+        validation = app_validator.validate_app_definition(definition, catalogue)
+    except (app_validator.InvalidAppJsonError, json.JSONDecodeError, RecursionError) as error:
+        raise app_store.AppRefused("invalid_json") from error
+    if not validation.valid:
+        raise app_store.AppRefused(validation.refusals[0].code, validation)
+    return definition
 
 
 def set_desk_default(

@@ -214,6 +214,8 @@ jobs:
                 continue
               fi
               case "$rel" in
+                web/src/pages/iq/IqChat.tsx)
+                  add_apps_script ;;
                 web/src/pages/iq/apps/*|web/src/pages/admin/*|react_frontend/routes_apps.py|react_frontend/routes_admin*.py|web/scripts/iq-proof-p6-apps.mjs)
                   add_apps_script
                   [[ "$rel" == web/src/pages/iq/apps/* ]] || continue ;;

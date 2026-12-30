@@ -1,6 +1,6 @@
 import type { SourceRights } from "../../admin/tabs/dataSourcesApi";
 import { RequestError, request } from "../../connected/api";
-import { call, callStatus, json } from "../api";
+import { callStatus, json } from "../api";
 
 type CutoffPolicy = "as_of_date" | "accepted_utc_inclusive" | "release_vintage_inclusive";
 type CapabilityKey = Record<"connectorId" | "fieldId", string>;
@@ -44,7 +44,7 @@ type AppMethod = MethodRef & {
   available: boolean;
   unavailableReason: string | null;
 };
-export interface AppCatalogue {
+interface AppCatalogue {
   capabilities: {
     connectorId: string;
     activeVersion: number;
@@ -92,7 +92,7 @@ export type AppTemplatesResponse = {
 };
 export type InstantiateTemplateRequest = Record<"appId" | "operationId", string> &
   Partial<Pick<AppDefinition, "title" | "purpose" | "suggestedText">>;
-export type InstantiateTemplateResponse = Pick<StarterTemplate, "templateId" | "heldClauses"> & {
+type InstantiateTemplateResponse = Pick<StarterTemplate, "templateId" | "heldClauses"> & {
   app: AppReceipt;
 };
 type ScreenReceipt = AppReceipt & { screenId: string; refToken: string };
@@ -112,7 +112,8 @@ type PreviewBindings = {
   cutoffDate: string | null;
 };
 export type PreviewAppRequest = { bindings: PreviewBindings; simulateRestricted?: boolean } & (
-  { appId: string; definition?: never } | { definition: AppDefinition; appId?: never }
+  | { appId: string; expectedVersion?: number; expectedRev?: number; definition?: never }
+  | { definition: AppDefinition; appId?: never; expectedVersion?: never; expectedRev?: never }
 );
 type PreviewRow = Record<"issuerId" | "status", string> & {
   valueText: string | null;
@@ -134,6 +135,8 @@ type UnavailableBlock = { status: "unavailable"; message: string; rows: []; warn
 type AvailableBlock = PreviewRows & { status: "available" | "sparse"; blockId: string };
 type PreviewBlock = UnavailableBlock | AvailableBlock;
 export interface AppPreview {
+  appVersion?: number;
+  appRev?: number;
   modelCalls: 0;
   blocks: PreviewBlock[];
   completionStatus: "complete" | "incomplete" | "not_run";
@@ -181,6 +184,45 @@ const APPS = "/connected/iq/apps";
 const APP_TEMPLATES = "/connected/iq/app-templates";
 const appPath = (appId: string) => `${APPS}/${encodeURIComponent(appId)}`;
 const sharesPath = (appId: string) => `${appPath(appId)}/shares`;
+
+export function appPermissionDenied(failure: unknown) {
+  return failure instanceof RequestError && (failure.status === 401 || failure.status === 403);
+}
+
+export function definitiveAppFailure(failure: unknown) {
+  return failure instanceof RequestError && failure.status >= 400 && failure.status < 500;
+}
+
+export function appFailureMessage(failure: unknown, fallback: string) {
+  if (failure instanceof TypeError) return "The connection to the server failed. Try again.";
+  if (!(failure instanceof RequestError)) return fallback;
+  switch (failure.status) {
+    case 401:
+      return "Your session ended. Sign in again to continue.";
+    case 403:
+      return "You no longer have access. Ask an Admin to check your permissions.";
+    case 404:
+      return "This app or source is unavailable. Check your selection and try again.";
+    case 409:
+      if (failure.message === "stale_revision")
+        return "The app changed in another session. Reopen it from Saved apps before retrying.";
+      if (failure.message === "app_exists") return "This app ID is in use. Choose another app ID.";
+      return "The request conflicts with the current state. Refresh before retrying.";
+    case 413:
+      return "The request is too large. Reduce the amount of input and try again.";
+    case 422:
+      if (failure.message === "invalid_app_id")
+        return "Start the app ID with a letter. Use up to 48 lowercase letters, digits, - or _.";
+      if (failure.message === "obsolete_capability_schema")
+        return "A selected field has changed. Choose it again from the live catalogue.";
+      if (failure.message === "unverified_migration_required")
+        return "A selected field needs a verified migration. Review it with an Admin.";
+      return "The request did not pass validation. Review your inputs and try again.";
+    default:
+      return failure.status >= 500 ? "The service is unavailable. Try again." : fallback;
+  }
+}
+
 export const listAppTemplates = (signal?: AbortSignal) =>
   request<AppTemplatesResponse>(APP_TEMPLATES, { signal });
 export const instantiateAppTemplate = (templateId: string, body: InstantiateTemplateRequest) =>
@@ -189,13 +231,14 @@ export const instantiateAppTemplate = (templateId: string, body: InstantiateTemp
     json("POST", body),
   );
 export const getAppCatalogue = (signal?: AbortSignal) =>
-  call<AppCatalogue>("/connected/iq/app-catalogue", { signal });
+  request<AppCatalogue>("/connected/iq/app-catalogue", { signal });
 export const listApps = (signal?: AbortSignal) =>
-  call<{ apps: (AppRevision & AppAccess & { title: string })[] }>(APPS, { signal });
-export const getApp = (id: string, signal?: AbortSignal) => call<SavedApp>(appPath(id), { signal });
+  request<{ apps: (AppRevision & AppAccess & { title: string })[] }>(APPS, { signal });
+export const getApp = (id: string, signal?: AbortSignal) =>
+  request<SavedApp>(appPath(id), { signal });
 type AppVersion = { version: number; definition: AppDefinition; createdAt: string };
 export const listAppVersions = (appId: string, signal?: AbortSignal) =>
-  call<{ versions: AppVersion[] }>(`${appPath(appId)}/versions`, { signal });
+  request<{ versions: AppVersion[] }>(`${appPath(appId)}/versions`, { signal });
 export const listAppShares = (appId: string, signal?: AbortSignal) =>
   request<{ shares: AppShare[] }>(sharesPath(appId), { signal });
 type RosterRequest = { expectedRosterRev: number };
@@ -220,14 +263,14 @@ export async function validateApp(definition: AppDefinition) {
   return body;
 }
 export const createApp = (body: DefinitionRequest & { appId: string }) =>
-  call<AppReceipt>(APPS, json("POST", body));
+  request<AppReceipt>(APPS, json("POST", body));
 export const saveAppVersion = (appId: string, body: DefinitionRequest & WriteRequest) =>
-  call<AppReceipt>(`${appPath(appId)}/versions`, json("POST", body));
+  request<AppReceipt>(`${appPath(appId)}/versions`, json("POST", body));
 export const rollbackApp = (appId: string, body: WriteRequest & { targetVersion: number }) =>
-  call<AppReceipt>(`${appPath(appId)}/rollback-pointer`, json("POST", body));
+  request<AppReceipt>(`${appPath(appId)}/rollback-pointer`, json("POST", body));
 export const attachScreenRef = (appId: string, body: WriteRequest & { screenId: string }) =>
-  call<ScreenReceipt>(`${appPath(appId)}/screen-ref`, json("POST", body));
+  request<ScreenReceipt>(`${appPath(appId)}/screen-ref`, json("POST", body));
 export const previewApp = (body: PreviewAppRequest) =>
-  call<AppPreview>(`${APPS}/preview`, json("POST", body));
+  request<AppPreview>(`${APPS}/preview`, json("POST", body));
 export const evaluateTrialGrid = (body: TrialGridRequest) =>
-  call<TrialGrid>(`${APPS}/trial-grid`, json("POST", body));
+  request<TrialGrid>(`${APPS}/trial-grid`, json("POST", body));

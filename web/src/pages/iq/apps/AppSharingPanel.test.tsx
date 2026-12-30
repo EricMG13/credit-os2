@@ -151,7 +151,15 @@ it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (a
   const clone = { appId: "personal", version: 1, rev: 1, status: "private", replayed: false };
   const saved = { ...app, accessRole, liveStatus: "capability_unavailable" };
   const clonePath = `${APP}/clone`;
-  const fetch = fixture((path) => (path === clonePath ? Response.json(clone) : undefined), saved);
+  let cloned = false;
+  const fetch = fixture((path) => {
+    if (path === clonePath) {
+      cloned = true;
+      return Response.json(clone);
+    }
+    if (path === APPS && cloned)
+      return Response.json({ apps: [{ ...saved, title }, { ...clone, title: "Private review" }] });
+  }, saved);
   await openApp();
   fetch.mockClear();
   for (const name of ["Save version", "Attach to screen"]) {
@@ -166,13 +174,68 @@ it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (a
   fill(/^New private app ID/, "personal");
   click("Clone to private copy");
   expect(await screen.findByText("Cloned to personal v1")).toBeVisible();
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
   expect(fetch).toHaveBeenCalledWith(clonePath, expect.objectContaining({ method: "POST" }));
+  expect(fetch.mock.calls[1]?.[0]).toBe(APPS);
   const raw = fetch.mock.calls[0]?.[1]?.body;
   expect(JSON.parse(typeof raw === "string" ? raw : "null") as unknown).toEqual({
     newAppId: "personal",
     operationId: expect.any(String) as unknown,
   });
+  click("Composer");
+  expect(await screen.findByRole("option", { name: "Private review" })).toHaveValue(clone.appId);
+});
+
+it("withholds stale revoke actions if the share refresh fails", async () => {
+  let revoked = false;
+  fixture((path) => {
+    if (path === `${SHARES}/share-1/revoke`) {
+      revoked = true;
+      return Response.json({ ...share, status: "revoked" });
+    }
+    if (path === SHARES)
+      return revoked
+        ? Response.json({ error: "unavailable" }, { status: 503 })
+        : Response.json({ shares: [share] });
+    if (path === VERSIONS) return Response.json({ versions: [{ version: 2 }] });
+  });
+  await openApp();
+  click("Sharing & Versions");
+  fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+  expect(await screen.findByText("Share revoked.")).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Shares could not be loaded.");
+  expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry shares" })).toBeEnabled();
+});
+
+it("replays an ambiguous rollback with the same operation ID and original revision", async () => {
+  const rollbackPath = `${APP}/rollback-pointer`;
+  const receipt = { version: 1, rev: 7 };
+  let attempts = 0;
+  const fetch = fixture((path) => {
+    if (path === rollbackPath)
+      return ++attempts === 1
+        ? Response.json({ error: "unavailable" }, { status: 503 })
+        : Response.json(receipt);
+    if (path === APP && attempts > 0) return Response.json({ ...app, ...receipt });
+    if (path === VERSIONS) return Response.json({ versions: [{ version: 1 }, { version: 2 }] });
+    if (path === SHARES) return Response.json({ shares: [] });
+  });
+  await openApp();
+  click("Sharing & Versions");
+  fireEvent.click(await screen.findByRole("button", { name: "Roll back pointer" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The service is unavailable");
+  click("Roll back pointer");
+  expect(await screen.findByText("Rolled back to v1.")).toBeVisible();
+  const writes = fetch.mock.calls.filter(([path]) => path === rollbackPath);
+  expect(writes).toHaveLength(2);
+  const raw = writes[0]?.[1]?.body;
+  expect(JSON.parse(typeof raw === "string" ? raw : "null") as unknown).toEqual({
+    targetVersion: 1,
+    expectedRev: 6,
+    operationId: expect.any(String) as unknown,
+  });
+  expect(writes[1]?.[1]?.body).toBe(raw);
 });
 
 it("makes no requests without a saved app", () => {

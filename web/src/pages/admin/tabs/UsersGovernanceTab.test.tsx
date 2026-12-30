@@ -162,6 +162,55 @@ it.each([200, 403, 501])("applies desk access with defaults HTTP %i", async (sta
   else expect(screen.getByRole("alert")).toHaveTextContent("Desk defaults: Not available");
 });
 
+it.each([401, 403])("withholds all governance records on desk HTTP %i", async (status) => {
+  let authorized = true;
+  const denied = () => Response.json({ error: "forbidden" }, { status });
+  const fetch = await openDesk({
+    "GET /auth/me": () => (authorized ? Response.json({ account: admin }) : denied()),
+    "GET /admin/api/users/audit-log": () =>
+      Response.json({
+        entries: [
+          {
+            id: 1,
+            source: "adm_audit_log",
+            actor_id: 1,
+            action: "Grant updated",
+            target: "Sam Analyst",
+            reason: "Desk coverage",
+            created_at: at,
+          },
+        ],
+      }),
+    [`GET ${defaultsPath}`]: () => (authorized || status === 401 ? defaultsReply() : denied()),
+    [`POST ${rosterPath}`]: denied,
+  });
+  authorized = false;
+  if (status === 401) {
+    press("Remove");
+    const form = screen.getByRole("form", { name: "Desk membership" });
+    edit(form, /^Roster reason/, "Desk transfer");
+    fireEvent.submit(form);
+  } else {
+    press("Refresh roster");
+  }
+  expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");
+  const reads = fetch.mock.calls.length;
+  press("Accounts & invites");
+  expect(screen.queryByText("Sam Analyst")).toBeNull();
+  press("Access & entitlements");
+  expect(screen.queryByText("Enabled")).toBeNull();
+  press("Audit log");
+  expect(screen.queryByRole("grid", { name: "Governance audit log" })).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(reads);
+  press("Retry");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");
+  authorized = true;
+  press("Retry");
+  expect(await screen.findByText("Desk coverage")).toBeVisible();
+  press("Accounts & invites");
+  expect(screen.getByText("Sam Analyst")).toBeVisible();
+});
+
 it.each(["immediate", "pending"])("handles roster removal with a %s response", async (mode) => {
   let rev = 2;
   let release!: () => void;

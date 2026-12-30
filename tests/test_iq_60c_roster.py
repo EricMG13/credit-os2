@@ -8,6 +8,7 @@ import pytest
 import test_iq_60a_catalogue as fixture
 from test_iq_60a_catalogue import ALICE, AUTH, BOB, NOW, STAMP, app, host
 from test_iq_60a_store import _create, _fails, _request
+from test_iq_60b_preview import _approve, _record
 
 from deploy_workflow.accounts.store import open_db, write_transaction
 from deploy_workflow.iq import app_preview
@@ -148,6 +149,28 @@ def test_short_private_issuer_does_not_block_unrelated_default(host, app):
         _fails(422, "private_value_forbidden", _activate, host, app_id=key)
         assert _defaults(host)["defaults"] == []
     create_app(host, app | {"title": "Completion, action, version"})
+    assert _activate(host)["status"] == "active"
+
+
+@pytest.mark.parametrize("location", ["title", "observation"])
+def test_default_approval_checks_each_recipients_restricted_labels(host, app, location):
+    label = "Granite Vault Signal"
+    with host:
+        _approve(host, "conn_named", audience=fixture.NAMED, label=label)
+        if location == "observation":
+            _record(host, "issuer_a", display=f"Attributed to {label}")
+    _update(host, 0, account_id=ALICE.id)
+    _update(host, 1)
+    create_app(host, (app | {"title": f"Review {label}"}) if location == "title" else app)
+    _fails(422, "private_value_forbidden", _activate, host)
+    assert _defaults(host)["defaults"] == []
+
+
+def test_default_approval_ignores_structural_keys_matching_restricted_labels(host, app):
+    with host:
+        _approve(host, "conn_named", audience=fixture.NAMED, label="Title")
+    _update(host, 0)
+    create_app(host, app)
     assert _activate(host)["status"] == "active"
 
 

@@ -17,6 +17,7 @@ from test_iq_60a_routes import (
     UNAVAILABLE,
     Live,
     _create,
+    _operation,
     app,
     host,
     live,
@@ -338,8 +339,64 @@ def test_saved_preview_bindings_precede_ownership(live, app, host, monkeypatch):
             assert post(payload, as_token=token)[::2] == (404, UNAVAILABLE)
 
 
+def test_saved_preview_pins_displayed_version_and_revision(live, app):
+    assert live.call("POST", APPS, _create(app))[0] == 201
+    item = APPS + "/rv_app_1"
+    edit = _operation(1, "edit", definition=app | {"title": "Revised credit check"})
+    assert live.call("POST", item + "/versions", edit)[0] == 201
+    rollback = _operation(2, "rollback", targetVersion=1)
+    assert live.call("POST", item + "/rollback-pointer", rollback)[0] == 200
+    post = partial(live.call, "POST", PREVIEW)
+    payload = SAVED | _bind()
+    for stale in ({"expectedVersion": 2}, {"expectedRev": 2}):
+        assert post(payload | stale) == (409, {"error": "stale_revision"})
+    for malformed in ({"expectedVersion": True}, {"expectedRev": None}):
+        assert post(payload | malformed) == (422, {"error": "invalid_request"})
+    status, result = post(payload | {"expectedVersion": 1, "expectedRev": 3})
+    assert (status, result["appVersion"], result["appRev"]) == (200, 1, 3)
+    draft = {"definition": app} | _bind()
+    status, result = post(draft)
+    assert status == 200 and {"appVersion", "appRev"}.isdisjoint(result)
+    assert post(draft | {"expectedRev": 1}) == (422, {"error": "invalid_request"})
+
+
 def _cells(grid):
     return [row["cells"][0] for row in grid["rows"]]
+
+
+def test_trial_evidence_ceiling_round_trips(live, definition, docs):
+    post = partial(live.call, "POST", TRIAL)
+    body = {"definition": definition, "documents": docs}
+    docs[2]["clauses"]["leverage"] = "x" * (33 * 1024)
+    assert post(body) == (422, {"error": "trial_evidence_too_large"})
+    docs[2]["clauses"]["leverage"] = ""
+    available = 24_576 - len(json.dumps(docs).encode("utf-8"))
+    docs[2]["clauses"]["leverage"] = "x" * (available + 1)
+    assert post(body) == (422, {"error": "trial_evidence_too_large"})
+    docs[2]["clauses"]["leverage"] = "x" * available
+    assert len(json.dumps(docs).encode("utf-8")) == 24_576
+    status, grid = post(body)
+    assert status == 200 and grid["trialReceipt"]
+    prior = {
+        row["docId"]: {cell["blockId"]: cell for cell in row["cells"]} for row in grid["rows"][:3]
+    }
+    confirmation = body | {
+        "priorCells": prior,
+        "trialConfirmed": True,
+        "trialReceipt": grid["trialReceipt"],
+    }
+    assert len(json.dumps(confirmation).encode("utf-8")) <= 65536
+    status, confirmed = post(confirmation)
+    assert status == 200 and confirmed["bulkOfferAllowed"] is True
+
+
+def test_trial_refuses_when_confirmation_metadata_exceeds_request_limit(live, definition, docs):
+    definition["statusTaxonomy"]["refused"] = "x" * 18_000
+    for doc in docs[:3]:
+        doc["access"] = "denied"
+    payload = {"definition": definition, "documents": docs}
+    assert len(json.dumps(payload).encode("utf-8")) < 65536
+    assert live.call("POST", TRIAL, payload) == (422, {"error": "trial_evidence_too_large"})
 
 
 def _check_trial_confirmation(trial, docs, grid, confirmed):

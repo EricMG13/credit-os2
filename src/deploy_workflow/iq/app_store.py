@@ -2,10 +2,11 @@
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import closing, nullcontext
 from datetime import datetime
 from hashlib import sha256
+from pathlib import Path
 from sqlite3 import Connection, Row, connect
 from typing import Any, Literal, NotRequired, TypedDict, Unpack, cast
 from uuid import uuid4
@@ -61,6 +62,11 @@ class _Scope(TypedDict):
     now: datetime
 
 
+class _AccessScope(_Scope):
+    accounts_dir: NotRequired[Path | None]
+    owners: NotRequired[Mapping[int, Account] | None]
+
+
 class _Write(_Scope):
     expected_rev: int
     operation_id: str
@@ -112,6 +118,10 @@ def _resolve_authority(scope: _Scope) -> None:
     except AuthorityUnavailableError as error:
         raise AppUnavailable() from error
     scope["authority"] = auth
+
+
+def _actor_scope(scope: _Scope) -> _Scope:
+    return {"actor": scope["actor"], "authority": scope["authority"], "now": scope["now"]}
 
 
 def _json(value: object) -> str:
@@ -388,7 +398,7 @@ def resolve_screen_app_ref(
     screen_id: str,
     *,
     expected_owner: int | None = None,
-    **scope: Unpack[_Scope],
+    **scope: Unpack[_AccessScope],
 ) -> dict[str, object] | None:
     """Read a projected screen attachment under the viewer's current app access."""
     from deploy_workflow.iq import app_sharing

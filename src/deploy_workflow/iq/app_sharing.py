@@ -11,7 +11,6 @@ from sqlite3 import Connection, Row
 from typing import NotRequired, Unpack, cast
 
 from deploy_workflow.accounts.store import Account, write_transaction
-from deploy_workflow.iq import app_preview as preview
 from deploy_workflow.iq import app_roster as roster
 from deploy_workflow.iq import app_store as store
 from deploy_workflow.iq import app_validator as validator
@@ -36,7 +35,8 @@ _ACCESS = """WITH candidates(app_id, version, role, priority, desk_id) AS (
     WHERE d.status='active' AND s.status='private' AND ?2>=1
 ), ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY priority, desk_id) AS rank
     FROM candidates WHERE ?3 IS NULL OR app_id=?3
-) SELECT r.app_id AS appId, r.version, r.role AS accessRole, s.rev, s.status, d.title,
+) SELECT r.app_id AS appId, r.version, r.role AS accessRole, s.owner_id AS ownerId,
+    s.rev, s.status, d.title,
     d.definition_json FROM ranked r JOIN app_state s USING (app_id)
 JOIN app_definitions d ON (d.app_id,d.version)=(r.app_id,r.version) WHERE rank=1 ORDER BY appId"""
 _SHARE = """SELECT share_id AS shareId, app_id AS appId, recipient_id AS recipientId,
@@ -68,6 +68,19 @@ def _roster_rev(db: Connection) -> int:
         return rev if (rev := roster.current_roster_rev(db)) <= store._MAX_INT else 0
     except store.AppUnavailable:
         return 0
+
+
+def _owner_active(
+    owner_id: int, scope: _Scope, accounts_dir: Path | None, owners: Mapping[int, Account] | None
+) -> bool:
+    if accounts_dir is not None:
+        try:
+            owner = roster.member_account(owner_id, scope["now"], accounts_dir=accounts_dir)
+        except store.AppRefused:
+            return False
+    else:
+        owner = owners.get(owner_id) if owners is not None else None
+    return owner is not None and connectors._enabled(owner) and owner.id == owner_id
 
 
 def _grant_target(db: Connection, app_id: str, scope: _GrantScope) -> tuple[Row, int]:
@@ -112,24 +125,6 @@ def _restricted_pattern(db: Connection, catalogue: AppCatalogue) -> re.Pattern[s
     return re.compile(rf"(?<![a-z0-9])(?:{escaped})(?![a-z0-9])") if escaped else None
 
 
-def _check_authored_text(pattern: re.Pattern[str] | None, definition: _Object) -> None:
-    if pattern is None:
-        return
-    fixed = {"subjectType", "defaultCutoffPolicy", "audienceRequest"}
-    text = {key: value for key, value in definition.items() if key not in fixed}
-    for block in roster._copy_objects(text, "blocks"):
-        for key in ("kind", "capabilityPin", "methodRef"):
-            block.pop(key, None)
-        if isinstance(pause := block.get("pauseRule"), dict):
-            block["pauseRule"] = {k: v for k, v in pause.items() if k not in ("trigger", "mode")}
-    for pause in roster._copy_objects(text, "pauseRules"):
-        pause.pop("trigger", None)
-        pause.pop("action", None)
-    if isinstance(text.get("displaySettings"), dict):
-        roster._reject_disclosure(pattern, text.pop("displaySettings"), scan_keys=True)
-    roster._reject_disclosure(pattern, text, scan_keys=False)
-
-
 def _check_grant(
     db: Connection, app_id: str, version: int, recipient_key: tuple[str, int], scope: _GrantScope
 ) -> None:
@@ -148,14 +143,12 @@ def _check_grant(
         raise store.AppRefused("recipient_unavailable")
     viewer: _Scope = {"actor": account, "authority": authority, "now": now}
     pattern = _restricted_pattern(db, load_app_catalogue(db, **viewer))
-    _check_authored_text(pattern, definition)
+    roster._check_free_text(pattern, definition)
     roster._reject_disclosure(pattern, app_id)
     catalogue = load_app_catalogue(db, actor=scope["actor"], authority=authority, now=now)
     if not (checked := validator.validate_app_definition(definition, catalogue)).valid:
         raise store.AppRefused(checked.refusals[0].code, checked)
-    bound = {"issuers": ["__commit_check__"], "period": None, "cutoffDate": None}
-    result = preview.preview_app(db, definition=definition, bindings=bound, **viewer)
-    roster._check_preview(pattern, result)
+    roster._check_recipient_preview(db, definition, pattern, **viewer)
 
 
 def _share_row(db: Connection, key: str, owner: int, share: str) -> _Result:
@@ -249,14 +242,21 @@ def sanitize_definition_for_recipient(definition: _Object, catalogue: AppCatalog
 def _recipient_definition(row: Row, pattern: re.Pattern[str] | None) -> _Object | None:
     definition: _Object = json.loads(row["definition_json"])
     try:
-        _check_authored_text(pattern, definition)
+        roster._check_free_text(pattern, definition)
         roster._reject_disclosure(pattern, row["appId"])
     except store.AppRefused:
         return None
     return definition
 
 
-def open_shared_or_owned_app(db: Connection, app_id: str, **scope: Unpack[_Scope]) -> _Result:
+def open_shared_or_owned_app(
+    db: Connection,
+    app_id: str,
+    *,
+    accounts_dir: Path | None = None,
+    owners: Mapping[int, Account] | None = None,
+    **scope: Unpack[_Scope],
+) -> _Result:
     _authorize(scope)
     with read_transaction(db):
         row = connectors._cursor(db, _ACCESS, scope["actor"].id, _roster_rev(db), app_id).fetchone()
@@ -265,6 +265,8 @@ def open_shared_or_owned_app(db: Connection, app_id: str, **scope: Unpack[_Scope
         access = {"accessRole": row["accessRole"], "grantedVersion": row["version"]}
         if access["accessRole"] == "owner":
             return store.get_app(db, app_id, **scope) | access
+        if not _owner_active(row["ownerId"], scope, accounts_dir, owners):
+            raise store.AppNotFound()
         catalogue = load_app_catalogue(db, **scope)
         if (definition := _recipient_definition(row, _restricted_pattern(db, catalogue))) is None:
             raise store.AppNotFound()
@@ -282,15 +284,24 @@ def open_shared_or_owned_app(db: Connection, app_id: str, **scope: Unpack[_Scope
         return result
 
 
-def list_accessible_apps(db: Connection, **scope: Unpack[_Scope]) -> list[_Result]:
+def list_accessible_apps(
+    db: Connection,
+    *,
+    accounts_dir: Path | None = None,
+    owners: Mapping[int, Account] | None = None,
+    **scope: Unpack[_Scope],
+) -> list[_Result]:
     _authorize(scope)
     with read_transaction(db):
         rows = connectors._cursor(db, _ACCESS, scope["actor"].id, _roster_rev(db), None).fetchall()
-        shared = any(row["accessRole"] != "owner" for row in rows)
-        pattern = _restricted_pattern(db, load_app_catalogue(db, **scope)) if shared else None
+        owner_ids = {row["ownerId"] for row in rows if row["accessRole"] != "owner"}
+        active = {key for key in owner_ids if _owner_active(key, scope, accounts_dir, owners)}
+        pattern = _restricted_pattern(db, load_app_catalogue(db, **scope)) if active else None
         results = []
         for row in rows:
-            if row["accessRole"] != "owner" and _recipient_definition(row, pattern) is None:
+            if row["accessRole"] != "owner" and (
+                row["ownerId"] not in active or _recipient_definition(row, pattern) is None
+            ):
                 continue
             keys = ("appId", "version", "rev", "status", "title", "accessRole")
             app = {key: row[key] for key in keys} | {"grantedVersion": row["version"]}
@@ -306,13 +317,14 @@ def clone_app(
     *,
     new_app_id: str,
     operation_id: str,
-    **scope: Unpack[_Scope],
+    **access: Unpack[store._AccessScope],
 ) -> _Result:
-    _authorize(scope)
+    _authorize(access)
     with write_transaction(db):
-        source = open_shared_or_owned_app(db, source_app_id, **scope)
+        source = open_shared_or_owned_app(db, source_app_id, **access)
         definition = _load_definition(db, source_app_id, source["grantedVersion"])
         definition["audienceRequest"] = "private"
+        scope = store._actor_scope(access)
         catalogue = load_app_catalogue(db, **scope)
         req: _Write = {**scope, "operation_id": operation_id, "expected_rev": 0}
         if not store._check_preview_pins(definition, catalogue):

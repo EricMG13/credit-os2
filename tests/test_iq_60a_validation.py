@@ -89,6 +89,22 @@ def test_parser_and_graph(app: dict, catalogue: validator.AppCatalogue) -> None:
     _refuse(app, catalogue, "limit_exceeded")
 
 
+@pytest.mark.parametrize("kind", ["text", "date"])
+def test_comparison_requires_numeric_measure(app, catalogue, kind):
+    key = ("conn_rv", "oas_bps")
+    field = replace(catalogue.capabilities[key], value_kind=kind)
+    source = replace(catalogue, capabilities={**catalogue.capabilities, key: field})
+    _refuse(app, source, "non_numeric_comparison")
+
+
+def test_binding_names_exempt_validated_references_only(app, catalogue):
+    bindings = catalogue.credential_binding_names | {"whats-changed", "m1", "prod_api_binding"}
+    source = replace(catalogue, credential_binding_names=bindings)
+    assert validator.validate_app_definition(app, source).valid
+    for name in ("whats-changed", "m1", "prod_api_binding"):
+        _refuse(app | {"purpose": f"Read {name}."}, source, "path_or_secret_forbidden")
+
+
 def test_comparison_includes_its_own_pin_dimension(app, catalogue):
     cmp = app["blocks"][3]
     cmp["inputBindings"].pop()
