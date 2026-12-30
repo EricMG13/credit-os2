@@ -456,6 +456,10 @@ it("loads the current desk grant when a shared source returns 404 on clone", asy
     rev: 7,
     definition: { ...app.definition, title: "Desk review" },
   };
+  let finishListing: (response: Response) => void = vi.fn();
+  const pendingListing = new Promise<Response>((resolve) => {
+    finishListing = resolve;
+  });
   let attempted = false;
   const fetch = fixture((path) => {
     if (path === `${APP}/clone`) {
@@ -463,6 +467,7 @@ it("loads the current desk grant when a shared source returns 404 on clone", asy
       return Response.json({ error: "unavailable" }, { status: 404 });
     }
     if (path === APP && attempted) return Response.json(replacement);
+    if (path === APPS && attempted) return pendingListing;
   }, original);
   await openApp();
   fill(/^Title/, "Old shared draft");
@@ -481,6 +486,22 @@ it("loads the current desk grant when a shared source returns 404 on clone", asy
   expect(screen.getByLabelText(/^Title/)).toHaveValue("Desk review");
   expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
   expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2);
+
+  fill(/^Saved apps/, "");
+  expect(screen.getByLabelText(/^Saved apps/)).toHaveValue("");
+  expect(screen.queryByRole("option", { name: title })).toBeNull();
+  expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
+  await waitFor(() => {
+    expect(fetch.mock.calls.filter(([path]) => path === APPS)).toHaveLength(2);
+  });
+  await act(async () => {
+    finishListing(
+      Response.json({ apps: [{ ...replacement, title: replacement.definition.title }] }),
+    );
+    await pendingListing;
+  });
+  expect(screen.queryByRole("option", { name: title })).toBeNull();
+  expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
 });
 
 it.each([

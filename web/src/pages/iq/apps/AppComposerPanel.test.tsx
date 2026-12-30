@@ -345,6 +345,7 @@ it.each([
 ] as const)(
   "reloads a changed grant after %s at %s for a %s source (rev %i)",
   async (action, endpoint, accessRole, rev) => {
+    const refresh = deferredResponse();
     let attempted = false;
     const original = { ...saved, accessRole, grantedVersion: 1, rev, definition };
     const replacement = {
@@ -355,8 +356,8 @@ it.each([
       rev: 2,
       definition: { title: "Desk review", blocks: [cmpBlock] },
     };
-    setup(false, (path) => {
-      if (path === APPS) return Response.json({ apps: [original] });
+    const { requests } = setup(false, (path) => {
+      if (path === APPS) return attempted ? refresh.response : Response.json({ apps: [original] });
       if (path === APP) return Response.json(attempted ? replacement : original);
       if (path === endpoint) {
         attempted = true;
@@ -373,6 +374,22 @@ it.each([
     expect(input("Saved apps")).toHaveValue("review");
     expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
     expect(order()).toHaveLength(1);
+
+    await waitFor(() => {
+      expect(input("Saved apps")).toBeEnabled();
+    });
+    fill("Saved apps", "");
+    expect(input("Saved apps")).toHaveValue("");
+    expect(screen.queryByRole("option", { name: definition.title })).toBeNull();
+    expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
+    await waitFor(() => {
+      expect(requests.filter(({ path }) => path === APPS)).toHaveLength(2);
+    });
+
+    const latest = { ...replacement, title: "Latest desk review", grantedVersion: 3, rev: 3 };
+    await refresh.resolve(Response.json({ apps: [latest] }));
+    expect(screen.queryByRole("option", { name: "Desk review" })).toBeNull();
+    expect(screen.getByRole("option", { name: "Latest desk review" })).toHaveValue("review");
   },
 );
 
@@ -422,6 +439,43 @@ it("hides a missing saved app after a detail 404 and keeps the new draft", async
   });
   await listing.resolve(Response.json({ apps: [] }));
 });
+
+it.each([false, true])(
+  "reconciles the selected app after opening another app returns 404 (still listed: %s)",
+  async (stillListed) => {
+    const other = { ...saved, appId: "other", title: "Other review" };
+    const refresh = deferredResponse();
+    let attempted = false;
+    const { requests } = setup(false, (path) => {
+      if (path === `${APPS}/${other.appId}`) {
+        attempted = true;
+        return notFound();
+      }
+      if (path === APPS)
+        return attempted ? refresh.response : Response.json({ apps: [saved, other] });
+    });
+
+    await openSaved();
+    fill("Title", "Unsaved issuer review");
+    fill("Issuers", "issuer_a");
+    expect(screen.getByRole("option", { name: other.title })).toHaveValue(other.appId);
+    fill("Saved apps", other.appId);
+    expect(await screen.findByRole("alert")).toHaveTextContent(appUnavailable);
+    expect(screen.queryByRole("option", { name: other.title })).toBeNull();
+    await waitFor(() => {
+      expect(requests.filter(({ path }) => path === APPS)).toHaveLength(2);
+    });
+
+    await refresh.resolve(Response.json({ apps: stillListed ? [saved] : [] }));
+    const options = within(input("Saved apps")).getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual(
+      stillListed ? ["New draft", saved.title] : ["New draft"],
+    );
+    expect(input("Saved apps")).toHaveValue(stillListed ? saved.appId : "");
+    expect(input("Title")).toHaveValue(stillListed ? "Unsaved issuer review" : "");
+    expect(input("Issuers")).toHaveValue(stillListed ? "issuer_a" : "");
+  },
+);
 
 it("hides an invalidated app immediately and through a failed list retry until reauthorized", async () => {
   const refresh = deferredResponse();

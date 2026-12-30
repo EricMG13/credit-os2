@@ -119,6 +119,9 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   const [draftKey, setDraftKey] = useState(0);
   const [saved, setSaved] = useState<SavedApp>();
   const [createdApps, setCreatedApps] = useState<Record<string, string>>({});
+  const [titleOverrides, setTitleOverrides] = useState(
+    () => new Map<string, { title: string; clearAtGen: number }>(),
+  );
   const [listSnapshot, setListSnapshot] = useState(listing.value);
   const [accessCheckGen, setAccessCheckGen] = useState<number | null>(null);
   const [pendingReload, setPendingReload] = useState<PendingReload>();
@@ -221,10 +224,10 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
       setCreatedApps((created) =>
         Object.fromEntries(Object.entries(created).filter(([appId]) => appId !== revokedId)),
       );
-      refreshApps();
+      refreshAndCheckApps();
       setMessage({ error: true, text: APP_UNAVAILABLE });
     },
-    [refreshApps],
+    [refreshAndCheckApps],
   );
   const invalidateSaved = useCallback(
     (revokedId: string) => {
@@ -264,10 +267,13 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   if (!busy && listing.value && listSnapshot !== listing.value) {
     setListSnapshot(listing.value);
     setCreatedApps({});
-    if (unavailable.ids.size && listing.value.gen >= unavailable.clearAtGen) {
+    const { gen } = listing.value;
+    const pendingTitles = [...titleOverrides].filter(([, { clearAtGen }]) => gen < clearAtGen);
+    if (pendingTitles.length !== titleOverrides.size) setTitleOverrides(new Map(pendingTitles));
+    if (unavailable.ids.size && gen >= unavailable.clearAtGen) {
       setUnavailable({ ids: new Set<string>(), clearAtGen: 0 });
     }
-    if (accessCheckGen !== null && listing.value.gen >= accessCheckGen) {
+    if (accessCheckGen !== null && gen >= accessCheckGen) {
       setAccessCheckGen(null);
       const target = saved ?? pendingReload;
       if (target) {
@@ -332,12 +338,18 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   );
   const archivedIds = new Set(apps.filter((a) => a.status !== "private").map((a) => a.appId));
   if (id && archived) archivedIds.add(id);
-  const titles = Object.entries(createdApps);
-  for (const { appId, title } of apps) titles.push([appId, title]);
-  if (id) titles.push([id, base.title]);
-  const appTitles = Object.fromEntries(
-    titles.filter(([appId]) => !archivedIds.has(appId) && !unavailable.ids.has(appId)),
-  );
+  const canShowTitle = (appId: string) => !archivedIds.has(appId) && !unavailable.ids.has(appId);
+  const appTitles = new Map<string, string>();
+  for (const { appId, title } of apps) {
+    if (canShowTitle(appId)) appTitles.set(appId, title);
+  }
+  for (const [appId, title] of Object.entries(createdApps)) {
+    if (canShowTitle(appId)) appTitles.set(appId, title);
+  }
+  for (const [appId, { title }] of titleOverrides) {
+    if (canShowTitle(appId)) appTitles.set(appId, title);
+  }
+  if (id && canShowTitle(id)) appTitles.set(id, base.title);
   const fieldOptions = fields.map(({ source, field }, i): Option => [
     String(i),
     `${source.connectorId} · ${field.label}`,
@@ -452,6 +464,11 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
             fresh.rev !== current.rev))
       ) {
         showSaved(fresh);
+        const clearAtGen = listSeq.current + 1;
+        setTitleOverrides((previous) =>
+          new Map(previous).set(fresh.appId, { title: fresh.definition.title, clearAtGen }),
+        );
+        refreshAndCheckApps();
         setMessage({ error: true, text: GRANT_UPDATED });
         return "handled";
       }
@@ -651,7 +668,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
         <div className="grid gap-2 sm:grid-cols-3">
           <ComposerSelect
             label="Saved apps"
-            options={[["", "New draft"], ...Object.entries(appTitles)]}
+            options={[["", "New draft"], ...appTitles]}
             onChange={selectApp}
             value={id}
           />
