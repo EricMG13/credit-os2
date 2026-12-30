@@ -23,9 +23,8 @@ const REFUSALS: Partial<Record<string, string>> = {
     "Choose an app ID that starts with a lowercase letter and uses only lowercase letters, numbers, hyphens or underscores, up to 48 characters.",
   "503 unavailable": "Starter templates are currently unavailable. Try again later.",
 };
-const INSTANTIATE_FAILURE = "Could not create an app from this template.";
 const CARD = "grid content-start gap-2 rounded-md border border-border-hairline p-3";
-const aborted = (signal: AbortSignal) => signal.aborted;
+const SECONDARY = { size: "sm", color: "secondary" } as const;
 
 function newAppId(templateId: string) {
   const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
@@ -74,7 +73,7 @@ export function AppTemplatesPanel({
     const active = lifetime.current;
     if (busy || !active || active.locked || template.qualificationStatus !== "verified") return;
     const { signal } = active.controller;
-    if (aborted(signal)) return;
+    if (signal.aborted) return;
     active.locked = true;
     setSubmitting(true);
     onBusyChange(true);
@@ -90,17 +89,17 @@ export function AppTemplatesPanel({
           }
         : { operationId, appId: newAppId(template.templateId) };
       const { app, heldClauses } = await api.instantiateAppTemplate(template.templateId, body);
-      if (aborted(signal)) return;
+      if (signal.aborted) return;
       await onOpenApp(app.appId, signal, heldClauses);
-      if (!aborted(signal)) setCustom(undefined);
+      if (!signal.aborted) setCustom(undefined);
     } catch (failure) {
-      if (aborted(signal)) return;
+      if (signal.aborted) return;
       const key =
         failure instanceof RequestError ? `${String(failure.status)} ${failure.message}` : "";
-      setError(REFUSALS[key] ?? INSTANTIATE_FAILURE);
+      setError(REFUSALS[key] ?? "Could not create an app from this template.");
     } finally {
       active.locked = false;
-      if (!aborted(signal)) {
+      if (!signal.aborted) {
         setSubmitting(false);
         onBusyChange(false);
       }
@@ -122,12 +121,9 @@ export function AppTemplatesPanel({
             <li>Save private versions, inspect history, or clone privately.</li>
           </ol>
           <Button
-            size="sm"
-            color="secondary"
+            {...SECONDARY}
             className="justify-self-start"
-            onPress={() => {
-              setOnboarding(false);
-            }}
+            onPress={() => setOnboarding(false)}
           >
             Dismiss onboarding
           </Button>
@@ -141,6 +137,7 @@ export function AppTemplatesPanel({
           {gallery.value.templates.map((template) => {
             const { templateId, title, purpose, methodId, methodVersion, heldClauses } = template;
             const needsReview = template.qualificationStatus !== "verified";
+            const blocked = disabled || needsReview;
             const open = custom?.templateId === templateId;
             return (
               <article key={templateId} aria-label={title} className={CARD}>
@@ -159,20 +156,16 @@ export function AppTemplatesPanel({
                 <TemplateHolds clauses={heldClauses} />
                 <div className="flex flex-wrap gap-2">
                   <Button
-                    size="sm"
-                    color="secondary"
-                    isDisabled={disabled || needsReview}
-                    onPress={() => {
-                      void instantiate(template);
-                    }}
+                    {...SECONDARY}
+                    isDisabled={blocked}
+                    onPress={() => void instantiate(template)}
                   >
                     Use defaults
                   </Button>
                   <Button
-                    size="sm"
-                    color="secondary"
+                    {...SECONDARY}
                     aria-expanded={open}
-                    isDisabled={disabled || needsReview}
+                    isDisabled={blocked}
                     onPress={() => {
                       setCustom(open ? undefined : { templateId, appId: newAppId(templateId) });
                     }}
@@ -187,34 +180,17 @@ export function AppTemplatesPanel({
                       void instantiate(template, new FormData(event.currentTarget));
                     }}
                   >
-                    <fieldset disabled={disabled || needsReview} className="grid min-w-0 gap-2">
-                      <Input
-                        label="App ID"
-                        name="appId"
-                        defaultValue={custom.appId}
-                        maxLength={48}
-                        isRequired
-                      />
-                      <Input
-                        label="Title"
-                        name="title"
-                        defaultValue={title}
-                        maxLength={120}
-                        isRequired
-                      />
-                      <Input
-                        label="Purpose"
-                        name="purpose"
-                        defaultValue={purpose}
-                        maxLength={400}
-                        isRequired
-                      />
-                      <Button
-                        type="submit"
-                        size="sm"
-                        color="secondary"
-                        className="justify-self-start"
-                      >
+                    <fieldset disabled={blocked} className="grid min-w-0 gap-2">
+                      {(
+                        [
+                          [{ label: "App ID", name: "appId", maxLength: 48 }, custom.appId],
+                          [{ label: "Title", name: "title", maxLength: 120 }, title],
+                          [{ label: "Purpose", name: "purpose", maxLength: 400 }, purpose],
+                        ] as const
+                      ).map(([field, value]) => (
+                        <Input key={field.name} {...field} defaultValue={value} isRequired />
+                      ))}
+                      <Button {...SECONDARY} type="submit" className="justify-self-start">
                         Create private app
                       </Button>
                     </fieldset>
@@ -231,16 +207,13 @@ export function AppTemplatesPanel({
               </Badge>
               <p>{example.heldReason}</p>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" color="secondary" isDisabled aria-disabled="true">
+                <Button {...SECONDARY} isDisabled aria-disabled="true">
                   Launch Leveraged Loans (LL-2)
                 </Button>
                 <Button
-                  size="sm"
-                  color="secondary"
+                  {...SECONDARY}
                   isDisabled={disabled}
-                  onPress={() => {
-                    onOpenSafeAlternative(example.safeAlternative.label);
-                  }}
+                  onPress={() => onOpenSafeAlternative(example.safeAlternative.label)}
                 >
                   Safe alternative
                 </Button>

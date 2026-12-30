@@ -49,19 +49,27 @@ const gallery: AppTemplatesResponse = {
   ],
 };
 const appId = "private-review";
-const templatePath = "/app-templates";
+const templatePath = "/connected/iq/app-templates";
+const appsPath = "/connected/iq/apps";
+const appPath = `${appsPath}/${appId}`;
 const receipt = { appId, version: 1, rev: 1, status: "private", replayed: false };
+const context = { blockId: "ctx", kind: "context_selector", order: 0, capabilityPin: null };
 const refusal = (status: number, error: string) => Response.json({ error }, { status });
+const created = (template: StarterTemplate) =>
+  Response.json(
+    { app: receipt, templateId: template.templateId, heldClauses: template.heldClauses },
+    { status: 201 },
+  );
 type Reply = (path: string, init?: RequestInit) => Response | Promise<Response> | undefined;
 
 function fixture(reply?: Reply) {
   const fetch = vi.fn((path: string, init?: RequestInit) => {
     const response = reply?.(path, init);
     if (response) return Promise.resolve(response);
-    if (path.endsWith(templatePath)) return Promise.resolve(Response.json(gallery));
+    if (path === templatePath) return Promise.resolve(Response.json(gallery));
     if (path.endsWith("/app-catalogue"))
       return Promise.resolve(Response.json({ capabilities: [], methods: [], blockKinds: [] }));
-    if (path.endsWith("/apps")) return Promise.resolve(Response.json({ apps: [] }));
+    if (path === appsPath) return Promise.resolve(Response.json({ apps: [] }));
     return Promise.resolve(refusal(404, "unavailable"));
   });
   vi.stubGlobal("fetch", fetch);
@@ -69,19 +77,23 @@ function fixture(reply?: Reply) {
 }
 
 function renderGallery() {
-  render(
-    <AppTemplatesPanel
-      onOpenApp={vi.fn()}
-      onOpenSafeAlternative={vi.fn()}
-      onBusyChange={vi.fn()}
-    />,
-  );
+  const onOpenApp = vi.fn();
+  const props = { onOpenApp, onOpenSafeAlternative: vi.fn(), onBusyChange: vi.fn() };
+  render(<AppTemplatesPanel {...props} />);
+  return onOpenApp;
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
 const card = (name: string) => within(screen.getByRole("article", { name }));
-const bodyOf = (init?: RequestInit): unknown =>
-  typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+const defaults = () => card(relativeValue.title).getByRole("button", { name: "Use defaults" });
+const savedApps = () => screen.getByLabelText("Saved apps");
+const writes = (fetch: ReturnType<typeof fixture>) =>
+  fetch.mock.calls.filter(([, init]) => init?.method === "POST");
+function refocus() {
+  act(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+}
 
 async function openTemplates() {
   await screen.findByRole("button", { name: "Templates" });
@@ -115,94 +127,81 @@ it("loads the three starters and dismisses the onboarding without a request", as
   expect(screen.queryByRole("region", { name: "App onboarding" })).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(1);
   const [path, init] = fetch.mock.calls[0] ?? [];
-  expect(path?.split("/")).toEqual(["", "connected", "iq", "app-templates"]);
+  expect(path).toBe(templatePath);
   expect(init?.method ?? "GET").toBe("GET");
 });
 
-it.each([
-  [relativeValue, false],
-  [newIssue, true],
-  [earnings, false],
-] as const)(
-  "opens %j in Composer as a private app (customized: %s)",
-  async (template, customize) => {
-    const title = customize ? "Financing decision" : template.title;
-    const purpose = "Check the financing terms.";
-    const block = { blockId: "ctx", kind: "context_selector", order: 0, capabilityPin: null };
-    const later = { ...block, blockId: "dst", kind: "draft_destination", order: 1 };
-    const fetch = fixture((path) => {
-      if (path.endsWith("/instantiate"))
-        return Response.json(
-          { app: receipt, templateId: template.templateId, heldClauses: template.heldClauses },
-          { status: 201 },
-        );
-      if (path.endsWith(`/apps/${appId}`))
-        return Response.json({
-          ...receipt,
-          liveStatus: "current",
-          definition: { title, blocks: [later, block] },
-        });
-    });
-    render(<AppComposerPanel />);
-    await screen.findByRole("form", { name: "App composer" });
-    expect(fetch.mock.calls.some(([path]) => path.endsWith(templatePath))).toBe(false);
-    await openTemplates();
-    const choice = card(template.title);
-    if (customize) {
-      fireEvent.click(choice.getByRole("button", { name: "Customize & instantiate" }));
-      expect(choice.getByLabelText(/^App ID/)).toHaveDisplayValue(
-        /^tpl-new-issue-review-[a-f0-9]+$/,
-      );
-      expect(choice.getByLabelText(/^Title/)).toHaveValue(template.title);
-      expect(choice.getByLabelText(/^Purpose/)).toHaveValue(template.purpose);
-      fireEvent.change(choice.getByLabelText(/^App ID/), { target: { value: appId } });
-      fireEvent.change(choice.getByLabelText(/^Title/), { target: { value: title } });
-      fireEvent.change(choice.getByLabelText(/^Purpose/), { target: { value: purpose } });
-      fireEvent.click(choice.getByRole("button", { name: "Create private app" }));
-    } else fireEvent.click(choice.getByRole("button", { name: "Use defaults" }));
-    const composer = within(await screen.findByRole("form", { name: "App composer" }));
-    expect(composer.getByLabelText(/^Title/)).toHaveValue(title);
-    expect(composer.getByLabelText(/^App ID/)).toHaveValue(appId);
-    expect(composer.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      expect.stringMatching(/^context selector/),
-      expect.stringMatching(/^draft destination/),
-    ]);
-    if (customize) expect(composer.getByText(heldClauses.join(", "))).toBeVisible();
-    const posts = fetch.mock.calls.filter(([, init]) => init?.method === "POST");
-    expect(posts).toHaveLength(1);
-    const [path, init] = posts[0] ?? [];
-    expect(path?.split("/")).toEqual([
-      "",
-      "connected",
-      "iq",
-      "app-templates",
-      template.templateId,
-      "instantiate",
-    ]);
-    const operationId: unknown = expect.stringMatching(/^[a-f0-9-]{36}$/);
-    const generatedId: unknown = expect.stringMatching(
-      new RegExp(`^${template.templateId}-[a-f0-9]{16}$`),
-    );
-    expect(bodyOf(init)).toEqual(
-      customize
-        ? { appId, title, purpose, operationId }
-        : {
-            appId: generatedId,
-            operationId,
-          },
-    );
-    expect(fetch.mock.calls.filter(([path]) => path.endsWith("/apps"))).toHaveLength(2);
-    expect(fetch.mock.calls.filter(([path]) => path.endsWith(`/apps/${appId}`))).toHaveLength(1);
-  },
-);
+it.each(gallery.templates)("opens $title as a private app in Composer", async (template) => {
+  const customize = template === newIssue;
+  const title = customize ? "Financing decision" : template.title;
+  const purpose = "Check the financing terms.";
+  const idPattern = new RegExp(`^${template.templateId}-[a-f0-9]{16}$`);
+  const later = {
+    ...context,
+    blockId: "dst",
+    kind: customize ? "cited_table" : "draft_destination",
+    order: 1,
+    methodRef: customize ? { methodId: "frame-question", methodVersion: "MV-1" } : null,
+  };
+  const definition = {
+    title,
+    subjectType: customize ? "instrument" : "cohort",
+    outputType: customize ? "evidence_brief" : "metric_summary",
+    blocks: [later, context],
+  };
+  const fetch = fixture((path) => {
+    if (path.endsWith("/instantiate")) return created(template);
+    if (path === appsPath) return Response.json({ apps: [{ ...receipt, title }] });
+    if (path === appPath) return Response.json({ ...receipt, liveStatus: "current", definition });
+  });
+  render(<AppComposerPanel />);
+  await screen.findByRole("form", { name: "App composer" });
+  expect(fetch.mock.calls.some(([path]) => path === templatePath)).toBe(false);
+  await openTemplates();
+  const choice = card(template.title);
+  if (customize) {
+    fireEvent.click(choice.getByRole("button", { name: "Customize & instantiate" }));
+    expect(choice.getByLabelText(/^App ID/)).toHaveDisplayValue(idPattern);
+    expect(choice.getByLabelText(/^Title/)).toHaveValue(template.title);
+    expect(choice.getByLabelText(/^Purpose/)).toHaveValue(template.purpose);
+    fireEvent.change(choice.getByLabelText(/^App ID/), { target: { value: appId } });
+    fireEvent.change(choice.getByLabelText(/^Title/), { target: { value: title } });
+    fireEvent.change(choice.getByLabelText(/^Purpose/), { target: { value: purpose } });
+    fireEvent.click(choice.getByRole("button", { name: "Create private app" }));
+  } else fireEvent.click(choice.getByRole("button", { name: "Use defaults" }));
+  const composer = within(await screen.findByRole("form", { name: "App composer" }));
+  expect(composer.getByLabelText(/^Title/)).toHaveValue(title);
+  expect(composer.getByLabelText(/^App ID/)).toHaveValue(appId);
+  expect(composer.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    expect.stringMatching(/^context selector/),
+    expect.stringMatching(customize ? /^cited table/ : /^draft destination/),
+  ]);
+  if (customize) expect(composer.getByText(heldClauses.join(", "))).toBeVisible();
+  const posts = writes(fetch);
+  expect(posts).toHaveLength(1);
+  const [path, init] = posts[0] ?? [];
+  expect(path).toBe(`${templatePath}/${template.templateId}/instantiate`);
+  const operationId: unknown = expect.stringMatching(/^[a-f0-9-]{36}$/);
+  const generatedId: unknown = expect.stringMatching(idPattern);
+  const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+  expect(body).toEqual(
+    customize ? { appId, title, purpose, operationId } : { appId: generatedId, operationId },
+  );
+  expect(fetch.mock.calls.filter(([path]) => path === appsPath)).toHaveLength(2);
+  expect(fetch.mock.calls.filter(([path]) => path === appPath)).toHaveLength(1);
+  if (customize) {
+    refocus();
+    expect(await screen.findByLabelText("Saved apps")).toHaveValue("");
+    fireEvent.change(savedApps(), { target: { value: appId } });
+    expect(await screen.findByText("Held clauses (K3, 40D K9a)")).toBeVisible();
+    expect(screen.getByText(heldClauses.join(", "))).toBeVisible();
+  }
+});
 
 it("disables a method awaiting requalification while keeping other starters usable", async () => {
   const drift = { ...relativeValue, qualificationStatus: "unverified_requalification_required" };
-  const fetch = fixture((path) =>
-    path.endsWith(templatePath)
-      ? Response.json({ ...gallery, templates: [drift, newIssue, earnings] })
-      : undefined,
-  );
+  const response = Response.json({ ...gallery, templates: [drift, newIssue, earnings] });
+  const fetch = fixture((path) => (path === templatePath ? response : undefined));
   renderGallery();
   expect(await screen.findByText("Requalification required")).toBeVisible();
   for (const name of ["Use defaults", "Customize & instantiate"]) {
@@ -231,6 +230,7 @@ it("keeps LL-2 disabled and opens the generic grid without requests", async () =
   const notice = screen.getByText(/does not satisfy V4-K16-14/);
   expect(notice).toHaveAttribute("role", "status");
   expect(notice).toHaveTextContent("LL-2 remains held");
+  expect(button("Run Trial-3")).toBeEnabled();
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -252,42 +252,45 @@ it.each([
   [422, "method_held", "method is held"],
   [503, "unavailable", "Starter templates are currently unavailable"],
 ] as const)("surfaces HTTP %i %s without opening an app", async (status, code, message) => {
-  const fetch = fixture((path) =>
-    path.endsWith("/instantiate") ? refusal(status, code) : undefined,
-  );
-  const onOpenApp = vi.fn();
-  render(
-    <AppTemplatesPanel
-      onOpenApp={onOpenApp}
-      onOpenSafeAlternative={vi.fn()}
-      onBusyChange={vi.fn()}
-    />,
-  );
+  const response = refusal(status, code);
+  const fetch = fixture((path) => (path.endsWith("/instantiate") ? response : undefined));
+  const onOpenApp = renderGallery();
   await screen.findByRole("heading", { name: relativeValue.title });
-  fireEvent.click(card(relativeValue.title).getByRole("button", { name: "Use defaults" }));
+  fireEvent.click(defaults());
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
   expect(onOpenApp).not.toHaveBeenCalled();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
-it("allows recovery from a read failure after creation without a second write", async () => {
-  const fetch = fixture((path) =>
-    path.endsWith("/instantiate")
-      ? Response.json(
-          { app: receipt, templateId: relativeValue.templateId, heldClauses: [] },
-          { status: 201 },
-        )
-      : undefined,
-  );
+it("clears the old app and keeps recovery visible when both post-create reads fail", async () => {
+  const old = { ...receipt, appId: "old-app", title: "Old app" };
+  const failedRead = Promise.resolve(refusal(503, "unavailable"));
+  let listReads = 0;
+  const fetch = fixture((path) => {
+    if (path === appsPath)
+      return ++listReads === 1 ? Response.json({ apps: [old] }) : refusal(503, "unavailable");
+    if (path === `${appsPath}/${old.appId}`)
+      return Response.json({ ...old, definition: { title: old.title, blocks: [context] } });
+    if (path.endsWith("/instantiate")) return created(relativeValue);
+    if (path === appPath) return failedRead;
+  });
   render(<AppComposerPanel />);
+  fireEvent.change(await screen.findByLabelText("Saved apps"), { target: { value: old.appId } });
+  expect(await screen.findByRole("button", { name: "Save version" })).toBeEnabled();
   await openTemplates();
-  fireEvent.click(card(relativeValue.title).getByRole("button", { name: "Use defaults" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Reopen it from Saved apps");
-  expect(button("Composer")).toHaveAttribute("aria-pressed", "true");
-  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  await act(async () => {
+    fireEvent.click(defaults());
+    await failedRead;
+  });
+  expect(listReads).toBe(2);
+  expect(screen.getByRole("alert")).toHaveTextContent("Reopen it from Saved apps");
+  expect(savedApps()).toHaveValue("");
+  expect(screen.queryByRole("button", { name: "Save version" })).not.toBeInTheDocument();
+  expect(button("Save as app")).toBeDisabled();
+  expect(writes(fetch)).toHaveLength(1);
 });
 
-it("ignores a completed instantiation after the viewer has changed", async () => {
+it("keeps a pending instantiation locked on focus and abandons it on viewer change", async () => {
   let finish: (value: Response) => void = vi.fn();
   const write = new Promise<Response>((resolve) => {
     finish = resolve;
@@ -295,17 +298,20 @@ it("ignores a completed instantiation after the viewer has changed", async () =>
   const fetch = fixture((path) => (path.endsWith("/instantiate") ? write : undefined));
   const { rerender } = render(<AppComposerPanel viewerId={1} />);
   await openTemplates();
-  const useDefaults = card(relativeValue.title).getByRole("button", { name: "Use defaults" });
+  const useDefaults = defaults();
   fireEvent.click(useDefaults);
-  fireEvent.click(useDefaults);
+  refocus();
+  expect(defaults()).toBe(useDefaults);
+  expect(useDefaults).toBeDisabled();
+  fireEvent.click(defaults());
   expect(button("Composer")).toBeDisabled();
-  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  expect(writes(fetch)).toHaveLength(1);
   rerender(<AppComposerPanel viewerId={2} />);
   await act(async () => {
-    finish(Response.json({ app: receipt, templateId: relativeValue.templateId, heldClauses: [] }));
+    finish(created(relativeValue));
     await write;
   });
   await waitFor(() => expect(button("Composer")).toBeEnabled());
   expect(screen.getByLabelText(/^App ID/)).toHaveValue("");
-  expect(fetch.mock.calls.some(([path]) => path.endsWith(`/apps/${appId}`))).toBe(false);
+  expect(fetch.mock.calls.some(([path]) => path === appPath)).toBe(false);
 });

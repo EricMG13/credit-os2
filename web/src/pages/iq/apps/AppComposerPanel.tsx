@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
@@ -28,9 +28,30 @@ const DRAFT: AppDefinition = {
   },
 };
 const BLOCK_LIMIT = 12;
+const SAFE_TRIAL_DEFINITION: AppDefinition = {
+  ...DRAFT,
+  title: "Generic Trial-3",
+  purpose: "Check clauses in sample documents.",
+  subjectType: "instrument",
+  outputType: "evidence_brief",
+  blocks: [
+    {
+      blockId: "clause_check",
+      kind: "evidence_link",
+      order: 0,
+      inputBindings: [],
+      display: { density: "compact", showWarnings: true },
+      optional: false,
+      capabilityPin: null,
+      methodRef: null,
+      pauseRule: null,
+    },
+  ],
+};
 const VIEWS = ["Composer", "Templates", "Trial-3 Grid", "Sharing & Versions"] as const;
 const RELOAD_FAILURE =
   "Rolled back app, but failed to reload its live state. Reopen it from Saved apps.";
+const CREATE_RELOAD_FAILURE = "The app was created. Reopen it from Saved apps to load it.";
 const LIVE_LABELS = {
   obsolete_capability_schema: "Obsolete capability schema",
   unverified_migration_required: "Unverified migration required",
@@ -39,8 +60,15 @@ const LIVE_LABELS = {
 
 export function AppComposerPanel({ viewerId }: { viewerId?: number }) {
   const [revision, setRevision] = useState(0);
+  const mutationLock = useRef(false);
+  const [mutating, setMutating] = useState(false);
+  const onBusyChange = useCallback((busy: boolean) => {
+    mutationLock.current = busy;
+    setMutating(busy);
+  }, []);
   useEffect(() => {
     const revalidate = (event: Event) => {
+      if (mutationLock.current) return;
       if (event.type === "focus" || document.visibilityState === "visible")
         setRevision((n) => n + 1);
     };
@@ -51,10 +79,12 @@ export function AppComposerPanel({ viewerId }: { viewerId?: number }) {
       document.removeEventListener("visibilitychange", revalidate);
     };
   }, []);
-  return <Composer key={`${String(viewerId ?? "")}:${String(revision)}`} />;
+  const key = `${String(viewerId ?? "")}:${String(revision)}`;
+  return <Composer key={key} mutating={mutating} onBusyChange={onBusyChange} />;
 }
 
-function Composer() {
+type ComposerProps = { mutating: boolean; onBusyChange: (busy: boolean) => void };
+function Composer({ mutating, onBusyChange }: ComposerProps) {
   const catalogue = useResource(api.getAppCatalogue);
   const listing = useResource(api.listApps);
   const form = useRef<HTMLFormElement>(null);
@@ -67,7 +97,6 @@ function Composer() {
   const [templatesOpened, setTemplatesOpened] = useState(false);
   const [safeAlternativeLabel, setSafeAlternativeLabel] = useState("");
   const [templateHolds, setTemplateHolds] = useState(() => new Map<string, string[]>());
-  const [mutating, onBusyChange] = useState(false);
   const [restricted, setRestricted] = useState(false);
   const [preview, setPreview] = useState<AppPreview>();
   const [busy, startTransition] = useTransition();
@@ -75,9 +104,17 @@ function Composer() {
 
   const base = saved?.definition ?? DRAFT;
   const definition = useMemo(() => ({ ...base, title, blocks }), [base, title, blocks]);
-  if (catalogue.error || listing.error) return <p role="alert">Apps could not be loaded.</p>;
+  if (catalogue.error || (!listing.value && listing.error))
+    return <p role="alert">Apps could not be loaded.</p>;
   if (!catalogue.value || !listing.value) return <p role="status">Loading apps…</p>;
   const id = saved?.appId;
+  const newIssueReview =
+    definition.subjectType === "instrument" &&
+    definition.outputType === "evidence_brief" &&
+    definition.blocks.some((block) => block.methodRef?.methodId === "frame-question");
+  const heldClauses = newIssueReview
+    ? ["K3_REAL_DEAL_FIELDS", "K9A_EXECUTED_REPLACEMENT"]
+    : (templateHolds.get(id ?? "") ?? []);
   const readOnly = saved?.accessRole === "shared" || saved?.accessRole === "desk_default";
   const disabled = { save: !blocks.length || readOnly, attach: !saved || readOnly };
   const saveLabel = saved ? "Save version" : "Save as app";
@@ -109,36 +146,33 @@ function Composer() {
     setMessage(undefined);
     clear();
   }
-  async function loadApp(id: string, signal?: AbortSignal) {
-    const app = await api.getApp(id, signal);
-    if (signal?.aborted) return;
+  async function loadApp(id: string, rollbackSignal?: AbortSignal) {
+    const app = await api.getApp(id, rollbackSignal).catch((error: unknown) => {
+      if (!rollbackSignal || rollbackSignal.aborted) throw error;
+      reset();
+      setMessage({ error: true, text: RELOAD_FAILURE });
+      throw error;
+    });
+    if (rollbackSignal?.aborted) return;
+    openApp(app);
+  }
+  function openApp(app: SavedApp) {
     const ordered = [...app.definition.blocks].sort((a, b) => a.order - b.order);
     reset({ ...app, definition: { ...app.definition, blocks: ordered } });
-  }
-  async function reloadAfterRollback(appId: string, signal: AbortSignal) {
-    try {
-      await loadApp(appId, signal);
-    } catch (error) {
-      if (!signal.aborted) {
-        reset();
-        setMessage({ error: true, text: RELOAD_FAILURE });
-      }
-      throw error;
-    }
   }
   async function openInstantiatedApp(appId: string, signal: AbortSignal, clauses: string[] = []) {
     if (clauses.length) setTemplateHolds((holds) => new Map(holds).set(appId, clauses));
     listing.retry();
     try {
-      await loadApp(appId, signal);
+      const app = await api.getApp(appId, signal);
+      if (signal.aborted) return;
+      openApp(app);
     } catch {
       if (signal.aborted) return;
-      setMessage({
-        error: true,
-        text: "The app was created. Reopen it from Saved apps to load it.",
-      });
+      reset();
+      setMessage({ error: true, text: CREATE_RELOAD_FAILURE });
     }
-    if (!signal.aborted) setView("Composer");
+    setView("Composer");
   }
   function selectApp(id: string) {
     clear();
@@ -243,7 +277,7 @@ function Composer() {
           <Input key={id} label="App ID" name="appId" defaultValue={id} isReadOnly={!!id} />
           <Input label="Title" name="title" value={title} onChange={setTitle} maxLength={120} />
         </div>
-        {id && <TemplateHolds clauses={templateHolds.get(id) ?? []} />}
+        {id && <TemplateHolds clauses={heldClauses} />}
         {!restricted && (
           <details className="rounded-md border border-border-hairline p-2" open>
             <summary className="cursor-pointer font-semibold">Live capability catalogue</summary>
@@ -296,7 +330,7 @@ function Composer() {
       </fieldset>
     </form>
   );
-  const sharing = { app: saved ?? null, onReloadApp: reloadAfterRollback, onBusyChange };
+  const sharing = { app: saved ?? null, onReloadApp: loadApp, onBusyChange };
   return (
     <>
       <div role="group" aria-label="App views" className="flex flex-wrap gap-2 p-2">
@@ -342,7 +376,9 @@ function Composer() {
             {safeAlternativeLabel}. LL-2 remains held.
           </p>
         )}
-        <TrialGridPanel definition={definition} />
+        <TrialGridPanel
+          definition={safeAlternativeLabel && !blocks.length ? SAFE_TRIAL_DEFINITION : definition}
+        />
       </div>
       {sharingOpened && (
         <div hidden={view !== "Sharing & Versions"}>
