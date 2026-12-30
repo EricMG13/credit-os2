@@ -40,7 +40,8 @@ const viewports = [
   { width: 1024, height: 768 },
 ];
 const text = (scope, name) => scope.getByText(name, { exact: true });
-const fill = (scope, name, value) => scope.getByLabel(name, { exact: true }).fill(value);
+const input = (form, name) => form.locator(`input[name="${name}"]`);
+const fill = (form, name, value) => input(form, name).fill(value);
 const view = (page, name) => button(page.getByRole("group", { name: "App views" }), name);
 
 function seedJson(line, message) {
@@ -260,10 +261,10 @@ async function addDeskMember(page, seed) {
   const reason = "Assign analyst to HY credit desk for Phase 6 proof";
   await text(page, "Roster rev 0").waitFor();
   assert.equal(await page.getByRole("alert").count(), 0);
-  await fill(form, "Desk ID", desk);
-  await form.getByLabel("Account", { exact: true }).selectOption(String(seed.analyst_a_id));
-  await form.getByLabel("Action", { exact: true }).selectOption("add");
-  await fill(form, "Roster reason", reason);
+  await fill(form, "desk", desk);
+  await form.locator('select[name="account"]').selectOption(String(seed.analyst_a_id));
+  await form.locator('select[name="action"]').selectOption("add");
+  await fill(form, "reason", reason);
   const reply = await submit(button(form, "Save membership"), seed, roster, 200, 201);
   assert.deepEqual(reply.request().postDataJSON(), {
     desk_id: desk,
@@ -288,14 +289,16 @@ async function addDeskMember(page, seed) {
 
 async function expectDeskDefaultHold({ page, expectHttpError }, seed, appId) {
   const form = page.getByRole("form", { name: "Desk default" });
-  await fill(form, "Desk ID", desk);
-  await fill(form, "App ID", appId);
-  await fill(form, "Version", "1");
-  await form.getByLabel("Status", { exact: true }).selectOption("active");
-  await fill(form, "Default reason", "Check the Phase 6 desk-default approval hold");
+  await fill(form, "desk", desk);
+  await fill(form, "app", appId);
+  await fill(form, "version", "1");
+  await form.locator('select[name="status"]').selectOption("active");
+  await fill(form, "reason", "Check the Phase 6 desk-default approval hold");
   expectHttpError(endpoint(seed, defaults), 409);
+  const before = await seed.snapshot();
   const reply = await submit(button(form, "Save desk default"), seed, defaults, 409);
   assert.deepEqual(await reply.json(), held);
+  expectUnchanged(before, await seed.snapshot(), "Admin D04a desk-default hold");
   await page
     .getByRole("alert")
     .filter({ hasText: "Activating desk defaults is held pending D04a approval." })
@@ -303,6 +306,10 @@ async function expectDeskDefaultHold({ page, expectHttpError }, seed, appId) {
 }
 
 async function runSafeAlternative(page, seed, capture) {
+  const composer = page.getByRole("form", { name: "App composer" });
+  assert.equal(await input(composer, "title").inputValue(), "");
+  const blocks = composer.getByRole("list", { name: "Block order" });
+  assert.equal(await blocks.getByRole("listitem").count(), 0);
   await view(page, "Templates").click();
   const gallery = page.getByRole("region", { name: "Starter templates" });
   const onboarding = gallery.getByRole("region", { name: "App onboarding" });
@@ -323,6 +330,7 @@ async function runSafeAlternative(page, seed, capture) {
   expectUnchanged(before, await seed.snapshot(), "Dismissing onboarding");
   await capture(page, "analyst-templates-gallery");
 
+  const beforeSafeAlternative = await seed.snapshot();
   await button(ll2, "Safe alternative").click();
   const grid = page.getByRole("region", { name: "Trial-3 document grid" });
   const runTrial = button(grid, "Run Trial-3");
@@ -330,12 +338,16 @@ async function runSafeAlternative(page, seed, capture) {
   assert.equal(await view(page, "Trial-3 Grid").getAttribute("aria-pressed"), "true");
   await page.getByText(/does not satisfy V4-K16-14/u).waitFor();
   assert.equal(await runTrial.isEnabled(), true);
-  expectUnchanged(before, await seed.snapshot(), "Opening the safe alternative");
+  expectUnchanged(beforeSafeAlternative, await seed.snapshot(), "Opening the safe alternative");
 
   const confirm = button(grid, "Confirm Trial-3 & unlock bulk");
   assert.equal(await confirm.isDisabled(), true);
   const route = `${apps}/trial-grid`;
-  const result = await (await submit(runTrial, seed, route)).json();
+  const reply = await submit(runTrial, seed, route);
+  const { definition } = reply.request().postDataJSON();
+  assert.equal(definition.title, "Generic Trial-3");
+  assert.ok(definition.blocks.some(({ blockId }) => blockId === "clause_check"));
+  const result = await reply.json();
   assert.equal(result.modelCalls, 0);
   assert.equal(result.bulkOfferAllowed, false);
   await text(grid, "Bulk locked until Trial-3 confirmed").waitFor();
@@ -363,7 +375,7 @@ async function runSafeAlternative(page, seed, capture) {
   assert.equal(offer.modelCalls, 0);
   assert.equal(offer.bulkOfferAllowed, true);
   await text(grid, "Bulk offered").waitFor();
-  expectUnchanged(before, await seed.snapshot(), "Running and confirming Trial-3");
+  expectUnchanged(beforeSafeAlternative, await seed.snapshot(), "Running and confirming Trial-3");
   await capture(page, "analyst-trial3-safe-alt");
 }
 
@@ -380,11 +392,11 @@ async function previewAndSave(page, seed, capture) {
   const save = button(form, "Save version");
   await save.waitFor();
   assert.equal(await view(page, "Composer").getAttribute("aria-pressed"), "true");
-  assert.equal(await form.getByLabel("App ID", { exact: true }).inputValue(), app.appId);
-  assert.equal(await form.getByLabel("Title", { exact: true }).inputValue(), title);
-  await fill(form, "Issuers", "issuer_a, issuer_b, issuer_c");
-  await fill(form, "Period", seed.period);
-  await fill(form, "Cutoff date (UTC)", seed.cutoff_date);
+  assert.equal(await input(form, "appId").inputValue(), app.appId);
+  assert.equal(await input(form, "title").inputValue(), title);
+  await fill(form, "issuers", "issuer_a, issuer_b, issuer_c");
+  await fill(form, "period", seed.period);
+  await fill(form, "cutoffDate", seed.cutoff_date);
   const before = await seed.snapshot();
   const reply = await submit(button(form, "Run preview"), seed, `${apps}/preview`);
   assert.equal(reply.request().postDataJSON().appId, app.appId);
@@ -409,7 +421,7 @@ async function previewAndSave(page, seed, capture) {
   await text(rendered, "Cohort median: 140").scrollIntoViewIfNeeded();
   await capture(page, "analyst-composer-preview");
 
-  await fill(form, "Title", titleV2);
+  await fill(form, "title", titleV2);
   const saved = await submit(save, seed, `${apps}/${app.appId}/versions`, 201);
   assert.equal((await saved.json()).version, 2);
   await text(page, "Saved version 2.").waitFor();
@@ -424,14 +436,17 @@ async function shareCloneAndRollback({ page, expectHttpError }, seed, appId, cap
     versions.getByRole("listitem").filter({ has: text(page, version) });
   await text(versionRow("v1"), "v1").waitFor();
   await text(versionRow("v2"), "Active").waitFor();
-  await fill(panel, "Recipient ID", String(seed.analyst_b_id));
-  await fill(panel, "Desk ID", desk);
-  await fill(panel, "Expected roster rev", "1");
+  const share = panel.locator("form").filter({ has: input(page, "recipientId") });
+  await fill(share, "recipientId", String(seed.analyst_b_id));
+  await fill(share, "deskId", desk);
+  await fill(share, "rosterRev", "1");
   const appPath = `${apps}/${appId}`;
   const shares = `${appPath}/shares`;
   expectHttpError(endpoint(seed, shares), 409);
-  const refused = await submit(button(panel, "Share read-only version"), seed, shares, 409);
+  const before = await seed.snapshot();
+  const refused = await submit(button(share, "Share read-only version"), seed, shares, 409);
   assert.deepEqual(await refused.json(), held);
+  expectUnchanged(before, await seed.snapshot(), "Analyst D04a share hold");
   await panel
     .getByRole("alert")
     .filter({
@@ -440,8 +455,14 @@ async function shareCloneAndRollback({ page, expectHttpError }, seed, appId, cap
     .waitFor();
   await text(panel, "No shares yet.").waitFor();
 
-  await fill(panel, "New private app ID", cloneId);
-  const clone = await submit(button(panel, "Clone to private copy"), seed, `${appPath}/clone`, 201);
+  const cloneForm = panel.locator("form").filter({ has: input(page, "newAppId") });
+  await fill(cloneForm, "newAppId", cloneId);
+  const clone = await submit(
+    button(cloneForm, "Clone to private copy"),
+    seed,
+    `${appPath}/clone`,
+    201,
+  );
   const copied = await clone.json();
   assert.equal(copied.appId, cloneId);
   assert.equal(copied.version, 1);
@@ -471,9 +492,6 @@ async function analystFlow(analyst, seed, capture) {
   assert.equal(catalogue.status(), 200);
   expectNoPrivateData(await catalogue.text(), seed, "app catalogue");
   await expectAnalystDom(page, seed);
-  // The safe alternative opens Trial-3 with the current Composer draft.
-  const field = page.getByLabel("Add a field", { exact: true });
-  await field.selectOption({ label: `${seed.connector_id} · OAS (bps)` });
   await runSafeAlternative(page, seed, capture);
   const appId = await previewAndSave(page, seed, capture);
   await shareCloneAndRollback(analyst, seed, appId, capture);
