@@ -29,9 +29,10 @@ _KEYS = (
 
 
 def _bundle(path: Path, commit: str, link: object, *, fault: str = "") -> str:
+    rollback = json.dumps({"source_commit": commit, "previous_bundle": link}).encode()
     files = {
         "SOURCE-COMMIT.txt": f"{commit}\n".encode(),
-        "rollback.json": json.dumps({"source_commit": commit, "previous_bundle": link}).encode(),
+        "rollback.json": b"[]" if fault == "rollback-array" else rollback,
         "src/example.py": b"value = 1\n",
     }
     hashes = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
@@ -90,15 +91,14 @@ def release(tmp_path: Path) -> RollbackInputs:
     fields = [key.split(":", 1)[0] for key in _KEYS]
     spec_data = {"source_commit": _N1, "stores": stores, "supported_r6_fields": fields}
     spec.write_text(json.dumps(spec_data))
-    pins = {"authority_revision": "tuesday", "restore_generation": 2}
-    revocations = {
+    authority_data = {"authority_revision": "tuesday", "restore_generation": 2} | {
         "dated_at": "2025-12-02T00:00:00Z",
         "reconciliation_complete": True,
         "revoked_grants": [{"actor_id": 7, "issuer_id": "issuer"}],
         "withdrawn_notes": [42],
         "revoked_desk_memberships": [{"actor_id": 7, "desk_id": "desk"}],
     }
-    authority.write_text(json.dumps(pins | revocations))
+    authority.write_text(json.dumps(authority_data))
     previous, candidate = tmp_path / "old.zip", tmp_path / "new.zip"
     digest = _bundle(previous, _N1, None)
     _bundle(candidate, "2" * 40, {"name": previous.name, "sha256": digest})
@@ -127,8 +127,7 @@ def test_probe_json(release: RollbackInputs, monkeypatch: pytest.MonkeyPatch) ->
         (name, digest([("", hashlib.sha256((release.stores_dir / name).read_bytes()).hexdigest())]))
         for name in stores
     ]
-    pins = {"source_commit": _N1, "restore_generation": 2, "authority_revision": "tuesday"}
-    record = pins | {
+    record = {"source_commit": _N1, "restore_generation": 2, "authority_revision": "tuesday"} | {
         "stores_sha256": digest(pairs),
         "authority_sha256": hashlib.sha256(release.authority.read_bytes()).hexdigest(),
         "outcomes": dict.fromkeys(_KEYS, "denied"),
@@ -155,7 +154,7 @@ def test_oversized_bundle_member(release: RollbackInputs, monkeypatch: pytest.Mo
     assert verify_release_rollback(release, reader_probe=_probe).reason_code == "digest_mismatch"
 
 
-@pytest.mark.parametrize("fault", ["outer", "inner", "link"])
+@pytest.mark.parametrize("fault", ["outer", "inner", "link", "rollback-array"])
 def test_bundle_refusals(release: RollbackInputs, fault: str) -> None:
     previous = release.previous_zip
     link = {"name": previous.name, "sha256": hashlib.sha256(previous.read_bytes()).hexdigest()}

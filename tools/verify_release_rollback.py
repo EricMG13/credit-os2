@@ -23,12 +23,12 @@ from pathlib import Path
 from stat import S_IFMT, S_IFREG, S_ISREG
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
-from zlib import error as CompressionError
+from zlib import error as ZlibError
 
 from deploy_workflow.storage_core.external_authority import (
     Authority,
     AuthorityUnavailableError,
-    _reject_json_constant as _reject_constant,
+    _reject_json_constant,
     _unique_json_object,
     is_reconciliation_complete,
     read_authority,
@@ -48,22 +48,23 @@ _VERSIONS: dict[str, str | None] = {
     **dict.fromkeys(("host_private.db", "shared_catalog.db"), _SCHEMA_META),
     "_engine/market.sqlite": None,
 }
-_COLUMNS = set(
-    "origin_state origin_cause revision_id restore_generation pending_marker create_result".split()
+_COLUMNS = (
+    {"origin_state", "origin_cause", "revision_id"}
+    | {"restore_generation", "pending_marker", "create_result"}
 )
 _ADDITIVE = {
     "watchlists.db": {"watchlists", "save_operations"},
     "screens.db": {"screens", "screen_app_refs", "baselines", "notifications"}
     | {"market_cut_over", "market_matched", "save_operations"},
 }
-_IQ_FAMILIES = set(
-    "chat iq1b iq1bfork iq1bqueue thesis iq2chat "
-    "iq2workbench iq2stepholds iq2notes publications monitoring scenarios".split()
+_IQ_FAMILIES = (
+    {"chat", "iq1b", "iq1bfork", "iq1bqueue", "thesis", "iq2chat"}
+    | {"iq2workbench", "iq2stepholds", "iq2notes", "publications", "monitoring", "scenarios"}
 )
 _REVOCATIONS = (
-    "revoked_grants suspended_connectors disabled_accounts revoked_feature_grants withdrawn_notes "
-    "invalidated_sessions_before invalidated_previews_before revoked_signal_sources "
-    "revoked_desk_memberships".split()
+    ("revoked_grants", "suspended_connectors", "disabled_accounts", "revoked_feature_grants")
+    + ("withdrawn_notes", "invalidated_sessions_before", "invalidated_previews_before")
+    + ("revoked_signal_sources", "revoked_desk_memberships")
 )
 
 
@@ -118,7 +119,7 @@ def _object(value: object) -> dict[str, object]:
 
 def _decode(data: bytes | bytearray) -> dict[str, object]:
     value: object = json.loads(
-        data.decode("utf-8"), object_pairs_hook=_unique_json_object, parse_constant=_reject_constant
+        data.decode(), object_pairs_hook=_unique_json_object, parse_constant=_reject_json_constant
     )
     return _object(value)
 
@@ -187,7 +188,7 @@ def _verified_bundle(path: Path) -> tuple[str, str, object]:
                 raise ValueError("Bundle checksum mismatch")
             with ZipFile(stream) as archive:
                 commit, link = _read_bundle(archive)
-    except (OSError, EOFError, ValueError, BadZipFile, RuntimeError, CompressionError) as error:
+    except (OSError, EOFError, ValueError, TypeError, BadZipFile, RuntimeError, ZlibError) as error:
         raise _Refused(Reason.DIGEST) from error
     return commit, digest, link
 
