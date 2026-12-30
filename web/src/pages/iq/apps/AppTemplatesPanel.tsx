@@ -8,6 +8,7 @@ import * as api from "./appsApi";
 import type { InstantiateTemplateRequest, StarterTemplate } from "./appsApi";
 
 type Props = {
+  loadTemplates?: typeof api.listAppTemplates;
   onOpenApp: (id: string, title: string, signal: AbortSignal, clauses: string[]) => Promise<void>;
   onOpenSafeAlternative: (label: string) => void;
   onBusyChange: (busy: boolean) => void;
@@ -53,8 +54,8 @@ export function TemplateHolds({ clauses }: { clauses: string[] }) {
 }
 
 export function AppTemplatesPanel(props: Props) {
-  const { onOpenApp, onOpenSafeAlternative, onBusyChange, busy = false } = props;
-  const gallery = useResource(api.listAppTemplates);
+  const { onOpenApp, onOpenSafeAlternative, onBusyChange, busy = false, loadTemplates } = props;
+  const gallery = useResource(loadTemplates ?? api.listAppTemplates);
   const [onboarding, setOnboarding] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [custom, setCustom] = useState<{ templateId: string; appId: string }>();
@@ -140,7 +141,9 @@ export function AppTemplatesPanel(props: Props) {
               { label: "Title", name: "title", maxLength: 120, defaultValue: title },
               { label: "Purpose", name: "purpose", maxLength: 400, defaultValue: purpose },
             ];
-            const handleDefaults = () => void instantiate(template);
+            const handleDefaults = () => {
+              void instantiate(template);
+            };
             return (
               <article key={templateId} aria-label={title} className={CARD}>
                 <h3 className="font-semibold">{title}</h3>

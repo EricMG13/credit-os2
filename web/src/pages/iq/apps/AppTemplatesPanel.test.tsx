@@ -88,6 +88,13 @@ const writes = (fetch: ReturnType<typeof fixture>) =>
 const bodyOf = (init?: RequestInit): unknown =>
   typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
 const refocus = () => fireEvent.focus(window);
+function pendingResponse() {
+  let finish: (value: Response) => void = vi.fn();
+  const response = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  return { finish, response };
+}
 async function openTemplates() {
   fireEvent.click(await screen.findByRole("button", { name: "Templates" }));
   await screen.findByRole("heading", { name: relativeValue.title });
@@ -254,19 +261,27 @@ it.each([
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
-it("clears the old app and keeps recovery visible when both post-create reads fail", async () => {
+it("recovers from dual post-create failures and defers focus through save and attach", async () => {
   const old = { ...receipt, appId: "old-app", title: "Old app" };
   let listReads = 0;
   let appReads = 0;
+  let archived = false;
+  const save = pendingResponse();
+  const attach = pendingResponse();
   const app = { ...receipt, definition: { title: relativeValue.title, blocks: [context] } };
   const fetch = fixture((path) => {
-    if (path === appsPath)
-      return ++listReads === 1 ? Response.json({ apps: [old] }) : refusal(503, "unavailable");
+    if (path === appsPath) {
+      if (++listReads === 2) return refusal(503, "unavailable");
+      const current = { ...receipt, title: relativeValue.title, status: "archived" };
+      return Response.json({ apps: archived ? [old, current] : [old] });
+    }
     if (path === `${appsPath}/${old.appId}`)
       return Response.json({ ...old, definition: { title: old.title, blocks: [context] } });
     if (path.endsWith("/instantiate")) return created(relativeValue);
     if (path === appPath)
       return ++appReads === 1 ? refusal(503, "unavailable") : Response.json(app);
+    if (path === `${appPath}/versions`) return save.response;
+    if (path === `${appPath}/screen-ref`) return attach.response;
   });
   render(<AppComposerPanel />);
   fireEvent.change(await screen.findByLabelText("Saved apps"), { target: { value: old.appId } });
@@ -280,19 +295,49 @@ it("clears the old app and keeps recovery visible when both post-create reads fa
   expect(savedApps()).toHaveValue("");
   expect(screen.getByRole("option", { name: relativeValue.title })).toHaveValue(appId);
   fireEvent.change(savedApps(), { target: { value: appId } });
-  await waitFor(() => expect(screen.getByLabelText(/^Title/)).toHaveValue(relativeValue.title));
+  expect(await screen.findByDisplayValue(relativeValue.title)).toBeVisible();
   expect(appReads).toBe(2);
   expect(writes(fetch)).toHaveLength(1);
+
+  const form = screen.getByRole("form", { name: "App composer" });
+  fireEvent.click(button("Save version"));
+  refocus();
+  expect(screen.getByRole("form", { name: "App composer" })).toBe(form);
+  fireEvent.click(button("Save version"));
+  expect(writes(fetch)).toHaveLength(2);
+  save.finish(Response.json({ ...receipt, rev: 2, version: 2 }));
+  expect(await screen.findByText("Saved version 2.")).toBeVisible();
+  expect(savedApps()).toHaveValue(appId);
+
+  fireEvent.change(screen.getByLabelText("Screen ID"), { target: { value: "screen-1" } });
+  fireEvent.click(button("Attach to screen"));
+  fireEvent.visibilityChange(document);
+  expect(screen.getByRole("form", { name: "App composer" })).toBe(form);
+  fireEvent.click(button("Attach to screen"));
+  expect(writes(fetch)).toHaveLength(3);
+  expect(bodyOf(writes(fetch).at(-1)?.[1])).toMatchObject({ expectedRev: 2, screenId: "screen-1" });
+  archived = true;
+  attach.finish(Response.json({ ...receipt, rev: 3, version: 2 }));
+  expect(await screen.findByText("App attached to screen.")).toBeVisible();
+  await waitFor(() => {
+    expect(screen.queryByRole("option", { name: relativeValue.title })).toBeNull();
+  });
+  expect(button("Save version")).toBeDisabled();
+  expect(button("Attach to screen")).toBeDisabled();
+  expect(appReads).toBe(2);
 });
 
 it.each([false, true])("defers focus during writes (viewer changed: %s)", async (switchViewer) => {
-  let finish: (value: Response) => void = vi.fn();
-  const write = new Promise<Response>((resolve) => {
-    finish = resolve;
+  const write = pendingResponse();
+  const reload = pendingResponse();
+  let galleryReads = 0;
+  const fetch = fixture((path) => {
+    if (path === templatePath && ++galleryReads > 1) return reload.response;
+    if (path.endsWith("/instantiate")) return write.response;
   });
-  const fetch = fixture((path) => (path.endsWith("/instantiate") ? write : undefined));
   const { rerender } = render(<AppComposerPanel viewerId={1} />);
   await openTemplates();
+  fireEvent.click(button("Dismiss onboarding"));
   const useDefaults = defaults();
   fireEvent.click(useDefaults);
   refocus();
@@ -303,15 +348,24 @@ it.each([false, true])("defers focus during writes (viewer changed: %s)", async 
   expect(writes(fetch)).toHaveLength(1);
   const catalogueReads = () => fetch.mock.calls.filter(([path]) => path === cataloguePath);
   expect(catalogueReads()).toHaveLength(1);
+  expect(galleryReads).toBe(1);
   if (switchViewer) rerender(<AppComposerPanel viewerId={2} />);
   await act(async () => {
-    finish(created(relativeValue));
-    await write;
+    write.finish(created(relativeValue));
+    await write.response;
   });
   await waitFor(() => {
     expect(catalogueReads()).toHaveLength(2);
   });
-  const option = screen.queryByRole("option", { name: relativeValue.title });
-  expect(option?.getAttribute("value")).toBe(switchViewer ? undefined : appId);
+  expect(screen.queryByRole("option", { name: relativeValue.title })).toBeNull();
   expect(fetch.mock.calls.some(([path]) => path === appPath)).toBe(!switchViewer);
+  expect(galleryReads).toBe(switchViewer ? 1 : 2);
+  if (switchViewer) return;
+  fireEvent.click(button("Templates"));
+  expect(screen.queryByRole("button", { name: "Use defaults" })).toBeNull();
+  reload.finish(Response.json({ ...gallery, templates: [relativeValue, earnings] }));
+  expect(await screen.findByRole("heading", { name: earnings.title })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: newIssue.title })).toBeNull();
+  expect(defaults()).toBeEnabled();
+  expect(screen.queryByRole("region", { name: "App onboarding" })).toBeNull();
 });

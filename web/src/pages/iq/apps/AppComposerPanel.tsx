@@ -60,18 +60,21 @@ const LIVE_LABELS = {
 
 export function AppComposerPanel({ viewerId }: { viewerId?: number }) {
   const [revision, setRevision] = useState(0);
-  const sync = useRef({ locked: false, pending: false });
-  const onMutationLock = useCallback((busy: boolean) => {
-    sync.current.locked = busy;
-    if (busy || !sync.current.pending) return false;
-    sync.current.pending = false;
-    return true;
+  const onRevalidate = useCallback(() => {
+    setRevision((n) => n + 1);
   }, []);
+  const key = `${String(viewerId ?? "")}:${String(revision)}`;
+  return <Composer key={key} onRevalidate={onRevalidate} />;
+}
+
+type Writer = "composer" | "sharing" | "templates";
+function Composer({ onRevalidate }: { onRevalidate: () => void }) {
+  const locks = useRef({ owners: new Set<Writer>(), pendingFocus: false });
   useEffect(() => {
     const revalidate = (event: Event) => {
       if (event.type !== "focus" && document.visibilityState !== "visible") return;
-      if (sync.current.locked) sync.current.pending = true;
-      else setRevision((n) => n + 1);
+      if (locks.current.owners.size) locks.current.pendingFocus = true;
+      else onRevalidate();
     };
     window.addEventListener("focus", revalidate);
     document.addEventListener("visibilitychange", revalidate);
@@ -79,12 +82,7 @@ export function AppComposerPanel({ viewerId }: { viewerId?: number }) {
       window.removeEventListener("focus", revalidate);
       document.removeEventListener("visibilitychange", revalidate);
     };
-  }, []);
-  const key = `${String(viewerId ?? "")}:${String(revision)}`;
-  return <Composer key={key} onMutationLock={onMutationLock} />;
-}
-
-function Composer({ onMutationLock }: { onMutationLock: (busy: boolean) => boolean }) {
+  }, [onRevalidate]);
   const catalogue = useResource(api.getAppCatalogue);
   const listing = useResource(api.listApps);
   const refreshCatalogue = catalogue.retry;
@@ -93,11 +91,13 @@ function Composer({ onMutationLock }: { onMutationLock: (busy: boolean) => boole
   const [draftKey, setDraftKey] = useState(0);
   const [saved, setSaved] = useState<SavedApp>();
   const [createdApps, setCreatedApps] = useState<Record<string, string>>({});
+  const [listSnapshot, setListSnapshot] = useState(listing.value);
   const [title, setTitle] = useState(DRAFT.title);
   const [blocks, setBlocks] = useState<AppBlock[]>([]);
   const [view, setView] = useState<(typeof VIEWS)[number]>("Composer");
   const [sharingOpened, setSharingOpened] = useState(false);
   const [templatesOpened, setTemplatesOpened] = useState(false);
+  const [loadTemplates, setLoadTemplates] = useState(() => api.listAppTemplates);
   const [safeAlternativeLabel, setSafeAlternativeLabel] = useState("");
   const [templateHolds, setTemplateHolds] = useState(() => new Map<string, string[]>());
   const [restricted, setRestricted] = useState(false);
@@ -105,20 +105,31 @@ function Composer({ onMutationLock }: { onMutationLock: (busy: boolean) => boole
   const [mutating, setMutating] = useState(false);
   const [busy, startTransition] = useTransition();
   const [message, setMessage] = useState<{ text: string; error?: true }>();
-  const onBusyChange = useCallback(
-    (busy: boolean) => {
-      setMutating(busy);
-      if (onMutationLock(busy)) {
+  const setLock = useCallback(
+    (writer: Writer, held: boolean) => {
+      const active = locks.current;
+      if (held) active.owners.add(writer);
+      else if (!active.owners.delete(writer)) return;
+      setMutating(active.owners.size > 0);
+      if (!active.owners.size && active.pendingFocus) {
+        active.pendingFocus = false;
         setPreview(undefined);
         refreshCatalogue();
         refreshApps();
+        setLoadTemplates(() => api.listAppTemplates.bind(null));
       }
     },
-    [onMutationLock, refreshCatalogue, refreshApps],
+    [refreshCatalogue, refreshApps],
   );
+  const onSharingBusy = useMemo(() => setLock.bind(null, "sharing"), [setLock]);
+  const onTemplatesBusy = useMemo(() => setLock.bind(null, "templates"), [setLock]);
 
   const base = saved?.definition ?? DRAFT;
   const definition = useMemo(() => ({ ...base, title, blocks }), [base, title, blocks]);
+  if (listSnapshot !== listing.value) {
+    setListSnapshot(listing.value);
+    setCreatedApps({});
+  }
   if (catalogue.error || (!listing.value && listing.error))
     return <p role="alert">Apps could not be loaded.</p>;
   if (!catalogue.value || !listing.value) return <p role="status">Loading apps…</p>;
@@ -129,16 +140,24 @@ function Composer({ onMutationLock }: { onMutationLock: (busy: boolean) => boole
     definition.blocks.some((block) => block.methodRef?.methodId === "frame-question")
       ? ["K3_REAL_DEAL_FIELDS", "K9A_EXECUTED_REPLACEMENT"]
       : (templateHolds.get(id ?? "") ?? []);
-  const readOnly = saved?.accessRole === "shared" || saved?.accessRole === "desk_default";
+  const { apps } = listing.value;
+  const archived =
+    saved?.status === "archived" ||
+    apps.some((app) => app.appId === id && app.status === "archived");
+  const readOnly =
+    archived || saved?.accessRole === "shared" || saved?.accessRole === "desk_default";
   const disabled = { save: !blocks.length || readOnly, attach: !saved || readOnly };
   const saveLabel = saved ? "Save version" : "Save as app";
   const fields = catalogue.value.capabilities.flatMap((source) =>
     source.fields.map((field) => ({ source, field })),
   );
-  const apps = listing.value.apps.filter(({ status }) => status === "private");
-  const listedTitles = Object.fromEntries(apps.map(({ appId, title }) => [appId, title]));
-  const appTitles = { ...createdApps, ...listedTitles };
-  if (id) appTitles[id] = base.title;
+  const appTitles = { ...createdApps };
+  for (const { appId, title, status } of apps) {
+    if (status === "private") appTitles[appId] = title;
+    else delete appTitles[appId];
+  }
+  if (id && archived) delete appTitles[id];
+  else if (id) appTitles[id] = base.title;
   const fieldOptions = fields.map(({ source, field }, i): Option => [
     String(i),
     `${source.connectorId} · ${field.label}`,
@@ -175,7 +194,7 @@ function Composer({ onMutationLock }: { onMutationLock: (busy: boolean) => boole
   async function openCreated(id: string, title: string, signal: AbortSignal, clauses: string[]) {
     setCreatedApps((created) => ({ ...created, [id]: title }));
     if (clauses.length) setTemplateHolds((holds) => new Map(holds).set(id, clauses));
-    refreshApps();
+    if (!locks.current.pendingFocus) refreshApps();
     await loadApp(id, signal, "The app was created. Reopen it from Saved apps to load it.");
     if (!signal.aborted) setView("Composer");
   }
@@ -223,6 +242,7 @@ function Composer({ onMutationLock }: { onMutationLock: (busy: boolean) => boole
   }
   const run = (task: Task) => {
     if (busy || !form.current || (readOnly && task !== "preview")) return;
+    if (locks.current.owners.size) return;
     const data = new FormData(form.current);
     const read = (name: string) => {
       const value = data.get(name);
@@ -244,22 +264,26 @@ function Composer({ onMutationLock }: { onMutationLock: (busy: boolean) => boole
           setPreview(await api.previewApp({ ...target, bindings, simulateRestricted: restricted }));
         } else if (task === "save") {
           const body = { definition, operationId: crypto.randomUUID() };
+          setLock("composer", true);
           const receipt = saved
             ? await api.saveAppVersion(saved.appId, { ...body, expectedRev: saved.rev })
             : await api.createApp({ ...body, appId: read("appId") });
           setSaved({ ...receipt, definition, liveStatus: "current" });
-          listing.retry();
+          if (!locks.current.pendingFocus) refreshApps();
           setMessage({ text: `Saved version ${String(receipt.version)}.` });
         } else if (saved && !edited) {
           const operationId = crypto.randomUUID();
           const screenId = read("screenId");
           const body = { expectedRev: saved.rev, operationId, screenId };
+          setLock("composer", true);
           const { rev } = await api.attachScreenRef(saved.appId, body);
           setSaved({ ...saved, rev });
           setMessage({ text: "App attached to screen." });
         } else setMessage({ text: "Save the draft before attaching.", error: true });
       } catch {
         setMessage({ text: `Could not ${task} the app.`, error: true });
+      } finally {
+        if (task !== "preview") setLock("composer", false);
       }
     });
   };
@@ -328,14 +352,14 @@ function Composer({ onMutationLock }: { onMutationLock: (busy: boolean) => boole
         )}
         <div className="flex flex-wrap items-end gap-2">
           <TaskAction task="save" label={saveLabel} run={run} disabled={disabled.save} />
-          {action("Drop draft", reset.bind(null, saved))}
+          {action("Drop draft", reset.bind(null, archived ? undefined : saved))}
           <Input className="max-w-48" label="Screen ID" name="screenId" />
           <TaskAction task="attach" label="Attach to screen" run={run} disabled={disabled.attach} />
         </div>
       </fieldset>
     </form>
   );
-  const sharing = { app: saved ?? null, onReloadApp: loadApp, onBusyChange };
+  const sharing = { app: saved ?? null, onReloadApp: loadApp, onBusyChange: onSharingBusy };
   return (
     <>
       <div role="group" aria-label="App views" className="flex flex-wrap gap-2 p-2">
@@ -364,7 +388,8 @@ function Composer({ onMutationLock }: { onMutationLock: (busy: boolean) => boole
         <div hidden={view !== "Templates"}>
           <AppTemplatesPanel
             busy={busy}
-            onBusyChange={onBusyChange}
+            loadTemplates={loadTemplates}
+            onBusyChange={onTemplatesBusy}
             onOpenApp={openCreated}
             onOpenSafeAlternative={(label) => {
               setSafeAlternativeLabel(label);
