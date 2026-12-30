@@ -207,14 +207,20 @@ def _cohort_value(row: _Payload) -> Decimal | None:
 
 
 def _exclusion_reason(
-    row: _Payload, chosen: tuple[str | None, ...], included: dict[str, Decimal]
+    row: _Payload,
+    chosen: tuple[str | None, ...] | None,
+    included: dict[str, Decimal],
+    cohort_count: int,
 ) -> str | None:
-    if row["status"] == "not_recorded":
-        return "not_recorded"
-    if row["status"] == "incompatible":
-        return "incompatible_schema"
+    status = row["status"]
+    if status in ("not_recorded", "incompatible"):
+        return "incompatible_schema" if status == "incompatible" else "not_recorded"
     if _cohort_value(row) is None:
         return "missing_value"
+    if chosen is None:
+        return (
+            "ambiguous_multiple_cohorts" if cohort_count > 1 else "insufficient_comparable_cohort"
+        )
     dimension = tuple(row.get(key) for key in _DIMENSIONS)
     if dimension == chosen:
         return None if _issuer_key(row["issuerId"]) in included else "conflicting_values"
@@ -238,10 +244,29 @@ def _cohort_analysis(rows: Sequence[_Payload]) -> tuple[str | None, _Payload, li
         if len(included) >= 3:
             comparable.append((dimension, included))
     total = len({_issuer_key(row["issuerId"]) for row in rows})
+    cohort_count = len(comparable)
+    chosen, included = comparable[0] if cohort_count == 1 else (None, {})
+    exclusions: dict[tuple[str, str, str | None, tuple[str | None, ...], str], _Payload] = {}
+    for row in rows:
+        if (reason := _exclusion_reason(row, chosen, included, cohort_count)) is not None:
+            observation = (
+                _issuer_key(row["issuerId"]),
+                row["status"],
+                row.get("valueText"),
+                tuple(row.get(key) for key in _DIMENSIONS),
+                reason,
+            )
+            exclusion = {"issuerId": row["issuerId"], "period": row.get("period"), "reason": reason}
+            exclusions.setdefault(observation, exclusion)
+    count = len(exclusions)
     basis: _Payload = dict.fromkeys(_DIMENSIONS[:4])
-    basis.update(totalIssuerCount=total, includedIssuerCount=0, excludedCount=len(rows))
-    basis["exclusions"] = []
-    if len(comparable) != 1:
+    basis.update(
+        totalIssuerCount=total,
+        includedIssuerCount=len(included),
+        excludedCount=count,
+        exclusions=list(exclusions.values()),
+    )
+    if chosen is None:
         warnings = ["Cohort median requires at least 3 comparable issuers."]
         if comparable:
             warnings.append(
@@ -249,22 +274,11 @@ def _cohort_analysis(rows: Sequence[_Payload]) -> tuple[str | None, _Payload, li
                 "bind a period to calculate a single median."
             )
         return None, basis, warnings
-    chosen, included = comparable[0]
-    excluded = {}
-    for row in rows:
-        if reason := _exclusion_reason(row, chosen, included):
-            issuer, period = row["issuerId"], row.get("period")
-            key = issuer, period, reason
-            excluded[key] = {"issuerId": issuer, "period": period, "reason": reason}
-    count = len(excluded)
     basis.update(zip(_DIMENSIONS[:4], chosen[:4], strict=True))
-    basis.update(
-        includedIssuerCount=len(included), excludedCount=count, exclusions=list(excluded.values())
-    )
     midpoint = _median(list(included.values()))
-    if not excluded:
+    if not exclusions:
         return midpoint, basis, []
-    reasons = ", ".join(sorted({reason.replace("_", " ") for _, _, reason in excluded}))
+    reasons = ", ".join(sorted({item["reason"].replace("_", " ") for item in exclusions.values()}))
     period_label = f"period {chosen[0]}" if chosen[0] is not None else "period not recorded"
     observations_label = "observation" if count == 1 else "observations"
     warning = (

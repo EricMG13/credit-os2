@@ -35,13 +35,17 @@ const cmp = {
   warnings: [],
   calculationBasis: {
     includedIssuerCount: 3,
-    totalIssuerCount: 4,
+    totalIssuerCount: 5,
     period: "2026",
     unit: "bp",
     scale: "1",
     currency: "USD",
-    excludedCount: 1,
-    exclusions: [{ issuerId: "issuer_prior", period: "2025", reason: "period_mismatch" }],
+    excludedCount: 3,
+    exclusions: [
+      { issuerId: "issuer_prior", period: "2025", reason: "period_mismatch" },
+      { issuerId: "issuer_conflict", period: "2026", reason: "conflicting_values" },
+      { issuerId: "issuer_conflict", period: "2026", reason: "conflicting_values" },
+    ],
   },
 };
 const restrictedBlocks = [{ ...unavailable, blockId: "Dogwood conn_dogwood oas_bps" }, unavailable];
@@ -81,6 +85,7 @@ function setup(redacted = false) {
 }
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -99,6 +104,7 @@ async function openSaved() {
   });
 }
 it("previews reordered blocks, redacts restricted results, and reloads for a new viewer", async () => {
+  const consoleError = vi.spyOn(console, "error");
   const { requests, rerender } = setup();
   await openSaved();
   expect(screen.getByRole("option", { name: /Dogwood spread/ })).toBeInTheDocument();
@@ -117,8 +123,10 @@ it("previews reordered blocks, redacts restricted results, and reloads for a new
   for (const text of ["Complete", "Cohort median: 220", "Not recorded"])
     expect(screen.getByText(text)).toBeVisible();
   expect(source.getByText("2026")).toBeVisible();
-  expect(source.getByText("Basis: 3 of 4 issuers (2026)")).toBeVisible();
+  expect(source.getByText("Basis: 3 of 5 issuers · 2026, bp, 1, USD · Excluded: 3")).toBeVisible();
   expect(source.getByText("issuer_prior (2025): period mismatch")).toBeVisible();
+  expect(source.getAllByText("issuer_conflict (2026): conflicting values")).toHaveLength(2);
+  expect(consoleError).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("checkbox", { name: "Simulate restricted viewer" }));
   expect(screen.queryByText("Cohort median: 220")).toBeNull();
   click("Run preview");

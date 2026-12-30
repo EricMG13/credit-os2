@@ -505,12 +505,17 @@ function SourcePreview({ result, blockOrder }: { result: AppPreview; blockOrder:
           {cohortMedian != null && <p>Cohort median: {cohortMedian}</p>}
           {basis && (
             <p>
-              Basis: {basis.includedIssuerCount} of {basis.totalIssuerCount} issuers
-              {basis.period && ` (${basis.period})`}
+              {[
+                `Basis: ${String(basis.includedIssuerCount)} of ${String(basis.totalIssuerCount)} issuers`,
+                [basis.period, basis.unit, basis.scale, basis.currency].filter(Boolean).join(", "),
+                basis.excludedCount > 0 && `Excluded: ${String(basis.excludedCount)}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           )}
-          {basis?.exclusions.map(({ issuerId, period, reason }) => (
-            <p key={JSON.stringify([issuerId, period, reason])} className="break-words">
+          {basis?.exclusions.map(({ issuerId, period, reason }, index) => (
+            <p key={index} className="break-words">
               {issuerId}
               {period && ` (${period})`}: {reason.replaceAll("_", " ")}
             </p>

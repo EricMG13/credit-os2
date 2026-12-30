@@ -62,6 +62,15 @@ def test_cohort_read_only(host, app):
         assert all(row["status"] != "not_recorded" for row in comparison["rows"])
         warning = "Cohort median requires at least 3 comparable issuers."
         assert comparison["warnings"] == ([warning] if expected is None else [])
+    sparse = _preview(host, (*ISSUERS[:2], "issuer_sparse"), definition=app)["blocks"][-1]
+    basis = sparse["calculationBasis"]
+    assert (sparse["status"], sparse["cohortMedian"]) == ("sparse", None)
+    assert basis["excludedCount"] == len(basis["exclusions"]) == 3
+    assert [row["reason"] for row in basis["exclusions"]] == [
+        "insufficient_comparable_cohort",
+        "insufficient_comparable_cohort",
+        "not_recorded",
+    ]
     assert host.total_changes == writes and not host.in_transaction
     for issuer in ("ID:", "id:  "):
         raises(AppRefused, _preview, host, (issuer,), definition=app).match("^invalid_request$")
@@ -93,24 +102,28 @@ def test_cohort_discloses_mixed_period_basis(host, app):
         _record(host, issuer, obs=f"{issuer}_prior", period="2025")
     ambiguous = _preview(host, bound, definition=app)["blocks"][-1]
     assert ambiguous["cohortMedian"] is None
-    assert ambiguous["calculationBasis"]["includedIssuerCount"] == 0
+    basis = ambiguous["calculationBasis"]
+    assert basis["includedIssuerCount"] == 0
+    assert basis["excludedCount"] == len(basis["exclusions"]) == 6
+    assert {row["reason"] for row in basis["exclusions"]} == {"ambiguous_multiple_cohorts"}
     assert any("Multiple comparable period or dimension groups" in w for w in ambiguous["warnings"])
 
 
-def test_cohort_discloses_sparse_and_conflicting_issuers(host, app):
+def test_cohort_discloses_both_conflicting_observations(host, app):
     for issuer in ISSUERS:
         _record(host, issuer)
     _record(host, "issuer_conflict")
     _record(host, "issuer_conflict", "260", obs="conflicting_observation")
-    bound = (*ISSUERS, "issuer_conflict", "issuer_sparse")
+    bound = (*ISSUERS, "issuer_conflict")
     comparison = _preview(host, bound, definition=app)["blocks"][-1]
-    assert (comparison["status"], comparison["cohortMedian"]) == ("sparse", "180")
+    assert comparison["cohortMedian"] == "180"
     basis = comparison["calculationBasis"]
     counts = ("includedIssuerCount", "totalIssuerCount", "excludedCount")
-    assert tuple(basis[key] for key in counts) == (3, 5, 2)
+    assert tuple(basis[key] for key in counts) == (3, 4, 2)
+    assert basis["excludedCount"] == len(basis["exclusions"]) == 2
     assert basis["exclusions"] == [
         {"issuerId": "issuer_conflict", "period": "2026", "reason": "conflicting_values"},
-        {"issuerId": "issuer_sparse", "period": None, "reason": "not_recorded"},
+        {"issuerId": "issuer_conflict", "period": "2026", "reason": "conflicting_values"},
     ]
 
 
