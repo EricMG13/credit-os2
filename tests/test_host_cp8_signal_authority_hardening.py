@@ -250,11 +250,67 @@ def test_windows_legacy_path(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
         cpos._verify_delivery_signal_seals(tmp_path, request, admitted, "host-session")
 
 
-@pytest.mark.parametrize("relative", ["requests", "requests/CP-0"])
-def test_seal_refuses_linked_ancestor(tmp_path: Path, capsys: Capture, relative: str) -> None:
-    argv = host.host_argv(tmp_path, "--modules", "CP-1", "--no-library")
+def _link_directory(tmp_path: Path, relative: str) -> Path:
     (outside := tmp_path / "outside").mkdir()
     (link := tmp_path / "out" / relative).parent.mkdir(parents=True)
     link.symlink_to(outside, target_is_directory=True)
+    return outside
+
+
+@pytest.mark.parametrize(
+    ("relative", "message"),
+    [
+        ("requests", "requests is a linked request folder"),
+        ("requests/CP-0", "CP-0 is a linked request folder"),
+    ],
+)
+def test_launch_refuses_linked_request_folder(
+    tmp_path: Path, capsys: Capture, relative: str, message: str
+) -> None:
+    argv = host.host_argv(tmp_path, "--modules", "CP-1", "--no-library")
+    outside = _link_directory(tmp_path, relative)
+    step = host.launch(argv, capsys)
+    assert step.code == 2
+    assert step.err.strip() == message
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.parametrize("relative", ["requests", "requests/CP-0", "requests/CP-0/fingerprint"])
+def test_seal_check_attempt_ancestors_refuses_all_linked_ancestors(
+    tmp_path: Path, relative: str
+) -> None:
+    outside = _link_directory(tmp_path, relative)
+    run = tmp_path / "out"
+    seal = run / "requests/CP-0/fingerprint/1.signal_authority.json"
+    with pytest.raises(hc.SignalAuthorityRevoked, match="^signal_authority_symlink$"):
+        cpos._check_attempt_ancestors(run, seal)
+    assert not list(outside.iterdir())
+
+
+def test_launch_refuses_linked_attempt_dir(
+    pending: PendingAnswer, capsys: Capture, tmp_path: Path
+) -> None:
+    argv, ask = pending
+    folder = ask.request_path.parent
+    folder.rename(tmp_path / "saved")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    folder.symlink_to(outside, target_is_directory=True)
     _assert_stopped(host.launch(argv, capsys), "signal_authority_symlink")
+    assert not list(outside.iterdir())
+
+
+def test_launch_seal_refuses_linked_seal_file(
+    pending: PendingAnswer, capsys: Capture, tmp_path: Path
+) -> None:
+    # _request_records checks every directory through the fingerprint. Link the
+    # seal itself at the real attempt path to reach the fresh seal write.
+    argv, ask = pending
+    ask.request_path.unlink()
+    seal = key._sidecar(ask.answer, "signal_authority")
+    seal.unlink()
+    (outside := tmp_path / "outside").mkdir()
+    seal.symlink_to(outside / seal.name)
+    _assert_stopped(host.launch(argv, capsys), "signal_authority_symlink")
+    assert not ask.request_path.exists()
     assert not list(outside.iterdir())
