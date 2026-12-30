@@ -65,7 +65,7 @@ _SCHEMA_DIGESTS = {
     "iq.db": "c0addc78b25f195f0d21cd06e5b7202fc32dd6ce627fbba8be990e69cd746415",
     _HOST: "c137be436e8732a59956250fd229bac0a5d24898f6627256588b2227b6d38ffd",
     _LIBRARY: "9a3609c4e6fa151e182a0e98fba2aa306a7dd0ebdd1dfffc53639945df73a7af",
-    _MARKET: "2f84066336638dda4636ced4930bdbc627bf81fb92d4b9f240cb8ec79de2322b",
+    _MARKET: "5fd755eda7e3b642d9fe1e520664b5cea069daca197f1c1878c767e9515171d8",
     "signal.db": "eb9cdac5ffd144db13ff614eec54980bacc66fa6d03a048f12c2b39c49c9914c",
     _CATALOG: "be49c0f93babda653ea9e060b68b14b5e1cbd3d2e09bbb08011d3e1b07bf42b3",
 }
@@ -91,13 +91,12 @@ def _meta(db: sqlite3.Connection) -> dict[str, str]:
 
 def _schema_digest(db: sqlite3.Connection, *, market: bool = False) -> str:
     rows = []
-    # Include generated columns in the same metadata shape as table_info.
-    columns = "SELECT name,type,[notnull],dflt_value,pk FROM pragma_table_xinfo(?) ORDER BY cid"
+    columns = "SELECT * FROM pragma_table_xinfo(?) ORDER BY cid"
     schema = """SELECT type,name,tbl_name,sql FROM sqlite_schema
                 WHERE tbl_name NOT GLOB 'sqlite_*' ORDER BY type,name"""
     for kind, name, table, sql in db.execute(schema):
         if market:
-            sql = db.execute(columns, (name,)).fetchall() if kind == "table" else None
+            sql = [row[1:] for row in db.execute(columns, (name,))] if kind == "table" else None
         elif kind == "table" and name in {"watchlists", "screens"}:
             sql = _COVERAGE_ADDITION.sub("", sql) + "".join(sorted(_COVERAGE_ADDITION.findall(sql)))
         rows.append((kind, name, table, sql))
@@ -136,12 +135,11 @@ STORE_SCHEMA_CHECKS: Mapping[str, tuple[str | None, _Check | None]] = {
 def _reconciled(db: sqlite3.Connection | None, authority: Authority | None) -> bool:
     sql = "SELECT generation, authority_revision FROM main.host_restore_state WHERE singleton=1"
     try:
-        state = db.execute(sql).fetchone() if db is not None else None
+        gen, rev = (db.execute(sql).fetchone() if db else None) or (None, None)
     except sqlite3.Error:
         return False
-    if not state or type(state[0]) is not int or not isinstance(state[1], str):
+    if type(gen) is not int or not isinstance(rev, str):
         return False
-    gen, rev = state
     return is_reconciliation_complete(authority, expected_generation=gen, expected_revision=rev)
 
 
@@ -170,20 +168,19 @@ def check_edition_grant(
             key = issuer_grant_key(issuer)
             if actor in authority.disabled_accounts or key in authority.revoked_issuers(actor):
                 return closed
-            allowed = _allows_edition(host_db, actor, key, target["mnpi_label"])
+            label = target["mnpi_label"]
+            allowed = label == "public"
+            if label == "private" and key:
+                sql = """SELECT issuer_id FROM main.deal_entitlements WHERE user_id = ?
+                         AND clearance IN ('private_read', 'private_write', 'owner')"""
+                allowed = any(
+                    isinstance(issuer, str) and issuer_grant_key(issuer) == key
+                    for (issuer,) in host_db.execute(sql, (actor,))
+                )
             return GrantCheckResult(False, target["revision_id"]) if allowed else closed
     except (sqlite3.Error, OverflowError):
         return closed
     return closed
-
-
-def _allows_edition(db: sqlite3.Connection, actor: int, key: str, label: str) -> bool:
-    if label != "private" or not key:
-        return label == "public"
-    sql = """SELECT issuer_id FROM main.deal_entitlements WHERE user_id = ?
-             AND clearance IN ('private_read', 'private_write', 'owner')"""
-    rows = db.execute(sql, (actor,))
-    return any(isinstance(issuer, str) and issuer_grant_key(issuer) == key for (issuer,) in rows)
 
 
 def _edition_problem(path: Path, digest: str, size: int) -> str | None:
@@ -217,16 +214,14 @@ def _edition_findings(
             reason = _edition_problem(folder / name, digest, size)
         if reason is None:
             continue
-        ids: list[str | None] = []
-        if host is not None:
-            try:
-                sql = "SELECT id FROM deliv_revisions WHERE html_sha256=? ORDER BY id"
-                ids = [revision for (revision,) in host.execute(sql, (digest,))]
-            except sqlite3.Error:
-                reason += " Edition revision lookup failed."
+        sql = "SELECT id FROM deliv_revisions WHERE html_sha256=? ORDER BY id"
+        try:
+            ids = [revision for (revision,) in host.execute(sql, (digest,))] if host else []
+        except sqlite3.Error:
+            ids, reason = [], reason + " Edition revision lookup failed."
         code = "edition_integrity_failed"
-        for revision in ids or [None]:
-            yield HealthFinding(_HOST, code, "unhealthy", reason, revision_id=revision)
+        for rid in ids or [None]:
+            yield HealthFinding(_HOST, code, "unhealthy", reason, revision_id=rid)
 
 
 def _library_public_runs(db: sqlite3.Connection) -> dict[str, str] | None:
@@ -258,21 +253,18 @@ def _index_is_current(
     return not missing_keys and not missing_ids
 
 
-class _HealthInputs(TypedDict, total=False):
+class EvaluateOptions(TypedDict, total=False):
     editions_dir: Path | None
     expected_editions: Mapping[str, tuple[str, int]] | None
     check_fts: bool
     expected_public_runs: Mapping[str, str] | None
     expected_passage_ids: frozenset[str] | None
     expected_signal_items: Mapping[str, tuple[str, int, int]] | None
-
-
-class EvaluateOptions(_HealthInputs, total=False):
     library_is_public_authority: bool
 
 
 def _search_findings(
-    db: sqlite3.Connection, library: sqlite3.Connection | None, options: _HealthInputs
+    db: sqlite3.Connection, library: sqlite3.Connection | None, options: EvaluateOptions
 ) -> Iterator[HealthFinding]:
     public = options.get("expected_public_runs")
     if public is None and library is not None:
@@ -323,22 +315,25 @@ def _closed(store: str, code: str, detail: str) -> HealthFinding:
     return HealthFinding(store, code, "unhealthy", detail, True)
 
 
-def _open_ro(path: Path, stack: ExitStack) -> sqlite3.Connection:
+def _open_ro(path: Path, stack: ExitStack) -> tuple[sqlite3.Connection, bool]:
     wal = path.with_name(path.name + "-wal")
-    uri = "?mode=ro"
-    if not wal.exists():
-        uri += "&immutable=1"
-    elif not path.with_name(path.name + "-shm").exists():
+    uri = path.as_uri() + "?mode=ro&immutable=1"
+    active_wal = wal.exists(follow_symlinks=False) and wal.stat(follow_symlinks=False).st_size > 0
+    if active_wal:
+        with closing(sqlite3.connect(uri, uri=True)) as source:
+            raw = source.serialize()
         scratch = Path(stack.enter_context(TemporaryDirectory()))
-        path = shutil.copyfile(path, scratch / path.name)
+        (scratch / path.name).write_bytes(raw)
         shutil.copyfile(wal, scratch / wal.name)
-    return stack.enter_context(closing(sqlite3.connect(path.as_uri() + uri, uri=True)))
+        uri = (scratch / path.name).as_uri() + "?mode=ro"
+    return stack.enter_context(closing(sqlite3.connect(uri, uri=True))), active_wal
 
 
-def _journal_matches(path: Path, journal: str) -> bool:
+def _journal_matches(db: sqlite3.Connection, journal: str, scratch: bool) -> bool:
+    if scratch:
+        return bool(db.execute("PRAGMA journal_mode").fetchone() == (journal,))
     # Immutable connections report DELETE even when the on-disk format is WAL.
-    with path.open("rb") as stream:
-        return stream.read(20)[18:] == (b"\x02\x02" if journal == "wal" else b"\x01\x01")
+    return db.serialize()[18:20] == (b"\x02\x02" if journal == "wal" else b"\x01\x01")
 
 
 def _store_findings(
@@ -350,8 +345,11 @@ def _store_findings(
             continue
         try:
             path = _checked_local_folder(path.parent) / path.name
+            if path.with_name(path.name + "-journal").exists(follow_symlinks=False):
+                yield _closed(store, "hot_journal_present", "Hot rollback journal present.")
+                continue
             _check_database_paths(path)
-            db = _open_ro(path, stack)
+            db, scratch = _open_ro(path, stack)
             db.execute("BEGIN")
             if not _pragma_passes(db, "PRAGMA quick_check", [("ok",)]):
                 yield _closed(store, "integrity_check_failed", "Quick check failed.")
@@ -360,7 +358,7 @@ def _store_findings(
             if not _pragma_passes(db, "PRAGMA foreign_key_check", []):
                 yield _closed(store, "foreign_key_violation", "Foreign key check failed.")
             if not (
-                (journal is None or _journal_matches(path, journal))
+                (journal is None or _journal_matches(db, journal, scratch))
                 and _schema_digest(db, market=store == _MARKET) == _SCHEMA_DIGESTS[store]
                 and (check is None or check(db))
             ):
@@ -372,9 +370,7 @@ def _store_findings(
 def evaluate_ops_health(
     store_paths: Mapping[str, Path],
     authority: Authority | None = None,
-    *,
-    library_is_public_authority: bool = False,
-    **options: Unpack[_HealthInputs],
+    **options: Unpack[EvaluateOptions],
 ) -> HealthReport:
     """Evaluate each store in its own read snapshot of the caller-supplied paths."""
     stores: dict[str, sqlite3.Connection] = {}
@@ -392,7 +388,7 @@ def evaluate_ops_health(
                 findings.append(HealthFinding(_CATALOG, f"fts_{index}_unchecked", "degraded"))
         elif (db := stores.get(_CATALOG)) is not None:
             library_closed = any(f.store == _LIBRARY and f.reads_closed for f in findings)
-            use_library = library_is_public_authority is True and not library_closed
+            use_library = options.get("library_is_public_authority") is True and not library_closed
             library = stores.get(_LIBRARY) if use_library else None
             findings.extend(_search_findings(db, library, options))
     status: _Status = max((f.severity for f in findings), default="healthy")

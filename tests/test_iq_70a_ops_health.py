@@ -2,8 +2,9 @@
 
 import hashlib
 import os
-import shutil
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -19,7 +20,7 @@ from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.signal import store as signal
 from deploy_workflow.storage_core import host_private, ops_health, shared_catalog
 from deploy_workflow.storage_core.external_authority import Authority
-from deploy_workflow.storage_core.ops_health import HealthFinding
+from deploy_workflow.storage_core.ops_health import HealthFinding, HealthReport
 from react_frontend import _open_iq, market
 
 Paths = dict[str, Path]
@@ -28,15 +29,20 @@ AUTH = Authority("AR-2", 2, NOW, frozenset(), reconciliation_complete=True)
 evaluate = ops_health.evaluate_ops_health
 health = partial(evaluate, authority=AUTH, expected_public_runs={}, expected_signal_items={})
 HOST, CATALOG = "host_private.db", "shared_catalog.db"
-WATCHLISTS, IQ = "watchlists.db", "iq.db"
+IQ = "iq.db"
 MARKET = "_engine/market.sqlite"
 RUN_DIGEST = "a" * 64
 CHECKPOINT = "1" * 32
-TRANSFER = f"'{32 * '0'}','{CHECKPOINT}',1,'p','r',1,NULL,NULL,'checkpoint_only',NULL,'',''"
 ORPHAN = "PRAGMA foreign_keys=OFF; INSERT INTO issuer_aliases VALUES ('a','i','','')"
-STALE_META = {"accounts.db": 3, IQ: 1, "library.db": 2, "signal.db": 14}
+DROP_MARKERS = "DROP TABLE monitoring_publish_ops"
+HOT = "hot_journal_present"
+VERS = {"accounts.db": 3, IQ: 1, "library.db": 2, "signal.db": 14}
 HASH_STORES = ("accounts.db", IQ, "signal.db")
-WRONG_PRAGMAS = ((HOST, 4), (HOST, 7), (MARKET, 1), (CATALOG, 2))
+USER_VERSIONS = ((HOST, 4), (HOST, 7), (MARKET, 1), (CATALOG, 2))
+TRANSFER = f"'{'0' * 32}','{CHECKPOINT}',1,'p','r',1,NULL,NULL,'checkpoint_only',NULL,'',''"
+GENERATED_MARKET = """DROP TABLE reads;
+    CREATE TABLE reads (id INTEGER PRIMARY KEY, read_at TEXT NOT NULL, path TEXT NOT NULL,
+        row_count INTEGER, error TEXT GENERATED ALWAYS AS (NULL), seq INTEGER NOT NULL DEFAULT 0)"""
 
 
 def _sql(path: Path, script: str) -> None:
@@ -44,41 +50,36 @@ def _sql(path: Path, script: str) -> None:
         db.executescript(script)
 
 
-@pytest.fixture(scope="module")
-def initialized(tmp_path_factory: pytest.TempPathFactory) -> Paths:
-    root = tmp_path_factory.mktemp("ops")
-    acct, host = root / "accounts", root / "host"
+def _outcome(report: HealthReport) -> tuple[str, frozenset[str], list[str]]:
+    return report.status, report.reads_closed_stores, [f.code for f in report.findings]
+
+
+@pytest.fixture
+def stores(tmp_path: Path) -> Paths:
+    acct = tmp_path / "accounts"
     with (
         closing(accounts.open_db(acct)),
-        closing(signal.open_db(root)),
-        closing(host_private.open_host_private(host)) as private,
-        closing(shared_catalog.open_shared_catalog(root)),
-        closing(library_store.open_db(root / "lib", create=True)),
-        closing(market.Desk(root)._connect()),
+        closing(signal.open_db(tmp_path)),
+        closing(host_private.open_host_private(tmp_path / "host")) as private,
+        closing(shared_catalog.open_shared_catalog(tmp_path / "catalog")),
+        closing(library_store.open_db(tmp_path / "lib", create=True)),
+        closing(market.Desk(tmp_path)._connect()),
         screens.Store(acct)._db(),
     ):
         private.executescript(f"""INSERT INTO host_restore_state VALUES (1, 2, 'AR-2');
             INSERT INTO app_definitions VALUES ('a',1,1,1,'','','issuer','as_of_date','private',
                 '{{}}','{{}}','{RUN_DIGEST}','{RUN_DIGEST}',1,'');""")
     watchlists.WatchlistStore(acct)
-    assert _open_iq(acct, Layout(root), None)[1] is not None
+    assert _open_iq(acct, Layout(tmp_path), None)[1] is not None
+    for backup in acct.glob("iq.db.before-*"):
+        backup.unlink()
     iq_seed = f"""PRAGMA journal_mode=DELETE;
         INSERT INTO ideas VALUES (1,1,'title','[]','draft',1,'','');
         INSERT INTO research_notes VALUES (1,'note','public',1,'draft',NULL,1,NULL,NULL,NULL,'','');
         INSERT INTO scenario_checkpoints VALUES ('{CHECKPOINT}',1,'p','i',NULL,'run',1,'digest',
             'title',1,'separate','{{}}','[]','{{}}','');"""
     _sql(acct / IQ, iq_seed)
-    return {path.name: path for path in root.rglob("*.db")} | {MARKET: root / MARKET}
-
-
-@pytest.fixture
-def stores(initialized: Paths, tmp_path: Path) -> Paths:
-    copies = {}
-    for name, source in initialized.items():
-        folder = tmp_path / ("_engine" if name == MARKET else source.stem)
-        folder.mkdir()
-        copies[name] = shutil.copyfile(source, folder / source.name)
-    return copies
+    return {path.name: path for path in tmp_path.rglob("*.db")} | {MARKET: tmp_path / MARKET}
 
 
 @pytest.mark.parametrize("version", [None, 0, 2])
@@ -95,38 +96,47 @@ def test_pinned_schemas_are_read_only(stores: Paths, tmp_path: Path, version: in
     before = snapshot()
     assert set(before) == set(stores.values()) | {p.parent for p in stores.values()}
     assert stores.keys() == ops_health._SCHEMA_DIGESTS.keys()
-    assert health(stores) == ops_health.HealthReport("healthy", frozenset(), ())
+    with closing(sqlite3.connect(stores[IQ])) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        assert health(stores) == HealthReport("healthy", frozenset(), ())
+        if os.name == "posix":
+            child = """import sqlite3, sys
+sqlite3.connect(sys.argv[1], timeout=0).execute('BEGIN IMMEDIATE')"""
+            cmd = [sys.executable, "-c", child, str(stores[IQ])]
+            result = subprocess.run(cmd, capture_output=True, timeout=10, check=False)
+            assert result.returncode == 1 and b"database is locked" in result.stderr
     assert snapshot() == before
 
 
 @pytest.mark.parametrize(
     ("store", "sql"),
     [
-        *(
-            (s, f"UPDATE meta SET value='{v}' WHERE key='schema_version'")
-            for s, v in STALE_META.items()
-        ),
+        *((s, f"UPDATE meta SET value='{v}' WHERE key='schema_version'") for s, v in VERS.items()),
         *((s, "UPDATE meta SET value='wrong' WHERE key='schema_hash'") for s in HASH_STORES),
-        *((s, f"PRAGMA user_version={v}") for s, v in WRONG_PRAGMAS),
+        *((s, f"PRAGMA user_version={v}") for s, v in USER_VERSIONS),
         ("accounts.db", "DROP TABLE accounts"),
         ("watchlists.db", "ALTER TABLE watchlists DROP COLUMN origin_state"),
         ("watchlists.db", "DROP INDEX idx_watchlists_owner"),
         ("screens.db", "ALTER TABLE save_operations DROP COLUMN binding_digest"),
         ("screens.db", "DROP TABLE screen_app_refs"),
         ("iq.db", "UPDATE meta SET value='wrong' WHERE key='chat_schema_sha256'"),
-        ("iq.db", "DROP TABLE monitoring_publish_ops"),
+        (IQ, DROP_MARKERS),
         ("iq.db", "ALTER TABLE inputs DROP COLUMN label"),
         ("iq.db", "PRAGMA journal_mode=WAL"),
+        (IQ, HOT),
         (HOST, "DROP TRIGGER adm_audit_log_no_delete"),
         ("library.db", "ALTER TABLE runs DROP COLUMN manifest_sha256"),
         (MARKET, "ALTER TABLE state ADD COLUMN stray TEXT"),
+        (MARKET, GENERATED_MARKET),
         ("library.db", None),
         (CATALOG, ORPHAN),
     ],
 )
 def test_damaged_store_closes_reads(stores: Paths, store: str, sql: str | None) -> None:
-    if sql is None:
-        path = stores[store]
+    path = stores[store]
+    if sql == HOT:
+        path.with_name("iq.db-journal").touch()
+    elif sql is None:
         location = "SELECT rootpage,page_size FROM sqlite_schema,pragma_page_size WHERE name='runs'"
         with closing(sqlite3.connect(path)) as db:
             page, size = db.execute(location).fetchone()
@@ -134,21 +144,20 @@ def test_damaged_store_closes_reads(stores: Paths, store: str, sql: str | None) 
             stream.seek((page - 1) * size)
             stream.write(b"\x00")  # Invalid b-tree page type, leaving the schema page intact.
     else:
-        _sql(stores[store], sql)
-    report = health(stores)
-    assert (report.status, report.reads_closed_stores) == ("unhealthy", {store})
-    codes = {f.code for f in report.findings if f.store == store}
-    if sql == "DROP TABLE monitoring_publish_ops":
-        assert "pending_marker_table_missing" in codes
-    elif sql in {None, ORPHAN}:
-        assert codes == {"integrity_check_failed" if sql is None else "foreign_key_violation"}
+        _sql(path, sql)
+    status, closed, codes = _outcome(health(stores))
+    assert (status, closed) == ("unhealthy", {store})
+    required = {None: "integrity_check_failed", ORPHAN: "foreign_key_violation", HOT: HOT}
+    if sql == GENERATED_MARKET or sql in required:
+        assert set(codes) == {required.get(sql, "schema_mismatch")}
+    assert sql != DROP_MARKERS or "pending_marker_table_missing" in codes
 
 
 @pytest.mark.parametrize(
     ("store", "table", "row"),
     [
-        (WATCHLISTS, "watchlists", "'w',1,'w','issuers','[]',0,0,0,'','','private@example.org'"),
-        ("screens.db", "screens", "'s',1,'{}',0,0,'','','private@example.org'"),
+        ("watchlists.db", "watchlists", "'w',1,'w','issuers','[]',0,0,0,'','','p@private.test'"),
+        ("screens.db", "screens", "'s',1,'{}',0,0,'','','p@private.test'"),
         (IQ, "pub_operations", "'p',1,1,1,'[]',0,'','','','[]','{}','[]','committed_iq','','',''"),
         (IQ, "monitoring_publish_ops", "1,'p','[]','[]',0,'',''"),
         (IQ, "scenario_transfers", TRANSFER),
@@ -209,33 +218,34 @@ def test_fts_current_stale_missing_and_rebuilt(stores: Paths) -> None:
     rebuild = "DELETE FROM fts_public_passages; DELETE FROM fts_signal;" + public + signal_row
     args: ops_health.EvaluateOptions = {"expected_passage_ids": frozenset({"p"})}
     args["expected_signal_items"] = {"s": ("source", 3, 4)}
-    _sql(catalog, rebuild)
-    skipped = evaluate(stores, AUTH, check_fts=False, **args)
-    assert (skipped.status, skipped.reads_closed_stores) == ("degraded", set())
-    assert {(f.code, f.severity, f.reads_closed) for f in skipped.findings} == {
-        (f"fts_{index}_unchecked", "degraded", False) for index in ("public", "signal")
-    }
-    report = evaluate(stores, AUTH, **args)
-    assert (report.status, report.reads_closed_stores) == ("degraded", set())
-    assert [f.code for f in report.findings] == ["fts_public_authority_unavailable"]
-    args["library_is_public_authority"] = True
-    assert evaluate(stores, AUTH, **args).status == "healthy"
-    for sql, code in (
-        ("UPDATE fts_public_passages SET run_digest='old'", "fts_public_lag"),
-        (public.replace("'pub'", "'priv'"), "fts_public_lag"),
-        (public.replace("'p'", "'unknown'"), "fts_public_lag"),
-        (public.replace("'p'", "NULL"), "fts_public_lag"),
-        ("DELETE FROM fts_public_passages", "fts_public_lag"),
-        ("UPDATE fts_signal SET ai_epoch=2", "fts_signal_lag"),
-        ("UPDATE fts_signal SET excerpt_epoch=2", "fts_signal_lag"),
-        ("UPDATE fts_signal SET source_id='other'", "fts_signal_lag"),
-        (signal_row.replace("'s'", "'revoked'"), "fts_signal_lag"),
-        ("DELETE FROM fts_signal", "fts_signal_lag"),
+    files = [catalog.with_name(catalog.name + suffix) for suffix in ("", "-wal", "-shm")]
+    with closing(sqlite3.connect(catalog)) as writer:
+        writer.executescript("PRAGMA wal_autocheckpoint=0;" + rebuild)
+        before = [hashlib.sha256(path.read_bytes()).digest() for path in files]
+        skipped = evaluate(stores, AUTH, check_fts=False, **args)
+        assert (skipped.status, skipped.reads_closed_stores) == ("degraded", set())
+        assert {(f.code, f.severity, f.reads_closed) for f in skipped.findings} == {
+            (f"fts_{index}_unchecked", "degraded", False) for index in ("public", "signal")
+        }
+        unavailable = ["fts_public_authority_unavailable"]
+        assert _outcome(evaluate(stores, AUTH, **args)) == ("degraded", set(), unavailable)
+        args["library_is_public_authority"] = True
+        assert evaluate(stores, AUTH, **args).status == "healthy"
+        assert [hashlib.sha256(path.read_bytes()).digest() for path in files] == before
+    signal_changes = ("ai_epoch=2", "excerpt_epoch=2", "source_id='other'")
+    for sql in (
+        "UPDATE fts_public_passages SET run_digest='old'",
+        public.replace("'pub'", "'priv'"),
+        *(public.replace("'p'", value) for value in ("'unknown'", "NULL")),
+        "DELETE FROM fts_public_passages",
+        *(f"UPDATE fts_signal SET {change}" for change in signal_changes),
+        signal_row.replace("'s'", "'revoked'"),
+        "DELETE FROM fts_signal",
     ):
         _sql(catalog, sql)
-        result = evaluate(stores, AUTH, **args)
-        assert (result.status, result.reads_closed_stores) == ("unhealthy", {CATALOG})
-        assert {f.code for f in result.findings} == {code}
+        status, closed, codes = _outcome(evaluate(stores, AUTH, **args))
+        code = "fts_public_lag" if "fts_public_passages" in sql else "fts_signal_lag"
+        assert (status, closed, set(codes)) == ("unhealthy", {CATALOG}, {code})
         _sql(catalog, rebuild)
         assert evaluate(stores, AUTH, **args).status == "healthy"
     report = evaluate(stores, AUTH, expected_public_runs={"pub": RUN_DIGEST})
@@ -249,15 +259,14 @@ def test_fts_current_stale_missing_and_rebuilt(stores: Paths) -> None:
 
 
 def test_edition_grant_and_health_require_live_authority(stores: Paths) -> None:
+    def denied(auth: Authority | None, label="private", actor=1, issuer="id:Acme") -> bool:
+        result = ops_health.check_edition_grant(
+            db, auth, actor_id=actor, issuer_id=issuer, revision_id="rev-1", mnpi_label=label
+        )
+        assert result.detail == ("Unavailable" if result.access_closed else "")
+        return result.access_closed
+
     with closing(sqlite3.connect(stores[HOST])) as db:
-
-        def denied(auth: Authority | None, label="private", actor=1, issuer="id:Acme") -> bool:
-            result = ops_health.check_edition_grant(
-                db, auth, actor_id=actor, issuer_id=issuer, revision_id="rev-1", mnpi_label=label
-            )
-            assert result.detail == ("Unavailable" if result.access_closed else "")
-            return result.access_closed
-
         assert denied(AUTH) and not denied(AUTH, "public")
         db.executescript("INSERT INTO deal_entitlements VALUES ('ACME',1,'private_read',NULL,'')")
         assert not denied(AUTH)
@@ -265,16 +274,11 @@ def test_edition_grant_and_health_require_live_authority(stores: Paths) -> None:
             assert denied(AUTH, "public", actor, issuer) and denied(AUTH, "private", actor, issuer)
         assert denied(replace(AUTH, revoked_grants=frozenset({(1, "acme")})))
         assert denied(replace(AUTH, disabled_accounts=frozenset({1})))
-        for authority in (
-            None,
-            replace(AUTH, reconciliation_complete=False),
-            replace(AUTH, reconciliation_complete=None),
-            replace(AUTH, generation=1),
-            replace(AUTH, revision="AR-1"),
-        ):
-            assert denied(authority)
-            report = health(stores, authority=authority)
-            assert (report.status, report.reads_closed_stores) == ("unhealthy", {HOST})
-            assert [f.code for f in report.findings] == ["authority_unreconciled"]
+        incomplete = [replace(AUTH, reconciliation_complete=value) for value in (False, None)]
+        stale = [replace(AUTH, generation=1), replace(AUTH, revision="AR-1")]
+        for auth in (None, *incomplete, *stale):
+            assert denied(auth)
+            outcome = _outcome(health(stores, authority=auth))
+            assert outcome == ("unhealthy", {HOST}, ["authority_unreconciled"])
         db.execute("DELETE FROM host_restore_state")
         assert denied(AUTH)
