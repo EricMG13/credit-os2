@@ -318,6 +318,7 @@ def _post_share(
     _require_fields(payload, fields)
     grant: app_sharing._GrantScope = {
         **scope,
+        "recipients": None,
         "expected_roster_rev": payload["expectedRosterRev"],
         "accounts_dir": handler.accounts,
         "sharing_enabled": claims_policy.SHIPPED_V2.approved,
