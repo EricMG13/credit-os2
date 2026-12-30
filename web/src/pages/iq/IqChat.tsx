@@ -67,6 +67,7 @@ import * as V2 from "./apiV2";
 import { IqWorkspacePreview } from "./IqWorkspacePreview";
 import { SelectionUnavailable } from "./SelectionUnavailable";
 import { DataSourceObservation, DataSourcePicker } from "./DataSourcePicker";
+import { AppComposerPanel } from "./apps/AppComposerPanel";
 import { BlankPicker } from "./BlankPicker";
 import {
   LIBRARY_UNAVAILABLE,
@@ -1039,6 +1040,7 @@ function IqChatWorkspace({
   const [lookup, setLookup] = useState<{ ref?: string; route?: string }>();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [dataSourcesOpen, setDataSourcesOpen] = useState(false);
+  const [appsOpen, setAppsOpen] = useState(false);
   const [starter, setStarter] = useState<string>();
   const [lastPane, setLastPane] = useState("nav");
   const resolution = useResource(
@@ -4109,6 +4111,18 @@ function IqChatWorkspace({
       Data sources
     </Button>
   );
+  const appsToggle = (
+    <Button
+      size="sm"
+      color="secondary"
+      aria-expanded={appsOpen}
+      onPress={() => {
+        setAppsOpen((open) => !open);
+      }}
+    >
+      Apps
+    </Button>
+  );
   const header = (
     <div className="shrink-0 border-b border-border-subtle">
       <header
@@ -4142,8 +4156,10 @@ function IqChatWorkspace({
         )}
         {workspace ? workControls : paneToggle("Inspector")}
         {dataSourcesToggle}
+        {appsToggle}
       </header>
       {dataSourcesOpen && <DataSourcePicker viewerId={viewerId} />}
+      {appsOpen && <AppComposerPanel viewerId={viewerId} />}
     </div>
   );
   const transcript = (
@@ -4936,8 +4952,10 @@ function IqChatWorkspace({
           <header className="flex flex-wrap items-center gap-2 px-4 py-2">
             <h1 className="cs-heading font-display text-h4">IQ</h1>
             {dataSourcesToggle}
+            {appsToggle}
           </header>
           {dataSourcesOpen && <DataSourcePicker viewerId={viewerId} />}
+          {appsOpen && <AppComposerPanel viewerId={viewerId} />}
         </div>
       )}
       <TabList aria-label="Research Notes modes" className="shrink-0 overflow-x-auto px-4 pt-1">

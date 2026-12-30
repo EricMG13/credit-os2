@@ -6,10 +6,10 @@ from collections.abc import Mapping
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast, get_args
+from typing import TYPE_CHECKING, NotRequired, TypedDict, Unpack, cast, get_args
 
 from deploy_workflow.accounts import entitlements, sessions, store
-from deploy_workflow.iq import install
+from deploy_workflow.iq import app_roster, app_store, app_templates, claims_policy, install
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE
 from deploy_workflow.storage_core.publications import (
@@ -21,6 +21,9 @@ from deploy_workflow.storage_core.publications import (
 )
 
 from .coverage_engine.authz import Principal
+
+if TYPE_CHECKING:
+    from deploy_workflow.storage_core.external_authority import Authority
 
 type Response = tuple[int, dict[str, object]]
 
@@ -47,10 +50,14 @@ def _open_accounts(path: Path) -> sqlite3.Connection:
     return store.open_db(path.absolute().parent, create=False)
 
 
-def _open_private(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
+def _open_private(
+    path: Path, *, shared_root: Path | None = None, read_only: bool = False
+) -> sqlite3.Connection:
     if path.name != HOST_PRIVATE_FILE:
         raise ValueError("expected the host-private database path")
-    return entitlements.open_host_private(path.absolute().parent, read_only=read_only)
+    return entitlements.open_host_private(
+        path.absolute().parent, shared_root=shared_root, read_only=read_only
+    )
 
 
 def _user_id(value: object) -> int:
@@ -262,6 +269,150 @@ def handle_deal_entitlements_post(
             created_at=now,
         )
     return 200, {"ok": True}
+
+
+def handle_desk_roster_get(
+    principal: Principal, *, host_private_db_path: Path, shared_root: Path, authority: "Authority"
+) -> Response:
+    actor = _admin(principal)
+    if actor is None:
+        return 403, {"error": "forbidden"}
+    try:
+        with closing(
+            _open_private(host_private_db_path, shared_root=shared_root, read_only=True)
+        ) as db:
+            return 200, app_roster.get_desk_roster(
+                db, actor=actor, authority=authority, now=authority.now
+            )
+    except app_store.AppError as error:
+        return error.status, {"error": error.code}
+
+
+class _DeskPost(TypedDict):
+    payload: Mapping[str, object]
+    accounts_dir: NotRequired[Path | None]
+
+
+def handle_desk_roster_post(
+    principal: Principal,
+    *,
+    host_private_db_path: Path,
+    shared_root: Path,
+    authority: "Authority",
+    **options: Unpack[_DeskPost],
+) -> Response:
+    actor = _admin(principal)
+    if actor is None:
+        return 403, {"error": "forbidden"}
+    payload = options["payload"]
+    fields = {
+        "desk_id": str,
+        "account_id": int,
+        "action": str,
+        "expected_roster_rev": int,
+        "reason": str,
+    }
+    if payload.keys() != fields.keys() or any(type(payload[k]) is not t for k, t in fields.items()):
+        return 400, {"error": "invalid_request"}
+    request = cast(
+        "app_roster._RosterUpdate",
+        {**payload, "actor": actor, "authority": authority, "now": authority.now},
+    )
+    try:
+        with closing(_open_private(host_private_db_path, shared_root=shared_root)) as db:
+            return 200, app_roster.update_desk_roster(db, **request)
+    except app_store.AppError as error:
+        return error.status, {"error": error.code}
+
+
+def handle_desk_defaults_get(
+    principal: Principal, *, host_private_db_path: Path, shared_root: Path, authority: "Authority"
+) -> Response:
+    actor = _admin(principal)
+    if actor is None:
+        return 403, {"error": "forbidden"}
+    try:
+        with closing(
+            _open_private(host_private_db_path, shared_root=shared_root, read_only=True)
+        ) as db:
+            return 200, app_roster.list_desk_defaults(
+                db, actor=actor, authority=authority, now=authority.now
+            )
+    except app_store.AppError as error:
+        return error.status, {"error": error.code}
+
+
+def handle_desk_defaults_post(
+    principal: Principal,
+    *,
+    host_private_db_path: Path,
+    shared_root: Path,
+    authority: "Authority",
+    **options: Unpack[_DeskPost],
+) -> Response:
+    actor = _admin(principal)
+    if actor is None:
+        return 403, {"error": "forbidden"}
+    sharing_enabled = claims_policy.SHIPPED_V2.approved
+    payload = options["payload"]
+    if payload.get("status") == "active" and sharing_enabled is not True:
+        return 409, {"error": "sharing_held_pending_d04a"}
+    fields = {"desk_id": str, "app_id": str, "approved_version": int, "status": str, "reason": str}
+    if payload.keys() != fields.keys() or any(type(payload[k]) is not t for k, t in fields.items()):
+        return 400, {"error": "invalid_request"}
+    request = cast(
+        "app_roster._DefaultUpdate",
+        {**payload, "actor": actor, "authority": authority, "now": authority.now},
+    )
+    try:
+        with closing(_open_private(host_private_db_path, shared_root=shared_root)) as db:
+            return 200, app_roster.set_desk_default(
+                db,
+                sharing_enabled=sharing_enabled,
+                accounts_dir=options.get("accounts_dir"),
+                **request,
+            )
+    except app_store.AppError as error:
+        return error.status, {"error": error.code}
+
+
+class _TemplateWithdrawal(TypedDict):
+    template_id: str
+    payload: Mapping[str, object]
+
+
+def handle_template_withdrawal_post(
+    principal: Principal,
+    *,
+    host_private_db_path: Path,
+    shared_root: Path,
+    authority: "Authority",
+    **request: Unpack[_TemplateWithdrawal],
+) -> Response:
+    actor = _admin(principal)
+    if actor is None:
+        return 403, {"error": "forbidden"}
+    payload = request["payload"]
+    withdrawn, reason = payload.get("withdrawn"), payload.get("reason")
+    if payload.keys() != {"withdrawn", "reason"} or type(withdrawn) is not bool:
+        return 400, {"error": "invalid_request"}
+    if not isinstance(reason, str):
+        return 400, {"error": "invalid_request"}
+    if not reason.strip():
+        return 422, {"error": "invalid_request"}
+    try:
+        with closing(_open_private(host_private_db_path, shared_root=shared_root)) as db:
+            return 200, app_templates.set_template_withdrawal(
+                db,
+                request["template_id"],
+                withdrawn=withdrawn,
+                reason=reason,
+                actor=actor,
+                authority=authority,
+                now=authority.now,
+            )
+    except app_store.AppError as error:
+        return error.status, {"error": error.code}
 
 
 def _iq_audit_entries(path: Path | None) -> list[dict[str, object]]:

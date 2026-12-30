@@ -3,6 +3,8 @@ import { RequestError, postJson, request } from "../../connected/api";
 const accountsPath = "/auth/accounts";
 const sessionsPath = "/auth/sessions";
 const usersPath = "/admin/api/users";
+const rosterPath = "/admin/api/desk-roster";
+const defaultsPath = "/admin/api/desk-defaults";
 const governancePaths = {
   grant: `${usersPath}/feature-grants`,
   owner: `${usersPath}/coverage-owners`,
@@ -15,6 +17,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isId = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const isCount = (value: unknown): value is number => value === 0 || isId(value);
 const isText = (value: unknown) => typeof value === "string";
 const isNonemptyText = (value: unknown): value is string => isText(value) && value.length > 0;
 const isBoolean = (value: unknown) => typeof value === "boolean";
@@ -27,6 +30,60 @@ function record<T>(fields: { [Key in keyof T]: Check<T[Key]> }): Check<T> {
   return (value): value is T =>
     isRecord(value) && checks.every(([key, check]) => check(value[key]));
 }
+function list<T>(check: Check<T>): Check<T[]> {
+  return (value): value is T[] => Array.isArray(value) && value.every(check);
+}
+
+const isRosterAction = oneOf("add", "remove");
+const isMemberStatus = oneOf("active", "removed");
+const isDefaultStatus = oneOf("active", "withdrawn");
+const memberKey = { desk_id: isNonemptyText, account_id: isId };
+const defaultKey = { desk_id: isNonemptyText, app_id: isNonemptyText, approved_version: isId };
+const isMember = record({
+  ...memberKey,
+  status: isMemberStatus,
+  roster_rev: isCount,
+  updated_by: isId,
+  updated_at: isText,
+});
+const isAuditRow = record({
+  ...memberKey,
+  audit_id: isId,
+  action: isRosterAction,
+  roster_rev: isCount,
+  reason: isText,
+  actor_id: isId,
+  recorded_at: isText,
+});
+const isDeskDefault = record({
+  ...defaultKey,
+  status: isDefaultStatus,
+  approved_by: isId,
+  reason: isText,
+  updated_at: isText,
+});
+const isRoster = record({ rosterRev: isCount, members: list(isMember), audit: list(isAuditRow) });
+const isDeskDefaults = record({ rosterRev: isCount, defaults: list(isDeskDefault) });
+type RosterUpdate = Pick<Checked<typeof isMember>, "desk_id" | "account_id"> & {
+  action: Checked<typeof isRosterAction>;
+  expected_roster_rev: number;
+  reason: string;
+};
+type DefaultUpdate = Omit<Checked<typeof isDeskDefault>, "approved_by" | "updated_at">;
+const isRosterPost = record({ status: isMemberStatus, rosterRev: isCount, revokedShares: isCount });
+const isDefaultReceipt = record({ status: isDefaultStatus, rosterRev: isCount });
+
+async function checkedDeskReply<T>(path: string, check: Check<T>, init?: RequestInit) {
+  const reply = await request<unknown>(path, init);
+  if (!check(reply)) throw new Error("Invalid desk governance response");
+  return reply;
+}
+export const loadDeskRoster = () => checkedDeskReply(rosterPath, isRoster);
+export const loadDeskDefaults = () => checkedDeskReply(defaultsPath, isDeskDefaults);
+export const updateDeskRoster = (payload: RosterUpdate) =>
+  checkedDeskReply(rosterPath, isRosterPost, postJson(payload));
+export const setDeskDefault = (payload: DefaultUpdate) =>
+  checkedDeskReply(defaultsPath, isDefaultReceipt, postJson(payload));
 
 const isProfile = oneOf("reader", "analyst", "admin");
 const isClearance = oneOf("private_read", "private_write", "owner");
@@ -75,8 +132,15 @@ export function permissionDenied(error: unknown): boolean {
 }
 export function failureMessage(error: unknown): string {
   if (permissionDenied(error)) return "Permission denied. Sign in with an Admin account.";
-  if (error instanceof RequestError && (error.status === 400 || error.status === 409))
+  const conflict = error instanceof RequestError && error.status === 409 && error.message;
+  if (conflict === "stale_roster_rev")
+    return "The roster revision changed. Refresh roster before trying again.";
+  if (conflict === "sharing_held_pending_d04a")
+    return "Activating desk defaults is held pending D04a approval. You can still withdraw existing defaults and view the roster.";
+  if (error instanceof RequestError && [400, 409, 422].includes(error.status))
     return `The server refused this change: ${error.message}.`;
+  if (error instanceof RequestError && error.status === 503)
+    return "The service is currently unavailable. Try again.";
   if (error instanceof RequestError && error.message === "account not found")
     return "That account is no longer available. Refresh the directory.";
   if (error instanceof RequestError && (error.status === 404 || error.status === 501))

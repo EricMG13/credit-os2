@@ -1,0 +1,206 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { AppComposerPanel } from "./AppComposerPanel";
+import { validateApp } from "./appsApi";
+import type { AppDefinition } from "./appsApi";
+
+const APPS = "/connected/iq/apps";
+const CATALOGUE = "/connected/iq/app-catalogue";
+const APP = `${APPS}/review`;
+const field = { fieldId: "oas_bps", schemaSha256: "a".repeat(64), label: "Dogwood spread" };
+const srcBlock = { blockId: "src", kind: "metric", order: 0 };
+const cmpBlock = { blockId: "cmp", kind: "comparison", order: 1 };
+const definition = { title: "Relative value", blocks: [srcBlock, cmpBlock] };
+const saved = { appId: "review", version: 1, rev: 1, status: "private", title: definition.title };
+const catalogue = {
+  capabilities: [{ connectorId: "conn_dogwood", activeVersion: 1, fields: [field] }],
+  methods: [{ methodId: "ll-2-loan-grid", verificationStatus: "held", available: false }],
+};
+const label = "Unavailable under current access.";
+const unavailable = { status: "unavailable", message: label, rows: [], warnings: [] };
+const rows = [
+  { issuerId: "a", valueText: "385", unit: "bp", period: "2026" },
+  { issuerId: "b", valueText: null, status: "missing" },
+  { issuerId: "c", valueText: "125", currency: "USD", scale: "millions", unit: "USD" },
+  { issuerId: "d", valueText: "" },
+  { issuerId: "e", valueText: "42", displayText: "" },
+].map((row) => ({ displayText: null, status: "fresh", ...row }));
+const src = { status: "available", blockId: "src", warnings: [], rows };
+const sparse = { issuerId: "issuer_sparse", status: "not_recorded", displayText: "Not recorded" };
+const cmp = {
+  status: "sparse",
+  blockId: "cmp",
+  rows: [sparse],
+  cohortMedian: "220",
+  warnings: [],
+  calculationBasis: {
+    includedIssuerCount: 3,
+    totalIssuerCount: 5,
+    period: "2026",
+    unit: "bp",
+    scale: "1",
+    currency: "USD",
+    excludedCount: 3,
+    exclusions: [
+      { issuerId: "issuer_prior", period: "2025", reason: "period_mismatch" },
+      { issuerId: "issuer_conflict", period: "2026", reason: "conflicting_values" },
+      { issuerId: "issuer_conflict", period: "2026", reason: "conflicting_values" },
+    ],
+  },
+};
+const restrictedBlocks = [{ ...unavailable, blockId: "Dogwood conn_dogwood oas_bps" }, unavailable];
+const previewReply = (restricted: boolean) => ({
+  modelCalls: 0,
+  ...(restricted
+    ? { completionStatus: "incomplete", completionLabel: "Not complete", blocks: restrictedBlocks }
+    : { completionStatus: "complete", completionLabel: "Complete", blocks: [src, cmp] }),
+});
+
+function setup(redacted = false) {
+  const requests: { path: string; body: unknown }[] = [];
+  const opened = redacted
+    ? { ...definition, blocks: [{ ...srcBlock, capabilityPin: { unavailable: true } }, cmpBlock] }
+    : definition;
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+    requests.push({ path, body });
+    const restricted =
+      body && typeof body === "object" && "simulateRestricted" in body && body.simulateRestricted;
+    const replies: Record<string, unknown> = {
+      [CATALOGUE]: catalogue,
+      [APPS]: body ? { ...saved, appId: "new-review" } : { apps: [saved] },
+      [APP]: {
+        ...saved,
+        definition: opened,
+        liveStatus: redacted ? "capability_unavailable" : "current",
+      },
+      [`${APP}/versions`]: { ...saved, version: 2, rev: 2 },
+      [`${APP}/screen-ref`]: { ...saved, version: 2, rev: 3 },
+      [`${APPS}/preview`]: previewReply(restricted === true),
+    };
+    const status = path in replies ? 200 : 404;
+    return Promise.resolve(Response.json(replies[path] ?? {}, { status }));
+  });
+  return { requests, ...render(<AppComposerPanel viewerId={1} />) };
+}
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const click = (name: string, root: HTMLElement = document.body) =>
+  fireEvent.click(within(root).getByRole("button", { name }));
+const input = (label: string) => screen.getByLabelText(label, { exact: false });
+const fill = (label: string, value: string) =>
+  fireEvent.change(input(label), { target: { value } });
+const order = () =>
+  within(screen.getByRole("list", { name: "Block order" })).getAllByRole("listitem");
+async function openSaved() {
+  await screen.findByRole("option", { name: "Relative value" });
+  fill("Saved apps", "review");
+  await waitFor(() => {
+    expect(input("Title")).toHaveValue("Relative value");
+  });
+}
+it("previews reordered blocks, redacts restricted results, and reloads for a new viewer", async () => {
+  const consoleError = vi.spyOn(console, "error");
+  const { requests, rerender } = setup();
+  await openSaved();
+  expect(screen.getByRole("option", { name: /Dogwood spread/ })).toBeInTheDocument();
+  expect(screen.getByText("ll-2-loan-grid").closest("li")).toHaveTextContent("Held");
+  click("Move Up", order()[1]);
+  fill("Issuers", "a, b, c, d, e, issuer_sparse");
+  click("Run preview");
+  await screen.findByText("Model calls: 0");
+  const reordered = [cmpBlock, srcBlock].map((block, order) => ({ ...block, order }));
+  expect(requests.at(-1)?.body).toMatchObject({ definition: { blocks: reordered } });
+  const source = within(screen.getByRole("region", { name: "Source Preview" }));
+  const headings = source.getAllByRole("heading", { level: 4 });
+  expect(headings.map(({ textContent }) => textContent)).toEqual(["cmp", "src"]);
+  const values = source.getAllByRole("listitem").map((row) => row.children.item(1)?.textContent);
+  expect(values).toEqual(["Not recorded", "385 bp", "—", "USD 125 millions", "", ""]);
+  for (const text of ["Complete", "Cohort median: 220", "Not recorded"])
+    expect(screen.getByText(text)).toBeVisible();
+  expect(source.getByText("2026")).toBeVisible();
+  expect(source.getByText("Basis: 3 of 5 issuers · 2026, bp, 1, USD · Excluded: 3")).toBeVisible();
+  expect(source.getByText("issuer_prior (2025): period mismatch")).toBeVisible();
+  expect(source.getAllByText("issuer_conflict (2026): conflicting values")).toHaveLength(2);
+  expect(consoleError).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Simulate restricted viewer" }));
+  expect(screen.queryByText("Cohort median: 220")).toBeNull();
+  click("Run preview");
+  expect(await screen.findByText("Not complete")).toBeVisible();
+  expect(screen.getByText(label)).toBeVisible();
+  expect(screen.queryByText(/Basis:|period mismatch|2026|2025/)).toBeNull();
+  expect(screen.getByRole("form", { name: "App composer" })).not.toHaveTextContent(
+    /dogwood|oas_bps/i,
+  );
+  rerender(<AppComposerPanel viewerId={2} />);
+  expect(screen.queryByText("Model calls: 0")).toBeNull();
+  expect(screen.queryByDisplayValue("Relative value")).toBeNull();
+  await screen.findByRole("option", { name: "Relative value" });
+  fireEvent(window, new Event("focus"));
+  await screen.findByRole("option", { name: "Relative value" });
+  for (const path of [CATALOGUE, APPS])
+    expect(requests.filter((request) => request.path === path)).toHaveLength(3);
+});
+
+it("drops edits without writes, then saves a version and attaches using its revision", async () => {
+  const { requests } = setup();
+  await openSaved();
+  click("Move Down", order()[0]);
+  fill("Title", "Unsaved");
+  fill("Issuers", "issuer_a");
+  click("Drop draft");
+  expect(order()[0]).toHaveTextContent("metric");
+  expect(input("Title")).toHaveValue("Relative value");
+  expect(input("Issuers")).toHaveValue("");
+  expect(requests.every(({ body }) => body === undefined)).toBe(true);
+  fill("Title", "Updated");
+  click("Save version");
+  expect(await screen.findByText("Saved version 2.")).toBeVisible();
+  const version = requests.find(({ path }) => path === `${APP}/versions`);
+  expect(version?.body).toMatchObject({ expectedRev: 1, definition: { title: "Updated" } });
+  fill("Screen ID", "screen-1");
+  click("Attach to screen");
+  expect(await screen.findByText("App attached to screen.")).toBeVisible();
+  expect(requests.at(-1)?.body).toMatchObject({ screenId: "screen-1", expectedRev: 2 });
+});
+
+it("creates a new app from a live field", async () => {
+  const { requests } = setup();
+  await screen.findByText("Held");
+  fill("App ID", "new-review");
+  fill("Title", "New review");
+  fill("Add a field", "0");
+  click("Save as app");
+  expect(await screen.findByText("Saved version 1.")).toBeVisible();
+  const write = requests.find(({ body }) => body);
+  expect(write).toMatchObject({ path: APPS, body: { appId: "new-review" } });
+});
+
+it("keeps the unavailable status after saving an edited redacted clone", async () => {
+  const { requests } = setup(true);
+  await openSaved();
+  fill("Title", "Edited clone");
+  click("Save version");
+  await screen.findByText("Saved version 2.");
+  const version = requests.find(({ path }) => path === `${APP}/versions`);
+  expect(version?.body).toMatchObject({
+    definition: {
+      title: "Edited clone",
+      blocks: [{ capabilityPin: { unavailable: true } }, cmpBlock],
+    },
+  });
+  click("Sharing & Versions");
+  expect(screen.getByText("capability_unavailable")).toBeVisible();
+});
+
+it("returns structured validation refusals", async () => {
+  const migrationPreview = { fieldChanges: { scale: ["1", "100"] } };
+  const refusal = { code: "obsolete_capability_schema", path: "$.blocks[0]", message: "Obsolete" };
+  const body = { valid: false, refusals: [refusal], migrationPreview };
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(body, { status: 422 })));
+  await expect(validateApp(definition as AppDefinition)).resolves.toEqual(body);
+});

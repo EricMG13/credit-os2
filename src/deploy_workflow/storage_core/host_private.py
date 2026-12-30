@@ -14,7 +14,7 @@ from deploy_workflow.storage_core import _check_database_paths, _checked_local_f
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 
 HOST_PRIVATE_FILE: Final = "host_private.db"
-HOST_PRIVATE_SCHEMA_VERSION: Final = 4
+HOST_PRIVATE_SCHEMA_VERSION: Final = 6
 
 _TABLES = frozenset(
     {
@@ -422,11 +422,212 @@ _V4 = (
                     AND actor_id = NEW.actor_id AND operation_id = NEW.operation_id)
        BEGIN SELECT RAISE(ABORT, 'Connector audit operation is append-only'); END""",
 )
-_DDL = _V1 + _V3 + _V4
+_V5 = (
+    """CREATE TABLE app_definitions (
+        app_id TEXT NOT NULL,
+        version INTEGER NOT NULL CHECK (typeof(version) = 'integer' AND version >= 1),
+        schema_version INTEGER NOT NULL CHECK (
+            typeof(schema_version) = 'integer' AND schema_version = 1
+        ),
+        owner_id INTEGER NOT NULL CHECK (typeof(owner_id) = 'integer' AND owner_id > 0),
+        title TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        subject_type TEXT NOT NULL
+            CHECK (subject_type IN ('issuer', 'cohort', 'instrument', 'period_review')),
+        default_cutoff_policy TEXT NOT NULL CHECK (default_cutoff_policy IN (
+            'as_of_date', 'accepted_utc_inclusive', 'release_vintage_inclusive'
+        )),
+        audience_request TEXT NOT NULL CHECK (audience_request IN ('private')),
+        definition_json TEXT NOT NULL CHECK (json_valid(definition_json)),
+        capability_pins_json TEXT NOT NULL CHECK (json_valid(capability_pins_json)),
+        definition_sha256 TEXT NOT NULL CHECK (
+            typeof(definition_sha256) = 'text' AND length(definition_sha256) = 64
+            AND definition_sha256 NOT GLOB '*[^0-9a-f]*' AND instr(definition_sha256, char(0)) = 0
+        ),
+        catalogue_digest TEXT NOT NULL CHECK (
+            typeof(catalogue_digest) = 'text' AND length(catalogue_digest) = 64
+            AND catalogue_digest NOT GLOB '*[^0-9a-f]*' AND instr(catalogue_digest, char(0)) = 0
+        ),
+        created_by INTEGER NOT NULL CHECK (typeof(created_by) = 'integer' AND created_by > 0),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (app_id, version)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE app_state (
+        app_id TEXT PRIMARY KEY NOT NULL,
+        owner_id INTEGER NOT NULL CHECK (typeof(owner_id) = 'integer' AND owner_id > 0),
+        active_version INTEGER NOT NULL CHECK (
+            typeof(active_version) = 'integer' AND active_version >= 1
+        ),
+        status TEXT NOT NULL CHECK (status IN ('private', 'archived')),
+        rev INTEGER NOT NULL DEFAULT 1 CHECK (typeof(rev) = 'integer' AND rev >= 1),
+        invalidation_seq INTEGER NOT NULL DEFAULT 0 CHECK (
+            typeof(invalidation_seq) = 'integer' AND invalidation_seq >= 0
+        ),
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (app_id, active_version) REFERENCES app_definitions(app_id, version)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE app_validation_ops (
+        app_id TEXT NOT NULL,
+        actor_id INTEGER NOT NULL CHECK (typeof(actor_id) = 'integer' AND actor_id > 0),
+        operation_id TEXT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN (
+            'create', 'save_version', 'archive', 'rollback_pointer', 'project_screen_ref'
+        )),
+        payload_digest TEXT NOT NULL CHECK (
+            typeof(payload_digest) = 'text' AND length(payload_digest) = 64
+            AND payload_digest NOT GLOB '*[^0-9a-f]*' AND instr(payload_digest, char(0)) = 0
+        ),
+        expected_rev INTEGER NOT NULL CHECK (
+            typeof(expected_rev) = 'integer' AND expected_rev >= 0
+        ),
+        result_rev INTEGER NOT NULL CHECK (typeof(result_rev) = 'integer' AND result_rev >= 1),
+        result_version INTEGER NOT NULL CHECK (
+            typeof(result_version) = 'integer' AND result_version >= 1
+        ),
+        result_status TEXT NOT NULL,
+        result_json TEXT NOT NULL CHECK (json_valid(result_json)),
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY (app_id, actor_id, operation_id)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE app_screen_refs (
+        app_id TEXT NOT NULL,
+        screen_id TEXT NOT NULL,
+        owner_id INTEGER NOT NULL CHECK (typeof(owner_id) = 'integer' AND owner_id > 0),
+        ref_token TEXT NOT NULL UNIQUE,
+        projected_version INTEGER NOT NULL CHECK (
+            typeof(projected_version) = 'integer' AND projected_version >= 1
+        ),
+        projection_seq INTEGER NOT NULL CHECK (
+            typeof(projection_seq) = 'integer' AND projection_seq > 0
+        ),
+        projection_state TEXT NOT NULL CHECK (
+            projection_state IN ('pending', 'projected', 'invalidated')
+        ),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (app_id, screen_id),
+        FOREIGN KEY (app_id, projected_version) REFERENCES app_definitions(app_id, version)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE app_method_registry (
+        method_id TEXT PRIMARY KEY NOT NULL,
+        method_version TEXT NOT NULL,
+        verification_status TEXT NOT NULL CHECK (
+            verification_status IN ('verified', 'unverified', 'revoked', 'held')
+        ),
+        updated_by INTEGER NOT NULL CHECK (typeof(updated_by) = 'integer' AND updated_by > 0),
+        updated_at TEXT NOT NULL
+    ) WITHOUT ROWID""",
+    "INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('app_projection_seq', '0')",
+    """CREATE UNIQUE INDEX app_screen_refs_active_screen ON app_screen_refs(screen_id)
+       WHERE projection_state IN ('pending', 'projected')""",
+    """CREATE TRIGGER app_definitions_no_update BEFORE UPDATE ON app_definitions
+       BEGIN SELECT RAISE(ABORT, 'App definition is append-only'); END""",
+    """CREATE TRIGGER app_definitions_no_delete BEFORE DELETE ON app_definitions
+       BEGIN SELECT RAISE(ABORT, 'App definition is append-only'); END""",
+    """CREATE TRIGGER app_definitions_no_replace BEFORE INSERT ON app_definitions
+       WHEN EXISTS (SELECT 1 FROM app_definitions
+                    WHERE app_id = NEW.app_id AND version = NEW.version)
+       BEGIN SELECT RAISE(ABORT, 'App definition is append-only'); END""",
+    """CREATE TRIGGER app_validation_ops_no_update BEFORE UPDATE ON app_validation_ops
+       BEGIN SELECT RAISE(ABORT, 'App validation operation is append-only'); END""",
+    """CREATE TRIGGER app_validation_ops_no_delete BEFORE DELETE ON app_validation_ops
+       BEGIN SELECT RAISE(ABORT, 'App validation operation is append-only'); END""",
+    """CREATE TRIGGER app_validation_ops_no_replace BEFORE INSERT ON app_validation_ops
+       WHEN EXISTS (SELECT 1 FROM app_validation_ops WHERE app_id = NEW.app_id
+                    AND actor_id = NEW.actor_id AND operation_id = NEW.operation_id)
+       BEGIN SELECT RAISE(ABORT, 'App validation operation is append-only'); END""",
+)
+_V6 = (
+    """CREATE TABLE desk_roster (
+        desk_id TEXT NOT NULL CHECK (
+            typeof(desk_id) = 'text' AND length(trim(desk_id)) > 0 AND instr(desk_id, char(0)) = 0
+        ),
+        account_id INTEGER NOT NULL CHECK (typeof(account_id) = 'integer' AND account_id > 0),
+        status TEXT NOT NULL CHECK (status IN ('active', 'removed')),
+        roster_rev INTEGER NOT NULL CHECK (typeof(roster_rev) = 'integer' AND roster_rev >= 1),
+        updated_by INTEGER NOT NULL CHECK (typeof(updated_by) = 'integer' AND updated_by > 0),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (desk_id, account_id)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE desk_roster_audit (
+        audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        desk_id TEXT NOT NULL CHECK (
+            typeof(desk_id) = 'text' AND length(trim(desk_id)) > 0 AND instr(desk_id, char(0)) = 0
+        ),
+        account_id INTEGER NOT NULL CHECK (typeof(account_id) = 'integer' AND account_id > 0),
+        action TEXT NOT NULL CHECK (action IN ('add', 'remove')),
+        roster_rev INTEGER NOT NULL CHECK (typeof(roster_rev) = 'integer' AND roster_rev >= 1),
+        reason TEXT NOT NULL CHECK (
+            typeof(reason) = 'text' AND length(trim(reason)) > 0 AND instr(reason, char(0)) = 0
+        ),
+        actor_id INTEGER NOT NULL CHECK (typeof(actor_id) = 'integer' AND actor_id > 0),
+        recorded_at TEXT NOT NULL
+    )""",
+    """CREATE TABLE app_shares (
+        share_id TEXT PRIMARY KEY NOT NULL CHECK (
+            typeof(share_id) = 'text' AND length(trim(share_id)) > 0
+            AND instr(share_id, char(0)) = 0
+        ),
+        app_id TEXT NOT NULL,
+        owner_id INTEGER NOT NULL CHECK (typeof(owner_id) = 'integer' AND owner_id > 0),
+        recipient_id INTEGER NOT NULL CHECK (
+            typeof(recipient_id) = 'integer' AND recipient_id > 0 AND recipient_id != owner_id
+        ),
+        desk_id TEXT NOT NULL CHECK (
+            typeof(desk_id) = 'text' AND length(trim(desk_id)) > 0 AND instr(desk_id, char(0)) = 0
+        ),
+        granted_roster_rev INTEGER NOT NULL CHECK (
+            typeof(granted_roster_rev) = 'integer' AND granted_roster_rev >= 1
+        ),
+        granted_version INTEGER NOT NULL CHECK (
+            typeof(granted_version) = 'integer' AND granted_version >= 1
+        ),
+        status TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+        revoked_reason TEXT CHECK (
+            (status = 'active' AND revoked_reason IS NULL)
+            OR (status = 'revoked' AND typeof(revoked_reason) = 'text'
+                AND length(trim(revoked_reason)) > 0 AND instr(revoked_reason, char(0)) = 0)
+        ),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (app_id, granted_version) REFERENCES app_definitions(app_id, version)
+    ) WITHOUT ROWID""",
+    """CREATE TABLE app_desk_defaults (
+        desk_id TEXT NOT NULL CHECK (
+            typeof(desk_id) = 'text' AND length(trim(desk_id)) > 0 AND instr(desk_id, char(0)) = 0
+        ),
+        app_id TEXT NOT NULL,
+        approved_version INTEGER NOT NULL CHECK (
+            typeof(approved_version) = 'integer' AND approved_version >= 1
+        ),
+        status TEXT NOT NULL CHECK (status IN ('active', 'withdrawn')),
+        approved_by INTEGER NOT NULL CHECK (typeof(approved_by) = 'integer' AND approved_by > 0),
+        reason TEXT NOT NULL CHECK (
+            typeof(reason) = 'text' AND length(trim(reason)) > 0 AND instr(reason, char(0)) = 0
+        ),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (desk_id, app_id),
+        FOREIGN KEY (app_id, approved_version) REFERENCES app_definitions(app_id, version)
+    ) WITHOUT ROWID""",
+    """CREATE UNIQUE INDEX app_shares_active_pair ON app_shares (app_id, recipient_id)
+       WHERE status = 'active'""",
+    """CREATE TRIGGER desk_roster_audit_no_update BEFORE UPDATE ON desk_roster_audit
+       BEGIN SELECT RAISE(ABORT, 'desk_roster_audit is append-only'); END""",
+    """CREATE TRIGGER desk_roster_audit_no_delete BEFORE DELETE ON desk_roster_audit
+       BEGIN SELECT RAISE(ABORT, 'desk_roster_audit is append-only'); END""",
+    """CREATE TRIGGER desk_roster_audit_no_replace BEFORE INSERT ON desk_roster_audit
+       WHEN EXISTS (SELECT 1 FROM desk_roster_audit WHERE audit_id = NEW.audit_id)
+       BEGIN SELECT RAISE(ABORT, 'desk_roster_audit is append-only'); END""",
+    "INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('desk_roster_rev', '0')",
+)
+_DDL = _V1 + _V3 + _V4 + _V5 + _V6
 _V3_TRIGGERS = frozenset(statement.split()[2] for statement in _V3[1:])
 _V2_TABLES = _TABLES | IQ_SELECTION_TABLES
 _V4_TABLES = frozenset(sql.split()[2] for sql in _V4 if sql.startswith("CREATE TABLE "))
 _V4_TRIGGERS = frozenset(sql.split()[2] for sql in _V4 if sql.startswith("CREATE TRIGGER "))
+_V5_TABLES = frozenset(sql.split()[2] for sql in _V5 if sql.startswith("CREATE TABLE "))
+_V5_TRIGGERS = frozenset(sql.split()[2] for sql in _V5 if sql.startswith("CREATE TRIGGER "))
+_V6_TABLES = frozenset(sql.split()[2] for sql in _V6 if sql.startswith("CREATE TABLE "))
+_V6_TRIGGERS = frozenset(sql.split()[2] for sql in _V6 if sql.startswith("CREATE TRIGGER "))
 # Only the upgrade transaction can attest which immutable receipts predate V3.
 # IQ supplies the lineage and operation IDs when a writer first visits each root.
 _MARK_V2 = """INSERT INTO schema_meta (key, value)
@@ -435,6 +636,16 @@ _MIGRATIONS = (
     (_TABLES, _TRIGGERS, _V2),
     (_V2_TABLES, _TRIGGERS, (_MARK_V2, *_V3)),
     (_V2_TABLES | {"note_lineage_order"}, _TRIGGERS | _V3_TRIGGERS, _V4),
+    (
+        _V2_TABLES | {"note_lineage_order"} | _V4_TABLES,
+        _TRIGGERS | _V3_TRIGGERS | _V4_TRIGGERS,
+        _V5,
+    ),
+    (
+        _V2_TABLES | {"note_lineage_order"} | _V4_TABLES | _V5_TABLES,
+        _TRIGGERS | _V3_TRIGGERS | _V4_TRIGGERS | _V5_TRIGGERS,
+        _V6,
+    ),
 )
 
 
@@ -594,7 +805,7 @@ def open_host_private(
     return _open_sqlite(
         path,
         (HOST_PRIVATE_SCHEMA_VERSION, _DDL + _V2, _MIGRATIONS),
-        tables=_V2_TABLES | {"note_lineage_order"} | _V4_TABLES,
-        triggers=_TRIGGERS | _V3_TRIGGERS | _V4_TRIGGERS,
+        tables=_V2_TABLES | {"note_lineage_order"} | _V4_TABLES | _V5_TABLES | _V6_TABLES,
+        triggers=_TRIGGERS | _V3_TRIGGERS | _V4_TRIGGERS | _V5_TRIGGERS | _V6_TRIGGERS,
         read_only=read_only,
     )

@@ -47,9 +47,8 @@ from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
 from deploy_workflow.iq import chat as iq_chat_model
-from deploy_workflow.iq import forks as iq_forks
-from deploy_workflow.iq import holds as iq_holds
 from deploy_workflow.iq import (
+    connectors,
     install,
     monitoring_job,
     monitoring_schema,
@@ -63,6 +62,8 @@ from deploy_workflow.iq import (
     workbench_schema,
     workflows_schema,
 )
+from deploy_workflow.iq import forks as iq_forks
+from deploy_workflow.iq import holds as iq_holds
 from deploy_workflow.iq import queue_schema as iq_queue_schema
 from deploy_workflow.iq import runner as iq_runner
 from deploy_workflow.iq import runtime as iq_runtime
@@ -82,7 +83,7 @@ from deploy_workflow.run_start.submissions import DraftActor, RunActor
 from deploy_workflow.signal import ai_briefing, briefings
 from deploy_workflow.signal import fetch as signal_fetch
 from deploy_workflow.storage_core import _is_macos_system_link
-from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_authority
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
@@ -105,6 +106,7 @@ from . import (
     routes_admin,
     routes_admin_ops,
     routes_admin_users,
+    routes_apps,
     routes_data_sources,
     screens,
     signal_host,
@@ -417,15 +419,19 @@ class _SignalReplies(service.Handler):
     auth_routes: auth_routes.AuthRoutes | None = None
     local_user_id: int | None = None
     renewed: str | None = None  # the session token the gate extended in this request, if any
+    deferred_renewal_token: str | None = None
     _routes: _AppRoutes | None = None
 
     def parse_request(self) -> bool:
         self.renewed = None  # one request's state: a kept-alive connection starts the next clean
+        self.deferred_renewal_token = None
         self.account = None
         parsed = super().parse_request()
         routes = self._routes
         path = self._safe_request_target(self.path) if parsed else ""
-        guarded = _account_api(path) or _MONITOR_PATH.fullmatch(path)
+        guarded = (
+            _account_api(path) or _MONITOR_PATH.fullmatch(path) or routes_apps.allow_header(path)
+        )
         if guarded and routes is not None and not hasattr(self, f"do_{self.command}"):
             _other_method(self, routes.signal, routes)
             return False
@@ -441,6 +447,7 @@ class _SignalReplies(service.Handler):
     def check_origin(self) -> None:
         super().check_origin()
         path = self._safe_request_target(self.path)
+        routes_apps.check_method(path, self.command)
         if _account_api(path) and (self.auth_routes is None or self.local_user_id is not None):
             raise http_base.refuse(403, "auth_required")
         if self.local_user_id is not None and self.accounts is not None:
@@ -460,13 +467,21 @@ class _SignalReplies(service.Handler):
             return
         router = self.auth_routes
         if router is not None:
-            self.account, _token, self.renewed = auth_gate.check_and_renew(
+            defer = routes_apps.defer_session_renewal(path, self.command) or (
+                path == _DESK_DEFAULTS and self.command == "POST"
+            )
+            self.account, token, self.renewed = auth_gate.check_and_renew(
                 self,
                 router.accounts,
                 lambda path: _app_page(path, signal=self.hosted is not None, sign_in=True),
                 is_open=router.is_open,
-                renew_session=not routes_data_sources.skip_session_renewal(path, self.command),
+                renew_session=not (
+                    defer
+                    or routes_apps.skip_session_renewal(path, self.command)
+                    or routes_data_sources.skip_session_renewal(path, self.command)
+                ),
             )
+            self.deferred_renewal_token = token if defer else None
         elif self.accounts is not None:
             # A store with no sign-in routes cannot read a session: refuse, do not serve unchecked.
             logging.getLogger(__name__).warning(
@@ -580,6 +595,10 @@ _ADMIN_MAINTENANCE = re.compile(
     r"/admin/api/maintenance/(backup|integrity-check|restore-drill|wal-checkpoint|gc)"
 )
 _ADMIN_SETTLE = re.compile(r"/admin/api/spend/iq-step-holds/([^/]+)/settle")
+_ADMIN_TEMPLATE_WITHDRAWAL = re.compile(r"/admin/api/app-templates/([^/]+)/withdrawal")
+_DESK_ROSTER = "/admin/api/desk-roster"
+_DESK_DEFAULTS = "/admin/api/desk-defaults"
+_ADMIN_DESK = {_DESK_ROSTER, _DESK_DEFAULTS}
 _ADMIN_GOVERNANCE = {
     "/admin/api/users/feature-grants": (
         routes_admin_users.handle_feature_grants_get,
@@ -775,13 +794,13 @@ def _admin_allow(path: str) -> str:
         return methods
     if path in _ADMIN_READS:
         return "GET"
-    if path in _ADMIN_GOVERNANCE:
+    if path in _ADMIN_GOVERNANCE or path in _ADMIN_DESK:
         return "GET, POST"
     if path.startswith(routes_admin.CAP_PREFIX):
         return "PUT"
     if path in {_ADMIN_APPROVE, _AUTH_REVOKE} or _ADMIN_MAINTENANCE.fullmatch(path):
         return "POST"
-    if _ADMIN_SETTLE.fullmatch(path):
+    if _ADMIN_SETTLE.fullmatch(path) or _ADMIN_TEMPLATE_WITHDRAWAL.fullmatch(path):
         return "POST"
     raise http_base.refuse(404, "not found")
 
@@ -801,6 +820,74 @@ def _admin_connector_reply(
     payload = _admin_json_object(handler)
     with routes_admin._live_admin_mutation(handler, principal) as live:
         return routes_data_sources.admin_reply(url, live, paths, payload, outside=outside)
+
+
+def _admin_desk_reply(
+    handler: _SignalReplies, path: str, routes: _AppRoutes, principal: Principal
+) -> http_base.Reply:
+    payload = _admin_json_object(handler) if handler.command == "POST" else None
+    host = routes_admin._host_private_dir(handler, routes.host_private_dir)
+    if host is None:
+        raise http_base.refuse(503, "admin_store_unavailable")
+    db, root = host / HOST_PRIVATE_FILE, handler._layout.root
+    outside = routes_data_sources.authority_outside(
+        handler.accounts, root, host, routes.shared_catalog_dir
+    )
+    if payload is None:
+        authority = read_authority(outside=outside)
+        read = (
+            routes_admin_users.handle_desk_roster_get
+            if path == _DESK_ROSTER
+            else routes_admin_users.handle_desk_defaults_get
+        )
+        return _admin_reply(
+            read(principal, host_private_db_path=db, shared_root=root, authority=authority)
+        )
+    with routes_admin._live_admin_mutation(handler, principal) as live:
+        post = (
+            routes_admin_users.handle_desk_roster_post
+            if path == _DESK_ROSTER
+            else routes_admin_users.handle_desk_defaults_post
+        )
+        return _admin_reply(
+            post(
+                live,
+                host_private_db_path=db,
+                shared_root=root,
+                authority=read_authority(outside=outside),
+                payload=payload,
+                accounts_dir=handler.accounts,
+            )
+        )
+
+
+def _admin_template_withdrawal_reply(
+    handler: _SignalReplies, routes: _AppRoutes, principal: Principal, segment: str
+) -> http_base.Reply:
+    payload = _admin_json_object(handler)
+    host = routes_admin._host_private_dir(handler, routes.host_private_dir)
+    if host is None:
+        raise http_base.refuse(503, "admin_store_unavailable")
+    root = handler._layout.root
+    outside = routes_data_sources.authority_outside(
+        handler.accounts, root, host, routes.shared_catalog_dir
+    )
+    with routes_admin._live_admin_mutation(handler, principal) as live:
+        try:
+            template_id = routes_data_sources._segment(segment)
+        except connectors.ConnectorNotFound:
+            raise http_base.refuse(400, "invalid_request") from None
+        authority = read_authority(outside=outside)
+        return _admin_reply(
+            routes_admin_users.handle_template_withdrawal_post(
+                live,
+                host_private_db_path=host / HOST_PRIVATE_FILE,
+                shared_root=root,
+                authority=authority,
+                template_id=template_id,
+                payload=payload,
+            )
+        )
 
 
 def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
@@ -831,9 +918,16 @@ def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRo
             payload=_admin_json_object(handler),
         )
         raise _admin_reply(result)
+    withdrawal = _ADMIN_TEMPLATE_WITHDRAWAL.fullmatch(path)
     try:
         if path in _SESSION_API:
             _auth_sessions_request(handler, routes, principal)
+        elif withdrawal or path in _ADMIN_DESK:
+            raise (
+                _admin_template_withdrawal_reply(handler, routes, principal, withdrawal[1])
+                if withdrawal
+                else _admin_desk_reply(handler, path, routes, principal)
+            )
         elif path in _ADMIN_GOVERNANCE or path == _ADMIN_AUDIT:
             _admin_users_request(handler, path, routes, principal)
         elif path in _STORE_READS or path == _ADMIN_APPROVE:
@@ -957,6 +1051,8 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
 def _working_json_reply(reply: http_base.Reply, *, path: str = "") -> http_base.Reply:
     if not isinstance(reply.body, bytes):
         clean = strip_working_route_spend(reply.body)
+        if reply.status == 200 and path == "/connected/iq/apps/validate":
+            clean["dependencyHashes"] = reply.body["dependencyHashes"]
         return http_base.Reply(reply.status, clean, reply.headers, cookies=reply.cookies)
     content_type = next(
         (value for key, value in reply.headers.items() if key.lower() == "content-type"), ""
@@ -991,6 +1087,16 @@ def _prepare_reply(handler: _SignalReplies, reply: http_base.Reply) -> http_base
     if not (spend or settlement):
         reply = _working_json_reply(reply, path=path)
     renewed, handler.renewed = handler.renewed, None  # taken once: an error reply never renews
+    deferred, handler.deferred_renewal_token = handler.deferred_renewal_token, None
+    if (
+        renewed is None
+        and deferred is not None
+        and handler.accounts is not None
+        and reply.status != 404
+        and reply.status < 500
+        and (reply.status, reply.body) != (409, {"error": "sharing_held_pending_d04a"})
+    ):
+        renewed = auth_gate.renew(handler, handler.accounts, deferred)
     if renewed is not None and handler.accounts is not None and reply.status < 500:
         reply = with_renewal(handler, reply, renewed, handler.accounts)
     return reply
