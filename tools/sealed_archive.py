@@ -60,6 +60,10 @@ _PROVENANCE = "execution_provenance"
 _EDITIONS, _RECEIPT = "editions", "delivery.json"
 _SNAPSHOT_KIND = "cpos-handoff-snapshot/1"
 _SNAPSHOT_HANDOFFS = frozenset({"CP-1", "CP-1A", "CP-2"})
+_MINIMAL_WORKFLOW_KEYS = frozenset(
+    {"run", "sources", "instructions", "execution", "source_text_pins", "valuation_market"}
+)
+_HANDOFF_PLAN_REQUIRED = frozenset({"run", "sources", "instructions", "execution"})
 _NEWS_PACK = "news_pack_sealed.json"
 _RESPONSE, _REQUEST = ".response.md", ".request.json"
 _REVIEW, _SIGNAL = ".review.json", ".signal_authority.json"
@@ -188,12 +192,17 @@ def _object(value: object) -> _Record:
     return value
 
 
-def _json(path: Path, pin: str | None = None) -> dict[str, Any]:
+def _read_json(path: Path, pin: str | None = None) -> tuple[dict[str, Any], bytes]:
     with _reader(path) as stream:
         raw = stream.read(_MAX_JSON + 1)
     _require(len(raw) <= _MAX_JSON, "Archive JSON exceeds its size limit.")
     _require(pin is None or hashlib.sha256(raw).hexdigest() == pin, "Archive JSON pin mismatch.")
-    return _object(json.loads(raw, object_pairs_hook=_strict_json, parse_constant=_strict_json))
+    record = _object(json.loads(raw, object_pairs_hook=_strict_json, parse_constant=_strict_json))
+    return record, raw
+
+
+def _json(path: Path, pin: str | None = None) -> dict[str, Any]:
+    return _read_json(path, pin)[0]
 
 
 def _receipt_by_digest(
@@ -255,7 +264,7 @@ def _pin_parts(entry: object) -> tuple[str, str]:
     return _confined_path(pin.get("path")), _digest(pin.get("sha256"))
 
 
-def _workflow_prior(workflow: _Record, sources: _Record) -> PriorRun | None:
+def _workflow_prior(workflow: _Record, sources: _Record) -> None:
     record = workflow.get("prior")
     prior: PriorRun | None = None
     if record is not None:
@@ -266,31 +275,17 @@ def _workflow_prior(workflow: _Record, sources: _Record) -> PriorRun | None:
     declared = {_confined_path(name) for name in sources if name.startswith(PRIOR_PREFIX)}
     wanted: set[str] = set() if prior is None else set(prior_sources(prior))
     _require(declared == wanted, "Prior source names differ from the pinned prior run.")
-    return prior
 
 
-def _validate_history_plan(workflow: _Record, sources: _Record, entries: list[object]) -> None:
-    prior_source_pins: dict[str, dict[str, str]] = {}
-    for name, entry in sources.items():
-        if name.startswith(PRIOR_PREFIX):
-            path, digest = _pin_parts(entry)
-            prior_source_pins[name] = {"path": path, "sha256": digest}
-    # The history projection needs one source to satisfy HandoffPlan's minimum.
-    plan_sources = prior_source_pins or {
-        "_sealed": {"path": f"inputs/{'0' * 64}", "sha256": "0" * 64}
-    }
-    payload = {
-        "run": workflow.get("run"),
-        "sources": plan_sources,
-        "instructions": {},
-        "execution": "retained-response-replay",
-        "prior": workflow.get("prior"),
-        "prior_runs": workflow.get("prior_runs", []),
-        "overflow_count": workflow.get("overflow_count", 0),
-        "direction_comparison": workflow.get("direction_comparison", False),
-        "rv_snapshot_pins": entries,
-    }
-    HandoffPlan.model_validate_json(json.dumps(payload))
+def _requires_handoff_plan(workflow: _Record) -> bool:
+    keys = workflow.keys()
+    if _HANDOFF_PLAN_REQUIRED <= keys or not keys <= _MINIMAL_WORKFLOW_KEYS:
+        return True
+    run = workflow.get("run")
+    if not isinstance(run, Mapping) or "requested_modules" not in run:
+        return False
+    requested = run["requested_modules"]
+    return not isinstance(requested, list) or "CP-8" in requested
 
 
 def _same_case_kind(run: _Record, expected: str | None, label: str) -> str | None:
@@ -614,8 +609,13 @@ class _Inventory:
         return entry
 
     def json(self, relative: str, pin: str | None = None) -> dict[str, Any]:
+        return self.json_with_bytes(relative, pin)[0]
+
+    def json_with_bytes(
+        self, relative: str, pin: str | None = None
+    ) -> tuple[dict[str, Any], bytes]:
         pin = self.take(relative, pin)["sha256"]
-        return _json((self.stage or self.root) / relative, pin)
+        return _read_json((self.stage or self.root) / relative, pin)
 
     def _take_if_new(self, relative: str, pin: str | None = None) -> Path:
         existing = self.entries.get(relative)
@@ -628,9 +628,9 @@ class _Inventory:
         return (self.stage or self.root) / relative
 
     def _workflow_instructions(self, folder: str, workflow: _Record) -> None:
-        entries = workflow.get("instructions")
-        if not isinstance(entries, Mapping):
+        if "instructions" not in workflow:
             return
+        entries = _object(workflow["instructions"])
         for entry in entries.values():
             if isinstance(entry, str):
                 path = _confined_path(entry)
@@ -645,7 +645,7 @@ class _Inventory:
             if pin is not None and _entry(self.root / folder / "inputs" / pin) is not None:
                 self._take_if_new(f"{folder}/inputs/{pin}", pin)
 
-    def _content_input(self, folder: str, entry: object, *, source_name: str = "") -> None:
+    def _content_input(self, folder: str, entry: object, *, source_name: str = "") -> str:
         pin = _object(entry)
         digest = _digest(pin.get("sha256"))
         path = pin.get("path")
@@ -664,13 +664,14 @@ class _Inventory:
                 _segment(name.removesuffix(".md"), identifier=True)
             self._take_if_new(f"{folder}/{relative}", digest)
         self._take_if_new(f"{folder}/inputs/{digest}", digest)
+        return digest
 
-    def _workflow_inputs(self, folder: str, workflow: _Record) -> None:
-        source_record = workflow.get("sources")
-        sources = {} if source_record is None else _object(source_record)
-        prior = _workflow_prior(workflow, sources)
-        for name, entry in sources.items():
-            self._content_input(folder, entry, source_name=name)
+    def _workflow_inputs(self, folder: str, workflow: _Record, workflow_raw: bytes) -> None:
+        sources = _object(workflow["sources"]) if "sources" in workflow else {}
+        _workflow_prior(workflow, sources)
+        source_digests = {
+            self._content_input(folder, entry, source_name=name) for name, entry in sources.items()
+        }
         for name, entry in _object(workflow.get("source_text_pins", {})).items():
             path, digest = _pin_parts(entry)
             _require(path == f"source-text/{name}", "Invalid source text pin path.")
@@ -686,17 +687,18 @@ class _Inventory:
         if (market := workflow.get("valuation_market")) is not None:
             path, digest = _pin_parts(market)
             _require(path == f"inputs/{digest}", "Invalid valuation market pin path.")
+            _require(
+                digest not in source_digests,
+                "Valuation market pin must be separate from workflow sources.",
+            )
             self._take_if_new(f"{folder}/{path}", digest)
         self._news_pack(folder, sources.get(_NEWS_PACK))
-        self._rv_snapshots(folder, workflow, prior, sources)
+        self._rv_snapshots(folder, workflow, workflow_raw)
 
-    def _rv_snapshots(
-        self, folder: str, workflow: _Record, prior: PriorRun | None, sources: _Record
-    ) -> None:
+    def _rv_snapshots(self, folder: str, workflow: _Record, workflow_raw: bytes) -> None:
         entries = workflow.get("rv_snapshot_pins", [])
         if not isinstance(entries, list):
             raise SealedArchiveError("Invalid RV snapshot pins.")
-        pins: list[RvSnapshotPin] = []
         for entry in entries:
             try:
                 pin = RvSnapshotPin.model_validate(entry)
@@ -705,14 +707,14 @@ class _Inventory:
             if pin.gap is None:
                 path = _confined_path(pin.path)
                 self._take_if_new(f"{folder}/{path}", _digest(pin.content_sha256))
-            pins.append(pin)
-        history_fields = {"prior_runs", "overflow_count", "direction_comparison"}
-        if prior is None and not pins and not history_fields.intersection(workflow):
+        if not _requires_handoff_plan(workflow):
             return
         try:
-            _validate_history_plan(workflow, sources, entries)
-            if pins:
-                verify_pinned_rv_snapshots((self.stage or self.root) / folder, pins)
+            plan = HandoffPlan.validate_historical_json(workflow_raw)
+            if plan.rv_snapshot_pins:
+                verify_pinned_rv_snapshots(
+                    (self.stage or self.root) / folder, plan.rv_snapshot_pins
+                )
         except ValueError as error:
             raise SealedArchiveError(str(error)) from error
 
@@ -901,14 +903,16 @@ class _Inventory:
         snapshot = seal.get("layout") is None
         kind = _SNAPSHOT_KIND if snapshot else REPORT_KIND
         _require(completion.get("kind") == kind, "Completion kind differs from the seal.")
-        workflow = self.json(f"{folder}/workflow.json", _digest(completion.get("workflow_sha256")))
+        workflow, workflow_raw = self.json_with_bytes(
+            f"{folder}/workflow.json", _digest(completion.get("workflow_sha256"))
+        )
         relative, (receipt_sha, pins) = _completed_receipt(folder, completion, receipts)
         extra = _check_completion_handoffs(
             completion, _object(seal.get("handoffs")), pins, snapshot=snapshot
         )
         self._handoffs(folder, seal, extra)
         self._workflow_instructions(folder, workflow)
-        self._workflow_inputs(folder, workflow)
+        self._workflow_inputs(folder, workflow, workflow_raw)
         self._changes(folder, seal, pins)
         staged = self.stage or self.root
         view = _json(staged / relative / "view.json", _digest(pins.get("view.json")))

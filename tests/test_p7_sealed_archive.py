@@ -17,6 +17,7 @@ from test_iq_70a_sealed_archive import populate as _populate
 from test_iq_70a_sealed_archive import sha as _sha
 
 from deploy_workflow import analysis_projection, credit_snapshot, library_index, update_library
+from deploy_workflow.changes import PriorRun, history_snapshot
 from deploy_workflow.credit_os import evidence
 from deploy_workflow.credit_os_catalogue import context_values, pinned_context
 from deploy_workflow.handoff_contract import SignalAuthorityRevoked
@@ -54,6 +55,7 @@ _CALLS = "live/calls.jsonl"
 _LOOP = "live/loop.json"
 _PRIOR_HANDOFF = "prior/CP-1.md"
 _RV_SNAPSHOT = "inputs/rv_snapshot_current.json"
+_WORKFLOW_CONTEXT = b'{"issuer_id":"issuer","as_of":"2026-12-30"}'
 
 
 def _completion_file(completion: dict[str, object]) -> tuple[str, bytes]:
@@ -1388,6 +1390,264 @@ def test_archive_and_verify_refuse_history_pin_traversal(
         _rewrite_run_records(folder, digest, workflow={field: record[field]})
     _relist_archive_files(bundle, manifest)
     _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
+def _replace_workflow(folder: Path, workflow: Mapping[str, object]) -> bytes:
+    raw = json.dumps(dict(workflow), indent=2).encode()
+    (folder / "workflow.json").write_bytes(raw)
+    [completion_path] = folder.glob("completed-*.json")
+    completion = json.loads(completion_path.read_bytes()) | {"workflow_sha256": sha(raw)}
+    _replace_completion(folder, completion_path.name, completion)
+    return raw
+
+
+def _canonical_plan_run(root: Path, *, answered: bool = False) -> tuple[str, dict[str, Any]]:
+    run = _RUN | {
+        "pathway": "lite_credit_assessment",
+        "case_kind": "public",
+        "requested_modules": ["CP-1"],
+    }
+    identities = dict.fromkeys(("workflow", "seal", "view"), run)
+    digest, _, _ = _completed_run(root, identities=identities, answered=answered)
+    folder = root / RUN
+    workflow: dict[str, Any] = json.loads((folder / "workflow.json").read_bytes())
+    source_sha = sha(_WORKFLOW_CONTEXT)
+    populate(folder, {f"inputs/{source_sha}": _WORKFLOW_CONTEXT})
+    workflow["sources"] = {"context": {"path": "context.json", "sha256": source_sha}}
+    if answered:
+        workflow.update(max_attempts=1, provider_cap_usd="75")
+    else:
+        workflow.update(instructions={}, execution="retained-response-replay")
+    _replace_workflow(folder, workflow)
+    return digest, workflow
+
+
+def _write_rv_snapshot(
+    folder: Path, role: str, run_folder: str, as_of: str, snapshot_date: str
+) -> dict[str, str]:
+    raw = json.dumps(
+        {
+            "requestedAsOf": as_of,
+            "selectedSnapshotDate": snapshot_date,
+            "maxQuoteDate": snapshot_date,
+        }
+    ).encode()
+    path = _RV_SNAPSHOT if role == "current" else f"inputs/rv_snapshot_prior_{run_folder}.json"
+    populate(folder, {path: raw})
+    return {
+        "role": role,
+        "folder": run_folder,
+        "requested_as_of": as_of,
+        "selected_snapshot_date": snapshot_date,
+        "max_quote_date": snapshot_date,
+        "path": path,
+        "content_sha256": sha(raw),
+    }
+
+
+def _current_rv_plan_run(root: Path) -> tuple[str, dict[str, Any]]:
+    digest, workflow = _canonical_plan_run(root)
+    folder = root / RUN
+    workflow["rv_snapshot_pins"] = [
+        _write_rv_snapshot(folder, "current", "r1", "2026-12-30", "2026-12-29")
+    ]
+    _replace_workflow(folder, workflow)
+    return digest, workflow
+
+
+def _round_trip_plan(
+    tmp_path: Path, digest: str
+) -> tuple[Path, HandoffPlan, cpos_history.EarlierInputs]:
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert archive.verify_sealed_archive(bundle) == manifest
+    assert archive.restore_sealed_archive(archive_dir=bundle, root=restored) == manifest
+    folder = restored / RUN
+    raw = (folder / "workflow.json").read_bytes()
+    assert (source / RUN / "workflow.json").read_bytes() == raw
+    assert (bundle / RUN / "workflow.json").read_bytes() == raw
+    plan = HandoffPlan.validate_historical_json(raw)
+    return folder, plan, cpos_history.from_plan(folder, plan)
+
+
+@pytest.mark.parametrize(
+    ("fields", "minimal"),
+    [
+        pytest.param({"rv_snapshot_pins": []}, False, id="empty-rv-no-prior"),
+        pytest.param({"rv_snapshot_pins": [], "prior": None}, False, id="empty-rv-null-prior"),
+        pytest.param({}, False, id="no-rv-full-workflow"),
+        pytest.param({}, True, id="no-rv-minimal-workflow"),
+    ],
+)
+def test_archive_and_verify_refuse_cp8_without_prior(
+    tmp_path: Path, fields: dict[str, object], minimal: bool
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, workflow = _canonical_plan_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    workflow.update(fields)
+    workflow["run"]["requested_modules"].append("CP-8")
+    reason = "CP-8 and the prior/ sources go together with the prior run"
+    if minimal:
+        del workflow["execution"]
+        reason = r"execution\n  Field required"
+    for root in (source, bundle):
+        _replace_workflow(root / RUN, workflow)
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
+@pytest.mark.parametrize(
+    ("omit", "reason"),
+    [
+        pytest.param(True, "Field required", id="missing"),
+        pytest.param(False, "Dictionary should have at least 1 item", id="empty"),
+    ],
+)
+def test_archive_and_verify_require_sources_for_current_rv(
+    tmp_path: Path, omit: bool, reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, workflow = _current_rv_plan_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    source_sha = workflow["sources"]["context"]["sha256"]
+    if omit:
+        del workflow["sources"]
+    else:
+        workflow["sources"] = {}
+    for root in (source, bundle):
+        _replace_workflow(root / RUN, workflow)
+        (root / RUN / "inputs" / source_sha).unlink()
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, rf"sources\n  {reason}")
+
+
+def test_restored_current_rv_plan_reopens_with_recorded_source(tmp_path: Path) -> None:
+    digest, workflow = _current_rv_plan_run(tmp_path / "source")
+    folder, plan, inputs = _round_trip_plan(tmp_path, digest)
+    assert inputs.prior is None
+    assert inputs.runs == ()
+    pins = [pin.model_dump(exclude_none=True) for pin in inputs.rv_snapshot_pins]
+    assert pins == workflow["rv_snapshot_pins"]
+    context = plan.sources["context"]
+    assert context.path == "context.json"
+    assert context.sha256 == sha(_WORKFLOW_CONTEXT)
+    assert (folder / "inputs" / context.sha256).read_bytes() == _WORKFLOW_CONTEXT
+
+
+def test_restored_frozen_history_reopens_with_current_and_prior_rv(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    digest, files = _history_run(source)
+    folder = source / RUN
+    workflow = json.loads((folder / "workflow.json").read_bytes())
+    prior = workflow["prior"]
+    prior.update(
+        issuer_id=_RUN["issuer_id"],
+        case_kind="public",
+        workflow_sha256=sha(b"Earlier workflow"),
+        manifest_sha256=sha(b"Earlier delivery manifest"),
+    )
+    prior_run = PriorRun.model_validate_json(json.dumps(prior))
+    snapshot = history_snapshot(prior_run, {"CP-1": files[_PRIOR_HANDOFF]})
+    workflow["prior_runs"] = [prior | {"snapshot": snapshot}]
+    prior_pin = _write_rv_snapshot(folder, "prior", "earlier", "2026-09-30", "2026-09-29")
+    workflow["rv_snapshot_pins"][1] = prior_pin
+    _replace_workflow(folder, workflow)
+
+    restored, _, inputs = _round_trip_plan(tmp_path, digest)
+    assert inputs.prior == prior_run
+    assert [run.snapshot for run in inputs.runs] == [snapshot]
+    assert inputs.handoffs == {_PRIOR_HANDOFF: files[_PRIOR_HANDOFF]}
+    pins = [pin.model_dump(exclude_none=True) for pin in inputs.rv_snapshot_pins]
+    assert pins == workflow["rv_snapshot_pins"]
+    assert (restored / _RV_SNAPSHOT).read_bytes() == files[_RV_SNAPSHOT]
+    assert (restored / prior_pin["path"]).read_bytes() == (folder / prior_pin["path"]).read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("fields", "reason"),
+    [
+        pytest.param(
+            {"execution": "live-provider", "provider_cap_usd": "0", "max_attempts": 1},
+            "Live mode needs a positive cap and one outer attempt",
+            id="live-zero-cap",
+        ),
+        pytest.param({"provider_cap_usd": "5"}, "Non-live modes require a zero", id="non-live-cap"),
+        pytest.param(
+            {"cp5_hybrid": False, "cp5_hybrid_mode": "per_module"},
+            "cp5_hybrid_mode requires cp5_hybrid",
+            id="hybrid-mode-without-flag",
+        ),
+        pytest.param({"unexpected_field": 1}, "Extra inputs are not permitted", id="extra-field"),
+    ],
+)
+def test_archive_and_verify_enforce_canonical_plan_validators(
+    tmp_path: Path, fields: dict[str, object], reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, workflow = _canonical_plan_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    workflow.update(fields)
+    raw = _replace_workflow(source / RUN, workflow)
+    with pytest.raises(ValueError, match=reason):
+        HandoffPlan.validate_historical_json(raw)
+    _replace_workflow(bundle / RUN, workflow)
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
+def test_restored_live_plan_accepts_historical_cap_above_current_ceiling(tmp_path: Path) -> None:
+    digest, _ = _canonical_plan_run(tmp_path / "source", answered=True)
+    folder, plan, inputs = _round_trip_plan(tmp_path, digest)
+    assert plan.execution == "live-provider"
+    assert plan.provider_cap_usd == 75
+    assert plan.max_attempts == 1
+    assert inputs.prior is None
+    pin = plan.instructions["CP-1"]
+    assert sha((folder / pin.path).read_bytes()) == pin.sha256
+    assert (folder / "inputs" / plan.sources["context"].sha256).read_bytes() == _WORKFLOW_CONTEXT
+    with pytest.raises(ValueError, match="has a ceiling of USD"):
+        HandoffPlan.model_validate_json((folder / "workflow.json").read_bytes())
+
+
+def test_archive_and_verify_refuse_shared_market_and_source_digest(tmp_path: Path) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, _ = _completed_run(source)
+    source_sha = sha(_WORKFLOW_CONTEXT)
+    populate(source / RUN, {f"inputs/{source_sha}": _WORKFLOW_CONTEXT})
+    sources = {"context": {"path": "context.json", "sha256": source_sha}}
+    _rewrite_run_records(source / RUN, digest, workflow={"sources": sources})
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    market = {"path": f"inputs/{source_sha}", "sha256": source_sha}
+    for root in (source, bundle):
+        _rewrite_run_records(root / RUN, digest, workflow={"valuation_market": market})
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, "Valuation market pin must be separate")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        pytest.param({"instructions": None}, id="null-instructions"),
+        pytest.param({"instructions": []}, id="list-instructions"),
+        pytest.param({"sources": None}, id="null-sources"),
+    ],
+)
+def test_archive_and_verify_refuse_non_object_minimal_workflow_inputs(
+    tmp_path: Path, fields: dict[str, object]
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, _ = _completed_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        _rewrite_run_records(root / RUN, digest, workflow=fields)
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, "Expected a JSON object")
 
 
 def test_pinned_workflow_inputs_reopen_in_the_production_readers(tmp_path: Path) -> None:
