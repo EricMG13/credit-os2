@@ -34,13 +34,11 @@ _ACCESS = """WITH candidates(app_id, version, role, priority, desk_id) AS (
     FROM app_desk_defaults d JOIN app_state s USING (app_id)
     JOIN desk_roster r ON (r.desk_id,r.account_id,r.status)=(d.desk_id,?1,'active')
     WHERE d.status='active' AND s.status='private' AND ?2>=1
-), ranked AS (
-    SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY priority, desk_id) AS rank
+), ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY app_id ORDER BY priority, desk_id) AS rank
     FROM candidates WHERE ?3 IS NULL OR app_id=?3
 ) SELECT r.app_id AS appId, r.version, r.role AS accessRole, s.rev, s.status, d.title,
     d.definition_json FROM ranked r JOIN app_state s USING (app_id)
-JOIN app_definitions d ON (d.app_id,d.version)=(r.app_id,r.version)
-WHERE rank=1 ORDER BY r.app_id"""
+JOIN app_definitions d ON (d.app_id,d.version)=(r.app_id,r.version) WHERE rank=1 ORDER BY appId"""
 _SHARE = """SELECT share_id AS shareId, app_id AS appId, recipient_id AS recipientId,
     desk_id AS deskId, granted_version AS grantedVersion, granted_roster_rev AS grantedRosterRev,
     status, revoked_reason AS revokedReason FROM app_shares WHERE app_id=? AND owner_id=?"""
@@ -55,14 +53,13 @@ class _GrantScope(_Scope):
 
 def _authorize(scope: _Scope, *, sharing_enabled: bool = True) -> None:
     store._resolve_authority(scope)
-    now, authority = scope["now"], scope["authority"]
-    if now.utcoffset() != timedelta(0):
+    if (now := scope["now"]).utcoffset() != timedelta(0):
         raise store.AppRefused("invalid_request")
     if sharing_enabled is not True:
         raise store.AppConflict("sharing_held_pending_d04a")
     if not connectors._enabled(scope["actor"]):
         raise store.AppNotFound()
-    if isinstance(authority, Authority):
+    if isinstance(authority := scope["authority"], Authority):
         scope["now"] = max(now, authority.now)
 
 
@@ -74,11 +71,9 @@ def _roster_rev(db: Connection) -> int:
 
 
 def _grant_target(db: Connection, app_id: str, scope: _GrantScope) -> tuple[Row, int]:
-    expected = scope["expected_roster_rev"]
-    if type(expected) is not int or expected < 0:
+    if type(expected := scope["expected_roster_rev"]) is not int or expected < 0:
         raise store.AppRefused("invalid_request")
-    saved = cast("Row", store._owned(db, app_id, scope["actor"]))
-    store._active(saved)
+    store._active(saved := cast("Row", store._owned(db, app_id, scope["actor"])))
     if not (rev := _roster_rev(db)) or expected != rev:
         raise store.AppConflict("roster_unavailable_or_stale")
     return saved, rev
@@ -97,8 +92,8 @@ def _restricted_pattern(db: Connection, catalogue: AppCatalogue) -> re.Pattern[s
     labels = " UNION SELECT label FROM field_descriptors JOIN private USING (connector_id)"
     terms = {norm(raw) for (raw,) in db.execute(roster._PRIVATE_TERMS + labels) if type(raw) is str}
     terms |= {name.removeprefix("id:").removeprefix("name:").strip() for name in terms}
-    capabilities = catalogue.capabilities
-    fields = {(c, f.active_version, k) for (c, k), f in capabilities.items() if f.rights.display}
+    caps = catalogue.capabilities.items()
+    fields = {(c, f.active_version, k) for (c, k), f in caps if f.rights.display}
     sources = {c for c, _, _ in fields}
     fields.update(catalogue.historical)
     versions = {(c, v) for c, v, _ in fields}
@@ -117,32 +112,47 @@ def _restricted_pattern(db: Connection, catalogue: AppCatalogue) -> re.Pattern[s
     return re.compile(rf"(?<![a-z0-9])(?:{escaped})(?![a-z0-9])") if escaped else None
 
 
+def _check_authored_text(pattern: re.Pattern[str] | None, definition: _Object) -> None:
+    if pattern is None:
+        return
+    fixed = {"subjectType", "defaultCutoffPolicy", "audienceRequest"}
+    text = {key: value for key, value in definition.items() if key not in fixed}
+    for block in roster._copy_objects(text, "blocks"):
+        for key in ("kind", "capabilityPin", "methodRef"):
+            block.pop(key, None)
+        if isinstance(pause := block.get("pauseRule"), dict):
+            block["pauseRule"] = {k: v for k, v in pause.items() if k not in ("trigger", "mode")}
+    for pause in roster._copy_objects(text, "pauseRules"):
+        pause.pop("trigger", None)
+        pause.pop("action", None)
+    if isinstance(text.get("displaySettings"), dict):
+        roster._reject_disclosure(pattern, text.pop("displaySettings"), scan_keys=True)
+    roster._reject_disclosure(pattern, text, scan_keys=False)
+
+
 def _check_grant(
     db: Connection, app_id: str, version: int, recipient_key: tuple[str, int], scope: _GrantScope
 ) -> None:
     desk, recipient_id = recipient_key
-    sql = """SELECT count(*) FROM desk_roster
-        WHERE desk_id=? AND status='active' AND account_id IN (?,?)"""
-    if db.execute(sql, (desk, scope["actor"].id, recipient_id)).fetchone()[0] != 2:
+    sql = "SELECT count(*) FROM desk_roster WHERE desk_id=? AND status=? AND account_id IN (?,?)"
+    if db.execute(sql, (desk, "active", scope["actor"].id, recipient_id)).fetchone()[0] != 2:
         raise store.AppForbidden("cross_desk_forbidden")
     now, authority = scope["now"], scope["authority"]
     definition = _load_definition(db, app_id, version)
-    catalogue = load_app_catalogue(db, actor=scope["actor"], authority=authority, now=now)
-    checked = validator.validate_app_definition(definition, catalogue)
-    if not checked.valid:
-        raise store.AppRefused(checked.refusals[0].code, checked)
-    recipients = scope.get("recipients")
-    account: Account | None
-    if recipients is None:
-        account = roster.member_account(recipient_id, now, accounts_dir=scope.get("accounts_dir"))
-    else:
-        account = recipients.get(recipient_id)
+    account = (
+        roster.member_account(recipient_id, now, accounts_dir=scope.get("accounts_dir"))
+        if (recipients := scope.get("recipients")) is None
+        else recipients.get(recipient_id)
+    )
     if account is None or not connectors._enabled(account) or account.id != recipient_id:
         raise store.AppRefused("recipient_unavailable")
     viewer: _Scope = {"actor": account, "authority": authority, "now": now}
     pattern = _restricted_pattern(db, load_app_catalogue(db, **viewer))
-    roster._check_free_text(pattern, definition)
+    _check_authored_text(pattern, definition)
     roster._reject_disclosure(pattern, app_id)
+    catalogue = load_app_catalogue(db, actor=scope["actor"], authority=authority, now=now)
+    if not (checked := validator.validate_app_definition(definition, catalogue)).valid:
+        raise store.AppRefused(checked.refusals[0].code, checked)
     bound = {"issuers": ["__commit_check__"], "period": None, "cutoffDate": None}
     result = preview.preview_app(db, definition=definition, bindings=bound, **viewer)
     roster._check_preview(pattern, result)
@@ -182,8 +192,7 @@ def share_app(
         if db.execute(sql, args).rowcount != 1:
             raise store.AppConflict("share_exists")
         receipt = _share_row(db, app_id, owner, share_id)
-        del receipt["revokedReason"]
-        return receipt
+        return {key: value for key, value in receipt.items() if key != "revokedReason"}
 
 
 def confirm_share_version(
@@ -228,21 +237,19 @@ def sanitize_definition_for_recipient(definition: _Object, catalogue: AppCatalog
     if not isinstance(blocks := result.get("blocks"), list):
         return result
     for block in blocks:
-        pin = block.get("capabilityPin") if isinstance(block, dict) else None
-        if not isinstance(pin, dict):
-            continue
-        try:
-            validator._pin(pin, "capabilityPin", catalogue, "optional")
-        except validator._Refused as error:
-            if not error.preview:
-                block["capabilityPin"] = {"unavailable": True}
+        if isinstance(block, dict) and isinstance(pin := block.get("capabilityPin"), dict):
+            try:
+                validator._pin(pin, "capabilityPin", catalogue, "optional")
+            except validator._Refused as error:
+                if not error.preview:
+                    block["capabilityPin"] = {"unavailable": True}
     return result
 
 
 def _recipient_definition(row: Row, pattern: re.Pattern[str] | None) -> _Object | None:
     definition: _Object = json.loads(row["definition_json"])
     try:
-        roster._check_free_text(pattern, definition)
+        _check_authored_text(pattern, definition)
         roster._reject_disclosure(pattern, row["appId"])
     except store.AppRefused:
         return None
@@ -259,8 +266,7 @@ def open_shared_or_owned_app(db: Connection, app_id: str, **scope: Unpack[_Scope
         if access["accessRole"] == "owner":
             return store.get_app(db, app_id, **scope) | access
         catalogue = load_app_catalogue(db, **scope)
-        pattern = _restricted_pattern(db, catalogue)
-        if (definition := _recipient_definition(row, pattern)) is None:
+        if (definition := _recipient_definition(row, _restricted_pattern(db, catalogue))) is None:
             raise store.AppNotFound()
         checked = validator.validate_app_for_preview(definition, catalogue)
         result = {k: row[k] for k in ("appId", "version", "rev", "status")} | access
@@ -287,8 +293,7 @@ def list_accessible_apps(db: Connection, **scope: Unpack[_Scope]) -> list[_Resul
             if row["accessRole"] != "owner" and _recipient_definition(row, pattern) is None:
                 continue
             keys = ("appId", "version", "rev", "status", "title", "accessRole")
-            app = {key: row[key] for key in keys}
-            app["grantedVersion"] = row["version"]
+            app = {key: row[key] for key in keys} | {"grantedVersion": row["version"]}
             if row["accessRole"] == "desk_default":
                 app["approvedVersion"] = row["version"]
             results.append(app)

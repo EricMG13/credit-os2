@@ -24,6 +24,7 @@ OWNER = {"actor": ALICE, "authority": AUTH, "now": NOW}
 COLLABORATOR = {**OWNER, "actor": BOB}
 GRANT = {**OWNER, "expected_roster_rev": 2, "recipients": {BOB.id: BOB}, "sharing_enabled": True}
 CLONE = "coll_app_1"
+TITLES = ("Acme", "Field label", "Alice Secret V1", "Secret V1 Label", "Title overview", None)
 _share = partial(sharing.share_app, app_id=APP, recipient_id=BOB.id, desk_id=DESK, **GRANT)
 _confirm = partial(sharing.confirm_share_version, app_id=APP, target_version=2, **GRANT)
 _open = partial(sharing.open_shared_or_owned_app, app_id=APP, **COLLABORATOR)
@@ -96,17 +97,18 @@ def test_ex_60c_01_hold_and_whole_response_redaction(host, app):
 
 
 @pytest.mark.parametrize("public_v2", [False, True])
-@pytest.mark.parametrize("title", ("Acme", "Field label", "Alice Secret V1", "Secret V1 Label"))
+@pytest.mark.parametrize("title", TITLES)
 def test_restricted_metadata_blocks_share_and_recipient_access(host, app, title, public_v2):
-    _setup(host, app | {"title": title})
+    _setup(host, app | {"title": title or "Credit Check"})
     share_id = _share(host)["shareId"]
     v2_name = "Public V2" if public_v2 else "Team V2"
     team = fixture.NAMED | {"account_ids": [ALICE.id, BOB.id]}
     source = "conn_named"
+    v1_label = "Title" if title in ("Title overview", None) else "Secret V1 Label"
     with host:
         if title in ("Acme", "Field label"):
             _approve(host, "conn_private", audience=fixture.PRIVATE, label="Field label")
-        elif public_v2:
+        elif public_v2 and v1_label != "Title":
             _approve(host, "conn_other", label=title)
         sql = """INSERT INTO connector_versions SELECT ?, ?, ?, operator_name, operator_contact,
             source_class, approved_endpoints_json, credential_binding_name, schema_sha256, ?,
@@ -114,7 +116,7 @@ def test_restricted_metadata_blocks_share_and_recipient_access(host, app, title,
             created_at FROM connector_versions WHERE connector_id='conn_rv' AND version=1"""
         audit = "INSERT INTO connector_audit_ops VALUES (?,100,?,'approve',?,0,?,'approved',?,?)"
         for version, name, label, audience in (
-            (1, "Alice Secret V1", "Secret V1 Label", fixture.NAMED),
+            (1, "Alice Secret V1", v1_label, fixture.NAMED),
             (2, v2_name, "Public V2 Label", fixture.PUBLIC if public_v2 else team),
         ):
             host.execute(sql, (source, version, name, json.dumps(audience)))
@@ -122,8 +124,14 @@ def test_restricted_metadata_blocks_share_and_recipient_access(host, app, title,
             host.execute(audit, (source, str(version), fixture.B, version, receipt, STAMP))
             fixture._field(host, source, version, label=label)
         fixture._state(host, source, 2)
-    _fails(422, "private_value_forbidden", _share, host)
-    _fails(422, "private_value_forbidden", _confirm, host, share_id=share_id, target_version=1)
+        if title is None:
+            # Seed a stored definition with settings outside the current save schema.
+            settings = app | {"displaySettings": {"Title": True}}
+            store._insert_definition(host, (APP, 2), settings, fixture._load(host), OWNER)
+            host.execute("UPDATE app_shares SET granted_version=2 WHERE share_id=?", (share_id,))
+    target = 2 if title is None else 1
+    _fails(422, "private_value_forbidden", _share, host, granted_version=target)
+    _fails(422, "private_value_forbidden", _confirm, host, share_id=share_id, target_version=target)
     _fails(404, "unavailable", _open, host)
     assert _list(host) == []
     for key, allowed_title in (("team", v2_name), ("public", "Public V2 Label")):
@@ -159,10 +167,8 @@ def test_ex_60c_02_and_03_clone_is_private_and_serializes_with_revoke(host, app,
     fixture._state(host, "conn_rv", status="suspended")
     preview = _preview(host, app_id=CLONE, actor=BOB)
     assert preview["blocks"][1:] == [UNAVAILABLE] * 3
-    assert (preview["completionStatus"], preview["completionLabel"]) == (
-        "incomplete",
-        "Not complete",
-    )
+    assert preview["completionStatus"] == "incomplete"
+    assert preview["completionLabel"] == "Not complete"
 
 
 def test_ex_60c_04_05_09_roster_removal_rejoin_and_restore(host, app):
@@ -206,19 +212,19 @@ def test_ex_60c_04_05_09_roster_removal_rejoin_and_restore(host, app):
 def test_ex_60c_06_explicit_upgrade_and_rollback(host, app):
     with host:
         audience = fixture.PRIVATE | {"issuer_ids": ["ID:Complete", "ID:ON"]}
-        fixture._version(host, "conn_aliases", audience=audience)
-    _setup(host, app)
+        _approve(host, "conn_aliases", audience=audience, label="Title")
+    _setup(host, app | {"title": "Credit Check"})
     share = _share(host)
-    v2 = app | {"title": "New version"}
+    v2 = app | {"title": "Credit Check", "purpose": "Compare peer spreads."}
     store.save_app_version(host, APP, definition=v2, **_request("v2"))
     assert _open(host)["grantedVersion"] == 1
     confirm = partial(_confirm, host, share_id=share["shareId"])
     _fails(409, "sharing_held_pending_d04a", confirm, sharing_enabled=False)
     _fails(422, "invalid_target_version", confirm, target_version=3)
     _fails(422, "recipient_unavailable", confirm, recipients={BOB.id: ALICE})
-    assert _open(host)["grantedVersion"] == 1
-    assert confirm()["grantedVersion"] == 2
-    assert _open(host)["definition"] == v2
+    assert (_open(host)["grantedVersion"], confirm()["grantedVersion"]) == (1, 2)
+    assert _open(host)["definition"] == v2 and _list(host)[0]["title"] == "Credit Check"
+    assert _preview(host, app_id=APP, actor=BOB)["completionStatus"] == "complete"
     fixture._state(host, "conn_rv", status="suspended")
     host.commit()
     store.rollback_app_pointer(host, APP, target_version=1, **_request("rollback", rev=2))
