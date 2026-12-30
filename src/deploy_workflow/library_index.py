@@ -267,23 +267,39 @@ def report_completion(folder: Path) -> dict[str, Any]:
     return reports[0]
 
 
+def _delivery_names(deliveries: Path, delivery_id: str | None) -> list[str]:
+    if delivery_id is None:
+        return sorted(os.listdir(deliveries)) if deliveries.is_dir() else []
+    if (
+        not isinstance(delivery_id, str)
+        or not delivery_id
+        or delivery_id.startswith(".")
+        or "/" in delivery_id
+        or "\\" in delivery_id
+    ):
+        raise Refused("invalid delivery_id")
+    if not deliveries.is_dir():
+        return []
+    return [delivery_id] if delivery_id in os.listdir(deliveries) else []
+
+
 def delivery_folder(
     folder: Path,
     stated: str,
     view: dict[str, bytes] | None = None,
     *,
     receipt_hash: bool = False,
+    delivery_id: str | None = None,
 ) -> tuple[str, Mapping[str, str]]:
     """The folder under ``deliveries/`` holding exactly its listed files and the stated hash.
 
     The hash is that of the folder's ``delivery.json`` when ``receipt_hash`` (a run that states
     ``delivery_sha256``), otherwise that of its ``report.html`` (an earlier run).
+    When ``delivery_id`` is given, only that named folder can match.
 
     When ``view`` is given, the verified bytes of ``view.json`` are put in it, so the caller need
     not read that file a second time."""
-    deliveries = folder / "deliveries"
-    names = sorted(os.listdir(deliveries)) if deliveries.is_dir() else []
-    for name in names:
+    for name in _delivery_names(folder / "deliveries", delivery_id):
         relative = f"deliveries/{name}"
         if name.startswith(".") or not os.path.lexists(folder / relative / "delivery.json"):
             continue  # Not a delivery: it has no receipt.
@@ -419,23 +435,54 @@ def withheld_model(folder: Path, relative: str, files: Mapping[str, str]) -> str
     return None
 
 
+def _verified_delivery_pins(
+    completion: Mapping[str, Any],
+) -> tuple[str, str, bool, str | None, object]:
+    manifest_sha = completion.get("delivery_manifest_sha256")
+    report_sha = completion.get("report_sha256")
+    delivery_id = completion.get("delivery_id")
+    if "delivery_id" in completion and not isinstance(delivery_id, str):
+        raise Refused("invalid delivery_id")
+    if not isinstance(manifest_sha, str) or not _SHA.match(manifest_sha):
+        raise Refused("the completion record names no delivery manifest")
+    by_receipt = "delivery_sha256" in completion
+    stated = completion["delivery_sha256"] if by_receipt else report_sha
+    if not isinstance(stated, str) or not _SHA.match(stated):
+        raise Refused("the completion record names no delivery receipt or report")
+    return manifest_sha, stated, by_receipt, delivery_id, report_sha
+
+
+def _check_report_pin(
+    completion: Mapping[str, Any],
+    files: Mapping[str, str],
+    *,
+    by_receipt: bool,
+    report_sha: object,
+) -> None:
+    if (
+        by_receipt
+        and "report_sha256" in completion
+        and (
+            not isinstance(report_sha, str)
+            or not _SHA.match(report_sha)
+            or files.get("report.html") != report_sha
+        )
+    ):
+        raise Refused("the completion record names a different report")
+
+
 def verified_delivery(folder: Path, completion: Mapping[str, Any]) -> dict[str, Any]:
     """The checked delivery: its manifest, folder, receipt or report hash, handoffs, the
     ``VIEW_FIELDS`` of its view.json and the files to publish. A forecast model `withheld_model`
     refuses is not among those files, and ``forecast_withheld`` states why."""
-    manifest_sha = completion.get("delivery_manifest_sha256")
-    delivery_sha = completion.get("delivery_sha256")
-    report_sha = completion.get("report_sha256")
-    if not isinstance(manifest_sha, str) or not _SHA.match(manifest_sha):
-        raise Refused("the completion record names no delivery manifest")
-    by_receipt = isinstance(delivery_sha, str) and _SHA.match(delivery_sha) is not None
-    stated = delivery_sha if by_receipt else report_sha
-    if not isinstance(stated, str) or not _SHA.match(stated):
-        raise Refused("the completion record names no delivery receipt or report")
+    manifest_sha, stated, by_receipt, delivery_id, report_sha = _verified_delivery_pins(completion)
     name = f"delivery-{manifest_sha}.json"
     manifest = json_object(read_pinned(folder, name, manifest_sha), name)
     checked: dict[str, bytes] = {}
-    relative, files = delivery_folder(folder, stated, checked, receipt_hash=by_receipt)
+    relative, files = delivery_folder(
+        folder, stated, checked, receipt_hash=by_receipt, delivery_id=delivery_id
+    )
+    _check_report_pin(completion, files, by_receipt=by_receipt, report_sha=report_sha)
     if "view.json" not in checked:  # The folder holds exactly its listed files, so it is missing.
         raise Refused(f"{relative}/view.json is missing")
     # The bytes have the hash the delivery lists (delivery_folder), so their fields are that hash's.

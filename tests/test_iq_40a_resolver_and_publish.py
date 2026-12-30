@@ -952,9 +952,14 @@ def test_actorless_fact_search_returns_legacy_editions_only(wave, monkeypatch):
     }
     assert len(_lookup_search(wave, wave.owner.id)) == 1
     assert fact_publisher.read_notes(files, "refinancing") == []
-    with _host(wave) as db, db:
+    with (
+        closing(sqlite3.connect(f"{files['iq.db'].as_uri()}?mode=ro", uri=True)) as iq_db,
+        _host(wave) as db,
+        db,
+    ):
+        iq_db.row_factory = sqlite3.Row
         db.row_factory = sqlite3.Row
-        reconciler._purge_search(db, files, "host_private")
+        reconciler._purge_search(db, iq_db, "host_private")
         assert db.execute("SELECT note_id FROM fts_notes").fetchone()[0] == str(edition["id"])
     assert len(_lookup_search(wave, wave.owner.id)) == 1
     assert fact_publisher.read_notes(files, "refinancing") == []

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -12,12 +13,63 @@ from stat import S_IMODE
 from types import ModuleType
 
 import pytest
+from p7_storage_fixtures import make_current_stores
+from test_ae8_storage_isolation_backup_answer_key import _digests, _make_nine, _rows
 
+from deploy_workflow.storage_core.external_authority import Authority, AuthorityUnavailableError
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 from tools import backup_stores
 from tools.backup_stores import backup, restore
 
 _RECONCILER = "deploy_workflow.storage_core.reconciler"
+_RESTORE_ROWS = {
+    "accounts.db": (
+        "INSERT INTO meta VALUES ('restore_test', ?)",
+        "SELECT value FROM meta WHERE key='restore_test'",
+    ),
+    "watchlists.db": (
+        (
+            "INSERT INTO watchlists (id, owner, name, kind, items, shared, desk_default, preset,"
+            " created_at, updated_at) VALUES ('restore_test',1,?,'issuers','[]',0,0,0,'','')"
+        ),
+        "SELECT name FROM watchlists WHERE id='restore_test'",
+    ),
+    "screens.db": (
+        (
+            "INSERT INTO screens (id, owner, record, shared, desk_default, created_at, updated_at)"
+            " VALUES ('restore_test',1,?,0,0,'','')"
+        ),
+        "SELECT record FROM screens WHERE id='restore_test'",
+    ),
+    "iq.db": (
+        "INSERT INTO meta VALUES ('restore_test', ?)",
+        "SELECT value FROM meta WHERE key='restore_test'",
+    ),
+    "host_private.db": (
+        "INSERT INTO schema_meta VALUES ('restore_test', ?)",
+        "SELECT value FROM schema_meta WHERE key='restore_test'",
+    ),
+    "library.db": (
+        "INSERT INTO meta VALUES ('restore_test', ?)",
+        "SELECT value FROM meta WHERE key='restore_test'",
+    ),
+    "_engine/market.sqlite": (
+        "INSERT INTO reads (id, read_at, path) VALUES (1, '', ?)",
+        "SELECT path FROM reads WHERE id=1",
+    ),
+    "signal.db": (
+        "INSERT INTO meta VALUES ('restore_test', ?)",
+        "SELECT value FROM meta WHERE key='restore_test'",
+    ),
+    "shared_catalog.db": (
+        "INSERT INTO schema_meta VALUES ('restore_test', ?)",
+        "SELECT value FROM schema_meta WHERE key='restore_test'",
+    ),
+}
+
+
+def _restored_rows(files: Mapping[str, Path], *, mode: str = "ro") -> dict[str, list[object]]:
+    return {name: _rows(path, _RESTORE_ROWS[name][1], mode) for name, path in files.items()}
 
 
 def _paths(base: Path) -> dict[str, Path]:
@@ -274,23 +326,256 @@ def test_restore_does_not_overwrite_a_live_store(live: dict[str, Path], tmp_path
     assert _values(live["shared_catalog.db"]) == ["shared_catalog.db"]
 
 
+@pytest.fixture
+def legacy_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.delenv(backup_stores.AUTHORITY_ENV, raising=False)
+    return _make_nine(tmp_path / "legacy").files()
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("monitoring_schema_version", "1"),
+        ("monitoring_schema_sha256", "0" * 64),
+        ("extra", b"\x01\x02"),
+        (b"\x01\x02", "extra"),
+    ],
+)
+def test_legacy_unbound_restore_rejects_invalid_iq_metadata(
+    legacy_paths: dict[str, Path], tmp_path: Path, key: str | bytes, value: str | bytes
+) -> None:
+    with closing(sqlite3.connect(legacy_paths["iq.db"])) as db, db:
+        db.execute("INSERT INTO meta VALUES (?, ?)", (key, value))
+    destination = tmp_path / "backup"
+    backup(legacy_paths, destination)
+    targets = _paths(tmp_path / "restored")
+    with pytest.raises(StoreError, match="failed the post-reconciliation health check"):
+        restore(destination, targets)
+    assert not any(path.exists() for path in targets.values())
+
+
+def test_legacy_unbound_restore_preserves_text_app_metadata(
+    legacy_paths: dict[str, Path], tmp_path: Path
+) -> None:
+    with closing(sqlite3.connect(legacy_paths["iq.db"])) as db, db:
+        db.execute("INSERT INTO meta VALUES ('app_note', 'keep')")
+    destination = tmp_path / "backup"
+    manifest = backup(legacy_paths, destination)
+    targets = _paths(tmp_path / "restored")
+    assert restore(destination, targets) == manifest
+    assert _rows(targets["iq.db"], "SELECT value FROM meta WHERE key='app_note'") == [("keep",)]
+
+
+def _inject_legacy_market_wal(path: Path, scratch: Path) -> None:
+    shutil.copyfile(path, scratch)
+    wal = scratch.with_name(scratch.name + "-wal")
+    with closing(sqlite3.connect(scratch)) as db:
+        db.executescript(
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;"
+            "ALTER TABLE rv_history_meta ADD COLUMN unreviewed TEXT;"
+        )
+        shutil.copyfile(scratch, path)
+        shutil.copyfile(wal, path.with_name(path.name + "-wal"))
+
+
+@pytest.mark.parametrize("fault", ["market-wal", "iq-wal", "current-iq"])
+def test_legacy_restore_refuses_inconsistent_or_current_store(
+    legacy_paths: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    if fault == "current-iq":
+        current = make_current_stores(tmp_path / "current").files()["iq.db"]
+        shutil.copyfile(current, legacy_paths["iq.db"])
+    destination = tmp_path / "backup"
+    backup(legacy_paths, destination)
+    targets = _paths(tmp_path / "restored")
+    reconcile = backup_stores._reconcile
+
+    def reconcile_then_mutate(
+        paths: Mapping[str, Path], current: Authority | None
+    ) -> Authority | None:
+        result = reconcile(paths, current)
+        if fault == "market-wal":
+            _inject_legacy_market_wal(paths["_engine/market.sqlite"], tmp_path / "wal-stage")
+        elif fault == "iq-wal":
+            with closing(sqlite3.connect(paths["iq.db"])) as db:
+                assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        return result
+
+    monkeypatch.setattr(backup_stores, "_reconcile", reconcile_then_mutate)
+    with pytest.raises(StoreError, match="failed the post-reconciliation health check"):
+        restore(destination, targets)
+    assert not any(path.exists() for path in targets.values())
+
+
+@pytest.fixture
+def bound_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, dict[str, Path], Path]:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    live = make_current_stores(tmp_path / "live").files()
+    with closing(sqlite3.connect(live["accounts.db"])) as db, db:
+        db.execute(
+            """INSERT INTO accounts (id,identity_key,display_name,email,profile_type,created_at)
+               VALUES (7,'test:reader','Reader','reader@example.test','reader','')"""
+        )
+    destination = tmp_path / "backup"
+    backup(live, destination)
+    authority = (tmp_path / "external" / "authority.json").resolve()
+    authority.parent.mkdir()
+    data = {
+        "authority_revision": "old",
+        "restore_generation": 2,
+        "reconciliation_complete": True,
+        "dated_at": "2025-12-02T00:00:00Z",
+        "revoked_grants": [],
+    }
+    authority.write_text(json.dumps(data, indent=2))
+    return destination, _paths(tmp_path / "restored"), authority
+
+
+def test_restore_retries_an_authority_update_during_publication(
+    bound_restore: tuple[Path, dict[str, Path], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination, targets, authority = bound_restore
+    latest = json.loads(authority.read_bytes())
+    latest.update(authority_revision="new", restore_generation=9, disabled_accounts=[7])
+    sync = backup_stores._sync_directory
+    updates = []
+
+    def publish_update(folder: Path) -> None:
+        if folder == authority.parent and not updates:
+            assert authority.with_suffix(".json.restore-lock").is_dir()
+            authority.write_text(json.dumps(latest))
+            updates.append(True)
+        sync(folder)
+
+    monkeypatch.setattr(backup_stores, "_sync_directory", publish_update)
+    restore(destination, targets, authority_path=authority)
+    assert updates == [True]
+    assert json.loads(authority.read_bytes()) == latest | {"restore_generation": 10}
+    assert _rows(targets["accounts.db"], "SELECT disabled FROM accounts WHERE id=7") == [(1,)]
+    assert _rows(
+        targets["host_private.db"], "SELECT generation, authority_revision FROM host_restore_state"
+    ) == [(10, "new")]
+    assert not authority.with_suffix(".json.restore-recovery").exists()
+
+
+@pytest.mark.parametrize("fault", [None, "publish-sync", "compensate-replace", "compensate-sync"])
+def test_authority_recovery_survives_indeterminate_compensation(
+    bound_restore: tuple[Path, dict[str, Path], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str | None,
+) -> None:
+    destination, targets, authority = bound_restore
+    old = authority.read_bytes()
+    recovery = authority.with_suffix(".json.restore-recovery")
+    sync, replace_path = backup_stores._sync_directory, Path.replace
+    states: list[int] = []
+
+    def sync_authority(folder: Path) -> None:
+        if folder == authority.parent:
+            assert recovery.read_bytes() == old
+            if os.name == "posix":
+                assert S_IMODE(recovery.stat().st_mode) == 0o600
+            states.append(json.loads(authority.read_bytes())["restore_generation"])
+            if (fault is not None and len(states) == 2) or (
+                fault == "compensate-sync" and len(states) == 3
+            ):
+                raise OSError("injected directory sync failure")
+        sync(folder)
+
+    def replace_authority(path: Path, target: Path) -> Path:
+        if fault == "compensate-replace" and target == authority and states == [2, 3]:
+            raise OSError("injected compensating replacement failure")
+        return replace_path(path, target)
+
+    monkeypatch.setattr(backup_stores, "_sync_directory", sync_authority)
+    monkeypatch.setattr(Path, "replace", replace_authority)
+    if fault is None:
+        restore(destination, targets, authority_path=authority)
+        assert states == [2, 3] and all(path.exists() for path in targets.values())
+        assert _rows(targets["host_private.db"], "SELECT generation FROM host_restore_state") == [
+            (3,)
+        ]
+    else:
+        with pytest.raises(AuthorityUnavailableError):
+            restore(destination, targets, authority_path=authority)
+        assert states == ([2, 3] if fault == "compensate-replace" else [2, 3, 2])
+        assert not any(path.exists() for path in targets.values())
+    if fault in {None, "compensate-replace"}:
+        assert json.loads(authority.read_bytes()) == json.loads(old) | {"restore_generation": 3}
+    else:
+        assert authority.read_bytes() == old
+    assert recovery.exists() == (fault in {"compensate-replace", "compensate-sync"})
+    if recovery.exists():
+        assert recovery.read_bytes() == old
+
+
+@pytest.mark.parametrize("sync_fails", [False, True], ids=["successful-sync", "failed-sync"])
+def test_restore_preserves_new_authority_during_publication_sync(
+    bound_restore: tuple[Path, dict[str, Path], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    sync_fails: bool,
+) -> None:
+    destination, targets, authority = bound_restore
+    old = authority.read_bytes()
+    latest = json.loads(old) | {
+        "authority_revision": "new",
+        "restore_generation": 9,
+        "disabled_accounts": [7],
+    }
+    latest_bytes = json.dumps(latest, indent=2).encode()
+    recovery = authority.with_suffix(".json.restore-recovery")
+    sync = backup_stores._sync_directory
+
+    def sync_with_authority_update(folder: Path) -> None:
+        if (
+            folder == authority.parent
+            and json.loads(authority.read_bytes())["restore_generation"] == 3
+        ):
+            authority.write_bytes(latest_bytes)
+            if sync_fails:
+                raise OSError("injected directory sync failure after authority update")
+        sync(folder)
+
+    monkeypatch.setattr(backup_stores, "_sync_directory", sync_with_authority_update)
+    with pytest.raises(AuthorityUnavailableError):
+        restore(destination, targets, authority_path=authority)
+    assert "Authority changed after publication" in caplog.text
+    assert authority.read_bytes() == latest_bytes
+    assert recovery.read_bytes() == old
+    assert not any(path.exists() for path in targets.values())
+
+
 @pytest.mark.parametrize("reconcile_succeeds", [True, False])
 def test_restore_installs_fresh_stores_and_reconciles_before_return(
-    live: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reconcile_succeeds: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reconcile_succeeds: bool
 ) -> None:
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    live = make_current_stores(tmp_path / "live").files()
+    host = "host_private.db"
+    values = {name: name for name in live}
+    values["screens.db"] = json.dumps({"name": "screens.db"})
+    expected = {name: [(value,)] for name, value in values.items()}
+    for name, (insert, _) in _RESTORE_ROWS.items():
+        with closing(sqlite3.connect(live[name])) as db, db:
+            db.execute(insert, (values[name],))
     destination = tmp_path / "backup"
     manifest = backup(live, destination)
     targets = _paths(tmp_path.resolve() / "restore")
     reconciled = []
 
-    def reconcile(files: Mapping[str, Path]) -> None:
-        assert files == targets
-        assert {name: _values(path) for name, path in files.items()} == {
-            name: [name] for name in targets
-        }
+    def reconcile(files: Mapping[str, Path], authority: object, *, restoring: bool) -> None:
+        assert files == targets and authority is None and restoring
+        assert _restored_rows(files) == expected
+        assert all(_digests(path) == _digests(live[name]) for name, path in files.items())
         reconciled.append(True)
-        with closing(sqlite3.connect(files["host_private.db"])) as db, db:
-            db.execute("DELETE FROM records")
+        with closing(sqlite3.connect(files[host])) as db, db:
+            db.execute("DELETE FROM schema_meta WHERE key='restore_test'")
         if not reconcile_succeeds:
             raise StoreError("Reconciliation failed.")
 
@@ -300,7 +585,7 @@ def test_restore_installs_fresh_stores_and_reconciles_before_return(
 
     if reconcile_succeeds:
         assert restore(destination, targets) == manifest
-        assert _values(targets["host_private.db"]) == []
+        assert _restored_rows(targets) == expected | {host: []}
         if os.name == "posix":
             assert S_IMODE(targets["host_private.db"].parent.stat().st_mode) == 0o700
             assert S_IMODE(targets["host_private.db"].stat().st_mode) == 0o600
@@ -309,6 +594,6 @@ def test_restore_installs_fresh_stores_and_reconciles_before_return(
             restore(destination, targets)
         assert not any(path.exists() for path in targets.values())
     assert reconciled == [True]
-    assert _values(live["host_private.db"]) == ["host_private.db"]
-    original = destination / manifest["stores"]["host_private.db"]["file"]
-    assert _values(original) == ["host_private.db"]
+    assert _restored_rows(live) == expected
+    archived = {name: destination / manifest["stores"][name]["file"] for name in live}
+    assert _restored_rows(archived, mode="ro&immutable=1") == expected

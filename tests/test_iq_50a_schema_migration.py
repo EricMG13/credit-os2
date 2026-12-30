@@ -8,9 +8,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
+from p7_storage_fixtures import make_current_stores as _make_nine
+from test_ae8_storage_isolation_backup_answer_key import _zones
 
-from deploy_workflow.storage_core import _open_sqlite
+from deploy_workflow.storage_core import _open_sqlite, reconciler
 from deploy_workflow.storage_core import host_private as host
 from deploy_workflow.storage_core.external_authority import (
     AUTHORITY_ENV,
@@ -18,7 +19,6 @@ from deploy_workflow.storage_core.external_authority import (
     read_authority,
 )
 from deploy_workflow.storage_core.reconciler import _reconcile_restore
-from tools import backup_stores
 from tools.backup_stores import backup, restore
 
 _IMMUTABLE = {
@@ -318,14 +318,15 @@ def test_ae8_reconciles_authority_updated_before_generation_advance(
             (_BEFORE,),
         )
     backup(live.files(), destination)
-    _write_authority(path, revoked_grants=[])
-    advance = backup_stores.advance_generation
+    _write_authority(path, revoked_grants=[], reconciliation_complete=True)
+    reconcile = reconciler.reconcile
 
-    def update_then_advance(outside, *, authority_path):
-        _write_authority(path, suspended_connectors=["active"])
-        return advance(outside, authority_path=authority_path)
+    def reconcile_then_update(files, auth, *, restoring):
+        reconcile(files, auth, restoring=restoring)
+        if not auth.suspended_connectors:
+            _write_authority(path, suspended_connectors=["active"], reconciliation_complete=True)
 
-    monkeypatch.setattr(backup_stores, "advance_generation", update_then_advance)
+    monkeypatch.setattr(reconciler, "reconcile", reconcile_then_update)
     restore(destination, drill.files(), authority_path=path)
     assert read_authority(authority_path=path).generation == 8
     with closing(host.open_host_private(drill.private_dir, read_only=True)) as db:
@@ -352,6 +353,7 @@ def test_ae8_restores_v4_and_reconciles_external_connector_suspensions(tmp_path:
         authority_path,
         authority_revision="suspended-after-backup",
         suspended_connectors=["active", "retired", "unknown"],
+        reconciliation_complete=True,
     )
     restore(destination, drill.files(), authority_path=authority_path)
     auth = read_authority(authority_path=authority_path)

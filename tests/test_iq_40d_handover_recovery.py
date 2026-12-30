@@ -5,7 +5,7 @@ import shutil
 import sqlite3
 from contextlib import closing, nullcontext
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -14,7 +14,8 @@ from unittest.mock import Mock
 
 import pytest
 import test_iq_40d_docs_and_rights as documents
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
+from p7_storage_fixtures import make_current_stores as _make_nine
+from test_ae8_storage_isolation_backup_answer_key import _zones
 from test_iq_10b_e2e_controls import Wave
 from test_iq_40a_publication_authority import _create, _host
 from test_iq_40a_resolver_and_publish import _activate, _deal, _other_id, _save
@@ -36,7 +37,8 @@ from deploy_workflow.iq import review_queue as queue
 from deploy_workflow.iq.evidence_resolver import EvidenceConfig
 from deploy_workflow.iq.store import FILE
 from deploy_workflow.signal import store
-from deploy_workflow.storage_core import _open_sqlite, host_private
+from deploy_workflow.storage_core import _open_sqlite, host_private, reconciler
+from deploy_workflow.storage_core.external_authority import Authority
 from react_frontend import admission, routes_notes
 from react_frontend.routes_notes import _read_edition
 from tools.backup_stores import backup, restore
@@ -220,6 +222,98 @@ def test_legacy_successor_and_interrupted_withdrawal_order(dbs, iq_path, monkeyp
     assert host.execute(_ORDER, (first,)).fetchall() == order
 
 
+@pytest.mark.parametrize("prior", ["superseded", "withdrawn", "with_audit", "with_order"])
+def test_external_withdrawal_preserves_receipted_lineage(
+    dbs: tuple[sqlite3.Connection, sqlite3.Connection], iq_path: Path, prior: str
+) -> None:
+    iq, host = dbs
+    _set_switch(host, True)
+    publish = partial(notes.publish, iq, host, verdict=_verdict(), actor_id=7, now=_NOW)
+    root = _new_draft(iq)
+    publish(root)
+    tip = _new_draft(iq, supersedes_id=root)
+    publish(tip)
+    receipts = host.execute("SELECT * FROM note_publications ORDER BY note_id").fetchall()
+    assert [note for note, _ in receipts] == [root, tip]
+    now = _NOW + timedelta(days=1)
+    stamp = (now if prior == "superseded" else now - timedelta(hours=1)).isoformat()
+    if prior == "with_audit":
+        with write_transaction(iq):
+            edition_distribution.record_withdrawal(
+                iq,
+                service.Edition(*_read_edition(iq, root)),
+                edition_distribution.Withdrawal(8, "Recorded earlier", None, stamp),
+                viewer=None,
+            )
+    elif prior != "superseded":
+        with write_transaction(iq):
+            notes._set_status(iq, root, "withdrawn", stamp)
+    if prior == "with_order":
+        with host:
+            service.record_withdrawal_order(host, root, root, stamp)
+    authority = Authority("restore", 1, now, frozenset(), withdrawn_notes=frozenset({str(root)}))
+    for _ in range(2):
+        with host:
+            reconciler._reconcile_restore(host, authority, files={iq_path.name: iq_path})
+    assert host.execute(_ORDER, (root,)).fetchall() == [
+        (1, root, "receipt", f"legacy:{root}"),
+        (2, tip, "receipt", f"legacy:{tip}"),
+        (3, root, "withdrawal", f"withdraw:{root}:{stamp}"),
+    ]
+    assert host.execute("SELECT * FROM note_publications ORDER BY note_id").fetchall() == receipts
+    reason = "Recorded earlier" if prior == "with_audit" else "Withdrawn by external authority."
+    actor_id = 8 if prior == "with_audit" else 0
+    assert list(map(tuple, iq.execute("SELECT * FROM pub_withdrawals"))) == [
+        (root, actor_id, reason, None, stamp)
+    ]
+    owner = accounts.Account(
+        7, "owner", "Analyst", "analyst@example.test", None, None, "analyst", _NOW, False
+    )
+    status, body = routes_notes.handle_note_get(owner, root, stores=routes_notes.NoteStores(*dbs))
+    assert status == 200
+    assert body["withdrawal"] == {
+        "actorId": 8 if prior == "with_audit" else None,
+        "reason": reason,
+        "successorNoteId": None,
+        "withdrawnAt": stamp,
+    }
+    assert service.project_lineage_chronology(iq, host, root) == {}
+    with write_transaction(iq):
+        assert service.reconcile_lineage_chronology(iq, host, root, now)
+    assert _read_edition(iq, tip)[0].status == "published"
+
+
+def test_external_withdrawal_preserves_pending_v2_backfill(
+    dbs: tuple[sqlite3.Connection, sqlite3.Connection], iq_path: Path, tmp_path: Path
+) -> None:
+    iq, host = dbs
+    publish = partial(notes.publish, iq, host, verdict=_verdict(), actor_id=7, now=_NOW)
+    root = _new_draft(iq)
+    publish(root)
+    tip = _new_draft(iq, supersedes_id=root)
+    publish(tip)
+    receipts = host.execute("SELECT * FROM note_publications ORDER BY note_id").fetchall()
+    folder = tmp_path / "v2-host"
+    folder.mkdir(mode=0o700)
+    _v2_host(folder / host_private.HOST_PRIVATE_FILE, receipts)
+    now = _NOW + timedelta(days=1)
+    authority = Authority("restore", 1, now, frozenset(), withdrawn_notes=frozenset({str(root)}))
+    with closing(host_private.open_host_private(folder)) as migrated:
+        _set_switch(migrated, True)
+        with migrated:
+            reconciler._reconcile_restore(migrated, authority, files={iq_path.name: iq_path})
+        assert migrated.execute(_ORDER, (root,)).fetchall() == []
+        assert len(migrated.execute(_MARKERS).fetchall()) == 2
+        with write_transaction(iq):
+            assert service.reconcile_lineage_chronology(iq, migrated, root, now)
+        assert migrated.execute(_ORDER, (root,)).fetchall() == [
+            (1, root, "receipt", f"legacy:{root}"),
+            (2, tip, "receipt", f"legacy:{tip}"),
+            (3, root, "withdrawal", f"withdraw:{root}:{now.isoformat()}"),
+        ]
+        assert migrated.execute(_MARKERS).fetchall() == []
+
+
 @pytest.mark.parametrize("variant", ["ordinary", "eligible", "omitted"])
 def test_document_pin_switch_and_frozen_projection(case, variant):
     wave, evidence = case
@@ -277,6 +371,8 @@ def _backup_wave(wave: Wave, tmp_path: Path, *, v2: bool = False) -> None:
 
 def _restore_wave(wave: Wave, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> EvidenceConfig:
     target = _zones(tmp_path / "restored")
+    authority = json.loads(wave.authority.read_text()) | {"reconciliation_complete": True}
+    wave.authority.write_text(json.dumps(authority))
     restore(tmp_path / "backup", target.files(), authority_path=wave.authority)
     # The sealed source files live outside the nine SQLite stores.
     runs = Layout(wave.root).runs

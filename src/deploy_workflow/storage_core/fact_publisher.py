@@ -124,11 +124,18 @@ def _signal_source(db: sqlite3.Connection, source_id: object) -> sqlite3.Row | N
     return row
 
 
-def _admitted_signal_is_current(files: Mapping[str, Path], admitted: AdmittedSignalSet) -> bool:
+def _admitted_signal_is_current(
+    files: Mapping[str, Path],
+    admitted: AdmittedSignalSet,
+    signal_db: sqlite3.Connection | None = None,
+) -> bool:
     if not admitted.items:
         return True
-    with closing(_authority_db(files, "signal.db")) as db:
-        db.execute("BEGIN")
+    with ExitStack() as stack:
+        db = signal_db
+        if db is None:
+            db = stack.enter_context(closing(_authority_db(files, "signal.db")))
+            db.execute("BEGIN")
         identity = db.execute("SELECT value FROM meta WHERE key = 'store_id'").fetchone()
         if identity is None or identity[0] != admitted.signal_store_id:
             return False
@@ -264,10 +271,15 @@ def _seal_authority(run_dir: Path, digest: str) -> AdmittedSignalSet:
     return admitted
 
 
-def _verify_seal(files: Mapping[str, Path], run_dir: Path, digest: str) -> None:
+def _verify_seal(
+    files: Mapping[str, Path],
+    run_dir: Path,
+    digest: str,
+    signal_db: sqlite3.Connection | None = None,
+) -> None:
     try:
         admitted = _seal_authority(run_dir, digest)
-        if not _admitted_signal_is_current(files, admitted):
+        if not _admitted_signal_is_current(files, admitted, signal_db):
             raise StoreError("The delivery seal's Signal authority is no longer current.")
     except _BAD_SEALS as error:
         raise StoreError("The delivery seal could not be verified.") from error
@@ -419,11 +431,17 @@ def read_notes(files: Mapping[str, Path], query: str) -> list[dict[str, object]]
 
 
 class _LiveRuns:
-    """Check a run once per operation against the Library snapshot and its disk seal."""
+    """Check each run against its Library row, disk seal and live Signal authority."""
 
-    def __init__(self, files: Mapping[str, Path], db: sqlite3.Connection) -> None:
+    def __init__(
+        self,
+        files: Mapping[str, Path],
+        db: sqlite3.Connection,
+        signal_db: sqlite3.Connection | None = None,
+    ) -> None:
         self._files = files
         self._db = db
+        self._signal_db = signal_db
         self._runs = _engine_dir(files) / "runs"
         self._checked: dict[str, sqlite3.Row | None] = {}
 
@@ -442,7 +460,7 @@ class _LiveRuns:
         if row is None or not isinstance(digest := row["manifest_sha256"], str):
             return None
         try:
-            _verify_seal(self._files, self._runs / folder, digest)
+            _verify_seal(self._files, self._runs / folder, digest, self._signal_db)
         except StoreError:
             _LOG.warning("Run projection withheld because its delivery seal is unverified.")
             return None

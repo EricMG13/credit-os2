@@ -335,7 +335,7 @@ def _edition_governance(
         result["lineage"] = lineage
     if withdrawal is not None:
         result["withdrawal"] = {
-            "actorId": withdrawal["actor_id"],
+            "actorId": None if withdrawal["actor_id"] == 0 else withdrawal["actor_id"],
             "reason": withdrawal["reason"],
             "successorNoteId": (
                 lineage["successorEditionId"] if withdrawal["successor_note_id"] else None

@@ -164,6 +164,9 @@ it("marks unreported stores when the surviving health endpoint has no checks", a
   expect(await screen.findByText("Maintenance checks are unavailable.")).toBeVisible();
   const grid = screen.getByRole("list", { name: "SQLite stores" });
   expect(within(grid).getAllByText("Not reported")).toHaveLength(9);
+  const integrity = within(screen.getByRole("region", { name: "Integrity and authority" }));
+  expect(integrity.getByText("Unknown — not reported by server")).toBeVisible();
+  expect(integrity.queryByText("Healthy")).not.toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
@@ -187,8 +190,97 @@ it("distinguishes omitted checks and filters unsafe release text", async () => {
   expect(await screen.findByText("Maintenance checks are unavailable.")).toBeVisible();
   const grid = screen.getByRole("list", { name: "SQLite stores" });
   expect(within(grid).getAllByText("Not reported")).toHaveLength(8);
+  expect(screen.getByText("Unknown — not reported by server")).toBeVisible();
   expect(within(grid).getByText("Not configured")).toBeVisible();
   expect(screen.queryByRole("group", { name: "Needs attention" })).not.toBeInTheDocument();
+  expect(container).not.toHaveTextContent(FORBIDDEN_COPY);
+});
+
+it.each([
+  ["degraded", "Degraded"],
+  ["unhealthy", "Unhealthy"],
+  ["healthy", "Healthy"],
+])("shows integrity warnings alongside the reported %s status", async (status, badge) => {
+  stubHealth(
+    Response.json({
+      k12Health: {
+        status,
+        authorityComplete: false,
+        authorityRevision: "authority-31",
+        schemaMismatches: [{ store: "iq.db", reason: "Journal mode mismatch" }],
+        missingEditions: [{ revisionId: "revision-17", reason: "File digest mismatch" }],
+        ftsLag: [{ index: "fts_signal", reason: "Index epoch is stale" }],
+        pendingMarkers: [{ store: "watchlists.db", kind: "save operations", count: 3 }],
+      },
+    }),
+    Response.json({}),
+  );
+  render(<OverviewHealthTab>{null}</OverviewHealthTab>);
+  fireEvent.click(screen.getByRole("button", { name: "Load health status" }));
+
+  const card = await screen.findByRole("region", { name: "Integrity and authority" });
+  expect(within(card).getByText(badge)).toBeVisible();
+  expect(card).toHaveTextContent("Authority reconciliation: Incomplete · Revision authority-31");
+  const warnings = within(card).getByRole("group", { name: "Integrity warnings" });
+  expect(warnings).toBeVisible();
+  expect(warnings).toHaveTextContent("Schema · iq.db — Journal mode mismatch");
+  expect(warnings).toHaveTextContent("Edition · revision-17 — File digest mismatch");
+  expect(warnings).toHaveTextContent("Search index · fts_signal — Index epoch is stale");
+  expect(warnings).toHaveTextContent("Pending markers · watchlists.db — save operations (3)");
+});
+
+it("shows a failed marker check separately from a numeric marker count", async () => {
+  stubHealth(
+    Response.json({
+      k12Health: {
+        status: "degraded",
+        pendingMarkers: [
+          {
+            store: "watchlists.db",
+            kind: "pending_marker_check_failed",
+            count: null,
+            reason: "watchlists",
+          },
+          { store: "iq.db", kind: "pending_feedback", count: 0 },
+          { store: "signal.db", kind: "negative count", count: -1 },
+          { store: "accounts.db", kind: "fractional count", count: 1.5 },
+        ],
+      },
+    }),
+    Response.json({}),
+  );
+  render(<OverviewHealthTab>{null}</OverviewHealthTab>);
+  fireEvent.click(screen.getByRole("button", { name: "Load health status" }));
+
+  const warnings = await screen.findByRole("group", { name: "Integrity warnings" });
+  const items = within(warnings).getAllByRole("listitem");
+  expect(items).toHaveLength(2);
+  expect(items[0]).toHaveTextContent(
+    "Pending marker check · watchlists.db — pending_marker_check_failed (watchlists)",
+  );
+  expect(items[0]).not.toHaveTextContent("(0)");
+  expect(items[1]).toHaveTextContent("Pending markers · iq.db — pending_feedback (0)");
+});
+
+it("filters forbidden copy out of every integrity string field", async () => {
+  stubHealth(
+    Response.json({
+      k12Health: {
+        status: "degraded",
+        authorityRevision: "USD 25",
+        schemaMismatches: [{ store: "spent", reason: "caps" }],
+        missingEditions: [{ revisionId: "prices", reason: "cost-capped" }],
+        ftsLag: [{ index: "spending", reason: "USD 50" }],
+        pendingMarkers: [{ store: "Spend", kind: "cap", count: 2 }],
+      },
+    }),
+    Response.json({}),
+  );
+  const { container } = render(<OverviewHealthTab>{null}</OverviewHealthTab>);
+  fireEvent.click(screen.getByRole("button", { name: "Load health status" }));
+
+  const warnings = await screen.findByRole("group", { name: "Integrity warnings" });
+  expect(within(warnings).getAllByRole("listitem")).toHaveLength(4);
   expect(container).not.toHaveTextContent(FORBIDDEN_COPY);
 });
 

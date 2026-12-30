@@ -11,7 +11,8 @@ from threading import Barrier
 
 import pytest
 import test_iq_60a_catalogue as fixture
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _rows, _zones
+from p7_storage_fixtures import make_current_stores as _make_nine
+from test_ae8_storage_isolation_backup_answer_key import _rows, _zones
 from test_iq_50a_schema_migration import _write_authority
 from test_iq_60a_catalogue import BOB, NOW, app, host
 from test_iq_60a_routes import APPS, ITEM, Live, live
@@ -416,7 +417,12 @@ def test_restore_replays_and_fence(app, tmp_path):
     backup, authority = tmp_path / "backup", tmp_path / "authority.json"
     backup_stores.backup(live.files(), backup)
     grants = [{"actor_id": 10, "issuer_id": "acme"}]
-    _write_authority(authority, revoked_grants=grants, suspended_connectors=["conn_rv", "retired"])
+    _write_authority(
+        authority,
+        revoked_grants=grants,
+        suspended_connectors=["conn_rv", "retired"],
+        reconciliation_complete=True,
+    )
     backup_stores.restore(backup, drill.files(), authority_path=authority)
     current = external_authority.read_authority(authority_path=authority)
     assert current.generation == 8

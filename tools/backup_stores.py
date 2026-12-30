@@ -21,12 +21,12 @@ from typing import Any
 
 from deploy_workflow.iq.install import CopyFailed, _require_writable, table_digests
 from deploy_workflow.platform_io import flags, regular_open
-from deploy_workflow.storage_core import _check_entry
+from deploy_workflow.storage_core import _check_entry, external_authority, ops_health
 from deploy_workflow.storage_core.external_authority import (
     AUTHORITY_ENV,
+    Authority,
     AuthorityUnavailableError,
-    advance_generation,
-    read_authority,
+    is_reconciliation_complete,
 )
 from deploy_workflow.storage_core.host_private import _check_windows_folder, _is_inside
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
@@ -45,6 +45,26 @@ _MANIFEST = "manifest.json"
 _EDITIONS = "editions"
 _RECONCILER = "deploy_workflow.storage_core.reconciler"
 _MAX_RESTORE_GENERATION = 2**63 - 1
+_AUTHORITY_UNAVAILABLE = "The library cannot be read right now."
+# Legacy schema from HISTORY_TABLES in react_frontend/market_history.py.
+_LEGACY_MARKET_TABLES: tuple[str, ...] = (
+    """CREATE TABLE IF NOT EXISTS rv_history_meta (id INTEGER PRIMARY KEY CHECK (id = 1),
+        retain_history INTEGER NOT NULL DEFAULT 0, market_history_revision INTEGER NOT NULL
+        DEFAULT 0, last_purged_at TEXT, audit_log_json TEXT NOT NULL DEFAULT '[]')""",
+    """CREATE TABLE IF NOT EXISTS rv_snapshots (workbook_as_of_date TEXT PRIMARY KEY,
+        date_source TEXT NOT NULL, content_sha256 TEXT NOT NULL, read_at TEXT NOT NULL,
+        schema_version TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS rv_history_instruments (
+        workbook_as_of_date TEXT NOT NULL, tranche_key TEXT NOT NULL, identity_kind TEXT NOT NULL,
+        borrower_name TEXT, company TEXT, currency TEXT, composite_rating TEXT,
+        composite_rank INTEGER, metrics_json TEXT NOT NULL, tranche_sig TEXT NOT NULL,
+        quote_date TEXT NOT NULL, seniority_rank INTEGER NOT NULL DEFAULT 99,
+        PRIMARY KEY (workbook_as_of_date, tranche_key))""",
+    """CREATE TABLE IF NOT EXISTS rv_history_indices (
+        workbook_as_of_date TEXT NOT NULL, series_key TEXT NOT NULL, index_name TEXT NOT NULL,
+        index_id TEXT, currency TEXT, conflict_reason TEXT, metrics_json TEXT NOT NULL,
+        quote_date TEXT NOT NULL, PRIMARY KEY (workbook_as_of_date, series_key))""",
+)
 _RestoreAuthority = tuple[Path | None, bool]
 _AUTHORITY_STATE_TABLE_SQL: dict[str, str] = {
     "iq_selections": "SELECT 1 FROM iq_selections LIMIT 1",
@@ -417,49 +437,155 @@ def _host_private_requires_authority(path: Path) -> bool:
         return any(db.execute(_AUTHORITY_STATE_TABLE_SQL[table]).fetchone() for table in relevant)
 
 
-def _reconcile(
-    paths: Mapping[str, Path],
-    destination: Path | None = None,
-    authority: _RestoreAuthority = (None, False),
+def _authority_identity(path: Path) -> tuple[int, int, int, int]:
+    info = path.lstat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _authority_matches(path: Path, identity: tuple[int, int, int, int], data: bytes) -> bool:
+    try:
+        return (
+            _authority_identity(path) == identity
+            and path.read_bytes() == data
+            and _authority_identity(path) == identity
+        )
+    except FileNotFoundError:
+        return False
+
+
+def _write_synced(path: Path, data: bytes, *, mode_from: Path | None = None) -> None:
+    _make_private_file(path)
+    try:
+        with path.open("wb") as stream:
+            stream.write(data)
+            stream.flush()
+            if mode_from is not None:
+                shutil.copymode(mode_from, path)
+            os.fsync(stream.fileno())
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _release_recovery(recovery: Path) -> None:
+    try:
+        recovery.unlink()
+    except OSError:
+        _LOG.warning("Could not remove the external authority recovery file.")
+
+
+def _require_published_authority(
+    path: Path, identity: tuple[int, int, int, int], published_bytes: bytes
 ) -> None:
-    authority_path, require_authority = authority
-    configured = require_authority or authority_path is not None or bool(os.getenv(AUTHORITY_ENV))
-    needs_authority = configured or _host_private_requires_authority(paths["host_private.db"])
+    if not _authority_matches(path, identity, published_bytes):
+        _LOG.warning("Authority changed after publication. The restore recovery file was retained.")
+        raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE)
+
+
+def _sync_authority_publish(
+    path: Path,
+    temp: Path,
+    recovery: Path,
+    identity: tuple[int, int, int, int],
+    published_bytes: bytes,
+) -> None:
+    try:
+        _sync_directory(path.parent)
+    except OSError:
+        try:
+            # Keep the durable copy until the compensating rename is also synced.
+            _require_published_authority(path, identity, published_bytes)
+            _write_synced(temp, recovery.read_bytes(), mode_from=path)
+            # Recheck after the recovery write and its fsync.
+            _require_published_authority(path, identity, published_bytes)
+            temp.replace(path)
+            _sync_directory(path.parent)
+        except OSError as error:
+            _LOG.error("Authority compensation failed. The restore recovery file was retained.")
+            raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE) from error
+        _release_recovery(recovery)
+        raise
+    _require_published_authority(path, identity, published_bytes)
+    _release_recovery(recovery)
+
+
+def _publish_locked(outside: set[Path], path: Path, current: Authority, temp: Path) -> bool:
+    identity = _authority_identity(path)
+    previous = path.read_bytes()
+    try:
+        _, raw, latest = external_authority._read(None, outside, path)
+    except AuthorityUnavailableError:
+        if not _authority_matches(path, identity, previous):
+            return False
+        raise
+    if not is_reconciliation_complete(latest):
+        raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE)
+    if replace(latest, now=current.now) != current:
+        return False
+    raw["restore_generation"] = current.generation + 1
+    published_bytes = json.dumps(raw, allow_nan=False).encode()
+    _write_synced(temp, published_bytes, mode_from=path)
+    recovery = path.with_suffix(path.suffix + ".restore-recovery")
+    _write_synced(recovery, previous)
+    try:
+        _sync_directory(path.parent)
+        if not _authority_matches(path, identity, previous):
+            _release_recovery(recovery)
+            return False
+        temp.replace(path)
+    except OSError:
+        _release_recovery(recovery)
+        raise
+    published_identity = _authority_identity(path)
+    _sync_authority_publish(path, temp, recovery, published_identity, published_bytes)
+    return True
+
+
+def _publish_generation(outside: set[Path], path: Path, current: Authority) -> bool:
+    # Use the same exclusive mkdir lock as external_authority.advance_generation.
+    try:
+        lock = path.with_suffix(path.suffix + ".restore-lock")
+        lock.mkdir(mode=0o700)
+        try:
+            return _publish_locked(outside, path, current, lock / "authority.json")
+        finally:
+            try:
+                shutil.rmtree(lock)
+            except OSError:
+                _LOG.warning("Could not release the external authority restore lock.")
+    except (OSError, RecursionError, ValueError):
+        raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE) from None
+
+
+def _reconcile(paths: Mapping[str, Path], current: Authority | None = None) -> Authority | None:
     try:
         reconcile = importlib.import_module(_RECONCILER).reconcile
     except (ImportError, AttributeError) as error:
-        if needs_authority:
-            raise AuthorityUnavailableError("The library cannot be read right now.") from error
+        if current is not None:
+            raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE) from error
         if not isinstance(error, ModuleNotFoundError) or error.name != _RECONCILER:
             raise
         _LOG.warning(
             "Post-restore reconciler not installed yet (deferred to P2-16); "
             "skipping reconciliation."
         )
-        return
-    if needs_authority:
-        outside = {path.parent for path in paths.values()}
-        if destination is not None:
-            outside.add(destination)
-        current = read_authority(outside=outside, authority_path=authority_path)
-        if current.generation == _MAX_RESTORE_GENERATION:
-            raise AuthorityUnavailableError("The library cannot be read right now.")
-        expected = replace(current, generation=current.generation + 1)
-        reconcile(paths, expected, restoring=True)
-        advanced = advance_generation(outside, authority_path=authority_path)
-        # Each read samples the clock separately. Compare persisted authority state.
-        if replace(advanced, now=current.now) != expected:
-            # The first pass already bound this copy to the expected generation.
-            new_generation = advanced.generation != expected.generation
-            reconcile(paths, advanced, restoring=new_generation)
-    else:
-        reconcile(paths)
+        return None
+    effective = replace(current, generation=current.generation + 1) if current is not None else None
+    reconcile(paths, effective, restoring=True)
+    return effective
 
 
 def _discard_restored(target: Path) -> None:
-    target.unlink()
+    target.unlink(missing_ok=True)
     for sidecar in _sidecars(target):
         sidecar.unlink(missing_ok=True)
+
+
+def _discard_editions(target: Path) -> None:
+    if target.is_dir() and not target.is_symlink():
+        shutil.rmtree(target)
+    else:
+        target.unlink(missing_ok=True)
 
 
 def _stage_editions(
@@ -480,13 +606,127 @@ def _stage_editions(
     return stage
 
 
+def _published_edition_digests(host_private: Path) -> set[str]:
+    message = "Restored published edition digest is invalid."
+    with ExitStack() as stack:
+        opened = ops_health._open_ro("host_private.db", host_private, stack, isolated=True)
+        if isinstance(opened, ops_health.HealthFinding):
+            raise StoreError(
+                "Restored host_private.db could not be opened for edition verification."
+            )
+        db = opened[0]
+        db.text_factory = bytes
+        rows = db.execute(
+            "SELECT DISTINCT html_sha256, typeof(html_sha256) "
+            "FROM deliv_revisions WHERE state = 'published'"
+        ).fetchall()
+
+    digests: set[str] = set()
+    for raw, kind in rows:
+        if kind != b"text" or not isinstance(raw, bytes):
+            raise StoreError(message)
+        try:
+            digest = raw.decode("ascii")
+        except UnicodeDecodeError as error:
+            raise StoreError(message) from error
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise StoreError(message)
+        digests.add(digest)
+    return digests
+
+
+def _verify_restored_health(
+    paths: Mapping[str, Path],
+    authority: Authority | None,
+    editions: list[tuple[str, str, int]],
+) -> None:
+    expected = {name: (digest, size) for name, digest, size in editions}
+    published = _published_edition_digests(paths["host_private.db"])
+    if any(expected.get(f"{digest}.html", ("", -1))[0] != digest for digest in published):
+        raise StoreError("Restored published editions are incomplete.")
+    report = ops_health.evaluate_ops_health(
+        paths,
+        authority=authority,
+        editions_dir=paths["host_private.db"].parent / _EDITIONS if editions else None,
+        expected_editions=expected,
+        check_fts=False,
+        isolated_snapshot=True,
+    )
+    blocking = [
+        (finding.store, finding.code)
+        for finding in report.findings
+        if finding.reads_closed or finding.code == "edition_integrity_failed"
+    ]
+    unbound = authority is None and blocking == [("host_private.db", "authority_unreconciled")]
+    if blocking and not unbound and not _legacy_unbound_restore(paths, authority, blocking):
+        raise StoreError("Restored files failed the post-reconciliation health check.")
+
+
+def _legacy_unbound_restore(
+    paths: Mapping[str, Path], authority: Authority | None, blocking: list[tuple[str, str]]
+) -> bool:
+    """Match stores created by the landed openers before the IQ app and Desk opened them."""
+    if authority is not None or set(blocking) != {
+        ("host_private.db", "authority_unreconciled"),
+        ("iq.db", "schema_mismatch"),
+        ("_engine/market.sqlite", "schema_mismatch"),
+    }:
+        return False
+    iq, market = paths["iq.db"], paths["_engine/market.sqlite"]
+    if _has_sidecars(iq) or _has_sidecars(market) or _journal_mode(iq) != "delete":
+        return False
+    if not _legacy_iq_matches(iq):
+        return False
+    with closing(_open(market, "ro&immutable=1")) as db:
+        return db.execute("PRAGMA user_version").fetchone() == (0,) and _matches_legacy_schema(
+            db, _LEGACY_MARKET_TABLES
+        )
+
+
+def _legacy_iq_matches(path: Path) -> bool:
+    from deploy_workflow.iq import chat_store, notes_schema, step_holds_schema, thesis
+    from deploy_workflow.iq import store as iq_store
+
+    families = (chat_store.CHAT, thesis.FAMILY, step_holds_schema.FAMILY, notes_schema.FAMILY)
+    statements = (*iq_store._STATEMENTS, *(sql for family in families for sql in family.ddl))
+    with closing(_open(path, "ro&immutable=1")) as iq:
+        keys = dict(iq.execute("SELECT key, value FROM meta"))
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in keys.items()):
+            return False
+        expected_families: dict[str, str] = {}
+        for family in families:
+            expected_families[family.version_key] = str(family.version)
+            expected_families[family.hash_key] = family.sha256
+        suffixes = ("_schema_version", "_schema_sha256")
+        actual_families = {k: v for k, v in keys.items() if k.endswith(suffixes)}
+        base_matches = (
+            keys.get("schema_version") == str(iq_store.SCHEMA_VERSION)
+            and keys.get("schema_hash") == iq_store._SCHEMA_HASH
+        )
+        return (
+            base_matches
+            and actual_families == expected_families
+            and _matches_legacy_schema(iq, statements)
+        )
+
+
+def _matches_legacy_schema(db: sqlite3.Connection, statements: tuple[str, ...]) -> bool:
+    schema = """SELECT type, name, tbl_name, sql FROM sqlite_schema
+                WHERE tbl_name NOT GLOB 'sqlite_*' ORDER BY type, name"""
+    with closing(sqlite3.connect(":memory:")) as reference:
+        for statement in statements:
+            reference.execute(statement)
+        return bool(db.execute(schema).fetchall() == reference.execute(schema).fetchall())
+
+
 def _restore_verified(
     paths: Mapping[str, Path],
     destination: Path,
     contents: tuple[Mapping[str, tuple[Path, str]], list[tuple[str, str, int]]],
     authority: _RestoreAuthority,
-) -> None:
+) -> bool:
     entries, editions = contents
+    authority_path, require_authority = authority
     with ExitStack() as scratch, ExitStack() as rollback:
         staged = {}
         for name, target in paths.items():
@@ -507,12 +747,28 @@ def _restore_verified(
             rollback.callback(_discard_restored, target)
         if edition_stage is not None:
             os.rename(edition_stage, edition_target)
-            rollback.callback(shutil.rmtree, edition_target)
+            rollback.callback(_discard_editions, edition_target)
         scratch.close()
-        _reconcile(paths, destination, authority)
-        for parent in {path.parent for path in paths.values()}:
+        parents = {path.parent for path in paths.values()}
+        outside = parents | {destination}
+        current = None
+        configured = require_authority or authority_path is not None or os.getenv(AUTHORITY_ENV)
+        if configured or _host_private_requires_authority(paths["host_private.db"]):
+            authority_path, _, current = external_authority._read(None, outside, authority_path)
+            complete = is_reconciliation_complete(current)
+            if not complete or current.generation == _MAX_RESTORE_GENERATION:
+                raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE)
+        _verify_restored_health(paths, _reconcile(paths, current), editions)
+        for parent in parents:
             _sync_directory(parent)
+        if (
+            current is not None
+            and authority_path is not None
+            and not _publish_generation(outside, authority_path, current)
+        ):
+            return False
         rollback.pop_all()
+        return True
 
 
 def restore(
@@ -538,7 +794,10 @@ def restore(
             _verify_copy(source, digest, iq=name == "iq.db")
             entries[name] = (source, digest)
         contents = entries, _edition_entries(manifest)
-        _restore_verified(paths, destination, contents, (authority_path, require_authority))
+        authority = authority_path, require_authority
+        for _ in range(3):
+            if _restore_verified(paths, destination, contents, authority):
+                return manifest
+        raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE)
     except (ImportError, OSError, ValueError, sqlite3.Error) as error:
         raise StoreError("The nine-store restore could not be completed.") from error
-    return manifest

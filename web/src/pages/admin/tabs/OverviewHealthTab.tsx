@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/gap/Skeleton";
 import { RequestError } from "../../connected/api";
 import AdminTabFrame from "../AdminTabFrame";
 import { isMissingHealthEndpoint, overviewHealthApi } from "./overviewHealthApi";
-import type { OverviewHealth } from "./overviewHealthApi";
+import type { K12HealthSummary, OverviewHealth } from "./overviewHealthApi";
 
 const BADGES = {
   healthy: { label: "Healthy", tone: "bg-pastel-green-fill text-pastel-green-ink" },
@@ -13,6 +13,12 @@ const BADGES = {
   unavailable: { label: "Unavailable", tone: "bg-pastel-red-fill text-pastel-red-ink" },
   not_configured: { label: "Not configured", tone: "bg-pastel-grey-fill text-pastel-grey-ink" },
   not_reported: { label: "Not reported", tone: "bg-pastel-grey-fill text-pastel-grey-ink" },
+};
+
+const INTEGRITY_BADGES = {
+  healthy: { label: "Healthy", tone: "bg-pastel-blue-fill text-pastel-blue-ink" },
+  degraded: BADGES.degraded,
+  unhealthy: { label: "Unhealthy", tone: BADGES.unavailable.tone },
 };
 
 const MISSING_ENDPOINT = {
@@ -40,8 +46,68 @@ function errorMessage(error: unknown): string {
   return "The service could not load health status.";
 }
 
+function IntegritySummary({ health }: { health: K12HealthSummary }) {
+  const { status, authorityComplete, authorityRevision } = health;
+  const badge = INTEGRITY_BADGES[status];
+  const authorityLabel =
+    authorityComplete === undefined
+      ? "Not reported"
+      : authorityComplete
+        ? "Complete"
+        : "Incomplete";
+  const findings = [
+    ...health.schemaMismatches.map(({ store, reason }) => `Schema · ${store} — ${reason}`),
+    ...health.missingEditions.map(
+      ({ revisionId, reason }) => `Edition · ${revisionId} — ${reason}`,
+    ),
+    ...health.ftsLag.map(({ index, reason }) => `Search index · ${index} — ${reason}`),
+    ...health.pendingMarkers.map(({ store, kind, count, reason }) =>
+      count === null
+        ? `Pending marker check · ${store} — ${kind}${reason ? ` (${reason})` : ""}`
+        : `Pending markers · ${store} — ${kind} (${String(count)})`,
+    ),
+  ];
+
+  return (
+    <>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <span className={`rounded-ds-xs px-2 py-1 text-caption font-medium ${badge.tone}`}>
+          {badge.label}
+        </span>
+        <p className="text-small wrap-anywhere text-text-primary">
+          Authority reconciliation: {authorityLabel}
+          {authorityRevision ? (
+            <>
+              {" "}
+              · Revision <code>{authorityRevision}</code>
+            </>
+          ) : null}
+        </p>
+      </div>
+      {(status !== "healthy" || findings.length > 0) && (
+        <div
+          role="group"
+          aria-label="Integrity warnings"
+          className="grid gap-2 rounded-ds-sm border border-warning-edge bg-warning-fill p-3"
+        >
+          <p className="text-small font-semibold text-warning-text">
+            Integrity checks need attention
+          </p>
+          {findings.length > 0 && (
+            <ul className="grid gap-1 text-small wrap-anywhere text-text-primary">
+              {findings.map((finding, index) => (
+                <li key={index}>{finding}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 function HealthDetails({ health }: { health: OverviewHealth }) {
-  const { stores, attention, release, missingEndpoint } = health;
+  const { stores, attention, release, missingEndpoint, k12Health } = health;
   const healthy = stores.filter(({ status }) => status === "healthy").length;
   const hasChecks = stores.some(({ status }) => status !== "not_reported");
   const storeCount = hasChecks ? `${String(healthy)} / ${String(stores.length)}` : "—";
@@ -86,6 +152,18 @@ function HealthDetails({ health }: { health: OverviewHealth }) {
           </div>
         ))}
       </dl>
+
+      <section
+        aria-label="Integrity and authority"
+        className="grid min-w-0 gap-2 rounded-ds-sm border border-border-hairline p-3"
+      >
+        <h4 className="text-small font-semibold text-text-primary">Integrity and authority</h4>
+        {k12Health ? (
+          <IntegritySummary health={k12Health} />
+        ) : (
+          <p className="text-small text-text-small-strong">Unknown — not reported by server</p>
+        )}
+      </section>
 
       <div className="grid gap-2">
         <h4 className="text-small font-semibold text-text-primary">SQLite stores</h4>

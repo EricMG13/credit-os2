@@ -11,7 +11,8 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import pytest
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
+from p7_storage_fixtures import make_current_stores as _make_nine
+from test_ae8_storage_isolation_backup_answer_key import _zones
 
 from deploy_workflow.iq.selections import (
     RefreshedView,
@@ -258,9 +259,8 @@ def test_nine_store_restore_needs_current_authority(tmp_path, external, monkeypa
     backup(live.files(), legacy)
     with closing(host.open_host_private(live.private_dir)) as db:
         with db:
-            grants = [("id:20",), ("10",)]
             sql = "INSERT INTO deal_entitlements VALUES (?, 17, 'private_read', 1, 'prior')"
-            db.executemany(sql, grants)
+            db.executemany(sql, [("id:20",), ("10",)])
         stale = _store(db)
         body = _body(stale, ["20"])
         ref = stale.create(_ACTOR, body, 25, _source)["selectionRef"]
@@ -277,10 +277,13 @@ def test_nine_store_restore_needs_current_authority(tmp_path, external, monkeypa
         ):
             with pytest.raises(_UNAVAILABLE, match="library cannot be read"):
                 restore(source, targets, **options)
+        external.write_text(json.dumps(current | {"reconciliation_complete": True}))
         with monkeypatch.context() as absent:
             absent.setitem(sys.modules, "deploy_workflow.storage_core.reconciler", None)
-            with pytest.raises(_UNAVAILABLE, match="library cannot be read"):
+            with pytest.raises(_UNAVAILABLE, match="library cannot be read") as missing:
                 restore(destination, targets, authority_path=external)
+            assert isinstance(missing.value.__cause__, ModuleNotFoundError)
+            assert missing.value.__cause__.name == "deploy_workflow.storage_core.reconciler"
         assert json.loads(external.read_text())["restore_generation"] == 0
         assert not any(path.exists() for path in targets.values())
         restore(destination, targets, authority_path=external)
@@ -394,6 +397,8 @@ def test_save_binding_triggers_restore_authority_and_reconcile_runs_before_bump(
     assert _host_private_requires_authority(live.private_dir / host.HOST_PRIVATE_FILE)
     backup(live.files(), dest)
     monkeypatch.delenv(authority.AUTHORITY_ENV)
+    record = json.loads(external.read_text()) | {"reconciliation_complete": True}
+    external.write_text(json.dumps(record))
 
     def boom(*_args, **_kwargs):
         raise RuntimeError("reconcile failed")
@@ -405,19 +410,15 @@ def test_save_binding_triggers_restore_authority_and_reconcile_runs_before_bump(
     assert json.loads(external.read_text())["restore_generation"] == 0
 
     real_reconcile = reconciler.reconcile
-    real_advance = authority.advance_generation
     seen_generations = []
 
-    def trace_reconcile(paths, auth=None, *, restoring=False):
-        seen_generations.append(None if auth is None else auth.generation)
-        return real_reconcile(paths, auth, restoring=restoring)
-
-    def double_advance(outside, *, authority_path=None):
-        real_advance(outside, authority_path=authority_path)
-        return real_advance(outside, authority_path=authority_path)
+    def trace_reconcile(paths, auth, *, restoring):
+        seen_generations.append(auth.generation)
+        real_reconcile(paths, auth, restoring=restoring)
+        if auth.generation == 1:
+            external.write_text(json.dumps(record | {"restore_generation": 1}))
 
     monkeypatch.setattr(reconciler, "reconcile", trace_reconcile)
-    monkeypatch.setattr("tools.backup_stores.advance_generation", double_advance)
     restore(dest, targets, authority_path=external)
     assert seen_generations == [1, 2]
     assert json.loads(external.read_text())["restore_generation"] == 2

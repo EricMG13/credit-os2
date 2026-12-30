@@ -11,10 +11,7 @@ from unittest.mock import patch
 
 import pytest
 from account_fixtures import make_account
-from test_ae8_storage_isolation_backup_answer_key import _make_nine
-from test_ae8_storage_isolation_backup_answer_key import (
-    local_appdata as local_appdata,  # noqa: PLC0414
-)
+from test_ae8_storage_isolation_backup_answer_key import _make_nine, local_appdata
 from test_iq_50a_schema_migration import _write_authority
 from test_p2_08_admin_spend import _seed_unknown_hold
 from web_serving import serving, write_web_folder
@@ -27,6 +24,7 @@ from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from react_frontend import Server
 from react_frontend.iq_evidence_tools import EVIDENCE_TOOL_NAMES
 
+__all__ = ("local_appdata",)
 SPEND = "/admin/api/spend"
 CAP_PATH = "/admin/api/caps/lite_credit_assessment"
 SETTLE = "/admin/api/spend/iq-step-holds/1/settle"
@@ -100,7 +98,7 @@ def _cookie(folder: Path, role: str) -> str:
 def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Server, str, str]]:
     zones = _make_nine(tmp_path)
     authority = tmp_path / "authority.json"
-    _write_authority(authority, dated_at="2025-01-01T00:00:00Z", revoked_grants=[])
+    _write_authority(authority, revoked_grants=[], reconciliation_complete=True)
     monkeypatch.setenv(AUTHORITY_ENV, str(authority))
     web = write_web_folder(tmp_path / "web")
     admin, reader = (_cookie(zones.accounts_dir, role) for role in ("admin", "reader"))
@@ -126,7 +124,8 @@ def test_admin_route_gate_and_methods(app: tuple[Server, str, str], role: str) -
     token = {"anonymous": "", "reader": reader, "admin": admin}[role]
     for path, allow in ADMIN_METHODS.items():
         for method in allow.split(", "):
-            code, _, body = _request(server, method, path, token)
+            payload = b'{"reason":"Verify backup"}' if path == MAINT + "restore-drill" else b"{}"
+            code, _, body = _request(server, method, path, token, payload)
             invalid = (path in (*OBJECT_POSTS, CONNECTORS) and method == "POST") or path in {
                 CAP_PATH,
                 IMPACT,

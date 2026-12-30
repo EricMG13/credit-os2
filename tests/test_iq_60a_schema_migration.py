@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 
 import pytest
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _rows, _zones
+from p7_storage_fixtures import make_current_stores as _make_nine
+from test_ae8_storage_isolation_backup_answer_key import _rows, _zones
 from test_iq_50a_schema_migration import _INSERT_VERSION, _durable_rows, _seed, _write_authority
 from test_pg_schema_parity import _PG_DDL, _PG_TABLES
 
@@ -332,7 +333,9 @@ def test_authorized_restore_invalidates_host_claims_and_preserves_screen_fence(
         _seed_screens(db)
         _insert(db, "screen_app_refs", _SCREEN_REF)
     backup_stores.backup(live.files(), destination)
-    _write_authority(authority_path, suspended_connectors=["conn_rv", "retired"])
+    _write_authority(
+        authority_path, suspended_connectors=["conn_rv", "retired"], reconciliation_complete=True
+    )
     backup_stores.restore(destination, drill.files(), authority_path=authority_path)
     auth = external_authority.read_authority(authority_path=authority_path)
     assert auth.generation == 8

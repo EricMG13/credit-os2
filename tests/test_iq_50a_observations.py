@@ -8,7 +8,8 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import pytest
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
+from p7_storage_fixtures import make_current_stores as _make_nine
+from test_ae8_storage_isolation_backup_answer_key import _zones
 from test_coverage_service import _publication
 from test_iq_50a_registry_rights import DEFINITION, FIELD, _change, _checks
 from test_iq_50a_schema_migration import _write_authority
@@ -968,7 +969,12 @@ def test_ae8_restore_rechecks_suspension_for_pinned_observation(tmp_path):
         assert _pin(iq, host, analyst, note_id, saved).rights == ALL
     destination, path = tmp_path / "backup", tmp_path / "authority.json"
     backup(live.files(), destination)
-    _write_authority(path, suspended_connectors=[SAMPLE.connector_id], revoked_grants=[])
+    _write_authority(
+        path,
+        suspended_connectors=[SAMPLE.connector_id],
+        revoked_grants=[],
+        reconciliation_complete=True,
+    )
     restore(destination, drill.files(), authority_path=path)
     authority = read_authority(authority_path=path)
     assert authority.generation == 8

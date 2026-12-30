@@ -11,10 +11,8 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from test_ae8_storage_isolation_backup_answer_key import _zones
-from test_ae8_storage_isolation_backup_answer_key import (
-    local_appdata as local_appdata,  # noqa: PLC0414
-)
+from p7_storage_fixtures import make_current_stores
+from test_ae8_storage_isolation_backup_answer_key import local_appdata
 from test_p2_08_admin_spend import MODEL, _seed_unknown_hold
 
 from deploy_workflow import http_base
@@ -29,11 +27,11 @@ from deploy_workflow.signal import ai_ledger
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core.analytics_proj import record_metric_event
 from deploy_workflow.storage_core.host_private import open_host_private
-from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
 from react_frontend import routes_admin as admin
 from react_frontend import routes_admin_ops as ops
 from react_frontend.coverage_engine.authz import Principal
 
+__all__ = ("local_appdata",)
 NOW = datetime(2026, 12, 23, tzinfo=UTC)
 ADMIN = Account(1, "test-admin", "Ada Lewis", "", "Ada", "Lewis", "admin", NOW, False)
 PRINCIPAL = Principal(ADMIN, "account")
@@ -177,16 +175,10 @@ def test_analytics_since_filters_real_events(tmp_path: Path) -> None:
 
 
 def test_maintenance_runs_and_records_real_operations(tmp_path: Path) -> None:
-    layout = _zones(tmp_path)
-    private, shared = layout.private_dir, layout.shared_dir
+    layout = make_current_stores(tmp_path)
+    private = layout.private_dir
     zones = layout.files()
     zones["market.sqlite"] = zones.pop("_engine/market.sqlite")
-    open_host_private(private, shared_root=shared).close()
-    open_shared_catalog(shared).close()
-    for path in zones.values():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(path)) as db, db:
-            db.execute("CREATE TABLE probe (receipt TEXT)")
     jobs = partial(ops.handle_admin_maintenance_jobs_get, PRINCIPAL, host_private_dir=private)
     assert jobs() == (200, {"schedule": [], "logs": []})
     schedule = [{"name": "backup", "schedule": "Weekly"}]
@@ -206,7 +198,7 @@ def test_maintenance_runs_and_records_real_operations(tmp_path: Path) -> None:
     older, newer = sorted(backup.glob("backup-*/manifest.json"))
     assert len(json.loads(newer.read_text(encoding="utf-8"))["stores"]) == 9
     older.write_text("invalid old manifest", encoding="utf-8")
-    status, receipt = operate(action="restore-drill")
+    status, receipt = operate(action="restore-drill", payload={"reason": "Verify backup"})
     assert (status, receipt["status"]) == (200, "ok"), receipt
     _, history = jobs()
     assert history["schedule"] == schedule
@@ -215,9 +207,9 @@ def test_maintenance_runs_and_records_real_operations(tmp_path: Path) -> None:
     with closing(sqlite3.connect(signal)) as reader:
         reader.execute("PRAGMA journal_mode = WAL")
         reader.execute("BEGIN")
-        reader.execute("SELECT * FROM probe").fetchall()
+        reader.execute("SELECT * FROM meta").fetchall()
         with closing(sqlite3.connect(signal)) as writer, writer:
-            writer.execute("INSERT INTO probe VALUES ('new')")
+            writer.execute("INSERT OR REPLACE INTO meta VALUES ('wal_probe', 'new')")
         status, receipt = operate(action="wal-checkpoint")
         assert (status, receipt["ok"], receipt["status"]) == (200, True, "degraded")
     signal.write_bytes(b"not SQLite")
