@@ -26,11 +26,29 @@ _RUN = {
 _REPORT = b"<title>Issuer report</title>"
 _REPORT_VIEW = {"mode": "analysis", "run": _RUN}
 _CALLS = "live/calls.jsonl"
+_LOOP = "live/loop.json"
 
 
 def _completion_file(completion: dict[str, object]) -> tuple[str, bytes]:
     raw = json.dumps(completion).encode()
     return f"completed-{sha(raw)}.json", raw
+
+
+def _replace_completion(folder: Path, original: str, completion: dict[str, object]) -> None:
+    name, raw = _completion_file(completion)
+    (folder / original).unlink()
+    (folder / name).write_bytes(raw)
+
+
+def _pin_delivery_file(folder: Path, name: str, raw: bytes) -> str:
+    delivery = folder / "deliveries/completed"
+    receipt_path = delivery / "delivery.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    (delivery / name).write_bytes(raw)
+    receipt["files"][name] = sha(raw)
+    receipt_raw = json.dumps(receipt).encode()
+    receipt_path.write_bytes(receipt_raw)
+    return sha(receipt_raw)
 
 
 def _sealed_handoff(fault: str) -> dict[str, bytes]:
@@ -50,10 +68,10 @@ def _sealed_handoff(fault: str) -> dict[str, bytes]:
     return files
 
 
-def _answered_handoff() -> tuple[dict[str, bytes], dict[str, str], str]:
+def _answered_handoff(run: object) -> tuple[dict[str, bytes], dict[str, str], str]:
     instructions = f"Selected method, verbatim:\n\n{method_block('CP-1')}\n"
     inputs = {
-        "run": _RUN,
+        "run": run,
         "module_id": "CP-1",
         "instructions": instructions,
         "sources": {},
@@ -67,6 +85,25 @@ def _answered_handoff() -> tuple[dict[str, bytes], dict[str, str], str]:
     }
     files[f"{RUN}/{stem}.request.json"] = json.dumps(inputs | {"attempt": 1}).encode()
     return files, HANDOFF | {"path": f"{stem}.response.md"}, instructions
+
+
+def _report_handoff(
+    fault: str, run: object, *, answered: bool
+) -> tuple[dict[str, bytes], dict[str, str], dict[str, object]]:
+    workflow: dict[str, object] = {"run": run}
+    if answered:
+        files, handoff, instructions = _answered_handoff(run)
+        path = "instructions/CP-1.md"
+        files[f"{RUN}/{path}"] = instructions.encode()
+        workflow.update(
+            execution="live-provider",
+            instructions={"CP-1": {"path": path, "sha256": sha(files[f"{RUN}/{path}"])}},
+        )
+    else:
+        files, handoff = _sealed_handoff(fault), dict(HANDOFF)
+    if fault == "backslash":
+        handoff["path"] = HANDOFF["path"].replace("/", "\\")
+    return files, handoff, workflow
 
 
 def _legacy_handoff(
@@ -122,19 +159,10 @@ def _completed_run(
     answered: bool = False,
 ) -> tuple[str, str, dict[str, object]]:
     overrides = identities or {}
-    files = _sealed_handoff(fault)
-    handoffs = {"CP-1": dict(HANDOFF)}
-    workflow_record = {"run": overrides.get("workflow", _RUN)}
-    if answered:
-        files, handoffs["CP-1"], instructions = _answered_handoff()
-        path = "instructions/CP-1.md"
-        files[f"{RUN}/{path}"] = instructions.encode()
-        workflow_record.update(
-            execution="live-provider",
-            instructions={"CP-1": {"path": path, "sha256": sha(files[f"{RUN}/{path}"])}},
-        )
-    if fault == "backslash":
-        handoffs["CP-1"]["path"] = HANDOFF["path"].replace("/", "\\")
+    files, handoff, workflow_record = _report_handoff(
+        fault, overrides.get("workflow", _RUN), answered=answered
+    )
+    handoffs = {"CP-1": handoff}
     outputs = {
         "CP-1.md": b"md",
         "report.html": _REPORT,
@@ -319,7 +347,7 @@ def _call_log(*, synthetic: bool) -> bytes:
     return json.dumps(call).encode() + b"\n"
 
 
-def _resumed_run(root: Path, *, select_ancestor: bool = False) -> str:
+def _resumed_run(root: Path, *, select_ancestor: bool = False, ancestor_calls: bool = True) -> str:
     digest, _, _ = _completed_run(root, answered=True)
     child = (root / RUN).with_name("r2")
     (root / RUN).rename(child)
@@ -331,9 +359,10 @@ def _resumed_run(root: Path, *, select_ancestor: bool = False) -> str:
             "_engine/state/r2.json": b'{"id":"r2","resumed_from":"r1"}',
             "_engine/state/r1.json": b'{"id":"r1","resumed_from":""}',
             f"{RUN}/workflow.json": (child / "workflow.json").read_bytes(),
-            f"{RUN}/{_CALLS}": _call_log(synthetic=True),
         },
     )
+    if ancestor_calls:
+        populate(root, {f"{RUN}/{_CALLS}": _call_log(synthetic=True)})
     return digest
 
 
@@ -404,6 +433,72 @@ def test_archive_and_verify_refuse_corrupt_call_log(tmp_path: Path) -> None:
         archive.verify_sealed_archive(bundle)
 
 
+@pytest.mark.parametrize("resumed", [False, True], ids=["direct", "ancestor"])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"run_id": "other"}, id="run"),
+        pytest.param({"case_id": "other"}, id="issuer"),
+        pytest.param({"pathway": "other"}, id="pathway"),
+        pytest.param({"module_id": "CP-9"}, id="module"),
+    ],
+)
+def test_archive_and_verify_bind_provider_calls_to_the_workflow(
+    tmp_path: Path, resumed: bool, changes: dict[str, str]
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    if resumed:
+        digest = _resumed_run(source)
+    else:
+        digest, _, _ = _completed_run(source, answered=True)
+    runs = {"r2" if resumed else "r1": digest}
+    calls = f"{RUN}/{_CALLS}"
+    populate(source, {calls: _call_log(synthetic=False)})
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    assert archive.verify_sealed_archive(bundle) == manifest
+
+    call = model_call(_RUN, "CP-1") | changes
+    for root in (source, bundle):
+        (root / calls).write_bytes(json.dumps(call).encode() + b"\n")
+    _relist_archive_files(bundle, manifest)
+    reason = "Invalid run execution provenance" if resumed else "Invalid run call log"
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
+def test_completed_loop_metadata_round_trips_to_the_library(tmp_path: Path) -> None:
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
+    digest, _, _ = _completed_run(source, answered=True)
+    loop = f"{RUN}/{_LOOP}"
+    populate(source, {loop: b'{"config": "copilot-sol"}'})
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert loop in {entry["path"] for entry in manifest["runs"][0]["files"]}
+    assert archive.verify_sealed_archive(bundle) == manifest
+    assert archive.restore_sealed_archive(archive_dir=bundle, root=restored) == manifest
+    assert (restored / loop).read_bytes() == (source / loop).read_bytes()
+    assert not (restored / "_engine/state").exists()
+    folder = restored / RUN
+    execution = library_index.execution_record(folder)
+    assert execution["config"] == "copilot-sol"
+    assert library_index.admit_run(folder, folder.parent, method())["execution"] == execution
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [(b"{not json", "sealed archive could not be read"), (b"[]", "Expected a JSON object")],
+)
+def test_archive_and_verify_refuse_invalid_loop_metadata(
+    tmp_path: Path, raw: bytes, reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, _ = _completed_run(source, answered=True)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        populate(root, {f"{RUN}/{_LOOP}": raw})
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
 @pytest.mark.parametrize("fault", ["log-bytes", "log-removed", "row-modified", "section-removed"])
 def test_verify_refuses_changed_execution_provenance(tmp_path: Path, fault: str) -> None:
     source, bundle = tmp_path / "source", tmp_path / "archive"
@@ -471,15 +566,87 @@ def test_restore_rolls_back_when_a_provenance_file_exists(tmp_path: Path) -> Non
     assert (restored / existing).read_bytes() == b"existing target record"
 
 
+@pytest.mark.parametrize("path_only", [False, True], ids=["dir-fd", "path-only"])
+@pytest.mark.parametrize(
+    "collision",
+    [
+        pytest.param(
+            (
+                "_engine/state/r1.json",
+                b'{"id":"r1","resumed_from":"r0"}',
+                "Restore state file already exists",
+            ),
+            id="foreign-resume",
+        ),
+        pytest.param(
+            ("_engine/state/r1.json", b"{", "Restore state file already exists"), id="bad-json"
+        ),
+        pytest.param(("_engine/state/r1.json", None, "Links are not accepted"), id="symlink"),
+        pytest.param(
+            ("_engine/state", b"not a directory", "Invalid restore state directory"),
+            id="state-file",
+        ),
+    ],
+)
+def test_restore_requires_absent_state_for_a_standalone_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path_only: bool,
+    collision: tuple[str, bytes | None, str],
+) -> None:
+    relative, raw, reason = collision
+    if path_only:
+        monkeypatch.setattr(archive, "_DIR_FLAGS", 0)
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
+    digest, _, _ = _completed_run(source, answered=True)
+    populate(source, {f"{RUN}/{_CALLS}": _call_log(synthetic=True)})
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert "execution_provenance" not in manifest
+    existing = restored / relative
+    if raw is None:
+        existing.parent.mkdir(parents=True)
+        existing.symlink_to("missing.json")
+    else:
+        populate(restored, {relative: raw})
+    before = set(restored.rglob("*"))
+
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.restore_sealed_archive(archive_dir=bundle, root=restored)
+
+    assert set(restored.rglob("*")) == before
+    if raw is None:
+        assert existing.readlink() == Path("missing.json")
+    else:
+        assert existing.read_bytes() == raw
+
+
+def test_restore_rolls_back_when_an_unselected_ancestor_directory_is_dirty(tmp_path: Path) -> None:
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
+    digest = _resumed_run(source, ancestor_calls=False)
+    _assert_execution(source / "_engine/runs/r2", "live-provider", "Model provider")
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r2": digest})
+    assert {entry["path"] for entry in manifest["execution_provenance"]} == {
+        "_engine/state/r1.json",
+        "_engine/state/r2.json",
+        f"{RUN}/workflow.json",
+    }
+    calls = f"{RUN}/{_CALLS}"
+    foreign = _call_log(synthetic=True)
+    populate(restored, {calls: foreign})
+    before = set(restored.rglob("*"))
+
+    reason = "Restore requires clean target directories"
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.restore_sealed_archive(archive_dir=bundle, root=restored)
+
+    assert set(restored.rglob("*")) == before
+    assert (restored / calls).read_bytes() == foreign
+
+
 @pytest.mark.parametrize(
     "changes",
-    [
-        {"instructions": "Changed method"},
-        {"attempt": 2},
-        {"run": _RUN | {"issuer_id": "other"}},
-        {"retained_response_sha256": "0" * 64},
-    ],
-    ids=["instructions", "attempt", "run", "replayed-response"],
+    [{"instructions": "Changed method"}, {"attempt": 2}],
+    ids=["instructions", "attempt"],
 )
 def test_archive_and_verify_refuse_tampered_answered_request(
     tmp_path: Path, changes: dict[str, object]
@@ -500,6 +667,99 @@ def test_archive_and_verify_refuse_tampered_answered_request(
     _relist_archive_files(bundle, manifest)
     with pytest.raises(archive.SealedArchiveError, match=reason):
         archive.verify_sealed_archive(bundle)
+
+
+def _refingerprint_request(
+    folder: Path, digest: str, original: str, changes: dict[str, object]
+) -> str:
+    seal_path = folder / f"delivery-{digest}.json"
+    seal = json.loads(seal_path.read_bytes())
+    completion = json.loads((folder / original).read_bytes())
+    handoff = seal["handoffs"]["CP-1"]
+    response = folder / handoff["path"]
+    request = response.with_name("1.request.json")
+    inputs = json.loads(request.read_bytes()) | changes
+    attempt = inputs.pop("attempt")
+    fingerprint = sha(json.dumps(inputs, sort_keys=True).encode())
+    renamed = request.parent.with_name(fingerprint)
+    request.parent.rename(renamed)
+    (renamed / request.name).write_text(json.dumps(inputs | {"attempt": attempt}), encoding="utf-8")
+    moved_response = renamed / response.name
+    relative = moved_response.relative_to(folder).as_posix()
+    handoff["path"] = completion["modules"]["CP-1"] = relative
+    seal_raw = json.dumps(seal).encode()
+    new_digest = sha(seal_raw)
+    seal_path.unlink()
+    (folder / f"delivery-{new_digest}.json").write_bytes(seal_raw)
+    completion["delivery_manifest_sha256"] = new_digest
+    delivered = moved_response.read_bytes()
+    completion["delivery_sha256"] = _pin_delivery_file(folder, "CP-1.md", delivered)
+    completion["module_execution"]["CP-1"] = "host-session"
+    _replace_completion(folder, original, completion)
+    return new_digest
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        pytest.param({"module_id": "CP-2"}, "not a request answered in this run", id="module"),
+        pytest.param(
+            {"retained_response_sha256": "0" * 64},
+            "not a request answered in this run",
+            id="replay",
+        ),
+        pytest.param({"run": _RUN | {"issuer_id": "other"}}, "names a different run", id="run"),
+        pytest.param({"instructions": None}, "records no instructions", id="instructions"),
+    ],
+)
+def test_archive_and_verify_refuse_refingerprinted_host_session_request(
+    tmp_path: Path, changes: dict[str, object], reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, original, _ = _completed_run(source, answered=True)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    changed = _refingerprint_request(source / RUN, digest, original, changes)
+    assert _refingerprint_request(bundle / RUN, digest, original, changes) == changed
+    manifest["runs"][0]["delivery_digest"] = changed
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, {"r1": changed}, reason)
+    folder = source / RUN
+    with pytest.raises(library_index.Refused, match=reason):
+        library_index.admit_run(folder, folder.parent, method())
+
+
+@pytest.mark.parametrize(
+    "mode", ["unknown", None, 123, ""], ids=["unknown", "null", "int", "empty"]
+)
+def test_archive_and_verify_refuse_invalid_completed_execution_mode(
+    tmp_path: Path, mode: object
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, original, completion = _completed_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    completion["module_execution"] = {"CP-1": mode}
+    for root in (source, bundle):
+        _replace_completion(root / RUN, original, completion)
+    _relist_archive_files(bundle, manifest)
+    reason = "Invalid completed module execution mode"
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
+@pytest.mark.parametrize("mode", ["host-session", "synthetic", "retained-response-replay"])
+def test_archive_accepts_known_completed_execution_modes(tmp_path: Path, mode: str) -> None:
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
+    digest, original, completion = _completed_run(source, answered=mode == "host-session")
+    completion["module_execution"] = {"CP-1": mode}
+    _replace_completion(source / RUN, original, completion)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert archive.verify_sealed_archive(bundle) == manifest
+    assert archive.restore_sealed_archive(archive_dir=bundle, root=restored) == manifest
+    folder = restored / RUN
+    assert library_index.report_completion(folder) == completion
+    if mode == "host-session":
+        admitted = library_index.admit_run(folder, folder.parent, method())
+        assert admitted["modules"][0]["execution"] == "Host session"
 
 
 @pytest.mark.parametrize("fault", ["missing", "tampered", "manifest", "receipt", "kind"])
@@ -532,16 +792,29 @@ def test_verify_refuses_invalid_run_signal_authority(tmp_path: Path, fault: str)
         archive.verify_sealed_archive(bundle)
 
 
+def _archive_file(bundle: Path, path: Path) -> dict[str, object]:
+    raw = path.read_bytes()
+    return {"path": path.relative_to(bundle).as_posix(), "sha256": sha(raw), "bytes": len(raw)}
+
+
 def _relist_archive_files(bundle: Path, manifest: dict[str, Any]) -> None:
-    rows = []
-    for path in (bundle / RUN).rglob("*"):
-        if path.is_file():
-            raw = path.read_bytes()
-            rows.append(
-                {"path": path.relative_to(bundle).as_posix(), "sha256": sha(raw), "bytes": len(raw)}
-            )
-    manifest["runs"][0]["files"] = rows
+    for run in manifest["runs"]:
+        folder = bundle / "_engine/runs" / run["run_folder"]
+        run["files"] = [_archive_file(bundle, path) for path in folder.rglob("*") if path.is_file()]
+    for entry in manifest.get("execution_provenance", []):
+        entry.update(_archive_file(bundle, bundle / entry["path"]))
     (bundle / archive.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def _assert_archive_and_verify_refuse(
+    source: Path, bundle: Path, runs: Mapping[str, str], reason: str
+) -> None:
+    rejected = bundle.with_name("rejected")
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.archive_sealed_files(root=source, destination=rejected, runs=runs)
+    assert not rejected.exists()
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.verify_sealed_archive(bundle)
 
 
 def _omitted_snapshot_signal(attempts: dict[str, bytes]) -> dict[str, bytes]:
@@ -660,6 +933,95 @@ def test_archive_and_verify_refuse_invalid_run_identity(
     _relist_archive_files(bundle, manifest)
     with pytest.raises(archive.SealedArchiveError, match=reason):
         archive.verify_sealed_archive(bundle)
+
+
+def _corrupt_report_phase_selection(folder: Path, digest: str, original: str) -> str:
+    seal_path = folder / f"delivery-{digest}.json"
+    workflow_path = folder / "workflow.json"
+    view_path = folder / "deliveries/completed/view.json"
+    seal, workflow, view = (
+        json.loads(path.read_bytes()) for path in (seal_path, workflow_path, view_path)
+    )
+    for record in (seal, workflow, view):
+        record["run"]["phase_selection"] = "bad"
+    seal_raw = json.dumps(seal).encode()
+    changed = sha(seal_raw)
+    seal_path.unlink()
+    (folder / f"delivery-{changed}.json").write_bytes(seal_raw)
+    workflow_raw = json.dumps(workflow).encode()
+    workflow_path.write_bytes(workflow_raw)
+    completion = json.loads((folder / original).read_bytes())
+    completion.update(
+        delivery_manifest_sha256=changed,
+        workflow_sha256=sha(workflow_raw),
+        delivery_sha256=_pin_delivery_file(folder, "view.json", json.dumps(view).encode()),
+    )
+    _replace_completion(folder, original, completion)
+    return changed
+
+
+def test_archive_and_verify_refuse_matching_malformed_phase_selection(tmp_path: Path) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    run = _RUN | {
+        "pathway": "custom",
+        "case_kind": "public",
+        "requested_modules": ["CP-1"],
+        "phase_selection": {"CP-1": ["1"]},
+    }
+    digest, original, _ = _completed_run(
+        source, answered=True, identities=dict.fromkeys(("workflow", "seal", "view"), run)
+    )
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert archive.verify_sealed_archive(bundle) == manifest
+
+    changed = _corrupt_report_phase_selection(source / RUN, digest, original)
+    assert _corrupt_report_phase_selection(bundle / RUN, digest, original) == changed
+    manifest["runs"][0]["delivery_digest"] = changed
+    _relist_archive_files(bundle, manifest)
+    reason = "Invalid run phase selection"
+    _assert_archive_and_verify_refuse(source, bundle, {"r1": changed}, reason)
+
+
+@pytest.mark.parametrize(
+    ("name", "raw", "reason", "library_reason"),
+    [
+        (".hidden", b"hidden", "Invalid receipt inventory", "not a path inside the run"),
+        (
+            "forecast_exact.json",
+            b"not json",
+            r"forecast_exact\.json is not valid JSON",
+            r"forecast_exact\.json is not valid JSON",
+        ),
+    ],
+    ids=["hidden-output", "forecast-json"],
+)
+def test_archive_and_verify_refuse_invalid_pinned_delivery_output(
+    tmp_path: Path, name: str, raw: bytes, reason: str, library_reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, original, completion = _completed_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        folder = root / RUN
+        completion["delivery_sha256"] = _pin_delivery_file(folder, name, raw)
+        _replace_completion(folder, original, completion)
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+    with pytest.raises(library_index.Refused, match=library_reason):
+        library_index.verified_delivery(source / RUN, completion)
+
+
+def test_archive_and_verify_refuse_nul_in_receipt_path(tmp_path: Path) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, _ = _completed_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    receipt = {f"{RUN}/delivery.json": json.dumps({"files": {"bad\x00name": sha(b"")}}).encode()}
+    for root in (source, bundle):
+        populate(root, receipt)
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, "Invalid archive path segment")
 
 
 @pytest.mark.parametrize(
