@@ -1716,7 +1716,9 @@ def instructions(
             readiness_blockers_block(
                 effective_deal_stage(context.run), context.attachments.legal_documents
             )
-            if module not in NOT_ANALYTICAL and context.run.run_type in {"primary", "secondary"}
+            if context is not None
+            and module not in NOT_ANALYTICAL
+            and context.run.run_type in {"primary", "secondary"}
             else ""
         )
         + coverage_instructions(module, phases)

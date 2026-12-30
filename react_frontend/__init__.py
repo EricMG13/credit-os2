@@ -995,9 +995,7 @@ def _other_method(
 ) -> None:
     """Run the gate before the connected routes check the method."""
     path = urlsplit(handler.path).path
-    if path == runtime_diagnostics.PATH:
-        handler.serve_request(lambda url: _diagnostics_request(handler, url, routes))
-    elif _account_api(path):
+    if _account_api(path):
         handler.serve_request(lambda url: _admin_api_request(handler, url, routes))
     elif watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
