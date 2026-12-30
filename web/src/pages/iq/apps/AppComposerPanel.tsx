@@ -371,6 +371,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   }
   const edited = blocks !== base.blocks || title !== base.title;
   async function runPreview(bindings: PreviewAppRequest["bindings"], signal: AbortSignal) {
+    const aborted = () => signal.aborted;
     const pinned = saved && !edited ? saved : undefined;
     const target = pinned
       ? { appId: pinned.appId, expectedVersion: pinned.version, expectedRev: pinned.rev }
@@ -387,14 +388,14 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
       )
         throw failure;
     }
-    if (signal.aborted) return;
+    if (aborted()) return;
     if (pinned && (!result || previewRevisionChanged(result, pinned))) {
       try {
         const app = await api.getApp(pinned.appId, signal);
-        if (signal.aborted) return;
+        if (aborted()) return;
         showSaved(app, true);
       } catch (failure) {
-        if (!signal.aborted && !api.appUnavailableMask(failure)) reset();
+        if (!aborted() && !api.appUnavailableMask(failure)) reset();
         throw failure;
       }
       setMessage({ error: true, text: PREVIEW_RELOADED });

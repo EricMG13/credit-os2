@@ -4,7 +4,8 @@ import json
 import os
 import re
 import unicodedata
-from collections.abc import Iterator, Mapping, Set
+from collections.abc import Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -146,7 +147,7 @@ def _norm(text: str) -> str:
 
 
 def _private_terms(
-    db: Connection, *, entitled_issuers: Set[str] = frozenset(), include_labels: bool = False
+    db: Connection, *, entitled_issuers: AbstractSet[str] = frozenset(), include_labels: bool = False
 ) -> set[str]:
     names = {
         _norm(raw)
@@ -264,7 +265,7 @@ def _check_recipient_preview(
     **scope: Unpack[app_store._Scope],
 ) -> None:
     # Use one issuer per preview so another issuer's access cannot suppress its rows.
-    for issuer in _preview_issuers(db, definition) or [None]:
+    for issuer in _preview_issuers(db, definition) or (None,):
         binding = {} if issuer is None else {app_preview._issuer_key(issuer): issuer}
         bound = app_preview._Bindings(binding, None, None)
         result = app_preview.preview_app(db, definition=definition, bindings=bound, **scope)

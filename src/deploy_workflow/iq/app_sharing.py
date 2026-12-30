@@ -3,7 +3,8 @@
 import json
 import re
 import secrets
-from collections.abc import Mapping, Set
+from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
@@ -11,11 +12,10 @@ from sqlite3 import Connection, Row
 from typing import NotRequired, Unpack, cast
 
 from deploy_workflow.accounts.store import Account, write_transaction
-from deploy_workflow.iq import app_preview
+from deploy_workflow.iq import app_preview, connectors
 from deploy_workflow.iq import app_roster as roster
 from deploy_workflow.iq import app_store as store
 from deploy_workflow.iq import app_validator as validator
-from deploy_workflow.iq import connectors
 from deploy_workflow.iq.app_catalogue import load_app_catalogue
 from deploy_workflow.iq.app_store import _Result, _Scope, _Write
 from deploy_workflow.iq.app_validator import AppCatalogue, _Object
@@ -103,7 +103,7 @@ def _load_definition(db: Connection, app_id: str, version: int) -> _Object:
 
 
 def _restricted_pattern(
-    db: Connection, catalogue: AppCatalogue, *, entitled_issuers: Set[str] = frozenset()
+    db: Connection, catalogue: AppCatalogue, *, entitled_issuers: AbstractSet[str] = frozenset()
 ) -> re.Pattern[str] | None:
     norm = roster._norm
     terms = roster._private_terms(db, entitled_issuers=entitled_issuers, include_labels=True)
