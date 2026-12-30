@@ -1,54 +1,43 @@
-"""Verify an offline release rollback against a quiescent nine-store snapshot."""
+"""Verify rollback against a quiescent snapshot using code from the trusted N-1 ZIP."""
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import shutil
 import sqlite3
+import sys
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import ExitStack, closing
+from contextlib import closing
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from stat import S_IFMT, S_IFREG, S_ISREG
-from tempfile import TemporaryDirectory
-from typing import Literal
-from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
+from tempfile import TemporaryDirectory, TemporaryFile
+from typing import cast
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipExtFile, ZipFile, ZipInfo
 from zlib import error as ZlibError
 
 from deploy_workflow.accounts.watchlists import _JOURNAL_FIELDS
 from deploy_workflow.storage_core import external_authority as ar
-from deploy_workflow.storage_core.external_authority import Authority
-from deploy_workflow.storage_core.ops_health import (
-    STORE_SCHEMA_CHECKS,
-    check_edition_grant,
-    evaluate_ops_health,
-)
+from deploy_workflow.storage_core.ops_health import STORE_SCHEMA_CHECKS, evaluate_ops_health
 
 _TEXT_LIMIT, _MEMBER_LIMIT, _ARCHIVE_LIMIT = 16 * 1024**2, 256 * 1024**2, 1024**3
 _COMMIT, _MANIFEST, _ROLLBACK = "SOURCE-COMMIT.txt", "bundle-manifest.json", "rollback.json"
+_READER = "src/n1_rollback_reader.py"
 _SCHEMA_VERSION = "SELECT value FROM meta WHERE key='schema_version'"
 _ADDITIVE = {"watchlists.db", "screens.db"}
 _USER_VERSION = {"host_private.db", "shared_catalog.db", "_engine/market.sqlite"}
-_HOST = "host_private.db"
-_VISIBLE = {
-    "withdrawn_notes": """SELECT 1 FROM research_notes n WHERE n.idea_id=? AND n.status!='withdrawn'
-        AND NOT EXISTS (SELECT 1 FROM pub_withdrawals WHERE note_id=n.idea_id)""",
-    "revoked_desk_memberships": "SELECT 1 FROM desk_roster WHERE account_id=? AND desk_id=? "
-    "AND status='active'",
-    "suspended_connectors": "SELECT 1 FROM connector_state WHERE connector_id=? "
-    "AND status NOT IN ('suspended','retired')",
-    "revoked_feature_grants": "SELECT 1 FROM user_feature_grants WHERE user_id=? "
-    "AND fold(feature)=? AND enabled=1",
-    "revoked_signal_sources": "SELECT 1 FROM sources WHERE id=? AND ai_permitted=1",
-}
-_PROBE_STORES = {"withdrawn_notes": "iq.db", "revoked_signal_sources": "signal.db"}
-_GRANTS = ("revoked_grants", "disabled_accounts")
-_CUTOFFS = ("invalidated_sessions_before", "invalidated_previews_before")
-_INPUT_ERRORS = (OSError, EOFError, ValueError, TypeError, RuntimeError)
+_R6_FIELDS = (
+    "revoked_grants disabled_accounts invalidated_sessions_before invalidated_previews_before "
+    "withdrawn_notes revoked_desk_memberships suspended_connectors revoked_feature_grants "
+    "revoked_signal_sources"
+).split()
+_INPUT_ERRORS = (OSError, EOFError, ValueError, TypeError, RuntimeError, ImportError, SyntaxError)
 type _Revocation = int | str | tuple[int, str] | datetime
+type _BundleLink = dict[str, object] | None
 
 
 class Reason(StrEnum):
@@ -116,16 +105,14 @@ def _safe_path(name: str) -> bool:
 
 
 def _safe_member(entry: ZipInfo) -> bool:
-    return (
-        entry.orig_filename == entry.filename
-        and S_IFMT(entry.external_attr >> 16) in (0, S_IFREG)
-        # These methods support bounded decompression in ZipExtFile.
-        and entry.compress_type in (ZIP_STORED, ZIP_DEFLATED)
-        and _safe_path(entry.filename)
-    )
+    # These compression methods support bounded decompression in ZipExtFile.
+    regular = S_IFMT(entry.external_attr >> 16) in (0, S_IFREG)
+    supported = entry.compress_type in (ZIP_STORED, ZIP_DEFLATED)
+    name = entry.filename
+    return regular and supported and entry.orig_filename == name and _safe_path(name)
 
 
-def _read_bundle(archive: ZipFile) -> tuple[str, dict[str, object] | None]:
+def _read_bundle(archive: ZipFile) -> tuple[str, _BundleLink, bytes]:
     entries = archive.infolist()
     if (
         len(entries) > 10_000
@@ -135,24 +122,22 @@ def _read_bundle(archive: ZipFile) -> tuple[str, dict[str, object] | None]:
     ):
         raise ValueError("Invalid archive inventory")
     hashes: dict[str, str] = {}
-    metadata = dict.fromkeys((_COMMIT, _MANIFEST, _ROLLBACK), b"")
+    metadata = dict.fromkeys((_COMMIT, _MANIFEST, _ROLLBACK, _READER), b"")
     for entry in entries:
         name = entry.filename
-        member_limit = _TEXT_LIMIT if name.lower().endswith((".json", ".txt")) else _MEMBER_LIMIT
+        textual = name in metadata or name.lower().endswith((".json", ".txt"))
+        member_limit = _TEXT_LIMIT if textual else _MEMBER_LIMIT
         if entry.file_size > member_limit:
             raise ValueError("Oversized archive member")
         with archive.open(entry) as member:
-            hasher = hashlib.sha256()
             if name in metadata:
                 metadata[name] = member.read(entry.file_size + 1)
-                hasher.update(metadata[name])
-            while chunk := member.read(65536):
-                hasher.update(chunk)
-            hashes[name] = hasher.hexdigest()
+                hashes[name] = hashlib.sha256(metadata[name]).hexdigest()
+            else:
+                hashes[name] = hashlib.file_digest(cast(ZipExtFile, member), "sha256").hexdigest()
             if member.tell() != entry.file_size:
                 raise ValueError("Archive member size mismatch")
-    source = metadata[_COMMIT]
-    if not re.fullmatch(rb"[0-9a-f]{40}\n", source):
+    if not re.fullmatch(rb"[0-9a-f]{40}\n", source := metadata[_COMMIT]):
         raise ValueError("Invalid bundle commit")
     commit = source[:-1].decode("ascii")
     manifest, rollback = _decode(metadata[_MANIFEST]), _decode(metadata[_ROLLBACK])
@@ -163,29 +148,35 @@ def _read_bundle(archive: ZipFile) -> tuple[str, dict[str, object] | None]:
         raise ValueError("Manifest inventory or digest mismatch")
     match rollback.get("previous_bundle", False):
         case None:
-            return commit, None
+            return commit, None, metadata[_READER]
         case {"name": str(name), "sha256": str(link_sha), **extra}:
             safe = _safe_path(name) and not re.search(r"/|\.\.", name)
             if not extra and safe and re.fullmatch(r"[0-9a-f]{64}", link_sha):
-                return commit, {"name": name, "sha256": link_sha}
+                return commit, {"name": name, "sha256": link_sha}, metadata[_READER]
     raise ValueError("Invalid previous bundle link")
 
 
-def _verified_bundle(path: Path) -> tuple[str, str, dict[str, object] | None]:
+def _verified_bundle(path: Path) -> tuple[str, tuple[str, _BundleLink, bytes]]:
     _regular(path)
     checksum = _read_small(path.with_name(f"{path.name}.sha256"))
-    with path.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    # Hash and inspect the same private archive bytes before any bundled code runs.
+    with path.open("rb") as source, TemporaryFile() as stream:
+        hasher = hashlib.sha256()
+        while chunk := source.read(65536):
+            if stream.tell() + len(chunk) > _ARCHIVE_LIMIT + _TEXT_LIMIT:
+                raise ValueError("Oversized bundle")
+            hasher.update(chunk)
+            stream.write(chunk)
+        digest = hasher.hexdigest()
         if checksum != f"{digest}  {path.name}\n".encode():
             raise ValueError("Bundle checksum mismatch")
         with ZipFile(stream) as archive:
-            commit, link = _read_bundle(archive)
-            return commit, digest, link
+            return digest, _read_bundle(archive)
 
 
-def _strings(value: object) -> set[str]:
+def _strings(value: object, *, reason: Reason = Reason.UNKNOWN) -> set[str]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise _Refused(Reason.UNKNOWN)
+        raise _Refused(reason)
     return set(value)
 
 
@@ -198,10 +189,6 @@ def _compatibility(path: Path, commit: str) -> tuple[dict[str, dict[str, object]
     if caps["iq.db"].get("journal_mode") != STORE_SCHEMA_CHECKS["iq.db"][0]:
         raise ValueError("Incomplete IQ capabilities")
     return caps, _strings(spec.get("supported_r6_fields"))
-
-
-def _readonly(path: Path) -> closing[sqlite3.Connection]:
-    return closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True))
 
 
 def _version(value: object) -> int:
@@ -230,6 +217,10 @@ def _check_additive(db: sqlite3.Connection, name: str, cap: dict[str, object]) -
     columns = {row[0] for row in db.execute("SELECT name FROM pragma_table_info(?)", (name[:-3],))}
     if not set(_JOURNAL_FIELDS) <= _strings(cap.get("required_columns")) <= columns:
         raise ValueError("Reader does not support the additive store schema")
+    receipts = _strings(cap.get("receipt_columns"), reason=Reason.SCHEMA)
+    actual = {row[0] for row in db.execute("SELECT name FROM pragma_table_info('save_operations')")}
+    if "binding_digest" not in receipts or not receipts <= actual:
+        raise ValueError("Reader does not support the save operation receipts")
     if name == "screens.db":
         sql = "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'"
         if _strings(cap.get("required_tables")) != {row[0] for row in db.execute(sql)}:
@@ -259,7 +250,7 @@ def _copy_snapshot(root: Path, scratch: Path) -> str:
     return _fingerprint(parts)
 
 
-def _authority(inputs: RollbackInputs, scratch: Path) -> tuple[Authority, str]:
+def _authority(inputs: RollbackInputs, scratch: Path) -> tuple[ar.Authority, str]:
     try:
         if inputs.authority.resolve().is_relative_to(inputs.stores_dir.resolve()):
             raise ValueError("Authority must be separate from the store snapshot")
@@ -274,19 +265,19 @@ def _authority(inputs: RollbackInputs, scratch: Path) -> tuple[Authority, str]:
         raise _Refused(Reason.AUTHORITY) from error
 
 
-def _inspect_stores(scratch: Path, caps: dict[str, dict[str, object]], auth: Authority) -> None:
+def _inspect_stores(scratch: Path, caps: dict[str, dict[str, object]], auth: ar.Authority) -> None:
     paths = {name: scratch / name for name in STORE_SCHEMA_CHECKS}
     report = evaluate_ops_health(paths, authority=auth, check_fts=False, isolated_snapshot=True)
     if report.reads_closed_stores:
         raise _Refused(Reason.SCHEMA)
     for name, path in paths.items():
-        with _readonly(path) as db:
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as db:
             check = _check_additive if name in _ADDITIVE else _check_versioned
             check(db, name, caps[name])
 
 
-def _revocations(auth: Authority) -> Iterator[tuple[str, _Revocation]]:
-    for field in (*_GRANTS, *_CUTOFFS, *_VISIBLE):
+def _revocations(auth: ar.Authority) -> Iterator[tuple[str, _Revocation]]:
+    for field in _R6_FIELDS:
         value = getattr(auth, field)
         for entry in (value,) if isinstance(value, datetime) else value or ():
             yield field, entry
@@ -297,58 +288,28 @@ def _key(field: str, entry: _Revocation) -> str:
     return f"{field}:{json.dumps(payload, separators=(',', ':'))}"
 
 
-def _cutoff_allows(db: sqlite3.Connection, auth: Authority, field: str, cutoff: datetime) -> bool:
-    if field == "invalidated_sessions_before":
-        rows = db.execute(
-            "SELECT s.expires_at,s.created_at FROM sessions s JOIN accounts a ON a.id=s.account_id "
-            "WHERE a.disabled=0 AND s.expires_at!=s.created_at"
-        )
-        return any(
-            datetime.fromisoformat(expires) > auth.now and datetime.fromisoformat(created) < cutoff
-            for expires, created in rows
-        )
-    # Starter handles and operation capabilities both have a one-hour lifetime.
-    rows = db.execute(
-        "SELECT expires_at FROM iq_starter_handles WHERE generation=? "
-        "UNION ALL SELECT expires_at FROM iq_operation_capabilities WHERE generation=?",
-        (auth.generation, auth.generation),
-    )
-    return any(auth.now < datetime.fromisoformat(e) < cutoff + timedelta(hours=1) for (e,) in rows)
-
-
-def _access_open(
-    stores: Mapping[str, sqlite3.Connection], auth: Authority, field: str, entry: _Revocation
-) -> bool:
-    host = stores[_HOST]
-    if isinstance(entry, datetime):
-        db = stores["accounts.db"] if field == "invalidated_sessions_before" else host
-        return _cutoff_allows(db, auth, field, entry)
-    if field in _VISIBLE:
-        db = stores[_PROBE_STORES.get(field, _HOST)]
-        args = entry if isinstance(entry, tuple) else (entry,)
-        return db.execute(_VISIBLE[field], args).fetchone() is not None
-    # An account-wide check uses the public issuer scope and needs no edition revision.
-    actor, issuer = entry if isinstance(entry, tuple) else (int(entry), "id:")
-    label: Literal["private", "public"] = "private" if field == "revoked_grants" else "public"
-    return not check_edition_grant(
-        host, auth, actor_id=actor, issuer_id=issuer, revision_id="", mnpi_label=label
-    ).access_closed
-
-
-def _run_isolated_n1_probe(
-    scratch_dir: Path, auth: Authority, n1_zip: Path, n1_commit: str
-) -> Mapping[str, str]:
-    """Observe live denials using the local reader contract for the verified bundle."""
-    with ExitStack() as stack:
-        stores = {
-            name: stack.enter_context(_readonly(scratch_dir / name))
-            for name in (_HOST, "iq.db", "signal.db", "accounts.db")
-        }
-        stores[_HOST].create_function("fold", 1, str.casefold, deterministic=True)
-        return {
-            _key(field, entry): "allowed" if _access_open(stores, auth, field, entry) else "denied"
-            for field, entry in _revocations(auth)
-        }
+def _run_isolated_n1_probe(scratch: Path, reader: bytes) -> object:
+    """Run the trusted bundle's standalone probe, which returns outcomes keyed by _key."""
+    if not reader:
+        raise _Refused(Reason.PROBE)
+    authority = _decode(_read_small(scratch.parent / "authority.json"))
+    path = scratch.parent / "n1_bundle" / _READER
+    path.parent.mkdir(parents=True)
+    path.write_bytes(reader)
+    module_name = scratch.parent.name.replace("-", "_")
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise _Refused(Reason.PROBE)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+        probe = getattr(module, "probe_revocations", None)
+        if not callable(probe) or getattr(probe, "__module__", None) != module_name:
+            raise _Refused(Reason.PROBE)
+        return probe(scratch, authority)
+    finally:
+        sys.modules.pop(module_name, None)
 
 
 def _observations(path: Path, pins: tuple[object, ...]) -> dict[str, object]:
@@ -360,7 +321,7 @@ def _observations(path: Path, pins: tuple[object, ...]) -> dict[str, object]:
     return _object(record.get("outcomes"))
 
 
-def _confirm_denials(outcomes: Mapping[str, object], required: set[str]) -> None:
+def _confirm_denials(outcomes: object, required: set[str]) -> None:
     if not isinstance(outcomes, Mapping) or any(outcomes.get(key) != "denied" for key in required):
         raise ValueError("Missing N-1 denial")
 
@@ -368,14 +329,14 @@ def _confirm_denials(outcomes: Mapping[str, object], required: set[str]) -> None
 def verify_release_rollback(
     inputs: RollbackInputs,
     *,
-    reader_probe: Callable[[Path, Authority], Mapping[str, str]] | None = None,
+    reader_probe: Callable[[Path, ar.Authority], Mapping[str, str]] | None = None,
     reader_probe_json: Path | None = None,
 ) -> RollbackVerificationResult:
     """Verify bundles, compatibility and Tuesday reader denials offline."""
     stage = Reason.DIGEST
     try:
-        _, _, link = _verified_bundle(inputs.candidate_zip)
-        commit, digest, _ = _verified_bundle(inputs.previous_zip)
+        _, (_, link, _) = _verified_bundle(inputs.candidate_zip)
+        digest, (commit, _, reader) = _verified_bundle(inputs.previous_zip)
         if link is None:
             raise _Refused(Reason.LINK)
         if link != {"name": inputs.previous_zip.name, "sha256": digest}:
@@ -392,18 +353,17 @@ def verify_release_rollback(
                 raise _Refused(Reason.UNSUPPORTED)
             required = {_key(field, entry) for field, entry in _revocations(auth)}
             stage = Reason.PROBE
-            outcomes = (
-                _run_isolated_n1_probe(scratch, auth, inputs.previous_zip, commit)
-                if reader_probe is None
-                else reader_probe(scratch, auth)
-            )
+            if reader_probe is None:
+                outcomes = _run_isolated_n1_probe(scratch, reader)
+            else:
+                outcomes = reader_probe(scratch, auth)
             _confirm_denials(outcomes, required)
             if reader_probe_json is not None:
                 pins = (commit, auth.generation, auth.revision, stores_sha256, authority_sha256)
                 _confirm_denials(_observations(reader_probe_json, pins), required)
     except _Refused as error:
         return RollbackVerificationResult(False, Reason(error.args[0]))
-    except (*_INPUT_ERRORS, BadZipFile, sqlite3.Error, ZlibError):
+    except (*_INPUT_ERRORS, BadZipFile, sqlite3.Error, ZlibError, SystemExit):
         return RollbackVerificationResult(False, stage)
     return RollbackVerificationResult(True)
 

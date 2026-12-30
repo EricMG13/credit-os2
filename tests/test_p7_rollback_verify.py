@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
-import pytest
+from pytest import CaptureFixture, MonkeyPatch, fixture, mark
 from test_ae8_storage_isolation_backup_answer_key import _make_nine
 from test_iq_70a_ops_health import _sql
 
@@ -28,15 +28,42 @@ _KEYS = (
     'withdrawn_notes:"42"',
     'revoked_desk_memberships:[7,"desk"]',
 )
+_READER = b"""import json
+import sqlite3
+from contextlib import closing
+
+def probe_revocations(stores_dir, authority):
+    outcomes = {}
+    for field, name, fields, sql in (
+        ("revoked_grants", "host_private.db", ("actor_id", "issuer_id"),
+         "SELECT 1 FROM deal_entitlements WHERE user_id=? AND issuer_id=?"),
+        ("withdrawn_notes", "iq.db", (),
+         "SELECT 1 FROM research_notes WHERE idea_id=? AND status!='withdrawn' "
+         "AND idea_id NOT IN (SELECT note_id FROM pub_withdrawals)"),
+        ("revoked_desk_memberships", "host_private.db", ("actor_id", "desk_id"),
+         "SELECT 1 FROM desk_roster WHERE account_id=? AND desk_id=? AND status='active'"),
+    ):
+        with closing(sqlite3.connect((stores_dir / name).as_uri() + "?mode=ro", uri=True)) as db:
+            for entry in authority[field]:
+                values = tuple(entry[key] for key in fields) if fields else (str(entry),)
+                payload = values if fields else values[0]
+                key = field + ":" + json.dumps(payload, separators=(",", ":"))
+                outcomes[key] = "allowed" if db.execute(sql, values).fetchone() else "denied"
+    return outcomes
+"""
 
 
-def _bundle(path: Path, commit: str, link: object, *, fault: str = "") -> str:
+def _bundle(
+    path: Path, commit: str, link: object, *, fault: str = "", reader: bytes | None = None
+) -> str:
     rollback = json.dumps({"source_commit": commit, "previous_bundle": link}).encode()
     files = {
         "SOURCE-COMMIT.txt": f"{commit}\n".encode(),
         "rollback.json": b"[]" if fault == "rollback-array" else rollback,
         "src/example.py": b"value = 1\n",
     }
+    if reader is not None:
+        files["src/n1_rollback_reader.py"] = reader
     hashes = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
     if fault == "inner":
         files["src/example.py"] = b"value = 2\n"
@@ -50,8 +77,8 @@ def _bundle(path: Path, commit: str, link: object, *, fault: str = "") -> str:
     return digest
 
 
-@pytest.fixture
-def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RollbackInputs:
+@fixture
+def release(tmp_path: Path, monkeypatch: MonkeyPatch) -> RollbackInputs:
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     zones = _make_nine(tmp_path)
     market.Desk(zones.root)._connect().close()
@@ -68,7 +95,10 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RollbackInputs:
     versions.update({"_engine/market.sqlite": 2, "signal.db": 15, "shared_catalog.db": 1})
     stores: dict[str, dict[str, object]] = {key: {"max_version": v} for key, v in versions.items()}
     stores["iq.db"].update(journal_mode="delete", families=_FAMILIES)
-    stores["watchlists.db"] = {"required_columns": _COLUMNS.split()}
+    stores["watchlists.db"] = {
+        "required_columns": _COLUMNS.split(),
+        "receipt_columns": ["binding_digest"],
+    }
     stores["screens.db"] = stores["watchlists.db"] | {"required_tables": _TABLES.split()}
     spec, authority = tmp_path / "compat.json", tmp_path / "authority.json"
     r6 = [key.split(":", 1)[0] for key in _KEYS]
@@ -82,17 +112,18 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RollbackInputs:
     }
     authority.write_text(json.dumps(authority_data))
     previous, candidate = tmp_path / "old.zip", tmp_path / "new.zip"
-    digest = _bundle(previous, _N1, None)
+    digest = _bundle(previous, _N1, None, reader=_READER)
     _bundle(candidate, "2" * 40, {"name": previous.name, "sha256": digest})
-    return RollbackInputs(candidate, previous, root, spec, authority)
-
-
-def test_live_and_receipt(release: RollbackInputs, monkeypatch: pytest.MonkeyPatch) -> None:
-    root, host = release.stores_dir, release.stores_dir / "host_private.db"
+    inputs = RollbackInputs(candidate, previous, root, spec, authority)
     argv = ["verify_release_rollback.py", "--json"]
-    for flag, path in vars(release).items():
+    for flag, path in vars(inputs).items():
         argv.extend(["--" + flag.replace("_", "-"), str(path)])
     monkeypatch.setattr("sys.argv", argv)
+    return inputs
+
+
+def test_live_and_receipt(release: RollbackInputs) -> None:
+    root, host = release.stores_dir, release.stores_dir / "host_private.db"
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
     assert main() == 0
     assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
@@ -124,26 +155,41 @@ def test_live_and_receipt(release: RollbackInputs, monkeypatch: pytest.MonkeyPat
     assert verify_release_rollback(release).reason_code == "incompatible_schema_downgrade"
 
 
-@pytest.mark.parametrize("fault", ["outer", "inner", "link", "rollback-array", "prior", "size"])
-def test_zip_errors(release: RollbackInputs, fault: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@mark.parametrize(
+    "fault", ["outer", "inner", "link", "rollback-array", "prior", "size", "no-reader", "allow"]
+)
+def test_cli_refuses_invalid_release(
+    release: RollbackInputs, fault: str, monkeypatch: MonkeyPatch, capsys: CaptureFixture[str]
+) -> None:
     previous = release.previous_zip
     if fault == "size":
         monkeypatch.setattr("tools.verify_release_rollback._MEMBER_LIMIT", 9)
-    if fault == "prior":
-        _bundle(previous, _N1, {"name": "older.zip", "sha256": "x" * 64})
+    if fault in {"prior", "no-reader"}:
+        prior = {"name": "older.zip", "sha256": "x" * 64}
+        _bundle(previous, _N1, prior if fault == "prior" else None)
+    if fault == "allow":
+        sql = "INSERT INTO deal_entitlements VALUES ('issuer',7,'private_read',NULL,'')"
+        _sql(release.stores_dir / "host_private.db", sql)
     link = {"name": previous.name, "sha256": hashlib.sha256(previous.read_bytes()).hexdigest()}
     _bundle(release.candidate_zip, "2" * 40, None if fault == "link" else link, fault=fault)
-    result = verify_release_rollback(release)
-    assert not result.passed
-    assert result.reason_code == ("missing_rollback_link" if fault == "link" else "digest_mismatch")
+    assert main() == 1
+    expected = {
+        "link": "missing_rollback_link",
+        "no-reader": "n1_revocation_enforcement_failed",
+        "allow": "n1_revocation_enforcement_failed",
+    }.get(fault, "digest_mismatch")
+    assert json.loads(capsys.readouterr().out)["reason_code"] == expected
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     ("file", "old", "new", "reason"),
     [
         ("spec", '"max_version": 6', '"max_version": 4', "incompatible_schema_downgrade"),
         ("spec", '": 8', '": 7', "incompatible_schema_downgrade"),
         ("spec", '"revision_id", ', "", "incompatible_schema_downgrade"),
+        ("spec", '["binding_digest"]}', "[]}", "incompatible_schema_downgrade"),
+        ("spec", '["binding_digest"],', "[],", "incompatible_schema_downgrade"),
+        ("spec", '"binding_digest"]}', '"binding_digest","x"]}', "incompatible_schema_downgrade"),
         ("spec", _N1, "0" * 40, "unknown_n1_compatibility"),
         ("spec", '"signal.db":', '"surprise.db":', "unknown_n1_compatibility"),
         ("spec", '"max_version": 6', '"max_version": true', "unknown_n1_compatibility"),
@@ -158,13 +204,6 @@ def test_rollback_refusals(
     path = release.n1_compat_spec if file == "spec" else release.authority
     path.write_text(path.read_text().replace(old, new))
     assert verify_release_rollback(release).reason_code == reason
-
-
-@pytest.mark.parametrize("key", _KEYS)
-def test_reader_allows_a_revocation(release: RollbackInputs, key: str) -> None:
-    probe = dict.fromkeys(_KEYS, "denied") | {key: "allowed"}
-    result = verify_release_rollback(release, reader_probe=lambda scratch, auth: probe)
-    assert result.reason_code == "n1_revocation_enforcement_failed"
 
 
 def test_empty_market_schema(release: RollbackInputs) -> None:
