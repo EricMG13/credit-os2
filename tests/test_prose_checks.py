@@ -1658,59 +1658,28 @@ def test_exempt_sections_need_no_lead_but_an_appendix_does(section: str) -> None
 
 
 def test_lead_allows_figures_backed_by_structured_tables_or_calculations() -> None:
-    doc = (
-        "## Findings\n\n"
-        "### Key findings\n\n"
-        "- Lead: Management cover fell from 7.4x to 6.4x.\n"
+    lead = (
+        f"{_LEAD_DOC}- Lead: Management cover fell from 7.4x to 6.4x.\n"
         "  **Cover compressed across the year.** Leverage drifted higher by 1.0x.\n"
         "  Basis: Annual.pdf, page 2.\n\n"
-        "### T1B.1 Management cover\n\n"
-        "| Metric | Value |\n"
-        "| --- | --- |\n"
-        "| Prior cover | 7.4x |\n"
-        "| Current cover | 6.4x |\n"
     )
-    assert lead_issues("CP-1B", doc) == ()
-
-    calc_doc = (
-        "## Findings\n\n"
-        "### Key findings\n\n"
-        "- Lead: Management cover fell from 7.4x to 6.4x.\n"
-        "  **Cover compressed across the year.** Leverage drifted higher by 1.0x.\n\n"
-        "## Calculations\n\n"
-        "Prior cover 7.4x to current cover 6.4x.\n"
-    )
-    assert lead_issues("CP-1B", calc_doc) == ()
+    tbl = "### T1B.1 Management cover\n| M | V |\n| --- | --- |\n| Prior | 7.4x |\n| Now | 6.4x |\n"
+    calc = "## Calculations\n\nPrior cover 7.4x to current cover 6.4x.\n"
+    assert lead_issues("CP-1B", lead + tbl) == ()
+    assert lead_issues("CP-1B", lead + calc) == ()
 
 
 def test_lead_refuses_hallucinated_and_non_table_backed_figures() -> None:
-    hallucinated = (
-        f"{_LEAD_DOC}"
-        "- Lead: Cover fell to 6.4x.\n"
-        "  **Cover compressed.** Leverage rose 1.0x.\n\n"
-        "### T1B.1\n\n| Metric | Value |\n| --- | --- |\n| Cover | 7.4x |\n"
-    )
-    (issue,) = lead_issues("CP-1B", hallucinated)
-    assert "sign, unit and scale" in issue
-
-    for h2 in ("Sources", "Gaps", "Request", "Next module"):
-        excluded_table = (
-            f"{_LEAD_DOC}"
-            "- Lead: Cover fell to 6.4x.\n"
-            "  **Cover compressed.** Leverage rose 1.0x.\n\n"
-            f"## {h2}\n\n| Metric | Value |\n| --- | --- |\n| Cover | 6.4x |\n"
-        )
-        (issue,) = lead_issues("CP-1B", excluded_table)
-        assert "sign, unit and scale" in issue, h2
-
-    free_prose = (
-        f"{_LEAD_DOC}"
-        "- Lead: Cover fell to 6.4x.\n"
-        "  **Cover compressed.** Leverage rose 1.0x.\n\n"
-        "### Supporting narrative\n\nUnstructured prose says cover was 6.4x.\n"
-    )
-    (issue,) = lead_issues("CP-1B", free_prose)
-    assert "sign, unit and scale" in issue
+    lead = f"{_LEAD_DOC}- Lead: Cover fell to 6.4x.\n  **Compressed.** Leverage rose 1.0x.\n\n"
+    tbl = "| Metric | Value |\n| --- | --- |\n| Cover | 6.4x |\n"
+    bad_tails = [
+        "### T1B.1\n\n| Metric | Value |\n| --- | --- |\n| Cover | 7.4x |\n",
+        *(f"## {h2}\n\n{tbl}" for h2 in ("Sources", "Gaps", "Request", "Next module")),
+        "### Supporting narrative\n\nUnstructured prose says cover was 6.4x.\n",
+    ]
+    for tail in bad_tails:
+        (issue,) = lead_issues("CP-1B", lead + tail)
+        assert "sign, unit and scale" in issue
 
 
 def test_lead_table_backing_keeps_currency_notes_and_scaled_sign_guards() -> None:
@@ -1741,6 +1710,26 @@ def test_lead_table_backing_keeps_currency_notes_and_scaled_sign_guards() -> Non
     )
     (issue,) = lead_issues("CP-1", scaled_sign_contradiction)
     assert "sign, unit and scale" in issue
+
+
+def test_lead_table_backing_flushes_units_between_separate_tables() -> None:
+    t1 = "### T1.1\n| M | Value (USD million) |\n| --- | --- |\n| Cash | 100 |\n\n"
+    t2_eur = "### T1.2\n| M | Value (EUR million) |\n| --- | --- |\n| Debt | 486 |\n"
+    t2_pct = "### T1.2\n| M | Margin (%) |\n| --- | --- |\n| EBITDA margin | 25 |\n"
+    t1_pg = "### T1.1\n| M | Page |\n| --- | --- |\n| Note | 12 |\n\n"
+    t2_usd = "### T1.2\n| M | Value (USD million) |\n| --- | --- |\n| Debt | 486 |\n"
+    calc = "## Calculations\n| M | Value (EUR million) |\n| --- | --- |\n| Debt | 486 |\n"
+    for lead, tables, ok in (
+        ("Debt stood at USD 486mm.", t1 + t2_eur, False),
+        ("Debt stood at EUR 486mm.", t1 + t2_eur, True),
+        ("EBITDA margin was USD 25mm.", t1 + t2_pct, False),
+        ("EBITDA margin was 25%.", t1 + t2_pct, True),
+        ("Debt was USD 486mm.", t1 + calc, False),
+        ("Debt stood at USD 486mm.", t1_pg + t2_usd, True),
+    ):
+        doc = f"{_LEAD_DOC}- Lead: {lead}\n  **Summary.** Leverage rose 1.0x.\n\n{tables}"
+        issues = lead_issues("CP-1", doc)
+        assert issues == () if ok else (len(issues) == 1 and "sign, unit and scale" in issues[0])
 
 
 @pytest.mark.parametrize(

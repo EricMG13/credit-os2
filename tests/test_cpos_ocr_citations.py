@@ -377,22 +377,22 @@ def test_ocr_citation_matches_credit_os_chips_scan_on_mixed_and_stray_keys(
     row_a = Resolved("a.pdf", None, "a.pdf")
 
     cases = [
-        ("a.pdf: page 1", {1}),
-        ("a.pdf (page 1)", {1}),
-        ("b.pdf (page 1)", {1}),
-        ("Revenue, page 3, page 1", {1}),
-        ("Other.pdf, page 1, page 2", {1, 2}),
-        ("Revenue, page 1", set()),
-        ("web-abcdef, page 1, page 2", set()),
-        ("b.pdf, page 1", set()),
+        ("a.pdf: page 1", {1: "page 1"}),
+        ("a.pdf (page 1)", {1: "page 1"}),
+        ("b.pdf (page 1)", {1: "page 1"}),
+        ("Revenue, page 3, page 1", {1: "page 1"}),
+        ("Other.pdf, page 1, page 2", {1: "page 1", 2: "page 2"}),
+        ("Revenue, page 1", {}),
+        ("web-abcdef, page 1, page 2", {}),
+        ("b.pdf, page 1", {}),
     ]
-    for cell, expected_pages in cases:
+    for cell, expected_snippets in cases:
         drawn = {
             loc["page"]
             for _, loc in scan(cell, idx, row_key=row_a)
             if loc["kind"] == "issuer_page" and loc["source"] == "a.pdf"
         }
-        assert drawn == expected_pages
+        assert drawn == set(expected_snippets)
         issues = cpos_launch._ocr_citation_issues(task, f"| a.pdf | Net debt | 4,003.0 | {cell} |")
         assert len(issues) == len(drawn)
         for issue, n in zip(issues, sorted(drawn), strict=True):
@@ -402,31 +402,31 @@ def test_ocr_citation_matches_credit_os_chips_scan_on_mixed_and_stray_keys(
                 "`; read by OCR` as its own item after the citation in the Basis line or Source "
                 f"cell, as in `a.pdf, page {n}; read by OCR`."
             )
-            assert issue.startswith(f"{base} Unmarked citations: line 1 (")
+            assert issue == f"{base} Unmarked citations: line 1 ({expected_snippets[n]})."
 
 
-@pytest.mark.parametrize(
-    "ocr_text",
-    [
-        "Air Canada Corporate Presentation",
-        "Cover 4 Divider 8 Section 2",
-        "HQ Mühlenplatz9 Lucerne 2",
-        "Annual Report 2025",
-    ],
-)
 def test_decorative_ocr_added_pages_with_no_new_figures_are_not_flagged(
-    monkeypatch: pytest.MonkeyPatch, ocr_text: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _mock_ocr(monkeypatch, ocr_text)
-    pdf = _blank_image_pdf(1000, 700, text="Annual Report 2025")
-    task = SimpleNamespace(prior_issues=None, sources={NAME: pdf})
-    assert cpos_launch._ocr_pages(task) == {}
-    assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 1.") == ()
+    for native_text, ocr_text in (
+        ("Annual Report 2025", "Air Canada Corporate Presentation"),
+        ("Annual Report 2025", "Cover 4 Divider 8 Section 2"),
+        ("Annual Report 2025", "HQ Mühlenplatz9 Lucerne 2"),
+        ("Annual Report 2025", "Annual Report 2025"),
+        ("Allwyn AG Q2 2026 Results 27 August 2026", "O2 2026 Results 2/ August 2026"),
+    ):
+        handoff._PAGE_TEXT.clear()
+        _mock_ocr(monkeypatch, ocr_text)
+        pdf = _blank_image_pdf(1000, 700, text=native_text)
+        task = SimpleNamespace(prior_issues=None, sources={NAME: pdf})
+        assert cpos_launch._ocr_pages(task) == {}
+        assert cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 1.") == ()
 
 
-@pytest.mark.parametrize(
-    "ocr_text",
-    [
+def test_ocr_added_pages_with_new_quantitative_figures_are_flagged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    samples = (
         CHART_OCR,
         "Revenue 20",
         "Debt USD 8 million",
@@ -435,18 +435,16 @@ def test_decorative_ocr_added_pages_with_no_new_figures_are_not_flagged(
         "Ratio 1.2",
         "Spread 4 bp",
         "Capex 5M",
-    ],
-)
-def test_ocr_added_pages_with_new_quantitative_figures_are_flagged(
-    monkeypatch: pytest.MonkeyPatch, ocr_text: str
-) -> None:
-    _mock_ocr(monkeypatch, ocr_text)
-    pdf = _blank_image_pdf(1000, 700, text="Annual Report 2025")
-    task = SimpleNamespace(prior_issues=None, sources={NAME: pdf})
-    assert cpos_launch._ocr_pages(task) == {NAME: frozenset({1})}
-    (issue,) = cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 1.")
-    assert issue.startswith(f"`{NAME}` page 1 was read by OCR")
-    assert f"Unmarked citations: line 1 ({NAME}, page 1)." in issue
+    )
+    for ocr_text in samples:
+        handoff._PAGE_TEXT.clear()
+        _mock_ocr(monkeypatch, ocr_text)
+        pdf = _blank_image_pdf(1000, 700, text="Annual Report 2025")
+        task = SimpleNamespace(prior_issues=None, sources={NAME: pdf})
+        assert cpos_launch._ocr_pages(task) == {NAME: frozenset({1})}
+        (issue,) = cpos_launch._ocr_citation_issues(task, f"Basis: {NAME}, page 1.")
+        assert issue.startswith(f"`{NAME}` page 1 was read by OCR")
+        assert f"Unmarked citations: line 1 ({NAME}, page 1)." in issue
 
 
 def test_malformed_ocr_added_marker_without_closing_bracket_fails_closed() -> None:
@@ -457,70 +455,75 @@ def test_malformed_ocr_added_marker_without_closing_bracket_fails_closed() -> No
 def test_wide_range_citation_reports_exact_physical_line_and_bounded_snippet(
     task: SimpleNamespace,
 ) -> None:
-    text = (
-        "## Findings\n\n"
-        "### Key findings\n"
-        f"Basis: {NAME}, pages 1-3.\n"
-    )
+    text = f"## Findings\n\n### Key findings\nBasis: {NAME}, pages 1-3.\n"
     (issue,) = cpos_launch._ocr_citation_issues(task, text)
     assert f"Unmarked citations: line 4 ({NAME}, pages 1-3)." in issue
     assert "`Annual Report" not in issue.split("Unmarked citations:")[1]
+
+
+def test_ocr_added_flags_whole_token_mismatches_and_ignores_substrings() -> None:
+    native = (
+        "Margin 15%; Debt $80; Leverage 13x; Rate 11.0%; Capex US$50; "
+        "Sales 11bn; Section -5; Cost $5; Line 8"
+    )
+    for ocr_text in "5%|$8|3x|1.0%|US$5|1bn|-5%|$5m|($5m)|\u22125|USD5|5 EUR".split("|"):
+        page = f"{native}\n\n[{preparation.OCR_ADDED_MARK}: ok]\n{ocr_text}"
+        assert cpos_launch._ocr_added_has_new_figure(page) is True, ocr_text
+
+
+def test_ocr_site_formatting_truncation_backticks_extra_sites_and_short_pdf(
+    monkeypatch: pytest.MonkeyPatch, task: SimpleNamespace
+) -> None:
+    assert cpos_launch._bounded_citation_snippet("`a.pdf`,\npage 2", 0, None) == "a.pdf, page 2"
+    long_name = "Very Long Issuer Annual Financial Statements Report 2025 Final.pdf"
+    t_long = SimpleNamespace(prior_issues=None, sources={long_name: task.sources[NAME]})
+    (long_issue,) = cpos_launch._ocr_citation_issues(t_long, f"Basis: {long_name}, page 2.")
+    tail = long_issue.split("Unmarked citations: ")[1]
+    assert "`" not in tail and tail.endswith("...).") and len(tail) <= 72
+
+    (many_issue,) = cpos_launch._ocr_citation_issues(
+        task, "\n".join(f"Basis: {NAME}, page 2." for _ in range(5))
+    )
+    assert ", +2 more." in many_issue
+
+    _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
+    t_short = SimpleNamespace(
+        prior_issues=None, sources={"a.pdf": _make_pdf([_text_stream(FOOTER), b""])}
+    )
+    inv = (
+        "## Findings\n\n### Search log\n"
+        "| ID | Scope |\n| --- | --- |\n| S00 | a.pdf, pages 1-2 |\n"
+    )
+    assert len(cpos_launch._ocr_citation_issues(t_short, inv)) == 1
 
 
 def test_whole_document_inventory_sweep_exempt_only_in_search_corpus_tables(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
-    footer_page = _text_stream(FOOTER)
-    five_page_pdf = _make_pdf([footer_page, footer_page, b"", footer_page, footer_page])
-    task = SimpleNamespace(prior_issues=None, sources={"a.pdf": five_page_pdf})
-
-    exempt_s00 = (
-        "## Findings\n\n### Search log\n\n"
-        "| ID | Scope | Coverage |\n"
-        "| --- | --- | --- |\n"
+    fp = _text_stream(FOOTER)
+    task = SimpleNamespace(prior_issues=None, sources={"a.pdf": _make_pdf([fp, fp, b"", fp, fp])})
+    s00 = (
+        "| ID | Scope | Coverage |\n| --- | --- | --- |\n"
         "| S00 | Search corpus | a.pdf, pages 1–5 |\n"
     )
-    assert cpos_launch._ocr_citation_issues(task, exempt_s00) == ()
-
-    exempt_supplied = (
-        "## Findings\n\n### Search coverage\n\n"
-        "| Scope | Documents |\n"
-        "| --- | --- |\n"
+    assert cpos_launch._ocr_citation_issues(task, f"## Findings\n\n### Search log\n\n{s00}") == ()
+    supplied = (
+        "| Scope | Documents |\n| --- | --- |\n"
         "| Supplied issuer documents | a.pdf, pages 1–5 |\n"
     )
-    assert cpos_launch._ocr_citation_issues(task, exempt_supplied) == ()
-
-    # Partial range, Sources, Source coverage and period fit, Key findings, and Basis stay flagged.
-    partial = exempt_s00.replace("pages 1–5", "pages 1–3")
-    assert len(cpos_launch._ocr_citation_issues(task, partial)) == 1
-
-    in_sources = (
-        "## Sources\n\n"
-        "| ID | Scope | Coverage |\n"
-        "| --- | --- | --- |\n"
-        "| S00 | Search corpus | a.pdf, pages 1–5 |\n"
-    )
-    assert len(cpos_launch._ocr_citation_issues(task, in_sources)) == 1
-
-    in_period_fit = (
-        "## Findings\n\n### Source coverage and period fit\n\n"
-        "| ID | Scope | Coverage |\n"
-        "| --- | --- | --- |\n"
-        "| S00 | Search corpus | a.pdf, pages 1–5 |\n"
-    )
-    assert len(cpos_launch._ocr_citation_issues(task, in_period_fit)) == 1
-
-    in_reader = (
-        "## Findings\n\n### Key findings\n\n"
-        "| ID | Scope | Coverage |\n"
-        "| --- | --- | --- |\n"
-        "| S00 | Search corpus | a.pdf, pages 1–5 |\n"
-    )
-    assert len(cpos_launch._ocr_citation_issues(task, in_reader)) == 1
-
-    in_basis = "## Findings\n\n### Search coverage\n\nBasis: a.pdf, pages 1–5.\n"
-    assert len(cpos_launch._ocr_citation_issues(task, in_basis)) == 1
+    cov = f"## Findings\n\n### Search coverage\n\n{supplied}"
+    assert cpos_launch._ocr_citation_issues(task, cov) == ()
+    for bad in (
+        f"## Findings\n\n### Search log\n\n{s00.replace('pages 1–5', 'pages 1–3')}",
+        f"## Sources\n\n{s00}",
+        f"## Findings\n\n### Source coverage and period fit\n\n{s00}",
+        f"## Findings\n\n### Key findings\n\n{s00}",
+        "## Findings\n\n### Search coverage\n\nBasis: a.pdf, pages 1–5.\n",
+        f"## Sources\n\n```\n## Findings\n### Search log\n```\n\n{s00}",
+        f"## Findings\n\n### Key findings\n\n<!--\n### Search log\n-->\n\n{s00}",
+    ):
+        assert len(cpos_launch._ocr_citation_issues(task, bad)) == 1, bad
 
 
 def test_legacy_prior_issue_without_line_suffix_still_matches_on_recheck(

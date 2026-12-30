@@ -2102,18 +2102,18 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 1,707,073; covenant_refinancing 1,194,519; distressed_restructuring 1,231,674; Lite 741,171.
 # 2026-12-29, Slice 3: CP-5 adds 548 characters, including when selected in Custom.
 # 2026-12-29 (Slice 6): SOURCES_RULES adds 258 characters per instruction, excluding CP-8.
-# 2026-12-30 (P1): CP-1A coverage period rule adds 82 characters to CP-1A pathways.
+# 2026-12-30 (P1): CP-1A coverage period rule adds 77 characters to CP-1A pathways.
 INSTRUCTION_BUDGET = {
     "credit_screening": 372_201,
-    "deep_credit_assessment": 1_909_107,
+    "deep_credit_assessment": 1_909_102,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
-    "custom": 1_909_107,
-    "lite_credit_assessment": 743_833,
-    "credit_snapshot": 1_712_347,
-    "covenant_refinancing": 1_198_503,
-    "distressed_restructuring": 1_235_916,
-    "earnings_update": 705_310,
+    "custom": 1_909_102,
+    "lite_credit_assessment": 743_828,
+    "credit_snapshot": 1_712_342,
+    "covenant_refinancing": 1_198_498,
+    "distressed_restructuring": 1_235_911,
+    "earnings_update": 705_305,
     "portfolio_decision": 989_051,
     "relative_value": 1_136_789,
     "short_snapshot": 172_623,

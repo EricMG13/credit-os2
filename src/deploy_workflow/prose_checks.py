@@ -3032,6 +3032,38 @@ def _update_lead_headings(line: str, h2: str, h3: str) -> tuple[str, str] | None
     return h2, h3
 
 
+def _flush_kept(kept: list[str]) -> None:
+    if kept and kept[-1] != "":
+        kept.append("")
+
+
+def _is_gfm_separator_line(line: str) -> bool:
+    if not line.lstrip().startswith("|"):
+        return False
+    cells = _cells(line)
+    return bool(cells) and all(re.fullmatch(r":?-+:?", cell) for cell in cells)
+
+
+def _append_kept_line(kept: list[str], line: str) -> None:
+    if (
+        _is_gfm_separator_line(line)
+        and len(kept) >= 2
+        and kept[-1].lstrip().startswith("|")
+        and kept[-2].lstrip().startswith("|")
+        and not _is_gfm_separator_line(kept[-1])
+    ):
+        kept.insert(-1, "")
+    kept.append(line)
+
+
+def _is_kept_lead_line(stripped: str, h2: str) -> bool:
+    return stripped.startswith("|") or (
+        bool(stripped)
+        and h2 == "calculations"
+        and not LIST_MARKER.sub("", stripped, count=1).startswith(BASIS)
+    )
+
+
 def _table_and_calc_held(text: str) -> _LeadEvidence:
     """Figures held in structured Markdown tables (outside reader passages and excluded H2s)
     and in `## Calculations`, with matching currency context and unstripped notes."""
@@ -3041,21 +3073,19 @@ def _table_and_calc_held(text: str) -> _LeadEvidence:
     kept: list[str] = []
     h2 = h3 = ""
     for line in _visible(list(enumerate(_physical_lines(text), 1))):
-        if line.skipped:
-            continue
-        if (updated := _update_lead_headings(line.text, h2, h3)) is not None:
+        if not line.skipped and (updated := _update_lead_headings(line.text, h2, h3)) is not None:
             h2, h3 = updated
-            continue
-        if line.number in excluded_lines or h2 in _LEAD_EXCLUDED_H2 or h3 in _READER_HEADINGS_CF:
-            continue
-        stripped = line.text.strip()
-        if not stripped:
-            continue
-        is_calc = h2 == "calculations" and not LIST_MARKER.sub("", stripped, count=1).startswith(
-            BASIS
-        )
-        if stripped.startswith("|") or is_calc:
-            kept.append(line.text)
+            _flush_kept(kept)
+        elif (
+            line.skipped
+            or line.number in excluded_lines
+            or h2 in _LEAD_EXCLUDED_H2
+            or h3 in _READER_HEADINGS_CF
+            or not _is_kept_lead_line(line.text.strip(), h2)
+        ):
+            _flush_kept(kept)
+        else:
+            _append_kept_line(kept, line.text)
     table_held = _held_figures([_stated(line) for line in kept])
     currency_text = "\n".join(kept)
     return _LeadEvidence(table_held, currency_text, _figures(currency_text), {})
