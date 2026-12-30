@@ -446,7 +446,7 @@ it.each([
   expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2);
 });
 
-it("loads the current desk grant when a shared source returns 404 on clone", async () => {
+it.each(["pending", "resolved"] as const)("reloads the current desk grant (%s)", async (state) => {
   const original = { ...app, accessRole: "shared", grantedVersion: 2 };
   const replacement = {
     ...original,
@@ -477,7 +477,7 @@ it("loads the current desk grant when a shared source returns 404 on clone", asy
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Your access to this app changed; reloaded the current authorized version.",
   );
-  expect(screen.getByRole("heading", { name: "review v3" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "review" })).toBeVisible();
   expect(screen.getByText("desk_default")).toBeVisible();
   await waitFor(() => {
     expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled();
@@ -487,10 +487,12 @@ it("loads the current desk grant when a shared source returns 404 on clone", asy
   expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
   expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2);
 
-  fill(/^Saved apps/, "");
-  expect(screen.getByLabelText(/^Saved apps/)).toHaveValue("");
-  expect(screen.queryByRole("option", { name: title })).toBeNull();
-  expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
+  if (state === "pending") {
+    fill(/^Saved apps/, "");
+    expect(screen.getByLabelText(/^Saved apps/)).toHaveValue("");
+    expect(screen.queryByRole("option", { name: title })).toBeNull();
+    expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
+  }
   await waitFor(() => {
     expect(fetch.mock.calls.filter(([path]) => path === APPS)).toHaveLength(2);
   });
@@ -502,6 +504,11 @@ it("loads the current desk grant when a shared source returns 404 on clone", asy
   });
   expect(screen.queryByRole("option", { name: title })).toBeNull();
   expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
+  if (state === "resolved") {
+    expect(screen.getByLabelText(/^Saved apps/)).toHaveValue("review");
+    click("Sharing & Versions");
+    expect(await screen.findByRole("heading", { name: "review v3" })).toBeVisible();
+  }
 });
 
 it.each([
