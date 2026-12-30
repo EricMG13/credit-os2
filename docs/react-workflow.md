@@ -27,7 +27,8 @@ RBOT-HTML's existing pins.
 
 On the Windows work PC, install Node.js 24, uv 0.12.5, Google Chrome and
 Microsoft Edge. Save `credit-os2-react.zip` and `credit-os2-react.zip.sha256`
-together in Downloads. Paste the following into PowerShell.
+together in Downloads. The checksum beside the ZIP only finds a damaged download; to install
+a release, follow [Windows release](windows-release.md). Paste the following into PowerShell.
 
 ```powershell
 $downloads = Join-Path $env:USERPROFILE 'Downloads'
@@ -98,13 +99,31 @@ paid calls.
 To prepare a local release candidate from committed sources, run:
 
 ```sh
-uv run --locked python tools/package_react_windows.py --revision HEAD
+uv run --locked python tools/package_react_windows.py --revision HEAD --runtime-manifest /path/to/s1-runtime-manifest.json
 ```
 
 The builder installs the locked frontend dependencies in a temporary source
 directory and writes `delivery/credit-os2-react.zip` and its checksum. Candidate
 archives contain the synthetic filing and canned handoffs in `proof/handoffs/`.
 The bundled proof runs independently of development fixtures and local issuer data.
+The manifest must be the canonical S1 output prepared for this exact revision's
+runtime lock. The builder checks its locked requirements against the exported
+source. Its adjacent SHA-256 receipt is only a convenience: an authorised operator
+must supply the expected archive digest through a separate trusted channel.
+
+For an updater integration, the installed operator's trusted
+`deploy_vii.runtime.release_archive.verify_archive(path,
+expected_sha256, expected_revision)` verifies that digest before inspecting the
+ZIP and returns a `VerifiedRelease` with the exact file inventory and runtime
+identity. Extract only into a new private staging directory, then call
+`verify_staged(root, receipt)` under exclusive update ownership immediately before
+activation. The caller must prevent changes to the staging directory and handle
+locking, safe extraction, recovery and activation. The verifier does not switch
+releases or establish runtime or data compatibility. Do not load the verifier
+from the unverified candidate. The older Python
+`package(project, revision, output)` call remains available for existing proof
+callers; without the S1 manifest it produces a legacy proof bundle, not a verified
+release, and cannot pass the release verifier.
 
 ## Open the interface
 

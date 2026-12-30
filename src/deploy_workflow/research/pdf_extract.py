@@ -85,6 +85,7 @@ class _PdfLimits:
 def _safe_subprocess_env() -> dict[str, str]:
     """Minimal environment for the isolated PDF child: never passes secrets or user-agent."""
     env: dict[str, str] = {
+        "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONNOUSERSITE": "1",
         "PYTHONSAFEPATH": "1",
         "PYTHONUTF8": "1",

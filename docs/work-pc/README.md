@@ -13,13 +13,11 @@ it only re-checks those places.
 | `syncs/<NNN>_<date>_<base>-<head>/SYNC.json` | `base` and `head` commits of that pack. |
 | `manifest.json` | The git blob hash of every file at the newest pack's `head`, that `head`, and `last_pack`, the highest pack number issued so far. |
 | `baselines/04e7221.json` | The same for `04e7221`, the version the work PC first adapted (first sync only). |
-| `WORK-PC-GO-LIVE-PROMPT.md` | First-time setup: takes the app from a published download to live on the work PC, through five owner approval gates, and releases it to the shared folder. |
-| `checklists/PLATFORM.md` | Install, adaptations, sign-in and the copy to the share. |
-| `checklists/SIGNAL.md`, `COVERAGE.md`, `REPORT.md`, `LIBRARY.md` | One checklist per surface, each signed by the owner. |
+| `WORK-PC-GO-LIVE-PROMPT.md` | The init checklist. It lists what the owner provides and what people can do when each function is live. |
 | `../TODO.md` | The open list. Its first table is the items only the work PC can close. |
-| `WORK-PC-PROMPT.md` | The change-pack prompt for every later update. |
+| `WORK-PC-PROMPT.md` | The change-pack prompt for updates to adapted source copies. |
 | `WORK-PC-PDF-OCR.md` | Approved work-PC PDF, OCR, and `.pptx` runtime stack (`pypdfium2==5.15.2` optional extra, `pdftoppm`/`tesseract` numeric validation, optional `pdfplumber` `x_tolerance=1.5`). |
-| `WORK-PC-PERFORMANCE.md` | Work-PC performance notes: data stays on the local disk, an owner-approval option to mirror the shared release locally, and remaining HTTP serving improvements. |
+| `WORK-PC-PERFORMANCE.md` | Work-PC performance notes on local data storage and remaining HTTP serving improvements. |
 | `audit-baseline.json` | Standalone hash baseline for the audit handoff archive. It preserves the existing numbered pack history. |
 
 Packs are made by hand (see [Making a pack](#making-a-pack)) and merged to `main`. Read `head`
@@ -56,17 +54,14 @@ manifest and `<commit>` from the download.
 
 ## On the work PC, after downloading
 
-First time: give VS Code Copilot the [go-live prompt](WORK-PC-GO-LIVE-PROMPT.md). It installs and
-adapts the app using the work PC's adapted `RBOT-HTML-main` as its guide, proves it offline and
-live against the five [checklists](checklists/), stops at five owner approval gates, and copies a
-read-only release to the shared folder. One host PC runs the live service; its data stays on
-that PC's local disk. The development skills it uses (`confidence-review`, `sweep`, `security-review`
-and others) are saved in `.agents/skills/`; it checks what the seat already has, then installs the rest.
+Use the [init checklist](WORK-PC-GO-LIVE-PROMPT.md) for first use of an installed release.
+Use Windows Command Prompt (CMD) for Work PC commands. The
+[Windows release guide](../windows-release.md) covers installation, updates and rollback.
 
 The historical 2026-11-16 audit-handoff prompt is kept at
 [docs/audit/2026-11-16-final/work-pc-init-prompt.md](../audit/2026-11-16-final/work-pc-init-prompt.md). Do not start from it.
 
-Every later update: give the assistant the prompt in [`WORK-PC-PROMPT.md`](WORK-PC-PROMPT.md).
+To update an adapted source copy, give the assistant the prompt in [`WORK-PC-PROMPT.md`](WORK-PC-PROMPT.md).
 It backs up the adapted copy and verifies the download as described in [Making a pack](#making-a-pack).
 It then runs:
 
@@ -130,19 +125,12 @@ not published: the previous pack and `manifest.json` are left untouched.
 
 ### Reassemble and verify on a Windows work PC (no Git)
 
-In PowerShell, from the pack folder, in filename order:
-
-```powershell
-Get-Content changes.patch.1, changes.patch.2, changes.patch.3 -Raw -Encoding Byte |
-  Set-Content -Path changes.patch -AsByteStream -NoNewline
-(Get-FileHash changes.patch -Algorithm SHA256).Hash.ToLower()   # matches changes.patch.json "sha256"
-```
-
-Or in `cmd`, concatenate the parts in index order with `copy /b`:
+In CMD, from the pack folder, concatenate the parts in index order with
+`copy /b`. Compare the displayed SHA-256 with `sha256` in
+`changes.patch.json` before using the patch.
 
 ```bat
-copy /b changes.patch.1+changes.patch.2+changes.patch.3 changes.patch
-certutil -hashfile changes.patch SHA256
+copy /b changes.patch.1+changes.patch.2+changes.patch.3 changes.patch && python -I -B -c "import hashlib; print(hashlib.file_digest(open('changes.patch','rb'),'sha256').hexdigest())"
 ```
 
 Then apply `changes.patch` as usual (`git apply` or a patch tool) and check the folder with
