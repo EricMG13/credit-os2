@@ -62,6 +62,130 @@ it("loads the nine stores only on request and refreshes from the server", async 
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
+it("shows unknown backup and authority state when the server omits metadata", async () => {
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ stores })));
+  render(<MaintenanceTab />);
+  click("Load maintenance status");
+  await screen.findByRole("table", { name: "SQLite stores" });
+
+  const operations = within(screen.getByRole("region", { name: "Maintenance operations" }));
+  const selector = operations.getByRole("combobox", { name: "Backup snapshot" });
+  expect(selector).toBeDisabled();
+  expect(selector).toHaveDisplayValue("No verified backups reported by server");
+  expect(operations.getAllByText("Unknown — not reported by server")).toHaveLength(2);
+});
+
+const verifiedBackupStatus = {
+  stores,
+  backups: [
+    { id: "backup-17", createdAt: "2026-12-22T01:00:00Z", verified: true },
+    { id: "backup-23", createdAt: "2026-12-23T01:00:00Z", verified: true },
+    { id: "unverified-backup", createdAt: "2026-12-24T01:00:00Z", verified: false },
+  ],
+  lastVerifiedBackup: { id: "backup-23", verifiedAt: "2026-12-23T01:05:00Z" },
+  authorityState: { complete: true, revision: "authority-6" },
+};
+
+it("offers verified backups and shows the latest verification and authority revision", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(verifiedBackupStatus)),
+  );
+  render(<MaintenanceTab />);
+  click("Load maintenance status");
+  await screen.findByRole("table", { name: "SQLite stores" });
+
+  const operations = within(screen.getByRole("region", { name: "Maintenance operations" }));
+  const selector = operations.getByRole("combobox", { name: "Backup snapshot" });
+  expect(selector).toBeEnabled();
+  expect(within(selector).getByRole("option", { name: "backup-17" })).toBeInTheDocument();
+  expect(within(selector).getByRole("option", { name: "backup-23" })).toBeInTheDocument();
+  expect(within(selector).queryByRole("option", { name: "unverified-backup" })).toBeNull();
+  fireEvent.change(selector, { target: { value: "backup-17" } });
+  expect(selector).toHaveValue("backup-17");
+  expect(operations.getByText("Last verified backup").nextElementSibling).toHaveTextContent(
+    "backup-23 · 23 Dec 2026, 01:05 UTC",
+  );
+  expect(operations.getByText("Authority reconciliation").nextElementSibling).toHaveTextContent(
+    "Complete · Revision authority-6",
+  );
+});
+
+it("waits for a status refresh before starting a drill and drops unavailable choices", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(verifiedBackupStatus))
+    .mockResolvedValueOnce(Response.json({ stores, backups: [] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+  click("Load maintenance status");
+  await screen.findByRole("option", { name: "backup-17" });
+  const selector = screen.getByRole("combobox", { name: "Backup snapshot" });
+  fireEvent.change(selector, { target: { value: "backup-17" } });
+
+  click("Refresh");
+  const restore = screen.getByRole("button", { name: "Restore drill" });
+  expect(restore).toBeDisabled();
+  await screen.findByRole("button", { name: "Refresh" });
+  expect(restore).toBeEnabled();
+  expect(selector).toBeDisabled();
+  expect(selector).toHaveValue("");
+});
+
+it.each([
+  ["a blank", ""],
+  ["a whitespace-only", "   "],
+])("blocks a restore drill with %s reason", async (_label, reason) => {
+  const fetcher = vi.fn<typeof fetch>();
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+  click("Restore drill");
+
+  const dialog = within(await screen.findByRole("dialog", { name: "Restore drill" }));
+  const field = dialog.getByRole("textbox", { name: /^Reason/ });
+  fireEvent.change(field, { target: { value: reason } });
+  fireEvent.click(dialog.getByRole("button", { name: "Run restore drill" }));
+
+  expect(dialog.getByText("Enter a reason.")).toBeVisible();
+  expect(field).toHaveFocus();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([
+  { backupId: "", body: '{"reason":"Quarterly recovery check"}' },
+  { backupId: "backup-17", body: '{"reason":"Quarterly recovery check","backup_id":"backup-17"}' },
+])("submits the trimmed reason and backup selection '$backupId'", async ({ backupId, body }) => {
+  const fetcher = vi.fn<typeof fetch>();
+  if (backupId) fetcher.mockResolvedValueOnce(Response.json(verifiedBackupStatus));
+  fetcher.mockResolvedValueOnce(Response.json({ message: "Restore drill completed." }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+
+  if (backupId) {
+    click("Load maintenance status");
+    await screen.findByRole("option", { name: backupId });
+    fireEvent.change(screen.getByRole("combobox", { name: "Backup snapshot" }), {
+      target: { value: backupId },
+    });
+  }
+  click("Restore drill");
+  const dialog = within(await screen.findByRole("dialog", { name: "Restore drill" }));
+  fireEvent.change(dialog.getByRole("textbox", { name: /^Reason/ }), {
+    target: { value: "  Quarterly recovery check  " },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Run restore drill" }));
+
+  expect(await screen.findByText("Restore drill completed.")).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "Restore drill" })).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(backupId ? 2 : 1);
+  expect(fetcher).toHaveBeenLastCalledWith(`${BASE}/restore-drill`, {
+    cache: "no-store",
+    method: "POST",
+    body,
+    headers: { "Content-Type": "application/json" },
+  });
+});
+
 it.each([401, 403])("reports HTTP %s and allows a fresh status request", async (status) => {
   const fetcher = vi
     .fn<typeof fetch>()

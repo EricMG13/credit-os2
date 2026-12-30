@@ -6,12 +6,15 @@ import { Skeleton } from "@/components/gap/Skeleton";
 import { RequestError } from "../../connected/api";
 import { scrollRegion } from "../../connected/report/overview/useFrameWidth";
 import { stamp } from "../../connected/runFigures";
+import { focusAgainIfLost } from "../../signal/parts/focus";
+import { FormDialog } from "../../signal/parts/FormDialog";
 import AdminTabFrame from "../AdminTabFrame";
 import type {
   MaintenanceAction,
   MaintenanceJobs,
   MaintenanceReceipt,
   MaintenanceReply,
+  MaintenanceStatus,
   StoreDiagnostic,
 } from "./maintenanceApi";
 import { getMaintenanceJobs, getMaintenanceStatus, runMaintenanceAction } from "./maintenanceApi";
@@ -21,6 +24,8 @@ const PANEL = "cs-ops-card grid min-w-0 content-start gap-4";
 const HEADING = "text-h4 font-semibold text-text-primary";
 const SECONDARY = "text-small text-text-small-strong";
 const UNAVAILABLE = "Not enabled on this server.";
+const UNKNOWN = "Unknown — not reported by server";
+const RESTORE_REASON_REQUIRED = "Enter a reason.";
 
 const STORE_BADGES = {
   healthy: ["Healthy", "bg-pastel-green-fill text-pastel-green-ink"],
@@ -28,6 +33,12 @@ const STORE_BADGES = {
   unavailable: ["Unavailable", "bg-pastel-red-fill text-pastel-red-ink"],
   not_configured: ["Not configured", "bg-pastel-grey-fill text-pastel-grey-ink"],
 } as const satisfies Record<StoreDiagnostic["status"], readonly [string, string]>;
+
+const RESTORE_DRILL = {
+  action: "restore-drill",
+  label: "Restore drill",
+  description: "Verify a backup by restoring it in an isolated location.",
+} as const;
 
 const OPERATIONS = [
   {
@@ -40,11 +51,7 @@ const OPERATIONS = [
     label: "Integrity check",
     description: "Check the configured SQLite stores for integrity errors.",
   },
-  {
-    action: "restore-drill",
-    label: "Restore drill",
-    description: "Verify a backup by restoring it in an isolated location.",
-  },
+  RESTORE_DRILL,
   {
     action: "wal-checkpoint",
     label: "WAL checkpoint",
@@ -71,11 +78,13 @@ function useMaintenanceRequest<T>() {
   const busy = useRef(false);
 
   async function run(load: () => Promise<MaintenanceReply<T>>) {
-    if (busy.current) return;
+    if (busy.current) return "A maintenance request is already in progress.";
     busy.current = true;
     setState({ kind: "loading" });
     try {
-      setState(await load());
+      const reply = await load();
+      setState(reply);
+      return reply.kind === "ready" ? null : UNAVAILABLE;
     } catch (failure) {
       const message =
         failure instanceof RequestError && (failure.status === 401 || failure.status === 403)
@@ -84,6 +93,7 @@ function useMaintenanceRequest<T>() {
             ? failure.message
             : "The maintenance request failed. Try again.";
       setState({ kind: "error", message });
+      return message;
     } finally {
       busy.current = false;
     }
@@ -128,6 +138,7 @@ function ReadPanel<T>({
   refreshLabel,
   loadingLabel,
   load,
+  request,
   children,
   className = "",
   primary = false,
@@ -137,12 +148,13 @@ function ReadPanel<T>({
   refreshLabel: string;
   loadingLabel: string;
   load: () => Promise<MaintenanceReply<T>>;
+  request: ReturnType<typeof useMaintenanceRequest<T>>;
   children: (value: T) => ReactNode;
   className?: string;
   primary?: boolean;
 }) {
   const headingId = useId();
-  const { state, run } = useMaintenanceRequest<T>();
+  const { state, run } = request;
   const retry = state.kind === "error" || state.kind === "unavailable";
   const label = retry ? "Retry" : state.kind === "ready" ? refreshLabel : loadLabel;
 
@@ -290,30 +302,100 @@ function JobTables({ schedule, logs }: MaintenanceJobs) {
   );
 }
 
-function OperationsPanel() {
+function OperationsPanel({ status }: { status: RequestState<MaintenanceStatus> }) {
   const headingId = useId();
   const dialogId = useId();
   const descriptionId = useId();
+  const backupId = useId();
+  const restoreButton = useRef<HTMLButtonElement>(null);
+  const [selectedBackupId, setSelectedBackupId] = useState("");
+  const [restoreBackupId, setRestoreBackupId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Operation | null>(null);
   const [lastOperation, setLastOperation] = useState<Operation | null>(null);
   const { state, run } = useMaintenanceRequest<MaintenanceReceipt>();
+
+  const metadata = status.kind === "ready" ? status.value : null;
+  const backups = metadata?.backups.filter(({ verified }) => verified) ?? [];
+  const selectedBackup = backups.find(({ id }) => id === selectedBackupId)?.id ?? "";
+  const lastBackup = metadata?.lastVerifiedBackup;
+  const authority = metadata?.authorityState;
 
   return (
     <section aria-labelledby={headingId} className={PANEL}>
       <h3 id={headingId} className={HEADING}>
         Maintenance operations
       </h3>
+      <dl className="grid gap-3 rounded-ds-sm border border-border-hairline bg-surface-subtle p-3">
+        <div className="min-w-0">
+          <dt className="text-caption text-text-small-strong">Last verified backup</dt>
+          <dd className="text-small wrap-anywhere text-text-primary">
+            {lastBackup ? (
+              <>
+                <code>{lastBackup.id}</code> · {stamp(lastBackup.verifiedAt)}
+              </>
+            ) : (
+              UNKNOWN
+            )}
+          </dd>
+        </div>
+        <div className="min-w-0">
+          <dt className="text-caption text-text-small-strong">Authority reconciliation</dt>
+          <dd className="text-small wrap-anywhere text-text-primary">
+            {authority ? (
+              <>
+                {authority.complete ? "Complete" : "Incomplete"}
+                {authority.revision ? (
+                  <>
+                    {" "}
+                    · Revision <code>{authority.revision}</code>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              UNKNOWN
+            )}
+          </dd>
+        </div>
+      </dl>
+      <div className="grid min-w-0 gap-1">
+        <label htmlFor={backupId} className="text-small font-medium text-text-primary">
+          Backup snapshot
+        </label>
+        <select
+          id={backupId}
+          className="min-h-8 w-full min-w-0 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary outline-focus-ring focus-visible:outline-2 disabled:bg-surface-subtle disabled:text-text-disabled"
+          disabled={backups.length === 0}
+          value={selectedBackup}
+          onChange={(event) => {
+            setSelectedBackupId(event.currentTarget.value);
+          }}
+        >
+          <option value="">
+            {backups.length === 0 ? "No verified backups reported by server" : "Use server default"}
+          </option>
+          {backups.map(({ id }) => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
+        </select>
+      </div>
       <div className="flex flex-wrap gap-2">
         {OPERATIONS.map((operation) => (
           <Button
             key={operation.action}
+            ref={operation === RESTORE_DRILL ? restoreButton : undefined}
             size="sm"
             color="secondary"
             className={BUTTON}
             isLoading={state.kind === "loading" && operation === lastOperation}
-            isDisabled={state.kind === "loading" && operation !== lastOperation}
+            isDisabled={
+              (state.kind === "loading" && operation !== lastOperation) ||
+              (operation === RESTORE_DRILL && status.kind === "loading")
+            }
             onPress={() => {
-              setSelected(operation);
+              if (operation === RESTORE_DRILL) setRestoreBackupId(selectedBackup);
+              else setSelected(operation);
             }}
           >
             {operation.label}
@@ -346,6 +428,43 @@ function OperationsPanel() {
           ) : null}
         </div>
       ) : null}
+      {restoreBackupId !== null && (
+        <FormDialog
+          open
+          lockWhileSending
+          title={RESTORE_DRILL.label}
+          intro={
+            restoreBackupId ? (
+              <>
+                Restore backup <code>{restoreBackupId}</code> in an isolated location.
+              </>
+            ) : (
+              RESTORE_DRILL.description
+            )
+          }
+          fields={[
+            { key: "reason", kind: "text", label: "Reason", missing: RESTORE_REASON_REQUIRED },
+          ]}
+          action="Run restore drill"
+          onSend={({ text }) => {
+            const reason = text.reason?.trim();
+            if (!reason) return Promise.resolve(RESTORE_REASON_REQUIRED);
+            setLastOperation(RESTORE_DRILL);
+            return run(() =>
+              runMaintenanceAction("restore-drill", {
+                reason,
+                ...(restoreBackupId ? { backupId: restoreBackupId } : {}),
+              }),
+            );
+          }}
+          onClose={() => {
+            setRestoreBackupId(null);
+          }}
+          onGone={() => {
+            focusAgainIfLost(() => restoreButton.current);
+          }}
+        />
+      )}
       <ModalOverlay
         isOpen={selected !== null}
         onOpenChange={(open) => {
@@ -397,6 +516,9 @@ function OperationsPanel() {
 }
 
 export default function MaintenanceTab() {
+  const status = useMaintenanceRequest<MaintenanceStatus>();
+  const jobs = useMaintenanceRequest<MaintenanceJobs>();
+
   return (
     <AdminTabFrame
       title="Maintenance"
@@ -409,17 +531,19 @@ export default function MaintenanceTab() {
           refreshLabel="Refresh"
           loadingLabel="Checking SQLite stores…"
           load={getMaintenanceStatus}
+          request={status}
           primary
         >
-          {(stores) => <StoreTable stores={stores} />}
+          {({ stores }) => <StoreTable stores={stores} />}
         </ReadPanel>
-        <OperationsPanel />
+        <OperationsPanel status={status.state} />
         <ReadPanel
           title="Automated jobs"
           loadLabel="Load job history"
           refreshLabel="Refresh jobs"
           loadingLabel="Loading job schedule and logs…"
           load={getMaintenanceJobs}
+          request={jobs}
           className="xl:col-span-2"
         >
           {(jobs) => <JobTables {...jobs} />}
