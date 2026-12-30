@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import type { ReactNode } from "react";
 import { useId, useRef, useState } from "react";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Button } from "@/components/base/buttons/button";
@@ -76,16 +76,16 @@ type RequestState<T> =
   | { kind: "idle" | "loading" }
   | { kind: "error"; message: string };
 
-function useMaintenanceRequest<T>(nextSeqRef?: RefObject<number>) {
+function useMaintenanceRequest<T>(nextSeq?: () => number) {
   const [state, setState] = useState<RequestState<T>>({ kind: "idle" });
   const localSeqRef = useRef(0);
   const inFlight = useRef<number | null>(null);
 
   async function run(load: () => Promise<MaintenanceReply<T>>) {
-    if (!nextSeqRef && inFlight.current !== null) {
+    if (!nextSeq && inFlight.current !== null) {
       return "A maintenance request is already in progress.";
     }
-    const seq = ++(nextSeqRef ?? localSeqRef).current;
+    const seq = nextSeq?.() ?? ++localSeqRef.current;
     inFlight.current = seq;
     setState({ kind: "loading" });
     let result: RequestState<T>;
@@ -530,9 +530,10 @@ function OperationsPanel({
 }
 
 export default function MaintenanceTab() {
-  const nextSeqRef = useRef(0);
-  const status = useMaintenanceRequest<MaintenanceStatus>(nextSeqRef);
-  const jobs = useMaintenanceRequest<MaintenanceJobs>(nextSeqRef);
+  const metadataSeq = useRef(0);
+  const nextSeq = () => ++metadataSeq.current;
+  const status = useMaintenanceRequest<MaintenanceStatus>(nextSeq);
+  const jobs = useMaintenanceRequest<MaintenanceJobs>(nextSeq);
   const statusReady = status.state.kind === "ready" ? status.state : undefined;
   const jobsReady = jobs.state.kind === "ready" ? jobs.state : undefined;
   const [newer, older] =
