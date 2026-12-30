@@ -277,19 +277,21 @@ CONFIDENCE_RULE = (
 # Every module (owner, 2026-11-10, "Fix all"). Retained run cpos-tdg-sol-medium-all-001 and the
 # 2026-11-10 inbox run: CP-1D, CP-3 and CP-5 blocked only for want of an acceptance receipt or a
 # helper script's output, neither of which exists in this transport; only CP-2G had been told so.
-TRANSPORT_RULES = (
-    "Acceptance, helper scripts and entry values in this transport: CP-OS checked every handoff it "
-    "supplies before passing it on, and pins each by its sha256. That check is the acceptance, "
-    "validation and lineage the method asks of an upstream handoff: do not block for want of an "
-    "acceptance receipt, invocation digest, settled-head verification or fresh snapshot. The "
-    "method's helper scripts (`prepare_invocation.py`, `validate_handoff.py`, "
-    "`completeness_check.py` and any other `scripts/*.py`) cannot be run "
-    "here: do each check or calculation yourself, with `calculate` and by the rules in the "
-    "method block, and do not block for it. Never mention the scripts, the tooling or anything "
-    "that could not be run anywhere in the handoff. Do not state a confidence score, a "
-    "confidence band or a QA status: this overrides the method's `qa_status`, confidence score "
+_ACCEPTANCE = (
+    "That check is the acceptance, validation and lineage the method asks of an upstream "
+    "handoff: do not block for want of an acceptance receipt, invocation digest, "
+    "settled-head verification or fresh snapshot. "
+)
+_SCRIPTS = "`prepare_invocation.py`, `validate_handoff.py`, `completeness_check.py`"
+_SELF_VERDICT = "Do not state a confidence score, a confidence band or a QA status"
+# The shared ending stays directly before ROUTING_RULES in every module.
+_TRANSPORT_OVERRIDE = (
+    "this overrides the method's `qa_status`, confidence score "
     "and band fields, its Audit Summary score and its helper-script steps, so leave those fields "
-    "and steps out. Python computes any score and band the report shows; a claim's own "
+    "and steps out. "
+)
+_TRANSPORT_SUFFIX = (
+    "Python computes any score and band the report shows; a claim's own "
     "confidence label, where the method asks for one, is still written. A companion file "
     "the method names that "
     "is not in the method block below is unavailable; do not block the module for it. CP-OS "
@@ -306,7 +308,40 @@ TRANSPORT_RULES = (
     "only the work that depends on it. Missing evidence still blocks exactly what the method says "
     "it blocks.\n\n"
 )
-# Every module, directly after TRANSPORT_RULES. Owner, 2026-11-13: "inter module communication
+_TRANSPORT_PREFIX = (
+    "Acceptance, helper scripts and entry values in this transport: CP-OS checked every handoff "
+    "it supplies before passing it on, and pins each by its sha256. "
+    + _ACCEPTANCE
+    + "The method's helper scripts ("
+    + _SCRIPTS
+    + " and any other `scripts/*.py`) cannot be run here: do each check or calculation yourself, "
+    "with `calculate` and by the rules in the method block, and do not block for it. Never "
+    "mention the scripts, the tooling or anything that could not be run anywhere in the handoff. "
+)
+TRANSPORT_RULES = _TRANSPORT_PREFIX + _SELF_VERDICT + ": " + _TRANSPORT_OVERRIDE + _TRANSPORT_SUFFIX
+
+
+def transport_rules(module: str) -> str:
+    if module != "CP-5":
+        return TRANSPORT_RULES
+    return (
+        _TRANSPORT_PREFIX
+        + _SELF_VERDICT
+        + " as your own front-matter self-verdict (`qa_status:`): "
+        + _TRANSPORT_OVERRIDE
+        + "This front-matter self-verdict prohibition applies only to CP-5's own front-matter "
+        "self-verdict (`qa_status:`, confidence score, confidence band, Audit Summary score) "
+        "and does not omit or override the CP-5 method's required T5.1 register or "
+        "its required "
+        "QA Status column. When upstream data is unavailable, the T5.1 register takes a "
+        "justified "
+        "`Not supplied: <reason>` entry; omitting T5.1 or "
+        "any required T5.1 column remains rejected.\n\n"
+        "Omitting the register or any required column is rejected.\n\n" + _TRANSPORT_SUFFIX
+    )
+
+
+# Every module, directly after the transport rules. Owner, 2026-11-13: "inter module communication
 # should [be] handled by orchestrator, so does not need to be held in the instructions". The last
 # sentence is the controller's (T4 ruling R4): the methods' own validators (`required_register_ids`,
 # `appendix_contract`, the lossless profile, `completeness_check.py`) are never run here, but

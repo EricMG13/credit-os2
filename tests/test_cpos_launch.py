@@ -2100,20 +2100,21 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 1,192,809; distressed_restructuring 1,229,964.
 # 2026-12-15 (QA root cause S6b, #662 on #661 and #676), measured on this merge: credit_snapshot
 # 1,707,073; covenant_refinancing 1,194,519; distressed_restructuring 1,231,674; Lite 741,171.
+# 2026-12-29, Slice 3: CP-5 adds 548 characters, including when selected in Custom.
 # 2026-12-29 (Slice 6): SOURCES_RULES adds 258 characters per instruction, excluding CP-8.
 INSTRUCTION_BUDGET = {
     "credit_screening": 372_201,
-    "deep_credit_assessment": 1_908_477,
+    "deep_credit_assessment": 1_909_025,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
-    "custom": 1_908_477,
+    "custom": 1_909_025,
     "lite_credit_assessment": 743_751,
-    "credit_snapshot": 1_711_717,
-    "covenant_refinancing": 1_197_873,
-    "distressed_restructuring": 1_235_286,
-    "earnings_update": 704_680,
-    "portfolio_decision": 988_503,
-    "relative_value": 1_136_241,
+    "credit_snapshot": 1_712_265,
+    "covenant_refinancing": 1_198_421,
+    "distressed_restructuring": 1_235_834,
+    "earnings_update": 705_228,
+    "portfolio_decision": 989_051,
+    "relative_value": 1_136_789,
     "short_snapshot": 172_623,
 }
 
@@ -2902,6 +2903,7 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # the text hashes to S10's 0c37de13...
 # 2026-12-15 (number style wording): the voice and CP-8 wording and the CP-4C example (E5); at the
 # lead branch tip (31c4562ef) the text hashes to 7070438a...
+# 2026-12-29, Slice 3: CP-5 adds 548 characters, including when selected in Custom.
 # 2026-12-29 (Slice 6): pin the executed CP-4 instructions with the Sources provenance contract.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
     "d328f48e9b2508d3345c06243d7f6c31fcb8524274216509640b3eb707f9b7ed"

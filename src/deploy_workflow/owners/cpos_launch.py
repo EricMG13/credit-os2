@@ -308,6 +308,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     cp2_scorecard_block,
     cp2a_pinned_block,
     scoped_cp2_scorecard_block,
+    transport_rules,
     voice_rules,
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
@@ -484,6 +485,7 @@ __all__ = [
     "has_scope",
     "host_request",
     "host_review_lines",
+    "instructions",
     "method_heading",
     "method_sections",
     "methods_for",
@@ -839,7 +841,7 @@ def _pin_one_issuer_file(
     host: bool,
     origins: dict[str, str],
     read_pages: Callable[[str, bytes, bool], list[str]],
-) -> tuple[str, bytes, tuple[str, ...], bool, bool]:
+) -> tuple[str, bytes, tuple[str, ...], bool, bool, int]:
     if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
         # A host session reads both the source name and its resolved path in the request block:
         # a line break or control character in either could forge a line of it.
@@ -869,10 +871,12 @@ def _pin_one_issuer_file(
         tuple(pages[:FIRST_PAGES]),
         _has_readable_text(pages),
         is_html,
+        len(pages),
     )
 
 
 class _IssuerFileOptions(TypedDict, total=False):
+    page_counts: dict[str, tuple[str, int]]
     cover_only: bool
     host: bool
     unpinned_pdfs: frozenset[str]
@@ -944,7 +948,7 @@ def _issuer_files(
         ):
             ignored.append(name)
             continue
-        key, data, first_pages, readable_text, is_html = _pin_one_issuer_file(
+        key, data, first_pages, readable_text, is_html, page_count = _pin_one_issuer_file(
             path, name, host=host, origins=origins, read_pages=read_pages
         )
         covers[key] = (name, first_pages, readable_text)
@@ -953,6 +957,8 @@ def _issuer_files(
             pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(data))
         else:
             pinned[key] = HandoffInput(path=os.path.relpath(path, directory), sha256=_sha(data))
+        if not cover_only and "page_counts" in options:
+            options["page_counts"][key] = (pinned[key].sha256, page_count)
     if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
@@ -1583,6 +1589,19 @@ def _instructions(
     # CP-4's source gate reads its legal documents; Plan 3 (Primary scope) will read its run type.
     context: RunContext,
 ) -> bytes:
+    return instructions(run, module, routes, context=context)
+
+
+def instructions(
+    run: Run,
+    module: str,
+    routes: Sequence[MarkdownRoute] = (),
+    *,
+    context: RunContext | None = None,
+) -> bytes:
+    """Assemble a module prompt, including report selectors when routes are supplied."""
+    if module == "CP-4" and context is None:
+        raise ValueError("CP-4 instructions require the run context")
     asked: list[MarkdownRoute | OwnerTable] = [r for r in routes if r.module_id == module]
     # A report selector named like a reader passage (CP-2's `Key findings`) is that passage: it
     # is written once, as the passage, or the section would repeat and delivery would refuse it.
@@ -1619,9 +1638,13 @@ def _instructions(
         "mechanics. Keep every analytical duty. Method issuers are examples, never evidence.\n\n"
         f"Source `{CONTEXT_SOURCE_ID}` gives dated run settings and inputs, never issuer evidence. "
         "A blank input is missing.\n\n"
-        + (f"{_SOURCE_GATE}\n\n" if module == "CP-4" and no_legal_documents(context) else "")
+        + (
+            f"{_SOURCE_GATE}\n\n"
+            if module == "CP-4" and context is not None and no_legal_documents(context)
+            else ""
+        )
         + LIVE_READING
-        + TRANSPORT_RULES
+        + transport_rules(module)
         + ROUTING_RULES
         + scope
         + (PRESENCE_RULE if phases or has_scope(module, run.pathway) else "")
@@ -2115,14 +2138,49 @@ def _refuse_provider_settings(given: Mapping[str, bool]) -> None:
         raise LaunchRefused(f"--config host calls no provider and does not take {', '.join(named)}")
 
 
+def _pricing_file(directory: Path, relative: str) -> bytes:
+    # Issuer pins can start with ".." before the output directory exists.
+    path = Path(os.path.abspath(directory / relative))
+    for component in (*reversed(path.parents), path):
+        if component.is_symlink() or component.is_junction():
+            raise ValueError(f"pricing input crosses a symlink or junction: {component}")
+    return _read_regular_bytes(path)
+
+
+def _cp0_page_counts(
+    directory: Path,
+    sources: Mapping[str, HandoffInput],
+    staged: Mapping[str, bytes],
+    page_counts: Mapping[str, tuple[str, int]] | None = None,
+) -> dict[str, int]:
+    counts = {}
+    for name, spec in sources.items():
+        # Converted filings and refreshed workbooks are pinned before they reach disk.
+        if Path(spec.path).is_absolute():
+            raise ValueError(f"absolute pricing input path: {spec.path}")
+        if page_counts is not None and name in page_counts:
+            digest, count = page_counts[name]
+            if digest == spec.sha256 and type(count) is int and count > 0:
+                counts[name] = count
+                continue
+        raw = staged[spec.path] if spec.path in staged else _pricing_file(directory, spec.path)
+        if _sha(raw) != spec.sha256:
+            raise ValueError(f"cpos_input_changed: {name}")
+        counts[name] = len(_pages(name, raw))
+    return counts
+
+
 def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
     config: str,
     run: Run,
     texts: Mapping[str, bytes],
     sources: Mapping[str, HandoffInput],
     *,
+    directory: Path,
+    staged: Mapping[str, bytes],
     high: frozenset[str],
     web_search: bool,
+    page_counts: Mapping[str, tuple[str, int]] | None = None,
 ) -> Decimal:
     """What one call of the largest module counts against the cap while in flight. CP-0 can be
     sized now; later modules are estimated from their instructions, whose upstream handoffs are
@@ -2145,6 +2203,7 @@ def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
         run,
         texts["CP-0"],
         {name: spec.sha256 for name, spec in cp0_sources.items()},
+        source_pages=_cp0_page_counts(directory, cp0_sources, staged, page_counts),
         config=config,
         max_output=output_limit(config),
         effort="high" if "CP-0" in high else CONFIGS[config].effort,
@@ -2723,10 +2782,12 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         requested_modules=requested,
         phase_selection=phase_selection,
     )
+    page_counts: dict[str, tuple[str, int]] = {}
     pinned, converted, ignored, covers = _issuer_files(
         folder,
         context_path,
         directory,
+        page_counts=page_counts,
         host=host,
         unpinned_pdfs=unpinned_pdfs,
         pinned_pdfs=pinned_pdfs or {},
@@ -2842,7 +2903,17 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
     }
     high = sent_at_high(config, high_modules, ordered)
-    hold = _first_call_hold(config, run, texts, own_sources, high=high, web_search=web_search)
+    hold = _first_call_hold(
+        config,
+        run,
+        texts,
+        own_sources,
+        directory=directory,
+        staged={**converted, **staged_rv, own_sources[CONTEXT_SOURCE_ID].path: raw_context},
+        page_counts=page_counts,
+        high=high,
+        web_search=web_search,
+    )
     frozen = held is not None or approved is not None
     direction_comparison = prior is not None
     if not host and prior is not None and history.runs:
