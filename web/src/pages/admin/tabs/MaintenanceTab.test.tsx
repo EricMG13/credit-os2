@@ -24,9 +24,9 @@ const click = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 
 async function confirmOperation(name: string, decision = "Confirm") {
   fireEvent.click(await screen.findByRole("button", { name }));
-  const dialog = await screen.findByRole("dialog", { name });
+  const dialog = screen.getByRole("dialog", { name });
   fireEvent.click(within(dialog).getByRole("button", { name: decision }));
-  expect(screen.queryByRole("dialog", { name })).toBeNull();
+  expect(dialog).not.toBeInTheDocument();
 }
 
 it("loads the nine stores only on request and refreshes from the server", async () => {
@@ -89,7 +89,7 @@ const verifiedBackupMetadata = {
   backups: [
     { id: "backup-17", createdAt: "2026-12-22T01:00:00Z", verified: true },
     { id: "backup-23", createdAt: "2026-12-23T01:00:00Z", verified: true },
-    { id: "unverified-backup", createdAt: "2026-12-24T01:00:00Z", verified: false },
+    { id: "backup-unverified", createdAt: "2026-12-24T01:00:00Z", verified: false },
   ],
   lastVerifiedBackup: { id: "backup-23", verifiedAt: "2026-12-23T01:05:00Z" },
   authorityState: { complete: true, revision: "authority-6" },
@@ -118,7 +118,7 @@ it("offers verified backups and shows the latest verification and authority revi
   expect(selector).toBeEnabled();
   expect(within(selector).getByRole("option", { name: "backup-17" })).toBeInTheDocument();
   expect(within(selector).getByRole("option", { name: "backup-23" })).toBeInTheDocument();
-  expect(within(selector).queryByRole("option", { name: "unverified-backup" })).toBeNull();
+  expect(within(selector).queryByRole("option", { name: "backup-unverified" })).toBeNull();
   fireEvent.change(selector, { target: { value: "backup-17" } });
   expect(selector).toHaveValue("backup-17");
   expect(operations.getByText("Last verified backup").nextElementSibling).toHaveTextContent(
@@ -127,6 +127,79 @@ it("offers verified backups and shows the latest verification and authority revi
   expect(operations.getByText("Authority reconciliation").nextElementSibling).toHaveTextContent(
     "Complete · Revision authority-6",
   );
+});
+
+it("hides filtered backup IDs in visible copy and submits the exact selected ID", async () => {
+  const id = "backup-USD-01";
+  const label = "Verified backup (identifier hidden)";
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        stores,
+        backups: [{ id, createdAt: "2026-12-23T01:00:00.123456+00:00", verified: true }],
+        lastVerifiedBackup: { id, verifiedAt: "2026-12-23T01:05:00.123456+00:00" },
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ message: "Restore drill completed." }));
+  vi.stubGlobal("fetch", fetcher);
+  const { baseElement } = render(<MaintenanceTab />);
+
+  click("Load maintenance status");
+  const option = await screen.findByRole("option", { name: label });
+  const selector = screen.getByRole("combobox", { name: "Backup snapshot" });
+  expect(selector).toBeEnabled();
+  expect(option).toHaveAttribute("value", id);
+  expect(screen.getByText("Last verified backup").nextElementSibling).toHaveTextContent(
+    `${label} · 23 Dec 2026, 01:05 UTC`,
+  );
+  fireEvent.change(selector, { target: { value: id } });
+  expect(selector).toHaveValue(id);
+
+  click("Restore drill");
+  const dialog = within(await screen.findByRole("dialog", { name: "Restore drill" }));
+  expect(dialog.getByText(label)).toBeVisible();
+  expect(baseElement).not.toHaveTextContent(/USD|No verified backup/);
+  const reason = "Quarterly recovery check";
+  fireEvent.change(dialog.getByRole("textbox", { name: /^Reason/ }), { target: { value: reason } });
+  fireEvent.click(dialog.getByRole("button", { name: "Run restore drill" }));
+
+  expect(await screen.findByText("Restore drill completed.")).toBeVisible();
+  expect(fetcher).toHaveBeenNthCalledWith(2, `${BASE}/restore-drill`, {
+    ...requestOptions,
+    method: "POST",
+    body: JSON.stringify({ reason, backup_id: id }),
+    headers: { "Content-Type": "application/json" },
+  });
+});
+
+it.each([
+  { label: "a non-array backup list", metadata: { backups: {} } },
+  {
+    label: "a backup with an invalid creation timestamp",
+    metadata: { backups: [{ id: "backup-23", createdAt: "0", verified: true }] },
+  },
+  {
+    label: "a last verified backup with an invalid ID",
+    metadata: { lastVerifiedBackup: { id: "backup-../23", verifiedAt: "2026-12-23T01:05:00Z" } },
+  },
+  {
+    label: "a last verified backup with a missing verification timestamp",
+    metadata: { lastVerifiedBackup: { id: "backup-23" } },
+  },
+])("reports $label as unreadable backup metadata", async ({ metadata }) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ stores, ...metadata })),
+  );
+  render(<MaintenanceTab />);
+
+  click("Load maintenance status");
+  expect(await screen.findByRole("alert")).toHaveTextContent("unreadable backup metadata");
+  expect(screen.getByRole("combobox", { name: "Backup snapshot" })).toHaveDisplayValue(
+    "Metadata unavailable",
+  );
+  expect(screen.queryByText(/^No verified backups?$/)).toBeNull();
 });
 
 it.each([

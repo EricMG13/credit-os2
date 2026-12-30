@@ -44,6 +44,9 @@ export type MaintenanceJobs = MaintenanceMetadata & { schedule: ScheduledJob[]; 
 export type MaintenanceReply<T> = { kind: "ready"; value: T } | { kind: "unavailable" };
 
 const BASE = "/admin/api/maintenance";
+const BACKUP_ID = /^backup-(?!.*\.\.)[A-Za-z0-9._-]+$/u;
+const BACKUP_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
+const UNREADABLE_BACKUP_METADATA = "The server returned unreadable backup metadata.";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -61,24 +64,45 @@ function readStores(stores: unknown): StoreDiagnostic[] {
   });
 }
 
-function readBackup(value: unknown): BackupSnapshot | null {
-  if (!isRecord(value) || typeof value.verified !== "boolean") return null;
-  const id = opsText(value.id);
-  const createdAt = opsText(value.createdAt);
-  return id && createdAt ? { id, createdAt, verified: value.verified } : null;
+function readBackupId(value: unknown): string | null {
+  return typeof value === "string" && BACKUP_ID.test(value) ? value : null;
+}
+
+export function backupDisplayLabel(id: string): string {
+  return opsText(id) ?? "Verified backup (identifier hidden)";
+}
+
+function readBackupTimestamp(value: unknown): string | null {
+  if (typeof value !== "string" || !BACKUP_TIMESTAMP.test(value)) return null;
+  return Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+function readBackup(value: unknown): BackupSnapshot {
+  if (!isRecord(value) || typeof value.verified !== "boolean") {
+    throw new Error(UNREADABLE_BACKUP_METADATA);
+  }
+  const id = readBackupId(value.id);
+  const createdAt = readBackupTimestamp(value.createdAt);
+  if (id === null || createdAt === null) throw new Error(UNREADABLE_BACKUP_METADATA);
+  return { id, createdAt, verified: value.verified };
 }
 
 function readMetadata(body: Record<string, unknown>): MaintenanceMetadata {
   const { backups, lastVerifiedBackup, authorityState } = body;
   const metadata: MaintenanceMetadata = {};
   if (backups !== undefined) {
-    const rows: unknown[] = Array.isArray(backups) ? backups : [];
-    metadata.backups = rows.map(readBackup).filter((backup) => backup !== null);
+    if (!Array.isArray(backups)) throw new Error(UNREADABLE_BACKUP_METADATA);
+    const rows: unknown[] = backups;
+    metadata.backups = rows.map(readBackup);
   }
-  if (lastVerifiedBackup !== undefined) {
-    const lastId = isRecord(lastVerifiedBackup) ? opsText(lastVerifiedBackup.id) : null;
-    const verifiedAt = isRecord(lastVerifiedBackup) ? opsText(lastVerifiedBackup.verifiedAt) : null;
-    metadata.lastVerifiedBackup = lastId && verifiedAt ? { id: lastId, verifiedAt } : null;
+  if (lastVerifiedBackup === null) {
+    metadata.lastVerifiedBackup = null;
+  } else if (lastVerifiedBackup !== undefined) {
+    if (!isRecord(lastVerifiedBackup)) throw new Error(UNREADABLE_BACKUP_METADATA);
+    const id = readBackupId(lastVerifiedBackup.id);
+    const verifiedAt = readBackupTimestamp(lastVerifiedBackup.verifiedAt);
+    if (id === null || verifiedAt === null) throw new Error(UNREADABLE_BACKUP_METADATA);
+    metadata.lastVerifiedBackup = { id, verifiedAt };
   }
   if (authorityState !== undefined) {
     metadata.authorityState =

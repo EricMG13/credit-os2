@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_iq_70a_sealed_archive import HANDOFF, NEWS, RUN, SELECTED, populate, sha
@@ -13,6 +14,11 @@ from tools import sealed_archive as archive
 _SIGNAL = {"schema": "signal_authority/1", "signal_store_id": "store-1", "items": []}
 _SIGNAL_SEAL = {"signal_authority_schema": "signal_authority/1", "signal_authority": _SIGNAL}
 _LEGACY_HANDOFF = b"Legacy handoff"
+
+
+def _completion_file(completion: dict[str, object]) -> tuple[str, bytes]:
+    raw = json.dumps(completion).encode()
+    return f"completed-{sha(raw)}.json", raw
 
 
 def _sealed_handoff(fault: str) -> dict[str, bytes]:
@@ -101,7 +107,7 @@ def _completed_run(
         {"files": {name: sha(raw) for name, raw in outputs.items()}, **receipt_signal}
     ).encode()
     workflow = b'{"run": {"issuer_id": "issuer"}}'
-    completion = {
+    completion: dict[str, object] = {
         "kind": "cpos-handoff-snapshot/1" if fault == "kind" else "cpos-markdown-delivery/1",
         "delivery_manifest_sha256": "0" * 64 if fault == "manifest" else digest,
         "delivery_sha256": "1" * 64 if fault == "receipt" else sha(receipt),
@@ -109,8 +115,7 @@ def _completed_run(
         "modules": {module: handoff["path"] for module, handoff in handoffs.items()},
         "module_execution": dict.fromkeys(handoffs, "retained-response-replay"),
     }
-    raw = json.dumps(completion).encode()
-    name = f"completed-{sha(raw)}.json"
+    name, raw = _completion_file(completion)
     files.update(
         {
             f"{RUN}/delivery-{digest}.json": seal,
@@ -123,6 +128,103 @@ def _completed_run(
         files[f"{RUN}/{name}"] = raw + b" " if fault == "tampered" else raw
     populate(root, files)
     return digest, name, completion
+
+
+def _snapshot_run(root: Path, *, legacy: bool) -> tuple[str, dict[str, object], dict[str, bytes]]:
+    delivered = ("CP-1", "CP-1A", "CP-2")
+    handoffs = {
+        module: HANDOFF | {"path": HANDOFF["path"].replace("/CP-1/", f"/{module}/")}
+        for module in delivered
+    }
+    attempts = {
+        path.replace("/CP-1/", f"/{module}/"): data
+        for module in ("CP-0", *delivered)
+        for path, data in _sealed_handoff("").items()
+    }
+    cp0 = HANDOFF["path"].replace("/CP-1/", "/CP-0/")
+    seal: dict[str, object] = {
+        "run": {"issuer_id": "issuer"},
+        "layout": None,
+        "handoffs": handoffs,
+        **_SIGNAL_SEAL,
+    }
+    if legacy:
+        handoff, origin, legacy_files = _legacy_handoff("CP-0", "")
+        attempts = {path: raw for path, raw in attempts.items() if "/CP-0/" not in path}
+        attempts.update(legacy_files)
+        seal["legacy_signal_origins"] = {"CP-0": origin}
+        cp0 = handoff["path"]
+    sealed = json.dumps(seal).encode()
+    digest = sha(sealed)
+    outputs = dict.fromkeys((f"{module}.md" for module in delivered), b"md")
+    outputs["view.json"] = b'{"mode":"candidate"}'
+    outputs["report-view.json"] = b'{"blocks":[]}'
+    pins = {name: sha(raw) for name, raw in outputs.items()}
+    receipt_record = {"files": pins, "kind": "manual_handoff_delivery", **_SIGNAL_SEAL}
+    receipt = json.dumps(receipt_record).encode()
+    workflow = b'{"run":{"issuer_id":"issuer"}}'
+    modules = {m: handoff["path"] for m, handoff in handoffs.items()} | {"CP-0": cp0}
+    expected: dict[str, object] = {
+        "kind": "cpos-handoff-snapshot/1",
+        "modules": modules,
+        "module_execution": dict.fromkeys(modules, "retained-response-replay"),
+        "delivery_manifest_sha256": digest,
+        "delivery_sha256": sha(receipt),
+        "workflow_sha256": sha(workflow),
+    }
+    name, raw = _completion_file(expected)
+    delivery = f"{RUN}/deliveries/completed"
+    populate(
+        root,
+        attempts
+        | {f"{delivery}/{name}": raw for name, raw in outputs.items()}
+        | {
+            f"{delivery}/delivery.json": receipt,
+            f"{RUN}/{name}": raw,
+            f"{RUN}/delivery-{digest}.json": sealed,
+            f"{RUN}/workflow.json": workflow,
+        },
+    )
+    return digest, expected, attempts
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["sealed-cp0", "legacy-cp0"])
+def test_restored_snapshot_keeps_undelivered_module_attempt(tmp_path: Path, legacy: bool) -> None:
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
+    digest, expected, attempts = _snapshot_run(source, legacy=legacy)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert archive.verify_sealed_archive(bundle) == manifest
+    assert archive.restore_sealed_archive(archive_dir=bundle, root=restored) == manifest
+    folder = restored / RUN
+    [(_, completion)] = library_index.completion_records(folder)
+    assert completion == expected
+    delivery, pins = library_index.delivery_folder(
+        folder, completion["delivery_sha256"], receipt_hash=True
+    )
+    assert delivery == "deliveries/completed"
+    assert pins == {
+        "CP-1.md": sha(b"md"),
+        "CP-1A.md": sha(b"md"),
+        "CP-2.md": sha(b"md"),
+        "view.json": sha(b'{"mode":"candidate"}'),
+        "report-view.json": sha(b'{"blocks":[]}'),
+    }
+    assert {path: (restored / path).read_bytes() for path in attempts} == attempts
+
+
+def test_snapshot_legacy_origin_still_requires_matching_attempt_store(tmp_path: Path) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, attempts = _snapshot_run(source, legacy=True)
+    signal = json.dumps(_SIGNAL | {"signal_store_id": "other"}).encode()
+    for path, raw in attempts.items():
+        if path.endswith(".signal_authority.json"):
+            (source / path).write_bytes(signal)
+        if path.endswith(".review.json") and "/CP-0/" not in path:
+            review = json.loads(raw) | {"signal_authority_sha256": sha(signal)}
+            (source / path).write_text(json.dumps(review), encoding="utf-8")
+    with pytest.raises(archive.SealedArchiveError, match="Invalid run signal authority"):
+        archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert not bundle.exists()
 
 
 def test_restored_completion_reopens_verified_delivery(tmp_path: Path) -> None:
@@ -167,6 +269,12 @@ def test_verify_refuses_invalid_run_signal_authority(tmp_path: Path, fault: str)
     manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
     (bundle / RUN / name).unlink()
     _completed_run(bundle, fault)
+    _relist_archive_files(bundle, manifest)
+    with pytest.raises(archive.SealedArchiveError, match="Invalid run signal authority"):
+        archive.verify_sealed_archive(bundle)
+
+
+def _relist_archive_files(bundle: Path, manifest: dict[str, Any]) -> None:
     rows = []
     for path in (bundle / RUN).rglob("*"):
         if path.is_file():
@@ -176,8 +284,72 @@ def test_verify_refuses_invalid_run_signal_authority(tmp_path: Path, fault: str)
             )
     manifest["runs"][0]["files"] = rows
     (bundle / archive.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
-    with pytest.raises(archive.SealedArchiveError, match="Invalid run signal authority"):
+
+
+def _change_completion_receipt(
+    root: Path, original: str, completion: dict[str, object], fault: str
+) -> None:
+    delivery = f"{RUN}/deliveries/alternate"
+    outputs = {"CP-1.md": b"md", "view.json": b'{"mode": "analysis"}', "report.html": b"old"}
+    pins = {name: sha(raw) for name, raw in outputs.items()}
+    receipt: dict[str, object] = {"files": pins, **_SIGNAL_SEAL}
+    changed = dict(completion)
+    if fault == "conflicting-id":
+        changed["delivery_id"] = "alternate"
+    elif fault == "conflicting-report-pin":
+        changed.update(delivery_id="completed", report_sha256=pins["report.html"])
+    elif fault == "missing-id":
+        changed["delivery_id"] = "not-archived"
+    else:
+        changed.pop("delivery_sha256")
+        changed["report_sha256"] = pins["report.html"]
+    if fault == "legacy-signal":
+        receipt["signal_authority"] = _SIGNAL | {"signal_store_id": "other"}
+    name, raw = _completion_file(changed)
+    (root / RUN / original).unlink()
+    populate(
+        root,
+        {f"{delivery}/{name}": raw for name, raw in outputs.items()}
+        | {f"{delivery}/delivery.json": json.dumps(receipt).encode(), f"{RUN}/{name}": raw},
+    )
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("conflicting-id", "different receipt"),
+        ("conflicting-report-pin", "different receipt"),
+        ("missing-id", "completion delivery ID"),
+        ("legacy-signal", "Invalid run signal authority"),
+    ],
+)
+def test_archive_and_verify_refuse_wrong_selected_receipt(
+    tmp_path: Path, fault: str, reason: str
+) -> None:
+    source, bundle, rejected = (tmp_path / name for name in ("source", "archive", "rejected"))
+    digest, name, completion = _completed_run(source)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+
+    _change_completion_receipt(source, name, completion, fault)
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.archive_sealed_files(root=source, destination=rejected, runs={"r1": digest})
+    assert not rejected.exists()
+
+    _change_completion_receipt(bundle, name, completion, fault)
+    _relist_archive_files(bundle, manifest)
+    with pytest.raises(archive.SealedArchiveError, match=reason):
         archive.verify_sealed_archive(bundle)
+
+
+def test_archive_reopens_selected_legacy_receipt(tmp_path: Path) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, name, completion = _completed_run(source)
+    _change_completion_receipt(source, name, completion, "legacy-valid")
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert archive.verify_sealed_archive(bundle) == manifest
+    folder = bundle / RUN
+    delivery = library_index.verified_delivery(folder, library_index.report_completion(folder))
+    assert delivery["folder"] == "deliveries/alternate"
 
 
 def test_restore_refuses_archive_whose_completion_was_removed(tmp_path: Path) -> None:

@@ -20,12 +20,19 @@ from typing import Any, BinaryIO
 
 from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthorityRevoked
 from deploy_workflow.library_index import REPORT_KIND
-from deploy_workflow.owners.cpos_history import run_signal_authority, verify_legacy_attempt
+from deploy_workflow.owners.cpos_history import (
+    _receipt_signal_authority,
+    _selected_handoff_authority,
+    requests_signal_authority,
+    run_signal_authority,
+    verify_legacy_attempt,
+)
 
 MANIFEST_NAME = "sealed-archive-manifest.json"
 SCHEMA_VERSION = 1
 _RUNS, _PORTFOLIOS = "_engine/runs", "_engine/reference_portfolios/runs"
 _EDITIONS, _RECEIPT = "editions", "delivery.json"
+_SNAPSHOT_KIND = "cpos-handoff-snapshot/1"
 _RESPONSE, _REQUEST = ".response.md", ".request.json"
 _REVIEW, _SIGNAL = ".review.json", ".signal_authority.json"
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -38,6 +45,7 @@ _DIR_FLAGS = (
     (_DIRECTORY and _NOFOLLOW and _DIRECTORY | _NOFOLLOW) if os.open in os.supports_dir_fd else 0
 )
 _Record = dict[str, Any]
+_Receipt = tuple[str, _Record]
 _GROUPS = (("runs", _RUNS, "run_folder"), ("reference_portfolios", _PORTFOLIOS, "run_id"))
 
 
@@ -156,38 +164,63 @@ def _json(path: Path, pin: str | None = None) -> dict[str, Any]:
     return _object(json.loads(raw, object_pairs_hook=_strict_json, parse_constant=_strict_json))
 
 
-def _completed_receipt(
-    completion: _Record, receipts: Mapping[str, tuple[str, _Record]]
-) -> tuple[str, _Record]:
-    receipt_sha = completion.get("delivery_sha256")
-    by_receipt = isinstance(receipt_sha, str) and _SHA.fullmatch(receipt_sha) is not None
-    stated = _digest(receipt_sha if by_receipt else completion.get("report_sha256"))
-    for folder, (digest, pins) in receipts.items():
+def _receipt_by_digest(
+    receipts: Mapping[str, _Receipt], stated: str, *, by_receipt: bool
+) -> tuple[str, _Receipt]:
+    for folder in sorted(receipts):
+        digest, pins = receipts[folder]
         if (digest if by_receipt else pins.get("report.html")) == stated:
-            return folder, pins
+            return folder, (digest, pins)
     raise SealedArchiveError("No archived delivery matches the completion record.")
 
 
-def _check_completion_handoffs(completion: _Record, handoffs: _Record, pins: _Record) -> None:
+def _completed_receipt(
+    folder: str, completion: _Record, receipts: Mapping[str, _Receipt]
+) -> tuple[str, _Receipt]:
+    if "delivery_id" not in completion:
+        receipt_sha = completion.get("delivery_sha256")
+        by_receipt = isinstance(receipt_sha, str) and _SHA.fullmatch(receipt_sha) is not None
+        stated = _digest(receipt_sha if by_receipt else completion.get("report_sha256"))
+        return _receipt_by_digest(receipts, stated, by_receipt=by_receipt)
+
+    delivery_id = _segment(completion["delivery_id"])
+    relative = f"{folder}/deliveries/{delivery_id}"
+    if relative not in receipts:
+        raise SealedArchiveError("No archived delivery matches the completion delivery ID.")
+    for field, by_receipt in (("delivery_sha256", True), ("report_sha256", False)):
+        if field in completion:
+            stated = _digest(completion[field])
+            match, _ = _receipt_by_digest(receipts, stated, by_receipt=by_receipt)
+            _require(match == relative, "Completion delivery ID names a different receipt.")
+    return relative, receipts[relative]
+
+
+def _check_completion_handoffs(
+    completion: _Record, handoffs: _Record, pins: _Record, *, snapshot: bool
+) -> _Record:
     modules = _object(completion.get("modules"))
     execution = _object(completion.get("module_execution"))
+    delivered, produced = handoffs.keys(), modules.keys()
+    valid_modules = delivered <= produced if snapshot else delivered == produced
     _require(
-        modules and modules.keys() == handoffs.keys() == execution.keys(),
+        delivered and valid_modules and produced == execution.keys(),
         "Completion and delivery name different handoffs.",
     )
-    for module, path in modules.items():
-        handoff = _object(handoffs[module])
+    for module, entry in handoffs.items():
+        handoff = _object(entry)
         _require(
-            path == handoff.get("path") and pins.get(f"{module}.md") == handoff.get("sha256"),
+            modules[module] == handoff.get("path")
+            and pins.get(f"{module}.md") == handoff.get("sha256"),
             "Completion handoff does not match the archived delivery.",
         )
+    return {module: path for module, path in modules.items() if module not in handoffs}
 
 
 def _legacy_origins(
-    seal: Mapping[str, object], handoffs: Mapping[str, object]
+    seal: Mapping[str, object], allowed_modules: set[str]
 ) -> dict[str, LegacySignalOrigin]:
     origins = _object(seal.get("legacy_signal_origins", {}))
-    _require(origins.keys() <= handoffs.keys(), "Invalid legacy signal origins.")
+    _require(origins.keys() <= allowed_modules, "Invalid legacy signal origins.")
     try:
         return {
             module: LegacySignalOrigin.model_validate(_object(value))
@@ -195,6 +228,35 @@ def _legacy_origins(
         }
     except ValueError as error:
         raise SealedArchiveError("Invalid legacy signal origin.") from error
+
+
+def _verify_completion_signal(
+    folder: Path, digest: str, seal: Mapping[str, object], receipt: _Record
+) -> None:
+    try:
+        sealed = "signal_authority" in seal or "signal_authority_schema" in seal
+        manifest_set = _receipt_signal_authority(seal, "delivery manifest")
+        receipt_set = _receipt_signal_authority(receipt, _RECEIPT)
+        _require(not sealed or receipt_set == manifest_set, "Invalid run signal authority.")
+
+        origins = _object(seal.get("legacy_signal_origins", {}))
+        handoffs = _object(seal.get("handoffs"))
+        if origins.keys() <= handoffs.keys():
+            run_signal_authority(folder, manifest_sha=digest)
+            return
+
+        # Snapshot-only legacy attempts were pinned above. The history reader expects only
+        # delivered origins when it checks the selected handoffs.
+        _, requests_sealed = requests_signal_authority(folder)
+        _require(sealed or not requests_sealed, "Invalid run signal authority.")
+        delivered = {module: origin for module, origin in origins.items() if module in handoffs}
+        delivered_seal = dict(seal) | {"legacy_signal_origins": delivered}
+        admitted = _selected_handoff_authority(folder, delivered_seal, sealed)
+        _require(set(admitted.items).issubset(manifest_set.items), "Invalid run signal authority.")
+        # Union also verifies that the Signal store identities agree.
+        manifest_set.union(receipt_set).union(admitted)
+    except (SignalAuthorityRevoked, ValueError) as error:
+        raise SealedArchiveError("Invalid run signal authority.") from error
 
 
 class _Inventory:
@@ -257,15 +319,19 @@ class _Inventory:
             self.take(f"{folder}/{_segment(name)}", pin=_digest(digest))
         return self.files[start]["sha256"], pins
 
-    def _attempt(self, stem: str, response_pin: str | None = None) -> None:
+    def _attempt(
+        self, stem: str, response_pin: str | None = None, *, selected: bool = False
+    ) -> None:
         review = self.json(stem + _REVIEW)
         self.json(stem + _SIGNAL, _digest(review.get("signal_authority_sha256")))
         digest = review.get("response_sha256")
         _require(response_pin is None or digest == response_pin, "Review response pin mismatch.")
         response, request = stem + _RESPONSE, stem + _REQUEST
-        if response_pin is not None or _entry(self.root / response) is not None:
-            self.take(response, _digest(digest) if "response_sha256" in review else None)
-        if response_pin is not None or _entry(self.root / request) is not None:
+        required = selected or response_pin is not None
+        if required or _entry(self.root / response) is not None:
+            pin = _digest(digest) if required or "response_sha256" in review else None
+            self.take(response, pin)
+        if required or _entry(self.root / request) is not None:
             self.json(request)
 
     def _legacy_attempt(
@@ -288,13 +354,14 @@ class _Inventory:
         except SignalAuthorityRevoked as error:
             raise SealedArchiveError("Invalid legacy signal origin.") from error
 
-    def _handoffs(self, folder: str, seal: Mapping[str, object]) -> None:
+    def _handoffs(self, folder: str, seal: Mapping[str, object], extra: _Record) -> None:
         pins = _object(seal.get("handoffs"))
-        _require(len(pins) <= _MAX_GROUPS, "Archive handoff limit exceeded.")
-        legacy_origins = _legacy_origins(seal, pins)
+        modules = pins.keys() | extra.keys()
+        _require(len(modules) <= _MAX_GROUPS, "Archive handoff limit exceeded.")
+        legacy_origins = _legacy_origins(seal, modules)
         selected = set()
-        for module, pin in pins.items():
-            entry = _object(pin)
+        for module, pin in (pins | extra).items():
+            entry = _object(pin) if module in pins else {"path": pin}
             path = entry.get("path")
             if (
                 not isinstance(path, str)
@@ -303,13 +370,19 @@ class _Inventory:
             ):
                 raise SealedArchiveError("Invalid selected handoff path.")
             stem = f"{folder}/{match[1]}"
-            response_pin = _digest(entry.get("sha256"))
+            response_pin = _digest(entry.get("sha256")) if module in pins else None
             if (origin := legacy_origins.get(module)) is not None:
-                _require(response_pin == origin.response_sha256, "Legacy response pin mismatch.")
+                _require(
+                    response_pin is None or response_pin == origin.response_sha256,
+                    "Legacy response pin mismatch.",
+                )
                 self._legacy_attempt(folder, module, path, origin)
             else:
-                self._attempt(stem, response_pin)
+                self._attempt(stem, response_pin, selected=True)
             selected.add(stem)
+        self._news_attempts(folder, selected)
+
+    def _news_attempts(self, folder: str, selected: set[str]) -> None:
         news = f"{folder}/requests/CP-NEWS"
         fingerprints = self.children(self.root / news, optional=True)
         _require(fingerprints or _entry(self.root / news) is None, "Empty CP-NEWS directory.")
@@ -328,14 +401,13 @@ class _Inventory:
         seal = self.json(f"{folder}/delivery-{digest}.json", digest)
         if _entry(self.root / folder / _RECEIPT) is not None:
             self._receipt(folder, exact=False)
-        receipts: dict[str, tuple[str, _Record]] = {}
+        receipts: dict[str, _Receipt] = {}
         for subfolder in self.children(self.root / folder / "deliveries", optional=True):
             if (info := _entry(subfolder)) is not None and S_ISDIR(info.st_mode):
                 relative = f"{folder}/deliveries/{subfolder.name}"
                 receipt = self._receipt(relative, exact=True)
                 if not subfolder.name.startswith("."):
                     receipts[relative] = receipt
-        self._handoffs(folder, seal)
         self._completion(folder, digest, seal, receipts)
         return {"run_folder": name, "delivery_digest": digest, "files": self.files[start:]}
 
@@ -344,7 +416,7 @@ class _Inventory:
         folder: str,
         digest: str,
         seal: Mapping[str, object],
-        receipts: Mapping[str, tuple[str, _Record]],
+        receipts: Mapping[str, _Receipt],
     ) -> None:
         records = [
             (entry.name, match[1])
@@ -354,6 +426,7 @@ class _Inventory:
         # Early evidence-only seals have no CP-OS run identity or completion.
         current = "run" in seal
         if not records and not current:
+            self._handoffs(folder, seal, {})
             return
         _require(len(records) == 1, "Expected one sealed run completion record.")
         [(name, pin)] = records
@@ -363,18 +436,21 @@ class _Inventory:
             "Completion names a different delivery manifest.",
         )
         if current:
-            kind = "cpos-handoff-snapshot/1" if seal.get("layout") is None else REPORT_KIND
+            kind = _SNAPSHOT_KIND if seal.get("layout") is None else REPORT_KIND
             _require(completion.get("kind") == kind, "Completion kind differs from the seal.")
         if current or "workflow_sha256" in completion:
             self.json(f"{folder}/workflow.json", _digest(completion.get("workflow_sha256")))
-        relative, pins = _completed_receipt(completion, receipts)
-        _check_completion_handoffs(completion, _object(seal.get("handoffs")), pins)
-        _json((self.stage or self.root) / relative / "view.json", _digest(pins.get("view.json")))
+        relative, (receipt_sha, pins) = _completed_receipt(folder, completion, receipts)
+        snapshot = completion.get("kind") == _SNAPSHOT_KIND and seal.get("layout") is None
+        extra = _check_completion_handoffs(
+            completion, _object(seal.get("handoffs")), pins, snapshot=snapshot
+        )
+        self._handoffs(folder, seal, extra)
+        staged = self.stage or self.root
+        _json(staged / relative / "view.json", _digest(pins.get("view.json")))
         if current:
-            try:
-                run_signal_authority((self.stage or self.root) / folder, manifest_sha=digest)
-            except SignalAuthorityRevoked as error:
-                raise SealedArchiveError("Invalid run signal authority.") from error
+            receipt = _json(staged / relative / _RECEIPT, receipt_sha)
+            _verify_completion_signal(staged / folder, digest, seal, receipt)
 
     def _portfolio(self, run_id: str) -> dict[str, Any]:
         folder, start = Path(_PORTFOLIOS, run_id), len(self.files)

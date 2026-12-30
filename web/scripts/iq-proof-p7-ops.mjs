@@ -168,23 +168,37 @@ async function checkBrowserResponse(request) {
 }
 
 function serializeConsoleArgument(value) {
-  const seen = new WeakSet();
-  const json = JSON.stringify(value, (_key, current) => {
-    if (typeof current === "object" && current !== null) {
-      if (seen.has(current)) return "[Circular]";
-      seen.add(current);
+  // Playwright evaluates this function in the browser without its module scope.
+  function normalizeConsoleValue(value, seen = new WeakSet()) {
+    if (typeof value === "bigint" || typeof value === "symbol") return String(value);
+    if (typeof value === "function") return `[Function ${value.name || "anonymous"}]`;
+    if (typeof value !== "object" || value === null) return value;
+    if (seen.has(value)) return "[Circular]";
+    seen.add(value);
+
+    if (value instanceof Error) {
+      const keys = new Set(["name", "message", "stack", ...Object.keys(value)]);
+      if ("cause" in value) keys.add("cause");
+      if (Array.isArray(value.errors)) keys.add("errors");
+      return Object.fromEntries(
+        Array.from(keys, (key) => [key, normalizeConsoleValue(value[key], seen)]),
+      );
     }
-    if (current instanceof Error) {
-      const record = { name: current.name, message: current.message, stack: current.stack };
-      if ("cause" in current) record.cause = current.cause;
-      return { ...record, ...current };
+    if (value instanceof Map) {
+      return Array.from(value.entries(), ([key, entry]) => [
+        normalizeConsoleValue(key, seen),
+        normalizeConsoleValue(entry, seen),
+      ]);
     }
-    if (typeof current === "bigint") return String(current);
-    if (current instanceof Map) return Array.from(current.entries());
-    if (current instanceof Set) return Array.from(current.values());
-    return current;
-  });
-  return json === undefined ? String(value) : json;
+    if (value instanceof Set || Array.isArray(value)) {
+      return Array.from(value, (entry) => normalizeConsoleValue(entry, seen));
+    }
+    return Object.fromEntries(
+      Object.keys(value).map((key) => [key, normalizeConsoleValue(value[key], seen)]),
+    );
+  }
+
+  return JSON.stringify(normalizeConsoleValue(value)) ?? String(value);
 }
 
 function verifyConsoleSerialization() {
@@ -194,15 +208,30 @@ function verifyConsoleSerialization() {
   error.extra = propertyToken;
   error.self = error;
 
-  const serialized = serializeConsoleArgument(error);
-  const record = JSON.parse(serialized);
-  assert.deepEqual(record.cause, { nested: causeToken });
-  assert.equal(record.extra, propertyToken);
-  assert.equal(record.self, "[Circular]");
+  function assertErrorDetails() {
+    const serialized = serializeConsoleArgument(error);
+    const record = JSON.parse(serialized);
+    assert.equal(record.message, "Synthetic console error");
+    assert.deepEqual(record.cause, { nested: causeToken });
+    assert.equal(record.extra, propertyToken);
+    assert.equal(record.self, "[Circular]");
+    assert.equal(
+      countTokenLeaks(serialized, [causeToken, propertyToken]),
+      2,
+      "Console leak detector missed a synthetic token",
+    );
+  }
+  assertErrorDetails();
+  error.toJSON = () => ({ message: "masked" });
+  assertErrorDetails();
+
+  const aggregateToken = "synthetic-aggregate-token";
+  const serialized = serializeConsoleArgument(new AggregateError([new Error(aggregateToken)]));
+  assert.equal(JSON.parse(serialized).errors[0].message, aggregateToken);
   assert.equal(
-    countTokenLeaks(serialized, [causeToken, propertyToken]),
-    2,
-    "Console leak detector missed a synthetic token",
+    countTokenLeaks(serialized, [aggregateToken]),
+    1,
+    "Console leak detector missed a synthetic token in an aggregate error",
   );
 }
 
@@ -276,9 +305,22 @@ async function withPage(browser, viewport, options, journey) {
     } finally {
       page.off("console", onConsole);
       page.off("requestfinished", onRequestFinished);
-      for (let i = 0; i < pendingChecks.length; i++) {
-        const failure = await pendingChecks[i];
-        if (failure) failures.push(failure.error);
+      const timedOut = Symbol("Browser inspection drain timeout");
+      let timer;
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(timedOut), 10_000);
+      });
+      try {
+        for (const check of pendingChecks) {
+          const failure = await Promise.race([check, deadline]);
+          if (failure === timedOut) {
+            failures.push(new Error("Timed out draining browser inspection checks"));
+            break;
+          }
+          if (failure) failures.push(failure.error);
+        }
+      } finally {
+        clearTimeout(timer);
       }
     }
     if (failures.length === 1) throw failures[0];
@@ -553,6 +595,23 @@ async function offline(page, seed, modifiedEdition, artifacts, cell) {
   return { snapshotPrint, editionPrint, networkRequests };
 }
 
+async function assertOutputAncestor(output) {
+  let ancestor = output;
+  while (true) {
+    const parent = path.dirname(ancestor);
+    const entry = await lstat(ancestor).catch((error) => {
+      if (error.code !== "ENOENT" || parent === ancestor) throw error;
+      return null;
+    });
+    if (entry) {
+      assert.ok(entry.isDirectory(), "Proof output ancestor must be a directory");
+      assert.equal(await realpath(ancestor), ancestor, "Proof output must not traverse links");
+      return;
+    }
+    ancestor = parent;
+  }
+}
+
 async function run() {
   verifyConsoleSerialization();
   const revision = proofRevision(project);
@@ -561,6 +620,7 @@ async function run() {
   const configured = process.env.CREDIT_OS_IQ_PROOF_OUT || "proof-artifacts/iq-proof";
   const output = path.resolve(project, configured);
   assert.ok(output.startsWith(`${base}${path.sep}`), "Proof output must be under proof-artifacts");
+  await assertOutputAncestor(output);
   await mkdir(output, { recursive: true });
   assert.equal(await realpath(output), output, "Proof output must not traverse links");
   await using resources = new AsyncDisposableStack();

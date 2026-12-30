@@ -71,6 +71,13 @@ _MATCHES: dict[str, tuple[_Query | _OptionalQuery, ...]] = {
     ),
     "revoked_signal_sources": (
         ("shared_catalog.db", "SELECT 1 FROM fts_signal WHERE CAST(source_id AS TEXT) = ?"),
+        (
+            "signal.db",
+            (
+                "SELECT 1 FROM sources WHERE CAST(id AS TEXT) = ?"
+                " AND (state = 'approved' OR ai_permitted = 1 OR shared_excerpt_permitted = 1)"
+            ),
+        ),
     ),
     "disabled_accounts": (
         *_DISABLED_CHECKS,
@@ -143,10 +150,12 @@ def _accessible(
 
 def _has_issuer_grant(stores: Path, actor: int, issuer: str) -> bool:
     key = _canonical_issuer_key(issuer)
+    exact = {issuer, f"id:{issuer}"}
     with closing(_open(stores, _HOST)) as db:
         rows = db.execute("SELECT issuer_id FROM deal_entitlements WHERE user_id = ?", (actor,))
         return any(
-            isinstance(stored, str) and _canonical_issuer_key(stored) == key for (stored,) in rows
+            isinstance(stored, str) and (stored in exact or _canonical_issuer_key(stored) == key)
+            for (stored,) in rows
         )
 
 

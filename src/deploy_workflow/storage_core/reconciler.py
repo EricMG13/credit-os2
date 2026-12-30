@@ -1,7 +1,7 @@
 """Discard stale projections after an authority transition or isolated restore."""
 
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +44,17 @@ _ROSTER_REVISION_PROBES = {
     "desk_roster_audit": "SELECT 1 FROM desk_roster_audit LIMIT 1",
     "app_shares": "SELECT 1 FROM app_shares LIMIT 1",
     "app_desk_defaults": "SELECT 1 FROM app_desk_defaults LIMIT 1",
+}
+_SIGNAL_AI_DELETES = {
+    "issuer_story_ai": (
+        "DELETE FROM issuer_story_ai WHERE story_id IN (SELECT id FROM stories WHERE source_id = ?)"
+    ),
+    "story_ai": (
+        "DELETE FROM story_ai WHERE story_id IN (SELECT id FROM stories WHERE source_id = ?)"
+    ),
+    "story_ai_tries": (
+        "DELETE FROM story_ai_tries WHERE story_id IN (SELECT id FROM stories WHERE source_id = ?)"
+    ),
 }
 _UNAVAILABLE = "The library cannot be read right now."
 
@@ -96,23 +107,26 @@ def reconcile(
         sources = _open_source_stores(stack, files, authority) if authority is not None else {}
         _begin_source_transactions(sources)
         library = stack.enter_context(closing(_authority_db(files, "library.db")))
-        signal = stack.enter_context(closing(_authority_db(files, "signal.db")))
+        signal = sources.get("signal.db")
+        if signal is None:
+            signal = stack.enter_context(closing(_authority_db(files, "signal.db")))
+            signal.execute("BEGIN")
         iq = sources.get("iq.db")
         if iq is None:
             iq = stack.enter_context(closing(_authority_db(files, "iq.db")))
             iq.execute("BEGIN")
         library.execute("BEGIN")
-        signal.execute("BEGIN")
 
         for name in ("host_private.db", "shared_catalog.db"):
             if (path := files.get(name)) is None or path.name != name or not path.is_file():
                 raise StoreError("The projection store is unavailable.")
         # Writable catalog opens can commit schema upgrades before reconciliation starts.
-        host = stack.enter_context(closing(_catalog_db(files, "host_private", read_only=False)))
         shared = stack.enter_context(closing(_catalog_db(files, "shared_catalog", read_only=False)))
-        for db in (shared, host):
-            stack.enter_context(db)
-            db.execute("BEGIN IMMEDIATE")
+        stack.callback(_rollback_if_active, shared)
+        shared.execute("BEGIN IMMEDIATE")
+        host = stack.enter_context(closing(_catalog_db(files, "host_private", read_only=False)))
+        stack.callback(_rollback_if_active, host)
+        host.execute("BEGIN IMMEDIATE")
         if authority is not None:
             _reconcile_restore(host, authority, restoring=restoring, sources=sources)
         runs = _LiveRuns(files, library)
@@ -120,14 +134,20 @@ def reconcile(
         _purge_run_rows(shared, runs, "shared_catalog")
         _purge_search(host, iq, "host_private")
         _purge_run_rows(host, runs, "host_private")
+        # Publish the host's generation only after the source and shared writes commit.
+        _commit_writers((*sources.values(), shared, host))
+
+
+def _rollback_if_active(db: sqlite3.Connection) -> None:
+    if db.in_transaction:
+        db.rollback()
 
 
 def _open_writer(stack: ExitStack, path: Path) -> sqlite3.Connection:
     path = _checked_local_folder(path.parent) / path.name
     _check_database_paths(path)
     db = stack.enter_context(closing(sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True)))
-    # Keep the transaction open until every mutation succeeds.
-    stack.enter_context(db)
+    stack.callback(_rollback_if_active, db)
     db.execute("PRAGMA foreign_keys = ON")
     db.row_factory = sqlite3.Row
     return db
@@ -191,10 +211,53 @@ def _purge_screen_previews(db: sqlite3.Connection, auth: Authority) -> None:
         )
 
 
+def _clear_signal_stories(
+    db: sqlite3.Connection, tables: set[str], source_id: int, *, clear_excerpt: bool
+) -> None:
+    if "stories" not in tables:
+        return
+    if clear_excerpt:
+        db.execute("UPDATE stories SET summary = '' WHERE source_id = ?", (source_id,))
+    for table, sql in _SIGNAL_AI_DELETES.items():
+        if table in tables:
+            db.execute(sql, (source_id,))
+
+
+def _reconcile_signal(db: sqlite3.Connection, auth: Authority) -> None:
+    rows = db.execute(
+        "SELECT id, state, shared_excerpt_permitted, ai_permitted, excerpt_epoch, ai_epoch"
+        " FROM sources"
+    ).fetchall()
+    tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
+    changed = False
+    for row in rows:
+        source_id = row["id"]
+        if str(source_id) not in auth.revoked_signal_sources:
+            continue
+        excerpt = int(row["shared_excerpt_permitted"]) == 1
+        ai = int(row["ai_permitted"]) == 1
+        if row["state"] != "approved" and not excerpt and not ai:
+            continue
+        _clear_signal_stories(db, tables, source_id, clear_excerpt=excerpt)
+        db.execute(
+            "UPDATE sources SET state = 'paused', shared_excerpt_permitted = 0, ai_permitted = 0,"
+            " excerpt_epoch = ?, ai_epoch = ? WHERE id = ?",
+            (int(row["excerpt_epoch"]) + excerpt, int(row["ai_epoch"]) + ai, source_id),
+        )
+        changed = True
+    if changed and "meta" in tables:
+        bump = (
+            "INSERT INTO meta(key, value) VALUES(?, '1') ON CONFLICT(key) DO UPDATE"
+            " SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)"
+        )
+        db.executemany(bump, (("signal_generation",), ("policy_epoch",)))
+
+
 _SOURCE_MUTATIONS = {
     "accounts.db": _reconcile_accounts,
     "iq.db": _withdraw_notes,
     "screens.db": _purge_screen_previews,
+    "signal.db": _reconcile_signal,
 }
 
 
@@ -218,6 +281,8 @@ def _open_source_stores(
         required.append("iq.db")
     if auth.invalidated_previews_before is not None:
         required.append("screens.db")
+    if auth.revoked_signal_sources:
+        required.append("signal.db")
     if any(files.get(name) is None for name in required):
         raise AuthorityUnavailableError(_UNAVAILABLE)
     with _source_errors():
@@ -230,10 +295,32 @@ def _begin_source_transactions(sources: Mapping[str, sqlite3.Connection]) -> Non
             db.execute("BEGIN IMMEDIATE")
 
 
-def _reconcile_source_stores(sources: Mapping[str, sqlite3.Connection], auth: Authority) -> None:
+def _apply_source_revocations(sources: Mapping[str, sqlite3.Connection], auth: Authority) -> None:
     with _source_errors():
         for name, db in sources.items():
             _SOURCE_MUTATIONS[name](db, auth)
+
+
+def _commit_writers(writers: Iterable[sqlite3.Connection]) -> None:
+    with _source_errors():
+        for db in writers:
+            db.commit()
+
+
+def _reconcile_source_stores(
+    host: sqlite3.Connection, files: Mapping[str, Path], auth: Authority, *, same_generation: bool
+) -> None:
+    with ExitStack() as stack:
+        sources = _open_source_stores(stack, files, auth)
+        _begin_source_transactions(sources)
+        _apply_source_revocations(sources, auth)
+        _reconcile_host(host, auth, same_generation=same_generation)
+        try:
+            _commit_writers(sources.values())
+        except AuthorityUnavailableError:
+            # The direct caller still owns the host transaction on success.
+            _rollback_if_active(host)
+            raise
 
 
 def _reconcile_restore(
@@ -249,23 +336,24 @@ def _reconcile_restore(
     same_generation = generation == auth.generation
     if auth.generation < generation or (restoring and same_generation):
         raise AuthorityUnavailableError(_UNAVAILABLE)
-    with ExitStack() as stack:
-        if sources is None:
-            sources = _open_source_stores(stack, files or {}, auth)
-            _begin_source_transactions(sources)
-        _reconcile_source_stores(sources, auth)
-        _reconcile_host(db, auth, same_generation=same_generation)
+    if sources is None:
+        _reconcile_source_stores(db, files or {}, auth, same_generation=same_generation)
+        return
+    _apply_source_revocations(sources, auth)
+    _reconcile_host(db, auth, same_generation=same_generation)
 
 
 def _purge_issuer_grants(db: sqlite3.Connection, auth: Authority) -> None:
-    revoked_keys = {(actor, issuer_grant_key(issuer)) for actor, issuer in auth.revoked_grants}
-    if not revoked_keys:
+    if not auth.revoked_grants:
         return
+    revoked_keys = {(actor, issuer_grant_key(issuer)) for actor, issuer in auth.revoked_grants}
+    exact = auth.revoked_grants | {(actor, f"id:{issuer}") for actor, issuer in auth.revoked_grants}
     rows = db.execute("SELECT user_id, issuer_id FROM deal_entitlements")
     stale_grants = [
         (actor, issuer)
         for actor, issuer in rows
-        if isinstance(issuer, str) and (actor, issuer_grant_key(issuer)) in revoked_keys
+        if isinstance(issuer, str)
+        and ((actor, issuer) in exact or (actor, issuer_grant_key(issuer)) in revoked_keys)
     ]
     db.executemany(
         "DELETE FROM deal_entitlements WHERE user_id = ? AND issuer_id = ?", stale_grants

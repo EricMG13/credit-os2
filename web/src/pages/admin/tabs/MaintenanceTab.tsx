@@ -18,7 +18,12 @@ import type {
   MaintenanceStatus,
   StoreDiagnostic,
 } from "./maintenanceApi";
-import { getMaintenanceJobs, getMaintenanceStatus, runMaintenanceAction } from "./maintenanceApi";
+import {
+  backupDisplayLabel,
+  getMaintenanceJobs,
+  getMaintenanceStatus,
+  runMaintenanceAction,
+} from "./maintenanceApi";
 
 const BUTTON = "min-h-8 min-w-8";
 const PANEL = "cs-ops-card grid min-w-0 content-start gap-4";
@@ -383,7 +388,7 @@ function OperationsPanel({
           <dd className="text-small wrap-anywhere text-text-primary">
             {lastBackup ? (
               <>
-                <code>{lastBackup.id}</code> · {stamp(lastBackup.verifiedAt)}
+                <code>{backupDisplayLabel(lastBackup.id)}</code> · {stamp(lastBackup.verifiedAt)}
               </>
             ) : (
               lastBackupPlaceholder
@@ -425,7 +430,7 @@ function OperationsPanel({
           <option value="">{defaultOption}</option>
           {backups.map(({ id }) => (
             <option key={id} value={id}>
-              {id}
+              {backupDisplayLabel(id)}
             </option>
           ))}
         </select>
@@ -486,7 +491,8 @@ function OperationsPanel({
           intro={
             restoreBackupId ? (
               <>
-                Restore backup <code>{restoreBackupId}</code> in an isolated location.
+                Restore backup <code>{backupDisplayLabel(restoreBackupId)}</code> in an isolated
+                location.
               </>
             ) : (
               RESTORE_DRILL.description

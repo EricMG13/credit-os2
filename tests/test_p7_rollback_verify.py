@@ -9,6 +9,7 @@ from p7_storage_fixtures import make_current_stores
 from pytest import CaptureFixture, MonkeyPatch, fixture, mark
 from test_iq_70a_ops_health import _sql
 
+from src import n1_rollback_reader
 from tools.build_work_pc_bundle import _write_bundle
 from tools.verify_release_rollback import RollbackInputs, main, verify_release_rollback
 
@@ -73,6 +74,12 @@ _PROBE_CASES = (
         "INSERT INTO deal_entitlements VALUES ('name:ACME',7,'private_read',NULL,'');",
     ),
     (
+        "revoked_grants",
+        [{"actor_id": 7, "issuer_id": "vendor:Acme"}],
+        "host_private.db",
+        "INSERT INTO deal_entitlements VALUES ('id:vendor:Acme',7,'private_read',NULL,'');",
+    ),
+    (
         "invalidated_sessions_before",
         "2025-12-02T01:00:00+01:00",
         "accounts.db",
@@ -107,6 +114,13 @@ _PROBE_CASES = (
         ["17"],
         "shared_catalog.db",
         "INSERT INTO fts_signal VALUES ('item','issuer',17,1,1,'news','Title','Excerpt');",
+    ),
+    (
+        "revoked_signal_sources",
+        ["17"],
+        "signal.db",
+        """INSERT INTO sources (id,name,kind,url,state,proposed_by,created_at,ai_permitted)
+           VALUES (17,'Feed','news','https://example.test/feed','approved','owner','',1);""",
     ),
     (
         "suspended_connectors",
@@ -249,6 +263,28 @@ def test_bundled_reader_checks_remaining_revocation_surfaces(
     assert verify_release_rollback(release).passed
     _sql(release.stores_dir / store, seed)
     assert verify_release_rollback(release).reason_code == "n1_revocation_enforcement_failed"
+
+
+def test_bundled_sign_in_attempt_query_matches_only_the_account_device(
+    release: RollbackInputs,
+) -> None:
+    root = release.stores_dir
+    _sql(
+        root / "accounts.db",
+        _DISABLED_ACCOUNT
+        + """INSERT INTO accounts
+                 (id,identity_key,display_name,email,profile_type,created_at)
+               VALUES (8,'test:other','Other','other@example.test','reader','2025-12-01T00:00:00Z');
+             INSERT INTO devices VALUES ('hash',7,''), ('other-hash',8,'');
+             INSERT INTO sign_in_attempts VALUES ('p:dev:hash',1,'',NULL);""",
+    )
+    [attempt_check] = [
+        query
+        for query in n1_rollback_reader._DISABLED_CHECKS
+        if len(query) == 3 and query[2] == ("devices", "sign_in_attempts")
+    ]
+    assert n1_rollback_reader._accessible(root, attempt_check, (7,))
+    assert not n1_rollback_reader._accessible(root, attempt_check, (8,))
 
 
 @mark.parametrize(

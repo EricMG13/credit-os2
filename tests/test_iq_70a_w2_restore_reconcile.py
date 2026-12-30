@@ -3,12 +3,12 @@
 import hashlib
 import json
 import shutil
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from sqlite3 import IntegrityError, Row, connect
+from sqlite3 import Connection, IntegrityError, OperationalError, Row, connect
 
 import pytest
 import test_ae8_storage_isolation_backup_answer_key as ae8
@@ -23,6 +23,7 @@ from deploy_workflow.iq import edition_rights, notes, thesis
 from deploy_workflow.iq import publication_authority as publication
 from deploy_workflow.iq.evidence_resolver import EvidenceConfig
 from deploy_workflow.iq.publication_service import Edition
+from deploy_workflow.signal import ai_ledger
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core import external_authority as auth
 from deploy_workflow.storage_core import ops_health, reconciler
@@ -90,6 +91,71 @@ def _seed_signal(root: Path, path: Path) -> tuple[int, int]:
             catalog.execute(sql, (name, source, policy["ai_epoch"], policy["excerpt_epoch"], name))
             source_ids.append(source)
     return source_ids[0], source_ids[1]
+
+
+def _signal_entitlements(path: Path, ids: tuple[int, int]) -> list[bool]:
+    with closing(connect(path)) as db:
+        identity = signal_store.get_meta(db, "store_id")
+        assert identity
+        admitted = [
+            ai_ledger.AdmittedSource(
+                source, "news", f"https://{name}.example.test/feed", True, 1, 1
+            )
+            for source, name in zip(ids, ("revoked", "retained"), strict=True)
+        ]
+        return [ai_ledger.source_entitled(db, identity, identity, src) for src in admitted]
+
+
+def _seed_signal_stories(path: Path, ids: tuple[int, int]) -> None:
+    with closing(connect(path)) as db, db:
+        db.executemany(
+            """INSERT INTO stories (id,source_id,title,link,link_key,title_key,
+                                     published_at,fetched_at,summary)
+               VALUES (?,?,'Story','https://example.test/story','story','story','','','Excerpt')""",
+            enumerate(ids, 1),
+        )
+        db.executescript(
+            """INSERT INTO issuers (id,name,aliases,created_by,created_at)
+                   VALUES (1,'Issuer','[]','owner','');
+               INSERT INTO issuer_story_ai VALUES (1,1,1,'config',''), (1,2,1,'config','');
+               INSERT INTO story_ai (story_id,outcome,config_id,written_at,month)
+                   VALUES (1,'invalid','config','',''), (2,'invalid','config','','');
+               INSERT INTO story_ai_tries VALUES (1,1,1,NULL), (2,1,1,NULL);"""
+        )
+
+
+def test_restore_revokes_signal_ai_entitlement(stores: Paths, tmp_path: Path) -> None:
+    ids = _seed_signal(ae8._zones(tmp_path).root, stores[CATALOG])
+    signal = stores["signal.db"]
+    _seed_signal_stories(signal, ids)
+    assert _signal_entitlements(signal, ids) == [True, True]
+    meta = "SELECT key,value FROM meta WHERE key IN ('policy_epoch','signal_generation')"
+    before = dict(ae8._rows(signal, meta))
+    archive = tmp_path / "backup"
+    backup(stores, archive)
+    files = ae8._zones(tmp_path / "restored").files()
+    authority_path = _authority(tmp_path / "authority.json", revoked_source=ids[0])
+    restore(archive, files, authority_path=authority_path)
+
+    restored = files["signal.db"]
+    assert _signal_entitlements(restored, ids) == [False, True]
+    policy = """SELECT state,shared_excerpt_permitted,ai_permitted,excerpt_epoch,ai_epoch
+                FROM sources WHERE name IN ('revoked','retained') ORDER BY name DESC"""
+    assert ae8._rows(restored, policy) == [("paused", 0, 0, 2, 2), ("approved", 1, 1, 1, 1)]
+    assert ae8._rows(restored, "SELECT id,summary FROM stories ORDER BY id") == [
+        (1, ""),
+        (2, "Excerpt"),
+    ]
+    for sql in (
+        "SELECT story_id FROM issuer_story_ai",
+        "SELECT story_id FROM story_ai",
+        "SELECT story_id FROM story_ai_tries",
+    ):
+        assert ae8._rows(restored, sql) == [(2,)]
+    expected = {key: str(int(before[key]) + 1) for key in ("policy_epoch", "signal_generation")}
+    assert dict(ae8._rows(restored, meta)) == expected
+    reconciler.reconcile(files, auth.read_authority(authority_path=authority_path))
+    assert dict(ae8._rows(restored, meta)) == expected
 
 
 def _assert_public_edition(iq_path: Path, host_path: Path, *, visible: bool) -> None:
@@ -196,6 +262,21 @@ def test_reconcile_removes_canonical_issuer_grants(stores: Paths) -> None:
     assert ae8._rows(
         stores[HOST], "SELECT issuer_id,user_id FROM deal_entitlements ORDER BY issuer_id"
     ) == [("ID:Acme", 23), ("vendor:Acme", 21)]
+
+
+def test_reconcile_removes_exact_legacy_colon_issuer_grant(stores: Paths) -> None:
+    _sql(
+        stores[HOST],
+        """INSERT INTO deal_entitlements VALUES
+           ('id:vendor:Acme',21,'private_read',NULL,''),
+           ('id:vendor:Acme',23,'private_read',NULL,''),
+           ('vendor:acme',21,'private_read',NULL,'');""",
+    )
+    revoked = frozenset({(21, "vendor:Acme")})
+    reconciler.reconcile(stores, replace(AUTH, revoked_grants=revoked))
+    assert ae8._rows(
+        stores[HOST], "SELECT issuer_id,user_id FROM deal_entitlements ORDER BY issuer_id"
+    ) == [("id:vendor:Acme", 23), ("vendor:acme", 21)]
 
 
 def test_restore_enforces_session_and_feature_revocations(stores: Paths, tmp_path: Path) -> None:
@@ -356,6 +437,68 @@ def test_revocation_write_failure_preserves_stores(
     with pytest.raises(error):
         reconciler.reconcile(supplied, authority, restoring=restoring)
     _assert_revocation_rows_unchanged(stores)
+
+
+@pytest.mark.parametrize("omitted", [True, False], ids=["missing-key", "missing-file"])
+def test_signal_store_preflight_preserves_all_stores(
+    stores: Paths, tmp_path: Path, omitted: bool
+) -> None:
+    revoked, _ = _seed_signal(ae8._zones(tmp_path).root, stores[CATALOG])
+    _sql(stores["accounts.db"], _ACCOUNT_ROWS + _DISABLED_SIGN_IN_ROWS)
+    _sql(stores[IQ], _IQ_ROWS)
+    before = {name: ae8._digests(path) for name, path in stores.items()}
+    supplied = dict(stores)
+    if omitted:
+        del supplied["signal.db"]
+    else:
+        supplied["signal.db"] = tmp_path / "signal.db"
+    authority = replace(
+        AUTH,
+        generation=3,
+        revision="AR-new",
+        disabled_accounts=frozenset({22}),
+        withdrawn_notes=frozenset({"41"}),
+        revoked_signal_sources=frozenset({str(revoked)}),
+    )
+    with pytest.raises(auth.AuthorityUnavailableError):
+        reconciler.reconcile(supplied, authority, restoring=True)
+    assert not (tmp_path / "signal.db").exists()
+    assert {name: ae8._digests(path) for name, path in stores.items()} == before
+
+
+@pytest.mark.parametrize("direct", [False, True], ids=["reconcile", "reconcile-restore"])
+def test_source_commit_failure_does_not_publish_host_generation(
+    stores: Paths, monkeypatch: pytest.MonkeyPatch, direct: bool
+) -> None:
+    _sql(stores[IQ], _IQ_ROWS)
+    _sql(stores[CATALOG], "INSERT INTO fts_signal VALUES ('old','issuer',17,1,1,'news','', '');")
+    authority = replace(AUTH, generation=3, revision="AR-new", withdrawn_notes=frozenset({"41"}))
+    open_writer = reconciler._open_writer
+
+    def no_wait(stack: ExitStack, path: Path) -> Connection:
+        writer = open_writer(stack, path)
+        writer.execute("PRAGMA busy_timeout = 0")
+        return writer
+
+    monkeypatch.setattr(reconciler, "_open_writer", no_wait)
+    with closing(connect(stores[IQ])) as reader, closing(connect(stores[HOST])) as host, host:
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT status FROM research_notes WHERE idea_id=41").fetchone() == (
+            "published",
+        )
+        with pytest.raises(auth.AuthorityUnavailableError) as failed:
+            if direct:
+                reconciler._reconcile_restore(host, authority, files=stores, restoring=True)
+            else:
+                reconciler.reconcile(stores, authority, restoring=True)
+        assert isinstance(failed.value.__cause__, OperationalError)
+        assert "locked" in str(failed.value.__cause__)
+    state = "SELECT generation,authority_revision FROM host_restore_state"
+    assert ae8._rows(stores[HOST], state) == [(2, "AR-2")]
+    assert ae8._rows(stores[CATALOG], "SELECT source_id FROM fts_signal") == [(17,)]
+    assert ae8._rows(stores[IQ], "SELECT status FROM research_notes WHERE idea_id=41") == [
+        ("published",)
+    ]
 
 
 def _assert_revocation_rows_unchanged(stores: Paths) -> None:
