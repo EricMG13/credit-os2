@@ -6,7 +6,8 @@ import os
 import re
 import shutil
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping, Set
+from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Set as AbstractSet
 from contextlib import ExitStack, closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -228,8 +229,8 @@ def _library_public_runs(db: sqlite3.Connection) -> dict[str, str] | None:
         return None
 
 
-def _match_rows(db: sqlite3.Connection, sql: str, expected: Set[tuple[object, ...]] | None) -> bool:
-    return expected is None or set(db.execute(sql).fetchmany(len(expected) + 1)) == expected
+def _match(db: sqlite3.Connection, sql: str, rows: AbstractSet[tuple[object, ...]] | None) -> bool:
+    return rows is None or set(db.execute(sql).fetchmany(len(rows) + 1)) == rows
 
 
 class EvaluateOptions(TypedDict, total=False):
@@ -262,8 +263,7 @@ def _search_findings(
             code = f"fts_{index}_authority_unavailable"
             yield HealthFinding(_CATALOG, code, "degraded", "Authority unavailable.")
         try:
-            current = _match_rows(db, sql, expected)
-            if current and (index == "signal" or _match_rows(db, ids_sql, id_rows)):
+            if _match(db, sql, expected) and (index == "signal" or _match(db, ids_sql, id_rows)):
                 continue
             detail = "Index membership or revisions are stale. Rebuild required."
         except sqlite3.Error:
