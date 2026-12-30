@@ -14,6 +14,7 @@ from deploy_workflow.accounts.screens import Store
 from deploy_workflow.accounts.store import Account, write_transaction
 from deploy_workflow.iq import app_validator as validator
 from deploy_workflow.iq.app_catalogue import load_app_catalogue
+from deploy_workflow.iq.app_validator import AppCatalogue, _Object
 from deploy_workflow.iq.connectors import AuthoritySource, _cursor, _enabled
 from deploy_workflow.iq.notes import _read_snapshot
 from deploy_workflow.storage_core.external_authority import AuthorityUnavailableError
@@ -77,7 +78,9 @@ class _Projection(_Write):
 
 type _Result = dict[str, Any]
 type _Action = Literal["create", "save_version", "rollback_pointer", "archive"]
+type _Version = tuple[str, int]
 _MAX_INT = (1 << 63) - 1
+_REDACTED = "__unavailable__"
 _MATCH = """app_id=:appId AND screen_id=:screenId AND ref_token=:refToken
     AND projected_version=:version AND projection_seq=:projectionSeq"""
 _SCREEN_OWNER = "SELECT 1 FROM screens WHERE id = ? AND owner = ?"
@@ -152,9 +155,62 @@ def _receipt(key: str, version: int, rev: int, status: str = "private") -> _Resu
     return {"appId": key, "version": version, "rev": rev, "status": status, "replayed": False}
 
 
-def _save(host: Connection, key: str, version: int, definition: object, scope: _Scope) -> None:
+def _is_redacted_pin(pin: object) -> bool:
+    return isinstance(pin, dict) and pin.keys() == {"unavailable"} and pin["unavailable"] is True
+
+
+def _preview_definition(definition: _Object) -> _Object:
+    # Supply a validation pin without restoring any source metadata.
+    pin = {"connectorId": _REDACTED, "fieldId": _REDACTED, "descriptorVersion": 1}
+    pin["schemaSha256"] = "0" * 64
+    blocks = list(definition["blocks"])
+    for index, block in enumerate(blocks):
+        if type(block) is dict and _is_redacted_pin(block.get("capabilityPin")):
+            blocks[index] = block | {"capabilityPin": pin}
+    return definition | {"blocks": blocks}
+
+
+def _check_preview_pins(definition: _Object, catalogue: AppCatalogue) -> frozenset[str]:
+    checked = validator.validate_app_for_preview(
+        _preview_definition(definition), catalogue, permit=lambda pin: pin[0] != _REDACTED
+    )
+    if (refusals := checked.blocking_refusals) or checked.migration_previews:
+        raise AppRefused(refusals[0].code if refusals else "obsolete_capability_schema")
+    return checked.unavailable_block_ids
+
+
+def _redacted_blocks(blocks: list[object]) -> list[_Object]:
+    return [b for b in blocks if isinstance(b, dict) and _is_redacted_pin(b.get("capabilityPin"))]
+
+
+def _retained_redactions(host: Connection, key: str, version: int, definition: _Object) -> set[str]:
+    blocks = definition.get("blocks")
+    if type(blocks) is not list or not (incoming := _redacted_blocks(blocks)):
+        return set()
+    sql = "SELECT definition_json FROM app_definitions WHERE app_id=? AND version=?"
+    saved = json.loads(host.execute(sql, (key, version)).fetchone()[0])
+    prior = {(b["blockId"], b["kind"]) for b in _redacted_blocks(saved["blocks"])}
+    for block in incoming:
+        name, kind = block.get("blockId"), block.get("kind")
+        if not (type(name) is str and type(kind) is str and (name, kind) in prior):
+            return set()
+    return {b["blockId"] for b in incoming}
+
+
+def _save(
+    host: Connection, key: _Version, definition: object, scope: _Scope, active: int | None = None
+) -> None:
     actor, source, now = scope["actor"], scope["authority"], scope["now"]
     catalogue = load_app_catalogue(host, actor=actor, authority=source, now=now)
+    if (
+        active is not None
+        and type(definition) is dict
+        and (redacted := _retained_redactions(host, key[0], active, definition))
+    ):
+        if _check_preview_pins(definition, catalogue) != redacted:
+            raise AppRefused("capability_unavailable")
+        _insert_definition(host, key, definition, catalogue, scope)
+        return
     try:
         result = validator.validate_app_definition(definition, catalogue)
     except validator.InvalidAppJsonError as error:
@@ -162,14 +218,22 @@ def _save(host: Connection, key: str, version: int, definition: object, scope: _
     if not result.valid:
         raise AppRefused(result.refusals[0].code, result)
     assert isinstance(definition, dict)
-    owner, body = actor.id, _json(definition)
+    _insert_definition(host, key, definition, catalogue, scope)
+
+
+def _insert_definition(
+    host: Connection, key: _Version, definition: _Object, catalogue: AppCatalogue, scope: _Scope
+) -> None:
+    owner, body = scope["actor"].id, _json(definition)
     columns = ["title", "purpose", "subjectType", "defaultCutoffPolicy", "audienceRequest"]
-    identity = key, version, definition["schemaVersion"], owner
+    identity = (*key, definition["schemaVersion"], owner)
     metadata = tuple(definition[k] for k in columns)
-    content = body, _json(result.capability_pins), sha256(body.encode()).hexdigest()
+    pins = (b["capabilityPin"] for b in definition["blocks"])
+    saved_pins = [p for p in pins if p is not None and not _is_redacted_pin(p)]
+    content = body, _json(saved_pins), sha256(body.encode()).hexdigest()
     sql = "INSERT INTO app_definitions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     values = (*identity, *metadata, *content, catalogue.catalogue_digest, owner)
-    host.execute(sql, (*values, now.isoformat()))
+    host.execute(sql, (*values, scope["now"].isoformat()))
 
 
 def _active(row: Row) -> None:
@@ -177,7 +241,9 @@ def _active(row: Row) -> None:
         raise AppConflict("app_archived")
 
 
-def _create_app_in_tx(host: Connection, key: str, value: object, req: _Write) -> _Result:
+def _create_app_in_tx(
+    host: Connection, key: str, value: object, req: _Write, *, redacted: AppCatalogue | None = None
+) -> _Result:
     """Create an app and receipt under the caller's existing write lock."""
     if not host.in_transaction:
         raise RuntimeError("App creation requires an open write transaction.")
@@ -194,7 +260,11 @@ def _create_app_in_tx(host: Connection, key: str, value: object, req: _Write) ->
         raise AppConflict("app_exists")
     if req["expected_rev"] != 0:
         raise AppConflict("stale_revision")
-    _save(host, key, 1, value, req)
+    if redacted is None:
+        _save(host, (key, 1), value, req)
+    else:
+        assert isinstance(value, dict)
+        _insert_definition(host, (key, 1), value, redacted, req)
     sql = """INSERT INTO app_state (app_id, owner_id, active_version, status, updated_at)
         VALUES (?, ?, 1, 'private', ?)"""
     host.execute(sql, (key, req["actor"].id, req["now"].isoformat()))
@@ -220,7 +290,7 @@ def _change(host: Connection, key: str, action: _Action, value: object, req: _Wr
         if action == "save_version":
             sql = "SELECT MAX(version) + 1 FROM app_definitions WHERE app_id = ?"
             version = int(host.execute(sql, (key,)).fetchone()[0])
-            _save(host, key, version, value, req)
+            _save(host, (key, version), value, req, active=row["active_version"])
         if action == "rollback_pointer":
             if type(value) is not int or not 1 <= value <= _MAX_INT or value == version:
                 raise AppRefused("invalid_target_version")

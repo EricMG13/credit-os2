@@ -6,7 +6,6 @@ import secrets
 from collections.abc import Mapping
 from copy import deepcopy
 from datetime import timedelta
-from hashlib import sha256
 from pathlib import Path
 from sqlite3 import Connection, Row
 from typing import NotRequired, Unpack, cast
@@ -103,23 +102,17 @@ def _restricted_pattern(db: Connection, catalogue: AppCatalogue) -> re.Pattern[s
     sources = {c for c, _, _ in fields}
     fields.update(catalogue.historical)
     versions = {(c, v) for c, v, _ in fields}
-    allowed: set[str] = set()
-    restricted: set[str] = set()
-    sql = """SELECT v.connector_id, v.version, v.display_name, f.field_id, f.label,
-        json_extract(v.audience_json, '$.scope') AS scope
+    sql = """SELECT v.connector_id, v.version, v.display_name, f.field_id, f.label
         FROM connector_versions v LEFT JOIN field_descriptors f
         ON (v.connector_id, v.version)=(f.connector_id, f.descriptor_version)
-        WHERE scope != 'private_issuer'"""
-    for connector, version, name, field, label, scope in db.execute(sql):
-        named = scope == "named_accounts"
-        if named and connector not in sources:
-            restricted.add(norm(connector))
-        source_visible = (connector, version) in versions
-        field_visible = (connector, version, field) in fields
-        for term, visible in ((name, source_visible), (label, field_visible)):
-            if term is not None and (visible or named):
-                (allowed if visible else restricted).add(norm(term))
-    terms |= restricted - allowed
+        WHERE json_extract(v.audience_json, '$.scope') = 'named_accounts'"""
+    for connector, version, name, field, label in db.execute(sql):
+        if connector not in sources:
+            terms.add(norm(connector))
+        if name is not None and (connector, version) not in versions:
+            terms.add(norm(name))
+        if label is not None and (connector, version, field) not in fields:
+            terms.add(norm(label))
     escaped = "|".join(map(re.escape, sorted(terms - {""})))
     return re.compile(rf"(?<![a-z0-9])(?:{escaped})(?![a-z0-9])") if escaped else None
 
@@ -139,6 +132,7 @@ def _check_grant(
     if not checked.valid:
         raise store.AppRefused(checked.refusals[0].code, checked)
     recipients = scope.get("recipients")
+    account: Account | None
     if recipients is None:
         account = roster.member_account(recipient_id, now, accounts_dir=scope.get("accounts_dir"))
     else:
@@ -301,29 +295,6 @@ def list_accessible_apps(db: Connection, **scope: Unpack[_Scope]) -> list[_Resul
         return results
 
 
-def _insert_redacted(
-    db: Connection, key: tuple[str, int], app: _Object, cat: AppCatalogue, scope: _Scope
-) -> None:
-    owner, body = scope["actor"].id, store._json(app)
-    pins = [p for b in app["blocks"] if (p := b["capabilityPin"]) and "connectorId" in p]
-    keys = ("title", "purpose", "subjectType", "defaultCutoffPolicy", "audienceRequest")
-    head = (*key, app["schemaVersion"], owner, *(app[k] for k in keys))
-    data = (body, store._json(pins), sha256(body.encode()).hexdigest(), cat.catalogue_digest)
-    sql = "INSERT INTO app_definitions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-    db.execute(sql, (*head, *data, owner, scope["now"].isoformat()))
-
-
-def _check_preview_pins(definition: _Object, catalogue: AppCatalogue) -> frozenset[str]:
-    draft = preview._preview_definition(definition)
-    marker = preview._REDACTED
-    checked = validator.validate_app_for_preview(draft, catalogue, permit=lambda p: p[0] != marker)
-    if refused := checked.blocking_refusals:
-        raise store.AppRefused(refused[0].code)
-    if checked.migration_previews:
-        raise store.AppRefused("obsolete_capability_schema")
-    return checked.unavailable_block_ids
-
-
 def clone_app(
     db: Connection,
     source_app_id: str,
@@ -339,20 +310,7 @@ def clone_app(
         definition["audienceRequest"] = "private"
         catalogue = load_app_catalogue(db, **scope)
         req: _Write = {**scope, "operation_id": operation_id, "expected_rev": 0}
-        if not _check_preview_pins(definition, catalogue):
+        if not store._check_preview_pins(definition, catalogue):
             return store._create_app_in_tx(db, new_app_id, definition, req)
         redacted = sanitize_definition_for_recipient(definition, catalogue)
-        key = new_app_id
-        row = store._owned(db, key, req["actor"], creating=True)
-        if key in {"validate", "preview", "trial-grid"} or not validator._ID.fullmatch(key):
-            raise store.AppRefused("invalid_app_id")
-        digest, replay = store._operation(db, key, "create", redacted, req)
-        if replay is not None:
-            return replay
-        if row is not None:
-            raise store.AppConflict("app_exists")
-        _insert_redacted(db, (key, 1), redacted, catalogue, req)
-        sql = """INSERT INTO app_state (app_id, owner_id, active_version, status, updated_at)
-            VALUES (?, ?, 1, 'private', ?)"""
-        db.execute(sql, (key, req["actor"].id, req["now"].isoformat()))
-        return store._record(db, "create", digest, store._receipt(key, 1, 1), req)
+        return store._create_app_in_tx(db, new_app_id, redacted, req, redacted=catalogue)

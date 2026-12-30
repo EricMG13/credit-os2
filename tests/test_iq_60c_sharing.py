@@ -57,52 +57,77 @@ def test_ex_60c_01_hold_and_whole_response_redaction(host, app):
     created = _clone(host)
     assert (created["version"], created["status"]) == (1, "private")
     assert _clone(host) == created | {"replayed": True}
-    for key, role in ((APP, "shared"), (CLONE, "owner")):
+    save = partial(store.save_app_version, host, app_id=CLONE)
+    clone = _open(host, app_id=CLONE)["definition"]
+    cmp, redacted, entitled, ctx = reversed(clone["blocks"])
+    edited = clone | {"title": "Collaborator copy", "blocks": [cmp, redacted, entitled, ctx]}
+    receipt = save(definition=edited, **_request("edit", actor=BOB))
+    assert (receipt["version"], receipt["rev"]) == (2, 2)
+    for key, role, version, index in ((APP, "shared", 1, 2), (CLONE, "owner", 2, 1)):
         opened = _open(host, app_id=key)
-        assert opened["definition"]["blocks"][2]["capabilityPin"] == {"unavailable": True}
+        assert opened["version"] == version
+        assert opened["definition"]["blocks"][index]["capabilityPin"] == {"unavailable": True}
         assert (opened["accessRole"], opened["liveStatus"]) == (role, "capability_unavailable")
         preview = _preview(host, app_id=key, actor=BOB)
-        entitled = preview["blocks"][1]
-        assert (entitled["status"], entitled["rows"][0]["valueText"]) == ("available", "180")
+        observed = preview["blocks"][1]
+        assert (observed["status"], observed["rows"][0]["valueText"]) == ("available", "180")
         assert preview["blocks"][2:] == [UNAVAILABLE] * 2
         assert (preview["completionStatus"], preview["modelCalls"]) == ("incomplete", 0)
         assert preview["completionLabel"] == "Not complete"
         payload = json.dumps([opened, preview]).casefold()
         restricted = (source, issuer, "Spread catalogue", label, "__unavailable__")
         assert all(term.casefold() not in payload for term in restricted)
+    assert opened["definition"] == edited
+    for op, block in (
+        ("new_block", redacted | {"blockId": "added", "order": 4}),
+        ("new_kind", redacted | {"kind": "cited_table"}),
+        ("integer", redacted | {"capabilityPin": {"unavailable": 1}}),
+    ):
+        blocks = [*edited["blocks"], block] if op == "new_block" else [cmp, block, entitled, ctx]
+        forged = edited | {"blocks": blocks}
+        _fails(422, "missing_field", save, definition=forged, **_request(op, 2, actor=BOB))
+    _fails(422, "missing_field", save, app_id=APP, definition=edited, **_request("forge"))
+    assert _open(host, app_id=CLONE) == opened
+    owner = _open(host, actor=ALICE)
+    assert (owner["version"], owner["rev"], owner["definition"]) == (1, 1, app)
+    redacted["capabilityPin"] = entitled["capabilityPin"]
+    save(definition=edited, **_request("replace", 2, actor=BOB))
+    assert _open(host, app_id=CLONE)["liveStatus"] == "current"
 
 
+@pytest.mark.parametrize("public_v2", [False, True])
 @pytest.mark.parametrize("title", ("Acme", "Field label", "Alice Secret V1", "Secret V1 Label"))
-def test_restricted_metadata_blocks_share_and_recipient_access(host, app, title):
+def test_restricted_metadata_blocks_share_and_recipient_access(host, app, title, public_v2):
     _setup(host, app | {"title": title})
-    _share(host)
+    share_id = _share(host)["shareId"]
+    v2_name = "Public V2" if public_v2 else "Team V2"
+    team = fixture.NAMED | {"account_ids": [ALICE.id, BOB.id]}
+    source = "conn_named"
     with host:
         if title in ("Acme", "Field label"):
             _approve(host, "conn_private", audience=fixture.PRIVATE, label="Field label")
-        source = "conn_named"
+        elif public_v2:
+            _approve(host, "conn_other", label=title)
         sql = """INSERT INTO connector_versions SELECT ?, ?, ?, operator_name, operator_contact,
             source_class, approved_endpoints_json, credential_binding_name, schema_sha256, ?,
             supported_dimensions_json, max_age_seconds, cutoff_policy, rights_json, created_by,
             created_at FROM connector_versions WHERE connector_id='conn_rv' AND version=1"""
         audit = "INSERT INTO connector_audit_ops VALUES (?,100,?,'approve',?,0,?,'approved',?,?)"
-        for v, name, label in (
-            (1, "Alice Secret V1", "Secret V1 Label"),
-            (2, "Team V2", "Public V2 Label"),
+        for version, name, label, audience in (
+            (1, "Alice Secret V1", "Secret V1 Label", fixture.NAMED),
+            (2, v2_name, "Public V2 Label", fixture.PUBLIC if public_v2 else team),
         ):
-            audience = (
-                fixture.NAMED if v == 1 else fixture.NAMED | {"account_ids": [ALICE.id, BOB.id]}
-            )
-            host.execute(sql, (source, v, name, json.dumps(audience)))
-            host.execute(
-                audit, (source, str(v), fixture.B, v, json.dumps({"activeVersion": v}), STAMP)
-            )
-            fixture._field(host, source, v, label=label)
+            host.execute(sql, (source, version, name, json.dumps(audience)))
+            receipt = json.dumps({"activeVersion": version})
+            host.execute(audit, (source, str(version), fixture.B, version, receipt, STAMP))
+            fixture._field(host, source, version, label=label)
         fixture._state(host, source, 2)
     _fails(422, "private_value_forbidden", _share, host)
+    _fails(422, "private_value_forbidden", _confirm, host, share_id=share_id, target_version=1)
     _fails(404, "unavailable", _open, host)
     assert _list(host) == []
-    for key, title in (("team", "Team V2"), ("public", "Public V2 Label")):
-        create_app(host, app | {"title": title}, key=key)
+    for key, allowed_title in (("team", v2_name), ("public", "Public V2 Label")):
+        create_app(host, app | {"title": allowed_title}, key=key)
         assert _share(host, app_id=key)["status"] == "active"
 
 
