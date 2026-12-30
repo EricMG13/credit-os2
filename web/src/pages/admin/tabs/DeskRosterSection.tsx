@@ -160,7 +160,9 @@ export default function DeskRosterSection({
     <>
       <div className="flex items-center gap-3">
         {rosterRev !== undefined && <Badge className="tabular-nums">Roster rev {rosterRev}</Badge>}
-        {actionButton("Refresh roster", () => void refresh())}
+        <Button {...button} color="secondary" onPress={() => void refresh()}>
+          Refresh roster
+        </Button>
       </div>
       {notice && <p role="status">{notice}</p>}
       {[error, rosterError, defaultsError].filter(Boolean).map((message) => (
