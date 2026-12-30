@@ -3,10 +3,10 @@
 import hashlib
 import json
 import os
-from collections.abc import Iterator
+import stat
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, BinaryIO
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,43 +19,41 @@ def sha(raw: bytes) -> str:
 
 RUN = "_engine/runs/r1"
 PORTFOLIO = "_engine/reference_portfolios/runs/rp1"
-SELECTED = f"{RUN}/requests/CP-1/{'a' * 64}/1"
-NEWS = f"{RUN}/requests/CP-NEWS/{'b' * 64}/2"
+SELECTED, NEWS = f"{RUN}/requests/CP-1/{'a' * 64}/1", f"{RUN}/requests/CP-NEWS/{'b' * 64}/2"
 REVIEW, SIGNAL = ".review.json", ".signal_authority.json"
 EDITION = f"editions/{sha(b'edition')}.html"
-PIN = {"signal_authority_sha256": sha(b"{}")}
 HANDOFF = {"path": SELECTED.removeprefix(RUN + "/") + ".response.md", "sha256": sha(b"md")}
 SEAL = json.dumps({"handoffs": {"CP-1": HANDOFF}}).encode()
 FILES = {
     f"{RUN}/delivery-{sha(SEAL)}.json": SEAL,
-    SELECTED + ".response.md": b"md",
-    SELECTED + ".request.json": b"{}",
-    SELECTED + REVIEW: json.dumps(dict(PIN, response_sha256=sha(b"md"))).encode(),
-    SELECTED + SIGNAL: b"{}",
-    NEWS + REVIEW: json.dumps(dict(PIN, response_sha256=sha(b"news"))).encode(),
-    NEWS + SIGNAL: b"{}",
-    NEWS + ".request.json": b"{}",
-    NEWS + ".response.md": b"news",
     f"{PORTFOLIO}/nested/evidence.csv": b"x,y\n1,2\n",
     EDITION: b"edition",
     "editions/legacy.html": b"legacy",
 }
+for stem, response in ((SELECTED, b"md"), (NEWS, b"news")):
+    review = {"signal_authority_sha256": sha(b"{}"), "response_sha256": sha(response)}
+    FILES.update({stem + REVIEW: json.dumps(review).encode(), stem + SIGNAL: b"{}"})
+    FILES.update({stem + ".request.json": b"{}", stem + ".response.md": response})
 for folder in (RUN, f"{RUN}/deliveries/release-1", f"{RUN}/deliveries/release-2"):
     FILES[f"{folder}/delivery.json"] = json.dumps({"files": {"view.json": sha(b"{}")}}).encode()
     FILES[f"{folder}/view.json"] = b"{}"
 
 
-@pytest.fixture
-def base(tmp_path: Path) -> Path:
-    root = tmp_path.resolve()
-    for path, raw in (FILES | {f"{RUN}/unlisted.txt": b"outside the receipt"}).items():
-        target = root / "source" / path
+def populate(root: Path, files: dict[str, bytes]) -> None:
+    for path, raw in files.items():
+        target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(raw)
+
+
+@pytest.fixture
+def base(tmp_path):
+    root = tmp_path.resolve()
+    populate(root / "source", FILES | {f"{RUN}/unlisted.txt": b"outside the receipt"})
     return root
 
 
-def build(base: Path) -> dict[str, Any]:
+def build(base):
     return archive.archive_sealed_files(
         root=base / "source",
         destination=base / "archive",
@@ -65,14 +63,45 @@ def build(base: Path) -> dict[str, Any]:
     )
 
 
-def restore(base: Path) -> dict[str, Any]:
+def restore(base):
     root = base / "restored"
     return archive.restore_sealed_archive(
         archive_dir=base / "archive", root=root, editions_dir=root / "editions"
     )
 
 
-def test_archive_verify_restore(base: Path) -> None:
+@pytest.fixture
+def fd_budget(monkeypatch):
+    live, counts = set(), []
+    real_open, real_close = os.open, os.close
+
+    def track_open(path, flags, *args, **kwargs):
+        directory = flags & os.O_DIRECTORY
+        if directory and len(live) >= 32:
+            raise OSError("Synthetic directory descriptor limit reached")
+        fd = real_open(path, flags, *args, **kwargs)
+        if directory:
+            live.add(fd)
+            counts.append(len(live))
+        return fd
+
+    def track_close(fd):
+        real_close(fd)
+        live.discard(fd)
+
+    if archive._DIR_FLAGS:
+        monkeypatch.setattr(os, "open", track_open)
+        monkeypatch.setattr(os, "close", track_close)
+    return live, counts
+
+
+@pytest.mark.parametrize("path_only", [False, True])
+def test_archive_verify_restore(base, monkeypatch, path_only, fd_budget):
+    if path_only:
+        monkeypatch.setattr(archive, "_DIR_FLAGS", 0)
+    siblings = {f"{PORTFOLIO}/p{i:03}/a.txt": str(i).encode() for i in range(300)}
+    populate(base / "source", siblings)
+    expected = FILES | siblings
     manifest = build(base)
     (run,), (portfolio,) = manifest["runs"], manifest["reference_portfolios"]
     assert manifest["schema_version"] == 1
@@ -80,15 +109,21 @@ def test_archive_verify_restore(base: Path) -> None:
     assert portfolio["run_id"] == "rp1"
     rows = [*run["files"], *portfolio["files"], *manifest["editions"]]
     actual = [(f.get("path", f.get("file")), f["sha256"], f["bytes"]) for f in rows]
-    assert sorted(actual) == sorted((p, sha(raw), len(raw)) for p, raw in FILES.items())
+    assert sorted(actual) == sorted((p, sha(raw), len(raw)) for p, raw in expected.items())
     assert archive.verify_sealed_archive(base / "archive") == restore(base) == manifest
     target = base / "restored"
-    paths = {p.relative_to(target).as_posix(): p for p in target.rglob("*") if p.is_file()}
-    assert {name: path.read_bytes() for name, path in paths.items()} == FILES
+    files = {
+        p.relative_to(target).as_posix(): p.read_bytes() for p in target.rglob("*") if p.is_file()
+    }
+    assert files == expected
+    live, counts = fd_budget
+    assert not live
+    if archive._DIR_FLAGS:
+        assert 0 < max(counts) <= 32
 
 
 @pytest.mark.parametrize(
-    ("path", "replacement"),
+    "name,data",
     [
         (SELECTED + SIGNAL, None),
         (SELECTED + REVIEW, None),
@@ -105,22 +140,22 @@ def test_archive_verify_restore(base: Path) -> None:
         (f"{RUN}/deliveries", "link"),
     ],
 )
-def test_invalid_input_refuses(base: Path, path: str, replacement: bytes | str | None) -> None:
-    target = base / "source" / path
-    if replacement is None:
-        target.unlink()
-    elif isinstance(replacement, bytes):
-        target.write_bytes(replacement)
+def test_invalid_input_refuses(base, name, data):
+    path = base / "source" / name
+    if data is None:
+        path.unlink()
+    elif isinstance(data, bytes):
+        path.write_bytes(data)
     else:
-        moved = target.rename(base / "moved")
-        target.symlink_to(moved, target_is_directory=moved.is_dir())
+        moved = path.rename(base / "moved")
+        path.symlink_to(moved, target_is_directory=moved.is_dir())
     with pytest.raises(archive.SealedArchiveError):
         build(base)
     assert not (base / "archive").exists()
 
 
 @pytest.mark.parametrize("change", ["traversal", "dupe", "file", "run", "tamper", "rogue", "dir"])
-def test_changed_archive_refuses(base: Path, change: str) -> None:
+def test_changed_archive_refuses(base, change):
     manifest = build(base)
     tree, files = base / "archive", manifest["runs"][0]["files"]
     if change == "traversal":
@@ -129,35 +164,73 @@ def test_changed_archive_refuses(base: Path, change: str) -> None:
         files.append(files[0])
     elif change in {"file", "run"}:
         (files if change == "file" else manifest["runs"]).pop(0)
-    elif change == "tamper":
-        (tree / EDITION).write_bytes(b"Edition")
-    elif change == "rogue":
-        (tree / RUN / "rogue.txt").write_bytes(b"rogue")
-    else:
+    elif change == "dir":
         (tree / RUN / "unlisted").mkdir()
+    else:
+        (tree / (EDITION if change == "tamper" else f"{RUN}/rogue.txt")).write_bytes(b"Edition")
     (tree / archive.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(archive.SealedArchiveError):
         archive.verify_sealed_archive(tree)
 
 
-@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="POSIX directory descriptors")
-def test_restore_refuses_parent_swap(base: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("path_only", [False, True])
+def test_restore_rolls_back_after_copy(base, monkeypatch, path_only, fd_budget):
     build(base)
-    parent, outside, moved = base / "restored" / RUN, base / "outside", base / "moved"
+    run, portfolio = (base / "restored" / name for name in (RUN, PORTFOLIO))
+    outside, moved = base / "outside", base / "moved"
     outside.mkdir()
-    parent.parent.mkdir(parents=True)
+    sentinel = outside / "sentinel"
+    sentinel.write_bytes(b"keep")
     original = archive._writer
+    if path_only:
+        monkeypatch.setattr(archive, "_DIR_FLAGS", 0)
+        run.mkdir(parents=True)
+        portfolio.mkdir(parents=True)
+    else:
+        if not archive._DIR_FLAGS:
+            pytest.skip("POSIX directory descriptors")
+        run.parent.mkdir(parents=True)
 
     @contextmanager
-    def swap(path: Path, dir_fd: int | None = None) -> Iterator[BinaryIO]:
-        assert not moved.exists()
+    def fail_after_copy(path, dir_fd=None):
         with original(path, dir_fd) as writer:
             yield writer
-        assert (parent / path.name).read_bytes() == SEAL
-        parent.rename(moved)
-        parent.symlink_to(outside, target_is_directory=True)
+            if path_only and path.name == "evidence.csv":
+                assert (run / "view.json").read_bytes() == b"{}"
+                writer.write(b"partial")
+                raise OSError("Injected write failure")
+        if not path_only:
+            assert (run / path.name).read_bytes() == SEAL
+            run.rename(moved)
+            run.symlink_to(outside, target_is_directory=True)
 
-    monkeypatch.setattr(archive, "_writer", swap)
-    with pytest.raises(archive.SealedArchiveError):
+    monkeypatch.setattr(archive, "_writer", fail_after_copy)
+    with pytest.raises(archive.SealedArchiveError) as error:
         restore(base)
-    assert moved.is_dir() and not list(outside.iterdir()) and not list(moved.iterdir())
+    if path_only:
+        assert str(error.value.__cause__) == "Injected write failure"
+        assert not list(run.iterdir()) and not list(portfolio.iterdir())
+    else:
+        assert moved.is_dir() and not list(moved.iterdir())
+    assert list(outside.iterdir()) == [sentinel] and sentinel.read_bytes() == b"keep"
+    assert not fd_budget[0]
+
+
+@pytest.mark.parametrize("reparse", [False, True])
+def test_path_restore_refuses_link_components(base, monkeypatch, reparse):
+    monkeypatch.setattr(archive, "_DIR_FLAGS", 0)
+    build(base)
+    target, outside = base / "restored", base / "outside"
+    outside.mkdir()
+    if reparse:
+        target.mkdir()
+        lstat = Path.lstat
+        info = SimpleNamespace(
+            st_mode=stat.S_IFDIR, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT
+        )
+        monkeypatch.setattr(Path, "lstat", lambda p: info if p == target else lstat(p))
+    else:
+        target.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(archive.SealedArchiveError, match="Links"):
+        restore(base)
+    assert not list(outside.iterdir())

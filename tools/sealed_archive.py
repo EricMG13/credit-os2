@@ -30,8 +30,12 @@ _MAX_GROUPS = 1_000
 _MAX_ENTRIES = 10_000
 _MAX_DEPTH = 64
 _MAX_JSON = 16 << 20
-_FILE_FLAGS = getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-_DIR_FLAGS = os.O_DIRECTORY | os.O_NOFOLLOW if os.name == "posix" else 0
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_DIR_FLAGS = (
+    os.O_DIRECTORY | os.O_NOFOLLOW
+    if os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY") and _NOFOLLOW
+    else 0
+)
 _Entry = dict[str, str | int]
 _Manifest = dict[str, Any]
 _GROUPS = (("runs", _RUNS, "run_folder"), ("reference_portfolios", _PORTFOLIOS, "run_id"))
@@ -68,13 +72,20 @@ def _digest(value: object) -> str:
     return value
 
 
-def _entry(path: Path) -> os.stat_result | None:
+def _at(parent: int | None) -> dict[str, int]:
+    return {} if parent is None else {"dir_fd": parent}
+
+
+def _entry(path: Path, parent: int | None = None) -> os.stat_result | None:
     try:
-        info = path.lstat()
+        info = (
+            path.lstat() if parent is None else os.stat(path, dir_fd=parent, follow_symlinks=False)
+        )
     except FileNotFoundError:
         return None
     reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    _require(not stat.S_ISLNK(info.st_mode) and not reparse, "Links are not accepted.")
+    linked = stat.S_ISLNK(info.st_mode) or reparse or getattr(info, "st_reparse_tag", 0)
+    _require(not linked, "Links are not accepted.")
     return info
 
 
@@ -101,19 +112,20 @@ def _children(folder: Path, *, optional: bool = False) -> list[Path]:
 
 
 @contextmanager
-def _reader(path: Path) -> Iterator[BinaryIO]:
-    before = _entry(path) if _directory(path.parent) else None
+def _reader(path: Path, parent: int | None = None) -> Iterator[BinaryIO]:
+    before = _entry(path, parent) if parent is not None or _directory(path.parent) else None
     if before is None or not stat.S_ISREG(before.st_mode):
         raise SealedArchiveError("A required regular archive file is missing.")
-    flags = _FILE_FLAGS | os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(path, flags), "rb") as stream:
+    flags = _NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+    with open(path, "rb", opener=lambda p, mode: os.open(p, mode | flags, **_at(parent))) as stream:
         _require(os.path.samestat(before, os.fstat(stream.fileno())), "Archive file changed.")
         yield stream
 
 
 def _writer(path: Path, dir_fd: int | None = None) -> BinaryIO:
-    flags = _FILE_FLAGS | os.O_RDWR | os.O_CREAT | os.O_EXCL
-    return os.fdopen(os.open(path, flags, 0o600, dir_fd=dir_fd), "w+b")
+    return open(
+        path, "xb", opener=lambda p, flags: os.open(p, flags | _NOFOLLOW, 0o600, **_at(dir_fd))
+    )
 
 
 def _copy(reader: BinaryIO, writer: BinaryIO | None, limit: int | None = None) -> tuple[str, int]:
@@ -357,60 +369,100 @@ def verify_sealed_archive(archive_dir: Path) -> dict[str, Any]:
     return manifest
 
 
-def _remove_created(name: Path, parent: int, identity: os.stat_result) -> None:
-    try:
-        current = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        if os.path.samestat(identity, current):
-            remove = os.rmdir if stat.S_ISDIR(identity.st_mode) else os.unlink
-            remove(name, dir_fd=parent)
-    except FileNotFoundError:
-        return
+def _relative(path: Path, parent: int | None) -> Path:
+    return path if parent is None else Path(path.name)
 
 
 class _Restore:
-    def __init__(self, opened: ExitStack, undo: ExitStack) -> None:
-        self.opened, self.undo = opened, undo
-        self.dirs: dict[Path, int] = {}
+    def __init__(self, undo: ExitStack) -> None:
+        self.undo = undo
+        self.chain: dict[Path, int] = {}
+        self.identities: dict[Path, os.stat_result] = {}
 
-    def _dir(self, path: Path) -> int:
+    def trim(self, path: Path | None = None) -> None:
+        with ExitStack() as departed:
+            while self.chain and (
+                path is None or not path.is_relative_to(next(reversed(self.chain)))
+            ):
+                departed.callback(os.close, self.chain.popitem()[1])
+
+    def _dir(self, path: Path, rollback: ExitStack | None = None) -> int | None:
         _require(".." not in path.parts and len(path.parts) <= _MAX_DEPTH, "Invalid restore path.")
-        parent: int | None = None
+        parent = None
+        if rollback is None:
+            self.trim(path)
         for folder in (*reversed(path.parents), path):
-            name = folder if parent is None else Path(folder.name)
-            fd = self.dirs.get(folder)
-            try:
-                current = os.stat(name, dir_fd=parent, follow_symlinks=False)
-            except FileNotFoundError:
-                if parent is None or fd is not None:
-                    raise
-                os.mkdir(name, 0o700, dir_fd=parent)
-                current = os.stat(name, dir_fd=parent, follow_symlinks=False)
-                _require(stat.S_ISDIR(current.st_mode), "The restore directory changed.")
-                self.undo.callback(_remove_created, name, parent, current)
-            if fd is None:
-                fd = os.open(name, _DIR_FLAGS, dir_fd=parent)
-                self.opened.callback(os.close, fd)
-                self.dirs[folder] = fd
-            _require(os.path.samestat(current, os.fstat(fd)), "The restore directory changed.")
-            parent = fd
-        assert parent is not None
+            # Undo can reach a moved active ancestor through its original descriptor.
+            if rollback is not None and folder in self.chain:
+                parent = self.chain[folder]
+                continue
+            name = _relative(folder, parent)
+            current, known = _entry(name, parent), self.identities.get(folder)
+            if current is None and known is None and rollback is None:
+                os.mkdir(name, 0o700, **_at(parent))
+                current = _entry(name, parent)
+                if current is not None and stat.S_ISDIR(current.st_mode):
+                    self.undo.callback(self._remove_created, folder, current)
+            if (
+                current is None
+                or not stat.S_ISDIR(current.st_mode)
+                or not (os.path.samestat(current, known) if known is not None else rollback is None)
+            ):
+                raise SealedArchiveError("The restore directory changed.")
+            self.identities[folder] = current
+            if _DIR_FLAGS:
+                parent = self._open_dir(folder, name, parent, rollback)
         return parent
 
+    def _open_dir(
+        self, folder: Path, name: Path, parent: int | None, rollback: ExitStack | None
+    ) -> int:
+        if folder in self.chain:
+            return self.chain[folder]
+        with ExitStack() as trial:
+            fd = os.open(name, _DIR_FLAGS, dir_fd=parent)
+            trial.callback(os.close, fd)
+            _require(os.path.samestat(self.identities[folder], os.fstat(fd)), "Directory changed.")
+            trial.pop_all()
+        if rollback is None:
+            self.chain[folder] = fd
+        else:
+            rollback.callback(os.close, fd)
+        return fd
+
+    def _remove_created(self, path: Path, identity: os.stat_result) -> None:
+        with ExitStack() as opened:
+            parent = self._dir(path.parent, opened)
+            name = _relative(path, parent)
+            current = _entry(name, parent)
+            if current is not None:
+                _require(os.path.samestat(identity, current), "An undo entry was replaced.")
+                remove = os.rmdir if stat.S_ISDIR(identity.st_mode) else os.unlink
+                remove(name, **_at(parent))
+
     def group(self, archive: Path, target: Path, prefix: str, entries: list[_Manifest]) -> None:
-        with os.scandir(self._dir(target)) as scan:
+        fd = self._dir(target)
+        with os.scandir(target if fd is None else fd) as scan:
             _require(next(scan, None) is None, "Restore requires clean target directories.")
         key = "file" if prefix == _EDITIONS else "path"
         for entry in entries:
             relative = entry[key]
             output = target / Path(relative).relative_to(prefix)
-            parent, name = self._dir(output.parent), Path(output.name)
-            with _reader(archive / relative) as reader, _writer(name, parent) as writer:
-                self.undo.callback(_remove_created, name, parent, os.fstat(writer.fileno()))
-                self._dir(output.parent)
-                _copy(reader, writer)
-                writer.seek(0)
-                match = _copy(writer, None) == (entry["sha256"], entry["bytes"])
-                _require(match, "A restored file differs from the verified manifest.")
+            with _reader(archive / relative) as reader:
+                parent = self._dir(output.parent)
+                name = _relative(output, parent)
+                _require(_entry(name, parent) is None, "Restore file already exists.")
+                with _writer(name, parent) as writer:
+                    identity = os.fstat(writer.fileno())
+                    self.undo.callback(self._remove_created, output, identity)
+                    _copy(reader, writer)
+            self._dir(output.parent)
+            with _reader(name, parent) as saved:
+                _require(
+                    os.path.samestat(identity, os.fstat(saved.fileno())), "Restore file changed."
+                )
+                match = _copy(saved, None) == (entry["sha256"], entry["bytes"])
+                _require(match, "Restore digest mismatch.")
             self._dir(output.parent)
 
 
@@ -419,10 +471,10 @@ def restore_sealed_archive(
     *, archive_dir: Path, root: Path, editions_dir: Path | None = None
 ) -> dict[str, Any]:
     """Verify before copying and roll back newly created paths on failure."""
-    _require(bool(_DIR_FLAGS), "Restore requires no-follow directory descriptors.")
     manifest = verify_sealed_archive(archive_dir)
     with ExitStack() as opened, ExitStack() as undo:
-        restore = _Restore(opened, undo)
+        restore = _Restore(undo)
+        opened.callback(restore.trim)
         archive_dir, root = archive_dir.absolute(), root.absolute()
         editions = manifest["editions"]
         if editions and editions_dir is None:
