@@ -1268,6 +1268,69 @@ def test_archive_and_verify_refuse_prior_source_names_that_disagree_with_history
     _assert_archive_and_verify_refuse(source, bundle, runs, reason)
 
 
+def test_archive_and_verify_refuse_prior_sources_without_a_prior(tmp_path: Path) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _ = _history_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        folder = root / RUN
+        workflow = json.loads((folder / "workflow.json").read_bytes())
+        workflow["run"]["requested_modules"].remove("CP-8")
+        workflow["prior"] = None
+        workflow["rv_snapshot_pins"].pop()
+        _rewrite_run_records(folder, digest, workflow=workflow)
+    _relist_archive_files(bundle, manifest)
+    reason = "Prior source names differ from the pinned prior run"
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("immediate-prior", "the frozen history must end with the immediate prior"),
+        ("ineligible", "outside the requested comparison scope"),
+        ("handoff-digest", "the immediate handoff differs from the frozen history"),
+        ("overflow-without-rv", "overflow requires a frozen history"),
+    ],
+)
+def test_archive_and_verify_refuse_inconsistent_frozen_history(
+    tmp_path: Path, fault: str, reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _ = _history_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        folder = root / RUN
+        workflow = json.loads((folder / "workflow.json").read_bytes())
+        prior = workflow["prior"]
+        prior.update(
+            issuer_id="other-issuer" if fault == "ineligible" else _RUN["issuer_id"],
+            case_kind="public",
+            workflow_sha256=sha(b"Earlier workflow"),
+            manifest_sha256=sha(b"Earlier delivery manifest"),
+        )
+        summary = {"run": prior["folder"], "as_of": prior["as_of"], "pathway": prior["pathway"]}
+        frozen = prior | {"snapshot": {"summary": summary}}
+        workflow["prior_runs"] = [frozen]
+        if fault == "immediate-prior":
+            frozen["run_id"] = "different-run"
+        elif fault == "handoff-digest":
+            pin = workflow["sources"][_PRIOR_HANDOFF]
+            (folder / "inputs" / pin["sha256"]).unlink()
+            raw = b"Different prior CP-1 handoff"
+            replacement_sha = sha(raw)
+            pin["sha256"] = replacement_sha
+            populate(folder, {_PRIOR_HANDOFF: raw, f"inputs/{replacement_sha}": raw})
+        elif fault == "overflow-without-rv":
+            workflow.update(prior_runs=[], overflow_count=1, rv_snapshot_pins=[])
+            (folder / _RV_SNAPSHOT).unlink()
+        _rewrite_run_records(folder, digest, workflow=workflow)
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
 def test_archive_and_verify_refuse_rv_snapshot_with_inconsistent_pin_date(tmp_path: Path) -> None:
     source, bundle = tmp_path / "source", tmp_path / "archive"
     digest, _ = _history_run(source)
