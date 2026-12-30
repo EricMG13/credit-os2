@@ -106,9 +106,9 @@ def _iq_schema(db: sqlite3.Connection) -> bool:
 
 
 def _version_matches(db: sqlite3.Connection, version: int) -> bool:
-    return db.execute("PRAGMA user_version").fetchone() == (version,) and db.execute(
-        "SELECT value FROM schema_meta WHERE key = 'schema_version'"
-    ).fetchone() == (str(version),)
+    current = db.execute("PRAGMA user_version").fetchone()
+    query = "SELECT value FROM schema_meta WHERE key = 'schema_version'"
+    return bool(current == (version,) and db.execute(query).fetchone() == (str(version),))
 
 
 STORE_SCHEMA_CHECKS: Mapping[str, tuple[str | None, _Check | None]] = {
@@ -212,7 +212,7 @@ def _edition_findings(
     host: sqlite3.Connection | None, folder: Path, expected: Mapping[str, tuple[str, int]]
 ) -> Iterator[HealthFinding]:
     for name, (digest, size) in expected.items():
-        reason = "Edition filename is invalid."
+        reason: str | None = "Edition filename is invalid."
         if re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*\.html", name) and ".." not in name:
             reason = _edition_problem(folder / name, digest, size)
         if reason is None:
