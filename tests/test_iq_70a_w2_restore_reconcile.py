@@ -95,6 +95,7 @@ def _seed_signal(root: Path, path: Path) -> tuple[int, int]:
 
 def _signal_entitlements(path: Path, ids: tuple[int, int]) -> list[bool]:
     with closing(connect(path)) as db:
+        db.row_factory = Row
         identity = signal_store.get_meta(db, "store_id")
         assert identity
         admitted = [
