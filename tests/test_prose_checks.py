@@ -1657,6 +1657,92 @@ def test_exempt_sections_need_no_lead_but_an_appendix_does(section: str) -> None
     assert "separate `Lead:" in issue
 
 
+def test_lead_allows_figures_backed_by_structured_tables_or_calculations() -> None:
+    doc = (
+        "## Findings\n\n"
+        "### Key findings\n\n"
+        "- Lead: Management cover fell from 7.4x to 6.4x.\n"
+        "  **Cover compressed across the year.** Leverage drifted higher by 1.0x.\n"
+        "  Basis: Annual.pdf, page 2.\n\n"
+        "### T1B.1 Management cover\n\n"
+        "| Metric | Value |\n"
+        "| --- | --- |\n"
+        "| Prior cover | 7.4x |\n"
+        "| Current cover | 6.4x |\n"
+    )
+    assert lead_issues("CP-1B", doc) == ()
+
+    calc_doc = (
+        "## Findings\n\n"
+        "### Key findings\n\n"
+        "- Lead: Management cover fell from 7.4x to 6.4x.\n"
+        "  **Cover compressed across the year.** Leverage drifted higher by 1.0x.\n\n"
+        "## Calculations\n\n"
+        "Prior cover 7.4x to current cover 6.4x.\n"
+    )
+    assert lead_issues("CP-1B", calc_doc) == ()
+
+
+def test_lead_refuses_hallucinated_and_non_table_backed_figures() -> None:
+    hallucinated = (
+        f"{_LEAD_DOC}"
+        "- Lead: Cover fell to 6.4x.\n"
+        "  **Cover compressed.** Leverage rose 1.0x.\n\n"
+        "### T1B.1\n\n| Metric | Value |\n| --- | --- |\n| Cover | 7.4x |\n"
+    )
+    (issue,) = lead_issues("CP-1B", hallucinated)
+    assert "sign, unit and scale" in issue
+
+    for h2 in ("Sources", "Gaps", "Request", "Next module"):
+        excluded_table = (
+            f"{_LEAD_DOC}"
+            "- Lead: Cover fell to 6.4x.\n"
+            "  **Cover compressed.** Leverage rose 1.0x.\n\n"
+            f"## {h2}\n\n| Metric | Value |\n| --- | --- |\n| Cover | 6.4x |\n"
+        )
+        (issue,) = lead_issues("CP-1B", excluded_table)
+        assert "sign, unit and scale" in issue, h2
+
+    free_prose = (
+        f"{_LEAD_DOC}"
+        "- Lead: Cover fell to 6.4x.\n"
+        "  **Cover compressed.** Leverage rose 1.0x.\n\n"
+        "### Supporting narrative\n\nUnstructured prose says cover was 6.4x.\n"
+    )
+    (issue,) = lead_issues("CP-1B", free_prose)
+    assert "sign, unit and scale" in issue
+
+
+def test_lead_table_backing_keeps_currency_notes_and_scaled_sign_guards() -> None:
+    bare_ccy_mismatch = (
+        f"{_LEAD_DOC}"
+        "- Lead: Debt stood at EUR 486mm.\n"
+        "  **Debt remained elevated.** Leverage rose 1.0x.\n\n"
+        "### T1.1\n\n| Metric | Value |\n| --- | --- |\n"
+        "| Debt | 486 |\n| Cash | USD 100 million |\n"
+    )
+    (issue,) = lead_issues("CP-1", bare_ccy_mismatch)
+    assert "sign, unit and scale" in issue
+
+    notes_only = (
+        f"{_LEAD_DOC}"
+        "- Lead: Rate was 4.88%.\n"
+        "  **Funding cost stepped up.** Interest expense rose USD 5mm.\n\n"
+        "### T1.1\n\n| Metric | Value |\n| --- | --- |\n| Rate | 100 (note: 4.88%) |\n"
+    )
+    (issue,) = lead_issues("CP-1", notes_only)
+    assert "sign, unit and scale" in issue
+
+    scaled_sign_contradiction = (
+        f"{_LEAD_DOC}"
+        "- Lead: Free cash flow was -€1.2bn.\n"
+        "  **Cash generation was positive.** Free cash flow reached €1,200mm.\n\n"
+        "### T1.1\n\n| Metric | Value |\n| --- | --- |\n| Alt FCF | -€1.2bn |\n"
+    )
+    (issue,) = lead_issues("CP-1", scaled_sign_contradiction)
+    assert "sign, unit and scale" in issue
+
+
 @pytest.mark.parametrize(
     "passage",
     [

@@ -2102,17 +2102,18 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 1,707,073; covenant_refinancing 1,194,519; distressed_restructuring 1,231,674; Lite 741,171.
 # 2026-12-29, Slice 3: CP-5 adds 548 characters, including when selected in Custom.
 # 2026-12-29 (Slice 6): SOURCES_RULES adds 258 characters per instruction, excluding CP-8.
+# 2026-12-30 (P1): CP-1A coverage period rule adds 82 characters to CP-1A pathways.
 INSTRUCTION_BUDGET = {
     "credit_screening": 372_201,
-    "deep_credit_assessment": 1_909_025,
+    "deep_credit_assessment": 1_909_107,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
-    "custom": 1_909_025,
-    "lite_credit_assessment": 743_751,
-    "credit_snapshot": 1_712_265,
-    "covenant_refinancing": 1_198_421,
-    "distressed_restructuring": 1_235_834,
-    "earnings_update": 705_228,
+    "custom": 1_909_107,
+    "lite_credit_assessment": 743_833,
+    "credit_snapshot": 1_712_347,
+    "covenant_refinancing": 1_198_503,
+    "distressed_restructuring": 1_235_916,
+    "earnings_update": 705_310,
     "portfolio_decision": 989_051,
     "relative_value": 1_136_789,
     "short_snapshot": 172_623,
@@ -2586,6 +2587,14 @@ def test_the_period_sentence_is_written_for_cp1_only():  # G-29: CP-1B and CP-2G
     assert "Q1 2025" in cpos_launch.coverage_instructions("CP-1")
     assert "Q1 2025" not in cpos_launch.coverage_instructions("CP-1B")
     assert "Q1 2025" not in cpos_launch.coverage_instructions("CP-2G")
+
+
+def test_cp1a_coverage_period_rule_requires_one_period_and_basis_for_annual_segments():
+    cp1a = cpos_launch.coverage_instructions("CP-1A")
+    assert "Use one Period for the current assessment across all four CP-1A fields" in cp1a
+    assert "Basis column" in cp1a
+    assert "CP-1A fields" not in cpos_launch.coverage_instructions("CP-1B")
+    assert "CP-1A fields" not in cpos_launch.coverage_instructions("CP-2G")
 
 
 @pytest.mark.parametrize(

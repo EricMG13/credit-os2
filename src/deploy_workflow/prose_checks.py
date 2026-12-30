@@ -3008,6 +3008,101 @@ def _lead_paragraphs(body: list[tuple[int, str]]) -> Iterator[list[_Line]]:
         yield paragraph
 
 
+_LEAD_EXCLUDED_H2 = frozenset({"sources", "request", "gaps", "next module"})
+_READER_HEADINGS_CF = frozenset(heading.casefold() for heading in READER_HEADINGS)
+
+
+class _LeadEvidence(NamedTuple):
+    table_held: list[_Figure]
+    currency_text: str
+    noted: list[_Figure]
+    named: dict[str, bool]
+
+
+def _update_lead_headings(line: str, h2: str, h3: str) -> tuple[str, str] | None:
+    heading = HEADING.fullmatch(line)
+    if heading is None:
+        return None
+    level = len(heading[1])
+    title = heading[2].casefold()
+    if level <= 2:
+        return (title if level == 2 else ""), ""
+    if level == 3:
+        return h2, title
+    return h2, h3
+
+
+def _table_and_calc_held(text: str) -> _LeadEvidence:
+    """Figures held in structured Markdown tables (outside reader passages and excluded H2s)
+    and in `## Calculations`, with matching currency context and unstripped notes."""
+    passages = _pooled(_findings_sections(text) or [])
+    excluded_lines = {number for body in passages.values() for number, _ in body}
+    excluded_lines |= _forecast_block_lines(text)
+    kept: list[str] = []
+    h2 = h3 = ""
+    for line in _visible(list(enumerate(_physical_lines(text), 1))):
+        if line.skipped:
+            continue
+        if (updated := _update_lead_headings(line.text, h2, h3)) is not None:
+            h2, h3 = updated
+            continue
+        if line.number in excluded_lines or h2 in _LEAD_EXCLUDED_H2 or h3 in _READER_HEADINGS_CF:
+            continue
+        stripped = line.text.strip()
+        if not stripped:
+            continue
+        is_calc = h2 == "calculations" and not LIST_MARKER.sub("", stripped, count=1).startswith(
+            BASIS
+        )
+        if stripped.startswith("|") or is_calc:
+            kept.append(line.text)
+    table_held = _held_figures([_stated(line) for line in kept])
+    currency_text = "\n".join(kept)
+    return _LeadEvidence(table_held, currency_text, _figures(currency_text), {})
+
+
+def _scaled_decimal(figure: _Figure) -> Decimal:
+    scale = figure.unit if figure.unit in _SCALE_EXP else figure.inferred_scale
+    exp = _SCALE_EXP.get(scale or "", 0)
+    return Decimal(f"{figure.number}e{exp}")
+
+
+def _unit_family(figure: _Figure) -> str | None:
+    unit = _effective_unit(figure)
+    if unit in _SCALE_EXP or (unit is None and _held_ccy(figure) is not None):
+        return "amount"
+    return unit
+
+
+def _contradicts_figure(figure: _Figure, other: _Figure) -> bool:
+    if _scaled_decimal(figure) != _scaled_decimal(other):
+        return False
+    if figure.negative != other.negative:
+        return True
+    fig_ccy, other_ccy = _held_ccy(figure), _held_ccy(other)
+    if fig_ccy is not None and other_ccy is not None and not _ccy_agree(fig_ccy, other_ccy):
+        return True
+    fig_unit, other_unit = _unit_family(figure), _unit_family(other)
+    return fig_unit is not None and other_unit is not None and fig_unit != other_unit
+
+
+def _contradicts_paragraph(figure: _Figure, written: Sequence[_Figure]) -> bool:
+    return any(_contradicts_figure(figure, other) for other in written)
+
+
+def _table_figure_ok(figure: _Figure, written: Sequence[_Figure], evidence: _LeadEvidence) -> bool:
+    if not evidence.table_held or _contradicts_paragraph(figure, written):
+        return False
+    return (
+        _fidelity_problem(figure, evidence.table_held, allow_rounding=True) is None
+        and _bare_number_problem(
+            figure, evidence.table_held, evidence.currency_text, evidence.named
+        )
+        is None
+        and _held_only_in(figure, evidence.table_held, evidence.noted) is None
+    )
+
+
 def _lead_year_problem(lead: str, body_text: str) -> str | None:
     """A bare year in the lead is not a figure to match, but the paragraph must state it."""
     unstated = (
@@ -3018,7 +3113,23 @@ def _lead_year_problem(lead: str, body_text: str) -> str | None:
     return "name only years the paragraph states" if next(unstated, None) else None
 
 
-def _lead_problem(paragraph: list[_Line]) -> str | None:
+def _lead_figures_mismatch(
+    shown: Sequence[_Figure], written: list[_Figure], evidence: _LeadEvidence | None
+) -> bool:
+    for figure in shown:
+        if _fidelity_problem(figure, written) is None:
+            continue
+        if evidence is not None and _table_figure_ok(figure, written, evidence):
+            continue
+        return True
+    return False
+
+
+def _non_year_figures(text: str) -> list[_Figure]:
+    return [fig for fig in _figures(text, passage=True) if not _is_bare_prose_year(fig)]
+
+
+def _lead_problem(paragraph: list[_Line], evidence: _LeadEvidence | None = None) -> str | None:
     first, *body = paragraph
     if not first.text.startswith(_LEAD + " "):
         return "start the paragraph with a separate `Lead: …` line"
@@ -3027,21 +3138,19 @@ def _lead_problem(paragraph: list[_Line]) -> str | None:
         return "write a lead of one to 15 words"
     if not body or any(line.text.startswith(_LEAD) for line in body):
         return "write the paragraph immediately after exactly one Lead line"
-    written = [
-        fig
-        for fig in _figures(" ".join(line.text for line in body), passage=True)
-        if not _is_bare_prose_year(fig)
-    ]
-    shown = [fig for fig in _figures(lead, passage=True) if not _is_bare_prose_year(fig)]
+    body_text = " ".join(line.text for line in body)
+    written = _non_year_figures(body_text)
+    shown = _non_year_figures(lead)
     if written and not shown:
         return "include a stated figure from the paragraph in the lead"
-    if any(_fidelity_problem(figure, written) is not None for figure in shown):
+    if _lead_figures_mismatch(shown, written, evidence):
         return "each figure in the lead must match the paragraph's sign, unit and scale"
-    return _lead_year_problem(lead, " ".join(line.text for line in body))
+    return _lead_year_problem(lead, body_text)
 
 
 def lead_issues(module: str, text: str) -> tuple[str, ...]:
     sections, _ = _sections(text, ("Findings",), lead_in=True)
+    evidence = _table_and_calc_held(text)
     return tuple(
         f"{module} Lead, line {paragraph[0].number} in `{section.title}`: {issue}."
         for section in sections
@@ -3051,7 +3160,7 @@ def lead_issues(module: str, text: str) -> tuple[str, ...]:
             or _is_gap_register(section.title)
         )
         for paragraph in _lead_paragraphs(section.body)
-        if (issue := _lead_problem(paragraph)) is not None
+        if (issue := _lead_problem(paragraph, evidence)) is not None
     )
 
 
