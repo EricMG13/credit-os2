@@ -28,7 +28,15 @@ DELIVERY_KIND, DEFAULT_TOLERANCE = "cpos-markdown-delivery/1", Decimal("0.01")
 _P = "OPENAI ANTHROPIC CODEX GEMINI GOOGLE DEEPSEEK TAVILY OPENROUTER CREDIT_OS_SEARCH OPENFIGI"
 PROVIDER_KEYS = frozenset(f"{k}_API_KEY" for k in _P.split())
 ANALYTICAL_CATEGORIES = frozenset({"fidelity_figure", "forecast_inputs", "sources_provenance"})
-_FMT = ("lead_format_or_figure", "coverage_unit_label", "markdown_table", "basis_line")
+_FMT = (
+    "ocr_citation",
+    "lead_format_or_figure",
+    "coverage_unit_label",
+    "cp1a_coverage_fields",
+    "cp3_peer_table",
+    "markdown_table",
+    "basis_line",
+)
 FORMATTING_CATEGORIES = frozenset(_FMT)
 KNOWN_CATEGORIES = ANALYTICAL_CATEGORIES | FORMATTING_CATEGORIES
 _ENV_K = "PATH HOME CODEX_HOME USER LOGNAME SHELL TMPDIR TMP TEMP LANG LC_ALL LC_CTYPE TERM"

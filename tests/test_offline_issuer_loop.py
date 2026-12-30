@@ -57,7 +57,11 @@ def _make_run(
 
 def test_classify_issue_precedence() -> None:
     raw = (
-        "## Sources missing=sources_provenance|Source x not in y=sources_provenance|"
+        "Leadership.pdf page 1 was read by OCR; Basis line and Source missing=ocr_citation|"
+        + "CP-1A `### Coverage data` missing `ownership type` and Source=cp1a_coverage_fields|"
+        + "CP-1A `largest segment's share of revenue` missing=cp1a_coverage_fields|"
+        + "CP-3 `### Descriptive peer and benchmark evidence`: Source missing=cp3_peer_table|"
+        + "## Sources missing=sources_provenance|Source x not in y=sources_provenance|"
         + "FORECAST INPUTS bad=forecast_inputs|Lead > 40 words=lead_format_or_figure|"
         + "### Coverage Data: write unit as m=coverage_unit_label|"
         + "Markdown table bad=markdown_table|Fidelity check=fidelity_figure|"
@@ -190,3 +194,86 @@ def test_manifest_validation_collisions_and_symlinks(tmp_path: Path, monkeypatch
     sm_row = {"issuer_id": "czr", "existing_run_dir": str(_make_run(tmp_path / "r"))}
     _wj(sm := tmp_path / "sm.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [sm_row]})
     assert _sc(sm, cycle) == 2
+
+
+def _setup_loop_manifest(tmp_path: Path) -> Path:
+    (ctx := tmp_path / "ctx.json").write_text("{}", encoding="utf-8")
+    (src1 := tmp_path / "src1").mkdir()
+    (src1 / "doc.pdf").write_bytes(b"%PDF-1.4\n")
+    (src2 := tmp_path / "src2").mkdir()
+    (src2 / "note.txt").write_text("text\n", encoding="utf-8")
+    iss1 = {"issuer_id": "iss1", "context_path": str(ctx), "sources_dir": str(src1)}
+    iss2 = {"issuer_id": "iss2", "context_path": str(ctx), "sources_dir": str(src2)}
+    _wj(m := tmp_path / "loop.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [iss1, iss2]})
+    return m
+
+
+def _fake_loop_runner(driver_calls: list[list[str]], fail_iss1: bool = True) -> Any:
+    def _arg(cmd: list[str], flag: str) -> Path:
+        return Path(cmd[cmd.index(flag) + 1])
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if any("host_codex_driver.py" in part for part in cmd):
+            driver_calls.append(cmd)
+            rd = _arg(cmd, "--pinned").parent
+            _wj(_arg(cmd, "--log-dir") / "driver-log.jsonl", {"attempt": 1, "wall_seconds": 1.0})
+            if rd.name == "iss2":
+                _wj(rd / "completed-a.json", {"kind": oil.DELIVERY_KIND, "modules": {"CP-1": 1}})
+                _wj(rd / "deliveries/d1/report-view.json", {"blocks": [{}], "unplaced": []})
+            rc = 1 if (fail_iss1 and rd.name == "iss1") else 0
+            return subprocess.CompletedProcess(cmd, rc, "", "driver boom" if rc else "")
+        if "deploy_workflow.owners.cpos_launch" in cmd:
+            rd = _arg(cmd, "--out")
+            _wj(rd / "workflow.json", {"selection": "preset", "preset_requested_modules": ["CP-1"]})
+            (rd / "requests" / "CP-1").mkdir(parents=True, exist_ok=True)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if "rev-parse" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "deadbeef\n", "")
+        if any("qa_signature_scan.py" in part for part in cmd):
+            if "--json" in cmd and _arg(cmd, "--json").name.startswith("iss1"):
+                return subprocess.CompletedProcess(cmd, 2, "", "corrupt partial dir")
+            if "--json" in cmd:
+                _wj(_arg(cmd, "--json"), _clean_scan())
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(_clean_scan()), "")
+        if "deploy_workflow.context" in cmd:
+            _wj(_arg(cmd, "--destination") / "second-reading.json", {"sources": []})
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        raise AssertionError(f"unexpected subprocess command: {cmd}")
+
+    return fake_run
+
+
+def test_run_default_tier_ultrafast_and_continue_on_error(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    m = _setup_loop_manifest(tmp_path)
+    out = tmp_path / "out"
+    assert oil.main(["run", "--manifest", str(m), "--out", str(out), "--dry-run"]) == 0
+    dry_out = capsys.readouterr().out
+    assert "--tier ultrafast" in dry_out
+
+    driver_calls: list[list[str]] = []
+    monkeypatch.setattr(oil.subprocess, "run", _fake_loop_runner(driver_calls))
+    rc = oil.main(["run", "--manifest", str(m), "--out", str(out)])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert len(driver_calls) == 2
+    assert all(c[c.index("--tier") + 1] == "ultrafast" for c in driver_calls)
+    assert "Warning: iss1 failed:" in err and "Warning: partial scan failed for iss1:" in err
+    card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
+    by_id = {row["issuer_id"]: row for row in card["issuers"]}
+    assert "host_codex_driver failed for iss1" in by_id["iss1"]["candidate"]["execution_error"]
+    assert "qa_signature_scan failed (2)" in by_id["iss1"]["candidate"]["scan_error"]
+    assert {"incomplete_run", "execution_error", "signature_scan_failed"} <= set(
+        by_id["iss1"]["regressions"]
+    )
+    assert by_id["iss1"]["candidate"]["second_reading"]["status"] == "checked"
+    assert by_id["iss2"]["candidate"]["complete"] is True and by_id["iss2"]["regressions"] == []
+    md = (out / "scorecard.md").read_text(encoding="utf-8")
+    assert "## Execution Errors" in md and "iss1" in md
+
+    ff_calls: list[list[str]] = []
+    out_ff = tmp_path / "out-ff"
+    monkeypatch.setattr(oil.subprocess, "run", _fake_loop_runner(ff_calls))
+    assert oil.main(["run", "--manifest", str(m), "--out", str(out_ff), "--fail-fast"]) == 2
+    assert len(ff_calls) == 1 and not (out_ff / "scorecard.json").exists()

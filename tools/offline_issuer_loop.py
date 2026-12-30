@@ -37,6 +37,21 @@ DOT_LEADER_NOISE = re.compile(r"^-?0(?:\.0+){2,}$|^-?0{2,}$")
 SOURCE_STAGED_RE = re.compile(r"^Source:\s+.+?\s+sha256\s+[0-9a-f]{64}\s+at\s+(.+)$")
 _PROV = ("unlisted", "provenance", "not in", "missing", "sha256")
 _TRIAGE = {
+    "ocr_citation": (
+        "code+check-or-rule",
+        "too_harsh",
+        "Filter cover/divider OCR noise, add line diagnostics, and gate with ruling.",
+    ),
+    "cp1a_coverage_fields": (
+        "instruction",
+        "correct",
+        "Align CP-1A Coverage data instructions to one assessment Period.",
+    ),
+    "cp3_peer_table": (
+        "instruction",
+        "correct",
+        "Clarify CP-3 peer table reasoned-gap and unit rules.",
+    ),
     "sources_provenance": ("both", "correct", "Pin aliases vs ## Sources; keep strict (low FP)."),
     "forecast_inputs": ("code", "correct", "Fix parser/writer; keep strict (high precision)."),
     "lead_format_or_figure": ("check-or-rule", "too_harsh", "Cap vs figure clash; ruling to fix."),
@@ -57,6 +72,8 @@ class ScoreSpec:
     scan_json: Path | None = None
     allow_cached_scan: bool = False
     golden_facts_path: Path | None = None
+    execution_error: str | None = None
+    scan_error: str | None = None
 
 
 def sanitized_env() -> dict[str, str]:
@@ -68,7 +85,13 @@ def classify_issue(text: str) -> str:
     """Classify a checker issue string using strict precedence."""
     low = text.lower()
     prov = "## sources" in low or ("source" in low and any(w in low for w in _PROV))
+    cp1a = "largest segment's share of revenue" in low or (
+        "### coverage data" in low and "ownership type" in low
+    )
     checks = (
+        ("ocr_citation", "was read by ocr" in low),
+        ("cp1a_coverage_fields", cp1a),
+        ("cp3_peer_table", "### descriptive peer and benchmark evidence" in low),
         ("sources_provenance", prov),
         ("forecast_inputs", "forecast inputs" in low or "forecast_lines" in low),
         ("lead_format_or_figure", "lead" in low),
@@ -253,7 +276,11 @@ def score_run(spec: ScoreSpec) -> dict[str, Any]:
     rv = _load_json(rvp) if rvp is not None else {}
     req = _read_requests(spec.run_dir)
     gf = offline_loop_checks.check_golden_facts(spec.run_dir, spec.golden_facts_path)
-    return {
+    if spec.scan_error is not None:
+        sig = parse_signature_scan({})
+    else:
+        sig = _read_signature_scan(spec.run_dir, spec.scan_json, spec.allow_cached_scan)
+    out: dict[str, Any] = {
         "issuer_id": spec.issuer_id,
         "run_dir": str(spec.run_dir),
         "expected_modules": expected,
@@ -267,10 +294,15 @@ def score_run(spec: ScoreSpec) -> dict[str, Any]:
         **req,
         **offline_loop_checks.split_issue_counts(req["issue_counts"]),
         "driver": _read_driver_log(spec.log_dir),
-        "signature": _read_signature_scan(spec.run_dir, spec.scan_json, spec.allow_cached_scan),
+        "signature": sig,
         "second_reading": summarize_second_reading(spec.second_reading_dir),
         "golden_facts": gf,
     }
+    if spec.execution_error is not None:
+        out["execution_error"] = spec.execution_error
+    if spec.scan_error is not None:
+        out["scan_error"] = spec.scan_error
+    return out
 
 
 def evaluate_regressions(cand: dict[str, Any], base: dict[str, Any] | None) -> list[str]:
@@ -278,29 +310,30 @@ def evaluate_regressions(cand: dict[str, Any], base: dict[str, Any] | None) -> l
     reasons: list[str] = []
     if not cand.get("complete"):
         reasons.append("completion_drop" if base and base.get("complete") else "incomplete_run")
-    sig, sr = cand["signature"], cand["second_reading"]
+    elif cand.get("execution_error"):
+        reasons.append("incomplete_run")
+    sig, sr, gf = cand["signature"], cand["second_reading"], cand.get("golden_facts") or {}
     base_s2 = int(base["signature"]["S2_missing_upstreams"]) if base else 0
-    if int(sig["S2_missing_upstreams"]) > base_s2:
-        reasons.append("s2_missing_upstreams_regression")
     s6_need = sig["S6_testable"] or int(sig["S6_expected_cells"]) > 0
-    if sig["S6_present"] and (
+    s6_bad = sig["S6_present"] and (
         int(sig["S6_mismatch_count"]) != 0 or (s6_need and not sig["S6_complete"])
-    ):
-        reasons.append("s6_forecast_regression")
-    if int(cand.get("delivery_unplaced") or 0) > 0:
-        reasons.append("delivery_unplaced")
-    if int(sig["read_errors_count"]) > 0:
-        reasons.append("signature_read_errors")
-    if sr.get("status") == "missing":
-        reasons.append("second_reading_missing")
-    if int(sr.get("parser_empty_unrecovered_with_ocr_figures") or 0) > 0:
-        reasons.append("second_reading_unrecovered_ocr_figures")
-    gf = cand.get("golden_facts") or {}
-    if gf.get("status") == "missing":
-        reasons.append("golden_facts_missing")
-    if int(gf.get("failed") or 0) > 0:
-        reasons.append("golden_facts_failed")
-    return reasons
+    )
+    checks = (
+        (int(sig["S2_missing_upstreams"]) > base_s2, "s2_missing_upstreams_regression"),
+        (s6_bad, "s6_forecast_regression"),
+        (int(cand.get("delivery_unplaced") or 0) > 0, "delivery_unplaced"),
+        (int(sig["read_errors_count"]) > 0, "signature_read_errors"),
+        (sr.get("status") == "missing", "second_reading_missing"),
+        (
+            int(sr.get("parser_empty_unrecovered_with_ocr_figures") or 0) > 0,
+            "second_reading_unrecovered_ocr_figures",
+        ),
+        (gf.get("status") == "missing", "golden_facts_missing"),
+        (int(gf.get("failed") or 0) > 0, "golden_facts_failed"),
+        (bool(cand.get("execution_error")), "execution_error"),
+        (bool(cand.get("scan_error")), "signature_scan_failed"),
+    )
+    return [*reasons, *(label for hit, label in checks if hit)]
 
 
 def _render_scorecard_md(sc: dict[str, Any]) -> str:
@@ -320,8 +353,11 @@ def _render_scorecard_md(sc: dict[str, Any]) -> str:
     h3 = "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|"
     lines = [h1, h2, h3]
     s3_nc = s5_in = sr_gaps = sr_miss = sr_unv = 0
+    err_lines: list[str] = []
     for r in sc["issuers"]:
         c, s, sr = r["candidate"], r["candidate"]["signature"], r["candidate"]["second_reading"]
+        if err_msg := c.get("execution_error"):
+            err_lines.append(f"- `{r['issuer_id']}`: {err_msg}")
         gf = c["golden_facts"]
         gf_txt = f"{gf['passed']}/{gf['checked']}" if gf["status"] == "ok" else "missing"
         if gf["status"] == "not_provided":
@@ -357,6 +393,8 @@ def _render_scorecard_md(sc: dict[str, Any]) -> str:
             + f"D1119_missing={sr_miss}, D1119_unv={sr_unv}) | {bs_tot} | `check-or-rule` "
             + "| `too_loose` | Tighten checker/OCR coverage before loosening gates. |"
         )
+    if err_lines:
+        lines += ["\n## Execution Errors\n", *err_lines]
     lines.append("\n> Loosening any rule/gate requires an owner ruling (`docs/rulings/`).")
     return "\n".join(lines) + "\n"
 
@@ -557,42 +595,110 @@ def _preflight_for_run(args: argparse.Namespace) -> int | None:
     return None if pre["ok"] else 1
 
 
+def _validate_active_items(active: list[dict[str, Any]], out_dir: Path) -> None:
+    for item in active:
+        iid = str(item["issuer_id"])
+        for sfx in ("", "-logs", "-signature-scan.json", "-second-reading"):
+            if os.path.lexists(target := out_dir / f"{iid}{sfx}"):
+                raise FileExistsError(f"Refusing to overwrite existing output: {target}")
+        if not Path(item["context_path"]).is_file() or not Path(item["sources_dir"]).is_dir():
+            raise FileNotFoundError(f"Missing context_path or sources_dir for {iid}")
+
+
+def _collect_partial_artifacts(
+    item: dict[str, Any],
+    args: argparse.Namespace,
+    env: dict[str, str],
+    exc: Exception,
+) -> ScoreSpec:
+    iid = str(item["issuer_id"])
+    ctx, src = Path(item["context_path"]), Path(item["sources_dir"])
+    run_dir, log_dir = args.out / iid, args.out / f"{iid}-logs"
+    scan_path = args.out / f"{iid}-signature-scan.json"
+    sr_dir = args.out / f"{iid}-second-reading"
+    scan_out: Path | None = None
+    scan_err: str | None = str(exc) if str(exc).startswith("qa_signature_scan failed") else None
+    if run_dir.is_dir() and scan_err is None and not scan_path.is_file():
+        scan_cmd = [sys.executable, str(QA_SCAN), str(run_dir), "--json", str(scan_path)]
+        scan = _run_cap(scan_cmd, env=env)
+        if scan.returncode in (0, 3) and scan_path.is_file():
+            scan_out = scan_path
+        else:
+            scan_err = f"qa_signature_scan failed ({scan.returncode}): {scan.stderr.strip()}"
+            print(f"Warning: partial scan failed for {iid}: {scan_err}", file=sys.stderr)
+    elif scan_path.is_file() and scan_err is None:
+        scan_out = scan_path
+    pdfs = [p for p in _real_files(src) if p.suffix.lower() == ".pdf"]
+    sr_expected = bool(pdfs) and args.second_reading in ("on", "auto")
+    if sr_expected and not (sr_dir / "second-reading.json").is_file():
+        try:
+            _run_second_reading(iid, ctx, pdfs, sr_dir, env)
+        except (OSError, RuntimeError) as sr_exc:
+            print(f"Warning: partial D1119 failed for {iid}: {sr_exc}", file=sys.stderr)
+    gf_p = _resolve_gf_path(item, args.manifest.parent)
+    return ScoreSpec(
+        iid,
+        run_dir,
+        log_dir,
+        sr_dir if sr_expected else None,
+        scan_out,
+        False,
+        gf_p,
+        execution_error=str(exc),
+        scan_error=scan_err,
+    )
+
+
+def _run_one_issuer(
+    item: dict[str, Any], args: argparse.Namespace, env: dict[str, str]
+) -> ScoreSpec:
+    iid = str(item["issuer_id"])
+    try:
+        return _execute_issuer(item, args.out, args, env)
+    except (RuntimeError, OSError) as exc:
+        if getattr(args, "fail_fast", False):
+            raise
+        print(f"Warning: {iid} failed: {exc}", file=sys.stderr)
+        return _collect_partial_artifacts(item, args, env, exc)
+
+
+def _select_items(args: argparse.Namespace) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = load_manifest(args.manifest)["issuers"]
+    if not args.issuers:
+        return items
+    by_id = {str(i["issuer_id"]): i for i in items}
+    if miss := [m for m in args.issuers if m not in by_id]:
+        raise ValueError(f"Unknown --issuers id(s): {', '.join(miss)}")
+    return [by_id[m] for m in args.issuers]
+
+
+def _print_dry_run(item: dict[str, Any], args: argparse.Namespace) -> None:
+    iid = str(item["issuer_id"])
+    has_pdfs = any(p.suffix.lower() == ".pdf" for p in _real_files(Path(item["sources_dir"])))
+    use_sr = has_pdfs and args.second_reading in ("auto", "on")
+    cpos_cmd, driver_cmd = _build_commands(item, args.out, args)
+    print(
+        f"[dry-run] {iid}: has_pdfs={has_pdfs} second_reading={use_sr}\n"
+        + f"  cpos:   {' '.join(cpos_cmd)}\n"
+        + f"  driver: {' '.join(driver_cmd)}"
+    )
+
+
 def run_loop(args: argparse.Namespace) -> int:
     """Execute or dry-run the offline multi-issuer loop and produce scorecards."""
     if not 1 <= args.parallel_modules <= 4:
         raise ValueError("--parallel-modules must be between 1 and 4")
     if (pre_rc := _preflight_for_run(args)) is not None:
         return pre_rc
-    items: list[dict[str, Any]] = load_manifest(args.manifest)["issuers"]
-    by_id = {str(i["issuer_id"]): i for i in items}
-    if args.issuers and (miss := [m for m in args.issuers if m not in by_id]):
-        raise ValueError(f"Unknown --issuers id(s): {', '.join(miss)}")
-    items = [by_id[m] for m in args.issuers] if args.issuers else items
+    items = _select_items(args)
     env = sanitized_env()
     active = [i for i in items if not (i.get("existing_run_dir") and not args.rerun_existing)]
-    for item in active:
-        iid = str(item["issuer_id"])
-        for sfx in ("", "-logs", "-signature-scan.json", "-second-reading"):
-            if os.path.lexists(target := args.out / f"{iid}{sfx}"):
-                raise FileExistsError(f"Refusing to overwrite existing output: {target}")
-        if not Path(item["context_path"]).is_file() or not Path(item["sources_dir"]).is_dir():
-            raise FileNotFoundError(f"Missing context_path or sources_dir for {iid}")
-    overrides: dict[str, ScoreSpec] = {}
-    for item in active:
-        iid = str(item["issuer_id"])
-        has_pdfs = any(p.suffix.lower() == ".pdf" for p in _real_files(Path(item["sources_dir"])))
-        use_sr = has_pdfs and args.second_reading in ("auto", "on")
-        if args.dry_run:
-            cpos_cmd, driver_cmd = _build_commands(item, args.out, args)
-            print(
-                f"[dry-run] {iid}: has_pdfs={has_pdfs} second_reading={use_sr}\n"
-                + f"  cpos:   {' '.join(cpos_cmd)}\n"
-                + f"  driver: {' '.join(driver_cmd)}"
-            )
-            continue
-        overrides[iid] = _execute_issuer(item, args.out, args, env)
+    _validate_active_items(active, args.out)
     if args.dry_run:
+        for item in active:
+            _print_dry_run(item, args)
         return 0
+    overrides = {str(item["issuer_id"]): _run_one_issuer(item, args, env) for item in active}
     selected = {str(i["issuer_id"]) for i in items} if args.issuers else None
     return score_manifest(args.manifest, args.out, overrides, selected)
 
@@ -609,11 +715,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     run_cmd.add_argument("--parallel-modules", type=int, default=4)
     run_cmd.add_argument("--model", default="gpt-6.2-sol")
     run_cmd.add_argument("--effort", choices=("medium", "high"), default="medium")
-    run_cmd.add_argument("--tier", choices=("default", "fast", "ultrafast"), default="default")
+    run_cmd.add_argument("--tier", choices=("default", "fast", "ultrafast"), default="ultrafast")
     run_cmd.add_argument("--second-reading", choices=("auto", "on", "off"), default="auto")
     run_cmd.add_argument("--rerun-existing", action="store_true")
     run_cmd.add_argument("--dry-run", action="store_true")
     run_cmd.add_argument("--preflight", action="store_true")
+    run_cmd.add_argument("--fail-fast", action="store_true")
     score_cmd.add_argument("--allow-cached-scan", action="store_true")
     pre_cmd = sub.add_parser("preflight")
     pre_cmd.add_argument("--codex-bin", default="codex")

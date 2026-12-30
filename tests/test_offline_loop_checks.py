@@ -224,3 +224,21 @@ def test_preflight_auth_skip_and_containment(tmp_path: Path, monkeypatch: Any) -
     _wj(m_e := tmp_path / "m_empty.json", bad)
     with pytest.raises(ValueError, match="golden_facts_path"):
         oil.load_manifest(m_e)
+
+
+def test_p5_formatting_clusters_in_formatting_friction() -> None:
+    agg = {"ocr_citation": 3, "cp1a_coverage_fields": 2, "cp3_peer_table": 4}
+    split = olc.split_issue_counts(agg)
+    assert split == {
+        "analytical_issue_count": 0,
+        "formatting_issue_count": 9,
+        "other_issue_count": 0,
+        "total_review_issues": 9,
+    }
+    sig = {"S2_missing_upstreams": 0, "S6_mismatch_count": 0}
+    row = {"candidate": {"signature": sig, "golden_facts": {"failed": 0, "status": "ok"}}}
+    buckets = olc.build_scorecard_buckets([row], agg)
+    assert buckets["analytical_defects"]["total_signals"] == 0
+    assert buckets["other_issues"]["categories"] == {}
+    fmt_cats = buckets["formatting_friction"]["categories"]
+    assert all(fmt_cats[k] == agg[k] for k in agg)
