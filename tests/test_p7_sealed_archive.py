@@ -12,10 +12,9 @@ from typing import Any, BinaryIO, cast
 import pytest
 from library_fixtures import method, method_block, model_call
 from test_credit_os_catalogue import CONTEXT
-from test_iq_70a_sealed_archive import HANDOFF, NEWS, PORTFOLIO, RUN, SELECTED
+from test_iq_70a_sealed_archive import HANDOFF, NEWS, PORTFOLIO, RUN, SELECTED, world
 from test_iq_70a_sealed_archive import populate as _populate
 from test_iq_70a_sealed_archive import sha as _sha
-from test_iq_70a_sealed_archive import world as world
 
 from deploy_workflow import analysis_projection, credit_snapshot, library_index, update_library
 from deploy_workflow.credit_os import evidence
@@ -26,6 +25,8 @@ from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.owners import cpos_history
 from deploy_workflow.owners.cpos import HandoffPlan
 from tools import sealed_archive as archive
+
+__all__ = ["world"]
 
 populate = cast(Callable[[Path, Mapping[str, bytes]], None], _populate)
 sha = cast(Callable[[bytes], str], _sha)
@@ -1735,9 +1736,7 @@ def _method_and_news_evidence(folder: Path) -> tuple[list[str], dict[str, Any]]:
 
 
 @pytest.mark.parametrize("target", [RUN, PORTFOLIO, "editions"])
-def test_restore_refuses_nonempty_selected_targets(
-    world: SimpleNamespace, target: str
-) -> None:
+def test_restore_refuses_nonempty_selected_targets(world: SimpleNamespace, target: str) -> None:
     world.build()
     name = f"{target}/keep"
     populate(world.out, {name: b"existing"})
