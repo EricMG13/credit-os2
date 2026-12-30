@@ -113,9 +113,13 @@ DATA_401 = (
 )
 APPS = "/connected/iq/apps"
 APP_CATALOGUE = "/connected/iq/app-catalogue"
+APP_TEMPLATES = "/connected/iq/app-templates"
+_TEMPLATE_INSTANTIATE = APP_TEMPLATES + "/tpl-rv-challenge/instantiate"
 _APP_SHARE_REVOKE = APPS + "/rv_app_1/shares/shr-000000000000000000000000/revoke"
 APP_METHODS = {
     APP_CATALOGUE: "GET",
+    APP_TEMPLATES: "GET",
+    _TEMPLATE_INSTANTIATE: "POST",
     APPS + "/validate": "POST",
     APPS + "/preview": "POST",
     APPS + "/trial-grid": "POST",
@@ -528,6 +532,8 @@ def _apps_path(path: str) -> str | None:
     """Expected Allow header for a mounted app route."""
     if path in APP_METHODS:
         return APP_METHODS[path]
+    if re.fullmatch(r"/connected/iq/app-templates/[^/]+/instantiate", path):
+        return APP_METHODS[_TEMPLATE_INSTANTIATE]
     if re.fullmatch(r"/connected/iq/apps/[^/]+/shares/[^/]+/revoke", path):
         return APP_METHODS[_APP_SHARE_REVOKE]
     if item := re.fullmatch(r"/connected/iq/apps/[^/]+(?P<suffix>/[^/]+)?", path):
@@ -592,7 +598,7 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
             return ["admin"], 403 if method == "PUT" else 405
         mounted = own in ADMIN_METHODS or re.fullmatch(
             r"/admin/api/(?:spend/iq-step-holds/[^/]+/settle"
-            r"|data/connectors/[^/]+/(?:impact-preview|repair))",
+            r"|data/connectors/[^/]+/(?:impact-preview|repair)|app-templates/[^/]+/withdrawal)",
             own,
         )
         return ["admin"], 405 if mounted else 404

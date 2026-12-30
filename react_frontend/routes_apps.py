@@ -7,7 +7,7 @@ import secrets
 import sqlite3
 from contextlib import closing
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from deploy_workflow import http_base
 from deploy_workflow.iq import (
@@ -15,6 +15,7 @@ from deploy_workflow.iq import (
     app_preview,
     app_sharing,
     app_store,
+    app_templates,
     app_trial,
     app_validator,
     claims_policy,
@@ -35,6 +36,7 @@ _ITEM = re.compile(
     r"/connected/iq/apps/([^/]+)(?:/(versions|rollback-pointer|archive|screen-ref|shares|clone))?"
 )
 _SHARE_REVOKE = re.compile(r"/connected/iq/apps/([^/]+)/shares/([^/]+)/revoke")
+_TEMPLATE_INSTANTIATE = re.compile(r"/connected/iq/app-templates/([^/]+)/instantiate")
 _ID = re.compile(r"[a-z][a-z0-9_-]{0,47}")
 _RESERVED = frozenset({"validate", "preview", "trial-grid"})
 _READ_ONLY_POST = {
@@ -42,11 +44,19 @@ _READ_ONLY_POST = {
     "/connected/iq/apps/preview": "preview",
     "/connected/iq/apps/trial-grid": "trial-grid",
 }
+_COLLECTIONS = {
+    "/connected/iq/app-catalogue": "catalogue",
+    "/connected/iq/apps": "apps",
+    "/connected/iq/app-templates": "templates",
+    **_READ_ONLY_POST,
+}
 _TRIAL_SECRET = secrets.token_bytes(32)
 _LIMIT = 65536
 _SHARING_WRITES = {"shares", "share-revoke", "clone"}
 _METHODS = {
     "catalogue": "GET",
+    "templates": "GET",
+    "instantiate-template": "POST",
     "validate": "POST",
     "preview": "POST",
     "trial-grid": "POST",
@@ -77,12 +87,10 @@ class _Route(NamedTuple):
 
 
 def _match(path: str) -> _Route | None:
-    if path == "/connected/iq/app-catalogue":
-        return _Route("catalogue")
-    if action := _READ_ONLY_POST.get(path):
+    if action := _COLLECTIONS.get(path):
         return _Route(action)
-    if path == "/connected/iq/apps":
-        return _Route("apps")
+    if match := _TEMPLATE_INSTANTIATE.fullmatch(path):
+        return _Route("instantiate-template", match[1])
     if match := _ITEM.fullmatch(path):
         return _Route(match[2] or "item", match[1])
     if match := _SHARE_REVOKE.fullmatch(path):
@@ -174,6 +182,8 @@ def _definition_reply(
 
 def _app_reply(error: app_store.AppError) -> http_base.Reply:
     body: dict[str, object] = {"error": error.code}
+    if isinstance(error, app_templates.TemplateMethodHeld):
+        body["safeAlternative"] = error.safe_alternative
     if isinstance(error, app_store.AppRefused):
         if error.refusals:
             body["refusals"] = [asdict(refusal) for refusal in error.refusals]
@@ -262,6 +272,35 @@ def _trial_reply(
     return http_base.Reply(200, result)
 
 
+def _instantiate_template(
+    handler: http_base.Handler, db: sqlite3.Connection, template_id: str, scope: app_store._Scope
+) -> http_base.Reply:
+    try:
+        payload = _body(handler)
+    except app_validator.InvalidAppJsonError:
+        raise app_store.AppRefused("invalid_request") from None
+    optional = {"title", "purpose", "suggestedText"}
+    if (
+        payload.keys() - (optional | {"appId", "operationId"})
+        or not isinstance(payload.get("appId"), str)
+        or not isinstance(payload.get("operationId"), str)
+        or any(not isinstance(payload.get(key), str | None) for key in optional)
+    ):
+        raise app_store.AppRefused("invalid_request")
+    result = app_templates.instantiate_template(
+        db,
+        template_id,
+        app_id=payload["appId"],
+        operation_id=payload["operationId"],
+        title=payload.get("title"),
+        purpose=payload.get("purpose"),
+        suggested_text=payload.get("suggestedText"),
+        **scope,
+    )
+    receipt = cast("dict[str, object]", result["app"])
+    return http_base.Reply(200 if receipt["replayed"] else 201, result)
+
+
 def _write(
     handler: "_SignalReplies",
     routes: "_AppRoutes",
@@ -270,6 +309,8 @@ def _write(
     scope: app_store._Scope,
 ) -> http_base.Reply:
     action, key = route.action, route.segment
+    if action == "instantiate-template":
+        return _instantiate_template(handler, db, key, scope)
     if action in _SHARING_WRITES:
         return _sharing_write(handler, db, route, scope)
     if key:
@@ -374,6 +415,8 @@ def _read(db: sqlite3.Connection, route: _Route, scope: app_store._Scope) -> dic
         return app_catalogue.public_catalogue_projection(catalogue)
     if route.action == "apps":
         return {"apps": app_sharing.list_accessible_apps(db, **scope)}
+    if route.action == "templates":
+        return app_templates.list_templates(db, **scope)
     key = _app_id(route.segment)
     if route.action == "versions":
         return {"versions": app_store.list_app_versions(db, key, **scope)}
@@ -411,7 +454,8 @@ def request(handler: "_SignalReplies", path: str, routes: "_AppRoutes") -> None:
             if handler.command == "GET":
                 raise http_base.Reply(200, _read(db, route, scope))
             if route.segment:
-                route = route._replace(segment=_app_id(route.segment))
+                decode = _segment if route.action == "instantiate-template" else _app_id
+                route = route._replace(segment=decode(route.segment))
             if route.action in _SHARING_WRITES:
                 _check_sharing_access(db, route, scope)
         with closing(open_host_private(host, shared_root=root, read_only=False)) as db:

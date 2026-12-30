@@ -42,7 +42,15 @@ GOVERNANCE = (
 CONNECTORS = "/admin/api/data/connectors"
 IMPACT = CONNECTORS + "/source/impact-preview"
 REPAIR = CONNECTORS + "/source/repair"
-OBJECT_POSTS = (*GOVERNANCE, "/admin/api/data/batch-approve-figi", SETTLE, REVOKE, REPAIR)
+TEMPLATE_WITHDRAWAL = "/admin/api/app-templates/tpl-rv-challenge/withdrawal"
+OBJECT_POSTS = (
+    *GOVERNANCE,
+    "/admin/api/data/batch-approve-figi",
+    SETTLE,
+    REVOKE,
+    REPAIR,
+    TEMPLATE_WITHDRAWAL,
+)
 ADMIN_METHODS = {
     SPEND: "GET",
     CAP_PATH: "PUT",

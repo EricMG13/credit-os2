@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, Unpack, cast, get_args
 
 from deploy_workflow.accounts import entitlements, sessions, store
-from deploy_workflow.iq import app_roster, app_store, claims_policy, install
+from deploy_workflow.iq import app_roster, app_store, app_templates, claims_policy, install
 from deploy_workflow.iq.workbench_schema import has_table
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE
 from deploy_workflow.storage_core.publications import (
@@ -371,6 +371,45 @@ def handle_desk_defaults_post(
                 sharing_enabled=sharing_enabled,
                 accounts_dir=options.get("accounts_dir"),
                 **request,
+            )
+    except app_store.AppError as error:
+        return error.status, {"error": error.code}
+
+
+class _TemplateWithdrawal(TypedDict):
+    template_id: str
+    payload: Mapping[str, object]
+
+
+def handle_template_withdrawal_post(
+    principal: Principal,
+    *,
+    host_private_db_path: Path,
+    shared_root: Path,
+    authority: "Authority",
+    **request: Unpack[_TemplateWithdrawal],
+) -> Response:
+    actor = _admin(principal)
+    if actor is None:
+        return 403, {"error": "forbidden"}
+    payload = request["payload"]
+    withdrawn, reason = payload.get("withdrawn"), payload.get("reason")
+    if payload.keys() != {"withdrawn", "reason"} or type(withdrawn) is not bool:
+        return 400, {"error": "invalid_request"}
+    if not isinstance(reason, str):
+        return 400, {"error": "invalid_request"}
+    if not reason.strip():
+        return 422, {"error": "invalid_request"}
+    try:
+        with closing(_open_private(host_private_db_path, shared_root=shared_root)) as db:
+            return 200, app_templates.set_template_withdrawal(
+                db,
+                request["template_id"],
+                withdrawn=withdrawn,
+                reason=reason,
+                actor=actor,
+                authority=authority,
+                now=authority.now,
             )
     except app_store.AppError as error:
         return error.status, {"error": error.code}
