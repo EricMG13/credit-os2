@@ -96,6 +96,21 @@ def test_ex_60c_01_hold_and_whole_response_redaction(host, app):
     assert _open(host, app_id=CLONE)["liveStatus"] == "current"
 
 
+def test_redacted_clone_reports_method_drift(host, app):
+    with host:
+        _approve(host, "conn_named", audience=fixture.NAMED)
+    app["blocks"][2]["capabilityPin"]["connectorId"] = "conn_named"
+    _setup(host, app)
+    _share(host)
+    _clone(host)
+    status = partial(store.evaluate_app_live_status, host, CLONE, **COLLABORATOR)
+    _approve(host, "conn_rv", 2, digest=fixture.C, scale="100")
+    assert status() == {"liveStatus": "capability_unavailable"}
+    method = ("whats-changed", "MV-2", "verified", 10, STAMP)
+    host.execute("INSERT INTO app_method_registry VALUES (?, ?, ?, ?, ?)", method)
+    assert status() == {"liveStatus": "unverified_migration_required"}
+
+
 @pytest.mark.parametrize("public_v2", [False, True])
 @pytest.mark.parametrize("title", TITLES)
 def test_restricted_metadata_blocks_share_and_recipient_access(host, app, title, public_v2):

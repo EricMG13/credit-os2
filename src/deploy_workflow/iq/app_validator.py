@@ -427,6 +427,10 @@ def _bind(block: _Object, path: str, ports: dict[str, _Port], catalogue: AppCata
     ports[f"block:{block['blockId']}"] = output, dimensions if output in _TABLE else set()
 
 
+def _redacted_pin(pin: object) -> bool:
+    return isinstance(pin, dict) and pin.keys() == {"unavailable"} and pin["unavailable"] is True
+
+
 def _validate_blocks(
     blocks: dict[str, _Object],
     order: tuple[str, ...],
@@ -447,7 +451,11 @@ def _validate_blocks(
                 code = error.refusal.code
                 if error.preview:
                     migrations.extend(item for item in error.preview if item not in migrations)
-                elif code in {"unknown_field", "unapproved_operation", "capability_unavailable"}:
+                elif (
+                    code in {"unknown_field", "unapproved_operation", "capability_unavailable"}
+                    or (code, error.refusal.path) == ("missing_field", f"{path}.capabilityPin")
+                    and _redacted_pin(block["capabilityPin"])
+                ):
                     # Preserve the first blocking pin refusal while checking subsequent methods.
                     pin_refused = True
                 else:
