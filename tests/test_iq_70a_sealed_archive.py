@@ -151,6 +151,140 @@ def test_changed_archive_refuses(world, change):
     pytest.raises(archive.SealedArchiveError, archive.verify_sealed_archive, tree)
 
 
+def test_one_byte_tamper_refuses_before_restore_writes(world):
+    world.build()
+    path = world.path / EDITION
+    path.write_bytes(b"Edition")
+    with pytest.raises(archive.SealedArchiveError, match="pinned digest"):
+        world.restore()
+    assert not world.out.exists()
+
+
+@pytest.mark.parametrize("target", [RUN, PORTFOLIO, "editions"])
+def test_restore_refuses_nonempty_selected_targets(world, target):
+    world.build()
+    name = f"{target}/keep"
+    populate(world.out, {name: b"existing"})
+    before = set(world.out.rglob("*"))
+
+    with pytest.raises(archive.SealedArchiveError, match="clean target directories"):
+        world.restore()
+
+    assert set(world.out.rglob("*")) == before
+    assert (world.out / name).read_bytes() == b"existing"
+
+
+@pytest.mark.parametrize("fault", ["existing-destination", "duplicate-run-id"])
+def test_archive_refuses_invalid_selection(world, fault):
+    if fault == "existing-destination":
+        world.path.mkdir()
+        with pytest.raises(archive.SealedArchiveError, match="destination"):
+            world.build()
+        assert not list(world.path.iterdir())
+    else:
+        with pytest.raises(archive.SealedArchiveError, match="Duplicate archive run identifier"):
+            world.build(reference_portfolio_runs=("rp1", "RP1"))
+        assert not world.path.exists()
+
+
+def test_restore_refuses_missing_editions_directory(world):
+    world.build()
+    with pytest.raises(archive.SealedArchiveError, match="Missing restore editions directory"):
+        world.restore(editions_dir=None)
+    assert not world.out.exists()
+
+
+def test_archive_publication_preserves_competing_empty_destination(world, monkeypatch):
+    publish = archive._publish_stage
+    created = []
+
+    def competing_mkdir(stage, destination):
+        destination.mkdir()
+        created.append(destination.stat())
+        publish(stage, destination)
+
+    monkeypatch.setattr(archive, "_publish_stage", competing_mkdir)
+    with pytest.raises(archive.SealedArchiveError, match="destination already exists"):
+        world.build()
+    assert os.path.samestat(world.path.stat(), created[0])
+    assert not list(world.path.iterdir())
+
+
+@pytest.mark.parametrize("path_only", [False, True], ids=["dir-fd", "path-only"])
+@pytest.mark.parametrize("overlap", ["delivery", "portfolio", "archive"])
+def test_restore_refuses_overlapping_edition_targets(world, monkeypatch, path_only, overlap):
+    if path_only:
+        monkeypatch.setattr(archive, "_DIR_FLAGS", 0)
+    world.build()
+    before = set(world.path.rglob("*"))
+    editions = {
+        "delivery": world.out / RUN / "deliveries/release-1/extra",
+        "portfolio": world.out / PORTFOLIO / "extra",
+        "archive": world.path,
+    }
+
+    with pytest.raises(archive.SealedArchiveError, match="overlaps"):
+        world.restore(editions_dir=editions[overlap])
+
+    assert not world.out.exists()
+    assert set(world.path.rglob("*")) == before
+
+
+@pytest.mark.parametrize("path_only", [False, True], ids=["dir-fd", "path-only"])
+def test_restore_removes_file_if_writer_identity_lookup_fails(world, monkeypatch, path_only):
+    if path_only:
+        monkeypatch.setattr(archive, "_DIR_FLAGS", 0)
+    world.build()
+    original_writer, original_fstat = archive._writer, archive.os.fstat
+    writer_fd = None
+
+    @contextmanager
+    def remember_writer(path, parent=None):
+        nonlocal writer_fd
+        with original_writer(path, parent) as writer:
+            writer_fd = writer.fileno()
+            try:
+                yield writer
+            finally:
+                writer_fd = None
+
+    def fail_writer_fstat(fd):
+        if fd == writer_fd:
+            raise OSError("Injected identity lookup failure")
+        return original_fstat(fd)
+
+    monkeypatch.setattr(archive, "_writer", remember_writer)
+    monkeypatch.setattr(archive.os, "fstat", fail_writer_fstat)
+    with pytest.raises(archive.SealedArchiveError) as caught:
+        world.restore()
+    assert str(caught.value.__cause__) == "Injected identity lookup failure"
+    assert not world.out.exists()
+
+
+@pytest.mark.parametrize("path_only", [False, True], ids=["dir-fd", "path-only"])
+def test_restore_checks_exact_group_inventory_before_commit(world, monkeypatch, path_only):
+    if path_only:
+        monkeypatch.setattr(archive, "_DIR_FLAGS", 0)
+    world.build()
+    run = world.out / RUN
+    run.mkdir(parents=True)
+    foreign = run / "foreign.txt"
+    group = archive._Restore.group
+
+    def add_unexpected(self, source, target, prefix, entries):
+        group(self, source, target, prefix, entries)
+        if prefix == "editions":
+            foreign.write_bytes(b"outside the restore")
+
+    monkeypatch.setattr(archive._Restore, "group", add_unexpected)
+    with pytest.raises(archive.SealedArchiveError, match="directory contents changed"):
+        world.restore()
+    assert list(run.iterdir()) == [foreign]
+    assert foreign.read_bytes() == b"outside the restore"
+    assert not (world.out / PORTFOLIO).exists()
+    assert not (world.out / "editions").exists()
+
+
 def test_restore_rolls_back_after_copy(world, monkeypatch, fd_budget):
     path_only, live, _ = fd_budget
     if not path_only and not archive._DIR_FLAGS:

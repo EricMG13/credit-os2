@@ -8,14 +8,14 @@ import re
 import sqlite3
 import stat
 import threading
-from collections import OrderedDict
+import unicodedata
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack, closing, suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import Literal, NamedTuple
 from uuid import uuid4
 
 from deploy_vii.platform_io import flags, regular_open
@@ -37,10 +37,10 @@ from .coverage_engine.authz import Principal
 
 _LOG = logging.getLogger(__name__)
 _MAINTENANCE_LOCK = threading.Lock()
-_BACKUP_CACHE_LOCK = threading.Lock()
+_BACKUP_VERIFY_LOCK = threading.Lock()
 _Verification = tuple[bool, str | None]
-_VERIFIED_BACKUP_CACHE: OrderedDict[tuple[object, ...], _Verification] = OrderedDict()
-_BACKUP_CACHE_LIMIT = 64
+_BackupFileState = tuple[int, int, int, int, int, str]
+_VERIFIED_BACKUP_CACHE: dict[Path, tuple[tuple[_BackupFileState, ...], _Verification]] = {}
 _MAX_APPROVAL_BODY = 16 * 1024
 _MAX_AUTHORITY_BYTES = 16 * 1024 * 1024
 _SQLITE_MAX_ID = (1 << 63) - 1
@@ -68,6 +68,7 @@ _SCHEMA_FINDINGS = re.compile(
 _BACKUP_ID = re.compile(r"backup-(?!.*\.\.)[A-Za-z0-9._-]+")
 _BACKUP_STAMP = re.compile(r"backup-([0-9]{8}T[0-9]{6})([0-9]{6})?Z(?:-|$)")
 _PUBLISHED_DIGESTS = "SELECT DISTINCT html_sha256 FROM deliv_revisions WHERE state = 'published'"
+_RESTORE_PINS = "SELECT generation, authority_revision FROM host_restore_state WHERE singleton = 1"
 _DRILL_PATHS = {
     "library.db": "shared/_engine/library/library.db",
     "_engine/market.sqlite": "shared/_engine/market.sqlite",
@@ -83,6 +84,13 @@ _SQLITE_OPERATIONS = {
 _Zones = Mapping[str, Path | None]
 _AdminResult = tuple[int, dict[str, object]]
 _Status = Literal["ok", "degraded", "failed"]
+
+
+class _MaintenanceOutcome(NamedTuple):
+    status: _Status
+    message: str
+    log: str = ""
+    backup_id: str | None = None
 
 
 def _admin_error(principal: Principal) -> str | None:
@@ -148,12 +156,10 @@ def _snapshot_live_store(name: str, path: Path, scratch: Path) -> Path:
     sidecars = (journal, wal, path.with_name(path.name + "-shm"))
     target = scratch / Path(name).name
     before = None if any(p.exists(follow_symlinks=False) for p in sidecars) else _file_stamp(path)
-    confirmed_wal = False
     try:
         with closing(backup_stores._open(path, "ro&immutable=1")) as probe:
             if ops_health._journal_header_mode(path, isolated=False) != "wal":
                 return path
-            confirmed_wal = True
             if before is not None:
                 _write_wal_snapshot(probe, target)
                 if (
@@ -163,14 +169,22 @@ def _snapshot_live_store(name: str, path: Path, scratch: Path) -> Path:
                     return target
     except (sqlite3.Error, StoreError) as error:
         _LOG.debug("Retrying K12 snapshot with a read-only connection (%s)", type(error).__name__)
+    return _retry_wal_snapshot(path, target, journal)
+
+
+def _retry_wal_snapshot(path: Path, target: Path, journal: Path) -> Path:
+    from tools import backup_stores
+
     _check_database_paths(path)
     _file_stamp(path)
-    if journal.exists(follow_symlinks=False):
+    if (
+        journal.exists(follow_symlinks=False)
+        or ops_health._journal_header_mode(path, isolated=False) != "wal"
+    ):
         return path
     with closing(backup_stores._open(path, "ro", 0.5)) as reader:
-        if not confirmed_wal and reader.execute("PRAGMA journal_mode").fetchone() != ("wal",):
-            return path
-        return _write_wal_snapshot(reader, target)
+        _write_wal_snapshot(reader, target)
+    return target if ops_health._journal_header_mode(path, isolated=False) == "wal" else path
 
 
 def _published_editions(host: Path, folder: Path) -> dict[str, tuple[str, int]] | None:
@@ -200,8 +214,8 @@ def evaluate_live_k12_health(
 ) -> ops_health.HealthReport:
     failed_snapshots: list[str] = []
     with TemporaryDirectory(prefix="credit-os-k12-") as folder:
-        snap_paths = _store_paths(store_paths)
-        for name, path in snap_paths.items():
+        snap_paths: dict[str, Path] = {}
+        for name, path in _store_paths(store_paths).items():
             try:
                 snap_paths[name] = _snapshot_live_store(name, path, Path(folder))
             except (OSError, sqlite3.Error, StoreError, ValueError) as error:
@@ -221,19 +235,27 @@ def evaluate_live_k12_health(
             library_is_public_authority=True,
             allow_live_iq_wal=True,
         )
+    return _live_health_report(report, snap_paths, failed_snapshots, expected is None)
+
+
+def _live_health_report(
+    report: ops_health.HealthReport,
+    snapshots: Mapping[str, Path],
+    failed_snapshots: list[str],
+    editions_unavailable: bool,
+) -> ops_health.HealthReport:
     detail = "Live WAL snapshot failed; isolated copy required."
-    schema_failures = {f.store for f in report.findings if _SCHEMA_FINDINGS.fullmatch(f.code)}
-    extra = [
+    findings = [f for f in report.findings if f.code != "store_missing" or f.store in snapshots]
+    findings.extend(
         ops_health._closed(name, "snapshot_inconsistent", detail)
         for name in failed_snapshots
-        if name not in schema_failures
-    ]
-    if host_snapshot_failed and not any(
-        f.code == "authority_unreconciled" for f in report.findings
+    )
+    if HOST_PRIVATE_FILE in failed_snapshots and not any(
+        f.code == "authority_unreconciled" for f in findings
     ):
-        extra.append(ops_health._closed(HOST_PRIVATE_FILE, "authority_unreconciled", detail))
-    if expected is None:
-        extra.append(
+        findings.append(ops_health._closed(HOST_PRIVATE_FILE, "authority_unreconciled", detail))
+    if editions_unavailable:
+        findings.append(
             ops_health.HealthFinding(
                 store=HOST_PRIVATE_FILE,
                 code="edition_integrity_failed",
@@ -242,14 +264,11 @@ def evaluate_live_k12_health(
                 revision_id="Unavailable",
             )
         )
-    if extra:
-        closed = report.reads_closed_stores.union(f.store for f in extra if f.reads_closed)
-        return ops_health.HealthReport(
-            status="unhealthy",
-            reads_closed_stores=closed,
-            findings=(*report.findings, *extra),
-        )
-    return report
+    return ops_health.HealthReport(
+        status=max((f.severity for f in findings), default="healthy"),
+        reads_closed_stores=frozenset(f.store for f in findings if f.reads_closed),
+        findings=tuple(findings),
+    )
 
 
 def project_k12_health(
@@ -274,7 +293,7 @@ def project_k12_health(
             if finding.count is None:
                 marker["reason"] = reason
             markers.append(marker)
-        elif code == "authority_unreconciled":
+        elif code in ("authority_unreconciled", "authority_pin_invalid"):
             complete = False
     return {
         "status": _ops_text(report.status),
@@ -400,7 +419,7 @@ def _backup_folder(backup_dir: Path | None, backup_id: object) -> Path | None:
     return None
 
 
-def _backup_file_state(path: Path) -> tuple[int, int, int, int, int, str]:
+def _backup_file_state(path: Path) -> _BackupFileState:
     _checked_local_folder(path.parent)
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -409,67 +428,87 @@ def _backup_file_state(path: Path) -> tuple[int, int, int, int, int, str]:
 
 
 def _verified_manifest(folder: Path, *, cache: bool = True) -> _Verification:
-    from tools import backup_stores
-
     try:
-        manifest_state = _backup_file_state(manifest_path := folder / "manifest.json")
-        records = (manifest := backup_stores._load_manifest(folder))["stores"]
-        if records.keys() != ops_health.STORE_SCHEMA_CHECKS.keys():
-            raise StoreError("The backup manifest must contain all nine stores.")
-        copies = {name: backup_stores._entry(folder, record) for name, record in records.items()}
-        stores = {name: path for name, (path, _) in copies.items()}
-        entries = backup_stores._edition_entries(manifest)
-        expected = {name: (digest, size) for name, digest, size in entries}
-        root = folder / "editions"
-        paths = (manifest_path, *stores.values(), *(root / name for name in expected))
-        key = tuple(map(_backup_file_state, paths))
-        if key[0] != manifest_state or len({info[:2] for info in key}) != len(key):
-            raise StoreError("Backup files must be distinct and stable.")
-        if any(map(backup_stores._has_sidecars, stores.values())):
-            raise StoreError("Backup copies must have no sidecars.")
-        with _BACKUP_CACHE_LOCK:
-            if (verified := _VERIFIED_BACKUP_CACHE.get(key)) is not None:
-                return verified
-        for name, (path, digest) in copies.items():
-            backup_stores._verify_copy(path, digest, iq=name == "iq.db")
-        with closing(backup_stores._open(stores[HOST_PRIVATE_FILE], "ro&immutable=1")) as host:
-            for (digest,) in host.execute(_PUBLISHED_DIGESTS):
-                if (entry := expected.get(f"{digest}.html")) is None or entry[0] != digest:
-                    raise StoreError("A published edition is missing or mismatched in the backup.")
-        report = ops_health.evaluate_ops_health(
-            stores,
-            editions_dir=root,
-            expected_editions=expected,
-            check_fts=False,
-            isolated_snapshot=True,
-        )
-        if any(
-            f.code == "edition_integrity_failed"
-            or (
-                f.reads_closed
-                and (f.store, f.code) != (HOST_PRIVATE_FILE, "authority_unreconciled")
-            )
-            for f in report.findings
-        ):
-            raise StoreError("The backup failed the K12 health check.")
+        with _BACKUP_VERIFY_LOCK:
+            return _verify_backup(folder, cache=cache)
     except (OSError, sqlite3.Error, StoreError, ValueError, RecursionError) as error:
         _LOG.warning("Maintenance backup manifest unavailable (%s)", type(error).__name__)
         return False, None
-    verified = (True, datetime.now(UTC).isoformat())
+
+
+def _verify_backup(folder: Path, *, cache: bool) -> _Verification:
+    from tools import backup_stores
+
+    manifest_state = _backup_file_state(manifest_path := folder / "manifest.json")
+    records = (manifest := backup_stores._load_manifest(folder))["stores"]
+    if records.keys() != ops_health.STORE_SCHEMA_CHECKS.keys():
+        raise StoreError("The backup manifest must contain all nine stores.")
+    copies = {name: backup_stores._entry(folder, record) for name, record in records.items()}
+    stores = tuple(path for path, _ in copies.values())
+    entries = backup_stores._edition_entries(manifest)
+    expected = {name: (digest, size) for name, digest, size in entries}
+    root = folder / "editions"
+    paths = (manifest_path, *stores, *(root / name for name in expected))
+    key = tuple(map(_backup_file_state, paths))
+    if key[0] != manifest_state or len({info[:2] for info in key}) != len(key):
+        raise StoreError("Backup files must be distinct and stable.")
+    if any(map(backup_stores._has_sidecars, stores)):
+        raise StoreError("Backup copies must have no sidecars.")
+    if (cached := _VERIFIED_BACKUP_CACHE.get(folder)) is not None and cached[0] == key:
+        return cached[1]
+    verified: _Verification
+    try:
+        _verify_backup_contents(copies, root, expected)
+        verified = True, datetime.now(UTC).isoformat()
+    except StoreError as error:
+        _LOG.warning("Maintenance backup failed verification (%s)", type(error).__name__)
+        verified = False, None
+    if (
+        any(map(backup_stores._has_sidecars, stores))
+        or tuple(map(_backup_file_state, paths)) != key
+    ):
+        raise StoreError("Backup files changed during verification.")
     if cache:
-        with _BACKUP_CACHE_LOCK:
-            verified = _VERIFIED_BACKUP_CACHE.setdefault(key, verified)
-            if len(_VERIFIED_BACKUP_CACHE) > _BACKUP_CACHE_LIMIT:
-                _VERIFIED_BACKUP_CACHE.popitem(last=False)
+        _VERIFIED_BACKUP_CACHE[folder] = key, verified
     return verified
+
+
+def _verify_backup_contents(
+    copies: Mapping[str, tuple[Path, str]], root: Path, expected: Mapping[str, tuple[str, int]]
+) -> None:
+    from tools import backup_stores
+
+    for name, (path, digest) in copies.items():
+        backup_stores._verify_copy(path, digest, iq=name == "iq.db")
+    stores = {name: path for name, (path, _) in copies.items()}
+    with closing(backup_stores._open(stores[HOST_PRIVATE_FILE], "ro&immutable=1")) as host:
+        # Before the first reconciliation, the pin row is optional.
+        if (pins := host.execute(_RESTORE_PINS).fetchone()) is not None:
+            generation, revision = pins
+            if not auth._valid_generation(generation) or not auth._valid_revision(revision):
+                raise StoreError("The backup contains invalid restore pins.")
+        for (digest,) in host.execute(_PUBLISHED_DIGESTS):
+            if (entry := expected.get(f"{digest}.html")) is None or entry[0] != digest:
+                raise StoreError("A published edition is missing or mismatched in the backup.")
+    report = ops_health.evaluate_ops_health(
+        stores,
+        editions_dir=root,
+        expected_editions=expected,
+        check_fts=False,
+        isolated_snapshot=True,
+    )
+    if any(
+        f.code in ("edition_integrity_failed", "authority_pin_invalid")
+        or (f.reads_closed and (f.store, f.code) != (HOST_PRIVATE_FILE, "authority_unreconciled"))
+        for f in report.findings
+    ):
+        raise StoreError("The backup failed the K12 health check.")
 
 
 def _backup_candidates(backup_dir: Path) -> list[tuple[datetime, Path]]:
     try:
         candidates = list(_checked_local_folder(backup_dir).iterdir())
-    except (OSError, StoreError) as error:
-        if not isinstance(error, FileNotFoundError):
-            _LOG.warning("Maintenance backup directory unavailable (%s)", type(error).__name__)
+    except FileNotFoundError:
         return []
     backups = []
     for candidate in candidates:
@@ -488,19 +527,22 @@ def _backup_candidates(backup_dir: Path) -> list[tuple[datetime, Path]]:
 
 
 def _backups(backup_dir: Path) -> list[tuple[datetime, Path, _Verification]]:
-    return [
-        (at, path, _verified_manifest(path, cache=index < _BACKUP_CACHE_LIMIT))
-        for index, (at, path) in enumerate(_backup_candidates(backup_dir))
-    ]
+    with _BACKUP_VERIFY_LOCK:
+        candidates = _backup_candidates(backup_dir)
+        root = backup_dir.resolve()
+        present = {folder for _, folder in candidates}
+        for folder in tuple(_VERIFIED_BACKUP_CACHE):
+            if folder.parent == root and folder not in present:
+                del _VERIFIED_BACKUP_CACHE[folder]
+    return [(at, path, _verified_manifest(path)) for at, path in candidates]
 
 
 def _authority_state(folder: Path, authority: auth.Authority | None) -> dict[str, object] | None:
     try:
         if not (folder / HOST_PRIVATE_FILE).exists(follow_symlinks=False):
             return None
-        sql = "SELECT generation, authority_revision FROM host_restore_state WHERE singleton = 1"
         with closing(open_host_private(folder, read_only=True)) as db:
-            generation, revision = db.execute(sql).fetchone() or (None, None)
+            generation, revision = db.execute(_RESTORE_PINS).fetchone() or (None, None)
     except (OSError, sqlite3.Error, StoreError) as error:
         _LOG.warning("Maintenance authority state unavailable (%s)", type(error).__name__)
         return {"complete": False, "revision": None}
@@ -526,7 +568,11 @@ def handle_admin_maintenance_status_get(
         200, {"stores": {store: _store_status(store, store_probes.get(store)) for store in _STORES}}
     )
     if backup_dir is not None:
-        backups = _backups(backup_dir)
+        try:
+            backups = _backups(backup_dir)
+        except (OSError, StoreError) as error:
+            _LOG.warning("Maintenance backup directory unavailable (%s)", type(error).__name__)
+            raise http_base.refuse(503, "Backup inventory is unavailable.") from error
         reply.body["backups"] = [
             {"id": folder.name, "createdAt": created.isoformat(), "verified": verified}
             for created, folder, (verified, _) in backups
@@ -560,7 +606,8 @@ def handle_admin_maintenance_jobs_get(
                 raise StoreError("Maintenance schedule must be a list.")
             logs = db.execute(
                 """SELECT target, created_at, json_extract(after_json, '$.status'),
-                          COALESCE(json_extract(after_json, '$.message'), reason)
+                          COALESCE(json_extract(after_json, '$.message'), reason),
+                          json_extract(after_json, '$.backup_id')
                    FROM adm_audit_log WHERE action = 'maintenance_job' ORDER BY id DESC LIMIT 100"""
             ).fetchall()
     except (StoreError, OSError, sqlite3.Error, ValueError) as error:
@@ -569,8 +616,14 @@ def handle_admin_maintenance_jobs_get(
     return 200, {
         "schedule": schedule,
         "logs": [
-            {"name": name, "at": at, "status": status, "message": message}
-            for name, at, status, message in logs
+            {
+                "name": name,
+                "at": at,
+                "status": status,
+                "message": message,
+                **({"backup_id": backup_id} if backup_id is not None else {}),
+            }
+            for name, at, status, message, backup_id in logs
         ],
     }
 
@@ -607,11 +660,13 @@ def _maintenance_store_statuses(zones: _Zones, action: str) -> dict[str, str]:
 
 
 def overview_store_statuses(zones: _Zones, report: ops_health.HealthReport) -> dict[str, str]:
-    failures = (f.store for f in report.findings if _SCHEMA_FINDINGS.fullmatch(f.code))
-    unavailable = dict.fromkeys((s.removeprefix("_engine/") for s in failures), "unavailable")
+    failures = report.reads_closed_stores.union(
+        f.store for f in report.findings if _SCHEMA_FINDINGS.fullmatch(f.code)
+    )
+    closed = dict.fromkeys((name.removeprefix("_engine/") for name in failures), "unavailable")
     return {
-        name: unavailable.get(name, "healthy") if path is not None else "not_configured"
-        for name, path in zones.items()
+        name: "not_configured" if _zone_path(zones, name) is None else closed.get(name, "healthy")
+        for name in _STORES
     }
 
 
@@ -696,6 +751,63 @@ def _verify_restored_editions(restored_host: Path, restored_editions: Path) -> N
         raise StoreError(error) from cause
 
 
+def _run_backup(files: Mapping[str, Path], backup_dir: Path | None) -> _MaintenanceOutcome:
+    from tools import backup_stores
+
+    if backup_dir is None:
+        raise StoreError("A backup directory is not configured.")
+    backup_dir = _checked_local_folder(backup_dir)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    dest = backup_dir / f"backup-{stamp}-{uuid4().hex}"
+    backup_stores.backup(files, dest)
+    if not _verified_manifest(dest)[0]:
+        return _MaintenanceOutcome("failed", "Backup created but failed verification.")
+    message = "Verified backup of all nine stores."
+    return _MaintenanceOutcome("ok", message, message)
+
+
+def _select_drill_backup(files: Mapping[str, Path], backup_dir: Path | None, root: Path) -> Path:
+    from tools import backup_stores
+
+    if backup_dir is None:
+        folder = root / "backup"
+        backup_stores.backup(files, folder)
+        return folder
+    for _, folder in _backup_candidates(backup_dir):
+        if _verified_manifest(folder)[0]:
+            return folder
+    raise StoreError("No verified backup is available.")
+
+
+def _run_restore_drill(
+    files: Mapping[str, Path],
+    folder: Path,
+    root: Path,
+    authority_path: Path | None,
+    *,
+    persistent: bool,
+) -> _MaintenanceOutcome:
+    from tools import backup_stores
+
+    backup_id = folder.name if persistent else None
+    try:
+        if not _verified_manifest(folder, cache=persistent)[0]:
+            raise StoreError("Selected backup failed verification.")
+        outside = {path.parent for path in files.values()} | backup_stores._shared_roots(files)
+        drill_auth = _copy_drill_authority(root, outside, authority_path)
+        targets = {name: root / _DRILL_PATHS.get(name, f"private/{name}") for name in files}
+        backup_stores.restore(_checked_local_folder(folder), targets, authority_path=drill_auth)
+        restored_host = targets[HOST_PRIVATE_FILE]
+        _verify_restored_editions(restored_host, restored_host.parent / "editions")
+    except (StoreError, OSError, sqlite3.Error) as error:
+        _LOG.warning("Maintenance restore-drill failed (%s)", type(error).__name__)
+        return _MaintenanceOutcome(
+            "failed", "Could not complete restore-drill.", backup_id=backup_id
+        )
+    message = "Backup restored and verified in isolated store paths."
+    return _MaintenanceOutcome("ok", message, message, backup_id)
+
+
 def _backup_or_restore(
     action: str,
     zones: _Zones,
@@ -703,43 +815,21 @@ def _backup_or_restore(
     *,
     selected_backup: Path | None = None,
     authority_path: Path | None = None,
-) -> str:
-    from tools import backup_stores
-
+) -> _MaintenanceOutcome:
     files = _store_paths(zones)
     if action == "backup":
-        if backup_dir is None:
-            raise StoreError("A backup directory is not configured.")
-        backup_dir = _checked_local_folder(backup_dir)
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-        backup_stores.backup(files, backup_dir / f"backup-{stamp}-{uuid4().hex}")
-        return "Verified backup of all nine stores."
+        return _run_backup(files, backup_dir)
     if (private := files.get(HOST_PRIVATE_FILE)) is None or len(files) != len(_STORES):
         raise StoreError("Exactly the nine SQLite stores are required.")
-    if selected_backup is not None:
-        if backup_dir is None:
-            raise StoreError("A backup directory is not configured.")
-        if not _verified_manifest(selected_backup)[0]:
-            raise StoreError("Selected backup failed verification.")
+    if selected_backup is not None and backup_dir is None:
+        raise StoreError("A backup directory is not configured.")
     # Keep restored private copies inside the configured private folder, also on Windows.
     with TemporaryDirectory(prefix="credit-os-restore-", dir=private.parent) as scratch:
         root = Path(scratch)
-        if backup_dir is None:
-            backup_dir = root / "backup"
-            backup_stores.backup(files, backup_dir)
-        else:
-            backup_dir = selected_backup or next(
-                (p for _, p in _backup_candidates(backup_dir) if _verified_manifest(p)[0]), None
-            )
-        if backup_dir is None:
-            raise StoreError("No verified backup is available.")
-        outside = {path.parent for path in files.values()} | backup_stores._shared_roots(files)
-        drill_auth = _copy_drill_authority(root, outside, authority_path)
-        targets = {name: root / _DRILL_PATHS.get(name, f"private/{name}") for name in files}
-        backup_stores.restore(_checked_local_folder(backup_dir), targets, authority_path=drill_auth)
-        restored_host = targets[HOST_PRIVATE_FILE]
-        _verify_restored_editions(restored_host, restored_host.parent / "editions")
-    return "Backup restored and verified in isolated store paths."
+        folder = selected_backup or _select_drill_backup(files, backup_dir, root)
+        return _run_restore_drill(
+            files, folder, root, authority_path, persistent=backup_dir is not None
+        )
 
 
 def _record_maintenance(
@@ -756,7 +846,9 @@ def _record_maintenance(
         db = open_host_private(path.parent, shared_root=shared_root, read_only=False)
         with closing(db), db:
             at = datetime.now(UTC).isoformat()
-            after = {"status": outcome["status"]} if reason is None else outcome
+            after = outcome
+            if reason is None and action != "backup":
+                after = {"status": outcome["status"]}
             db.execute(
                 "INSERT INTO adm_audit_log "
                 "(actor_id, action, target, after_json, reason, created_at) "
@@ -771,21 +863,24 @@ def _record_maintenance(
 
 def _execute_maintenance(
     action: str, zones: _Zones, backup_dir: Path | None, selected: Path | None
-) -> tuple[_Status, str, str]:
+) -> _MaintenanceOutcome:
     if action in ("backup", "restore-drill"):
         try:
-            message = _backup_or_restore(action, zones, backup_dir, selected_backup=selected)
+            return _backup_or_restore(action, zones, backup_dir, selected_backup=selected)
         except (ImportError, StoreError, OSError, sqlite3.Error) as error:
             _LOG.warning("Maintenance %s failed (%s)", action, type(error).__name__)
-            return "failed", f"Could not complete {action}.", ""
-        return "ok", message, message
+            return _MaintenanceOutcome(
+                "failed",
+                f"Could not complete {action}.",
+                backup_id=selected.name if selected else None,
+            )
     statuses = _maintenance_store_statuses(zones, action)
     states, log = set(statuses.values()), _status_log(statuses)
     if "unavailable" in states or states.isdisjoint({"healthy", "degraded"}):
-        return "failed", f"Could not complete {action}.", log
+        return _MaintenanceOutcome("failed", f"Could not complete {action}.", log)
     if "degraded" in states:
-        return "degraded", "The WAL checkpoint partially completed.", log
-    return "ok", f"Completed {action} on the configured stores.", log
+        return _MaintenanceOutcome("degraded", "The WAL checkpoint partially completed.", log)
+    return _MaintenanceOutcome("ok", f"Completed {action} on the configured stores.", log)
 
 
 def _audited_maintenance_receipt(
@@ -793,13 +888,14 @@ def _audited_maintenance_receipt(
     zones: _Zones,
     account_id: int,
     reason: str | None,
-    outcome: tuple[_Status, str, str],
+    outcome: _MaintenanceOutcome,
 ) -> _AdminResult:
-    status, message, log = outcome
+    status, message, log, backup_id = outcome
     drill_succeeded = action == "restore-drill" and status != "failed"
-    recorded = _record_maintenance(
-        zones, action, account_id, {"status": status, "message": message}, reason
-    )
+    after = {"status": status, "message": message}
+    if backup_id is not None:
+        after["backup_id"] = backup_id
+    recorded = _record_maintenance(zones, action, account_id, after, reason)
     if not recorded:
         log = f"{log}\nThe maintenance history could not be updated.".strip()
     if drill_succeeded and not recorded:
@@ -807,8 +903,22 @@ def _audited_maintenance_receipt(
         return 500, {
             **_maintenance_receipt("failed", message, log),
             "error": "restore_drill_audit_failed",
+            **({"backup_id": backup_id} if backup_id is not None else {}),
         }
-    return (500 if status == "failed" else 200), _maintenance_receipt(status, message, log)
+    receipt = _maintenance_receipt(status, message, log)
+    if backup_id is not None:
+        receipt["backup_id"] = backup_id
+    return (500 if status == "failed" else 200), receipt
+
+
+def _restore_reason(raw_reason: object) -> str:
+    if not isinstance(raw_reason, str) or not (reason := raw_reason.strip()[:500]):
+        raise http_base.refuse(400, "reason_required")
+    if any(unicodedata.category(ch) in ("Cc", "Cf", "Cs") for ch in raw_reason):
+        raise http_base.refuse(400, "invalid_request")
+    if not any(ch.isprintable() and not ch.isspace() for ch in reason):
+        raise http_base.refuse(400, "reason_required")
+    return reason
 
 
 def handle_admin_maintenance_action_post(
@@ -824,11 +934,7 @@ def handle_admin_maintenance_action_post(
         account = _require_admin(principal)
         if action == "restore-drill":
             data = payload or {}
-            raw_reason = data.get("reason")
-            if not isinstance(raw_reason, str) or not (reason := raw_reason.strip()[:500]):
-                raise http_base.refuse(400, "reason_required")
-            if re.search(r"[\ud800-\udfff]", reason):
-                raise http_base.refuse(400, "invalid_request")
+            reason = _restore_reason(data.get("reason"))
             drill_id = data.get("backup_id")
             if drill_id is not None and (selected := _backup_folder(backup_dir, drill_id)) is None:
                 raise http_base.refuse(400, "invalid_backup_id")

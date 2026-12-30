@@ -8,13 +8,14 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import test_iq_chat_http_wiring as wiring
 from p7_storage_fixtures import make_current_stores as _make_nine
-from test_ae8_storage_isolation_backup_answer_key import _zones
+from test_ae8_storage_isolation_backup_answer_key import _zones, _Zones
 from test_iq_30b_keep_compare import MEMBERS, UNAVAILABLE, _sealed_comparison_body
 from test_iq_50a_observations import NOW, POLICY, SAMPLE, _approve, _draft
 from test_iq_50a_registry_rights import DEFINITION, _change
@@ -25,7 +26,7 @@ from test_iq_continue import _dest_of
 
 from deploy_workflow.accounts import sessions
 from deploy_workflow.accounts import store as accounts
-from deploy_workflow.accounts.store import utc_text
+from deploy_workflow.accounts.store import Account, utc_text
 from deploy_workflow.iq import (
     chains,
     chat,
@@ -128,7 +129,7 @@ def _dep(case):
     return case.server.RequestHandlerClass._routes.iq_chat
 
 
-def _admin(case):
+def _admin(case: wiring.Case) -> Account:
     _, token = case.sessions["admin"]
     with closing(accounts.open_db(case.folder, create=False)) as db:
         admin = sessions.session_account(db, token, now=datetime.now(UTC))
@@ -654,7 +655,7 @@ def test_v2_manual_and_auto_chain_admission(pinned_chat, monkeypatch, revoked):
         assert advanced is not None and scheduled == [(sid, mid), (sid, advanced)]
 
 
-def _restore_suspended(case, private, tmp_path):
+def _restore_suspended(case: wiring.Case, private: Path, tmp_path: Path) -> _Zones:
     owner = _admin(case)
     state = "SELECT status, rev, policy_epoch, invalidation_seq FROM connector_state ORDER BY 1"
     with closing(open_host_private(private)) as host:
@@ -668,9 +669,16 @@ def _restore_suspended(case, private, tmp_path):
         "host_private.db": private / "host_private.db",
     }
     with closing(sqlite3.connect(case.iq_path)) as iq:
-        iq.execute("PRAGMA journal_mode=DELETE")
+        assert iq.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     target, archived = _zones(tmp_path / "drill"), tmp_path / "backup"
-    backup(files, archived)
+    manifest = backup(files, archived)
+    archived_iq = archived / manifest["stores"]["iq.db"]["file"]
+    with (
+        closing(sqlite3.connect(case.iq_path)) as source,
+        closing(sqlite3.connect(archived_iq)) as copy,
+    ):
+        assert source.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+        assert copy.execute("PRAGMA journal_mode").fetchone() == ("delete",)
     authority = private.parent / "authority.json"
     _write_authority(
         authority,

@@ -5,15 +5,17 @@ import os
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import Literal, cast
 from unittest.mock import Mock
 
 import pytest
 from test_ae8_storage_isolation_backup_answer_key import _make_nine, _rows
+from test_ae8_storage_isolation_backup_answer_key import local_appdata as local_appdata
 
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.storage_core import ops_health
@@ -216,7 +218,7 @@ def test_edition_finding_revision(stores: Paths, tmp_path: Path, mutation: str) 
         sql = f"""INSERT INTO deliv_revisions VALUES ('rev-{number}','i','run','digest',1,
             'public','','published',0,{number + 1},NULL,'{{}}','{digest}','')"""
         _sql(stores[HOST], sql)
-    options = {"editions_dir": tmp_path, "expected_editions": manifest}
+    options: EvaluateOptions = {"editions_dir": tmp_path, "expected_editions": manifest}
     assert health(stores, **options).status == "healthy"
     target = tmp_path / list(manifest)[1]
     if mutation in {"missing", "symlink"}:
@@ -224,7 +226,12 @@ def test_edition_finding_revision(stores: Paths, tmp_path: Path, mutation: str) 
     if mutation == "hardlink":
         os.link(target, tmp_path / "companion.html")
     elif mutation == "symlink":
-        target.symlink_to(tmp_path / next(iter(manifest)))
+        try:
+            target.symlink_to(tmp_path / next(iter(manifest)))
+        except OSError as error:
+            if os.name != "nt" or getattr(error, "winerror", None) != 1314:
+                raise
+            pytest.skip("Windows symlink privilege is unavailable")
     elif mutation in {"digest", "size"}:
         target.write_bytes(b"X" if mutation == "digest" else b"XX")
     report = health(stores, **options)
@@ -345,3 +352,173 @@ def test_edition_grant_checks_exact_issuer_revocation(
             db, authority, actor_id=1, issuer_id=issuer, revision_id="rev-1", mnpi_label="private"
         )
     assert result.access_closed is access_closed
+
+
+@pytest.mark.parametrize("issuer", ["id:", "ID:", None, 17])
+def test_invalid_edition_issuer_closes_both_labels(stores: Paths, issuer: object) -> None:
+    labels: tuple[Literal["public", "private"], ...] = ("public", "private")
+    with closing(sqlite3.connect(stores[HOST])) as db:
+        db.execute("INSERT INTO deal_entitlements VALUES ('id:',1,'private_read',NULL,'')")
+        for label in labels:
+            result = ops_health.check_edition_grant(
+                db, AUTH, actor_id=1, issuer_id=cast(str, issuer), revision_id="r", mnpi_label=label
+            )
+            assert result.access_closed
+
+
+def test_edition_grant_strips_only_one_id_prefix(stores: Paths) -> None:
+    labels: tuple[Literal["public", "private"], ...] = ("public", "private")
+    with closing(sqlite3.connect(stores[HOST])) as db:
+        db.execute("INSERT INTO deal_entitlements VALUES ('acme',1,'private_read',NULL,'')")
+        for label in labels:
+            result = ops_health.check_edition_grant(
+                db, AUTH, actor_id=1, issuer_id="id:id:acme", revision_id="r", mnpi_label=label
+            )
+            assert result.access_closed == (label == "private")
+
+
+def test_expected_editions_require_a_directory(stores: Paths) -> None:
+    assert health(stores, expected_editions={}).status == "healthy"
+    expected = {"edition.html": (RUN_DIGEST, 1)}
+    assert _outcome(health(stores, expected_editions=expected)) == (
+        "unhealthy",
+        set(),
+        ["edition_integrity_failed"],
+    )
+
+
+@pytest.mark.parametrize(("generation", "revision"), [(1.5, "AR-2"), (2, " "), (2, b"AR-2")])
+def test_malformed_restore_pin_is_distinct_from_missing_authority(
+    stores: Paths, generation: object, revision: object
+) -> None:
+    with closing(sqlite3.connect(stores[HOST])) as db, db:
+        db.execute(
+            "UPDATE host_restore_state SET generation=?, authority_revision=?",
+            (generation, revision),
+        )
+    assert _outcome(health(stores, authority=None)) == (
+        "unhealthy",
+        {HOST},
+        ["authority_pin_invalid"],
+    )
+
+
+@pytest.mark.parametrize(
+    "ddl",
+    [
+        """DROP TABLE options; CREATE TABLE options (
+               id INTEGER PRIMARY KEY CHECK (id = 2), value TEXT NOT NULL)""",
+        """DROP TABLE aliases; CREATE TABLE aliases (
+               position INTEGER PRIMARY KEY, name TEXT NOT NULL, borrower_name TEXT NOT NULL,
+               name_key TEXT NOT NULL, borrower_key TEXT NOT NULL, UNIQUE (name, borrower_key))""",
+    ],
+)
+def test_market_constraint_drift_is_a_schema_mismatch(stores: Paths, ddl: str) -> None:
+    _sql(stores[MARKET], ddl)
+    assert _outcome(health(stores)) == ("unhealthy", {MARKET}, ["schema_mismatch"])
+
+
+def test_market_additive_migration_preserves_pinned_schema(stores: Paths) -> None:
+    path = stores[MARKET]
+    _sql(path, "ALTER TABLE tabs DROP COLUMN tab_kind")
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        market._migrate(db)
+    assert health(stores).status == "healthy"
+
+
+@pytest.mark.parametrize(
+    ("sql", "code"),
+    [
+        ("INSERT INTO fts_public_passages SELECT * FROM fts_public_passages", "fts_public_lag"),
+        (
+            "INSERT INTO fts_public_passages "
+            "SELECT passage_id,issuer_id,run_folder,run_digest,source_name,page_ref,'different' "
+            "FROM fts_public_passages WHERE passage_id='p1'",
+            "fts_public_lag",
+        ),
+        (
+            "UPDATE fts_public_passages SET run_folder=CASE run_folder WHEN 'a' THEN 'b' ELSE 'a'"
+            " END, run_digest=CASE run_digest WHEN 'd1' THEN 'd2' ELSE 'd1' END,"
+            " issuer_id=CASE issuer_id WHEN 'i1' THEN 'i2' ELSE 'i1' END",
+            "fts_public_lag",
+        ),
+        (
+            "UPDATE fts_public_passages SET issuer_id='other' WHERE passage_id='p1'",
+            "fts_public_lag",
+        ),
+        ("INSERT INTO fts_signal SELECT * FROM fts_signal", "fts_signal_lag"),
+        (
+            "INSERT INTO fts_signal VALUES ('s','other','src',1,1,'news','different','excerpt')",
+            "fts_signal_lag",
+        ),
+    ],
+)
+def test_fts_checks_passage_associations_and_unique_identities(
+    stores: Paths, sql: str, code: str
+) -> None:
+    _sql(
+        stores[CATALOG],
+        """INSERT INTO fts_public_passages VALUES
+               ('p1','i1','a','d1','','',''), ('p2','i2','b','d2','','',''),
+               ('p3','i2','b','d2','','','');
+           INSERT INTO fts_signal VALUES ('s','i1','src',1,1,'news','title','excerpt');""",
+    )
+    options: EvaluateOptions = {
+        "expected_public_runs": {"a": "d1", "b": "d2"},
+        "expected_public_passages": {
+            "p1": ("a", "d1", "i1"),
+            "p2": ("b", "d2", "i2"),
+            "p3": ("b", "d2", "i2"),
+        },
+        "expected_signal_items": {"s": ("src", 1, 1)},
+    }
+    assert health(stores, **options).status == "healthy"
+    _sql(stores[CATALOG], sql)
+    assert _outcome(health(stores, **options)) == ("unhealthy", {CATALOG}, [code])
+
+
+@pytest.mark.parametrize("isolated", [False, True])
+@pytest.mark.parametrize("length", [0, 1, 31, 32, None])
+def test_wal_header_boundary(tmp_path: Path, isolated: bool, length: int | None) -> None:
+    path = (tmp_path / "wal.db").resolve()
+    wal = path.with_suffix(".db-wal")
+    shm = path.with_suffix(".db-shm")
+    _sql(path, "PRAGMA journal_mode=WAL; CREATE TABLE records (value INTEGER)")
+    main = path.read_bytes()
+    with closing(sqlite3.connect(path)) as writer:
+        writer.executescript("PRAGMA wal_autocheckpoint=0; INSERT INTO records VALUES (1)")
+        frames = wal.read_bytes()[:length]
+    path.write_bytes(main)
+    wal.write_bytes(frames)
+    with ExitStack() as stack:
+        opened = ops_health._open_ro("test", path, stack, isolated=isolated)
+        if length in {1, 31} or (not isolated and length != 0):
+            assert isinstance(opened, HealthFinding) and opened.code == "snapshot_inconsistent"
+        else:
+            assert isinstance(opened, tuple)
+            db, mode = opened
+            assert mode == "wal"
+            assert db.execute("SELECT value FROM records").fetchall() == (
+                [(1,)] if length is None else []
+            )
+    assert path.read_bytes() == main and wal.read_bytes() == frames and not shm.exists()
+
+
+def test_live_wal_commit_during_immutable_open_closes_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = (tmp_path / "wal.db").resolve()
+    _sql(path, "PRAGMA journal_mode=WAL; CREATE TABLE records (value INTEGER)")
+    before = {}
+    snapshot_uri = ops_health._snapshot_uri
+
+    def commit_then_open(source: Path, mode: str, active_wal: bool, stack: ExitStack) -> str:
+        writer.executescript("PRAGMA wal_autocheckpoint=0; INSERT INTO records VALUES (1)")
+        before.update({p: p.read_bytes() for p in tmp_path.iterdir()})
+        return snapshot_uri(source, mode, active_wal, stack)
+
+    with closing(sqlite3.connect(path)) as writer, ExitStack() as stack:
+        monkeypatch.setattr(ops_health, "_snapshot_uri", commit_then_open)
+        result = ops_health._open_ro("test", path, stack, isolated=False)
+        assert isinstance(result, HealthFinding) and result.code == "snapshot_inconsistent"
+        assert before and {p: p.read_bytes() for p in tmp_path.iterdir()} == before

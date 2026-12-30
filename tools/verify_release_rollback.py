@@ -5,25 +5,34 @@ import hashlib
 import importlib.util
 import json
 import logging
+import ntpath
+import os
 import re
 import shutil
 import sqlite3
 import sys
 from collections.abc import Iterator, Mapping
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from stat import S_IFMT, S_IFREG, S_ISREG
 from tempfile import TemporaryDirectory, TemporaryFile
-from typing import cast
+from typing import BinaryIO, cast
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipExtFile, ZipFile, ZipInfo
 from zlib import error as ZlibError
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from deploy_workflow.accounts.watchlists import _JOURNAL_FIELDS
+from deploy_workflow.platform_io import flags, regular_open
+from deploy_workflow.storage_core import _check_database_paths, _checked_local_folder
 from deploy_workflow.storage_core import external_authority as ar
 from deploy_workflow.storage_core.ops_health import STORE_SCHEMA_CHECKS, evaluate_ops_health
+from deploy_workflow.storage_core.protocols import StoreError
+from tools.build_work_pc_bundle import _validate_release_path
 
 _LOG = logging.getLogger(__name__)
 _TEXT_LIMIT, _MEMBER_LIMIT, _ARCHIVE_LIMIT = 16 * 1024**2, 256 * 1024**2, 1024**3
@@ -32,6 +41,7 @@ _READER = "src/n1_rollback_reader.py"
 _SCHEMA_VERSION = "SELECT value FROM meta WHERE key='schema_version'"
 _ADDITIVE = {"watchlists.db", "screens.db"}
 _USER_VERSION = {"host_private.db", "shared_catalog.db", "_engine/market.sqlite"}
+_CAPTURE_SUFFIXES = ("", "-wal", "-journal")
 _R6_FIELDS = (
     "revoked_grants",
     "disabled_accounts",
@@ -46,6 +56,7 @@ _R6_FIELDS = (
 _INPUT_ERRORS = (OSError, EOFError, ValueError, TypeError, RuntimeError, ImportError, SyntaxError)
 type _Revocation = int | str | tuple[int, str] | datetime
 type _BundleLink = dict[str, object] | None
+type _FileStamp = tuple[int, int, int, int]
 
 
 class Reason(StrEnum):
@@ -82,9 +93,28 @@ def _regular(path: Path) -> None:
         raise OSError("Expected a regular file")
 
 
+def _standalone_stamp(info: os.stat_result) -> _FileStamp:
+    if not S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise OSError("Expected a standalone regular file")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+@contextmanager
+def _standalone_open(path: Path) -> Iterator[BinaryIO]:
+    path = _checked_local_folder(path.parent) / path.name
+    expected = _standalone_stamp(path.lstat())
+    fd = regular_open(path, os.O_RDONLY | flags("O_NONBLOCK"))
+    with os.fdopen(fd, "rb") as stream:
+        if _standalone_stamp(os.fstat(fd)) != expected:
+            raise OSError("Snapshot input changed before capture")
+        yield stream
+        _checked_local_folder(path.parent)
+        if any(_standalone_stamp(info) != expected for info in (os.fstat(fd), path.lstat())):
+            raise OSError("Snapshot input changed during capture")
+
+
 def _read_small(path: Path) -> bytes:
-    _regular(path)
-    with path.open("rb") as stream:
+    with _standalone_open(path) as stream:
         data = stream.read(_TEXT_LIMIT + 1)
     if len(data) > _TEXT_LIMIT:
         raise ValueError("Oversized metadata")
@@ -107,9 +137,13 @@ def _decode(data: bytes) -> dict[str, object]:
 
 
 def _safe_path(name: str) -> bool:
-    return re.search(r"[\x00-\x1f\x7f\\:]", name) is None and all(
-        part and not part.endswith((".", " ")) for part in name.split("/")
-    )
+    if "\x7f" in name or any(ntpath.isreserved(part) for part in name.split("/")):
+        return False
+    try:
+        _validate_release_path(name)
+    except ValueError:
+        return False
+    return True
 
 
 def _safe_member(entry: ZipInfo) -> bool:
@@ -120,15 +154,30 @@ def _safe_member(entry: ZipInfo) -> bool:
     return regular and supported and entry.orig_filename == name and _safe_path(name)
 
 
+def _check_inventory(entries: list[ZipInfo]) -> None:
+    if len(entries) > 10_000 or sum(entry.file_size for entry in entries) > _ARCHIVE_LIMIT:
+        raise ValueError("Invalid archive inventory")
+    paths: dict[tuple[int, str], tuple[str, int | None]] = {}
+    for entry in entries:
+        if not _safe_member(entry):
+            raise ValueError("Invalid archive member")
+        *folders, filename = entry.filename.split("/")
+        parent = 0
+        for folder in folders:
+            key = (parent, folder.casefold())
+            spelling, directory = paths.setdefault(key, (folder, len(paths) + 1))
+            if directory is None or spelling != folder:
+                raise ValueError("Conflicting Windows archive paths")
+            parent = directory
+        key = (parent, filename.casefold())
+        if key in paths:
+            raise ValueError("Duplicate or conflicting Windows archive path")
+        paths[key] = (filename, None)
+
+
 def _read_bundle(archive: ZipFile) -> tuple[str, _BundleLink, bytes]:
     entries = archive.infolist()
-    if (
-        len(entries) > 10_000
-        or len({entry.filename.casefold() for entry in entries}) != len(entries)
-        or sum(e.file_size for e in entries) > _ARCHIVE_LIMIT
-        or not all(map(_safe_member, entries))
-    ):
-        raise ValueError("Invalid archive inventory")
+    _check_inventory(entries)
     hashes: dict[str, str] = {}
     metadata = dict.fromkeys((_COMMIT, _MANIFEST, _ROLLBACK, _READER), b"")
     for entry in entries:
@@ -154,13 +203,17 @@ def _read_bundle(archive: ZipFile) -> tuple[str, _BundleLink, bytes]:
     hashes.pop(_MANIFEST, None)
     if manifest.get("files") != hashes:
         raise ValueError("Manifest inventory or digest mismatch")
+    return commit, _bundle_link(rollback), metadata[_READER]
+
+
+def _bundle_link(rollback: dict[str, object]) -> _BundleLink:
     match rollback.get("previous_bundle", False):
         case None:
-            return commit, None, metadata[_READER]
+            return None
         case {"name": str(name), "sha256": str(link_sha), **extra}:
             safe = _safe_path(name) and not re.search(r"/|\.\.", name)
             if not extra and safe and re.fullmatch(r"[0-9a-f]{64}", link_sha):
-                return commit, {"name": name, "sha256": link_sha}, metadata[_READER]
+                return {"name": name, "sha256": link_sha}
     raise ValueError("Invalid previous bundle link")
 
 
@@ -240,21 +293,42 @@ def _fingerprint(parts: Mapping[str, str]) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
-def _copy_snapshot(root: Path, scratch: Path) -> str:
+def _copy_store(root: Path, scratch: Path, name: str, before: tuple[_FileStamp | None, ...]) -> str:
     parts: dict[str, str] = {}
-    if root.is_symlink() or (root / "_engine").is_symlink():
-        raise OSError("Linked snapshot directory")
+    for suffix, stamp in zip(_CAPTURE_SUFFIXES, before, strict=True):
+        if suffix and stamp is None:
+            continue
+        with _standalone_open(root / (name + suffix)) as source:
+            target = scratch / (name + suffix)
+            with target.open("xb") as stream:
+                shutil.copyfileobj(source, stream)
+        with target.open("rb") as stream:
+            parts[suffix] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return _fingerprint(parts)
+
+
+def _snapshot_stamp(path: Path) -> _FileStamp | None:
+    try:
+        return _standalone_stamp(path.lstat())
+    except FileNotFoundError:
+        return None
+
+
+def _store_stamps(path: Path) -> tuple[_FileStamp | None, ...]:
+    _check_database_paths(path)
+    return tuple(
+        _snapshot_stamp(path.with_name(path.name + suffix)) for suffix in _CAPTURE_SUFFIXES
+    )
+
+
+def _copy_snapshot(root: Path, scratch: Path) -> str:
+    root = _checked_local_folder(root)
+    _checked_local_folder(root / "_engine")
     (scratch / "_engine").mkdir(parents=True)
-    for name in STORE_SCHEMA_CHECKS:
-        files: dict[str, str] = {}
-        for suffix in ("", "-wal", "-journal"):
-            source = root / (name + suffix)
-            if suffix and not (source.exists() or source.is_symlink()):
-                continue
-            _regular(source)
-            with shutil.copyfile(source, scratch / (name + suffix)).open("rb") as stream:
-                files[suffix] = hashlib.file_digest(stream, "sha256").hexdigest()
-        parts[name] = _fingerprint(files)
+    before = {name: _store_stamps(root / name) for name in STORE_SCHEMA_CHECKS}
+    parts = {name: _copy_store(root, scratch, name, stamps) for name, stamps in before.items()}
+    if any(stamps != _store_stamps(root / name) for name, stamps in before.items()):
+        raise OSError("Snapshot store changed during capture")
     return _fingerprint(parts)
 
 
@@ -269,7 +343,7 @@ def _authority(inputs: RollbackInputs, scratch: Path) -> tuple[ar.Authority, str
         if not ar.is_reconciliation_complete(auth):
             raise _Refused(Reason.AUTHORITY)
         return auth, hashlib.sha256(data).hexdigest()
-    except (OSError, ar.AuthorityUnavailableError, ValueError) as error:
+    except (OSError, StoreError, ValueError) as error:
         raise _Refused(Reason.AUTHORITY) from error
 
 
@@ -362,7 +436,7 @@ def verify_release_rollback(
         caps, supported = _compatibility(inputs.n1_compat_spec, commit)
         stage = Reason.SCHEMA
         with TemporaryDirectory(prefix="rollback-verify-") as directory:
-            scratch = Path(directory) / "stores"
+            scratch = Path(directory).resolve() / "stores"
             stores_sha256 = _copy_snapshot(inputs.stores_dir, scratch)
             auth, authority_sha256 = _authority(inputs, scratch)
             _inspect_stores(scratch, caps, auth)

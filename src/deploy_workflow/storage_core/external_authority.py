@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import TypeGuard
 
 from .protocols import StoreError
 
@@ -18,6 +19,7 @@ _UNAVAILABLE = "The library cannot be read right now."
 _OFFSET_SUFFIX = re.compile(
     r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3])(?:(?::[0-5][0-9]){1,2}|(?:[0-5][0-9]){1,2})?)\Z"
 )
+_SUB_MICROSECOND = re.compile(r"[.,][0-9]{6}[0-9]*[1-9]")
 
 
 class AuthorityUnavailableError(StoreError):
@@ -54,13 +56,22 @@ def is_reconciliation_complete(
     return (
         isinstance(authority, Authority)
         and authority.reconciliation_complete is True
-        and type(authority.generation) is int
+        and _valid_revision(authority.revision)
+        and _valid_generation(authority.generation)
         and (
             expected_generation is None
             or (type(expected_generation) is int and authority.generation == expected_generation)
         )
         and (expected_revision is None or authority.revision == expected_revision)
     )
+
+
+def _valid_revision(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _valid_generation(value: object) -> TypeGuard[int]:
+    return type(value) is int and 0 <= value <= _MAX_SQLITE_INT
 
 
 def read_authority(
@@ -112,12 +123,11 @@ def _reject_json_constant(_: str) -> None:
 
 def _parse_authority(raw: dict[str, object], now: datetime) -> Authority:
     revision, generation = raw["authority_revision"], raw["restore_generation"]
-    if not isinstance(revision, str) or not revision or type(generation) is not int:
+    if not _valid_revision(revision) or not _valid_generation(generation):
         raise ValueError
-    if not 0 <= generation <= _MAX_SQLITE_INT or now.utcoffset() is None:
+    if now.utcoffset() is None:
         raise ValueError
-    dated = raw["dated_at"]
-    if not isinstance(dated, str) or datetime.fromisoformat(dated) > now:
+    if _timestamp(raw["dated_at"]) > now:
         raise ValueError
     now = now.astimezone(UTC)
     return Authority(
@@ -190,17 +200,22 @@ def _note_id(value: object) -> str:
 def _optional_timestamp(value: object, now: datetime) -> datetime | None:
     if value is None:
         return None
+    stamp = _timestamp(value)
+    if stamp > now:
+        raise ValueError
+    return stamp
+
+
+def _timestamp(value: object) -> datetime:
+    """Read a UTC instant only when datetime can represent it exactly."""
     if not isinstance(value, str):
         raise TypeError
-    if _OFFSET_SUFFIX.search(value) is None:
+    if _OFFSET_SUFFIX.search(value) is None or _SUB_MICROSECOND.search(value) is not None:
         raise ValueError
     stamp = datetime.fromisoformat(value[:-1] + "Z" if value.endswith("z") else value)
     if stamp.utcoffset() is None:
         raise ValueError
-    stamp = stamp.astimezone(UTC)
-    if stamp > now:
-        raise ValueError
-    return stamp
+    return stamp.astimezone(UTC)
 
 
 def _completion(raw: dict[str, object]) -> bool | None:
@@ -212,12 +227,15 @@ def _completion(raw: dict[str, object]) -> bool | None:
     return complete
 
 
+def strip_id_prefix(issuer: str) -> str:
+    return issuer[3:] if issuer[:3].casefold() == "id:" else issuer
+
+
 def issuer_grant_key(issuer: str) -> str:
-    if issuer[:3].casefold() == "id:":
-        return issuer[3:].casefold()
-    if issuer[:5].casefold() == "name:":
-        return "name:" + issuer[5:].casefold()
-    return issuer if ":" in issuer else issuer.casefold()
+    rest = strip_id_prefix(issuer)
+    if rest[:5].casefold() == "name:":
+        return "name:" + rest[5:].casefold()
+    return rest if ":" in rest else rest.casefold()
 
 
 def _issuer_grants(value: object) -> frozenset[tuple[int, str]]:
@@ -225,15 +243,14 @@ def _issuer_grants(value: object) -> frozenset[tuple[int, str]]:
     for grant in _entries(value):
         if not isinstance(grant, dict):
             raise TypeError
-        actor, issuer = _positive_int(grant["actor_id"]), grant["issuer_id"]
-        if not isinstance(issuer, str):
-            raise TypeError
-        normalized = issuer_grant_key(issuer)
-        if not normalized:
-            raise ValueError
-        revoked.add((actor, normalized))
-        # Restore also deletes grants stored under the original case-sensitive key.
-        revoked.add((actor, issuer[3:] if issuer[:3].casefold() == "id:" else issuer))
+        actor, issuer = _positive_int(grant["actor_id"]), _identifier(grant["issuer_id"])
+        rest = _identifier(strip_id_prefix(issuer))
+        if strip_id_prefix(rest) != rest:
+            # Keep the wire spelling so consumers still strip exactly one prefix.
+            revoked.add((actor, issuer))
+        else:
+            revoked.add((actor, issuer_grant_key(issuer)))
+            revoked.add((actor, rest))
     return frozenset(revoked)
 
 

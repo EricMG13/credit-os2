@@ -437,41 +437,102 @@ def _host_private_requires_authority(path: Path) -> bool:
         return any(db.execute(_AUTHORITY_STATE_TABLE_SQL[table]).fetchone() for table in relevant)
 
 
+def _authority_identity(path: Path) -> tuple[int, int, int, int]:
+    info = path.lstat()
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
+
+
+def _authority_matches(path: Path, identity: tuple[int, int, int, int], digest: bytes) -> bool:
+    try:
+        return (
+            _authority_identity(path) == identity
+            and hashlib.sha256(path.read_bytes()).digest() == digest
+            and _authority_identity(path) == identity
+        )
+    except FileNotFoundError:
+        return False
+
+
+def _write_synced(path: Path, data: bytes, *, mode_from: Path | None = None) -> None:
+    _make_private_file(path)
+    try:
+        with path.open("wb") as stream:
+            stream.write(data)
+            stream.flush()
+            if mode_from is not None:
+                shutil.copymode(mode_from, path)
+            os.fsync(stream.fileno())
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _release_recovery(recovery: Path) -> None:
+    try:
+        recovery.unlink()
+    except OSError:
+        _LOG.warning("Could not remove the external authority recovery file.")
+
+
+def _sync_authority_publish(path: Path, temp: Path, recovery: Path) -> None:
+    try:
+        _sync_directory(path.parent)
+    except OSError:
+        try:
+            # Keep the durable copy until the compensating rename is also synced.
+            _write_synced(temp, recovery.read_bytes(), mode_from=path)
+            temp.replace(path)
+            _sync_directory(path.parent)
+        except OSError as error:
+            _LOG.error("Authority compensation failed. The restore recovery file was retained.")
+            raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE) from error
+        _release_recovery(recovery)
+        raise
+    _release_recovery(recovery)
+
+
+def _publish_locked(outside: set[Path], path: Path, current: Authority, temp: Path) -> bool:
+    identity = _authority_identity(path)
+    previous = path.read_bytes()
+    digest = hashlib.sha256(previous).digest()
+    try:
+        _, raw, latest = external_authority._read(None, outside, path)
+    except AuthorityUnavailableError:
+        if not _authority_matches(path, identity, digest):
+            return False
+        raise
+    if not is_reconciliation_complete(latest):
+        raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE)
+    if replace(latest, now=current.now) != current:
+        return False
+    raw["restore_generation"] = current.generation + 1
+    _write_synced(temp, json.dumps(raw, allow_nan=False).encode(), mode_from=path)
+    recovery = path.with_suffix(path.suffix + ".restore-recovery")
+    _write_synced(recovery, previous)
+    try:
+        _sync_directory(path.parent)
+        if not _authority_matches(path, identity, digest):
+            _release_recovery(recovery)
+            return False
+        temp.replace(path)
+    except OSError:
+        _release_recovery(recovery)
+        raise
+    _sync_authority_publish(path, temp, recovery)
+    return True
+
+
 def _publish_generation(outside: set[Path], path: Path, current: Authority) -> bool:
+    # Use the same exclusive mkdir lock as external_authority.advance_generation.
     try:
         lock = path.with_suffix(path.suffix + ".restore-lock")
         lock.mkdir(mode=0o700)
-        published = False
         try:
-            _, raw, latest = external_authority._read(None, outside, path)
-            if not is_reconciliation_complete(latest):
-                raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE)
-            if replace(latest, now=current.now) != current:
-                return False
-            raw["restore_generation"] = current.generation + 1
-            temp = lock / "authority.json"
-            with temp.open("xb") as stream:
-                stream.write(json.dumps(raw, allow_nan=False).encode())
-                stream.flush()
-                shutil.copymode(path, temp)
-                os.fsync(stream.fileno())
-            previous = lock / "previous.json"
-            shutil.copy2(path, previous)
-            temp.replace(path)
-            try:
-                _sync_directory(path.parent)
-            except OSError:
-                previous.replace(path)
-                raise
-            published = True
-            return True
+            return _publish_locked(outside, path, current, lock / "authority.json")
         finally:
             try:
                 shutil.rmtree(lock)
             except OSError:
-                if not published:
-                    raise
-                # A failed lock cleanup cannot undo a published generation.
                 _LOG.warning("Could not release the external authority restore lock.")
     except (OSError, RecursionError, ValueError):
         raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE) from None
@@ -585,19 +646,31 @@ def _verify_restored_health(
 def _legacy_unbound_restore(
     paths: Mapping[str, Path], authority: Authority | None, blocking: list[tuple[str, str]]
 ) -> bool:
-    """Accept the pre-K12 offline backup format with its exact IQ and market schemas."""
+    """Match stores created by the landed openers before the IQ app and Desk opened them."""
     if authority is not None or set(blocking) != {
         ("host_private.db", "authority_unreconciled"),
         ("iq.db", "schema_mismatch"),
         ("_engine/market.sqlite", "schema_mismatch"),
     }:
         return False
+    iq, market = paths["iq.db"], paths["_engine/market.sqlite"]
+    if _has_sidecars(iq) or _has_sidecars(market) or _journal_mode(iq) != "delete":
+        return False
+    if not _legacy_iq_matches(iq):
+        return False
+    with closing(_open(market, "ro&immutable=1")) as db:
+        return db.execute("PRAGMA user_version").fetchone() == (0,) and _matches_legacy_schema(
+            db, _LEGACY_MARKET_TABLES
+        )
+
+
+def _legacy_iq_matches(path: Path) -> bool:
     from deploy_workflow.iq import chat_store, notes_schema, step_holds_schema, thesis
     from deploy_workflow.iq import store as iq_store
 
     families = (chat_store.CHAT, thesis.FAMILY, step_holds_schema.FAMILY, notes_schema.FAMILY)
     statements = (*iq_store._STATEMENTS, *(sql for family in families for sql in family.ddl))
-    with closing(_open(paths["iq.db"], "ro&immutable=1")) as iq:
+    with closing(_open(path, "ro&immutable=1")) as iq:
         keys = dict(iq.execute("SELECT key, value FROM meta"))
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in keys.items()):
             return False
@@ -611,15 +684,10 @@ def _legacy_unbound_restore(
             keys.get("schema_version") == str(iq_store.SCHEMA_VERSION)
             and keys.get("schema_hash") == iq_store._SCHEMA_HASH
         )
-        if (
-            not base_matches
-            or actual_families != expected_families
-            or not _matches_legacy_schema(iq, statements)
-        ):
-            return False
-    with closing(_open(paths["_engine/market.sqlite"], "ro&immutable=1")) as market:
-        return market.execute("PRAGMA user_version").fetchone() == (0,) and _matches_legacy_schema(
-            market, _LEGACY_MARKET_TABLES
+        return (
+            base_matches
+            and actual_families == expected_families
+            and _matches_legacy_schema(iq, statements)
         )
 
 

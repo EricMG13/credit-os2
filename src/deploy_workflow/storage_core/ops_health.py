@@ -29,6 +29,8 @@ _CATALOG = SHARED_CATALOG_FILE
 _LIBRARY, _MARKET = "library.db", "_engine/market.sqlite"
 _Check = Callable[[sqlite3.Connection], bool]
 _OpenStores = dict[str, sqlite3.Connection]
+type _FileStamp = tuple[int, int, int, int]
+type _PublicPassages = Mapping[str, tuple[str, str, str]]
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,8 @@ _SIGNAL_META = ("15", "5aaa8e34ebc82949a73c527ac381d5ab5925f8dcc236e1a9211f5ca98
 _IQ_META = ("2", "53c417d0328fee30cb62cdf3e1a9891659828b2e696845eeec8d5476b8d7be78")
 _IQ_FAMILIES_DIGEST = "ef2dc2afdc62242b05e6bd124e7706dcf0f20869fa4bf3f65bf98572ab7e6eb7"
 _IQ_CONNECTOR_DIGEST = "22c493fb2f9041b210bcd7d69f769e3785ecc94720fa758c6805e82254022310"
+_MARKET_DEFINITION_DIGEST = "b00fb9cfbb58b4c52ce034d02a6e3420c7388edacc7c64c7099b5a27bbefbc5c"
+_SQL_TOKEN = re.compile(r"""'(?:''|[^'])*'|"[A-Za-z_]\w*"|\w+|[^\s]""")
 _META_SQL = "SELECT key, value FROM meta"
 _SCHEMA_DIGESTS = {
     "accounts.db": "f814951a0036f914ae37bab675320e67001ea257cdffb6277103f5deaba7f696",
@@ -126,7 +130,41 @@ def _schema_digest(db: sqlite3.Connection, *, market: bool = False) -> str:
 
 def _schema_matches(db: sqlite3.Connection, store: str) -> bool:
     digest = _schema_digest(db, market=store == _MARKET)
+    if store == _MARKET:
+        return digest == _SCHEMA_DIGESTS[store] and _market_definitions_match(db)
     return digest == _SCHEMA_DIGESTS[store] or (store == "iq.db" and digest == _IQ_CONNECTOR_DIGEST)
+
+
+def _ddl_tokens(sql: str) -> list[str]:
+    # ADD COLUMN can quote column identifiers and change whitespace compared with CREATE TABLE.
+    return [
+        token if token.startswith("'") else token.strip('"').casefold()
+        for token in _SQL_TOKEN.findall(sql)
+    ]
+
+
+def _market_indexes(db: sqlite3.Connection, name: str) -> list[tuple[object, ...]]:
+    sql = 'SELECT name, "unique", origin, partial FROM pragma_index_list(?)'
+    indexes = [
+        (unique, origin, partial, _market_index_columns(db, index))
+        for index, unique, origin, partial in db.execute(sql, (name,))
+    ]
+    return sorted(indexes, key=repr)
+
+
+def _market_index_columns(db: sqlite3.Connection, index: str) -> list[str | None]:
+    sql = "SELECT name FROM pragma_index_info(?) ORDER BY seqno"
+    return [name for (name,) in db.execute(sql, (index,))]
+
+
+def _market_definitions_match(db: sqlite3.Connection) -> bool:
+    sql = "SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
+    definitions = [
+        (name, _ddl_tokens(ddl), _market_indexes(db, name) if kind == "table" else [])
+        for kind, name, ddl in db.execute(sql)
+        if not name.startswith("sqlite_")
+    ]
+    return hashlib.sha256(json.dumps(definitions).encode()).hexdigest() == _MARKET_DEFINITION_DIGEST
 
 
 def _meta_matches(db: sqlite3.Connection, version: tuple[str, str], *, iq: bool = False) -> bool:
@@ -160,15 +198,23 @@ STORE_SCHEMA_CHECKS: Mapping[str, tuple[str | None, _Check | None]] = {
 }
 
 
-def _reconciled(db: sqlite3.Connection | None, authority: Authority | None) -> bool:
+def _reconciled(db: sqlite3.Connection | None, authority: Authority | None) -> HealthFinding | None:
+    unavailable = _closed(_HOST, "authority_unreconciled", "Restore authority unknown.")
+    if db is None:
+        return unavailable
     sql = "SELECT generation, authority_revision FROM main.host_restore_state WHERE singleton=1"
     try:
-        gen, rev = (db.execute(sql).fetchone() if db else None) or (None, None)
+        pins = db.execute(sql).fetchone()
     except sqlite3.Error:
-        return False
-    if type(gen) is not int or not isinstance(rev, str):
-        return False
-    return is_reconciliation_complete(authority, expected_generation=gen, expected_revision=rev)
+        return unavailable
+    if pins is None:
+        return unavailable
+    gen, rev = pins
+    if type(gen) is not int or gen < 0 or not isinstance(rev, str) or not rev.strip():
+        return _closed(_HOST, "authority_pin_invalid", "Stored restore pins are invalid.")
+    if not is_reconciliation_complete(authority, expected_generation=gen, expected_revision=rev):
+        return unavailable
+    return None
 
 
 class _EditionTarget(TypedDict):
@@ -187,6 +233,27 @@ def _grant_revoked(value: str, revoked: AbstractSet[str]) -> bool:
     return any(key in revoked for key in keys)
 
 
+def _edition_issuer_key(actor: int, issuer: str) -> str:
+    if type(actor) is not int or actor <= 0:
+        return ""
+    if not isinstance(issuer, str) or issuer != issuer.strip():
+        return ""
+    return issuer_grant_key(issuer)
+
+
+def _private_edition_allowed(
+    db: sqlite3.Connection, actor: int, key: str, revoked: AbstractSet[str]
+) -> bool:
+    sql = """SELECT issuer_id FROM main.deal_entitlements WHERE user_id = ?
+             AND clearance IN ('private_read', 'private_write', 'owner')"""
+    return any(
+        isinstance(value, str)
+        and issuer_grant_key(value) == key
+        and not _grant_revoked(value, revoked)
+        for (value,) in db.execute(sql, (actor,))
+    )
+
+
 def check_edition_grant(
     host_db: sqlite3.Connection, authority: Authority | None, **target: Unpack[_EditionTarget]
 ) -> GrantCheckResult:
@@ -197,27 +264,18 @@ def check_edition_grant(
             if not host_db.in_transaction:
                 host_db.execute("BEGIN")
                 snapshot.callback(host_db.execute, "ROLLBACK")
-            if not _reconciled(host_db, authority) or authority is None:
+            if authority is None or _reconciled(host_db, authority) is not None:
                 return closed
             actor, issuer = target["actor_id"], target["issuer_id"]
-            if type(actor) is not int or actor <= 0 or not issuer or issuer != issuer.strip():
+            if not (key := _edition_issuer_key(actor, issuer)):
                 return closed
-            key = issuer_grant_key(issuer)
             revoked = authority.revoked_issuers(actor)
             if actor in authority.disabled_accounts or _grant_revoked(issuer, revoked):
                 return closed
             label = target["mnpi_label"]
             allowed = label == "public"
-            if label == "private" and key:
-                sql = """SELECT issuer_id FROM main.deal_entitlements WHERE user_id = ?
-                         AND clearance IN ('private_read', 'private_write', 'owner')"""
-                issuers = host_db.execute(sql, (actor,))
-                allowed = any(
-                    isinstance(value, str)
-                    and not _grant_revoked(value, revoked)
-                    and issuer_grant_key(value) == key
-                    for (value,) in issuers
-                )
+            if label == "private":
+                allowed = _private_edition_allowed(host_db, actor, key, revoked)
             return GrantCheckResult(False, closed.revision_id) if allowed else closed
     except (sqlite3.Error, OverflowError):
         return closed
@@ -260,21 +318,22 @@ def _edition_findings(
             yield HealthFinding(_HOST, code, "unhealthy", reason, revision_id=rid)
 
 
-def _library_public_runs(db: sqlite3.Connection) -> dict[str, str] | None:
+def _library_public_runs(db: sqlite3.Connection) -> dict[str, tuple[str, str]] | None:
     try:
         meta: dict[str, str] = dict(db.execute(_META_SQL))
         marker = meta.get("case_kind_checked_by")
         checked = bool(marker) and marker == meta.get("publisher_code_digest")
-        eligible = """SELECT folder,manifest_sha256 FROM runs WHERE publication_verified = 1
+        eligible = """SELECT folder, manifest_sha256, COALESCE(NULLIF(issuer_id, ''), issuer_key)
+                      FROM runs WHERE publication_verified = 1
                       AND (case_kind = 'public' OR (? AND case_kind IS NULL))"""
-        runs: dict[str, str] = dict(db.execute(eligible, (checked,)))
-        return runs if all(isinstance(digest, str) and digest for digest in runs.values()) else None
+        runs: dict[str, tuple[str, str]] = {}
+        for folder, digest, issuer in db.execute(eligible, (checked,)):
+            if not all(isinstance(pin, str) and pin for pin in (folder, digest, issuer)):
+                return None
+            runs[folder] = (digest, issuer)
+        return runs
     except sqlite3.Error:
         return None
-
-
-def _match(db: sqlite3.Connection, sql: str, rows: AbstractSet[tuple[object, ...]] | None) -> bool:
-    return rows is None or set(db.execute(sql).fetchmany(len(rows) + 1)) == rows
 
 
 class EvaluateOptions(TypedDict, total=False):
@@ -283,32 +342,75 @@ class EvaluateOptions(TypedDict, total=False):
     check_fts: bool
     expected_public_runs: Mapping[str, str] | None
     expected_passage_ids: frozenset[str] | None
+    expected_public_passages: _PublicPassages | None  # Passage ID -> (run folder, digest, issuer).
     expected_signal_items: Mapping[str, tuple[str, int, int]] | None
     library_is_public_authority: bool
     isolated_snapshot: bool
     allow_live_iq_wal: bool
 
 
+def _public_search_matches(
+    db: sqlite3.Connection,
+    library_runs: Mapping[str, tuple[str, str]] | None,
+    options: EvaluateOptions,
+) -> bool:
+    sql = "SELECT passage_id, run_folder, run_digest, issuer_id FROM fts_public_passages"
+    passages: dict[str, tuple[str, str, str]] = {}
+    for passage, folder, digest, issuer in db.execute(sql):
+        if not all(isinstance(pin, str) and pin for pin in (passage, folder, digest, issuer)):
+            return False
+        if passage in passages:
+            return False
+        passages[passage] = (folder, digest, issuer)
+    expected = options.get("expected_public_passages")
+    runs = options.get("expected_public_runs")
+    ids = options.get("expected_passage_ids")
+    return (
+        (expected is None or passages == expected)
+        and (ids is None or passages.keys() == ids)
+        and (runs is None or {(f, d) for f, d, _ in passages.values()} == set(runs.items()))
+        and (
+            library_runs is None
+            or set(passages.values()) == {(f, *pins) for f, pins in library_runs.items()}
+        )
+    )
+
+
+def _signal_search_matches(
+    db: sqlite3.Connection, expected: Mapping[str, tuple[str, int, int]] | None
+) -> bool:
+    sql = "SELECT item_id, source_id, ai_epoch, excerpt_epoch FROM fts_signal"
+    items: dict[str, tuple[str, int, int]] = {}
+    for item, source, ai, excerpt in db.execute(sql):
+        if not isinstance(item, str) or not item or item in items:
+            return False
+        items[item] = (source, ai, excerpt)
+    return expected is None or items == expected
+
+
 def _search_findings(
     db: sqlite3.Connection, library: sqlite3.Connection | None, options: EvaluateOptions
 ) -> Iterator[HealthFinding]:
-    public = options.get("expected_public_runs")
-    if public is None and library is not None:
-        public = _library_public_runs(library)
-    items, ids = options.get("expected_signal_items"), options.get("expected_passage_ids")
-    public_sql = "SELECT DISTINCT run_folder, run_digest FROM fts_public_passages"
-    signal_sql = "SELECT DISTINCT item_id, source_id, ai_epoch, excerpt_epoch FROM fts_signal"
-    ids_sql = "SELECT DISTINCT passage_id FROM fts_public_passages"
-    public_rows = set(public.items()) if public is not None else None
-    signal_rows = {(item, *pins) for item, pins in items.items()} if items is not None else None
-    id_rows = {(passage,) for passage in ids} if ids is not None else None
-    probes = (("public", public_sql, public_rows), ("signal", signal_sql, signal_rows))
-    for index, sql, expected in probes:
-        if expected is None:
+    library_runs = _library_public_runs(library) if library is not None else None
+    has_public_authority = any(
+        value is not None
+        for value in (
+            options.get("expected_public_runs"),
+            options.get("expected_public_passages"),
+            library_runs,
+        )
+    )
+    signal = options.get("expected_signal_items")
+    probes = (
+        ("public", has_public_authority, lambda: _public_search_matches(db, library_runs, options)),
+        ("signal", signal is not None, lambda: _signal_search_matches(db, signal)),
+    )
+    for index, available, matches in probes:
+        if not available:
             code = f"fts_{index}_authority_unavailable"
             yield HealthFinding(_CATALOG, code, "degraded", "Authority unavailable.")
         try:
-            if _match(db, sql, expected) and (index == "signal" or _match(db, ids_sql, id_rows)):
+            if matches():
                 continue
             detail = "Index membership or revisions are stale. Rebuild required."
         except sqlite3.Error:
@@ -342,6 +444,8 @@ def _closed(store: str, code: str, detail: str) -> HealthFinding:
 
 _HOT_JOURNAL = ("hot_journal_present", "Hot rollback journal requires recovery.")
 _INTEGRITY_FAILED = ("integrity_check_failed", "Store failed SQLite integrity checks.")
+_SNAPSHOT_CHANGED = ("snapshot_inconsistent", "Store or SQLite sidecars changed during open.")
+_SQLITE_WAL_HEADER_BYTES = 32
 _READ_ERRORS = {
     sqlite3.SQLITE_READONLY_ROLLBACK: _HOT_JOURNAL,
     sqlite3.SQLITE_BUSY: ("store_busy", "Store is locked by an active writer."),
@@ -387,39 +491,74 @@ def _journal_header_mode(path: Path, *, isolated: bool) -> str | None:
             raise
 
 
+def _file_stamp(path: Path) -> _FileStamp | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise StoreError("The SQLite store path changed.")
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
+
+
+def _snapshot_mode(
+    store: str, path: Path, sidecars: tuple[_FileStamp | None, ...], *, isolated: bool
+) -> str | HealthFinding:
+    wal, shm, journal = sidecars
+    wal_size = wal[-1] if wal is not None else 0
+    if 0 < wal_size < _SQLITE_WAL_HEADER_BYTES:
+        return _closed(store, "snapshot_inconsistent", "WAL header is truncated.")
+    if not isolated and (wal_size or shm is not None):
+        detail = "Active WAL requires an isolated quiesced snapshot."
+        return _closed(store, "snapshot_inconsistent", detail)
+    mode = _journal_header_mode(path, isolated=isolated)
+    if mode is None:
+        return _closed(store, *_INTEGRITY_FAILED)
+    if mode == "wal" and journal is not None and journal[-1]:
+        return _closed(store, *_HOT_JOURNAL)
+    if wal is not None and mode != "wal":
+        return _closed(store, "snapshot_inconsistent", "WAL sidecar does not match the store mode.")
+    return mode
+
+
+def _snapshot_uri(path: Path, mode: str, active_wal: bool, stack: ExitStack) -> str:
+    if active_wal:
+        scratch = Path(stack.enter_context(TemporaryDirectory()))
+        wal = path.with_name(path.name + "-wal")
+        shutil.copyfile(wal, scratch / wal.name)
+        copy = scratch / path.name
+        shutil.copyfile(path, copy)
+        path = copy
+    uri = path.as_uri() + "?mode=ro"
+    if mode == "wal" and not active_wal:
+        uri += "&immutable=1"
+    return uri
+
+
 def _open_ro(
     store: str, path: Path, stack: ExitStack, *, isolated: bool
 ) -> tuple[sqlite3.Connection, str] | HealthFinding:
     path = _checked_local_folder(path.parent) / path.name
     _check_database_paths(path)
-    if not path.exists(follow_symlinks=False):
+    sidecars = tuple(path.with_name(path.name + s) for s in ("-wal", "-shm", "-journal"))
+    inputs = (path, *sidecars)
+    before = tuple(map(_file_stamp, inputs))
+    if before[0] is None:
         return _closed(store, "store_missing", "Store file missing.")
-    wal, shm, journal = (path.with_name(path.name + s) for s in ("-wal", "-shm", "-journal"))
-    has_wal = wal.exists(follow_symlinks=False)
-    active_wal = has_wal and wal.stat(follow_symlinks=False).st_size > 0
-    if not isolated and (active_wal or shm.exists(follow_symlinks=False)):
-        kind = "WAL store" if active_wal else "WAL shared memory"
-        detail = f"Active {kind} requires an isolated quiesced snapshot."
-        return _closed(store, "snapshot_inconsistent", detail)
-    mode = _journal_header_mode(path, isolated=isolated)
-    if mode is None:
-        return _closed(store, *_INTEGRITY_FAILED)
-    if mode == "wal" and journal.exists(follow_symlinks=False) and journal.lstat().st_size:
-        return _closed(store, *_HOT_JOURNAL)
-    if has_wal and mode != "wal":
-        return _closed(store, "snapshot_inconsistent", "WAL sidecar does not match the store mode.")
-    read_path = path
-    if active_wal:
-        scratch = Path(stack.enter_context(TemporaryDirectory()))
-        read_path = scratch / path.name
-        shutil.copyfile(path, read_path)
-        shutil.copyfile(wal, scratch / wal.name)
-    uri = read_path.as_uri() + "?mode=ro"
-    if mode == "wal" and not active_wal:
-        uri += "&immutable=1"
-    db = stack.enter_context(closing(sqlite3.connect(uri, uri=True, timeout=0.0)))
-    db.execute("BEGIN")
-    db.execute("SELECT 1 FROM main.sqlite_schema LIMIT 1").fetchone()
+    mode = _snapshot_mode(store, path, before[1:], isolated=isolated)
+    if not isolated and before != tuple(map(_file_stamp, inputs)):
+        return _closed(store, *_SNAPSHOT_CHANGED)
+    if isinstance(mode, HealthFinding):
+        return mode
+    wal = before[1]
+    with ExitStack() as pending:
+        uri = _snapshot_uri(path, mode, wal is not None and wal[-1] > 0, pending)
+        db = pending.enter_context(closing(sqlite3.connect(uri, uri=True, timeout=0.0)))
+        db.execute("BEGIN")
+        db.execute("SELECT 1 FROM main.sqlite_schema LIMIT 1").fetchone()
+        if not isolated and before != tuple(map(_file_stamp, inputs)):
+            return _closed(store, *_SNAPSHOT_CHANGED)
+        stack.callback(pending.pop_all().close)
     return db, mode
 
 
@@ -456,6 +595,18 @@ def _store_findings(
             yield _closed(store, *_READ_ERRORS.get(code, _INTEGRITY_FAILED))
 
 
+def _verify_editions(
+    host: sqlite3.Connection | None, options: EvaluateOptions
+) -> Iterator[HealthFinding]:
+    expected = options.get("expected_editions") or {}
+    if (folder := options.get("editions_dir")) is not None:
+        yield from _edition_findings(host, folder, expected)
+    elif expected:
+        yield HealthFinding(
+            _HOST, "edition_integrity_failed", "unhealthy", "Editions directory is missing."
+        )
+
+
 def evaluate_ops_health(
     store_paths: Mapping[str, Path],
     authority: Authority | None = None,
@@ -470,10 +621,9 @@ def evaluate_ops_health(
         findings = list(_store_findings(store_paths, stack, stores, options))
         findings.extend(_marker_findings(stores))
         host = stores.get(_HOST)
-        if not _reconciled(host, authority):
-            findings.append(_closed(_HOST, "authority_unreconciled", "Restore authority unknown."))
-        if folder := options.get("editions_dir"):
-            findings.extend(_edition_findings(host, folder, options.get("expected_editions") or {}))
+        if (authority_finding := _reconciled(host, authority)) is not None:
+            findings.append(authority_finding)
+        findings.extend(_verify_editions(host, options))
         if not options.get("check_fts", True):
             for index in ("public", "signal"):
                 findings.append(HealthFinding(_CATALOG, f"fts_{index}_unchecked", "degraded"))

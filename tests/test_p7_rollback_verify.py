@@ -2,14 +2,18 @@
 
 import hashlib
 import json
+import os
+from dataclasses import replace
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from stat import S_IFLNK
+from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZipFile, ZipInfo
 
 from p7_storage_fixtures import make_current_stores
-from pytest import CaptureFixture, MonkeyPatch, fixture, mark
+from pytest import CaptureFixture, MonkeyPatch, fail, fixture, mark, skip
 from test_iq_70a_ops_health import _sql
 
 from src import n1_rollback_reader
+from tools import verify_release_rollback as verifier
 from tools.build_work_pc_bundle import _write_bundle
 from tools.verify_release_rollback import RollbackInputs, main, verify_release_rollback
 
@@ -33,6 +37,23 @@ _ACCOUNT = """INSERT INTO accounts
     (id,identity_key,display_name,email,profile_type,created_at)
     VALUES (7,'test:reader','Reader','reader@example.test','reader','2025-12-01T00:00:00Z');"""
 _DISABLED_ACCOUNT = _ACCOUNT + "UPDATE accounts SET disabled = 1 WHERE id = 7;"
+_SIGNAL_LINKS = """
+    INSERT INTO sources (id,name,kind,url,state,proposed_by,created_at)
+    VALUES (17,'Revoked','news','https://example.test/17','paused','owner',''),
+           (18,'Retained','news','https://example.test/18','approved','owner',''),
+           (19,'Filing','filing','https://example.test/19','paused','owner','');
+    INSERT INTO stories (id,source_id,title,link,link_key,title_key,published_at,fetched_at,summary)
+    VALUES (101,17,'Acme headlines','','1','','','',''),
+           (102,18,'Retained','','2','','','','Retained summary'),
+           (103,19,'Filing','','3','','','','');
+    INSERT INTO topics (id,name,keywords,kinds,created_by,created_at)
+    VALUES (1,'Title','["Acme"]','[]','',''), (2,'Excerpt','["Excerpt only"]','[]','','');
+    INSERT INTO issuers (id,name,aliases,created_by,created_at)
+    VALUES (1,'Acme','[]','',''), (2,'Excerpt only','[]','','');
+    INSERT INTO topic_stories VALUES (1,101), (2,102);
+    INSERT INTO issuer_stories VALUES (1,101), (2,102), (2,103);
+    INSERT INTO story_ai_tries (story_id,attempts,batch) VALUES (102,1,1);
+"""
 _PROBE_CASES = (
     ("disabled_accounts", [7], "accounts.db", _ACCOUNT),
     (
@@ -265,6 +286,13 @@ def test_work_pc_bundle_includes_rollback_reader(tmp_path: Path) -> None:
 def test_bundled_reader_checks_remaining_revocation_surfaces(
     release: RollbackInputs, field: str, value: object, store: str, seed: str
 ) -> None:
+    _add_revocation(release, field, value)
+    assert verify_release_rollback(release).passed
+    _sql(release.stores_dir / store, seed)
+    assert verify_release_rollback(release).reason_code == "n1_revocation_enforcement_failed"
+
+
+def _add_revocation(release: RollbackInputs, field: str, value: object) -> None:
     spec = json.loads(release.n1_compat_spec.read_bytes())
     if field not in spec["supported_r6_fields"]:
         spec["supported_r6_fields"].append(field)
@@ -272,8 +300,55 @@ def test_bundled_reader_checks_remaining_revocation_surfaces(
     authority = json.loads(release.authority.read_bytes())
     authority[field] = value
     release.authority.write_text(json.dumps(authority))
+
+
+@mark.parametrize(
+    "artifact",
+    [
+        "UPDATE stories SET summary='Retained excerpt' WHERE id=101",
+        "INSERT INTO story_ai (story_id,outcome,config_id,written_at,month) "
+        "VALUES (101,'invalid','','','')",
+        "INSERT INTO story_ai_tries (story_id,attempts,batch) VALUES (101,1,1)",
+        "INSERT INTO issuer_story_ai VALUES (1,101,1,'','')",
+        "INSERT INTO topic_stories VALUES (2,101)",
+        "INSERT INTO issuer_stories VALUES (2,101)",
+    ],
+)
+def test_bundled_reader_refuses_retained_signal_artifact(
+    release: RollbackInputs, artifact: str
+) -> None:
+    _add_revocation(release, "revoked_signal_sources", ["17", "19"])
+    signal = release.stores_dir / "signal.db"
+    _sql(signal, _SIGNAL_LINKS)
     assert verify_release_rollback(release).passed
-    _sql(release.stores_dir / store, seed)
+    _sql(signal, artifact)
+    assert verify_release_rollback(release).reason_code == "n1_revocation_enforcement_failed"
+
+
+@mark.parametrize("prefix", ["id:", "ID:"])
+def test_bundled_reader_preserves_case_sensitive_namespaces(
+    release: RollbackInputs, prefix: str
+) -> None:
+    grant = {"actor_id": 7, "issuer_id": prefix + "vendor:Acme"}
+    _add_revocation(release, "revoked_grants", [grant])
+    host = release.stores_dir / "host_private.db"
+    _sql(host, "INSERT INTO deal_entitlements VALUES ('ID:vendor:acme',7,'private_read',NULL,'')")
+    assert verify_release_rollback(release).passed
+    _sql(host, "UPDATE deal_entitlements SET issuer_id='ID:vendor:Acme'")
+    assert verify_release_rollback(release).reason_code == "n1_revocation_enforcement_failed"
+
+
+def test_bundled_reader_refuses_lossy_cutoff_comparisons(release: RollbackInputs) -> None:
+    _add_revocation(release, "invalidated_sessions_before", "2025-12-02T00:00:00Z")
+    accounts = release.stores_dir / "accounts.db"
+    _sql(
+        accounts,
+        _ACCOUNT
+        + """INSERT INTO sessions VALUES ('hash',7,'2025-12-02T00:00:00.0000000Z',
+             '2025-12-02T00:00:00Z','2025-12-31T00:00:00Z');""",
+    )
+    assert verify_release_rollback(release).passed
+    _sql(accounts, "UPDATE sessions SET created_at='2025-12-02T00:00:00.0000001Z'")
     assert verify_release_rollback(release).reason_code == "n1_revocation_enforcement_failed"
 
 
@@ -370,3 +445,151 @@ def test_empty_market_schema(release: RollbackInputs) -> None:
     path.unlink()
     _sql(path, "PRAGMA user_version=2")
     assert verify_release_rollback(release).reason_code == "incompatible_schema_downgrade"
+
+
+_UNSAFE_ZIP_PATHS = {
+    "traversal": ("src/../escape.py",),
+    "backslash": ("src\\escape.py",),
+    "colon": ("src/a:b.py",),
+    "reserved": ("src/COM¹.txt",),
+    "illegal": ("src/invalid?.py",),
+    "docs": ("docs/guide.txt",),
+    "proof": ("src/proof-artifacts/data.json",),
+    "environment": ("src/.env.local",),
+    "credential": ("src/client.key",),
+    "credentials-dir": ("src/private/data.txt",),
+    "case": ("src/EXAMPLE.py",),
+    "parent-case": ("SRC/other.py",),
+    "file-parent": ("src/example.py/other.py",),
+}
+_SCHEMA_FAULTS = (
+    "linked-root",
+    "linked-ancestor",
+    "hardlink-store",
+    "linked-sidecar",
+    "capture-identity",
+)
+_READER_FAULTS = ("observation-pins", "system-exit", "non-mapping")
+
+
+def _add_unsafe_members(path: Path, fault: str) -> None:
+    with ZipFile(path) as archive:
+        files = {entry.filename: archive.read(entry) for entry in archive.infolist()}
+    manifest = json.loads(files.pop("bundle-manifest.json"))
+    for name in _UNSAFE_ZIP_PATHS.get(fault, ("src/special.py",)):
+        files[name] = b"inventory test"
+    manifest["files"] = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+    files["bundle-manifest.json"] = json.dumps(manifest).encode()
+    with ZipFile(path, "w", ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            entry = ZipInfo(name)
+            if name == "src/special.py" and fault == "symlink":
+                entry.external_attr = S_IFLNK << 16
+            compression = ZIP_BZIP2 if name == "src/special.py" and fault == "zip-method" else None
+            archive.writestr(entry, data, compress_type=compression)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.with_suffix(".zip.sha256").write_bytes(f"{digest}  {path.name}\n".encode())
+
+
+def _link(path: Path, target: Path, *, directory: bool = False) -> None:
+    try:
+        path.symlink_to(target, target_is_directory=directory)
+    except OSError as error:
+        if os.name != "nt" or getattr(error, "winerror", None) != 1314:
+            raise
+        skip("Windows symlink privilege is unavailable")
+
+
+def _snapshot_fault(
+    release: RollbackInputs, fault: str, monkeypatch: MonkeyPatch
+) -> RollbackInputs:
+    root, authority = release.stores_dir, release.authority
+    base = root.parent
+    if fault == "linked-root":
+        link = base / "link"
+        _link(link, root, directory=True)
+        return replace(release, stores_dir=link)
+    if fault == "linked-ancestor":
+        link = base / "link"
+        _link(link, base, directory=True)
+        return replace(release, stores_dir=link / root.name)
+    if fault == "authority-inside":
+        inside = root / "authority.json"
+        inside.write_bytes(authority.read_bytes())
+        return replace(release, authority=inside)
+    _modify_snapshot_file(root, authority, fault, monkeypatch)
+    return release
+
+
+def _modify_snapshot_file(
+    root: Path, authority: Path, fault: str, monkeypatch: MonkeyPatch
+) -> None:
+    store = (root / "accounts.db").resolve()
+    if fault == "hardlink-store":
+        os.link(store, root.parent / "linked.db")
+    elif fault == "hardlink-authority":
+        os.link(authority, root.parent / "linked.json")
+    elif fault == "linked-sidecar":
+        _link(store.with_suffix(".db-shm"), store)
+    elif fault == "capture-identity":
+        original_open = verifier.regular_open
+        replacement = store.with_suffix(".replacement")
+        replacement.write_bytes(store.read_bytes())
+
+        def swap_then_open(path: Path, options: int) -> int:
+            if path == store:
+                replacement.replace(store)
+            return original_open(path, options)
+
+        monkeypatch.setattr(verifier, "regular_open", swap_then_open)
+
+
+def _reader_fault(release: RollbackInputs, fault: str) -> Path | None:
+    if fault == "observation-pins":
+        receipt = release.stores_dir.parent / "receipt.json"
+        record = {"restore_generation": 99, "outcomes": dict.fromkeys(_KEYS, "denied")}
+        receipt.write_text(json.dumps(record))
+        return receipt
+    statement = "raise SystemExit(0)" if fault == "system-exit" else "return []"
+    reader = f"def probe_revocations(stores, authority):\n    {statement}\n".encode()
+    previous = release.previous_zip
+    digest = _bundle(previous, _N1, None, reader=reader)
+    _bundle(release.candidate_zip, "2" * 40, {"name": previous.name, "sha256": digest})
+    return None
+
+
+@mark.parametrize(
+    ("fault", "reason"),
+    [
+        *((name, "digest_mismatch") for name in (*_UNSAFE_ZIP_PATHS, "symlink", "zip-method")),
+        *((name, "incompatible_schema_downgrade") for name in _SCHEMA_FAULTS),
+        ("hardlink-authority", "authority_incomplete"),
+        ("authority-inside", "authority_incomplete"),
+        *((name, "n1_revocation_enforcement_failed") for name in _READER_FAULTS),
+    ],
+)
+def test_rollback_refuses_unsafe_inputs_without_changing_stores(
+    release: RollbackInputs, fault: str, reason: str, monkeypatch: MonkeyPatch
+) -> None:
+    receipt = None
+    inputs = release
+    if reason == "n1_revocation_enforcement_failed":
+        receipt = _reader_fault(release, fault)
+    else:
+
+        def forbidden_probe(_scratch: Path, _reader: bytes) -> object:
+            fail("Bundled reader executed before input validation finished")
+
+        monkeypatch.setattr(verifier, "_run_isolated_n1_probe", forbidden_probe)
+        if reason == "digest_mismatch":
+            _add_unsafe_members(release.candidate_zip, fault)
+        else:
+            inputs = _snapshot_fault(release, fault, monkeypatch)
+    root = release.stores_dir
+    before = _snapshot_file_bytes(root)
+    assert verify_release_rollback(inputs, reader_probe_json=receipt).reason_code == reason
+    assert _snapshot_file_bytes(root) == before
+
+
+def _snapshot_file_bytes(root: Path) -> dict[Path, bytes]:
+    return {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and not p.is_symlink()}

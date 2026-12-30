@@ -18,6 +18,8 @@ from test_iq_70a_ops_health import AUTH, CATALOG, HOST, IQ, MARKET, Paths, _sql,
 
 from deploy_workflow.accounts import attempts, entitlements, sessions
 from deploy_workflow.accounts.screens import Store as ScreenStore
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import edition_rights, notes, thesis
 from deploy_workflow.iq import publication_authority as publication
@@ -26,7 +28,7 @@ from deploy_workflow.iq.publication_service import Edition
 from deploy_workflow.signal import ai_ledger
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.storage_core import external_authority as auth
-from deploy_workflow.storage_core import ops_health, reconciler
+from deploy_workflow.storage_core import fact_publisher, ops_health, reconciler
 from deploy_workflow.storage_core.protocols import StoreError
 from tools.backup_stores import backup, restore
 
@@ -125,6 +127,85 @@ def _seed_signal_stories(path: Path, ids: tuple[int, int]) -> None:
         )
 
 
+def _project_sealed_run(stores: Paths, run_dir: Path, admitted: AdmittedSignalSet) -> None:
+    seal = ae8._SEAL | {"signal_authority": admitted.to_dict()}
+    digest = ae8._delivery(run_dir, seal)
+    folder = run_dir.name
+    row = library_store.RunRow(
+        folder=folder,
+        run_key=folder,
+        issuer_key="issuer",
+        issuer_name="Issuer",
+        publication_verified=1,
+        latest=int(folder == "retained"),
+        delivery_sha256=digest,
+        workflow_sha256=digest,
+        completion_sha256=digest,
+        manifest_sha256=digest,
+        run_fingerprint_sha256=digest,
+        catalogue_json="{}",
+        run_summary_json="{}",
+        not_assessable_json="[]",
+        delivered_with_gaps_json="[]",
+        updated_at="now",
+    )
+    with closing(library_store.open_db(stores["library.db"].parent)) as db:
+        write = library_store.RunWrite(row, {"run": {"folder": folder}})
+        library_store.upsert_runs_atomic(db, upserts=[write], remove_folders=[], meta_updates={})
+    fact_publisher.publish_run_facts(stores, run_dir, digest, ae8._facts(fact_publisher))
+    for name, zone in ((CATALOG, "public"), (HOST, "private")):
+        with closing(connect(stores[name])) as db, db:
+            sql = f"""INSERT INTO fts_{zone}_passages
+                (passage_id, issuer_id, run_folder, run_digest, body)
+                VALUES (?, 'issuer', ?, ?, 'Debt')"""
+            db.execute(sql, (folder, folder, digest))
+
+
+@pytest.mark.parametrize("kind", ["filing", "news"])
+def test_reconcile_purges_sealed_runs_against_uncommitted_signal_revocation(
+    stores: Paths, tmp_path: Path, kind: str
+) -> None:
+    zones = ae8._zones(tmp_path)
+    admitted_sources = {}
+    with closing(signal_store.open_db(zones.root)) as db:
+        identity = signal_store.get_meta(db, "store_id")
+        assert identity
+        for name in ("revoked", "retained"):
+            url = f"https://{name}.example.test/feed"
+            if kind == "filing":
+                with db:
+                    source = signal_store.insert_source(db, name, kind, url, "owner")
+            else:
+                source = signal_store.propose_source(db, name, kind, url, "owner")
+            signal_store.set_source_state(db, source, "approved")
+            policy = signal_store.set_source_policy(db, source, ai_permitted=kind == "news")
+            item = AdmittedSignalItem(
+                source, kind, url, False, policy["ai_epoch"], policy["excerpt_epoch"]
+            )
+            admitted_sources[name] = AdmittedSignalSet(identity, (item,))
+    for name, admitted in admitted_sources.items():
+        _project_sealed_run(stores, zones.run_dir().with_name(name), admitted)
+    reconciler.reconcile(stores)
+    tables = (
+        (CATALOG, "public_lib_facts"),
+        (HOST, "private_lib_facts"),
+        (CATALOG, "fts_public_passages"),
+        (HOST, "fts_private_passages"),
+    )
+    retained = {}
+    for name, table in tables:
+        assert ae8._rows(stores[name], f"SELECT DISTINCT run_folder FROM {table} ORDER BY 1") == [
+            ("retained",),
+            ("revoked",),
+        ]
+        sql = f"SELECT * FROM {table} WHERE run_folder = 'retained' ORDER BY rowid"
+        retained[table] = ae8._rows(stores[name], sql)
+    revoked = str(admitted_sources["revoked"].items[0].source_id)
+    reconciler.reconcile(stores, replace(AUTH, revoked_signal_sources=frozenset({revoked})))
+    for name, table in tables:
+        assert ae8._rows(stores[name], f"SELECT * FROM {table} ORDER BY rowid") == retained[table]
+
+
 def test_restore_revokes_signal_ai_entitlement(stores: Paths, tmp_path: Path) -> None:
     ids = _seed_signal(ae8._zones(tmp_path).root, stores[CATALOG])
     signal = stores["signal.db"]
@@ -159,11 +240,7 @@ def test_restore_revokes_signal_ai_entitlement(stores: Paths, tmp_path: Path) ->
     assert dict(ae8._rows(restored, meta)) == expected
 
 
-@pytest.mark.parametrize("missing_fts", [False, True], ids=["indexed", "missing-fts"])
-def test_reconcile_prunes_only_excerpt_derived_signal_links(
-    stores: Paths, missing_fts: bool
-) -> None:
-    signal = stores["signal.db"]
+def _seed_excerpt_links(signal: Path) -> None:
     _sql(
         signal,
         """INSERT INTO sources (id,name,kind,url,state,proposed_by,created_at,
@@ -180,9 +257,22 @@ def test_reconcile_prunes_only_excerpt_derived_signal_links(
            INSERT INTO issuers (id,name,aliases,source_id,created_by,created_at)
                VALUES (1,'Acme Energy','[]',2,'owner','');
            INSERT INTO topic_stories VALUES (1,1), (1,2);
-           INSERT INTO issuer_stories VALUES (1,1), (1,2), (1,3);""",
+           INSERT INTO issuer_stories VALUES (1,1), (1,2), (1,3);
+           INSERT INTO groups (id,name,visibility,created_by,created_at)
+               VALUES (1,'Credit','everyone','owner','');
+           INSERT INTO threads (id,group_id,story_id,created_at,topic_id,last_activity_at)
+               VALUES (1,1,1,'',1,''), (2,1,2,'',1,'');
+           INSERT INTO comments (thread_id,author,body,created_at)
+               VALUES (1,'owner','Keep me','');""",
     )
 
+
+@pytest.mark.parametrize("missing_fts", [False, True], ids=["indexed", "missing-fts"])
+def test_reconcile_prunes_only_excerpt_derived_signal_links(
+    stores: Paths, missing_fts: bool
+) -> None:
+    signal = stores["signal.db"]
+    _seed_excerpt_links(signal)
     authority = replace(AUTH, revoked_signal_sources=frozenset({"1", "2"}))
     if missing_fts:
         _sql(signal, "DROP TRIGGER stories_au; DROP TABLE stories_fts;")
@@ -208,6 +298,100 @@ def test_reconcile_prunes_only_excerpt_derived_signal_links(
         (1, 2),
         (1, 3),
     ]
+    assert ae8._rows(signal, "SELECT id,topic_id FROM threads ORDER BY id") == [(1, None), (2, 1)]
+    assert ae8._rows(signal, "SELECT thread_id,body FROM comments") == [(1, "Keep me")]
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_reconcile_scrubs_signal_after_reapproval_with_permissions_off(
+    stores: Paths, tmp_path: Path, paused: bool
+) -> None:
+    source, retained = _seed_signal(ae8._zones(tmp_path).root, stores[CATALOG])
+    signal = stores["signal.db"]
+    authority = replace(AUTH, revoked_signal_sources=frozenset({str(source)}))
+    reconciler.reconcile(stores, authority)
+    with closing(signal_store.open_db(ae8._zones(tmp_path).root)) as db:
+        signal_store.set_source_state(db, source, "approved")
+        _seed_signal_stories(signal, (source, retained))
+        if paused:
+            signal_store.set_source_state(db, source, "paused")
+    _sql(
+        signal,
+        """INSERT INTO topics (id,name,keywords,kinds,created_by,created_at)
+           VALUES (1,'Excerpt matches','["Excerpt"]','["news"]','owner','');
+           INSERT INTO topic_stories VALUES (1,1), (1,2);""",
+    )
+    epochs = f"SELECT excerpt_epoch,ai_epoch FROM sources WHERE id = {source}"
+    meta = "SELECT value FROM meta WHERE key IN ('policy_epoch','signal_generation') ORDER BY key"
+    before = ae8._rows(signal, epochs)
+    expected = [(str(int(value) + 1),) for (value,) in ae8._rows(signal, meta)]
+    reconciler.reconcile(stores, authority)
+    assert ae8._rows(signal, "SELECT id,summary FROM stories ORDER BY id") == [
+        (1, ""),
+        (2, "Excerpt"),
+    ]
+    assert ae8._rows(signal, "SELECT rowid FROM stories_fts WHERE stories_fts MATCH 'Excerpt'") == [
+        (2,)
+    ]
+    assert ae8._rows(signal, "SELECT story_id FROM topic_stories") == [(2,)]
+    for table in ("story_ai", "story_ai_tries", "issuer_story_ai"):
+        assert ae8._rows(signal, f"SELECT story_id FROM {table}") == [(2,)]
+    assert ae8._rows(signal, epochs) == before
+    assert ae8._rows(signal, meta) == expected
+    digests = ae8._digests(signal)
+    reconciler.reconcile(stores, authority)
+    assert ae8._digests(signal) == digests
+
+
+@pytest.mark.parametrize(("table", "column"), [("topics", "keywords"), ("issuers", "aliases")])
+@pytest.mark.parametrize("value", ['"Acme"', "{}", "[1]", "[" * 1500 + "]" * 1500])
+def test_reconcile_refuses_invalid_signal_link_metadata(
+    stores: Paths, table: str, column: str, value: str
+) -> None:
+    signal = stores["signal.db"]
+    _seed_excerpt_links(signal)
+    with closing(connect(signal)) as db, db:
+        db.execute(f"UPDATE {table} SET {column} = ? WHERE id = 1", (value,))
+    before = {name: ae8._digests(path) for name, path in stores.items()}
+    with pytest.raises(auth.AuthorityUnavailableError):
+        reconciler.reconcile(stores, replace(AUTH, revoked_signal_sources=frozenset({"1"})))
+    assert {name: ae8._digests(path) for name, path in stores.items()} == before
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        (key, value)
+        for key in ("excerpt_epoch", "ai_epoch", "signal_generation", "policy_epoch")
+        for value in ((1 << 63) - 1, (1 << 63) - 2, -1, "junk", 1.5)
+    ]
+    + [("signal_generation", "1e3"), ("policy_epoch", "1e3")],
+)
+def test_reconcile_checks_signal_counter_increment(stores: Paths, key: str, value: object) -> None:
+    signal = stores["signal.db"]
+    _seed_excerpt_links(signal)
+    source_epoch = key in ("excerpt_epoch", "ai_epoch")
+    with closing(connect(signal)) as db, db:
+        db.execute("PRAGMA ignore_check_constraints = ON")
+        if source_epoch:
+            db.execute(f"UPDATE sources SET {key} = ? WHERE id = 1", (value,))
+            select = f"SELECT {key},typeof({key}) FROM sources WHERE id = 1"
+        else:
+            db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
+            select = f"SELECT value,typeof(value) FROM meta WHERE key = '{key}'"
+    before = {name: ae8._digests(path) for name, path in stores.items()}
+    authority = replace(AUTH, generation=3, revoked_signal_sources=frozenset({"1"}))
+    if value == (1 << 63) - 2:
+        reconciler.reconcile(stores, authority)
+        maximum = (1 << 63) - 1
+        expect = (maximum, "integer") if source_epoch else (str(maximum), "text")
+        assert ae8._rows(signal, select) == [expect]
+        reconciler.reconcile(stores, authority)
+        assert ae8._rows(signal, select) == [expect]
+    else:
+        with pytest.raises(auth.AuthorityUnavailableError):
+            reconciler.reconcile(stores, authority)
+        assert {name: ae8._digests(path) for name, path in stores.items()} == before
 
 
 def _assert_public_edition(iq_path: Path, host_path: Path, *, visible: bool) -> None:
@@ -316,21 +500,34 @@ def test_reconcile_removes_canonical_issuer_grants(stores: Paths) -> None:
     ) == [("ID:Acme", 23), ("vendor:Acme", 21)]
 
 
-def test_reconcile_removes_exact_legacy_colon_issuer_grant(stores: Paths) -> None:
-    _sql(
-        stores[HOST],
-        """INSERT INTO deal_entitlements VALUES
-           ('id:vendor:Acme',21,'private_read',NULL,''),
-           ('ID:vendor:Acme',21,'private_read',NULL,''),
-           ('Id:vendor:Acme',21,'private_read',NULL,''),
-           ('id:vendor:Acme',23,'private_read',NULL,''),
-           ('vendor:acme',21,'private_read',NULL,'');""",
-    )
-    revoked = frozenset({(21, "vendor:Acme")})
-    reconciler.reconcile(stores, replace(AUTH, revoked_grants=revoked))
-    assert ae8._rows(
-        stores[HOST], "SELECT issuer_id,user_id FROM deal_entitlements ORDER BY issuer_id"
-    ) == [("id:vendor:Acme", 23), ("vendor:acme", 21)]
+@pytest.mark.parametrize("prefix", ["", "id:", "ID:", "Id:"])
+@pytest.mark.parametrize(("revoked", "retained"), [("Acme", "acme"), ("acme", "Acme")])
+def test_reconcile_preserves_other_namespaced_issuer_case(
+    stores: Paths, tmp_path: Path, prefix: str, revoked: str, retained: str
+) -> None:
+    spellings = ("", "id:", "ID:", "Id:")
+    pairs = [(f"{key}vendor:{name}", 21) for name in (revoked, retained) for key in spellings]
+    pairs.append((f"id:vendor:{revoked}", 23))
+    with closing(connect(stores[HOST])) as host, host:
+        host.executemany(
+            "INSERT INTO deal_entitlements VALUES (?,?,'private_read',NULL,'')", pairs
+        )
+    path = _authority(tmp_path / "authority.json")
+    wire = json.loads(path.read_bytes())
+    wire["revoked_grants"] = [{"actor_id": 21, "issuer_id": f"{prefix}vendor:{revoked}"}]
+    wire["disabled_accounts"] = wire["withdrawn_notes"] = []
+    path.write_text(json.dumps(wire), encoding="utf-8")
+    authority = auth.read_authority(authority_path=path)
+    assert authority.revoked_issuers(21) == {f"vendor:{revoked}"}
+    reconciler.reconcile(stores, authority)
+    with closing(connect(stores[HOST])) as host:
+        keys = "SELECT issuer_id,user_id FROM deal_entitlements"
+        assert set(host.execute(keys)) == {
+            *((f"{key}vendor:{retained}", 21) for key in spellings),
+            (f"id:vendor:{revoked}", 23),
+        }
+        assert entitlements.get_entitlement_for_issuer(host, f"vendor:{revoked}", 21) is None
+        assert entitlements.get_entitlement_for_issuer(host, f"vendor:{retained}", 21)
 
 
 def test_restore_enforces_session_and_feature_revocations(stores: Paths, tmp_path: Path) -> None:
@@ -432,6 +629,83 @@ def test_same_generation_invalidates_only_stale_previews(stores: Paths) -> None:
     ) == [("retained", "projected"), ("stale", "invalidated")]
 
 
+def test_sub_microsecond_cutoffs_refuse_sessions_and_both_preview_stores(
+    stores: Paths, tmp_path: Path
+) -> None:
+    now = datetime(2026, 1, 7, 12, tzinfo=UTC)
+    account = stores["accounts.db"]
+    screen = stores["screens.db"]
+    _sql(account, _ACCOUNT_ROWS)
+    with closing(connect(account)) as db:
+        db.row_factory = Row
+        token = sessions.mint_session(db, 21, now=now)
+    _sql(
+        screen,
+        """INSERT INTO screens (id,owner,record,shared,desk_default,created_at,updated_at)
+           VALUES ('s',21,'{}',0,0,'','');
+           INSERT INTO screen_app_refs VALUES ('s',21,'ref',1,1,'2026-01-07T12:00:00Z');""",
+    )
+    _sql(
+        stores[HOST],
+        """INSERT INTO app_screen_refs VALUES
+           ('a','s',21,'ref',1,1,'projected','2026-01-07T12:00:00Z');""",
+    )
+    path = tmp_path / "cutoff.json"
+    wire: dict[str, object] = {
+        "authority_revision": AUTH.revision,
+        "restore_generation": AUTH.generation,
+        "dated_at": now.isoformat(),
+        "revoked_grants": [],
+    }
+    for fraction in ("", ".0000009"):
+        stamp = f"2026-01-07T12:00:00{fraction}Z"
+        wire["invalidated_sessions_before"] = wire["invalidated_previews_before"] = stamp
+        path.write_text(json.dumps(wire), encoding="utf-8")
+        read = partial(auth.read_authority, authority_path=path, clock=lambda: now + timedelta(1))
+        if fraction:
+            with pytest.raises(auth.AuthorityUnavailableError):
+                read()
+        else:
+            reconciler.reconcile(stores, read())
+        with closing(connect(account)) as db:
+            db.row_factory = Row
+            assert sessions.session_account(db, token, now=now)
+        assert ae8._rows(screen, "SELECT screen_id FROM screen_app_refs") == [("s",)]
+        assert ae8._rows(stores[HOST], "SELECT projection_state FROM app_screen_refs") == [
+            ("projected",)
+        ]
+
+
+def test_cutoffs_purge_nullable_legacy_primary_keys(stores: Paths) -> None:
+    account, screen = stores["accounts.db"], stores["screens.db"]
+    _sql(
+        account,
+        _ACCOUNT_ROWS + "INSERT INTO sessions VALUES (NULL,21,'2026-01-07T11:00:00Z','','');",
+    )
+    _sql(screen, "INSERT INTO screen_app_refs VALUES (NULL,21,'ref',1,1,'2026-01-07T11:00:00Z');")
+    cutoff = datetime(2026, 1, 7, 12, tzinfo=UTC)
+    authority = replace(
+        AUTH, now=cutoff, invalidated_sessions_before=cutoff, invalidated_previews_before=cutoff
+    )
+    reconciler.reconcile(stores, authority)
+    assert ae8._rows(account, "SELECT token_hash FROM sessions") == []
+    assert ae8._rows(screen, "SELECT screen_id FROM screen_app_refs") == []
+
+
+def test_preview_cutoff_accepts_legacy_screen_store(stores: Paths) -> None:
+    _sql(stores["screens.db"], "DROP TABLE screen_app_refs;")
+    authority = replace(AUTH, generation=3, invalidated_previews_before=AUTH.now)
+    reconciler.reconcile(stores, authority)
+    assert ae8._rows(stores[HOST], "SELECT generation FROM host_restore_state") == [(3,)]
+
+
+def test_reconcile_refuses_noninteger_persisted_generation(stores: Paths) -> None:
+    _sql(stores[HOST], "UPDATE host_restore_state SET generation='corrupt';")
+    with pytest.raises(StoreError, match="Invalid host restore generation"):
+        reconciler.reconcile(stores, AUTH)
+    assert ae8._rows(stores[HOST], "SELECT generation FROM host_restore_state") == [("corrupt",)]
+
+
 @pytest.mark.parametrize(
     ("name", "fault"),
     [
@@ -441,6 +715,7 @@ def test_same_generation_invalidates_only_stale_previews(stores: Paths) -> None:
         ("iq.db", "missing"),
         ("screens.db", "missing"),
         ("screens.db", "invalid-preview"),
+        ("screens.db", "submicro-preview"),
         (CATALOG, "rejected-delete"),
     ],
 )
@@ -474,12 +749,13 @@ def test_revocation_write_failure_preserves_stores(
         absent = stores[name].parent / "absent"
         absent.mkdir()
         supplied[name] = absent / name
-    elif fault == "invalid-preview":
+    elif fault in ("invalid-preview", "submicro-preview"):
+        stamp = "not a timestamp" if fault == "invalid-preview" else "2026-01-07T12:00:00.0000009Z"
         _sql(
             stores[name],
-            """INSERT INTO screens (id,owner,record,shared,desk_default,created_at,updated_at)
-               VALUES ('invalid',22,'{}',0,0,'','');
-               INSERT INTO screen_app_refs VALUES ('invalid',22,'ref',1,1,'not a timestamp');""",
+            f"""INSERT INTO screens (id,owner,record,shared,desk_default,created_at,updated_at)
+               VALUES ('invalid',22,'{{}}',0,0,'','');
+               INSERT INTO screen_app_refs VALUES ('invalid',22,'ref',1,1,'{stamp}');""",
         )
     else:
         _sql(
@@ -521,12 +797,21 @@ def test_signal_store_preflight_preserves_all_stores(
 
 
 @pytest.mark.parametrize("direct", [False, True], ids=["reconcile", "reconcile-restore"])
-def test_source_commit_failure_does_not_publish_host_generation(
-    stores: Paths, monkeypatch: pytest.MonkeyPatch, direct: bool
+def test_source_reader_lock_leaves_all_stores_unchanged(
+    stores: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direct: bool
 ) -> None:
+    source, _ = _seed_signal(ae8._zones(tmp_path).root, stores[CATALOG])
+    _sql(stores["accounts.db"], _ACCOUNT_ROWS + _DISABLED_SIGN_IN_ROWS)
     _sql(stores[IQ], _IQ_ROWS)
-    _sql(stores[CATALOG], "INSERT INTO fts_signal VALUES ('old','issuer',17,1,1,'news','', '');")
-    authority = replace(AUTH, generation=3, revision="AR-new", withdrawn_notes=frozenset({"41"}))
+    authority = replace(
+        AUTH,
+        generation=3,
+        revision="AR-new",
+        disabled_accounts=frozenset({22}),
+        withdrawn_notes=frozenset({"41"}),
+        revoked_signal_sources=frozenset({str(source)}),
+    )
+    before = _store_snapshots(stores)
     open_writer = reconciler._open_writer
 
     def no_wait(stack: ExitStack, path: Path) -> Connection:
@@ -547,11 +832,46 @@ def test_source_commit_failure_does_not_publish_host_generation(
                 reconciler.reconcile(stores, authority, restoring=True)
         assert isinstance(failed.value.__cause__, OperationalError)
         assert "locked" in str(failed.value.__cause__)
-    state = "SELECT generation,authority_revision FROM host_restore_state"
-    assert ae8._rows(stores[HOST], state) == [(2, "AR-2")]
-    assert ae8._rows(stores[CATALOG], "SELECT source_id FROM fts_signal") == [(17,)]
-    assert ae8._rows(stores[IQ], "SELECT status FROM research_notes WHERE idea_id=41") == [
-        ("published",)
+    assert _store_snapshots(stores) == before
+
+
+def _store_snapshots(stores: Paths) -> dict[str, tuple[bytes, dict[str, str]]]:
+    return {name: (path.read_bytes(), ae8._digests(path)) for name, path in stores.items()}
+
+
+@pytest.mark.parametrize("shared_first", [True, False])
+def test_reconcile_locks_by_path_and_commits_in_store_order(
+    stores: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_first: bool
+) -> None:
+    if shared_first:
+        earlier = tmp_path / "a-shared"
+        earlier.mkdir()
+        stores = stores | {CATALOG: stores[CATALOG].rename(earlier / CATALOG)}
+    events: list[tuple[str, Path]] = []
+    open_writer = reconciler._open_writer
+
+    def record(sql: str, path: Path) -> None:
+        if sql in ("BEGIN EXCLUSIVE", "COMMIT"):
+            events.append((sql, path))
+
+    def traced_writer(stack: ExitStack, path: Path) -> Connection:
+        writer = open_writer(stack, path)
+        writer.set_trace_callback(partial(record, path=path))
+        return writer
+
+    monkeypatch.setattr(reconciler, "_open_writer", traced_writer)
+    authority = replace(
+        AUTH,
+        disabled_accounts=frozenset({999}),
+        withdrawn_notes=frozenset({"999"}),
+        revoked_signal_sources=frozenset({"999"}),
+    )
+    reconciler.reconcile(stores, authority)
+    commit_paths = [stores[name] for name in ("accounts.db", IQ, "signal.db", CATALOG, HOST)]
+    lock_paths = sorted(commit_paths, key=lambda path: str(path.resolve()))
+    assert events == [
+        *(("BEGIN EXCLUSIVE", path) for path in lock_paths),
+        *(("COMMIT", path) for path in commit_paths),
     ]
 
 

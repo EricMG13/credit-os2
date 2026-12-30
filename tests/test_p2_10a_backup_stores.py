@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import pytest
 from p7_storage_fixtures import make_current_stores
 from test_ae8_storage_isolation_backup_answer_key import _digests, _make_nine, _rows
 
+from deploy_workflow.storage_core.external_authority import Authority, AuthorityUnavailableError
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 from tools import backup_stores
 from tools.backup_stores import backup, restore
@@ -364,6 +366,150 @@ def test_legacy_unbound_restore_preserves_text_app_metadata(
     targets = _paths(tmp_path / "restored")
     assert restore(destination, targets) == manifest
     assert _rows(targets["iq.db"], "SELECT value FROM meta WHERE key='app_note'") == [("keep",)]
+
+
+def _inject_legacy_market_wal(path: Path, scratch: Path) -> None:
+    shutil.copyfile(path, scratch)
+    wal = scratch.with_name(scratch.name + "-wal")
+    with closing(sqlite3.connect(scratch)) as db:
+        db.executescript(
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;"
+            "ALTER TABLE rv_history_meta ADD COLUMN unreviewed TEXT;"
+        )
+        shutil.copyfile(scratch, path)
+        shutil.copyfile(wal, path.with_name(path.name + "-wal"))
+
+
+@pytest.mark.parametrize("fault", ["market-wal", "iq-wal", "current-iq"])
+def test_legacy_restore_refuses_inconsistent_or_current_store(
+    legacy_paths: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    if fault == "current-iq":
+        current = make_current_stores(tmp_path / "current").files()["iq.db"]
+        shutil.copyfile(current, legacy_paths["iq.db"])
+    destination = tmp_path / "backup"
+    backup(legacy_paths, destination)
+    targets = _paths(tmp_path / "restored")
+    reconcile = backup_stores._reconcile
+
+    def reconcile_then_mutate(
+        paths: Mapping[str, Path], current: Authority | None
+    ) -> Authority | None:
+        result = reconcile(paths, current)
+        if fault == "market-wal":
+            _inject_legacy_market_wal(paths["_engine/market.sqlite"], tmp_path / "wal-stage")
+        elif fault == "iq-wal":
+            with closing(sqlite3.connect(paths["iq.db"])) as db:
+                assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        return result
+
+    monkeypatch.setattr(backup_stores, "_reconcile", reconcile_then_mutate)
+    with pytest.raises(StoreError, match="failed the post-reconciliation health check"):
+        restore(destination, targets)
+    assert not any(path.exists() for path in targets.values())
+
+
+@pytest.fixture
+def bound_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, dict[str, Path], Path]:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    live = make_current_stores(tmp_path / "live").files()
+    with closing(sqlite3.connect(live["accounts.db"])) as db, db:
+        db.execute(
+            """INSERT INTO accounts (id,identity_key,display_name,email,profile_type,created_at)
+               VALUES (7,'test:reader','Reader','reader@example.test','reader','')"""
+        )
+    destination = tmp_path / "backup"
+    backup(live, destination)
+    authority = (tmp_path / "external" / "authority.json").resolve()
+    authority.parent.mkdir()
+    data = {
+        "authority_revision": "old",
+        "restore_generation": 2,
+        "reconciliation_complete": True,
+        "dated_at": "2025-12-02T00:00:00Z",
+    }
+    authority.write_text(json.dumps(data, indent=2))
+    return destination, _paths(tmp_path / "restored"), authority
+
+
+def test_restore_retries_an_authority_update_during_publication(
+    bound_restore: tuple[Path, dict[str, Path], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination, targets, authority = bound_restore
+    latest = json.loads(authority.read_bytes())
+    latest.update(authority_revision="new", restore_generation=9, disabled_accounts=[7])
+    sync = backup_stores._sync_directory
+    updates = []
+
+    def publish_update(folder: Path) -> None:
+        if folder == authority.parent and not updates:
+            assert authority.with_suffix(".json.restore-lock").is_dir()
+            authority.write_text(json.dumps(latest))
+            updates.append(True)
+        sync(folder)
+
+    monkeypatch.setattr(backup_stores, "_sync_directory", publish_update)
+    restore(destination, targets, authority_path=authority)
+    assert updates == [True]
+    assert json.loads(authority.read_bytes()) == latest | {"restore_generation": 10}
+    assert _rows(targets["accounts.db"], "SELECT disabled FROM accounts WHERE id=7") == [(1,)]
+    assert _rows(
+        targets["host_private.db"], "SELECT generation, authority_revision FROM host_restore_state"
+    ) == [(10, "new")]
+    assert not authority.with_suffix(".json.restore-recovery").exists()
+
+
+@pytest.mark.parametrize("fault", [None, "publish-sync", "compensate-replace", "compensate-sync"])
+def test_authority_recovery_survives_indeterminate_compensation(
+    bound_restore: tuple[Path, dict[str, Path], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str | None,
+) -> None:
+    destination, targets, authority = bound_restore
+    old = authority.read_bytes()
+    recovery = authority.with_suffix(".json.restore-recovery")
+    sync, replace_path = backup_stores._sync_directory, Path.replace
+    states: list[int] = []
+
+    def sync_authority(folder: Path) -> None:
+        if folder == authority.parent:
+            assert recovery.read_bytes() == old
+            if os.name == "posix":
+                assert S_IMODE(recovery.stat().st_mode) == 0o600
+            states.append(json.loads(authority.read_bytes())["restore_generation"])
+            if (fault is not None and len(states) == 2) or (
+                fault == "compensate-sync" and len(states) == 3
+            ):
+                raise OSError("injected directory sync failure")
+        sync(folder)
+
+    def replace_authority(path: Path, target: Path) -> Path:
+        if fault == "compensate-replace" and target == authority and states == [2, 3]:
+            raise OSError("injected compensating replacement failure")
+        return replace_path(path, target)
+
+    monkeypatch.setattr(backup_stores, "_sync_directory", sync_authority)
+    monkeypatch.setattr(Path, "replace", replace_authority)
+    if fault is None:
+        restore(destination, targets, authority_path=authority)
+        assert states == [2, 3] and all(path.exists() for path in targets.values())
+        assert _rows(targets["host_private.db"], "SELECT generation FROM host_restore_state") == [
+            (3,)
+        ]
+    else:
+        with pytest.raises(AuthorityUnavailableError):
+            restore(destination, targets, authority_path=authority)
+        assert states == ([2, 3] if fault == "compensate-replace" else [2, 3, 2])
+        assert not any(path.exists() for path in targets.values())
+    if fault in {None, "compensate-replace"}:
+        assert json.loads(authority.read_bytes()) == json.loads(old) | {"restore_generation": 3}
+    else:
+        assert authority.read_bytes() == old
+    assert recovery.exists() == (fault in {"compensate-replace", "compensate-sync"})
+    if recovery.exists():
+        assert recovery.read_bytes() == old
 
 
 @pytest.mark.parametrize("reconcile_succeeds", [True, False])

@@ -124,6 +124,14 @@ def test_reconciliation_rejects_boolean_generations(boolean_pin: bool) -> None:
     assert not is_reconciliation_complete(authority, expected_generation=boolean_pin)
 
 
+@pytest.mark.parametrize(
+    ("revision", "generation"), [(" \t\u2003", 7), ("ar-1", -1), ("ar-1", 1 << 63)]
+)
+def test_invalid_authority_pins_fail_closed(revision: str, generation: int) -> None:
+    record = Authority(revision, generation, _NOW, frozenset(), reconciliation_complete=True)
+    assert not is_reconciliation_complete(record)
+
+
 @pytest.mark.parametrize("completion", [None, False])
 def test_pending_authority_does_not_complete_reconciliation(
     tmp_path: Path, completion: bool | None
@@ -198,6 +206,11 @@ def test_advance_generation_preserves_wire_values_and_parsed_fields(tmp_path: Pa
         ("reconciliation_complete", 1),
         ("reconciliation_complete", "true"),
         ("reconciliation_complete", None),
+        ("authority_revision", " \t\u2003"),
+        ("restore_generation", -1),
+        ("restore_generation", 1 << 63),
+        ("revoked_grants", [{"actor_id": 17, "issuer_id": "acme "}]),
+        ("revoked_grants", [{"actor_id": 17, "issuer_id": "id: acme"}]),
         ("suspended_connectors", [" Retired"]),
     ],
 )
@@ -216,6 +229,14 @@ def test_timestamp_offsets_normalize_both_fields(tmp_path: Path, offset: str) ->
         assert getattr(authority, field).isoformat() == "2026-01-07T11:30:00+00:00"
 
 
+def test_trailing_zero_timestamp_precision_is_exact(tmp_path: Path) -> None:
+    payload = _LEGACY | dict.fromkeys(_TIMESTAMP_FIELDS, "2026-01-07T11:00:00.123456000Z")
+    authority = _read(_write(tmp_path / "authority.json", payload))
+    expected = datetime(2026, 1, 7, 11, 0, 0, 123456, tzinfo=UTC)
+    assert authority.invalidated_sessions_before == authority.invalidated_previews_before
+    assert authority.invalidated_previews_before == expected
+
+
 @pytest.mark.parametrize("field", _TIMESTAMP_FIELDS)
 @pytest.mark.parametrize(
     "invalid",
@@ -228,6 +249,8 @@ def test_timestamp_offsets_normalize_both_fields(tmp_path: Path, offset: str) ->
         "0001-01-01T00:00:00+01:00",
         "2026-01-07T13:30:00+01:60",
         "20260107T133000+0160",
+        "2026-01-07T11:00:00.0000009Z",
+        "2026-01-07T11:00:00,1234567Z",
     ],
 )
 def test_invalid_timestamps_fail_closed(tmp_path: Path, field: str, invalid: object) -> None:
