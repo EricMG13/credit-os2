@@ -167,6 +167,13 @@ jobs:
               for x in ${selected[@]+"${selected[@]}"}; do [[ "$x" == "$name" ]] && return 0; done
               selected+=("$name")
             }
+            add_apps_script() {
+              local target=iq-proof-p6-apps.mjs path=web/scripts/iq-proof-p6-apps.mjs
+              # The seed and app may land before the browser runner.
+              if [[ -e "$path" || -L "$path" ]] || git cat-file -e "$BASE:$path" 2>/dev/null; then
+                add_script "$target" || { echo "invalid target proof script: $target" >&2; exit 1; }
+              fi
+            }
             run_all=false
             git merge-base "$BASE" "$HEAD" >/dev/null
             tmp_diff=$(mktemp)
@@ -196,11 +203,19 @@ jobs:
                 done
                 continue
               fi
+              if [[ "$rel" == web/scripts/iq-proof-*-seed.py && "$rel" != web/scripts/*/* ]]; then
+                target="${rel#web/scripts/}"
+                target="${target%-seed.py}.mjs"
+                if [[ "$target" == "iq-proof-p6-apps.mjs" ]]; then
+                  add_apps_script
+                else
+                  add_script "$target" || { echo "invalid target proof script: $target" >&2; exit 1; }
+                fi
+                continue
+              fi
               case "$rel" in
-                web/src/pages/iq/apps/*|web/src/pages/admin/*|react_frontend/routes_apps.py|react_frontend/routes_admin*.py|web/scripts/iq-proof-p6-apps-seed.py)
-                  if [[ -f web/scripts/iq-proof-p6-apps.mjs ]]; then
-                    add_script "iq-proof-p6-apps.mjs" || { echo "invalid target proof script: iq-proof-p6-apps.mjs" >&2; exit 1; }
-                  fi
+                web/src/pages/iq/apps/*|web/src/pages/admin/*|react_frontend/routes_apps.py|react_frontend/routes_admin*.py|web/scripts/iq-proof-p6-apps.mjs)
+                  add_apps_script
                   [[ "$rel" == web/src/pages/iq/apps/* ]] || continue ;;
               esac
               if [[ "$rel" == web/src/pages/iq/* ]]; then
@@ -224,7 +239,7 @@ jobs:
               fi
               run_all=true
             done < "$tmp_diff"
-            if [[ "$run_all" == true ]] || (( ${#selected[@]} == 0 )); then
+            if [[ "$run_all" == true || ! -s "$tmp_diff" ]]; then
               selected=()
               for path in web/scripts/iq-proof-*.mjs; do
                 [[ -e "$path" ]] || continue
