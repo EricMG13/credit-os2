@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-30 — Merge `main` (`416d74f92`, through PR #1481) into `iq/all` (PR #1486)
+
+- **Scope.** Merge-commit sync of `main` (`416d74f92`, through #1481) into `iq/all` (`03775687d`, post-Phase-7 #1480) so PR #978 (`iq/all` -> `main`, WIP) has zero merge conflicts against `main` without merging #978. Resolved 9 conflict files and 7 semantic merge regressions (`cpos_launch.py` optional `context` guard, `react_frontend/__init__.py` `_other_method` `501` parity, `runs.py` Windows/OCR child env keys, `test_signal_ai_call_windows_compat.py` `_remove_one_by_path`, `test_sector_rv_refresh.py` byte ceiling `1_719_812`, `flag_off_digests.json` `deep_credit_assessment` + `covenant_refinancing` CP-2G/workflow hashes, `areas.json` `src/n1_rollback_reader.py`).
+- **Evidence.** Hosted GitHub Actions CI (`checks` ruff/format/complexity/mypy, `bandit`, `gitleaks`, `Work PC Windows compatibility` build+windows, `iq-tests.yml`, and 15-shard `fast-tests.yml` `52834174579`) plus External Dual-Vendor pre-merge review (`gpt-6.3-astra` High + `claude-fable-5-2` High).
+- **Ledger:**
+  - `task=IQ-SYNC-MAIN-1486 agent=mx-feature route=codex/gpt-6.2-sol/high/ultrafast fix-rounds=1 gates-first-pass=n`
+- **Not verified:** Local heavy tests/linters/builds omitted on macOS (`docs/rulings/2026-12-15-nothing-heavy-runs-locally.md`); PR #978 remains WIP and unmerged.
+
 ## 2026-12-27 — Connected Research Phase 1 W2–W3 & Phase 2 W1–W4 (PR #1413, `10C–10E` + `20A–20E`)
 
 - **Scope.** Consolidated integration PR #1413 (`v4-p2/w4-composed` -> `iq/all` `d07df4d6e`, 121+ files) delivering stacked Phase 1 W2–W3 (`10C–10E`: selection return, note assembly & keep queue, integrated P1 controls) and Phase 2 W1–W4 (`20A–20E`: source modes & readiness check, public library lookup, versioned `typed_results` & revocation withholding, turn-scoped Stop / `operationId` idempotency / USD 0.31 late-receipt settlement / Queue v4 / 6-step per-name D1021 chains, verified methods & responsive Inspector), plus owner-authorized PR-manager security/CI hardening pass closing H1–H3, M1–M5, in-diff Lows, `iq-proof` script alignment, and 4-shard `iq-tests.yml`. `D22` gate remains closed; all preview/write flags default `False`; Luna-only; frozen schemas/stores untouched; narrow `.gitleaks.toml` allowlist and 5 `*.answerKey.test.tsx` updates approved by owner.

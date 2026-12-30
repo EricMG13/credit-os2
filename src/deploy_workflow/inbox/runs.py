@@ -204,7 +204,7 @@ _WORKER_ENV_KEYS = frozenset(
         "CREDIT_OS_OCR_PDFTOPPM",
         "CREDIT_OS_OCR_TESSERACT",
         "CREDIT_OS_OCR_TESSDATA_DIR",
-        "CREDIT_OS_SIGNAL_AI",
+        "CREDIT_OS_SIGNAL_AI",  # kept for main's Windows child-env pass-through contract
         "DEPLOY_WORKFLOW_SEC_USER_AGENT",
         "TAVILY_API_KEY",
         "CREDIT_OS_SEARCH_API_KEY",
