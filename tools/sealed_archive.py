@@ -18,7 +18,9 @@ from tempfile import TemporaryDirectory
 from types import MappingProxyType
 from typing import Any, BinaryIO
 
+from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthorityRevoked
 from deploy_workflow.library_index import REPORT_KIND
+from deploy_workflow.owners.cpos_history import verify_legacy_attempt
 
 MANIFEST_NAME = "sealed-archive-manifest.json"
 SCHEMA_VERSION = 1
@@ -181,6 +183,20 @@ def _check_completion_handoffs(completion: _Record, handoffs: _Record, pins: _Re
         )
 
 
+def _legacy_origins(
+    seal: Mapping[str, object], handoffs: Mapping[str, object]
+) -> dict[str, LegacySignalOrigin]:
+    origins = _object(seal.get("legacy_signal_origins", {}))
+    _require(origins.keys() <= handoffs.keys(), "Invalid legacy signal origins.")
+    try:
+        return {
+            module: LegacySignalOrigin.model_validate(_object(value))
+            for module, value in origins.items()
+        }
+    except ValueError as error:
+        raise SealedArchiveError("Invalid legacy signal origin.") from error
+
+
 class _Inventory:
     def __init__(self, root: Path, stage: Path | None) -> None:
         self.root, self.stage, self.scanned = root, stage, 0
@@ -252,17 +268,47 @@ class _Inventory:
         if response_pin is not None or _entry(self.root / request) is not None:
             self.json(request)
 
-    def _handoffs(self, folder: str, pins: dict[str, Any]) -> None:
+    def _legacy_attempt(
+        self, folder: str, module: str, path: str, origin: LegacySignalOrigin
+    ) -> None:
+        stem = f"{folder}/requests/{module}/{origin.fingerprint}/1"
+        _require(
+            path == f"requests/{module}/{origin.fingerprint}/1.response.md",
+            "Invalid legacy handoff path.",
+        )
+        _require(
+            _entry(self.root / (stem + _SIGNAL)) is None,
+            "Legacy attempt must not carry a signal sidecar.",
+        )
+        self.json(stem + _REVIEW, origin.review_sha256)
+        self.take(stem + _RESPONSE, origin.response_sha256)
+        self.json(stem + _REQUEST, origin.request_sha256)
+        try:
+            verify_legacy_attempt((self.stage or self.root) / folder, module, path, origin)
+        except SignalAuthorityRevoked as error:
+            raise SealedArchiveError("Invalid legacy signal origin.") from error
+
+    def _handoffs(self, folder: str, seal: Mapping[str, object]) -> None:
+        pins = _object(seal.get("handoffs"))
         _require(len(pins) <= _MAX_GROUPS, "Archive handoff limit exceeded.")
+        legacy_origins = _legacy_origins(seal, pins)
         selected = set()
         for module, pin in pins.items():
             entry = _object(pin)
             path = entry.get("path")
-            match = _HANDOFF.fullmatch(path.replace("\\", "/")) if isinstance(path, str) else None
-            if match is None or match[2] != module:
+            if (
+                not isinstance(path, str)
+                or (match := _HANDOFF.fullmatch(path)) is None
+                or match[2] != module
+            ):
                 raise SealedArchiveError("Invalid selected handoff path.")
             stem = f"{folder}/{match[1]}"
-            self._attempt(stem, _digest(entry.get("sha256")))
+            response_pin = _digest(entry.get("sha256"))
+            if (origin := legacy_origins.get(module)) is not None:
+                _require(response_pin == origin.response_sha256, "Legacy response pin mismatch.")
+                self._legacy_attempt(folder, module, path, origin)
+            else:
+                self._attempt(stem, response_pin)
             selected.add(stem)
         news = f"{folder}/requests/CP-NEWS"
         fingerprints = self.children(self.root / news, optional=True)
@@ -289,7 +335,7 @@ class _Inventory:
                 receipt = self._receipt(relative, exact=True)
                 if not subfolder.name.startswith("."):
                     receipts[relative] = receipt
-        self._handoffs(folder, _object(seal.get("handoffs")))
+        self._handoffs(folder, seal)
         self._completion(folder, digest, seal, receipts)
         return {"run_folder": name, "delivery_digest": digest, "files": self.files[start:]}
 

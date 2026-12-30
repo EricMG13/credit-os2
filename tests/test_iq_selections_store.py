@@ -259,9 +259,8 @@ def test_nine_store_restore_needs_current_authority(tmp_path, external, monkeypa
     backup(live.files(), legacy)
     with closing(host.open_host_private(live.private_dir)) as db:
         with db:
-            grants = [("id:20",), ("10",)]
             sql = "INSERT INTO deal_entitlements VALUES (?, 17, 'private_read', 1, 'prior')"
-            db.executemany(sql, grants)
+            db.executemany(sql, [("id:20",), ("10",)])
         stale = _store(db)
         body = _body(stale, ["20"])
         ref = stale.create(_ACTOR, body, 25, _source)["selectionRef"]
@@ -278,13 +277,15 @@ def test_nine_store_restore_needs_current_authority(tmp_path, external, monkeypa
         ):
             with pytest.raises(_UNAVAILABLE, match="library cannot be read"):
                 restore(source, targets, **options)
+        external.write_text(json.dumps(current | {"reconciliation_complete": True}))
         with monkeypatch.context() as absent:
             absent.setitem(sys.modules, "deploy_workflow.storage_core.reconciler", None)
-            with pytest.raises(_UNAVAILABLE, match="library cannot be read"):
+            with pytest.raises(_UNAVAILABLE, match="library cannot be read") as missing:
                 restore(destination, targets, authority_path=external)
+            assert isinstance(missing.value.__cause__, ModuleNotFoundError)
+            assert missing.value.__cause__.name == "deploy_workflow.storage_core.reconciler"
         assert json.loads(external.read_text())["restore_generation"] == 0
         assert not any(path.exists() for path in targets.values())
-        external.write_text(json.dumps(current | {"reconciliation_complete": True}))
         restore(destination, targets, authority_path=external)
         monkeypatch.setenv(authority.AUTHORITY_ENV, str(external))
         with db:

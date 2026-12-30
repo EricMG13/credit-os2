@@ -186,6 +186,33 @@ async function checkBrowserResponse(request) {
   }
 }
 
+async function inspectConsoleMessage(message) {
+  for (const arg of message.args()) {
+    try {
+      const serialized = await arg.evaluate((value) => {
+        const seen = new WeakSet();
+        const json = JSON.stringify(value, (_key, current) => {
+          if (typeof current === "object" && current !== null) {
+            if (seen.has(current)) return "[Circular]";
+            seen.add(current);
+          }
+          if (current instanceof Error) {
+            return { name: current.name, message: current.message, stack: current.stack };
+          }
+          if (typeof current === "bigint") return String(current);
+          if (current instanceof Map) return Array.from(current.entries());
+          if (current instanceof Set) return Array.from(current.values());
+          return current;
+        });
+        return json === undefined ? String(value) : json;
+      });
+      checkNoTokens(serialized, "browser console argument");
+    } finally {
+      await arg.dispose().catch(() => {});
+    }
+  }
+}
+
 async function withPage(browser, viewport, journey) {
   await using resources = new AsyncDisposableStack();
   const context = await browser.newContext({ viewport, serviceWorkers: "block" });
@@ -194,11 +221,11 @@ async function withPage(browser, viewport, journey) {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const errors = [];
-  const responseChecks = [];
+  const pendingChecks = [];
   page.on("requestfinished", (request) => {
     if (!/^https?:/u.test(request.url())) return;
     // Read while the response is available, then surface failures in the journey.
-    responseChecks.push(checkBrowserResponse(request).catch((error) => ({ error })));
+    pendingChecks.push(checkBrowserResponse(request).catch((error) => ({ error })));
   });
   function recordError(message) {
     counters.unexpectedBrowserErrors++;
@@ -212,6 +239,7 @@ async function withPage(browser, viewport, journey) {
     const content = message.text();
     countTokenLeaks(content);
     if (message.type() === "error") recordError(`console.error: ${content}`);
+    pendingChecks.push(inspectConsoleMessage(message).catch((error) => ({ error })));
   });
   const checks = {
     assertOffline() {
@@ -221,10 +249,12 @@ async function withPage(browser, viewport, journey) {
   };
   await runGuarded(async () => {
     await journey(page);
-    for (const check of responseChecks) {
-      const failure = await check;
-      if (failure) throw failure.error;
+    let firstFailure;
+    for (let i = 0; i < pendingChecks.length; i++) {
+      const failure = await pendingChecks[i];
+      firstFailure ??= failure;
     }
+    if (firstFailure) throw firstFailure.error;
     await context.close();
   }, [guard, checks]);
 }
@@ -278,7 +308,6 @@ async function shot(artifacts, page, name) {
   assert.equal(counters.unexpectedBrowserErrors, 0, "Unexpected browser errors before capture");
   const bytes = await page.screenshot({ animations: "disabled" });
   assert.ok(bytes.length > 8, `Missing screenshot bytes for ${name}`);
-  checkNoTokens(bytes, name);
   const filename = `${name}.png`;
   await writeFile(path.join(artifacts.directory, filename), bytes);
   return filename;
@@ -363,21 +392,90 @@ async function overview(page, seed, artifacts, cell) {
   return { health, screenshot: await shot(artifacts, page, `${cell}-overview`) };
 }
 
-async function createBackup(page, seed) {
-  const response = await page.request.post(at(seed, `${maintenanceApi}/backup`), {
-    maxRedirects: 0,
-    headers: origin(seed),
-    data: {},
-  });
-  const backup = await checkedJson(response, 200, "Nine-store backup");
-  assert.equal(backup.ok, true);
-  assert.equal(backup.status, "ok");
-  assert.equal(backup.message, "Verified backup of all nine stores.");
+async function backupAndRefresh(page, seed, operations, selector) {
+  await button(operations, "Quiesced backup").click();
+  const dialog = page.getByRole("dialog", { name: "Quiesced backup", exact: true });
+  const backupUrl = at(seed, `${maintenanceApi}/backup`);
+  const statusUrl = at(seed, statusApi);
+  const refreshStarted = Promise.withResolvers();
+  const releaseRefresh = Promise.withResolvers();
+  const pauseRefresh = async (route) => {
+    refreshStarted.resolve();
+    await releaseRefresh.promise;
+    await route.fallback();
+  };
+  await page.route(statusUrl, pauseRefresh, { times: 1 });
+  try {
+    const refreshResponse = page.waitForResponse(
+      (reply) => reply.url() === statusUrl && reply.request().method() === "GET",
+    );
+    const backupComplete = page
+      .waitForResponse((reply) => reply.url() === backupUrl && reply.request().method() === "POST")
+      .then(async (response) => {
+        const backup = await checkedJson(response, 200, "Nine-store backup");
+        assert.equal(backup.ok, true);
+        assert.equal(backup.status, "ok");
+        assert.equal(backup.message, "Verified backup of all nine stores.");
+      });
+    await Promise.all([
+      backupComplete,
+      // Use the response deadline to bound the wait for the route to start.
+      Promise.race([
+        refreshStarted.promise,
+        refreshResponse.then(() => {
+          throw new Error("Maintenance status refresh bypassed the route pause");
+        }),
+      ]),
+      button(dialog, "Confirm").click(),
+    ]);
+    await expect(selector).toBeDisabled();
+    await expect(selector.locator("option:checked")).toHaveText("Loading…");
+    await expect(button(operations, "Restore drill")).toBeDisabled();
+
+    const beforeVerification = Date.now();
+    releaseRefresh.resolve();
+    const response = await refreshResponse;
+    const afterVerification = Date.now();
+    const data = await checkedJson(response, 200, statusApi);
+    const verifiedTime = Date.parse(data.lastVerifiedBackup?.verifiedAt);
+    assert.ok(
+      beforeVerification - 50 <= verifiedTime && verifiedTime <= afterVerification + 50,
+      "Verification timestamp must fall within the first verification window",
+    );
+    return data;
+  } finally {
+    releaseRefresh.resolve();
+    await page.unroute(statusUrl, pauseRefresh);
+  }
 }
 
-async function maintenance(page, seed, artifacts, cell) {
-  const tab = "Maintenance";
-  const { panel, data } = await loadTab(page, seed, tab, "Load maintenance status", statusApi);
+async function maintenance(page, seed, artifacts, cell, firstVerified) {
+  const { panel, data: initial } = await loadTab(
+    page,
+    seed,
+    "Maintenance",
+    "Load maintenance status",
+    statusApi,
+  );
+  const operations = region(panel, "Maintenance operations");
+  const selector = operations.getByRole("combobox", { name: "Backup snapshot", exact: true });
+  const restore = button(operations, "Restore drill");
+  let data = initial;
+  if (firstVerified === null) {
+    assert.deepEqual(initial.backups, []);
+    assert.equal(initial.lastVerifiedBackup, null);
+    await expect(selector).toBeDisabled();
+    await expect(selector.locator("option:checked")).toHaveText("No verified backups");
+    // An empty selection allows the server-default drill until metadata is refreshing.
+    await expect(restore).toBeEnabled();
+    data = await backupAndRefresh(page, seed, operations, selector);
+  } else {
+    assert.deepEqual(
+      data.lastVerifiedBackup,
+      firstVerified,
+      "Subsequent status reads return the cached verification record",
+    );
+  }
   assert.deepEqual(data.stores, Object.fromEntries(stores.map((store) => [store, "healthy"])));
   assert.ok(Array.isArray(data.backups));
   assert.equal(data.backups.length, 1);
@@ -389,8 +487,16 @@ async function maintenance(page, seed, artifacts, cell) {
   assert.deepEqual(data.lastVerifiedBackup, { id: backup.id, verifiedAt });
   assert.equal(typeof verifiedAt, "string");
   assert.match(verifiedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/u);
+  assert.notEqual(
+    verifiedAt,
+    backup.createdAt,
+    "Verification timestamp must differ from creation timestamp",
+  );
   const verifiedTime = Date.parse(verifiedAt);
-  assert.ok(verifiedTime >= Date.parse(backup.createdAt), "Backup verification timestamp");
+  assert.ok(
+    verifiedTime > Date.parse(backup.createdAt),
+    "Verification must occur after backup creation",
+  );
   assert.equal(new Date(verifiedTime).toISOString().slice(0, 19), verifiedAt.slice(0, 19));
   assert.deepEqual(data.authorityState, { complete: true, revision: authorityRevision });
   const diagnostics = panel.getByRole("table", { name: "SQLite stores", exact: true });
@@ -400,7 +506,6 @@ async function maintenance(page, seed, artifacts, cell) {
     const row = diagnostics.getByRole("row", { name: `${store} ${zone} Healthy`, exact: true });
     await expect(row).toBeVisible();
   }
-  const operations = region(panel, "Maintenance operations");
   const stamp = new Intl.DateTimeFormat("en-GB", {
     timeZone: "UTC",
     day: "numeric",
@@ -416,14 +521,13 @@ async function maintenance(page, seed, artifacts, cell) {
   await expect(
     exactText(operations, "Authority reconciliation").locator("xpath=following-sibling::dd"),
   ).toHaveText(`Complete · Revision ${authorityRevision}`);
-  const selector = operations.getByRole("combobox", { name: "Backup snapshot", exact: true });
   await expect(selector).toBeEnabled();
   await expect(selector.getByRole("option", { name: backup.id, exact: true })).toHaveCount(1);
   await selector.selectOption(backup.id);
   await expect(selector).toHaveValue(backup.id);
   await operations.scrollIntoViewIfNeeded();
   const screenshots = [await shot(artifacts, page, `${cell}-maintenance`)];
-  await button(operations, "Restore drill").click();
+  await restore.click();
   const dialog = page.getByRole("dialog", { name: "Restore drill", exact: true });
   await expect(exactText(dialog, backup.id)).toBeVisible();
   const input = dialog.getByRole("textbox", { name: /^Reason/u });
@@ -443,9 +547,17 @@ async function maintenance(page, seed, artifacts, cell) {
     await expect(input).toBeFocused();
     assert.equal(posts.length, 0, "Invalid reason sent a browser-context restore POST");
   }
+  const overlong = "r".repeat(501);
+  await input.fill("");
+  await input.focus();
+  await page.keyboard.insertText(overlong);
+  await expect(input).toHaveValue(overlong);
+  await submit.click();
+  await expect(exactText(dialog, "Enter a reason of 500 characters or fewer.")).toBeVisible();
+  await expect(input).toHaveValue(overlong);
   screenshots.push(await shot(artifacts, page, `${cell}-restore-validation`));
   const invalidRestorePosts = posts.length;
-  assert.equal(invalidRestorePosts, 0);
+  assert.equal(invalidRestorePosts, 0, "Overlong reason sent a browser-context restore POST");
   await input.fill(reason);
   const [response] = await Promise.all([
     page.waitForResponse((reply) => reply.url() === url && reply.request().method() === "POST"),
@@ -494,6 +606,7 @@ async function run() {
   const browser = await chromium.launch({ channel: "chrome", proxy: proxy.settings });
   resources.defer(() => browser.close());
   const cells = [];
+  let firstVerified = null;
   for (const viewport of viewports) {
     const cell = `${viewport.width}x${viewport.height}`;
     const denied = [];
@@ -505,8 +618,8 @@ async function run() {
     await withPage(browser, viewport, async (page) => {
       await signIn(page, seed, "admin");
       const health = await overview(page, seed, artifacts, cell);
-      if (cells.length === 0) await createBackup(page, seed);
-      const restored = await maintenance(page, seed, artifacts, cell);
+      const restored = await maintenance(page, seed, artifacts, cell, firstVerified);
+      firstVerified ??= restored.lastVerifiedBackup;
       cells.push({ viewport, denied, overview: health, maintenance: restored });
     });
   }

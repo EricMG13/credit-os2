@@ -599,14 +599,23 @@ def _legacy_unbound_restore(
     statements = (*iq_store._STATEMENTS, *(sql for family in families for sql in family.ddl))
     with closing(_open(paths["iq.db"], "ro&immutable=1")) as iq:
         keys = dict(iq.execute("SELECT key, value FROM meta"))
-        expected = {
-            "schema_version": str(iq_store.SCHEMA_VERSION),
-            "schema_hash": iq_store._SCHEMA_HASH,
-        }
+        if not all(isinstance(k, str) and isinstance(v, str) for k, v in keys.items()):
+            return False
+        expected_families: dict[str, str] = {}
         for family in families:
-            expected[family.version_key] = str(family.version)
-            expected[family.hash_key] = family.sha256
-        if not expected.items() <= keys.items() or not _matches_legacy_schema(iq, statements):
+            expected_families[family.version_key] = str(family.version)
+            expected_families[family.hash_key] = family.sha256
+        suffixes = ("_schema_version", "_schema_sha256")
+        actual_families = {k: v for k, v in keys.items() if k.endswith(suffixes)}
+        base_matches = (
+            keys.get("schema_version") == str(iq_store.SCHEMA_VERSION)
+            and keys.get("schema_hash") == iq_store._SCHEMA_HASH
+        )
+        if (
+            not base_matches
+            or actual_families != expected_families
+            or not _matches_legacy_schema(iq, statements)
+        ):
             return False
     with closing(_open(paths["_engine/market.sqlite"], "ro&immutable=1")) as market:
         return market.execute("PRAGMA user_version").fetchone() == (0,) and _matches_legacy_schema(

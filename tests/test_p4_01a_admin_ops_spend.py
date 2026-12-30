@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, local_appdata
+from p7_storage_fixtures import make_current_stores
+from test_ae8_storage_isolation_backup_answer_key import local_appdata
 from test_p2_08_admin_spend import MODEL, _seed_unknown_hold
 
 from deploy_workflow import http_base
@@ -174,7 +175,7 @@ def test_analytics_since_filters_real_events(tmp_path: Path) -> None:
 
 
 def test_maintenance_runs_and_records_real_operations(tmp_path: Path) -> None:
-    layout = _make_nine(tmp_path)
+    layout = make_current_stores(tmp_path)
     private = layout.private_dir
     zones = layout.files()
     zones["market.sqlite"] = zones.pop("_engine/market.sqlite")

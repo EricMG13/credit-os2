@@ -13,7 +13,7 @@ from types import ModuleType
 
 import pytest
 from p7_storage_fixtures import make_current_stores
-from test_ae8_storage_isolation_backup_answer_key import _digests, _rows
+from test_ae8_storage_isolation_backup_answer_key import _digests, _make_nine, _rows
 
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 from tools import backup_stores
@@ -322,6 +322,48 @@ def test_restore_does_not_overwrite_a_live_store(live: dict[str, Path], tmp_path
         restore(destination, targets)
     assert not (tmp_path / "restore").exists()
     assert _values(live["shared_catalog.db"]) == ["shared_catalog.db"]
+
+
+@pytest.fixture
+def legacy_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.delenv(backup_stores.AUTHORITY_ENV, raising=False)
+    return _make_nine(tmp_path / "legacy").files()
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("monitoring_schema_version", "1"),
+        ("monitoring_schema_sha256", "0" * 64),
+        ("extra", b"\x01\x02"),
+        (b"\x01\x02", "extra"),
+    ],
+)
+def test_legacy_unbound_restore_rejects_invalid_iq_metadata(
+    legacy_paths: dict[str, Path], tmp_path: Path, key: str | bytes, value: str | bytes
+) -> None:
+    with closing(sqlite3.connect(legacy_paths["iq.db"])) as db, db:
+        db.execute("INSERT INTO meta VALUES (?, ?)", (key, value))
+    destination = tmp_path / "backup"
+    backup(legacy_paths, destination)
+    targets = _paths(tmp_path / "restored")
+    with pytest.raises(StoreError, match="failed the post-reconciliation health check"):
+        restore(destination, targets)
+    assert not any(path.exists() for path in targets.values())
+
+
+def test_legacy_unbound_restore_preserves_text_app_metadata(
+    legacy_paths: dict[str, Path], tmp_path: Path
+) -> None:
+    with closing(sqlite3.connect(legacy_paths["iq.db"])) as db, db:
+        db.execute("INSERT INTO meta VALUES ('app_note', 'keep')")
+    destination = tmp_path / "backup"
+    manifest = backup(legacy_paths, destination)
+    targets = _paths(tmp_path / "restored")
+    assert restore(destination, targets) == manifest
+    assert _rows(targets["iq.db"], "SELECT value FROM meta WHERE key='app_note'") == [("keep",)]
 
 
 @pytest.mark.parametrize("reconcile_succeeds", [True, False])

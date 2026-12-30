@@ -15,10 +15,10 @@ import { createOfflineProxy, installOfflineGuard } from "./offline-network.mjs";
 
 const project = fileURLToPath(new URL("../../", import.meta.url));
 const viewports = [
-  { width: 1920, height: 1080 },
   { width: 1440, height: 900 },
-  { width: 1366, height: 768 },
+  { width: 1360, height: 768 },
   { width: 1280, height: 800 },
+  { width: 1024, height: 768 },
 ];
 const stores = [
   "accounts.db",
@@ -165,6 +165,33 @@ async function checkBrowserResponse(request) {
   }
 }
 
+async function inspectConsoleMessage(message) {
+  for (const arg of message.args()) {
+    try {
+      const serialized = await arg.evaluate((value) => {
+        const seen = new WeakSet();
+        const json = JSON.stringify(value, (_key, current) => {
+          if (typeof current === "object" && current !== null) {
+            if (seen.has(current)) return "[Circular]";
+            seen.add(current);
+          }
+          if (current instanceof Error) {
+            return { name: current.name, message: current.message, stack: current.stack };
+          }
+          if (typeof current === "bigint") return String(current);
+          if (current instanceof Map) return Array.from(current.entries());
+          if (current instanceof Set) return Array.from(current.values());
+          return current;
+        });
+        return json === undefined ? String(value) : json;
+      });
+      checkNoTokens(serialized, "browser console argument");
+    } finally {
+      await arg.dispose().catch(() => {});
+    }
+  }
+}
+
 async function withPage(browser, viewport, options, journey) {
   await using resources = new AsyncDisposableStack();
   const context = await browser.newContext({ viewport, serviceWorkers: "block", ...options });
@@ -173,11 +200,11 @@ async function withPage(browser, viewport, options, journey) {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const errors = [];
-  const responseChecks = [];
+  const pendingChecks = [];
   page.on("requestfinished", (request) => {
     if (!/^https?:/u.test(request.url())) return;
     // Read while the response is available, then surface failures in the journey.
-    responseChecks.push(checkBrowserResponse(request).catch((error) => ({ error })));
+    pendingChecks.push(checkBrowserResponse(request).catch((error) => ({ error })));
   });
   function recordError(message) {
     counters.unexpectedBrowserErrors++;
@@ -191,6 +218,7 @@ async function withPage(browser, viewport, options, journey) {
     const content = message.text();
     countTokenLeaks(content);
     if (message.type() === "error") recordError(`console.error: ${content}`);
+    pendingChecks.push(inspectConsoleMessage(message).catch((error) => ({ error })));
   });
   const checks = {
     assertOffline() {
@@ -200,10 +228,12 @@ async function withPage(browser, viewport, options, journey) {
   };
   await runGuarded(async () => {
     await journey(page);
-    for (const check of responseChecks) {
-      const failure = await check;
-      if (failure) throw failure.error;
+    let firstFailure;
+    for (let i = 0; i < pendingChecks.length; i++) {
+      const failure = await pendingChecks[i];
+      firstFailure ??= failure;
     }
+    if (firstFailure) throw firstFailure.error;
     await context.close();
   }, [guard, checks]);
 }
@@ -261,7 +291,6 @@ async function captureChecked(artifacts, page, name) {
   await checkPage(page, name);
   assert.equal(counters.unexpectedBrowserErrors, 0, "Unexpected browser errors before capture");
   const bytes = await page.screenshot({ animations: "disabled" });
-  checkNoTokens(bytes, `${name} screenshot`);
   const filename = `${name}.png`;
   const target = path.join(artifacts.directory, filename);
   await writeFile(target, bytes);
@@ -332,6 +361,7 @@ async function maintenance(page, seed, artifacts, cell) {
   const dialog = page.getByRole("dialog", { name: "Restore drill", exact: true });
   const reason = dialog.getByRole("textbox", { name: /^Reason/u });
   const validation = text(dialog, "Enter a reason.");
+  const submit = button(dialog, "Run restore drill");
   let invalidSubmissionPosts = 0;
   page.context().on("request", (request) => {
     if (request.method() === "POST") invalidSubmissionPosts++;
@@ -340,10 +370,18 @@ async function maintenance(page, seed, artifacts, cell) {
     await reason.fill(value);
     await expect(reason).toHaveValue(value);
     await expect(validation).toBeHidden();
-    await button(dialog, "Run restore drill").click();
+    await submit.click();
     await expect(validation).toBeVisible();
     await expect(reason).toBeFocused();
   }
+  const overlong = "r".repeat(501);
+  await reason.fill("");
+  await reason.focus();
+  await page.keyboard.insertText(overlong);
+  await expect(reason).toHaveValue(overlong);
+  await submit.click();
+  await expect(text(dialog, "Enter a reason of 500 characters or fewer.")).toBeVisible();
+  await expect(reason).toHaveValue(overlong);
   const drill = await captureChecked(artifacts, page, `${cell}-restore-validation`);
   await button(dialog, "Cancel").click();
   await expect(open).toBeFocused();

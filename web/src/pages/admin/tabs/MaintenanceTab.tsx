@@ -498,7 +498,6 @@ function OperationsPanel({
               kind: "text",
               label: "Reason",
               hint: "Maximum 500 characters.",
-              maxLength: RESTORE_REASON_LIMIT,
               missing: RESTORE_REASON_REQUIRED,
             },
           ]}

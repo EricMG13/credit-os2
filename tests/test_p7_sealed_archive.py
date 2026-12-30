@@ -4,38 +4,115 @@ import json
 from pathlib import Path
 
 import pytest
-from test_iq_70a_sealed_archive import FILES, HANDOFF, RUN, populate, sha
+from test_iq_70a_sealed_archive import HANDOFF, RUN, SELECTED, populate, sha
 
 from deploy_workflow import library_index
+from deploy_workflow.owners import cpos_history
 from tools import sealed_archive as archive
 
+_SIGNAL = {"schema": "signal_authority/1", "signal_store_id": "store-1", "items": []}
+_SIGNAL_SEAL = {"signal_authority_schema": "signal_authority/1", "signal_authority": _SIGNAL}
+_LEGACY_HANDOFF = b"Legacy handoff"
 
-def _completed_run(root: Path, fault: str = "") -> tuple[str, str, dict[str, object]]:
-    seal = json.dumps(
-        {"run": {"issuer_id": "issuer"}, "layout": {}, "handoffs": {"CP-1": HANDOFF}}
-    ).encode()
+
+def _sealed_handoff(fault: str) -> dict[str, bytes]:
+    signal = json.dumps(_SIGNAL).encode()
+    files = {
+        SELECTED + ".response.md": b"md",
+        SELECTED + ".request.json": b"{}",
+        SELECTED + ".review.json": json.dumps(
+            {"signal_authority_sha256": sha(signal), "response_sha256": sha(b"md")}
+        ).encode(),
+    }
+    if fault != "missing_signal":
+        files[SELECTED + ".signal_authority.json"] = signal
+    return files
+
+
+def _legacy_handoff(
+    module: str, fault: str
+) -> tuple[dict[str, str], dict[str, str], dict[str, bytes]]:
+    fingerprint = "0" * 64
+    attempt = f"requests/{module}/{fingerprint}/1"
+    request = b'{"attempt": 1}'
+    response_pin = sha(_LEGACY_HANDOFF)
+    review: dict[str, object] = {
+        "issues": ["unresolved"] if fault == "issues" else [],
+        "response_sha256": response_pin,
+    }
+    if fault == "signal_pin":
+        review["signal_authority_sha256"] = sha(json.dumps(_SIGNAL).encode())
+    review_bytes = json.dumps(review).encode()
+    origin = {
+        "run_id": "original-run",
+        "fingerprint": fingerprint,
+        "request_sha256": sha(request),
+        "response_sha256": response_pin,
+        "review_sha256": sha(review_bytes),
+    }
+    if fault in {"request_sha256", "response_sha256", "review_sha256"}:
+        origin[fault] = "1" * 64
+    handoff = {"path": attempt + ".response.md", "sha256": response_pin}
+    response = b"Changed response" if fault == "response_bytes" else _LEGACY_HANDOFF
+    files = {
+        f"{RUN}/{handoff['path']}": response,
+        f"{RUN}/{attempt}.request.json": request,
+        f"{RUN}/{attempt}.review.json": review_bytes,
+    }
+    if fault == "stray_signal":
+        files[f"{RUN}/{attempt}.signal_authority.json"] = json.dumps(_SIGNAL).encode()
+    return handoff, origin, files
+
+
+def _completed_run(
+    root: Path, fault: str = "", *, legacy: bool = False
+) -> tuple[str, str, dict[str, object]]:
+    files = _sealed_handoff(fault)
+    handoffs = {"CP-1": dict(HANDOFF)}
+    if fault == "backslash":
+        handoffs["CP-1"]["path"] = HANDOFF["path"].replace("/", "\\")
+    outputs = {"CP-1.md": b"md", "view.json": b'{"mode": "analysis"}'}
+    origins: dict[str, dict[str, str]] = {}
+    if legacy:
+        module = "CP-NEWS" if fault == "news" else "CP-0"
+        handoff, origin, legacy_files = _legacy_handoff(module, fault)
+        handoffs[module] = handoff
+        origins["CP-2" if fault == "extra_origin" else module] = origin
+        outputs[f"{module}.md"] = _LEGACY_HANDOFF
+        files.update(legacy_files)
+    seal_record: dict[str, object] = {
+        "run": {"issuer_id": "issuer"},
+        "layout": {},
+        "handoffs": handoffs,
+        **_SIGNAL_SEAL,
+    }
+    if origins:
+        seal_record["legacy_signal_origins"] = origins
+    seal = json.dumps(seal_record).encode()
     digest = sha(seal)
     delivery = f"{RUN}/deliveries/completed"
-    view = b'{"mode": "analysis"}'
-    receipt = json.dumps({"files": {"CP-1.md": sha(b"md"), "view.json": sha(view)}}).encode()
+    receipt = json.dumps(
+        {"files": {name: sha(raw) for name, raw in outputs.items()}, **_SIGNAL_SEAL}
+    ).encode()
     workflow = b'{"run": {"issuer_id": "issuer"}}'
     completion = {
         "kind": "cpos-handoff-snapshot/1" if fault == "kind" else "cpos-markdown-delivery/1",
         "delivery_manifest_sha256": "0" * 64 if fault == "manifest" else digest,
         "delivery_sha256": "1" * 64 if fault == "receipt" else sha(receipt),
         "workflow_sha256": sha(workflow),
-        "modules": {"CP-1": HANDOFF["path"]},
-        "module_execution": {"CP-1": "retained-response-replay"},
+        "modules": {module: handoff["path"] for module, handoff in handoffs.items()},
+        "module_execution": dict.fromkeys(handoffs, "retained-response-replay"),
     }
     raw = json.dumps(completion).encode()
     name = f"completed-{sha(raw)}.json"
-    files = FILES | {
-        f"{RUN}/delivery-{digest}.json": seal,
-        f"{RUN}/workflow.json": workflow,
-        f"{delivery}/delivery.json": receipt,
-        f"{delivery}/CP-1.md": b"md",
-        f"{delivery}/view.json": view,
-    }
+    files.update(
+        {
+            f"{RUN}/delivery-{digest}.json": seal,
+            f"{RUN}/workflow.json": workflow,
+            f"{delivery}/delivery.json": receipt,
+            **{f"{delivery}/{name}": raw for name, raw in outputs.items()},
+        }
+    )
     if fault != "missing":
         files[f"{RUN}/{name}"] = raw + b" " if fault == "tampered" else raw
     populate(root, files)
@@ -76,3 +153,49 @@ def test_restore_refuses_archive_whose_completion_was_removed(tmp_path: Path) ->
     with pytest.raises(archive.SealedArchiveError, match="completion record"):
         archive.restore_sealed_archive(archive_dir=bundle, root=restored)
     assert not restored.exists()
+
+
+def test_archive_refuses_matching_backslash_handoffs(tmp_path: Path) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, _ = _completed_run(source, "backslash")
+    with pytest.raises(archive.SealedArchiveError, match="Invalid selected handoff path"):
+        archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert not bundle.exists()
+
+
+def test_restored_legacy_handoff_reopens_with_signal_sealed_handoff(tmp_path: Path) -> None:
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
+    digest, _, expected = _completed_run(source, legacy=True)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert archive.verify_sealed_archive(bundle) == manifest
+    assert archive.restore_sealed_archive(archive_dir=bundle, root=restored) == manifest
+    folder = restored / RUN
+    completion = library_index.report_completion(folder)
+    assert completion == expected
+    delivery = library_index.verified_delivery(folder, completion)
+    assert delivery["manifest_sha256"] == digest
+    assert set(delivery["handoffs"]) == {"CP-0", "CP-1"}
+    assert cpos_history.run_signal_authority(folder).to_dict() == _SIGNAL
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("missing_signal", "required regular archive file is missing"),
+        ("stray_signal", "must not carry a signal sidecar"),
+        ("signal_pin", "Invalid legacy signal origin"),
+        ("issues", "Invalid legacy signal origin"),
+        ("request_sha256", "differs from its pinned digest"),
+        ("response_sha256", "Legacy response pin mismatch"),
+        ("response_bytes", "differs from its pinned digest"),
+        ("review_sha256", "differs from its pinned digest"),
+        ("news", "Invalid legacy signal origin"),
+        ("extra_origin", "Invalid legacy signal origins"),
+    ],
+)
+def test_archive_refuses_invalid_legacy_handoffs(tmp_path: Path, fault: str, reason: str) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, _ = _completed_run(source, fault, legacy=True)
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert not bundle.exists()

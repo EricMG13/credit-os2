@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from test_ae8_storage_isolation_backup_answer_key import _make_nine, _rows
@@ -104,6 +105,32 @@ sqlite3.connect(sys.argv[1], timeout=0).execute('BEGIN IMMEDIATE')"""
         writer.execute("BEGIN EXCLUSIVE")
         assert _outcome(health(stores)) == ("unhealthy", {IQ}, ["store_busy"])
     assert _fingerprints(tmp_path) == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX VFS probe")
+def test_journal_probe_io_error_closes_delete_store_reads(
+    stores: Paths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = stores[IQ].resolve()
+    assert _rows(path, "PRAGMA journal_mode") == [("delete",)]
+    error = sqlite3.OperationalError("disk I/O error")
+    error.sqlite_errorcode = sqlite3.SQLITE_IOERR
+    probe = Mock(spec=sqlite3.Connection)
+    probe.execute.side_effect = error
+    real_connect = sqlite3.connect
+
+    def open_probe(database: str, *, uri: bool = False, timeout: float = 5.0) -> sqlite3.Connection:
+        if database == path.as_uri() + "?mode=ro&nolock=1":
+            return probe
+        return real_connect(database, uri=uri, timeout=timeout)
+
+    monkeypatch.setattr(ops_health.sqlite3, "connect", open_probe)
+    with pytest.raises(sqlite3.OperationalError) as raised:
+        ops_health._journal_header_mode(path, isolated=False)
+    assert raised.value is error
+    assert _outcome(health(stores)) == ("unhealthy", {IQ}, ["integrity_check_failed"])
+    probe.execute.assert_called_with("PRAGMA journal_mode")
+    assert probe.close.call_count == 2
 
 
 @pytest.mark.parametrize(

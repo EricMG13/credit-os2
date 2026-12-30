@@ -16,7 +16,7 @@ from p7_storage_fixtures import make_current_stores
 from test_iq_40a_publication_authority import ProofKey
 from test_iq_70a_ops_health import AUTH, CATALOG, HOST, IQ, MARKET, Paths, _sql, stores
 
-from deploy_workflow.accounts import entitlements, sessions
+from deploy_workflow.accounts import attempts, entitlements, sessions
 from deploy_workflow.accounts.screens import Store as ScreenStore
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import edition_rights, notes, thesis
@@ -34,6 +34,10 @@ __all__ = ["stores"]
 local_appdata = ae8.local_appdata
 _EDITION, _HTML = "credit-snapshot.html", b"<!doctype html><title>Monday credit snapshot</title>"
 _health = partial(ops_health.evaluate_ops_health, check_fts=False)
+_ACCOUNT_ROWS = """INSERT INTO accounts
+    (id, identity_key, display_name, email, profile_type, created_at)
+    VALUES (21,'test:a','Enabled','a@example.test','analyst','2026-01-01T00:00:00Z'),
+           (22,'test:b','Disabled','b@example.test','analyst','2026-01-01T00:00:00Z');"""
 _HOST_ROWS = """UPDATE schema_meta SET value='1' WHERE key='desk_roster_rev';
 INSERT INTO desk_roster VALUES ('credit',1,'active',1,1,'Monday'),
     ('credit',21,'active',1,1,'Monday'),('credit',22,'active',1,1,'Monday'),
@@ -178,13 +182,7 @@ INSERT INTO app_shares VALUES ('disabled','a',1,22,'credit',1,1,'active',NULL,'M
 def test_restore_enforces_session_and_feature_revocations(stores: Paths, tmp_path: Path) -> None:
     now = datetime(2026, 1, 7, 12, tzinfo=UTC)
     account_path = stores["accounts.db"]
-    _sql(
-        account_path,
-        """INSERT INTO accounts
-           (id, identity_key, display_name, email, profile_type, created_at)
-           VALUES (21,'test:a','Enabled','a@example.test','analyst','2026-01-01T00:00:00Z'),
-                  (22,'test:b','Disabled','b@example.test','analyst','2026-01-01T00:00:00Z');""",
-    )
+    _sql(account_path, _ACCOUNT_ROWS)
     with closing(connect(account_path)) as db:
         db.row_factory = Row
         stale = sessions.mint_session(db, 21, now=now - timedelta(hours=1))
@@ -225,6 +223,33 @@ def test_restore_enforces_session_and_feature_revocations(stores: Paths, tmp_pat
         assert not entitlements.has_feature(host, 22, "credit_snapshot")
 
 
+def test_restore_purges_disabled_account_sign_in_state(stores: Paths, tmp_path: Path) -> None:
+    account_path = stores["accounts.db"]
+    _sql(account_path, _ACCOUNT_ROWS)
+    buckets: dict[int, str] = {}
+    with closing(connect(account_path)) as db, db:
+        db.row_factory = Row
+        db.execute("BEGIN IMMEDIATE")
+        for actor in (21, 22):
+            db.execute(
+                "INSERT INTO invites VALUES (?, X'01', X'02', ?, ?)",
+                (actor, AUTH.now.isoformat(), (AUTH.now + timedelta(days=1)).isoformat()),
+            )
+            token = attempts.mint_device_in(db, actor, now=AUTH.now)
+            buckets[actor] = attempts.device_bucket(token)
+            assert attempts.count_in(db, buckets[actor], now=AUTH.now) is not None
+
+    archive = tmp_path / "backup"
+    backup(stores, archive)
+    target = ae8._zones(tmp_path / "restored").files()
+    restore(archive, target, authority_path=_authority(tmp_path / "tuesday.json"))
+
+    restored = target["accounts.db"]
+    assert ae8._rows(restored, "SELECT account_id FROM invites") == [(21,)]
+    assert ae8._rows(restored, "SELECT account_id FROM devices") == [(21,)]
+    assert ae8._rows(restored, "SELECT bucket FROM sign_in_attempts") == [(buckets[21],)]
+
+
 def test_same_generation_invalidates_only_stale_previews(stores: Paths) -> None:
     _sql(
         stores[HOST],
@@ -254,19 +279,29 @@ def test_same_generation_invalidates_only_stale_previews(stores: Paths) -> None:
 
 
 @pytest.mark.parametrize("name", ["accounts.db", "iq.db", "screens.db"])
-def test_revocation_write_failure_preserves_host_generation(stores: Paths, name: str) -> None:
+@pytest.mark.parametrize("restoring", [True, False])
+def test_revocation_write_failure_preserves_host_generation(
+    stores: Paths, name: str, restoring: bool
+) -> None:
+    _sql(stores["accounts.db"], _ACCOUNT_ROWS)
+    _sql(stores[IQ], _IQ_ROWS)
     authority = replace(
         AUTH,
+        revision="AR-new",
         generation=3,
         disabled_accounts=frozenset({22}),
         withdrawn_notes=frozenset({"41"}),
         invalidated_previews_before=AUTH.now,
     )
+    supplied = {key: value for key, value in stores.items() if key != name}
     with pytest.raises(auth.AuthorityUnavailableError):
-        reconciler.reconcile(
-            {key: value for key, value in stores.items() if key != name}, authority, restoring=True
-        )
-    assert ae8._rows(stores[HOST], "SELECT generation FROM host_restore_state") == [(2,)]
+        reconciler.reconcile(supplied, authority, restoring=restoring)
+    state = "SELECT generation, authority_revision FROM host_restore_state"
+    assert ae8._rows(stores[HOST], state) == [(2, "AR-2")]
+    assert ae8._rows(stores["accounts.db"], "SELECT disabled FROM accounts WHERE id=22") == [(0,)]
+    assert ae8._rows(stores[IQ], "SELECT status FROM research_notes WHERE idea_id=41") == [
+        ("published",)
+    ]
 
 
 @pytest.mark.parametrize(

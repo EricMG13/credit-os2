@@ -470,7 +470,7 @@ it("accepts a 500-character reason and refuses an overlong value without truncat
   const dialog = within(await screen.findByRole("dialog", { name: "Restore drill" }));
   const field = dialog.getByRole("textbox", { name: /^Reason/ });
   const submit = dialog.getByRole("button", { name: "Run restore drill" });
-  expect(field).toHaveAttribute("maxlength", "500");
+  expect(field).not.toHaveAttribute("maxlength");
   expect(field).toHaveAccessibleDescription("Maximum 500 characters.");
   const reason = "r".repeat(500);
   const overlong = `${reason}x`;

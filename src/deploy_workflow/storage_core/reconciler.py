@@ -120,6 +120,19 @@ def _reconcile_accounts(db: sqlite3.Connection, auth: Authority) -> None:
     disabled = [(actor,) for actor in auth.disabled_accounts]
     db.executemany("UPDATE accounts SET disabled = 1 WHERE id = ?", disabled)
     db.executemany("DELETE FROM sessions WHERE account_id = ?", disabled)
+    if disabled:
+        query = "SELECT name FROM sqlite_schema WHERE type='table'"
+        tables = {name for (name,) in db.execute(query)}
+        if "invites" in tables:
+            db.executemany("DELETE FROM invites WHERE account_id = ?", disabled)
+        if "devices" in tables:
+            if "sign_in_attempts" in tables:
+                sql = (
+                    "DELETE FROM sign_in_attempts WHERE bucket IN"
+                    " (SELECT 'p:dev:' || token_hash FROM devices WHERE account_id = ?)"
+                )
+                db.executemany(sql, disabled)
+            db.executemany("DELETE FROM devices WHERE account_id = ?", disabled)
     if (cutoff := auth.invalidated_sessions_before) is not None:
         rows = db.execute("SELECT token_hash, created_at FROM sessions")
         db.executemany("DELETE FROM sessions WHERE token_hash = ?", list(_older_rows(rows, cutoff)))
@@ -151,16 +164,10 @@ def _purge_screen_previews(db: sqlite3.Connection, auth: Authority) -> None:
 
 
 def _reconcile_store(
-    path: Path | None,
+    path: Path,
     apply: Callable[[sqlite3.Connection, Authority], None],
     auth: Authority,
-    *,
-    required: bool,
 ) -> None:
-    if path is None:
-        if required:
-            raise AuthorityUnavailableError(_UNAVAILABLE)
-        return
     try:
         path = _checked_local_folder(path.parent) / path.name
         _check_database_paths(path)
@@ -172,15 +179,18 @@ def _reconcile_store(
         raise AuthorityUnavailableError(_UNAVAILABLE) from error
 
 
-def _reconcile_source_stores(
-    files: Mapping[str, Path], auth: Authority, *, restoring: bool
-) -> None:
+def _reconcile_source_stores(files: Mapping[str, Path], auth: Authority) -> None:
+    required = []
     if auth.disabled_accounts or auth.invalidated_sessions_before is not None:
-        _reconcile_store(files.get("accounts.db"), _reconcile_accounts, auth, required=restoring)
+        required.append(("accounts.db", _reconcile_accounts))
     if auth.withdrawn_notes:
-        _reconcile_store(files.get("iq.db"), _withdraw_notes, auth, required=restoring)
+        required.append(("iq.db", _withdraw_notes))
     if auth.invalidated_previews_before is not None:
-        _reconcile_store(files.get("screens.db"), _purge_screen_previews, auth, required=restoring)
+        required.append(("screens.db", _purge_screen_previews))
+    if any(files.get(name) is None for name, _ in required):
+        raise AuthorityUnavailableError(_UNAVAILABLE)
+    for name, apply in required:
+        _reconcile_store(files[name], apply, auth)
 
 
 def _reconcile_restore(
@@ -195,7 +205,7 @@ def _reconcile_restore(
     same_generation = generation == auth.generation
     if auth.generation < generation or (restoring and same_generation):
         raise AuthorityUnavailableError(_UNAVAILABLE)
-    _reconcile_source_stores(files or {}, auth, restoring=restoring)
+    _reconcile_source_stores(files or {}, auth)
     db.executemany(
         "DELETE FROM deal_entitlements WHERE user_id = ?"
         " AND (issuer_id = ? OR issuer_id = 'id:' || ?)",
