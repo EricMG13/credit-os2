@@ -524,13 +524,13 @@ function OperationsPanel({
           }}
         />
       )}
-      <ModalOverlay
-        isOpen={selected !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelected(null);
-        }}
-      >
-        {selected ? (
+      {selected !== null && (
+        <ModalOverlay
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setSelected(null);
+          }}
+        >
           <Modal className="max-w-md">
             <Dialog aria-labelledby={dialogId} aria-describedby={descriptionId}>
               <div className="grid gap-4 p-5">
@@ -570,8 +570,8 @@ function OperationsPanel({
               </div>
             </Dialog>
           </Modal>
-        ) : null}
-      </ModalOverlay>
+        </ModalOverlay>
+      )}
     </section>
   );
 }

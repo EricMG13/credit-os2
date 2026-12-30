@@ -553,7 +553,9 @@ async function maintenance(page, seed, artifacts, cell, firstVerified) {
   await page.keyboard.insertText(overlong);
   await expect(input).toHaveValue(overlong);
   await submit.click();
-  await expect(exactText(dialog, "Enter a reason of 500 characters or fewer.")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Error: Enter a reason of 500 characters or fewer.",
+  );
   await expect(input).toHaveValue(overlong);
   screenshots.push(await shot(artifacts, page, `${cell}-restore-validation`));
   const invalidRestorePosts = posts.length;

@@ -380,7 +380,9 @@ async function maintenance(page, seed, artifacts, cell) {
   await page.keyboard.insertText(overlong);
   await expect(reason).toHaveValue(overlong);
   await submit.click();
-  await expect(text(dialog, "Enter a reason of 500 characters or fewer.")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Error: Enter a reason of 500 characters or fewer.",
+  );
   await expect(reason).toHaveValue(overlong);
   const drill = await captureChecked(artifacts, page, `${cell}-restore-validation`);
   await button(dialog, "Cancel").click();
