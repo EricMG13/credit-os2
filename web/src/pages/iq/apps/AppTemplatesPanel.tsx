@@ -25,11 +25,10 @@ const REFUSALS: Partial<Record<string, string>> = {
 };
 const CARD = "grid content-start gap-2 rounded-md border border-border-hairline p-3";
 const SECONDARY = { size: "sm", color: "secondary" } as const;
+const aborted = (signal: AbortSignal) => signal.aborted;
 
-function newAppId(templateId: string) {
-  const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
-  return `${templateId.slice(0, 31)}-${suffix}`;
-}
+const newAppId = (templateId: string) =>
+  `${templateId.slice(0, 31)}-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
 
 function formValue(data: FormData, key: string) {
   const value = data.get(key);
@@ -48,12 +47,8 @@ export function TemplateHolds({ clauses }: { clauses: string[] }) {
   );
 }
 
-export function AppTemplatesPanel({
-  onOpenApp,
-  onOpenSafeAlternative,
-  onBusyChange,
-  busy = false,
-}: Props) {
+export function AppTemplatesPanel(props: Props) {
+  const { onOpenApp, onOpenSafeAlternative, onBusyChange, busy = false } = props;
   const gallery = useResource(api.listAppTemplates);
   const [onboarding, setOnboarding] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -73,7 +68,7 @@ export function AppTemplatesPanel({
     const active = lifetime.current;
     if (busy || !active || active.locked || template.qualificationStatus !== "verified") return;
     const { signal } = active.controller;
-    if (signal.aborted) return;
+    if (aborted(signal)) return;
     active.locked = true;
     setSubmitting(true);
     onBusyChange(true);
@@ -89,23 +84,26 @@ export function AppTemplatesPanel({
           }
         : { operationId, appId: newAppId(template.templateId) };
       const { app, heldClauses } = await api.instantiateAppTemplate(template.templateId, body);
-      if (signal.aborted) return;
+      if (aborted(signal)) return;
       await onOpenApp(app.appId, signal, heldClauses);
-      if (!signal.aborted) setCustom(undefined);
+      if (!aborted(signal)) setCustom(undefined);
     } catch (failure) {
-      if (signal.aborted) return;
+      if (aborted(signal)) return;
       const key =
         failure instanceof RequestError ? `${String(failure.status)} ${failure.message}` : "";
       setError(REFUSALS[key] ?? "Could not create an app from this template.");
     } finally {
       active.locked = false;
-      if (!signal.aborted) {
+      if (!aborted(signal)) {
         setSubmitting(false);
         onBusyChange(false);
       }
     }
   }
 
+  const dismissOnboarding = () => {
+    setOnboarding(false);
+  };
   const disabled = busy || submitting;
   return (
     <section
@@ -120,11 +118,7 @@ export function AppTemplatesPanel({
             <li>Run a zero-model Source Preview or Trial-3 document check.</li>
             <li>Save private versions, inspect history, or clone privately.</li>
           </ol>
-          <Button
-            {...SECONDARY}
-            className="justify-self-start"
-            onPress={() => setOnboarding(false)}
-          >
+          <Button {...SECONDARY} className="justify-self-start" onPress={dismissOnboarding}>
             Dismiss onboarding
           </Button>
         </section>
@@ -139,6 +133,12 @@ export function AppTemplatesPanel({
             const needsReview = template.qualificationStatus !== "verified";
             const blocked = disabled || needsReview;
             const open = custom?.templateId === templateId;
+            const fields = [
+              { label: "App ID", name: "appId", maxLength: 48, defaultValue: custom?.appId ?? "" },
+              { label: "Title", name: "title", maxLength: 120, defaultValue: title },
+              { label: "Purpose", name: "purpose", maxLength: 400, defaultValue: purpose },
+            ];
+            const handleDefaults = () => void instantiate(template);
             return (
               <article key={templateId} aria-label={title} className={CARD}>
                 <h3 className="font-semibold">{title}</h3>
@@ -155,11 +155,7 @@ export function AppTemplatesPanel({
                 </div>
                 <TemplateHolds clauses={heldClauses} />
                 <div className="flex flex-wrap gap-2">
-                  <Button
-                    {...SECONDARY}
-                    isDisabled={blocked}
-                    onPress={() => void instantiate(template)}
-                  >
+                  <Button {...SECONDARY} isDisabled={blocked} onPress={handleDefaults}>
                     Use defaults
                   </Button>
                   <Button
@@ -181,14 +177,8 @@ export function AppTemplatesPanel({
                     }}
                   >
                     <fieldset disabled={blocked} className="grid min-w-0 gap-2">
-                      {(
-                        [
-                          [{ label: "App ID", name: "appId", maxLength: 48 }, custom.appId],
-                          [{ label: "Title", name: "title", maxLength: 120 }, title],
-                          [{ label: "Purpose", name: "purpose", maxLength: 400 }, purpose],
-                        ] as const
-                      ).map(([field, value]) => (
-                        <Input key={field.name} {...field} defaultValue={value} isRequired />
+                      {fields.map((field) => (
+                        <Input key={field.name} {...field} isRequired />
                       ))}
                       <Button {...SECONDARY} type="submit" className="justify-self-start">
                         Create private app
@@ -213,7 +203,9 @@ export function AppTemplatesPanel({
                 <Button
                   {...SECONDARY}
                   isDisabled={disabled}
-                  onPress={() => onOpenSafeAlternative(example.safeAlternative.label)}
+                  onPress={() => {
+                    onOpenSafeAlternative(example.safeAlternative.label);
+                  }}
                 >
                   Safe alternative
                 </Button>
