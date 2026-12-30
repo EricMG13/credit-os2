@@ -85,8 +85,9 @@ def test_stage2_truncated_read_retries_once(world, retry_truncates):
         (frozen / "handoffs" / f"CP-{number}.md").write_text("Fiscal 2025 cash was 12.\n")
     extra = f"""
 if number == 19 or (number == 20 and {retry_truncates}):
-    item = dict(id="read", type="command_execution", command="cat REQUEST.md",
-                aggregated_output=files["REQUEST.md"])
+    item = dict(id="read", type="command_execution", command="cat REQUEST.p*.md",
+                aggregated_output="".join(v for k, v in sorted(files.items())
+                                          if k.startswith("REQUEST.p")))
     print(json.dumps(dict(type="item.completed", item=item)))
 else:
     answer.write_text("Fiscal 2025 cash was 12. " * 28)
