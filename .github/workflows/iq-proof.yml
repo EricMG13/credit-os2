@@ -17,8 +17,10 @@ on:
   pull_request:
     paths:
       - 'web/scripts/iq-proof-*.mjs'
+      - 'web/scripts/iq-proof-*-seed.py'
       - 'web/scripts/iq-chat-proof.mjs'
       - 'proof/iq_*.py'
+      - 'web/src/pages/admin/**'
       - 'web/src/pages/iq/**'
       - 'web/src/pages/connected/iq/**'
       - 'web/src/pages/connected/ConnectedApp.tsx'
@@ -27,6 +29,8 @@ on:
       - 'web/src/pages/connected/report/overview/AnalystViewRow.tsx'
       - 'react_frontend/iq*.py'
       - 'react_frontend/iq_evidence_tools/**'
+      - 'react_frontend/routes_admin*.py'
+      - 'react_frontend/routes_apps.py'
       - 'react_frontend/routes_notes.py'
       - 'src/deploy_workflow/iq/**'
       - '.github/workflows/iq-proof.yml'
@@ -169,14 +173,18 @@ jobs:
             trap 'rm -f "$tmp_diff"' EXIT
             git diff --name-only --no-renames --diff-filter=ACMRTD -z "$BASE...$HEAD" -- \
               'web/scripts/iq-proof-*.mjs' \
+              'web/scripts/iq-proof-*-seed.py' \
               'web/scripts/iq-chat-proof.mjs' \
               'proof/iq_*.py' \
+              web/src/pages/admin \
               web/src/pages/iq \
               web/src/pages/connected/iq \
               web/src/pages/connected/{ConnectedApp.tsx,StartRun.tsx,start/intake.ts} \
               web/src/pages/connected/report/overview/AnalystViewRow.tsx \
               'react_frontend/iq*.py' \
               react_frontend/iq_evidence_tools \
+              'react_frontend/routes_admin*.py' \
+              react_frontend/routes_apps.py \
               react_frontend/routes_notes.py \
               src/deploy_workflow/iq \
               .github/workflows/iq-proof.yml > "$tmp_diff"
@@ -188,6 +196,13 @@ jobs:
                 done
                 continue
               fi
+              case "$rel" in
+                web/src/pages/iq/apps/*|web/src/pages/admin/*|react_frontend/routes_apps.py|react_frontend/routes_admin*.py|web/scripts/iq-proof-p6-apps-seed.py)
+                  if [[ -f web/scripts/iq-proof-p6-apps.mjs ]]; then
+                    add_script "iq-proof-p6-apps.mjs" || { echo "invalid target proof script: iq-proof-p6-apps.mjs" >&2; exit 1; }
+                  fi
+                  [[ "$rel" == web/src/pages/iq/apps/* ]] || continue ;;
+              esac
               if [[ "$rel" == web/src/pages/iq/* ]]; then
                 for target in iq-proof-1a.mjs iq-proof-1b.mjs iq-proof-2-7.mjs iq-proof-workbench.mjs; do
                   add_script "$target" || { echo "invalid target proof script: $target" >&2; exit 1; }
