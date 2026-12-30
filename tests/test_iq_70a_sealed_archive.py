@@ -3,8 +3,10 @@
 import hashlib
 import json
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import pytest
 
@@ -117,21 +119,25 @@ def test_invalid_input_refuses(base: Path, path: str, replacement: bytes | str |
     assert not (base / "archive").exists()
 
 
-@pytest.mark.parametrize("change", ["traversal", "duplicate", "file", "run", "tamper"])
+@pytest.mark.parametrize("change", ["traversal", "dupe", "file", "run", "tamper", "rogue", "dir"])
 def test_changed_archive_refuses(base: Path, change: str) -> None:
     manifest = build(base)
-    files = manifest["runs"][0]["files"]
+    tree, files = base / "archive", manifest["runs"][0]["files"]
     if change == "traversal":
         files[0]["path"] = f"{RUN}/../view.json"
-    elif change == "duplicate":
+    elif change == "dupe":
         files.append(files[0])
     elif change in {"file", "run"}:
         (files if change == "file" else manifest["runs"]).pop(0)
+    elif change == "tamper":
+        (tree / EDITION).write_bytes(b"Edition")
+    elif change == "rogue":
+        (tree / RUN / "rogue.txt").write_bytes(b"rogue")
     else:
-        (base / "archive" / EDITION).write_bytes(b"Edition")
-    (base / "archive" / archive.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+        (tree / RUN / "unlisted").mkdir()
+    (tree / archive.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(archive.SealedArchiveError):
-        archive.verify_sealed_archive(base / "archive")
+        archive.verify_sealed_archive(tree)
 
 
 @pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="POSIX directory descriptors")
@@ -139,15 +145,19 @@ def test_restore_refuses_parent_swap(base: Path, monkeypatch: pytest.MonkeyPatch
     build(base)
     parent, outside, moved = base / "restored" / RUN, base / "outside", base / "moved"
     outside.mkdir()
-    original = os.open
+    parent.parent.mkdir(parents=True)
+    original = archive._writer
 
-    def swap(path: Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
-        if flags & os.O_CREAT and not moved.exists():
-            parent.rename(moved)
-            parent.symlink_to(outside, target_is_directory=True)
-        return original(path, flags, mode, dir_fd=dir_fd)
+    @contextmanager
+    def swap(path: Path, dir_fd: int | None = None) -> Iterator[BinaryIO]:
+        assert not moved.exists()
+        with original(path, dir_fd) as writer:
+            yield writer
+        assert (parent / path.name).read_bytes() == SEAL
+        parent.rename(moved)
+        parent.symlink_to(outside, target_is_directory=True)
 
-    monkeypatch.setattr(os, "open", swap)
+    monkeypatch.setattr(archive, "_writer", swap)
     with pytest.raises(archive.SealedArchiveError):
         restore(base)
     assert moved.is_dir() and not list(outside.iterdir()) and not list(moved.iterdir())
