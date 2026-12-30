@@ -299,7 +299,7 @@ it("recovers from dual post-create failures and defers focus through save and at
     expect(button("Attach to screen")).toBeEnabled();
   });
   expect(savedApps()).toHaveValue(appId);
-  fireEvent.change(screen.getByLabelText("Screen ID"), { target: { value: "screen-1" } });
+  fireEvent.change(screen.getByLabelText(/^Screen ID/), { target: { value: "screen-1" } });
   fireEvent.click(button("Attach to screen"));
   fireEvent(document, new Event("visibilitychange"));
   expect(screen.getByRole("form", { name: "App composer" })).toBe(form);
