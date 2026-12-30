@@ -1019,6 +1019,50 @@ def test_d822_saved_literal_denial_is_still_a_blocked_read(tmp_path):
     assert not record.get("outside_path_suspects")
 
 
+GIT_ATTRIBUTES = "/Users/x/.config/git/attributes"
+
+
+@pytest.mark.parametrize("level", ["fatal", "warning"])
+def test_saved_quoted_denial_is_a_blocked_read(tmp_path, level):
+    stdout = f"{level}: unable to access '{GIT_ATTRIBUTES}': Operation not permitted"
+    result = _check_saved_command(tmp_path, "git status", stdout)
+    assert result.returncode == 0, output(result)
+    record = json.loads(result.stdout)
+    assert record["blocked_read"] == [GIT_ATTRIBUTES]
+    assert not record.get("outside_path_suspects")
+
+
+def test_saved_quoted_denial_outside_output_roots_is_not_recorded(tmp_path):
+    stdout = "fatal: unable to access '/opt/x/attributes': Operation not permitted"
+    result = _check_saved_command(tmp_path, "git status", stdout)
+    assert result.returncode == 0, output(result)
+    assert not json.loads(result.stdout or "{}").get("blocked_read")
+
+
+@pytest.mark.parametrize(
+    ("command", "stdout"),
+    [
+        ("git status", f"fatal: unable to access '{GIT_ATTRIBUTES}': Permission denied"),
+        (
+            "git status",
+            "fatal: unable to access '/Users/x/a' and '/Users/x/b': Operation not permitted",
+        ),
+        (
+            "${GIT} status",
+            f"fatal: unable to access '{GIT_ATTRIBUTES}': Operation not permitted",
+        ),
+        (
+            "git status; cat /Users/x/z",
+            f"fatal: unable to access '{GIT_ATTRIBUTES}': Operation not permitted",
+        ),
+    ],
+    ids=["permission-denied", "second-path", "unaudited-command", "compound-outside-operand"],
+)
+def test_saved_quoted_denial_still_raises(tmp_path, command, stdout):
+    result = _check_saved_command(tmp_path, command, stdout)
+    assert result.returncode == 2, output(result)
+
+
 def test_d822_interrupted_segment_rejects_denial(tmp_path):
     command = 'cat ~/report.txt "$DOCUMENT"'
     result = _check_saved_command(

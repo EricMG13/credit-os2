@@ -151,6 +151,12 @@ def test_document_shell(tmp_path: Path) -> None:
     ) in document
 
 
+@pytest.mark.parametrize("nonce", [None, "", "short", "a" * 32 + '"\r\n'])
+def test_connected_shell_refuses_an_invalid_nonce(tmp_path: Path, nonce: str | None) -> None:
+    with pytest.raises(ValueError, match="valid CSP nonce"):
+        page.render_html({}, assets_dir=tmp_path, mode="connected", nonce=nonce)
+
+
 def test_fonts_are_the_six_used_files_inlined(tmp_path: Path) -> None:
     document = render(tmp_path, {})
     faces = re.findall(r"@font-face\s*\{([^}]*)\}", document)

@@ -1,5 +1,6 @@
 import { ArrowRight } from "@untitledui/icons";
 import { createElement, useMemo } from "react";
+import { AskInResearchNotes, useHasIq } from "@/clean-sheet/CleanShell";
 import { Button } from "@/components/base/buttons/button";
 import { ReadingProgress } from "@/components/kit/ReadingProgress";
 import { StageNav, type PageSection } from "@/pages/library/parts/ModuleNav";
@@ -10,7 +11,7 @@ import {
 } from "@/pages/library/parts/RunContext";
 import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { Trace } from "@/pages/library/slice";
-import { moduleSlug } from "../api";
+import { moduleName, moduleSlug } from "../api";
 import { drawnView } from "../drawnNames";
 import { sectionTraces, traceForConfidence, traceForLine } from "../ReportContent";
 import {
@@ -25,6 +26,7 @@ import {
   type Snapshot,
 } from "../publishedReport";
 import { moduleState, traceKey, type ReportView } from "../reportView";
+import { IssuerDraftLinks, SurfaceAsk, useSurfaceReturn } from "../selectionReturn";
 import { CommentaryGrid } from "./CommentaryGrid";
 import { CompanyProfile, companyProfileContent } from "./CompanyProfile";
 import { ModuleConfidence } from "./Confidence";
@@ -659,11 +661,13 @@ export function Modules({
 }) {
   // G-28: re-read which following cards the chip leaves empty after each choice.
   useKindChange();
+  const hasIq = useHasIq();
+  const { view: returnView } = useSurfaceReturn("report", hasIq);
   const view = drawnView(given);
   const current =
     module === undefined
       ? (view.modules.find(({ id }) => id === "CP-1") ?? view.modules[0])
-      : (view.modules.find(({ id }) => id === module) ??
+      : (view.modules.find(({ id }) => id === module || id === module.toUpperCase()) ??
         (module ? view.modules.find(({ name }) => moduleSlug(name) === module) : undefined));
   if (!current)
     return (
@@ -689,6 +693,8 @@ export function Modules({
         0,
       );
   const fixed = Boolean(page?.fixed ?? emptySlots);
+  const moduleTitle = moduleName(current.id, run.pathway);
+  const savedOutputs = <SavedOutputs current={current} entry={entry} />;
   return (
     <div className="cs-mod-frame grid min-w-0 gap-4 lg:grid-cols-[232px_minmax(0,1fr)]">
       <ReadingProgress />
@@ -702,7 +708,26 @@ export function Modules({
         trackSections
       />
       <div className="flex min-w-0 flex-col gap-4">
-        <SavedOutputs current={current} entry={entry} />
+        {hasIq ? (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {savedOutputs}
+            <SurfaceAsk
+              view={returnView}
+              rowId={current.id}
+              issuerId={run.issuerKey ?? undefined}
+              defaultHash={moduleHref(current.id)}
+              className="ml-auto flex flex-wrap items-center gap-2"
+            >
+              <AskInResearchNotes
+                issuer={run.issuer}
+                prompt={"Summarize the key findings in " + moduleTitle + " for " + run.issuer + "."}
+              />
+            </SurfaceAsk>
+            <IssuerDraftLinks issuerId={run.issuerKey} />
+          </div>
+        ) : (
+          savedOutputs
+        )}
         {entry && page ? (
           <ModulePage
             key={entry.output.id}

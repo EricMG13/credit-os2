@@ -71,12 +71,32 @@ export const ISSUER_ID = "Issuer ID";
 export const ISSUE_CLASSIFICATION = "Issue classification";
 /** The Issue classification options; the screen adds its own blank "Choose classification". */
 export const ISSUE_CLASSES = { investment_grade: "Investment grade", high_yield: "High yield" };
+export const DEAL_STAGE = "Deal stage";
+export const DEAL_STAGES = {
+  pre_launch: "Pre-launch",
+  marketed: "Marketed",
+  priced: "Priced",
+  executed: "Executed",
+  secondary: "Secondary",
+};
+export type DealStage = keyof typeof DEAL_STAGES;
+
+export function isDealStage(value: unknown): value is DealStage {
+  return typeof value === "string" && Object.hasOwn(DEAL_STAGES, value);
+}
+
 export const LEGAL_DOCUMENTS = "Legal documents";
 export const LEGAL_CHOICES = {
   none: "No agreement",
   executed: "Executed agreement",
   draft: "Draft agreement",
+  summary_terms: "Summary terms / term sheet (Provisional Terms)",
 };
+
+export function needsAgreementFile(legal: string) {
+  return legal === "executed" || legal === "draft";
+}
+
 /** The file boxes beside the agreement, by the key the run's attachments carry. */
 export const ATTACHMENTS = {
   management_bridge: "Management EBITDA bridge",
@@ -258,6 +278,7 @@ const PLAIN_BOXES: Readonly<Record<string, readonly [section: string, label: str
   "run.as_of": [ISSUER_CASE, "As-of date"],
   "run.reporting_currency": [ISSUER_CASE, "Reporting currency"],
   "run.run_type": [PURPOSE_STEP, RUN_PURPOSE_LABEL],
+  "run.deal_stage": [CONTEXT_DETAILS, DEAL_STAGE],
   "run.case_kind": [PURPOSE_STEP, CASE_KIND_LABEL],
   "run.pathway": [PURPOSE_STEP, PATHWAY_LABEL],
   "run.cutoff": ["", "Research cutoff"],

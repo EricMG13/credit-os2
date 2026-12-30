@@ -142,6 +142,8 @@ _TEMPLATE_BY_APP_KEY = {
     "undrawn": "Undrawn revolver",
     "liquidity": "Liquidity",
     "tax_wc": "Cash taxes and working capital, combined",
+    "cash_tax": "Cash taxes",
+    "working_capital": "Change in working capital",
 }
 _APP_ROW_TARGETS: dict[str, str] = {
     **{
@@ -1256,6 +1258,10 @@ _OUTFLOW_ROWS: Mapping[str, tuple[str, ...]] = {
     "dividends": ("Dividends",),
     "acquisitions": ("Acquisitions",),
 }
+_SEPARATED_CASH_FLOW_ROWS = {
+    "cash_tax": "Cash taxes",
+    "working_capital": "Change in working capital",
+}
 _AMOUNTS = (
     "revenue",
     "interest",
@@ -1268,6 +1274,7 @@ _AMOUNTS = (
     "undrawn",
     "liquidity",
     "net_debt",
+    *_SEPARATED_CASH_FLOW_ROWS,
 )
 _EBITDA_ROWS: Mapping[EbitdaBasis, str] = {
     "adj_ebitda": "Adj. EBITDA",
@@ -1308,6 +1315,8 @@ class ForecastYearBaseline:
     liquidity: str | None
     net_debt: str | None
     drivers: Mapping[str, str | None]  # exact decimal strings from forecast_exact.json
+    cash_tax: str | None = None
+    working_capital: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1455,7 +1464,9 @@ def _fixed(value: object) -> str | None:
     return format(number, "f")
 
 
-def _outflow_signs(blocks: Sequence[snap.Block]) -> dict[str, Literal[-1, 1]]:
+def _outflow_signs(
+    blocks: Sequence[snap.Block], years: Sequence[ForecastYearBaseline]
+) -> dict[str, Literal[-1, 1]]:
     """-1 where the handoff writes a negative figure on the account's Cash flow row (CS-R3)."""
     negative = {
         cell.row
@@ -1464,15 +1475,24 @@ def _outflow_signs(blocks: Sequence[snap.Block]) -> dict[str, Literal[-1, 1]]:
         for cell in block.cells
         if cell.kind != snap.GAP and (value := _plain(cell.text)) and Decimal(value) < 0
     }
+    rows_by_account = {
+        **_OUTFLOW_ROWS,
+        **{
+            key: (label,)
+            for key, label in _SEPARATED_CASH_FLOW_ROWS.items()
+            if any(getattr(year, key) is not None for year in years)
+        },
+    }
     return {
-        account: -1 if negative.intersection(rows) else 1 for account, rows in _OUTFLOW_ROWS.items()
+        account: -1 if negative.intersection(rows) else 1
+        for account, rows in rows_by_account.items()
     }
 
 
 def _driver_values(drivers: Mapping[str, Any], index: int, count: int) -> dict[str, str | None]:
     """The year's value of each driver; None where the driver does not state one per year."""
     found: dict[str, str | None] = {}
-    for name in DRIVERS:
+    for name in (*DRIVERS, "cash_tax_pct_revenue", "working_capital_pct_revenue"):
         driver = drivers.get(name)
         if not isinstance(driver, dict):
             continue
@@ -1688,7 +1708,7 @@ def _forecast_engine(
     return ForecastEngineSpec(
         basis,
         mode,
-        _outflow_signs(sheet.blocks),
+        _outflow_signs(sheet.blocks, (*base_years, *downside_years)),
         anchor,
         revenue,
         debt,

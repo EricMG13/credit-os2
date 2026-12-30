@@ -692,6 +692,30 @@ describe("AdminConsole", () => {
     expect(line).not.toHaveClass("text-small");
     expect(line.className).not.toContain("text-[var(--cs-ink)]");
   });
+
+  it("draws no unmatched-inputs section and reads no profile with sign-in off", async () => {
+    const fetch = stubRoutes({
+      "/auth/me": () =>
+        Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
+      "/connected/iq/unmatched": () => Response.json({ topics: [], issuers: [] }),
+      "/connected/context": () =>
+        Response.json({
+          iq_inputs: true,
+          run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
+          identity: { issuer_name: "", issuer_id: "" },
+          copilot_models: {},
+          submission_caps_usd: {},
+          run_access: { can_prepare: false },
+        }),
+    });
+    render(<AdminConsole mode="live" readOnly={false} signIn={false} signal={false} />);
+    await screen.findByRole("region", { name: "Configured models" });
+    expect(screen.queryByText(/Unmatched analyst inputs/i)).toBeNull();
+    expect(screen.queryByRole("region", { name: /Unmatched analyst inputs/i })).toBeNull();
+    const asked = fetch.mock.calls.map(([address]) => address);
+    expect(asked).not.toContain("/auth/me");
+    expect(asked).not.toContain("/connected/iq/unmatched");
+  });
 });
 
 describe("RecoveryStates", () => {

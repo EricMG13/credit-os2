@@ -1,6 +1,11 @@
+import { render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { forecastCaseOptions } from "../visuals/LegacyForecast";
-import { forecastTraceContext, type ForecastModel } from "./ForecastRecord";
+import {
+  forecastTraceContext,
+  RecordedForecastAssumptions,
+  type ForecastModel,
+} from "./ForecastRecord";
 
 const CASH_PROXY = "Cash proxy (not issuer free cash flow)";
 const value = (exact: string) => ({ status: "value", exact, display: exact });
@@ -98,4 +103,44 @@ it("identifies a same-label column by its recorded raw group in the trace, not i
   });
   expect(one.statement).toContain("Downside drivers · Downside drivers · FY2027E: 8");
   expect(one.statement).not.toContain("FY2027E: 7");
+});
+
+it("names the separate cash tax and working capital drivers beside the combined one", () => {
+  const driver = (...values: string[]) => ({
+    values,
+    rationale: "Synthetic.",
+    limitation: null,
+  });
+  render(
+    <RecordedForecastAssumptions
+      document={{
+        years: [
+          { year: 2026, start: "2025-04-01", end: "2026-03-31" },
+          { year: 2027, start: "2026-04-01", end: "2027-03-31" },
+        ],
+        base_drivers: {
+          revenue_growth: driver("0.05", "0.05"),
+          tax_wc_pct_revenue: driver("0.10", "0.10"),
+          dividends: driver("20", "20"),
+          cash_tax_pct_revenue: driver("0.12", "0.12"),
+          working_capital_pct_revenue: driver("-0.02", "-0.02"),
+        },
+      }}
+    />,
+  );
+  const rows = screen.getAllByRole("row").slice(1);
+  expect(rows.map((row) => within(row).getAllByRole("rowheader")[0]?.textContent)).toEqual([
+    "Revenue growth",
+    "Tax and working capital as a share of revenue",
+    "Cash tax as a share of revenue",
+    "Working capital as a share of revenue",
+    "Dividends",
+  ]);
+  // A positive tax share and a negative working-capital share add up to the combined 0.10.
+  const cellsOf = (at: number) =>
+    within(rows[at] as HTMLElement)
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+  expect(cellsOf(2).slice(1, 3)).toEqual(["0.12", "0.12"]);
+  expect(cellsOf(3).slice(1, 3)).toEqual(["-0.02", "-0.02"]);
 });

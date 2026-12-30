@@ -1,6 +1,70 @@
-"""Pure-stdlib schema literals and regexes shared by launcher checks and library readers."""
+"""Pure-stdlib handoff grammars shared by launcher checks and library readers."""
 
 import re
+from collections.abc import Mapping, Sequence
+
+FORECAST_SCHEMA_VERSION = "cpos-forecast-inputs/1"
+FORECAST_SCHEMA_VERSION_V2 = "cpos-forecast-inputs/2"
+FORECAST_DRIVERS = (
+    "revenue_growth",
+    "ebitda_margin",
+    "capex_pct_revenue",
+    "tax_wc_pct_revenue",
+    "interest_rate",
+    "dividends",
+    "debt_repayment",
+)
+
+
+def front_matter_span(lines: Sequence[str]) -> tuple[int, int] | None:
+    """Return leading delimiter indexes. A missing close is the length of the input."""
+    first = next((index for index, line in enumerate(lines) if line.strip()), None)
+    if first is None or lines[first].strip() != "---":
+        return None
+    end = next((i for i in range(first + 1, len(lines)) if lines[i].rstrip() == "---"), len(lines))
+    return first, end
+
+
+def declines_forecast(document: Mapping[str, object]) -> bool:
+    drivers = document.get("base_drivers")
+    return (
+        isinstance(drivers, dict)
+        and bool(drivers)
+        and all(
+            isinstance(driver, dict)
+            and isinstance(values := driver.get("values"), list)
+            and bool(values)
+            and all(value is None for value in values)
+            for driver in drivers.values()
+        )
+    )
+
+
+def require_layer1_decline(document: Mapping[str, object]) -> None:
+    """Validate the accepted CP-1 all-null forecast, including historic blocks without a version."""
+    drivers = document.get("base_drivers")
+    if (
+        not isinstance(drivers, dict)
+        or drivers.keys() != set(FORECAST_DRIVERS)
+        or not all(
+            isinstance(driver, dict) and driver.get("values") == [None, None, None]
+            for driver in drivers.values()
+        )
+    ):
+        raise ValueError("a layer-1 decline needs all seven drivers with three nulls each")
+    limits = document.get("scope_limits")
+    if (
+        not isinstance(limits, list)
+        or not limits
+        or not all(isinstance(limit, str) and limit.strip() for limit in limits)
+    ):
+        raise ValueError("a layer-1 decline needs at least one non-blank reason in scope_limits")
+    if any(
+        document.get(key) is not None
+        for key in ("downside_shock", "upside_drivers", "downside_drivers", "facilities")
+    ):
+        raise ValueError("a layer-1 decline leaves the shock, cases and facilities null")
+
 
 CHART_PREFIX = "Chart data: "
 CHART_LAST_COLUMNS = ("Reporting unit", "Basis and limitation")

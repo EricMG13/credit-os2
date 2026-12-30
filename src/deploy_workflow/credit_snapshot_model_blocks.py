@@ -1431,6 +1431,8 @@ def _metric_name(key: str) -> str:
         "capex": "Capital expenditure",
         "fcf": "Cash proxy (not issuer free cash flow)",
         "tax_wc": "Cash taxes and working capital, combined",
+        "cash_tax": "Cash taxes",
+        "working_capital": "Change in working capital",
         "opening_debt": "Opening debt",
         "closing_debt": "Closing debt (carrying value)",
         "opening_cash": "Opening cash",

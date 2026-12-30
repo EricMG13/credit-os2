@@ -10,10 +10,11 @@ import statistics
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_CAP_USD, PATHWAY_MODULES
+from deploy_vii.contracts import DEACTIVATED_PATHWAYS, PATHWAY_MODULES
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.runs import FORECAST_CODE
+from deploy_workflow.storage_core.caps import new_run_caps_map
 
 log = logging.getLogger(__name__)
 
@@ -65,10 +66,11 @@ def _whole(record: runs.Record, pathway_modules: tuple[str, ...]) -> bool:
 
 def profiles(layout: Layout) -> dict[str, dict[str, int | None]]:
     """``{pathway: {"typical_minutes": int | None, "depth": 1-5}}`` for the offered pathways."""
+    caps = new_run_caps_map()
     offered = {
         pathway: modules
         for pathway, modules in PATHWAY_MODULES.items()
-        if pathway in PATHWAY_CAP_USD and pathway != CUSTOM and pathway not in DEACTIVATED_PATHWAYS
+        if pathway in caps and pathway != CUSTOM and pathway not in DEACTIVATED_PATHWAYS
     }
     found: dict[str, list[float]] = {pathway: [] for pathway in offered}
     records, _unreadable = runs.load_readable(layout)

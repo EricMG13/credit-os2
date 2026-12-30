@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import multiprocessing as mp
+import os
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from multiprocessing.connection import Connection
 from multiprocessing.synchronize import Barrier
@@ -429,3 +431,112 @@ def test_the_service_names_the_remedy_when_it_cannot_open_the_store(tmp_path):
     said = str(refused.value)
     assert said.startswith(f"cannot open the store under {tmp_path}: the store at schema version 5")
     assert "delete the development store" in said
+
+
+def test_open_db_read_only_refuses_writes_and_does_not_create(tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    with pytest.raises(StoreError):
+        open_db(missing, read_only=True)
+    assert not missing.exists()
+
+    open_db(tmp_path).close()
+    ro = open_db(tmp_path, read_only=True)
+    try:
+        assert ro.execute("SELECT COUNT(*) FROM sources").fetchone()[0] == 0
+        with pytest.raises(sqlite3.OperationalError):
+            ro.execute("INSERT INTO meta(key, value) VALUES('k', 'v')")
+    finally:
+        ro.close()
+
+
+def test_open_db_read_only_refuses_uninitialized_empty_file(tmp_path: Path) -> None:
+    signal_dir = tmp_path / "signal"
+    signal_dir.mkdir()
+    (signal_dir / "signal.db").write_bytes(b"")
+    with pytest.raises(StoreError):
+        open_db(tmp_path, read_only=True)
+
+
+def test_open_db_read_only_does_not_migrate_or_switch_journal_mode(tmp_path: Path) -> None:
+    from deploy_workflow.signal import store
+
+    folder = tmp_path / "signal"
+    folder.mkdir()
+    db = sqlite3.connect(folder / "signal.db")
+    try:
+        db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.executescript(store.MIGRATIONS[0] + store.MIGRATIONS[1])
+        db.execute("INSERT INTO meta VALUES('schema_version', '2')")
+        db.commit()
+    finally:
+        db.close()
+    with closing(open_db(tmp_path, read_only=True)) as ro:
+        assert ro.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+    assert _meta(tmp_path) == {"schema_version": "2"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions and links")
+def test_open_db_read_only_refuses_symlinks_and_hardlinks(tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    writer = open_db(target)
+    try:
+        propose_source(writer, "Authority", "regulator", "https://example.org/feed", "A")
+        target_db = target / "signal" / "signal.db"
+
+        symlink_root = tmp_path / "symlink_root"
+        symlink_dir = symlink_root / "signal"
+        symlink_dir.mkdir(parents=True)
+        (symlink_dir / "signal.db").symlink_to(target_db)
+        symlink_dir.chmod(0o555)
+        try:
+            with pytest.raises(StoreError):
+                open_db(symlink_root, read_only=True)
+        finally:
+            symlink_dir.chmod(0o700)
+
+        dir_link_root = tmp_path / "dir_link_root"
+        dir_link_root.mkdir()
+        (dir_link_root / "signal").symlink_to(target / "signal", target_is_directory=True)
+        with pytest.raises(StoreError):
+            open_db(dir_link_root, read_only=True)
+
+        hardlink_root = tmp_path / "hardlink_root"
+        hardlink_dir = hardlink_root / "signal"
+        hardlink_dir.mkdir(parents=True)
+        os.link(target_db, hardlink_dir / "signal.db")
+        hardlink_dir.chmod(0o555)
+        try:
+            with pytest.raises(StoreError):
+                open_db(hardlink_root, read_only=True)
+        finally:
+            hardlink_dir.chmod(0o700)
+    finally:
+        writer.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions and links")
+def test_read_only_query_checks_journal_and_file_mode(tmp_path: Path) -> None:
+    from deploy_workflow.signal import store
+
+    open_db(tmp_path).close()
+    signal_dir = tmp_path / "signal"
+    db_file = signal_dir / "signal.db"
+    journal = signal_dir / "signal.db-journal"
+    journal.write_bytes(b"hot-journal")
+    db_file.chmod(0o444)
+    signal_dir.chmod(0o555)
+    try:
+        assert store._read_only_query(db_file) == "mode=ro"
+    finally:
+        signal_dir.chmod(0o700)
+        db_file.chmod(0o600)
+
+    journal.unlink()
+    signal_dir.chmod(0o555)
+    try:
+        assert store._read_only_query(db_file) == "mode=ro"
+        db_file.chmod(0o444)
+        assert store._read_only_query(db_file) == "mode=ro&immutable=1"
+    finally:
+        signal_dir.chmod(0o700)
+        db_file.chmod(0o600)

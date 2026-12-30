@@ -300,6 +300,23 @@ def test_launch_refuses_linked_attempt_dir(
     assert not list(outside.iterdir())
 
 
+def test_seal_writer_refuses_linked_attempt_dir(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    run = tmp_path / "run"
+    attempt = run / "requests" / "CP-0" / "fingerprint"
+    attempt.parent.mkdir(parents=True)
+    (outside := tmp_path / "outside").mkdir()
+    attempt.symlink_to(outside, target_is_directory=True)
+    put_inside = Mock(wraps=cpos._put_inside)
+    monkeypatch.setattr(cpos, "_put_inside", put_inside)
+
+    with pytest.raises(hc.SignalAuthorityRevoked, match="^signal_authority_symlink$"):
+        cpos._put_attempt_authority(
+            run, attempt / "1.signal_authority.json", key.EMPTY_AUTHORITY_BYTES
+        )
+    put_inside.assert_not_called()
+    assert not list(outside.iterdir())
+
+
 def test_launch_seal_refuses_linked_seal_file(
     pending: PendingAnswer, capsys: Capture, tmp_path: Path
 ) -> None:

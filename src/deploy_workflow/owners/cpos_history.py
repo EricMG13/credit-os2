@@ -307,10 +307,10 @@ def _handoff_attempt_authority(
 
 
 def _legacy_manifest_origins(
-    manifest: Mapping[str, Any], handoffs: Mapping[str, Any]
+    manifest: Mapping[str, Any], modules: set[str]
 ) -> dict[str, LegacySignalOrigin]:
     raw = manifest.get("legacy_signal_origins", {})
-    if not isinstance(raw, Mapping) or not raw.keys() <= handoffs.keys():
+    if not isinstance(raw, Mapping) or not raw.keys() <= modules:
         raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
     try:
         return {module: LegacySignalOrigin.model_validate(value) for module, value in raw.items()}
@@ -319,13 +319,19 @@ def _legacy_manifest_origins(
 
 
 def _selected_handoff_authority(
-    folder: Path, manifest: Mapping[str, Any], require_sealed: bool
+    folder: Path, manifest: Mapping[str, Any], require_sealed: bool, completion: Mapping[str, Any]
 ) -> AdmittedSignalSet:
     """Verify each selected handoff against either its seal or its approved legacy attempt."""
     handoffs = manifest.get("handoffs")
     if not isinstance(handoffs, Mapping):
         return AdmittedSignalSet()
-    origins = _legacy_manifest_origins(manifest, handoffs)
+    modules = _snapshot_modules(manifest, completion, handoffs)
+    origins = _legacy_manifest_origins(manifest, handoffs.keys() | modules.keys())
+    for module in origins.keys() - handoffs.keys():
+        response = modules[module]
+        if not isinstance(response, str):
+            raise SignalAuthorityRevoked(f"signal_authority_legacy_origin_invalid: {module}")
+        verify_legacy_attempt(folder, module, response, origins[module])
     admitted = AdmittedSignalSet()
     for module, entry in handoffs.items():
         if not isinstance(module, str) or not isinstance(entry, Mapping):
@@ -340,6 +346,19 @@ def _selected_handoff_authority(
                 _handoff_attempt_authority(folder, module, entry, require_sealed)
             )
     return admitted
+
+
+def _snapshot_modules(
+    manifest: Mapping[str, Any], completion: Mapping[str, Any], handoffs: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    modules = completion.get("modules")
+    if (
+        manifest.get("layout") is not None
+        or completion.get("kind") != "cpos-handoff-snapshot/1"
+        or not isinstance(modules, Mapping)
+    ):
+        return {}
+    return modules if handoffs.keys() <= modules.keys() else {}
 
 
 def _read_completion_and_manifest(
@@ -376,7 +395,7 @@ def run_signal_authority(folder: Path, manifest_sha: str | None = None) -> Admit
         require_sealed = sealed or req_sealed
         if require_sealed and not sealed:
             raise SignalAuthorityRevoked("signal_authority_missing: delivery manifest unsealed")
-        mod_acc = _selected_handoff_authority(folder, manifest, require_sealed)
+        mod_acc = _selected_handoff_authority(folder, manifest, require_sealed, completion)
         if (inner_raw := _matching_delivery_json(folder, completion, require_sealed)) is not None:
             inner_set = _receipt_signal_authority(
                 json_object(inner_raw, "delivery.json"), "delivery.json"

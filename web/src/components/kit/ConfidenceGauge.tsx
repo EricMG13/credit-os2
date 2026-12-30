@@ -1,15 +1,7 @@
-const SIZE = 64;
-const STROKE = 6;
-const RADIUS = (SIZE - STROKE) / 2;
-const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+import type { TrustStripData } from "@/pages/connected/publishedReport";
+import { LegacyArchiveBadge, TrustStrip } from "../TrustStrip";
 
 type Tone = "green" | "amber" | "red";
-
-const ARC_CLASS: Record<Tone, string> = {
-  green: "stroke-pastel-green-ink",
-  amber: "stroke-pastel-amber-ink",
-  red: "stroke-pastel-red-ink",
-};
 
 const WORD_CLASS: Record<Tone, string> = {
   green: "text-pastel-green-ink",
@@ -38,39 +30,30 @@ function toneFromValue(value: number): Tone {
   return "red";
 }
 
-/**
- * Ring gauge for a module's published confidence score (0 to 100): the score inside the ring and
- * the module's own status word beside it. When the score is 0 with an insufficient-information
- * band (D-05 / W-01), renders a compact neutral pill instead of an empty red ring. Delivery writes
- * no word of its own.
- */
-export function ConfidenceGauge({ value, band }: { value: number; band: string }) {
-  const word = band.trim();
-  const name = word
-    ? `Confidence score ${String(value)}, ${word}`
-    : `Confidence score ${String(value)}`;
-  if (value === 0 && /insufficient/i.test(word)) {
-    return (
-      <div
-        data-gauge
-        role="meter"
-        aria-label={name}
-        aria-valuenow={value}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        className="inline-flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-ds-full border border-border-subtle bg-surface-subtle px-2.5 py-1 text-small font-medium text-text-small-strong"
-      >
-        <span className="font-semibold text-text-primary tabular-nums">{value}</span>
-        <span aria-hidden="true">{" · "}</span>
-        <span>{word}</span>
-      </div>
-    );
-  }
-  const tone = toneFromWord(word) ?? toneFromValue(value);
-  const clamped = Math.max(0, Math.min(100, value));
-  const offset = CIRCUMFERENCE * (1 - clamped / 100);
+export function ConfidenceGauge({
+  value,
+  band,
+  word,
+  trustStrip,
+  legacy = false,
+}: {
+  value?: number;
+  band?: string;
+  word?: string;
+  trustStrip?: TrustStripData;
+  legacy?: boolean;
+}) {
+  if (trustStrip) return <TrustStrip data={trustStrip} compact />;
+  if (value === undefined) return null;
+
+  const label = (word ?? band ?? "").trim();
+  const tone = /insufficient/i.test(label)
+    ? "text-text-small-strong"
+    : WORD_CLASS[toneFromWord(label) ?? toneFromValue(value)];
+  const name = `Confidence score ${value.toString()}${label ? `, ${label}` : ""}`;
+
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <div
         data-gauge
         role="meter"
@@ -78,41 +61,17 @@ export function ConfidenceGauge({ value, band }: { value: number; band: string }
         aria-valuenow={value}
         aria-valuemin={0}
         aria-valuemax={100}
-        className="relative size-16 shrink-0"
+        className={`inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-ds-full border border-border-subtle bg-surface-subtle px-2 py-1 text-small font-medium tabular-nums ${tone}`}
       >
-        <svg
-          width={SIZE}
-          height={SIZE}
-          viewBox={`0 0 ${String(SIZE)} ${String(SIZE)}`}
-          aria-hidden="true"
-          className="-rotate-90"
-        >
-          <circle
-            cx={SIZE / 2}
-            cy={SIZE / 2}
-            r={RADIUS}
-            fill="none"
-            strokeWidth={STROKE}
-            className="stroke-pastel-grey-fill"
-          />
-          <circle
-            data-arc
-            cx={SIZE / 2}
-            cy={SIZE / 2}
-            r={RADIUS}
-            fill="none"
-            strokeWidth={STROKE}
-            strokeLinecap="round"
-            strokeDasharray={CIRCUMFERENCE}
-            strokeDashoffset={offset}
-            className={ARC_CLASS[tone]}
-          />
-        </svg>
-        <span className="absolute inset-0 flex items-center justify-center text-h4 font-semibold text-text-primary tabular-nums">
-          {value}
-        </span>
+        <span className={label ? "font-semibold text-text-primary" : "font-semibold"}>{value}</span>
+        {label ? (
+          <>
+            <span aria-hidden="true">{" · "}</span>
+            <span>{label}</span>
+          </>
+        ) : null}
       </div>
-      {word ? <span className={`text-small font-medium ${WORD_CLASS[tone]}`}>{word}</span> : null}
+      {legacy ? <LegacyArchiveBadge /> : null}
     </div>
   );
 }

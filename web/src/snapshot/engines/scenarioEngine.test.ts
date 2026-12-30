@@ -9,6 +9,7 @@ import type {
   SnapshotPayload,
 } from "../types";
 import {
+  cellKey,
   DEFAULT_CASE_ASSUMPTIONS,
   DEFAULT_MODEL_ASSUMPTIONS,
   setAllDriverDelta,
@@ -404,6 +405,29 @@ describe("scenarioEngine constants and presets", () => {
 });
 
 describe("buildScenarioLens", () => {
+  it("uses the entered FCF at full precision in scenario totals", () => {
+    const lens = buildScenarioLens(makeModel(), KPIS, DEFAULT_MODEL_ASSUMPTIONS, {
+      [cellKey("Cash flow|FCF", "B1")]: 61.0000005,
+    });
+    expect(lens?.base.cumFcf).toBe(220.5100005);
+  });
+
+  it("keeps exact cumulative FCF across cancellation before converting to numbers", () => {
+    const model = makeModel();
+    const fcf = model.sections
+      .find((section) => section.title === "Cash flow")
+      ?.rows.find((row) => row.label === "FCF");
+    if (fcf === undefined) throw new Error("Missing fixture FCF row");
+    fcf.cells = {
+      ...fcf.cells,
+      B1: cell("10000000000000000.1"),
+      B2: cell("0.2"),
+      B3: cell("-10000000000000000"),
+    };
+    const lens = buildScenarioLens(model, KPIS, DEFAULT_MODEL_ASSUMPTIONS, {});
+    expect(lens?.base.cumFcf).toBe(0.3);
+  });
+
   it("returns null on a historic-only model with no base_years", () => {
     const model = makeModel({ baseYears: [], downYears: [] });
     expect(buildScenarioLens(model, KPIS, DEFAULT_MODEL_ASSUMPTIONS, {})).toBeNull();

@@ -196,10 +196,13 @@ def run_context_block(ctx: RunContext) -> str:
 
 
 def cp0_run_context_block(ctx: RunContext) -> str:
-    """CP-0's run context: ``run_context_block`` plus ``attachments.legal_documents`` (Phase 5
-    Task 6, P5T1-R9), the declared mode of the legal documents. The mode is a closed set
-    (`executed`, `draft` or `none`) the context loader has already checked; it is data, never an
-    instruction, and is written as JSON like every other value of the block."""
+    """CP-0's run context includes the checked legal document mode and any supplied deal stage.
+
+    The mode is `executed`, `draft`, `summary_terms` or `none`. Both fields are JSON data.
+    An empty deal stage is omitted from the block for legacy contexts.
+    """
     body = _run_context_body(ctx)
     body["attachments"] = {"legal_documents": ctx.attachments.legal_documents}
+    if ctx.run.deal_stage != "":
+        body["deal_stage"] = ctx.run.deal_stage
     return data_block("CONTEXT", RUN_CONTEXT_ID, json.dumps(body, sort_keys=True))

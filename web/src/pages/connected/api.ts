@@ -47,6 +47,7 @@ const PRIVATE_RUN_CONTEXT_FIELDS = new Set([
   "account_id",
   "accountId",
   "copilot_models",
+  "iq_inputs",
   "profile_id",
   "profile_type",
   "profileType",
@@ -486,6 +487,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
     copilot_models: copilotModels,
     run_access: access,
     bics,
+    iq_inputs: iqInputs,
     ...receivedTemplate
   } = await request<
     Context & {
@@ -493,6 +495,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
       copilot_models?: Record<string, string[]>;
       run_access?: unknown;
       bics?: BicsList;
+      iq_inputs?: unknown;
     }
   >("/connected/context", { signal });
   const template = Object.fromEntries(
@@ -505,6 +508,7 @@ export async function getContext(signal: AbortSignal, signIn = false) {
     showCosts: false,
     profiles: readProfiles(profiles),
     bics,
+    iqInputs: iqInputs === true,
     ...(signIn ? { runAccess: readRunAccess(access) } : {}),
   };
 }

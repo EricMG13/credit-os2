@@ -247,6 +247,32 @@ def test_fast_tests_workflow_runs_trusted_inline_pytest_with_concurrency():
     assert "tests proof/test_launcher.py" in workflow
 
 
+def test_fast_tests_workflow_replaces_only_original_shard_one() -> None:
+    text = (ROOT / ".github" / "workflows" / "fast-tests.yml").read_text(encoding="utf-8")
+    shard = yaml.safe_load(text)["jobs"]["shard"]
+    assert shard["timeout-minutes"] == 30
+    assert shard["strategy"]["fail-fast"] is False
+
+    matrix = shard["strategy"]["matrix"]
+    assert set(matrix) == {"shard", "include"}
+    default_total = shard["env"]["PYTEST_SHARD_TOTAL"]
+    ordinary = [(index, default_total) for index in matrix["shard"]]
+    assert ordinary == [(index, 10) for index in (0, 2, 3, 4, 5, 6, 7, 8, 9)]
+    replacements = [(row["shard"], row["total"]) for row in matrix["include"]]
+    assert replacements == [(1, 40), (11, 40), (21, 40), (31, 120), (71, 120), (111, 120)]
+    pytest_env = shard["steps"][-1]["env"]
+    assert pytest_env["PYTEST_SHARD_INDEX"] == "${{ matrix.shard }}"
+    assert pytest_env["PYTEST_SHARD_TOTAL"] == "${{ matrix.total || env.PYTEST_SHARD_TOTAL }}"
+
+    partitions = ordinary + replacements
+    assert all(type(value) is int for partition in partitions for value in partition)
+    # Every shard total divides 120, so these residues cover every CRC32 outcome.
+    for residue in range(120):
+        assert sum(residue % total == index for index, total in partitions) == 1, residue
+        in_replacements = any(residue % total == index for index, total in replacements)
+        assert in_replacements == (residue % 10 == 1), residue
+
+
 def test_fast_tests_workflow_gates_shards_on_ubuntu_preflight() -> None:
     text = (ROOT / ".github" / "workflows" / "fast-tests.yml").read_text(encoding="utf-8")
     workflow = yaml.safe_load(text)

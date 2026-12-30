@@ -14,9 +14,7 @@ function draw(confidence: Confidence) {
     </RunContext.Provider>,
   );
 }
-const arc = (container: HTMLElement) => container.querySelector("[data-gauge] svg [data-arc]");
-
-it("draws a High score as a green ring gauge with its number inside", () => {
+it("draws a High score as a green pill with its number inside", () => {
   const { container } = draw({ value: 89, band: "High" });
   const meter = screen.getByRole("meter");
   expect(meter).toHaveAttribute("aria-valuenow", "89");
@@ -25,8 +23,8 @@ it("draws a High score as a green ring gauge with its number inside", () => {
   const gauge = container.querySelector("[data-gauge]");
   expect(gauge).not.toBeNull();
   expect(gauge).toHaveTextContent("89");
-  expect(arc(container)).not.toBeNull();
-  expect(arc(container)?.classList.contains("stroke-pastel-green-ink")).toBe(true);
+  expect(gauge?.querySelector("svg")).toBeNull();
+  expect(gauge).toHaveClass("text-pastel-green-ink");
   expect(screen.getByText("High")).toBeVisible();
   expect(screen.queryByText(/\/\s*100/)).toBeNull();
   expect(
@@ -37,22 +35,22 @@ it("draws a High score as a green ring gauge with its number inside", () => {
 });
 
 it.each([
-  [62, "Medium", "stroke-pastel-amber-ink"],
-  [40, "Low", "stroke-pastel-red-ink"],
-  [45, "Needs work", "stroke-pastel-red-ink"],
+  [62, "Medium", "text-pastel-amber-ink"],
+  [40, "Low", "text-pastel-red-ink"],
+  [45, "Needs work", "text-pastel-red-ink"],
 ])("colours %i / %s", (value, band, cls) => {
-  const { container } = draw({ value, band });
-  expect(arc(container)?.classList.contains(cls)).toBe(true);
+  draw({ value, band });
+  expect(screen.getByRole("meter")).toHaveClass(cls);
   expect(screen.getByText(band)).toBeVisible();
 });
 
 it.each([
-  [80, "stroke-pastel-green-ink"],
-  [60, "stroke-pastel-amber-ink"],
-  [30, "stroke-pastel-red-ink"],
+  [80, "text-pastel-green-ink"],
+  [60, "text-pastel-amber-ink"],
+  [30, "text-pastel-red-ink"],
 ])("colours an unworded score %i by placeholder band", (value, cls) => {
-  const { container } = draw({ value, band: "" });
-  expect(arc(container)?.classList.contains(cls)).toBe(true);
+  draw({ value, band: "" });
+  expect(screen.getByRole("meter")).toHaveClass(cls);
   expect(screen.queryByText(/^(High|Medium|Low)$/)).toBeNull();
 });
 

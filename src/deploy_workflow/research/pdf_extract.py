@@ -14,10 +14,10 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol, cast
 
 from . import pdf_windows
 
@@ -45,6 +45,23 @@ class PdfExtractResult:
     truncated: bool
 
 
+type _PageStatus = Literal["ok", "unreadable", "error"]
+
+
+@dataclass(frozen=True)
+class PdfPageEntry:
+    page_number: int
+    text: str
+    status: _PageStatus
+
+
+@dataclass(frozen=True)
+class PdfPagesResult:
+    pages: tuple[PdfPageEntry, ...]
+    page_count: int
+    truncated: bool
+
+
 @dataclass(frozen=True)
 class PdfExtractRefused:
     """A refused or failed PDF extraction; never echoes raw PDF content or stderr."""
@@ -54,6 +71,15 @@ class PdfExtractRefused:
 
 
 PdfExtractOutcome = PdfExtractResult | PdfExtractRefused
+
+
+@dataclass(frozen=True)
+class _PdfLimits:
+    timeout_s: float = EXTRACT_TIMEOUT_S
+    max_bytes: int = MAX_PDF_BYTES
+    max_pages: int = MAX_PDF_PAGES
+    max_chars: int = MAX_TEXT_CHARS
+    memory_bytes: int = SUBPROCESS_MEMORY_BYTES
 
 
 def _safe_subprocess_env() -> dict[str, str]:
@@ -132,6 +158,11 @@ def _read_output_json(out_path: Path) -> dict[object, object] | None:
 def _map_result(
     returncode: int, out_path: Path, max_pages: int, max_chars: int
 ) -> PdfExtractOutcome:
+    data = _worker_success(returncode, out_path)
+    return _parse_success(data, max_pages, max_chars) if isinstance(data, dict) else data
+
+
+def _worker_success(returncode: int, out_path: Path) -> dict[object, object] | PdfExtractRefused:
     sigkill = getattr(signal, "SIGKILL", 9)
     if returncode in (EXIT_MEMORY_LIMIT, -sigkill, 128 + sigkill):
         return PdfExtractRefused(
@@ -144,7 +175,7 @@ def _map_result(
     if data is None:
         return PdfExtractRefused("pdf_unreadable", _NO_OUTPUT_REASON)
     if returncode == 0 and data.get("ok") is True:
-        return _parse_success(data, max_pages, max_chars)
+        return data
     if data.get("ok") is False:
         code = data.get("code")
         if code == "pdf_unreadable":
@@ -152,9 +183,50 @@ def _map_result(
     return PdfExtractRefused("pdf_unreadable", _NO_OUTPUT_REASON)
 
 
+def _parse_page_entry(entry: object, number: int) -> PdfPageEntry | None:
+    if not isinstance(entry, dict):
+        return None
+    page_number, text, status = entry.get("page_number"), entry.get("text"), entry.get("status")
+    if type(page_number) is not int or page_number != number or not isinstance(text, str):
+        return None
+    if status not in ("ok", "unreadable", "error") or bool(text) != (status == "ok"):
+        return None
+    return PdfPageEntry(number, text, cast(_PageStatus, status))
+
+
+def _map_pages_result(
+    returncode: int, out_path: Path, max_pages: int, max_chars: int
+) -> PdfPagesResult | PdfExtractRefused:
+    data = _worker_success(returncode, out_path)
+    if isinstance(data, PdfExtractRefused):
+        return data
+    raw_pages = data.get("pages")
+    page_count = data.get("page_count")
+    truncated = data.get("truncated")
+    invalid = PdfExtractRefused("pdf_unreadable", _NO_OUTPUT_REASON)
+    if (
+        not isinstance(raw_pages, list)
+        or type(page_count) is not int
+        or not 0 < len(raw_pages) <= min(page_count, max_pages)
+        or not isinstance(truncated, bool)
+        or (not truncated and len(raw_pages) != page_count)
+        or max_chars <= 0
+    ):
+        return invalid
+    pages = []
+    for number, entry in enumerate(raw_pages, 1):
+        page = _parse_page_entry(entry, number)
+        if page is None:
+            return invalid
+        pages.append(page)
+    if sum(len(page.text) for page in pages) > max_chars:
+        return invalid
+    return PdfPagesResult(tuple(pages), page_count, truncated)
+
+
 def _cpu_limited(returncode: int, sigxcpu: int | None) -> bool:
     if _WINDOWS:
-        return returncode == pdf_windows.CPU_LIMIT_EXIT
+        return returncode in pdf_windows.CPU_LIMIT_EXITS
     return sigxcpu is not None and returncode in (-sigxcpu, 128 + sigxcpu)
 
 
@@ -181,7 +253,32 @@ def extract_pdf_text(  # noqa: PLR0913 - keyword options specified by contract
     command: Sequence[str] | None = None,
 ) -> PdfExtractOutcome:
     """Extract text from ``body`` in an isolated, resource-bounded subprocess."""
-    if problem := _pre_spawn_problem(body, max_bytes):
+    limits = _PdfLimits(timeout_s, max_bytes, max_pages, max_chars, memory_limit_bytes)
+    return _run_pdf_worker(body, limits, command, _map_result)
+
+
+def extract_pdf_pages(
+    raw: bytes,
+    *,
+    timeout_s: float = EXTRACT_TIMEOUT_S,
+    max_bytes: int = MAX_PDF_BYTES,
+    max_pages: int = MAX_PDF_PAGES,
+    max_chars: int = MAX_TEXT_CHARS,
+) -> PdfPagesResult | PdfExtractRefused:
+    """Keep page numbers and extraction status, including for unreadable pages."""
+    limits = _PdfLimits(timeout_s, max_bytes, max_pages, max_chars)
+    return _run_pdf_worker(raw, limits, None, _map_pages_result, preserve_pages=True)
+
+
+def _run_pdf_worker[T](
+    body: bytes,
+    limits: _PdfLimits,
+    command: Sequence[str] | None,
+    map_result: Callable[[int, Path, int, int], T],
+    *,
+    preserve_pages: bool = False,
+) -> T | PdfExtractRefused:
+    if problem := _pre_spawn_problem(body, limits.max_bytes):
         return problem
     base_cmd = (
         list(command)
@@ -200,12 +297,14 @@ def extract_pdf_text(  # noqa: PLR0913 - keyword options specified by contract
             "--output",
             str(out_path),
             "--max-pages",
-            str(max_pages),
+            str(limits.max_pages),
             "--max-chars",
-            str(max_chars),
+            str(limits.max_chars),
             "--memory-bytes",
-            str(memory_limit_bytes),
+            str(limits.memory_bytes),
         ]
+        if preserve_pages:
+            argv.append("--preserve-pages")
         try:
             done = subprocess.run(
                 argv,
@@ -213,17 +312,17 @@ def extract_pdf_text(  # noqa: PLR0913 - keyword options specified by contract
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=timeout_s,
+                timeout=limits.timeout_s,
                 env=_safe_subprocess_env(),
                 check=False,
             )
         except subprocess.TimeoutExpired:
             return PdfExtractRefused(
-                "pdf_timeout", f"pdf_timeout: PDF extraction timed out after {timeout_s:g}s"
+                "pdf_timeout", f"pdf_timeout: PDF extraction timed out after {limits.timeout_s:g}s"
             )
         except OSError:
             return PdfExtractRefused("pdf_unreadable", _NO_OUTPUT_REASON)
-        return _map_result(done.returncode, out_path, max_pages, max_chars)
+        return map_result(done.returncode, out_path, limits.max_pages, limits.max_chars)
 
 
 # ---- isolated child worker (never imported or run in parent) ----------------------------------
@@ -323,57 +422,91 @@ def _extract_pages(
 def _extract_with_pypdf(
     in_path: Path, out_path: Path, max_pages: int, max_chars: int, memory_limit_bytes: int
 ) -> int:
+    limits = _PdfLimits(max_pages=max_pages, max_chars=max_chars, memory_bytes=memory_limit_bytes)
+    return _write_pdf_extract(in_path, out_path, limits)
+
+
+def _numbered_pages(
+    pages: Sequence[_PageLike],
+    page_count: int,
+    limits: _PdfLimits,
+    errors: tuple[type[Exception], ...],
+) -> dict[str, object]:
+    entries: list[PdfPageEntry] = []
+    remaining = limits.max_chars
+    truncated = page_count > limits.max_pages
+    for number in range(1, min(page_count, limits.max_pages) + 1):
+        try:
+            text = (pages[number - 1].extract_text() or "").strip()
+        except errors:
+            entry = PdfPageEntry(number, "", "error")
+        else:
+            entry = PdfPageEntry(number, text, "ok" if text else "unreadable")
+        _check_rss(limits.memory_bytes)
+        if len(entry.text) > remaining:
+            if remaining > 0:
+                entries.append(PdfPageEntry(number, entry.text[:remaining], entry.status))
+            truncated = True
+            break
+        entries.append(entry)
+        remaining -= len(entry.text)
+    return {
+        "pages": [asdict(entry) for entry in entries],
+        "page_count": page_count,
+        "truncated": truncated,
+    }
+
+
+def _write_pdf_extract(
+    in_path: Path, out_path: Path, limits: _PdfLimits, *, preserve_pages: bool = False
+) -> int:
     import struct
     import zlib
 
     import pypdf
     import pypdf.errors
 
-    _check_rss(memory_limit_bytes)
-    try:
-        # Avoid deploy_vii.pdf_text.pypdf_reader_context to preserve parent lazy-import isolation.
-        with pypdf.apply_configuration(disable_legacy_handling=True):
-            reader = pypdf.PdfReader(str(in_path), strict=False)
-        _check_rss(memory_limit_bytes)
-        if reader.is_encrypted:
-            return _write_error(out_path, "pdf_unreadable: encrypted PDF is not supported")
-        page_count = len(reader.pages)
-        if page_count == 0:
-            return _write_error(out_path, "pdf_unreadable: PDF contains no pages")
-        if page_count > max_pages:
-            return _write_error(
-                out_path,
-                f"pdf_unreadable: PDF has {page_count} pages, exceeding {max_pages}-page cap",
-            )
-        joined, truncated = _extract_pages(reader.pages, max_chars, memory_limit_bytes)
-    except (
+    parse_errors = (
         pypdf.errors.PyPdfError,
         OSError,
         EOFError,
         ValueError,
         TypeError,
-        KeyError,
-        IndexError,
         AttributeError,
         ArithmeticError,
         LookupError,
-        UnicodeError,
-        RecursionError,
         RuntimeError,
         struct.error,
         zlib.error,
-    ):
+    )
+    _check_rss(limits.memory_bytes)
+    try:
+        # Avoid deploy_vii.pdf_text.pypdf_reader_context to preserve parent lazy-import isolation.
+        with pypdf.apply_configuration(disable_legacy_handling=True):
+            reader = pypdf.PdfReader(str(in_path), strict=False)
+        _check_rss(limits.memory_bytes)
+        if reader.is_encrypted:
+            return _write_error(out_path, "pdf_unreadable: encrypted PDF is not supported")
+        page_count = len(reader.pages)
+        if page_count == 0:
+            return _write_error(out_path, "pdf_unreadable: PDF contains no pages")
+        if preserve_pages:
+            payload = _numbered_pages(reader.pages, page_count, limits, parse_errors)
+        elif page_count > limits.max_pages:
+            return _write_error(
+                out_path,
+                f"pdf_unreadable: PDF has {page_count} pages, "
+                f"exceeding {limits.max_pages}-page cap",
+            )
+        else:
+            joined, truncated = _extract_pages(reader.pages, limits.max_chars, limits.memory_bytes)
+            if not joined.strip():
+                return _write_error(out_path, "pdf_unreadable: PDF contains no extractable text")
+            payload = {"text": joined, "page_count": page_count, "truncated": truncated}
+    except parse_errors:
         # Fail closed on any pypdf parsing or stream error without echoing untrusted PDF bytes.
         return _write_error(out_path, "pdf_unreadable: could not parse PDF")
-    if not joined.strip():
-        return _write_error(out_path, "pdf_unreadable: PDF contains no extractable text")
-    payload = {
-        "ok": True,
-        "text": joined,
-        "page_count": page_count,
-        "truncated": truncated,
-    }
-    out_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    out_path.write_text(json.dumps({"ok": True, **payload}, ensure_ascii=False), encoding="utf-8")
     return 0
 
 
@@ -384,6 +517,7 @@ def _worker_main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-pages", required=True, type=int)
     parser.add_argument("--max-chars", required=True, type=int)
     parser.add_argument("--memory-bytes", required=True, type=int)
+    parser.add_argument("--preserve-pages", action="store_true")
     args = parser.parse_args(list(argv) if argv is not None else None)
     if _WINDOWS:
         try:
@@ -393,6 +527,11 @@ def _worker_main(argv: Sequence[str] | None = None) -> int:
     else:
         _apply_posix_limits(args.memory_bytes)
     try:
+        if args.preserve_pages:
+            limits = _PdfLimits(
+                max_pages=args.max_pages, max_chars=args.max_chars, memory_bytes=args.memory_bytes
+            )
+            return _write_pdf_extract(args.input, args.output, limits, preserve_pages=True)
         return _extract_with_pypdf(
             args.input, args.output, args.max_pages, args.max_chars, args.memory_bytes
         )

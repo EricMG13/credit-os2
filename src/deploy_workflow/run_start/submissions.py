@@ -80,6 +80,7 @@ from deploy_workflow.intel.news_pack import (
 )
 from deploy_workflow.intel.sanitize import QuarantineError
 from deploy_workflow.intel.windows import DateWindow
+from deploy_workflow.library_index import json_object, read_pinned
 from deploy_workflow.model import budget, run_lock
 from deploy_workflow.model.handoff import (
     WEB_LOOKUP_MODULES,
@@ -116,6 +117,12 @@ from deploy_workflow.research.websearch import (
     usable_search_key,
 )
 from deploy_workflow.run_expectations import Item
+from deploy_workflow.storage_core.caps import (
+    RULED_CAPS_USD,
+    CapResolutionError,
+    admitted_run_ceiling,
+    new_run_cap,
+)
 
 MAX_FILE = 50 * 1024 * 1024
 MAX_FILES = 500
@@ -319,14 +326,16 @@ def _validate_custom(answers: dict[str, Any]) -> None:
 def custom_cap_ok(cap: object) -> bool:
     """Whether ``cap`` is a custom run's cap as the launcher issues it: whole USD from 1 to the
     pathway's ceiling, written without a sign, a zero in front or a decimal point."""
-    return (
+    if not (
         isinstance(cap, str)
         and cap.isascii()
-        and len(cap) <= len(str(int(PATHWAY_CAP_USD[CUSTOM])))
+        and len(cap) <= len(str(RULED_CAPS_USD[CUSTOM]))
         and cap.isdigit()
-        and cap == str(int(cap))
-        and 1 <= int(cap) <= int(PATHWAY_CAP_USD[CUSTOM])
-    )
+        and not cap.startswith("0")
+    ):
+        return False
+    amount = int(cap)
+    return amount == admitted_run_ceiling(amount, CUSTOM)
 
 
 def validated(answers: object) -> Answers:
@@ -1267,17 +1276,28 @@ def document_names(root: Path) -> list[str]:
     return sorted(rel for rel in _stored(root, strict=True) if rel != _CONTEXT_NAME)
 
 
+class FolderDigestOptions(TypedDict, total=False):
+    preset_modules: Sequence[str]
+    cap: str
+
+
+def legacy_folder_cap(pathway: object) -> Decimal | None:
+    """The cap field encoded by historical digest callers that omit an explicit pin."""
+    return PATHWAY_CAP_USD.get(cast(PathwayId, pathway)) if isinstance(pathway, str) else None
+
+
 def folder_digest(
     root: Path,
     answers: Answers,
     *,
     preset_modules: Sequence[str] | None = None,
     file_manifest: Sequence[Sequence[str]] | None = None,
+    cap: Decimal | str | None = None,
 ) -> str:
-    """Bind the current launch settings and source bytes in an upload or queued folder."""
+    """Bind the launch settings and source bytes, preserving the default cap digest format."""
     run = answers["context"].get("run")
-    pathway = run.get("pathway") if isinstance(run, dict) else None
-    cap = PATHWAY_CAP_USD.get(cast(PathwayId, pathway)) if isinstance(pathway, str) else None
+    if cap is None and isinstance(run, dict):
+        cap = legacy_folder_cap(run.get("pathway"))
     files = (
         [list(item) for item in file_manifest]
         if file_manifest is not None
@@ -1338,6 +1358,7 @@ def digest(
     answers: Answers,
     *,
     preset_modules: Sequence[str] | None = None,
+    cap: Decimal | str | None = None,
 ) -> str:
     """SHA-256 over the context, each stored file's name and hash, the modules, the turns, the model
     and the effort, approved cap and the analyst's newest-document date override if supplied.
@@ -1347,17 +1368,10 @@ def digest(
     answers = validated(answers)
     refuse_filed_elsewhere(layout, answers)
     root = files_folder(layout, sid)
-    value = (
-        folder_digest(root, answers)
-        if preset_modules is None
-        else folder_digest(root, answers, preset_modules=preset_modules)
-    )
+    value = folder_digest(root, answers, preset_modules=preset_modules, cap=cap)
     if not root.is_dir():  # a seal renamed the folder before the walk: it saw nothing
-        replacement = files_folder(layout, sid)
-        value = (
-            folder_digest(replacement, answers)
-            if preset_modules is None
-            else folder_digest(replacement, answers, preset_modules=preset_modules)
+        value = folder_digest(
+            files_folder(layout, sid), answers, preset_modules=preset_modules, cap=cap
         )
     return value
 
@@ -1597,13 +1611,18 @@ def _record_issued(
 
 
 def summary(
-    layout: Layout, sid: str, answers: object, actor: RunActor | None = None
+    layout: Layout,
+    sid: str,
+    answers: object,
+    actor: RunActor | None = None,
+    *,
+    host_private_dir: Path | None = None,
 ) -> dict[str, Any]:
     """The launcher's own forecast for these files and answers, with the digest to approve.
 
     The forecast is for the config the answers' model and effort launch with (``runs.config_for``)
-    and at the pathway's cap (``PATHWAY_CAP_USD``), which the answer names (``cap``) and the
-    submission records beside the digest; Submit refuses when the table gives another cap.
+    and at the resolved pathway cap, which the submission records beside the digest.
+    Submit checks that the approval still agrees with the cap in force.
 
     The digest it returns is the one approval this service will accept for the submission: it is
     recorded in ``uploads/<id>/issued``, replaced by each later summary and removed when a summary
@@ -1620,7 +1639,12 @@ def summary(
 
     authorize_draft(layout, sid, actor, bind=True)
     answers = authorized_answers(answers, actor)
-    result = reference_portfolio.bind(layout, sid, _summarise(layout, sid, answers))
+    forecast = (
+        _summarise(layout, sid, answers)
+        if host_private_dir is None
+        else _summarise(layout, sid, answers, host_private_dir=host_private_dir)
+    )
+    result = reference_portfolio.bind(layout, sid, forecast)
     if actor is not None and result.get("digest"):
         result["submitted_by"] = actor.analyst_name
     digest_issued = result.get("digest", "")
@@ -1780,7 +1804,14 @@ def _host_search_fields(
     return {"copilot_search": disclosure, "host_search": host_search}
 
 
-def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
+def _check_custom_summary_cap(prepared: Prepared, limit: Decimal) -> None:
+    if prepared.plan.run.pathway == CUSTOM and prepared.plan.provider_cap_usd > limit:
+        raise Refused("This custom selection exceeds the configured run limit.")
+
+
+def _summarise(
+    layout: Layout, sid: str, answers: object, *, host_private_dir: Path | None = None
+) -> dict[str, Any]:
     try:
         answers = validated(answers)
         config = config_for(answers["model"], answers["effort"])
@@ -1792,21 +1823,26 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
         work = Path(tempfile.mkdtemp(prefix="summary-", dir=layout.state))
         try:
             try:
+                run = load_context(context_bytes(answers))
+                refuse_deactivated(run.run.pathway)
+                new_cap = new_run_cap(
+                    run.run.pathway,
+                    host_private_dir=host_private_dir,
+                    shared_root=layout.root,
+                    fallback_caps=cast("Mapping[str, Decimal]", PATHWAY_CAP_USD),
+                )
+                custom = run.run.pathway == CUSTOM
+                cap = None if custom else new_cap
                 try:
                     before_manifest = document_manifest(files)
-                    before = folder_digest(files, answers, file_manifest=before_manifest)
+                    before = folder_digest(files, answers, file_manifest=before_manifest, cap=cap)
                 except OSError as error:
                     log.warning("summary %s: the files could not be read: %s", sid, error)
                     return {"error": _CHANGED}
-                run = load_context(context_bytes(answers))
-                refuse_deactivated(run.run.pathway)
                 refuse_filed_elsewhere(layout, answers)
                 refuse_filed_after_as_of(files, run.run.as_of)
                 refuse_written_for_other_as_of(files, run.run.as_of)
                 refuse_written_answers_missing(files)
-                custom = run.run.pathway == CUSTOM
-                # A custom run's cap is the launcher's own computed one, shown after `prepare`.
-                cap: Decimal | None = None if custom else PATHWAY_CAP_USD[run.run.pathway]
                 if len(run.identity.issuer_id) > MAX_ISSUER_ID:
                     raise Refused(
                         f"issuer_id is {len(run.identity.issuer_id)} characters; "
@@ -1834,9 +1870,10 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                         signal_root=layout.root,
                     )
                     after_manifest = document_manifest(files)
-                    after = folder_digest(files, answers, file_manifest=after_manifest)
+                    after = folder_digest(files, answers, file_manifest=after_manifest, cap=cap)
                     if before != after or before_manifest != after_manifest:
                         return {"error": _CHANGED}
+                    _check_custom_summary_cap(prepared, new_cap)
                     preset_modules = (
                         tuple(m for m in prepared.ordered if m != "CP-8")
                         + (("CP-MODEL",) if "CP-MODEL" in prepared.selected_modules else ())
@@ -1849,6 +1886,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                             answers,
                             preset_modules=preset_modules,
                             file_manifest=after_manifest,
+                            cap=cap,
                         )
                         if preset_modules is not None
                         else after
@@ -1864,6 +1902,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                     _sha256_bytes(context_bytes(answers)),
                 )
             except (
+                CapResolutionError,
                 SignalAuthorityRevoked,
                 ValueError,
             ) as refusal:  # Refused, ContextRefused and LaunchRefused included
@@ -2231,6 +2270,7 @@ def _verify_plan_parity(old_plan: cpos.HandoffPlan, prepared: Prepared) -> None:
         and prepared.plan.prior == old_plan.prior
         and prepared.plan.prior_runs == old_plan.prior_runs
         and prepared.plan.overflow_count == old_plan.overflow_count
+        and prepared.plan.valuation_market == old_plan.valuation_market
         and {k: v.sha256 for k, v in prepared.plan.sources.items()}
         == {k: v.sha256 for k, v in old_plan.sources.items()}
         and {k: v.sha256 for k, v in prepared.plan.instructions.items()}
@@ -2921,6 +2961,7 @@ class _ResumeDigestInput:
     prior_handoffs: tuple[tuple[str, str], ...] = ()
     preset_modules: tuple[str, ...] | None = None
     resume_hybrid: cpos_launch.ResumeHybridPin | None = None
+    resume_trust: tuple[str, ...] | None = None
 
 
 def _resume_digest(data: _ResumeDigestInput) -> str:
@@ -2957,6 +2998,8 @@ def _resume_digest(data: _ResumeDigestInput) -> str:
         payload["preset_modules"] = list(data.preset_modules)
     if data.resume_hybrid is not None:
         payload["cp5_hybrid"] = data.resume_hybrid
+    if data.resume_trust is not None:
+        payload["trust_prompts"] = data.resume_trust
     text = json.dumps(payload, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     return _sha256_bytes(text.encode("ascii"))
 
@@ -3021,7 +3064,7 @@ def _prepare_resume_candidate(
     try:
         config, balanced = runs.launch_options(old_record.model, old_record.effort)
         previous_cap = runs.cap_of(old_record)
-        cap_ceiling = min(previous_cap, PATHWAY_CAP_USD[cast(PathwayId, old_record.pathway)])
+        cap_ceiling = admitted_run_ceiling(previous_cap, old_record.pathway)
     except (ValueError, KeyError) as err:
         raise Refused(str(err)) from err
     high_modules = BALANCED_HIGH_MODULES if balanced else ()
@@ -3061,6 +3104,7 @@ def _prepare_resume_candidate(
             refresh_rv=False,
             signal_root=layout.root,
             resume_hybrid=(old_plan.cp5_hybrid, old_plan.cp5_hybrid_mode),
+            resume_trust=cpos_launch.retained_trust_prompts(layout.runs / old_record.id, old_plan),
             unpinned_pdfs=unpinned_pdfs,
             pinned_pdfs=pinned_pdfs,
         )
@@ -3173,6 +3217,7 @@ def _build_resume_plan(
             prior_handoffs=prior_handoffs,
             preset_modules=old_record.preset_modules,
             resume_hybrid=resume_hybrid,
+            resume_trust=cpos_launch.retained_trust_prompts(prepared.directory, prepared.plan),
         )
     )
     return ResumePlan(
@@ -3669,6 +3714,7 @@ class StagedResumeApproval:
     digest: str
     legacy_signal_origins: dict[str, LegacySignalOrigin]
     resume_hybrid: cpos_launch.ResumeHybridPin | None
+    resume_trust: tuple[str, ...]
 
 
 def resume_digest_for_staged(layout: Layout, record: runs.Record, drop: Path) -> str:
@@ -3696,11 +3742,10 @@ def _staged_signal_origins(
     return origins
 
 
-def _predecessor_resume_pin(layout: Layout, record: runs.Record) -> cpos_launch.ResumeHybridPin:
+def _predecessor_resume_pin(
+    parent: Path, plan: cpos.HandoffPlan, retained_modules: tuple[str, ...]
+) -> cpos_launch.ResumeHybridPin:
     """Recover the older approval only from agreeing parent records and staged audit receipts."""
-    parent = layout.runs / record.resumed_from
-    _require_plain_dir(parent, "earlier run folder")
-    plan = _read_old_plan(parent)
     hybrid, mode = plan.cp5_hybrid, plan.cp5_hybrid_mode
     identity = json.loads(_read_regular_bytes(parent / "identity.json"))
     if not isinstance(identity, dict) or (
@@ -3709,15 +3754,60 @@ def _predecessor_resume_pin(layout: Layout, record: runs.Record) -> cpos_launch.
         or mode == "layer"
         or any(
             is_layer_audit_id(module) or (not hybrid and is_audit_id(module))
-            for module in record.retained_modules
+            for module in retained_modules
         )
     ):
         raise Refused("The earlier run's CP-5 contract does not match its approved audit records.")
     return hybrid, mode
 
 
+def _verify_legacy_resume_trust(
+    plan: cpos.HandoffPlan, accepted: tuple[AcceptedHandoff, ...]
+) -> None:
+    # Earlier digests bind the accepted request bytes. The parent manifest used to
+    # recover their authority scope must agree with the instructions in those receipts.
+    for handoff in accepted:
+        if handoff.module_id not in {"CP-0", "CP-5"}:
+            continue
+        name = "1.request.json"
+        request = json_object(read_pinned(handoff.folder, name, handoff.request_sha256), name)
+        instructions = request.get("instructions")
+        pin = plan.instructions.get(handoff.module_id)
+        if (
+            not isinstance(instructions, str)
+            or pin is None
+            or _sha256_bytes(instructions.encode("utf-8")) != pin.sha256
+        ):
+            raise Refused(
+                "The earlier run's authority instructions differ from the staged request."
+            )
+
+
+def _staged_resume_prompt_pins(
+    layout: Layout,
+    record: runs.Record,
+    data: _ResumeDigestInput,
+    accepted: tuple[AcceptedHandoff, ...],
+    origins: dict[str, LegacySignalOrigin],
+) -> StagedResumeApproval:
+    """Recover prompt scope from the predecessor named in the staged approval."""
+    parent = layout.runs / record.resumed_from
+    _require_plain_dir(parent, "earlier run folder")
+    plan = _read_old_plan(parent)
+    trust = cpos_launch.retained_trust_prompts(parent, plan)
+    digest = _resume_digest(data)
+    if digest == record.digest:
+        _verify_legacy_resume_trust(plan, accepted)
+    else:
+        digest = _resume_digest(replace(data, resume_trust=trust))
+    hybrid = data.resume_hybrid
+    if hybrid is None and digest == record.digest:
+        hybrid = _predecessor_resume_pin(parent, plan, record.retained_modules)
+    return StagedResumeApproval(digest, origins, hybrid, trust)
+
+
 def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> StagedResumeApproval:
-    """Verify staged inputs and retain the origin of each legacy attempt bound by the digest."""
+    """Verify staged inputs, legacy attempt origins and the approved prompt scope."""
     _require_run_id(record.id)
     if (
         not record.resumed_from
@@ -3760,8 +3850,9 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
     live_web_files = _read_staged_live_web(run_dir)
     ref_files = _ref_portfolio_files(layout, record.id)
     prior_handoffs = _staged_prior_handoffs(layout, record, ctx)
-    resume_hybrid = cpos_launch.read_resume_hybrid(run_dir)
-    digest = _resume_digest(
+    return _staged_resume_prompt_pins(
+        layout,
+        record,
         _ResumeDigestInput(
             resumed_from=record.resumed_from,
             context_sha256=_sha256_bytes(context_raw),
@@ -3779,12 +3870,11 @@ def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> S
             reference_portfolio_files=ref_files,
             prior_handoffs=prior_handoffs,
             preset_modules=record.preset_modules,
-            resume_hybrid=resume_hybrid,
-        )
+            resume_hybrid=cpos_launch.read_resume_hybrid(run_dir),
+        ),
+        accepted,
+        origins,
     )
-    if resume_hybrid is None and digest == record.digest:
-        resume_hybrid = _predecessor_resume_pin(layout, record)
-    return StagedResumeApproval(digest, origins, resume_hybrid)
 
 
 _MAX_RUN_LOCAL_COUNT = 50

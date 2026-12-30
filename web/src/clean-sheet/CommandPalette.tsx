@@ -81,13 +81,30 @@ export function safeHref(href: string): string {
   return local && !hasControl ? href : "#";
 }
 
-const matches = (item: PaletteDestination, rawQuery: string) => {
-  const normalized = rawQuery.trim().toLowerCase();
-  if (!normalized) return true;
+const WORD_BOUNDARY = /[^\p{L}\p{N}]+/u;
+
+function hasWordPrefixes(text: string, tokens: readonly string[]) {
+  const words = text.split(WORD_BOUNDARY);
+  return tokens.every((token) => words.some((word) => word.startsWith(token)));
+}
+
+function rankMatch(
+  item: PaletteDestination,
+  query: string,
+  tokens: readonly string[],
+  wordStartPhrase?: RegExp,
+) {
+  const label = item.label.trim().toLowerCase();
+  if (!query || label === query) return 0;
+  if (label.startsWith(query)) return 1;
+  if (wordStartPhrase ? wordStartPhrase.test(label) : label.includes(query)) return 2;
+  if (hasWordPrefixes(label, tokens)) return 3;
+
   const haystack =
-    `${item.label} ${item.group} ${item.detail ?? ""} ${item.keywords ?? ""}`.toLowerCase();
-  return normalized.split(/\s+/).every((part) => haystack.includes(part));
-};
+    `${label} ${item.group} ${item.detail ?? ""} ${item.keywords ?? ""}`.toLowerCase();
+  if (hasWordPrefixes(haystack, tokens)) return 4;
+  return !wordStartPhrase && haystack.includes(query) ? 5 : undefined;
+}
 
 const closeDialog = (
   dialog: HTMLDialogElement | null,
@@ -136,8 +153,28 @@ export function CommandPalette({ open, onClose, items, notice, onSelect, trigger
   }
 
   const filtered = useMemo(() => {
-    const found = items.filter((item) => matches(item, query));
-    return PALETTE_GROUPS.flatMap((group) => found.filter((item) => item.group === group));
+    const normalized = query.trim().toLowerCase();
+    const tokens = normalized.split(/\s+/);
+    const wordStartPhrase =
+      tokens.length > 1
+        ? new RegExp(
+            "(?:^|" +
+              WORD_BOUNDARY.source +
+              ")" +
+              normalized.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"),
+            "u",
+          )
+        : undefined;
+    const found = items.flatMap((item) => {
+      const rank = rankMatch(item, normalized, tokens, wordStartPhrase);
+      return rank === undefined ? [] : [{ item, rank }];
+    });
+    return PALETTE_GROUPS.flatMap((group) =>
+      found
+        .filter(({ item }) => item.group === group)
+        .sort((first, second) => first.rank - second.rank)
+        .map(({ item }) => item),
+    );
   }, [items, query]);
   const searchTypes = useMemo(() => {
     const groups = new Set(items.map((item) => item.group));

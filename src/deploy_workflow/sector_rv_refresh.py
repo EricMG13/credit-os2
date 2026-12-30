@@ -16,8 +16,9 @@ import re
 import subprocess
 import tempfile
 import zlib
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from collections.abc import Set as AbstractSet
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import islice
@@ -159,12 +160,8 @@ def sanitize_text(text: str, *, limit: int = MAX_NOTE_CHARS) -> str:
     return collapsed[: limit - 3].rstrip() + "..."
 
 
-# D437: until row-selective refresh (B3a) a whole-book per-run refresh of a `Loans` book is not run.
 LOANS_SHEET = "loans"
-LOANS_LAYOUT_REASON = (
-    "Loans layout: the per-run refresh is not available yet, so the book's stale values are not "
-    "used. Submit with the refresh off to use the book as saved."
-)
+MAX_PEER_ROWS = 30
 
 
 # --- Data contracts -------------------------------------------------------------------------------
@@ -178,6 +175,8 @@ class RefreshRequest:
     source_sha256: str
     as_of: str
     requested_at: str
+    rows: Mapping[str, tuple[int, ...]] | None = None
+    bdp_cells: int | None = None
 
 
 @dataclass(frozen=True)
@@ -187,6 +186,7 @@ class RefresherReply:
     refreshed_at: str | None = None
     reason: str = ""
     adapter_name: str = ""
+    bdp_cells_refreshed: int | None = None
 
 
 @dataclass(frozen=True)
@@ -200,6 +200,7 @@ class RefreshReceipt:
     unresolved_cells: tuple[tuple[str, str], ...] = ()
     reason: str = ""
     adapter_name: str = ""
+    row_selective: bool = False
 
 
 @dataclass(frozen=True)
@@ -228,6 +229,21 @@ class InspectedWorkbook:
     formula_cells: tuple[str, ...]
     observation_dates: tuple[str, ...]
     classification: Literal["formula_bearing", "replay_fixture"]
+    loans_sheets: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class _RowRefresh:
+    original: bytes
+    rows: Mapping[str, tuple[int, ...]]
+    bdp_cells: int
+
+
+@dataclass(frozen=True)
+class _RefreshSource:
+    name: str
+    sha256: str
+    requested_at: str
 
 
 @dataclass(frozen=True)
@@ -316,16 +332,17 @@ class WorkPcCommandRefresher:
             request.as_of,
         ]
         try:
-            done = subprocess.run(
-                cmd,
-                shell=False,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=self.timeout_s,
-                check=False,
-            )
+            with _row_command_args(request) as row_args:
+                done = subprocess.run(
+                    [*cmd, *row_args],
+                    shell=False,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=self.timeout_s,
+                    check=False,
+                )
         except subprocess.TimeoutExpired:
             return RefresherReply(
                 ok=False,
@@ -343,6 +360,25 @@ class WorkPcCommandRefresher:
                 adapter_name=self.adapter_name,
             )
         return _parse_command_output(done, self.adapter_name)
+
+
+@contextmanager
+def _row_command_args(request: RefreshRequest) -> Iterator[tuple[str, ...]]:
+    if request.rows is None:
+        yield ()
+        return
+    payload = {
+        "schema": "sector-rv-rows/1",
+        "scope": "rows",
+        "sheets": [{"sheet": sheet, "rows": list(nums)} for sheet, nums in request.rows.items()],
+        "bdp_cells": request.bdp_cells,
+    }
+    with tempfile.TemporaryDirectory(
+        prefix="sector-rv-rows-", dir=request.source_path.parent
+    ) as temp:
+        row_list = Path(temp) / "rows.json"
+        row_list.write_text(json.dumps(payload), encoding="utf-8")
+        yield ("--rows", str(row_list))
 
 
 def _parse_command_output(
@@ -382,13 +418,26 @@ def _parse_command_output(
     refreshed_at = raw_ts if isinstance(raw_ts, str) else None
     raw_reason = payload.get("reason") if payload.get("reason") is not None else payload.get("note")
     reason = sanitize_text(raw_reason) if isinstance(raw_reason, str) else ""
+    count = payload.get("bdp_cells_refreshed")
+    if "bdp_cells_refreshed" in payload and not _valid_cell_count(count):
+        return RefresherReply(
+            ok=False,
+            reset_confirmed=False,
+            reason="refresher reported an invalid Bloomberg cell count",
+            adapter_name=adapter_name,
+        )
     return RefresherReply(
         ok=ok,
         reset_confirmed=reset_confirmed,
         refreshed_at=refreshed_at,
         reason=reason,
         adapter_name=adapter_name,
+        bdp_cells_refreshed=count,
     )
+
+
+def _valid_cell_count(value: object) -> bool:
+    return type(value) is int and value >= 0
 
 
 def _parse_cmd_env(environ: Mapping[str, str]) -> tuple[tuple[str, ...] | None, str]:
@@ -559,8 +608,8 @@ def _parse_formula_tag(text: str) -> tuple[str, str, str | None] | None:
     return (node.text or "").strip(), node.attrib.get("t", ""), node.attrib.get("si")
 
 
-def _collect_shared_bloomberg(spans: Sequence[Span]) -> set[str]:
-    shared_bbg: set[str] = set()
+def _collect_shared_bloomberg(spans: Sequence[Span]) -> dict[str, str]:
+    shared_bbg: dict[str, str] = {}
     for span in spans:
         if span.data_type == "metadata" or span.formula is None:
             continue
@@ -573,31 +622,34 @@ def _collect_shared_bloomberg(spans: Sequence[Span]) -> set[str]:
         expr, kind, si = parsed
         if kind == "shared" and si is not None and expr and _matches_bloomberg_formula(expr):
             sheet_part, _, _ = span.locator.partition("!")
-            shared_bbg.add(f"{sheet_part}:{si}")
+            shared_bbg[f"{sheet_part}:{si}"] = expr
     return shared_bbg
 
 
-def _formula_is_bloomberg(span: Span, sheet_part: str, shared_bbg: AbstractSet[str]) -> bool:
+def _bloomberg_expression(span: Span, sheet_part: str, shared_bbg: Mapping[str, str]) -> str | None:
     if span.formula is None:
-        return False
+        return None
     text = span.formula.strip()
     if text.startswith("<"):
         parsed = _parse_formula_tag(text)
         if parsed is None:
-            return False
+            return None
         expr, kind, si = parsed
         if expr:
-            return _matches_bloomberg_formula(expr)
-        return kind == "shared" and si is not None and f"{sheet_part}:{si}" in shared_bbg
-    return _matches_bloomberg_formula(text)
+            return expr if _matches_bloomberg_formula(expr) else None
+        return shared_bbg.get(f"{sheet_part}:{si}") if kind == "shared" else None
+    return text if _matches_bloomberg_formula(text) else None
 
 
 def _span_locator(span: Span) -> tuple[str, str, int]:
     sheet_part, _, address = span.locator.partition("!")
     sheet_name = unquote(sheet_part.removeprefix("sheet:"))
+    return sheet_name, address, _address_row(address)
+
+
+def _address_row(address: str) -> int:
     digits = address.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
-    row_num = int(digits) if digits.isdigit() else 0
-    return sheet_name, address, row_num
+    return int(digits) if digits.isascii() and digits.isdigit() else 0
 
 
 def _is_fatal_token(value: str) -> bool:
@@ -645,15 +697,16 @@ def _collect_meta_dates(rows: Sequence[tuple[int, Sequence[pe.Cell]]], dates: se
                 dates.add(parsed.isoformat())
 
 
-def _bloomberg_formula_cells(extraction: Extraction) -> tuple[str, ...]:
+def _bloomberg_spans(extraction: Extraction) -> Iterable[tuple[Span, str]]:
     shared_bbg = _collect_shared_bloomberg(extraction.spans)
-    cells: list[str] = []
     for span in extraction.spans:
-        sheet_part, _, _ = span.locator.partition("!")
-        if _formula_is_bloomberg(span, sheet_part, shared_bbg):
-            sheet_name, address, _ = _span_locator(span)
-            cells.append(f"{sheet_name}!{address}")
-    return tuple(cells)
+        sheet_part = span.locator.partition("!")[0]
+        if (expression := _bloomberg_expression(span, sheet_part, shared_bbg)) is not None:
+            yield span, expression
+
+
+def bloomberg_formula_cells(extraction: Extraction) -> tuple[str, ...]:
+    return tuple("!".join(_span_locator(span)[:2]) for span, _ in _bloomberg_spans(extraction))
 
 
 def _known_not_rv(raw: bytes) -> bool:
@@ -690,9 +743,12 @@ def inspect_sources(
         with pe.reading(cached_formulas=True):  # one parse for both looks at the headers
             refused += _refused_sheets(name, raw)
             rv_headers = _rv_header_rows(raw)
+            loans_sheets = tuple(
+                title for title in pe.workbook_sheets(raw) if _fold(title) == LOANS_SHEET
+            )
         if not rv_headers:
             continue
-        formula_cells = _bloomberg_formula_cells(extraction)
+        formula_cells = bloomberg_formula_cells(extraction)
         has_bbg = bool(formula_cells)
         obs_dates = _extract_observation_dates(raw, rv_headers)
         books.append(
@@ -704,6 +760,7 @@ def inspect_sources(
                 formula_cells=formula_cells,
                 observation_dates=obs_dates,
                 classification="formula_bearing" if has_bbg else "replay_fixture",
+                loans_sheets=loans_sheets,
             )
         )
     return SectorRvInspection(
@@ -737,10 +794,13 @@ def _read_regular_output(output_path: Path) -> tuple[bytes | None, str]:
 
 
 def _scan_refreshed_spans(
-    extraction: Extraction, rv_headers: Mapping[str, int]
+    extraction: Extraction,
+    rv_headers: Mapping[str, int],
+    rows: Mapping[str, tuple[int, ...]] | None = None,
 ) -> tuple[str | None, tuple[tuple[str, str], ...], int]:
     """Return `(fatal_error, unresolved_cells, resolved_non_gap_count)`."""
     shared_bbg = _collect_shared_bloomberg(extraction.spans)
+    requested = {sheet: set(nums) for sheet, nums in (rows or {}).items()}
     unresolved: list[tuple[str, str]] = []
     resolved = 0
     for span in extraction.spans:
@@ -748,27 +808,66 @@ def _scan_refreshed_spans(
             continue
         sheet_part, _, _ = span.locator.partition("!")
         sheet_name, address, row_num = _span_locator(span)
+        selected = rows is None or row_num in requested.get(sheet_name, ())
+        if not selected and row_num != rv_headers.get(sheet_name):
+            continue
         loc = f"{sheet_name}!{address}"
-        is_bbg = _formula_is_bloomberg(span, sheet_part, shared_bbg)
-        if is_bbg and span.cached_value is None:
-            return f"Bloomberg formula at {loc} has no cached value", (), 0
-        if sheet_name in rv_headers and span.formula is not None and span.cached_value is None:
-            return f"Sector RV formula at {loc} has no cached value", (), 0
-        raw_val = (span.cached_value if span.formula is not None else span.text) or ""
+        is_bbg = _bloomberg_expression(span, sheet_part, shared_bbg) is not None
+        if is_bbg and not selected:
+            continue
+        is_rv = sheet_name in rv_headers
+        has_formula = span.formula is not None
+        if (is_bbg or is_rv) and has_formula and span.cached_value is None:
+            kind = "Bloomberg" if is_bbg else "Sector RV"
+            return f"{kind} formula at {loc} has no cached value", (), 0
+        raw_val = (span.cached_value if has_formula else span.text) or ""
         val = raw_val.strip()
         is_typed_err = span.data_type == "e" and not _is_benign_gap(val)
-        if is_bbg and (_is_fatal_token(val) or is_typed_err):
-            return f"Bloomberg formula at {loc} returned fatal token {val}", (), 0
-        if sheet_name not in rv_headers:
-            continue
-        if _is_fatal_token(val) or is_typed_err:
-            return f"Sector RV cell {loc} holds fatal token {val}", (), 0
-        if row_num > rv_headers[sheet_name] and val:
+        if (is_bbg or is_rv) and (_is_fatal_token(val) or is_typed_err):
+            reason = (
+                f"Bloomberg formula at {loc} returned fatal token {val}"
+                if is_bbg
+                else f"Sector RV cell {loc} holds fatal token {val}"
+            )
+            return reason, (), 0
+        if is_rv and row_num > rv_headers[sheet_name] and val:
             if _is_benign_gap(val):
                 unresolved.append((sanitize_text(loc), sanitize_text(val)))
-            else:
+            elif rows is None or is_bbg:
                 resolved += 1
     return None, tuple(unresolved), resolved
+
+
+def _verify_row_output(scope: _RowRefresh, refreshed: Extraction) -> str | None:
+    requested = {sheet: set(nums) for sheet, nums in scope.rows.items()}
+
+    def signatures(
+        extraction: Extraction,
+    ) -> tuple[Counter[tuple[str, str | None, str, str | None, str | None]], Counter[str]]:
+        outside: Counter[tuple[str, str | None, str, str | None, str | None]] = Counter()
+        inside: Counter[str] = Counter()
+        for span, expression in _bloomberg_spans(extraction):
+            sheet, _, row = _span_locator(span)
+            if row in requested.get(sheet, ()):
+                inside[span.locator] += 1
+            else:
+                signature = (
+                    span.locator,
+                    span.formula,
+                    expression,
+                    span.cached_value,
+                    span.data_type,
+                )
+                outside[signature] += 1
+        return outside, inside
+
+    before, original_cells = signatures(xlsx_content(scope.original))
+    after, refreshed_cells = signatures(refreshed)
+    if before != after:
+        return "refresher changed Bloomberg cells outside the request"
+    if original_cells != refreshed_cells:
+        return "refresher changed which Bloomberg cells were present inside the request"
+    return None
 
 
 def _failed_receipt(
@@ -802,6 +901,7 @@ def _check_reply_metadata(reply: RefresherReply, requested_at: str) -> tuple[str
 def _verify_output_content(
     output_bytes: bytes,
     original_sha256: str,
+    scope: _RowRefresh | None = None,
 ) -> tuple[str | None, str | None, tuple[str, ...], tuple[tuple[str, str], ...]]:
     """Return `(snapshot_sha256, error, observation_dates, unresolved_cells)`."""
     snapshot_sha256 = _sha256(output_bytes)
@@ -811,6 +911,8 @@ def _verify_output_content(
         _validate_xlsx_bounds(output_bytes)
         extraction = xlsx_content(output_bytes)
         rv_headers = _rv_header_rows(output_bytes)
+        if scope is not None and (scope_err := _verify_row_output(scope, extraction)) is not None:
+            return None, scope_err, (), ()
     except (
         ValueError,
         BadZipFile,
@@ -829,11 +931,13 @@ def _verify_output_content(
         return None, reason, (), ()
     if not rv_headers:
         return None, "refreshed workbook has no Sector RV sheet", (), ()
-    fatal, unresolved, resolved = _scan_refreshed_spans(extraction, rv_headers)
+    fatal, unresolved, resolved = _scan_refreshed_spans(
+        extraction, rv_headers, None if scope is None else scope.rows
+    )
+    if fatal is None and resolved == 0:
+        fatal = "no market data values resolved on refreshed Sector RV sheet"
     if fatal is not None:
         return None, fatal, (), ()
-    if resolved == 0:
-        return None, "no market data values resolved on refreshed Sector RV sheet", (), ()
     return snapshot_sha256, None, _extract_observation_dates(output_bytes, rv_headers), unresolved
 
 
@@ -845,34 +949,58 @@ def verify_refreshed_workbook(
     reply: RefresherReply,
 ) -> tuple[RefreshReceipt, bytes | None]:
     """Validate refresher reply, file safety, OOXML bounds, caches, and error tokens."""
+    return _verify_refreshed_workbook(
+        _RefreshSource(source_name, original_sha256, requested_at), output_path, reply
+    )
+
+
+def _verify_refreshed_workbook(
+    source: _RefreshSource,
+    output_path: Path,
+    reply: RefresherReply,
+    scope: _RowRefresh | None = None,
+) -> tuple[RefreshReceipt, bytes | None]:
     adapter = sanitize_text(reply.adapter_name, limit=80)
-    refreshed_at, meta_err = _check_reply_metadata(reply, requested_at)
+    refreshed_at, meta_err = _check_reply_metadata(reply, source.requested_at)
     if refreshed_at is None:
-        return _failed_receipt(source_name, original_sha256, meta_err, adapter)
+        return _failed_receipt(source.name, source.sha256, meta_err, adapter)
     output_bytes, io_err = _read_regular_output(output_path)
     if output_bytes is None:
-        return _failed_receipt(source_name, original_sha256, io_err, adapter)
+        return _failed_receipt(source.name, source.sha256, io_err, adapter)
     snapshot_sha256, content_err, obs_dates, unresolved = _verify_output_content(
-        output_bytes, original_sha256
+        output_bytes, source.sha256, scope
     )
     if snapshot_sha256 is None or content_err is not None:
         return _failed_receipt(
-            source_name,
-            original_sha256,
+            source.name,
+            source.sha256,
             content_err or "refreshed workbook failed verification",
+            adapter,
+        )
+    count = reply.bdp_cells_refreshed
+    if (
+        scope is not None
+        and count is not None
+        and (not _valid_cell_count(count) or count != scope.bdp_cells)
+    ):
+        return _failed_receipt(
+            source.name,
+            source.sha256,
+            "refresher reported a different Bloomberg cell count",
             adapter,
         )
     return (
         RefreshReceipt(
             status="refreshed",
-            source_name=source_name,
-            original_sha256=original_sha256,
+            source_name=source.name,
+            original_sha256=source.sha256,
             snapshot_sha256=snapshot_sha256,
             refreshed_at=refreshed_at,
             observation_dates=obs_dates,
             unresolved_cells=unresolved,
             reason=sanitize_text(reply.reason),
             adapter_name=adapter,
+            row_selective=scope is not None,
         ),
         output_bytes,
     )
@@ -886,6 +1014,7 @@ def refresh_workbook(  # noqa: PLR0913 - explicit workbook metadata and test clo
     as_of: str,
     refresher: SectorRvRefresher,
     clock: Callable[[], datetime] | None = None,
+    row_scope: _RowRefresh | None = None,
 ) -> tuple[RefreshReceipt, bytes | None]:
     """Stage a read-only copy of `raw`, invoke `refresher`, and strictly verify output."""
     original_sha256 = _sha256(raw)
@@ -904,14 +1033,63 @@ def refresh_workbook(  # noqa: PLR0913 - explicit workbook metadata and test clo
                 source_sha256=original_sha256,
                 as_of=as_of,
                 requested_at=requested_at,
+                rows=row_scope.rows if row_scope else None,
+                bdp_cells=row_scope.bdp_cells if row_scope else None,
             )
             reply = refresher.refresh(request, staged_out)
-            return verify_refreshed_workbook(
-                source_name, original_sha256, requested_at, staged_out, reply
+            return _verify_refreshed_workbook(
+                _RefreshSource(source_name, original_sha256, requested_at),
+                staged_out,
+                reply,
+                row_scope,
             )
         finally:
             if staged_in.exists():
                 os.chmod(staged_in, 0o600)
+
+
+class _LoanSelectionError(ValueError):
+    """A Loans workbook with no safe per-run refresh scope."""
+
+
+def _loans_refresh_scope(
+    book: InspectedWorkbook, raw: bytes, issuer_name: str | None
+) -> _RowRefresh | None:
+    if not book.loans_sheets:
+        return None
+    issuer = _fold(issuer_name or "")
+    if len(book.loans_sheets) != 1 or not issuer:
+        raise _LoanSelectionError("Loans refresh needs one Loans sheet and an issuer name")
+    [sheet] = book.loans_sheets
+    with pe.reading(cached_formulas=True):
+        rows = pe.sheet_rows(raw, sheet, exact=True) or []
+        header = header_row(rows)
+    if header is None or sheet not in book.rv_sheets:
+        raise _LoanSelectionError("Loans refresh needs a readable RV header")
+    head_num, head = header
+    name_columns = [
+        index for index, cell in enumerate(head) if _fold(cell.text) in {"company", "borrower name"}
+    ]
+    issuer_rows: list[int] = []
+    peers: list[int] = []
+    for num, cells in rows:
+        if not head_num < num <= 1_048_576:
+            continue
+        names = {_fold(cells[i].text) for i in name_columns if i < len(cells)} - {""}
+        if issuer in names:
+            issuer_rows.append(num)
+        elif names and len(peers) < MAX_PEER_ROWS:
+            peers.append(num)
+    if not issuer_rows:
+        raise _LoanSelectionError("Loans refresh found no rows matching the issuer")
+    selected = set(issuer_rows + peers)
+    count = sum(
+        title == sheet and _address_row(address) in selected
+        for title, address in (cell.rsplit("!", 1) for cell in book.formula_cells)
+    )
+    if not count:
+        raise _LoanSelectionError("Loans refresh found no Bloomberg formulas in the selected rows")
+    return _RowRefresh(raw, MappingProxyType({sheet: tuple(sorted(selected))}), count)
 
 
 def prepare_sources(  # noqa: PLR0913 - explicit run metadata and test clock injection
@@ -922,6 +1100,7 @@ def prepare_sources(  # noqa: PLR0913 - explicit run metadata and test clock inj
     case_kind: str,
     refresher: SectorRvRefresher | None = None,
     clock: Callable[[], datetime] | None = None,
+    issuer_name: str | None = None,
 ) -> SectorRvCheck:
     """Inspect `.xlsx` sources and execute per-run refresh for formula-bearing RV books."""
     active_refresher = default_refresher(os.environ) if refresher is None else refresher
@@ -943,23 +1122,21 @@ def prepare_sources(  # noqa: PLR0913 - explicit run metadata and test clock inj
                 )
             )
             continue
-        if any(sheet.strip().casefold() == LOANS_SHEET for sheet in book.rv_sheets):
-            receipts.append(
-                RefreshReceipt(
-                    status="failed",
-                    source_name=book.source_name,
-                    original_sha256=book.original_sha256,
-                    reason=LOANS_LAYOUT_REASON,
-                )
-            )
+        raw = files[book.source_name]
+        try:
+            scope = _loans_refresh_scope(book, raw, issuer_name)
+        except _LoanSelectionError as error:
+            receipt, _ = _failed_receipt(book.source_name, book.original_sha256, str(error), "")
+            receipts.append(receipt)
             continue
         receipt, refreshed_bytes = refresh_workbook(
             book.source_name,
-            files[book.source_name],
+            raw,
             run_id=run_id,
             as_of=as_of,
             refresher=active_refresher,
             clock=clock,
+            row_scope=scope,
         )
         receipts.append(receipt)
         if receipt.status == "refreshed" and refreshed_bytes is not None:
@@ -988,6 +1165,11 @@ def _refreshed_instruction(item: RefreshReceipt) -> str:
             "`refreshed_at` separate from market observation dates."
         )
     ]
+    if item.row_selective:
+        lines.append(
+            "Only the selected issuer and peer rows on Loans were refreshed. Bloomberg caches "
+            "outside those rows are unchanged and may be stale."
+        )
     if item.unresolved_cells:
         listed = [
             f"`{sanitize_text(loc)}` ({sanitize_text(tok)})"
@@ -1042,8 +1224,9 @@ def readiness_lines(check: SectorRvCheck) -> tuple[str, ...]:
         if item.status == "refreshed":
             obs = ", ".join(item.observation_dates) if item.observation_dates else "none stated"
             gaps = len(item.unresolved_cells)
+            scope = "selected Loans rows refreshed" if item.row_selective else "refreshed"
             lines.append(
-                f"SectorRV: {item.source_name}: refreshed at {item.refreshed_at} "
+                f"SectorRV: {item.source_name}: {scope} at {item.refreshed_at} "
                 f"(obs: {obs}; snapshot: {item.snapshot_sha256}; vendor gaps: {gaps})"
             )
         elif item.status == "failed":
@@ -1077,6 +1260,7 @@ def receipt_payload(check: SectorRvCheck) -> dict[str, Any]:
                 "unresolved_cells": [[loc, tok] for loc, tok in item.unresolved_cells],
                 "reason": item.reason,
                 "adapter_name": item.adapter_name,
+                **({"row_selective": True} if item.row_selective else {}),
             }
             for item in check.workbooks
         ],
@@ -1099,6 +1283,7 @@ def _parse_receipt_entry(entry: object) -> RefreshReceipt:
     unresolved_raw = entry.get("unresolved_cells", [])
     reason = entry.get("reason", "")
     adapter_name = entry.get("adapter_name", "")
+    row_selective = entry.get("row_selective", False)
     if status not in _VALID_STATUS:
         raise ValueError(f"invalid receipt status: {status!r}")
     if not isinstance(source_name, str) or not source_name:
@@ -1120,6 +1305,8 @@ def _parse_receipt_entry(entry: object) -> RefreshReceipt:
         raise ValueError("receipt unresolved_cells must be a list of [locator, token] pairs")
     if not isinstance(reason, str) or not isinstance(adapter_name, str):
         raise TypeError("receipt reason and adapter_name must be strings")
+    if not isinstance(row_selective, bool):
+        raise TypeError("receipt row_selective must be a boolean")
     return RefreshReceipt(
         status=status,
         source_name=source_name,
@@ -1132,6 +1319,7 @@ def _parse_receipt_entry(entry: object) -> RefreshReceipt:
         ),
         reason=sanitize_text(reason),
         adapter_name=sanitize_text(adapter_name, limit=80),
+        row_selective=row_selective,
     )
 
 

@@ -3,6 +3,12 @@
 import type { AnalystState } from "../types";
 
 const ANALYST_SCHEMA_VERSION = "credit-snapshot-analyst/1";
+export const CONNECTED_SNAPSHOT_ID = "credit-snapshot-connected";
+const EDITION_BASELINE = "data-edition-baseline";
+// Keep in step with STANDALONE_CSP in credit_snapshot_html.py.
+const STANDALONE_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; " +
+  "img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
 
 const SCRIPT_UNSAFE = /[<>&\u2028\u2029]/g;
 
@@ -52,14 +58,80 @@ function requiredJsonScript(doc: Document, id: string): HTMLScriptElement {
   return element as HTMLScriptElement;
 }
 
-export function buildFinalizedHtml(pristineDocHtml: string, analystState: AnalystState): string {
+function analystFields(state: AnalystState | null, asOf: string) {
+  const emptyCase = { deltas: {}, cashSweep: false };
+  return {
+    thesis: state?.thesis ?? "",
+    analystName: state?.analystName ?? "",
+    reviewDate: state?.reviewDate ?? asOf,
+    portfolios: state?.portfolios ?? {},
+    inputs: state?.inputs ?? {},
+    evMultiple: state?.evMultiple ?? null,
+    equityValue: state?.equityValue ?? null,
+    assumptions: state?.assumptions ?? { base: emptyCase, downside: emptyCase },
+    manualOverrides: state?.manualOverrides ?? {},
+    checkpoints: state?.checkpoints,
+  };
+}
+
+export function analystSignature(state: AnalystState | null, asOf: string): string {
+  const json = JSON.stringify(
+    { ...analystFields(state, asOf), checkpoints: state?.checkpoints ?? [] },
+    (_key, value: unknown): unknown => {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+      const fields = value as Record<string, unknown>;
+      const keys = Object.keys(fields).sort();
+      return Object.fromEntries(keys.map((key) => [key, fields[key]]));
+    },
+  );
+  // This checksum drives an informational label without retaining a second copy of the edits.
+  let checksum = 0xcbf29ce484222325n;
+  for (let i = 0; i < json.length; i += 1) {
+    checksum = BigInt.asUintN(64, (checksum ^ BigInt(json.charCodeAt(i))) * 0x100000001b3n);
+  }
+  return checksum.toString(16).padStart(16, "0");
+}
+
+export function publishedAnalystBaseline(
+  doc: Document,
+  saved: AnalystState | null,
+  asOf: string,
+): string | null {
+  if (doc.querySelector(".snapshot-edition") === null) return null;
+  return (
+    doc.getElementById("credit-snapshot-analyst")?.getAttribute(EDITION_BASELINE) ??
+    analystSignature(saved, asOf)
+  );
+}
+
+export function buildFinalizedHtml(
+  pristineDocHtml: string,
+  analystState: AnalystState,
+  asOf = "",
+): string {
   const doc = new DOMParser().parseFromString(pristineDocHtml, "text/html");
   requiredJsonScript(doc, "credit-snapshot-data");
-  requiredJsonScript(doc, "credit-snapshot-analyst").textContent = safeJsonForScriptTag({
-    ...analystState,
+  const analyst = requiredJsonScript(doc, "credit-snapshot-analyst");
+  if (doc.querySelector(".snapshot-edition") !== null && !analyst.hasAttribute(EDITION_BASELINE)) {
+    const published = JSON.parse(analyst.textContent) as AnalystState;
+    analyst.setAttribute(EDITION_BASELINE, analystSignature(published, asOf));
+  }
+  analyst.textContent = safeJsonForScriptTag({
+    ...analystFields(analystState, asOf),
     schema: ANALYST_SCHEMA_VERSION,
     initialMode: "reader",
   });
+  for (const element of doc.querySelectorAll(`#${CONNECTED_SNAPSHOT_ID}`)) element.remove();
+  for (const element of doc.querySelectorAll("[nonce]")) element.removeAttribute("nonce");
+  const policies = doc.querySelectorAll('meta[http-equiv="content-security-policy" i]');
+  if (policies.length === 0) {
+    const policy = doc.createElement("meta");
+    policy.httpEquiv = "Content-Security-Policy";
+    policy.content = STANDALONE_CSP;
+    doc.head.prepend(policy);
+  } else {
+    for (const policy of policies) policy.setAttribute("content", STANDALONE_CSP);
+  }
   required(doc, "root").textContent = "";
   return `<!doctype html>\n${doc.documentElement.outerHTML}`;
 }
@@ -109,6 +181,6 @@ export function downloadFinalizedHtml(
   issuerSlug: string,
   asOf: string,
 ): string {
-  const html = buildFinalizedHtml(pristineDocHtml, analystState);
+  const html = buildFinalizedHtml(pristineDocHtml, analystState, asOf);
   return triggerDownload(html, "text/html;charset=utf-8", fileName(issuerSlug, asOf));
 }

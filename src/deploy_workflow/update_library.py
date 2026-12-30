@@ -42,7 +42,8 @@ import deploy_vii
 from deploy_vii.contracts import PathwayId
 from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import is_audit_id, plan
-from deploy_workflow import library_index, method_specs, public_origin
+from deploy_workflow import credit_snapshot, library_index, method_specs, public_origin
+from deploy_workflow.analysis_projection import ANALYSIS_APPLICABLE, owner_hold
 from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import direction_verdict, page_verdicts
 from deploy_workflow.changes_publication import evidence_problem
@@ -68,6 +69,7 @@ from deploy_workflow.library_index import (
     without_reader_lead,
 )
 from deploy_workflow.owners import cpos_forecast
+from deploy_workflow.platform_io import logical_asset_key, runtime_asset_dir
 from deploy_workflow.run_events import read_events
 
 FILES = "/files/"
@@ -220,14 +222,6 @@ _COMMITTEE_HOLD = {
 }
 # The states whose reason the delivery wrote itself, naming the line or the value; shown as written.
 _WRITTEN_HOLD = frozenset({"no_posture", "unknown_posture"})
-_OWNER_HOLD = {
-    "blocked": "The owner marked this output blocked.",
-    "draft only": "The owner limited this output to draft use.",
-    "insufficient information": "The owner reported insufficient information for a decision.",
-    "prohibited": "The owner prohibited decision use of this output.",
-    "requires more work": "The owner recorded that more work is required for a decision.",
-    "restricted": "The owner restricted this output and field-specific clearance is unavailable.",
-}
 
 
 def committee_hold(directory: Path, delivered: dict[str, Any]) -> str | None:
@@ -287,8 +281,8 @@ def action_treatment(
             continue
         declared = output.get("state", {}).get("declared")
         reason = committee_hold(directory, delivered) if code == "CP-6" else None
-        if reason is None and isinstance(declared, str):
-            reason = _OWNER_HOLD.get(declared.strip().casefold())
+        if reason is None:
+            reason = owner_hold(declared)
         if reason is not None:
             result[code] = {
                 "output": output["id"],
@@ -298,6 +292,10 @@ def action_treatment(
                 "reason": reason,
             }
     return result
+
+
+# Facts of the verified pinned context that Coverage reads to decide a deal hold.
+RUN_BASIS = ("run_type", "case_kind", "contextUnverified")
 
 
 def publication_fields(workspace: Path, store: dict[str, Any], library: Library) -> None:
@@ -315,8 +313,14 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
             run.pop("executionMode", None)
         if "forecastWithheld" in record:
             run["forecastWithheld"] = record["forecastWithheld"]
+        for name in RUN_BASIS:
+            run.pop(name, None)
+        run.update(credit_snapshot.run_basis(workspace / "runs" / folder))
         delivered = library.deliveries.get(folder)
+        receipt_verified = False
         if delivered is not None and (digest := delivered["delivery_sha256"]):
+            if run.get("publicationVerified") is True:
+                run[ANALYSIS_APPLICABLE] = True
             try:
                 receipt = read_pinned(
                     workspace / "runs" / folder, f"{delivered['folder']}/delivery.json", digest
@@ -326,12 +330,31 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
                     f"{folder}: delivery receipt changed before the snapshot"
                 )
             else:
+                receipt_verified = True
                 if isinstance(scope := json.loads(receipt).get("scope"), str) and scope:
                     run["scope"] = scope
         if delivered is not None and (
             holds := action_treatment(workspace / "runs" / folder, store, key, delivered)
         ):
             run["actionTreatment"] = holds
+        if delivered is not None and receipt_verified and run.get("publicationVerified") is True:
+            _attach_analysis(workspace / "runs" / folder, store, run, delivered)
+
+
+def _attach_analysis(
+    directory: Path, store: dict[str, Any], run: dict[str, Any], delivered: dict[str, Any]
+) -> None:
+    try:
+        analysis = credit_snapshot.delivery_analysis(directory, delivered, mark_applicable=True)
+    except (OSError, Refused):
+        store.setdefault("issues", []).append(
+            f"{directory.name}: analysis projection inputs changed before publication"
+        )
+        return
+    run.pop(ANALYSIS_APPLICABLE, None)
+    if run.get("actionTreatment", {}).get("CP-3") is not None:
+        analysis.pop("tranche_proposals", None)
+    run.update(analysis)
 
 
 def _history_identity(row: object) -> tuple[Any, ...] | None:
@@ -697,12 +720,20 @@ def _method_inputs() -> tuple[library_index.MethodText, library_index.MethodHead
 
 def _method_digest(method: tuple[library_index.MethodText, library_index.MethodHeadings]) -> str:
     text, headings = method
-    paths = [(STORE_ROOT / "catalog.json"), Path(method_specs.__file__)]
+    paths = {
+        "src/deploy_workflow/credit_os/catalog.json": STORE_ROOT / "catalog.json",
+        "src/deploy_workflow/method_specs.py": Path(method_specs.__file__),
+    }
     for folder in ("docs/reuse/selected-methods", "src/deploy_vii/methods", "prompts"):
-        paths.extend(p for p in (ROOT / folder).rglob("*.md") if p.is_file())
+        directory = runtime_asset_dir(folder, root=ROOT)
+        paths.update(
+            (logical_asset_key(path, root=ROOT), path)
+            for path in directory.rglob("*.md")
+            if path.is_file()
+        )
     files = [
-        (p.relative_to(ROOT).as_posix(), hashlib.sha256(p.read_bytes()).hexdigest())
-        for p in sorted(set(paths))
+        (key, hashlib.sha256(paths[key].read_bytes()).hexdigest())
+        for key in sorted(paths, key=Path)
     ]
     effective = [(name, text(name), headings(name)) for name in sorted(method_specs.METHODS)]
     return _digest([files, effective])
@@ -879,6 +910,11 @@ class Discovered:
         self.runs_digest: str = ""
 
 
+def _basis_unverified(row: Mapping[str, Any]) -> bool:
+    """A run published with an unverified basis is admitted again: the failed read is retried."""
+    return json.loads(row["run_summary_json"]).get("contextUnverified") is True
+
+
 def _admit_folder(
     workspace: Path,
     folder: Path,
@@ -891,6 +927,7 @@ def _admit_folder(
     prior = old.parts.get(folder.name)
     if (
         prior is not None
+        and not _basis_unverified(old.rows[folder.name])
         and old.rows[folder.name]["run_fingerprint_sha256"] == fingerprint
         and _downloads_current(
             workspace / "library" / "downloads" / folder.name, prior["download_hashes"]
@@ -1152,6 +1189,7 @@ def _run_row(part: dict[str, Any], old: Mapping[str, Any], listing: dict[str, An
         "executionMode",
         "forecastWithheld",
         "revisions",
+        *RUN_BASIS,
     )
     summary = {name: run[name] for name in fields if name in run}
     summary.update(
@@ -1417,6 +1455,7 @@ def _run_projection(run: dict[str, Any]) -> dict[str, Any]:
         "executionMode",
         "forecastWithheld",
         "revisions",
+        *RUN_BASIS,
     )
     return {key: value for key, value in run.items() if key in fields} | {
         "evidence": {"downloads": run["evidence"]["downloads"]},
@@ -1516,6 +1555,7 @@ def _new_publication(
     }
     meta = {
         **build.digests,
+        "case_kind_checked_by": build.digests["publisher_code_digest"],
         **{f"{key}_json": _compact(value) for key, value in values.items()},
         "catalogue_built_at": cat["built_at"],
         "runs_digest": discovered.runs_digest,
@@ -1569,6 +1609,9 @@ def _patch_payload(
     run.update({key: value for key, value in updated.items() if key != "evidence"})
     if "forecastWithheld" not in updated:
         run.pop("forecastWithheld", None)
+    for name in RUN_BASIS:
+        if name not in updated:
+            run.pop(name, None)
     run["evidence"].update(updated["evidence"])
     return {**full, "_publisher": payload["_publisher"]}
 

@@ -13,18 +13,29 @@ import sqlite3
 from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
+from deploy_workflow import analysis_projection
+from deploy_workflow.accounts.entitlements import canonical_issuer_id
 from deploy_workflow.credit_os import library_store
 from deploy_workflow.credit_os.handoff_fields import READER_STATED_GAP, STATED_GAP
 from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq.connector_observations import (
+    ObservationAccess,
+    ObservationScope,
+    _authority,
+    project_coverage_observation,
+)
+from deploy_workflow.iq.connectors import ConnectorError, ConnectorUnavailable
 from deploy_workflow.library_index import module_titles as pathway_module_titles
 from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
 from deploy_workflow.prose_checks import without_lead_lines
+from deploy_workflow.signal.feedview import read_transaction
 from deploy_workflow.signal.store import StoreError
 from react_frontend import (
     admission,
@@ -35,6 +46,7 @@ from react_frontend import (
 )
 from react_frontend import market as market_desk
 from react_frontend import screens as screen_service
+from react_frontend.coverage_engine.service_projections import json_safe
 from react_frontend.failure_streak import FailureStreak
 from react_frontend.library_cards import _blocked, _bottom_line, _designated_output, lead_summary
 
@@ -360,18 +372,33 @@ def _section_facts(
     return found
 
 
+def _held_levels(
+    found: list[tuple[dict[str, Any], dict[str, Any]]], hold: str
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Each typed fact as a gap that says why it is not given: the level is not carried."""
+    text = f"Not supplied: {hold}"
+    return [
+        (field, {**fact, "text": text, "at": None, "gap": True, "reason": hold})
+        for field, fact in found
+        if fact.get("typed")
+    ]
+
+
 def _output_facts(
     code: str,
     output: dict[str, Any],
     sections: list[dict[str, Any]],
     tables: dict[object, dict[str, Any]] | None = None,
+    hold: str | None = None,
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     # An earlier-format handoff states its call in the Reader summary tables.
     if output.get("summary"):
         found = _summary_facts(code, output["summary"])
     else:
         found = _section_facts(code, output, sections)
-    charts = output.get("charts") or []
+    # A held run's scorecard levels and charts are withheld; its module-written text stays.
+    withheld = hold is not None and code == "CP-2"
+    charts = [] if withheld else output.get("charts") or []
     table_map = (_table_index(sections) if tables is None else tables) if charts else {}
     for chart in charts:
         table = table_map.get(chart.get("table"))
@@ -380,7 +407,10 @@ def _output_facts(
             found.extend(_chart_facts(code, chart, table))
     typed = coverage_typed.read(code, sections)
     if typed.state == coverage_typed.TYPED:
-        found.extend(coverage_typed.facts(code, typed))
+        typed_facts = coverage_typed.facts(code, typed)
+        found.extend(
+            _held_levels(typed_facts, hold) if withheld and hold is not None else typed_facts
+        )
     elif typed.state == coverage_typed.NOT_IN_RUN:  # An older run: exact mappings only.
         found.extend(m for f, fa in list(found) if (m := coverage_typed.older(f, fa)) is not None)
     # Where the fact is read, for the link to its run's Evidence page; the page draws neither.
@@ -475,12 +505,13 @@ def run_state(workspace: dict[str, Any], record: dict[str, Any], key: str, previ
 def _run_facts(
     workspace: dict[str, Any],
     assessed_outputs: list[tuple[str, dict[str, Any]]],
+    hold: str | None = None,
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     handoffs = workspace.get("handoffs", {})
     facts: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for code, output in assessed_outputs:
         sections = handoffs.get(output["sha256"], [])
-        facts.extend(_output_facts(code, output, sections))
+        facts.extend(_output_facts(code, output, sections, hold=hold))
     return facts
 
 
@@ -489,7 +520,8 @@ def _run_entry(
 ) -> tuple[dict[str, Any], list[tuple[dict[str, Any], dict[str, Any]]]]:
     fixed = tuple(column["code"] for column in columns())
     entry, assessed_outputs = _run_cells(workspace, key, record, listed, (fixed, frozenset(fixed)))
-    return entry, _run_facts(workspace, assessed_outputs)
+    hold = analysis_projection.published_run_hold(record)
+    return entry, _run_facts(workspace, assessed_outputs, hold)
 
 
 def _order(issuer: dict[str, Any]) -> None:
@@ -789,23 +821,13 @@ def coverage_for_layout(
     return coverage(snapshot, desk=desk, signal_root=signal_root)
 
 
-def coverage(
-    snapshot: dict[str, Any] | None,
-    *,
-    desk: market_desk.Desk | None = None,
-    signal_root: Path | None = None,
-) -> dict[str, Any] | None:
-    """The page's whole reply for an admitted publication; None when nothing is published.
-
-    `desk` and `signal_root` are the market desk and Signal's root the service threads here; the
-    reply's `market` is null until the market read is attached (preview has no desk)."""
-    if snapshot is None:
-        return None
+def _coverage_runs(
+    snapshot: dict[str, Any], cols: list[dict[str, str]]
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     workspace = snapshot["workspace"]
     by_folder = {
         record.get("folder"): (key, record) for key, record in workspace.get("runs", {}).items()
     }
-    cols = columns()
     fixed = tuple(column["code"] for column in cols)
     fixed_columns = (fixed, frozenset(fixed))
     issuers: dict[str, dict[str, Any]] = {}
@@ -832,6 +854,93 @@ def coverage(
             },
         )
         issuer["runs"].append(entry)
+    return issuers, assessed, records, by_catalogue
+
+
+def _unavailable_observation(ref: ObservationScope) -> dict[str, Any]:
+    return {
+        "connector_id": ref["connector_id"],
+        "observation_id": ref["observation_id"],
+        "status": "unavailable",
+    }
+
+
+def _coverage_observation(
+    host: sqlite3.Connection,
+    ref: ObservationScope,
+    scope: ObservationAccess,
+    issuers: set[str],
+) -> dict[str, Any]:
+    if ref["actor"] != scope["actor"]:
+        return _unavailable_observation(ref)
+    try:
+        item = project_coverage_observation(
+            host,
+            connector_id=ref["connector_id"],
+            observation_id=ref["observation_id"],
+            expected_version=ref.get("expected_version"),
+            **scope,
+        )
+    except ConnectorError:
+        return _unavailable_observation(ref)
+    if canonical_issuer_id(item.issuer_id) not in issuers:
+        return _unavailable_observation(ref)
+    projected: dict[str, Any] = json_safe(asdict(item))
+    return projected
+
+
+def _coverage_connector_reply(
+    host: sqlite3.Connection | None,
+    refs: Sequence[ObservationScope],
+    scope: ObservationAccess | None,
+    records: Mapping[str, dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    if not refs:
+        return {}
+    unavailable = [_unavailable_observation(ref) for ref in refs]
+    if host is None or scope is None:
+        return {"connectorObservations": unavailable}
+    admitted = {
+        key
+        for record in records.values()
+        if isinstance(issuer := record.get("issuerKey"), str)
+        and (key := canonical_issuer_id(issuer)) is not None
+    }
+    outside = scope.get("outside", ())
+    with read_transaction(host):
+        try:
+            authority = _authority(scope["authority"], outside)
+        except ConnectorUnavailable:
+            return {"connectorObservations": unavailable}
+        pinned = ObservationAccess(
+            actor=scope["actor"], authority=authority, now=scope["now"], outside=outside
+        )
+        return {
+            "connectorObservations": [
+                _coverage_observation(host, ref, pinned, admitted) for ref in refs
+            ]
+        }
+
+
+class _CoverageConnectorOptions(TypedDict, total=False):
+    host_private: sqlite3.Connection | None
+    connector_refs: Sequence[ObservationScope]
+    connector_scope: ObservationAccess | None
+
+
+def coverage(
+    snapshot: dict[str, Any] | None,
+    *,
+    desk: market_desk.Desk | None = None,
+    signal_root: Path | None = None,
+    **connectors: Unpack[_CoverageConnectorOptions],
+) -> dict[str, Any] | None:
+    """Project admitted runs and connector observations in the request's scope."""
+    if snapshot is None:
+        return None
+    workspace = snapshot["workspace"]
+    cols = columns()
+    issuers, assessed, records, by_catalogue = _coverage_runs(snapshot, cols)
     fields: dict[str, dict[str, Any]] = {}
     facts = []
     periods: dict[str, tuple[str, list[coverage_periods.Period], list[dict[str, Any]]]] = {}
@@ -847,7 +956,9 @@ def coverage(
             issuer["typed"]["CP-1"]["state"] == coverage_typed.UNREADABLE,
         )
         periods[issuer["key"]] = (str(issuer["name"]), found, left)
-        for field, fact in _run_facts(workspace, assessed[newest]):
+        for field, fact in _run_facts(
+            workspace, assessed[newest], analysis_projection.published_run_hold(records[newest])
+        ):
             fields.setdefault(field["id"], field)
             facts.append({"field": field["id"], "issuer": issuer["key"], "run": newest, **fact})
     newest_run = {key: issuer["runs"][0]["key"] for key, issuer in issuers.items()}
@@ -881,6 +992,12 @@ def coverage(
     buckets.update({k: v["bucket"] for k, v in (market["issuers"] if market else {}).items()})
     ordered = sorted(issuers.values(), key=lambda item: str(item["name"]).casefold())
     news, news_error = _news(snapshot, signal_root, desk)
+    connector_reply = _coverage_connector_reply(
+        connectors.get("host_private"),
+        connectors.get("connector_refs", ()),
+        connectors.get("connector_scope"),
+        records,
+    )
     return {
         "columns": cols,
         "issuers": ordered,
@@ -893,4 +1010,5 @@ def coverage(
         "preview": snapshot.get("preview"),
         **({} if news is None else {"news": news}),
         **({} if news_error is None else {"newsError": news_error}),
+        **connector_reply,
     }

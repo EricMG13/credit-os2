@@ -11,6 +11,11 @@ on:
         description: Full 40-character commit SHA to test
         required: true
         type: string
+      hosted:
+        description: Use GitHub-hosted Ubuntu runners for all shards
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.sha }}
@@ -72,12 +77,28 @@ jobs:
   shard:
     name: fast tests shard ${{ matrix.shard }}
     needs: [preflight]
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && vars.FAST_TESTS_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && !inputs.hosted && vars.FAST_TESTS_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
+    env:
+      PYTEST_SHARD_TOTAL: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [0, 2, 3, 4, 5, 6, 7, 8, 9]
+        # Replace original shard 1. Each included index is outside the base axis.
+        include:
+          - shard: 1
+            total: 40
+          - shard: 11
+            total: 40
+          - shard: 21
+            total: 40
+          - shard: 31
+            total: 120
+          - shard: 71
+            total: 120
+          - shard: 111
+            total: 120
     steps:
       - name: require a full commit SHA
         env:
@@ -98,11 +119,11 @@ jobs:
       # Signal's tests check every snapshot with the real React reader; under CI=true a missing one fails.
       - run: npm --prefix web ci
       - run: uv sync --locked --group dev --extra work-pc
-      - name: run fast tests shard ${{ matrix.shard }} of 10
+      - name: run fast tests shard ${{ matrix.shard }}
         env:
           CI: "true"
           PYTEST_SHARD_INDEX: ${{ matrix.shard }}
-          PYTEST_SHARD_TOTAL: 10
+          PYTEST_SHARD_TOTAL: ${{ matrix.total || env.PYTEST_SHARD_TOTAL }}
         run: |
           deselect_raw=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' tests/known-failures.txt | awk '{print $1}')
           deselect_args=()

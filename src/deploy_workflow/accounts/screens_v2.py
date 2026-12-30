@@ -26,7 +26,7 @@ _LISTS = {
 }
 _RATINGS = {"rating.bucket": "composite", **{f"rating.{k}": k for k in ("moodys", "sp", "fitch")}}
 _SIGNAL_7D = {"field": "completeness.signal_7d", "op": "eq", "value": True}
-_PUBLIC = ("id", "owner", "revision")
+_PUBLIC = ("id", "owner", "revision", "revisionToken")
 _FLAGS = ("shared", "deskDefault")
 _BOUND_KEYS = ("min", "max", "unit")
 _MAX_PREDICATES = 32

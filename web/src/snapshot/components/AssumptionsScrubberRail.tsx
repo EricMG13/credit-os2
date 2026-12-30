@@ -15,7 +15,9 @@ import {
   readCaseMatrix,
   resetAllDriverDelta,
   setAllDriverDelta,
+  setCapexMode,
   setYearDriverDelta,
+  splitTaxSupplied,
 } from "../engines/modelEngine";
 import type {
   CaseAssumptions,
@@ -48,7 +50,16 @@ const GROUPS: readonly { title: string; drivers: readonly DriverId[] }[] = [
   { title: "Operating", drivers: ["revenueGrowthPp", "ebitdaMarginPp"] },
   {
     title: "Cash flow",
-    drivers: ["capexPctRevenuePp", "taxWcPp", "interestRateBps", "distributions", "acquisitions"],
+    drivers: [
+      "capexPctRevenuePp",
+      "capexAmount",
+      "taxWcPp",
+      "cashTaxPct",
+      "workingCapitalPct",
+      "interestRateBps",
+      "distributions",
+      "acquisitions",
+    ],
   },
   { title: "Debt & liquidity", drivers: ["debtRepayment"] },
 ];
@@ -63,6 +74,9 @@ const hasRevenueDenominator = (y: ForecastYearBaseline): boolean => {
   const rev = parseFigure(y.revenue);
   return rev !== null && rev !== 0;
 };
+
+const hasSplitTax = (y: ForecastYearBaseline): boolean =>
+  splitTaxSupplied(y, "cashTaxPct") || splitTaxSupplied(y, "workingCapitalPct");
 
 function drivers(basis: ForecastEngineSpec["ebitda_basis"]): Record<DriverId, DriverDef> {
   const always = () => true;
@@ -85,11 +99,30 @@ function drivers(basis: ForecastEngineSpec["ebitda_basis"]): Record<DriverId, Dr
       unit: "pp",
       supplied: (y) => parseFigure(y.capex) !== null && hasRevenueDenominator(y),
     },
+    capexAmount: {
+      id: "capexAmount",
+      label: "Capex amount change",
+      unit: null,
+      supplied: (y) => parseFigure(y.capex) !== null,
+    },
     taxWcPp: {
       id: "taxWcPp",
       label: "Cash taxes & WC",
       unit: "pp",
-      supplied: (y) => parseFigure(y.tax_wc) !== null && hasRevenueDenominator(y),
+      supplied: (y) =>
+        !hasSplitTax(y) && parseFigure(y.tax_wc) !== null && hasRevenueDenominator(y),
+    },
+    cashTaxPct: {
+      id: "cashTaxPct",
+      label: "Cash tax",
+      unit: "pp",
+      supplied: (y) => hasRevenueDenominator(y) && splitTaxSupplied(y, "cashTaxPct"),
+    },
+    workingCapitalPct: {
+      id: "workingCapitalPct",
+      label: "Working capital",
+      unit: "pp",
+      supplied: (y) => hasRevenueDenominator(y) && splitTaxSupplied(y, "workingCapitalPct"),
     },
     interestRateBps: {
       id: "interestRateBps",
@@ -190,6 +223,11 @@ export function AssumptionsScrubberRail({
   const reader = mode === "reader";
   const table = drivers(spec.ebitda_basis);
   const matrix = readCaseMatrix(current, years.length);
+  const capexMode = current.capexMode ?? "percent";
+  const capexDriver = capexMode === "absolute" ? "capexAmount" : "capexPctRevenuePp";
+  const hasCapex = years.some((year) => parseFigure(year.capex) !== null);
+  const hasCapexEdits =
+    matrix.all[capexDriver] !== undefined || matrix.years[capexDriver] !== undefined;
   const changedCount = countCaseChanges(current, years.length);
   const baseChangedCount = countCaseChanges(assumptions.base, spec.base_years.length);
 
@@ -245,6 +283,19 @@ export function AssumptionsScrubberRail({
 
   const yearSupplied = (driver: DriverDef, year: ForecastYearBaseline, idx: number) =>
     driver.supplied(year, idx, years, spec);
+  const showDriver = (id: DriverId): boolean => {
+    if (matrix.all[id] !== undefined || matrix.years[id] !== undefined) return true;
+    if (id === "capexAmount" || id === "capexPctRevenuePp") return id === capexDriver;
+    if (id === "taxWcPp")
+      return (
+        !years.some(hasSplitTax) ||
+        years.some((y) => !hasSplitTax(y) && parseFigure(y.tax_wc) !== null)
+      );
+    if (id === "cashTaxPct" || id === "workingCapitalPct") {
+      return years.some((year) => splitTaxSupplied(year, id));
+    }
+    return true;
+  };
   const yearLabel = (year: ForecastYearBaseline) => {
     const raw =
       model.periods.find((period) => period.id === year.period_id)?.compactLabel ?? year.period_id;
@@ -292,6 +343,27 @@ export function AssumptionsScrubberRail({
           setCaseId(nextCase);
         }}
       />
+      {!reader && hasCapex && (
+        <div className="space-y-1">
+          <Segments
+            label="Capex input"
+            value={capexMode}
+            options={[
+              { id: "percent", text: "% of revenue" },
+              { id: "absolute", text: "Fixed amount" },
+            ]}
+            onPick={(mode) => {
+              onHighlightKeys(NO_KEYS);
+              applyCase((side, count) => setCapexMode(side, mode, count), false);
+            }}
+          />
+          {hasCapexEdits && (
+            <p className="text-xs text-text-secondary">
+              Switching Capex mode clears its adjustments.
+            </p>
+          )}
+        </div>
+      )}
       <table className="w-full border-separate border-spacing-0 text-xs">
         <thead>
           <tr>
@@ -359,7 +431,7 @@ export function AssumptionsScrubberRail({
                 <th
                   scope="rowgroup"
                   colSpan={2 + years.length}
-                  className="border-b border-border-hairline pt-2 pb-1 text-left"
+                  className="border-b border-border-hairline pt-2 pb-1 text-left font-medium"
                 >
                   <button
                     type="button"
@@ -379,7 +451,7 @@ export function AssumptionsScrubberRail({
                 </th>
               </tr>
               {expanded &&
-                group.drivers.map((id) => {
+                group.drivers.filter(showDriver).map((id) => {
                   const driver = table[id];
                   const bounds = DRIVER_BOUNDS[id];
                   const unit = driver.unit ?? unitLabel ?? model.unit ?? "";
@@ -553,7 +625,7 @@ export function AssumptionsScrubberRail({
             const checked = event.currentTarget.checked;
             applyCase((side, count) => {
               const m = readCaseMatrix(side, count);
-              return materializeCase(m.all, m.years, checked, count);
+              return materializeCase(m.all, m.years, checked, count, side.capexMode);
             }, false);
           }}
         />
@@ -571,6 +643,10 @@ export function AssumptionsScrubberRail({
                   prev.base,
                   spec.base_years.length,
                   spec.downside_years.length,
+                  (id) =>
+                    spec.downside_years.some((year, idx, target) =>
+                      table[id].supplied(year, idx, target, spec),
+                    ),
                 ),
               }));
             }}

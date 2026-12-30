@@ -1,8 +1,10 @@
 // S15 stillness: an Evidence address that opens Audit records draws the run's file list in the
 // same render as its tile, so the open block does not grow after first paint.
 import { cleanup, render, screen, within } from "@testing-library/react";
+import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { preloadArtifactList, preloadedArtifactList } from "./report/artifactList";
+import { ArtifactDownloads } from "./report/ArtifactDownloads";
 import { ReportReader } from "./ReportLibrary";
 import type { PublishedRun, Snapshot } from "./publishedReport";
 
@@ -251,4 +253,41 @@ it("renders after the preload grace window on a hung /artifacts response and reu
   expect(await within(tile).findByRole("link", { name: "HTML Model" })).toBeInTheDocument();
   expect(within(tile).queryByText("Loading the model and calculation files…")).toBeNull();
   expect(fetch.mock.calls.filter(([url]) => url === artifactsOf(folder))).toHaveLength(1);
+});
+
+it("sends one request when the shared preload settles between the tile's commit and its effect", async () => {
+  const folder = "preload-settles-before-effect";
+  let answerList: ((response: Pick<Response, "ok" | "json">) => void) | undefined;
+  const fetch = vi.fn<(url: string) => Promise<Pick<Response, "ok" | "json">>>(
+    () =>
+      new Promise((resolve) => {
+        answerList = resolve;
+      }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previousEnv = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = false;
+  const host = document.createElement("div");
+  document.body.append(host);
+  // The tile's commit queues this callback as a microtask, ahead of the macrotask that runs the
+  // tile's passive effect, so the request settles in between with only microtasks in the way.
+  const observer = new MutationObserver(() => {
+    if (!host.textContent.includes("Loading the model and calculation files…")) return;
+    observer.disconnect();
+    answerList?.({ ok: true, json: () => Promise.resolve(files) });
+  });
+  observer.observe(host, { childList: true, subtree: true });
+  const root = createRoot(host);
+  try {
+    void preloadArtifactList(folder);
+    root.render(<ArtifactDownloads folder={folder} />);
+    expect(await screen.findByRole("link", { name: "HTML Model" })).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([url]) => url === artifactsOf(folder))).toHaveLength(1);
+  } finally {
+    observer.disconnect();
+    root.unmount();
+    host.remove();
+    env.IS_REACT_ACT_ENVIRONMENT = previousEnv;
+  }
 });

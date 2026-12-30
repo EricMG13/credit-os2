@@ -1,6 +1,9 @@
-/* The standalone Credit Snapshot: only the classes named under src/snapshot are built. */
+/* Standalone Snapshot styles, including the report components used on both surfaces. */
 @import "tailwindcss" source(".");
 @import "../styles/theme.css";
+@source "../components/TrustStrip.tsx";
+@source "../components/TrancheProposalRows.tsx";
+@source "../components/base/badges/badges.tsx";
 
 .snap-display-title {
   font-family: "Schibsted Grotesk", var(--font-display);

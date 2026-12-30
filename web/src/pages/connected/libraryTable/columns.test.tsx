@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { libraryColumns, type LibraryCellRender, type LibraryView } from "./columns";
@@ -44,6 +45,38 @@ const issuerRow = (row: LibraryTableRow): LibraryDisplayRow => ({
 });
 
 const text = (node: unknown) => render(<>{node as never}</>).container.textContent;
+
+describe("issuer mark slot", () => {
+  const slotOf = (mark: ReactNode) => {
+    const delta = vi.fn<LibraryCellRender["delta"]>(() => <i>D</i>);
+    const state = vi.fn<LibraryCellRender["state"]>(() => <i>S</i>);
+    const expand = vi.fn<LibraryCellRender["expand"]>(() => <i>E</i>);
+    const columns = libraryColumns({
+      delta,
+      state,
+      expand,
+      drawnFolder: () => "f",
+      mark: () => mark,
+    });
+    const issuer = columns.find((c) => c.key === "issuer");
+    if (!issuer) throw new Error("no issuer column");
+    const slot = render(<>{issuer.cell(issuerRow(full)) as never}</>).container.querySelector(
+      "[data-mark-slot]",
+    );
+    if (!slot) throw new Error("no mark slot");
+    return slot;
+  };
+
+  it("reserves the same fixed-width slot whether or not a mark is drawn", () => {
+    const empty = slotOf(null);
+    const drawn = slotOf(<b data-testid="m">AB +2</b>);
+    expect(empty.className).toBe(drawn.className);
+    expect(empty.className).toMatch(/(^|\s)w-\d+(\s|$)/u);
+    expect(empty.className).toContain("shrink-0");
+    expect(empty.textContent).toBe("");
+    expect(drawn.textContent).toBe("AB +2");
+  });
+});
 
 describe("issuer name link", () => {
   const issuerCellText = (folder: string | null) => {

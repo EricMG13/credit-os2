@@ -9,8 +9,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "./LibraryIndex";
+import { resetIqCapabilityForTests } from "./iq/api";
 import type { LibraryReply } from "./libraryTable/adapter";
 import type { Watchlist } from "./workbench/workbenchTypes";
 
@@ -70,8 +71,16 @@ const conflict = () =>
   problem(409, "revision_conflict", "Watchlist changed. Reload and try again.");
 
 function serve(...responses: (Response | Promise<Response> | Error)[]) {
+  const queued = [...responses];
+  let contextServed = false;
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
-    const next = responses.shift();
+    // The Library reads the analyst-inputs capability (IQ off here) once per test: it
+    // is cached by the module (reset before each test), so a second read in a test is unexpected.
+    if (url === "/connected/context" && !contextServed) {
+      contextServed = true;
+      return Response.json({ iq_inputs: false });
+    }
+    const next = queued.shift();
     if (next === undefined) throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
     if (next instanceof Error) throw next;
     return next;
@@ -105,6 +114,7 @@ async function mutate(
   return written;
 }
 
+beforeEach(resetIqCapabilityForTests);
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -368,7 +378,10 @@ it("pins in the issuer name cell without expanding and makes the new list immedi
   );
   render(<ReportLibrary />);
   const cell = await screen.findByRole("rowheader", { name: /Alpha Foods/ });
-  expect(calls()).toEqual([["GET", "/connected/library"]]);
+  expect(calls()).toEqual([
+    ["GET", "/connected/library"],
+    ["GET", "/connected/context"],
+  ]);
   const originalWords = "▸Alpha Foods";
   expect(cell.textContent).toBe(originalWords);
   expect(screen.getByRole("rowheader", { name: /Beta Rail/ })).toBeVisible();
@@ -392,6 +405,7 @@ it("pins in the issuer name cell without expanding and makes the new list immedi
   await waitFor(() => expect(screen.getByText("No issuers match these filters.")).toBeVisible());
   expect(calls()).toEqual([
     ["GET", "/connected/library"],
+    ["GET", "/connected/context"],
     ["GET", endpoint],
     ["POST", endpoint, body(["alpha"])],
     ["PUT", route, body([], 1)],
@@ -410,5 +424,8 @@ it.each(["read-only", "preview"])("suppresses row pin controls in the %s Library
   render(<ReportLibrary readOnly={mode === "read-only"} />);
   const cell = await screen.findByRole("rowheader", { name: /Alpha Foods/ });
   expect(cell.querySelector('button[aria-label^="Pin "]')).toBeNull();
-  expect(calls()).toEqual([["GET", "/connected/library"]]);
+  expect(calls()).toEqual([
+    ["GET", "/connected/library"],
+    ["GET", "/connected/context"],
+  ]);
 });

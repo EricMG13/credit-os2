@@ -19,7 +19,10 @@ export function placeOf(hash: string): Place {
   const rawPath = queryStart >= 0 ? hash.slice(0, queryStart) : hash;
   const trimmed = rawPath.endsWith("/") ? rawPath.slice(0, -1) : rawPath;
   const bare = ["", "/signal"].includes(trimmed) || (trimmed === "/feed" && queryStart >= 0);
-  const matched = matchRoute(bare ? HOME : rawPath, signalRoutes);
+  const matched = matchRoute(
+    bare ? HOME : rawPath.replace(/^\/signal\/live(?=\/|$)/u, `/signal/${LIVE_SCENE}`),
+    signalRoutes,
+  );
   if (matched === null || matched.params["scene"] !== LIVE_SCENE)
     return { matched: null, at: null };
   return { matched, at: viewAtOf(matched.params) };

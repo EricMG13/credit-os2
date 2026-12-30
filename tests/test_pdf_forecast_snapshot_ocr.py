@@ -237,7 +237,7 @@ def test_completeness_keeps_both_subtables_under_a_paired_register() -> None:
     ]
 
 
-def test_register_readers_stop_before_a_foreign_table_tag() -> None:
+def test_snapshot_and_completeness_stop_before_a_foreign_table_tag() -> None:
     text = f"{HEADING}\n{TAG}\n<!-- table-id: T2D.2 -->\n{TABLE}"
     doc = credit_snapshot._doc("CP-2D", text.encode())
     with pytest.raises(credit_snapshot._Unreadable, match="Expected a populated Markdown table"):

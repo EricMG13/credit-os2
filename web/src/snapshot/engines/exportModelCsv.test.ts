@@ -185,6 +185,37 @@ describe("safeCsvText", () => {
 });
 
 describe("buildModelCsv", () => {
+  it("exports the exact scrubbed decimal beyond six places and binary precision", () => {
+    const { meta, kpis } = makePayload();
+    const model = sampleModel();
+    const revenue = model.sections[0]?.rows[0];
+    if (revenue === undefined) throw new Error("Missing fixture revenue row");
+    revenue.cells = {
+      ...revenue.cells,
+      B1: {
+        value: "1100.1234567890123456789012345678901234",
+        display: "1,100.1",
+        traceId: null,
+        reason: null,
+      },
+    };
+    const assumptions = {
+      ...DEFAULT_MODEL_ASSUMPTIONS,
+      base: setAllDriverDelta(DEFAULT_CASE_ASSUMPTIONS, "revenueGrowthPp", 1, 1),
+    };
+    const evaluated = evaluateModel(model, kpis, assumptions, {});
+    const csv = buildModelCsv({
+      meta,
+      model,
+      evaluated,
+      assumptions,
+      periods: model.periods,
+      scenarioLabel: "Base",
+      manualOverrides: {},
+    });
+    expect(csv).toContain("Revenue,1000,1050,1110.6234567890123456789012345678901234,980");
+  });
+
   it("writes clean headers, excludes As reported, normalizes -0, keeps negative numbers plain, and preserves unparsed display", () => {
     const basePayload = makePayload();
     const model = sampleModel();

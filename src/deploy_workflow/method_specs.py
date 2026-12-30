@@ -21,6 +21,7 @@ from deploy_workflow.owners.cpos_launch_replacements import (
     apply_replacements,
     validate_archive_replacements,
 )
+from deploy_workflow.platform_io import runtime_asset_path
 
 __all__ = [
     "METHODS",
@@ -63,7 +64,7 @@ def _method_file(name: str) -> str:
     """A method file's text; `path § heading` gives the one heading line of any level
     `#{2,6} heading` and everything under it, to the next heading of the same or higher level."""
     path, _, heading = name.partition(" § ")
-    text = (ROOT / path).read_text(encoding="utf-8")
+    text = runtime_asset_path(path, root=ROOT).read_text(encoding="utf-8")
     if not heading:
         return text
     found = list(re.finditer(rf"^(#{{2,6}}) {re.escape(heading)}\n", text, re.MULTILINE))

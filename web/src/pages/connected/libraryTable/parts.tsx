@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { UNPLACED } from "./qualifiers";
 import { textLinkClass } from "@/pages/run/TextLink";
 
@@ -39,7 +39,14 @@ const LINK = textLinkClass();
 
 type RunsPartProps = {
   /** A run without a published report has no hrefs, and draws its label alone. */
-  runs: readonly { id: string; label: string; changesHref?: string; deliverablesHref?: string }[];
+  runs: readonly {
+    id: string;
+    label: string;
+    changesHref?: string;
+    deliverablesHref?: string;
+    /** The analyst mark of this run's own line (PD-6). */
+    mark?: ReactNode;
+  }[];
   /** The drawn run's catalogue sector, for an issuer the RV book does not hold (C-O22). */
   runSector?: string;
   /** Drawn above the runs when Signal is hosted: the issuer's name and its Signal address. */
@@ -115,6 +122,7 @@ export function RunsPart({
                   Deliverables
                 </a>
               )}
+              {run.mark}
             </li>
           );
         })}

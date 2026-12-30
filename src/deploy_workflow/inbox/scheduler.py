@@ -18,25 +18,29 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
-from typing import IO, Any, cast
+from typing import IO, Any, Literal, cast
 
-from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+from deploy_vii.contracts import PATHWAY_CAP_USD
+from deploy_workflow import library_index
 from deploy_workflow.accounts.analyst_names import (
     ANALYST_NAME_RULE,
     SUBMITTER_AT_MOST,
     is_analyst_name,
 )
 from deploy_workflow.context import load_context
-from deploy_workflow.credit_os_catalogue import summary_fields
+from deploy_workflow.credit_os import library_store
+from deploy_workflow.credit_os_catalogue import handoff_metrics, summary_fields
 from deploy_workflow.inbox import activity, filing, layout, runs, startup
 from deploy_workflow.inbox.runs import Record
 from deploy_workflow.inbox.startup import StartupRefused
@@ -46,6 +50,11 @@ from deploy_workflow.model import run_lock
 from deploy_workflow.owners import cpos_custom, cpos_launch
 from deploy_workflow.run_start import public_sources, reference_portfolio, submissions
 from deploy_workflow.run_start.submissions import Answers
+from deploy_workflow.storage_core import analytics_proj, fact_publisher
+from deploy_workflow.storage_core.caps import new_run_cap
+from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
+from deploy_workflow.storage_core.protocols import StoreError
+from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE
 
 __all__ = ["MAX_QUEUED", "Scheduler", "Settings", "StartupRefused"]
 
@@ -68,6 +77,15 @@ _SID = re.compile(r"[0-9a-f]{32}")
 _CHANGED = "the submitted documents changed before the run could start"
 # Ceiling on submissions waiting for a slot: their files sit outside the uploads store limit.
 MAX_QUEUED = 30
+_PROJECTION_ERRORS = (
+    OSError,
+    ValueError,
+    sqlite3.Error,
+    StoreError,
+    RecursionError,
+    LookupError,
+    TypeError,
+)
 
 
 @dataclass(frozen=True)
@@ -88,6 +106,9 @@ class Settings:
     )
     submission_blocker: Callable[[Path, Answers, str], str] | None = None
     publish_on_start: bool = True
+    host_private_dir: Path | None = None
+    shared_catalog_dir: Path | None = None
+    accounts_dir: Path | None = None
 
 
 def _local_now() -> datetime:
@@ -111,6 +132,42 @@ def _lead(library: Any, run_id: str) -> str:
         return str(summary_fields(run)[0])
     except (StopIteration, LookupError, TypeError):
         return ""  # fail-open, display only: the card goes out without the line
+
+
+def _sealed_catalogue_facts(
+    run_dir: Path, delivery: Mapping[str, Any], row: Mapping[str, Any]
+) -> list[fact_publisher.LibFact]:
+    """Project the same exact CP-1 cells the Library already cites."""
+    digest = delivery["files"].get("CP-1.md")
+    if digest is None:
+        return []
+    path = f"{delivery['folder']}/CP-1.md"
+    text = library_index.read_pinned(run_dir, path, digest).decode("utf-8", errors="replace")
+    sources: dict[str, Any] = {}
+    issues: list[str] = []
+    metrics = handoff_metrics(run_dir.name, {"path": path, "sha256": digest}, text, sources, issues)
+    label: Literal["public", "private"] = "public" if row["case_kind"] == "public" else "private"
+    issuer = row["issuer_id"] or row["issuer_key"]
+    return [
+        fact_publisher.LibFact(
+            issuer_id=issuer,
+            module="CP-1",
+            metric_key=key,
+            period=metric["period"],
+            value_exact=metric["value"].replace(",", ""),
+            unit=metric["unit"],
+            currency=_fact_currency(metric["unit"]),
+            source_locator=f"{path}#L{sources[metric['source']]['line']}",
+            mnpi_label=label,
+        )
+        for key, metric in metrics.items()
+    ]
+
+
+def _fact_currency(unit: str) -> str | None:
+    if unit == "US$m":
+        return "USD"
+    return unit[:-1] if re.fullmatch(r"[A-Z]{3}m", unit) else None
 
 
 def _unreadable_note(count: int) -> str:
@@ -288,12 +345,16 @@ class Scheduler:
 
     @staticmethod
     def _cap_is_approved(record: Record) -> bool:
-        """Whether the record's cap is one its pathway allows. A custom run's cap is the one its
-        summary issued (the digest binds it, so an edited cap fails the comparison); every preset's
-        is the table's."""
+        """Check the ruled bounds; the approval digest checks the exact pinned amount."""
         if record.pathway == submissions.CUSTOM:
             return submissions.custom_cap_ok(record.cap)
-        return record.cap == str(PATHWAY_CAP_USD[cast(PathwayId, record.pathway)])
+        if not record.cap:
+            return False
+        try:
+            runs.cap_of(record)
+        except ValueError:
+            return False
+        return True
 
     def _submission_approval_digest(self, record: Record, folder: Path) -> str:
         try:
@@ -319,15 +380,17 @@ class Scheduler:
                 if pathway != record.pathway or not self._cap_is_approved(record):
                     return ""
             submissions.refuse_filed_elsewhere(self.layout, answers)
-            source_digest = (
-                submissions.folder_digest(folder, answers)
-                if record.preset_modules is None
-                else submissions.folder_digest(
-                    folder,
-                    answers,
-                    preset_modules=record.preset_modules,
-                )
-            )
+            options: submissions.FolderDigestOptions = {}
+            if record.preset_modules is not None:
+                options["preset_modules"] = record.preset_modules
+            if (
+                record.config
+                and record.pathway != submissions.CUSTOM
+                and record.cap
+                and record.cap != str(submissions.legacy_folder_cap(record.pathway))
+            ):
+                options["cap"] = record.cap
+            source_digest = submissions.folder_digest(folder, answers, **options)
             value = submissions.bound(source_digest, record.prior)
             if record.pathway == submissions.CUSTOM:
                 return submissions.bound_cap(value, record.cap)
@@ -371,6 +434,14 @@ class Scheduler:
             raise submissions.Refused("this submission was already accepted by another account")
         return record
 
+    def new_run_cap(self, pathway: str) -> Decimal:
+        return new_run_cap(
+            pathway,
+            host_private_dir=self.settings.host_private_dir,
+            shared_root=self.layout.root,
+            fallback_caps=cast("Mapping[str, Decimal]", PATHWAY_CAP_USD),
+        )
+
     def issue_summary(
         self,
         sid: str,
@@ -378,7 +449,9 @@ class Scheduler:
         actor: submissions.RunActor | None = None,
     ) -> dict[str, Any]:
         """Issue an approved summary; acceptance synchronizes against sealing the draft."""
-        summary = submissions.summary(self.layout, sid, answers, actor)
+        summary = submissions.summary(
+            self.layout, sid, answers, actor, host_private_dir=self.settings.host_private_dir
+        )
         if self.settings.submission_blocker and summary.get("digest"):
             files = submissions.files_folder(self.layout, sid)
             if reason := self.settings.submission_blocker(files, answers, summary["prior_choice"]):
@@ -742,12 +815,16 @@ class Scheduler:
         approval = submissions.issued_approval(self.layout, sid)
         self._check_approval_actor(approval, actor)
         context = answers["context"]
-        custom = context["run"]["pathway"] == submissions.CUSTOM
-        cap = approval.cap if custom else str(PATHWAY_CAP_USD[context["run"]["pathway"]])
+        pathway = context["run"]["pathway"]
+        new_cap = self.new_run_cap(pathway)
+        custom = pathway == submissions.CUSTOM
+        cap = approval.cap if custom else str(new_cap)
         if custom and not submissions.custom_cap_ok(approval.cap):
             raise submissions.CostRefused(
                 "the run's cap is not the one the summary showed; review the summary again"
             )
+        if custom and Decimal(cap) > new_cap:
+            raise submissions.CapChanged(submissions.CAP_CHANGED, str(new_cap))
         # Report an obsolete cap before checking the roster pin. Older summaries can lack both.
         if approval.digest and approval.cap != cap:
             raise submissions.CapChanged(submissions.CAP_CHANGED, cap)
@@ -764,6 +841,7 @@ class Scheduler:
                 sid,
                 answers,
                 preset_modules=approval.preset_modules,
+                cap=None if custom else cap,
             ),
             approval.prior,
         )
@@ -945,10 +1023,67 @@ class Scheduler:
             with self._guard(f"run {record.id}"):
                 decided = self._decide(record, code, library)
                 self._put(decided)
-                if self._teams is not None and decided.status == "finished":
-                    self._leads[record.id] = _lead(library, record.id)
+                if decided.status == "finished":
+                    self._project_completed_run(decided, library)
+                    if self._teams is not None:
+                        self._leads[record.id] = _lead(library, record.id)
                 self._children.pop(record.id, None)
                 self._stopped.pop(record.id, None)
+
+    def _project_completed_run(self, record: Record, library: library_index.Library) -> None:
+        """Run optional host projections after committing completion to the run record."""
+        private, shared = self.settings.host_private_dir, self.settings.shared_catalog_dir
+        if private is None or shared is None:
+            return
+        delivery = library.deliveries.get(record.id)
+        if delivery is None or not isinstance(digest := delivery.get("manifest_sha256"), str):
+            return
+        try:
+            library_dir = self.layout.engine / "library"
+            with closing(library_store.open_db(library_dir, read_only=True)) as db:
+                row = library_store.get_run_row(db, record.id)
+            if row is None or row["publication_verified"] != 1 or row["manifest_sha256"] != digest:
+                raise StoreError("Run has no matching verified Library publication.")
+            files = {
+                HOST_PRIVATE_FILE: private / HOST_PRIVATE_FILE,
+                SHARED_CATALOG_FILE: shared / SHARED_CATALOG_FILE,
+                "library.db": library_store.db_path(library_dir),
+                "signal.db": self.layout.root / "signal" / "signal.db",
+            }
+            run_dir = self.layout.runs / record.id
+            facts = _sealed_catalogue_facts(run_dir, delivery, row)
+            fact_publisher.publish_run_facts(files, run_dir, digest, facts)
+        except _PROJECTION_ERRORS as error:
+            self._logger.warning(
+                "run %s: fact projection failed (%s)", record.id, type(error).__name__
+            )
+            return
+
+        try:
+            self._record_run_metric(private, record)
+        except _PROJECTION_ERRORS as error:
+            self._logger.warning(
+                "run %s: metrics projection failed (%s)", record.id, type(error).__name__
+            )
+
+    def _record_run_metric(self, private: Path, record: Record) -> None:
+        duration = None
+        if record.started_at:
+            elapsed = datetime.strptime(record.ended_at, _TIME) - datetime.strptime(
+                record.started_at, _TIME
+            )
+            if elapsed >= timedelta(0):
+                duration = elapsed // timedelta(milliseconds=1)
+        with closing(open_host_private(private, shared_root=self.layout.root)) as db, db:
+            analytics_proj.record_metric_event(
+                db,
+                event_kind="run",
+                issuer_id=record.issuer_id or None,
+                pathway=record.pathway,
+                duration_ms=duration,
+                status=record.status,
+                recorded_at=record.ended_at,
+            )
 
     def _decide(self, record: Record, code: int | None, library: Any) -> Record:
         if record.id in self._stopped:  # its process was stopped because its record failed to save
@@ -1112,15 +1247,22 @@ class Scheduler:
             return False
         running = replace(record, status="running", started_at=self._utc(self.now()), pid=0)
         self._put(running)  # first: whatever happens next, this run is counted and never repeated
+        private_dirs = tuple(
+            folder
+            for folder in (self.settings.accounts_dir, self.settings.host_private_dir)
+            if folder is not None
+        )
         try:
             child = runs.start(
                 self.layout,
                 running,
                 command,
+                *private_dirs,
                 legacy_signal_origins=(
                     approved_resume.legacy_signal_origins if approved_resume else None
                 ),
                 resume_hybrid=approved_resume.resume_hybrid if approved_resume else None,
+                resume_trust=approved_resume.resume_trust if approved_resume else None,
             )
         except (OSError, ValueError, TypeError) as error:
             # Documented fail-open: one record that cannot be turned into a command or started (a

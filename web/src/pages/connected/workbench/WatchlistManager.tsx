@@ -6,7 +6,13 @@ import { readAccount } from "../account";
 import { useResource } from "../useResource";
 import { action, CheckField, DeleteControl, rowAction, viewBadge } from "./CollectionParts";
 import { FOCUS } from "./ScreenerControls";
-import { CoverageHttpError, watchlistBody, watchlistsApi } from "./workbenchApi";
+import {
+  CoverageHttpError,
+  useSaveCapability,
+  watchlistBody,
+  watchlistsApi,
+  type SaveWatchlist,
+} from "./workbenchApi";
 import type { Watchlist } from "./workbenchTypes";
 
 const INPUT = `min-h-8 w-full rounded-ds-sm border border-border-control bg-surface-card px-2.5 py-1.5 text-small text-text-primary placeholder:text-text-small-strong ${FOCUS}`;
@@ -21,11 +27,19 @@ const EMPTY = {
 const SIZE_ERROR = "Watchlist request exceeds the 65,536-byte limit. Remove some items and retry.";
 const tooLarge = (body: string) => new TextEncoder().encode(body).length > 65_536;
 
-export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watchlist[]) => void }) {
+export function WatchlistManager({
+  onWatchlists,
+  displayedView,
+}: {
+  onWatchlists: (items: Watchlist[]) => void;
+  displayedView?: object;
+}) {
   const itemsId = useId();
-  const { value, error } = useResource(watchlistsApi.list);
-  const [updated, setUpdated] = useState<Watchlist[] | null>();
-  const items = updated === undefined ? value : updated;
+  const { value, error } = useResource(watchlistsApi.listCollection);
+  const [updated, setUpdated] = useState<SaveWatchlist[] | null>();
+  const [reloadedAuthority, setReloadedAuthority] = useState<boolean>();
+  const items = updated === undefined ? (value === null ? null : value?.items) : updated;
+  const saveAuthority = reloadedAuthority ?? value?.saveAuthority ?? false;
   useEffect(() => {
     if (items !== undefined) onWatchlists(items ?? []);
   }, [items, onWatchlists]);
@@ -35,7 +49,9 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
     [ready],
   );
   const { value: account, error: accountError } = useResource(loadAccount);
-  const [target, setTarget] = useState<Watchlist>();
+  const [target, setTarget] = useState<SaveWatchlist>();
+  const [source, setSource] = useState<SaveWatchlist>();
+  const capability = useSaveCapability("watchlists");
   const [confirming, setConfirming] = useState<string>();
   const [draft, setDraft] = useState(EMPTY);
   const { busy, issue, setIssue, run } = useCollectionTask("Watchlist request failed.");
@@ -61,7 +77,18 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
   const name = draft.name.trim();
   const own = (item: Watchlist) => account?.id === item.ownerId;
   const fields = { name, kind, items: parsed, shared };
-  const body = watchlistBody(canDesk ? { ...fields, deskDefault: desk } : fields, target?.revision);
+  const baseFields = canDesk ? { ...fields, deskDefault: desk } : fields;
+  const body = saveAuthority
+    ? watchlistBody(
+        {
+          ...baseFields,
+          copiedFromId: source?.id,
+          copiedFromRevisionToken: source?.revisionToken,
+        },
+        target?.revisionToken,
+        displayedView,
+      )
+    : watchlistBody(baseFields, target?.revision);
   const itemError =
     parsed.length > 2000
       ? "Watchlists hold at most 2,000 items."
@@ -71,22 +98,30 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
           ? SIZE_ERROR
           : null;
   const conflict = issue instanceof CoverageHttpError && issue.status === 409;
-  const edit = (item?: Watchlist) => {
-    setTarget(item);
+  const edit = (item?: SaveWatchlist, copy = false) => {
+    setTarget(copy ? undefined : item);
+    setSource(copy ? item : undefined);
     setIssue(undefined);
     if (item) {
       const { name, kind, items, shared, deskDefault: desk } = item;
-      setDraft({ name, kind, text: items.join("\n"), shared, desk });
+      const flags = copy ? { shared: false, desk: false } : { shared, desk };
+      setDraft({ name, kind, text: items.join("\n"), ...flags });
     } else setDraft(EMPTY);
+    if (copy && saveAuthority) {
+      capability.clear();
+      void capability.get();
+    }
   };
-  const cancel = edit.bind(null, undefined);
+  const cancel = edit.bind(null, undefined, false);
   const write = (request: string, current?: Watchlist, done?: () => void) =>
     void run(async () => {
       if (tooLarge(request)) {
         setIssue(new Error(SIZE_ERROR));
         return;
       }
-      const saved = await watchlistsApi.save(request, current?.id);
+      const op = !current && saveAuthority ? await capability.get() : undefined;
+      const saved = await watchlistsApi.save(request, current?.id, op);
+      if (!current && saveAuthority) capability.clear();
       setUpdated(
         current ? items.map((item) => (item.id === saved.id ? saved : item)) : [...items, saved],
       );
@@ -102,16 +137,18 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
   };
   const reload = () =>
     void run(async () => {
-      const latest = await watchlistsApi.list();
-      setUpdated(latest);
-      edit(latest?.find((item) => item.id === target?.id));
+      const collection = await watchlistsApi.listCollection();
+      capability.clear();
+      setReloadedAuthority(collection?.saveAuthority ?? false);
+      setUpdated(collection ? collection.items : null);
+      edit(collection?.items.find((item) => item.id === target?.id));
     });
 
-  const toggleDesk = (item: Watchlist) => {
-    const { name, kind, items, shared, deskDefault, revision } = item;
+  const toggleDesk = (item: SaveWatchlist) => {
+    const { name, kind, items, shared, deskDefault, revision, revisionToken } = item;
     const request = watchlistBody(
       { name, kind, items, shared, deskDefault: !deskDefault },
-      revision,
+      saveAuthority ? revisionToken : revision,
     );
     write(request, item);
   };
@@ -119,6 +156,7 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
   return (
     <DialogTrigger
       onOpenChange={(open) => {
+        if (open && !target && saveAuthority) void capability.get();
         if (!open) setConfirming(undefined);
       }}
     >
@@ -150,7 +188,10 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
                       ? viewBadge("Desk default", "brand")
                       : shared && viewBadge("Shared", "gray")}
                     {viewBadge(`${String(item.items.length)} ${kind}`, "gray")}
-                    {owner && rowAction("Edit", busy, edit.bind(null, item))}
+                    {owner && rowAction("Edit", busy, edit.bind(null, item, false))}
+                    {saveAuthority &&
+                      item.revisionToken &&
+                      rowAction("Copy", busy, edit.bind(null, item, true))}
                     {owner && (
                       <DeleteControl
                         name={name}
@@ -229,7 +270,7 @@ export function WatchlistManager({ onWatchlists }: { onWatchlists: (items: Watch
                 })}
             </div>
             <div className="flex justify-end gap-2">
-              {target && action("Cancel edit", busy, cancel)}
+              {(target || source) && action(target ? "Cancel edit" : "Cancel copy", busy, cancel)}
               <Button
                 type="submit"
                 size="sm"

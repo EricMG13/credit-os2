@@ -1394,7 +1394,7 @@ TAIL_ROWS = (
         ("key", "interest_cash"),
         ("key", "interest"),
     ),
-    RowSpec("tax", PROXY, "Cash taxes", "money", None, ("key", "tax_cash"), None),
+    RowSpec("tax", PROXY, "Cash taxes", "money", None, ("key", "tax_cash"), ("key", "cash_tax")),
     RowSpec(
         "tax-wc",
         PROXY,
@@ -1545,8 +1545,10 @@ HISTORY_LABELS: dict[RowKey, str] = {
 }
 
 
-def cashflow_rows(tables: dict[str, Table | None], with_history: bool = False) -> list[RowSpec]:
-    """The grid's rows in presentation order: units, the fixed head, add-backs, the fixed tail."""
+def cashflow_rows(
+    tables: dict[str, Table | None], with_history: bool = False, *, cases: Forecast | None = None
+) -> list[RowSpec]:
+    """The grid's rows in presentation order, including working capital when recorded."""
     rows: list[RowSpec] = []
     for unit in listed_labels(tables):
         total = f"{CASHFLOW_LABELS['total_prefix']} {unit}"
@@ -1583,11 +1585,20 @@ def cashflow_rows(tables: dict[str, Table | None], with_history: bool = False) -
                 None,
             )
         )
-    tail = [
-        spec._replace(label=HISTORY_LABELS.get(spec.key, spec.label)) if with_history else spec
-        for spec in TAIL_ROWS
-    ]
-    return rows + tail
+    with_working_capital = any(
+        "working_capital" in year for _, years in cases or () for year in years
+    )
+    for spec in TAIL_ROWS:
+        rows.append(
+            spec._replace(label=HISTORY_LABELS.get(spec.key, spec.label)) if with_history else spec
+        )
+        if with_working_capital and spec.key == "tax":
+            rows.append(
+                RowSpec(
+                    "wc", PROXY, "Working capital", "money", None, None, ("key", "working_capital")
+                )
+            )
+    return rows
 
 
 def cashflow_notes(year_to_date: bool, with_history: bool) -> list[str]:
@@ -1652,7 +1663,7 @@ def cashflow_of(
     periods = sorted({key[1:] for key in income["periods"] if key[0] == "q"}) if income else []
     capped(periods, "quarter columns", QUARTER_COLUMN_LIMIT, CASHFLOW_FILES[3])
     layout = [
-        RowSpec._make(spec) for spec in cashflow_rows(tables, history is not None)
+        RowSpec._make(spec) for spec in cashflow_rows(tables, history is not None, cases=cases)
     ]  # a plain 7-tuple row works
     if history is None:
         columns = quarter_columns(periods, ends)

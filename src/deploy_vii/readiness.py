@@ -31,6 +31,8 @@ Authority = Literal[
 Fidelity = Literal["verified", "degraded", "blocked"]
 GapKind = Literal["source", "parse", "identity", "period", "conflict", "authority", "scope"]
 GapSeverity = Literal["critical", "material", "minor"]
+_PROVISIONAL_AUTHORITIES = frozenset({"draft", "summary_terms"})
+LEGAL_AUTHORITIES = frozenset({"executed", "filed", *_PROVISIONAL_AUTHORITIES})
 # Modules CP-0 does not assess: itself and the modules outside the live consumer set.
 NOT_CONSUMERS = frozenset({"CP-0", "CP-MODEL", "CP-MEMO", "CP-OS"})
 
@@ -38,8 +40,8 @@ NOT_CONSUMERS = frozenset({"CP-0", "CP-MODEL", "CP-MEMO", "CP-OS"})
 class SourceAssessment(Contract):
     source_id: Identifier
     document_family: Text
-    # `draft` is CP-0 only (B7): it is not an `Authority`, which also types CP-1A source_class.
-    authority: Authority | Literal["draft"]
+    # Provisional legal authority is CP-0 only. CP-1A source_class uses Authority.
+    authority: Authority | Literal["draft", "summary_terms"]
     entity: str | None
     period: str | None
     version_relationship: Text
@@ -410,31 +412,32 @@ def _named(labels: tuple[tuple[str, tuple[str, ...]], ...], text: str) -> tuple[
 
 
 def context_authority_issues(pack: PreparedPack, review: ReadinessReview) -> list[str]:
-    """Issues for the two rules on the run's `context` source (B7, B17 item 6).
-
-    The `context` source never carries `executed`, `filed` or `draft` authority. A `draft`
-    assessment of any source is admitted only when the context frozen in the pack declares
-    `legal_documents: draft`; the context is read once, and only when a draft is assessed.
-    """
+    """Keep the context non-legal and require its matching declaration for provisional sources."""
     from deploy_vii.context import CONTEXT_SOURCE_ID, ContextRefused, context_facts
 
     issues = [
         f"Context source cannot be classified {item.authority}"
         for item in review.sources
-        if item.source_id == CONTEXT_SOURCE_ID and item.authority in {"executed", "filed", "draft"}
+        if item.source_id == CONTEXT_SOURCE_ID and item.authority in LEGAL_AUTHORITIES
     ]
-    drafts = [item.source_id for item in review.sources if item.authority == "draft"]
-    if not drafts:
+    provisional = [item for item in review.sources if item.authority in _PROVISIONAL_AUTHORITIES]
+    if not provisional:
         return issues
     try:
         context = context_facts(pack)
     except ContextRefused as error:
-        return [*issues, f"Draft authority refused, context invalid: {error.problems[0]}"]
-    if context is None or context.attachments.legal_documents != "draft":
-        issues += [
-            f"Draft authority needs a context that declares draft legal documents: {source_id}"
-            for source_id in drafts
-        ]
+        for authority in dict.fromkeys(item.authority for item in provisional):
+            label = authority.replace("_", " ").capitalize()
+            issues.append(f"{label} authority refused, context invalid: {error.problems[0]}")
+        return issues
+    declared = context.attachments.legal_documents if context is not None else None
+    for item in provisional:
+        if item.authority != declared:
+            label = item.authority.replace("_", " ")
+            issues.append(
+                f"{label.capitalize()} authority needs a context that declares {label} "
+                f"legal documents: {item.source_id}"
+            )
     return issues
 
 

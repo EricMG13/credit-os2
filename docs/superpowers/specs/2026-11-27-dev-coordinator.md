@@ -42,15 +42,17 @@ Claude account (`~/.claude-c`). Fallbacks are tried left to right.
 | Writer, `mx-feature` (fix rounds included) | `gpt-6.2-sol`, high, ultrafast | `gpt-6.1-terra` high, fast → `claude-sonnet-5-5` medium → Sonnet (c) → `gemini-4-carbon-high` |
 | Writer, `mx-scaffold` | `gpt-6-luna`, medium, fast (`priority`) | `gpt-6.1-terra` medium, fast → `claude-sonnet-5-5` low → Sonnet (c) → `gemini-4-hydrogen-low` |
 | Task review A (`mx-precise` role) | `gpt-6.2-sol`, xhigh, ultrafast | `gpt-6.1-sol` xhigh → none (slot B must stand) |
-| Task review B (`mx-precise` role) | `gemini-4-neon-xhigh` | `claude-opus-5-5` high (agent file `mx-precise`) → Opus high (c) → `gpt-6.3-astra` high, default |
-| Invariant review (`mx-invariants`) | `gemini-4-neon-high` | `claude-opus-5-5` high (agent file `mx-invariants`) → Opus high (c) → `gpt-6.3-astra` high, default |
-| Sensitive review (`mx-adversary`) | `claude-opus-5-5`, xhigh | Opus xhigh (c) → `gemini-4-neon-xhigh` → `gpt-6.3-astra` high, default |
-| Root cause (`mx-autonomous`) | `claude-opus-5-5`, high | Opus high (c) → `gemini-4-neon-xhigh` → `gpt-6.3-astra` high, default |
-| Plan review | `gpt-6.3-astra`, medium, default | `gpt-6.2-astra` medium → `gemini-4-neon-xhigh` → `claude-opus-5-5` high (`mx-advisor`) |
+| Task review B (`mx-precise` role) | `gemini-4-neon-xhigh` | `claude-opus-5-6` high (agent file `mx-precise`) → Opus high (c) → `gpt-6.3-astra` high, default |
+| Invariant review (`mx-invariants`) | `gemini-4-neon-high` | `claude-opus-5-6` high (agent file `mx-invariants`) → Opus high (c) → `gpt-6.3-astra` high, default |
+| Sensitive review (`mx-adversary`) | `claude-opus-5-6`, xhigh | Opus xhigh (c) → `gemini-4-neon-xhigh` → `gpt-6.3-astra` high, default |
+| Root cause (`mx-autonomous`) | `claude-opus-5-6`, high | Opus high (c) → `gemini-4-neon-xhigh` → `gpt-6.3-astra` high, default |
+| Plan review | `gpt-6.3-astra`, medium, default | `gpt-6.2-astra` medium → `gemini-4-neon-xhigh` → `claude-opus-5-6` high (`mx-advisor`) |
 | PR review, combined pass 1 (D626) | `gpt-6.3-astra`, high, default | `gpt-6.2-astra` high → none |
 | PR review, combined pass 2 (D626) | `gemini-4-neon-xhigh` | `gemini-4-neon-high` → none |
-| Pre-merge, Claude seat (D539) | `claude-fable-5-2`, high | Fable high (c) → `claude-opus-5-5` xhigh (owner, 2026-11-26) |
-| Documents (`mx-architect`) | `claude-fable-5-2`, medium | Fable medium (c) → `claude-opus-5-5` xhigh → `gpt-6.3-astra` high, default → `gemini-4-neon-xhigh` |
+| Pre-merge, Claude seat (D539) | `claude-fable-5-2`, high | Fable high (c) → `claude-opus-5-6` xhigh (owner, 2026-11-26) |
+| Documents (`mx-architect`) | `claude-fable-5-2`, medium | Fable medium (c) → `claude-opus-5-6` xhigh → `gpt-6.3-astra` high, default → `gemini-4-neon-xhigh` |
+
+This table remains the canonical default for all other work. The owner-approved Credit OS2 Completion P0–P5 override is recorded under `R-ROUTES` in [ACTIVE-POLICY.md](../../rulings/ACTIVE-POLICY.md).
 
 Rules that govern the table:
 

@@ -405,6 +405,19 @@ def test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap(tmp_pa
         _seed_groups(db, spare)
         _seed_sources(db)
     _issuers_at_limits(db)
+    # The story seed gives newer articles lower IDs.
+    eligible = {
+        issuer: (count, newest)
+        for issuer, count, newest in db.execute(
+            "SELECT f.issuer_id, COUNT(*), MIN(s.id) FROM issuer_follows f"
+            " JOIN issuer_stories i ON i.issuer_id = f.issuer_id"
+            " JOIN stories s ON s.id = i.story_id JOIN sources src ON s.source_id = src.id"
+            " WHERE f.user_name = 'Mara L' AND src.state = 'approved' AND src.kind = 'news'"
+            " AND s.published_at <= ? GROUP BY f.issuer_id",
+            (NOW.isoformat(),),
+        )
+    }
+    assert eligible == {n: (200, 121 + (n - 1) * 100) for n in range(1, 101)}
     for fmt in (1, 2):
         for viewer in (MARA, TOBIAS, None):
             started = time.perf_counter()
@@ -413,13 +426,18 @@ def test_the_worst_store_with_issuers_at_their_limits_stays_under_the_cap(tmp_pa
             size = len(json.dumps(built, ensure_ascii=False).encode())
             assert size < CAP and took < 3, (fmt, viewer, size, took)
             assert react_refusal(built) is None  # only news stories here: format 2 passes too
+            if fmt == 2 and viewer == MARA:
+                snap = _snap(built)
+                assert len(snap["settings"]["issuers"]) == len(snap["channels"]["issuers"]) == 100
+                assert snap["settings"]["issuers"][0]["aliases"][0].endswith(LETTER)
+                views = snap["feed"]["issuers"]
+                assert all(view["latest"] for view in views.values())
+                assert {key: view["latest"][0] for key, view in views.items()} == {
+                    str(issuer): str(first) for issuer, (_, first) in eligible.items()
+                }
         focused = snapshot.build(db, MARA, NOW, fmt=fmt, focus=snapshot.Focus(topic=7, issuer=9))
         assert len(json.dumps(focused, ensure_ascii=False).encode()) < CAP
         assert react_refusal(focused) is None
-    snap = _snap(snapshot.build(db, MARA, NOW, fmt=2))
-    assert len(snap["settings"]["issuers"]) == 100 and len(snap["channels"]["issuers"]) == 100
-    assert snap["settings"]["issuers"][0]["aliases"][0].endswith(LETTER)
-    assert all(view["latest"] for view in snap["feed"]["issuers"].values())
     db.close()
 
 
@@ -438,14 +456,20 @@ def test_the_feed_routes_read_issuer_views_and_for_you_with_every_kind(db):
 
 def test_the_issuer_views_are_paid_for_before_the_stories(db, monkeypatch):
     """Doubt: the issuer views' id lists were not counted in what the rest of the snapshot takes,
-    so a hundred of them could pass SNAPSHOT_BUDGET. Their largest size is reserved first."""
-    # 100 views of 30 ids and one focused view's 90 older ones, twice each, 22 bytes an id.
-    assert snapshot.view_reserve(100) == 2 * (100 * 30 + 90) * 22 == 135_960
-    assert snapshot.view_reserve(0) == 0
+    so a hundred of them could pass SNAPSHOT_BUDGET. Reserve the encoded candidate lists first."""
+    # 100 views of 30 ids and one focused view's 90 extra, twice, at the wire's 23 bytes per ID.
+    last = 9_223_372_036_854_775_807
+    held = {f"issuer:{n}": list(range(last - 29, last + 1)) for n in range(1, 101)}
+    held["issuer:9"] = list(range(last - 119, last + 1))
+    assert snapshot.view_reserve(held) == 2 * (100 * 30 + 90) * 23 == 142_140
+    assert snapshot.view_reserve({"issuer:1": [1, 20], "issuer:2": [], "7": [20]}) == 26
+    assert snapshot.view_reserve({}) == 0
     # And it is taken from what the stories may spend: reserving the whole budget leaves only the
     # stories the group threads paid for (1 and 3) in format 2; format 1 has no issuer view.
     monkeypatch.setattr(
-        snapshot, "view_reserve", lambda views: snapshot.SNAPSHOT_BUDGET if views else 0
+        snapshot,
+        "view_reserve",
+        lambda held: snapshot.SNAPSHOT_BUDGET if any(k.startswith("issuer:") for k in held) else 0,
     )
     assert [s["id"] for s in _snap(_build(db, TOBIAS, fmt=2))["feed"]["stories"]] == ["1", "3"]
     assert [s["id"] for s in _snap(_build(db, TOBIAS))["feed"]["stories"]] == ["1", "2"]

@@ -26,6 +26,8 @@ from datetime import date
 from pathlib import Path, PureWindowsPath
 from typing import Any, NamedTuple, NotRequired, TypedDict
 
+from deploy_workflow.storage_core.external_authority import issuer_grant_key
+
 SCHEMA_VERSION = 1
 MADE_BY = "credit-os-library/1"
 
@@ -512,6 +514,32 @@ def _admission_params(
         "hidden": _json(list(exclude_folders)),
         "unreadable": _json([_name_key(stem) for stem in exclude_unreadable_stems]),
     }
+
+
+def has_unreadable_runs(
+    db: sqlite3.Connection,
+    exclude_unreadable_stems: Collection[str],
+    *,
+    folders: Collection[str] | None = None,
+    issuer_keys: Collection[str] | None = None,
+) -> bool:
+    """Check whether an unreadable scheduler record belongs to an indexed run."""
+    if not exclude_unreadable_stems:
+        return False
+    cursor = db.execute(
+        "SELECT folder, issuer_id, issuer_key FROM runs WHERE name_key(folder) IN "
+        "(SELECT value FROM json_each(:unreadable))",
+        _admission_params((), exclude_unreadable_stems),
+    )
+    if not folders and not issuer_keys:
+        return cursor.fetchone() is not None
+    keys = {issuer_grant_key(key) for key in issuer_keys or ()}
+    return any(
+        folder in (folders or ())
+        or issuer_grant_key(issuer_key) in keys
+        or (issuer_id is not None and issuer_grant_key(issuer_id) in keys)
+        for folder, issuer_id, issuer_key in cursor
+    )
 
 
 def list_runs(

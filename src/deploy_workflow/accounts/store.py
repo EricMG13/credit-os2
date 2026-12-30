@@ -942,39 +942,61 @@ def _require_enabled_admin(db: sqlite3.Connection, actor_id: int) -> None:
         raise NotAdmin("the acting Admin has no passcode")
 
 
-def _require_admin_remains(db: sqlite3.Connection, account_id: int, *, removes_admin: bool) -> None:
+def _require_admin_remains(
+    db: sqlite3.Connection,
+    account_id: int,
+    *,
+    removes_admin: bool,
+    require_sign_in_admin: bool = False,
+) -> None:
     target = db.execute(
         "SELECT profile_type, disabled, identity_key, passcode_set_at FROM accounts WHERE id=?",
         (account_id,),
     ).fetchone()
     if target is None:
         raise Missing(f"no account {account_id}")
-    loses_sign_in_admin = (
+    loses_enabled_admin = (
         removes_admin
         and target["profile_type"] == "admin"
         and not bool(target["disabled"])
-        and (target["passcode_set_at"] is not None or target["identity_key"] == LOCAL_IDENTITY_KEY)
+        and (
+            target["passcode_set_at"] is not None
+            or (not require_sign_in_admin and target["identity_key"] == LOCAL_IDENTITY_KEY)
+        )
     )
-    if not loses_sign_in_admin:
+    if not loses_enabled_admin:
         return
-    enabled_admins = db.execute(
-        "SELECT COUNT(*) FROM accounts"
-        " WHERE profile_type='admin' AND disabled=0"
-        " AND (passcode_set_at IS NOT NULL OR identity_key=?)",
-        (LOCAL_IDENTITY_KEY,),
-    ).fetchone()[0]
+    if require_sign_in_admin:
+        enabled_admins = db.execute(
+            "SELECT COUNT(*) FROM accounts"
+            " WHERE profile_type='admin' AND disabled=0 AND passcode_set_at IS NOT NULL"
+        ).fetchone()[0]
+    else:
+        enabled_admins = db.execute(
+            "SELECT COUNT(*) FROM accounts"
+            " WHERE profile_type='admin' AND disabled=0"
+            " AND (passcode_set_at IS NOT NULL OR identity_key=?)",
+            (LOCAL_IDENTITY_KEY,),
+        ).fetchone()[0]
     if enabled_admins == 1:
         raise LastAdmin("keep at least one enabled Admin")
 
 
 def disable_account_as_admin(
-    db: sqlite3.Connection, actor_id: int, account_id: int, *, states_at: datetime | None = None
+    db: sqlite3.Connection,
+    actor_id: int,
+    account_id: int,
+    *,
+    states_at: datetime | None = None,
+    require_sign_in_admin: bool = False,
 ) -> dict[str, object]:
     """Disable an account after rechecking actor authority under the same write lock."""
     _need_zone(states_at)
     with write_transaction(db):
         _require_enabled_admin(db, actor_id)
-        _require_admin_remains(db, account_id, removes_admin=True)
+        _require_admin_remains(
+            db, account_id, removes_admin=True, require_sign_in_admin=require_sign_in_admin
+        )
         _disable_account_locked(db, account_id)
         summary = account_summary(db, account_id, states_at=states_at)
         if summary is None:
@@ -995,6 +1017,12 @@ def set_profile_type(db: sqlite3.Connection, account_id: int, profile_type: str)
             raise Missing(f"no account {account_id}")
 
 
+@dataclass(frozen=True)
+class _ProfileChange:
+    account_id: int
+    profile_type: str
+
+
 def set_profile_type_as_admin(
     db: sqlite3.Connection,
     actor_id: int,
@@ -1004,6 +1032,42 @@ def set_profile_type_as_admin(
     states_at: datetime | None = None,
 ) -> dict[str, object]:
     """Change a profile after rechecking actor authority under the same write lock."""
+    return _set_profile_type_as_admin(
+        db,
+        actor_id,
+        _ProfileChange(account_id, profile_type),
+        states_at=states_at,
+        require_sign_in_admin=False,
+    )
+
+
+def set_profile_type_as_sign_in_admin(
+    db: sqlite3.Connection,
+    actor_id: int,
+    account_id: int,
+    profile_type: str,
+    *,
+    states_at: datetime | None = None,
+) -> dict[str, object]:
+    """Change a profile using the sign-in Admin guard."""
+    return _set_profile_type_as_admin(
+        db,
+        actor_id,
+        _ProfileChange(account_id, profile_type),
+        states_at=states_at,
+        require_sign_in_admin=True,
+    )
+
+
+def _set_profile_type_as_admin(
+    db: sqlite3.Connection,
+    actor_id: int,
+    change: _ProfileChange,
+    *,
+    states_at: datetime | None,
+    require_sign_in_admin: bool,
+) -> dict[str, object]:
+    account_id, profile_type = change.account_id, change.profile_type
     _need_zone(states_at)
     if profile_type not in PROFILE_TYPES:
         raise StoreError(
@@ -1011,7 +1075,12 @@ def set_profile_type_as_admin(
         )
     with write_transaction(db):
         _require_enabled_admin(db, actor_id)
-        _require_admin_remains(db, account_id, removes_admin=profile_type != "admin")
+        _require_admin_remains(
+            db,
+            account_id,
+            removes_admin=profile_type != "admin",
+            require_sign_in_admin=require_sign_in_admin,
+        )
         db.execute("UPDATE accounts SET profile_type=? WHERE id=?", (profile_type, account_id))
         summary = account_summary(db, account_id, states_at=states_at)
         if summary is None:

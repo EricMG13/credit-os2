@@ -12,27 +12,27 @@ const FORBIDDEN_COPY = /USD|Spend(?:s|ing)?|spent|\b(?:caps?|prices?)\b|cost-cap
 const STATIC_PRICE = /USD|\p{Sc}\s*\d|\b(?:caps?|spend\w*|spent|costs?|price\w*|paid|budget)\b/iu;
 
 function stubReads(responses: Record<string, unknown>, missing = 404) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn((input: RequestInfo | URL) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
-      const body = Object.hasOwn(responses, url) ? responses[url] : undefined;
-      return Promise.resolve(
-        body === undefined ? new Response(null, { status: missing }) : Response.json(body),
-      );
-    }),
-  );
+  const fetchRead = vi.fn((input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
+    const body = Object.hasOwn(responses, url) ? responses[url] : undefined;
+    return Promise.resolve(
+      body === undefined ? new Response(null, { status: missing }) : Response.json(body),
+    );
+  });
+  vi.stubGlobal("fetch", fetchRead);
+  return fetchRead;
 }
 
 afterEach(() => {
   cleanup();
+  window.sessionStorage.removeItem("credit-os.admin.reveal-usd");
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price or cap UI", () => {
   it("AdminConsole shows Configured pathways without caps even when context has caps", async () => {
-    stubReads({
+    const fetchRead = stubReads({
       "/auth/me": { account: { id: 1, display_name: "Ada", profile_type: "admin" } },
       "/connected/context": {
         run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
@@ -46,6 +46,13 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
           custom: "50",
         },
         run_access: { can_prepare: true, analyst_name: "Ada" },
+      },
+      "/admin/api/spend": {
+        settled_usd: "17.50",
+        held_usd: "0.45",
+        unknown_exposure_usd: "2.70",
+        iq_budget_remaining_usd: "20.25",
+        signal_budget_remaining_usd: "1.50",
       },
     });
     const { container } = render(<AdminConsole mode="live" readOnly={false} signIn signal />);
@@ -62,6 +69,19 @@ describe("AK-DG12 ops, help, account, landing, and static /run/* have zero price
       screen.getByText("Inspect or submit governed analysis runs on configured pathways."),
     ).toBeVisible();
     expect(container).not.toHaveTextContent(FORBIDDEN_COPY);
+    fireEvent.click(screen.getByRole("tab", { name: "Controls" }));
+    const controls = within(screen.getByRole("tabpanel", { name: "Controls" }));
+    const hideUsd = await controls.findByRole("checkbox", { name: "Hide USD" });
+    expect(hideUsd).toBeChecked();
+    expect(hideUsd).toBeEnabled();
+    expect(fetchRead.mock.calls.map(([path]) => path)).not.toContain("/admin/api/spend");
+
+    fireEvent.click(controls.getByRole("button", { name: "Load spend and controls" }));
+    expect(await controls.findAllByText("—")).toHaveLength(5);
+    expect(controls.getByText("USD chart masked while Hide USD is enabled")).toBeVisible();
+    const panel = screen.getByRole("tabpanel", { name: "Controls" });
+    expect(panel.innerHTML).not.toMatch(/(?:USD\s+\d|17\.50|0\.45|2\.70|20\.25|1\.50)/u);
+    expect(region).not.toHaveTextContent(FORBIDDEN_COPY);
   });
 
   it.each(["admin", "analyst"] as const)(

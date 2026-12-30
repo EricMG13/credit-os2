@@ -186,7 +186,7 @@ export function CapitalStructureTable({
   const sharePct = (v: string | null) => <Share amount={parseNum(v)} ev={ev} />;
   const total = (label: string, value: ReactNode, share: ReactNode = "–") => (
     <tr key={label} className="border-t border-border-hairline font-medium">
-      <th scope="row" className="py-1 pr-2 text-left">
+      <th scope="row" className="py-1 pr-2 text-left font-medium">
         {label}
       </th>
       <td colSpan={4} />

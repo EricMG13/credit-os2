@@ -66,8 +66,21 @@ jobs:
         if: steps.scope.outputs.web != 'false'
       - run: npm --prefix web run lint
         if: steps.scope.outputs.web != 'false'
-      - run: npm --prefix web run format:check
+      - name: check web formatting (prettier)
         if: steps.scope.outputs.web != 'false'
+        shell: bash
+        run: |
+          if ! npm --prefix web run format:check; then
+            (
+              cd web
+              while IFS= read -r file; do
+                [[ -n "$file" ]] || continue
+                echo "=== prettier diff: web/$file ==="
+                diff -u -- "$file" <(npx --no-install prettier -- "$file") || true
+              done < <(npx --no-install prettier --list-different . || true)
+            )
+            exit 1
+          fi
       - run: npm --prefix web run typecheck
         if: steps.scope.outputs.web != 'false'
       - run: npm --prefix web run unused
@@ -151,6 +164,7 @@ jobs:
         env:
           CREDIT_OS_PROOF_BROWSER: ${{ matrix.browser }}
           CREDIT_OS_PROOF_SHARD: ${{ matrix.shard }}/4
+          CREDIT_OS_PROOF_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
         run: npm --prefix web run proof:connected
       - name: run the signed-out front page in live ${{ matrix.browser == 'chrome' && 'Chrome' || 'Edge' }}
         if: matrix.shard == 1 && steps.browser.outputs.connected == 'true'

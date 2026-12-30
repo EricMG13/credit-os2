@@ -4,32 +4,27 @@ import { ConfidenceGauge } from "./ConfidenceGauge";
 
 afterEach(cleanup);
 
-it("fills the arc in proportion to the value", () => {
+it("shows the written score and band without an SVG", () => {
   const { container } = render(<ConfidenceGauge value={50} band="Medium" />);
-  const arc = container.querySelector("[data-arc]");
-  const total = Number(arc?.getAttribute("stroke-dasharray"));
-  expect(Number(arc?.getAttribute("stroke-dashoffset"))).toBeCloseTo(total / 2, 5);
+  expect(screen.getByRole("meter")).toHaveTextContent("50 · Medium");
+  expect(container.querySelector("svg")).toBeNull();
 });
 
-it("clamps out-of-range values for the arc but keeps the written number", () => {
+it("keeps the written number for historical scores outside the scale", () => {
   const { container } = render(<ConfidenceGauge value={140} band="High" />);
-  expect(Number(container.querySelector("[data-arc]")?.getAttribute("stroke-dashoffset"))).toBe(0);
+  expect(container.querySelector("svg")).toBeNull();
   expect(screen.getByRole("meter")).toHaveAttribute("aria-valuenow", "140");
 });
 
 it("matches the word case-insensitively and draws it as written", () => {
-  const { container } = render(<ConfidenceGauge value={90} band="needs WORK" />);
-  expect(container.querySelector("[data-arc]")?.classList.contains("stroke-pastel-red-ink")).toBe(
-    true,
-  );
+  render(<ConfidenceGauge value={90} word="needs WORK" />);
+  expect(screen.getByRole("meter")).toHaveClass("text-pastel-red-ink");
   expect(screen.getByText("needs WORK")).toBeVisible();
 });
 
 it("falls back to bands for an unknown word and still draws the word", () => {
-  const { container } = render(<ConfidenceGauge value={80} band="Solid" />);
-  expect(container.querySelector("[data-arc]")?.classList.contains("stroke-pastel-green-ink")).toBe(
-    true,
-  );
+  render(<ConfidenceGauge value={80} band="Solid" />);
+  expect(screen.getByRole("meter")).toHaveClass("text-pastel-green-ink");
   expect(screen.getByText("Solid")).toBeVisible();
   expect(screen.getByRole("meter")).toHaveAccessibleName("Confidence score 80, Solid");
 });
@@ -39,7 +34,7 @@ it("names the meter without a band when none is written", () => {
   expect(screen.getByRole("meter")).toHaveAccessibleName("Confidence score 30");
 });
 
-it("draws a compact neutral pill instead of an empty ring for 0 Insufficient Information (D-05)", () => {
+it("shows a neutral pill for zero with Insufficient Information (D-05)", () => {
   const { container } = render(<ConfidenceGauge value={0} band="Insufficient Information" />);
   const meter = screen.getByRole("meter");
   expect(meter).toHaveAttribute("aria-label", "Confidence score 0, Insufficient Information");
@@ -68,18 +63,22 @@ it("matches insufficient bands case-insensitively at zero and preserves the trim
 });
 
 it.each([
-  [53, "Low", "stroke-pastel-red-ink"],
-  [78, "High", "stroke-pastel-green-ink"],
-  [0, "Low", "stroke-pastel-red-ink"],
-])("keeps the ring gauge intact for %i / %s", (value, band, arcClass) => {
+  [53, "Low", "text-pastel-red-ink"],
+  [78, "High", "text-pastel-green-ink"],
+  [0, "Low", "text-pastel-red-ink"],
+])("shows a non-ring pill for %i / %s", (value, band, tone) => {
   const { container } = render(<ConfidenceGauge value={value} band={band} />);
   const gauge = container.querySelector("[data-gauge]");
   expect(gauge).toHaveAttribute("role", "meter");
   expect(gauge).toHaveAttribute("aria-valuenow", String(value));
-  expect(gauge?.querySelector("svg")).not.toBeNull();
-  const arc = container.querySelector("[data-gauge] svg [data-arc]");
-  expect(arc).not.toBeNull();
-  expect(arc).toHaveClass(arcClass);
+  expect(gauge?.querySelector("svg")).toBeNull();
+  expect(gauge).toHaveClass(tone);
   expect(screen.getByText(String(value), { exact: true })).toBeVisible();
   expect(screen.getByText(band, { exact: true })).toBeVisible();
+  expect(screen.queryByText("Legacy Archive")).toBeNull();
+});
+
+it("shows the archive badge when explicitly marked legacy", () => {
+  render(<ConfidenceGauge value={0} word="Low" legacy />);
+  expect(screen.getByText("Legacy Archive")).toBeVisible();
 });

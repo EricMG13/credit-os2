@@ -515,6 +515,10 @@ def db_scoped(
     if row is None or (payload := _db_payload(db, row)) is None:
         return None
     current = payload["run"]
+    digest = row["delivery_sha256"]
+    current["deliveryDigest"] = (
+        digest if isinstance(digest, str) and DIGEST.fullmatch(digest) else None
+    )
     issuer = current.get("issuerKey")
     payloads = [payload]
     records = {row["run_key"]: current}

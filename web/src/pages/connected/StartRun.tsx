@@ -44,6 +44,8 @@ import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start
 import { sendableModuleOptions, sendableValuation } from "./start/valuation";
 import { Breadcrumb } from "./layout";
 import { TextLink } from "../run/TextLink";
+import { getRunDraft, type AuthorizedRunDraft } from "../iq/apiV2";
+import { isFailure } from "../iq/refusals";
 import { carryAccepted } from "./start/limits";
 import { CUSTOM, CUSTOM_EFFORTS, OFFERED } from "./start/customSelection";
 import { ANALYST_NAME_RULE, isAnalystName } from "./start/analystName";
@@ -54,9 +56,14 @@ import {
   issuerIdRefusal,
   LEVELS,
   copilotEfforts,
+  isDealStage,
   nameKey,
+  needsAgreementFile,
   storedName,
+  type DealStage,
 } from "./start/plain";
+import type { DealStageProps } from "./start/ContextStep";
+import { requiresDealTerms } from "./start/reviewInputs";
 import { asSentence, errorText, useResource } from "./useResource";
 import { PageHeader } from "../../shell/PageHeader";
 import {
@@ -94,10 +101,13 @@ import {
   FILINGS_LEFT,
   refusedUnread,
   startingContext,
+  startingDraftContext,
+  draftIssuerIdNotice,
   carriedLegal,
   carriedModules,
   noteIndex,
   FROM_REFUSAL,
+  DRAFT_REFUSAL,
 } from "./start/intake";
 import {
   type FieldKey,
@@ -131,16 +141,19 @@ function useIntakeIdentityState(
   initial?: { run: string; prior: PriorInputs },
   warning?: string,
   initialIssuer?: string,
+  draftContext?: Context,
 ) {
   const [copy, setCopy] = useState(initial);
   const [step, setStep] = useState<FormStep>("documents");
   const [purposeChosen, setPurposeChosen] = useState(false);
   const [priorNote, setPriorNote] = useState(initial?.prior.error || warning || "");
-  const [context, setContext] = useState<Context>(() =>
-    startingContext(template, initial?.prior, initialIssuer),
+  const [context, setContext] = useState<Context>(
+    () => draftContext ?? startingContext(template, initial?.prior, initialIssuer),
   );
   const [purposeTouched, setPurposeTouched] = useState(Boolean(initial?.prior.context));
-  const [customSlug, setCustomSlug] = useState(initial?.prior.issuer_id);
+  const [customSlug, setCustomSlug] = useState(
+    initial?.prior.issuer_id ?? (draftContext?.identity.issuer_id || undefined),
+  );
   // The ID the review settled for a typed name whose usual ID another issuer already holds.
   const [settledSlug, setSettledSlug] = useState<SettledSlug>();
   const [newestOverride, setNewestOverride] = useState<string>();
@@ -279,25 +292,57 @@ export function StartRun({
   navigate,
   from,
   initialIssuer,
+  draftId,
+  draftPurpose,
   signIn = false,
 }: {
   mode: Mode;
   navigate: (path: string) => void;
   from?: string;
   initialIssuer?: string;
+  draftId?: string;
+  draftPurpose?: string;
   signIn?: boolean;
 }) {
   useEffect(() => {
     document.title = "Start a run — Credit OS";
   }, []);
+  const query = new URLSearchParams(window.location.search);
+  const priorRun = (from === undefined ? query.get("from") : from)?.trim() || undefined;
+  const requestedDraft = draftId ?? query.get("draft");
+  // The URL's purpose distinguishes navigations. Only the authorized response seeds the form.
+  const requestedPurpose = draftPurpose ?? query.get("purpose");
   const load = useCallback(
     async (signal: AbortSignal) => {
+      const cancelled = () => signal.aborted;
       const runOptions = await getContext(signal, signIn);
-      if (signal.aborted || !from || (signIn && runOptions.runAccess?.can_prepare === false))
-        return runOptions;
+      if (cancelled() || (signIn && runOptions.runAccess?.can_prepare === false)) return runOptions;
+      if (priorRun === undefined) {
+        if (requestedDraft === null) return runOptions;
+        let draft: AuthorizedRunDraft | undefined;
+        try {
+          if (requestedDraft) draft = await getRunDraft(requestedDraft, signal);
+        } catch (error) {
+          if (cancelled()) return runOptions;
+          if (!isFailure(error) || error.status !== 404)
+            console.warn("Failed to load IQ run draft", error);
+        }
+        if (draft && draft.id === requestedDraft) {
+          const draftContext = startingDraftContext(
+            runOptions.template,
+            runOptions.profiles,
+            draft,
+          );
+          if (draftContext) {
+            const warning = draftIssuerIdNotice(draft);
+            return { ...runOptions, draftContext, ...(warning ? { warning } : {}) };
+          }
+        }
+        return { ...runOptions, warning: DRAFT_REFUSAL };
+      }
       try {
-        const prior = await getPriorInputs(from);
-        return { ...runOptions, initial: { run: from, prior } };
+        const prior = await getPriorInputs(priorRun);
+        return { ...runOptions, initial: { run: priorRun, prior } };
       } catch (failure) {
         // The service refuses an ID it holds no run for with 404; the page says what that means here.
         const unknown = failure instanceof RequestError && failure.status === 404;
@@ -307,7 +352,7 @@ export function StartRun({
         };
       }
     },
-    [from, signIn],
+    [priorRun, requestedDraft, signIn],
   );
   const { value, error, unreachable, retry } = useResource(load);
   const runAccess = value?.runAccess;
@@ -324,9 +369,10 @@ export function StartRun({
       </div>
       {value && (!signIn || runAccess?.can_prepare === true) ? (
         <IntakeForm
+          key={JSON.stringify([priorRun, initialIssuer, requestedDraft, requestedPurpose])}
           mode={mode}
           navigate={navigate}
-          initialIssuer={initialIssuer}
+          initialIssuer={requestedDraft === null ? initialIssuer : undefined}
           signIn={signIn}
           {...value}
         />
@@ -460,6 +506,7 @@ function IntakeForm({
   bics = NO_BICS,
   initial,
   warning,
+  draftContext: initialDraftContext,
   navigate,
   mode,
   initialIssuer,
@@ -472,13 +519,21 @@ function IntakeForm({
   profiles?: Record<string, PathwayProfile>;
   initial?: { run: string; prior: PriorInputs };
   warning?: string;
+  draftContext?: Context;
   navigate: (path: string) => void;
   mode: Mode;
   initialIssuer?: string;
   signIn: boolean;
   runAccess?: RunAccess;
 }) {
-  const identityState = useIntakeIdentityState(template, initial, warning, initialIssuer);
+  const [draftContext, setDraftContext] = useState(initialDraftContext);
+  const identityState = useIntakeIdentityState(
+    template,
+    initial,
+    warning,
+    initialIssuer,
+    draftContext,
+  );
   const documentState = useIntakeDocumentsState(initial);
   const runOptions = useIntakeRunOptions(initial);
   const reviewState = useIntakeReviewState();
@@ -595,6 +650,9 @@ function IntakeForm({
       ignoredCopies,
       chosen: modules,
     });
+  const runWithStage: Context["run"] & { deal_stage?: unknown } = run;
+  const { deal_stage: recordedDealStage, ...runWithoutDealStage } = runWithStage;
+  const dealStage = isDealStage(recordedDealStage) ? recordedDealStage : undefined;
   const { text: issuerNotice, priorAsOf } = useIssuerNotice(
     issuerId,
     identity.issuer_name,
@@ -690,6 +748,22 @@ function IntakeForm({
     setContext((previous) => ({ ...previous, run: { ...previous.run, [key]: value } }));
   }
 
+  function changeDealStage(stage: DealStage | "") {
+    clearProblem("deal_terms");
+    if (approved || accepted.size > 0 || reviewedRef.current) {
+      setChangeNotice(
+        "You changed the deal stage, so the approval and your decisions were cleared. Decide again.",
+      );
+    }
+    reviewedRef.current = null;
+    setLastReview(undefined);
+    invalidateReview();
+    setContext((previous) => {
+      const nextRun = { ...previous.run, deal_stage: stage || undefined };
+      return { ...previous, run: nextRun };
+    });
+  }
+
   function invalidateReview() {
     setReview(undefined);
     setAccepted(new Set());
@@ -706,6 +780,12 @@ function IntakeForm({
     const issuerChanged = key === "issuer_name" && typed.trim() !== identity.issuer_name.trim();
     if (key === "issuer_name") clearProblem("issuer_name", "issuer_id");
     if (issuerChanged) {
+      const drafted = draftContext?.identity;
+      if (!copy && drafted?.issuer_id) {
+        const matchesDraft = typed.trim() === drafted.issuer_name;
+        if (matchesDraft && customSlug === undefined) setCustomSlug(drafted.issuer_id);
+        if (!matchesDraft && customSlug === drafted.issuer_id) setCustomSlug(undefined);
+      }
       if (!identity.sector?.trim()) manualSectorRef.current = false;
       clearRvMatch();
     }
@@ -1043,7 +1123,7 @@ function IntakeForm({
       return;
     }
     if (
-      hasRunEdits &&
+      (hasRunEdits || draftContext) &&
       !window.confirm(
         "Replace the current run inputs with the latest run’s inputs? Your selected files will be kept. Any SEC filings fetched into this draft will be dropped.",
       )
@@ -1051,7 +1131,9 @@ function IntakeForm({
       return;
     if (settled) setSettledSlug(settled);
     setCopy({ run: latestRun, prior });
-    setContext(startingContext(prior.context ? template : context, prior));
+    const copiedContext = startingContext(prior.context ? template : context, prior);
+    if (draftContext?.run.case_kind === "private") copiedContext.run.case_kind = "private";
+    setContext(copiedContext);
     if (prior.context) manualSectorRef.current = Boolean(prior.context.identity.sector_l1);
     clearRvMatch();
     setPurposeTouched(Boolean(prior.context));
@@ -1167,7 +1249,7 @@ function IntakeForm({
     // agreement is drawn with the Legal documents choice, which is on every pathway.
     const drawn = new Set<Attachment>(fileRoles({ earnings, level, run }));
     const chosen = (key: Attachment) => (key === "agreement" || drawn.has(key)) && held(key);
-    if (legal !== "none" && !chosen("agreement"))
+    if (needsAgreementFile(legal) && !chosen("agreement"))
       throw new FieldProblem("agreement", "Choose the uploaded file that is the agreement.");
     checkEarningsPeriods();
     const runSettings = {
@@ -1177,7 +1259,11 @@ function IntakeForm({
     const answerContext: Context = {
       ...context,
       ...details,
-      run: { ...run, cutoff: run.cutoff || run.as_of },
+      run: {
+        ...runWithoutDealStage,
+        cutoff: run.cutoff || run.as_of,
+        ...(dealStage ? { deal_stage: dealStage } : {}),
+      },
       identity: {
         ...identity,
         issuer_name: identity.issuer_name.trim(),
@@ -1188,7 +1274,7 @@ function IntakeForm({
           ? { listed_equity: (identity.ticker ?? "").trim() !== "" }
           : {}),
       },
-      ...(context.attachments
+      ...(context.attachments || legal === "summary_terms"
         ? {
             attachments: {
               legal_documents: legal,
@@ -1266,7 +1352,7 @@ function IntakeForm({
   }
 
   function checkRunRequirements(details: Record<string, unknown>) {
-    if (run.run_type === "primary") {
+    if (requiresDealTerms(run.run_type, dealStage)) {
       const deals = details.deal_terms ?? context.deal_terms;
       if (!Array.isArray(deals) || deals.length === 0)
         throw new FieldProblem(
@@ -1521,6 +1607,7 @@ function IntakeForm({
       return;
     setLastReview(undefined);
     setCopy(undefined);
+    setDraftContext(undefined);
     setSettledSlug(undefined);
     reviewedRef.current = null;
     setContext(startingContext(template));
@@ -1671,7 +1758,7 @@ function IntakeForm({
     if (previous !== null) goTo(previous);
   }
 
-  const view: IntakeView = {
+  const view: IntakeView & DealStageProps = {
     step,
     busy,
     canRead,
@@ -1686,6 +1773,8 @@ function IntakeForm({
     submittedBy: signIn ? effectiveSubmittedBy : submittedBy,
     signedIn: signIn,
     run,
+    dealStage,
+    onDealStageChange: changeDealStage,
     documentRows,
     inspected,
     ignored,

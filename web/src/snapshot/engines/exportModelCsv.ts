@@ -56,7 +56,10 @@ function driverLabel(driver: DriverId, basis: ForecastEngineSpec["ebitda_basis"]
   const labels: Record<Exclude<DriverId, "ebitdaMarginPp">, string> = {
     revenueGrowthPp: "Revenue growth",
     capexPctRevenuePp: "Capex % revenue",
+    capexAmount: "Capex amount change",
     taxWcPp: "Cash taxes & WC",
+    cashTaxPct: "Cash tax (pp)",
+    workingCapitalPct: "Working capital (pp)",
     interestRateBps: "Effective interest rate",
     distributions: "Distributions / dividends",
     acquisitions: "Acquisitions / disposals",
@@ -87,11 +90,11 @@ function formatCsvCell(
   rawCell: ModelCell | undefined,
 ): string {
   if (evalCell !== undefined) {
-    if (!evalCell.isOverridden && !evalCell.isScrubbed) {
+    if (!evalCell.isOverridden) {
       const exact = verbatimDecimal(evalCell.exactText);
       if (exact !== null) return exact;
     }
-    if (evalCell.value !== null && Number.isFinite(evalCell.value)) {
+    if (!evalCell.isScrubbed && evalCell.value !== null && Number.isFinite(evalCell.value)) {
       return plainNumber(evalCell.value);
     }
     if (evalCell.display.trim() !== "" && evalCell.display !== "–") {
@@ -120,6 +123,9 @@ function appendCaseAssumptions(
 ): void {
   const yearCount = yearPeriods.length;
   if (countCaseChanges(side, yearCount) === 0) return;
+  if (side.capexMode === "absolute") {
+    lines.push([safeCsvText(caseName), "Capex mode", "Fixed amount"].join(","));
+  }
   const { all, years } = readCaseMatrix(side, yearCount);
   for (const driver of DRIVER_IDS) {
     const label = driverLabel(driver, basis);

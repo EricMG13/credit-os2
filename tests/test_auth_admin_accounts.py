@@ -559,6 +559,39 @@ def test_sole_admin_cannot_disable_or_demote_self(signed_app, action: str, paylo
 
 @pytest.mark.parametrize(
     ("action", "payload"),
+    [("disable", b""), ("profile-type", b'{"profile_type":"reader"}')],
+)
+def test_local_admin_does_not_count_toward_sign_in_admin_guard(
+    signed_app, action: str, payload: bytes
+) -> None:
+    browser, accounts_dir = signed_app
+    admin, token = create_account(accounts_dir, "Only Sign-In Admin", "admin")
+    db = store.open_db(accounts_dir)
+    try:
+        local = store.ensure_local_admin(db, "Local Admin", now=FIRST)
+    finally:
+        db.close()
+
+    cookie = f"{COOKIE}={token}"
+    status, body, _ = browser.request(
+        "POST", f"/auth/accounts/{admin.id}/{action}", cookie=cookie, body=payload
+    )
+    assert (status, json.loads(body)) == (409, {"error": "keep at least one enabled Admin"})
+    db = store.open_db(accounts_dir)
+    try:
+        unchanged = store.account_by_id(db, admin.id)
+        assert unchanged is not None
+        assert unchanged.profile_type == "admin" and not unchanged.disabled
+    finally:
+        db.close()
+
+    status, body, _ = browser.request("POST", f"/auth/accounts/{local.id}/disable", cookie=cookie)
+    assert status == 200
+    assert json.loads(body)["account"]["disabled"] is True
+
+
+@pytest.mark.parametrize(
+    ("action", "payload"),
     [("disable", b""), ("profile-type", b'{"profile_type":"analyst"}')],
 )
 def test_self_mutation_allowed_when_another_enabled_admin_remains(

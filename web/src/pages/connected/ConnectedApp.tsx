@@ -1,12 +1,16 @@
 import {
   Suspense,
+  useContext,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { UTILITY_AREAS } from "../../shell/utilityAreas";
+import { setKeepQueueActor } from "../iq/modes/keepQueue";
 import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
 import { Skeleton } from "@/components/gap/Skeleton";
@@ -20,18 +24,24 @@ import { PageNotFound, SessionExpiredRecovery } from "../../clean-sheet/Recovery
 import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
-import { readAccount } from "./account";
+import { hasIqAccess, readAccountState } from "./account";
+import type { Account, AdminAccess } from "./account";
 import { useGlobalPaletteItems } from "./paletteBridge";
 import {
   AccountSettings,
   Coverage,
+  DomainApis,
   HelpPage,
+  IqAdmin,
+  IqChat,
+  IqMemory,
   ReportLibrary,
   ReportReader,
   RunActivity,
   RunProgress,
   SignalLive,
   StartRun,
+  canOpenIqMemory,
   routeOf,
   type Route,
 } from "./connectedRoutes";
@@ -64,12 +74,14 @@ const LIBRARY: Section = { area: "library", href: "/" };
 const COVERAGE: Section = { area: "coverage", href: "/coverage" };
 const RUNS: Section = { area: "run", href: "/runs" };
 const SIGNAL: Section = { area: "signal", href: "/signal" };
+const IQ: Section = { area: "iq", href: "/iq" };
 const ADMIN: Section = { area: "admin", href: "/admin" };
 
 /** Help and account information are available in every connected mode. */
-function sectionsFor(signal: boolean, admin: boolean): Section[] {
+function sectionsFor(signal: boolean, admin: boolean, iq: boolean): Section[] {
   const sections = [COVERAGE, LIBRARY, RUNS];
   if (signal) sections.push(SIGNAL);
+  if (iq) sections.push(IQ);
   return [...sections, ...UTILITY_AREAS, ...(admin ? [ADMIN] : [])];
 }
 
@@ -93,6 +105,14 @@ function SessionEnded() {
   return <SessionExpiredRecovery local={local} />;
 }
 
+function isAdminOnlyRoute(route: Route): boolean {
+  return route.kind === "admin" || route.kind === "iq-admin";
+}
+
+function isIqUserRoute(route: Route): boolean {
+  return route.kind === "iq" || route.kind === "iq-session";
+}
+
 function areaOf(route: Route): Area | null {
   if (route.kind === "workspace" || route.kind === "landing" || route.kind === "missing")
     return null;
@@ -104,6 +124,7 @@ function areaOf(route: Route): Area | null {
     route.kind === "admin"
   )
     return route.kind;
+  if (isIqUserRoute(route) || route.kind === "iq-admin" || route.kind === "iq-memory") return "iq";
   return route.kind === "start" || route.kind === "run-list" || route.kind === "run"
     ? "run"
     : "library";
@@ -120,6 +141,9 @@ function routeTitle(route: Route) {
   if (route.kind === "run") return "Run progress";
   if (route.kind === "report") return "Credit report";
   if (route.kind === "signal") return "Signal";
+  if (route.kind === "iq" || route.kind === "iq-session") return "Research Notes";
+  if (route.kind === "iq-memory") return "IQ Memory";
+  if (route.kind === "iq-admin") return "IQ administration";
   if (route.kind === "coverage") return "Coverage";
   if (route.kind === "missing") return "Page not found";
   return "Library";
@@ -127,30 +151,42 @@ function routeTitle(route: Route) {
 
 function CurrentPage({
   route,
+  selectionRef,
+  search,
+  navigationNonce,
   prior,
   draftIssuer,
+  startKey,
   mode,
   readOnly,
+  bleed,
   navigate,
   signIn,
   signedIn,
+  viewerAccount,
   signal,
   admin,
-  adminPending,
+  accessPending,
 }: {
   route: Route;
+  selectionRef?: string;
+  search: string;
+  navigationNonce: number;
   prior: string | null;
   draftIssuer: string | null;
+  startKey: string;
   mode: Mode;
   readOnly: boolean;
+  bleed: boolean;
   navigate: (path: string) => void;
   signIn: boolean;
   signedIn: boolean;
+  viewerAccount: Account | null;
   signal: boolean;
   admin: boolean;
-  adminPending: boolean;
+  accessPending: boolean;
 }) {
-  if (route.kind === "admin" && adminPending) return <LoadingPage />;
+  if (accessPending) return <LoadingPage bleed={bleed} />;
   if (route.kind === "settings")
     return (
       <AccountSettings
@@ -163,7 +199,18 @@ function CurrentPage({
   if (route.kind === "workspace") return <Workspace signal={route.signal} admin={admin} />;
   if (route.kind === "landing") return <LandingPage readOnly={readOnly} signal={signal} />;
   if (route.kind === "admin")
-    return <AdminConsole mode={mode} readOnly={readOnly} signIn={signedIn} signal={signal} />;
+    return (
+      <AdminConsole
+        mode={mode}
+        readOnly={readOnly}
+        signIn={signedIn}
+        signal={signal}
+        tab={route.tab}
+        onTabChange={(tab) => {
+          navigate(tab === "overview" ? "/admin" : `/admin/${tab}`);
+        }}
+      />
+    );
   if (route.kind === "library") return <ReportLibrary readOnly={readOnly} />;
   if (route.kind === "coverage") return <Coverage readOnly={readOnly} />;
   if (readOnly && route.kind === "run-list") return <RunReadOnly title="Run activity" />;
@@ -172,7 +219,7 @@ function CurrentPage({
   if (route.kind === "start")
     return (
       <StartRun
-        key={`${prior ?? ""}:${draftIssuer ?? ""}`}
+        key={startKey}
         mode={mode}
         navigate={navigate}
         from={prior ?? undefined}
@@ -183,44 +230,115 @@ function CurrentPage({
   if (route.kind === "run-list") return <RunActivity mode={mode} />;
   if (route.kind === "run") return <RunProgress key={route.id} id={route.id} mode={mode} />;
   if (route.kind === "report") return <ReportReader key={route.id} id={route.id} mode={mode} />;
+  if (route.kind === "iq-memory") return <IqMemory readOnly={readOnly} />;
+  if (route.kind === "iq" || route.kind === "iq-session")
+    return (
+      <IqChat
+        sessionId={route.kind === "iq-session" ? route.id : undefined}
+        selectionRef={selectionRef}
+        search={search}
+        navigationNonce={navigationNonce}
+        readOnly={readOnly}
+        viewerId={viewerAccount?.id}
+        viewerAccount={viewerAccount ?? undefined}
+        navigate={navigate}
+      />
+    );
+  if (route.kind === "iq-admin") return <IqAdmin readOnly={readOnly} />;
   if (route.kind === "signal") return <SignalLive />;
   return <PageNotFound readOnly={readOnly} />;
 }
 
-/**
- * The one Admin rule: the rail's Admin link, the Workspace Admin card and the /admin page all
- * read it. `loading` and a failed or refused profile read never reach `admin` (fail closed);
- * `off` is sign-in off, where the rail shows no Admin link and /admin opens as before.
- */
-type AdminAccess = "off" | "loading" | "admin" | "other";
-
-function useAdminAccess(signedIn: boolean, revision: number): AdminAccess {
-  const [verdict, setVerdict] = useState<{ revision: number; admin: boolean } | null>(null);
-  useEffect(() => {
-    if (!signedIn) return;
-    const controller = new AbortController();
-    void readAccount(controller.signal).then(
-      (account) => {
-        if (controller.signal.aborted) return;
-        if (account) sessionEndedStore.reset(); // a valid session again: drop the ended notice
-        setVerdict({ revision, admin: account?.profile_type === "admin" });
-      },
-      (error: unknown) => {
-        if (controller.signal.aborted) return;
-        console.warn("Could not verify the profile for Admin navigation", error);
-        setVerdict({ revision, admin: false });
-      },
-    );
+function useRouteAccount(
+  signedIn: boolean,
+  revision: number,
+  local: boolean,
+  acceptActor: (id: number | null) => void,
+) {
+  const [verdict, setVerdict] = useState<{ revision: number; account: Account | null } | null>(
+    null,
+  );
+  const [profileCheck, setProfileCheck] = useState<"pending" | "verified" | "unavailable">(
+    "pending",
+  );
+  const verdictRef = useRef<typeof verdict>(null);
+  const pending = useRef<AbortController | null>(null);
+  if (!signedIn && !local && verdict !== null) {
+    setVerdict(null);
+    setProfileCheck("pending");
+  }
+  const updateVerdict = useCallback((next: typeof verdict) => {
+    verdictRef.current = next;
+    setVerdict(next);
+  }, []);
+  const refreshAccount = useCallback(
+    (fresh = false) => {
+      if ((!signedIn && !local) || (pending.current && !fresh)) return Promise.resolve(undefined);
+      pending.current?.abort();
+      const controller = new AbortController();
+      pending.current = controller;
+      if (verdictRef.current === null) setProfileCheck("pending");
+      const wasEnded = sessionEndedStore.snapshot();
+      return readAccountState(controller.signal)
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted)
+            console.warn("Could not verify the profile for protected navigation", error);
+          return { kind: "unavailable" } as const;
+        })
+        .then((result) => {
+          if (controller.signal.aborted || (!wasEnded && sessionEndedStore.snapshot())) return;
+          if (result.kind === "unavailable") {
+            // A failed refresh can retain only the verdict for this revision.
+            if (verdictRef.current?.revision !== revision) {
+              setProfileCheck("unavailable");
+              if (signedIn) acceptActor(null);
+              updateVerdict({ revision, account: null });
+            }
+            return { kind: result.kind, account: null };
+          }
+          setProfileCheck("verified");
+          const found = result.kind === "authenticated" ? result.account : null;
+          const account = signedIn || found?.local ? found : null;
+          acceptActor(account?.id ?? null);
+          updateVerdict({ revision, account });
+          if (account) sessionEndedStore.reset();
+          return { kind: result.kind, account };
+        })
+        .finally(() => {
+          if (pending.current === controller) pending.current = null;
+        });
+    },
+    [acceptActor, signedIn, local, revision, updateVerdict],
+  );
+  useLayoutEffect(() => {
+    if (!signedIn && !local) verdictRef.current = null;
     return () => {
-      controller.abort();
+      pending.current?.abort();
+      pending.current = null;
     };
-  }, [signedIn, revision]);
-  if (!signedIn) return "off";
-  // A non-admin verdict stands while a new revision's read settles (no flash, no remount: showing
-  // less is safe). An admin verdict does not: the profile may have been downgraded, so it is
-  // "loading" until the re-read settles. A failed read is "other" (fail closed).
-  if (!verdict || (verdict.admin && verdict.revision !== revision)) return "loading";
-  return verdict.admin ? "admin" : "other";
+  }, [signedIn, local, refreshAccount]);
+  useEffect(() => {
+    void refreshAccount();
+  }, [refreshAccount]);
+  const account = verdict?.account ?? null;
+  const access: AdminAccess = !signedIn
+    ? "off"
+    : !verdict
+      ? "loading"
+      : account?.profile_type === "admin"
+        ? "admin"
+        : "other";
+  const iqAccess = hasIqAccess(account, access);
+  const restoring = signedIn && verdict?.revision !== revision;
+  return {
+    account,
+    // A back/forward cache restore rechecks protected access before showing the page.
+    adminAccess: access === "admin" && restoring ? "loading" : access,
+    iqAccess: iqAccess && !restoring,
+    iqPending: access === "loading" || (iqAccess && restoring),
+    profileCheck: restoring ? "pending" : profileCheck,
+    refreshAccount,
+  };
 }
 
 export function ConnectedApp({
@@ -242,6 +360,7 @@ export function ConnectedApp({
   signIn?: boolean;
   navigate?: (path: string) => void;
 }) {
+  const domainApis = useContext(DomainApis);
   const signedIn = signIn && mode === "live" && !readOnly;
   const hasSignal = signal && mode === "live" && !readOnly;
   const sessionEnded = useSyncExternalStore(
@@ -252,35 +371,126 @@ export function ConnectedApp({
   const [preview, setPreview] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [accountRestores, setAccountRestores] = useState(0);
-  const adminAccess = useAdminAccess(signedIn, accountRestores);
+  const [prevPath, setPrevPath] = useState(path);
+  const [spaPath, setSpaPath] = useState<string | null>(null);
+  const [navigationNonce, setNavigationNonce] = useState(0);
+  const [shellAccount, setShellAccount] = useState<{ id: number | null; epoch: number }>({
+    id: null,
+    epoch: 0,
+  });
+  const knownActorId = useRef<number | null>(null);
+  if (prevPath !== path) {
+    setPrevPath(path);
+    setSpaPath(null);
+  }
+  const acceptActor = useCallback((id: number | null) => {
+    const previous = knownActorId.current;
+    if (previous === id) return;
+    knownActorId.current = id;
+    setKeepQueueActor(id);
+    if (previous !== null) setPaletteOpen(false);
+    setShellAccount(({ epoch }) => ({ id, epoch: previous === null ? epoch : epoch + 1 }));
+  }, []);
+  useLayoutEffect(() => {
+    return () => {
+      if (knownActorId.current !== null) setKeepQueueActor(null);
+      knownActorId.current = null;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (sessionEnded) acceptActor(null);
+  }, [sessionEnded, acceptActor]);
+  const spaUrl = spaPath === null ? null : new URL(spaPath, window.location.origin);
+  const routed = routeOf(spaUrl?.pathname ?? path, hasSignal, signedIn);
+  const adminOnly = isAdminOnlyRoute(routed);
+  const iqUser = isIqUserRoute(routed);
+  const iqMemory = routed.kind === "iq-memory";
+  const local = !signIn && mode === "live" && !readOnly && (iqUser || iqMemory);
+  const { account, adminAccess, iqAccess, iqPending, profileCheck, refreshAccount } =
+    useRouteAccount(signedIn, accountRestores, local, acceptActor);
   const admin = adminAccess === "admin";
-  const routed = routeOf(path, hasSignal, signedIn);
-  // With sign-in on, /admin is the app's page-not-found state for any profile that is not Admin.
-  const route: Route =
-    routed.kind === "admin" && adminAccess === "other" ? { kind: "missing" } : routed;
-  const params = new URLSearchParams(search);
+  const iq = !readOnly && iqAccess;
+  const accessPending =
+    (adminOnly && adminAccess === "loading") ||
+    (iqUser && (iqPending || (local && !account && shellAccount.id !== null))) ||
+    (iqMemory && (signedIn || local) && profileCheck === "pending");
+  const canOpenAdmin = admin || (!readOnly && adminAccess === "off");
+  const canOpenMemory = !readOnly && profileCheck === "verified" && canOpenIqMemory(account);
+  const accessDenied =
+    (adminOnly && !canOpenAdmin) || (iqUser && !iq) || (iqMemory && !canOpenMemory);
+  const route: Route = !accessPending && accessDenied ? { kind: "missing" } : routed;
+  const navigateInApp = useCallback((nextPath: string) => {
+    window.history.pushState(null, "", nextPath);
+    setSpaPath(nextPath);
+    setNavigationNonce((nonce) => nonce + 1);
+  }, []);
+  const goToDraft = navigate === assign ? navigateInApp : navigate;
+  const navigateVerifiedDraft = useCallback(
+    (nextPath: string) => {
+      void refreshAccount(true).then((result) => {
+        if (result?.kind === "authenticated" && result.account) goToDraft(nextPath);
+      });
+    },
+    [goToDraft, refreshAccount],
+  );
+  const onPaletteOpenChange = useCallback(
+    (open: boolean) => {
+      setPaletteOpen(open);
+      if (open) void refreshAccount();
+    },
+    [refreshAccount],
+  );
+  const pageNavigate =
+    navigate === assign && (route.kind === "admin" || isIqUserRoute(route))
+      ? navigateInApp
+      : navigate;
+  const routeSearch = spaUrl?.search ?? search;
+  const params = new URLSearchParams(routeSearch);
   const prior = params.get("from");
   const draftIssuer = params.get("issuer");
-  // While the profile read is pending /admin shows the loading page, so it takes no console title.
-  const title = route.kind === "admin" && adminAccess === "loading" ? "Loading" : routeTitle(route);
+  const startKey = JSON.stringify([prior, draftIssuer, params.get("draft"), params.get("purpose")]);
+  const title = accessPending ? "Loading" : routeTitle(route);
+  const tracksHistory = (!accessPending && route.kind === "admin") || spaPath !== null;
+  useEffect(() => {
+    if (!tracksHistory) return;
+    const onPopState = () => {
+      setSpaPath(window.location.pathname + window.location.search + window.location.hash);
+      setNavigationNonce((nonce) => nonce + 1);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [tracksHistory]);
   useLayoutEffect(watchSessionEnd, []);
   useEffect(() => {
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (!signedIn || !event.persisted) return;
-      setAccountRestores((value) => value + 1);
+    if (!signedIn && !local) return;
+    const onFocus = () => {
+      void refreshAccount();
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onFocus();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (signedIn && event.persisted) setAccountRestores((value) => value + 1);
+      else onFocus();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pageshow", onPageShow);
     return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pageshow", onPageShow);
     };
-  }, [signedIn]);
+  }, [signedIn, local, refreshAccount]);
   // A layout effect runs before the report page's own title effect in the same commit, so the
   // generic title shows while the page loads and never overwrites the page's title.
   useLayoutEffect(() => {
     document.title = `${title} — Credit OS`;
   }, [title]);
   // The Signal screens fill the page region edge to edge, as they do in the design reference.
-  const bleed = route.kind === "signal";
+  const bleed = route.kind === "signal" || route.kind === "iq" || route.kind === "iq-session";
   const { items: globalItems, notice: paletteNotice } = useGlobalPaletteItems({
     open: paletteOpen && !(signedIn && sessionEnded),
     routeKind: route.kind,
@@ -288,7 +498,8 @@ export function ConnectedApp({
     preview: preview || mode === "synthetic",
     hasSignal,
   });
-  const sections = useMemo(() => sectionsFor(hasSignal, admin), [hasSignal, admin]);
+  const adminRail = !readOnly && admin;
+  const sections = useMemo(() => sectionsFor(hasSignal, adminRail, iq), [hasSignal, adminRail, iq]);
   const quickItems = useMemo<PaletteDestination[]>(
     () => [
       {
@@ -315,13 +526,16 @@ export function ConnectedApp({
   );
   return (
     <CleanShell
+      key={shellAccount.epoch}
       current={areaOf(route)}
+      liveIq={mode === "live"}
+      navigateDraft={signedIn || local ? navigateVerifiedDraft : goToDraft}
       bleed={bleed}
       sections={sections}
       symbol="/symbol.svg"
       quickItems={quickItems}
       paletteNotice={paletteNotice}
-      onPaletteOpenChange={setPaletteOpen}
+      onPaletteOpenChange={onPaletteOpenChange}
       headerExtra={
         !readOnly ? (
           <NotificationsBell readOnly={readOnly} signal={hasSignal} watch={signedIn} />
@@ -342,21 +556,29 @@ export function ConnectedApp({
         {signedIn && sessionEnded ? (
           <SessionEnded />
         ) : (
-          <Suspense fallback={<LoadingPage bleed={bleed} />}>
-            <CurrentPage
-              route={route}
-              prior={prior}
-              draftIssuer={draftIssuer}
-              mode={mode}
-              readOnly={readOnly}
-              navigate={navigate}
-              signIn={signIn}
-              signedIn={signedIn}
-              signal={hasSignal}
-              admin={admin}
-              adminPending={adminAccess === "loading"}
-            />
-          </Suspense>
+          <DomainApis value={domainApis}>
+            <Suspense fallback={<LoadingPage bleed={bleed} />}>
+              <CurrentPage
+                route={route}
+                selectionRef={params.get("selectionRef") ?? undefined}
+                search={routeSearch}
+                navigationNonce={navigationNonce}
+                prior={prior}
+                draftIssuer={draftIssuer}
+                startKey={startKey}
+                mode={mode}
+                readOnly={readOnly}
+                bleed={bleed}
+                navigate={pageNavigate}
+                signIn={signIn}
+                signedIn={signedIn}
+                viewerAccount={account}
+                signal={hasSignal}
+                admin={admin}
+                accessPending={accessPending}
+              />
+            </Suspense>
+          </DomainApis>
         )}
       </PreviewReport>
     </CleanShell>

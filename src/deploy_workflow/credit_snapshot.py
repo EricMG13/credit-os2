@@ -59,6 +59,12 @@ from deploy_workflow import library_index as li
 from deploy_workflow import recommendation as rec
 from deploy_workflow import reference_portfolios as rp
 from deploy_workflow import sector_rv_refresh as srv
+from deploy_workflow.analysis_projection import (
+    ANALYSIS_APPLICABLE,
+    UNVERIFIED_DEAL,
+    SealedInputs,
+    project_analysis,
+)
 from deploy_workflow.cp2_scorecard import (
     ASSESSMENTS,
     FACTORS,
@@ -558,6 +564,7 @@ class SnapshotRun:
     execution: Mapping[str, str] = field(default_factory=dict)  # module -> how it was answered
     model_files: Mapping[str, bytes] = field(default_factory=dict)
     market_withheld: MarketGap | None = None
+    analysis: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -620,6 +627,7 @@ class Snapshot:
     credit_score: rec.CreditScore | None
     references: tuple[ReferenceView, ...]
     source_sha256: Mapping[str, str] = field(default_factory=dict)
+    analysis: Mapping[str, object] = field(default_factory=dict)
     model_files: Mapping[str, bytes] = field(default_factory=dict)
     model_handoffs: Mapping[str, bytes] = field(default_factory=dict)
     bridge_classifications: Mapping[str, _BridgeClassification] = field(default_factory=dict)
@@ -1669,7 +1677,7 @@ def _assessments(run: _Run, mk: _Maker) -> list[SnapshotCell]:
 
 def _credit_score(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     score = run.score
-    if score.state == "refused":
+    if score.state == "refused" and "deal_hold" not in run.run.analysis:
         return [
             mk.gap(
                 "Credit Score", "Value", "No Credit Score: the credit scorecard could not be read."
@@ -1684,6 +1692,9 @@ def _credit_score(run: _Run, mk: _Maker) -> list[SnapshotCell]:
 
 
 def _credit(run: _Run) -> rec.CreditScore | None:
+    reason = run.run.analysis.get("deal_hold")
+    if isinstance(reason, str):
+        return rec.CreditScore(None, 0, None, (), False, reason)
     scorecard = run.score.scorecard
     return None if scorecard is None else rec.credit_score(scorecard)
 
@@ -2844,6 +2855,7 @@ def gather(run: SnapshotRun) -> Snapshot:
         proposal_label=review.label,
         proposal_note=review.note,
         review=review,
+        analysis=run.analysis,
     )
 
 
@@ -2868,7 +2880,9 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
         module: li.read_pinned(folder, pin["path"], pin["sha256"])
         for module, pin in delivered["handoffs"].items()
     }
-    sources = _trusted_sources(folder, completion, identity)
+    workflow = _trusted_workflow(folder, completion, identity)
+    sources = _workflow_sources(workflow)
+    context = _context(folder, sources, identity)
     market, withheld = _read_market(folder, sources)
     return SnapshotRun(
         issuer=identity["issuer_name"],
@@ -2876,10 +2890,11 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
         pathway=identity["pathway"],
         run_id=identity["run_id"],
         handoffs=handoffs,
-        context=_context(folder, sources, identity),
+        context=context,
         references=_references(stores),
         market=market,
         market_withheld=withheld,
+        analysis=_run_analysis(folder, delivered, workflow, context, handoffs),
         execution=_execution(completion, folder),
         model_files={
             name: li.read_pinned(folder, f"{delivered['folder']}/{name}", delivered["files"][name])
@@ -2932,10 +2947,10 @@ def _refused(reason: str) -> ContextGap:
     return ContextGap(reason)
 
 
-def _trusted_sources(
+def _trusted_workflow(
     folder: Path, completion: Mapping[str, object], identity: Mapping[str, str]
 ) -> Mapping[str, object] | str:
-    """`workflow.json`'s `sources`, trusted only when the completion record's `workflow_sha256` is
+    """`workflow.json`, trusted only when the completion record's `workflow_sha256` is
     that file's hash: the reason (a sentence) when it is not. A workflow that names another run is
     refused, as `admit_run` refuses it."""
     raw = li.read_inside(folder, "workflow.json")
@@ -2943,8 +2958,117 @@ def _trusted_sources(
     li.same_identity(workflow.get("run"), identity, "workflow.json")
     if completion.get("workflow_sha256") != li.sha256(raw):
         return "the run's workflow record is not the one its completion record names"
+    return workflow
+
+
+def _workflow_sources(workflow: Mapping[str, object] | str) -> Mapping[str, object] | str:
+    if isinstance(workflow, str):
+        return workflow
     sources = workflow.get("sources")
-    return sources if isinstance(sources, dict) else {}
+    if sources is None:
+        return {}
+    if not isinstance(sources, dict):
+        return "the run's workflow sources record is malformed"
+    return sources
+
+
+def _run_analysis(
+    folder: Path,
+    delivered: Mapping[str, object],
+    workflow: Mapping[str, object] | str,
+    context: RunContext | ContextGap | None,
+    handoffs: Mapping[str, bytes],
+) -> dict[str, object]:
+    if isinstance(workflow, str) or isinstance(context, ContextGap):
+        return {"deal_hold": UNVERIFIED_DEAL}
+    if context is None:
+        return {}
+    return project_analysis(SealedInputs(folder, workflow, delivered, context), handoffs)
+
+
+def delivery_analysis(
+    folder: Path,
+    delivered: Mapping[str, object],
+    *,
+    completion: Mapping[str, object] | None = None,
+    mark_applicable: bool = False,
+) -> dict[str, object]:
+    """Read the same display fields when the verified run is published to the Library."""
+    if completion is None:
+        completion = li.report_completion(folder)
+    receipt = delivered.get("delivery_sha256")
+    if (receipt and completion.get("delivery_sha256") != receipt) or (
+        not receipt and completion.get("report_sha256") != delivered.get("report_sha256")
+    ):
+        raise li.Refused("the analysis delivery no longer matches the published run")
+    if completion.get("delivery_manifest_sha256") != delivered.get("manifest_sha256"):
+        raise li.Refused("the analysis delivery no longer matches the published run")
+    manifest = delivered.get("manifest")
+    if not isinstance(manifest, dict) or not isinstance(run := manifest.get("run"), dict):
+        raise li.Refused("the analysis delivery no longer matches the published run")
+    identity = li.run_identity(run)
+    workflow = _trusted_workflow(folder, completion, identity)
+    if isinstance(workflow, str):
+        return {"deal_hold": UNVERIFIED_DEAL}
+    market = mark_applicable and workflow.get("valuation_market") is not None
+    sources = _workflow_sources(workflow)
+    context = _context(folder, sources, identity)
+    if isinstance(context, ContextGap):
+        analysis: dict[str, object] = {"deal_hold": UNVERIFIED_DEAL}
+    elif context is None or not receipt:
+        return {ANALYSIS_APPLICABLE: True} if market and receipt else {}
+    else:
+        inputs = SealedInputs(folder, workflow, delivered, context)
+        analysis = project_analysis(inputs, inputs.handoffs())
+    if mark_applicable:
+        analysis[ANALYSIS_APPLICABLE] = True
+    return analysis
+
+
+def run_basis(folder: Path) -> dict[str, object]:
+    """The run type and case kind the run's pinned context states, whatever the delivery's state.
+
+    Empty when the run pins no context and its completion names no workflow hash (an earlier run;
+    it is not held), or pins no context under a verified workflow record. `contextUnverified` when
+    the workflow record, its completion pin or the context cannot be read or trusted: the hold
+    fails closed, logged, and never depends on the receipt or the analysis projection succeeding."""
+    try:
+        raw, workflow, run = li.workflow_run(folder)
+        identity = li.run_identity(run)
+        completion = li.report_completion(folder)
+        sources = _workflow_sources(workflow)
+        if isinstance(sources, str):
+            _LOG.warning("credit snapshot: run basis unverified (%s)", sources)
+            raise li.Refused(sources)
+        if sources.get("context") is None and completion.get("workflow_sha256") is None:
+            return {}  # An earlier run that pins no context is not a new issue.
+        if completion.get("workflow_sha256") != li.sha256(raw):
+            _LOG.warning("credit snapshot: run basis unverified (workflow hash mismatch)")
+            raise li.Refused("workflow hash mismatch")
+        context = _context(folder, sources, identity)
+    except (OSError, li.Refused, ValueError, RecursionError) as error:
+        _LOG.warning("credit snapshot: run basis unverified (%s)", type(error).__name__)
+        return {"contextUnverified": True}
+    if isinstance(context, ContextGap):
+        return {"contextUnverified": True}
+    if context is None:
+        return {}
+    return {"run_type": context.run.run_type, "case_kind": context.run.case_kind}
+
+
+def published_delivery_analysis(folder: Path, stored: Mapping[str, object]) -> dict[str, object]:
+    """Recompute working analysis for the exact receipt and inputs the Library published."""
+    completion = li.report_completion(folder)
+    if (
+        completion.get("delivery_sha256") != stored["delivery_sha256"]
+        or completion.get("delivery_manifest_sha256") != stored.get("manifest_sha256")
+        or completion.get("workflow_sha256") != stored.get("workflow_sha256")
+    ):
+        raise li.Refused("the analysis delivery no longer matches the published run")
+    delivered = li.verified_delivery(folder, completion)
+    if delivered["folder"] != stored.get("folder"):
+        raise li.Refused("the published analysis receipt is no longer in its recorded folder")
+    return delivery_analysis(folder, delivered, completion=completion)
 
 
 def _context(

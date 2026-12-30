@@ -13,6 +13,8 @@ import { checkMotionS16b } from "./motion-proof-s16b.mjs";
 import { animationCounts, installProbe, motionState } from "./motion-probe.mjs";
 import { checkMotionS1 } from "./motion-proof-s1.mjs";
 import { checkMotionS12a } from "./motion-proof-s12a.mjs";
+import { checkIqSlice0 } from "./iq-proof-s0.mjs";
+import { startIqService } from "./iq-proof-harness.mjs";
 import { checkMotionS15 } from "./motion-proof-s15.mjs";
 import { checkMotionS14 } from "./motion-proof-s14.mjs";
 import { checkMotionS2 } from "./motion-proof-s2.mjs";
@@ -55,6 +57,7 @@ import { parseProofShard } from "./proof-shard.mjs";
 import {
   assertManifestMatches,
   builtBundleHashes,
+  proofBase,
   requireCleanGitSource,
   sourceProvenance,
   verifyServedBundle,
@@ -104,6 +107,8 @@ const provenance = {
 const requireCleanSource =
   process.env.CREDIT_OS_REQUIRE_CLEAN_SOURCE === "1" || process.env.CI === "true";
 requireCleanGitSource(builtSource, runAsScript && requireCleanSource);
+// The proof's base is named only by its caller (proofBase); computed once, before any browser.
+const base = runAsScript ? proofBase(project, builtSource) : null;
 
 let retainedBuildManifest = null;
 
@@ -2210,9 +2215,23 @@ function observeConnectedAssets(context, endpoint, builtBundles) {
       )
         return;
 
+      // Chrome drops a response buffer once the page navigates away; fetch that
+      // one asset again from the server and hash-verify the bytes the same way.
+      const readAssetBody = async () => {
+        try {
+          return await response.body();
+        } catch (error) {
+          if (!/No resource with given identifier|navigated away/u.test(String(error?.message)))
+            throw error;
+          const again = await context.request.get(response.url());
+          assert.equal(again.status(), 200, `connected asset ${url.pathname} fetched again`);
+          return await again.body();
+        }
+      };
+
       const capture = (async () => {
         assert.equal(response.status(), 200, `connected asset ${url.pathname} loaded`);
-        const sha256 = verifyServedBundle(url.pathname, await response.body(), builtBundles);
+        const sha256 = verifyServedBundle(url.pathname, await readAssetBody(), builtBundles);
         const hashes = observed.get(url.pathname) ?? new Set();
         hashes.add(sha256);
         observed.set(url.pathname, hashes);
@@ -3213,6 +3232,32 @@ for (const [channel, brand, envName] of browserCases) {
         path.join(artifacts, `${channel}-s12a.json`),
         JSON.stringify(
           { ...provenance, browser: brand, version: browser.version(), run, s12a },
+          null,
+          2,
+        ) + "\n",
+      );
+    } finally {
+      await resources.disposeAsync();
+    }
+  });
+  test(`${brand} IQ slice 0 journey proof`, { timeout: 300000 }, async () => {
+    const resources = new AsyncDisposableStack();
+    try {
+      const proxy = await createOfflineProxy();
+      resources.defer(() => proxy.close());
+      const browser = await launchBrowser(channel, envName, proxy.settings);
+      resources.defer(() => browser.close());
+      const service = await startIqService(resources);
+      const capture = (page, step) =>
+        page.screenshot({
+          path: path.join(artifacts, `${channel}-iq-s0-${step}.png`),
+          animations: "disabled",
+        });
+      const iqS0 = await checkIqSlice0(browser, service, { artifacts: { capture } });
+      await writeFile(
+        path.join(artifacts, `${channel}-iq-s0.json`),
+        JSON.stringify(
+          { ...provenance, browser: brand, version: browser.version(), ...base, iqS0 },
           null,
           2,
         ) + "\n",

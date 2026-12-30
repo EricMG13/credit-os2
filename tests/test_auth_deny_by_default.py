@@ -29,13 +29,14 @@ import pytest
 from account_fixtures import make_account
 from hypothesis import HealthCheck, Phase, given, settings
 from hypothesis import strategies as st
+from test_p4_01e_wiring import ADMIN_METHODS, ADMIN_PAGES, PAGES
 from web_serving import serving, short_root, write_web_folder
 
 import react_frontend
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.run_start import service as run_start_service
 from deploy_workflow.signal import service as signal_service
-from react_frontend import Server, signal_host
+from react_frontend import Server, routes_notes, signal_host
 
 REPO = Path(__file__).resolve().parent.parent
 METHODS = ("GET", "POST", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS")
@@ -79,6 +80,7 @@ PAGES_303 = (
     "/settings",
     "/run/R1",
     "/report/x",
+    *PAGES,
     # the library's redirect paths, written out (not read from the gate): 303 without a session
     "/library",
     "/library/",
@@ -94,7 +96,43 @@ DATA_401 = (
     "/signal/api/status",
     "/assets/x.js",
     "/report/..",
+    "/connected/iq/notes",
+    "/connected/iq/notes/1",
+    "/connected/iq/notes/1/deliver",
+    "/connected/iq/notes/1/deliveries",
+    "/connected/iq/notes/1/export",
+    "/connected/iq/evidence",
+    "/connected/iq/doc-versions",
+    "/connected/iq/doc-versions/aliases",
+    "/connected/iq/doc-replacements",
+    "/connected/iq/notes/1/doc-pins",
+    "/connected/iq/notes/1/reviews",
+    "/connected/iq/notes/1/reviews/event-1/disposition",
+    "/connected/iq/review-queue",
+    "/connected/iq/admin/monitoring/status",
 )
+APPS = "/connected/iq/apps"
+APP_CATALOGUE = "/connected/iq/app-catalogue"
+APP_TEMPLATES = "/connected/iq/app-templates"
+_TEMPLATE_INSTANTIATE = APP_TEMPLATES + "/tpl-rv-challenge/instantiate"
+_APP_SHARE_REVOKE = APPS + "/rv_app_1/shares/shr-000000000000000000000000/revoke"
+APP_METHODS = {
+    APP_CATALOGUE: "GET",
+    APP_TEMPLATES: "GET",
+    _TEMPLATE_INSTANTIATE: "POST",
+    APPS + "/validate": "POST",
+    APPS + "/preview": "POST",
+    APPS + "/trial-grid": "POST",
+    APPS: "GET, POST",
+    APPS + "/rv_app_1": "GET",
+    APPS + "/rv_app_1/versions": "GET, POST",
+    APPS + "/rv_app_1/rollback-pointer": "POST",
+    APPS + "/rv_app_1/archive": "POST",
+    APPS + "/rv_app_1/screen-ref": "POST",
+    APPS + "/rv_app_1/shares": "GET, POST",
+    _APP_SHARE_REVOKE: "POST",
+    APPS + "/rv_app_1/clone": "POST",
+}
 FIXED_ODD = (
     "/auth/../x",
     "/sign-in/../connected/reports",
@@ -247,6 +285,8 @@ def build_paths() -> list[str]:
     paths |= _generated() | set(FIXED_ODD)
     paths.update(path for _, path in OPEN_STATUSES)
     paths.update(PAGES_303, SIGNAL_PAGES, DATA_401)
+    paths.update(ADMIN_METHODS)
+    paths.update(APP_METHODS)
     paths.update(COVERAGE_PREFIX + endpoint for endpoint in COVERAGE_METHODS)
     return sorted(paths)
 
@@ -283,13 +323,14 @@ def root() -> Iterator[Path]:
     yield from short_root()
 
 
-def _mint(accounts_dir: Path) -> str:
+def _mint(accounts_dir: Path, profile_type: str = "reader") -> str:
     db = store.open_db(accounts_dir)
     try:
         account = make_account(
             db,
             "A. Kovac",
             "a.kovac@example.org",
+            profile_type,
             now=datetime.now(UTC),
             tenant_id="t-1",
             object_id="o-1",
@@ -340,12 +381,38 @@ class Spies:
             return original_coverage(handler, *args, **kwargs)
 
         monkeypatch.setattr(react_frontend, "_coverage_v2_request", coverage_spy)
+        monkeypatch.setattr(
+            react_frontend,
+            "_scenario_request",
+            self._wrap("scenarios", react_frontend._scenario_request, other_only=True),
+        )
+        iq_request = react_frontend._iq_request
+        assert iq_request is routes_notes._iq_request
 
-    def _wrap(self, name: str, original: Callable[..., Any]) -> Any:
+        def iq_spy(handler: Any, url: urllib.parse.SplitResult, routes: Any) -> None:
+            if (
+                handler.command in OTHER_METHODS
+                or _data_sources_path(url.path)
+                or _apps_path(url.path)
+            ):
+                calls.append("iq")
+            iq_request(handler, url, routes)
+
+        monkeypatch.setattr(react_frontend, "_iq_request", iq_spy)
+        for name, label in (
+            ("_admin_api_request", "admin"),
+            ("_iq_1b_request", "iq"),
+            ("_iq_chat_any_request", "iq"),
+        ):
+            spy = self._wrap(label, getattr(react_frontend, name), other_only=True)
+            monkeypatch.setattr(react_frontend, name, spy)
+
+    def _wrap(self, name: str, original: Callable[..., Any], *, other_only: bool = False) -> Any:
         calls = self.calls
 
         def spy(*args: Any, **kwargs: Any) -> Any:
-            calls.append(name)
+            if not other_only or args[0].command in OTHER_METHODS:
+                calls.append(name)
             return original(*args, **kwargs)
 
         return spy
@@ -435,6 +502,68 @@ def _coverage_own_answer(path: str) -> bool:
     return _own_path(path).startswith(COVERAGE_PREFIX)
 
 
+def _admin_own_answer(path: str) -> bool:
+    own = _own_path(path)
+    return own in {"/admin/api", "/auth/sessions", "/auth/sessions/revoke"} or own.startswith(
+        "/admin/api/"
+    )
+
+
+def _monitoring_suffix(suffix: str) -> bool:
+    return suffix in {
+        "/doc-versions",
+        "/doc-versions/aliases",
+        "/doc-replacements",
+        "/review-queue",
+        "/admin/monitoring/status",
+    } or bool(
+        re.fullmatch(
+            r"/notes/[1-9][0-9]{0,15}/(?:doc-pins|reviews(?:/[A-Za-z0-9_-]+/disposition)?)",
+            suffix,
+        )
+    )
+
+
+def _data_sources_path(path: str) -> bool:
+    return bool(re.fullmatch(r"/connected/iq/data-sources(?:/[^/]+/observations/[^/]+)?", path))
+
+
+def _apps_path(path: str) -> str | None:
+    """Expected Allow header for a mounted app route."""
+    if path in APP_METHODS:
+        return APP_METHODS[path]
+    if re.fullmatch(r"/connected/iq/app-templates/[^/]+/instantiate", path):
+        return APP_METHODS[_TEMPLATE_INSTANTIATE]
+    if re.fullmatch(r"/connected/iq/apps/[^/]+/shares/[^/]+/revoke", path):
+        return APP_METHODS[_APP_SHARE_REVOKE]
+    if item := re.fullmatch(r"/connected/iq/apps/[^/]+(?P<suffix>/[^/]+)?", path):
+        return APP_METHODS.get(APPS + "/rv_app_1" + (item["suffix"] or ""))
+    return None
+
+
+def _iq_reader_status(path: str) -> int:
+    suffix = path.removeprefix("/connected/iq")
+    if re.fullmatch(r"/notes(?:/[1-9][0-9]{0,15})?/keep", suffix):
+        return 409  # Keeping evidence requires the library.
+    if re.fullmatch(
+        r"/notes(?:/[1-9][0-9]{0,15}"
+        r"(?:/(?:publish-preview|publish|withdraw|deliver|deliveries|export))?)?",
+        suffix,
+    ):
+        return 503  # This fixture has no host-private store.
+    if re.match(r"/admin/mcp-servers(?:/|$)", suffix):
+        return 409
+    if re.match(r"/(?:memory|run-drafts)(?:/|$)", suffix) or re.fullmatch(
+        r"/sessions/[^/]+/(?:queries|drafts|fork|queue(?:/[^/]+)?)", suffix
+    ):
+        return 403
+    if suffix in {"/evidence", "/inputs", "/marks", "/unmatched"} or re.fullmatch(
+        r"/(?:inputs/[^/]+/withdraw|unmatched/[^/]+/assign)", suffix
+    ):
+        return 405
+    return 405 if _monitoring_suffix(suffix) or _data_sources_path(path) else 404
+
+
 def _assert_coverage_reader(
     path: str, method: str, status: int, calls: list[str], headers: dict[str, str]
 ) -> None:
@@ -463,15 +592,45 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
     row outside Signal's table."""
     if _watchlist_own_answer(path, method):
         return ["watchlists"], _watchlist_closed_status(path, method)
+    own = _own_path(path)
+    if _admin_own_answer(path):
+        if own.startswith("/admin/api/caps/"):
+            return ["admin"], 403 if method == "PUT" else 405
+        mounted = own in ADMIN_METHODS or re.fullmatch(
+            r"/admin/api/(?:spend/iq-step-holds/[^/]+/settle"
+            r"|data/connectors/[^/]+/(?:impact-preview|repair)|app-templates/[^/]+/withdrawal)",
+            own,
+        )
+        return ["admin"], 405 if mounted else 404
+    scenarios = "/connected/iq/scenarios"
+    if own == scenarios or own.startswith(scenarios + "/"):
+        suffix = own.removeprefix(scenarios)
+        mounted = suffix in {"/context", "/checkpoints"} or re.fullmatch(
+            r"/checkpoints/[0-9a-f]{32}(?:/transfer)?", suffix
+        )
+        return ["scenarios"], 405 if mounted else 404
+    if own.startswith("/connected/iq/"):
+        return ["iq"], _iq_reader_status(own)
     return (["market"], 403) if _market_own_answer(path, method) else ([], 501)
 
 
 def expected_without_session(path: str, method: str, *, hosted: bool) -> int | None:
     """The status the key fixes for a named row, else None (the row is checked against the set)."""
-    if _coverage_own_answer(path) or _watchlist_own_answer(path, method):
-        return 401
+    own = _own_path(path)
+    if (
+        _coverage_own_answer(path)
+        or _watchlist_own_answer(path, method)
+        or _admin_own_answer(path)
+        or own.startswith("/connected/iq/")
+    ):
+        allow = _apps_path(own)
+        return 405 if allow is not None and method not in allow.split(", ") else 401
     if method == "GET":
-        if path in PAGES_303:
+        if (
+            own in PAGES_303
+            or re.fullmatch(r"/(?:iq|research-notes)/s/[0-9a-f]{32}/?", own)
+            or own.removesuffix("/") in {"/iq", "/iq/admin", "/iq/memory", *ADMIN_PAGES}
+        ):
             return 303
         if path in SIGNAL_PAGES:
             return 303 if hosted else 401
@@ -565,6 +724,9 @@ def test_no_route_runs_without_a_session(
         row = f"{method} {path} -> {status}"
         if _assert_open_row(path, method, status, calls):
             continue
+        if (allow := _apps_path(_own_path(path))) is not None and method not in allow.split(", "):
+            assert (status, headers.get("Allow"), calls) == (405, allow, []), row
+            continue
         assert status not in (400, 403), f"never reached the gate: {row}"
         assert calls == [], f"a route ran without a session: {row} {calls}"
         assert status in {401, 303, 501}, row
@@ -608,12 +770,18 @@ def test_the_same_rows_reach_their_routes_with_a_session(
     assert client.sent == len(paths) * len(METHODS)
     fired = 0
     refused = 0
+    method_refused = 0
     for path, method, status, calls, headers, body in rows:
         row = f"{method} {path} -> {status} {calls}"
         assert not (status == 303 and headers.get("Location") == "/sign-in"), row
         # 401 with the gate's own body is the gate; Signal's own 401 (a route that needs a name)
         # has another body
         assert not (status == 401 and body == GATE_BODY), row
+        apps_allow = _apps_path(_own_path(path))
+        if apps_allow is not None and method not in apps_allow.split(", "):
+            assert (status, headers.get("Allow"), calls) == (405, apps_allow, []), row
+            method_refused += 1
+            continue
         if _coverage_own_answer(path):
             _assert_coverage_reader(path, method, status, calls, headers)
         elif method == "GET":
@@ -626,10 +794,34 @@ def test_the_same_rows_reach_their_routes_with_a_session(
             assert calls == ["divert"], row
         else:
             assert (calls, status) == _closed_row(path, method), row
+        if _data_sources_path(_own_path(path)):
+            assert calls[-1:] == ["iq"], row
+            assert status == (404 if method == "GET" else 405), row
+        if apps_allow is not None:
+            assert (status, body, calls[-1:]) == (503, b'{"error": "unavailable"}', ["iq"]), row
         fired += bool(calls)
         refused += status == 501
-    assert fired == client.sent - refused
+    assert fired == client.sent - refused - method_refused
     assert refused > 0
+
+
+def test_data_sources_unavailable_for_an_authorized_analyst(
+    places: Places, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with application(places, hosted=True, monkeypatch=monkeypatch) as server:
+        analyst = Client(server, _mint(places.accounts, "analyst"))
+        status, body, _ = analyst.send("/connected/iq/data-sources", "GET")
+        assert (status, json.loads(body)) == (503, {"error": "unavailable"})
+
+
+def test_monitoring_routes_keep_the_session_gate(places: Places, monkeypatch: pytest.MonkeyPatch):
+    with application(places, hosted=True, monkeypatch=monkeypatch) as server:
+        reader = Client(server, _mint(places.accounts))
+        path = "/connected/iq/admin/monitoring/status"
+        for method in ("GET", "POST"):
+            assert reader.send(path, method)[0] == 403
+        assert reader.send("/connected/iq/notes/0/reviews", "GET")[0] == 404
+        assert Client(server, None).send(path, "TRACE")[0] == 401
 
 
 def test_reader_can_use_coverage_v2(places: Places, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -57,6 +57,8 @@ _APP_KEYS = {
     "Undrawn facility": "undrawn",
     "Accessible liquidity": "liquidity",
     "Cash taxes and working capital, combined": "tax_wc",
+    "Cash taxes": "cash_tax",
+    "Change in working capital": "working_capital",
 }
 # A module-written ratio, and the Credit metrics row it may be placed on (CS-R7, first rule).
 _APP_RATIOS = {
@@ -979,10 +981,10 @@ class _Builder:
         self._put(CF, "Cash interest", self._with_pro_forma(interest, "Pro forma interest"))
         statement: tuple[_Spec, ...] = (
             ("Leases", None, ("Leases", "Lease payments"), None),
-            ("Cash taxes", "taxes", ("Cash taxes paid", "Cash Taxes Paid"), None),
+            ("Cash taxes", "taxes", ("Cash taxes paid", "Cash Taxes Paid"), "cash_tax"),
             ("Other", None, ("Other",), None),
             ("FFO", None, ("FFO",), None),
-            ("Change in working capital", "wc", (), None),
+            ("Change in working capital", "wc", (), "working_capital"),
         )
         for row, key, labels, app in statement:
             self._put(CF, row, self._pull("T4.5", self._steps(key, *labels), app))

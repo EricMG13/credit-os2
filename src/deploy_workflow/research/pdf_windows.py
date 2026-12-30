@@ -3,13 +3,18 @@
 import ctypes
 import sys
 
-# ERROR_NOT_ENOUGH_QUOTA is the default Job Object time-limit exit status.
+# ERROR_NOT_ENOUGH_QUOTA (JOB_OBJECT_LIMIT_JOB_TIME) and STATUS_QUOTA_EXCEEDED
+# (JOB_OBJECT_LIMIT_PROCESS_TIME, unsigned or signed 32-bit).
 CPU_LIMIT_EXIT = 1816
+CPU_LIMIT_PROCESS_EXIT = 0xC0000044
+CPU_LIMIT_EXITS = frozenset((CPU_LIMIT_EXIT, CPU_LIMIT_PROCESS_EXIT, -1073741756))
 _EXTENDED_LIMIT_INFORMATION = 9
+_PROCESS_TIME = 0x00000002
 _JOB_TIME = 0x00000004
 _ACTIVE_PROCESS = 0x00000008
 _JOB_MEMORY = 0x00000200
 _TICKS_PER_SECOND = 10_000_000
+_JOB_HANDLES: list[int] = []
 
 
 class _BasicLimits(ctypes.Structure):
@@ -61,8 +66,10 @@ def apply_job_limits(cpu_seconds: int, memory_bytes: int) -> None:
 
     limits = _ExtendedLimits()
     basic = limits.BasicLimitInformation
-    basic.LimitFlags = _JOB_TIME | _ACTIVE_PROCESS | _JOB_MEMORY
-    basic.PerJobUserTimeLimit = cpu_seconds * _TICKS_PER_SECOND
+    ticks = cpu_seconds * _TICKS_PER_SECOND
+    basic.LimitFlags = _PROCESS_TIME | _JOB_TIME | _ACTIVE_PROCESS | _JOB_MEMORY
+    basic.PerProcessUserTimeLimit = ticks
+    basic.PerJobUserTimeLimit = ticks
     basic.ActiveProcessLimit = 1
     limits.JobMemoryLimit = memory_bytes
 
@@ -76,6 +83,9 @@ def apply_job_limits(cpu_seconds: int, memory_bytes: int) -> None:
             raise ctypes.WinError(ctypes.get_last_error())
         if not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
             raise ctypes.WinError(ctypes.get_last_error())
-    finally:
-        # Without KILL_ON_JOB_CLOSE, the kernel retains the job while its worker runs.
+    except BaseException:
         kernel.CloseHandle(job)
+        raise
+
+    # Keep the job open so its limits stay in effect until the one-shot worker exits.
+    _JOB_HANDLES.append(int(job))

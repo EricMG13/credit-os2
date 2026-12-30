@@ -16,7 +16,7 @@ import {
   type ModelSnapshot,
   type ModelSnapshotUpdater,
 } from "./modelHistory";
-import { DEFAULT_MODEL_ASSUMPTIONS, setAllDriverDelta } from "./modelEngine";
+import { DEFAULT_MODEL_ASSUMPTIONS, setAllDriverDelta, setCapexMode } from "./modelEngine";
 
 const snap = (
   revAll = 0,
@@ -123,6 +123,20 @@ describe("modelHistory primitives", () => {
     expect(history.past[0]).toEqual(snap(0, { "r:p": 5 }));
     expect(history.past.at(-1)).toEqual(snap(0, { "r:p": 104 }));
     expect(history.future).toEqual([]);
+  });
+
+  it("records Capex mode changes and preserves the mode and amount in checkpoints", () => {
+    const initial = snap();
+    const percent = setAllDriverDelta(initial.assumptions.base, "capexPctRevenuePp", 1, 3);
+    const absolute = setCapexMode(percent, "absolute", 3);
+    expect(absolute.deltas).toEqual({});
+    const modeOnly = { ...initial, assumptions: { ...initial.assumptions, base: absolute } };
+    expect(snapshotsEqual(initial, modeOnly)).toBe(false);
+    const base = setAllDriverDelta(absolute, "capexAmount", 10, 3);
+    const edited = { ...initial, assumptions: { ...initial.assumptions, base } };
+    const history = pushHistory(createHistoryState(), modeOnly, edited);
+    expect(stepUndo(history, edited)?.snapshot).toEqual(modeOnly);
+    expect(addCheckpoint(undefined, "Capex stress", edited)[0]?.assumptions.base).toEqual(base);
   });
 
   it("steps undo and redo cleanly in chronological timeline order", () => {

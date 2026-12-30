@@ -1,10 +1,12 @@
 // Boot of the standalone Credit Snapshot.
 import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { ReaderVerifyChrome } from "./ReaderVerifyChrome";
 import { SnapshotApp } from "./SnapshotApp";
 import { hasForbiddenKey, isForbiddenKey } from "./engines/editableFields";
 import { DRIVER_IDS } from "./engines/modelEngine";
 import { MAX_CHECKPOINTS } from "./engines/modelHistory";
+import { CONNECTED_SNAPSHOT_ID, publishedAnalystBaseline } from "./engines/saveFinalizedHtml";
 import type { AnalystState, SnapshotPayload } from "./types";
 import "./snapshot.css";
 
@@ -86,6 +88,10 @@ function validateCaseAssumptions(side: unknown, path: string, yearCount: number)
   if (typeof side["cashSweep"] !== "boolean") {
     throw new Error(`The saved analyst state has invalid ${path}.cashSweep`);
   }
+  const capexMode = side["capexMode"];
+  if (capexMode !== undefined && capexMode !== "percent" && capexMode !== "absolute") {
+    throw new Error(`The saved analyst state has invalid ${path}.capexMode`);
+  }
   const deltas = side["deltas"];
   if (!isPlainObject(deltas) || hasForbiddenKey(deltas)) {
     throw new Error(`The saved analyst state has invalid ${path}.deltas`);
@@ -104,6 +110,15 @@ function validateCaseAssumptions(side: unknown, path: string, yearCount: number)
   }
   const allDeltas = validateDriverNumbers(side["allDeltas"], `${path}.allDeltas`);
   const yearOverrides = validateYearOverrides(side["yearOverrides"], `${path}.yearOverrides`);
+  const fixedAmounts = deltas["capexAmount"] as readonly number[] | undefined;
+  if (
+    capexMode !== "absolute" &&
+    ((fixedAmounts?.some((value) => value !== 0) ?? false) ||
+      (allDeltas?.["capexAmount"] ?? 0) !== 0 ||
+      Object.values(yearOverrides?.["capexAmount"] ?? {}).some((value) => value !== 0))
+  ) {
+    throw new Error(`The saved analyst state has inconsistent ${path}.capexMode`);
+  }
   if (allDeltas === undefined && yearOverrides === undefined) return;
 
   for (const driver of VALID_DRIVERS) {
@@ -320,8 +335,23 @@ function app(pristineDocHtml: string) {
   try {
     const payload = readPayload();
     const saved = readAnalyst(payload);
+    const edition = document.querySelector(".snapshot-edition");
+    const asOf = payload.meta.asOf;
+    const publishedBaseline =
+      document.getElementById(CONNECTED_SNAPSHOT_ID) === null
+        ? publishedAnalystBaseline(document, saved, asOf)
+        : null;
     return (
-      <SnapshotApp payload={payload} initialAnalyst={saved} pristineDocHtml={pristineDocHtml} />
+      <>
+        <ReaderVerifyChrome
+          model={payload.model}
+          initialAnalyst={saved}
+          asOf={asOf}
+          publishedBaseline={publishedBaseline}
+          edition={edition}
+        />
+        <SnapshotApp payload={payload} initialAnalyst={saved} pristineDocHtml={pristineDocHtml} />
+      </>
     );
   } catch (error) {
     console.error("Credit Snapshot could not be read", error);

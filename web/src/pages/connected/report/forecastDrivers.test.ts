@@ -255,3 +255,30 @@ it("says a driver's unit is not recorded where the page does not know the driver
   expect(row?.cells[0]?.text).toBe("1");
   expect(row?.unit).toBe("unit not recorded");
 });
+
+it("names the separate cash tax and working capital drivers and keeps them beside the combined one", () => {
+  // Recorded as the model writes them: the two split drivers come last, after the other drivers.
+  const table = driverTable({
+    currency: "USD",
+    scale: 1,
+    base_drivers: {
+      revenue_growth: { values: ["0.05", "0.05"] },
+      tax_wc_pct_revenue: { values: ["0.10", "0.10"] },
+      dividends: { values: ["20", "20"] },
+      cash_tax_pct_revenue: { values: ["0.12", "0.12"] },
+      working_capital_pct_revenue: { values: ["-0.02", "-0.02"] },
+    },
+  });
+  // A positive tax share and a negative working-capital share add up to the combined 0.10.
+  expect(table.rows.map(({ key, name, unit }) => [key, name, unit])).toEqual([
+    ["revenue_growth", "Revenue growth", "Fraction"],
+    ["tax_wc_pct_revenue", "Tax and working capital, share of revenue", "Fraction"],
+    ["cash_tax_pct_revenue", "Cash tax, share of revenue", "Fraction"],
+    ["working_capital_pct_revenue", "Working capital, share of revenue", "Fraction"],
+    ["dividends", "Dividends", "USD millions"],
+  ]);
+  expect(cells(table, "base_drivers.cash_tax_pct_revenue")?.[0]?.text).toBe("0.12 each year");
+  expect(cells(table, "base_drivers.working_capital_pct_revenue")?.[0]?.text).toBe(
+    "-0.02 each year",
+  );
+});

@@ -1,7 +1,7 @@
 ---
 name: mx-advisor
-description: Opus 5.5 @ high. Read-only plan critique for /advisor - finds gaps, conflicts, missing gates and wrong task splits before dispatch. Never writes files. Moved off Fable (owner, 2026-12-01).
-model: claude-opus-5-5
+description: Opus 5.6 @ high. Read-only plan critique for /advisor - finds gaps, conflicts, missing gates and wrong task splits before dispatch. Never writes files. Moved off Fable (owner, 2026-12-01).
+model: claude-opus-5-6
 effort: high
 tools: Read, Bash, Glob, Grep, mcp__decision-maker__LogDecision
 ---

@@ -8,10 +8,13 @@ export function isUnreachable(error: unknown) {
   );
 }
 
+/** The generic sentence for a request that failed without a message of its own. */
+export const REQUEST_FAILED = "The request failed. Try again.";
+
 export function errorText(error: unknown) {
   if (isUnreachable(error))
     return "The service cannot be reached. Try again, or ask whoever runs the service to check it.";
-  return error instanceof Error ? error.message : "The request failed. Try again.";
+  return error instanceof Error ? error.message : REQUEST_FAILED;
 }
 
 /** A service message as one sentence: it starts with a capital and ends with a full stop. */
@@ -24,9 +27,14 @@ export function asSentence(text: string) {
 
 export function useResource<T>(
   load: (signal: AbortSignal) => Promise<T>,
-  options?: { keepPreviousValue?: boolean },
+  options?: {
+    keepPreviousValue?: boolean;
+    clearOnRetry?: boolean;
+    onError?: (failure: unknown) => void;
+  },
 ) {
   const keepPreviousValue = options?.keepPreviousValue ?? false;
+  const { clearOnRetry = false, onError } = options ?? {};
   const [prevLoad, setPrevLoad] = useState(() => load);
   const [value, setValue] = useState<T | undefined>(undefined);
   const [error, setError] = useState("");
@@ -57,20 +65,22 @@ export function useResource<T>(
         if (controller.signal.aborted) return;
         setError(errorText(failure));
         setUnreachable(isUnreachable(failure));
+        onError?.(failure);
       },
     );
     return () => {
       if (active.current === controller) active.current = null;
       controller.abort();
     };
-  }, [load, attempt]);
+  }, [load, attempt, onError]);
 
   const retry = useCallback(() => {
     active.current?.abort();
+    if (clearOnRetry) setValue(undefined);
     setError("");
     setUnreachable(false);
     setAttempt((count) => count + 1);
-  }, []);
+  }, [clearOnRetry]);
 
   return {
     value: loadChanged && !keepPreviousValue ? undefined : value,

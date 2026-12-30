@@ -333,6 +333,40 @@ def _assert_snapshot_html(body: bytes, issuer: str) -> None:
     assert snapshot_payload["meta"]["issuer"] == issuer
 
 
+def _normalise_snapshot_nonce(
+    response: tuple[int, Any, dict[str, str]],
+) -> tuple[tuple[int, bytes, dict[str, str]], str]:
+    status, body, headers = response
+    assert isinstance(body, bytes)
+    csp = headers["Content-Security-Policy"]
+    match = re.search(r"script-src 'nonce-([A-Za-z0-9_-]{32})'", csp)
+    assert match is not None
+    nonce = match.group(1)
+    assert f"style-src 'nonce-{nonce}'" in csp
+    assert f'<style nonce="{nonce}">'.encode() in body
+    assert f'<script nonce="{nonce}">'.encode() in body
+    return (
+        (
+            status,
+            body.replace(nonce.encode("ascii"), b"<NONCE>"),
+            {key: value.replace(nonce, "<NONCE>") for key, value in headers.items()},
+        ),
+        nonce,
+    )
+
+
+def _assert_route_matches(
+    path: str, fresh: tuple[int, Any, dict[str, str]], old: tuple[int, Any, dict[str, str]]
+) -> None:
+    if path.endswith("/credit-snapshot.html"):
+        norm_fresh, fresh_nonce = _normalise_snapshot_nonce(fresh)
+        norm_old, old_nonce = _normalise_snapshot_nonce(old)
+        assert fresh_nonce != old_nonce, path
+        assert norm_fresh == norm_old, path
+    else:
+        assert fresh == old, path
+
+
 def test_routes_match_legacy_with_bounded_payload_reads(
     published: Publication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -361,6 +395,8 @@ def test_routes_match_legacy_with_bounded_payload_reads(
     assert {row["id"]: row for row in listed}[PRIOR]["not_assessable"] == ["CP-1"]
     assert {row["id"]: row for row in listed}[HISTORY]["delivered_with_gaps"] == ["CP-1"]
 
+    # SQLite adds the selected run's digest to the scoped snapshot.
+    workspace["runs"][_key(CURRENT)]["deliveryDigest"] = "1" * 64
     published.publish_db()
     (published.library / "data.js").unlink()
     monkeypatch.setattr(admission, "published", _forbid_legacy)
@@ -390,7 +426,7 @@ def test_routes_match_legacy_with_bounded_payload_reads(
     expected = [[CURRENT, PRIOR], *([[CURRENT]] * 5), [], [], []]
     for path, old, reads in zip(paths, legacy, expected, strict=True):
         payloads.clear()
-        assert _get(layout, path) == old, path
+        _assert_route_matches(path, _get(layout, path), old)
         assert payloads == reads, path
     assert _library_issuers(layout) == legacy_issuers
     assert payloads == []
@@ -441,6 +477,7 @@ def test_history_without_precomputed_summary_keeps_legacy_fields(
 ) -> None:
     path = f"/connected/snapshot?run={CURRENT}"
     expected = _get(published.layout, path)
+    expected[1]["workspace"]["runs"][_key(CURRENT)]["deliveryDigest"] = "1" * 64
     published.publish_db(missing_history=True, nested_built_at=False)
     monkeypatch.setattr(admission, "published", _forbid_legacy)
     assert _get(published.layout, path) == expected
@@ -536,6 +573,26 @@ def test_db_scoped_returns_none_for_hidden_or_blocked_filter(published: Publicat
             frozenset(), frozenset({CURRENT.casefold()}), "unreadable"
         )
         assert sources.db_scoped(db, flt_unreadable, CURRENT) is None
+
+
+@pytest.mark.parametrize(
+    ("stored_digest", "expected_digest"),
+    [("1" * 64, "1" * 64), ("A" * 64, None), ("1" * 63, None), (b"1" * 64, None), ("", None)],
+)
+def test_db_scoped_projects_only_the_selected_run_delivery_digest(
+    published: Publication, stored_digest: str | bytes, expected_digest: str | None
+) -> None:
+    published.publish_db()
+    with closing(library_store.open_db(published.library)) as db:
+        db.execute("UPDATE runs SET delivery_sha256 = ? WHERE folder = ?", (stored_digest, CURRENT))
+        db.commit()
+        flt = admission.AdmissionFilter(frozenset(), frozenset(), "open")
+        scoped = sources.db_scoped(db, flt, CURRENT)
+    assert scoped is not None
+    records = scoped["workspace"]["runs"]
+    assert records[_key(CURRENT)]["deliveryDigest"] == expected_digest
+    assert "deliveryDigest" not in records[_key(HISTORY)]
+    assert "deliveryDigest" not in records[_key(PRIOR)]
 
 
 def test_db_scoped_catalogues_the_comparison_prior_outside_the_issuer_rows(
