@@ -122,7 +122,13 @@ from deploy_workflow.model.turn import (
     turn_to_json,
 )
 from deploy_workflow.platform_io import fsync_directory
-from deploy_workflow.prose_checks import _cells, _sections, _visible, lost_values
+from deploy_workflow.prose_checks import (
+    _cells,
+    _sections,
+    _visible,
+    lost_values,
+    redact_diagnostic_text,
+)
 from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.research.plan import (
     DepthTracker,
@@ -1054,10 +1060,27 @@ def strip_citation_markers(text: str) -> tuple[str, int]:
     return out, count
 
 
+def _edit_pair(edit: object) -> tuple[object, object]:
+    if not isinstance(edit, dict):
+        return None, None
+    return edit.get("old"), edit.get("new")
+
+
+def _exact_edit_error(count: int, index: int) -> str:
+    if count == 1:
+        return ""
+    reason = (
+        "not found (0 matches)"
+        if count == 0
+        else f"matches {count} times; add surrounding context to match once"
+    )
+    return f"ERROR: edit {index}: old text {reason}"
+
+
 def _where(dropped: dict[str, str | int]) -> str:
     """A dropped value with the row label (a table row's first cell) or the first 60 characters of
     the line it was on, so the model can find it."""
-    context = str(dropped["context"])
+    context = redact_diagnostic_text(str(dropped["context"]))
     cells = [c.strip() for c in context.strip("|").split("|")] if context.startswith("|") else []
     label = cells[0] if cells and cells[0] else context[:60]
     return f"{dropped['value']} ({label}, line {dropped['previous_line']} of your previous draft)"
@@ -2060,15 +2083,13 @@ class ModuleTools:
             return "ERROR: edits must be a non-empty list of {old, new} objects"
         original = text = self.draft.decode("utf-8")
         for i, edit in enumerate(edits, 1):
-            old, new = (
-                (edit.get("old"), edit.get("new")) if isinstance(edit, dict) else (None, None)
-            )
+            old, new = _edit_pair(edit)
             if not isinstance(old, str) or not old or not isinstance(new, str):
                 return f"ERROR: edit {i}: old must be nonempty text and new must be text"
             if self.strip_markers:  # the stored draft has none; the model may quote its own answer
                 old, new = strip_citation_markers(old)[0], strip_citation_markers(new)[0]
-            if text.count(old) != 1:
-                return f"ERROR: edit {i}: old text must occur exactly once"
+            if error := _exact_edit_error(text.count(old), i):
+                return error
             text = text.replace(old, new, 1)
         if text == original:
             return "ERROR: edits change nothing"
