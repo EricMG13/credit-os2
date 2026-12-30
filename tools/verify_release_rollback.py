@@ -48,18 +48,16 @@ _VERSIONS: dict[str, str | None] = {
     **dict.fromkeys(("host_private.db", "shared_catalog.db"), _SCHEMA_META),
     "_engine/market.sqlite": None,
 }
-_COLUMNS = (
-    {"origin_state", "origin_cause", "revision_id"}
-    | {"restore_generation", "pending_marker", "create_result"}
+_COLUMNS = {"origin_state", "origin_cause", "revision_id"}.union(
+    {"restore_generation", "pending_marker", "create_result"}
 )
 _ADDITIVE = {
     "watchlists.db": {"watchlists", "save_operations"},
     "screens.db": {"screens", "screen_app_refs", "baselines", "notifications"}
     | {"market_cut_over", "market_matched", "save_operations"},
 }
-_IQ_FAMILIES = (
-    {"chat", "iq1b", "iq1bfork", "iq1bqueue", "thesis", "iq2chat"}
-    | {"iq2workbench", "iq2stepholds", "iq2notes", "publications", "monitoring", "scenarios"}
+_IQ_FAMILIES = {"chat", "iq1b", "iq1bfork", "iq1bqueue", "thesis", "iq2chat"}.union(
+    {"iq2workbench", "iq2stepholds", "iq2notes", "publications", "monitoring", "scenarios"}
 )
 _REVOCATIONS = (
     ("revoked_grants", "suspended_connectors", "disabled_accounts", "revoked_feature_grants")
