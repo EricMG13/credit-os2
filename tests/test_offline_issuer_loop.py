@@ -208,7 +208,7 @@ def _setup_loop_manifest(tmp_path: Path) -> Path:
     return m
 
 
-def _fake_loop_runner(driver_calls: list[list[str]], fail_iss1: bool = True) -> Any:
+def _fake_loop_runner(driver_calls: list[list[str]]) -> Any:
     def _arg(cmd: list[str], flag: str) -> Path:
         return Path(cmd[cmd.index(flag) + 1])
 
@@ -220,7 +220,7 @@ def _fake_loop_runner(driver_calls: list[list[str]], fail_iss1: bool = True) -> 
             if rd.name == "iss2":
                 _wj(rd / "completed-a.json", {"kind": oil.DELIVERY_KIND, "modules": {"CP-1": 1}})
                 _wj(rd / "deliveries/d1/report-view.json", {"blocks": [{}], "unplaced": []})
-            rc = 1 if (fail_iss1 and rd.name == "iss1") else 0
+            rc = 1 if rd.name == "iss1" else 0
             return subprocess.CompletedProcess(cmd, rc, "", "driver boom" if rc else "")
         if "deploy_workflow.owners.cpos_launch" in cmd:
             rd = _arg(cmd, "--out")
@@ -277,3 +277,72 @@ def test_run_default_tier_ultrafast_and_continue_on_error(
     monkeypatch.setattr(oil.subprocess, "run", _fake_loop_runner(ff_calls))
     assert oil.main(["run", "--manifest", str(m), "--out", str(out_ff), "--fail-fast"]) == 2
     assert len(ff_calls) == 1 and not (out_ff / "scorecard.json").exists()
+
+
+def test_partial_scan_oserror_probe(tmp_path: Path, monkeypatch: Any, capsys: Any) -> None:
+    m = _setup_loop_manifest(tmp_path)
+    out = tmp_path / "out"
+    driver_calls: list[list[str]] = []
+    base_runner = _fake_loop_runner(driver_calls)
+
+    def raise_on_scan(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if any("qa_signature_scan.py" in p for p in cmd) and "iss1" in str(cmd):
+            raise OSError("spawn failed")
+        return base_runner(cmd, **kwargs)
+
+    monkeypatch.setattr(oil.subprocess, "run", raise_on_scan)
+    rc = oil.main(["run", "--manifest", str(m), "--out", str(out)])
+    assert rc == 1 and len(driver_calls) == 2
+    assert "Warning: partial scan failed for iss1: spawn failed" in capsys.readouterr().err
+    card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
+    by_id = {row["issuer_id"]: row for row in card["issuers"]}
+    assert {"execution_error", "signature_scan_failed"} <= set(by_id["iss1"]["regressions"])
+    assert by_id["iss1"]["candidate"]["scan_error"] == "spawn failed"
+    assert by_id["iss2"]["candidate"]["complete"] is True and by_id["iss2"]["regressions"] == []
+
+
+def test_partial_scan_corrupt_json(tmp_path: Path, monkeypatch: Any) -> None:
+    m = _setup_loop_manifest(tmp_path)
+    out = tmp_path / "out"
+    driver_calls: list[list[str]] = []
+    base_runner = _fake_loop_runner(driver_calls)
+
+    def write_corrupt_scan(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if any("qa_signature_scan.py" in p for p in cmd) and "--json" in cmd:
+            target = Path(cmd[cmd.index("--json") + 1])
+            if target.name.startswith("iss1"):
+                target.write_text("{corrupt", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+        return base_runner(cmd, **kwargs)
+
+    monkeypatch.setattr(oil.subprocess, "run", write_corrupt_scan)
+    rc = oil.main(["run", "--manifest", str(m), "--out", str(out)])
+    assert rc == 1 and len(driver_calls) == 2
+    card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
+    by_id = {row["issuer_id"]: row for row in card["issuers"]}
+    assert "signature_scan_failed" in by_id["iss1"]["regressions"]
+    assert by_id["iss2"]["candidate"]["complete"] is True and by_id["iss2"]["regressions"] == []
+
+
+def test_format_error_and_partial_scan_symlinks(tmp_path: Path) -> None:
+    assert oil._format_error(OSError()) == "OSError"
+    secret = f"{Path.home()}/dir sk-abcdefghij\nnext\tline  " + ("x" * 260)
+    formatted = oil._format_error(RuntimeError(secret))
+    assert "\n" not in formatted and "sk-abcdefghij" not in formatted
+    assert str(Path.home()) not in formatted and "[REDACTED]" in formatted
+    assert len(formatted) == 240 and formatted.endswith("...")
+
+    out = tmp_path / "out"
+    (ctx := tmp_path / "ctx.json").write_text("{}", encoding="utf-8")
+    (src := tmp_path / "src").mkdir()
+    out.mkdir()
+    (out / "iss1-signature-scan.json").symlink_to(tmp_path / "target.json")
+    ns = oil.argparse.Namespace(out=out, second_reading="off", manifest=tmp_path / "m.json")
+    item = {"issuer_id": "iss1", "context_path": str(ctx), "sources_dir": str(src)}
+    spec = oil._collect_partial_artifacts(item, ns, {}, RuntimeError("boom"))
+    assert spec.scan_json is None and spec.scan_error and "symlink" in spec.scan_error
+
+    (out / "iss1-signature-scan.json").unlink()
+    (out / "iss1").symlink_to(tmp_path / "real-run")
+    spec2 = oil._collect_partial_artifacts(item, ns, {}, RuntimeError("boom"))
+    assert spec2.scan_json is None and spec2.scan_error and "symlink" in spec2.scan_error

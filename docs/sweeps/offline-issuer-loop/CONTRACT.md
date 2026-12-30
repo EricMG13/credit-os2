@@ -25,7 +25,7 @@ Classify every top defect cluster and blind-spot signal along two axes before ed
 Document cluster + count, fix class + calibration verdict, expected gain, precision-recall tradeoff & drawbacks, and before/after `scorecard.json` proof. **Any loosening of a gate or checker rule requires an owner ruling (`docs/rulings/`) before landing.**
 
 ## 5. Regression Guard & Stopping Criteria
-`score` exits `1` on: (1) incomplete run or completion drop; (2) `S2_missing_upstreams` > baseline (or `> 0`); (3) `CP-2G` `S6_mismatch_count != 0` or `(S6_testable or S6_expected_cells > 0) and not S6_complete`; (4) `delivery_unplaced > 0` or `read_errors_count > 0`; (5) `second_reading.parser_empty_unrecovered_with_ocr_figures > 0` or `status == "missing"`; (6) `golden_facts.failed > 0` or a configured `golden_facts_path` missing on disk.
+`score` exits `1` on: (1) incomplete run or completion drop; (2) `S2_missing_upstreams` > baseline (or `> 0`); (3) `CP-2G` `S6_mismatch_count != 0` or `(S6_testable or S6_expected_cells > 0) and not S6_complete`; (4) `delivery_unplaced > 0` or `read_errors_count > 0`; (5) `second_reading.parser_empty_unrecovered_with_ocr_figures > 0` or `status == "missing"`; (6) `golden_facts.failed > 0` or a configured `golden_facts_path` missing on disk; (7) `execution_error`; (8) `signature_scan_failed`.
 Stop when hard regressions equal `0`, target clusters/`too_loose` gaps are resolved or disposed, and CI gates pass (`quality_gate.py`, `pytest`, `bandit` baseline clean).
 
 ## 6. Extensions (`golden_facts.json`, Analytical vs Formatting Split, `preflight`)

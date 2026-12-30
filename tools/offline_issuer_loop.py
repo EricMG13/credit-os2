@@ -605,6 +605,72 @@ def _validate_active_items(active: list[dict[str, Any]], out_dir: Path) -> None:
             raise FileNotFoundError(f"Missing context_path or sources_dir for {iid}")
 
 
+def _format_error(exc: BaseException | str) -> str:
+    raw = str(exc) if isinstance(exc, BaseException) else exc
+    cleaned = " ".join(offline_loop_checks._redact_text(raw).split())
+    if not cleaned:
+        cleaned = type(exc).__name__ if isinstance(exc, BaseException) else "error"
+    return f"{cleaned[:237]}..." if len(cleaned) > 240 else cleaned
+
+
+def _validate_scan_json(scan_path: Path) -> str | None:
+    if scan_path.is_symlink():
+        return _format_error(f"Refusing symlink signature scan: {scan_path}")
+    try:
+        raw = json.loads(scan_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as json_exc:
+        return _format_error(json_exc)
+    if not isinstance(raw, dict):
+        return _format_error(f"Expected JSON object in {scan_path}")
+    return None
+
+
+def _precheck_partial_scan(
+    run_dir: Path, scan_path: Path, initial_err: str | None
+) -> tuple[bool, Path | None, str | None]:
+    if initial_err is not None:
+        return False, None, initial_err
+    if scan_path.is_symlink():
+        return False, None, _format_error(f"Refusing symlink signature scan: {scan_path}")
+    if run_dir.is_symlink():
+        return False, None, _format_error(f"Refusing symlink run_dir: {run_dir}")
+    if scan_path.is_file():
+        err = _validate_scan_json(scan_path)
+        return False, (scan_path if err is None else None), err
+    if os.path.lexists(scan_path):
+        return False, None, _format_error(f"Unexpected signature scan path: {scan_path}")
+    return run_dir.is_dir(), None, None
+
+
+def _finish_partial_scan(
+    scan: subprocess.CompletedProcess[str], scan_path: Path
+) -> tuple[Path | None, str | None]:
+    if scan_path.is_symlink():
+        return None, _format_error(f"Refusing symlink signature scan: {scan_path}")
+    if scan.returncode in (0, 3) and scan_path.is_file():
+        err = _validate_scan_json(scan_path)
+        return (scan_path, None) if err is None else (None, err)
+    msg = f"qa_signature_scan failed ({scan.returncode}): {scan.stderr.strip()}"
+    return None, _format_error(msg)
+
+
+def _maybe_partial_second_reading(
+    item: dict[str, Any], args: argparse.Namespace, env: dict[str, str]
+) -> bool:
+    iid = str(item["issuer_id"])
+    ctx, src = Path(item["context_path"]), Path(item["sources_dir"])
+    sr_dir = args.out / f"{iid}-second-reading"
+    pdfs = [p for p in _real_files(src) if p.suffix.lower() == ".pdf"]
+    sr_expected = bool(pdfs) and args.second_reading in ("on", "auto")
+    if sr_expected and not (sr_dir / "second-reading.json").is_file():
+        try:
+            _run_second_reading(iid, ctx, pdfs, sr_dir, env)
+        except (OSError, RuntimeError) as sr_exc:
+            msg = f"Warning: partial D1119 failed for {iid}: {_format_error(sr_exc)}"
+            print(msg, file=sys.stderr)
+    return sr_expected
+
+
 def _collect_partial_artifacts(
     item: dict[str, Any],
     args: argparse.Namespace,
@@ -612,29 +678,22 @@ def _collect_partial_artifacts(
     exc: Exception,
 ) -> ScoreSpec:
     iid = str(item["issuer_id"])
-    ctx, src = Path(item["context_path"]), Path(item["sources_dir"])
     run_dir, log_dir = args.out / iid, args.out / f"{iid}-logs"
-    scan_path = args.out / f"{iid}-signature-scan.json"
-    sr_dir = args.out / f"{iid}-second-reading"
-    scan_out: Path | None = None
-    scan_err: str | None = str(exc) if str(exc).startswith("qa_signature_scan failed") else None
-    if run_dir.is_dir() and scan_err is None and not scan_path.is_file():
+    scan_path, sr_dir = args.out / f"{iid}-signature-scan.json", args.out / f"{iid}-second-reading"
+    exec_err = _format_error(exc)
+    init_err = exec_err if exec_err.startswith("qa_signature_scan failed") else None
+    should_scan, scan_out, scan_err = _precheck_partial_scan(run_dir, scan_path, init_err)
+    if should_scan:
         scan_cmd = [sys.executable, str(QA_SCAN), str(run_dir), "--json", str(scan_path)]
-        scan = _run_cap(scan_cmd, env=env)
-        if scan.returncode in (0, 3) and scan_path.is_file():
-            scan_out = scan_path
-        else:
-            scan_err = f"qa_signature_scan failed ({scan.returncode}): {scan.stderr.strip()}"
-            print(f"Warning: partial scan failed for {iid}: {scan_err}", file=sys.stderr)
-    elif scan_path.is_file() and scan_err is None:
-        scan_out = scan_path
-    pdfs = [p for p in _real_files(src) if p.suffix.lower() == ".pdf"]
-    sr_expected = bool(pdfs) and args.second_reading in ("on", "auto")
-    if sr_expected and not (sr_dir / "second-reading.json").is_file():
         try:
-            _run_second_reading(iid, ctx, pdfs, sr_dir, env)
-        except (OSError, RuntimeError) as sr_exc:
-            print(f"Warning: partial D1119 failed for {iid}: {sr_exc}", file=sys.stderr)
+            scan = _run_cap(scan_cmd, env=env)
+        except OSError as scan_exc:
+            scan_err = _format_error(scan_exc)
+        else:
+            scan_out, scan_err = _finish_partial_scan(scan, scan_path)
+    if scan_err is not None and init_err is None:
+        print(f"Warning: partial scan failed for {iid}: {scan_err}", file=sys.stderr)
+    sr_expected = _maybe_partial_second_reading(item, args, env)
     gf_p = _resolve_gf_path(item, args.manifest.parent)
     return ScoreSpec(
         iid,
@@ -644,7 +703,7 @@ def _collect_partial_artifacts(
         scan_out,
         False,
         gf_p,
-        execution_error=str(exc),
+        execution_error=exec_err,
         scan_error=scan_err,
     )
 
@@ -658,7 +717,7 @@ def _run_one_issuer(
     except (RuntimeError, OSError) as exc:
         if getattr(args, "fail_fast", False):
             raise
-        print(f"Warning: {iid} failed: {exc}", file=sys.stderr)
+        print(f"Warning: {iid} failed: {_format_error(exc)}", file=sys.stderr)
         return _collect_partial_artifacts(item, args, env, exc)
 
 
