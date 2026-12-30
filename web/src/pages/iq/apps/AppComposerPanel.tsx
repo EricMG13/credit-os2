@@ -5,6 +5,7 @@ import { Input } from "@/components/base/input/input";
 import { useResource } from "../../connected/useResource";
 import * as api from "./appsApi";
 import type { AppBlock, AppDefinition, AppPreview, SavedApp } from "./appsApi";
+import { AppSharingPanel } from "./AppSharingPanel";
 import { TrialGridPanel } from "./TrialGridPanel";
 
 const DRAFT: AppDefinition = {
@@ -26,6 +27,7 @@ const DRAFT: AppDefinition = {
   },
 };
 const BLOCK_LIMIT = 12;
+const VIEWS = ["Composer", "Trial-3 Grid", "Sharing & Versions"] as const;
 const LIVE_LABELS = {
   obsolete_capability_schema: "Obsolete capability schema",
   unverified_migration_required: "Unverified migration required",
@@ -57,7 +59,7 @@ function Composer() {
   const [saved, setSaved] = useState<SavedApp>();
   const [title, setTitle] = useState(DRAFT.title);
   const [blocks, setBlocks] = useState<AppBlock[]>([]);
-  const [gridOpen, setGridOpen] = useState(false);
+  const [view, setView] = useState<(typeof VIEWS)[number]>("Composer");
   const [restricted, setRestricted] = useState(false);
   const [preview, setPreview] = useState<AppPreview>();
   const [busy, startTransition] = useTransition();
@@ -80,7 +82,7 @@ function Composer() {
     `${source.connectorId} · ${field.label}`,
   ]);
   function blockLabel({ kind, capabilityPin: pin }: AppBlock) {
-    if (restricted || !pin) return kind.replaceAll("_", " ");
+    if (restricted || !pin || "unavailable" in pin) return kind.replaceAll("_", " ");
     const match = fields.find(
       ({ source, field }) =>
         source.connectorId === pin.connectorId && field.fieldId === pin.fieldId,
@@ -188,7 +190,7 @@ function Composer() {
     <form
       key={draftKey}
       ref={form}
-      hidden={gridOpen}
+      hidden={view !== "Composer"}
       onChange={clear}
       aria-label="App composer"
       className="max-h-96 overflow-auto border-t border-border-hairline bg-surface-card p-3 text-small"
@@ -257,16 +259,16 @@ function Composer() {
   );
   return (
     <>
-      <div role="group" aria-label="App views" className="flex gap-2 p-2">
-        {(["Composer", "Trial-3 Grid"] as const).map((label) => (
+      <div role="group" aria-label="App views" className="flex flex-wrap gap-2 p-2">
+        {VIEWS.map((label) => (
           <Button
             key={label}
             color="secondary"
             size="sm"
-            aria-pressed={gridOpen === (label === "Trial-3 Grid")}
+            aria-pressed={view === label}
             className="aria-pressed:bg-surface-subtle"
             onPress={() => {
-              setGridOpen(label === "Trial-3 Grid");
+              setView(label);
             }}
           >
             {label}
@@ -274,9 +276,12 @@ function Composer() {
         ))}
       </div>
       {composerForm}
-      <div hidden={!gridOpen}>
+      <div hidden={view !== "Trial-3 Grid"}>
         <TrialGridPanel definition={definition} />
       </div>
+      {view === "Sharing & Versions" && (
+        <AppSharingPanel app={saved ?? null} onReloadApp={selectApp} />
+      )}
     </>
   );
 }

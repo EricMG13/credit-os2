@@ -1,5 +1,5 @@
 import type { SourceRights } from "../../admin/tabs/dataSourcesApi";
-import { RequestError } from "../../connected/api";
+import { RequestError, request } from "../../connected/api";
 import { call, callStatus, json } from "../api";
 
 type CutoffPolicy = "as_of_date" | "accepted_utc_inclusive" | "release_vintage_inclusive";
@@ -11,7 +11,7 @@ export interface AppBlock extends Record<"blockId" | "kind", string> {
   inputBindings: { slot: string; from: string; expectedKind: string }[];
   display: { density: "compact" | "comfortable"; showWarnings: true };
   optional: boolean;
-  capabilityPin: CapabilityPin | null;
+  capabilityPin: CapabilityPin | { unavailable: true } | null;
   methodRef: MethodRef | null;
   pauseRule: { trigger: "on_missing" | "on_mismatch" | "on_human_review"; mode: "pause" } | null;
 }
@@ -64,7 +64,22 @@ type MigrationPreview = CapabilityKey & SchemaPins & SchemaDigests & { fieldChan
 type AppRevision = { appId: string; version: number; rev: number; status: "private" | "archived" };
 type MigrationInfo = { migrationPreview?: MigrationPreview };
 type LiveApp = MigrationInfo & { liveStatus: LiveStatus | "current" };
-export type SavedApp = AppRevision & LiveApp & { definition: AppDefinition };
+type AppAccess = {
+  accessRole?: "owner" | "shared" | "desk_default";
+  grantedVersion?: number;
+  approvedVersion?: number;
+};
+export type SavedApp = AppRevision & AppAccess & LiveApp & { definition: AppDefinition };
+export type AppShare = {
+  shareId: string;
+  appId: string;
+  recipientId: number;
+  deskId: string;
+  grantedVersion: number;
+  grantedRosterRev: number;
+  status: "active" | "revoked";
+  revokedReason: string | null;
+};
 type AppReceipt = AppRevision & { replayed: boolean };
 type ScreenReceipt = AppReceipt & { screenId: string; refToken: string };
 type WriteRequest = { expectedRev: number; operationId: string };
@@ -142,11 +157,32 @@ const appPath = (appId: string) => `${APPS}/${encodeURIComponent(appId)}`;
 export const getAppCatalogue = (signal?: AbortSignal) =>
   call<AppCatalogue>("/connected/iq/app-catalogue", { signal });
 export const listApps = (signal?: AbortSignal) =>
-  call<{ apps: (AppRevision & { title: string })[] }>(APPS, { signal });
+  call<{ apps: (AppRevision & AppAccess & { title: string })[] }>(APPS, { signal });
 export const getApp = (id: string, signal?: AbortSignal) => call<SavedApp>(appPath(id), { signal });
 type AppVersion = { version: number; definition: AppDefinition; createdAt: string };
 export const listAppVersions = (appId: string, signal?: AbortSignal) =>
   call<{ versions: AppVersion[] }>(`${appPath(appId)}/versions`, { signal });
+export const listAppShares = (appId: string, signal?: AbortSignal) =>
+  request<{ shares: AppShare[] }>(`${appPath(appId)}/shares`, { signal });
+type RosterRequest = { expectedRosterRev: number };
+export const shareApp = (
+  appId: string,
+  body: RosterRequest & { recipientId: number; deskId: string; grantedVersion?: number },
+) =>
+  request<Omit<AppShare, "revokedReason">>(`${appPath(appId)}/shares`, json("POST", body)).then(
+    (share): AppShare => ({ ...share, revokedReason: null }),
+  );
+export const confirmShareVersion = (
+  appId: string,
+  body: RosterRequest & { shareId: string; targetVersion: number },
+) => request<AppShare>(`${appPath(appId)}/shares`, json("POST", body));
+export const revokeAppShare = (appId: string, shareId: string) =>
+  request<AppShare>(
+    `${appPath(appId)}/shares/${encodeURIComponent(shareId)}/revoke`,
+    json("POST", {}),
+  );
+export const cloneApp = (appId: string, body: { newAppId: string; operationId: string }) =>
+  request<AppReceipt>(`${appPath(appId)}/clone`, json("POST", body));
 export async function validateApp(definition: AppDefinition) {
   const { status, body } = await callStatus<ValidApp | InvalidApp>(
     `${APPS}/validate`,
