@@ -13,6 +13,7 @@ from .protocols import StoreError
 
 AUTHORITY_ENV = "CREDIT_OS_IQ_AUTHORITY"
 _MAX_GENERATION = 2**63 - 1
+_UNAVAILABLE = "The library cannot be read right now."
 
 
 class AuthorityUnavailableError(StoreError):
@@ -26,9 +27,32 @@ class Authority:
     now: datetime
     revoked_grants: frozenset[tuple[int, str]]
     suspended_connectors: frozenset[str] = frozenset()
+    disabled_accounts: frozenset[int] = frozenset()
+    revoked_feature_grants: frozenset[tuple[int, str]] = frozenset()
+    withdrawn_notes: frozenset[str] = frozenset()
+    invalidated_sessions_before: datetime | None = None
+    invalidated_previews_before: datetime | None = None
+    revoked_signal_sources: frozenset[str] = frozenset()
+    revoked_desk_memberships: frozenset[tuple[int, str]] = frozenset()
+    reconciliation_complete: bool | None = None
 
     def revoked_issuers(self, actor_id: int) -> set[str]:
         return {issuer_grant_key(key) for actor, key in self.revoked_grants if actor == actor_id}
+
+
+def is_reconciliation_complete(
+    authority: Authority | None,
+    *,
+    expected_generation: int | None = None,
+    expected_revision: str | None = None,
+) -> bool:
+    """Require a completed authority record matching any supplied restore pins."""
+    return (
+        authority is not None
+        and authority.reconciliation_complete is True
+        and (expected_generation is None or authority.generation == expected_generation)
+        and (expected_revision is None or authority.revision == expected_revision)
+    )
 
 
 def read_authority(
@@ -50,38 +74,113 @@ def _read(
         path = path.resolve(strict=True)
         if not path.is_file() or any(path.is_relative_to(root.resolve()) for root in outside):
             raise ValueError
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        revision, generation = raw["authority_revision"], raw["restore_generation"]
-        dated = datetime.fromisoformat(raw["dated_at"])
+        raw: object = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError
         now = clock() if clock is not None else datetime.now(UTC)
-        if not isinstance(revision, str) or not revision or type(generation) is not int:
+        return path, raw, _parse_authority(raw, now)
+    except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        raise AuthorityUnavailableError(_UNAVAILABLE) from None
+
+
+def _parse_authority(raw: dict[str, object], now: datetime) -> Authority:
+    revision, generation = raw["authority_revision"], raw["restore_generation"]
+    if not isinstance(revision, str) or not revision or type(generation) is not int:
+        raise ValueError
+    if not 0 <= generation <= _MAX_GENERATION or now.utcoffset() is None:
+        raise ValueError
+    dated = raw["dated_at"]
+    if not isinstance(dated, str) or datetime.fromisoformat(dated) > now:
+        raise ValueError
+    now = now.astimezone(UTC)
+    return Authority(
+        revision=revision,
+        generation=generation,
+        now=now,
+        revoked_grants=_issuer_grants(raw["revoked_grants"]),
+        suspended_connectors=_identifiers(raw.get("suspended_connectors", [])),
+        disabled_accounts=frozenset(
+            _positive_int(value) for value in _entries(raw.get("disabled_accounts", []))
+        ),
+        revoked_feature_grants=_actor_keys(
+            raw.get("revoked_feature_grants", []), "feature", casefold=True
+        ),
+        withdrawn_notes=frozenset(
+            _note_id(value) for value in _entries(raw.get("withdrawn_notes", []))
+        ),
+        invalidated_sessions_before=_optional_timestamp(
+            raw.get("invalidated_sessions_before"), now
+        ),
+        invalidated_previews_before=_optional_timestamp(
+            raw.get("invalidated_previews_before"), now
+        ),
+        revoked_signal_sources=_identifiers(raw.get("revoked_signal_sources", [])),
+        revoked_desk_memberships=_actor_keys(raw.get("revoked_desk_memberships", []), "desk_id"),
+        reconciliation_complete=_completion(raw),
+    )
+
+
+def _entries(value: object) -> list[object]:
+    if not isinstance(value, list):
+        raise ValueError
+    return value
+
+
+def _positive_int(value: object) -> int:
+    if type(value) is not int or value <= 0:
+        raise ValueError
+    return value
+
+
+def _identifier(value: object) -> str:
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError
+    return value
+
+
+def _identifiers(value: object) -> frozenset[str]:
+    return frozenset(_identifier(entry) for entry in _entries(value))
+
+
+def _actor_keys(value: object, key: str, *, casefold: bool = False) -> frozenset[tuple[int, str]]:
+    expected_keys = {"actor_id", key}
+    pairs: set[tuple[int, str]] = set()
+    for entry in _entries(value):
+        if not isinstance(entry, dict) or entry.keys() != expected_keys:
             raise ValueError
-        if not 0 <= generation <= _MAX_GENERATION or now.utcoffset() is None or dated > now:
-            raise ValueError
-        grants = raw["revoked_grants"]
-        if not isinstance(grants, list):
-            raise TypeError
-        revoked: set[tuple[int, str]] = set()
-        for grant in grants:
-            actor, issuer = _grant(grant)
-            revoked.add((actor, issuer))
-            # Restore also deletes grants stored under the original case-sensitive key.
-            raw_id = grant["issuer_id"]
-            revoked.add((actor, raw_id[3:] if raw_id[:3].casefold() == "id:" else raw_id))
-        suspended = raw.get("suspended_connectors", [])
-        if not isinstance(suspended, list) or any(
-            not isinstance(connector, str)
-            or not connector.strip()
-            or connector != connector.strip()
-            for connector in suspended
-        ):
-            raise ValueError
-        authority = Authority(
-            revision, generation, now.astimezone(UTC), frozenset(revoked), frozenset(suspended)
-        )
-        return path, raw, authority
-    except (OSError, KeyError, TypeError, ValueError) as error:
-        raise AuthorityUnavailableError("The library cannot be read right now.") from error
+        actor = _positive_int(entry["actor_id"])
+        identifier = _identifier(entry[key])
+        pairs.add((actor, identifier.casefold() if casefold else identifier))
+    return frozenset(pairs)
+
+
+def _note_id(value: object) -> str:
+    if isinstance(value, str):
+        return _identifier(value)
+    return str(_positive_int(value))
+
+
+def _optional_timestamp(value: object, now: datetime) -> datetime | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError
+    stamp = datetime.fromisoformat(value)
+    if stamp.utcoffset() is None:
+        raise ValueError
+    stamp = stamp.astimezone(UTC)
+    if stamp > now:
+        raise ValueError
+    return stamp
+
+
+def _completion(raw: dict[str, object]) -> bool | None:
+    if "reconciliation_complete" not in raw:
+        return None
+    complete = raw["reconciliation_complete"]
+    if type(complete) is not bool:
+        raise ValueError
+    return complete
 
 
 def issuer_grant_key(issuer: str) -> str:
@@ -92,28 +191,33 @@ def issuer_grant_key(issuer: str) -> str:
     return issuer if ":" in issuer else issuer.casefold()
 
 
-def _grant(grant: object) -> tuple[int, str]:
-    if not isinstance(grant, dict):
-        raise TypeError
-    actor, issuer = grant["actor_id"], grant["issuer_id"]
-    if type(actor) is not int or not isinstance(issuer, str):
-        raise ValueError
-    normalized = issuer_grant_key(issuer)
-    if not normalized:
-        raise ValueError
-    return actor, normalized
+def _issuer_grants(value: object) -> frozenset[tuple[int, str]]:
+    revoked: set[tuple[int, str]] = set()
+    for grant in _entries(value):
+        if not isinstance(grant, dict):
+            raise ValueError
+        actor, issuer = grant["actor_id"], grant["issuer_id"]
+        if type(actor) is not int or not isinstance(issuer, str):
+            raise ValueError
+        normalized = issuer_grant_key(issuer)
+        if not normalized:
+            raise ValueError
+        revoked.add((actor, normalized))
+        # Restore also deletes grants stored under the original case-sensitive key.
+        revoked.add((actor, issuer[3:] if issuer[:3].casefold() == "id:" else issuer))
+    return frozenset(revoked)
 
 
 def advance_generation(outside: Iterable[Path], *, authority_path: Path | None = None) -> Authority:
-    outside = tuple(outside)
-    path, _, _ = _read(None, outside, authority_path)
-    lock = path.with_suffix(path.suffix + ".restore-lock")
     try:
+        outside = tuple(outside)
+        path, _, _ = _read(None, outside, authority_path)
+        lock = path.with_suffix(path.suffix + ".restore-lock")
         lock.mkdir(mode=0o700)
         try:
             _, raw, current = _read(None, outside, path)
             if current.generation == _MAX_GENERATION:
-                raise AuthorityUnavailableError("The library cannot be read right now.")
+                raise AuthorityUnavailableError(_UNAVAILABLE)
             raw["restore_generation"] = current.generation + 1
             with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
                 temp = Path(stream.name)
@@ -135,5 +239,5 @@ def advance_generation(outside: Iterable[Path], *, authority_path: Path | None =
             return _read(None, outside, path)[2]
         finally:
             lock.rmdir()
-    except OSError as error:
-        raise AuthorityUnavailableError("The library cannot be read right now.") from error
+    except (OSError, RecursionError):
+        raise AuthorityUnavailableError(_UNAVAILABLE) from None
