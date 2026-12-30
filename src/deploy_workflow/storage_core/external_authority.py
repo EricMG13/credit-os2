@@ -246,7 +246,7 @@ def _issuer_grants(value: object) -> frozenset[tuple[int, str]]:
             raise TypeError
         actor, issuer = _positive_int(grant["actor_id"]), grant["issuer_id"]
         if not isinstance(issuer, str):
-            raise ValueError
+            raise TypeError
         rest = strip_id_prefix(issuer)
         if not rest or rest[:3].casefold() == "id:":
             raise ValueError

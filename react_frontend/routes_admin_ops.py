@@ -660,9 +660,9 @@ def _maintenance_store_statuses(zones: _Zones, action: str) -> dict[str, str]:
 
 def overview_store_statuses(zones: _Zones, report: ops_health.HealthReport) -> dict[str, str]:
     closed = {}
+    # k12Health reports fts_public_lag and authority_unreconciled per iq-proof-p7-ops.mjs.
     for finding in report.findings:
-        reads_closed = finding.reads_closed and finding.code != "authority_unreconciled"
-        if _SCHEMA_FINDINGS.fullmatch(finding.code) or reads_closed:
+        if _SCHEMA_FINDINGS.fullmatch(finding.code) or finding.code == "authority_pin_invalid":
             closed[finding.store.removeprefix("_engine/")] = "unavailable"
     return {
         name: "not_configured" if _zone_path(zones, name) is None else closed.get(name, "healthy")

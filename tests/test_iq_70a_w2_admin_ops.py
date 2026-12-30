@@ -481,7 +481,7 @@ def test_w2_e03_published_content_health(app: AdminApp, kind: str) -> None:
     body = json.loads(raw)
     assert (health := body["k12Health"])["status"] == "unhealthy" and health[key] == rows
     if kind == "library":
-        assert {"name": "shared_catalog.db", "status": "unavailable"} in body["stores"]
+        assert [row["status"] for row in body["stores"]] == ["healthy"] * 9
 
 
 @pytest.mark.parametrize("invalid_digest", ["CAST(X'FF' AS TEXT)", "X'FF'"], ids=["text", "blob"])
