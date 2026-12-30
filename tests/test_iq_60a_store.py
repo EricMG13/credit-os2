@@ -192,7 +192,11 @@ def test_screen_get_resolves_live_attachment(live: Live, host, app, monkeypatch)
     unavailable = 200, screen | {"attachedApp": {"status": "unavailable"}}
     with monkeypatch.context() as patch:
         patch.delenv(external_authority.AUTHORITY_ENV)
-        assert live.call("GET", path) == unavailable
+        no_token = {key: value for key, value in screen.items() if key != "revisionToken"}
+        assert live.call("GET", path) == (
+            200,
+            no_token | {"attachedApp": {"status": "unavailable"}},
+        )
     with host:
         host.execute("UPDATE app_screen_refs SET projection_state='invalidated'")
     assert live.call("GET", path) == unavailable
