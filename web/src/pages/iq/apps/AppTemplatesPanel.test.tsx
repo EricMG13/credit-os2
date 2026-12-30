@@ -172,8 +172,8 @@ it.each(gallery.templates)("opens $title as a private app in Composer", async (t
       expect(fetch.mock.calls.filter(([path]) => path === appsPath)).toHaveLength(3);
     });
     expect(savedApps()).toHaveValue(appId);
-    expect(await screen.findByText("Held clauses (K3, 40D K9a)")).toBeVisible();
-    expect(screen.getByText(heldClauses.join(", "))).toBeVisible();
+    expect(await composer.findByText("Held clauses (K3, 40D K9a)")).toBeVisible();
+    expect(composer.getByText(heldClauses.join(", "))).toBeVisible();
   }
 });
 
@@ -257,11 +257,11 @@ it("uses the generic grid for the held LL-2 even with an incomplete draft", asyn
   const note = screen.getByText(/does not satisfy V4-K16-14.*LL-2 remains held/);
   expect(fetch).not.toHaveBeenCalled();
   fireEvent.click(button("Run Trial-3"));
-  await screen.findByText(/The Trial-3 request failed/);
+  await screen.findByText("This app or source is unavailable. Check your selection and try again.");
   fireEvent.click(button("Trial-3 Grid"));
   expect(note).not.toBeInTheDocument();
   fireEvent.click(button("Run Trial-3"));
-  await screen.findByText(/The Trial-3 request failed/);
+  await screen.findByText("This app or source is unavailable. Check your selection and try again.");
   const trials = writes(fetch).filter(([path]) => path === `${appsPath}/trial-grid`);
   expect(trials.map(([, init]) => bodyOf(init))).toMatchObject([
     { definition: { title: "Generic Trial-3", blocks: [{ blockId: "clause_check" }] } },

@@ -61,6 +61,22 @@ function isTrialDocument(value: unknown): value is TrialDocument {
   );
 }
 
+// JSON.parse checks the grammar first. Here only object boundaries and member names matter.
+function hasDuplicateJsonKeys(text: string): boolean {
+  const objects: Set<string>[] = [];
+  for (const [token, name, colon] of text.matchAll(/("(?:[^"\\]|\\.)*")(\s*:)?|[{}]/g)) {
+    if (token === "{") objects.push(new Set<string>());
+    else if (token === "}") objects.pop();
+    else if (name && colon) {
+      const key = JSON.parse(name) as string;
+      const keys = objects.at(-1);
+      if (keys?.has(key)) return true;
+      keys?.add(key);
+    }
+  }
+  return false;
+}
+
 function parseDocuments(json: string): { documents: TrialDocument[] } | { error: string } {
   let raw: unknown;
   try {
@@ -69,6 +85,8 @@ function parseDocuments(json: string): { documents: TrialDocument[] } | { error:
     if (!(error instanceof SyntaxError)) throw error;
     return { error: "Enter valid JSON containing an array of supplied documents." };
   }
+  if (hasDuplicateJsonKeys(json))
+    return { error: "Supplied documents JSON contains duplicate object keys." };
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 20)
     return { error: "Supply a JSON array of 1 to 20 documents." };
   if (!raw.every(isTrialDocument))
@@ -130,7 +148,7 @@ export function TrialGridPanel({
       const next = await evaluateTrialGrid({
         definition,
         documents: parsed.documents,
-        priorCells: priorCells(sample ? result?.grid : grid),
+        priorCells: priorCells(result?.grid),
         trialConfirmed,
         ...(trialConfirmed ? { trialReceipt: grid?.trialReceipt } : {}),
       });
@@ -231,11 +249,20 @@ export function TrialGridPanel({
         <Button
           size="sm"
           isDisabled={busy || !definition.blocks.length}
-          onPress={() => void run(false)}
+          onPress={() => {
+            void run(false);
+          }}
         >
           {result && !grid ? "Recheck changed" : "Run Trial-3"}
         </Button>
-        <Button size="sm" color="secondary" isDisabled={!canConfirm} onPress={() => void run(true)}>
+        <Button
+          size="sm"
+          color="secondary"
+          isDisabled={!canConfirm}
+          onPress={() => {
+            void run(true);
+          }}
+        >
           Confirm Trial-3 &amp; unlock bulk
         </Button>
         <span role="status">{offer ? "Bulk offered" : "Bulk locked until Trial-3 confirmed"}</span>

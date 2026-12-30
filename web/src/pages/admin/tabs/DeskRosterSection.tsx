@@ -22,27 +22,41 @@ const versionInput = { ...input, inputMode: "numeric", pattern: "[1-9][0-9]*" } 
 const selectClass = "min-h-10 rounded-ds-sm border border-border-control bg-surface-card px-2";
 type DeskData = Awaited<ReturnType<typeof loadDeskData>>;
 type Draft<T> = T & { key: number };
-async function loadDeskData() {
-  const [roster, defaults] = await Promise.allSettled([loadDeskRoster(), loadDeskDefaults()]);
-  for (const result of [roster, defaults]) {
-    if (result.status === "rejected" && permissionDenied(result.reason))
-      return { roster: null, defaults: null, error: failureMessage(result.reason) };
+async function deskResult<T>(request: Promise<T>, label: string) {
+  try {
+    return { value: await request, error: null };
+  } catch (failure) {
+    if (permissionDenied(failure)) throw failure;
+    return { value: null, error: `${label}: ${failureMessage(failure)}` };
   }
-  return {
-    roster: roster.status === "fulfilled" ? roster.value : null,
-    rosterError:
-      roster.status === "rejected" ? `Desk roster: ${failureMessage(roster.reason)}` : null,
-    defaults: defaults.status === "fulfilled" ? defaults.value : null,
-    defaultsError:
-      defaults.status === "rejected" ? `Desk defaults: ${failureMessage(defaults.reason)}` : null,
-  };
+}
+
+async function loadDeskData(controller: AbortController) {
+  const { signal } = controller;
+  try {
+    const [roster, defaults] = await Promise.all([
+      deskResult(loadDeskRoster(signal), "Desk roster"),
+      deskResult(loadDeskDefaults(signal), "Desk defaults"),
+    ]);
+    return {
+      roster: roster.value,
+      rosterError: roster.error,
+      defaults: defaults.value,
+      defaultsError: defaults.error,
+    };
+  } catch (failure) {
+    controller.abort();
+    throw failure;
+  }
 }
 
 function field(form: FormData, key: string) {
   const value = form.get(key);
   return typeof value === "string" ? value.trim() : "";
 }
-const focusReason = (input: HTMLInputElement | null) => input?.focus();
+const focusReason = (input: HTMLInputElement | null) => {
+  input?.focus();
+};
 
 type PickerProps = { label: string; name: string; value: string; children: ReactNode };
 function Picker({ label, name, value, children }: PickerProps) {
@@ -74,20 +88,35 @@ export default function DeskRosterSection({
   const [member, setMember] = useState<Draft<NonNullable<DeskData["roster"]>["members"][number]>>();
   const [deskDefault, setDefault] =
     useState<Draft<NonNullable<DeskData["defaults"]>["defaults"][number]>>();
-  const { roster, rosterError, defaults, defaultsError, error: readError } = data ?? {};
+  const { roster, rosterError, defaults, defaultsError } = data ?? {};
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     onBusyChange?.(true);
-    void loadDeskData().then((snapshot) => {
-      if (!active) return;
-      setData(snapshot);
-      setBusy(false);
-      onBusyChange?.(false);
-      if (snapshot.error) onPermissionDenied?.(snapshot.error);
-    });
+    async function load() {
+      try {
+        const snapshot = await loadDeskData(controller);
+        if (active) setData(snapshot);
+      } catch (failure) {
+        if (!active) return;
+        const error = failureMessage(failure);
+        setData(null);
+        setMember(undefined);
+        setDefault(undefined);
+        setFeedback({ error });
+        onPermissionDenied?.(error);
+      } finally {
+        if (active) {
+          setBusy(false);
+          onBusyChange?.(false);
+        }
+      }
+    }
+    void load();
     return () => {
       active = false;
+      controller.abort();
       onBusyChange?.(false);
     };
   }, [onBusyChange, onPermissionDenied]);
@@ -100,14 +129,14 @@ export default function DeskRosterSection({
     setFeedback({});
     try {
       const notice = change ? await change() : undefined;
-      const snapshot = await loadDeskData();
-      setData(snapshot);
-      setFeedback(snapshot.error ? {} : { notice });
-      if (snapshot.error) onPermissionDenied?.(snapshot.error);
+      setData(await loadDeskData(new AbortController()));
+      setFeedback({ notice });
     } catch (failure) {
       const error = failureMessage(failure);
       if (permissionDenied(failure)) {
         setData(null);
+        setMember(undefined);
+        setDefault(undefined);
         onPermissionDenied?.(error);
       }
       setFeedback({ error });
@@ -173,12 +202,18 @@ export default function DeskRosterSection({
     <>
       <div className="flex items-center gap-3">
         {rosterRev !== undefined && <Badge className="tabular-nums">Roster rev {rosterRev}</Badge>}
-        <Button {...button} color="secondary" onPress={() => void refresh()}>
+        <Button
+          {...button}
+          color="secondary"
+          onPress={() => {
+            void refresh();
+          }}
+        >
           Refresh roster
         </Button>
       </div>
       {notice && <p role="status">{notice}</p>}
-      {[readError ?? error, rosterError, defaultsError].filter(Boolean).map((message) => (
+      {[error, rosterError, defaultsError].filter(Boolean).map((message) => (
         <p key={message} role="alert" className="text-small text-error-text">
           {message}
         </p>

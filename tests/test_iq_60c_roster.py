@@ -8,7 +8,7 @@ import pytest
 import test_iq_60a_catalogue as fixture
 from test_iq_60a_catalogue import ALICE, AUTH, BOB, NOW, STAMP, app, host
 from test_iq_60a_store import _create, _fails, _request
-from test_iq_60b_preview import _approve, _record
+from test_iq_60b_preview import _approve, _preview, _record
 
 from deploy_workflow.accounts.store import open_db, write_transaction
 from deploy_workflow.iq import app_preview
@@ -158,12 +158,47 @@ def test_default_approval_checks_each_recipients_restricted_labels(host, app, lo
     with host:
         _approve(host, "conn_named", audience=fixture.NAMED, label=label)
         if location == "observation":
-            _record(host, "issuer_a", display=f"Attributed to {label}")
+            _approve(host, "conn_other")
+            for index in range(55):
+                _record(host, f"extra_{index:03}", connector="conn_other")
+                _record(host, f"issuer_{index:03}")
+            _record(host, "issuer_z", display=f"Attributed to {label}")
     _update(host, 0, account_id=ALICE.id)
     _update(host, 1)
     create_app(host, (app | {"title": f"Review {label}"}) if location == "title" else app)
     _fails(422, "private_value_forbidden", _activate, host)
     assert _defaults(host)["defaults"] == []
+
+
+def test_default_approval_fails_closed_when_pinned_issuers_exceed_ceiling(host, app):
+    with host:
+        _approve(host, "conn_named", audience=fixture.NAMED, label="Granite Vault Signal")
+        for index in range(501):
+            _record(host, f"issuer_{index:03}")
+    _update(host, 0)
+    create_app(host, app)
+    _fails(422, "private_value_forbidden", _activate, host)
+    assert _defaults(host)["defaults"] == []
+
+
+def test_default_approval_accepts_private_issuer_granted_to_each_recipient(host, app):
+    issuer, source = "Dogwood", "conn_dogwood"
+    audience = fixture.PRIVATE | {"issuer_ids": [issuer], "account_ids": []}
+    with host:
+        _approve(host, source, audience=audience, label="Private metric")
+        host.execute(fixture.GRANT, (issuer, ALICE.id, STAMP))
+        _record(host, issuer, connector=source, display="Dogwood private spread")
+    app["blocks"][1]["capabilityPin"]["connectorId"] = source
+    create_app(host, app | {"title": "Review Dogwood"})
+    _update(host, 0, account_id=ALICE.id)
+    _update(host, 1)
+    _fails(422, "private_value_forbidden", _activate, host)
+    assert _defaults(host)["defaults"] == []
+    with host:
+        host.execute(fixture.GRANT, (issuer, BOB.id, STAMP))
+    assert _activate(host)["status"] == "active"
+    preview = _preview(host, (issuer,), app_id=APP, actor=BOB, owners={ALICE.id: ALICE})
+    assert preview["blocks"][1]["rows"][0]["displayText"] == "Dogwood private spread"
 
 
 def test_default_approval_ignores_structural_keys_matching_restricted_labels(host, app):

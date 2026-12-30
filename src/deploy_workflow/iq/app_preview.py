@@ -404,7 +404,8 @@ def _evaluate_preview(
     else:
         result = _unrun_preview(refusals, migrations)
     if saved is not None and saved["accessRole"] != "owner":
-        pattern = app_sharing._restricted_pattern(access.db, catalogue)
+        grants = set[str]() if access.restricted else access.grants
+        pattern = app_sharing._restricted_pattern(access.db, catalogue, entitled_issuers=grants)
         try:
             app_roster._check_preview(pattern, result)
         except app_store.AppRefused as error:

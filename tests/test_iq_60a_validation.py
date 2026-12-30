@@ -105,6 +105,11 @@ def test_binding_names_exempt_validated_references_only(app, catalogue):
         _refuse(app | {"purpose": f"Read {name}."}, source, "path_or_secret_forbidden")
 
 
+def test_input_slot_rejects_registered_binding_name(app, catalogue):
+    app["blocks"][0]["inputBindings"][0]["slot"] = "CONN_RV_KEY"
+    _refuse(app, catalogue, "path_or_secret_forbidden")
+
+
 def test_comparison_includes_its_own_pin_dimension(app, catalogue):
     cmp = app["blocks"][3]
     cmp["inputBindings"].pop()

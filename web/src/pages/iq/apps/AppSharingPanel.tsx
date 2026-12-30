@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
@@ -13,10 +13,15 @@ type SharingProps<App = SavedApp> = {
   onBusyChange: (mutating: boolean) => void;
   onCloned?: (newAppId: string) => void;
   onAccessError?: (failure: unknown) => void;
+  onUnavailable?: () => void;
+  refreshTick?: number;
   busy?: boolean;
 };
 type Notice = { text: string; error?: true };
-type Run = (request: (signal: AbortSignal) => Promise<string>) => Promise<void>;
+type Run = (
+  request: (signal: AbortSignal) => Promise<string>,
+  onMissingShare?: () => void,
+) => Promise<void>;
 const HOLD_CODE = "sharing_held_pending_d04a";
 const HOLD_NOTICE =
   "Template sharing is currently held pending D04a approval. Existing shares can still be inspected or revoked, and templates can be cloned privately.";
@@ -50,6 +55,8 @@ function SharingDetails({
   onBusyChange,
   onCloned,
   onAccessError,
+  onUnavailable,
+  refreshTick = 0,
   busy = false,
 }: SharingProps) {
   const { appId, accessRole = "owner", liveStatus, rev } = app;
@@ -58,6 +65,7 @@ function SharingDetails({
   const heading = version === undefined ? appId : `${appId} v${String(version)}`;
   const [notice, setNotice] = useState<Notice>();
   const [held, setHeld] = useState(false);
+  const pendingClone = useRef<{ sourceAppId: string; newAppId: string; operationId: string }>(null);
   const pendingRollback = useRef<{
     expectedRev: number;
     targetVersion: number;
@@ -72,7 +80,18 @@ function SharingDetails({
       onBusyChange(false);
     };
   }, [onBusyChange]);
-  const run: Run = async (request) => {
+  const onSavedError = useCallback(
+    (failure: unknown) => {
+      if (api.appUnavailableMask(failure) && onUnavailable) {
+        onUnavailable();
+        return true;
+      }
+      onAccessError?.(failure);
+      return false;
+    },
+    [onAccessError, onUnavailable],
+  );
+  const run: Run = async (request, onMissingShare) => {
     const active = lifetime.current;
     if (busy || !active || active.busy || aborted(active.signal)) return;
     active.busy = true;
@@ -83,7 +102,9 @@ function SharingDetails({
       if (!aborted(active.signal)) setNotice({ text });
     } catch (error) {
       if (aborted(active.signal)) return;
-      onAccessError?.(error);
+      // A missing share can have disappeared independently. Recheck the app's shares.
+      if (onMissingShare && api.appUnavailableMask(error)) onMissingShare();
+      else if (onSavedError(error)) return;
       if (error instanceof RequestError && error.status === 409 && error.message === HOLD_CODE)
         setHeld(true);
       else setNotice({ error: true, text: refusal(error) });
@@ -133,19 +154,41 @@ function SharingDetails({
           event.preventDefault();
           const newAppId = read(new FormData(event.currentTarget), "newAppId");
           void run(async (signal) => {
-            const copy = await api.cloneApp(appId, { newAppId, operationId: crypto.randomUUID() });
+            const pending = pendingClone.current;
+            const operationId =
+              pending?.sourceAppId === appId && pending.newAppId === newAppId
+                ? pending.operationId
+                : crypto.randomUUID();
+            pendingClone.current = { sourceAppId: appId, newAppId, operationId };
+            const copy = await api
+              .cloneApp(appId, { newAppId, operationId })
+              .catch((error: unknown) => {
+                if (api.definitiveAppFailure(error)) pendingClone.current = null;
+                throw error;
+              });
+            pendingClone.current = null;
             if (!signal.aborted) onCloned?.(copy.appId);
             return `Cloned to ${copy.appId} v${String(copy.version)}`;
           });
         }}
       >
-        <Input className="max-w-56" label="New private app ID" name="newAppId" isRequired />
+        <Input
+          className="max-w-56"
+          label="New private app ID"
+          name="newAppId"
+          isRequired
+          onChange={(value) => {
+            if (pendingClone.current?.newAppId !== value.trim()) pendingClone.current = null;
+          }}
+        />
         <Button type="submit" size="sm" color="secondary" isDisabled={busy}>
           Clone to private copy
         </Button>
       </form>
       {accessRole === "owner" && (
-        <OwnerControls {...{ app, version, busy, held, run, rollback, onAccessError }} />
+        <OwnerControls
+          {...{ app, version, busy, held, run, rollback, refreshTick, onSavedError }}
+        />
       )}
     </section>
   );
@@ -157,39 +200,59 @@ type OwnerProps = {
   held: boolean;
   run: Run;
   rollback: (targetVersion: number) => void;
-  onAccessError?: (failure: unknown) => void;
+  refreshTick: number;
+  onSavedError: (failure: unknown) => void;
 };
 const action = (label: string, onPress: () => void, disabled: boolean) => (
   <Button size="sm" color="secondary" isDisabled={disabled} onPress={onPress}>
     {label}
   </Button>
 );
-function OwnerControls({ app, version, busy, held, run, rollback, onAccessError }: OwnerProps) {
+function OwnerControls({
+  app,
+  version,
+  busy,
+  held,
+  run,
+  rollback,
+  refreshTick,
+  onSavedError,
+}: OwnerProps) {
   const { appId } = app;
   const [invalidShare, setInvalidShare] = useState(false);
   const shares = useResource(
     useMemo(() => api.listAppShares.bind(null, appId), [appId]),
     {
       clearOnRetry: true,
-      onError: onAccessError,
+      onError: onSavedError,
     },
   );
   const versions = useResource(
     useMemo(() => api.listAppVersions.bind(null, app.appId), [app]),
     {
-      onError: onAccessError,
+      clearOnRetry: true,
+      onError: onSavedError,
     },
   );
-  const rollbackDisabled = busy || version === undefined;
-  function mutateShare(request: () => Promise<unknown>, text: string) {
+  const { retry: refreshShares } = shares;
+  const { retry: refreshVersions } = versions;
+  const lastRefresh = useRef(refreshTick);
+  useEffect(() => {
+    if (lastRefresh.current === refreshTick) return;
+    lastRefresh.current = refreshTick;
+    refreshShares();
+    refreshVersions();
+  }, [refreshTick, refreshShares, refreshVersions]);
+  const rollbackDisabled = busy || version === undefined || !!versions.error;
+  function mutateShare(request: () => Promise<unknown>, text: string, onMissingShare?: () => void) {
     void run(async (signal) => {
       await request();
-      if (!signal.aborted) shares.retry();
+      if (!signal.aborted) refreshShares();
       return text;
-    });
+    }, onMissingShare);
   }
   const revoke = (shareId: string) => {
-    mutateShare(() => api.revokeAppShare(appId, shareId), "Share revoked.");
+    mutateShare(() => api.revokeAppShare(appId, shareId), "Share revoked.", refreshShares);
   };
   return (
     <>
@@ -211,7 +274,8 @@ function OwnerControls({ app, version, busy, held, run, rollback, onAccessError 
                   Recipient {recipientId} · Desk {deskId} · v{grantedVersion}
                 </span>
                 <Badge size="sm">{status}</Badge>
-                {status === "active" && action("Revoke", revoke.bind(null, shareId), busy)}
+                {status === "active" &&
+                  action("Revoke", revoke.bind(null, shareId), busy || !!shares.error)}
               </li>
             ))}
           </ul>

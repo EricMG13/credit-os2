@@ -3,7 +3,7 @@
 import json
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
@@ -11,6 +11,7 @@ from sqlite3 import Connection, Row
 from typing import NotRequired, Unpack, cast
 
 from deploy_workflow.accounts.store import Account, write_transaction
+from deploy_workflow.iq import app_preview
 from deploy_workflow.iq import app_roster as roster
 from deploy_workflow.iq import app_store as store
 from deploy_workflow.iq import app_validator as validator
@@ -101,11 +102,11 @@ def _load_definition(db: Connection, app_id: str, version: int) -> _Object:
     return cast("_Object", json.loads(row[0]))
 
 
-def _restricted_pattern(db: Connection, catalogue: AppCatalogue) -> re.Pattern[str] | None:
+def _restricted_pattern(
+    db: Connection, catalogue: AppCatalogue, *, entitled_issuers: Set[str] = frozenset()
+) -> re.Pattern[str] | None:
     norm = roster._norm
-    labels = " UNION SELECT label FROM field_descriptors JOIN private USING (connector_id)"
-    terms = {norm(raw) for (raw,) in db.execute(roster._PRIVATE_TERMS + labels) if type(raw) is str}
-    terms |= {name.removeprefix("id:").removeprefix("name:").strip() for name in terms}
+    terms = roster._private_terms(db, entitled_issuers=entitled_issuers, include_labels=True)
     caps = catalogue.capabilities.items()
     fields = {(c, f.active_version, k) for (c, k), f in caps if f.rights.display}
     sources = {c for c, _, _ in fields}
@@ -122,8 +123,14 @@ def _restricted_pattern(db: Connection, catalogue: AppCatalogue) -> re.Pattern[s
             terms.add(norm(name))
         if label is not None and (connector, version, field) not in fields:
             terms.add(norm(label))
-    escaped = "|".join(map(re.escape, sorted(terms - {""})))
-    return re.compile(rf"(?<![a-z0-9])(?:{escaped})(?![a-z0-9])") if escaped else None
+    return roster._disclosure_pattern(terms)
+
+
+def _viewer_pattern(
+    db: Connection, catalogue: AppCatalogue, scope: _Scope
+) -> re.Pattern[str] | None:
+    access = app_preview._access(db, scope, restricted=False)
+    return _restricted_pattern(db, catalogue, entitled_issuers=access.grants)
 
 
 def _check_grant(
@@ -143,7 +150,7 @@ def _check_grant(
     if account is None or not connectors._enabled(account) or account.id != recipient_id:
         raise store.AppRefused("recipient_unavailable")
     viewer: _Scope = {"actor": account, "authority": authority, "now": now}
-    pattern = _restricted_pattern(db, load_app_catalogue(db, **viewer))
+    pattern = _viewer_pattern(db, load_app_catalogue(db, **viewer), viewer)
     roster._check_free_text(pattern, definition)
     roster._reject_disclosure(pattern, app_id)
     catalogue = load_app_catalogue(db, actor=scope["actor"], authority=authority, now=now)
@@ -269,7 +276,8 @@ def open_shared_or_owned_app(
         if not _owner_active(row["ownerId"], scope, accounts_dir, owners):
             raise store.AppNotFound()
         catalogue = load_app_catalogue(db, **scope)
-        if (definition := _recipient_definition(row, _restricted_pattern(db, catalogue))) is None:
+        pattern = _viewer_pattern(db, catalogue, scope)
+        if (definition := _recipient_definition(row, pattern)) is None:
             raise store.AppNotFound()
         checked = validator.validate_app_for_preview(definition, catalogue)
         result = {k: row[k] for k in ("appId", "version", "rev", "status")} | access
@@ -297,7 +305,7 @@ def list_accessible_apps(
         rows = connectors._cursor(db, _ACCESS, scope["actor"].id, _roster_rev(db), None).fetchall()
         owner_ids = {row["ownerId"] for row in rows if row["accessRole"] != "owner"}
         active = {key for key in owner_ids if _owner_active(key, scope, accounts_dir, owners)}
-        pattern = _restricted_pattern(db, load_app_catalogue(db, **scope)) if active else None
+        pattern = _viewer_pattern(db, load_app_catalogue(db, **scope), scope) if active else None
         results = []
         for row in rows:
             if row["accessRole"] != "owner" and (

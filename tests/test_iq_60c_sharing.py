@@ -57,23 +57,63 @@ def test_recipient_access_requires_current_owner_authority(host, app, owners):
     _fails(404, "unavailable", _preview, host, app_id=APP, actor=BOB, owners=owners)
 
 
-def test_restricted_observation_text_blocks_commit_and_live_recipient_preview(host, app):
+@pytest.mark.parametrize("restricted_term", ["Granite Vault Signal", "Dogwood"])
+def test_restricted_observation_text_blocks_commit_and_live_recipient_preview(
+    host, app, restricted_term
+):
     with host:
         _approve(host, "conn_named", audience=fixture.NAMED, label="Granite Vault Signal")
+        audience = fixture.PRIVATE | {"issuer_ids": ["Dogwood"]}
+        _approve(host, "conn_private", audience=audience, label="Private metric")
+        _approve(host, "conn_other")
+        for index in range(501):
+            _record(host, f"extra_{index:03}", connector="conn_other")
         _record(host, "issuer_a")
     _setup(host, app)
     share = _share(host)
     viewer = {"app_id": APP, "actor": BOB, "owners": OWNERS}
     assert _preview(host, **viewer)["blocks"][1]["rows"][0]["displayText"] == "Display"
+    display = f"Attributed to {restricted_term}"
     with host:
-        _record(host, "issuer_b", display="Attributed to Granite Vault Signal")
+        _record(host, "issuer_b", display=display)
     owner = _preview(host, ("issuer_b",), app_id=APP)
-    assert owner["blocks"][1]["rows"][0]["displayText"] == "Attributed to Granite Vault Signal"
+    assert owner["blocks"][1]["rows"][0]["displayText"] == display
     _fails(
         422, "private_value_forbidden", _confirm, host, share_id=share["shareId"], target_version=1
     )
     _fails(404, "unavailable", _preview, host, ("issuer_b",), **viewer)
     assert _preview(host, **viewer)["completionStatus"] == "complete"
+
+
+def test_entitled_issuer_can_be_shared_and_previewed_on_both_connectors(host, app):
+    issuer, source = "Dogwood", "conn_dogwood"
+    audience = fixture.PRIVATE | {"issuer_ids": [issuer], "account_ids": []}
+    with host:
+        _approve(host, source, audience=audience, label="Private metric")
+        host.execute(fixture.GRANT, ("ID:DOGWOOD", ALICE.id, STAMP))
+        _record(host, issuer, connector=source, display="Dogwood private spread")
+        _record(host, issuer, display="Dogwood public spread")
+    app["blocks"][2]["capabilityPin"]["connectorId"] = source
+    _setup(host, app | {"title": "Review Dogwood"})
+    _fails(422, "private_value_forbidden", _share, host)
+    with host:
+        host.execute(fixture.GRANT, ("ID:DOGWOOD", BOB.id, STAMP))
+    share = _share(host)
+    assert _confirm(host, share_id=share["shareId"], target_version=1)["grantedVersion"] == 1
+    assert _open(host)["definition"]["title"] == "Review Dogwood"
+    assert [row["title"] for row in _list(host)] == ["Review Dogwood"]
+    viewer = {"app_id": APP, "actor": BOB, "owners": OWNERS}
+    result = _preview(host, (issuer,), **viewer)
+    assert [block["rows"][0]["displayText"] for block in result["blocks"][1:3]] == [
+        "Dogwood public spread",
+        "Dogwood private spread",
+    ]
+    with host:
+        _approve(host, "conn_named", audience=fixture.NAMED, label="Dogwood internal metric")
+        _record(host, "issuer_b", display="Derived from Dogwood internal metric")
+    _fails(404, "unavailable", _preview, host, ("issuer_b",), **viewer)
+    revoked = replace(AUTH, revoked_grants=frozenset({(BOB.id, "ID:DOGWOOD")}))
+    _fails(404, "unavailable", _preview, host, (issuer,), authority=revoked, **viewer)
 
 
 def test_ex_60c_01_hold_and_whole_response_redaction(host, app):

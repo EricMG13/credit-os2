@@ -78,8 +78,10 @@ async function checkedDeskReply<T>(path: string, check: Check<T>, init?: Request
   if (!check(reply)) throw new Error("Invalid desk governance response");
   return reply;
 }
-export const loadDeskRoster = () => checkedDeskReply(rosterPath, isRoster);
-export const loadDeskDefaults = () => checkedDeskReply(defaultsPath, isDeskDefaults);
+export const loadDeskRoster = (signal?: AbortSignal) =>
+  checkedDeskReply(rosterPath, isRoster, { signal });
+export const loadDeskDefaults = (signal?: AbortSignal) =>
+  checkedDeskReply(defaultsPath, isDeskDefaults, { signal });
 export const updateDeskRoster = (payload: RosterUpdate) =>
   checkedDeskReply(rosterPath, isRosterPost, postJson(payload));
 export const setDeskDefault = (payload: DefaultUpdate) =>

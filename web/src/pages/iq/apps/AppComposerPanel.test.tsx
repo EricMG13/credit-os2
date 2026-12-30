@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppComposerPanel } from "./AppComposerPanel";
 import { validateApp } from "./appsApi";
@@ -77,7 +77,8 @@ function setup(redacted = false, reply?: Reply) {
         definition: opened,
         liveStatus: redacted ? "capability_unavailable" : "current",
       },
-      [`${APP}/versions`]: { ...saved, version: 2, rev: 2 },
+      [`${APP}/versions`]: body ? { ...saved, version: 2, rev: 2 } : { versions: [] },
+      [`${APP}/shares`]: { shares: [] },
       [`${APP}/screen-ref`]: { ...saved, version: 2, rev: 3 },
       [`${APPS}/preview`]: previewReply(restricted === true),
     };
@@ -104,7 +105,15 @@ async function openSaved() {
   fill("Saved apps", "review");
   await waitFor(() => {
     expect(input("Title")).toHaveValue("Relative value");
+    expect(screen.getByRole("button", { name: "Run preview" })).toBeEnabled();
   });
+}
+async function retryAction(name: string) {
+  const button = screen.getByRole("button", { name });
+  await waitFor(() => {
+    expect(button).toBeEnabled();
+  });
+  fireEvent.click(button);
 }
 it("previews reordered blocks, redacts restricted results, and reloads for a new viewer", async () => {
   const consoleError = vi.spyOn(console, "error");
@@ -255,6 +264,99 @@ it("preserves the same viewer's draft on focus and clears it if access is revoke
   expect(input("Issuers")).toHaveValue("");
 });
 
+it.each([false, true])(
+  "scopes a preview 404 to the selected saved app (edited: %s)",
+  async (edited) => {
+    let revoked = false;
+    const { requests } = setup(false, (path) => {
+      if (path === `${APPS}/preview`) {
+        revoked = true;
+        return Response.json({ error: "unavailable" }, { status: 404 });
+      }
+      if (path === APPS && revoked) return Response.json({ apps: [] });
+    });
+    await openSaved();
+    if (edited) fill("Title", "Local draft");
+    click("Run preview");
+    const alert = await screen.findByRole("alert");
+    if (edited) {
+      expect(alert).toHaveTextContent("This app or source is unavailable.");
+      expect(input("Title")).toHaveValue("Local draft");
+      expect(requests.filter(({ path }) => path === APPS)).toHaveLength(1);
+    } else {
+      expect(alert).toHaveTextContent("This app is no longer available under your current access.");
+      expect(input("Title")).toHaveValue("");
+      expect(order()).toHaveLength(0);
+      await waitFor(() => {
+        expect(screen.queryByRole("option", { name: "Relative value" })).toBeNull();
+      });
+      expect(requests.filter(({ path }) => path === APPS)).toHaveLength(2);
+    }
+  },
+);
+
+it("discards a late Composer preview after the selected app's sharing read reports a 404", async () => {
+  let finishShares: (response: Response) => void = vi.fn();
+  let finishPreview: (response: Response) => void = vi.fn();
+  const shares = new Promise<Response>((resolve) => {
+    finishShares = resolve;
+  });
+  const preview = new Promise<Response>((resolve) => {
+    finishPreview = resolve;
+  });
+  const { requests } = setup(false, (path) => {
+    if (path === `${APP}/shares`) return shares;
+    if (path === `${APPS}/preview`) return preview;
+  });
+  await openSaved();
+  click("Sharing & Versions");
+  await screen.findByText("Loading shares…");
+  click("Composer");
+  click("Run preview");
+  expect(requests.at(-1)?.path).toBe(`${APPS}/preview`);
+  finishShares(Response.json({ error: "unavailable" }, { status: 404 }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This app is no longer available under your current access.",
+  );
+  await act(async () => {
+    finishPreview(Response.json(previewReply(false)));
+    await preview;
+  });
+  expect(input("Title")).toHaveValue("");
+  expect(screen.queryByRole("region", { name: "Source Preview" })).toBeNull();
+});
+
+it.each([
+  { version: 2, grantedVersion: 2, rev: 1 },
+  { version: 1, grantedVersion: 1, rev: 2 },
+])("reloads a recipient's definition on focus when the list changes to %j", async (next) => {
+  const shared = { ...saved, accessRole: "shared", grantedVersion: 1 };
+  let changed = false;
+  const { requests } = setup(false, (path) => {
+    const listed = changed ? { ...shared, ...next, title: "Updated grant" } : shared;
+    if (path === APPS) return Response.json({ apps: [listed] });
+    if (path === APP)
+      return Response.json({
+        ...listed,
+        definition: changed ? { title: listed.title, blocks: [cmpBlock] } : definition,
+        liveStatus: "current",
+      });
+  });
+  await openSaved();
+  click("Run preview");
+  await screen.findByRole("region", { name: "Source Preview" });
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Run preview" })).toBeEnabled();
+  });
+  changed = true;
+  fireEvent.focus(window);
+  expect(await screen.findByDisplayValue("Updated grant")).toBeVisible();
+  expect(input("Saved apps")).toHaveValue("review");
+  expect(order()).toHaveLength(1);
+  expect(screen.queryByRole("region", { name: "Source Preview" })).toBeNull();
+  expect(requests.filter(({ path }) => path === APP)).toHaveLength(2);
+});
+
 it("creates a new app from a live field", async () => {
   const { requests } = setup();
   await screen.findByText("Held");
@@ -267,29 +369,38 @@ it("creates a new app from a live field", async () => {
   expect(write).toMatchObject({ path: APPS, body: { appId: "new-review" } });
 });
 
-it("replays an ambiguous create with the same generated app and operation IDs", async () => {
-  let attempts = 0;
-  const { requests } = setup(false, (path, body) => {
-    if (path === APPS && body && typeof body === "object" && "appId" in body) {
-      if (++attempts === 1) return Promise.reject(new TypeError("Failed to fetch"));
-      return Response.json({ ...saved, appId: body.appId }, { status: 201 });
+it.each([false, true])(
+  "replays an ambiguous create with the same generated app and operation IDs (Screen ID edited: %s)",
+  async (editScreen) => {
+    let attempts = 0;
+    const { requests } = setup(false, (path, body) => {
+      if (path === APPS && body && typeof body === "object" && "appId" in body) {
+        if (++attempts === 1) return Promise.reject(new TypeError("Failed to fetch"));
+        return Response.json({ ...saved, appId: body.appId }, { status: 201 });
+      }
+    });
+    await screen.findByText("Held");
+    fill("Title", "New review");
+    fill("Add a field", "0");
+    click("Save as app");
+    expect(await screen.findByRole("alert")).toHaveTextContent("connection to the server failed");
+    if (editScreen) {
+      await waitFor(() => {
+        expect(input("Screen ID")).toBeEnabled();
+      });
+      fill("Screen ID", "screen-1");
     }
-  });
-  await screen.findByText("Held");
-  fill("Title", "New review");
-  fill("Add a field", "0");
-  click("Save as app");
-  expect(await screen.findByRole("alert")).toHaveTextContent("connection to the server failed");
-  click("Save as app");
-  expect(await screen.findByText("Saved version 1.")).toBeVisible();
-  const writes = requests.filter(({ path, body }) => path === APPS && body);
-  expect(writes).toHaveLength(2);
-  expect(writes[0]?.body).toMatchObject({
-    appId: expect.stringMatching(/^app-[a-f0-9-]{36}$/) as unknown,
-    operationId: expect.stringMatching(/^[a-f0-9-]{36}$/) as unknown,
-  });
-  expect(writes[1]?.body).toEqual(writes[0]?.body);
-});
+    await retryAction("Save as app");
+    expect(await screen.findByText("Saved version 1.")).toBeVisible();
+    const writes = requests.filter(({ path, body }) => path === APPS && body);
+    expect(writes).toHaveLength(2);
+    expect(writes[0]?.body).toMatchObject({
+      appId: expect.stringMatching(/^app-[a-f0-9-]{36}$/) as unknown,
+      operationId: expect.stringMatching(/^[a-f0-9-]{36}$/) as unknown,
+    });
+    expect(writes[1]?.body).toEqual(writes[0]?.body);
+  },
+);
 
 it.each([
   ["Save version", "versions", "Saved version 2."],
@@ -305,7 +416,7 @@ it.each([
   fill("Screen ID", "screen-1");
   click(action);
   expect(await screen.findByRole("alert")).toHaveTextContent("The service is unavailable");
-  click(action);
+  await retryAction(action);
   expect(await screen.findByText(success)).toBeVisible();
   const writes = requests.filter(({ path }) => path === target);
   expect(writes).toHaveLength(2);

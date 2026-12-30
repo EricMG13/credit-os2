@@ -124,7 +124,9 @@ def _actor_scope(scope: _Scope) -> _Scope:
     return {"actor": scope["actor"], "authority": scope["authority"], "now": scope["now"]}
 
 
-def _json(value: object) -> str:
+def _json(value: object, *, compact: bool = True) -> str:
+    if not compact:
+        return json.dumps(value, allow_nan=False)
     return json.dumps(
         value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     )

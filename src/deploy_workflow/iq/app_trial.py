@@ -1,7 +1,6 @@
 """Evaluate a read-only three-document trial over supplied clause evidence."""
 
 import hmac
-import json
 import re
 from hashlib import sha256
 from sqlite3 import Connection
@@ -112,7 +111,7 @@ def _documents(raw: object) -> list[_Document]:
 
 def _wire_size(value: object) -> int:
     # Count spaced ASCII JSON, which also bounds the browser's compact UTF-8 JSON.
-    return len(json.dumps(value).encode("utf-8"))
+    return len(app_store._json(value, compact=False).encode("utf-8"))
 
 
 def _validated_app(
@@ -133,12 +132,14 @@ def _validated_app(
     return result
 
 
-def _status(doc: _Document, clause: str | None) -> str:
+def _status(doc: _Document, block: str) -> str:
     if doc["access"] == "denied":
         return "refused"
     if doc["readability"] == "unreadable":
         return "unreadable_evidence"
-    return "absent_full_search" if clause is None else "found"
+    if block not in doc["clauses"]:
+        return "not_attempted"
+    return "absent_full_search" if doc["clauses"][block] is None else "found"
 
 
 def _valid_prior_row(row: object) -> bool:
@@ -172,10 +173,11 @@ def _prior_hash(prior: _PriorCell) -> str | None:
 def _cell(
     doc: _Document, block: str, block_hash: str | None, prior: _PriorCell, labels: dict[str, str]
 ) -> _Cell:
-    if block_hash is None or block not in doc["clauses"]:
-        clause, digest, prior_hash, status = None, None, None, "not_attempted"
+    status = "not_attempted" if block_hash is None else _status(doc, block)
+    if status == "not_attempted":
+        clause, digest, prior_hash = None, None, None
     else:
-        clause = doc["clauses"][block]
+        clause = doc["clauses"].get(block)
         content = {
             "docId": doc["docId"],
             "revision": doc["revision"],
@@ -185,7 +187,7 @@ def _cell(
             "clauseValue": clause,
             "blockDepHash": block_hash,
         }
-        digest, status, prior_hash = _digest(content), _status(doc, clause), _prior_hash(prior)
+        digest, prior_hash = _digest(content), _prior_hash(prior)
     cell = _Cell(
         blockId=block,
         status=status,

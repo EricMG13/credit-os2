@@ -75,6 +75,22 @@ def test_missing_clause_is_not_attempted_and_can_be_confirmed(run, docs):
     assert not run(documents=revised, **confirmation)["bulkOfferAllowed"]
 
 
+def test_document_status_takes_precedence_over_missing_clause(run, docs):
+    denied = docs[0] | {"access": "denied", "clauses": {}}
+    unreadable = docs[1] | {"clauses": {}}
+    both = {"access": "denied", "readability": "unreadable", "clauses": {}}
+    documents = [denied, unreadable, docs[2] | both, docs[3] | both]
+    cells = _cells(run(documents=documents))
+    assert [(cell["status"], cell["valueText"]) for cell in cells] == [
+        ("refused", None),
+        ("unreadable_evidence", None),
+        ("refused", None),
+        ("not_attempted", None),
+    ]
+    assert all(cell["depHash"] and cell["resultId"] for cell in cells[:3])
+    assert cells[3]["depHash"] is cells[3]["resultId"] is None
+
+
 def test_ex_60b_06_and_07_states_and_confirmation(run, docs, definition):
     docs[0].update(label="", contentSha256="A" * 64)
     grid = run()
@@ -237,7 +253,6 @@ def test_no_provider_imports():
     nodes = ast.walk(ast.parse(Path(app_trial.__file__).read_text()))
     assert {ast.unparse(n) for n in nodes if isinstance(n, (ast.Import, ast.ImportFrom))} <= {
         "import hmac",
-        "import json",
         "import re",
         "from hashlib import sha256",
         "from sqlite3 import Connection",

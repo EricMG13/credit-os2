@@ -241,16 +241,72 @@ it("uses supplied document evidence and withholds eligibility after switching mo
   expect(screen.queryByText("Executed facility A101")).toBeNull();
 });
 
-it("tells the analyst to reduce the input when the server refuses a large request", async () => {
-  vi.stubGlobal("fetch", () =>
-    Promise.resolve(Response.json({ error: "payload_too_large" }, { status: 413 })),
-  );
+it.each([
+  [413, "payload_too_large"],
+  [422, "trial_evidence_too_large"],
+] as const)(
+  "tells the analyst to reduce the input when the server replies HTTP %i",
+  async (status, error) => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ error }, { status })));
+    render(<TrialGridPanel definition={definition} />);
+    click("Run Trial-3");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The request is too large. Reduce the amount of input and try again.",
+    );
+    expect(button(confirm)).toBeDisabled();
+  },
+);
+
+it.each(['"b1":"4.5x","b1":"3.0x"', String.raw`"b1":"4.5x","b\u0031":"3.0x"`])(
+  "rejects duplicate clause names in supplied JSON (%s)",
+  (clauses) => {
+    const { reply } = mockServer();
+    render(<TrialGridPanel definition={definition} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Supplied documents" }));
+    const json = `[{"docId":"L1","label":"Loan 1","revision":"r1","contentSha256":"${"a".repeat(64)}","access":"permitted","readability":"readable","clauses":{${clauses}}}]`;
+    fireEvent.change(screen.getByRole("textbox", { name: "Supplied Trial-3 documents JSON" }), {
+      target: { value: json },
+    });
+    click("Run Trial-3");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Supplied documents JSON contains duplicate object keys.",
+    );
+    expect(reply).not.toHaveBeenCalled();
+    expect(button(confirm)).toBeDisabled();
+  },
+);
+
+it("sends evaluated prior cells when supplied JSON changes and omits the old receipt", async () => {
+  const { request } = mockServer();
+  const documents = initial.rows.map(({ docId, label }) => ({
+    docId,
+    label: `${label} ": {}`,
+    revision: "rev-1",
+    contentSha256: "a".repeat(64),
+    access: "permitted",
+    readability: "readable",
+    clauses: { leverage: "4.50x" },
+  }));
   render(<TrialGridPanel definition={definition} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Supplied documents" }));
+  const input = screen.getByRole("textbox", { name: "Supplied Trial-3 documents JSON" });
+  fireEvent.change(input, { target: { value: JSON.stringify(documents) } });
   click("Run Trial-3");
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "The request is too large. Reduce the amount of input and try again.",
+  await screen.findByText("Model calls: 0");
+  const updated = documents.map((doc) =>
+    doc.docId === "L2" ? { ...doc, revision: "rev-2", clauses: { leverage: "3.75x" } } : doc,
   );
+  fireEvent.change(input, { target: { value: JSON.stringify(updated) } });
   expect(button(confirm)).toBeDisabled();
+  expect(screen.queryByRole("table")).toBeNull();
+  click("Recheck changed");
+  await screen.findByText("Model calls: 0");
+  expect(request(1)).toEqual({
+    definition,
+    documents: updated,
+    priorCells: prior,
+    trialConfirmed: false,
+  });
 });
 
 it.each([

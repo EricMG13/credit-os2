@@ -53,8 +53,10 @@ async function openApp() {
   await screen.findByRole("option", { name: title });
   fill(/^Saved apps/, app.appId);
   expect(screen.getByRole("button", { name: "Sharing & Versions" })).toBeEnabled();
-  await waitFor(() => expect(screen.getByLabelText(/^Title/)).toHaveValue(title));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Run preview" })).toBeEnabled());
+  await waitFor(() => {
+    expect(screen.getByLabelText(/^Title/)).toHaveValue(title);
+    expect(screen.getByRole("button", { name: "Run preview" })).toBeEnabled();
+  });
 }
 afterEach(() => {
   cleanup();
@@ -117,7 +119,9 @@ it.each([200, 503])("enforces the hold, revokes, and reloads (%i)", async (statu
   expect(screen.queryByRole("heading", { name: "review v1" })).toBeNull();
   const fresh = { ...app, ...receipt, liveStatus: "obsolete_capability_schema" };
   finishReload(Response.json(fresh, { status }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled());
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled();
+  });
   if (status === 200) {
     expect(await screen.findByText("obsolete_capability_schema")).toBeVisible();
     expect(screen.getByRole("heading", { name: "review v1" })).toBeVisible();
@@ -213,6 +217,109 @@ it("withholds stale revoke actions if the share refresh fails", async () => {
   expect(screen.getByRole("button", { name: "Retry shares" })).toBeEnabled();
 });
 
+it("refreshes shares and versions on focus and keeps partially filled forms", async () => {
+  let focused = false;
+  let finishRefresh: () => void = vi.fn();
+  const refresh = new Promise<void>((resolve) => {
+    finishRefresh = resolve;
+  });
+  const fetch = fixture((path) => {
+    if (path === SHARES)
+      return focused
+        ? refresh.then(() => Response.json({ shares: [{ ...share, status: "revoked" }] }))
+        : Response.json({ shares: [share] });
+    if (path === VERSIONS) {
+      const versions = [{ version: 1 }, { version: 2 }];
+      return focused
+        ? refresh.then(() => Response.json({ versions: [...versions, { version: 3 }] }))
+        : Response.json({ versions });
+    }
+  });
+  await openApp();
+  click("Sharing & Versions");
+  expect(await screen.findByRole("button", { name: "Revoke" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Roll back pointer" })).toBeEnabled();
+  const fields: [RegExp, string][] = [
+    [/^Recipient ID/, "21"],
+    [/^Desk ID/, "credit"],
+    [/^Expected roster rev/, "8"],
+    [/^New private app ID/, "draft-copy"],
+  ];
+  for (const [label, value] of fields) fill(label, value);
+  for (const path of [SHARES, VERSIONS])
+    expect(fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(1);
+  focused = true;
+  fireEvent.focus(window);
+  await screen.findByText("Loading versions…");
+  expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Roll back pointer" })).toBeNull();
+  finishRefresh();
+  expect(await screen.findByText("v3", { exact: true })).toBeVisible();
+  expect(await screen.findByText("revoked")).toBeVisible();
+  for (const [label, value] of fields) expect(screen.getByLabelText(label)).toHaveValue(value);
+  for (const path of [SHARES, VERSIONS])
+    expect(fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(2);
+});
+
+it("keeps the app open when sharing is refused for a recipient outside the desk", async () => {
+  fixture((path, method) => {
+    if (path === SHARES && method === "POST")
+      return Response.json({ error: "cross_desk_forbidden" }, { status: 403 });
+    if (path === SHARES) return Response.json({ shares: [] });
+    if (path === VERSIONS) return Response.json({ versions: [{ version: 2 }] });
+  });
+  await openApp();
+  click("Sharing & Versions");
+  fill(/^Recipient ID/, "21");
+  fill(/^Desk ID/, "credit");
+  fill(/^Expected roster rev/, "8");
+  click("Share read-only version");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "You and the recipient must both belong to the selected desk.",
+  );
+  expect(screen.getByRole("heading", { name: "review v2" })).toBeVisible();
+  click("Composer");
+  expect(screen.getByLabelText(/^Title/)).toHaveValue(title);
+});
+
+it("reuses the clone operation ID across ambiguous failures for the same IDs", async () => {
+  const clonePath = `${APP}/clone`;
+  let attempts = 0;
+  const fetch = fixture(
+    (path) => {
+      if (path !== clonePath) return;
+      attempts += 1;
+      if (attempts === 1) return Promise.reject(new TypeError("Failed to fetch"));
+      if (attempts === 2) return Response.json({ error: "unavailable" }, { status: 503 });
+      return Response.json({ appId: "personal", version: 1, rev: 1, status: "private" });
+    },
+    { ...app, accessRole: "shared" },
+  );
+  await openApp();
+  click("Sharing & Versions");
+  fill(/^New private app ID/, "personal");
+  const clone = screen.getByRole("button", { name: "Clone to private copy" });
+  fireEvent.click(clone);
+  for (const message of ["connection to the server failed", "The service is unavailable"]) {
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    await waitFor(() => {
+      expect(clone).toBeEnabled();
+    });
+    fireEvent.click(clone);
+  }
+  expect(await screen.findByText("Cloned to personal v1")).toBeVisible();
+  const writes = fetch.mock.calls
+    .filter(([path]) => path === clonePath)
+    .map(([, init]) => init?.body);
+  expect(writes).toHaveLength(3);
+  const first = writes[0];
+  expect(JSON.parse(typeof first === "string" ? first : "null") as unknown).toEqual({
+    newAppId: "personal",
+    operationId: expect.any(String) as unknown,
+  });
+  expect(writes.slice(1)).toEqual([first, first]);
+});
+
 it("replays an ambiguous rollback with the same operation ID and original revision", async () => {
   const rollbackPath = `${APP}/rollback-pointer`;
   const receipt = { version: 1, rev: 7 };
@@ -230,6 +337,9 @@ it("replays an ambiguous rollback with the same operation ID and original revisi
   click("Sharing & Versions");
   fireEvent.click(await screen.findByRole("button", { name: "Roll back pointer" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("The service is unavailable");
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Roll back pointer" })).toBeEnabled();
+  });
   click("Roll back pointer");
   expect(await screen.findByText("Rolled back to v1.")).toBeVisible();
   const writes = fetch.mock.calls.filter(([path]) => path === rollbackPath);

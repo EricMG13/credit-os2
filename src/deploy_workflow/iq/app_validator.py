@@ -161,7 +161,6 @@ _STRUCTURAL_MEMBERS = frozenset(
         "operation",
         "inputs",
         "from",
-        "slot",
         "expectedKind",
         "schemaSha256",
         "updatePolicy",
@@ -286,7 +285,8 @@ def _scan_forms(definition: object) -> tuple[set[str], set[str], set[str]]:
             normal, browser = _scan_value(value, key, scope)
             values.add(normal)
             browser_forms.add(browser)
-            if member not in _STRUCTURAL_MEMBERS:
+            # Object keys belong to the closed schema. Authored strings are values.
+            if not key and member not in _STRUCTURAL_MEMBERS:
                 binding_text.add(normal)
     return values, browser_forms, binding_text
 

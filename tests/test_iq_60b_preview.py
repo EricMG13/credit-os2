@@ -240,6 +240,22 @@ def test_private_preview_has_uniform_unavailability(host, app):
     assert all(word not in json.dumps(denied).lower() for word in ("dogwood", "oas_bps"))
 
 
+def test_private_preview_requires_a_grant_for_the_raw_issuer_too(host, app):
+    source, issuer, raw = "conn_dogwood", "dogwood", "name:dogwood holdings"
+    audience = fixture.PRIVATE | {"issuer_ids": [issuer], "account_ids": []}
+    with host:
+        _approve(host, source, audience=audience)
+        _record(host, issuer, connector=source, raw=raw)
+        host.execute(fixture.GRANT, (issuer, BOB.id, STAMP))
+    app["blocks"][1]["capabilityPin"]["connectorId"] = source
+    draft = partial(_preview, host, (issuer,), definition=app, actor=BOB)
+    assert draft()["blocks"][1] == UNAVAILABLE
+    with host:
+        host.execute(fixture.GRANT, (raw, BOB.id, STAMP))
+    row = draft()["blocks"][1]["rows"][0]
+    assert (row["issuerId"], row["valueText"]) == (issuer, "180")
+
+
 @mark.parametrize("connector", ["conn_rv", "conn_named"])
 @mark.parametrize("issuer", ["issuer_a", "raw_a", "issuer_without_rows"])
 def test_preview_honors_issuer_revocation(host, app, connector, issuer):

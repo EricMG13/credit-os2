@@ -4,7 +4,7 @@ import json
 import os
 import re
 import unicodedata
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Set
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -19,15 +19,17 @@ from deploy_workflow.iq.app_catalogue import load_app_catalogue
 from deploy_workflow.signal.feedview import read_transaction
 
 _DESK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+_DISCLOSURE_ISSUER_LIMIT = 500
 _PRIVATE_TERMS = """WITH private AS (
         SELECT connector_id, display_name, audience_json FROM connector_versions
         WHERE json_extract(audience_json, '$.scope') = 'private_issuer'
     )
-    SELECT connector_id FROM private
-    UNION SELECT display_name FROM private
-    UNION SELECT issuer_id FROM connector_observations JOIN private USING (connector_id)
-    UNION SELECT raw_issuer FROM connector_observations JOIN private USING (connector_id)
-    UNION SELECT j.value FROM private p, json_each(p.audience_json, '$.issuer_ids') j"""
+    SELECT connector_id, 0 AS is_issuer FROM private
+    UNION SELECT display_name, 0 FROM private
+    UNION SELECT label, 0 FROM field_descriptors JOIN private USING (connector_id) WHERE ?
+    UNION SELECT issuer_id, 1 FROM connector_observations JOIN private USING (connector_id)
+    UNION SELECT raw_issuer, 1 FROM connector_observations JOIN private USING (connector_id)
+    UNION SELECT j.value, 1 FROM private p, json_each(p.audience_json, '$.issuer_ids') j"""
 
 
 class _RosterUpdate(app_store._Scope):
@@ -143,9 +145,19 @@ def _norm(text: str) -> str:
     return " ".join(plain.casefold().split())
 
 
-def _private_pattern(db: Connection) -> re.Pattern[str] | None:
-    names = {_norm(raw) for (raw,) in db.execute(_PRIVATE_TERMS) if isinstance(raw, str)}
-    names.update(name.removeprefix("id:").removeprefix("name:").strip() for name in tuple(names))
+def _private_terms(
+    db: Connection, *, entitled_issuers: Set[str] = frozenset(), include_labels: bool = False
+) -> set[str]:
+    names = {
+        _norm(raw)
+        for raw, is_issuer in db.execute(_PRIVATE_TERMS, (include_labels,))
+        if isinstance(raw, str)
+        if not is_issuer or app_preview._issuer_key(raw) not in entitled_issuers
+    }
+    return names | {name.removeprefix("id:").removeprefix("name:").strip() for name in names}
+
+
+def _disclosure_pattern(names: set[str]) -> re.Pattern[str] | None:
     terms = "|".join(map(re.escape, sorted(names - {""})))
     return re.compile(rf"(?<![a-z0-9])(?:{terms})(?![a-z0-9])") if terms else None
 
@@ -198,7 +210,7 @@ def _check_free_text(
 
 def check_private_text_disclosure(db: Connection, definition: dict[str, object]) -> None:
     """Reject private source and issuer names in a template's free text."""
-    _check_free_text(_private_pattern(db), definition, scan_keys=True)
+    _check_free_text(_disclosure_pattern(_private_terms(db)), definition, scan_keys=True)
 
 
 def _strip_binding_echoes(block: dict[str, object]) -> None:
@@ -229,16 +241,30 @@ def _check_preview(pattern: re.Pattern[str] | None, preview: dict[str, object]) 
     _reject_disclosure(pattern, data)
 
 
+def _preview_issuers(db: Connection, definition: app_validator._Object) -> list[str]:
+    # The owner definition has already passed schema and pin validation.
+    connector_ids = {
+        pin["connectorId"] for block in definition["blocks"] if (pin := block["capabilityPin"])
+    }
+    sql = """SELECT DISTINCT issuer_id FROM connector_observations
+             WHERE connector_id=? ORDER BY issuer_id LIMIT ?"""
+    issuers: set[str] = set()
+    for connector in sorted(connector_ids):
+        for (issuer,) in db.execute(sql, (connector, _DISCLOSURE_ISSUER_LIMIT + 1)):
+            issuers.add(issuer)
+            if len(issuers) > _DISCLOSURE_ISSUER_LIMIT:
+                raise app_store.AppRefused("private_value_forbidden")
+    return sorted(issuers)
+
+
 def _check_recipient_preview(
     db: Connection,
-    definition: dict[str, object],
+    definition: app_validator._Object,
     pattern: re.Pattern[str] | None,
     **scope: Unpack[app_store._Scope],
 ) -> None:
-    sql = "SELECT DISTINCT issuer_id FROM connector_observations ORDER BY issuer_id LIMIT 50"
-    issuers = [issuer for (issuer,) in db.execute(sql)]
-    # Preview each issuer independently so another issuer's access cannot suppress its rows.
-    for issuer in issuers or [None]:
+    # Use one issuer per preview so another issuer's access cannot suppress its rows.
+    for issuer in _preview_issuers(db, definition) or [None]:
         binding = {} if issuer is None else {app_preview._issuer_key(issuer): issuer}
         bound = app_preview._Bindings(binding, None, None)
         result = app_preview.preview_app(db, definition=definition, bindings=bound, **scope)
@@ -298,7 +324,7 @@ def _check_activation(
         if not connectors._enabled(recipient) or recipient.id != member_id:
             raise app_store.AppRefused("recipient_unavailable")
         viewer = app_store._Scope(actor=recipient, authority=authority, now=now)
-        pattern = app_sharing._restricted_pattern(db, load_app_catalogue(db, **viewer))
+        pattern = app_sharing._viewer_pattern(db, load_app_catalogue(db, **viewer), viewer)
         _reject_disclosure(pattern, scope["app_id"])
         _check_free_text(pattern, definition)
         _check_recipient_preview(db, definition, pattern, **viewer)
@@ -310,7 +336,7 @@ def _validated_default(
     scope: _DefaultUpdate,
     recipients: Mapping[int, Account],
     accounts_dir: Path | None,
-) -> dict[str, object]:
+) -> app_validator._Object:
     authority, now, actor = scope["authority"], scope["now"], scope["actor"]
     owner_id = saved["owner_id"]
     owner = recipients.get(owner_id, actor if owner_id == actor.id else None)

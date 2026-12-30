@@ -186,7 +186,15 @@ const appPath = (appId: string) => `${APPS}/${encodeURIComponent(appId)}`;
 const sharesPath = (appId: string) => `${appPath(appId)}/shares`;
 
 export function appPermissionDenied(failure: unknown) {
-  return failure instanceof RequestError && (failure.status === 401 || failure.status === 403);
+  return (
+    failure instanceof RequestError &&
+    (failure.status === 401 ||
+      (failure.status === 403 && failure.message !== "cross_desk_forbidden"))
+  );
+}
+
+export function appUnavailableMask(failure: unknown) {
+  return failure instanceof RequestError && failure.status === 404;
 }
 
 export function definitiveAppFailure(failure: unknown) {
@@ -196,10 +204,17 @@ export function definitiveAppFailure(failure: unknown) {
 export function appFailureMessage(failure: unknown, fallback: string) {
   if (failure instanceof TypeError) return "The connection to the server failed. Try again.";
   if (!(failure instanceof RequestError)) return fallback;
+  if (
+    failure.status === 413 ||
+    (failure.status === 422 && failure.message === "trial_evidence_too_large")
+  )
+    return "The request is too large. Reduce the amount of input and try again.";
   switch (failure.status) {
     case 401:
       return "Your session ended. Sign in again to continue.";
     case 403:
+      if (failure.message === "cross_desk_forbidden")
+        return "You and the recipient must both belong to the selected desk.";
       return "You no longer have access. Ask an Admin to check your permissions.";
     case 404:
       return "This app or source is unavailable. Check your selection and try again.";
@@ -208,8 +223,6 @@ export function appFailureMessage(failure: unknown, fallback: string) {
         return "The app changed in another session. Reopen it from Saved apps before retrying.";
       if (failure.message === "app_exists") return "This app ID is in use. Choose another app ID.";
       return "The request conflicts with the current state. Refresh before retrying.";
-    case 413:
-      return "The request is too large. Reduce the amount of input and try again.";
     case 422:
       if (failure.message === "invalid_app_id")
         return "Start the app ID with a letter. Use up to 48 lowercase letters, digits, - or _.";

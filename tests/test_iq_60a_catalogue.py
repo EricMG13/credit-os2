@@ -191,8 +191,9 @@ def test_history_attestation_and_diff_only_preview(host: Connection, app: dict[s
     assert ("conn_rv", 3, "oas_bps") not in _load(host).historical
 
 
+@pytest.mark.parametrize("binding", ["MV", "TITLE"])
 def test_private_binding_does_not_change_public_catalogue(
-    host: Connection, app: dict[str, Any]
+    host: Connection, app: dict[str, Any], binding: str
 ) -> None:
     _field(host, "conn_rv", field="spread", label="MV spread")
     host.commit()
@@ -204,13 +205,13 @@ def test_private_binding_does_not_change_public_catalogue(
     template = "tpl-rv-challenge"
     initial = instantiate(host, template, app_id="starter_before", operation_id="before", **scope)
     saved = app_store.get_app(host, "starter_before", **scope)
-    _version(host, "conn_priv", audience=PRIVATE, binding="MV")
+    _version(host, "conn_priv", audience=PRIVATE, binding=binding)
     _field(host, "conn_priv")
     _state(host, "conn_priv")
     host.commit()
     after = _load(host)
     assert public_catalogue_projection(after) == public_catalogue_projection(before)
-    bindings = before.credential_binding_names | {"MV"}
+    bindings = before.credential_binding_names | {binding}
     assert after == replace(before, credential_binding_names=bindings)
     for key in ("whats-changed", "ll-2-loan-grid"):
         assert after.methods[key].method_version == "MV-1"
@@ -220,7 +221,7 @@ def test_private_binding_does_not_change_public_catalogue(
     assert repeat == initial | {"app": expected_receipt}
     assert app_store.get_app(host, "starter_after", **scope) == saved | {"appId": "starter_after"}
     assert validate_app_definition(app | {"purpose": "Remove expired MV-1 data."}, after).valid
-    leak = validate_app_definition(app | {"purpose": "Uses MV for access."}, after)
+    leak = validate_app_definition(app | {"purpose": f"Uses {binding} for access."}, after)
     assert not leak.valid and leak.refusals[0].code == "path_or_secret_forbidden"
 
 

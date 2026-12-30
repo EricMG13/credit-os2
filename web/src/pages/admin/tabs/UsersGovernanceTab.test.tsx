@@ -211,6 +211,29 @@ it.each([401, 403])("withholds all governance records on desk HTTP %i", async (s
   expect(screen.getByText("Sam Analyst")).toBeVisible();
 });
 
+it.each([rosterPath, defaultsPath])(
+  "clears the directory when %s denies access and its peer stalls",
+  async (deniedPath) => {
+    const peer = deniedPath === rosterPath ? defaultsPath : rosterPath;
+    const fetch = await openDesk();
+    const initialReads = fetch.mock.calls.length;
+    fetch.mockImplementation((path) => {
+      if (path === deniedPath) return Promise.resolve(Response.json({}, { status: 403 }));
+      if (path === peer) return new Promise<Response>(() => {});
+      throw new Error("Unexpected refresh request");
+    });
+    expect(screen.getByText("Sam Analyst (s@x.test)")).toBeVisible();
+    press("Refresh roster");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");
+    expect(
+      fetch.mock.calls.slice(initialReads).find(([path]) => path === peer)?.[1]?.signal?.aborted,
+    ).toBe(true);
+    expect(screen.queryByRole("grid", { name: "Desk memberships" })).toBeNull();
+    press("Accounts & invites");
+    expect(screen.queryByRole("grid", { name: "Account directory" })).toBeNull();
+  },
+);
+
 it.each(["immediate", "pending"])("handles roster removal with a %s response", async (mode) => {
   let rev = 2;
   let release!: () => void;
