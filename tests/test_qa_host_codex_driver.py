@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from test_cpos_launch_host import KEYS, SEVEN, asked_of, canned, host_argv, launch, snapshot
+from tools import host_codex_driver as driver
 
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "tools/host_codex_driver.py"
@@ -322,6 +323,117 @@ def test_unknown_event_with_reconnect_message_leaves_answer_unwritten(case):
     assert result.returncode == 2, output(result)
     assert "unknown Codex event type: future.event" in result.stderr
     assert not case.answers
+
+
+def _write_events(tmp_path, events):
+    bundle = (tmp_path / "bundle").resolve()
+    bundle.mkdir()
+    (bundle / "REQUEST.md").write_text("Synthetic test request\n", encoding="utf-8")
+    events_path = tmp_path / "events.jsonl"
+    events_path.write_text("".join(f"{json.dumps(row)}\n" for row in events), encoding="utf-8")
+    return events_path, bundle
+
+
+def _tool_call_event(kind, tool, item_id="item_tc_1", **extra):
+    return {"type": kind, "item": {"id": item_id, "type": "tool_call", "tool": tool, **extra}}
+
+
+def _wrap_exec_events(events):
+    return [
+        *events[:2],
+        _tool_call_event("item.started", "exec", "item_tc_1"),
+        *events[2:-1],
+        _tool_call_event("item.completed", "exec", "item_tc_1"),
+        events[-1],
+    ]
+
+
+def test_tool_call_exec_and_wait_envelopes_pass_cleanly(tmp_path):
+    events = _wrap_exec_events(jsonl(FIXTURES / "bundle-read.jsonl"))
+    events[-1:-1] = [
+        _tool_call_event("item.started", "wait", "item_tc_2"),
+        _tool_call_event("item.completed", "wait", "item_tc_2"),
+    ]
+    events_path, bundle = _write_events(tmp_path, events)
+    telemetry = driver.Telemetry()
+    assert driver._scan_events(events_path, bundle, telemetry) is False
+    assert (telemetry.tokens_in, telemetry.tokens_out) == (170, 45)
+    assert telemetry.outside_path_suspects == []
+    assert telemetry.blocked_read == []
+    result = driver_cli("--check-events", str(events_path), "--bundle-root", str(bundle))
+    assert result.returncode == 0, output(result)
+    assert result.stdout == ""
+
+
+def test_tool_call_exec_preserves_d822_outside_path_suspects(tmp_path):
+    events = _wrap_exec_events(jsonl(FIXTURES / "outside-read.jsonl"))
+    events_path, bundle = _write_events(tmp_path, events)
+    result = driver_cli("--check-events", str(events_path), "--bundle-root", str(bundle))
+    assert result.returncode == 0, output(result)
+    assert json.loads(result.stdout)["outside_path_suspects"] == ["/Users/x/other.txt"]
+
+
+@pytest.mark.parametrize("bad_field", ["cwd", "output"])
+def test_tool_call_exec_preserves_outside_bundle_rejection(tmp_path, bad_field):
+    events = jsonl(FIXTURES / "bundle-read.jsonl")
+    for row in events:
+        item = row.get("item")
+        if isinstance(item, dict) and item.get("type") == "command_execution":
+            if bad_field == "cwd":
+                item["cwd"] = "../outside"
+            elif row["type"] == "item.completed":
+                item["aggregated_output"] = "/Users/x/secret.txt\n"
+    events_path, bundle = _write_events(tmp_path, _wrap_exec_events(events))
+    with pytest.raises(driver.OutsideBundle):
+        driver._scan_events(events_path, bundle, driver.Telemetry())
+
+
+@pytest.mark.parametrize("kind", ["item.started", "item.completed"])
+@pytest.mark.parametrize(
+    "tool_item",
+    [
+        {"id": "item_1", "type": "tool_call", "tool": "web_search"},
+        {"id": "item_1", "type": "tool_call", "tool": "mcp"},
+        {"id": "item_1", "type": "tool_call", "tool": "browser"},
+        {"id": "item_1", "type": "tool_call", "tool": "write_stdin"},
+        {"id": "item_1", "type": "tool_call", "tool": ""},
+        {"id": "item_1", "type": "tool_call"},
+        {"id": "item_1", "type": "tool_call", "tool": None},
+        {"id": "item_1", "type": "tool_call", "tool": 123},
+        {"id": "item_1", "type": "tool_call", "tool": ["exec"]},
+        {"id": "item_1", "type": "tool_call", "tool": {"a": 1}},
+    ],
+)
+def test_disallowed_or_invalid_tool_call_fails_closed(tmp_path, kind, tool_item):
+    events = jsonl(FIXTURES / "bundle-read.jsonl")
+    events.insert(2, {"type": kind, "item": tool_item})
+    events_path, bundle = _write_events(tmp_path, events)
+    with pytest.raises(ValueError, match="unknown Codex tool_call tool:"):
+        driver._scan_events(events_path, bundle, driver.Telemetry())
+
+
+@pytest.mark.parametrize("kind", ["item.started", "item.completed"])
+@pytest.mark.parametrize(
+    "extra_key",
+    ["command", "arguments", "input", "output", "aggregated_output", "item"],
+)
+def test_tool_call_unexpected_keys_fail_closed(tmp_path, kind, extra_key):
+    events = jsonl(FIXTURES / "bundle-read.jsonl")
+    events.insert(2, _tool_call_event(kind, "exec", **{extra_key: "payload"}))
+    events_path, bundle = _write_events(tmp_path, events)
+    with pytest.raises(ValueError, match=f"unexpected Codex tool_call keys: {extra_key}"):
+        driver._scan_events(events_path, bundle, driver.Telemetry())
+
+
+def test_unknown_item_type_still_raises_value_error(tmp_path):
+    events = jsonl(FIXTURES / "bundle-read.jsonl")
+    events.insert(
+        2,
+        {"type": "item.completed", "item": {"id": "item_1", "type": "mcp_tool_call"}},
+    )
+    events_path, bundle = _write_events(tmp_path, events)
+    with pytest.raises(ValueError, match="unknown Codex item type: mcp_tool_call"):
+        driver._scan_events(events_path, bundle, driver.Telemetry())
 
 
 @pytest.mark.parametrize("live", [False, True], ids=["host-override", "live-refusal"])
