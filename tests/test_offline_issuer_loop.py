@@ -324,15 +324,17 @@ def test_partial_scan_corrupt_json(tmp_path: Path, monkeypatch: Any) -> None:
     assert by_id["iss2"]["candidate"]["complete"] is True and by_id["iss2"]["regressions"] == []
 
 
-def test_format_error_and_partial_scan_symlinks(tmp_path: Path, monkeypatch: Any) -> None:
+def test_format_error_and_partial_scan_symlinks(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
     assert oil._format_error(OSError()) == "OSError"
     fake_home = tmp_path / "fake-home"
     monkeypatch.setenv("HOME", str(fake_home))
     secret = f"{fake_home}/dir sk-abcdefghij\nnext\tline  " + ("x" * 260)
     formatted = oil._format_error(RuntimeError(secret))
-    assert "\n" not in formatted and "sk-abcdefghij" not in formatted
-    assert str(fake_home) not in formatted and "~" in formatted and "[REDACTED]" in formatted
-    assert len(formatted) == 240 and formatted.endswith("...")
+    assert all(tok not in formatted for tok in ("\n", "sk-abcdefghij", str(fake_home)))
+    assert ("~" in formatted, "[REDACTED]" in formatted) == (True, True)
+    assert (len(formatted), formatted.endswith("...")) == (240, True)
 
     out = tmp_path / "out"
     (ctx := tmp_path / "ctx.json").write_text("{}", encoding="utf-8")
@@ -342,39 +344,130 @@ def test_format_error_and_partial_scan_symlinks(tmp_path: Path, monkeypatch: Any
     ns = oil.argparse.Namespace(out=out, second_reading="off", manifest=tmp_path / "m.json")
     item = {"issuer_id": "iss1", "context_path": str(ctx), "sources_dir": str(src)}
     spec = oil._collect_partial_artifacts(item, ns, {}, RuntimeError("boom"))
-    assert spec.scan_json is None and spec.scan_error and "symlink" in spec.scan_error
+    assert (spec.scan_json is None, "symlink" in (spec.scan_error or "")) == (True, True)
 
     (out / "iss1-signature-scan.json").unlink()
     real_run = _make_run(tmp_path / "real-run", issues=["Basis line"])
-    (out / "iss1").symlink_to(real_run)
+    (sym_rd := out / "iss1").symlink_to(real_run)
     spec2 = oil._collect_partial_artifacts(item, ns, {}, RuntimeError("boom"))
-    assert spec2.scan_json is None and spec2.scan_error and "symlink" in spec2.scan_error
+    assert (spec2.scan_json is None, "symlink" in (spec2.scan_error or "")) == (True, True)
+    capsys.readouterr()
     scored2 = oil.score_run(spec2)
-    assert not scored2["complete"] and scored2["expected_modules"] == 0
-    assert scored2["modules_with_requests"] == 0 and scored2["issue_counts"] == {}
-    assert scored2["execution_error"] == "boom" and scored2["scan_error"] == spec2.scan_error
+    assert (scored2["complete"], scored2["expected_modules"]) == (False, 0)
+    assert (scored2["modules_with_requests"], scored2["issue_counts"]) == (0, {})
+    assert (scored2["execution_error"], scored2["scan_error"]) == ("boom", spec2.scan_error)
+    assert "Refusing symlink run_dir" in scored2["artifact_errors"][0]
+    assert "Warning: run_dir: Refusing symlink run_dir" in capsys.readouterr().err
     assert {"incomplete_run", "execution_error", "signature_scan_failed"} <= set(
         oil.evaluate_regressions(scored2, None)
     )
-    bare = oil.score_run(oil.ScoreSpec("iss1", out / "iss1"))
+    bare = oil.score_run(oil.ScoreSpec("iss1", sym_rd))
     assert "Refusing symlink run_dir" in bare["execution_error"]
-    assert oil._pick_completion(out / "iss1") == {}
-    assert oil.offline_loop_checks.pick_completion(out / "iss1") == {}
+    assert "artifact_errors" not in bare
+    assert oil._pick_completion(sym_rd) == {}
+    assert oil.offline_loop_checks.pick_completion(sym_rd) == {}
+
+    def _boom(_spec: oil.ScoreSpec) -> dict[str, Any]:
+        raise RuntimeError("crash")
+
+    monkeypatch.setattr(oil, "score_run", _boom)
+    safe_exec = oil._safe_score_run(oil.ScoreSpec("iss1", tmp_path / "m", execution_error="boom"))
+    assert safe_exec["execution_error"] == "boom"
+    assert "scoring (iss1): crash" in safe_exec["artifact_errors"][0]
+    assert "Warning: scoring (iss1): crash" in capsys.readouterr().err
+    safe_none = oil._safe_score_run(oil.ScoreSpec("iss1", tmp_path / "m"))
+    assert (safe_none["execution_error"], "artifact_errors" not in safe_none) == ("crash", True)
+    assert "Warning: scoring failed for iss1: crash" in capsys.readouterr().err
 
 
 def test_read_requests_skips_symlinks(tmp_path: Path) -> None:
     ext = _make_run(tmp_path / "ext", issues=["Basis line"])
+    (rd_sym := tmp_path / "rd_sym").symlink_to(ext)
+    assert oil._read_requests(rd_sym, errs_rd := [])["modules_with_requests"] == 0
+    assert any("Refusing symlink run_dir" in e for e in errs_rd)
+
     (rd1 := tmp_path / "rd1").mkdir()
     (rd1 / "requests").symlink_to(ext / "requests")
-    assert oil._read_requests(rd1)["modules_with_requests"] == 0
+    assert oil._read_requests(rd1, errs_r := [])["modules_with_requests"] == 0
+    assert any("Refusing symlink dir" in e for e in errs_r)
+    with pytest.raises(ValueError, match="Refusing symlink requests dir"):
+        oil._read_signature_scan(rd1, None, False)
+    row1 = {"issuer_id": "s1", "existing_run_dir": str(rd1)}
+    _wj(m1 := tmp_path / "m1.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [row1]})
+    assert oil.main(["score", "--manifest", str(m1), "--out", str(out1 := tmp_path / "o1")]) == 1
+    regs1 = json.loads((out1 / "scorecard.json").read_text("utf-8"))["issuers"][0]["regressions"]
+    assert {"corrupt_artifact", "signature_scan_failed"} <= set(regs1)
+
     ((rd2 := tmp_path / "rd2") / "requests").mkdir(parents=True)
     (rd2 / "requests" / "CP-1").symlink_to(ext / "requests" / "CP-1")
     (hp := rd2 / "requests" / "CP-2" / ("b" * 64)).mkdir(parents=True)
     (hp / "1.response.md").write_text("# CP-2\n", encoding="utf-8")
+    (hp / "2.response.md").symlink_to(ext / "requests/CP-1" / ("a" * 64) / "2.response.md")
     (hp / "1.review.json").symlink_to(ext / "requests/CP-1" / ("a" * 64) / "1.review.json")
     (rd2 / "requests/CP-2/symhash").symlink_to(ext / "requests/CP-1" / ("a" * 64))
-    res = oil._read_requests(rd2)
-    assert res["attempts_by_module"] == {"CP-2": 1} and res["issue_counts"] == {}
+    (rd2 / "requests/CP-2/dangling").symlink_to(tmp_path / "dangling-hash")
+    res = oil._read_requests(rd2, errs := [])
+    assert res["attempts_by_module"] == {"CP-2": 1}
+    assert res["issue_counts"] == {}
+    joined = "\n".join(errs)
+    for tag in ("requests/CP-1", "CP-2/dangling", "CP-2/symhash", "1.review.json", "2.response.md"):
+        assert tag in joined
+    assert sum("CP-2/symhash" in e for e in errs) == 1
+    hits = oil._safe_glob(rd2 / "requests/CP-2", "*/*.response.md", sg_errs := [])
+    assert hits == [hp / "1.response.md"]
+    assert any("CP-2/symhash" in e for e in sg_errs)
+    assert any("2.response.md" in e for e in sg_errs)
+
+
+def test_non_list_json_fields_record_artifact_errors(tmp_path: Path) -> None:
+    _wj(p_bad1 := tmp_path / "p1/pack.json", {"sources": "bad"})
+    assert oil._pack_fallback_map(p_bad1, e1 := []) == (False, {})
+    assert any("expected list for sources" in e for e in e1)
+
+    _wj(p_bad2 := tmp_path / "p2/pack.json", {"sources": [{"source_id": "s", "coverage": "bad"}]})
+    assert oil._pack_fallback_map(p_bad2, e2 := []) == (False, {})
+    assert any("expected list for coverage" in e for e in e2)
+
+    _wj(p_null := tmp_path / "p3/pack.json", {"sources": [{"source_id": "s", "coverage": None}]})
+    assert oil._pack_fallback_map(p_null, e3 := []) == (True, {"s": set()})
+    assert e3 == []
+
+    _wj((sr1 := tmp_path / "sr1") / "second-reading.json", {"sources": "bad"})
+    assert oil.summarize_second_reading(sr1, es1 := []) == {"status": "missing"}
+    assert any("expected list for sources" in e for e in es1)
+
+    sr_row = {"source_id": "s", "not_read": "bad", "pages": "bad"}
+    _wj((sr2 := tmp_path / "sr2") / "second-reading.json", {"sources": [sr_row]})
+    assert oil.summarize_second_reading(sr2, es2 := [])["status"] == "checked"
+    assert any("expected list for not_read" in e for e in es2)
+    assert any("expected list for pages" in e for e in es2)
+
+    _wj((sr3 := tmp_path / "sr3") / "second-reading.json", {"sources": [{"not_read": None}]})
+    assert oil.summarize_second_reading(sr3, es3 := [])["status"] == "checked"
+    assert es3 == []
+
+    r_bad = _make_run(tmp_path / "rb")
+    _wj(r_bad / "requests/CP-1" / ("a" * 64) / "1.review.json", {"issues": "bad"})
+    rv_bad = {"blocks": "bad", "unplaced": 1, "call": {"k": 1}}
+    _wj(r_bad / "deliveries/d1/report-view.json", rv_bad)
+    row_bad = {"issuer_id": "b", "existing_run_dir": str(r_bad)}
+    _wj(mb := tmp_path / "mb.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [row_bad]})
+    assert _sc(mb, ob := tmp_path / "ob") == 1
+    row_b = json.loads((ob / "scorecard.json").read_text("utf-8"))["issuers"][0]
+    art_b = "\n".join(row_b["candidate"]["artifact_errors"])
+    assert all(f"expected list for {k}" in art_b for k in ("issues", "blocks", "unplaced"))
+    assert "corrupt_artifact" in row_b["regressions"]
+    assert row_b["candidate"]["delivery_call"] == {"k": 1}
+
+    r_ok = _make_run(tmp_path / "ro")
+    _wj(r_ok / "requests/CP-1" / ("a" * 64) / "1.review.json", {"issues": None})
+    _wj(r_ok / "deliveries/d1/report-view.json", {"blocks": None, "unplaced": None, "call": None})
+    row_ok = {"issuer_id": "o", "existing_run_dir": str(r_ok)}
+    _wj(mo := tmp_path / "mo.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [row_ok]})
+    assert _sc(mo, oo := tmp_path / "oo") == 0
+    cand_o = json.loads((oo / "scorecard.json").read_text("utf-8"))["issuers"][0]["candidate"]
+    assert "artifact_errors" not in cand_o
+    assert cand_o["delivery_call"] == []
 
 
 def test_corrupt_artifacts_do_not_abort_score_manifest(tmp_path: Path, capsys: Any) -> None:
