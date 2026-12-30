@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from library_fixtures import method, method_block, model_call
 from test_iq_70a_sealed_archive import HANDOFF, NEWS, RUN, SELECTED, populate, sha
 
 from deploy_workflow import library_index
@@ -24,6 +25,7 @@ _RUN = {
 }
 _REPORT = b"<title>Issuer report</title>"
 _REPORT_VIEW = {"mode": "analysis", "run": _RUN}
+_CALLS = "live/calls.jsonl"
 
 
 def _completion_file(completion: dict[str, object]) -> tuple[str, bytes]:
@@ -46,6 +48,25 @@ def _sealed_handoff(fault: str) -> dict[str, bytes]:
         files[NEWS + ".signal_authority.json"] = b"{}"
         files[NEWS + ".review.json"] = json.dumps({"signal_authority_sha256": sha(b"{}")}).encode()
     return files
+
+
+def _answered_handoff() -> tuple[dict[str, bytes], dict[str, str], str]:
+    instructions = f"Selected method, verbatim:\n\n{method_block('CP-1')}\n"
+    inputs = {
+        "run": _RUN,
+        "module_id": "CP-1",
+        "instructions": instructions,
+        "sources": {},
+        "handoffs": {},
+        "retained_response_sha256": None,
+    }
+    fingerprint = sha(json.dumps(inputs, sort_keys=True).encode())
+    stem = f"requests/CP-1/{fingerprint}/1"
+    files = {
+        path.replace(SELECTED, f"{RUN}/{stem}"): raw for path, raw in _sealed_handoff("").items()
+    }
+    files[f"{RUN}/{stem}.request.json"] = json.dumps(inputs | {"attempt": 1}).encode()
+    return files, HANDOFF | {"path": f"{stem}.response.md"}, instructions
 
 
 def _legacy_handoff(
@@ -83,16 +104,35 @@ def _legacy_handoff(
     return handoff, origin, files
 
 
+def _apply_completion_fault(completion: dict[str, object], fault: str) -> None:
+    if fault == "kind":
+        completion["kind"] = "cpos-handoff-snapshot/1"
+    elif fault == "manifest":
+        completion["delivery_manifest_sha256"] = "0" * 64
+    elif fault == "receipt":
+        completion["delivery_sha256"] = "1" * 64
+
+
 def _completed_run(
     root: Path,
     fault: str = "",
     *,
     legacy: bool = False,
     identities: Mapping[str, object] | None = None,
+    answered: bool = False,
 ) -> tuple[str, str, dict[str, object]]:
-    overrides = identities if identities is not None else {}
+    overrides = identities or {}
     files = _sealed_handoff(fault)
     handoffs = {"CP-1": dict(HANDOFF)}
+    workflow_record = {"run": overrides.get("workflow", _RUN)}
+    if answered:
+        files, handoffs["CP-1"], instructions = _answered_handoff()
+        path = "instructions/CP-1.md"
+        files[f"{RUN}/{path}"] = instructions.encode()
+        workflow_record.update(
+            execution="live-provider",
+            instructions={"CP-1": {"path": path, "sha256": sha(files[f"{RUN}/{path}"])}},
+        )
     if fault == "backslash":
         handoffs["CP-1"]["path"] = HANDOFF["path"].replace("/", "\\")
     outputs = {
@@ -125,15 +165,18 @@ def _completed_run(
     receipt = json.dumps(
         {"files": {name: sha(raw) for name, raw in outputs.items()}, **receipt_signal}
     ).encode()
-    workflow = json.dumps({"run": overrides.get("workflow", _RUN)}).encode()
+    workflow = json.dumps(workflow_record).encode()
     completion: dict[str, object] = {
-        "kind": "cpos-handoff-snapshot/1" if fault == "kind" else "cpos-markdown-delivery/1",
-        "delivery_manifest_sha256": "0" * 64 if fault == "manifest" else digest,
-        "delivery_sha256": "1" * 64 if fault == "receipt" else sha(receipt),
+        "kind": "cpos-markdown-delivery/1",
+        "delivery_manifest_sha256": digest,
+        "delivery_sha256": sha(receipt),
         "workflow_sha256": sha(workflow),
         "modules": {module: handoff["path"] for module, handoff in handoffs.items()},
-        "module_execution": dict.fromkeys(handoffs, "retained-response-replay"),
+        "module_execution": dict.fromkeys(
+            handoffs, "live-provider" if answered else "retained-response-replay"
+        ),
     }
+    _apply_completion_fault(completion, fault)
     name, raw = _completion_file(completion)
     files.update(
         {
@@ -270,6 +313,195 @@ def test_restored_completion_reopens_verified_delivery(tmp_path: Path) -> None:
     assert (folder / "workflow.json").read_bytes() == (source / RUN / "workflow.json").read_bytes()
 
 
+def _call_log(*, synthetic: bool) -> bytes:
+    marks = {"provider": "synthetic", "reported_model": "synthetic", "request_id": "synthetic"}
+    call = model_call(_RUN, "CP-1", **(marks if synthetic else {}))
+    return json.dumps(call).encode() + b"\n"
+
+
+def _resumed_run(root: Path, *, select_ancestor: bool = False) -> str:
+    digest, _, _ = _completed_run(root, answered=True)
+    child = (root / RUN).with_name("r2")
+    (root / RUN).rename(child)
+    if select_ancestor:
+        _completed_run(root, answered=True)
+    populate(
+        root,
+        {
+            "_engine/state/r2.json": b'{"id":"r2","resumed_from":"r1"}',
+            "_engine/state/r1.json": b'{"id":"r1","resumed_from":""}',
+            f"{RUN}/workflow.json": (child / "workflow.json").read_bytes(),
+            f"{RUN}/{_CALLS}": _call_log(synthetic=True),
+        },
+    )
+    return digest
+
+
+def _assert_execution(folder: Path, expected: str, label: str) -> None:
+    _, workflow, _ = library_index.workflow_run(folder)
+    completion = library_index.report_completion(folder)
+    assert completion["module_execution"] == {"CP-1": "live-provider"}
+    shown = library_index.displayed_execution(folder, workflow, completion["module_execution"])
+    assert shown == {"CP-1": expected}
+    admitted = library_index.admit_run(folder, folder.parent, method())
+    assert [module["execution"] for module in admitted["modules"]] == [label]
+
+
+@pytest.mark.parametrize("case", ["provider", "synthetic", "resumed", "resumed-selected"])
+def test_answered_run_preserves_library_execution_after_restore(tmp_path: Path, case: str) -> None:
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
+    resumed = case.startswith("resumed")
+    selected = case == "resumed-selected"
+    synthetic = case != "provider"
+    name = "r2" if resumed else "r1"
+    folder = f"_engine/runs/{name}"
+    if resumed:
+        digest = _resumed_run(source, select_ancestor=selected)
+    else:
+        digest, _, _ = _completed_run(source, answered=True)
+        populate(source, {f"{folder}/{_CALLS}": _call_log(synthetic=synthetic)})
+    expected = "synthetic" if synthetic else "live-provider"
+    label = "Synthetic test" if synthetic else "Model provider"
+    _assert_execution(source / folder, expected, label)
+
+    runs = {name: digest}
+    if selected:
+        runs["r1"] = digest
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    assert archive.verify_sealed_archive(bundle) == manifest
+    assert archive.restore_sealed_archive(archive_dir=bundle, root=restored) == manifest
+    _assert_execution(restored / folder, expected, label)
+
+    calls = f"{RUN}/{_CALLS}"
+    run_paths = {entry["path"] for run in manifest["runs"] for entry in run["files"]}
+    assert (calls in run_paths) is (not resumed or selected)
+    assert (restored / calls).read_bytes() == (source / calls).read_bytes()
+    if resumed:
+        provenance = {"_engine/state/r1.json", "_engine/state/r2.json"}
+        if not selected:
+            provenance.update({f"{RUN}/workflow.json", calls})
+        assert {entry["path"] for entry in manifest["execution_provenance"]} == provenance
+        assert not (restored / folder / _CALLS).exists()
+    else:
+        assert "execution_provenance" not in manifest
+
+
+def test_archive_and_verify_refuse_corrupt_call_log(tmp_path: Path) -> None:
+    source, bundle, rejected = (tmp_path / name for name in ("source", "archive", "rejected"))
+    digest, _, _ = _completed_run(source, answered=True)
+    calls = f"{RUN}/{_CALLS}"
+    populate(source, {calls: _call_log(synthetic=True)})
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+
+    for root in (source, bundle):
+        (root / calls).write_bytes(b"{not json\n")
+    with pytest.raises(archive.SealedArchiveError, match="Invalid run call log"):
+        archive.archive_sealed_files(root=source, destination=rejected, runs={"r1": digest})
+    assert not rejected.exists()
+
+    _relist_archive_files(bundle, manifest)
+    with pytest.raises(archive.SealedArchiveError, match="Invalid run call log"):
+        archive.verify_sealed_archive(bundle)
+
+
+@pytest.mark.parametrize("fault", ["log-bytes", "log-removed", "row-modified", "section-removed"])
+def test_verify_refuses_changed_execution_provenance(tmp_path: Path, fault: str) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest = _resumed_run(source)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r2": digest})
+    calls = bundle / RUN / _CALLS
+    if fault == "log-bytes":
+        calls.write_bytes(calls.read_bytes() + b"\n")
+    elif fault == "log-removed":
+        calls.unlink()
+    elif fault == "row-modified":
+        manifest["execution_provenance"][0]["sha256"] = "0" * 64
+    else:
+        del manifest["execution_provenance"]
+    (bundle / archive.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(archive.SealedArchiveError):
+        archive.verify_sealed_archive(bundle)
+
+
+@pytest.mark.parametrize(
+    ("relative", "data", "reason"),
+    [
+        ("_engine/state/r1.json", None, "Missing ancestor inbox state record"),
+        (f"{RUN}/{_CALLS}", b"{not json\n", "Invalid run execution provenance"),
+        (
+            "_engine/runs/r2/live/calls.jsonl",
+            _call_log(synthetic=False),
+            "Invalid run execution provenance",
+        ),
+    ],
+    ids=["missing-state", "corrupt-ancestor-log", "mixed-execution"],
+)
+def test_archive_and_verify_refuse_invalid_resume_chain(
+    tmp_path: Path, relative: str, data: bytes | None, reason: str
+) -> None:
+    source, bundle, rejected = (tmp_path / name for name in ("source", "archive", "rejected"))
+    digest = _resumed_run(source)
+    runs = {"r2": digest}
+    archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+
+    for root in (source, bundle):
+        if data is None:
+            (root / relative).unlink()
+        else:
+            populate(root, {relative: data})
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.archive_sealed_files(root=source, destination=rejected, runs=runs)
+    assert not rejected.exists()
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.verify_sealed_archive(bundle)
+
+
+def test_restore_rolls_back_when_a_provenance_file_exists(tmp_path: Path) -> None:
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
+    digest = _resumed_run(source)
+    archive.archive_sealed_files(root=source, destination=bundle, runs={"r2": digest})
+    existing = "_engine/state/r1.json"
+    populate(restored, {existing: b"existing target record"})
+
+    with pytest.raises(archive.SealedArchiveError, match="Restore file already exists"):
+        archive.restore_sealed_archive(archive_dir=bundle, root=restored)
+
+    remaining = {p.relative_to(restored).as_posix() for p in restored.rglob("*") if p.is_file()}
+    assert remaining == {existing}
+    assert (restored / existing).read_bytes() == b"existing target record"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"instructions": "Changed method"},
+        {"attempt": 2},
+        {"run": _RUN | {"issuer_id": "other"}},
+        {"retained_response_sha256": "0" * 64},
+    ],
+    ids=["instructions", "attempt", "run", "replayed-response"],
+)
+def test_archive_and_verify_refuse_tampered_answered_request(
+    tmp_path: Path, changes: dict[str, object]
+) -> None:
+    source, bundle, rejected = (tmp_path / name for name in ("source", "archive", "rejected"))
+    digest, _, _ = _completed_run(source, answered=True)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+
+    for root in (source, bundle):
+        (path,) = (root / RUN).glob("requests/CP-1/*/1.request.json")
+        request = json.loads(path.read_bytes()) | changes
+        path.write_text(json.dumps(request), encoding="utf-8")
+    reason = "not the request its folder was named for"
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.archive_sealed_files(root=source, destination=rejected, runs={"r1": digest})
+    assert not rejected.exists()
+
+    _relist_archive_files(bundle, manifest)
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.verify_sealed_archive(bundle)
+
+
 @pytest.mark.parametrize("fault", ["missing", "tampered", "manifest", "receipt", "kind"])
 def test_refuses_invalid_completion_before_archive_publication(tmp_path: Path, fault: str) -> None:
     source, bundle = tmp_path / "source", tmp_path / "archive"
@@ -395,13 +627,16 @@ def test_archive_and_verify_refuse_completed_seal_without_run(tmp_path: Path, ki
         ("seal", None, "requires run identity"),
         ("seal", "not-a-dict", "requires run identity"),
         ("workflow", None, "requires run identity"),
+        ("workflow", "not-a-dict", "requires run identity"),
         ("workflow", _RUN | {"issuer_name": " "}, "does not state the run's issuer_name"),
         ("seal", _RUN | {"issuer_name": ""}, "delivery manifest names a different run"),
         ("seal", _RUN | {"run_id": "other"}, "delivery manifest names a different run"),
         ("view", None, "delivered report does not name its run"),
+        ("view", "not-a-dict", "delivered report does not name its run"),
         ("view", _RUN | {"issuer_id": "other"}, "delivered report names a different run"),
         ("seal", _RUN | {"phase_selection": {"CP-1": ["1"]}}, "different analysis scope"),
         ("view", _RUN | {"phase_selection": {"CP-1": ["1"]}}, "different analysis scope"),
+        ("workflow", _RUN | {"phase_selection": {"CP-1": ["1"]}}, "different analysis scope"),
     ],
 )
 def test_archive_and_verify_refuse_invalid_run_identity(

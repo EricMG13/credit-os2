@@ -19,7 +19,16 @@ from types import MappingProxyType
 from typing import Any, BinaryIO
 
 from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthorityRevoked
-from deploy_workflow.library_index import REPORT_KIND, Refused, run_identity, same_identity
+from deploy_workflow.library_index import (
+    ANSWERED,
+    REPORT_KIND,
+    Refused,
+    _log_execution,
+    chain_execution,
+    run_identity,
+    same_identity,
+    sent_request,
+)
 from deploy_workflow.owners.cpos_history import (
     _handoff_attempt_authority,
     _receipt_signal_authority,
@@ -32,6 +41,8 @@ from deploy_workflow.owners.cpos_history import (
 MANIFEST_NAME = "sealed-archive-manifest.json"
 SCHEMA_VERSION = 1
 _RUNS, _PORTFOLIOS = "_engine/runs", "_engine/reference_portfolios/runs"
+_STATE, _CALLS = "_engine/state", "live/calls.jsonl"
+_PROVENANCE = "execution_provenance"
 _EDITIONS, _RECEIPT = "editions", "delivery.json"
 _SNAPSHOT_KIND = "cpos-handoff-snapshot/1"
 _RESPONSE, _REQUEST = ".response.md", ".request.json"
@@ -215,7 +226,7 @@ def _verify_run_identity(
     view: Mapping[str, object],
     *,
     snapshot: bool,
-) -> None:
+) -> dict[str, str]:
     workflow_run, seal_run = workflow.get("run"), seal.get("run")
     if not isinstance(seal_run, dict) or not isinstance(workflow_run, dict):
         raise SealedArchiveError("Completed archive run requires run identity.")
@@ -236,6 +247,24 @@ def _verify_run_identity(
             )
     except Refused as error:
         raise SealedArchiveError(str(error)) from error
+    return identity
+
+
+def _verify_answered_requests(
+    folder: Path, completion: _Record, identity: Mapping[str, str]
+) -> None:
+    modules = _object(completion.get("modules"))
+    execution = _object(completion.get("module_execution"))
+    for module, response in modules.items():
+        mode = execution.get(module)
+        if not isinstance(mode, str) or mode not in ANSWERED:
+            continue
+        if not isinstance(response, str):
+            raise SealedArchiveError("Invalid completed module path.")
+        try:
+            sent_request(folder, module, response, identity)
+        except Refused as error:
+            raise SealedArchiveError(str(error)) from error
 
 
 def _check_completion_handoffs(
@@ -317,6 +346,7 @@ class _Inventory:
         self.root, self.stage, self.scanned = root, stage, 0
         self.paths: dict[str, PurePosixPath] = {}
         self.files: list[_Record] = []
+        self.completed_runs: list[tuple[str, Mapping[str, Any], str]] = []
 
     def take(self, relative: str, pin: str | None = None, source: Path | None = None) -> _Record:
         key = relative.casefold()
@@ -338,6 +368,14 @@ class _Inventory:
     def json(self, relative: str, pin: str | None = None) -> dict[str, Any]:
         pin = self.take(relative, pin)["sha256"]
         return _json((self.stage or self.root) / relative, pin)
+
+    def _take_if_new(self, relative: str) -> Path:
+        existing = self.paths.get(relative.casefold())
+        if existing is None:
+            self.take(relative)
+        else:
+            _require(existing == PurePosixPath(relative), "Invalid inventory.")
+        return (self.stage or self.root) / relative
 
     def children(self, path: Path, *, optional: bool = False, count: bool = True) -> list[Path]:
         if not _directory(path):
@@ -498,9 +536,70 @@ class _Inventory:
         self._handoffs(folder, seal, extra)
         staged = self.stage or self.root
         view = _json(staged / relative / "view.json", _digest(pins.get("view.json")))
-        _verify_run_identity(seal, workflow, view, snapshot=snapshot)
+        identity = _verify_run_identity(seal, workflow, view, snapshot=snapshot)
+        _verify_answered_requests(staged / folder, completion, identity)
         receipt = _json(staged / relative / _RECEIPT, receipt_sha)
         _verify_completion_signal(staged / folder, digest, seal, receipt, extra)
+        self._take_call_log(folder)
+        workflow_run = _object(workflow.get("run"))
+        direct = _log_execution(staged / folder, workflow_run, workflow.get("instructions"))
+        if direct is None:
+            raise SealedArchiveError("Invalid run call log.")
+        self.completed_runs.append((PurePosixPath(folder).name, workflow_run, direct))
+
+    def _take_call_log(self, folder: str) -> None:
+        if (info := _entry(self.root / folder / "live")) is not None:
+            _require(S_ISDIR(info.st_mode), "Invalid run live directory.")
+            relative = f"{folder}/{_CALLS}"
+            if _entry(self.root / relative) is not None:
+                self._take_if_new(relative)
+
+    def _resume_parent(self, current: str) -> str:
+        relative = f"{_STATE}/{current}.json"
+        _require(_entry(self.root / relative) is not None, "Missing ancestor inbox state record.")
+        record = _json(self._take_if_new(relative))
+        parent = record.get("resumed_from", "")
+        if record.get("id") != current or not isinstance(parent, str):
+            raise SealedArchiveError("Invalid run inbox state record.")
+        return _segment(parent, identifier=True) if parent else ""
+
+    def _take_ancestor(self, parent: str, identity: Mapping[str, str]) -> None:
+        folder = f"{_RUNS}/{parent}"
+        _require(_directory(self.root / folder), "Missing ancestor run directory.")
+        workflow_path = self._take_if_new(f"{folder}/workflow.json")
+        workflow = _json(workflow_path)
+        run = workflow.get("run")
+        try:
+            same_identity(run, identity, f"{parent}'s workflow.json")
+        except Refused as error:
+            raise SealedArchiveError("Invalid run execution provenance.") from error
+        self._take_call_log(folder)
+        direct = _log_execution(workflow_path.parent, run, workflow.get("instructions"))
+        _require(direct is not None, "Invalid run execution provenance.")
+
+    def _take_resume_chain(self, name: str, run: Mapping[str, Any]) -> None:
+        identity = run_identity(run)
+        seen = {name}
+        current = name
+        while parent := self._resume_parent(current):
+            _require(parent not in seen and len(seen) < _MAX_GROUPS, "Invalid resume chain.")
+            seen.add(parent)
+            self._take_ancestor(parent, identity)
+            current = parent
+
+    def _execution_provenance(self) -> list[_Record]:
+        if not self.completed_runs or (info := _entry(self.root / _STATE)) is None:
+            return []
+        _require(S_ISDIR(info.st_mode), "Invalid run state directory.")
+        start = len(self.files)
+        for name, run, direct in self.completed_runs:
+            if _entry(self.root / _STATE / f"{name}.json") is None:
+                continue
+            self._take_resume_chain(name, run)
+            folder = (self.stage or self.root) / _RUNS / name
+            shown = chain_execution(folder, direct, run)
+            _require(shown is not None, "Invalid run execution provenance.")
+        return self.files[start:]
 
     def _portfolio(self, run_id: str) -> dict[str, Any]:
         folder, start = Path(_PORTFOLIOS, run_id), len(self.files)
@@ -528,12 +627,17 @@ class _Inventory:
         for names in (runs, ids):
             unique = {_segment(name, identifier=True).casefold() for name in names}
             _require(len(unique) == len(names), "Duplicate archive run identifier.")
-        return {
+        runs_out = [self._run(name, _digest(runs[name])) for name in sorted(runs)]
+        provenance = self._execution_provenance()
+        manifest = {
             "schema_version": SCHEMA_VERSION,
-            "runs": [self._run(name, _digest(runs[name])) for name in sorted(runs)],
+            "runs": runs_out,
             "reference_portfolios": [self._portfolio(run_id) for run_id in sorted(ids)],
             "editions": [] if html is None else self._editions(html),
         }
+        if provenance:
+            manifest[_PROVENANCE] = provenance
+        return manifest
 
     def check_tree(self, ids: Sequence[str]) -> None:
         files = {*self.paths.values(), PurePosixPath(MANIFEST_NAME)}
@@ -589,7 +693,10 @@ def _index(rows: object, key: str) -> dict[str, dict[str, Any]]:
 
 def _inventory_index(manifest: dict[str, Any]) -> dict[str, Any]:
     groups = {group: _index(manifest.get(group), key) for group, _, key in _GROUPS}
-    return manifest | groups | {_EDITIONS: _index(manifest.get(_EDITIONS), "file")}
+    indexed = manifest | groups | {_EDITIONS: _index(manifest.get(_EDITIONS), "file")}
+    if _PROVENANCE in manifest:
+        indexed[_PROVENANCE] = _index(manifest[_PROVENANCE], "path")
+    return indexed
 
 
 @_archive_errors()
@@ -686,19 +793,34 @@ class _Restore:
         for entry in entries:
             relative = entry[key]
             output = target / Path(relative).relative_to(prefix)
-            with _reader(archive / relative) as reader:
-                parent = self._dir(output.parent)
-                name = _relative(output, parent)
-                _require(_entry(name, parent) is None, "Restore file already exists.")
-                with _writer(name, parent) as writer:
-                    identity = os.fstat(writer.fileno())
-                    self.undo.callback(self._remove_created, output, identity)
-                    _copy(reader, writer)
-            self._dir(output.parent)
-            with _reader(name, parent, identity) as saved:
-                match = _copy(saved) == (entry["sha256"], entry["bytes"])
-                _require(match, "Restore digest mismatch.")
-            self._dir(output.parent)
+            self._copy_entry(archive / relative, output, entry)
+
+    def provenance(self, archive: Path, root: Path, entries: list[_Record]) -> None:
+        for entry in entries:
+            relative = PurePosixPath(entry["path"])
+            parts = relative.parts
+            _require(
+                len(parts) >= 3 and parts[:2] in {("_engine", "state"), ("_engine", "runs")},
+                "Invalid execution provenance path.",
+            )
+            for part in parts[2:]:
+                _segment(part)
+            self._copy_entry(archive / relative, root / relative, entry)
+
+    def _copy_entry(self, source: Path, output: Path, entry: _Record) -> None:
+        with _reader(source) as reader:
+            parent = self._dir(output.parent)
+            name = _relative(output, parent)
+            _require(_entry(name, parent) is None, "Restore file already exists.")
+            with _writer(name, parent) as writer:
+                identity = os.fstat(writer.fileno())
+                self.undo.callback(self._remove_created, output, identity)
+                _copy(reader, writer)
+        self._dir(output.parent)
+        with _reader(name, parent, identity) as saved:
+            match = _copy(saved) == (entry["sha256"], entry["bytes"])
+            _require(match, "Restore digest mismatch.")
+        self._dir(output.parent)
 
 
 @_archive_errors()
@@ -717,6 +839,8 @@ def restore_sealed_archive(
             for row in manifest[group]:
                 relative = f"{prefix}/{row[key]}"
                 restore.group(archive_dir, root / relative, relative, row["files"])
+        if provenance := manifest.get(_PROVENANCE):
+            restore.provenance(archive_dir, root, provenance)
         if editions and editions_dir is not None:
             restore.group(archive_dir, editions_dir.absolute(), _EDITIONS, editions)
         undo.pop_all()
