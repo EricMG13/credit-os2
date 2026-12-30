@@ -1236,7 +1236,7 @@ def run_dispatch_cli(case, monkeypatch, capsys, *, tier=None, candidate=None):
     return returncode, json.loads(output.out)
 
 
-@pytest.mark.parametrize("select_home", [False, True])
+@pytest.mark.parametrize("select_home", [False, True, None])
 def test_codex_home_is_scoped_to_both_processes(
     dispatch_case, monkeypatch, capsys, tmp_path, select_home
 ):
@@ -1248,7 +1248,11 @@ def test_codex_home_is_scoped_to_both_processes(
     (home / "auth.json").write_text('{"fixture": "not-for-output"}')
     alias = tmp_path / "account-alias"
     alias.symlink_to(home, target_is_directory=True)
-    monkeypatch.setenv("CODEX_HOME", "inherited-codex-home")
+    inherited = "inherited-codex-home"
+    if select_home is None:
+        monkeypatch.delenv("CODEX_HOME", raising=False)
+    else:
+        monkeypatch.setenv("CODEX_HOME", inherited)
     if select_home:
         case.argv.extend(("--codex-home", str(alias)))
     popen, environments = dev_dispatch.subprocess.Popen, []
@@ -1264,9 +1268,12 @@ def test_codex_home_is_scoped_to_both_processes(
     with closing_db(case.db) as db:
         route = case.event(db, "route:a1", "route-resolved")
         observed = case.event(db, "observed:a1", "worker-result")
-    expected = {**os.environ, "CODEX_HOME": str(home.resolve())} if select_home else None
+    default = Path.home() / ".codex" if select_home is None else Path(inherited)
+    effective = home.resolve() if select_home else default
+    expected = {**os.environ, "CODEX_HOME": str(effective)}
     assert environments == [expected, expected]
-    assert os.environ["CODEX_HOME"] == "inherited-codex-home"
+    assert os.environ.get("CODEX_HOME") == (None if select_home is None else inherited)
+    assert route["codex_profile_label"] == effective.name
     for record in (output, route, observed):
         if select_home:
             assert record["codex_home_label"] == ".codex-b"
@@ -3476,6 +3483,12 @@ def test_gemini_bucket_ids_keep_the_proving_id_past_the_bound():
     buckets.append({"id": "gemini-5h", "remaining_fraction": 0.5})
     reply = {"command": {"data": {"groups": [{"buckets": buckets}]}}}
     assert "gemini-5h" in dev_dispatch._gemini_bucket_ids(reply)
+    for bucket, value in (("gemini-5", 0.5), ("gemini-5h", 0.0)):
+        buckets[-1] = {"id": bucket, "remaining_fraction": value}
+        assert dev_dispatch._gemini_bucket_ids(reply, ("gemini-5h",)) == []
+    buckets[-1]["description"] = "models within this group: gemini-5h, gemini-5m"
+    buckets[-1].update(id="gemini-5", remaining_fraction=0.5)
+    assert dev_dispatch._gemini_bucket_ids(reply, ("gemini-5h",)) == ["gemini-5h"]
 
 
 def test_gemini_usage_unwritable_temp_parent_is_the_refusal(monkeypatch, tmp_path):
@@ -3591,3 +3604,19 @@ def test_gemini_review_that_moves_head_fails(gemini_case, monkeypatch, capsys, t
     assert (rc, state, final_text) == (125, "settled", "")
     assert payload["error"] == "reviewer worktree HEAD must equal --candidate"
     assert (payload["route_verified"], payload["observed_model"]) == (False, None)
+
+
+@pytest.mark.parametrize("reaped", [True, False])
+def test_dynamic_cleanup_does_not_certify_uncertain_exit(monkeypatch, reaped):
+    from tools import dev_dispatch
+
+    process = mock.Mock(pid=123)
+    waitid = mock.Mock(return_value=object(), side_effect=ChildProcessError if reaped else None)
+    killpg = mock.Mock()
+    monkeypatch.setattr(os, "waitid", waitid)
+    monkeypatch.setattr(os, "killpg", killpg)
+    monkeypatch.setattr(time, "monotonic", mock.Mock(side_effect=[0, 0, 3]))
+    evidence = {"local_terminated": False}
+    dev_dispatch._cleanup_app_server(process, None, evidence=evidence)
+    assert evidence["local_terminated"] is False
+    assert killpg.call_args == (None if reaped else mock.call(process.pid, 0))

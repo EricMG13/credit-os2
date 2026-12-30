@@ -26,6 +26,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path, PurePosixPath
 from tarfile import TarError
 from typing import Any, cast
@@ -35,10 +36,14 @@ if not __package__:
 
 from tools import dev_codespace as cloud
 from tools.dev_ledger import (
+    DYNAMIC_MODE,
     OVERRUN_REFUSAL,
+    active_dynamic_expiry,
     admissible_route,
     capacity_available,
     connect,
+    dynamic_claim,
+    dynamic_policy_state,
     event,
     launch_run,
     model_name_parts,
@@ -160,6 +165,7 @@ def _kill_group(proc: subprocess.Popen[bytes]) -> None:
     leftovers are still reachable. The two documented fail-open cases are a group that is
     already gone (ProcessLookupError) and macOS's EPERM (PermissionError) for a zombie leader
     alone in its group, where nothing is left to kill."""
+    os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -168,7 +174,18 @@ def _kill_group(proc: subprocess.Popen[bytes]) -> None:
         if os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
             raise  # a live leader we may not signal: waiting on it would be unbounded
         print(f"agy cleanup: pid {proc.pid} exited leader (EPERM), no kill", file=sys.stderr)
-    proc.wait()
+    proc.wait(timeout=5)
+
+
+def _confirm_group_absent(pgid: int) -> None:
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    raise TimeoutError("local process group still exists after cleanup")
 
 
 def _checkout_root(path: Path) -> Path | None:
@@ -198,18 +215,21 @@ def _provider_id(value: object) -> str | None:
     return value if isinstance(value, str) and _PROVIDER_ID.fullmatch(value) else None
 
 
-def _gemini_bucket_ids(reply: object) -> list[str]:
+def _gemini_bucket_ids(reply: object, models: tuple[str, ...] = ()) -> list[str]:
     node: object = reply
     for key in ("command", "data", "groups"):
         node = node.get(key) if isinstance(node, dict) else None
     groups = node
-    buckets = [
-        bucket
+    entries = [
+        (group, bucket)
         for group in (groups if isinstance(groups, list) else [])
         if isinstance(group, dict) and isinstance(group.get("buckets"), list)
         for bucket in group["buckets"]
         if isinstance(bucket, dict)
     ]
+    if models:
+        return _positive_gemini_models(entries, models)
+    buckets = [bucket for _, bucket in entries]
     ids = [i for b in buckets if (i := _provider_id(b.get("id"))) is not None]
     proven = any(
         _provider_id(b.get("id")) is not None
@@ -222,6 +242,23 @@ def _gemini_bucket_ids(reply: object) -> list[str]:
     return sorted(dict.fromkeys(ids), key=lambda i: not i.startswith("gemini-"))[:32]
 
 
+def _positive_gemini_models(
+    entries: list[tuple[dict[str, Any], dict[str, Any]]], models: tuple[str, ...]
+) -> list[str]:
+    eligible = set()
+    for group, bucket in entries:
+        fraction = bucket.get("remaining_fraction")
+        if not (_is_fraction(fraction) and fraction > 0):
+            continue
+        eligible.add(_provider_id(bucket.get("id")))
+        for value in (group.get("description"), bucket.get("description")):
+            if isinstance(value, str):
+                match = re.search(r"models within this group:([^\n]*)", value, re.IGNORECASE)
+                if match:
+                    eligible.update(_provider_id(member.strip()) for member in match[1].split(","))
+    return sorted(set(models) & eligible)
+
+
 def _wait_unreaped(proc: subprocess.Popen[bytes], timeout: float) -> None:
     """`proc.wait(timeout)` that leaves the exited leader unreaped for `_kill_group`."""
     deadline = time.monotonic() + timeout
@@ -231,7 +268,7 @@ def _wait_unreaped(proc: subprocess.Popen[bytes], timeout: float) -> None:
         time.sleep(0.05)
 
 
-def verify_gemini_usage(cwd: Path, timeout: int) -> list[str]:
+def verify_gemini_usage(cwd: Path, timeout: int, *, models: tuple[str, ...] = ()) -> list[str]:
     """Prove a subscription route from `agy usage --json`; return the bucket ids seen."""
     try:
         with tempfile.TemporaryFile() as out:
@@ -245,6 +282,7 @@ def verify_gemini_usage(cwd: Path, timeout: int) -> list[str]:
             finally:
                 if owned:
                     _kill_group(proc)
+                    _confirm_group_absent(proc.pid)
             out.seek(0)
             stdout = out.read()
         if proc.returncode != 0:
@@ -252,7 +290,7 @@ def verify_gemini_usage(cwd: Path, timeout: int) -> list[str]:
         reply = json.loads(stdout)
     except (OSError, subprocess.SubprocessError, ValueError, RecursionError) as exc:
         raise ValueError(GEMINI_USAGE_REFUSAL) from exc
-    return _gemini_bucket_ids(reply)
+    return _gemini_bucket_ids(reply, models)
 
 
 def _gemini_precheck(
@@ -273,6 +311,8 @@ def _gemini_precheck(
         "SELECT 1 FROM attempts WHERE run=? AND id=?", (args.run, args.attempt)
     ).fetchone():
         raise ValueError("attempt id already exists for this run")
+    if policy.get("admission_mode") == DYNAMIC_MODE:
+        return
     run = db.execute("SELECT cap, workers FROM runs WHERE id=?", (args.run,)).fetchone()
     limits = db.execute("SELECT cap, workers FROM project_limits WHERE id=1").fetchone()
     for scope, row, name in ((args.run, run, "run"), (None, limits, "project")):
@@ -291,7 +331,17 @@ def _gemini_usage(context: DispatchContext, seconds: int) -> dict[str, object]:
         return {"passed": True, "bucket_ids": _gemini_bucket_ids(reply)}
     try:
         with _outside_dir(context.cwd) as empty:
-            ids = verify_gemini_usage(empty, min(seconds, 30))
+            models: tuple[str, ...] = ()
+            if getattr(context, "dynamic", False):
+                routes = (context.resolved["route"], context.resolved.get("canary_route"))
+                models = tuple(route["model"] for route in routes if route)
+            ids = (
+                verify_gemini_usage(empty, min(seconds, 30), models=models)
+                if models
+                else verify_gemini_usage(empty, min(seconds, 30))
+            )
+            if models and set(models) - set(ids):
+                raise ValueError("dynamic Gemini dispatch requires positive quota for its model")
     except OSError as exc:  # no writable directory outside the checkout: the refusal
         raise ValueError(GEMINI_USAGE_REFUSAL) from exc
     return {"passed": True, "bucket_ids": ids}
@@ -445,6 +495,8 @@ class DispatchContext:
     doc_identities: dict[Path, tuple[Path, int, int]] = field(default_factory=dict)
     codex_home: Path | None = None
     gemini_documents: dict[str, tuple[Path | bytes, str]] = field(default_factory=dict)
+    dynamic: bool = False
+    codex_profile: tuple[Path, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -698,7 +750,6 @@ def _open_app_server(
 ) -> subprocess.Popen[bytes]:
     env = None
     if codex_home is not None:
-        _require_codex_auth(codex_home)
         env = {**os.environ, "CODEX_HOME": str(codex_home)}
     return _spawn(
         command,
@@ -748,7 +799,12 @@ def _cleanup_app_server(
                     and process.wait(timeout=5) == 0
                 )
         finally:
-            _stop_app_server(process)
+            if evidence is not None and "local_terminated" in evidence:
+                _kill_group(process)
+                _confirm_group_absent(process.pid)
+                evidence["local_terminated"] = True
+            else:
+                _stop_app_server(process)
     except (OSError, subprocess.TimeoutExpired) as exc:
         if primary_error is None and evidence is None:
             raise
@@ -758,6 +814,8 @@ def _cleanup_app_server(
             evidence["cleanup_error"] = _sanitize_remote_error("cleanup", exc) if ssh else str(exc)
             if ssh:
                 evidence["remote_terminated"] = False
+            elif "local_terminated" in evidence:
+                evidence["local_terminated"] = False
 
 
 def _catalogue_page(page: dict[str, Any]) -> dict[str, set[str]]:
@@ -829,8 +887,9 @@ def run_codex(
             request.command, request.launcher_cwd or Path(request.cwd), request.codex_home
         )
     except OSError:
-        if tier_evidence is not None and request.launcher_cwd is not None:
-            tier_evidence["spawn_failed"] = True
+        if tier_evidence is not None:
+            key = "spawn_failed" if request.launcher_cwd is not None else "local_terminated"
+            tier_evidence[key] = True
         raise
     started = time.monotonic()
     deadline = started + request.timeout
@@ -906,7 +965,9 @@ def run_codex(
         _cleanup_app_server(
             process,
             sys.exception() if result is None else None,
-            evidence=result if result is not None else tier_evidence,
+            evidence=tier_evidence
+            if tier_evidence is not None and "local_terminated" in tier_evidence
+            else result if result is not None else tier_evidence,
             ssh=request.launcher_cwd is not None,
         )
     return result
@@ -1195,6 +1256,12 @@ def _check_codex_home_boundary(codex_home: Path | None, cwd: Path, coordinator: 
     _require_codex_auth(codex_home)
 
 
+def _effective_local_codex_home(codex_home: Path | None) -> tuple[Path, str]:
+    raw = os.environ.get("CODEX_HOME", "")
+    path = codex_home or (Path(raw).expanduser() if raw.strip() else Path.home() / ".codex")
+    return path, path.name
+
+
 def _codex_home_evidence(home: Path | None) -> dict[str, str]:
     return {"codex_home_label": home.name} if home is not None else {}
 
@@ -1323,6 +1390,9 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
         doc_identities=identities,
         codex_home=codex_home,
         gemini_documents=staged,
+        codex_profile=_effective_local_codex_home(codex_home)
+        if args.client == "codex" and remote is None
+        else None,
     )
 
 
@@ -1356,6 +1426,24 @@ def authorize_dispatch(
     return policy, _dispatch_time(db, context)
 
 
+def _dispatch_claim(db: sqlite3.Connection, context: DispatchContext) -> None:
+    args, role = context.args, context.cohort.role
+    if context.remote:
+        raise ValueError("dynamic capacity dispatch does not allow remote Codespaces")
+    claim = dynamic_claim(db, args.run, args.attempt)
+    expected = (args.session_id, args.parent_attempt, str(context.cwd), role, args.revision)
+    keys = ("session_id", "parent_job", "worktree", "role", "revision")
+    if args.timeout > claim["timeout_seconds"] or expected != tuple(claim[k] for k in keys):
+        raise ValueError("dispatch does not match the dynamic claim")
+    if args.client == "codex":
+        label = context.codex_home.name if context.codex_home is not None else None
+        account = {".codex": "CXA", ".codex-b": "CXB"}.get(label or "")
+        if account != claim["account"] or claim["exclusive_account"] != 1:
+            raise ValueError("dynamic Codex claim requires its explicit exclusive profile")
+    elif args.client != "gemini" or role != "reviewer" or claim["account"] != "GEM-DEFAULT":
+        raise ValueError("dynamic Gemini claim requires the reviewer subscription account")
+
+
 def _dispatch_time(
     db: sqlite3.Connection,
     context: DispatchContext,
@@ -1381,7 +1469,9 @@ def _dispatch_time(
                 now,
             ),
         )
-        if require_active:
+        if require_active and context.dynamic:
+            expires = active_dynamic_expiry(db, args.run, args.attempt, now)
+        elif require_active:
             state = db.execute(
                 "SELECT state, EXISTS (SELECT 1 FROM events WHERE run=a.run AND id=?) AS exited "
                 "FROM attempts a WHERE run=? AND id=?",
@@ -1488,6 +1578,10 @@ def admit_dispatch(
         role=route_data.role,
     )
 
+    receipt = {"worktree": str(context.cwd), "dynamic_admission": context.dynamic}
+    if context.codex_profile:
+        receipt["codex_profile_label"] = context.codex_profile[1]
+
     def admit(connection: sqlite3.Connection) -> None:
         _verify_strict_docs(context)
         if (
@@ -1544,6 +1638,7 @@ def admit_dispatch(
                 **proof,
                 **remote,
                 **_codex_home_evidence(context.codex_home),
+                **(receipt if not context.remote else {}),
                 **_spec_ref_evidence(context),
             },
         )
@@ -1681,7 +1776,6 @@ def run_gemini(
     *,
     documents: Mapping[str, tuple[Path | bytes, str]] | None = None,
 ) -> tuple[dict[str, Any], int]:
-    """Run agy outside every checkout (D691), always reaping its group."""
     with _outside_dir(cwd) as scratch, _outside_dir(cwd) as empty:
         if documents:
             _stage_gemini_documents(empty, documents)
@@ -1703,6 +1797,7 @@ def run_gemini(
             finally:
                 if owned:
                     _kill_group(proc)
+                    _confirm_group_absent(proc.pid)
         stdout, stderr = (scratch / "out").read_bytes(), (scratch / "err").read_bytes()
     if timed_out:
         return _gemini_failure(argv, prompt, 124, "agy-timeout")
@@ -1723,6 +1818,10 @@ def _run_codex_guarded(
     if remote:
         command = cloud.build_ssh_codex_argv(remote[0])
     try:
+        if context.dynamic and before_turn is not None:
+            tier_evidence["local_terminated"] = True
+            remaining_seconds = min(remaining_seconds, before_turn())
+            tier_evidence["local_terminated"] = False
         result = run_codex(
             CodexRequest(
                 command,
@@ -1733,8 +1832,8 @@ def _run_codex_guarded(
                 remaining_seconds,
                 service_tier=context.args.service_tier,
                 launcher_cwd=context.cwd if remote else None,
-                require_service_tier=bool(remote),
-                codex_home=context.codex_home,
+                require_service_tier=bool(remote or context.dynamic),
+                codex_home=context.codex_profile[0] if context.codex_profile else None,
                 sandbox_mode="read-only"
                 if context.cohort.role == "reviewer"
                 else "workspace-write",
@@ -2071,7 +2170,10 @@ def _verify_dispatched_documents(context: DispatchContext) -> None:
 
 
 def execute_dispatch(
-    context: DispatchContext, selected: dict[str, Any], remaining_seconds: int
+    context: DispatchContext,
+    selected: dict[str, Any],
+    remaining_seconds: int,
+    before_turn: Callable[[], int] | None = None,
 ) -> DispatchOutcome:
     started = time.time()
     tier_evidence: dict[str, object] = {
@@ -2080,22 +2182,39 @@ def execute_dispatch(
     }
     if context.args.client == "gemini":
         options = {"documents": context.gemini_documents} if context.gemini_documents else {}
+        if before_turn is not None:
+            remaining_seconds = min(remaining_seconds, before_turn())
         result, returncode = run_gemini(
             context.cwd, context.prompt, selected["route"]["model"], remaining_seconds, **options
         )
+        if context.dynamic:
+            result["local_terminated"] = True
     else:
-        result, returncode = _run_codex_guarded(context, selected, remaining_seconds, tier_evidence)
+        result, returncode = _run_codex_guarded(
+            context, selected, remaining_seconds, tier_evidence, before_turn=before_turn
+        )
     try:
-        if context.args.client == "gemini":
+        if context.args.client == "gemini" and not context.dynamic:
             _check_candidate(context.cwd, context.cohort.role, context.args.candidate)
         _verify_dispatched_documents(context)
-    except (OSError, ValueError) as exc:
-        result["error"] = str(exc)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        result["error"] = result.get("error") or str(exc)
         returncode = 125
         if context.args.client == "gemini":
             result.update(final_text="", route_verified=False, model=None)
     result.update(tier_evidence)
     return DispatchOutcome(result, returncode, round(time.time() - started, 3))
+
+
+def _dispatch_local_claim(
+    db: sqlite3.Connection, context: DispatchContext, selected: dict[str, Any]
+) -> DispatchOutcome:
+    remaining = partial(_dispatch_time, db, context, require_active=True)
+    try:
+        return execute_dispatch(context, selected, context.args.timeout, before_turn=remaining)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        failure, code = _gemini_failure([], context.prompt, 125, str(exc))
+        return DispatchOutcome(failure, code, 0)
 
 
 def _settle_attempt(db: sqlite3.Connection, args: argparse.Namespace) -> None:
@@ -2134,6 +2253,26 @@ def finish_dispatch(
                     outcome = replace(outcome, returncode=125)
             if outcome.returncode != 0:
                 _clear_remote_output(outcome.result, context.args.client)
+        if context.dynamic:
+            args, result = context.args, outcome.result
+            terminated = result.get("local_terminated") is True
+            result["local_terminated"] = terminated
+            settle = settle and terminated
+            try:
+                active_dynamic_expiry(db, args.run, args.attempt, int(time.time()))
+                _check_candidate(context.cwd, context.cohort.role, args.candidate)
+                if not terminated:
+                    raise ValueError("local cleanup could not confirm process group exit")
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                result.update(
+                    error=result.get("error") or str(exc), model=None, route_verified=False
+                )
+                outcome = replace(outcome, returncode=125)
+                result["completion_authorized"] = False
+            else:
+                result["completion_authorized"] = outcome.returncode == 0
+            if outcome.returncode:
+                result["final_text"] = ""
         response = _record_dispatch(db, context, selected, outcome)
     if settle:
         _settle_attempt(db, context.args)
@@ -2158,6 +2297,8 @@ def _record_dispatch(
     for key in ("cleanup_error", "remote_terminated"):
         if key in result:
             tier_evidence[key] = result[key]
+    if context.dynamic:
+        tier_evidence.update({k: result[k] for k in ("local_terminated", "completion_authorized")})
     gemini_proof: dict[str, object] = (
         {
             "argv": result["argv"],
@@ -2304,13 +2445,16 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
     with connect(args.db) as db:
         ensure_registry_schema(db)
         policy, remaining_seconds = authorize_dispatch(db, context)
+        context = replace(context, dynamic=dynamic_policy_state(db, args.run) == "dynamic")
+        if context.dynamic:
+            _dispatch_claim(db, context)
         if args.service_tier is not None:
             command = cloud.build_ssh_codex_argv(context.remote[0]) if context.remote else None
             catalogue = read_service_tiers(
                 context.cwd,
                 min(remaining_seconds, 30),
                 command=command,
-                codex_home=context.codex_home,
+                codex_home=context.codex_profile[0] if context.codex_profile else None,
             )
             context = replace(context, service_tiers=catalogue)
             policy, remaining_seconds = authorize_dispatch(db, context)
@@ -2333,11 +2477,13 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
             return finish_dispatch(
                 db, context, selected, outcome, settle=outcome.result["remote_terminated"]
             )
-        if args.client == "gemini":
-            selected = admit_dispatch(db, context, policy, subscription=subscription)
+        selected = admit_dispatch(db, context, policy, subscription=subscription)
+        if context.dynamic:
+            outcome = _dispatch_local_claim(db, context, selected)
+        elif args.client == "gemini":
             return _run_admitted_gemini(db, context, selected)
-        selected = admit_dispatch(db, context, policy)
-        outcome = execute_dispatch(context, selected, remaining_seconds)
+        else:
+            outcome = execute_dispatch(context, selected, remaining_seconds)
         return finish_dispatch(db, context, selected, outcome)
 
 
@@ -2348,6 +2494,8 @@ def main() -> int:
     parser.add_argument("--cohort", type=Path, required=True)
     parser.add_argument("--run", required=True)
     parser.add_argument("--attempt", required=True)
+    parser.add_argument("--session-id")
+    parser.add_argument("--parent-attempt")
     parser.add_argument("--revision", type=int, required=True)
     parser.add_argument("--base", required=True)
     parser.add_argument("--task")

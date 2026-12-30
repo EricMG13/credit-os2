@@ -2727,3 +2727,36 @@ def test_confirm_remote_exit_validates_reason_before_starting_transaction(tmp_pa
                 conn, argparse.Namespace(run="run-a", id="a", reason=" ")
             )
         assert statements == []
+
+
+def test_dynamic_guard_reconciles_and_drains(tmp_path):
+    path = tmp_path / "ledger.sqlite"
+    with closing(dev_ledger.connect(path)) as db:
+        db.execute("INSERT INTO runs(id,spec,plan,cap,workers,created) VALUES('r','s','p',0,1,0)")
+        claim = """INSERT INTO dynamic_claims VALUES
+            ('a','r',1,NULL,'session','reviewer','CXA',1,'/tree',NULL,'pending',60,0,0)"""
+        with pytest.raises(sqlite3.IntegrityError, match="invalid or conflicting"):
+            db.execute(claim)
+    assert call(path, "enable-dynamic-guard", "--external-table", "external_claims").returncode == 0
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE external_claims(account TEXT,phase TEXT)")
+        db.execute("INSERT INTO external_claims VALUES('CXB','running')")
+        db.commit()
+    with closing(dev_ledger.connect(path)) as db:
+        db.execute(claim)
+        with pytest.raises(sqlite3.IntegrityError, match="ext_cross_dynamic"):
+            db.execute("UPDATE external_claims SET account='CXA'")
+        db.execute("UPDATE dynamic_claims SET phase='preflight'")
+        db.execute("UPDATE dynamic_claims SET phase='running'")
+        db.execute("INSERT INTO attempts VALUES('r','a',1,'active',0,NULL,'reviewer')")
+        with pytest.raises(sqlite3.IntegrityError, match="close dynamic claim"):
+            db.execute("UPDATE attempts SET state='settled'")
+        assert db.execute("SELECT state FROM attempts").fetchone()[0] == "active"
+    assert json.loads(call(path, "rollback-dynamic").stdout)["drained"] is False
+    with closing(dev_ledger.connect(path)) as db:
+        with pytest.raises(sqlite3.IntegrityError, match="ext_cross_dynamic"):
+            db.execute("INSERT INTO external_claims VALUES('CXA','running')")
+        db.execute("UPDATE dynamic_claims SET phase='closed'")
+        with pytest.raises(sqlite3.IntegrityError, match="transition"):
+            db.execute("UPDATE dynamic_claims SET created=1")
+    assert json.loads(call(path, "rollback-dynamic").stdout)["triggers_removed"] is True
