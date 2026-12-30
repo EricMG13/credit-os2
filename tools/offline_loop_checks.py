@@ -52,20 +52,29 @@ def build_scorecard_buckets(
     """Build top-level analytical, formatting, and other scorecard summary buckets."""
     t = split_issue_counts(agg)
     s2 = sum(int(r["candidate"]["signature"]["S2_missing_upstreams"]) for r in issuers)
-    s6 = sum(int(r["candidate"]["signature"]["S6_mismatch_count"]) for r in issuers)
+    s6_vals = [int(r["candidate"]["signature"]["S6_mismatch_count"]) for r in issuers]
+    s6 = sum(v for v in s6_vals if v > 0)
+    s6_invalid = sum(1 for v in s6_vals if v < 0)
     gf = sum(int(r["candidate"]["golden_facts"]["failed"]) for r in issuers)
     ana_cats = {k: int(agg.get(k, 0)) for k in sorted(ANALYTICAL_CATEGORIES)}
     fmt_cats = {k: int(agg.get(k, 0)) for k in sorted(FORMATTING_CATEGORIES)}
-    cross = {"S2_missing_upstreams": s2, "S6_mismatch_count": s6, "golden_facts_failed": gf}
+    cross = {
+        "S2_missing_upstreams": s2,
+        "S6_mismatch_count": s6,
+        "S6_invalid_count": s6_invalid,
+        "golden_facts_failed": gf,
+    }
     ana_tot, fmt_tot = t["analytical_issue_count"], t["formatting_issue_count"]
-    oth_tot, oth_cats = t["other_issue_count"], {"other": int(agg.get("other", 0))}
+    known = ANALYTICAL_CATEGORIES | FORMATTING_CATEGORIES
+    oth_tot = t["other_issue_count"]
+    oth_cats = {k: int(v) for k, v in sorted(agg.items()) if k not in known}
     return {
         **t,
         "analytical_defects": {
             "review_issue_count": ana_tot,
             "categories": ana_cats,
             "cross_surface": cross,
-            "total_signals": ana_tot + s2 + s6 + gf,
+            "total_signals": ana_tot + s2 + s6 + s6_invalid + gf,
         },
         "formatting_friction": {"review_issue_count": fmt_tot, "categories": fmt_cats},
         "other_issues": {"review_issue_count": oth_tot, "categories": oth_cats},
@@ -153,8 +162,8 @@ def _check_handoff_regex(
     fact: Mapping[str, Any], run_dir: Path, comp: Mapping[str, Any]
 ) -> str | None:
     module, pattern = str(fact.get("module") or ""), fact.get("pattern")
-    if not module or not isinstance(pattern, str):
-        return "handoff_regex requires module and pattern"
+    if not module or not isinstance(pattern, str) or not pattern:
+        return "handoff_regex requires module and non-empty pattern"
     mods = comp.get("modules")
     raw = mods.get(module) if isinstance(mods, dict) else None
     rel = raw.get("path") if isinstance(raw, dict) else raw
@@ -174,19 +183,24 @@ def _check_handoff_regex(
 def _check_report_call(fact: Mapping[str, Any], delivery: Path | None) -> str | None:
     if delivery is None or not (path := delivery / "report-view.json").is_file():
         return "missing delivery report-view.json"
-    if (expected := fact.get("expected")) is None:
-        return "report_call requires expected"
+    expected = fact.get("expected")
+    if expected is None or not str(expected).strip():
+        return "report_call requires non-empty expected"
     call, target = _load_json_obj(path).get("call"), fact.get("label") or fact.get("field")
     if isinstance(call, dict) and target:
-        actual = str(call.get(str(target), ""))
-        return None if actual == str(expected) else f"call[{target!r}]={actual!r} != {expected!r}"
+        key = str(target)
+        if key not in call or call[key] is None:
+            return f"call missing key {key!r}"
+        actual = str(call[key])
+        return None if actual == str(expected) else f"call[{key!r}]={actual!r} != {expected!r}"
     items = [it for it in call if isinstance(it, dict)] if isinstance(call, list) else []
     if target is not None:
         items = [it for it in items if it.get("label") == str(target)]
-    vals = [
-        str(it.get("value_text") if it.get("value_text") is not None else it.get("value", ""))
-        for it in items
-    ]
+    vals: list[str] = []
+    for it in items:
+        raw = it.get("value_text") if it.get("value_text") is not None else it.get("value")
+        if raw is not None:
+            vals.append(str(raw))
     return None if str(expected) in vals else f"call value {expected!r} not found (got={vals!r})"
 
 
@@ -369,7 +383,10 @@ def run_preflight(
     env = sanitized_env()
     drv = driver_path or (Path(__file__).resolve().parent / "host_codex_driver.py")
     resolved_codex, ver_res, auth_res = _check_codex_cli(codex_bin, env)
-    canary = _check_event_schema_canary(resolved_codex, drv, env, skip_codex_exec)
+    if not skip_codex_exec and (not ver_res["ok"] or not auth_res["ok"]):
+        canary: dict[str, Any] = {"ok": False, "status": "skipped_prior_failure"}
+    else:
+        canary = _check_event_schema_canary(resolved_codex, drv, env, skip_codex_exec)
     checks = {
         "pdf_backend": _check_pdf_backend(),
         "ocr_tools": _check_ocr_tools(env),
@@ -380,6 +397,8 @@ def run_preflight(
     ok = all(bool(i["ok"]) for i in checks.values())
     report: dict[str, Any] = {"schema": PREFLIGHT_SCHEMA, "ok": ok, "checks": checks}
     if json_out is not None:
+        if json_out.is_symlink():
+            raise FileExistsError(f"Refusing to overwrite symlink: {json_out}")
         json_out.parent.mkdir(parents=True, exist_ok=True)
         json_out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report

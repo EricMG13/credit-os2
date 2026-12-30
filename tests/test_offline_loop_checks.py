@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tools import offline_issuer_loop as oil
 from tools import offline_loop_checks as olc
 
@@ -89,7 +91,8 @@ def test_analytical_vs_formatting_split_in_scorecard(tmp_path: Path) -> None:
     _wj(rd / "signature-scan.json", {"CP-1": s2})
     iss = {"issuer_id": "acme", "pathway": "credit_snapshot", "existing_run_dir": str(rd)}
     _wj(m := tmp_path / "m.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [iss]})
-    assert _sc(m, out := tmp_path / "out") == 1
+    out = tmp_path / "out"
+    assert _sc(m, out) == 1
     card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
     assert (card["analytical_issue_count"], card["formatting_issue_count"]) == (1, 48)
     assert card["other_issue_count"] == 1 and card["analytical_defects"]["total_signals"] == 2
@@ -141,3 +144,61 @@ def test_preflight_checks_sanitizes_env_and_canary(tmp_path: Path, monkeypatch: 
     assert oil.main(["run", "--manifest", str(m), "--out", str(tmp_path / "r"), "--preflight"]) == 1
     dry = ["run", "--manifest", str(m), "--out", str(tmp_path / "r"), "--preflight", "--dry-run"]
     assert oil.main(dry) == 0
+
+
+def test_scorecard_buckets_s6_invalid_and_unknown_categories() -> None:
+    def _iss(s6: int) -> dict[str, Any]:
+        sig = {"S2_missing_upstreams": 0, "S6_mismatch_count": s6}
+        return {"candidate": {"signature": sig, "golden_facts": {"failed": 0}}}
+
+    two = olc.build_scorecard_buckets([_iss(1), _iss(-1)], {"custom_other": 2})
+    cross = two["analytical_defects"]["cross_surface"]
+    assert cross["S6_mismatch_count"] == 1 and cross["S6_invalid_count"] == 1
+    assert two["analytical_defects"]["total_signals"] >= 2
+    assert two["other_issues"]["categories"] == {"custom_other": 2}
+    one = olc.build_scorecard_buckets([_iss(-1)], {})
+    assert one["analytical_defects"]["cross_surface"]["S6_mismatch_count"] == 0
+    assert one["analytical_defects"]["cross_surface"]["S6_invalid_count"] == 1
+    assert one["analytical_defects"]["total_signals"] >= 1
+
+
+def test_report_call_and_handoff_regex_reject_empty_inputs(tmp_path: Path) -> None:
+    rd = _make_full_run(tmp_path / "empty")
+    deliv = rd / "deliveries" / "d1"
+    _wj(deliv / "report-view.json", {"call": {"Recommendation": "Buy"}})
+    assert olc._check_report_call(_f("c1", "report_call", field="Miss", expected=""), deliv)
+    assert olc._check_report_call(_f("c2", "report_call", field="Miss", expected="Buy"), deliv)
+    _wj(deliv / "report-view.json", {"call": [{"kind": "fact", "label": "Missing"}]})
+    assert olc._check_report_call(_f("c3", "report_call", label="Missing", expected=""), deliv)
+    comp = olc.pick_completion(rd)
+    assert olc._check_handoff_regex(_f("h", "handoff_regex", module="CP-1", pattern=""), rd, comp)
+
+
+def test_preflight_skips_canary_on_auth_failure_and_refuses_symlink(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    mp = monkeypatch
+    (driver := tmp_path / "driver.py").write_text("# fake\n", encoding="utf-8")
+    mp.setattr(olc.shutil, "which", lambda name: f"/usr/bin/{name}")
+    mp.setattr(olc.importlib.util, "find_spec", lambda n: object() if n == "pypdf" else None)
+    mp.setattr(olc.importlib.metadata, "version", lambda n: "7.2.0")
+    mp.setattr(olc, "_check_ocr_tools", lambda _env: {"ok": True})
+    seen: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(cmd)
+        if cmd[1:2] == ["--version"]:
+            return subprocess.CompletedProcess(cmd, 0, "codex 1.0\n", "")
+        if cmd[1:3] == ["login", "status"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "not logged in\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    mp.setattr(olc.subprocess, "run", fake_run)
+    rep = olc.run_preflight(driver_path=driver)
+    assert not rep["ok"]
+    assert rep["checks"]["event_schema_canary"] == {"ok": False, "status": "skipped_prior_failure"}
+    assert not any(c[1:2] == ["exec"] for c in seen)
+    sym = tmp_path / "out.json"
+    sym.symlink_to(tmp_path / "target.json")
+    with pytest.raises(FileExistsError):
+        olc.run_preflight(driver_path=driver, skip_codex_exec=True, json_out=sym)
