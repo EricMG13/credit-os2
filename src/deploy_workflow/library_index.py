@@ -439,15 +439,14 @@ def _verified_delivery_pins(
     completion: Mapping[str, Any],
 ) -> tuple[str, str, bool, str | None, object]:
     manifest_sha = completion.get("delivery_manifest_sha256")
-    delivery_sha = completion.get("delivery_sha256")
     report_sha = completion.get("report_sha256")
     delivery_id = completion.get("delivery_id")
     if "delivery_id" in completion and not isinstance(delivery_id, str):
         raise Refused("invalid delivery_id")
     if not isinstance(manifest_sha, str) or not _SHA.match(manifest_sha):
         raise Refused("the completion record names no delivery manifest")
-    by_receipt = isinstance(delivery_sha, str) and _SHA.match(delivery_sha) is not None
-    stated = delivery_sha if by_receipt else report_sha
+    by_receipt = "delivery_sha256" in completion
+    stated = completion["delivery_sha256"] if by_receipt else report_sha
     if not isinstance(stated, str) or not _SHA.match(stated):
         raise Refused("the completion record names no delivery receipt or report")
     return manifest_sha, stated, by_receipt, delivery_id, report_sha

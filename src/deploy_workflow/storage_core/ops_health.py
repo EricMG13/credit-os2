@@ -183,11 +183,8 @@ def _strip_id_prefix(issuer: str) -> str:
 
 
 def _grant_revoked(value: str, revoked: AbstractSet[str]) -> bool:
-    return (
-        issuer_grant_key(value) in revoked
-        or value in revoked
-        or _strip_id_prefix(value) in revoked
-    )
+    keys = (issuer_grant_key(value), value, _strip_id_prefix(value))
+    return any(key in revoked for key in keys)
 
 
 def check_edition_grant(

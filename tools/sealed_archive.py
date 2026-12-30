@@ -19,7 +19,7 @@ from types import MappingProxyType
 from typing import Any, BinaryIO
 
 from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthorityRevoked
-from deploy_workflow.library_index import REPORT_KIND
+from deploy_workflow.library_index import REPORT_KIND, Refused, run_identity, same_identity
 from deploy_workflow.owners.cpos_history import (
     _handoff_attempt_authority,
     _receipt_signal_authority,
@@ -178,32 +178,64 @@ def _receipt_by_digest(
 def _completed_receipt(
     folder: str, completion: _Record, receipts: Mapping[str, _Receipt]
 ) -> tuple[str, _Receipt]:
-    if "delivery_id" not in completion:
-        receipt_sha = completion.get("delivery_sha256")
-        by_receipt = isinstance(receipt_sha, str) and _SHA.fullmatch(receipt_sha) is not None
-        stated = _digest(receipt_sha if by_receipt else completion.get("report_sha256"))
-        return _receipt_by_digest(receipts, stated, by_receipt=by_receipt)
+    receipt_pin = (
+        _digest(completion["delivery_sha256"]) if "delivery_sha256" in completion else None
+    )
+    report_pin = _digest(completion["report_sha256"]) if "report_sha256" in completion else None
+    stated = receipt_pin if receipt_pin is not None else report_pin
+    if stated is None:
+        raise SealedArchiveError("Completion must name a delivery or report digest.")
 
-    delivery_id = _segment(completion["delivery_id"])
-    relative = f"{folder}/deliveries/{delivery_id}"
-    if relative not in receipts:
-        raise SealedArchiveError("No archived delivery matches the completion delivery ID.")
-    receipt_sha, pins = receipts[relative]
-    checked = False
-    if "delivery_sha256" in completion:
-        _require(
-            receipt_sha == _digest(completion["delivery_sha256"]),
-            "Completion delivery ID names a different receipt.",
+    by_id = "delivery_id" in completion
+    if by_id:
+        delivery_id = _segment(completion["delivery_id"])
+        relative = f"{folder}/deliveries/{delivery_id}"
+        if relative not in receipts:
+            raise SealedArchiveError("No archived delivery matches the completion delivery ID.")
+        receipt = receipts[relative]
+    else:
+        relative, receipt = _receipt_by_digest(receipts, stated, by_receipt=receipt_pin is not None)
+
+    receipt_sha, pins = receipt
+    if receipt_pin is not None:
+        _require(receipt_sha == receipt_pin, "Completion delivery ID names a different receipt.")
+    if report_pin is not None:
+        message = (
+            "Completion delivery ID names a different receipt."
+            if by_id
+            else "Completion names a different report."
         )
-        checked = True
-    if "report_sha256" in completion:
+        _require(pins.get("report.html") == report_pin, message)
+    return relative, receipt
+
+
+def _verify_run_identity(
+    seal: Mapping[str, object],
+    workflow: Mapping[str, object],
+    view: Mapping[str, object],
+    *,
+    snapshot: bool,
+) -> None:
+    workflow_run, seal_run = workflow.get("run"), seal.get("run")
+    if not isinstance(seal_run, dict) or not isinstance(workflow_run, dict):
+        raise SealedArchiveError("Completed archive run requires run identity.")
+    scope = workflow_run.get("phase_selection", {})
+    try:
+        identity = run_identity(workflow_run)
+        same_identity(seal_run, identity, "the delivery manifest")
         _require(
-            pins.get("report.html") == _digest(completion["report_sha256"]),
-            "Completion delivery ID names a different receipt.",
+            seal_run.get("phase_selection", {}) == scope,
+            "The delivery manifest names a different analysis scope.",
         )
-        checked = True
-    _require(checked, "Completion must name a delivery or report digest.")
-    return relative, (receipt_sha, pins)
+        if not snapshot or "run" in view:
+            view_run = view.get("run")
+            same_identity(view_run, identity, "the delivered report")
+            _require(
+                isinstance(view_run, dict) and view_run.get("phase_selection", {}) == scope,
+                "The delivered report names a different analysis scope.",
+            )
+    except Refused as error:
+        raise SealedArchiveError(str(error)) from error
 
 
 def _check_completion_handoffs(
@@ -448,7 +480,6 @@ class _Inventory:
         if not records and "run" not in seal:
             self._handoffs(folder, seal, {})
             return
-        _require("run" in seal, "Completed archive run requires run identity.")
         _require(len(records) == 1, "Expected one sealed run completion record.")
         [(name, pin)] = records
         completion = self.json(f"{folder}/{name}", pin)
@@ -459,14 +490,15 @@ class _Inventory:
         snapshot = seal.get("layout") is None
         kind = _SNAPSHOT_KIND if snapshot else REPORT_KIND
         _require(completion.get("kind") == kind, "Completion kind differs from the seal.")
-        self.json(f"{folder}/workflow.json", _digest(completion.get("workflow_sha256")))
+        workflow = self.json(f"{folder}/workflow.json", _digest(completion.get("workflow_sha256")))
         relative, (receipt_sha, pins) = _completed_receipt(folder, completion, receipts)
         extra = _check_completion_handoffs(
             completion, _object(seal.get("handoffs")), pins, snapshot=snapshot
         )
         self._handoffs(folder, seal, extra)
         staged = self.stage or self.root
-        _json(staged / relative / "view.json", _digest(pins.get("view.json")))
+        view = _json(staged / relative / "view.json", _digest(pins.get("view.json")))
+        _verify_run_identity(seal, workflow, view, snapshot=snapshot)
         receipt = _json(staged / relative / _RECEIPT, receipt_sha)
         _verify_completion_signal(staged / folder, digest, seal, receipt, extra)
 
