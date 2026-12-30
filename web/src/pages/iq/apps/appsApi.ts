@@ -76,6 +76,38 @@ export type AppShare = Record<"shareId" | "appId" | "deskId", string> &
     revokedReason: string | null;
   };
 type AppReceipt = AppRevision & { replayed: boolean };
+export type StarterTemplate = MethodRef & {
+  templateId: string;
+  title: string;
+  purpose: string;
+  heldClauses: string[];
+  qualificationStatus: "verified" | "unverified_requalification_required";
+};
+export type QualificationExample = {
+  templateId: string;
+  title: string;
+  methodId: string;
+  status: "unavailable_held";
+  activationAllowed: boolean;
+  heldReason: string;
+  safeAlternative: { templateId: string; mode: string; label: string };
+};
+export type AppTemplatesResponse = {
+  templates: StarterTemplate[];
+  qualificationExamples: QualificationExample[];
+};
+export type InstantiateTemplateRequest = {
+  appId: string;
+  operationId: string;
+  title?: string;
+  purpose?: string;
+  suggestedText?: string;
+};
+export type InstantiateTemplateResponse = {
+  app: AppReceipt;
+  templateId: string;
+  heldClauses: string[];
+};
 type ScreenReceipt = AppReceipt & { screenId: string; refToken: string };
 type WriteRequest = { expectedRev: number; operationId: string };
 type DefinitionRequest = { operationId: string; definition: AppDefinition };
@@ -148,8 +180,16 @@ export interface TrialGrid extends TrialCounts {
 }
 
 const APPS = "/connected/iq/apps";
+const APP_TEMPLATES = "/connected/iq/app-templates";
 const appPath = (appId: string) => `${APPS}/${encodeURIComponent(appId)}`;
 const sharesPath = (appId: string) => `${appPath(appId)}/shares`;
+export const listAppTemplates = (signal?: AbortSignal) =>
+  request<AppTemplatesResponse>(APP_TEMPLATES, { signal });
+export const instantiateAppTemplate = (templateId: string, body: InstantiateTemplateRequest) =>
+  request<InstantiateTemplateResponse>(
+    `${APP_TEMPLATES}/${encodeURIComponent(templateId)}/instantiate`,
+    json("POST", body),
+  );
 export const getAppCatalogue = (signal?: AbortSignal) =>
   call<AppCatalogue>("/connected/iq/app-catalogue", { signal });
 export const listApps = (signal?: AbortSignal) =>

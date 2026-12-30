@@ -6,6 +6,7 @@ import { useResource } from "../../connected/useResource";
 import * as api from "./appsApi";
 import type { AppBlock, AppDefinition, AppPreview, SavedApp } from "./appsApi";
 import { AppSharingPanel } from "./AppSharingPanel";
+import { AppTemplatesPanel, TemplateHolds } from "./AppTemplatesPanel";
 import { TrialGridPanel } from "./TrialGridPanel";
 
 const DRAFT: AppDefinition = {
@@ -27,7 +28,7 @@ const DRAFT: AppDefinition = {
   },
 };
 const BLOCK_LIMIT = 12;
-const VIEWS = ["Composer", "Trial-3 Grid", "Sharing & Versions"] as const;
+const VIEWS = ["Composer", "Templates", "Trial-3 Grid", "Sharing & Versions"] as const;
 const RELOAD_FAILURE =
   "Rolled back app, but failed to reload its live state. Reopen it from Saved apps.";
 const LIVE_LABELS = {
@@ -63,6 +64,9 @@ function Composer() {
   const [blocks, setBlocks] = useState<AppBlock[]>([]);
   const [view, setView] = useState<(typeof VIEWS)[number]>("Composer");
   const [sharingOpened, setSharingOpened] = useState(false);
+  const [templatesOpened, setTemplatesOpened] = useState(false);
+  const [safeAlternativeLabel, setSafeAlternativeLabel] = useState("");
+  const [templateHolds, setTemplateHolds] = useState(() => new Map<string, string[]>());
   const [mutating, onBusyChange] = useState(false);
   const [restricted, setRestricted] = useState(false);
   const [preview, setPreview] = useState<AppPreview>();
@@ -105,16 +109,36 @@ function Composer() {
     setMessage(undefined);
     clear();
   }
-  async function loadApp(id: string, rollbackSignal?: AbortSignal) {
-    const app = await api.getApp(id, rollbackSignal).catch((error: unknown) => {
-      if (!rollbackSignal || rollbackSignal.aborted) throw error;
-      reset();
-      setMessage({ error: true, text: RELOAD_FAILURE });
-      throw error;
-    });
-    if (rollbackSignal?.aborted) return;
+  async function loadApp(id: string, signal?: AbortSignal) {
+    const app = await api.getApp(id, signal);
+    if (signal?.aborted) return;
     const ordered = [...app.definition.blocks].sort((a, b) => a.order - b.order);
     reset({ ...app, definition: { ...app.definition, blocks: ordered } });
+  }
+  async function reloadAfterRollback(appId: string, signal: AbortSignal) {
+    try {
+      await loadApp(appId, signal);
+    } catch (error) {
+      if (!signal.aborted) {
+        reset();
+        setMessage({ error: true, text: RELOAD_FAILURE });
+      }
+      throw error;
+    }
+  }
+  async function openInstantiatedApp(appId: string, signal: AbortSignal, clauses: string[] = []) {
+    if (clauses.length) setTemplateHolds((holds) => new Map(holds).set(appId, clauses));
+    listing.retry();
+    try {
+      await loadApp(appId, signal);
+    } catch {
+      if (signal.aborted) return;
+      setMessage({
+        error: true,
+        text: "The app was created. Reopen it from Saved apps to load it.",
+      });
+    }
+    if (!signal.aborted) setView("Composer");
   }
   function selectApp(id: string) {
     clear();
@@ -219,6 +243,7 @@ function Composer() {
           <Input key={id} label="App ID" name="appId" defaultValue={id} isReadOnly={!!id} />
           <Input label="Title" name="title" value={title} onChange={setTitle} maxLength={120} />
         </div>
+        {id && <TemplateHolds clauses={templateHolds.get(id) ?? []} />}
         {!restricted && (
           <details className="rounded-md border border-border-hairline p-2" open>
             <summary className="cursor-pointer font-semibold">Live capability catalogue</summary>
@@ -271,7 +296,7 @@ function Composer() {
       </fieldset>
     </form>
   );
-  const sharing = { app: saved ?? null, onReloadApp: loadApp, onBusyChange };
+  const sharing = { app: saved ?? null, onReloadApp: reloadAfterRollback, onBusyChange };
   return (
     <>
       <div role="group" aria-label="App views" className="flex flex-wrap gap-2 p-2">
@@ -286,6 +311,7 @@ function Composer() {
             onPress={() => {
               setView(label);
               if (label === "Sharing & Versions") setSharingOpened(true);
+              if (label === "Templates") setTemplatesOpened(true);
             }}
           >
             {label}
@@ -294,7 +320,28 @@ function Composer() {
       </div>
       {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
       {composerForm}
+      {templatesOpened && (
+        <div hidden={view !== "Templates"}>
+          <AppTemplatesPanel
+            busy={busy}
+            onBusyChange={onBusyChange}
+            onOpenApp={openInstantiatedApp}
+            onOpenSafeAlternative={(label) => {
+              setSafeAlternativeLabel(label);
+              setView("Trial-3 Grid");
+            }}
+          />
+        </div>
+      )}
       <div hidden={view !== "Trial-3 Grid"}>
+        {safeAlternativeLabel && (
+          <p
+            role="status"
+            className="border-t border-border-hairline bg-surface-subtle p-3 text-small"
+          >
+            {safeAlternativeLabel}. LL-2 remains held.
+          </p>
+        )}
         <TrialGridPanel definition={definition} />
       </div>
       {sharingOpened && (
