@@ -338,6 +338,91 @@ it.each([
   },
 );
 
+it.each([
+  ["Attach to screen", `${APP}/screen-ref`, "owner", 1],
+  ["Run preview", `${APPS}/preview`, "shared", 1],
+  ["Run preview", `${APPS}/preview`, "desk_default", 2],
+] as const)(
+  "reloads a changed grant after %s at %s for a %s source (rev %i)",
+  async (action, endpoint, accessRole, rev) => {
+    let attempted = false;
+    const original = { ...saved, accessRole, grantedVersion: 1, rev, definition };
+    const replacement = {
+      ...original,
+      accessRole: "desk_default",
+      grantedVersion: 2,
+      version: 2,
+      rev: 2,
+      definition: { title: "Desk review", blocks: [cmpBlock] },
+    };
+    setup(false, (path) => {
+      if (path === APPS) return Response.json({ apps: [original] });
+      if (path === APP) return Response.json(attempted ? replacement : original);
+      if (path === endpoint) {
+        attempted = true;
+        return notFound();
+      }
+    });
+    await openSaved();
+    fill("Screen ID", "screen-1");
+    click(action);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your access to this app changed; reloaded the current authorized version.",
+    );
+    expect(input("Title")).toHaveValue("Desk review");
+    expect(input("Saved apps")).toHaveValue("review");
+    expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
+    expect(order()).toHaveLength(1);
+  },
+);
+
+it("keeps the app and bindings when an attach 404 cannot be confirmed", async () => {
+  let attempted = false;
+  setup(false, (path) => {
+    if (path === `${APP}/screen-ref`) {
+      attempted = true;
+      return notFound();
+    }
+    if (path === APP && attempted) return Response.json({ error: "unavailable" }, { status: 503 });
+  });
+  await openSaved();
+  fill("Screen ID", "screen-1");
+  fill("Issuers", "issuer_a");
+  click("Attach to screen");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not confirm app access. Try again.",
+  );
+  expect(input("Saved apps")).toHaveValue("review");
+  expect(input("Title")).toHaveValue("Relative value");
+  expect(input("Screen ID")).toHaveValue("screen-1");
+  expect(input("Issuers")).toHaveValue("issuer_a");
+});
+
+it("hides a missing saved app after a detail 404 and keeps the new draft", async () => {
+  const listing = deferredResponse();
+  let requested = false;
+  const { requests } = setup(false, (path) => {
+    if (path === APP) {
+      requested = true;
+      return notFound();
+    }
+    if (path === APPS && requested) return listing.response;
+  });
+  await screen.findByRole("option", { name: "Relative value" });
+  fill("Title", "New draft");
+  fill("Add a field", "0");
+  fill("Saved apps", "review");
+  expect(await screen.findByRole("alert")).toHaveTextContent(appUnavailable);
+  expect(screen.queryByRole("option", { name: "Relative value" })).toBeNull();
+  expect(input("Saved apps")).toHaveValue("");
+  expect(input("Title")).toHaveValue("New draft");
+  expect(order()).toHaveLength(1);
+  await waitFor(() => {
+    expect(requests.filter(({ path }) => path === APPS)).toHaveLength(2);
+  });
+  await listing.resolve(Response.json({ apps: [] }));
+});
+
 it("hides an invalidated app immediately and through a failed list retry until reauthorized", async () => {
   const refresh = deferredResponse();
   let revoked = false;
@@ -384,6 +469,24 @@ it("invalidates a missing app during stale preview recovery with one detail rech
   expect(await screen.findByRole("alert")).toHaveTextContent(appUnavailable);
   expect(input("Title")).toHaveValue("");
   expect(requests.filter(({ path }) => path === APP)).toHaveLength(2);
+});
+
+it("explains how to recover when reloading a stale preview definition fails", async () => {
+  let previewed = false;
+  setup(false, (path) => {
+    if (path === `${APPS}/preview`) {
+      previewed = true;
+      return Response.json({ error: "stale_revision" }, { status: 409 });
+    }
+    if (path === APP && previewed) return Promise.reject(new TypeError("Failed to fetch"));
+  });
+  await openSaved();
+  click("Run preview");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This app changed in another session, but reloading it failed. Reopen it from Saved apps and try again.",
+  );
+  expect(input("Title")).toHaveValue("Relative value");
+  expect(screen.queryByRole("region", { name: "Source Preview" })).toBeNull();
 });
 
 it("discards a late Composer preview after the selected app's sharing read reports a 404", async () => {

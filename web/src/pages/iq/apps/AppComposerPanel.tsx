@@ -6,7 +6,8 @@ import { RequestError } from "../../connected/api";
 import { useResource } from "../../connected/useResource";
 import * as api from "./appsApi";
 import type { AppBlock, AppDefinition, AppPreview, PreviewAppRequest, SavedApp } from "./appsApi";
-import { AppSharingPanel } from "./AppSharingPanel";
+import { AppSharingPanel, RECHECK_INCONCLUSIVE } from "./AppSharingPanel";
+import type { SourceRecheck } from "./AppSharingPanel";
 import { AppTemplatesPanel, TemplateHolds } from "./AppTemplatesPanel";
 import { TrialGridPanel } from "./TrialGridPanel";
 
@@ -55,6 +56,9 @@ const RELOAD_FAILURE =
   "Rolled back app, but failed to reload its live state. Reopen it from Saved apps.";
 const PREVIEW_RELOADED =
   "This app was updated in another session; reloaded the latest version before previewing.";
+const PREVIEW_RELOAD_FAILURE =
+  "This app changed in another session, but reloading it failed. Reopen it from Saved apps and try again.";
+const GRANT_UPDATED = "Your access to this app changed; reloaded the current authorized version.";
 const APP_UNAVAILABLE = "This app is no longer available under your current access.";
 const LIVE_LABELS = {
   obsolete_capability_schema: "Obsolete capability schema",
@@ -136,14 +140,17 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   const [mutating, setMutating] = useState(false);
   const [busy, startTransition] = useTransition();
   const [message, setMessage] = useState<{ text: string; error?: true }>();
+  const refreshAndCheckApps = useCallback(() => {
+    setAccessCheckGen(listSeq.current + 1);
+    refreshApps();
+  }, [refreshApps]);
   const refreshResources = useCallback(() => {
     setPreview(undefined);
-    setAccessCheckGen(listSeq.current + 1);
     refreshCatalogue();
-    refreshApps();
+    refreshAndCheckApps();
     setLoadTemplates(() => api.listAppTemplates.bind(null));
     setRefreshTick((tick) => tick + 1);
-  }, [refreshCatalogue, refreshApps]);
+  }, [refreshCatalogue, refreshAndCheckApps]);
   useEffect(() => {
     const revalidate = (event: Event) => {
       if (event.type !== "focus" && document.visibilityState !== "visible") return;
@@ -207,23 +214,27 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     },
     [reset],
   );
+  const markUnavailable = useCallback(
+    (revokedId: string) => {
+      const clearAtGen = listSeq.current + 1;
+      setUnavailable(({ ids }) => ({ ids: new Set(ids).add(revokedId), clearAtGen }));
+      setCreatedApps((created) =>
+        Object.fromEntries(Object.entries(created).filter(([appId]) => appId !== revokedId)),
+      );
+      refreshApps();
+      setMessage({ error: true, text: APP_UNAVAILABLE });
+    },
+    [refreshApps],
+  );
   const invalidateSaved = useCallback(
-    (revokedId?: string) => {
+    (revokedId: string) => {
       activeTask.current?.abort();
       pendingWrite.current = null;
       setPendingReload(undefined);
       reset();
-      if (revokedId) {
-        const clearAtGen = listSeq.current + 1;
-        setUnavailable(({ ids }) => ({ ids: new Set(ids).add(revokedId), clearAtGen }));
-        setCreatedApps((created) =>
-          Object.fromEntries(Object.entries(created).filter(([appId]) => appId !== revokedId)),
-        );
-      }
-      refreshApps();
-      setMessage({ error: true, text: APP_UNAVAILABLE });
+      markUnavailable(revokedId);
     },
-    [reset, refreshApps],
+    [reset, markUnavailable],
   );
   useEffect(() => {
     if (!pendingReload) return;
@@ -288,7 +299,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   const listingAlert = listing.error && (
     <div className="flex flex-wrap items-center gap-2">
       <p role="alert">Saved apps could not be refreshed.</p>
-      <Action label="Retry saved apps" onPress={refreshApps} />
+      <Action label="Retry saved apps" onPress={refreshAndCheckApps} />
     </div>
   );
   if (!catalogue.value || !listing.value)
@@ -342,8 +353,9 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   async function loadApp(id: string, signal?: AbortSignal, createFailure?: string) {
     const app = await api.getApp(id, signal).catch((error: unknown) => {
       if (signal?.aborted) throw error;
-      if (id === saved?.appId && api.appUnavailableMask(error)) {
-        invalidateSaved(id);
+      if (api.appUnavailableMask(error)) {
+        if (id === saved?.appId) invalidateSaved(id);
+        else markUnavailable(id);
         return;
       }
       onAccessError(error);
@@ -426,18 +438,35 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     clear();
   }
   const edited = blocks !== base.blocks || title !== base.title;
-  async function recheckSavedApp(appId: string, signal: AbortSignal): Promise<boolean> {
+  async function recheckSavedApp(current: SavedApp, signal: AbortSignal): Promise<SourceRecheck> {
     try {
-      await api.getApp(appId, signal);
-      return false;
-    } catch (recheck) {
-      if (signal.aborted) return true;
-      if (api.appUnavailableMask(recheck)) {
-        invalidateSaved(appId);
-        return true;
+      const fresh = await api.getApp(current.appId, signal);
+      if (signal.aborted) return "handled";
+      const oldRole = current.accessRole ?? "owner";
+      const newRole = fresh.accessRole ?? "owner";
+      if (
+        newRole !== oldRole ||
+        (newRole !== "owner" &&
+          ((fresh.grantedVersion ?? fresh.version) !==
+            (current.grantedVersion ?? current.version) ||
+            fresh.rev !== current.rev))
+      ) {
+        showSaved(fresh);
+        setMessage({ error: true, text: GRANT_UPDATED });
+        return "handled";
       }
-      onAccessError(recheck);
-      return api.appPermissionDenied(recheck);
+      return "valid";
+    } catch (recheck) {
+      if (signal.aborted) return "handled";
+      if (api.appUnavailableMask(recheck)) {
+        invalidateSaved(current.appId);
+        return "handled";
+      }
+      if (api.appPermissionDenied(recheck)) {
+        onAccessError(recheck);
+        return "handled";
+      }
+      return "inconclusive";
     }
   }
   async function runPreview(bindings: PreviewAppRequest["bindings"], signal: AbortSignal) {
@@ -470,7 +499,9 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
           invalidateSaved(pinned.appId);
           return;
         }
-        throw failure;
+        if (api.appPermissionDenied(failure)) throw failure;
+        setMessage({ error: true, text: PREVIEW_RELOAD_FAILURE });
+        return;
       }
       setMessage({ error: true, text: PREVIEW_RELOADED });
     } else {
@@ -535,7 +566,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   const run = (task: Task) => {
     if (busy || pendingReload || locks.current.owners.size || !form.current) return;
     if (readOnly && task !== "preview") return;
-    const scopedAppId = saved && (task !== "preview" || !edited) ? saved.appId : undefined;
+    const scopedApp = task !== "preview" || !edited ? saved : undefined;
     const data = new FormData(form.current);
     const read = (name: string) => {
       const value = data.get(name);
@@ -566,12 +597,17 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
       } catch (failure) {
         if (aborted()) return;
         if (task !== "preview" && api.definitiveAppFailure(failure)) pendingWrite.current = null;
-        if (scopedAppId && api.appUnavailableMask(failure)) {
+        if (scopedApp && api.appUnavailableMask(failure)) {
           if (task === "save") {
-            invalidateSaved(scopedAppId);
+            invalidateSaved(scopedApp.appId);
             return;
           }
-          if ((await recheckSavedApp(scopedAppId, signal)) || aborted()) return;
+          const outcome = await recheckSavedApp(scopedApp, signal);
+          if (outcome === "handled" || aborted()) return;
+          if (outcome === "inconclusive") {
+            setMessage({ error: true, text: RECHECK_INCONCLUSIVE });
+            return;
+          }
         }
         onAccessError(failure);
         setMessage({
@@ -710,7 +746,8 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     activePointer,
     onReloadApp: loadApp,
     onBusyChange: onSharingBusy,
-    onCloned: refreshApps,
+    onCloned: refreshAndCheckApps,
+    onRecheckSource: saved ? (signal: AbortSignal) => recheckSavedApp(saved, signal) : undefined,
     onAccessError,
     onUnavailable: invalidateSaved,
     refreshTick,

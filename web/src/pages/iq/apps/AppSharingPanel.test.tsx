@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, expect, it, vi } from "vitest";
 import { AppComposerPanel } from "./AppComposerPanel";
 import { AppSharingPanel } from "./AppSharingPanel";
-import type { AppShare } from "./appsApi";
+import type { AppShare, SavedApp } from "./appsApi";
 
 const APPS = "/connected/iq/apps";
 const APP = `${APPS}/review`;
@@ -195,6 +195,54 @@ it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (a
   expect(await screen.findByRole("option", { name: "Private review" })).toHaveValue(clone.appId);
 });
 
+it("withholds rollback while a post-clone listing is pending and clears a missing source", async () => {
+  const copy = {
+    appId: "personal",
+    version: 1,
+    rev: 1,
+    status: "private",
+    title: "Private review",
+  };
+  let cloned = false;
+  let finishListing: (response: Response) => void = vi.fn();
+  const pendingListing = new Promise<Response>((resolve) => {
+    finishListing = resolve;
+  });
+  const fetch = fixture((path) => {
+    if (path === `${APP}/clone`) {
+      cloned = true;
+      return Response.json(copy);
+    }
+    if (path === APPS && cloned) return pendingListing;
+    if (path === VERSIONS) return Response.json({ versions: [{ version: 1 }, { version: 2 }] });
+    if (path === SHARES) return Response.json({ shares: [] });
+  });
+  await openApp();
+  click("Sharing & Versions");
+  expect(await screen.findByRole("button", { name: "Roll back pointer" })).toBeEnabled();
+  fill(/^New private app ID/, copy.appId);
+  click("Clone to private copy");
+  expect(await screen.findByText("Cloned to personal v1")).toBeVisible();
+  await waitFor(() => {
+    expect(fetch.mock.calls.filter(([path]) => path === APPS)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Clone to private copy" })).toBeEnabled();
+  });
+  expect(screen.queryByRole("button", { name: "Roll back pointer" })).toBeNull();
+
+  await act(async () => {
+    finishListing(Response.json({ apps: [copy] }));
+    await pendingListing;
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This app is no longer available under your current access.",
+  );
+  click("Composer");
+  expect(screen.getByLabelText(/^Title/)).toHaveValue("");
+  expect(screen.getByLabelText(/^Saved apps/)).toHaveValue("");
+  expect(screen.queryByRole("option", { name: title })).toBeNull();
+  expect(screen.getByRole("option", { name: copy.title })).toHaveValue(copy.appId);
+});
+
 it("withholds stale revoke actions if the share refresh fails", async () => {
   let revoked = false;
   fixture((path) => {
@@ -357,7 +405,11 @@ it("keeps the app open when sharing is refused for a recipient outside the desk"
   expect(screen.getByLabelText(/^Title/)).toHaveValue(title);
 });
 
-it.each([200, 404])("rechecks the source after a clone 404 and gets HTTP %i", async (status) => {
+it.each([
+  [200, "404 unavailable"],
+  [404, "This app is no longer available under your current access."],
+  [503, "Could not confirm app access. Try again."],
+] as const)("rechecks the source after a clone 404 and gets HTTP %i", async (status, message) => {
   let cloned = false;
   const fetch = fixture(
     (path) => {
@@ -365,10 +417,9 @@ it.each([200, 404])("rechecks the source after a clone 404 and gets HTTP %i", as
         cloned = true;
         return Response.json({ error: "unavailable" }, { status: 404 });
       }
-      if (cloned && status === 404) {
-        if (path === APP) return Response.json({ error: "unavailable" }, { status: 404 });
-        if (path === APPS) return Response.json({ apps: [] });
-      }
+      if (cloned && path === APP && status !== 200)
+        return Response.json({ error: "unavailable" }, { status });
+      if (cloned && path === APPS && status === 404) return Response.json({ apps: [] });
     },
     { ...app, accessRole: "shared" },
   );
@@ -377,24 +428,83 @@ it.each([200, 404])("rechecks the source after a clone 404 and gets HTTP %i", as
   click("Sharing & Versions");
   fill(/^New private app ID/, "personal");
   click("Clone to private copy");
-  const alert = await screen.findByRole("alert");
-  if (status === 200) {
-    expect(alert).toHaveTextContent("404 unavailable");
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  if (status === 404) {
+    expect(screen.getByText("Save or open an app first.")).toBeVisible();
+  } else {
     expect(screen.getByRole("heading", { name: "review v2" })).toBeVisible();
     expect(screen.getByLabelText(/^New private app ID/)).toHaveValue("personal");
-  } else {
-    expect(alert).toHaveTextContent("This app is no longer available under your current access.");
-    expect(screen.getByText("Save or open an app first.")).toBeVisible();
   }
   await waitFor(() => {
     expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled();
   });
   click("Composer");
   expect(screen.getByLabelText(/^Title/)).toHaveValue(
-    status === 200 ? "Unsaved issuer review" : "",
+    status === 404 ? "" : "Unsaved issuer review",
   );
-  expect(screen.getByLabelText(/^Saved apps/)).toHaveValue(status === 200 ? "review" : "");
+  expect(screen.getByLabelText(/^Saved apps/)).toHaveValue(status === 404 ? "" : "review");
   expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2);
+});
+
+it("loads the current desk grant when a shared source returns 404 on clone", async () => {
+  const original = { ...app, accessRole: "shared", grantedVersion: 2 };
+  const replacement = {
+    ...original,
+    accessRole: "desk_default",
+    version: 3,
+    grantedVersion: 3,
+    rev: 7,
+    definition: { ...app.definition, title: "Desk review" },
+  };
+  let attempted = false;
+  const fetch = fixture((path) => {
+    if (path === `${APP}/clone`) {
+      attempted = true;
+      return Response.json({ error: "unavailable" }, { status: 404 });
+    }
+    if (path === APP && attempted) return Response.json(replacement);
+  }, original);
+  await openApp();
+  fill(/^Title/, "Old shared draft");
+  click("Sharing & Versions");
+  fill(/^New private app ID/, "personal");
+  click("Clone to private copy");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Your access to this app changed; reloaded the current authorized version.",
+  );
+  expect(screen.getByRole("heading", { name: "review v3" })).toBeVisible();
+  expect(screen.getByText("desk_default")).toBeVisible();
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled();
+  });
+  click("Composer");
+  expect(screen.getByLabelText(/^Title/)).toHaveValue("Desk review");
+  expect(screen.getByRole("option", { name: "Desk review" })).toHaveValue("review");
+  expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2);
+});
+
+it.each([
+  [404, "404 unavailable"],
+  ["network", "Could not confirm app access. Try again."],
+] as const)("reports a standalone clone recheck failure (%s)", async (failure, message) => {
+  fixture((path) => {
+    if (path === `${APP}/clone`) return Response.json({ error: "unavailable" }, { status: 404 });
+    if (path === APP) {
+      if (failure === "network") return Promise.reject(new TypeError("Failed to fetch"));
+      return Response.json({ error: "unavailable" }, { status: failure });
+    }
+  });
+  render(
+    <AppSharingPanel
+      app={{ ...(app as SavedApp), accessRole: "shared" }}
+      onReloadApp={vi.fn()}
+      onBusyChange={vi.fn()}
+    />,
+  );
+  fill(/^New private app ID/, "personal");
+  click("Clone to private copy");
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.getByLabelText(/^New private app ID/)).toHaveValue("personal");
 });
 
 it("reuses the clone operation ID across ambiguous failures for the same IDs", async () => {

@@ -7,6 +7,9 @@ import { useResource } from "../../connected/useResource";
 import * as api from "./appsApi";
 import type { SavedApp } from "./appsApi";
 
+export type SourceRecheck = "valid" | "handled" | "inconclusive";
+export const RECHECK_INCONCLUSIVE = "Could not confirm app access. Try again.";
+
 type SharingProps<App = SavedApp> = {
   app: App;
   onReloadApp: (appId: string, signal: AbortSignal) => Promise<void>;
@@ -14,6 +17,7 @@ type SharingProps<App = SavedApp> = {
   onCloned?: (newAppId: string) => void;
   onAccessError?: (failure: unknown) => void;
   onUnavailable?: (appId: string) => void;
+  onRecheckSource?: (signal: AbortSignal) => Promise<SourceRecheck>;
   activePointer?: { version: number; rev: number; liveStatus?: SavedApp["liveStatus"] } | null;
   refreshTick?: number;
   busy?: boolean;
@@ -57,6 +61,7 @@ function SharingDetails({
   onCloned,
   onAccessError,
   onUnavailable,
+  onRecheckSource,
   activePointer,
   refreshTick = 0,
   busy = false,
@@ -182,13 +187,23 @@ function SharingDetails({
               return `Cloned to ${copy.appId} v${String(copy.version)}`;
             },
             async (signal) => {
+              if (onRecheckSource) {
+                const outcome = await onRecheckSource(signal);
+                if (signal.aborted || outcome === "handled") return true;
+                if (outcome === "valid") return false;
+                setNotice({ error: true, text: RECHECK_INCONCLUSIVE });
+                return true;
+              }
               try {
                 await api.getApp(appId, signal);
                 return false;
               } catch (recheck) {
                 if (signal.aborted) return true;
-                onSavedError(recheck);
-                return api.appUnavailableMask(recheck) || api.appPermissionDenied(recheck);
+                if (api.appUnavailableMask(recheck)) return onSavedError(recheck);
+                if (api.appPermissionDenied(recheck))
+                  return onSavedError(recheck) || api.appPermissionDenied(recheck);
+                setNotice({ error: true, text: RECHECK_INCONCLUSIVE });
+                return true;
               }
             },
           );
