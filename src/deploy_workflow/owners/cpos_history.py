@@ -352,7 +352,11 @@ def _snapshot_modules(
     manifest: Mapping[str, Any], completion: Mapping[str, Any], handoffs: Mapping[str, Any]
 ) -> Mapping[str, Any]:
     modules = completion.get("modules")
-    if manifest.get("layout") is not None or not isinstance(modules, Mapping):
+    if (
+        manifest.get("layout") is not None
+        or completion.get("kind") != "cpos-handoff-snapshot/1"
+        or not isinstance(modules, Mapping)
+    ):
         return {}
     return modules if handoffs.keys() <= modules.keys() else {}
 

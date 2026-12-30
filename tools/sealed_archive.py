@@ -22,6 +22,7 @@ from types import MappingProxyType
 from typing import Any, BinaryIO
 
 from deploy_vii.contracts import Run
+from deploy_workflow.changes import PRIOR_PREFIX
 from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthorityRevoked
 from deploy_workflow.inbox.runs import _load as _load_inbox_record
 from deploy_workflow.inbox.runs import name_key
@@ -47,6 +48,7 @@ from deploy_workflow.owners.cpos_history import (
     verify_legacy_attempt,
 )
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
+from deploy_workflow.rv_history_pin import RvSnapshotPin
 
 MANIFEST_NAME = "sealed-archive-manifest.json"
 SCHEMA_VERSION = 1
@@ -252,15 +254,29 @@ def _pin_parts(entry: object) -> tuple[str, str]:
     return _confined_path(pin.get("path")), _digest(pin.get("sha256"))
 
 
-def _same_run_scope(other: _Record, run: _Record, label: str) -> None:
-    if "case_kind" in run:
-        _require(
-            other.get("case_kind") == run["case_kind"], f"{label} names a different case kind."
-        )
+def _same_case_kind(run: _Record, expected: str | None, label: str) -> str | None:
+    if "case_kind" not in run:
+        return expected
+    declared = run["case_kind"]
+    if not isinstance(declared, str) or declared not in ("public", "private", "synthetic"):
+        raise SealedArchiveError("Invalid run case kind.")
+    _require(expected is None or declared == expected, f"{label} names a different case kind.")
+    return declared
+
+
+def _same_run_scope(
+    other: object, run: _Record, identity: Mapping[str, str], label: str, case_kind: str | None
+) -> str | None:
+    try:
+        same_identity(other, identity, label)
+    except Refused as error:
+        raise SealedArchiveError(str(error)) from error
+    record = _object(other)
     _require(
-        other.get("phase_selection", {}) == run.get("phase_selection", {}),
+        record.get("phase_selection", {}) == run.get("phase_selection", {}),
         f"{label} names a different analysis scope.",
     )
+    return _same_case_kind(record, case_kind, label)
 
 
 def _verify_run_identity(
@@ -269,49 +285,57 @@ def _verify_run_identity(
     view: Mapping[str, object],
     *,
     snapshot: bool,
-) -> dict[str, str]:
+) -> tuple[dict[str, str], str | None]:
     workflow_run, seal_run = workflow.get("run"), seal.get("run")
     if not isinstance(seal_run, dict) or not isinstance(workflow_run, dict):
         raise SealedArchiveError("Completed archive run requires run identity.")
-    if "case_kind" in workflow_run:
-        _require(
-            workflow_run["case_kind"] in ("public", "private", "synthetic"),
-            "Invalid run case kind.",
-        )
     try:
         identity = run_identity(workflow_run)
-        same_identity(seal_run, identity, "the delivery manifest")
-        _same_run_scope(seal_run, workflow_run, "The delivery manifest")
-        if not snapshot or "run" in view:
-            view_run = view.get("run")
-            same_identity(view_run, identity, "the delivered report")
-            _same_run_scope(_object(view_run), workflow_run, "The delivered report")
     except Refused as error:
         raise SealedArchiveError(str(error)) from error
+    case_kind = _same_case_kind(workflow_run, None, "The workflow")
+    case_kind = _same_run_scope(
+        seal_run, workflow_run, identity, "The delivery manifest", case_kind
+    )
+    if not snapshot or "run" in view:
+        case_kind = _same_run_scope(
+            view.get("run"), workflow_run, identity, "The delivered report", case_kind
+        )
     if "phase_selection" in workflow_run:
         try:
             Run.model_validate_json(json.dumps(workflow_run))
         except ValueError as error:
             raise SealedArchiveError("Invalid run phase selection.") from error
-    return identity
+    return identity, case_kind
 
 
-def _workflow_execution(workflow: _Record, message: str) -> str:
-    mode = workflow.get("execution")
+def _recorded_execution(record: _Record, message: str) -> str:
+    mode = record.get("execution")
     if not isinstance(mode, str) or mode not in EXECUTION_WORDS:
         raise SealedArchiveError(message)
     return mode
 
 
 def _verify_completed_execution(
-    folder: Path, completion: _Record, workflow: _Record, identity: Mapping[str, str]
+    folder: Path,
+    completion: _Record,
+    workflow: _Record,
+    identity: Mapping[str, str],
+    case_kind: str | None,
 ) -> None:
     execution = _object(completion.get("module_execution"))
     stated = (
-        _workflow_execution(workflow, "Invalid workflow execution mode.")
+        _recorded_execution(workflow, "Invalid workflow execution mode.")
         if "execution" in workflow
         else None
     )
+    if "execution" in completion:
+        completed = _recorded_execution(completion, "Invalid completion execution mode.")
+        _require(
+            stated is None or completed == stated,
+            "Completion execution differs from the workflow.",
+        )
+    run = _object(workflow.get("run"))
     for module, response in _object(completion.get("modules")).items():
         mode = execution.get(module)
         if not isinstance(mode, str) or mode not in EXECUTION_WORDS:
@@ -320,35 +344,48 @@ def _verify_completed_execution(
             stated is None or mode in (stated, "retained-response-replay"),
             "Completed module execution differs from the workflow.",
         )
+        request = _completed_request(folder, module, response, mode, identity)
+        if isinstance(request_run := request.get("run"), dict):
+            case_kind = _same_run_scope(
+                request_run, run, identity, f"The {module} request", case_kind
+            )
         if mode in ANSWERED:
-            _verify_answered_request(folder, module, response, identity, workflow)
+            _verify_request_instructions(folder, module, workflow, request)
 
 
-def _verify_answered_request(
-    folder: Path, module: str, response: object, identity: Mapping[str, str], workflow: _Record
-) -> None:
+def _completed_request(
+    folder: Path, module: str, response: object, mode: str, identity: Mapping[str, str]
+) -> _Record:
     if not isinstance(response, str):
         raise SealedArchiveError("Invalid completed module path.")
+    if mode not in ANSWERED:
+        return _json(folder / (response.removesuffix(_RESPONSE) + _REQUEST))
     try:
-        request = sent_request(folder, module, response, identity)
+        return sent_request(folder, module, response, identity)
     except Refused as error:
         raise SealedArchiveError(str(error)) from error
-    relative = response.removesuffix(_RESPONSE) + _REQUEST
+
+
+def _verify_request_instructions(
+    folder: Path, module: str, workflow: _Record, request: _Record
+) -> None:
     instructions = request.get("instructions")
     if not isinstance(instructions, str):
-        raise SealedArchiveError(f"{relative} records no instructions")
-    run = _object(workflow.get("run"))
-    _same_run_scope(_object(request.get("run")), run, f"The {module} request")
+        raise SealedArchiveError(f"The {module} request records no instructions")
     entries = workflow.get("instructions")
-    path = entries.get(module) if isinstance(entries, Mapping) else None
-    if isinstance(path, str):
-        # Older path-only entries can use the instructions in the fingerprint-bound request.
-        with _reader(folder / _confined_path(path)) as recorded:
-            digest, _ = _copy(recorded, limit=MAX_FILE_BYTES)
-        _require(
-            digest == hashlib.sha256(instructions.encode()).hexdigest(),
-            "Archive instructions differ from the request's pinned digest.",
-        )
+    if not isinstance(entries, Mapping) or module not in entries:
+        return
+    entry = entries[module]
+    if isinstance(entry, str):
+        with _reader(folder / _confined_path(entry)) as recorded:
+            digest, _size = _copy(recorded, limit=MAX_FILE_BYTES)
+    else:
+        # The inventory has already verified this pin against the archived instruction file.
+        _path, digest = _pin_parts(entry)
+    _require(
+        digest == hashlib.sha256(instructions.encode()).hexdigest(),
+        "Archive instructions differ from the request's pinned digest.",
+    )
 
 
 def _loop_config(folder: Path) -> str | None:
@@ -405,11 +442,13 @@ def _verify_call_log(folder: Path, workflow: _Record, message: str) -> str:
 
 def _check_snapshot(workflow: _Record, seal: _Record, receipt: _Record, pins: _Record) -> None:
     run = _object(workflow.get("run"))
+    sealed_run = _object(seal.get("run"))
     requested = list(PUBLIC_S1A_MODULES)
     _require(
         run.get("pathway") == "credit_snapshot"
         and run.get("case_kind") == "public"
-        and run.get("requested_modules", requested) == requested
+        and run.get("requested_modules") == requested
+        and sealed_run.get("requested_modules") == requested
         and workflow.get("execution") != "live-provider",
         "Invalid snapshot run scope.",
     )
@@ -556,25 +595,31 @@ class _Inventory:
             if pin is not None and _entry(self.root / folder / "inputs" / pin) is not None:
                 self._take_if_new(f"{folder}/inputs/{pin}", pin)
 
-    def _content_input(self, folder: str, entry: object) -> None:
+    def _content_input(self, folder: str, entry: object, *, source_name: str = "") -> None:
         pin = _object(entry)
         digest = _digest(pin.get("sha256"))
         path = pin.get("path")
-        if isinstance(path, str) and path.startswith(("inputs/", "source-text/")):
+        if source_name.startswith(PRIOR_PREFIX):
+            _require(path == source_name, "Invalid prior handoff pin path.")
+        if isinstance(path, str) and path.startswith(("inputs/", "source-text/", PRIOR_PREFIX)):
             relative = _confined_path(path)
             if relative.startswith("inputs/"):
                 _require(
                     relative in (f"inputs/{digest}", f"inputs/{_NEWS_PACK}"),
                     "Invalid content-addressed input path.",
                 )
+            elif relative.startswith(PRIOR_PREFIX):
+                name = relative.removeprefix(PRIOR_PREFIX)
+                _require(name.endswith(".md"), "Invalid prior handoff pin path.")
+                _segment(name.removesuffix(".md"), identifier=True)
             self._take_if_new(f"{folder}/{relative}", digest)
         self._take_if_new(f"{folder}/inputs/{digest}", digest)
 
     def _workflow_inputs(self, folder: str, workflow: _Record) -> None:
         source_record = workflow.get("sources")
         sources = {} if source_record is None else _object(source_record)
-        for entry in sources.values():
-            self._content_input(folder, entry)
+        for name, entry in sources.items():
+            self._content_input(folder, entry, source_name=name)
         for name, entry in _object(workflow.get("source_text_pins", {})).items():
             path, digest = _pin_parts(entry)
             _require(path == f"source-text/{name}", "Invalid source text pin path.")
@@ -592,6 +637,20 @@ class _Inventory:
             _require(path == f"inputs/{digest}", "Invalid valuation market pin path.")
             self._take_if_new(f"{folder}/{path}", digest)
         self._news_pack(folder, sources.get(_NEWS_PACK))
+        self._rv_snapshots(folder, workflow)
+
+    def _rv_snapshots(self, folder: str, workflow: _Record) -> None:
+        entries = workflow.get("rv_snapshot_pins", [])
+        if not isinstance(entries, list):
+            raise SealedArchiveError("Invalid RV snapshot pins.")
+        for entry in entries:
+            try:
+                pin = RvSnapshotPin.model_validate(entry)
+            except ValueError as error:
+                raise SealedArchiveError("Invalid RV snapshot pin.") from error
+            if pin.gap is None:
+                path = _confined_path(pin.path)
+                self._take_if_new(f"{folder}/{path}", _digest(pin.content_sha256))
 
     def _news_pack(self, folder: str, pin: object) -> None:
         relative = f"{folder}/inputs/{_NEWS_PACK}"
@@ -601,10 +660,13 @@ class _Inventory:
 
     def _changes(self, folder: str, seal: _Record, pins: _Record) -> None:
         if (changes := seal.get("changes")) is None:
+            _require("changes.json" not in pins, "Delivery changes pack differs from the seal.")
             return
-        path, digest = _pin_parts(changes)
+        entry = _object(changes)
+        digest = _digest(entry.get("sha256"))
         _require(pins.get("changes.json") == digest, "Delivery changes pack differs from the seal.")
-        if _entry(self.root / folder / path) is not None:
+        if "path" in entry:
+            path = _confined_path(entry["path"])
             self._take_if_new(f"{folder}/{path}", digest)
 
     def children(self, path: Path, *, optional: bool = False, count: bool = True) -> list[Path]:
@@ -789,8 +851,8 @@ class _Inventory:
         self._changes(folder, seal, pins)
         staged = self.stage or self.root
         view = _json(staged / relative / "view.json", _digest(pins.get("view.json")))
-        identity = _verify_run_identity(seal, workflow, view, snapshot=snapshot)
-        _verify_completed_execution(staged / folder, completion, workflow, identity)
+        identity, case_kind = _verify_run_identity(seal, workflow, view, snapshot=snapshot)
+        _verify_completed_execution(staged / folder, completion, workflow, identity, case_kind)
         receipt = _json(staged / relative / _RECEIPT, receipt_sha)
         if snapshot:
             _check_snapshot(workflow, seal, receipt, pins)
@@ -836,7 +898,7 @@ class _Inventory:
         workflow_path = self._take_if_new(f"{folder}/workflow.json")
         workflow = _json(workflow_path)
         if "execution" in workflow:
-            _workflow_execution(workflow, "Invalid run execution provenance.")
+            _recorded_execution(workflow, "Invalid run execution provenance.")
         try:
             same_identity(workflow.get("run"), identity, f"{parent}'s workflow.json")
         except Refused as error:

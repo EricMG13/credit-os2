@@ -1,23 +1,34 @@
 """Verify restored Phase 7 completion records through the production report readers."""
 
 import json
+import os
 import shutil
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, BinaryIO, cast
 
 import pytest
 from library_fixtures import method, method_block, model_call
 from test_credit_os_catalogue import CONTEXT
-from test_iq_70a_sealed_archive import HANDOFF, NEWS, PORTFOLIO, RUN, SELECTED, populate, sha
+from test_iq_70a_sealed_archive import HANDOFF, NEWS, PORTFOLIO, RUN, SELECTED
+from test_iq_70a_sealed_archive import populate as _populate
+from test_iq_70a_sealed_archive import sha as _sha
+from test_iq_70a_sealed_archive import world as world
 
 from deploy_workflow import analysis_projection, credit_snapshot, library_index, update_library
 from deploy_workflow.credit_os import evidence
 from deploy_workflow.credit_os_catalogue import context_values, pinned_context
+from deploy_workflow.handoff_contract import SignalAuthorityRevoked
 from deploy_workflow.inbox import runs as inbox_runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.owners import cpos_history
+from deploy_workflow.owners.cpos import HandoffPlan
 from tools import sealed_archive as archive
+
+populate = cast(Callable[[Path, Mapping[str, bytes]], None], _populate)
+sha = cast(Callable[[bytes], str], _sha)
 
 _SIGNAL = {"schema": "signal_authority/1", "signal_store_id": "store-1", "items": []}
 _SIGNAL_SEAL = {"signal_authority_schema": "signal_authority/1", "signal_authority": _SIGNAL}
@@ -40,6 +51,8 @@ _SNAPSHOT_RUN = {
 _SNAPSHOT_VIEW = _REPORT_VIEW | {"run": _SNAPSHOT_RUN}
 _CALLS = "live/calls.jsonl"
 _LOOP = "live/loop.json"
+_PRIOR_HANDOFF = "prior/CP-1.md"
+_RV_SNAPSHOT = "inputs/rv_snapshot_current.json"
 
 
 def _completion_file(completion: dict[str, object]) -> tuple[str, bytes]:
@@ -365,6 +378,16 @@ def test_snapshot_legacy_origin_still_requires_matching_attempt_store(tmp_path: 
     with pytest.raises(archive.SealedArchiveError, match="Invalid run signal authority"):
         archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
     assert not bundle.exists()
+
+
+def test_snapshot_only_legacy_origin_requires_snapshot_completion(tmp_path: Path) -> None:
+    digest, _, _ = _snapshot_run(tmp_path, legacy=True)
+    folder = tmp_path / RUN
+    authority = cpos_history.run_signal_authority(folder, manifest_sha=digest)
+    assert authority.signal_store_id == "store-1"
+    _rewrite_run_records(folder, digest, completion={"kind": "cpos-markdown-delivery/1"})
+    with pytest.raises(SignalAuthorityRevoked, match="signal_authority_legacy_origin_invalid"):
+        cpos_history.run_signal_authority(folder, manifest_sha=digest)
 
 
 def test_restored_completion_reopens_verified_delivery(tmp_path: Path) -> None:
@@ -913,6 +936,33 @@ def test_archive_and_verify_refuse_invalid_completed_execution_mode(
     _assert_archive_and_verify_refuse(source, bundle, runs, reason)
 
 
+@pytest.mark.parametrize(
+    ("mode", "reason"),
+    [
+        ("retained-response-replay", "Completion execution differs from the workflow"),
+        (None, "Invalid completion execution mode"),
+        ("unknown", "Invalid completion execution mode"),
+    ],
+)
+def test_archive_and_verify_check_run_level_completion_execution(
+    tmp_path: Path, mode: object, reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, _ = _completed_run(source)
+    _rewrite_run_records(
+        source / RUN,
+        digest,
+        workflow={"execution": "synthetic"},
+        completion={"execution": "synthetic"},
+    )
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        _rewrite_run_records(root / RUN, digest, completion={"execution": mode})
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
 @pytest.mark.parametrize("mode", ["host-session", "synthetic", "retained-response-replay"])
 def test_archive_accepts_known_completed_execution_modes(tmp_path: Path, mode: str) -> None:
     source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
@@ -1040,6 +1090,139 @@ def test_archive_and_verify_refuse_invalid_workflow_instructions(
     _assert_archive_and_verify_refuse(source, bundle, {"r1": digest}, reason)
 
 
+def test_archive_and_verify_bind_digest_bearing_instructions_to_request(tmp_path: Path) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, _ = _completed_run(source, answered=True)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    relative = "instructions/CP-1.md"
+    replacement = b"Different instructions with a matching workflow digest"
+    for root in (source, bundle):
+        folder = root / RUN
+        (folder / relative).write_bytes(replacement)
+        pin = {"path": relative, "sha256": sha(replacement)}
+        _rewrite_run_records(folder, digest, workflow={"instructions": {"CP-1": pin}})
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, "instructions differ from the request")
+
+
+def _history_run(root: Path) -> tuple[str, dict[str, bytes]]:
+    run = _RUN | {
+        "pathway": "deep_credit_assessment",
+        "case_kind": "public",
+        "requested_modules": ["CP-1", "CP-8"],
+    }
+    identities = dict.fromkeys(("workflow", "seal", "view"), run)
+    digest, _, _ = _completed_run(root, identities=identities)
+    prior = b"Prior CP-1 handoff"
+    rv = json.dumps(
+        {
+            "requestedAsOf": "2026-12-30",
+            "selectedSnapshotDate": "2026-12-29",
+            "maxQuoteDate": "2026-12-29",
+        }
+    ).encode()
+    workflow = {
+        "execution": "retained-response-replay",
+        "instructions": {},
+        "sources": {_PRIOR_HANDOFF: {"path": _PRIOR_HANDOFF, "sha256": sha(prior)}},
+        "prior": {
+            "folder": "earlier",
+            "run_id": "earlier",
+            "as_of": "2026-09-30",
+            "pathway": "deep_credit_assessment",
+            "earlier_format": False,
+            "methods_changed": [],
+            "started_at": None,
+            "modules": ["CP-1"],
+            "handoff_sha256": {"CP-1": sha(prior)},
+        },
+        "rv_snapshot_pins": [
+            {
+                "role": "current",
+                "folder": "r1",
+                "requested_as_of": "2026-12-30",
+                "selected_snapshot_date": "2026-12-29",
+                "max_quote_date": "2026-12-29",
+                "path": _RV_SNAPSHOT,
+                "content_sha256": sha(rv),
+            },
+            {
+                "role": "prior",
+                "folder": "earlier",
+                "requested_as_of": "2026-09-30",
+                "gap": "No eligible RV snapshot",
+            },
+        ],
+    }
+    _rewrite_run_records(root / RUN, digest, workflow=workflow)
+    files = {_PRIOR_HANDOFF: prior, _RV_SNAPSHOT: rv}
+    populate(root, {f"{RUN}/{path}": raw for path, raw in files.items()})
+    populate(root, {f"{RUN}/inputs/{sha(prior)}": prior})
+    return digest, files
+
+
+def test_restored_history_reopens_pinned_prior_and_rv_snapshots(tmp_path: Path) -> None:
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
+    digest, files = _history_run(source)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert archive.verify_sealed_archive(bundle) == manifest
+    inventory = {entry["path"]: entry["sha256"] for entry in manifest["runs"][0]["files"]}
+    for path, raw in files.items():
+        assert inventory[f"{RUN}/{path}"] == sha(raw)
+    assert archive.restore_sealed_archive(archive_dir=bundle, root=restored) == manifest
+    folder = restored / RUN
+    plan = HandoffPlan.model_validate_json((folder / "workflow.json").read_bytes())
+    inputs = cpos_history.from_plan(folder, plan)
+    assert inputs.handoffs == {_PRIOR_HANDOFF: files[_PRIOR_HANDOFF]}
+    assert [pin.gap for pin in inputs.rv_snapshot_pins] == [None, "No eligible RV snapshot"]
+    assert (folder / _RV_SNAPSHOT).read_bytes() == files[_RV_SNAPSHOT]
+
+
+@pytest.mark.parametrize("relative", [_PRIOR_HANDOFF, _RV_SNAPSHOT], ids=["prior-handoff", "rv"])
+@pytest.mark.parametrize("changed", [False, True], ids=["missing", "changed"])
+def test_archive_and_verify_refuse_missing_or_changed_history_evidence(
+    tmp_path: Path, relative: str, changed: bool
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _ = _history_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        path = root / RUN / relative
+        if changed:
+            path.write_bytes(b"changed")
+        else:
+            path.unlink(missing_ok=True)
+    _relist_archive_files(bundle, manifest)
+    reason = "pinned digest" if changed else "required regular archive file is missing"
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
+@pytest.mark.parametrize(
+    ("field", "reason"),
+    [("sources", "Invalid archive path segment"), ("rv_snapshot_pins", "Invalid RV snapshot pin")],
+)
+def test_archive_and_verify_refuse_history_pin_traversal(
+    tmp_path: Path, field: str, reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, files = _history_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        folder = root / RUN
+        record = json.loads((folder / "workflow.json").read_bytes())
+        if field == "sources":
+            path = "prior/../CP-1.md"
+            record[field] = {path: {"path": path, "sha256": sha(files[_PRIOR_HANDOFF])}}
+        else:
+            record[field][0]["path"] = "inputs/../rv_snapshot_current.json"
+        _rewrite_run_records(folder, digest, workflow={field: record[field]})
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
 def test_pinned_workflow_inputs_reopen_in_the_production_readers(tmp_path: Path) -> None:
     source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
     digest, _, _ = _completed_run(source)
@@ -1119,7 +1302,7 @@ def test_archive_and_verify_refuse_bad_content_addressed_input(
     _assert_archive_and_verify_refuse(source, bundle, {"r1": digest}, reason)
 
 
-@pytest.mark.parametrize("fault", ["matching", "missing", "different"])
+@pytest.mark.parametrize("fault", ["matching", "missing", "different", "unsealed", "missing-input"])
 def test_archive_reconciles_comparison_pack_with_seal(tmp_path: Path, fault: str) -> None:
     source, bundle = tmp_path / "source", tmp_path / "archive"
     digest, _, _ = _completed_run(source)
@@ -1144,10 +1327,20 @@ def test_archive_reconciles_comparison_pack_with_seal(tmp_path: Path, fault: str
         run = {"id": "r1", "changes": library_index.changes_record(delivered, completion)}
         assert update_library.pack_of(folder.parents[1], run, delivered) == (pack, None)
         return
+    changed = digest
+    reason = "changes pack differs"
     for root in (source, bundle):
-        _change_pinned_receipt_file(root / RUN, digest, "changes.json", fault)
+        folder = root / RUN
+        if fault == "unsealed":
+            changed, _ = _rewrite_run_records(folder, digest, seal={"changes": None})
+        elif fault == "missing-input":
+            (folder / relative).unlink()
+            reason = "required regular archive file is missing"
+        else:
+            _change_pinned_receipt_file(folder, digest, "changes.json", fault)
+    manifest["runs"][0]["delivery_digest"] = changed
     _relist_archive_files(bundle, manifest)
-    _assert_archive_and_verify_refuse(source, bundle, {"r1": digest}, "changes pack differs")
+    _assert_archive_and_verify_refuse(source, bundle, {"r1": changed}, reason)
 
 
 def _change_pinned_receipt_file(folder: Path, digest: str, name: str, fault: str) -> None:
@@ -1185,6 +1378,26 @@ def test_archive_and_verify_refuse_invalid_snapshot_scope(
     manifest["runs"][0]["delivery_digest"] = changed
     _relist_archive_files(bundle, manifest)
     _assert_archive_and_verify_refuse(source, bundle, {"r1": changed}, reason)
+
+
+@pytest.mark.parametrize("record", ["workflow", "seal"])
+@pytest.mark.parametrize("omit", [True, False], ids=["omitted", "wrong"])
+def test_archive_and_verify_require_explicit_snapshot_modules(
+    tmp_path: Path, record: str, omit: bool
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, _ = _snapshot_run(source, legacy=False)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    run = dict(_SNAPSHOT_RUN)
+    if omit:
+        del run["requested_modules"]
+    else:
+        run["requested_modules"] = ["CP-1"]
+    for root in (source, bundle):
+        changed, _ = _rewrite_run_records(root / RUN, digest, **{record: {"run": run}})
+    manifest["runs"][0]["delivery_digest"] = changed
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, {"r1": changed}, "Invalid snapshot run scope")
 
 
 def _snapshot_scope_fault(folder: Path, digest: str, fault: str) -> str:
@@ -1289,12 +1502,15 @@ def test_archive_and_verify_refuse_answered_request_with_different_scope(
 
 
 @pytest.mark.parametrize("record", ["seal", "view"])
+@pytest.mark.parametrize("workflow_declares", [True, False])
 def test_archive_and_verify_refuse_different_publication_case_kind(
-    tmp_path: Path, record: str
+    tmp_path: Path, record: str, workflow_declares: bool
 ) -> None:
     source, bundle = tmp_path / "source", tmp_path / "archive"
     run = _RUN | {"case_kind": "public"}
     identities = dict.fromkeys(("workflow", "seal", "view"), run)
+    if not workflow_declares:
+        identities["workflow"] = _RUN
     digest, _, _ = _completed_run(source, identities=identities)
     manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
     differing = run | {"case_kind": "private"}
@@ -1310,6 +1526,37 @@ def test_archive_and_verify_refuse_different_publication_case_kind(
     manifest["runs"][0]["delivery_digest"] = changed
     _relist_archive_files(bundle, manifest)
     _assert_archive_and_verify_refuse(source, bundle, {"r1": changed}, "different case kind")
+
+
+@pytest.mark.parametrize("mode", ["synthetic", "retained-response-replay"])
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"issuer_id": "other"}, "request names a different run"),
+        ({"phase_selection": {"CP-1": ["2"]}}, "request names a different analysis scope"),
+        ({"case_kind": "private"}, "request names a different case kind"),
+    ],
+)
+def test_archive_and_verify_check_synthetic_and_replay_request_scope(
+    tmp_path: Path, mode: str, change: dict[str, Any], reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    run = _RUN | {"case_kind": "public"}
+    digest, _, _ = _completed_run(source, identities={"seal": run})
+    _rewrite_run_records(
+        source / RUN,
+        digest,
+        workflow={"execution": mode},
+        completion={"module_execution": {"CP-1": mode}},
+    )
+    request = SELECTED + ".request.json"
+    populate(source, {request: json.dumps({"run": run}).encode()})
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        (root / request).write_text(json.dumps({"run": run | change}), encoding="utf-8")
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
 
 
 @pytest.mark.parametrize("mode", [[], {}, None, "unknown"], ids=["list", "object", "null", "name"])
@@ -1485,6 +1732,147 @@ def _method_and_news_evidence(folder: Path) -> tuple[list[str], dict[str, Any]]:
     assert news is not None and news["windowLabel"] == "Prior month"
     assert not news_issues
     return issues, news
+
+
+@pytest.mark.parametrize("target", [RUN, PORTFOLIO, "editions"])
+def test_restore_refuses_nonempty_selected_targets(
+    world: SimpleNamespace, target: str
+) -> None:
+    world.build()
+    name = f"{target}/keep"
+    populate(world.out, {name: b"existing"})
+    before = set(world.out.rglob("*"))
+
+    with pytest.raises(archive.SealedArchiveError, match="clean target directories"):
+        world.restore()
+
+    assert set(world.out.rglob("*")) == before
+    assert (world.out / name).read_bytes() == b"existing"
+
+
+@pytest.mark.parametrize("fault", ["existing-destination", "duplicate-run-id"])
+def test_archive_refuses_invalid_selection(world: SimpleNamespace, fault: str) -> None:
+    if fault == "existing-destination":
+        world.path.mkdir()
+        with pytest.raises(archive.SealedArchiveError, match="destination"):
+            world.build()
+        assert not list(world.path.iterdir())
+    else:
+        with pytest.raises(archive.SealedArchiveError, match="Duplicate archive run identifier"):
+            world.build(reference_portfolio_runs=("rp1", "RP1"))
+        assert not world.path.exists()
+
+
+def test_restore_refuses_missing_editions_directory(world: SimpleNamespace) -> None:
+    world.build()
+    with pytest.raises(archive.SealedArchiveError, match="Missing restore editions directory"):
+        world.restore(editions_dir=None)
+    assert not world.out.exists()
+
+
+def test_archive_publication_preserves_competing_empty_destination(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish = archive._publish_stage
+    created: list[os.stat_result] = []
+
+    def competing_mkdir(stage: Path, destination: Path) -> None:
+        destination.mkdir()
+        created.append(destination.stat())
+        publish(stage, destination)
+
+    monkeypatch.setattr(archive, "_publish_stage", competing_mkdir)
+    with pytest.raises(archive.SealedArchiveError, match="destination already exists"):
+        world.build()
+    assert os.path.samestat(world.path.stat(), created[0])
+    assert not list(world.path.iterdir())
+
+
+@pytest.mark.parametrize("path_only", [False, True], ids=["dir-fd", "path-only"])
+@pytest.mark.parametrize("overlap", ["delivery", "portfolio", "archive"])
+def test_restore_refuses_overlapping_edition_targets(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, path_only: bool, overlap: str
+) -> None:
+    if path_only:
+        monkeypatch.setattr(archive, "_DIR_FLAGS", 0)
+    world.build()
+    before = set(world.path.rglob("*"))
+    editions = {
+        "delivery": world.out / RUN / "deliveries/release-1/extra",
+        "portfolio": world.out / PORTFOLIO / "extra",
+        "archive": world.path,
+    }
+
+    with pytest.raises(archive.SealedArchiveError, match="overlaps"):
+        world.restore(editions_dir=editions[overlap])
+
+    assert not world.out.exists()
+    assert set(world.path.rglob("*")) == before
+
+
+@pytest.mark.parametrize("path_only", [False, True], ids=["dir-fd", "path-only"])
+def test_restore_removes_file_if_writer_identity_lookup_fails(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, path_only: bool
+) -> None:
+    if path_only:
+        monkeypatch.setattr(archive, "_DIR_FLAGS", 0)
+    world.build()
+    original_writer, original_fstat = archive._writer, archive.os.fstat
+    writer_fd: int | None = None
+
+    @contextmanager
+    def remember_writer(path: Path, parent: int | None = None) -> Iterator[BinaryIO]:
+        nonlocal writer_fd
+        with original_writer(path, parent) as writer:
+            writer_fd = writer.fileno()
+            try:
+                yield writer
+            finally:
+                writer_fd = None
+
+    def fail_writer_fstat(fd: int) -> os.stat_result:
+        if fd == writer_fd:
+            raise OSError("Injected identity lookup failure")
+        return original_fstat(fd)
+
+    monkeypatch.setattr(archive, "_writer", remember_writer)
+    monkeypatch.setattr(archive.os, "fstat", fail_writer_fstat)
+    with pytest.raises(archive.SealedArchiveError) as caught:
+        world.restore()
+    assert str(caught.value.__cause__) == "Injected identity lookup failure"
+    assert not world.out.exists()
+
+
+@pytest.mark.parametrize("path_only", [False, True], ids=["dir-fd", "path-only"])
+def test_restore_checks_exact_group_inventory_before_commit(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, path_only: bool
+) -> None:
+    if path_only:
+        monkeypatch.setattr(archive, "_DIR_FLAGS", 0)
+    world.build()
+    run = world.out / RUN
+    run.mkdir(parents=True)
+    foreign = run / "foreign.txt"
+    group = archive._Restore.group
+
+    def add_unexpected(
+        self: archive._Restore,
+        source: Path,
+        target: Path,
+        prefix: str,
+        entries: list[dict[str, Any]],
+    ) -> None:
+        group(self, source, target, prefix, entries)
+        if prefix == "editions":
+            foreign.write_bytes(b"outside the restore")
+
+    monkeypatch.setattr(archive._Restore, "group", add_unexpected)
+    with pytest.raises(archive.SealedArchiveError, match="directory contents changed"):
+        world.restore()
+    assert list(run.iterdir()) == [foreign]
+    assert foreign.read_bytes() == b"outside the restore"
+    assert not (world.out / PORTFOLIO).exists()
+    assert not (world.out / "editions").exists()
 
 
 @pytest.mark.parametrize("path_only", [False, True], ids=["dir-fd", "path-only"])

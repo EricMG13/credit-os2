@@ -483,6 +483,47 @@ def test_fts_checks_passage_associations_and_unique_identities(
     assert _outcome(health(stores, **options)) == ("unhealthy", {CATALOG}, [code])
 
 
+def test_live_public_fts_reports_missing_passage_mapping_for_multiple_runs(stores: Paths) -> None:
+    _sql(
+        stores["library.db"],
+        """INSERT INTO runs VALUES
+            ('a','a',NULL,'i1',NULL,'Issuer One',NULL,NULL,NULL,NULL,'public',NULL,NULL,NULL,
+             1,1,0,'diff','','','d1','','{}','{}','[]','[]',''),
+            ('b','b',NULL,'i2',NULL,'Issuer Two',NULL,NULL,NULL,NULL,'public',NULL,NULL,NULL,
+             1,1,0,'diff','','','d2','','{}','{}','[]','[]','');""",
+    )
+    catalog = stores[CATALOG]
+    _sql(
+        catalog,
+        """INSERT INTO fts_public_passages VALUES
+            ('p1','i1','a','d1','','',''), ('p2','i2','b','d2','','','');""",
+    )
+    check = partial(evaluate, stores, AUTH, library_is_public_authority=True)
+    expected = {"p1": ("a", "d1", "i1"), "p2": ("b", "d2", "i2")}
+    assert check(expected_public_passages=expected, expected_signal_items={}).status == "healthy"
+    _sql(
+        catalog,
+        "UPDATE fts_public_passages SET passage_id=CASE passage_id"
+        " WHEN 'p1' THEN 'p2' ELSE 'p1' END",
+    )
+    findings = (
+        HealthFinding(
+            CATALOG,
+            "fts_public_authority_unavailable",
+            "degraded",
+            "Authoritative passage-to-run mapping unavailable.",
+        ),
+        HealthFinding(
+            CATALOG, "fts_signal_authority_unavailable", "degraded", "Authority unavailable."
+        ),
+    )
+    assert check() == HealthReport("degraded", frozenset(), findings)
+    lag = ("unhealthy", {CATALOG}, ["fts_public_lag"])
+    assert _outcome(check(expected_public_passages=expected, expected_signal_items={})) == lag
+    _sql(catalog, "DELETE FROM fts_public_passages WHERE run_folder='b'")
+    assert _outcome(check(expected_signal_items={})) == lag
+
+
 @pytest.mark.parametrize("isolated", [False, True])
 @pytest.mark.parametrize("length", [0, 1, 31, 32, None])
 def test_wal_header_boundary(tmp_path: Path, isolated: bool, length: int | None) -> None:

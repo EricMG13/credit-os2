@@ -439,14 +439,14 @@ def _host_private_requires_authority(path: Path) -> bool:
 
 def _authority_identity(path: Path) -> tuple[int, int, int, int]:
     info = path.lstat()
-    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def _authority_matches(path: Path, identity: tuple[int, int, int, int], digest: bytes) -> bool:
+def _authority_matches(path: Path, identity: tuple[int, int, int, int], data: bytes) -> bool:
     try:
         return (
             _authority_identity(path) == identity
-            and hashlib.sha256(path.read_bytes()).digest() == digest
+            and path.read_bytes() == data
             and _authority_identity(path) == identity
         )
     except FileNotFoundError:
@@ -474,13 +474,30 @@ def _release_recovery(recovery: Path) -> None:
         _LOG.warning("Could not remove the external authority recovery file.")
 
 
-def _sync_authority_publish(path: Path, temp: Path, recovery: Path) -> None:
+def _require_published_authority(
+    path: Path, identity: tuple[int, int, int, int], published_bytes: bytes
+) -> None:
+    if not _authority_matches(path, identity, published_bytes):
+        _LOG.warning("Authority changed after publication. The restore recovery file was retained.")
+        raise AuthorityUnavailableError(_AUTHORITY_UNAVAILABLE)
+
+
+def _sync_authority_publish(
+    path: Path,
+    temp: Path,
+    recovery: Path,
+    identity: tuple[int, int, int, int],
+    published_bytes: bytes,
+) -> None:
     try:
         _sync_directory(path.parent)
     except OSError:
         try:
             # Keep the durable copy until the compensating rename is also synced.
+            _require_published_authority(path, identity, published_bytes)
             _write_synced(temp, recovery.read_bytes(), mode_from=path)
+            # Recheck after the recovery write and its fsync.
+            _require_published_authority(path, identity, published_bytes)
             temp.replace(path)
             _sync_directory(path.parent)
         except OSError as error:
@@ -494,11 +511,10 @@ def _sync_authority_publish(path: Path, temp: Path, recovery: Path) -> None:
 def _publish_locked(outside: set[Path], path: Path, current: Authority, temp: Path) -> bool:
     identity = _authority_identity(path)
     previous = path.read_bytes()
-    digest = hashlib.sha256(previous).digest()
     try:
         _, raw, latest = external_authority._read(None, outside, path)
     except AuthorityUnavailableError:
-        if not _authority_matches(path, identity, digest):
+        if not _authority_matches(path, identity, previous):
             return False
         raise
     if not is_reconciliation_complete(latest):
@@ -506,19 +522,21 @@ def _publish_locked(outside: set[Path], path: Path, current: Authority, temp: Pa
     if replace(latest, now=current.now) != current:
         return False
     raw["restore_generation"] = current.generation + 1
-    _write_synced(temp, json.dumps(raw, allow_nan=False).encode(), mode_from=path)
+    published_bytes = json.dumps(raw, allow_nan=False).encode()
+    _write_synced(temp, published_bytes, mode_from=path)
     recovery = path.with_suffix(path.suffix + ".restore-recovery")
     _write_synced(recovery, previous)
     try:
         _sync_directory(path.parent)
-        if not _authority_matches(path, identity, digest):
+        if not _authority_matches(path, identity, previous):
             _release_recovery(recovery)
             return False
         temp.replace(path)
     except OSError:
         _release_recovery(recovery)
         raise
-    _sync_authority_publish(path, temp, recovery)
+    published_identity = _authority_identity(path)
+    _sync_authority_publish(path, temp, recovery, published_identity, published_bytes)
     return True
 
 

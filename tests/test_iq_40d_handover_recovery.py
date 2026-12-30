@@ -237,14 +237,17 @@ def test_external_withdrawal_preserves_receipted_lineage(
     assert [note for note, _ in receipts] == [root, tip]
     now = _NOW + timedelta(days=1)
     stamp = (now if prior == "superseded" else now - timedelta(hours=1)).isoformat()
-    if prior != "superseded":
+    if prior == "with_audit":
+        with write_transaction(iq):
+            edition_distribution.record_withdrawal(
+                iq,
+                service.Edition(*_read_edition(iq, root)),
+                edition_distribution.Withdrawal(8, "Recorded earlier", None, stamp),
+                viewer=None,
+            )
+    elif prior != "superseded":
         with write_transaction(iq):
             notes._set_status(iq, root, "withdrawn", stamp)
-            if prior == "with_audit":
-                iq.execute(
-                    "INSERT INTO pub_withdrawals VALUES (?, 7, 'Recorded earlier', NULL, ?)",
-                    (root, stamp),
-                )
     if prior == "with_order":
         with host:
             service.record_withdrawal_order(host, root, root, stamp)
@@ -259,9 +262,21 @@ def test_external_withdrawal_preserves_receipted_lineage(
     ]
     assert host.execute("SELECT * FROM note_publications ORDER BY note_id").fetchall() == receipts
     reason = "Recorded earlier" if prior == "with_audit" else "Withdrawn by external authority."
+    actor_id = 8 if prior == "with_audit" else 0
     assert list(map(tuple, iq.execute("SELECT * FROM pub_withdrawals"))) == [
-        (root, 7, reason, None, stamp)
+        (root, actor_id, reason, None, stamp)
     ]
+    owner = accounts.Account(
+        7, "owner", "Analyst", "analyst@example.test", None, None, "analyst", _NOW, False
+    )
+    status, body = routes_notes.handle_note_get(owner, root, stores=routes_notes.NoteStores(*dbs))
+    assert status == 200
+    assert body["withdrawal"] == {
+        "actorId": 8 if prior == "with_audit" else None,
+        "reason": reason,
+        "successorNoteId": None,
+        "withdrawnAt": stamp,
+    }
     assert service.project_lineage_chronology(iq, host, root) == {}
     with write_transaction(iq):
         assert service.reconcile_lineage_chronology(iq, host, root, now)

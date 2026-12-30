@@ -22,10 +22,13 @@ from test_p4_01e_wiring import MAINT, _request
 from test_p4_01e_wiring import app as admin_server
 
 import react_frontend
+from deploy_vii.platform_io import regular_open
 from deploy_workflow.storage_core import ops_health
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, Authority
 from deploy_workflow.storage_core.protocols import StoreError
 from react_frontend import Server, routes_admin_ops
+from react_frontend import iq as iq_routes
+from react_frontend.coverage_engine.authz import Principal
 from tools import backup_stores
 
 __all__ = ("admin_server", "local_appdata")
@@ -118,20 +121,30 @@ def test_w2_e03_overview_health(app: AdminApp, monkeypatch: pytest.MonkeyPatch) 
     assert [row["kind"] for row in health["pendingMarkers"]] == ["pending_marker_table_missing"]
 
 
-def test_w2_e03_unconfigured_signal_is_omitted_from_schema_findings(
-    app: AdminApp, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("iq_refused", [False, True])
+def test_w2_e03_overview_distinguishes_refused_iq_from_unconfigured_signal(
+    app: AdminApp, iq_refused: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    admin_zones = react_frontend._admin_zones
-    monkeypatch.setattr(
-        react_frontend,
-        "_admin_zones",
-        lambda handler, routes: admin_zones(handler, routes) | {"signal.db": None},
-    )
+    maintenance = react_frontend._admin_maintenance_request
+
+    def request_with_store_states(
+        handler: react_frontend._SignalReplies,
+        path: str,
+        routes: react_frontend._AppRoutes,
+        principal: Principal,
+    ) -> None:
+        iq = iq_routes.Off("not_this_build") if iq_refused else routes.iq
+        maintenance(handler, path, routes._replace(iq=iq, signal=None), principal)
+
+    monkeypatch.setattr(react_frontend, "_admin_maintenance_request", request_with_store_states)
     body = app.get(OVERVIEW)
     assert {"name": "signal.db", "status": "not_configured"} in body["stores"]
-    assert body["k12Health"]["status"] == "degraded"
+    iq_status = "unavailable" if iq_refused else "healthy"
+    assert {"name": "iq.db", "status": iq_status} in body["stores"]
+    assert body["k12Health"]["status"] == ("unhealthy" if iq_refused else "degraded")
     assert body["k12Health"]["ftsLag"] == [SIGNAL_LAG]
-    assert body["k12Health"]["schemaMismatches"] == []
+    finding = {"store": "iq.db", "reason": "Store refused at startup (not_this_build)."}
+    assert body["k12Health"]["schemaMismatches"] == ([finding] if iq_refused else [])
 
 
 def test_pending_marker_check_failure_projects_null_count_and_reason() -> None:
@@ -535,6 +548,48 @@ def test_w2_e04_restore_drill_rejects_invisible_reason_characters(
     assert app.get(MAINT + "jobs")["logs"] == []
 
 
+@pytest.mark.parametrize("hidden", ["\u034f", "\ufe0f"])
+def test_w2_e04_restore_drill_rejects_blank_truncated_reason(app: AdminApp, hidden: str) -> None:
+    for reason in (hidden, hidden * 500 + "Quarterly drill"):
+        assert app.request("POST", DRILL, {"reason": reason}) == (400, {"error": "reason_required"})
+
+
+@pytest.mark.parametrize("stale_cache", [False, True])
+def test_w2_e04_status_retries_transient_edition_read_failure(
+    app: AdminApp, stale_cache: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = b"<html>Published report</html>"
+    digest = hashlib.sha256(content).hexdigest()
+    edition = app.files["host_private.db"].parent / "editions" / f"{digest}.html"
+    edition.parent.mkdir(mode=0o700)
+    edition.write_bytes(content)
+    _publish(app, digest)
+    folder = app.backup().resolve()
+    archived_edition = folder / "editions" / edition.name
+
+    def fail_edition_open(path: Path, open_flags: int) -> int:
+        if path == archived_edition:
+            raise PermissionError("Edition temporarily unreadable.")
+        return regular_open(path, open_flags)
+
+    status_url = MAINT + "status"
+    cache = routes_admin_ops._VERIFIED_BACKUP_CACHE
+    if stale_cache:
+        assert app.get(status_url)["backups"][0]["verified"] is True
+        info = archived_edition.stat()
+        os.utime(archived_edition, ns=(info.st_atime_ns, info.st_mtime_ns - 1_000_000_000))
+    with monkeypatch.context() as patch:
+        patch.setattr(ops_health, "regular_open", fail_edition_open)
+        failed = app.get(status_url)
+        assert failed["backups"][0]["verified"] is False
+        assert failed["lastVerifiedBackup"] is None
+        assert folder not in cache
+    recovered = app.get(status_url)
+    assert recovered["backups"][0]["verified"] is True
+    assert recovered["lastVerifiedBackup"]["id"] == folder.name
+    assert cache[folder][1] == (True, recovered["lastVerifiedBackup"]["verifiedAt"])
+
+
 def test_w2_e04_status_caches_all_backups(app: AdminApp, monkeypatch: pytest.MonkeyPatch) -> None:
     older = app.backup()
     newer = app.backup()
@@ -609,6 +664,29 @@ def test_w2_e04_inventory_permission_error_is_distinct_from_missing_directory(
 
     monkeypatch.setattr(Path, "iterdir", unavailable)
     assert app.request("GET", status_url) == (503, {"error": "Backup inventory is unavailable."})
+
+
+def test_w2_e04_inventory_candidate_permission_error_preserves_cache(
+    app: AdminApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = app.backup().resolve()
+    manifest = folder / "manifest.json"
+    status_url = MAINT + "status"
+    assert app.get(status_url)["backups"][0]["verified"] is True
+    cache = routes_admin_ops._VERIFIED_BACKUP_CACHE
+    cached = cache[folder]
+    lstat = Path.lstat
+
+    def unavailable(path: Path) -> os.stat_result:
+        if path == manifest:
+            raise PermissionError("Cannot inspect backup manifest.")
+        return lstat(path)
+
+    monkeypatch.setattr(Path, "lstat", unavailable)
+    assert app.request("GET", status_url) == (503, {"error": "Backup inventory is unavailable."})
+    assert cache[folder] == cached
+    payload = {"reason": "Check backup", "backup_id": folder.name}
+    assert app.request("POST", DRILL, payload) == (400, {"error": "invalid_backup_id"})
 
 
 def test_w2_e04_status_and_restore_drill(app: AdminApp, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -33,6 +33,9 @@ _SIGNAL_AI_QUERIES = {
 _TOPIC_LINKS = """SELECT l.story_id, t.keywords FROM topic_stories l
     JOIN stories s ON s.id = l.story_id JOIN topics t ON t.id = l.topic_id
     WHERE s.source_id = ?"""
+_THREAD_TOPIC_LINKS = """SELECT th.story_id, t.keywords FROM threads th
+    JOIN stories s ON s.id = th.story_id JOIN topics t ON t.id = th.topic_id
+    WHERE CAST(s.source_id AS TEXT) = ? AND th.topic_id IS NOT NULL"""
 _ISSUER_LINKS = """SELECT l.story_id, i.aliases, i.name FROM issuer_stories l
     JOIN stories s ON s.id = l.story_id JOIN issuers i ON i.id = l.issuer_id
     WHERE s.source_id = ?"""
@@ -192,12 +195,14 @@ def _signal_links_retained(
     links = []
     if {"topic_stories", "topics"} <= tables:
         links.append(_TOPIC_LINKS)
+    if {"threads", "topics"} <= tables:
+        links.append(_THREAD_TOPIC_LINKS)
     if kind != "filing" and {"issuer_stories", "issuers"} <= tables:
         links.append(_ISSUER_LINKS)
     return any(
         "stories_fts" not in tables or not _title_link(db, link)
         for sql in links
-        for link in db.execute(sql, (source_id,))
+        for link in db.execute(sql, (str(source_id),))
     )
 
 

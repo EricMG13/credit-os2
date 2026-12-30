@@ -302,6 +302,46 @@ def test_reconcile_prunes_only_excerpt_derived_signal_links(
     assert ae8._rows(signal, "SELECT thread_id,body FROM comments") == [(1, "Keep me")]
 
 
+@pytest.mark.parametrize("missing_fts", [False, True], ids=["indexed", "missing-fts"])
+def test_reconcile_clears_residual_thread_topic_after_match_removal(
+    stores: Paths, missing_fts: bool
+) -> None:
+    signal = stores["signal.db"]
+    _seed_excerpt_links(signal)
+    _sql(
+        signal,
+        """DELETE FROM topic_stories WHERE topic_id = 1 AND story_id = 1;
+           DELETE FROM issuer_stories WHERE issuer_id = 1 AND story_id = 1;
+           UPDATE stories SET summary = '' WHERE source_id = 1;
+           UPDATE sources SET state = 'paused', shared_excerpt_permitted = 0, ai_permitted = 0
+               WHERE id = 1;""",
+    )
+    authority = replace(AUTH, revoked_signal_sources=frozenset({"1"}))
+    if missing_fts:
+        _sql(
+            signal,
+            "DROP TABLE topic_stories; DROP TABLE issuer_stories; "
+            "DROP TRIGGER stories_au; DROP TABLE stories_fts;",
+        )
+        with pytest.raises(auth.AuthorityUnavailableError) as refused:
+            reconciler.reconcile(stores, authority)
+        cause = refused.value.__cause__
+        assert isinstance(cause, StoreError)
+        assert str(cause) == "Missing stories_fts for Signal excerpt link pruning."
+        return
+
+    meta = "SELECT value FROM meta WHERE key IN ('policy_epoch','signal_generation') ORDER BY key"
+    expected = [(str(int(value) + 1),) for (value,) in ae8._rows(signal, meta)]
+    reconciler.reconcile(stores, authority)
+
+    assert ae8._rows(signal, "SELECT id,topic_id FROM threads ORDER BY id") == [(1, None), (2, 1)]
+    assert ae8._rows(signal, "SELECT thread_id,body FROM comments") == [(1, "Keep me")]
+    assert ae8._rows(signal, "SELECT topic_id,story_id FROM topic_stories") == [(1, 2)]
+    assert ae8._rows(signal, meta) == expected
+    reconciler.reconcile(stores, authority)
+    assert ae8._rows(signal, meta) == expected
+
+
 @pytest.mark.parametrize("paused", [False, True])
 def test_reconcile_scrubs_signal_after_reapproval_with_permissions_off(
     stores: Paths, tmp_path: Path, paused: bool

@@ -327,6 +327,25 @@ def test_bundled_reader_refuses_retained_signal_artifact(
     assert verify_release_rollback(release).reason_code == "n1_revocation_enforcement_failed"
 
 
+def test_bundled_reader_checks_signal_thread_topic_without_story_link(
+    release: RollbackInputs,
+) -> None:
+    _add_revocation(release, "revoked_signal_sources", ["17"])
+    signal = release.stores_dir / "signal.db"
+    _sql(signal, _SIGNAL_LINKS)
+    _sql(
+        signal,
+        """DELETE FROM topic_stories WHERE story_id=101;
+           INSERT INTO groups (id,name,visibility,created_by,created_at)
+           VALUES (1,'Group','everyone','owner','');
+           INSERT INTO threads (group_id,story_id,topic_id,created_at,last_activity_at)
+           VALUES (1,101,1,'','');""",
+    )
+    assert verify_release_rollback(release).passed
+    _sql(signal, "UPDATE threads SET topic_id=2 WHERE story_id=101")
+    assert verify_release_rollback(release).reason_code == "n1_revocation_enforcement_failed"
+
+
 @mark.parametrize("issuer", ["id:vendor:Acme", "ID:vendor:Acme", " ID: vendor:Acme "])
 def test_bundled_reader_preserves_case_sensitive_namespaces(
     release: RollbackInputs, issuer: str

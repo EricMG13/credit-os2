@@ -66,6 +66,7 @@ _SIGNAL_AI_DELETES = {
     ),
 }
 _UNAVAILABLE = "The library cannot be read right now."
+_MISSING_SIGNAL_FTS = "Missing stories_fts for Signal excerpt link pruning."
 _HOST, _SHARED = host_private.HOST_PRIVATE_FILE, shared_catalog.SHARED_CATALOG_FILE
 _MAX_SQLITE_INT = (1 << 63) - 1
 type _Withdrawal = tuple[int, int, str]
@@ -281,9 +282,9 @@ def _withdraw_notes(
     db: sqlite3.Connection, host: sqlite3.Connection, auth: Authority
 ) -> list[_Withdrawal]:
     audited = _table_exists(db, "pub_withdrawals")
-    notes = db.execute("SELECT idea_id, owner_id, status, updated_at FROM research_notes")
+    notes = db.execute("SELECT idea_id, status, updated_at FROM research_notes")
     withdrawals = []
-    for note, owner, status, updated_at in notes.fetchall():
+    for note, status, updated_at in notes.fetchall():
         if str(note) not in auth.withdrawn_notes:
             continue
         receipt = host.execute("SELECT 1 FROM note_publications WHERE note_id = ?", (note,))
@@ -294,7 +295,7 @@ def _withdraw_notes(
         if status != "withdrawn":
             _set_withdrawn(db, note, stamp)
         if audited:
-            stamp = _audit_withdrawal(db, note, owner, stamp)
+            stamp = _audit_withdrawal(db, note, stamp)
         if receipted:
             root = _withdrawal_root(db, note)
             withdrawals.append((root, note, stamp))
@@ -312,16 +313,16 @@ def _set_withdrawn(db: sqlite3.Connection, note: int, stamp: str) -> None:
     )
 
 
-def _audit_withdrawal(db: sqlite3.Connection, note: int, owner: int, stamp: str) -> str:
+def _audit_withdrawal(db: sqlite3.Connection, note: int, stamp: str) -> str:
     row = db.execute("SELECT withdrawn_at FROM pub_withdrawals WHERE note_id = ?", (note,))
     if (existing := row.fetchone()) is not None:
         at: str = existing[0]
         return at
-    # The audit schema requires an account ID. Use the recorded owner with the authority reason.
+    # 0 = external authority; human account IDs are >= 1
     db.execute(
         """INSERT INTO pub_withdrawals (note_id, actor_id, reason, successor_note_id, withdrawn_at)
            VALUES (?, ?, 'Withdrawn by external authority.', NULL, ?)""",
-        (note, owner, stamp),
+        (note, 0, stamp),
     )
     return stamp
 
@@ -387,21 +388,36 @@ def _string_list(raw: str) -> list[str]:
     return value
 
 
-def _prune_topic_links(db: sqlite3.Connection, tables: set[str], source_id: int) -> None:
+def _topic_matches_title(db: sqlite3.Connection, story_id: int, raw: str) -> bool:
+    return any(_title_matches_fts(db, story_id, _fts_phrase(kw)) for kw in _string_list(raw))
+
+
+def _prune_topic_links(db: sqlite3.Connection, source_id: int) -> None:
     sql = (
         "SELECT ts.topic_id, ts.story_id, t.keywords FROM topic_stories ts"
         " JOIN stories s ON s.id = ts.story_id JOIN topics t ON t.id = ts.topic_id"
         " WHERE s.source_id = ?"
     )
     for topic, story, raw in db.execute(sql, (source_id,)).fetchall():
-        if any(_title_matches_fts(db, story, _fts_phrase(kw)) for kw in _string_list(raw)):
-            continue
-        db.execute("DELETE FROM topic_stories WHERE topic_id = ? AND story_id = ?", (topic, story))
-        if "threads" in tables:
+        if not _topic_matches_title(db, int(story), raw):
             db.execute(
-                "UPDATE threads SET topic_id = NULL WHERE topic_id = ? AND story_id = ?",
+                "DELETE FROM topic_stories WHERE topic_id = ? AND story_id = ?",
                 (topic, story),
             )
+
+
+def _prune_thread_topic_links(db: sqlite3.Connection, tables: set[str], source_id: int) -> None:
+    sql = (
+        "SELECT th.id, th.topic_id, th.story_id, t.keywords FROM threads th"
+        " JOIN stories s ON s.id = th.story_id JOIN topics t ON t.id = th.topic_id"
+        " WHERE s.source_id = ? AND th.topic_id IS NOT NULL"
+    )
+    links = db.execute(sql, (source_id,)).fetchall()
+    if links and "stories_fts" not in tables:
+        raise StoreError(_MISSING_SIGNAL_FTS)
+    for thread, _, story, raw in links:
+        if not _topic_matches_title(db, int(story), raw):
+            db.execute("UPDATE threads SET topic_id = NULL WHERE id = ?", (thread,))
 
 
 def _prune_issuer_links(db: sqlite3.Connection, source_id: int) -> None:
@@ -425,9 +441,11 @@ def _prune_signal_excerpt_links(
     has_topic_links = {"topic_stories", "topics"} <= tables
     has_issuer_links = kind != "filing" and {"issuer_stories", "issuers"} <= tables
     if "stories_fts" not in tables and (has_topic_links or has_issuer_links):
-        raise StoreError("Missing stories_fts for Signal excerpt link pruning.")
+        raise StoreError(_MISSING_SIGNAL_FTS)
     if has_topic_links:
-        _prune_topic_links(db, tables, source_id)
+        _prune_topic_links(db, source_id)
+    if {"threads", "topics"} <= tables:
+        _prune_thread_topic_links(db, tables, source_id)
     if has_issuer_links:
         _prune_issuer_links(db, source_id)
 

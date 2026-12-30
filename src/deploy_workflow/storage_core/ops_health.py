@@ -392,13 +392,13 @@ def _search_findings(
     db: sqlite3.Connection, library: sqlite3.Connection | None, options: EvaluateOptions
 ) -> Iterator[HealthFinding]:
     library_runs = _library_public_runs(library) if library is not None else None
+    expected_passages = options.get("expected_public_passages")
     has_public_authority = any(
         value is not None
-        for value in (
-            options.get("expected_public_runs"),
-            options.get("expected_public_passages"),
-            library_runs,
-        )
+        for value in (options.get("expected_public_runs"), expected_passages, library_runs)
+    )
+    missing_passage_authority = (
+        expected_passages is None and library_runs is not None and len(library_runs) > 1
     )
     signal = options.get("expected_signal_items")
     probes: tuple[tuple[str, bool, Callable[[], bool]], ...] = (
@@ -411,6 +411,13 @@ def _search_findings(
             yield HealthFinding(_CATALOG, code, "degraded", "Authority unavailable.")
         try:
             if matches():
+                if index == "public" and missing_passage_authority:
+                    yield HealthFinding(
+                        _CATALOG,
+                        "fts_public_authority_unavailable",
+                        "degraded",
+                        "Authoritative passage-to-run mapping unavailable.",
+                    )
                 continue
             detail = "Index membership or revisions are stale. Rebuild required."
         except sqlite3.Error:

@@ -1,5 +1,6 @@
 """Host handlers for authenticated Admin analytics, identity review, and store health."""
 
+import errno
 import hashlib
 import json
 import logging
@@ -19,6 +20,7 @@ from typing import Literal, NamedTuple
 from uuid import uuid4
 
 from deploy_vii.platform_io import flags, regular_open
+from deploy_vii.prose import is_blank
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import LOCAL_IDENTITY_KEY, Account
 from deploy_workflow.storage_core import _check_database_paths, _checked_local_folder, ops_health
@@ -210,7 +212,10 @@ def _published_editions(host: Path, folder: Path) -> dict[str, tuple[str, int]] 
 
 
 def evaluate_live_k12_health(
-    store_paths: _Zones, *, authority: auth.Authority | None = None
+    store_paths: _Zones,
+    *,
+    authority: auth.Authority | None = None,
+    refused_stores: Mapping[str, str] | None = None,
 ) -> ops_health.HealthReport:
     failed_snapshots: list[str] = []
     with TemporaryDirectory(prefix="credit-os-k12-") as folder:
@@ -235,7 +240,9 @@ def evaluate_live_k12_health(
             library_is_public_authority=True,
             allow_live_iq_wal=True,
         )
-    return _live_health_report(report, snap_paths, failed_snapshots, expected is None)
+    return _live_health_report(
+        report, snap_paths, failed_snapshots, expected is None, refused_stores or {}
+    )
 
 
 def _live_health_report(
@@ -243,11 +250,16 @@ def _live_health_report(
     snapshots: Mapping[str, Path],
     failed_snapshots: list[str],
     editions_unavailable: bool,
+    refused_stores: Mapping[str, str],
 ) -> ops_health.HealthReport:
     detail = "Live WAL snapshot failed; isolated copy required."
     findings = [f for f in report.findings if f.code != "store_missing" or f.store in snapshots]
     findings.extend(
         ops_health._closed(name, "snapshot_inconsistent", detail) for name in failed_snapshots
+    )
+    findings.extend(
+        ops_health._closed(name, "schema_mismatch", f"Store refused at startup ({reason}).")
+        for name, reason in refused_stores.items()
     )
     if HOST_PRIVATE_FILE in failed_snapshots and not any(
         f.code == "authority_unreconciled" for f in findings
@@ -406,14 +418,26 @@ def _store_status(store: str, probe: Callable[[], bool | Literal["degraded"]] | 
         return "unavailable"
 
 
-def _backup_folder(backup_dir: Path | None, backup_id: object) -> Path | None:
+def _backup_permission_denied(error: Exception) -> bool:
+    return isinstance(error, PermissionError) or (
+        isinstance(error, OSError) and error.errno in (errno.EACCES, errno.EPERM)
+    )
+
+
+def _backup_folder(
+    backup_dir: Path | None, backup_id: object, *, inventory: bool = False
+) -> Path | None:
     if backup_dir is None or not isinstance(backup_id, str) or not _BACKUP_ID.fullmatch(backup_id):
         return None
     try:
         folder = _checked_local_folder(backup_dir / backup_id)
         _check_manifest_entry(manifest := folder / "manifest.json")
-        return folder if manifest.is_file(follow_symlinks=False) else None
+        return folder if stat.S_ISREG(manifest.lstat().st_mode) else None
+    except FileNotFoundError:
+        return None
     except (OSError, StoreError) as error:
+        if inventory and _backup_permission_denied(error):
+            raise
         _LOG.warning("Maintenance backup path unavailable (%s)", type(error).__name__)
     return None
 
@@ -427,12 +451,13 @@ def _backup_file_state(path: Path) -> _BackupFileState:
 
 
 def _verified_manifest(folder: Path, *, cache: bool = True) -> _Verification:
-    try:
-        with _BACKUP_VERIFY_LOCK:
+    with _BACKUP_VERIFY_LOCK:
+        try:
             return _verify_backup(folder, cache=cache)
-    except (OSError, sqlite3.Error, StoreError, ValueError, RecursionError) as error:
-        _LOG.warning("Maintenance backup manifest unavailable (%s)", type(error).__name__)
-        return False, None
+        except (OSError, sqlite3.Error, StoreError, ValueError, RecursionError) as error:
+            _VERIFIED_BACKUP_CACHE.pop(folder, None)
+            _LOG.warning("Maintenance backup manifest unavailable (%s)", type(error).__name__)
+            return False, None
 
 
 def _verify_backup(folder: Path, *, cache: bool) -> _Verification:
@@ -455,18 +480,13 @@ def _verify_backup(folder: Path, *, cache: bool) -> _Verification:
         raise StoreError("Backup copies must have no sidecars.")
     if (cached := _VERIFIED_BACKUP_CACHE.get(folder)) is not None and cached[0] == key:
         return cached[1]
-    verified: _Verification
-    try:
-        _verify_backup_contents(copies, root, expected)
-        verified = True, datetime.now(UTC).isoformat()
-    except StoreError as error:
-        _LOG.warning("Maintenance backup failed verification (%s)", type(error).__name__)
-        verified = False, None
+    _verify_backup_contents(copies, root, expected)
     if (
         any(map(backup_stores._has_sidecars, stores))
         or tuple(map(_backup_file_state, paths)) != key
     ):
         raise StoreError("Backup files changed during verification.")
+    verified = True, datetime.now(UTC).isoformat()
     if cache:
         _VERIFIED_BACKUP_CACHE[folder] = key, verified
     return verified
@@ -511,7 +531,7 @@ def _backup_candidates(backup_dir: Path) -> list[tuple[datetime, Path]]:
         return []
     backups = []
     for candidate in candidates:
-        if (folder := _backup_folder(backup_dir, candidate.name)) is None:
+        if (folder := _backup_folder(backup_dir, candidate.name, inventory=True)) is None:
             continue
         try:
             if stamp := _BACKUP_STAMP.match(folder.name):
@@ -519,6 +539,8 @@ def _backup_candidates(backup_dir: Path) -> list[tuple[datetime, Path]]:
             else:
                 created = datetime.fromtimestamp((folder / "manifest.json").lstat().st_mtime, UTC)
         except (OSError, OverflowError, ValueError) as error:
+            if _backup_permission_denied(error):
+                raise
             _LOG.warning("Maintenance backup timestamp unavailable (%s)", type(error).__name__)
             continue
         backups.append((created, folder))
@@ -658,14 +680,22 @@ def _maintenance_store_statuses(zones: _Zones, action: str) -> dict[str, str]:
     return statuses
 
 
-def overview_store_statuses(zones: _Zones, report: ops_health.HealthReport) -> dict[str, str]:
-    closed = {}
+def overview_store_statuses(
+    zones: _Zones,
+    report: ops_health.HealthReport,
+    *,
+    refused_stores: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    refused = refused_stores or {}
+    closed = dict.fromkeys(refused, "unavailable")
     # k12Health reports fts_public_lag and authority_unreconciled per iq-proof-p7-ops.mjs.
     for finding in report.findings:
         if _SCHEMA_FINDINGS.fullmatch(finding.code) or finding.code == "authority_pin_invalid":
             closed[finding.store.removeprefix("_engine/")] = "unavailable"
     return {
-        name: "not_configured" if _zone_path(zones, name) is None else closed.get(name, "healthy")
+        name: closed.get(name, "healthy")
+        if name in refused or _zone_path(zones, name) is not None
+        else "not_configured"
         for name in _STORES
     }
 
@@ -916,7 +946,7 @@ def _restore_reason(raw_reason: object) -> str:
         raise http_base.refuse(400, "reason_required")
     if any(unicodedata.category(ch) in ("Cc", "Cf", "Cs") for ch in raw_reason):
         raise http_base.refuse(400, "invalid_request")
-    if not any(ch.isprintable() and not ch.isspace() for ch in reason):
+    if is_blank(reason) or not any(ch.isprintable() and not ch.isspace() for ch in reason):
         raise http_base.refuse(400, "reason_required")
     return reason
 

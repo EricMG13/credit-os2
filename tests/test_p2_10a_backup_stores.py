@@ -429,6 +429,7 @@ def bound_restore(
         "restore_generation": 2,
         "reconciliation_complete": True,
         "dated_at": "2025-12-02T00:00:00Z",
+        "revoked_grants": [],
     }
     authority.write_text(json.dumps(data, indent=2))
     return destination, _paths(tmp_path / "restored"), authority
@@ -510,6 +511,37 @@ def test_authority_recovery_survives_indeterminate_compensation(
     assert recovery.exists() == (fault in {"compensate-replace", "compensate-sync"})
     if recovery.exists():
         assert recovery.read_bytes() == old
+
+
+def test_restore_preserves_new_authority_when_publication_sync_fails(
+    bound_restore: tuple[Path, dict[str, Path], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination, targets, authority = bound_restore
+    old = authority.read_bytes()
+    latest = json.loads(old) | {
+        "authority_revision": "new",
+        "restore_generation": 9,
+        "disabled_accounts": [7],
+    }
+    latest_bytes = json.dumps(latest, indent=2).encode()
+    recovery = authority.with_suffix(".json.restore-recovery")
+    sync = backup_stores._sync_directory
+
+    def update_then_fail_sync(folder: Path) -> None:
+        if (
+            folder == authority.parent
+            and json.loads(authority.read_bytes())["restore_generation"] == 3
+        ):
+            authority.write_bytes(latest_bytes)
+            raise OSError("injected directory sync failure after authority update")
+        sync(folder)
+
+    monkeypatch.setattr(backup_stores, "_sync_directory", update_then_fail_sync)
+    with pytest.raises(AuthorityUnavailableError):
+        restore(destination, targets, authority_path=authority)
+    assert authority.read_bytes() == latest_bytes
+    assert recovery.read_bytes() == old
+    assert not any(path.exists() for path in targets.values())
 
 
 @pytest.mark.parametrize("reconcile_succeeds", [True, False])

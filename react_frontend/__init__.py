@@ -787,10 +787,16 @@ def _admin_maintenance_request(
         )
     if path == _ADMIN_OVERVIEW:
         authority = _admin_ops_authority(handler, routes)
-        report = routes_admin_ops.evaluate_live_k12_health(zones, authority=authority)
+        iq = routes.iq
+        refused_stores = {"iq.db": iq.reason} if isinstance(iq, iq_routes.Off) else {}
+        report = routes_admin_ops.evaluate_live_k12_health(
+            zones, authority=authority, refused_stores=refused_stores
+        )
         result = routes_admin_ops.handle_admin_overview_get(
             principal,
-            store_statuses=routes_admin_ops.overview_store_statuses(zones, report),
+            store_statuses=routes_admin_ops.overview_store_statuses(
+                zones, report, refused_stores=refused_stores
+            ),
             release_commit=_release_commit(),
             release_profile="preview" if routes.preview else "live",
             k12_health=routes_admin_ops.project_k12_health(report, authority=authority),
