@@ -168,6 +168,58 @@ it("waits for a status refresh before starting a drill and drops unavailable cho
   expect(selector).toHaveValue("");
 });
 
+it.each([200, 500])("clears prior status metadata after an HTTP %s refresh", async (status) => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(verifiedBackupStatus))
+    .mockResolvedValueOnce(Response.json({ stores }, { status }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+
+  click("Load maintenance status");
+  await screen.findByRole("option", { name: "backup-23" });
+  const operations = within(screen.getByRole("region", { name: "Maintenance operations" }));
+  expect(operations.getByText("Last verified backup").nextElementSibling).toHaveTextContent(
+    "backup-23",
+  );
+  expect(operations.getByText("Authority reconciliation").nextElementSibling).toHaveTextContent(
+    "Complete",
+  );
+
+  click("Refresh");
+  if (status === 200) await screen.findByRole("table", { name: "SQLite stores" });
+  else expect(await screen.findByRole("alert")).toHaveTextContent(/maintenance request failed/);
+  expect(operations.getByRole("combobox", { name: "Backup snapshot" })).toBeDisabled();
+  expect(operations.getAllByText("Unknown — not reported by server")).toHaveLength(2);
+});
+
+it("keeps newer jobs metadata when an older status response finishes later", async () => {
+  let finishStatus: ((response: Response) => void) | undefined;
+  const pendingStatus = new Promise<Response>((resolve) => {
+    finishStatus = resolve;
+  });
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockReturnValueOnce(pendingStatus)
+    .mockResolvedValueOnce(
+      Response.json({ backups: [], lastVerifiedBackup: null, authorityState: { complete: false } }),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+
+  click("Load maintenance status");
+  click("Load job history");
+  expect(await screen.findByText("Incomplete")).toBeVisible();
+  finishStatus?.(Response.json(verifiedBackupStatus));
+  await screen.findByRole("table", { name: "SQLite stores" });
+
+  expect(screen.getByRole("combobox", { name: "Backup snapshot" })).toBeDisabled();
+  expect(screen.getByText("Last verified backup").nextElementSibling).toHaveTextContent(
+    "Unknown — not reported by server",
+  );
+  expect(screen.getByText("Incomplete")).toBeVisible();
+});
+
 it.each([
   ["a blank", ""],
   ["a whitespace-only", "   "],

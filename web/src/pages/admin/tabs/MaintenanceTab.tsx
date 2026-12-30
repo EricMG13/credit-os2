@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { useId, useRef, useState } from "react";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Button } from "@/components/base/buttons/button";
@@ -72,20 +72,25 @@ const OPERATIONS = [
 
 type Operation = (typeof OPERATIONS)[number];
 type RequestState<T> =
-  MaintenanceReply<T> | { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string };
+  | (MaintenanceReply<T> & { seq: number })
+  | { kind: "idle" | "loading" }
+  | { kind: "error"; message: string };
 
-function useMaintenanceRequest<T>() {
+function useMaintenanceRequest<T>(nextSeqRef?: RefObject<number>) {
   const [state, setState] = useState<RequestState<T>>({ kind: "idle" });
-  const busy = useRef(false);
+  const localSeqRef = useRef(0);
+  const inFlight = useRef<number | null>(null);
 
   async function run(load: () => Promise<MaintenanceReply<T>>) {
-    if (busy.current) return "A maintenance request is already in progress.";
-    busy.current = true;
+    if (!nextSeqRef && inFlight.current !== null) {
+      return "A maintenance request is already in progress.";
+    }
+    const seq = ++(nextSeqRef ?? localSeqRef).current;
+    inFlight.current = seq;
     setState({ kind: "loading" });
+    let result: RequestState<T>;
     try {
-      const reply = await load();
-      setState(reply);
-      return reply.kind === "ready" ? null : UNAVAILABLE;
+      result = { ...(await load()), seq };
     } catch (failure) {
       const message =
         failure instanceof RequestError && (failure.status === 401 || failure.status === 403)
@@ -93,11 +98,14 @@ function useMaintenanceRequest<T>() {
           : !(failure instanceof RequestError) && failure instanceof Error
             ? failure.message
             : "The maintenance request failed. Try again.";
-      setState({ kind: "error", message });
-      return message;
-    } finally {
-      busy.current = false;
+      result = { kind: "error", message };
     }
+    if (inFlight.current === seq) {
+      inFlight.current = null;
+      setState(result);
+    }
+    if (result.kind === "error") return result.message;
+    return result.kind === "ready" ? null : UNAVAILABLE;
   }
 
   return { state, run };
@@ -522,24 +530,19 @@ function OperationsPanel({
 }
 
 export default function MaintenanceTab() {
-  const status = useMaintenanceRequest<MaintenanceStatus>();
-  const jobs = useMaintenanceRequest<MaintenanceJobs>();
-  const [metadata, setMetadata] = useState<MaintenanceMetadata>({});
+  const nextSeqRef = useRef(0);
+  const status = useMaintenanceRequest<MaintenanceStatus>(nextSeqRef);
+  const jobs = useMaintenanceRequest<MaintenanceJobs>(nextSeqRef);
+  const statusReady = status.state.kind === "ready" ? status.state : undefined;
+  const jobsReady = jobs.state.kind === "ready" ? jobs.state : undefined;
+  const [newer, older] =
+    (jobsReady?.seq ?? 0) > (statusReady?.seq ?? 0)
+      ? [jobsReady, statusReady]
+      : [statusReady, jobsReady];
 
-  async function loadWithMetadata<T extends MaintenanceMetadata>(
-    load: () => Promise<MaintenanceReply<T>>,
-  ) {
-    const reply = await load();
-    if (reply.kind === "ready") {
-      const { backups, lastVerifiedBackup, authorityState } = reply.value;
-      setMetadata((previous) => ({
-        backups: backups ?? previous.backups,
-        lastVerifiedBackup:
-          lastVerifiedBackup === undefined ? previous.lastVerifiedBackup : lastVerifiedBackup,
-        authorityState: authorityState === undefined ? previous.authorityState : authorityState,
-      }));
-    }
-    return reply;
+  function latestField<K extends keyof MaintenanceMetadata>(key: K): MaintenanceMetadata[K] {
+    const value = newer?.value[key];
+    return value === undefined ? older?.value[key] : value;
   }
 
   return (
@@ -553,14 +556,18 @@ export default function MaintenanceTab() {
           loadLabel="Load maintenance status"
           refreshLabel="Refresh"
           loadingLabel="Checking SQLite stores…"
-          load={() => loadWithMetadata(getMaintenanceStatus)}
+          load={getMaintenanceStatus}
           request={status}
           primary
         >
           {({ stores }) => <StoreTable stores={stores} />}
         </ReadPanel>
         <OperationsPanel
-          metadata={metadata}
+          metadata={{
+            backups: latestField("backups"),
+            lastVerifiedBackup: latestField("lastVerifiedBackup"),
+            authorityState: latestField("authorityState"),
+          }}
           refreshing={status.state.kind === "loading" || jobs.state.kind === "loading"}
         />
         <ReadPanel
@@ -568,7 +575,7 @@ export default function MaintenanceTab() {
           loadLabel="Load job history"
           refreshLabel="Refresh jobs"
           loadingLabel="Loading job schedule and logs…"
-          load={() => loadWithMetadata(getMaintenanceJobs)}
+          load={getMaintenanceJobs}
           request={jobs}
           className="xl:col-span-2"
         >
