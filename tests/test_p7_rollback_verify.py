@@ -59,22 +59,20 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RollbackInputs:
     root = tmp_path / "stores"
     (root / "_engine").mkdir(parents=True)
     for name, path in zones.files().items():
+        _sql(path, "PRAGMA wal_checkpoint(TRUNCATE)")
         (root / name).write_bytes(path.read_bytes())
     _sql(root / "iq.db", "PRAGMA journal_mode=DELETE")
     _sql(root / "host_private.db", "INSERT INTO host_restore_state VALUES (1, 2, 'tuesday')")
-    models = "accounts.db iq.db host_private.db library.db _engine/market.sqlite signal.db"
-    stores: dict[str, dict[str, object]] = {
-        name: {"max_version": v}
-        for name, v in zip(models.split(), (4, 2, 6, 1, 2, 15), strict=True)
-    }
-    stores["shared_catalog.db"] = {"max_version": 1}
+    _sql(root / "host_private.db", "PRAGMA wal_checkpoint(TRUNCATE)")
+    versions = {"accounts.db": 4, "iq.db": 2, "host_private.db": 6, "library.db": 1}
+    versions.update({"_engine/market.sqlite": 2, "signal.db": 15, "shared_catalog.db": 1})
+    stores: dict[str, dict[str, object]] = {key: {"max_version": v} for key, v in versions.items()}
     stores["iq.db"].update(journal_mode="delete", families=_FAMILIES)
     stores["watchlists.db"] = {"required_columns": _COLUMNS.split()}
-    stores["screens.db"] = dict(required_columns=_COLUMNS.split(), required_tables=_TABLES.split())
+    stores["screens.db"] = stores["watchlists.db"] | {"required_tables": _TABLES.split()}
     spec, authority = tmp_path / "compat.json", tmp_path / "authority.json"
-    fields = [key.split(":", 1)[0] for key in _KEYS]
-    contract = dict(source_commit=_N1, stores=stores, supported_r6_fields=fields)
-    spec.write_text(json.dumps(contract))
+    r6 = [key.split(":", 1)[0] for key in _KEYS]
+    spec.write_text(json.dumps({"source_commit": _N1, "stores": stores, "supported_r6_fields": r6}))
     authority_data = {"authority_revision": "tuesday", "restore_generation": 2} | {
         "dated_at": "2025-12-02T00:00:00Z",
         "reconciliation_complete": True,
@@ -106,7 +104,7 @@ def test_live_and_receipt(release: RollbackInputs, monkeypatch: pytest.MonkeyPat
         (p.relative_to(root).as_posix(), digest([("", hashlib.sha256(data).hexdigest())]))
         for p, data in before.items()
     ]
-    record = dict(source_commit=_N1, restore_generation=2, authority_revision="tuesday")
+    record = {"source_commit": _N1, "restore_generation": 2, "authority_revision": "tuesday"}
     record.update(
         stores_sha256=digest(pairs),
         authority_sha256=hashlib.sha256(release.authority.read_bytes()).hexdigest(),

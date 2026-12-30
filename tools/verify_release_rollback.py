@@ -142,11 +142,13 @@ def _read_bundle(archive: ZipFile) -> tuple[str, dict[str, object] | None]:
         if entry.file_size > member_limit:
             raise ValueError("Oversized archive member")
         with archive.open(entry) as member:
-            data = member.read(entry.file_size + 1) if name in metadata else None
-            digest = hashlib.file_digest(member, "sha256") if data is None else hashlib.sha256(data)
-            if data is not None:
-                metadata[name] = data
-            hashes[name] = digest.hexdigest()
+            hasher = hashlib.sha256()
+            if name in metadata:
+                metadata[name] = member.read(entry.file_size + 1)
+                hasher.update(metadata[name])
+            while chunk := member.read(65536):
+                hasher.update(chunk)
+            hashes[name] = hasher.hexdigest()
             if member.tell() != entry.file_size:
                 raise ValueError("Archive member size mismatch")
     source = metadata[_COMMIT]
@@ -162,10 +164,10 @@ def _read_bundle(archive: ZipFile) -> tuple[str, dict[str, object] | None]:
     match rollback.get("previous_bundle", False):
         case None:
             return commit, None
-        case {"name": str(name), "sha256": str(digest), **extra}:
+        case {"name": str(name), "sha256": str(link_sha), **extra}:
             safe = _safe_path(name) and not re.search(r"/|\.\.", name)
-            if not extra and safe and re.fullmatch(r"[0-9a-f]{64}", digest):
-                return commit, {"name": name, "sha256": digest}
+            if not extra and safe and re.fullmatch(r"[0-9a-f]{64}", link_sha):
+                return commit, {"name": name, "sha256": link_sha}
     raise ValueError("Invalid previous bundle link")
 
 
