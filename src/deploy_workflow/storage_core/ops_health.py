@@ -401,7 +401,7 @@ def _search_findings(
         )
     )
     signal = options.get("expected_signal_items")
-    probes = (
+    probes: tuple[tuple[str, bool, Callable[[], bool]], ...] = (
         ("public", has_public_authority, lambda: _public_search_matches(db, library_runs, options)),
         ("signal", signal is not None, lambda: _signal_search_matches(db, signal)),
     )

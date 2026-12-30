@@ -306,8 +306,10 @@ def _add_revocation(release: RollbackInputs, field: str, value: object) -> None:
     "artifact",
     [
         "UPDATE stories SET summary='Retained excerpt' WHERE id=101",
-        "INSERT INTO story_ai (story_id,outcome,config_id,written_at,month) "
-        "VALUES (101,'invalid','','','')",
+        (
+            "INSERT INTO story_ai (story_id,outcome,config_id,written_at,month) "
+            "VALUES (101,'invalid','','','')"
+        ),
         "INSERT INTO story_ai_tries (story_id,attempts,batch) VALUES (101,1,1)",
         "INSERT INTO issuer_story_ai VALUES (1,101,1,'','')",
         "INSERT INTO topic_stories VALUES (2,101)",
@@ -325,11 +327,11 @@ def test_bundled_reader_refuses_retained_signal_artifact(
     assert verify_release_rollback(release).reason_code == "n1_revocation_enforcement_failed"
 
 
-@mark.parametrize("prefix", ["id:", "ID:"])
+@mark.parametrize("issuer", ["id:vendor:Acme", "ID:vendor:Acme", " ID: vendor:Acme "])
 def test_bundled_reader_preserves_case_sensitive_namespaces(
-    release: RollbackInputs, prefix: str
+    release: RollbackInputs, issuer: str
 ) -> None:
-    grant = {"actor_id": 7, "issuer_id": prefix + "vendor:Acme"}
+    grant = {"actor_id": 7, "issuer_id": issuer}
     _add_revocation(release, "revoked_grants", [grant])
     host = release.stores_dir / "host_private.db"
     _sql(host, "INSERT INTO deal_entitlements VALUES ('ID:vendor:acme',7,'private_read',NULL,'')")

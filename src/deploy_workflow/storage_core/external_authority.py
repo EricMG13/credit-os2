@@ -228,7 +228,8 @@ def _completion(raw: dict[str, object]) -> bool | None:
 
 
 def strip_id_prefix(issuer: str) -> str:
-    return issuer[3:] if issuer[:3].casefold() == "id:" else issuer
+    issuer = issuer.strip()
+    return issuer[3:].strip() if issuer[:3].casefold() == "id:" else issuer
 
 
 def issuer_grant_key(issuer: str) -> str:
@@ -243,14 +244,14 @@ def _issuer_grants(value: object) -> frozenset[tuple[int, str]]:
     for grant in _entries(value):
         if not isinstance(grant, dict):
             raise TypeError
-        actor, issuer = _positive_int(grant["actor_id"]), _identifier(grant["issuer_id"])
-        rest = _identifier(strip_id_prefix(issuer))
-        if strip_id_prefix(rest) != rest:
-            # Keep the wire spelling so consumers still strip exactly one prefix.
-            revoked.add((actor, issuer))
-        else:
-            revoked.add((actor, issuer_grant_key(issuer)))
-            revoked.add((actor, rest))
+        actor, issuer = _positive_int(grant["actor_id"]), grant["issuer_id"]
+        if not isinstance(issuer, str):
+            raise ValueError
+        rest = strip_id_prefix(issuer)
+        if not rest or rest[:3].casefold() == "id:":
+            raise ValueError
+        revoked.add((actor, rest))
+        revoked.add((actor, issuer_grant_key(issuer)))
     return frozenset(revoked)
 
 

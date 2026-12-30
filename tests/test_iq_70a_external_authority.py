@@ -209,8 +209,12 @@ def test_advance_generation_preserves_wire_values_and_parsed_fields(tmp_path: Pa
         ("authority_revision", " \t\u2003"),
         ("restore_generation", -1),
         ("restore_generation", 1 << 63),
-        ("revoked_grants", [{"actor_id": 17, "issuer_id": "acme "}]),
-        ("revoked_grants", [{"actor_id": 17, "issuer_id": "id: acme"}]),
+        ("revoked_grants", [{"actor_id": 17, "issuer_id": ""}]),
+        ("revoked_grants", [{"actor_id": 17, "issuer_id": "   "}]),
+        ("revoked_grants", [{"actor_id": 17, "issuer_id": "id:"}]),
+        ("revoked_grants", [{"actor_id": 17, "issuer_id": "id:   "}]),
+        ("revoked_grants", [{"actor_id": 17, "issuer_id": "id:id:foo"}]),
+        ("revoked_grants", [{"actor_id": 17, "issuer_id": " ID: id:foo "}]),
         ("suspended_connectors", [" Retired"]),
     ],
 )
@@ -219,6 +223,14 @@ def test_invalid_values_fail_closed(tmp_path: Path, field: str, invalid: object)
     with pytest.raises(AuthorityUnavailableError) as caught:
         _read(path)
     assert str(caught.value) == _MESSAGE
+
+
+@pytest.mark.parametrize("issuer", ["acme ", "id: acme", " ID: Acme "])
+def test_issuer_grants_normalize_padding(tmp_path: Path, issuer: str) -> None:
+    record = _LEGACY | {"revoked_grants": [{"actor_id": 17, "issuer_id": issuer}]}
+    authority = _read(_write(tmp_path / "authority.json", record))
+    assert authority.revoked_issuers(17) == {"acme"}
+    assert issuer_grant_key(issuer) == "acme"
 
 
 @pytest.mark.parametrize("offset", ["+02", "+0200", "+020000", "+02:00", "+02:00:00"])

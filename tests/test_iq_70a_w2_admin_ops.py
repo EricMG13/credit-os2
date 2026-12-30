@@ -102,9 +102,14 @@ def test_w2_e03_overview_health(app: AdminApp, monkeypatch: pytest.MonkeyPatch) 
         health = (body := app.get(OVERVIEW))["k12Health"]
         assert health["status"] == "unhealthy" and health["authorityComplete"] is False
         assert health["authorityRevision"] == revision
-        assert {"name": "host_private.db", "status": "unavailable"} in body["stores"]
+        assert {"name": "host_private.db", "status": "healthy"} in body["stores"]
         assert "USD" not in json.dumps(body)
         monkeypatch.delenv(AUTHORITY_ENV, raising=False)
+    _sql(app.files["host_private.db"], "UPDATE host_restore_state SET authority_revision = ' '")
+    body = app.get(OVERVIEW)
+    assert body["k12Health"]["authorityComplete"] is False
+    assert body["k12Health"]["status"] == "unhealthy"
+    assert {"name": "host_private.db", "status": "unavailable"} in body["stores"]
     app.files["screens.db"].with_name("screens.db-wal").write_bytes(b"stray-wal")
     _sql(app.files["watchlists.db"], "DROP TABLE watchlists")
     health = app.get(OVERVIEW)["k12Health"]
@@ -532,7 +537,6 @@ def test_w2_e04_restore_drill_rejects_invisible_reason_characters(
 
 def test_w2_e04_status_caches_all_backups(app: AdminApp, monkeypatch: pytest.MonkeyPatch) -> None:
     older = app.backup()
-    before_verification = datetime.now(UTC)
     newer = app.backup()
     os.utime(older / "manifest.json", ((newer / "manifest.json").stat().st_mtime + 60,) * 2)
     copies = [older.with_name(f"backup-20000101T000000{i:06}Z-copy") for i in reversed(range(64))]
@@ -540,9 +544,10 @@ def test_w2_e04_status_caches_all_backups(app: AdminApp, monkeypatch: pytest.Mon
         shutil.copytree(older, copy)
     verify = Mock(wraps=backup_stores._verify_copy)
     monkeypatch.setattr(backup_stores, "_verify_copy", verify)
+    before_verification = datetime.now(UTC)
     metadata = app.get(MAINT + "status")
     after_verification = datetime.now(UTC)
-    assert verify.call_count == 585
+    assert verify.call_count == 9 * (len(copies) + 2)
     verify.reset_mock()
     assert app.get(MAINT + "status") == metadata and verify.call_count == 0
     assert [row["id"] for row in metadata["backups"]] == [p.name for p in (newer, older, *copies)]
@@ -609,6 +614,8 @@ def test_w2_e04_inventory_permission_error_is_distinct_from_missing_directory(
 def test_w2_e04_status_and_restore_drill(app: AdminApp, monkeypatch: pytest.MonkeyPatch) -> None:
     older = app.backup()
     newer = app.backup()
+    metadata = app.get(MAINT + "status")
+    assert [row["id"] for row in metadata["backups"] if row["verified"]] == [newer.name, older.name]
     verify = Mock(wraps=backup_stores._verify_copy)
     monkeypatch.setattr(backup_stores, "_verify_copy", verify)
     monkeypatch.setattr(backup_stores, "restore", restore := Mock(wraps=backup_stores.restore))

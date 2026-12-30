@@ -14,14 +14,15 @@ from typing import Literal, cast
 from unittest.mock import Mock
 
 import pytest
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _rows
-from test_ae8_storage_isolation_backup_answer_key import local_appdata as local_appdata
+from test_ae8_storage_isolation_backup_answer_key import _make_nine, _rows, local_appdata
 
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.storage_core import ops_health
 from deploy_workflow.storage_core.external_authority import Authority
 from deploy_workflow.storage_core.ops_health import EvaluateOptions, HealthFinding, HealthReport
 from react_frontend import _open_iq, market
+
+__all__ = ["local_appdata"]
 
 Paths = dict[str, Path]
 NOW = datetime(2026, 1, 7, tzinfo=UTC)
@@ -431,15 +432,20 @@ def test_market_additive_migration_preserves_pinned_schema(stores: Paths) -> Non
     [
         ("INSERT INTO fts_public_passages SELECT * FROM fts_public_passages", "fts_public_lag"),
         (
-            "INSERT INTO fts_public_passages "
-            "SELECT passage_id,issuer_id,run_folder,run_digest,source_name,page_ref,'different' "
-            "FROM fts_public_passages WHERE passage_id='p1'",
+            (
+                "INSERT INTO fts_public_passages "
+                "SELECT passage_id,issuer_id,run_folder,run_digest,source_name,page_ref,"
+                "'different' FROM fts_public_passages WHERE passage_id='p1'"
+            ),
             "fts_public_lag",
         ),
         (
-            "UPDATE fts_public_passages SET run_folder=CASE run_folder WHEN 'a' THEN 'b' ELSE 'a'"
-            " END, run_digest=CASE run_digest WHEN 'd1' THEN 'd2' ELSE 'd1' END,"
-            " issuer_id=CASE issuer_id WHEN 'i1' THEN 'i2' ELSE 'i1' END",
+            (
+                "UPDATE fts_public_passages SET run_folder=CASE run_folder"
+                " WHEN 'a' THEN 'b' ELSE 'a' END,"
+                " run_digest=CASE run_digest WHEN 'd1' THEN 'd2' ELSE 'd1' END,"
+                " issuer_id=CASE issuer_id WHEN 'i1' THEN 'i2' ELSE 'i1' END"
+            ),
             "fts_public_lag",
         ),
         (

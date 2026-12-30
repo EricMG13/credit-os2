@@ -533,10 +533,11 @@ def _source_paths(files: Mapping[str, Path], auth: Authority) -> dict[str, Path]
     if auth.revoked_signal_sources:
         required.append("signal.db")
     paths = {}
-    for name in required:
-        if (path := files.get(name)) is None:
-            raise AuthorityUnavailableError(_UNAVAILABLE)
-        paths[name] = path
+    with _source_errors():
+        for name in required:
+            if (path := files.get(name)) is None or not path.is_file():
+                raise AuthorityUnavailableError(_UNAVAILABLE)
+            paths[name] = path
     return paths
 
 

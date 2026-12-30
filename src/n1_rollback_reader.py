@@ -17,7 +17,19 @@ _OFFSET_SUFFIX = re.compile(
     r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3])(?:(?::[0-5][0-9]){1,2}|(?:[0-5][0-9]){1,2})?)\Z"
 )
 _SUB_MICROSECOND = re.compile(r"[.,][0-9]{6}[0-9]*[1-9]")
-_SIGNAL_AI_TABLES = ("issuer_story_ai", "story_ai", "story_ai_tries")
+_SIGNAL_AI_QUERIES = {
+    "issuer_story_ai": (
+        "SELECT 1 FROM issuer_story_ai WHERE story_id IN"
+        " (SELECT id FROM stories WHERE source_id = ?)"
+    ),
+    "story_ai": (
+        "SELECT 1 FROM story_ai WHERE story_id IN (SELECT id FROM stories WHERE source_id = ?)"
+    ),
+    "story_ai_tries": (
+        "SELECT 1 FROM story_ai_tries WHERE story_id IN"
+        " (SELECT id FROM stories WHERE source_id = ?)"
+    ),
+}
 _TOPIC_LINKS = """SELECT l.story_id, t.keywords FROM topic_stories l
     JOIN stories s ON s.id = l.story_id JOIN topics t ON t.id = l.topic_id
     WHERE s.source_id = ?"""
@@ -117,14 +129,15 @@ def _canonical_issuer_key(issuer: str) -> str:
 
 
 def _strip_id_prefix(issuer: str) -> str:
-    return issuer[3:] if issuer[:3].casefold() == "id:" else issuer
+    issuer = issuer.strip()
+    return issuer[3:].strip() if issuer[:3].casefold() == "id:" else issuer
 
 
 def _issuer_keys(issuer: str) -> set[str]:
     # The verifier expects the same keys emitted by external_authority._issuer_grants.
     rest = _strip_id_prefix(issuer)
-    if _strip_id_prefix(rest) != rest:
-        return {issuer}
+    if not rest or rest[:3].casefold() == "id:":
+        raise ValueError("Invalid revoked issuer identifier.")
     return {rest, _canonical_issuer_key(issuer)}
 
 
@@ -204,12 +217,8 @@ def _signal_accessible(stores: Path, source: int | str) -> bool:
         excerpts = "SELECT 1 FROM stories WHERE source_id = ? AND summary IS NOT ''"
         if db.execute(excerpts, (source_id,)).fetchone() is not None:
             return True
-        for table in (name for name in _SIGNAL_AI_TABLES if name in tables):
-            sql = (
-                f"SELECT 1 FROM {table} WHERE story_id IN"
-                " (SELECT id FROM stories WHERE source_id = ?)"
-            )
-            if db.execute(sql, (source_id,)).fetchone() is not None:
+        for table, sql in _SIGNAL_AI_QUERIES.items():
+            if table in tables and db.execute(sql, (source_id,)).fetchone() is not None:
                 return True
         return _signal_links_retained(db, tables, source_id, kind)
 
@@ -252,9 +261,12 @@ def _row_accessible(
 ) -> bool:
     if field == "revoked_grants" and isinstance(entry, tuple):
         return _has_issuer_grant(stores, *entry)
-    if field == "revoked_signal_sources" and isinstance(entry, (int, str)):
-        if _signal_accessible(stores, entry):
-            return True
+    if (
+        field == "revoked_signal_sources"
+        and isinstance(entry, (int, str))
+        and _signal_accessible(stores, entry)
+    ):
+        return True
     return any(_accessible(stores, query, _params(entry)) for query in queries)
 
 

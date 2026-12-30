@@ -247,8 +247,7 @@ def _live_health_report(
     detail = "Live WAL snapshot failed; isolated copy required."
     findings = [f for f in report.findings if f.code != "store_missing" or f.store in snapshots]
     findings.extend(
-        ops_health._closed(name, "snapshot_inconsistent", detail)
-        for name in failed_snapshots
+        ops_health._closed(name, "snapshot_inconsistent", detail) for name in failed_snapshots
     )
     if HOST_PRIVATE_FILE in failed_snapshots and not any(
         f.code == "authority_unreconciled" for f in findings
@@ -660,10 +659,11 @@ def _maintenance_store_statuses(zones: _Zones, action: str) -> dict[str, str]:
 
 
 def overview_store_statuses(zones: _Zones, report: ops_health.HealthReport) -> dict[str, str]:
-    failures = report.reads_closed_stores.union(
-        f.store for f in report.findings if _SCHEMA_FINDINGS.fullmatch(f.code)
-    )
-    closed = dict.fromkeys((name.removeprefix("_engine/") for name in failures), "unavailable")
+    closed = {}
+    for finding in report.findings:
+        reads_closed = finding.reads_closed and finding.code != "authority_unreconciled"
+        if _SCHEMA_FINDINGS.fullmatch(finding.code) or reads_closed:
+            closed[finding.store.removeprefix("_engine/")] = "unavailable"
     return {
         name: "not_configured" if _zone_path(zones, name) is None else closed.get(name, "healthy")
         for name in _STORES
@@ -760,7 +760,7 @@ def _run_backup(files: Mapping[str, Path], backup_dir: Path | None) -> _Maintena
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     dest = backup_dir / f"backup-{stamp}-{uuid4().hex}"
     backup_stores.backup(files, dest)
-    if not _verified_manifest(dest)[0]:
+    if not _verified_manifest(dest, cache=False)[0]:
         return _MaintenanceOutcome("failed", "Backup created but failed verification.")
     message = "Verified backup of all nine stores."
     return _MaintenanceOutcome("ok", message, message)

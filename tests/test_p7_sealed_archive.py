@@ -3,7 +3,6 @@
 import json
 import shutil
 from collections.abc import Mapping
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -1457,9 +1456,7 @@ def test_method_checks_and_pinned_news_pack_reopen_as_evidence(tmp_path: Path) -
     digest, _, _ = _completed_run(source)
     pack = b'{"schema":"news_pack/1","window_label":"Prior month","selected_items":[]}'
     pin = {"path": "news_pack_sealed.json", "sha256": sha(pack)}
-    _rewrite_run_records(
-        source / RUN, digest, workflow={"sources": {"news_pack_sealed.json": pin}}
-    )
+    _rewrite_run_records(source / RUN, digest, workflow={"sources": {"news_pack_sealed.json": pin}})
     checked = {"response_sha256": sha(b"md"), "checks": [{"status": "agreed"}]}
     recheck = json.dumps(checked | {"checks": [{"status": "not checked"}]}).encode()
     sidecars = {

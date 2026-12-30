@@ -13,9 +13,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import test_ae8_storage_isolation_backup_answer_key as ae8
 import test_iq_chat_http_wiring as wiring
 from p7_storage_fixtures import make_current_stores as _make_nine
-from test_ae8_storage_isolation_backup_answer_key import _zones, _Zones
 from test_iq_30b_keep_compare import MEMBERS, UNAVAILABLE, _sealed_comparison_body
 from test_iq_50a_observations import NOW, POLICY, SAMPLE, _approve, _draft
 from test_iq_50a_registry_rights import DEFINITION, _change
@@ -655,7 +655,7 @@ def test_v2_manual_and_auto_chain_admission(pinned_chat, monkeypatch, revoked):
         assert advanced is not None and scheduled == [(sid, mid), (sid, advanced)]
 
 
-def _restore_suspended(case: wiring.Case, private: Path, tmp_path: Path) -> _Zones:
+def _restore_suspended(case: wiring.Case, private: Path, tmp_path: Path) -> ae8._Zones:
     owner = _admin(case)
     state = "SELECT status, rev, policy_epoch, invalidation_seq FROM connector_state ORDER BY 1"
     with closing(open_host_private(private)) as host:
@@ -670,7 +670,7 @@ def _restore_suspended(case: wiring.Case, private: Path, tmp_path: Path) -> _Zon
     }
     with closing(sqlite3.connect(case.iq_path)) as iq:
         assert iq.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-    target, archived = _zones(tmp_path / "drill"), tmp_path / "backup"
+    target, archived = ae8._zones(tmp_path / "drill"), tmp_path / "backup"
     manifest = backup(files, archived)
     archived_iq = archived / manifest["stores"]["iq.db"]["file"]
     with (

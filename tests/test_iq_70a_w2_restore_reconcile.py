@@ -508,10 +508,9 @@ def test_reconcile_preserves_other_namespaced_issuer_case(
     spellings = ("", "id:", "ID:", "Id:")
     pairs = [(f"{key}vendor:{name}", 21) for name in (revoked, retained) for key in spellings]
     pairs.append((f"id:vendor:{revoked}", 23))
+    insert = "INSERT INTO deal_entitlements VALUES (?,?,'private_read',NULL,'2026-12-01T00:00:00Z')"
     with closing(connect(stores[HOST])) as host, host:
-        host.executemany(
-            "INSERT INTO deal_entitlements VALUES (?,?,'private_read',NULL,'')", pairs
-        )
+        host.executemany(insert, pairs)
     path = _authority(tmp_path / "authority.json")
     wire = json.loads(path.read_bytes())
     wire["revoked_grants"] = [{"actor_id": 21, "issuer_id": f"{prefix}vendor:{revoked}"}]
