@@ -216,7 +216,7 @@ def _legacy_conflict(a: str, d: str) -> str:
             AND ({d}.exclusive_account=1 OR {d}.account IN ('CXA','CXB','CLA','CLB')) END
         OR ({a}.role IS NOT 'reviewer' AND {d}.role='builder' AND (
             coalesce(substr({tree},1,1)<>'/',1) OR {tree}='/' OR {d}.worktree='/'
-            OR {_overlaps(tree, f'{d}.worktree')})))"""
+            OR {_overlaps(tree, f"{d}.worktree")})))"""
 
 
 def _fences(table: str | None, enabled: bool) -> dict[str, str]:
@@ -224,9 +224,15 @@ def _fences(table: str | None, enabled: bool) -> dict[str, str]:
                   write_scope_lock timeout_seconds expires_at created"""
     changed = " OR ".join(f"NEW.{key} IS NOT OLD.{key}" for key in identity.split())
     enter = "NEW.phase<>OLD.phase AND NEW.phase IN ('preflight','running')"
+    live_attempt = """EXISTS (SELECT 1 FROM attempts a WHERE
+        (a.run,a.id)=(OLD.run,OLD.job) AND a.state IN ('active','charge_held'))"""
+    running_claim = """EXISTS (SELECT 1 FROM dynamic_claims c WHERE
+        (c.run,c.job)=(OLD.run,OLD.id) AND c.phase='running')"""
     fences = {
         "dynamic_enforce_invariants_ins": f"""INSERT ON dynamic_claims
             WHEN NEW.phase<>'pending' OR NOT {ENABLED}
+              OR EXISTS (SELECT 1 FROM dynamic_claims WHERE job=NEW.job)
+              OR EXISTS (SELECT 1 FROM attempts WHERE (run,id)=(NEW.run,NEW.job))
               OR (NEW.account IN ('CXA','CXB','CLA','CLB') AND NEW.exclusive_account<>1)
               OR CASE WHEN NEW.role='reviewer' THEN NEW.write_scope_lock IS NOT NULL
                  WHEN NOT coalesce(json_valid(NEW.write_scope_lock),0) THEN 1
@@ -239,12 +245,13 @@ def _fences(table: str | None, enabled: bool) -> dict[str, str]:
               OR EXISTS (SELECT 1 FROM dynamic_claims d WHERE d.phase IN {ACTIVE} AND (
                 (d.account=NEW.account AND (d.exclusive_account=1 OR NEW.exclusive_account=1))
                 OR (NEW.role='builder' AND d.role='builder' AND
-                    (d.worktree='/' OR {_overlaps('d.worktree', 'NEW.worktree')}))))
+                    (d.worktree='/' OR {_overlaps("d.worktree", "NEW.worktree")}))))
             BEGIN SELECT RAISE(ABORT,'invalid or conflicting dynamic claim'); END""",
         "dynamic_enforce_invariants_upd": f"""UPDATE ON dynamic_claims WHEN {changed}
             OR NOT ((NEW.phase=OLD.phase AND OLD.phase IN {ACTIVE}) OR OLD.phase||':'||NEW.phase IN
                 ('pending:preflight','preflight:running','preflight:pending',
                  'preflight:cancelled','pending:cancelled','running:closed'))
+            OR (NEW.phase NOT IN {ACTIVE} AND {live_attempt})
             OR ({enter} AND NOT {ENABLED})
             OR (NEW.phase='running' AND OLD.phase<>'running' AND NEW.role='builder' AND (
               (SELECT count(*) FROM dynamic_write_leases WHERE job=NEW.job)
@@ -252,17 +259,56 @@ def _fences(table: str | None, enabled: bool) -> dict[str, str]:
               OR EXISTS (SELECT 1 FROM json_each(NEW.write_scope_lock) j WHERE NOT EXISTS (
                   SELECT 1 FROM dynamic_write_leases WHERE job=NEW.job AND path=j.value))))
             BEGIN SELECT RAISE(ABORT,'invalid dynamic claim transition'); END""",
+        "dynamic_claim_delete_fence": f"""DELETE ON dynamic_claims
+            WHEN OLD.phase IN {ACTIVE} OR {live_attempt}
+            BEGIN SELECT RAISE(ABORT,'cannot delete a live dynamic claim'); END""",
         "dynamic_write_leases_ins": f"""INSERT ON dynamic_write_leases WHEN EXISTS (
-            SELECT 1 FROM dynamic_write_leases l WHERE {_overlaps('l.path', 'NEW.path')})
-            BEGIN SELECT RAISE(ABORT,'dynamic write scope overlaps'); END""",
-        "dynamic_attempt_settle_fence": f"""UPDATE OF state ON attempts
-            WHEN OLD.state='active' AND NEW.state<>'active' AND EXISTS (SELECT 1
-              FROM dynamic_claims c WHERE c.run=OLD.run AND c.job=OLD.id AND c.phase IN {ACTIVE})
-            BEGIN SELECT RAISE(ABORT,'close dynamic claim before settling attempt'); END""",
+            SELECT 1 FROM dynamic_write_leases l WHERE {_overlaps("l.path", "NEW.path")})
+            OR NOT EXISTS (SELECT 1 FROM dynamic_claims c, json_each(c.write_scope_lock) j
+              WHERE c.job=NEW.job AND c.role='builder' AND c.phase IN ('pending','preflight')
+                AND j.value=NEW.path)
+            BEGIN SELECT RAISE(ABORT,'invalid or overlapping dynamic write scope'); END""",
+        "dynamic_write_leases_upd": """UPDATE ON dynamic_write_leases
+            BEGIN SELECT RAISE(ABORT,'dynamic write lease is immutable'); END""",
+        "dynamic_write_leases_del": f"""DELETE ON dynamic_write_leases WHEN EXISTS (
+            SELECT 1 FROM dynamic_claims c WHERE c.job=OLD.job AND c.phase IN {ACTIVE})
+            BEGIN SELECT RAISE(ABORT,'cannot release a live dynamic write lease'); END""",
+        "dynamic_attempt_insert_fence": """INSERT ON attempts
+            WHEN EXISTS (SELECT 1 FROM dynamic_claims c WHERE (c.run,c.job)=(NEW.run,NEW.id)
+              AND (c.phase<>'running' OR NEW.state<>'active' OR NEW.revision<>c.revision
+                   OR NEW.role IS NOT c.role OR NEW.reserved<>0
+                   OR EXISTS (SELECT 1 FROM attempts WHERE (run,id)=(NEW.run,NEW.id))))
+            BEGIN SELECT RAISE(ABORT,'invalid dynamic attempt insertion'); END""",
+        "dynamic_attempt_key_fence": """UPDATE OF run,id ON attempts
+            WHEN (NEW.run,NEW.id) IS NOT (OLD.run,OLD.id) AND EXISTS (
+                SELECT 1 FROM dynamic_claims WHERE (run,job)=(NEW.run,NEW.id))
+            BEGIN SELECT RAISE(ABORT,'cannot replace a dynamic attempt key'); END""",
+        "dynamic_attempt_delete_fence": f"""DELETE ON attempts WHEN {running_claim}
+            BEGIN SELECT RAISE(ABORT,'cannot delete a live dynamic attempt'); END""",
+        "dynamic_attempt_settle_fence": f"""UPDATE ON attempts WHEN (
+            NEW.state IN ('active','charge_held') AND NEW.state IS NOT OLD.state
+            AND EXISTS (SELECT 1 FROM dynamic_claims WHERE (run,job)=(OLD.run,OLD.id))
+            ) OR ({running_claim} AND (
+            (NEW.run,NEW.id,NEW.revision) IS NOT (OLD.run,OLD.id,OLD.revision)
+            OR NEW.role IS NOT OLD.role OR NEW.reserved IS NOT OLD.reserved
+            OR (NEW.state IS NOT OLD.state AND NOT (
+                OLD.state='active' AND NEW.state='settled' AND EXISTS (
+                    SELECT 1 FROM events WHERE run=OLD.run AND id='settle:'||OLD.id AND kind='settle'
+                )))))
+            BEGIN SELECT RAISE(ABORT,'dynamic attempt requires authorized settlement'); END""",
     }
     if enabled:
         fences.update(_reciprocal_fences(table, enter))
-    return {f"iq_{key}": f"CREATE TRIGGER iq_{key} BEFORE {sql}" for key, sql in fences.items()}
+    triggers = {f"iq_{key}": f"CREATE TRIGGER iq_{key} BEFORE {sql}" for key, sql in fences.items()}
+    # The attempt becomes terminal before the claim closes, in the same SQLite statement.
+    name = "iq_dynamic_attempt_close_claim"
+    triggers[name] = f"""CREATE TRIGGER {name} AFTER UPDATE OF state ON attempts
+        WHEN OLD.state='active' AND NEW.state='settled' AND {running_claim}
+        BEGIN
+            UPDATE dynamic_claims SET phase='closed' WHERE run=OLD.run AND job=OLD.id;
+            DELETE FROM dynamic_write_leases WHERE job=OLD.id;
+        END"""
+    return triggers
 
 
 def _reciprocal_fences(table: str | None, enter: str = "1") -> dict[str, str]:
@@ -271,9 +317,9 @@ def _reciprocal_fences(table: str | None, enter: str = "1") -> dict[str, str]:
         active = enter if action == "UPDATE" else "NEW.phase='pending'"
         pairs = {
             "attempt_cross_dynamic": f"""attempts WHEN EXISTS (SELECT 1 FROM dynamic_claims d
-                WHERE d.phase IN {ACTIVE} AND {_legacy_conflict('NEW', 'd')})""",
+                WHERE d.phase IN {ACTIVE} AND {_legacy_conflict("NEW", "d")})""",
             "dynamic_cross_attempt": f"""dynamic_claims WHEN {active} AND EXISTS (
-                SELECT 1 FROM attempts a WHERE {_legacy_conflict('a', 'NEW')})""",
+                SELECT 1 FROM attempts a WHERE {_legacy_conflict("a", "NEW")})""",
         }
         if table:
             pairs.update(
@@ -303,7 +349,7 @@ def _external_table(db: sqlite3.Connection, table: str | None) -> str | None:
         raise ValueError("external table cannot be a ledger table")
     master = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE"
     if not _row(db, master, table):
-        return None
+        raise ValueError("configured external reservation table is missing")
     columns = {row["name"] for row in db.execute(f'PRAGMA table_info("{table}")')}
     if not {"account", "phase"} <= columns:
         raise ValueError("external table requires account and phase columns")
@@ -1223,15 +1269,26 @@ def dynamic_policy_state(db: sqlite3.Connection, run: str) -> Literal["legacy", 
     if row is None:
         return "legacy"
     try:
-        policy = parse_policy_json(row["policy"]) if row["policy"] is not None else {}
+        policy = (
+            json.loads(row["policy"], object_pairs_hook=_refuse_duplicate_keys)
+            if row["policy"] is not None
+            else {}
+        )
     except (ValueError, TypeError) as exc:
         raise ValueError("invalid dispatch policy") from exc
-    if row["mode"] is None and "admission_mode" not in policy:
+    if row["mode"] is None and (not isinstance(policy, dict) or "admission_mode" not in policy):
         return "legacy"
     decision = row["approved_decision"]
-    if row["mode"] == policy.get("admission_mode") == DYNAMIC_MODE and isinstance(decision, str):
-        if decision.strip() and policy.get("unmetered") is True and not row["metered"]:
-            return "dynamic"
+    if (
+        isinstance(policy, dict)
+        and row["mode"] == policy.get("admission_mode") == DYNAMIC_MODE
+        and isinstance(decision, str)
+        and decision.strip()
+        and policy.get("unmetered") is True
+        and not row["metered"]
+    ):
+        parse_policy_json(row["policy"])
+        return "dynamic"
     raise ValueError("inconsistent dynamic capacity approval")
 
 
@@ -1240,8 +1297,8 @@ def _require_dynamic(db: sqlite3.Connection, run: str) -> None:
     if state is None:
         raise ValueError("dynamic capacity admission is disabled by rollback")
     required = _fences(_external_table(db, state[0]), True)
-    installed = db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")
-    if required.keys() - {row[0] for row in installed}:
+    installed = dict(db.execute("SELECT name,sql FROM sqlite_master WHERE type='trigger'"))
+    if any(installed.get(name) != sql for name, sql in required.items()):
         raise ValueError("required dynamic capacity triggers are missing")
     if dynamic_policy_state(db, run) != "dynamic":
         raise ValueError("run lacks approved dynamic capacity")
@@ -1272,8 +1329,10 @@ def _lineage(db: sqlite3.Connection, row: sqlite3.Row, now: int | None) -> int:
     bound = row["expires_at"]
     visited = set()
     while True:
-        if row["job"] in visited or row["run_state"] != "approved" or (
-            row["revision"] != row["current_revision"]
+        if (
+            row["job"] in visited
+            or row["run_state"] != "approved"
+            or (row["revision"] != row["current_revision"])
         ):
             raise ValueError("dynamic claim or ancestor is paused or superseded")
         visited.add(row["job"])
@@ -1346,10 +1405,21 @@ def claim_dynamic(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         expires = _claim_expiry(db, args, now, row["expires"])
         db.execute(
             """INSERT INTO dynamic_claims VALUES(?,?,?,?,?,?,?,?,?,?, 'pending',?,?,?)""",
-            (args.job, args.run, args.expected_revision, args.parent_job, args.session, args.role,
-             args.account, int(exclusive or bool(args.exclusive_account)), worktree,
-             json.dumps(paths) if args.write_scope is not None else None,
-             args.timeout, expires, now),
+            (
+                args.job,
+                args.run,
+                args.expected_revision,
+                args.parent_job,
+                args.session,
+                args.role,
+                args.account,
+                int(exclusive or bool(args.exclusive_account)),
+                worktree,
+                json.dumps(paths) if args.write_scope is not None else None,
+                args.timeout,
+                expires,
+                now,
+            ),
         )
         db.executemany(
             "INSERT INTO dynamic_write_leases VALUES(?,?)", ((p, args.job) for p in paths)
@@ -1391,15 +1461,18 @@ def _admit_dynamic(
 ) -> None:
     claim = dynamic_claim(db, args.run, args.id)
     route_id = f"route:{args.id}"
-    if admit is None or args.reserve or _row(
-        db, "SELECT 1 FROM events WHERE run=? AND id=?", args.run, route_id
+    if (
+        admit is None
+        or args.reserve
+        or _row(db, "SELECT 1 FROM events WHERE run=? AND id=?", args.run, route_id)
     ):
         raise ValueError("dynamic launch requires fresh unmetered dispatcher admission")
+    db.execute("UPDATE dynamic_claims SET phase='preflight' WHERE job=?", (args.id,))
     admit(db)
+    _lineage(db, claim, int(time.time()))
     receipt = _event_result(db, args.run, route_id, "route-resolved")
     if receipt.get("dynamic_admission") is not True or claim["role"] != args.role:
         raise ValueError("missing dynamic dispatcher admission receipt")
-    db.execute("UPDATE dynamic_claims SET phase='preflight' WHERE job=?", (args.id,))
     db.execute("UPDATE dynamic_claims SET phase='running' WHERE job=?", (args.id,))
 
 
@@ -1419,7 +1492,8 @@ def _launch_run(db: sqlite3.Connection, args: argparse.Namespace, admit: Admissi
         raise ValueError("reservation must be non-negative")
     if args.role not in ("builder", "reviewer"):
         raise ValueError("attempt role must be builder or reviewer")
-    db.execute("BEGIN IMMEDIATE")
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT * FROM runs WHERE id=?", (args.run,)).fetchone()
     if unreconciled_overrun(db):
         raise ValueError(OVERRUN_REFUSAL)
@@ -1556,7 +1630,7 @@ def _settle_local_claim(
 ) -> dict[str, object]:
     if not (confirmed or _dynamic_exit(result)):
         raise ValueError("dynamic attempt lacks confirmed local termination")
-    _release_dynamic(db, *key, "running", "closed")
+    dynamic_claim(db, *key, phase="running")
     return {"completion_authorized": not confirmed and result.get("completion_authorized") is True}
 
 
@@ -1571,9 +1645,11 @@ def settle_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         if blocked:
             raise ValueError(blocked)
         proof: dict[str, object] = {"actual": args.actual}
-        if _row(db, "SELECT 1 FROM dynamic_claims WHERE run=? AND job=?", args.run, args.id):
+        dynamic = _row(db, "SELECT 1 FROM dynamic_claims WHERE run=? AND job=?", args.run, args.id)
+        if dynamic:
             result = _event_result(db, args.run, f"observed:{args.id}", "worker-result")
             proof.update(_settle_local_claim(db, (args.run, args.id), result))
+            event(db, args.run, f"settle:{args.id}", "settle", proof)
         cur = db.execute(
             "UPDATE attempts SET state='settled', settled=? "
             "WHERE run=? AND id=? AND state='active'",
@@ -1581,7 +1657,8 @@ def settle_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         )
         if cur.rowcount != 1:
             raise ValueError("unknown or already settled")
-        event(db, args.run, f"settle:{args.id}", "settle", proof)
+        if not dynamic:
+            event(db, args.run, f"settle:{args.id}", "settle", proof)
         db.commit()
     except BaseException:
         db.rollback()
@@ -1794,8 +1871,8 @@ def _recover_attempts(
         attempt = row["id"]
         result = _parse_event_dict(row["result"]) or {}
         dynamic = row["claim_expiry"] is not None
-        confirmed_exit = dynamic and confirmed == attempt and bool(
-            result or row["claim_expiry"] <= time.time()
+        confirmed_exit = (
+            dynamic and confirmed == attempt and bool(result or row["claim_expiry"] <= time.time())
         )
         if (
             not unmetered
@@ -1817,11 +1894,11 @@ def _recover_attempts(
         proof = {}
         if dynamic:
             proof = _settle_local_claim(db, (run_id, attempt), result, confirmed=confirmed_exit)
+        event(db, run_id, f"settle:{attempt}", "settle", {"actual": 0, "recovered": True, **proof})
         db.execute(
             "UPDATE attempts SET state='settled',settled=0 WHERE run=? AND id=?",
             (run_id, attempt),
         )
-        event(db, run_id, f"settle:{attempt}", "settle", {"actual": 0, "recovered": True, **proof})
         settled.append(attempt)
     if confirmed is not None and confirmed not in settled:
         raise ValueError("confirmed exit must identify an unsettled dynamic attempt")
@@ -1973,19 +2050,81 @@ def merged_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit(payload)
 
 
+def _scope_git(cwd: Path, *args: str) -> bytes:
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "-C", str(cwd), *args],
+        timeout=10,
+    )
+
+
+def check_dynamic_write_scope(
+    db: sqlite3.Connection,
+    run: str,
+    job: str,
+    cwd: Path,
+    base: str,
+    *,
+    candidate: str | None = None,
+) -> None:
+    """Check exact reserved file paths against a builder worktree or candidate tree."""
+    phase = "closed" if candidate is not None else "running"
+    claim = dynamic_claim(db, run, job, phase=phase)
+    if claim["role"] != "builder" or not claim["write_scope_lock"]:
+        raise ValueError("dynamic write scope requires a builder reservation")
+    allowed = {path.encode("utf-8") for path in _write_scope(claim["write_scope_lock"])}
+    if candidate is None:
+        leases = db.execute("SELECT path FROM dynamic_write_leases WHERE job=?", (job,))
+        if cwd != Path(claim["worktree"]) or allowed != {row[0].encode("utf-8") for row in leases}:
+            raise ValueError("dynamic write leases do not match the reservation")
+    for sha in (base, candidate or base):
+        if re.fullmatch(r"(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})", sha) is None:
+            raise ValueError("dynamic write scope requires full Git commit IDs")
+    tip = candidate or "HEAD"
+    _scope_git(cwd, "merge-base", "--is-ancestor", base, tip)
+    diff = (
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--no-ext-diff",
+        "--ignore-submodules=none",
+    )
+    paths = _scope_git(cwd, *diff, base, tip, "--")
+    if candidate is None:
+        entries = _scope_git(cwd, "ls-files", "-v", "-z")
+        if any(entry[:1] == b"S" or entry[:1].islower() for entry in entries.split(b"\0")):
+            raise ValueError("dynamic builder worktree has hidden index changes")
+        paths += _scope_git(cwd, *diff, "--cached", "HEAD", "--")
+        paths += _scope_git(cwd, *diff, "--")
+        paths += _scope_git(cwd, "ls-files", "--others", "-z")
+    if set(paths.split(b"\0")) - allowed - {b""}:
+        raise ValueError("dynamic builder changed files outside its reserved write scope")
+
+
 def accept_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
-    db.execute("BEGIN IMMEDIATE")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        _accept_attempt(db, args)
+    emit({"ok": True, "attempt": args.id, "revision": args.expected_revision})
+
+
+def _accept_attempt(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     require_non_reviewer_attempt(db, args.run, args.id)
     observed = db.execute(
         "SELECT result FROM events WHERE run=? AND id=?", (args.run, f"observed:{args.id}")
     ).fetchone()
-    if dynamic_policy_state(db, args.run) == "dynamic" and not (
-        _event_result(db, args.run, f"settle:{args.id}", "settle").get(
-            "completion_authorized"
-        ) is True
-        and ancestors_authorized(db, args.run, args.id)
-    ):
-        raise ValueError("dynamic attempt or ancestor authority was superseded")
+    candidate = getattr(args, "candidate", None)
+    if dynamic_policy_state(db, args.run) == "dynamic":
+        if not (
+            _event_result(db, args.run, f"settle:{args.id}", "settle").get("completion_authorized")
+            is True
+            and ancestors_authorized(db, args.run, args.id)
+        ):
+            raise ValueError("dynamic attempt or ancestor authority was superseded")
+        base = _row(db, "SELECT base_sha FROM runs WHERE id=?", args.run)
+        if candidate is None or base is None or base[0] is None:
+            raise ValueError("dynamic builder acceptance requires a candidate and approved base")
+        check_dynamic_write_scope(db, args.run, args.id, Path.cwd(), base[0], candidate=candidate)
     routed = db.execute(
         "SELECT 1 FROM events WHERE run=? AND id=?", (args.run, f"route:{args.id}")
     ).fetchone()
@@ -2003,11 +2142,9 @@ def accept_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if cursor.rowcount != 1:
         raise ValueError("attempt is unknown, unsettled, already accepted, or superseded")
     receipt: dict[str, object] = {"revision": args.expected_revision}
-    if getattr(args, "candidate", None) is not None:
-        receipt.update(candidate_sha=args.candidate, tree=commit_tree(args.candidate))
+    if candidate is not None:
+        receipt.update(candidate_sha=candidate, tree=commit_tree(candidate))
     event(db, args.run, f"accept:{args.id}", "accept", receipt)
-    db.commit()
-    emit({"ok": True, "attempt": args.id, "revision": args.expected_revision})
 
 
 RECORD_KEY = r"(?<![\w=-])(?P<key>task|agent|(?P<route>route)|model|fix-rounds|gates-first-pass)="
@@ -2858,7 +2995,7 @@ def arguments() -> argparse.Namespace:
 
 
 def main() -> int:
-    handlers = {
+    handlers: dict[str, Callable[[sqlite3.Connection, argparse.Namespace], None]] = {
         "start": start_run,
         "approve": approve_run,
         "explain": explain_run,

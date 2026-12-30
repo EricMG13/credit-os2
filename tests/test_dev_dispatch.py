@@ -9,7 +9,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest import mock
 
@@ -1269,7 +1271,7 @@ def test_codex_home_is_scoped_to_both_processes(
         route = case.event(db, "route:a1", "route-resolved")
         observed = case.event(db, "observed:a1", "worker-result")
     default = Path.home() / ".codex" if select_home is None else Path(inherited)
-    effective = home.resolve() if select_home else default
+    effective = home.resolve() if select_home else default.resolve()
     expected = {**os.environ, "CODEX_HOME": str(effective)}
     assert environments == [expected, expected]
     assert os.environ.get("CODEX_HOME") == (None if select_home is None else inherited)
@@ -3620,3 +3622,160 @@ def test_dynamic_cleanup_does_not_certify_uncertain_exit(monkeypatch, reaped):
     dev_dispatch._cleanup_app_server(process, None, evidence=evidence)
     assert evidence["local_terminated"] is False
     assert killpg.call_args == (None if reaped else mock.call(process.pid, 0))
+
+
+def test_inherited_codex_home_alias_uses_canonical_profile(monkeypatch, tmp_path):
+    from tools import dev_dispatch
+
+    home = tmp_path / ".codex-b"
+    home.mkdir()
+    alias = tmp_path / ".codex"
+    alias.symlink_to(home, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", alias.name)
+    assert dev_dispatch._effective_local_codex_home(None) == (home, ".codex-b")
+
+
+def reserve_dynamic_review(case):
+    from argparse import Namespace
+    from contextlib import closing
+
+    from tools import dev_ledger
+
+    case.argv.extend(("--session-id", "fixture-session"))
+    worktree = case.argv[case.argv.index("--cwd") + 1]
+    with closing(dev_ledger.connect(case.db)) as db:
+        policy = json.loads(db.execute("SELECT policy FROM dispatch_policies").fetchone()[0])
+        policy["admission_mode"] = "dynamic_capacity"
+        db.execute("UPDATE dispatch_policies SET policy=?", (json.dumps(policy),))
+        db.execute("INSERT INTO run_dynamic_policies VALUES('run','dynamic_capacity','owner',0)")
+        db.execute("INSERT INTO deadlines VALUES('run',?)", (int(time.time()) + 120,))
+        dev_ledger.enable_dynamic_guard(db, Namespace(external_table=None))
+        dev_ledger.claim_dynamic(
+            db,
+            Namespace(
+                run="run",
+                expected_revision=1,
+                timeout=60,
+                job="a1",
+                parent_job=None,
+                session="fixture-session",
+                role="reviewer",
+                account="GEM-DEFAULT",
+                worktree=worktree,
+                exclusive_account=None,
+                write_scope=None,
+            ),
+        )
+
+
+@pytest.mark.parametrize("mode", ["verified", "unverified", "before_spawn", "uncertain"])
+def test_dynamic_gemini_claim_through_settlement(gemini_case, monkeypatch, capsys, tmp_path, mode):
+    from argparse import Namespace
+    from contextlib import closing, contextmanager
+
+    from tools import dev_dispatch, dev_ledger
+
+    case = gemini_case()
+    reserve_dynamic_review(case)
+    monkeypatch.setattr(dev_dispatch, "_gemini_usage", lambda *_: {"passed": True})
+
+    if mode == "before_spawn":
+
+        @contextmanager
+        def refuse_directory(_cwd):
+            raise OSError("synthetic scratch directory failure")
+            yield tmp_path
+
+        monkeypatch.setattr(dev_dispatch, "_outside_dir", refuse_directory)
+        spawn = mock.Mock()
+        monkeypatch.setattr(dev_dispatch, "_spawn_agy", spawn)
+    else:
+
+        def gemini(_cwd, prompt, model, _timeout, *, termination):
+            if mode == "uncertain":
+                termination["local_terminated"] = False
+                raise ChildProcessError
+            return dev_dispatch._gemini_judge(
+                [],
+                prompt,
+                model,
+                (
+                    json.dumps(
+                        {
+                            "status": "SUCCESS",
+                            "structured_output": REVIEW,
+                            **({"model": model} if mode == "verified" else {}),
+                        }
+                    ).encode(),
+                    b"",
+                    0,
+                ),
+            )
+
+        monkeypatch.setattr(dev_dispatch, "run_gemini", gemini)
+    rc, err = run_gemini(case, monkeypatch, capsys)
+    payload, state = worker_payload(case)
+    assert rc == (0 if mode == "verified" else 125), err
+    assert payload["completion_authorized"] is (mode == "verified")
+    assert payload["local_terminated"] is (mode != "uncertain")
+    if mode == "before_spawn":
+        spawn.assert_not_called()
+    with closing(dev_ledger.connect(case.db)) as db:
+        phase = db.execute("SELECT phase FROM dynamic_claims").fetchone()[0]
+        if mode == "uncertain":
+            assert (phase, state) == ("running", "active")
+            dev_ledger.recover_run(db, Namespace(run="run", confirmed_local_exit="a1"))
+            receipt = dev_ledger._event_result(db, "run", "settle:a1", "settle")
+            assert (receipt["recovered"], receipt["completion_authorized"]) == (True, False)
+        else:
+            assert (phase, state) == ("closed", "settled")
+
+
+def test_dynamic_gemini_probes_only_once_for_concurrent_dispatch(gemini_case, monkeypatch, capsys):
+    from tools import dev_dispatch
+
+    case = gemini_case()
+    reserve_dynamic_review(case)
+    entered, release, contender = Event(), Event(), Event()
+    probes = []
+
+    def usage(_context, _seconds):
+        probes.append("usage")
+        assert entered.is_set() is False
+        entered.set()
+        assert release.wait(timeout=5)
+        return {"passed": True}
+
+    prepare = dev_dispatch.prepare_dispatch
+    preparations = []
+
+    def prepared(args):
+        context = prepare(args)
+        preparations.append(context)
+        if len(preparations) == 2:
+            contender.set()
+        return context
+
+    monkeypatch.setattr(dev_dispatch, "_gemini_usage", usage)
+    monkeypatch.setattr(dev_dispatch, "prepare_dispatch", prepared)
+    monkeypatch.setattr(
+        dev_dispatch,
+        "run_gemini",
+        lambda _cwd, prompt, _model, _timeout, **_: dev_dispatch._gemini_failure(
+            [], prompt, 125, "synthetic-failure"
+        ),
+    )
+    monkeypatch.setattr("sys.argv", case.argv)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(dev_dispatch.main)
+        assert entered.wait(timeout=5)
+        second = pool.submit(dev_dispatch.main)
+        try:
+            # The second preparation can itself wait on the dispatcher's SQLite lock.
+            contender.wait(timeout=0.25)
+        finally:
+            release.set()
+        assert sorted((first.result(), second.result())) == [2, 125]
+    capsys.readouterr()
+    assert probes == ["usage"]

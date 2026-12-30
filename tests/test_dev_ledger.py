@@ -2737,11 +2737,11 @@ def test_dynamic_guard_reconciles_and_drains(tmp_path):
             ('a','r',1,NULL,'session','reviewer','CXA',1,'/tree',NULL,'pending',60,0,0)"""
         with pytest.raises(sqlite3.IntegrityError, match="invalid or conflicting"):
             db.execute(claim)
-    assert call(path, "enable-dynamic-guard", "--external-table", "external_claims").returncode == 0
     with closing(sqlite3.connect(path)) as db:
         db.execute("CREATE TABLE external_claims(account TEXT,phase TEXT)")
         db.execute("INSERT INTO external_claims VALUES('CXB','running')")
         db.commit()
+    assert call(path, "enable-dynamic-guard", "--external-table", "external_claims").returncode == 0
     with closing(dev_ledger.connect(path)) as db:
         db.execute(claim)
         with pytest.raises(sqlite3.IntegrityError, match="ext_cross_dynamic"):
@@ -2749,14 +2749,269 @@ def test_dynamic_guard_reconciles_and_drains(tmp_path):
         db.execute("UPDATE dynamic_claims SET phase='preflight'")
         db.execute("UPDATE dynamic_claims SET phase='running'")
         db.execute("INSERT INTO attempts VALUES('r','a',1,'active',0,NULL,'reviewer')")
-        with pytest.raises(sqlite3.IntegrityError, match="close dynamic claim"):
+        with pytest.raises(sqlite3.IntegrityError, match="authorized settlement"):
             db.execute("UPDATE attempts SET state='settled'")
         assert db.execute("SELECT state FROM attempts").fetchone()[0] == "active"
     assert json.loads(call(path, "rollback-dynamic").stdout)["drained"] is False
     with closing(dev_ledger.connect(path)) as db:
         with pytest.raises(sqlite3.IntegrityError, match="ext_cross_dynamic"):
             db.execute("INSERT INTO external_claims VALUES('CXA','running')")
-        db.execute("UPDATE dynamic_claims SET phase='closed'")
+        dev_ledger.event(
+            db, "r", "observed:a", "worker-result", {"returncode": 1, "local_terminated": True}
+        )
+        dev_ledger.settle_run(db, argparse.Namespace(run="r", id="a", actual=0))
         with pytest.raises(sqlite3.IntegrityError, match="transition"):
             db.execute("UPDATE dynamic_claims SET created=1")
     assert json.loads(call(path, "rollback-dynamic").stdout)["triggers_removed"] is True
+
+
+@pytest.fixture
+def guarded_ledger():
+    with closing(dev_ledger.connect(Path(":memory:"))) as db:
+        db.execute("INSERT INTO runs(id,spec,plan,cap,workers,created) VALUES('r','s','p',0,1,0)")
+        db.execute("CREATE TABLE external_claims(account TEXT, phase TEXT)")
+        dev_ledger.enable_dynamic_guard(db, argparse.Namespace(external_table="external_claims"))
+        yield db
+
+
+def insert_builder(db, job="a", account="CXA", tree="/tree", scope='["allowed.txt"]'):
+    db.execute(
+        """INSERT INTO dynamic_claims VALUES
+           (?,'r',1,NULL,'session','builder',?,1,?,?,'pending',60,0,0)""",
+        (job, account, tree, scope),
+    )
+
+
+def running_builder(db):
+    insert_builder(db)
+    db.execute("INSERT INTO dynamic_write_leases VALUES('allowed.txt','a')")
+    db.execute("UPDATE dynamic_claims SET phase='preflight' WHERE job='a'")
+    db.execute("UPDATE dynamic_claims SET phase='running' WHERE job='a'")
+    db.execute("INSERT INTO attempts VALUES('r','a',1,'active',0,NULL,'builder')")
+
+
+def test_external_table_missing_blocks_enable_reconciliation_and_admission(guarded_ledger):
+    db = guarded_ledger
+    with pytest.raises(ValueError, match="table is missing"):
+        dev_ledger.enable_dynamic_guard(db, argparse.Namespace(external_table="missing"))
+    assert (
+        db.execute("SELECT external_table FROM c0_guard_state").fetchone()[0] == "external_claims"
+    )
+    db.execute("DROP TABLE external_claims")
+    for check in (dev_ledger._reconcile_guard, lambda db: dev_ledger._require_dynamic(db, "r")):
+        with pytest.raises(ValueError, match="table is missing"):
+            check(db)
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        insert_builder(db)
+
+
+@pytest.mark.parametrize(
+    ("sql", "error"),
+    [
+        ("UPDATE dynamic_claims SET phase='closed'", "claim transition"),
+        ("UPDATE dynamic_claims SET worktree='/new'", "claim transition"),
+        ("DELETE FROM dynamic_claims", "live dynamic claim"),
+        ("INSERT INTO dynamic_write_leases VALUES('different','a')", "dynamic write scope"),
+        ("UPDATE dynamic_write_leases SET path='different'", "immutable"),
+        ("DELETE FROM dynamic_write_leases", "live dynamic write lease"),
+        ("INSERT OR REPLACE INTO attempts SELECT * FROM attempts", "dynamic attempt insertion"),
+        ("DELETE FROM attempts", "live dynamic attempt"),
+        ("UPDATE attempts SET revision=2", "authorized settlement"),
+        ("UPDATE attempts SET state='settled'", "authorized settlement"),
+        ("UPDATE attempts SET id='a' WHERE id='other'", "dynamic attempt key"),
+        ("INSERT INTO external_claims VALUES('CXA','running')", "ext_cross_dynamic"),
+        ("UPDATE external_claims SET account='CXA'", "ext_cross_dynamic"),
+    ],
+)
+def test_live_dynamic_fences_reject_direct_sql(guarded_ledger, sql, error):
+    db = guarded_ledger
+    running_builder(db)
+    db.execute("INSERT INTO external_claims VALUES('CXB','running')")
+    db.execute("INSERT INTO attempts VALUES('r','other',1,'settled',0,0,'reviewer')")
+    if sql == "UPDATE attempts SET revision=2":
+        db.execute("DROP TRIGGER iq_attempt_cross_dynamic_upd")
+    with pytest.raises(sqlite3.IntegrityError, match=error):
+        db.execute(sql)
+    assert db.execute("SELECT phase FROM dynamic_claims").fetchone()[0] == "running"
+    assert db.execute("SELECT state FROM attempts WHERE id='a'").fetchone()[0] == "active"
+    assert db.execute("SELECT path FROM dynamic_write_leases").fetchone()[0] == "allowed.txt"
+
+
+@pytest.mark.parametrize("source", ["external", "legacy"])
+def test_dynamic_cross_fences_block_both_directions(guarded_ledger, source):
+    db = guarded_ledger
+    if source == "external":
+        db.execute("INSERT INTO external_claims VALUES('CXA','running')")
+    else:
+        db.execute("INSERT INTO attempts VALUES('r','legacy',1,'active',0,NULL,'reviewer')")
+    with pytest.raises(sqlite3.IntegrityError, match="dynamic_cross_"):
+        insert_builder(db)
+    if source == "external":
+        db.execute("UPDATE external_claims SET phase='closed'")
+    else:
+        db.execute("UPDATE attempts SET state='settled'")
+    insert_builder(db)
+    if source == "legacy":
+        with pytest.raises(sqlite3.IntegrityError, match="attempt_cross_dynamic"):
+            db.execute("INSERT INTO attempts VALUES('r','new',1,'active',0,NULL,'reviewer')")
+        with pytest.raises(sqlite3.IntegrityError, match="attempt_cross_dynamic"):
+            db.execute("UPDATE attempts SET state='active'")
+    # Simulate a conflicting writer that entered before the reciprocal triggers were installed.
+    prefix = "ext" if source == "external" else "attempt"
+    db.execute(f"DROP TRIGGER iq_{prefix}_cross_dynamic_upd")
+    if source == "external":
+        db.execute("UPDATE external_claims SET phase='running'")
+    else:
+        db.execute("UPDATE attempts SET state='active'")
+    dev_ledger._reconcile_guard(db)
+    with pytest.raises(sqlite3.IntegrityError, match="dynamic_cross_"):
+        db.execute("UPDATE dynamic_claims SET phase='preflight'")
+
+
+def test_pending_dynamic_claim_fences(guarded_ledger):
+    db = guarded_ledger
+    with pytest.raises(sqlite3.IntegrityError, match="invalid or conflicting"):
+        insert_builder(db, scope='["../outside"]')
+    insert_builder(db)
+    with pytest.raises(sqlite3.IntegrityError, match="invalid or conflicting"):
+        insert_builder(db, job="b", tree="/tree/sub", account="CXB")
+    insert_builder(db, job="b", tree="/other", account="CXB", scope='["allowed.txt/sub"]')
+    db.execute("INSERT INTO dynamic_write_leases VALUES('allowed.txt','a')")
+    with pytest.raises(sqlite3.IntegrityError, match="overlapping dynamic write scope"):
+        db.execute("INSERT INTO dynamic_write_leases VALUES('allowed.txt/sub','b')")
+    db.execute("UPDATE dynamic_claims SET phase='preflight' WHERE job='b'")
+    with pytest.raises(sqlite3.IntegrityError, match="claim transition"):
+        db.execute("UPDATE dynamic_claims SET phase='running' WHERE job='b'")
+    dev_ledger.cancel_dynamic(db, argparse.Namespace(run="r", job="a"))
+    assert db.execute("SELECT count(*) FROM dynamic_write_leases").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("recovery", [False, True])
+def test_dynamic_settlement_closes_claim_and_leases_atomically(guarded_ledger, recovery):
+    db = guarded_ledger
+    running_builder(db)
+    db.execute("""INSERT INTO dispatch_policies VALUES('r','{"unmetered":true}')""")
+    args = argparse.Namespace(run="r", id="a", actual=0)
+    if recovery:
+        dev_ledger.recover_run(db, args)
+    else:
+        with pytest.raises(ValueError, match="confirmed local termination"):
+            dev_ledger.settle_run(db, args)
+    assert db.execute("SELECT phase FROM dynamic_claims").fetchone()[0] == "running"
+    assert db.execute("SELECT state FROM attempts").fetchone()[0] == "active"
+    assert db.execute("SELECT count(*) FROM dynamic_write_leases").fetchone()[0] == 1
+    dev_ledger.event(
+        db,
+        "r",
+        "observed:a",
+        "worker-result",
+        {"returncode": 0, "local_terminated": True, "completion_authorized": True},
+    )
+    (dev_ledger.recover_run if recovery else dev_ledger.settle_run)(db, args)
+    assert db.execute("SELECT phase FROM dynamic_claims").fetchone()[0] == "closed"
+    assert db.execute("SELECT state FROM attempts").fetchone()[0] == "settled"
+    assert db.execute("SELECT count(*) FROM dynamic_write_leases").fetchone()[0] == 0
+    with pytest.raises(sqlite3.IntegrityError, match="authorized settlement"):
+        db.execute("UPDATE attempts SET state='active'")
+    receipt = dev_ledger._event_result(db, "r", "settle:a", "settle")
+    assert receipt["completion_authorized"] is True
+    assert receipt.get("recovered", False) is recovery
+
+
+@pytest.mark.parametrize(
+    "policy", ["[]", "null", '{"clients":"codex"}', '{"clients":["codex","claude"]}']
+)
+def test_dynamic_policy_state_preserves_legacy_policy(guarded_ledger, policy):
+    db = guarded_ledger
+    db.execute("INSERT INTO dispatch_policies VALUES('r',?)", (policy,))
+    assert dev_ledger.dynamic_policy_state(db, "r") == "legacy"
+
+
+def test_dynamic_acceptance_rechecks_candidate_scope(guarded_ledger, tmp_path, monkeypatch):
+    db = guarded_ledger
+    running_builder(db)
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    def commit(label):
+        git("add", "-A")
+        git(
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            label,
+        )
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q")
+    (tmp_path / "allowed.txt").write_text("base")
+    base = commit("base")
+    db.execute("UPDATE runs SET base_sha=? WHERE id='r'", (base,))
+    db.execute(
+        """INSERT INTO dispatch_policies VALUES('r','{"unmetered":true,"admission_mode":"dynamic_capacity"}')"""
+    )
+    db.execute("INSERT INTO run_dynamic_policies VALUES('r','dynamic_capacity','owner',0)")
+    dev_ledger.event(
+        db,
+        "r",
+        "observed:a",
+        "worker-result",
+        {"returncode": 0, "local_terminated": True, "completion_authorized": True},
+    )
+    dev_ledger.settle_run(db, argparse.Namespace(run="r", id="a", actual=0))
+    (tmp_path / "allowed.txt").write_text("allowed")
+    allowed = commit("in scope")
+    (tmp_path / "outside.txt").write_text("outside")
+    outside = commit("outside scope")
+    args = argparse.Namespace(run="r", id="a", expected_revision=1, candidate=outside)
+    with pytest.raises(ValueError, match="outside its reserved write scope"):
+        dev_ledger.accept_run(db, args)
+    assert db.execute("SELECT state FROM attempts").fetchone()[0] == "settled"
+    args.candidate = allowed
+    dev_ledger.accept_run(db, args)
+    assert db.execute("SELECT state FROM attempts").fetchone()[0] == "accepted"
+
+
+@pytest.mark.parametrize("change", ["committed", "staged", "unstaged", "untracked"])
+def test_dynamic_builder_completion_checks_exact_reserved_paths(guarded_ledger, tmp_path, change):
+    db = guarded_ledger
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
+
+    def commit():
+        git(
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "synthetic",
+        )
+
+    git("init", "-q")
+    (tmp_path / "tracked.txt").write_text("base")
+    git("add", "tracked.txt")
+    commit()
+    base = git("rev-parse", "HEAD")
+    insert_builder(db, tree=str(tmp_path))
+    db.execute("INSERT INTO dynamic_write_leases VALUES('allowed.txt','a')")
+    db.execute("UPDATE dynamic_claims SET phase='preflight'")
+    db.execute("UPDATE dynamic_claims SET phase='running'")
+    db.execute("INSERT INTO attempts VALUES('r','a',1,'active',0,NULL,'builder')")
+    (tmp_path / "allowed.txt").write_text("allowed")
+    dev_ledger.check_dynamic_write_scope(db, "r", "a", tmp_path, base)
+    target = "outside.txt" if change == "untracked" else "tracked.txt"
+    (tmp_path / target).write_text("outside")
+    if change in ("staged", "committed"):
+        git("add", target)
+    if change == "committed":
+        commit()
+    with pytest.raises(ValueError, match="outside its reserved write scope"):
+        dev_ledger.check_dynamic_write_scope(db, "r", "a", tmp_path, base)
