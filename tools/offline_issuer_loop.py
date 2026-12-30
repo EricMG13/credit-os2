@@ -14,16 +14,23 @@ import sys
 import tempfile
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from tools import offline_loop_checks
+else:
+    try:
+        from tools import offline_loop_checks
+    except ImportError:
+        import offline_loop_checks
 
 ROOT = Path(__file__).resolve().parents[1]
 QA_SCAN = ROOT / "tools" / "qa_signature_scan.py"
 MANIFEST_SCHEMA = "offline-issuer-loop-manifest/1"
-DELIVERY_KIND = "cpos-markdown-delivery/1"
-_P = "OPENAI ANTHROPIC CODEX GEMINI GOOGLE DEEPSEEK TAVILY OPENROUTER CREDIT_OS_SEARCH OPENFIGI"
-PROVIDER_KEYS = frozenset(f"{k}_API_KEY" for k in _P.split())
+DELIVERY_KIND = offline_loop_checks.DELIVERY_KIND
+PROVIDER_KEYS = offline_loop_checks.PROVIDER_KEYS
 OCR_MARK = "OCR text: the page has no text layer"
 ISSUER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 DOT_LEADER_NOISE = re.compile(r"^-?0(?:\.0+){2,}$|^-?0{2,}$")
@@ -49,11 +56,12 @@ class ScoreSpec:
     second_reading_dir: Path | None = None
     scan_json: Path | None = None
     allow_cached_scan: bool = False
+    golden_facts_path: Path | None = None
 
 
 def sanitized_env() -> dict[str, str]:
     """Return a child environment with all provider API keys stripped."""
-    return {k: v for k, v in os.environ.items() if k not in PROVIDER_KEYS}
+    return offline_loop_checks.sanitized_env()
 
 
 def classify_issue(text: str) -> str:
@@ -231,16 +239,7 @@ def _expected_modules(wf: dict[str, Any]) -> int:
 
 
 def _pick_completion(run_dir: Path) -> dict[str, Any]:
-    valid: list[tuple[int, str, dict[str, Any]]] = []
-    for path in run_dir.glob("completed-*.json"):
-        # Ignore malformed or non-delivery completion markers (e.g. deliverable-comparison).
-        try:
-            rec = _load_json(path)
-        except (OSError, TypeError, ValueError, json.JSONDecodeError):
-            continue
-        if rec.get("kind") == DELIVERY_KIND:
-            valid.append((path.stat().st_mtime_ns, path.name, rec))
-    return max(valid, key=lambda item: (item[0], item[1]))[2] if valid else {}
+    return offline_loop_checks.pick_completion(run_dir)
 
 
 def score_run(spec: ScoreSpec) -> dict[str, Any]:
@@ -249,11 +248,11 @@ def score_run(spec: ScoreSpec) -> dict[str, Any]:
     comp = _pick_completion(spec.run_dir)
     expected = _expected_modules(wf)
     completed_mods = len(mods) if isinstance(mods := comp.get("modules"), dict) else 0
-    delivs = sorted(
-        (p for p in (spec.run_dir / "deliveries").glob("*") if p.is_dir()),
-        key=lambda p: (r.stat() if (r := p / "delivery.json").exists() else p.stat()).st_mtime_ns,
-    )
-    rv = _load_json(rvp) if delivs and (rvp := delivs[-1] / "report-view.json").is_file() else {}
+    deliv = offline_loop_checks.resolve_delivery_dir(spec.run_dir, comp)
+    rvp = offline_loop_checks.delivery_file(deliv, "report-view.json", spec.run_dir)
+    rv = _load_json(rvp) if rvp is not None else {}
+    req = _read_requests(spec.run_dir)
+    gf = offline_loop_checks.check_golden_facts(spec.run_dir, spec.golden_facts_path)
     return {
         "issuer_id": spec.issuer_id,
         "run_dir": str(spec.run_dir),
@@ -265,15 +264,17 @@ def score_run(spec: ScoreSpec) -> dict[str, Any]:
         "delivery_blocks": len(rv.get("blocks") or []),
         "delivery_unplaced": len(rv.get("unplaced") or []),
         "delivery_call": rv.get("call") or [],
-        **_read_requests(spec.run_dir),
+        **req,
+        **offline_loop_checks.split_issue_counts(req["issue_counts"]),
         "driver": _read_driver_log(spec.log_dir),
         "signature": _read_signature_scan(spec.run_dir, spec.scan_json, spec.allow_cached_scan),
         "second_reading": summarize_second_reading(spec.second_reading_dir),
+        "golden_facts": gf,
     }
 
 
 def evaluate_regressions(cand: dict[str, Any], base: dict[str, Any] | None) -> list[str]:
-    """Apply the 5 hard regression guards to a candidate run."""
+    """Apply hard regression guards to a candidate run."""
     reasons: list[str] = []
     if not cand.get("complete"):
         reasons.append("completion_drop" if base and base.get("complete") else "incomplete_run")
@@ -294,18 +295,37 @@ def evaluate_regressions(cand: dict[str, Any], base: dict[str, Any] | None) -> l
         reasons.append("second_reading_missing")
     if int(sr.get("parser_empty_unrecovered_with_ocr_figures") or 0) > 0:
         reasons.append("second_reading_unrecovered_ocr_figures")
+    gf = cand.get("golden_facts") or {}
+    if gf.get("status") == "missing":
+        reasons.append("golden_facts_missing")
+    if int(gf.get("failed") or 0) > 0:
+        reasons.append("golden_facts_failed")
     return reasons
 
 
 def _render_scorecard_md(sc: dict[str, Any]) -> str:
-    h1 = f"# Offline Multi-Issuer Scorecard\n\n- PDF backend: `{sc['pdf_backend']}`"
-    h2 = "| Issuer | Pathway | Complete | 1st-Pass | Att-3 | Repairs | "
-    h2 += "S2 | S6 | Unpl | D1119 | Reg |"
-    h3 = "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|"
-    lines = [f"{h1} | Hard regressions: **{sc['total_regressions']}**\n", h2, h3]
+    ad, cs = sc["analytical_defects"], sc["analytical_defects"]["cross_surface"]
+    gf_tot = cs["golden_facts_failed"] + cs["golden_facts_missing"]
+    h1 = (
+        f"# Offline Multi-Issuer Scorecard\n\n- PDF backend: `{sc['pdf_backend']}` | "
+        f"Hard regressions: **{sc['total_regressions']}** | Analytical issues: "
+        f"**{sc['analytical_issue_count']}** | Formatting friction: "
+        f"**{sc['formatting_issue_count']}** | Other: **{sc['other_issue_count']}**\n"
+        f"- Analytical signals: **{ad['total_signals']}** "
+        f"(review={sc['analytical_issue_count']}, S2={cs['S2_missing_upstreams']}, "
+        f"S6={cs['S6_mismatch_count']}, S6_inv={cs['S6_invalid_count']}, GF={gf_tot})\n"
+    )
+    h2 = "| Issuer | Pathway | Complete | 1st-Pass | Att-3 | Repairs | Analytical | Formatting | "
+    h2 += "Other | S2 | S6 | Unpl | D1119 | GF | Reg |"
+    h3 = "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|"
+    lines = [h1, h2, h3]
     s3_nc = s5_in = sr_gaps = sr_miss = sr_unv = 0
     for r in sc["issuers"]:
         c, s, sr = r["candidate"], r["candidate"]["signature"], r["candidate"]["second_reading"]
+        gf = c["golden_facts"]
+        gf_txt = f"{gf['passed']}/{gf['checked']}" if gf["status"] == "ok" else "missing"
+        if gf["status"] == "not_provided":
+            gf_txt = "-"
         unv = int(sr.get("parser_empty_ocr_unverified") or 0)
         s3_nc += int(s["S3_not_checked"])
         s5_in += int(s["S5_not_supplied_with_input"])
@@ -315,13 +335,16 @@ def _render_scorecard_md(sc: dict[str, Any]) -> str:
         d1119 = f"{unrec} ({unv} unv)" if unv else str(unrec)
         if sr.get("status") == "missing":
             d1119 = "missing"
-            sr_miss += 1
-        s6 = s["S6_mismatch_count"] if s["S6_present"] else "n/a"
+        sr_miss += int(sr.get("status") == "missing")
+        v = int(s["S6_mismatch_count"])
+        s6 = ("invalid" if v < 0 else str(v)) if s["S6_present"] else "n/a"
         lines.append(
             f"| {r['issuer_id']} | {r['pathway']} | {c['complete']} | {c['first_pass_rate']:.1%}"
             + f" | {c['attempt_3_count']} | {c['driver']['repair_calls']} | "
-            + f"{s['S2_missing_upstreams']} | {s6} | {c['delivery_unplaced']} | "
-            + f"{d1119} | {', '.join(r['regressions']) or 'none'} |"
+            + f"{c['analytical_issue_count']} | {c['formatting_issue_count']} | "
+            + f"{c['other_issue_count']} | {s['S2_missing_upstreams']} | {s6} | "
+            + f"{c['delivery_unplaced']} | {d1119} | {gf_txt} | "
+            + f"{', '.join(r['regressions']) or 'none'} |"
         )
     th = "| Cluster | Count | Fix Class | Calibration | Tradeoff / Action |"
     lines += ["\n## Code vs Instruction & Rule Calibration Triage\n", th, "|---|---:|---|---|---|"]
@@ -336,6 +359,14 @@ def _render_scorecard_md(sc: dict[str, Any]) -> str:
         )
     lines.append("\n> Loosening any rule/gate requires an owner ruling (`docs/rulings/`).")
     return "\n".join(lines) + "\n"
+
+
+def _resolve_gf_path(item: dict[str, Any], base_dir: Path) -> Path | None:
+    if "golden_facts_path" not in item:
+        return None
+    if not isinstance(gf := item["golden_facts_path"], str) or not gf.strip():
+        raise ValueError("golden_facts_path must be a non-empty path string")
+    return p if (p := Path(gf)).is_absolute() else (base_dir / p)
 
 
 def load_manifest(manifest_path: Path) -> dict[str, Any]:
@@ -353,12 +384,17 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
             raise ValueError(f"Invalid issuer_id {iid!r} in {manifest_path}")
         if iid in seen:
             raise ValueError(f"Duplicate issuer_id {iid!r} in {manifest_path}")
+        _resolve_gf_path(item, manifest_path.parent)
         seen.add(iid)
     return data
 
 
 def _score_one(
-    item: dict[str, Any], out_dir: Path, ovr: ScoreSpec | None, allow_cached: bool
+    item: dict[str, Any],
+    out_dir: Path,
+    ovr: ScoreSpec | None,
+    allow_cached: bool,
+    manifest_dir: Path | None = None,
 ) -> dict[str, Any]:
     def _logs(d: Path, val: Any) -> Path | None:
         sib = d.parent / f"{d.name}-logs"
@@ -369,7 +405,10 @@ def _score_one(
     sr_raw, auto = item.get("second_reading_dir"), out_dir / f"{iid}-second-reading"
     sr_dir = Path(sr_raw) if sr_raw else (auto if auto.is_dir() else None)
     logs = _logs(cdir, item.get("existing_log_dir"))
-    cand = score_run(ovr or ScoreSpec(iid, cdir, logs, sr_dir, None, allow_cached))
+    gf_path = _resolve_gf_path(item, manifest_dir or Path.cwd())
+    if ovr is not None and not ovr.golden_facts_path:
+        ovr = replace(ovr, golden_facts_path=gf_path)
+    cand = score_run(ovr or ScoreSpec(iid, cdir, logs, sr_dir, None, allow_cached, gf_path))
     base = None
     if rb := item.get("baseline_run_dir"):
         b_logs = _logs(Path(rb), item.get("baseline_log_dir"))
@@ -411,14 +450,17 @@ def score_manifest(
         unselected = selected_ids is not None and iid not in selected_ids
         if unselected and not item.get("existing_run_dir") and not (out_dir / iid).exists():
             continue
-        row = _score_one(item, out_dir, (overrides or {}).get(iid), allow_cached_scan)
+        ovr_spec = (overrides or {}).get(iid)
+        row = _score_one(item, out_dir, ovr_spec, allow_cached_scan, manifest_path.parent)
         results.append(row)
         agg.update(row["candidate"]["issue_counts"])
     ranked_items = sorted(agg.items(), key=lambda x: (-x[1], x[0]))
+    buckets = offline_loop_checks.build_scorecard_buckets(results, agg)
     card = {
         "schema": "offline-issuer-loop-scorecard/1",
         "pdf_backend": "pypdfium2" if importlib.util.find_spec("pypdfium2") else "pypdf",
         "total_regressions": (total_reg := sum(len(row["regressions"]) for row in results)),
+        **buckets,
         "ranked_defects": [{"category": k, "count": v} for k, v in ranked_items],
         "issuers": results,
     }
@@ -471,7 +513,10 @@ def _build_commands(
 
 
 def _execute_issuer(
-    item: dict[str, Any], out_dir: Path, args: argparse.Namespace, env: dict[str, str]
+    item: dict[str, Any],
+    out_dir: Path,
+    args: argparse.Namespace,
+    env: dict[str, str],
 ) -> ScoreSpec:
     iid, ctx, src = str(item["issuer_id"]), Path(item["context_path"]), Path(item["sources_dir"])
     run_dir, log_dir = out_dir / iid, out_dir / f"{iid}-logs"
@@ -496,13 +541,28 @@ def _execute_issuer(
     pdfs = [p for p in _real_files(src) if p.suffix.lower() == ".pdf"]
     if sr_expected := bool(pdfs) and args.second_reading in ("on", "auto"):
         _run_second_reading(iid, ctx, pdfs, sr_dir, env)
-    return ScoreSpec(iid, run_dir, log_dir, sr_dir if sr_expected else None, scan_path)
+    gf_p = _resolve_gf_path(item, args.manifest.parent)
+    sr_out = sr_dir if sr_expected else None
+    return ScoreSpec(iid, run_dir, log_dir, sr_out, scan_path, False, gf_p)
+
+
+def _preflight_for_run(args: argparse.Namespace) -> int | None:
+    if not args.preflight:
+        return None
+    if args.dry_run:
+        print("[dry-run] preflight: enabled")
+        return None
+    pre = offline_loop_checks.run_preflight(driver_path=ROOT / "tools" / "host_codex_driver.py")
+    print(offline_loop_checks.format_preflight_summary(pre))
+    return None if pre["ok"] else 1
 
 
 def run_loop(args: argparse.Namespace) -> int:
     """Execute or dry-run the offline multi-issuer loop and produce scorecards."""
     if not 1 <= args.parallel_modules <= 4:
         raise ValueError("--parallel-modules must be between 1 and 4")
+    if (pre_rc := _preflight_for_run(args)) is not None:
+        return pre_rc
     items: list[dict[str, Any]] = load_manifest(args.manifest)["issuers"]
     by_id = {str(i["issuer_id"]): i for i in items}
     if args.issuers and (miss := [m for m in args.issuers if m not in by_id]):
@@ -553,9 +613,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     run_cmd.add_argument("--second-reading", choices=("auto", "on", "off"), default="auto")
     run_cmd.add_argument("--rerun-existing", action="store_true")
     run_cmd.add_argument("--dry-run", action="store_true")
+    run_cmd.add_argument("--preflight", action="store_true")
     score_cmd.add_argument("--allow-cached-scan", action="store_true")
+    pre_cmd = sub.add_parser("preflight")
+    pre_cmd.add_argument("--codex-bin", default="codex")
+    pre_cmd.add_argument("--driver", type=Path, default=ROOT / "tools" / "host_codex_driver.py")
+    pre_cmd.add_argument("--skip-codex-exec", action="store_true")
+    pre_cmd.add_argument("--json", type=Path, dest="json_out")
     args = parser.parse_args(argv)
     try:
+        if args.command == "preflight":
+            rep = offline_loop_checks.run_preflight(
+                codex_bin=args.codex_bin,
+                driver_path=args.driver,
+                skip_codex_exec=args.skip_codex_exec,
+                json_out=args.json_out,
+            )
+            print(offline_loop_checks.format_preflight_summary(rep))
+            return 0 if rep["ok"] else 1
         if args.command == "run":
             return run_loop(args)
         return score_manifest(args.manifest, args.out, allow_cached_scan=args.allow_cached_scan)
