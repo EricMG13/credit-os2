@@ -27,6 +27,7 @@ _LEGACY: dict[str, object] = {
     "suspended_connectors": ["Retired"],
 }
 _LEGACY_JSON_PREFIX = json.dumps(_LEGACY)[:-1]
+_TIMESTAMP_FIELDS = ("invalidated_sessions_before", "invalidated_previews_before")
 _EXTENDED: dict[str, object] = {
     "disabled_accounts": [21, 17, 21],
     "revoked_feature_grants": [{"actor_id": 17, "feature": "STRAẞE"}],
@@ -50,7 +51,6 @@ def _read(path: Path) -> Authority:
 
 def test_unset_authority_env_preserves_missing_key_cause(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(AUTHORITY_ENV, raising=False)
-
     with pytest.raises(AuthorityUnavailableError) as caught:
         read_authority()
 
@@ -128,25 +128,14 @@ def test_reconciliation_rejects_boolean_generations(boolean_pin: bool) -> None:
 def test_pending_authority_does_not_complete_reconciliation(
     tmp_path: Path, completion: bool | None
 ) -> None:
-    payload = (
-        _LEGACY
-        | _EXTENDED
-        | {
-            "invalidated_sessions_before": None,
-            "invalidated_previews_before": None,
-        }
-    )
-    if completion is None:
-        del payload["reconciliation_complete"]
-    else:
+    payload = _LEGACY | dict.fromkeys(_TIMESTAMP_FIELDS)
+    if completion is not None:
         payload["reconciliation_complete"] = completion
     authority = _read(_write(tmp_path / "authority.json", payload))
-
     assert authority.invalidated_sessions_before is None
     assert authority.invalidated_previews_before is None
     assert authority.reconciliation_complete is completion
-    result = is_reconciliation_complete(authority, expected_generation=7, expected_revision="ar-1")
-    assert result is False
+    assert not is_reconciliation_complete(authority, expected_generation=7, expected_revision="ar-1")
 
 
 def test_advance_generation_preserves_wire_values_and_parsed_fields(tmp_path: Path) -> None:
@@ -219,7 +208,15 @@ def test_invalid_values_fail_closed(tmp_path: Path, field: str, invalid: object)
     assert str(caught.value) == _MESSAGE
 
 
-@pytest.mark.parametrize("field", ["invalidated_sessions_before", "invalidated_previews_before"])
+@pytest.mark.parametrize("offset", ["+02", "+0200", "+020000", "+02:00", "+02:00:00"])
+def test_timestamp_offsets_normalize_both_fields(tmp_path: Path, offset: str) -> None:
+    payload = _LEGACY | dict.fromkeys(_TIMESTAMP_FIELDS, "20260107T133000" + offset)
+    authority = _read(_write(tmp_path / "authority.json", payload))
+    for field in _TIMESTAMP_FIELDS:
+        assert getattr(authority, field).isoformat() == "2026-01-07T11:30:00+00:00"
+
+
+@pytest.mark.parametrize("field", _TIMESTAMP_FIELDS)
 @pytest.mark.parametrize(
     "invalid",
     [
@@ -230,6 +227,7 @@ def test_invalid_values_fail_closed(tmp_path: Path, field: str, invalid: object)
         "2026-01-07T14:00:01+02:00",
         "0001-01-01T00:00:00+01:00",
         "2026-01-07T13:30:00+01:60",
+        "20260107T133000+0160",
     ],
 )
 def test_invalid_timestamps_fail_closed(tmp_path: Path, field: str, invalid: object) -> None:

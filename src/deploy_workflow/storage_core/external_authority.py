@@ -15,7 +15,9 @@ from .protocols import StoreError
 AUTHORITY_ENV = "CREDIT_OS_IQ_AUTHORITY"
 _MAX_GENERATION = 2**63 - 1
 _UNAVAILABLE = "The library cannot be read right now."
-_OFFSET_SUFFIX = re.compile(r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)\Z")
+_OFFSET_SUFFIX = re.compile(
+    r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3])(?:(?::[0-5][0-9]){1,2}|(?:[0-5][0-9]){1,2})?)\Z"
+)
 
 
 class AuthorityUnavailableError(StoreError):
