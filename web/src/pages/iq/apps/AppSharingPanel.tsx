@@ -132,7 +132,7 @@ function SharingDetails({
         onSubmit={(event) => {
           event.preventDefault();
           const newAppId = read(new FormData(event.currentTarget), "newAppId");
-          void run(async () => {
+          void run(async (signal) => {
             const copy = await api.cloneApp(appId, { newAppId, operationId: crypto.randomUUID() });
             if (!signal.aborted) onCloned?.(copy.appId);
             return `Cloned to ${copy.appId} v${String(copy.version)}`;
@@ -167,13 +167,19 @@ const action = (label: string, onPress: () => void, disabled: boolean) => (
 function OwnerControls({ app, version, busy, held, run, rollback, onAccessError }: OwnerProps) {
   const { appId } = app;
   const [invalidShare, setInvalidShare] = useState(false);
-  const shares = useResource(useMemo(() => api.listAppShares.bind(null, appId), [appId]), {
-    clearOnRetry: true,
-    onError: onAccessError,
-  });
-  const versions = useResource(useMemo(() => api.listAppVersions.bind(null, app.appId), [app]), {
-    onError: onAccessError,
-  });
+  const shares = useResource(
+    useMemo(() => api.listAppShares.bind(null, appId), [appId]),
+    {
+      clearOnRetry: true,
+      onError: onAccessError,
+    },
+  );
+  const versions = useResource(
+    useMemo(() => api.listAppVersions.bind(null, app.appId), [app]),
+    {
+      onError: onAccessError,
+    },
+  );
   const rollbackDisabled = busy || version === undefined;
   function mutateShare(request: () => Promise<unknown>, text: string) {
     void run(async (signal) => {

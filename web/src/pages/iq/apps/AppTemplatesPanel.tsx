@@ -87,7 +87,7 @@ export function AppTemplatesPanel(props: Props) {
     setError("");
     try {
       const suggestedText = overrides ? formValue(overrides, "suggestedText") : "";
-      const inputs = overrides
+      const inputs: Partial<Omit<InstantiateTemplateRequest, "operationId">> = overrides
         ? {
             appId: formValue(overrides, "appId"),
             title: formValue(overrides, "title"),

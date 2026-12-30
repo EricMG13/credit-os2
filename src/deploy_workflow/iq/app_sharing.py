@@ -73,6 +73,7 @@ def _roster_rev(db: Connection) -> int:
 def _owner_active(
     owner_id: int, scope: _Scope, accounts_dir: Path | None, owners: Mapping[int, Account] | None
 ) -> bool:
+    owner: Account | None
     if accounts_dir is not None:
         try:
             owner = roster.member_account(owner_id, scope["now"], accounts_dir=accounts_dir)

@@ -158,7 +158,12 @@ it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (a
       return Response.json(clone);
     }
     if (path === APPS && cloned)
-      return Response.json({ apps: [{ ...saved, title }, { ...clone, title: "Private review" }] });
+      return Response.json({
+        apps: [
+          { ...saved, title },
+          { ...clone, title: "Private review" },
+        ],
+      });
   }, saved);
   await openApp();
   fetch.mockClear();

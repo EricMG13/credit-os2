@@ -195,6 +195,7 @@ def test_private_binding_does_not_change_public_catalogue(
     host: Connection, app: dict[str, Any]
 ) -> None:
     _field(host, "conn_rv", field="spread", label="MV spread")
+    host.commit()
     before = _load(host)
     expected = validate_app_definition(app, before)
     assert expected.valid
@@ -206,6 +207,7 @@ def test_private_binding_does_not_change_public_catalogue(
     _version(host, "conn_priv", audience=PRIVATE, binding="MV")
     _field(host, "conn_priv")
     _state(host, "conn_priv")
+    host.commit()
     after = _load(host)
     assert public_catalogue_projection(after) == public_catalogue_projection(before)
     bindings = before.credential_binding_names | {"MV"}

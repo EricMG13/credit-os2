@@ -210,7 +210,9 @@ it("replays an ambiguous template instantiation with the same app and operation 
   expect(await screen.findByRole("alert")).toHaveTextContent("currently unavailable");
   expect(onOpenApp).not.toHaveBeenCalled();
   fireEvent.click(defaults());
-  await waitFor(() => expect(onOpenApp).toHaveBeenCalledTimes(1));
+  await waitFor(() => {
+    expect(onOpenApp).toHaveBeenCalledTimes(1);
+  });
   expect(writes(fetch)).toHaveLength(2);
   const first = bodyOf(writes(fetch)[0]?.[1]);
   expect(first).toMatchObject({

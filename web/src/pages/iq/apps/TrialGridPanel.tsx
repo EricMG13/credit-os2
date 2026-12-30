@@ -162,7 +162,14 @@ export function TrialGridPanel({
       <fieldset disabled={busy} className="flex flex-wrap gap-x-4 gap-y-2">
         <legend className="font-semibold">Trial-3 documents</legend>
         <label className="flex items-center gap-2">
-          <input type="radio" name={modeName} checked={sample} onChange={() => switchMode(true)} />
+          <input
+            type="radio"
+            name={modeName}
+            checked={sample}
+            onChange={() => {
+              switchMode(true);
+            }}
+          />
           Offline sample
         </label>
         <label className="flex items-center gap-2">
@@ -170,7 +177,9 @@ export function TrialGridPanel({
             type="radio"
             name={modeName}
             checked={!sample}
-            onChange={() => switchMode(false)}
+            onChange={() => {
+              switchMode(false);
+            }}
           />
           Supplied documents
         </label>

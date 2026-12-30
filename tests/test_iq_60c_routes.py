@@ -282,13 +282,16 @@ def test_offline_share_version_clone_and_revoke(
 
 
 @pytest.mark.parametrize("role", ["shared", "desk_default"])
-def test_disabling_owner_revokes_recipient_access(live, admin, app, host, monkeypatch, role):
+def test_disabling_owner_revokes_recipient_access(
+    live: Live, admin: str, app: dict[str, Any], host: Connection, role: str
+) -> None:
     approved = replace(claims_policy.SHIPPED_V2, approved=True)
-    monkeypatch.setattr(claims_policy, "SHIPPED_V2", approved)
-    share = _grant_private_app(live, admin, app, host)
-    if role == "desk_default":
-        assert live.request("POST", DEFAULTS, DEFAULT, token=admin)[0] == 200
-        assert live.call("POST", f"{SHARES}/{share}/revoke", b"")[0] == 200
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(claims_policy, "SHIPPED_V2", approved)
+        share = _grant_private_app(live, admin, app, host)
+        if role == "desk_default":
+            assert live.request("POST", DEFAULTS, DEFAULT, token=admin)[0] == 200
+            assert live.call("POST", f"{SHARES}/{share}/revoke", b"")[0] == 200
     recipient = partial(live.request, token=live.other)
     preview = {
         "appId": APP_ID,

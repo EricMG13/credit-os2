@@ -466,6 +466,6 @@ def preview_app(
             definition = app_sharing._load_definition(db, app_id, saved["grantedVersion"])
         access = _access(db, scope, request.get("simulate_restricted", False))
         result = _evaluate_preview(definition, bound, access, scope, saved)
-        if saved is not None:
+        if saved is not None and (expected_version is not None or expected_rev is not None):
             result.update(appVersion=saved["version"], appRev=saved["rev"])
         return result

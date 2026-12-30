@@ -74,9 +74,12 @@ function ComposerSession() {
     return (
       <div className="p-3 text-small">
         <p role="alert">{denied}</p>
-        {action("Retry app access", () => {
-          setDenied("");
-        })}
+        <Action
+          label="Retry app access"
+          onPress={() => {
+            setDenied("");
+          }}
+        />
       </div>
     );
   return <Composer onAccessError={onAccessError} />;
@@ -265,7 +268,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
       }
     });
   }
-  const move = (index: number, to: number) => () => {
+  function move(index: number, to: number) {
     const ordered = [...blocks];
     const [block] = ordered.splice(index, 1);
     if (!block) return;
@@ -273,7 +276,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     pendingWrite.current = null;
     setBlocks(ordered.map((item, order) => ({ ...item, order })));
     clear();
-  };
+  }
   function addField(id: string) {
     const entry = fields[Number(id)];
     if (!id || !entry || blocks.length >= BLOCK_LIMIT) return;
@@ -389,7 +392,9 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
       try {
         if (task === "preview")
           await runPreview({
-            issuers: read("issuers").split(/\s*,\s*/).filter(Boolean),
+            issuers: read("issuers")
+              .split(/\s*,\s*/)
+              .filter(Boolean),
             period: read("period") || null,
             cutoffDate: read("cutoffDate") || null,
           });
@@ -430,7 +435,12 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     >
       <fieldset disabled={busy} className="grid min-w-0 gap-3">
         <div className="grid gap-2 sm:grid-cols-3">
-          {select("Saved apps", [["", "New draft"], ...Object.entries(appTitles)], selectApp, id)}
+          <ComposerSelect
+            label="Saved apps"
+            options={[["", "New draft"], ...Object.entries(appTitles)]}
+            onChange={selectApp}
+            value={id}
+          />
           <Input key={id} label="App ID" name="appId" defaultValue={id} isReadOnly={!!id} />
           <Input label="Title" name="title" value={title} onChange={setTitle} maxLength={120} />
         </div>
@@ -438,7 +448,11 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
         {!restricted && (
           <details className="rounded-md border border-border-hairline p-2" open>
             <summary className="cursor-pointer font-semibold">Live capability catalogue</summary>
-            {select("Add a field", [["", "Choose a field"], ...fieldOptions], addField)}
+            <ComposerSelect
+              label="Add a field"
+              options={[["", "Choose a field"], ...fieldOptions]}
+              onChange={addField}
+            />
             <ul aria-label="Methods" className="mt-2 flex flex-wrap gap-2">
               {catalogue.value.methods.map((method) => (
                 <li key={method.methodId} className="flex items-center gap-1">
@@ -452,8 +466,20 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
           {blocks.map((block, index) => (
             <li key={block.blockId} className="flex flex-wrap items-center gap-2 py-1">
               <span className="mr-auto">{blockLabel(block)}</span>
-              {action("Move Up", move(index, index - 1), index === 0)}
-              {action("Move Down", move(index, index + 1), index === blocks.length - 1)}
+              <Action
+                label="Move Up"
+                disabled={index === 0}
+                onPress={() => {
+                  move(index, index - 1);
+                }}
+              />
+              <Action
+                label="Move Down"
+                disabled={index === blocks.length - 1}
+                onPress={() => {
+                  move(index, index + 1);
+                }}
+              />
             </li>
           ))}
         </ol>
@@ -480,10 +506,13 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
         )}
         <div className="flex flex-wrap items-end gap-2">
           <TaskAction task="save" label={saveLabel} run={run} disabled={disabled.save} />
-          {action("Drop draft", () => {
-            pendingWrite.current = null;
-            reset(archived ? undefined : saved);
-          })}
+          <Action
+            label="Drop draft"
+            onPress={() => {
+              pendingWrite.current = null;
+              reset(archived ? undefined : saved);
+            }}
+          />
           <Input className="max-w-48" label="Screen ID" name="screenId" />
           <TaskAction task="attach" label="Attach to screen" run={run} disabled={disabled.attach} />
         </div>
@@ -566,22 +595,41 @@ function previewRevisionChanged(result: AppPreview, app: SavedApp) {
 
 type Task = "preview" | "save" | "attach";
 type TaskActionProps = { task: Task; run: (task: Task) => void; label: string; disabled: boolean };
-const TaskAction = ({ task, run, label, disabled }: TaskActionProps) =>
-  action(label, run.bind(null, task), disabled);
-const action = (label: string, onPress: () => void, disabled = false) => (
+const TaskAction = ({ task, run, label, disabled }: TaskActionProps) => (
+  <Action label={label} onPress={run.bind(null, task)} disabled={disabled} />
+);
+const Action = ({
+  label,
+  onPress,
+  disabled = false,
+}: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) => (
   <Button size="sm" color="secondary" isDisabled={disabled} onPress={onPress}>
     {label}
   </Button>
 );
 type Option = [value: string, label: string];
-const select = (label: string, options: Option[], change: (value: string) => void, value = "") => (
+const ComposerSelect = ({
+  label,
+  options,
+  onChange,
+  value = "",
+}: {
+  label: string;
+  options: Option[];
+  onChange: (value: string) => void;
+  value?: string;
+}) => (
   <label className="grid gap-1">
     {label}
     <select
       value={value}
       className="rounded-md border border-border-hairline bg-surface-card px-2 py-1.5"
       onChange={(event) => {
-        change(event.target.value);
+        onChange(event.target.value);
       }}
     >
       {options.map(([id, text]) => (
