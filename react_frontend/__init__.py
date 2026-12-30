@@ -82,7 +82,7 @@ from deploy_workflow.run_start.submissions import DraftActor, RunActor
 from deploy_workflow.signal import ai_briefing, briefings
 from deploy_workflow.signal import fetch as signal_fetch
 from deploy_workflow.storage_core import _is_macos_system_link
-from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_authority
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
 from deploy_workflow.storage_core.shared_catalog import SHARED_CATALOG_FILE, open_shared_catalog
@@ -592,6 +592,9 @@ _ADMIN_MAINTENANCE = re.compile(
     r"/admin/api/maintenance/(backup|integrity-check|restore-drill|wal-checkpoint|gc)"
 )
 _ADMIN_SETTLE = re.compile(r"/admin/api/spend/iq-step-holds/([^/]+)/settle")
+_DESK_ROSTER = "/admin/api/desk-roster"
+_DESK_DEFAULTS = "/admin/api/desk-defaults"
+_ADMIN_DESK = {_DESK_ROSTER, _DESK_DEFAULTS}
 _ADMIN_GOVERNANCE = {
     "/admin/api/users/feature-grants": (
         routes_admin_users.handle_feature_grants_get,
@@ -787,7 +790,7 @@ def _admin_allow(path: str) -> str:
         return methods
     if path in _ADMIN_READS:
         return "GET"
-    if path in _ADMIN_GOVERNANCE:
+    if path in _ADMIN_GOVERNANCE or path in _ADMIN_DESK:
         return "GET, POST"
     if path.startswith(routes_admin.CAP_PREFIX):
         return "PUT"
@@ -813,6 +816,50 @@ def _admin_connector_reply(
     payload = _admin_json_object(handler)
     with routes_admin._live_admin_mutation(handler, principal) as live:
         return routes_data_sources.admin_reply(url, live, paths, payload, outside=outside)
+
+
+def _admin_desk_reply(
+    handler: _SignalReplies, path: str, routes: _AppRoutes, principal: Principal
+) -> http_base.Reply:
+    payload = _admin_json_object(handler) if handler.command == "POST" else None
+    host = routes_admin._host_private_dir(handler, routes.host_private_dir)
+    if host is None:
+        raise http_base.refuse(503, "admin_store_unavailable")
+    db, root = host / HOST_PRIVATE_FILE, handler._layout.root
+    outside = routes_data_sources.authority_outside(
+        handler.accounts, root, host, routes.shared_catalog_dir
+    )
+    authority = read_authority(outside=outside)
+    if payload is None:
+        read = (
+            routes_admin_users.handle_desk_roster_get
+            if path == _DESK_ROSTER
+            else routes_admin_users.handle_desk_defaults_get
+        )
+        return _admin_reply(
+            read(principal, host_private_db_path=db, shared_root=root, authority=authority)
+        )
+    with routes_admin._live_admin_mutation(handler, principal) as live:
+        if path == _DESK_ROSTER:
+            return _admin_reply(
+                routes_admin_users.handle_desk_roster_post(
+                    live,
+                    host_private_db_path=db,
+                    shared_root=root,
+                    authority=authority,
+                    payload=payload,
+                )
+            )
+        return _admin_reply(
+            routes_admin_users.handle_desk_defaults_post(
+                live,
+                host_private_db_path=db,
+                shared_root=root,
+                authority=authority,
+                payload=payload,
+                accounts_dir=handler.accounts,
+            )
+        )
 
 
 def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
@@ -846,6 +893,8 @@ def _admin_api_request(handler: _SignalReplies, url: SplitResult, routes: _AppRo
     try:
         if path in _SESSION_API:
             _auth_sessions_request(handler, routes, principal)
+        elif path in _ADMIN_DESK:
+            raise _admin_desk_reply(handler, path, routes, principal)
         elif path in _ADMIN_GOVERNANCE or path == _ADMIN_AUDIT:
             _admin_users_request(handler, path, routes, principal)
         elif path in _STORE_READS or path == _ADMIN_APPROVE:

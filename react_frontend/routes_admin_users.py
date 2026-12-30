@@ -6,12 +6,12 @@ from collections.abc import Mapping
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast, get_args
+from typing import TYPE_CHECKING, NotRequired, TypedDict, Unpack, cast, get_args
 
 from deploy_workflow.accounts import entitlements, sessions, store
-from deploy_workflow.iq import install
+from deploy_workflow.iq import app_roster, app_store, claims_policy, install
 from deploy_workflow.iq.workbench_schema import has_table
-from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE
+from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from deploy_workflow.storage_core.publications import (
     Clearance,
     CoverageOwnerDto,
@@ -21,6 +21,9 @@ from deploy_workflow.storage_core.publications import (
 )
 
 from .coverage_engine.authz import Principal
+
+if TYPE_CHECKING:
+    from deploy_workflow.storage_core.external_authority import Authority
 
 type Response = tuple[int, dict[str, object]]
 
@@ -262,6 +265,110 @@ def handle_deal_entitlements_post(
             created_at=now,
         )
     return 200, {"ok": True}
+
+
+def handle_desk_roster_get(
+    principal: Principal, *, host_private_db_path: Path, shared_root: Path, authority: "Authority"
+) -> Response:
+    actor = _admin(principal)
+    if actor is None:
+        return 403, {"error": "forbidden"}
+    private = host_private_db_path.absolute().parent
+    try:
+        with closing(open_host_private(private, shared_root=shared_root, read_only=True)) as db:
+            return 200, app_roster.get_desk_roster(
+                db, actor=actor, authority=authority, now=authority.now
+            )
+    except app_store.AppError as error:
+        return error.status, {"error": error.code}
+
+
+def handle_desk_roster_post(
+    principal: Principal,
+    *,
+    host_private_db_path: Path,
+    shared_root: Path,
+    authority: "Authority",
+    payload: Mapping[str, object],
+) -> Response:
+    actor = _admin(principal)
+    if actor is None:
+        return 403, {"error": "forbidden"}
+    fields = {
+        "desk_id": str,
+        "account_id": int,
+        "action": str,
+        "expected_roster_rev": int,
+        "reason": str,
+    }
+    if payload.keys() != fields.keys() or any(type(payload[k]) is not t for k, t in fields.items()):
+        return 400, {"error": "invalid_request"}
+    request = cast(
+        "app_roster._RosterUpdate",
+        {**payload, "actor": actor, "authority": authority, "now": authority.now},
+    )
+    private = host_private_db_path.absolute().parent
+    try:
+        with closing(open_host_private(private, shared_root=shared_root, read_only=False)) as db:
+            return 200, app_roster.update_desk_roster(db, **request)
+    except app_store.AppError as error:
+        return error.status, {"error": error.code}
+
+
+def handle_desk_defaults_get(
+    principal: Principal, *, host_private_db_path: Path, shared_root: Path, authority: "Authority"
+) -> Response:
+    actor = _admin(principal)
+    if actor is None:
+        return 403, {"error": "forbidden"}
+    private = host_private_db_path.absolute().parent
+    try:
+        with closing(open_host_private(private, shared_root=shared_root, read_only=True)) as db:
+            return 200, app_roster.list_desk_defaults(
+                db, actor=actor, authority=authority, now=authority.now
+            )
+    except app_store.AppError as error:
+        return error.status, {"error": error.code}
+
+
+class _DeskDefaultPost(TypedDict):
+    payload: Mapping[str, object]
+    accounts_dir: NotRequired[Path | None]
+
+
+def handle_desk_defaults_post(
+    principal: Principal,
+    *,
+    host_private_db_path: Path,
+    shared_root: Path,
+    authority: "Authority",
+    **options: Unpack[_DeskDefaultPost],
+) -> Response:
+    actor = _admin(principal)
+    if actor is None:
+        return 403, {"error": "forbidden"}
+    sharing_enabled = claims_policy.SHIPPED_V2.approved
+    payload = options["payload"]
+    if payload.get("status") == "active" and sharing_enabled is not True:
+        return 409, {"error": "sharing_held_pending_d04a"}
+    fields = {"desk_id": str, "app_id": str, "approved_version": int, "status": str, "reason": str}
+    if payload.keys() != fields.keys() or any(type(payload[k]) is not t for k, t in fields.items()):
+        return 400, {"error": "invalid_request"}
+    request = cast(
+        "app_roster._DefaultUpdate",
+        {**payload, "actor": actor, "authority": authority, "now": authority.now},
+    )
+    private = host_private_db_path.absolute().parent
+    try:
+        with closing(open_host_private(private, shared_root=shared_root, read_only=False)) as db:
+            return 200, app_roster.set_desk_default(
+                db,
+                sharing_enabled=sharing_enabled,
+                accounts_dir=options.get("accounts_dir"),
+                **request,
+            )
+    except app_store.AppError as error:
+        return error.status, {"error": error.code}
 
 
 def _iq_audit_entries(path: Path | None) -> list[dict[str, object]]:

@@ -113,6 +113,7 @@ DATA_401 = (
 )
 APPS = "/connected/iq/apps"
 APP_CATALOGUE = "/connected/iq/app-catalogue"
+_APP_SHARE_REVOKE = APPS + "/rv_app_1/shares/shr-000000000000000000000000/revoke"
 APP_METHODS = {
     APP_CATALOGUE: "GET",
     APPS + "/validate": "POST",
@@ -124,6 +125,9 @@ APP_METHODS = {
     APPS + "/rv_app_1/rollback-pointer": "POST",
     APPS + "/rv_app_1/archive": "POST",
     APPS + "/rv_app_1/screen-ref": "POST",
+    APPS + "/rv_app_1/shares": "GET, POST",
+    _APP_SHARE_REVOKE: "POST",
+    APPS + "/rv_app_1/clone": "POST",
 }
 FIXED_ODD = (
     "/auth/../x",
@@ -524,6 +528,8 @@ def _apps_path(path: str) -> str | None:
     """Expected Allow header for a mounted app route."""
     if path in APP_METHODS:
         return APP_METHODS[path]
+    if re.fullmatch(r"/connected/iq/apps/[^/]+/shares/[^/]+/revoke", path):
+        return APP_METHODS[_APP_SHARE_REVOKE]
     if item := re.fullmatch(r"/connected/iq/apps/[^/]+(?P<suffix>/[^/]+)?", path):
         return APP_METHODS.get(APPS + "/rv_app_1" + (item["suffix"] or ""))
     return None
