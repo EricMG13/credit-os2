@@ -61,6 +61,7 @@ function Composer() {
   const [blocks, setBlocks] = useState<AppBlock[]>([]);
   const [view, setView] = useState<(typeof VIEWS)[number]>("Composer");
   const [sharingOpened, setSharingOpened] = useState(false);
+  const [mutating, onBusyChange] = useState(false);
   const [restricted, setRestricted] = useState(false);
   const [preview, setPreview] = useState<AppPreview>();
   const transition = useTransition();
@@ -73,6 +74,7 @@ function Composer() {
   if (!catalogue.value || !listing.value) return <p role="status">Loading apps…</p>;
   const id = saved?.appId;
   const readOnly = saved?.accessRole === "shared" || saved?.accessRole === "desk_default";
+  const disabled = { save: !blocks.length || readOnly, attach: !saved || readOnly };
   const saveLabel = saved ? "Save version" : "Save as app";
   const fields = catalogue.value.capabilities.flatMap((source) =>
     source.fields.map((field) => ({ source, field })),
@@ -255,15 +257,16 @@ function Composer() {
           <SourcePreview result={preview} blockOrder={blocks.map(({ blockId }) => blockId)} />
         )}
         <div className="flex flex-wrap items-end gap-2">
-          {action(saveLabel, run.bind(null, "save"), !blocks.length || readOnly)}
+          <TaskAction task="save" label={saveLabel} run={run} disabled={disabled.save} />
           {action("Drop draft", reset.bind(null, saved))}
           <Input className="max-w-48" label="Screen ID" name="screenId" />
-          {action("Attach to screen", run.bind(null, "attach"), !saved || readOnly)}
+          <TaskAction task="attach" label="Attach to screen" run={run} disabled={disabled.attach} />
         </div>
         {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
       </fieldset>
     </form>
   );
+  const sharing = { app: saved ?? null, onReloadApp: loadApp, transition, onBusyChange };
   return (
     <>
       <div role="group" aria-label="App views" className="flex flex-wrap gap-2 p-2">
@@ -273,7 +276,7 @@ function Composer() {
             color="secondary"
             size="sm"
             aria-pressed={view === label}
-            isDisabled={busy}
+            isDisabled={mutating}
             className="aria-pressed:bg-surface-subtle"
             onPress={() => {
               setView(label);
@@ -290,7 +293,7 @@ function Composer() {
       </div>
       {sharingOpened && (
         <div hidden={view !== "Sharing & Versions"}>
-          <AppSharingPanel app={saved ?? null} onReloadApp={loadApp} transition={transition} />
+          <AppSharingPanel {...sharing} />
         </div>
       )}
     </>

@@ -54,6 +54,7 @@ async function openApp() {
   render(<AppComposerPanel />);
   await screen.findByRole("option", { name: title });
   fill(/^Saved apps/, app.appId);
+  expect(screen.getByRole("button", { name: "Sharing & Versions" })).toBeEnabled();
   await waitFor(() => expect(screen.getByLabelText(/^Title/)).toHaveValue(title));
 }
 
@@ -87,6 +88,7 @@ it.each([200, 503])("enforces the hold, revokes, and reloads (%i)", async (statu
 
   await openApp();
   click("Sharing & Versions");
+  expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled();
   expect(screen.getByText("current")).toBeVisible();
   expect(await screen.findByText("Recipient 17 · Desk credit · v2")).toBeVisible();
   fill(/^Recipient ID/, "21");
@@ -104,7 +106,9 @@ it.each([200, 503])("enforces the hold, revokes, and reloads (%i)", async (statu
     expect.objectContaining({ method: "POST", body: "{}" }),
   );
   click("Roll back pointer");
-  await waitFor(() => expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2));
+  await waitFor(() => {
+    expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2);
+  });
   expect(screen.getByRole("button", { name: "Composer" })).toBeDisabled();
   expect(screen.queryByRole("heading", { name: "review v1" })).toBeNull();
   const fresh = { ...app, version: 1, rev: 7, liveStatus: "obsolete_capability_schema" };
@@ -162,7 +166,8 @@ it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (a
 
 it("makes no requests without a saved app", () => {
   const fetch = fixture(() => Response.json({}));
-  render(<AppSharingPanel app={null} onReloadApp={vi.fn()} transition={[false, vi.fn()]} />);
+  const props = { app: null, onReloadApp: vi.fn(), onBusyChange: vi.fn() };
+  render(<AppSharingPanel {...props} transition={[false, vi.fn()]} />);
   expect(screen.getByText("Save or open an app first.")).toBeVisible();
   expect(fetch).not.toHaveBeenCalled();
 });

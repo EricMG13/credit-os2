@@ -10,6 +10,7 @@ import type { SavedApp } from "./appsApi";
 type SharingProps = {
   app: SavedApp | null;
   onReloadApp: (appId: string, signal: AbortSignal) => Promise<void>;
+  onBusyChange: (mutating: boolean) => void;
   transition: ReturnType<typeof useTransition>;
 };
 type Notice = { text: string; error?: true };
@@ -39,13 +40,13 @@ function refusal(error: unknown) {
   return "The app request could not be completed.";
 }
 
-export function AppSharingPanel({ app, ...actions }: SharingProps) {
+export function AppSharingPanel({ app, ...props }: SharingProps) {
   if (!app) return <p className="p-3 text-small">Save or open an app first.</p>;
-  const role = app.accessRole ?? "owner";
-  return <SharingDetails key={`${app.appId}:${role}`} app={app} {...actions} />;
+  return <SharingDetails key={`${app.appId}:${app.accessRole ?? "owner"}`} app={app} {...props} />;
 }
 
-function SharingDetails({ app, onReloadApp, transition }: SharingProps & { app: SavedApp }) {
+function SharingDetails(props: SharingProps & { app: SavedApp }) {
+  const { app, onReloadApp, onBusyChange, transition } = props;
   const { appId, accessRole = "owner", liveStatus, rev } = app;
   const [rollbackRev, setRollbackRev] = useState(0);
   const version = rev >= rollbackRev ? app.version : undefined;
@@ -56,15 +57,14 @@ function SharingDetails({ app, onReloadApp, transition }: SharingProps & { app: 
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    return () => {
-      controller.abort();
-    };
+    return controller.abort.bind(controller);
   }, []);
 
   const run: Run = (request) => {
     const signal = lifetime.current?.signal;
     if (busy || !signal || signal.aborted) return;
     setNotice(undefined);
+    onBusyChange(true);
     startTransition(async () => {
       try {
         const result = await request(signal);
@@ -74,6 +74,8 @@ function SharingDetails({ app, onReloadApp, transition }: SharingProps & { app: 
         if (error instanceof RequestError && error.status === 409 && error.message === HOLD_CODE)
           setHeld(true);
         else setNotice({ error: true, text: refusal(error) });
+      } finally {
+        onBusyChange(false);
       }
     });
   };
@@ -195,14 +197,11 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
             const value = read.bind(null, new FormData(event.currentTarget));
             const version = value("version");
             const recipientId = wholeNumber(value("recipientId"));
-            const expectedRosterRev = wholeNumber(value("expectedRosterRev"));
+            const expectedRosterRev = wholeNumber(value("rosterRev"));
             const grantedVersion = version ? wholeNumber(version) : undefined;
             const deskId = value("deskId");
-            const valid =
-              !!deskId &&
-              recipientId > 0 &&
-              expectedRosterRev >= 0 &&
-              (grantedVersion === undefined || grantedVersion > 0);
+            const validVersion = grantedVersion === undefined || grantedVersion > 0;
+            const valid = !!deskId && recipientId > 0 && expectedRosterRev >= 0 && validVersion;
             setInvalidShare(!valid);
             if (!valid) return;
             const body = { recipientId, deskId, expectedRosterRev, grantedVersion };
@@ -211,12 +210,7 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
         >
           <Input label="Recipient ID" name="recipientId" inputMode="numeric" isRequired />
           <Input label="Desk ID" name="deskId" isRequired />
-          <Input
-            label="Expected roster rev"
-            name="expectedRosterRev"
-            inputMode="numeric"
-            isRequired
-          />
+          <Input label="Expected roster rev" name="rosterRev" inputMode="numeric" isRequired />
           <Input label="Version (optional)" name="version" inputMode="numeric" />
           <Button type="submit" size="sm" color="secondary" className="w-fit" isDisabled={busy}>
             Share read-only version
