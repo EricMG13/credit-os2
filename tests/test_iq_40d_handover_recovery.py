@@ -277,6 +277,8 @@ def _backup_wave(wave: Wave, tmp_path: Path, *, v2: bool = False) -> None:
 
 def _restore_wave(wave: Wave, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> EvidenceConfig:
     target = _zones(tmp_path / "restored")
+    authority = json.loads(wave.authority.read_text()) | {"reconciliation_complete": True}
+    wave.authority.write_text(json.dumps(authority))
     restore(tmp_path / "backup", target.files(), authority_path=wave.authority)
     # The sealed source files live outside the nine SQLite stores.
     runs = Layout(wave.root).runs

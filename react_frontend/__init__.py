@@ -83,6 +83,7 @@ from deploy_workflow.run_start.submissions import DraftActor, RunActor
 from deploy_workflow.signal import ai_briefing, briefings
 from deploy_workflow.signal import fetch as signal_fetch
 from deploy_workflow.storage_core import _is_macos_system_link
+from deploy_workflow.storage_core import external_authority as auth
 from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, read_authority
 from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
 from deploy_workflow.storage_core.protocols import StoreError
@@ -759,6 +760,17 @@ def _admin_store_request(
     )
 
 
+def _admin_ops_authority(handler: _SignalReplies, routes: _AppRoutes) -> auth.Authority | None:
+    outside = routes_data_sources.authority_outside(
+        handler.accounts, handler._layout.root, routes.host_private_dir, routes.shared_catalog_dir
+    )
+    try:
+        return read_authority(outside=outside) if os.getenv(AUTHORITY_ENV) else None
+    except auth.AuthorityUnavailableError:
+        logging.getLogger(__name__).warning("Admin Ops authority unavailable")
+        return None
+
+
 def _admin_maintenance_request(
     handler: _SignalReplies, path: str, routes: _AppRoutes, principal: Principal
 ) -> None:
@@ -766,13 +778,22 @@ def _admin_maintenance_request(
     zones = _admin_zones(handler, routes)
     if path == _ADMIN_STATUS:
         probes = {name: partial(_admin_store_probe, db) for name, db in zones.items() if db}
-        raise routes_admin_ops.handle_admin_maintenance_status_get(principal, store_probes=probes)
+        raise routes_admin_ops.handle_admin_maintenance_status_get(
+            principal,
+            store_probes=probes,
+            backup_dir=private / "backups" if private is not None else None,
+            host_private_dir=private,
+            authority=_admin_ops_authority(handler, routes),
+        )
     if path == _ADMIN_OVERVIEW:
+        authority = _admin_ops_authority(handler, routes)
+        report = routes_admin_ops.evaluate_live_k12_health(zones, authority=authority)
         result = routes_admin_ops.handle_admin_overview_get(
             principal,
-            store_statuses=routes_admin_ops._maintenance_store_statuses(zones, "doctor"),
+            store_statuses=routes_admin_ops.overview_store_statuses(zones, report),
             release_commit=_release_commit(),
             release_profile="preview" if routes.preview else "live",
+            k12_health=routes_admin_ops.project_k12_health(report, authority=authority),
         )
     elif path == _ADMIN_JOBS:
         result = routes_admin_ops.handle_admin_maintenance_jobs_get(
@@ -783,8 +804,10 @@ def _admin_maintenance_request(
     else:
         action = path.rsplit("/", 1)[-1]
         backup_dir = private / "backups" if private is not None else None
+        read_payload = action == "restore-drill" and handler.content_length()
+        payload = _admin_json_object(handler) if read_payload else None
         result = routes_admin_ops.handle_admin_maintenance_action_post(
-            principal, action=action, zones=zones, backup_dir=backup_dir
+            principal, action=action, zones=zones, backup_dir=backup_dir, payload=payload
         )
     raise _admin_reply(result)
 

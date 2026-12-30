@@ -60,7 +60,7 @@ from deploy_workflow.storage_core.fts import sanitize_fts5_query
 from deploy_workflow.storage_core.host_private import open_host_private
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 from deploy_workflow.storage_core.shared_catalog import open_shared_catalog
-from react_frontend import market_history
+from react_frontend import _open_iq, market
 
 _PUBLISHER = "deploy_workflow.storage_core.fact_publisher"
 _RECONCILER = "deploy_workflow.storage_core.reconciler"
@@ -151,15 +151,15 @@ def _make_nine(base: Path) -> _Zones:
     account_store.open_db(zones.accounts_dir).close()
     WatchlistStore(zones.accounts_dir)
     ScreenStore(zones.accounts_dir).listing(1)
-    make_slice_0(zones.accounts_dir)
-    for family in (chat_store.CHAT, thesis.FAMILY, step_holds_schema.FAMILY, notes_schema.FAMILY):
-        install.ensure(zones.accounts_dir, family)
+    assert _open_iq(zones.accounts_dir, Layout(zones.root), None)[1] is not None
+    for previous in zones.accounts_dir.glob("iq.db.before-*"):
+        previous.unlink()
+    _rows(zones.files()["iq.db"], "PRAGMA journal_mode=DELETE", "rw")
     open_host_private(zones.private_dir, shared_root=zones.root).close()
     open_shared_catalog(zones.shared_dir).close()
     signal_store.open_db(zones.root).close()
     library_store.open_db(zones.root / "_engine" / "library", create=True).close()
-    with closing(sqlite3.connect(zones.files()["_engine/market.sqlite"])) as db, db:
-        market_history.ensure_history_schema(db)
+    market.Desk(zones.root)._connect().close()
     return zones
 
 

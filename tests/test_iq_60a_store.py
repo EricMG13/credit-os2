@@ -416,7 +416,12 @@ def test_restore_replays_and_fence(app, tmp_path):
     backup, authority = tmp_path / "backup", tmp_path / "authority.json"
     backup_stores.backup(live.files(), backup)
     grants = [{"actor_id": 10, "issuer_id": "acme"}]
-    _write_authority(authority, revoked_grants=grants, suspended_connectors=["conn_rv", "retired"])
+    _write_authority(
+        authority,
+        revoked_grants=grants,
+        suspended_connectors=["conn_rv", "retired"],
+        reconciliation_complete=True,
+    )
     backup_stores.restore(backup, drill.files(), authority_path=authority)
     current = external_authority.read_authority(authority_path=authority)
     assert current.generation == 8

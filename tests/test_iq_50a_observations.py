@@ -968,7 +968,12 @@ def test_ae8_restore_rechecks_suspension_for_pinned_observation(tmp_path):
         assert _pin(iq, host, analyst, note_id, saved).rights == ALL
     destination, path = tmp_path / "backup", tmp_path / "authority.json"
     backup(live.files(), destination)
-    _write_authority(path, suspended_connectors=[SAMPLE.connector_id], revoked_grants=[])
+    _write_authority(
+        path,
+        suspended_connectors=[SAMPLE.connector_id],
+        revoked_grants=[],
+        reconciliation_complete=True,
+    )
     restore(destination, drill.files(), authority_path=path)
     authority = read_authority(authority_path=path)
     assert authority.generation == 8
