@@ -35,22 +35,28 @@ _MATCHES: dict[str, tuple[_Query, ...]] = {
         ),
         (
             _HOST,
-            "SELECT 1 FROM app_shares WHERE (owner_id = ?1 OR recipient_id = ?1)"
-            " AND desk_id = ?2 AND status = 'active'",
+            (
+                "SELECT 1 FROM app_shares WHERE (owner_id = ?1 OR recipient_id = ?1)"
+                " AND desk_id = ?2 AND status = 'active'"
+            ),
         ),
     ),
     "suspended_connectors": (
         (
             _HOST,
-            "SELECT 1 FROM connector_state WHERE connector_id = ?"
-            " AND status NOT IN ('suspended', 'retired')",
+            (
+                "SELECT 1 FROM connector_state WHERE connector_id = ?"
+                " AND status NOT IN ('suspended', 'retired')"
+            ),
         ),
     ),
     "withdrawn_notes": (
         (
             "iq.db",
-            "SELECT 1 FROM research_notes WHERE CAST(idea_id AS TEXT) = ?"
-            " AND status != 'withdrawn'",
+            (
+                "SELECT 1 FROM research_notes WHERE CAST(idea_id AS TEXT) = ?"
+                " AND status != 'withdrawn'"
+            ),
         ),
         (_HOST, "SELECT 1 FROM fts_notes WHERE CAST(note_id AS TEXT) = ?"),
     ),
@@ -61,8 +67,10 @@ _MATCHES: dict[str, tuple[_Query, ...]] = {
         *_DISABLED_CHECKS,
         (
             _HOST,
-            "SELECT 1 FROM app_shares WHERE (owner_id = ?1 OR recipient_id = ?1)"
-            " AND status = 'active'",
+            (
+                "SELECT 1 FROM app_shares WHERE (owner_id = ?1 OR recipient_id = ?1)"
+                " AND status = 'active'"
+            ),
         ),
     ),
 }
@@ -90,7 +98,7 @@ def _issuer_keys(issuer: str) -> set[str]:
 
 def _entries(field: str, raw: object) -> Iterator[_Entry]:
     if not isinstance(raw, list):
-        raise ValueError("Expected a list of revocations")
+        raise TypeError("Expected a list of revocations")
     for entry in raw:
         if key := _PAIR_KEYS.get(field):
             actor, value = entry["actor_id"], entry[key]

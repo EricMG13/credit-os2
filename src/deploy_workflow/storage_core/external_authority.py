@@ -227,7 +227,7 @@ def _issuer_grants(value: object) -> frozenset[tuple[int, str]]:
             raise TypeError
         actor, issuer = _positive_int(grant["actor_id"]), grant["issuer_id"]
         if not isinstance(issuer, str):
-            raise ValueError
+            raise TypeError
         normalized = issuer_grant_key(issuer)
         if not normalized:
             raise ValueError

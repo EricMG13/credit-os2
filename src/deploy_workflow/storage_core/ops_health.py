@@ -378,8 +378,6 @@ def _open_ro(
     if not path.exists(follow_symlinks=False):
         return _closed(store, "store_missing", "Store file missing.")
     wal, shm, journal = (path.with_name(path.name + s) for s in ("-wal", "-shm", "-journal"))
-    if journal.exists(follow_symlinks=False) and journal.lstat().st_size:
-        return _closed(store, *_HOT_JOURNAL)
     has_wal = wal.exists(follow_symlinks=False)
     active_wal = has_wal and wal.stat(follow_symlinks=False).st_size > 0
     if not isolated and (active_wal or shm.exists(follow_symlinks=False)):
@@ -389,6 +387,8 @@ def _open_ro(
     mode = _journal_header_mode(path, isolated=isolated)
     if mode is None:
         return _closed(store, *_INTEGRITY_FAILED)
+    if mode == "wal" and journal.exists(follow_symlinks=False) and journal.lstat().st_size:
+        return _closed(store, *_HOT_JOURNAL)
     if has_wal and mode != "wal":
         return _closed(store, "snapshot_inconsistent", "WAL sidecar does not match the store mode.")
     read_path = path

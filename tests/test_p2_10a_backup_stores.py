@@ -26,13 +26,17 @@ _RESTORE_ROWS = {
         "SELECT value FROM meta WHERE key='restore_test'",
     ),
     "watchlists.db": (
-        "INSERT INTO watchlists (id, owner, name, kind, items, shared, desk_default, preset,"
-        " created_at, updated_at) VALUES ('restore_test',1,?,'issuers','[]',0,0,0,'','')",
+        (
+            "INSERT INTO watchlists (id, owner, name, kind, items, shared, desk_default, preset,"
+            " created_at, updated_at) VALUES ('restore_test',1,?,'issuers','[]',0,0,0,'','')"
+        ),
         "SELECT name FROM watchlists WHERE id='restore_test'",
     ),
     "screens.db": (
-        "INSERT INTO screens (id, owner, record, shared, desk_default, created_at, updated_at)"
-        " VALUES ('restore_test',1,?,0,0,'','')",
+        (
+            "INSERT INTO screens (id, owner, record, shared, desk_default, created_at, updated_at)"
+            " VALUES ('restore_test',1,?,0,0,'','')"
+        ),
         "SELECT record FROM screens WHERE id='restore_test'",
     ),
     "iq.db": (

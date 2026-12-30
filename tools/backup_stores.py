@@ -592,10 +592,10 @@ def _legacy_unbound_restore(
         ("_engine/market.sqlite", "schema_mismatch"),
     }:
         return False
-    from deploy_workflow.iq import chat_schema, notes_schema, step_holds_schema, thesis
+    from deploy_workflow.iq import chat_store, notes_schema, step_holds_schema, thesis
     from deploy_workflow.iq import store as iq_store
 
-    families = (chat_schema.CHAT, thesis.FAMILY, step_holds_schema.FAMILY, notes_schema.FAMILY)
+    families = (chat_store.CHAT, thesis.FAMILY, step_holds_schema.FAMILY, notes_schema.FAMILY)
     statements = (*iq_store._STATEMENTS, *(sql for family in families for sql in family.ddl))
     with closing(_open(paths["iq.db"], "ro&immutable=1")) as iq:
         keys = dict(iq.execute("SELECT key, value FROM meta"))
