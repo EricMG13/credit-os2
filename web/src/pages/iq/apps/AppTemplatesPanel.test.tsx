@@ -270,7 +270,9 @@ it("clears the old app and keeps recovery visible when both post-create reads fa
   });
   render(<AppComposerPanel />);
   fireEvent.change(await screen.findByLabelText("Saved apps"), { target: { value: old.appId } });
-  expect(await screen.findByRole("button", { name: "Save version" })).toBeEnabled();
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Save version" })).toBeEnabled();
+  });
   await openTemplates();
   fireEvent.click(defaults());
   expect(await screen.findByRole("alert")).toHaveTextContent("Reopen it from Saved apps");
