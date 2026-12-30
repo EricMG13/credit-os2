@@ -318,16 +318,29 @@ def test_edition_grant_and_health_require_live_authority(stores: Paths) -> None:
         ("vendor:Acme", True),
         ("id:vendor:Acme", True),
         ("ID:vendor:Acme", True),
+        ("Id:vendor:Acme", True),
         ("vendor:acme", False),
     ],
 )
 def test_edition_grant_checks_exact_issuer_revocation(
     stores: Paths, issuer: str, access_closed: bool
 ) -> None:
-    sql = "INSERT INTO deal_entitlements VALUES ('vendor:acme',1,'private_read',NULL,'')"
-    _sql(stores[HOST], sql)
+    _sql(
+        stores[HOST],
+        """INSERT INTO deal_entitlements VALUES
+           ('ID:vendor:Acme',1,'private_read',NULL,''),
+           ('Id:vendor:Acme',1,'private_read',NULL,'');""",
+    )
     authority = replace(AUTH, revoked_grants=frozenset({(1, "vendor:Acme")}))
     with closing(sqlite3.connect(stores[HOST])) as db:
+        denied = ops_health.check_edition_grant(
+            db, authority, actor_id=1, issuer_id=issuer, revision_id="rev-1", mnpi_label="private"
+        )
+        assert denied.access_closed
+        _sql(
+            stores[HOST],
+            "INSERT INTO deal_entitlements VALUES ('vendor:acme',1,'private_read',NULL,'')",
+        )
         result = ops_health.check_edition_grant(
             db, authority, actor_id=1, issuer_id=issuer, revision_id="rev-1", mnpi_label="private"
         )

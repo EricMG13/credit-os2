@@ -445,10 +445,10 @@ class _Inventory:
             if (match := _COMPLETION.fullmatch(entry.name))
         ]
         # Early evidence-only seals have no CP-OS run identity or completion.
-        current = "run" in seal
-        if not records and not current:
+        if not records and "run" not in seal:
             self._handoffs(folder, seal, {})
             return
+        _require("run" in seal, "Completed archive run requires run identity.")
         _require(len(records) == 1, "Expected one sealed run completion record.")
         [(name, pin)] = records
         completion = self.json(f"{folder}/{name}", pin)
@@ -456,22 +456,19 @@ class _Inventory:
             completion.get("delivery_manifest_sha256") == digest,
             "Completion names a different delivery manifest.",
         )
-        if current:
-            kind = _SNAPSHOT_KIND if seal.get("layout") is None else REPORT_KIND
-            _require(completion.get("kind") == kind, "Completion kind differs from the seal.")
-        if current or "workflow_sha256" in completion:
-            self.json(f"{folder}/workflow.json", _digest(completion.get("workflow_sha256")))
+        snapshot = seal.get("layout") is None
+        kind = _SNAPSHOT_KIND if snapshot else REPORT_KIND
+        _require(completion.get("kind") == kind, "Completion kind differs from the seal.")
+        self.json(f"{folder}/workflow.json", _digest(completion.get("workflow_sha256")))
         relative, (receipt_sha, pins) = _completed_receipt(folder, completion, receipts)
-        snapshot = completion.get("kind") == _SNAPSHOT_KIND and seal.get("layout") is None
         extra = _check_completion_handoffs(
             completion, _object(seal.get("handoffs")), pins, snapshot=snapshot
         )
         self._handoffs(folder, seal, extra)
         staged = self.stage or self.root
         _json(staged / relative / "view.json", _digest(pins.get("view.json")))
-        if current:
-            receipt = _json(staged / relative / _RECEIPT, receipt_sha)
-            _verify_completion_signal(staged / folder, digest, seal, receipt, extra)
+        receipt = _json(staged / relative / _RECEIPT, receipt_sha)
+        _verify_completion_signal(staged / folder, digest, seal, receipt, extra)
 
     def _portfolio(self, run_id: str) -> dict[str, Any]:
         folder, start = Path(_PORTFOLIOS, run_id), len(self.files)

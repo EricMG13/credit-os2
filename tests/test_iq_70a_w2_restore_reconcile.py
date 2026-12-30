@@ -159,7 +159,10 @@ def test_restore_revokes_signal_ai_entitlement(stores: Paths, tmp_path: Path) ->
     assert dict(ae8._rows(restored, meta)) == expected
 
 
-def test_reconcile_prunes_only_excerpt_derived_signal_links(stores: Paths) -> None:
+@pytest.mark.parametrize("missing_fts", [False, True], ids=["indexed", "missing-fts"])
+def test_reconcile_prunes_only_excerpt_derived_signal_links(
+    stores: Paths, missing_fts: bool
+) -> None:
     signal = stores["signal.db"]
     _sql(
         signal,
@@ -180,7 +183,20 @@ def test_reconcile_prunes_only_excerpt_derived_signal_links(stores: Paths) -> No
            INSERT INTO issuer_stories VALUES (1,1), (1,2), (1,3);""",
     )
 
-    reconciler.reconcile(stores, replace(AUTH, revoked_signal_sources=frozenset({"1", "2"})))
+    authority = replace(AUTH, revoked_signal_sources=frozenset({"1", "2"}))
+    if missing_fts:
+        _sql(signal, "DROP TRIGGER stories_au; DROP TABLE stories_fts;")
+        with pytest.raises(auth.AuthorityUnavailableError) as refused:
+            reconciler.reconcile(stores, authority)
+        cause = refused.value.__cause__
+        assert isinstance(cause, StoreError)
+        assert str(cause) == "Missing stories_fts for Signal excerpt link pruning."
+        assert ae8._rows(signal, "SELECT summary FROM stories WHERE id = 1") == [
+            ("Acme Energy refinances",)
+        ]
+        return
+
+    reconciler.reconcile(stores, authority)
 
     assert ae8._rows(signal, "SELECT id,summary FROM stories ORDER BY id") == [
         (1, ""),
@@ -305,6 +321,8 @@ def test_reconcile_removes_exact_legacy_colon_issuer_grant(stores: Paths) -> Non
         stores[HOST],
         """INSERT INTO deal_entitlements VALUES
            ('id:vendor:Acme',21,'private_read',NULL,''),
+           ('ID:vendor:Acme',21,'private_read',NULL,''),
+           ('Id:vendor:Acme',21,'private_read',NULL,''),
            ('id:vendor:Acme',23,'private_read',NULL,''),
            ('vendor:acme',21,'private_read',NULL,'');""",
     )

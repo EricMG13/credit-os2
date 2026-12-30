@@ -178,6 +178,18 @@ class _EditionTarget(TypedDict):
     mnpi_label: Literal["public", "private"]
 
 
+def _strip_id_prefix(issuer: str) -> str:
+    return issuer[3:] if issuer[:3].casefold() == "id:" else issuer
+
+
+def _grant_revoked(value: str, revoked: AbstractSet[str]) -> bool:
+    return (
+        issuer_grant_key(value) in revoked
+        or value in revoked
+        or _strip_id_prefix(value) in revoked
+    )
+
+
 def check_edition_grant(
     host_db: sqlite3.Connection, authority: Authority | None, **target: Unpack[_EditionTarget]
 ) -> GrantCheckResult:
@@ -195,13 +207,7 @@ def check_edition_grant(
                 return closed
             key = issuer_grant_key(issuer)
             revoked = authority.revoked_issuers(actor)
-            raw = issuer[3:] if issuer[:3].casefold() == "id:" else issuer
-            if (
-                actor in authority.disabled_accounts
-                or key in revoked
-                or issuer in revoked
-                or raw in revoked
-            ):
+            if actor in authority.disabled_accounts or _grant_revoked(issuer, revoked):
                 return closed
             label = target["mnpi_label"]
             allowed = label == "public"
@@ -209,7 +215,12 @@ def check_edition_grant(
                 sql = """SELECT issuer_id FROM main.deal_entitlements WHERE user_id = ?
                          AND clearance IN ('private_read', 'private_write', 'owner')"""
                 issuers = host_db.execute(sql, (actor,))
-                allowed = any(issuer_grant_key(v) == key for (v,) in issuers if isinstance(v, str))
+                allowed = any(
+                    isinstance(value, str)
+                    and not _grant_revoked(value, revoked)
+                    and issuer_grant_key(value) == key
+                    for (value,) in issuers
+                )
             return GrantCheckResult(False, closed.revision_id) if allowed else closed
     except (sqlite3.Error, OverflowError):
         return closed

@@ -286,10 +286,7 @@ def _relist_archive_files(bundle: Path, manifest: dict[str, Any]) -> None:
     (bundle / archive.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
 
 
-def test_archive_and_verify_refuse_omitted_snapshot_signal_item(tmp_path: Path) -> None:
-    source, bundle, rejected = (tmp_path / name for name in ("source", "archive", "rejected"))
-    digest, _, attempts = _snapshot_run(source, legacy=False)
-    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+def _omitted_snapshot_signal(attempts: dict[str, bytes]) -> dict[str, bytes]:
     item = {
         "source_id": 1,
         "source_kind": "news",
@@ -302,10 +299,17 @@ def test_archive_and_verify_refuse_omitted_snapshot_signal_item(tmp_path: Path) 
     stem = SELECTED.replace("/CP-1/", "/CP-0/")
     review_path = stem + ".review.json"
     review = json.loads(attempts[review_path]) | {"signal_authority_sha256": sha(sidecar)}
-    changed = {
+    return {
         stem + ".signal_authority.json": sidecar,
         review_path: json.dumps(review).encode(),
     }
+
+
+def test_archive_and_verify_refuse_omitted_snapshot_signal_item(tmp_path: Path) -> None:
+    source, bundle, rejected = (tmp_path / name for name in ("source", "archive", "rejected"))
+    digest, _, attempts = _snapshot_run(source, legacy=False)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    changed = _omitted_snapshot_signal(attempts)
 
     populate(source, changed)
     with pytest.raises(archive.SealedArchiveError, match="Invalid run signal authority"):
@@ -315,6 +319,47 @@ def test_archive_and_verify_refuse_omitted_snapshot_signal_item(tmp_path: Path) 
     populate(bundle, changed)
     _relist_archive_files(bundle, manifest)
     with pytest.raises(archive.SealedArchiveError, match="Invalid run signal authority"):
+        archive.verify_sealed_archive(bundle)
+
+
+def _omit_run_identity(root: Path, digest: str, completion: dict[str, object]) -> str:
+    old_seal = root / RUN / f"delivery-{digest}.json"
+    seal = json.loads(old_seal.read_bytes())
+    del seal["run"]
+    sealed = json.dumps(seal).encode()
+    new_digest = sha(sealed)
+    old_name, _ = _completion_file(completion)
+    name, raw = _completion_file(completion | {"delivery_manifest_sha256": new_digest})
+    old_seal.unlink()
+    (root / RUN / old_name).unlink()
+    populate(root, {f"{RUN}/delivery-{new_digest}.json": sealed, f"{RUN}/{name}": raw})
+    return new_digest
+
+
+@pytest.mark.parametrize("kind", ["report", "snapshot", "snapshot-omitted-signal"])
+def test_archive_and_verify_refuse_completed_seal_without_run(tmp_path: Path, kind: str) -> None:
+    source, bundle, rejected = (tmp_path / name for name in ("source", "archive", "rejected"))
+    changed: dict[str, bytes] = {}
+    if kind == "report":
+        digest, _, completion = _completed_run(source)
+    else:
+        digest, completion, attempts = _snapshot_run(source, legacy=False)
+        if kind == "snapshot-omitted-signal":
+            changed = _omitted_snapshot_signal(attempts)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    populate(source, changed)
+    populate(bundle, changed)
+
+    new_digest = _omit_run_identity(source, digest, completion)
+    reason = "Completed archive run requires run identity"
+    with pytest.raises(archive.SealedArchiveError, match=reason):
+        archive.archive_sealed_files(root=source, destination=rejected, runs={"r1": new_digest})
+    assert not rejected.exists()
+
+    assert _omit_run_identity(bundle, digest, completion) == new_digest
+    manifest["runs"][0]["delivery_digest"] = new_digest
+    _relist_archive_files(bundle, manifest)
+    with pytest.raises(archive.SealedArchiveError, match=reason):
         archive.verify_sealed_archive(bundle)
 
 
@@ -378,7 +423,7 @@ def test_archive_and_verify_refuse_wrong_selected_receipt(
 
 
 def test_archive_checks_named_delivery_when_report_digest_is_shared(tmp_path: Path) -> None:
-    source, bundle = tmp_path / "source", tmp_path / "archive"
+    source, bundle, restored = (tmp_path / name for name in ("source", "archive", "restored"))
     digest, original, completion = _completed_run(source)
     report = b"<title>Shared report</title>"
     for delivery_id, handoff in (("alternate", b"other handoff"), ("completed", b"md")):
@@ -399,6 +444,45 @@ def test_archive_checks_named_delivery_when_report_digest_is_shared(tmp_path: Pa
 
     manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
     assert archive.verify_sealed_archive(bundle) == manifest
+    assert archive.restore_sealed_archive(archive_dir=bundle, root=restored) == manifest
+    folder = restored / RUN
+    assert (folder / "deliveries/alternate/report.html").read_bytes() == report
+    restored_completion = library_index.report_completion(folder)
+    assert restored_completion == completion
+    delivery = library_index.verified_delivery(folder, restored_completion)
+    assert delivery["folder"] == "deliveries/completed"
+    assert delivery["files"]["report.html"] == sha(report)
+    assert delivery["files"]["CP-1.md"] == sha(b"md")
+
+    receipt = folder / "deliveries/completed/delivery.json"
+    both_pins = restored_completion | {"delivery_sha256": sha(receipt.read_bytes())}
+    assert library_index.verified_delivery(folder, both_pins)["folder"] == "deliveries/completed"
+
+
+@pytest.mark.parametrize("delivery_id", [None, 7, "", ".", "..", ".hidden", "a/b", "a\\b"])
+def test_verified_delivery_refuses_invalid_delivery_id(tmp_path: Path, delivery_id: object) -> None:
+    _, _, completion = _completed_run(tmp_path)
+    completion["delivery_id"] = delivery_id
+    with pytest.raises(library_index.Refused, match="invalid delivery_id"):
+        library_index.verified_delivery(tmp_path / RUN, completion)
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("conflicting-id", "no delivery folder holds"),
+        ("missing-id", "no delivery folder holds"),
+        ("conflicting-report-pin", "different report"),
+    ],
+)
+def test_verified_delivery_refuses_inconsistent_pins(
+    tmp_path: Path, fault: str, reason: str
+) -> None:
+    _, original, completion = _completed_run(tmp_path)
+    _change_completion_receipt(tmp_path, original, completion, fault)
+    folder = tmp_path / RUN
+    with pytest.raises(library_index.Refused, match=reason):
+        library_index.verified_delivery(folder, library_index.report_completion(folder))
 
 
 def test_archive_reopens_selected_legacy_receipt(tmp_path: Path) -> None:

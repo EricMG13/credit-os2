@@ -80,6 +80,18 @@ _PROBE_CASES = (
         "INSERT INTO deal_entitlements VALUES ('id:vendor:Acme',7,'private_read',NULL,'');",
     ),
     (
+        "revoked_grants",
+        [{"actor_id": 7, "issuer_id": "vendor:Acme"}],
+        "host_private.db",
+        "INSERT INTO deal_entitlements VALUES ('ID:vendor:Acme',7,'private_read',NULL,'');",
+    ),
+    (
+        "revoked_grants",
+        [{"actor_id": 7, "issuer_id": "vendor:Acme"}],
+        "host_private.db",
+        "INSERT INTO deal_entitlements VALUES ('Id:vendor:Acme',7,'private_read',NULL,'');",
+    ),
+    (
         "invalidated_sessions_before",
         "2025-12-02T01:00:00+01:00",
         "accounts.db",

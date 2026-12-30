@@ -112,10 +112,13 @@ def _canonical_issuer_key(issuer: str) -> str:
     return issuer if ":" in issuer else issuer.casefold()
 
 
+def _strip_id_prefix(issuer: str) -> str:
+    return issuer[3:] if issuer[:3].casefold() == "id:" else issuer
+
+
 def _issuer_keys(issuer: str) -> set[str]:
     # The verifier expects the same keys emitted by external_authority._issuer_grants.
-    original = issuer[3:] if issuer[:3].casefold() == "id:" else issuer
-    return {original, _canonical_issuer_key(issuer)}
+    return {_strip_id_prefix(issuer), _canonical_issuer_key(issuer)}
 
 
 def _entries(field: str, raw: object) -> Iterator[_Entry]:
@@ -149,12 +152,17 @@ def _accessible(
 
 
 def _has_issuer_grant(stores: Path, actor: int, issuer: str) -> bool:
-    key = _canonical_issuer_key(issuer)
-    exact = {issuer, f"id:{issuer}"}
+    canonical = _canonical_issuer_key(issuer)
+    raw_revoked = _strip_id_prefix(issuer)
     with closing(_open(stores, _HOST)) as db:
         rows = db.execute("SELECT issuer_id FROM deal_entitlements WHERE user_id = ?", (actor,))
         return any(
-            isinstance(stored, str) and (stored in exact or _canonical_issuer_key(stored) == key)
+            isinstance(stored, str)
+            and (
+                _canonical_issuer_key(stored) == canonical
+                or stored == issuer
+                or _strip_id_prefix(stored) == raw_revoked
+            )
             for (stored,) in rows
         )
 

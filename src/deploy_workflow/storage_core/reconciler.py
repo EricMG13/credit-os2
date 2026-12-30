@@ -225,9 +225,12 @@ def _title_matches_fts(db: sqlite3.Connection, story_id: int, query: str) -> boo
 def _prune_signal_excerpt_links(
     db: sqlite3.Connection, tables: set[str], source_id: int, kind: str
 ) -> None:
-    if "stories_fts" not in tables:
-        return
-    if {"topic_stories", "topics"} <= tables:
+    # Keep title matching in sync with deploy_workflow/signal/store.py:_prune_excerpt_links.
+    has_topic_links = {"topic_stories", "topics"} <= tables
+    has_issuer_links = kind != "filing" and {"issuer_stories", "issuers"} <= tables
+    if "stories_fts" not in tables and (has_topic_links or has_issuer_links):
+        raise StoreError("Missing stories_fts for Signal excerpt link pruning.")
+    if has_topic_links:
         sql_topics = (
             "SELECT ts.topic_id, ts.story_id, t.keywords FROM topic_stories ts"
             " JOIN stories s ON s.id = ts.story_id JOIN topics t ON t.id = ts.topic_id"
@@ -242,7 +245,7 @@ def _prune_signal_excerpt_links(
                     "DELETE FROM topic_stories WHERE topic_id = ? AND story_id = ?",
                     (topic_id, story_id),
                 )
-    if kind != "filing" and {"issuer_stories", "issuers"} <= tables:
+    if has_issuer_links:
         sql_issuers = (
             "SELECT l.issuer_id, l.story_id, i.name, i.aliases FROM issuer_stories l"
             " JOIN stories s ON s.id = l.story_id JOIN issuers i ON i.id = l.issuer_id"
@@ -252,7 +255,7 @@ def _prune_signal_excerpt_links(
         for issuer_id, story_id, name, aliases_json in issuer_links:
             phrases = [str(name), *(str(alias) for alias in json.loads(aliases_json))]
             query = " OR ".join(_fts_phrase(phrase) for phrase in phrases)
-            if not phrases or not _title_matches_fts(db, int(story_id), query):
+            if not _title_matches_fts(db, int(story_id), query):
                 db.execute(
                     "DELETE FROM issuer_stories WHERE issuer_id = ? AND story_id = ?",
                     (issuer_id, story_id),
@@ -392,17 +395,25 @@ def _reconcile_restore(
     _reconcile_host(db, auth, same_generation=same_generation)
 
 
+def _strip_id_prefix(issuer: str) -> str:
+    return issuer[3:] if issuer[:3].casefold() == "id:" else issuer
+
+
 def _purge_issuer_grants(db: sqlite3.Connection, auth: Authority) -> None:
     if not auth.revoked_grants:
         return
     revoked_keys = {(actor, issuer_grant_key(issuer)) for actor, issuer in auth.revoked_grants}
-    exact = auth.revoked_grants | {(actor, f"id:{issuer}") for actor, issuer in auth.revoked_grants}
+    revoked_raw = {(actor, _strip_id_prefix(issuer)) for actor, issuer in auth.revoked_grants}
     rows = db.execute("SELECT user_id, issuer_id FROM deal_entitlements")
     stale_grants = [
         (actor, issuer)
         for actor, issuer in rows
         if isinstance(issuer, str)
-        and ((actor, issuer) in exact or (actor, issuer_grant_key(issuer)) in revoked_keys)
+        and (
+            (actor, issuer_grant_key(issuer)) in revoked_keys
+            or (actor, issuer) in auth.revoked_grants
+            or (actor, _strip_id_prefix(issuer)) in revoked_raw
+        )
     ]
     db.executemany(
         "DELETE FROM deal_entitlements WHERE user_id = ? AND issuer_id = ?", stale_grants
