@@ -42,9 +42,8 @@ function fixture(reply: Reply, saved: typeof app = app) {
   };
   const fetch = vi.fn((path: string, init?: RequestInit) => {
     const response = reply(path, init?.method ?? "GET");
-    return Promise.resolve(
-      response ?? Response.json(defaults[path] ?? {}, { status: path in defaults ? 200 : 404 }),
-    );
+    const status = path in defaults ? 200 : 404;
+    return Promise.resolve(response ?? Response.json(defaults[path] ?? {}, { status }));
   });
   vi.stubGlobal("fetch", fetch);
   return fetch;
@@ -137,10 +136,8 @@ it.each([200, 503])("enforces the hold, revokes, and reloads (%i)", async (statu
 it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (accessRole) => {
   const clone = { appId: "personal", version: 1, rev: 1, status: "private", replayed: false };
   const saved = { ...app, accessRole, liveStatus: "capability_unavailable" };
-  const fetch = fixture(
-    (path) => (path === `${APP}/clone` ? Response.json(clone) : undefined),
-    saved,
-  );
+  const clonePath = `${APP}/clone`;
+  const fetch = fixture((path) => (path === clonePath ? Response.json(clone) : undefined), saved);
   await openApp();
   fetch.mockClear();
   for (const name of ["Save version", "Attach to screen"]) {
@@ -156,7 +153,7 @@ it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (a
   click("Clone to private copy");
   expect(await screen.findByText("Cloned to personal v1")).toBeVisible();
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(fetch).toHaveBeenCalledWith(`${APP}/clone`, expect.objectContaining({ method: "POST" }));
+  expect(fetch).toHaveBeenCalledWith(clonePath, expect.objectContaining({ method: "POST" }));
   const raw = fetch.mock.calls[0]?.[1]?.body;
   expect(JSON.parse(typeof raw === "string" ? raw : "null") as unknown).toEqual({
     newAppId: "personal",
@@ -166,8 +163,7 @@ it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (a
 
 it("makes no requests without a saved app", () => {
   const fetch = fixture(() => Response.json({}));
-  const props = { app: null, onReloadApp: vi.fn(), onBusyChange: vi.fn() };
-  render(<AppSharingPanel {...props} transition={[false, vi.fn()]} />);
+  render(<AppSharingPanel app={null} onReloadApp={vi.fn()} onBusyChange={vi.fn()} />);
   expect(screen.getByText("Save or open an app first.")).toBeVisible();
   expect(fetch).not.toHaveBeenCalled();
 });

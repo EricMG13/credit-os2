@@ -162,6 +162,7 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
   const [invalidShare, setInvalidShare] = useState(false);
   const shares = useResource(useMemo(() => api.listAppShares.bind(null, appId), [appId]));
   const versions = useResource(useMemo(() => api.listAppVersions.bind(null, appId), [appId]));
+  const rollbackDisabled = busy || version === undefined;
   function mutateShare(request: () => Promise<unknown>, text: string) {
     run(async (signal) => {
       await request();
@@ -181,20 +182,13 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
         {shares.value?.shares.length === 0 && <p>No shares yet.</p>}
         {!!shares.value?.shares.length && (
           <ul className="divide-y divide-border-hairline" aria-label="Shares">
-            {shares.value.shares.map((share) => (
-              <li key={share.shareId} className="flex flex-wrap items-center gap-2 py-1">
+            {shares.value.shares.map(({ shareId, recipientId, deskId, grantedVersion, status }) => (
+              <li key={shareId} className="flex flex-wrap items-center gap-2 py-1">
                 <span>
-                  Recipient {share.recipientId} · Desk {share.deskId} · v{share.grantedVersion}
+                  Recipient {recipientId} · Desk {deskId} · v{grantedVersion}
                 </span>
-                <Badge size="sm">{share.status}</Badge>
-                {share.status === "active" &&
-                  action(
-                    "Revoke",
-                    () => {
-                      revoke(share.shareId);
-                    },
-                    busy,
-                  )}
+                <Badge size="sm">{status}</Badge>
+                {status === "active" && action("Revoke", revoke.bind(null, shareId), busy)}
               </li>
             ))}
           </ul>
@@ -240,13 +234,7 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
                 {target === version ? (
                   <Badge size="sm">Active</Badge>
                 ) : (
-                  action(
-                    "Roll back pointer",
-                    () => {
-                      rollback(target);
-                    },
-                    busy || version === undefined,
-                  )
+                  action("Roll back pointer", rollback.bind(null, target), rollbackDisabled)
                 )}
               </li>
             ))}
