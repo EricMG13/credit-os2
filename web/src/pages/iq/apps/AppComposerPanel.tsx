@@ -60,9 +60,11 @@ function Composer() {
   const [title, setTitle] = useState(DRAFT.title);
   const [blocks, setBlocks] = useState<AppBlock[]>([]);
   const [view, setView] = useState<(typeof VIEWS)[number]>("Composer");
+  const [sharingOpened, setSharingOpened] = useState(false);
   const [restricted, setRestricted] = useState(false);
   const [preview, setPreview] = useState<AppPreview>();
-  const [busy, startTransition] = useTransition();
+  const transition = useTransition();
+  const [busy, startTransition] = transition;
   const [message, setMessage] = useState<{ text: string; error?: true }>();
 
   const base = saved?.definition ?? DRAFT;
@@ -70,6 +72,7 @@ function Composer() {
   if (catalogue.error || listing.error) return <p role="alert">Apps could not be loaded.</p>;
   if (!catalogue.value || !listing.value) return <p role="status">Loading apps…</p>;
   const id = saved?.appId;
+  const readOnly = saved?.accessRole === "shared" || saved?.accessRole === "desk_default";
   const saveLabel = saved ? "Save version" : "Save as app";
   const fields = catalogue.value.capabilities.flatMap((source) =>
     source.fields.map((field) => ({ source, field })),
@@ -99,6 +102,12 @@ function Composer() {
     setMessage(undefined);
     clear();
   }
+  async function loadApp(id: string, signal?: AbortSignal) {
+    const app = await api.getApp(id, signal);
+    if (signal?.aborted) return;
+    const ordered = [...app.definition.blocks].sort((a, b) => a.order - b.order);
+    reset({ ...app, definition: { ...app.definition, blocks: ordered } });
+  }
   function selectApp(id: string) {
     clear();
     if (!id) {
@@ -107,9 +116,7 @@ function Composer() {
     }
     startTransition(async () => {
       try {
-        const app = await api.getApp(id);
-        const ordered = [...app.definition.blocks].sort((a, b) => a.order - b.order);
-        reset({ ...app, definition: { ...app.definition, blocks: ordered } });
+        await loadApp(id);
       } catch {
         setMessage({ text: "The selected app is unavailable.", error: true });
       }
@@ -144,7 +151,7 @@ function Composer() {
     clear();
   }
   const run = (task: Task) => {
-    if (busy || !form.current) return;
+    if (busy || !form.current || (readOnly && task !== "preview")) return;
     const data = new FormData(form.current);
     const read = (name: string) => {
       const value = data.get(name);
@@ -248,10 +255,10 @@ function Composer() {
           <SourcePreview result={preview} blockOrder={blocks.map(({ blockId }) => blockId)} />
         )}
         <div className="flex flex-wrap items-end gap-2">
-          <TaskAction task="save" label={saveLabel} run={run} disabled={!blocks.length} />
+          {action(saveLabel, run.bind(null, "save"), !blocks.length || readOnly)}
           {action("Drop draft", reset.bind(null, saved))}
           <Input className="max-w-48" label="Screen ID" name="screenId" />
-          <TaskAction task="attach" label="Attach to screen" run={run} disabled={!saved} />
+          {action("Attach to screen", run.bind(null, "attach"), !saved || readOnly)}
         </div>
         {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
       </fieldset>
@@ -266,9 +273,11 @@ function Composer() {
             color="secondary"
             size="sm"
             aria-pressed={view === label}
+            isDisabled={busy}
             className="aria-pressed:bg-surface-subtle"
             onPress={() => {
               setView(label);
+              if (label === "Sharing & Versions") setSharingOpened(true);
             }}
           >
             {label}
@@ -279,8 +288,10 @@ function Composer() {
       <div hidden={view !== "Trial-3 Grid"}>
         <TrialGridPanel definition={definition} />
       </div>
-      {view === "Sharing & Versions" && (
-        <AppSharingPanel app={saved ?? null} onReloadApp={selectApp} />
+      {sharingOpened && (
+        <div hidden={view !== "Sharing & Versions"}>
+          <AppSharingPanel app={saved ?? null} onReloadApp={loadApp} transition={transition} />
+        </div>
       )}
     </>
   );

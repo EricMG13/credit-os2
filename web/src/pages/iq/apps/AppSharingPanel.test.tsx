@@ -2,37 +2,20 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { AppComposerPanel } from "./AppComposerPanel";
 import { AppSharingPanel } from "./AppSharingPanel";
-import type { AppBlock, AppDefinition, AppShare, SavedApp } from "./appsApi";
+import type { AppShare } from "./appsApi";
 
 const APPS = "/connected/iq/apps";
 const APP = `${APPS}/review`;
 const SHARES = `${APP}/shares`;
-const VERSIONS = `${APP}/versions`;
-const definition: AppDefinition = {
-  schemaVersion: 1,
-  title: "Issuer review",
-  purpose: "Review issuers.",
-  suggestedText: "",
-  subjectType: "issuer",
-  audienceRequest: "private",
-  defaultCutoffPolicy: "as_of_date",
-  outputType: "metric_summary",
-  updatePolicy: "manual",
-  inputs: [],
-  blocks: [],
-  essentialDisclosures: {
-    preserveWarnings: true,
-    preserveExclusions: true,
-    preserveLimitations: true,
-  },
-};
-const app: SavedApp = {
+const title = "Issuer review";
+const block = { blockId: "metric", kind: "metric", order: 0, capabilityPin: { unavailable: true } };
+const app = {
   appId: "review",
   version: 2,
   rev: 6,
   status: "private",
   accessRole: "owner",
-  definition,
+  definition: { title, blocks: [block] },
   liveStatus: "current",
 };
 const share: AppShare = {
@@ -49,12 +32,29 @@ const fill = (label: RegExp, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
-function fixture(reply: (path: string, method: string) => Response) {
-  const fetch = vi.fn((path: string, init?: RequestInit) =>
-    Promise.resolve(reply(path, init?.method ?? "GET")),
-  );
+type Reply = (path: string, method: string) => Response | Promise<Response> | undefined;
+function fixture(reply: Reply, saved: typeof app = app) {
+  const defaults: Record<string, unknown> = {
+    "/connected/iq/app-catalogue": { capabilities: [], methods: [], blockKinds: [] },
+    [APPS]: { apps: [{ ...saved, title }] },
+    [APP]: saved,
+    [`${APP}/versions`]: { versions: [{ version: 1 }, { version: 2 }] },
+  };
+  const fetch = vi.fn((path: string, init?: RequestInit) => {
+    const response = reply(path, init?.method ?? "GET");
+    return Promise.resolve(
+      response ?? Response.json(defaults[path] ?? {}, { status: path in defaults ? 200 : 404 }),
+    );
+  });
   vi.stubGlobal("fetch", fetch);
   return fetch;
+}
+
+async function openApp() {
+  render(<AppComposerPanel />);
+  await screen.findByRole("option", { name: title });
+  fill(/^Saved apps/, app.appId);
+  await waitFor(() => expect(screen.getByLabelText(/^Title/)).toHaveValue(title));
 }
 
 afterEach(() => {
@@ -62,10 +62,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("keeps the D04a hold explicit, revokes a share, and reloads the rolled-back app", async () => {
-  const { title } = definition;
-  let current = app;
+it.each([200, 503])("enforces the hold, revokes, and reloads (%i)", async (status) => {
+  let finishReload: (response: Response) => void = vi.fn();
+  const reload = new Promise<Response>((resolve) => {
+    finishReload = resolve;
+  });
+  let rolledBack = false;
   let currentShare = share;
+  const receipt = { appId: "review", status: "private", version: 1, rev: 7, replayed: false };
   const fetch = fixture((path, method) => {
     if (path === SHARES && method === "POST")
       return Response.json({ error: "sharing_held_pending_d04a" }, { status: 409 });
@@ -74,29 +78,14 @@ it("keeps the D04a hold explicit, revokes a share, and reloads the rolled-back a
       return Response.json(currentShare);
     }
     if (path === `${APP}/rollback-pointer`) {
-      current = { ...app, version: 1, rev: 7, liveStatus: "obsolete_capability_schema" };
-      return Response.json({
-        appId: "review",
-        version: 1,
-        rev: 7,
-        status: "private",
-        replayed: false,
-      });
+      rolledBack = true;
+      return Response.json(receipt);
     }
-    const replies: Record<string, unknown> = {
-      "/connected/iq/app-catalogue": { capabilities: [], methods: [], blockKinds: [] },
-      [APPS]: { apps: [{ ...app, title }] },
-      [APP]: current,
-      [SHARES]: { shares: [currentShare] },
-      [VERSIONS]: { versions: [1, 2].map((version) => ({ version, definition, createdAt: "" })) },
-    };
-    return Response.json(replies[path] ?? {}, { status: path in replies ? 200 : 404 });
+    if (path === APP && rolledBack) return reload;
+    if (path === SHARES) return Response.json({ shares: [currentShare] });
   });
 
-  render(<AppComposerPanel />);
-  await screen.findByRole("option", { name: title });
-  fill(/^Saved apps/, app.appId);
-  await waitFor(() => expect(screen.getByRole("textbox", { name: /^Title/ })).toHaveValue(title));
+  await openApp();
   click("Sharing & Versions");
   expect(screen.getByText("current")).toBeVisible();
   expect(await screen.findByText("Recipient 17 · Desk credit · v2")).toBeVisible();
@@ -115,9 +104,24 @@ it("keeps the D04a hold explicit, revokes a share, and reloads the rolled-back a
     expect.objectContaining({ method: "POST", body: "{}" }),
   );
   click("Roll back pointer");
-  expect(await screen.findByText("obsolete_capability_schema")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "review v1" })).toBeVisible();
-  expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2);
+  await waitFor(() => expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2));
+  expect(screen.getByRole("button", { name: "Composer" })).toBeDisabled();
+  expect(screen.queryByRole("heading", { name: "review v1" })).toBeNull();
+  const fresh = { ...app, version: 1, rev: 7, liveStatus: "obsolete_capability_schema" };
+  finishReload(Response.json(fresh, { status }));
+  if (status === 200) {
+    expect(await screen.findByText("obsolete_capability_schema")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "review v1" })).toBeVisible();
+  } else {
+    const alert = await screen.findByText("Rolled back to v1, but failed to reload live status.");
+    expect(alert).toHaveAttribute("role", "alert");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled());
+    click("Composer");
+    click("Sharing & Versions");
+    expect(alert).toBeVisible();
+    expect(screen.queryByText("current")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "review v1" })).toBeNull();
+  }
   const raw = fetch.mock.calls.find(([path]) => path === `${APP}/rollback-pointer`)?.[1]?.body;
   expect(JSON.parse(typeof raw === "string" ? raw : "null") as unknown).toEqual({
     targetVersion: 1,
@@ -127,30 +131,20 @@ it("keeps the D04a hold explicit, revokes a share, and reloads the rolled-back a
 });
 
 it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (accessRole) => {
-  const fetch = fixture(() =>
-    Response.json({ appId: "personal", version: 1, rev: 1, status: "private", replayed: false }),
+  const clone = { appId: "personal", version: 1, rev: 1, status: "private", replayed: false };
+  const saved = { ...app, accessRole, liveStatus: "capability_unavailable" };
+  const fetch = fixture(
+    (path) => (path === `${APP}/clone` ? Response.json(clone) : undefined),
+    saved,
   );
-  const block: AppBlock = {
-    blockId: "restricted",
-    kind: "metric",
-    order: 0,
-    capabilityPin: { unavailable: true },
-    optional: false,
-    inputBindings: [],
-    display: { density: "compact", showWarnings: true },
-    methodRef: null,
-    pauseRule: null,
-  };
-  render(
-    <AppSharingPanel
-      app={{
-        ...app,
-        accessRole,
-        liveStatus: "capability_unavailable",
-        definition: { ...definition, blocks: [block] },
-      }}
-    />,
-  );
+  await openApp();
+  fetch.mockClear();
+  for (const name of ["Save version", "Attach to screen"]) {
+    expect(screen.getByRole("button", { name })).toBeDisabled();
+    click(name);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  click("Sharing & Versions");
   expect(screen.getByText("capability_unavailable")).toBeVisible();
   expect(screen.queryByRole("heading", { name: "Version history" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Share read-only version" })).toBeNull();
@@ -168,7 +162,7 @@ it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (a
 
 it("makes no requests without a saved app", () => {
   const fetch = fixture(() => Response.json({}));
-  render(<AppSharingPanel app={null} />);
+  render(<AppSharingPanel app={null} onReloadApp={vi.fn()} transition={[false, vi.fn()]} />);
   expect(screen.getByText("Save or open an app first.")).toBeVisible();
   expect(fetch).not.toHaveBeenCalled();
 });

@@ -70,16 +70,11 @@ type AppAccess = {
   approvedVersion?: number;
 };
 export type SavedApp = AppRevision & AppAccess & LiveApp & { definition: AppDefinition };
-export type AppShare = {
-  shareId: string;
-  appId: string;
-  recipientId: number;
-  deskId: string;
-  grantedVersion: number;
-  grantedRosterRev: number;
-  status: "active" | "revoked";
-  revokedReason: string | null;
-};
+export type AppShare = Record<"shareId" | "appId" | "deskId", string> &
+  Record<"recipientId" | "grantedVersion" | "grantedRosterRev", number> & {
+    status: "active" | "revoked";
+    revokedReason: string | null;
+  };
 type AppReceipt = AppRevision & { replayed: boolean };
 type ScreenReceipt = AppReceipt & { screenId: string; refToken: string };
 type WriteRequest = { expectedRev: number; operationId: string };
@@ -154,6 +149,7 @@ export interface TrialGrid extends TrialCounts {
 
 const APPS = "/connected/iq/apps";
 const appPath = (appId: string) => `${APPS}/${encodeURIComponent(appId)}`;
+const sharesPath = (appId: string) => `${appPath(appId)}/shares`;
 export const getAppCatalogue = (signal?: AbortSignal) =>
   call<AppCatalogue>("/connected/iq/app-catalogue", { signal });
 export const listApps = (signal?: AbortSignal) =>
@@ -163,24 +159,21 @@ type AppVersion = { version: number; definition: AppDefinition; createdAt: strin
 export const listAppVersions = (appId: string, signal?: AbortSignal) =>
   call<{ versions: AppVersion[] }>(`${appPath(appId)}/versions`, { signal });
 export const listAppShares = (appId: string, signal?: AbortSignal) =>
-  request<{ shares: AppShare[] }>(`${appPath(appId)}/shares`, { signal });
+  request<{ shares: AppShare[] }>(sharesPath(appId), { signal });
 type RosterRequest = { expectedRosterRev: number };
 export const shareApp = (
   appId: string,
   body: RosterRequest & { recipientId: number; deskId: string; grantedVersion?: number },
 ) =>
-  request<Omit<AppShare, "revokedReason">>(`${appPath(appId)}/shares`, json("POST", body)).then(
+  request<Omit<AppShare, "revokedReason">>(sharesPath(appId), json("POST", body)).then(
     (share): AppShare => ({ ...share, revokedReason: null }),
   );
 export const confirmShareVersion = (
   appId: string,
   body: RosterRequest & { shareId: string; targetVersion: number },
-) => request<AppShare>(`${appPath(appId)}/shares`, json("POST", body));
+) => request<AppShare>(sharesPath(appId), json("POST", body));
 export const revokeAppShare = (appId: string, shareId: string) =>
-  request<AppShare>(
-    `${appPath(appId)}/shares/${encodeURIComponent(shareId)}/revoke`,
-    json("POST", {}),
-  );
+  request<AppShare>(`${sharesPath(appId)}/${encodeURIComponent(shareId)}/revoke`, json("POST", {}));
 export const cloneApp = (appId: string, body: { newAppId: string; operationId: string }) =>
   request<AppReceipt>(`${appPath(appId)}/clone`, json("POST", body));
 export async function validateApp(definition: AppDefinition) {
