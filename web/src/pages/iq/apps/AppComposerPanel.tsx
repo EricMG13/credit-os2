@@ -89,12 +89,26 @@ function ComposerSession() {
 type Writer = "composer" | "sharing" | "templates";
 type WriteTask = "create" | "save" | "attach";
 type PendingWrite = { task: WriteTask; signature: string; appId: string; operationId: string };
+type PendingReload = {
+  appId: string;
+  accessRole: "owner" | "shared" | "desk_default";
+  version: number;
+  grantedVersion?: number;
+  rev: number;
+  seq: number;
+};
 function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void }) {
   const locks = useRef({ owners: new Set<Writer>(), pendingFocus: false });
   const activeTask = useRef<AbortController>(null);
   const pendingWrite = useRef<PendingWrite>(null);
+  const listSeq = useRef(0);
   const catalogue = useResource(api.getAppCatalogue, { onError: onAccessError });
-  const listing = useResource(api.listApps, { onError: onAccessError });
+  const loadApps = useCallback(async (signal: AbortSignal) => {
+    const gen = ++listSeq.current;
+    const result = await api.listApps(signal);
+    return { ...result, gen };
+  }, []);
+  const listing = useResource(loadApps, { onError: onAccessError });
   const refreshCatalogue = catalogue.retry;
   const refreshApps = listing.retry;
   const form = useRef<HTMLFormElement>(null);
@@ -102,8 +116,12 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   const [saved, setSaved] = useState<SavedApp>();
   const [createdApps, setCreatedApps] = useState<Record<string, string>>({});
   const [listSnapshot, setListSnapshot] = useState(listing.value);
-  const [checkingAccess, setCheckingAccess] = useState(false);
-  const [reloadAppId, setReloadAppId] = useState<string>();
+  const [accessCheckGen, setAccessCheckGen] = useState<number | null>(null);
+  const [pendingReload, setPendingReload] = useState<PendingReload>();
+  const [unavailable, setUnavailable] = useState<{ ids: Set<string>; clearAtGen: number }>(() => ({
+    ids: new Set<string>(),
+    clearAtGen: 0,
+  }));
   const [refreshTick, setRefreshTick] = useState(0);
   const [title, setTitle] = useState(DRAFT.title);
   const [blocks, setBlocks] = useState(DRAFT.blocks);
@@ -120,7 +138,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   const [message, setMessage] = useState<{ text: string; error?: true }>();
   const refreshResources = useCallback(() => {
     setPreview(undefined);
-    setCheckingAccess(true);
+    setAccessCheckGen(listSeq.current + 1);
     refreshCatalogue();
     refreshApps();
     setLoadTemplates(() => api.listAppTemplates.bind(null));
@@ -189,29 +207,40 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     },
     [reset],
   );
-  const invalidateSaved = useCallback(() => {
-    activeTask.current?.abort();
-    pendingWrite.current = null;
-    setReloadAppId(undefined);
-    reset();
-    refreshApps();
-    setMessage({ error: true, text: APP_UNAVAILABLE });
-  }, [reset, refreshApps]);
+  const invalidateSaved = useCallback(
+    (revokedId?: string) => {
+      activeTask.current?.abort();
+      pendingWrite.current = null;
+      setPendingReload(undefined);
+      reset();
+      if (revokedId) {
+        const clearAtGen = listSeq.current + 1;
+        setUnavailable(({ ids }) => ({ ids: new Set(ids).add(revokedId), clearAtGen }));
+        setCreatedApps((created) =>
+          Object.fromEntries(Object.entries(created).filter(([appId]) => appId !== revokedId)),
+        );
+      }
+      refreshApps();
+      setMessage({ error: true, text: APP_UNAVAILABLE });
+    },
+    [reset, refreshApps],
+  );
   useEffect(() => {
-    if (!reloadAppId) return;
+    if (!pendingReload) return;
+    const { appId } = pendingReload;
     const controller = new AbortController();
     const { signal } = controller;
-    void api.getApp(reloadAppId, signal).then(
+    void api.getApp(appId, signal).then(
       (app) => {
         if (signal.aborted) return;
         showSaved(app);
-        setReloadAppId(undefined);
+        setPendingReload(undefined);
       },
       (failure: unknown) => {
         if (signal.aborted) return;
-        setReloadAppId(undefined);
-        if (api.appUnavailableMask(failure)) invalidateSaved();
+        if (api.appUnavailableMask(failure)) invalidateSaved(appId);
         else {
+          setPendingReload(undefined);
           onAccessError(failure);
           setMessage({ error: true, text: api.appFailureMessage(failure, APP_UNAVAILABLE) });
         }
@@ -220,24 +249,39 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     return () => {
       controller.abort();
     };
-  }, [reloadAppId, showSaved, invalidateSaved, onAccessError]);
-  if (!busy && listSnapshot !== listing.value) {
+  }, [pendingReload, showSaved, invalidateSaved, onAccessError]);
+  if (!busy && listing.value && listSnapshot !== listing.value) {
     setListSnapshot(listing.value);
     setCreatedApps({});
-    setCheckingAccess(false);
-    if (checkingAccess && saved) {
-      const listed = listing.value?.apps.find((app) => app.appId === saved.appId);
-      const role = saved.accessRole ?? "owner";
-      if (!listed || (listed.accessRole ?? "owner") !== role) {
-        reset();
-        setMessage({ error: true, text: APP_UNAVAILABLE });
-      } else if (
-        role !== "owner" &&
-        ((listed.grantedVersion ?? listed.version) !== (saved.grantedVersion ?? saved.version) ||
-          listed.rev !== saved.rev)
-      ) {
-        reset();
-        setReloadAppId(saved.appId);
+    if (unavailable.ids.size && listing.value.gen >= unavailable.clearAtGen) {
+      setUnavailable({ ids: new Set<string>(), clearAtGen: 0 });
+    }
+    if (accessCheckGen !== null && listing.value.gen >= accessCheckGen) {
+      setAccessCheckGen(null);
+      const target = saved ?? pendingReload;
+      if (target) {
+        const listed = listing.value.apps.find((app) => app.appId === target.appId);
+        const role = target.accessRole ?? "owner";
+        if (!listed || (listed.accessRole ?? "owner") !== role) {
+          setPendingReload(undefined);
+          reset();
+          setMessage({ error: true, text: APP_UNAVAILABLE });
+        } else if (
+          role !== "owner" &&
+          ((listed.grantedVersion ?? listed.version) !==
+            (target.grantedVersion ?? target.version) ||
+            listed.rev !== target.rev)
+        ) {
+          reset();
+          setPendingReload({
+            appId: target.appId,
+            accessRole: role,
+            version: listed.version,
+            grantedVersion: listed.grantedVersion,
+            rev: listed.rev,
+            seq: (pendingReload?.seq ?? 0) + 1,
+          });
+        }
       }
     }
   }
@@ -280,7 +324,9 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
   const titles = Object.entries(createdApps);
   for (const { appId, title } of apps) titles.push([appId, title]);
   if (id) titles.push([id, base.title]);
-  const appTitles = Object.fromEntries(titles.filter(([appId]) => !archivedIds.has(appId)));
+  const appTitles = Object.fromEntries(
+    titles.filter(([appId]) => !archivedIds.has(appId) && !unavailable.ids.has(appId)),
+  );
   const fieldOptions = fields.map(({ source, field }, i): Option => [
     String(i),
     `${source.connectorId} · ${field.label}`,
@@ -297,7 +343,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     const app = await api.getApp(id, signal).catch((error: unknown) => {
       if (signal?.aborted) throw error;
       if (id === saved?.appId && api.appUnavailableMask(error)) {
-        invalidateSaved();
+        invalidateSaved(id);
         return;
       }
       onAccessError(error);
@@ -309,8 +355,18 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     if (!app || signal?.aborted) return;
     showSaved(app);
   }
+  function clearUnavailable(appId: string) {
+    setUnavailable((previous) => {
+      if (!previous.ids.has(appId)) return previous;
+      const ids = new Set(previous.ids);
+      ids.delete(appId);
+      return { ...previous, ids };
+    });
+  }
   async function openCreated(id: string, title: string, signal: AbortSignal, clauses: string[]) {
-    setReloadAppId(undefined);
+    setPendingReload(undefined);
+    setAccessCheckGen(null);
+    clearUnavailable(id);
     setCreatedApps((created) => ({ ...created, [id]: title }));
     if (clauses.length) setTemplateHolds((holds) => new Map(holds).set(id, clauses));
     if (!locks.current.pendingFocus) refreshApps();
@@ -318,7 +374,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     if (!signal.aborted) setView("Composer");
   }
   function selectApp(id: string) {
-    if (busy || reloadAppId || locks.current.owners.size) return;
+    if (busy || pendingReload || locks.current.owners.size) return;
     pendingWrite.current = null;
     clear();
     if (!id) {
@@ -370,6 +426,20 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     clear();
   }
   const edited = blocks !== base.blocks || title !== base.title;
+  async function recheckSavedApp(appId: string, signal: AbortSignal): Promise<boolean> {
+    try {
+      await api.getApp(appId, signal);
+      return false;
+    } catch (recheck) {
+      if (signal.aborted) return true;
+      if (api.appUnavailableMask(recheck)) {
+        invalidateSaved(appId);
+        return true;
+      }
+      onAccessError(recheck);
+      return api.appPermissionDenied(recheck);
+    }
+  }
   async function runPreview(bindings: PreviewAppRequest["bindings"], signal: AbortSignal) {
     const aborted = () => signal.aborted;
     const pinned = saved && !edited ? saved : undefined;
@@ -395,7 +465,11 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
         if (aborted()) return;
         showSaved(app, true);
       } catch (failure) {
-        if (!aborted() && !api.appUnavailableMask(failure)) reset();
+        if (aborted()) return;
+        if (api.appUnavailableMask(failure)) {
+          invalidateSaved(pinned.appId);
+          return;
+        }
         throw failure;
       }
       setMessage({ error: true, text: PREVIEW_RELOADED });
@@ -426,6 +500,8 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
       : await api.createApp({ ...body, appId: identity.appId });
     if (signal.aborted) return;
     pendingWrite.current = null;
+    setAccessCheckGen(null);
+    clearUnavailable(receipt.appId);
     const hasUnavailable = blocks.some(
       (block) => block.capabilityPin && "unavailable" in block.capabilityPin,
     );
@@ -451,14 +527,15 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
     });
     if (signal.aborted) return;
     pendingWrite.current = null;
+    setAccessCheckGen(null);
     setSaved({ ...saved, rev });
     setMessage({ text: "App attached to screen." });
   }
 
   const run = (task: Task) => {
-    if (busy || reloadAppId || locks.current.owners.size || !form.current) return;
+    if (busy || pendingReload || locks.current.owners.size || !form.current) return;
     if (readOnly && task !== "preview") return;
-    const scopedToSaved = saved && (task !== "preview" || !edited);
+    const scopedAppId = saved && (task !== "preview" || !edited) ? saved.appId : undefined;
     const data = new FormData(form.current);
     const read = (name: string) => {
       const value = data.get(name);
@@ -470,6 +547,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
       const controller = new AbortController();
       activeTask.current = controller;
       const { signal } = controller;
+      const aborted = () => signal.aborted;
       setLock("composer", true);
       try {
         if (task === "preview")
@@ -486,15 +564,21 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
         else if (task === "save") await save(saved?.appId ?? read("appId"), signal);
         else await attach(read("screenId"), signal);
       } catch (failure) {
-        if (signal.aborted) return;
-        if (scopedToSaved && api.appUnavailableMask(failure)) {
-          invalidateSaved();
-          return;
-        }
+        if (aborted()) return;
         if (task !== "preview" && api.definitiveAppFailure(failure)) pendingWrite.current = null;
+        if (scopedAppId && api.appUnavailableMask(failure)) {
+          if (task === "save") {
+            invalidateSaved(scopedAppId);
+            return;
+          }
+          if ((await recheckSavedApp(scopedAppId, signal)) || aborted()) return;
+        }
         onAccessError(failure);
         setMessage({
-          text: api.appFailureMessage(failure, `Could not ${task} the app. Try again.`),
+          text:
+            task === "attach" && api.appUnavailableMask(failure)
+              ? "This screen is unavailable. Check the Screen ID and try again."
+              : api.appFailureMessage(failure, `Could not ${task} the app. Try again.`),
           error: true,
         });
       } finally {
@@ -527,7 +611,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
         event.preventDefault();
       }}
     >
-      <fieldset disabled={busy || !!reloadAppId} className="grid min-w-0 gap-3">
+      <fieldset disabled={busy || !!pendingReload} className="grid min-w-0 gap-3">
         <div className="grid gap-2 sm:grid-cols-3">
           <ComposerSelect
             label="Saved apps"
@@ -613,8 +697,17 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
       </fieldset>
     </form>
   );
+  const listedSaved = id ? apps.find((app) => app.appId === id) : undefined;
+  const activePointer = !saved
+    ? undefined
+    : accessCheckGen !== null || !!listing.error
+      ? null
+      : listedSaved && listedSaved.rev > saved.rev
+        ? { version: listedSaved.version, rev: listedSaved.rev }
+        : { version: saved.version, rev: saved.rev, liveStatus: saved.liveStatus };
   const sharing = {
     app: saved ?? null,
+    activePointer,
     onReloadApp: loadApp,
     onBusyChange: onSharingBusy,
     onCloned: refreshApps,
@@ -645,14 +738,14 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
         ))}
       </div>
       {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
-      {reloadAppId && <p role="status">Reloading the saved app…</p>}
+      {pendingReload && <p role="status">Reloading the saved app…</p>}
       {catalogue.error && <p role="alert">The capability catalogue could not be refreshed.</p>}
       {listingAlert}
       {composerForm}
       {templatesOpened && (
         <div hidden={view !== "Templates"}>
           <AppTemplatesPanel
-            busy={busy}
+            busy={busy || !!pendingReload}
             loadTemplates={loadTemplates}
             onBusyChange={onTemplatesBusy}
             onAccessError={onAccessError}
@@ -678,7 +771,7 @@ function Composer({ onAccessError }: { onAccessError: (failure: unknown) => void
       </div>
       {sharingOpened && (
         <div hidden={view !== "Sharing & Versions"}>
-          <AppSharingPanel {...sharing} busy={busy || mutating} />
+          <AppSharingPanel {...sharing} busy={busy || mutating || !!pendingReload} />
         </div>
       )}
     </>

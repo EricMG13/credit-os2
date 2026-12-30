@@ -147,7 +147,10 @@ def _norm(text: str) -> str:
 
 
 def _private_terms(
-    db: Connection, *, entitled_issuers: AbstractSet[str] = frozenset(), include_labels: bool = False
+    db: Connection,
+    *,
+    entitled_issuers: AbstractSet[str] = frozenset(),
+    include_labels: bool = False,
 ) -> set[str]:
     names = {
         _norm(raw)

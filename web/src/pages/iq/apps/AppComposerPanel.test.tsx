@@ -99,7 +99,24 @@ const input = (label: string) => screen.getByLabelText(label, { exact: false });
 const fill = (label: string, value: string) =>
   fireEvent.change(input(label), { target: { value } });
 const order = () =>
-  within(screen.getByRole("list", { name: "Block order" })).getAllByRole("listitem");
+  within(screen.getByRole("list", { name: "Block order" })).queryAllByRole("listitem");
+const appUnavailable = "This app is no longer available under your current access.";
+const notFound = () => Response.json({ error: "unavailable" }, { status: 404 });
+function deferredResponse() {
+  let finish: (response: Response) => void = vi.fn();
+  const response = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  return {
+    response,
+    async resolve(value: Response) {
+      await act(async () => {
+        finish(value);
+        await response;
+      });
+    },
+  };
+}
 async function openSaved() {
   await screen.findByRole("option", { name: "Relative value" });
   fill("Saved apps", "review");
@@ -271,8 +288,9 @@ it.each([false, true])(
     const { requests } = setup(false, (path) => {
       if (path === `${APPS}/preview`) {
         revoked = true;
-        return Response.json({ error: "unavailable" }, { status: 404 });
+        return notFound();
       }
+      if (path === APP && revoked) return notFound();
       if (path === APPS && revoked) return Response.json({ apps: [] });
     });
     await openSaved();
@@ -284,7 +302,7 @@ it.each([false, true])(
       expect(input("Title")).toHaveValue("Local draft");
       expect(requests.filter(({ path }) => path === APPS)).toHaveLength(1);
     } else {
-      expect(alert).toHaveTextContent("This app is no longer available under your current access.");
+      expect(alert).toHaveTextContent(appUnavailable);
       expect(input("Title")).toHaveValue("");
       expect(order()).toHaveLength(0);
       await waitFor(() => {
@@ -292,8 +310,81 @@ it.each([false, true])(
       });
       expect(requests.filter(({ path }) => path === APPS)).toHaveLength(2);
     }
+    expect(requests.filter(({ path }) => path === APP)).toHaveLength(edited ? 1 : 2);
   },
 );
+
+it.each([
+  ["Attach to screen", `${APP}/screen-ref`, "This screen is unavailable."],
+  ["Run preview", `${APPS}/preview`, "This app or source is unavailable."],
+])(
+  "keeps the selected app and bindings after a %s 404 if the app still exists",
+  async (action, endpoint, message) => {
+    const { requests } = setup(false, (path) => {
+      if (path === endpoint) return notFound();
+    });
+    await openSaved();
+    fill("Screen ID", "missing-screen");
+    fill("Issuers", "issuer_a");
+    click(action);
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(input("Saved apps")).toHaveValue("review");
+    expect(input("Title")).toHaveValue("Relative value");
+    expect(input("Screen ID")).toHaveValue("missing-screen");
+    expect(input("Issuers")).toHaveValue("issuer_a");
+    expect(order()).toHaveLength(2);
+    expect(requests.filter(({ path }) => path === APP)).toHaveLength(2);
+    expect(requests.filter(({ path }) => path === APPS)).toHaveLength(1);
+  },
+);
+
+it("hides an invalidated app immediately and through a failed list retry until reauthorized", async () => {
+  const refresh = deferredResponse();
+  let revoked = false;
+  let listingReads = 0;
+  const { requests } = setup(false, (path) => {
+    if (path === `${APP}/screen-ref`) {
+      revoked = true;
+      return notFound();
+    }
+    if (path === APP && revoked) return notFound();
+    if (path === APPS && ++listingReads === 2) return refresh.response;
+  });
+  await openSaved();
+  fill("Screen ID", "screen-1");
+  click("Attach to screen");
+  expect(await screen.findByRole("alert")).toHaveTextContent(appUnavailable);
+  expect(input("Title")).toHaveValue("");
+  expect(input("Saved apps")).toHaveValue("");
+  expect(screen.queryByRole("option", { name: "Relative value" })).toBeNull();
+  expect(requests.filter(({ path }) => path === APP)).toHaveLength(2);
+
+  await refresh.resolve(Response.json({ error: "unavailable" }, { status: 503 }));
+  expect(screen.getByText("Saved apps could not be refreshed.")).toBeVisible();
+  expect(screen.queryByRole("option", { name: "Relative value" })).toBeNull();
+
+  revoked = false;
+  click("Retry saved apps");
+  await openSaved();
+  expect(screen.queryByText("Saved apps could not be refreshed.")).toBeNull();
+});
+
+it("invalidates a missing app during stale preview recovery with one detail recheck", async () => {
+  let previewed = false;
+  const { requests } = setup(false, (path) => {
+    if (path === `${APPS}/preview`) {
+      previewed = true;
+      return Response.json({ error: "stale_revision" }, { status: 409 });
+    }
+    if (path === APP && previewed) return notFound();
+    if (path === APPS && previewed) return Response.json({ apps: [] });
+  });
+  await openSaved();
+  click("Run preview");
+  expect(await screen.findByRole("alert")).toHaveTextContent(appUnavailable);
+  expect(input("Title")).toHaveValue("");
+  expect(requests.filter(({ path }) => path === APP)).toHaveLength(2);
+});
 
 it("discards a late Composer preview after the selected app's sharing read reports a 404", async () => {
   let finishShares: (response: Response) => void = vi.fn();
@@ -350,11 +441,93 @@ it.each([
   });
   changed = true;
   fireEvent.focus(window);
-  expect(await screen.findByDisplayValue("Updated grant")).toBeVisible();
+  await waitFor(() => {
+    expect(input("Title")).toHaveValue("Updated grant");
+  });
   expect(input("Saved apps")).toHaveValue("review");
   expect(order()).toHaveLength(1);
   expect(screen.queryByRole("region", { name: "Source Preview" })).toBeNull();
   expect(requests.filter(({ path }) => path === APP)).toHaveLength(2);
+});
+
+it.each([false, true])(
+  "honors a later focus revocation when an earlier detail reload resolves first: %s",
+  async (detailFirst) => {
+    const detail = deferredResponse();
+    const revocation = deferredResponse();
+    const shared = { ...saved, accessRole: "shared", grantedVersion: 1 };
+    const grant = { ...shared, version: 2, grantedVersion: 2, rev: 2, title: "Updated grant" };
+    let reads = 0;
+    const { requests } = setup(false, (path) => {
+      if (path === APPS) {
+        reads += 1;
+        if (reads === 3) return revocation.response;
+        return Response.json({ apps: [reads === 1 ? shared : grant] });
+      }
+      if (path === APP) {
+        if (reads > 1) return detail.response;
+        return Response.json({ ...shared, definition, liveStatus: "current" });
+      }
+    });
+    await openSaved();
+    fireEvent.focus(window);
+    await waitFor(() => {
+      expect(requests.filter(({ path }) => path === APP)).toHaveLength(2);
+    });
+    expect(screen.getByText("Reloading the saved app…")).toBeVisible();
+    fireEvent.focus(window);
+    await waitFor(() => {
+      expect(reads).toBe(3);
+    });
+    const reloaded = Response.json({
+      ...grant,
+      definition: { ...definition, title: grant.title },
+      liveStatus: "current",
+    });
+    if (detailFirst) {
+      await detail.resolve(reloaded);
+      expect(input("Title")).toHaveValue(grant.title);
+    }
+    await revocation.resolve(Response.json({ apps: [] }));
+    expect(screen.getByRole("alert")).toHaveTextContent(appUnavailable);
+    if (!detailFirst) await detail.resolve(reloaded);
+    expect(input("Title")).toHaveValue("");
+    expect(input("Saved apps")).toHaveValue("");
+    expect(order()).toHaveLength(0);
+    expect(screen.queryByRole("option", { name: grant.title })).toBeNull();
+  },
+);
+
+it("keeps the create receipt when a focus listing settles during Save as app", async () => {
+  const stale = deferredResponse();
+  const write = deferredResponse();
+  const fresh = deferredResponse();
+  const created = { ...saved, appId: "new-review", title: "New review" };
+  let reads = 0;
+  setup(false, (path, body) => {
+    if (path !== APPS) return;
+    if (body) return write.response;
+    reads += 1;
+    if (reads === 2) return stale.response;
+    if (reads === 3) return fresh.response;
+  });
+  await screen.findByText("Held");
+  fill("App ID", created.appId);
+  fill("Title", created.title);
+  fill("Add a field", "0");
+  fireEvent.focus(window);
+  await waitFor(() => {
+    expect(reads).toBe(2);
+  });
+  click("Save as app");
+  await stale.resolve(Response.json({ apps: [saved] }));
+  await write.resolve(Response.json(created, { status: 201 }));
+  expect(await screen.findByText("Saved version 1.")).toBeVisible();
+  expect(input("Saved apps")).toHaveValue(created.appId);
+  expect(input("Title")).toHaveValue(created.title);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await fresh.resolve(Response.json({ apps: [saved, created] }));
+  expect(input("Saved apps")).toHaveValue(created.appId);
 });
 
 it("creates a new app from a live field", async () => {

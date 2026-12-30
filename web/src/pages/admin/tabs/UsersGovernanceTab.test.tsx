@@ -222,7 +222,8 @@ it.each([rosterPath, defaultsPath])(
       if (path === peer) return new Promise<Response>(() => {});
       throw new Error("Unexpected refresh request");
     });
-    expect(screen.getByText("Sam Analyst (s@x.test)")).toBeVisible();
+    const members = within(screen.getByRole("grid", { name: "Desk memberships" }));
+    expect(members.getByText("Sam Analyst (s@x.test)")).toBeVisible();
     press("Refresh roster");
     expect(await screen.findByRole("alert")).toHaveTextContent("Permission denied");
     expect(

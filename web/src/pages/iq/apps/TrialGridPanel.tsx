@@ -11,7 +11,7 @@ import type {
 } from "./appsApi";
 
 type FixtureEdits = { replaced: boolean; denied: boolean };
-type TrialInputs = { definition: AppDefinition; source: FixtureEdits | string };
+type TrialInputs = { definition: AppDefinition; revision: number };
 type TrialResult = TrialInputs & { grid: TrialGrid };
 
 const statusColors = {
@@ -124,17 +124,20 @@ export function TrialGridPanel({
   const [result, setResult] = useState<TrialResult>();
   const [failure, setFailure] = useState<TrialInputs & { message: string }>();
   const [busy, setBusy] = useState(false);
-  const source = sample ? edits : supplied;
+  const [inputRev, setInputRev] = useState(0);
+  const bump = () => {
+    setInputRev((rev) => rev + 1);
+  };
   // Keep earlier cells for rechecks, but only display a result for the current inputs.
   const grid =
-    result?.definition === definition && result.source === source ? result.grid : undefined;
-  const failed = failure?.definition === definition && failure.source === source;
+    result?.definition === definition && result.revision === inputRev ? result.grid : undefined;
+  const failed = failure?.definition === definition && failure.revision === inputRev;
   const offer = !busy && !failed && grid?.bulkOfferAllowed === true;
   const canConfirm = !busy && !failed && !!grid?.trialReceipt && grid.remainingCount > 0 && !offer;
 
   async function run(trialConfirmed: boolean) {
     if (busy || !definition.blocks.length || (trialConfirmed && !canConfirm)) return;
-    const inputs = { definition, source };
+    const inputs = { definition, revision: inputRev };
     const parsed = sample
       ? { documents: sampleDocuments(definition, edits) }
       : parseDocuments(supplied);
@@ -167,6 +170,7 @@ export function TrialGridPanel({
 
   function switchMode(useSample: boolean) {
     setSample(useSample);
+    bump();
     setResult(undefined);
     setFailure(undefined);
   }
@@ -213,6 +217,7 @@ export function TrialGridPanel({
             isDisabled={busy}
             onPress={() => {
               setEdits({ ...edits, replaced: !edits.replaced });
+              bump();
             }}
           >
             {edits.replaced ? "Restore L2" : "Replace L2"}
@@ -224,6 +229,7 @@ export function TrialGridPanel({
               disabled={busy}
               onChange={(event) => {
                 setEdits({ ...edits, denied: event.target.checked });
+                bump();
               }}
             />
             Deny access to L1
@@ -240,6 +246,7 @@ export function TrialGridPanel({
             disabled={busy}
             onChange={(event) => {
               setSupplied(event.target.value);
+              bump();
             }}
           />
         </label>

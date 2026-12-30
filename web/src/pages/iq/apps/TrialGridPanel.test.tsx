@@ -309,6 +309,46 @@ it("sends evaluated prior cells when supplied JSON changes and omits the old rec
   });
 });
 
+it("keeps bulk locked after editing and restoring the exact supplied JSON", async () => {
+  const { reply, request } = mockServer();
+  reply
+    .mockReturnValueOnce(initial)
+    .mockReturnValueOnce({ ...initial, bulkOfferAllowed: true })
+    .mockReturnValueOnce(initial);
+  const documents = initial.rows.map(({ docId, label }) => ({
+    docId,
+    label,
+    revision: "rev-1",
+    contentSha256: "a".repeat(64),
+    access: "permitted",
+    readability: "readable",
+    clauses: { leverage: "4.50x" },
+  }));
+  const json = JSON.stringify(documents);
+  render(<TrialGridPanel definition={definition} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Supplied documents" }));
+  const input = screen.getByRole("textbox", { name: "Supplied Trial-3 documents JSON" });
+  fireEvent.change(input, { target: { value: json } });
+  click("Run Trial-3");
+  await screen.findByText("Model calls: 0");
+  click(confirm);
+  expect(await screen.findByText("Operational bulk eligible")).toBeVisible();
+  fireEvent.change(input, { target: { value: JSON.stringify(documents.slice(1)) } });
+  fireEvent.change(input, { target: { value: json } });
+  expect(screen.getByText(locked)).toBeVisible();
+  expect(screen.queryByText("Operational bulk eligible")).toBeNull();
+  expect(button(confirm)).toBeDisabled();
+  expect(button("Recheck changed")).toBeEnabled();
+  click("Recheck changed");
+  await screen.findByText("Model calls: 0");
+  expect(request(2)).toEqual({
+    definition,
+    documents,
+    priorCells: prior,
+    trialConfirmed: false,
+  });
+});
+
 it.each([
   ["", "Enter valid JSON"],
   ["{", "Enter valid JSON"],

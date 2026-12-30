@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppComposerPanel } from "./AppComposerPanel";
 import { AppSharingPanel } from "./AppSharingPanel";
@@ -261,6 +261,81 @@ it("refreshes shares and versions on focus and keeps partially filled forms", as
     expect(fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(2);
 });
 
+it("reconciles the active pointer after a failed focus refresh and preserves both forms", async () => {
+  let finishListing: (response: Response) => void = vi.fn();
+  const pendingListing = new Promise<Response>((resolve) => {
+    finishListing = resolve;
+  });
+  let focused = false;
+  let listReads = 0;
+  const fresh = { ...app, title, version: 3, rev: 7 };
+  const rollbackPath = `${APP}/rollback-pointer`;
+  const fetch = fixture((path) => {
+    if (path === APPS) {
+      listReads += 1;
+      if (listReads === 2) return pendingListing;
+      if (listReads > 2) return Response.json({ apps: [fresh] });
+    }
+    if (path === VERSIONS) {
+      const versions = [{ version: 1 }, { version: 2 }];
+      if (focused) versions.push({ version: 3 });
+      return Response.json({ versions });
+    }
+    if (path === SHARES) return Response.json({ shares: [] });
+    if (path === rollbackPath) return Response.json({ error: "unavailable" }, { status: 503 });
+  });
+  await openApp();
+  fill(/^Title/, "Unsaved issuer review");
+  click("Sharing & Versions");
+  expect(await screen.findByText("Active")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "review v2" })).toBeVisible();
+  const fields: [RegExp, string][] = [
+    [/^New private app ID/, "draft-copy"],
+    [/^Recipient ID/, "21"],
+    [/^Desk ID/, "credit"],
+    [/^Expected roster rev/, "8"],
+    [/^Version \(optional\)/, "2"],
+  ];
+  for (const [label, value] of fields) fill(label, value);
+  const expectUnknownPointer = () => {
+    expect(screen.getByRole("heading", { name: /^review$/ })).toBeVisible();
+    expect(screen.queryByText("current")).toBeNull();
+    expect(screen.queryByText("Active")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Roll back pointer" })).toBeNull();
+  };
+  focused = true;
+  fireEvent.focus(window);
+  await screen.findByText("v3", { exact: true });
+  expectUnknownPointer();
+  await act(async () => {
+    finishListing(Response.json({ error: "unavailable" }, { status: 503 }));
+    await pendingListing;
+  });
+  expect(screen.getByText("Saved apps could not be refreshed.")).toBeVisible();
+  expectUnknownPointer();
+
+  click("Retry saved apps");
+  expect(await screen.findByRole("heading", { name: "review v3" })).toBeVisible();
+  const versions = within(screen.getByRole("list", { name: "Versions" }));
+  const v3 = versions.getByText("v3", { exact: true }).closest("li");
+  expect(v3).toHaveTextContent("Active");
+  expect(screen.queryByText("current")).toBeNull();
+  for (const [label, value] of fields) expect(screen.getByLabelText(label)).toHaveValue(value);
+  click("Composer");
+  expect(screen.getByLabelText(/^Title/)).toHaveValue("Unsaved issuer review");
+  click("Sharing & Versions");
+  const v2 = versions.getByText("v2", { exact: true }).closest("li");
+  if (!v2) throw new Error("Missing v2 version row");
+  fireEvent.click(within(v2).getByRole("button", { name: "Roll back pointer" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The service is unavailable");
+  const raw = fetch.mock.calls.find(([path]) => path === rollbackPath)?.[1]?.body;
+  expect(JSON.parse(typeof raw === "string" ? raw : "null") as unknown).toMatchObject({
+    targetVersion: 2,
+    expectedRev: 7,
+  });
+  expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(1);
+});
+
 it("keeps the app open when sharing is refused for a recipient outside the desk", async () => {
   fixture((path, method) => {
     if (path === SHARES && method === "POST")
@@ -280,6 +355,46 @@ it("keeps the app open when sharing is refused for a recipient outside the desk"
   expect(screen.getByRole("heading", { name: "review v2" })).toBeVisible();
   click("Composer");
   expect(screen.getByLabelText(/^Title/)).toHaveValue(title);
+});
+
+it.each([200, 404])("rechecks the source after a clone 404 and gets HTTP %i", async (status) => {
+  let cloned = false;
+  const fetch = fixture(
+    (path) => {
+      if (path === `${APP}/clone`) {
+        cloned = true;
+        return Response.json({ error: "unavailable" }, { status: 404 });
+      }
+      if (cloned && status === 404) {
+        if (path === APP) return Response.json({ error: "unavailable" }, { status: 404 });
+        if (path === APPS) return Response.json({ apps: [] });
+      }
+    },
+    { ...app, accessRole: "shared" },
+  );
+  await openApp();
+  fill(/^Title/, "Unsaved issuer review");
+  click("Sharing & Versions");
+  fill(/^New private app ID/, "personal");
+  click("Clone to private copy");
+  const alert = await screen.findByRole("alert");
+  if (status === 200) {
+    expect(alert).toHaveTextContent("404 unavailable");
+    expect(screen.getByRole("heading", { name: "review v2" })).toBeVisible();
+    expect(screen.getByLabelText(/^New private app ID/)).toHaveValue("personal");
+  } else {
+    expect(alert).toHaveTextContent("This app is no longer available under your current access.");
+    expect(screen.getByText("Save or open an app first.")).toBeVisible();
+  }
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled();
+  });
+  click("Composer");
+  expect(screen.getByLabelText(/^Title/)).toHaveValue(
+    status === 200 ? "Unsaved issuer review" : "",
+  );
+  expect(screen.getByLabelText(/^Saved apps/)).toHaveValue(status === 200 ? "review" : "");
+  expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2);
 });
 
 it("reuses the clone operation ID across ambiguous failures for the same IDs", async () => {

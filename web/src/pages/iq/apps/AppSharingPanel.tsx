@@ -13,14 +13,15 @@ type SharingProps<App = SavedApp> = {
   onBusyChange: (mutating: boolean) => void;
   onCloned?: (newAppId: string) => void;
   onAccessError?: (failure: unknown) => void;
-  onUnavailable?: () => void;
+  onUnavailable?: (appId: string) => void;
+  activePointer?: { version: number; rev: number; liveStatus?: SavedApp["liveStatus"] } | null;
   refreshTick?: number;
   busy?: boolean;
 };
 type Notice = { text: string; error?: true };
 type Run = (
   request: (signal: AbortSignal) => Promise<string>,
-  onMissingShare?: () => void,
+  onAmbiguous404?: (signal: AbortSignal) => boolean | Promise<boolean>,
 ) => Promise<void>;
 const HOLD_CODE = "sharing_held_pending_d04a";
 const HOLD_NOTICE =
@@ -56,12 +57,20 @@ function SharingDetails({
   onCloned,
   onAccessError,
   onUnavailable,
+  activePointer,
   refreshTick = 0,
   busy = false,
 }: SharingProps) {
-  const { appId, accessRole = "owner", liveStatus, rev } = app;
+  const { appId, accessRole = "owner" } = app;
   const [rollbackRev, setRollbackRev] = useState(0);
-  const version = rev >= rollbackRev ? app.version : undefined;
+  const pointer =
+    activePointer === undefined
+      ? { version: app.version, rev: app.rev, liveStatus: app.liveStatus }
+      : activePointer;
+  const current = pointer && pointer.rev >= rollbackRev ? pointer : undefined;
+  const version = current?.version;
+  const activeRev = current?.rev;
+  const liveStatus = current?.liveStatus;
   const heading = version === undefined ? appId : `${appId} v${String(version)}`;
   const [notice, setNotice] = useState<Notice>();
   const [held, setHeld] = useState(false);
@@ -83,15 +92,15 @@ function SharingDetails({
   const onSavedError = useCallback(
     (failure: unknown) => {
       if (api.appUnavailableMask(failure) && onUnavailable) {
-        onUnavailable();
+        onUnavailable(appId);
         return true;
       }
       onAccessError?.(failure);
       return false;
     },
-    [onAccessError, onUnavailable],
+    [appId, onAccessError, onUnavailable],
   );
-  const run: Run = async (request, onMissingShare) => {
+  const run: Run = async (request, onAmbiguous404) => {
     const active = lifetime.current;
     if (busy || !active || active.busy || aborted(active.signal)) return;
     active.busy = true;
@@ -102,9 +111,9 @@ function SharingDetails({
       if (!aborted(active.signal)) setNotice({ text });
     } catch (error) {
       if (aborted(active.signal)) return;
-      // A missing share can have disappeared independently. Recheck the app's shares.
-      if (onMissingShare && api.appUnavailableMask(error)) onMissingShare();
-      else if (onSavedError(error)) return;
+      if (onAmbiguous404 && api.appUnavailableMask(error)) {
+        if ((await onAmbiguous404(active.signal)) || aborted(active.signal)) return;
+      } else if (onSavedError(error)) return;
       if (error instanceof RequestError && error.status === 409 && error.message === HOLD_CODE)
         setHeld(true);
       else setNotice({ error: true, text: refusal(error) });
@@ -114,12 +123,13 @@ function SharingDetails({
     }
   };
   function rollback(targetVersion: number) {
+    if (activeRev === undefined) return;
     void run(async (signal) => {
       const pending = pendingRollback.current;
       const body =
-        pending?.expectedRev === rev && pending.targetVersion === targetVersion
+        pending?.expectedRev === activeRev && pending.targetVersion === targetVersion
           ? pending
-          : { targetVersion, expectedRev: rev, operationId: crypto.randomUUID() };
+          : { targetVersion, expectedRev: activeRev, operationId: crypto.randomUUID() };
       pendingRollback.current = body;
       const result = await api.rollbackApp(appId, body).catch((failure: unknown) => {
         if (api.definitiveAppFailure(failure)) pendingRollback.current = null;
@@ -141,7 +151,7 @@ function SharingDetails({
       <header className="flex flex-wrap items-center gap-2">
         <h3 className="wrap-anywhere font-semibold">{heading}</h3>
         <Badge size="sm">{accessRole}</Badge>
-        {version !== undefined && (
+        {liveStatus !== undefined && (
           <Badge size="sm" color={liveStatus === "current" ? "success" : "warning"}>
             {liveStatus}
           </Badge>
@@ -153,23 +163,35 @@ function SharingDetails({
         onSubmit={(event) => {
           event.preventDefault();
           const newAppId = read(new FormData(event.currentTarget), "newAppId");
-          void run(async (signal) => {
-            const pending = pendingClone.current;
-            const operationId =
-              pending?.sourceAppId === appId && pending.newAppId === newAppId
-                ? pending.operationId
-                : crypto.randomUUID();
-            pendingClone.current = { sourceAppId: appId, newAppId, operationId };
-            const copy = await api
-              .cloneApp(appId, { newAppId, operationId })
-              .catch((error: unknown) => {
-                if (api.definitiveAppFailure(error)) pendingClone.current = null;
-                throw error;
-              });
-            pendingClone.current = null;
-            if (!signal.aborted) onCloned?.(copy.appId);
-            return `Cloned to ${copy.appId} v${String(copy.version)}`;
-          });
+          void run(
+            async (signal) => {
+              const pending = pendingClone.current;
+              const operationId =
+                pending?.sourceAppId === appId && pending.newAppId === newAppId
+                  ? pending.operationId
+                  : crypto.randomUUID();
+              pendingClone.current = { sourceAppId: appId, newAppId, operationId };
+              const copy = await api
+                .cloneApp(appId, { newAppId, operationId })
+                .catch((error: unknown) => {
+                  if (api.definitiveAppFailure(error)) pendingClone.current = null;
+                  throw error;
+                });
+              pendingClone.current = null;
+              if (!signal.aborted) onCloned?.(copy.appId);
+              return `Cloned to ${copy.appId} v${String(copy.version)}`;
+            },
+            async (signal) => {
+              try {
+                await api.getApp(appId, signal);
+                return false;
+              } catch (recheck) {
+                if (signal.aborted) return true;
+                onSavedError(recheck);
+                return api.appUnavailableMask(recheck) || api.appPermissionDenied(recheck);
+              }
+            },
+          );
         }}
       >
         <Input
@@ -243,16 +265,27 @@ function OwnerControls({
     refreshShares();
     refreshVersions();
   }, [refreshTick, refreshShares, refreshVersions]);
-  const rollbackDisabled = busy || version === undefined || !!versions.error;
-  function mutateShare(request: () => Promise<unknown>, text: string, onMissingShare?: () => void) {
+  const rollbackDisabled = busy || !!versions.error;
+  function mutateShare(
+    request: () => Promise<unknown>,
+    text: string,
+    onAmbiguous404?: Parameters<Run>[1],
+  ) {
     void run(async (signal) => {
       await request();
       if (!signal.aborted) refreshShares();
       return text;
-    }, onMissingShare);
+    }, onAmbiguous404);
   }
   const revoke = (shareId: string) => {
-    mutateShare(() => api.revokeAppShare(appId, shareId), "Share revoked.", refreshShares);
+    mutateShare(
+      () => api.revokeAppShare(appId, shareId),
+      "Share revoked.",
+      () => {
+        refreshShares();
+        return false;
+      },
+    );
   };
   return (
     <>
@@ -318,11 +351,12 @@ function OwnerControls({
             {versions.value.versions.map(({ version: target }) => (
               <li key={target} className="flex flex-wrap items-center gap-2 py-1">
                 <span>v{target}</span>
-                {target === version ? (
-                  <Badge size="sm">Active</Badge>
-                ) : (
-                  action("Roll back pointer", rollback.bind(null, target), rollbackDisabled)
-                )}
+                {version !== undefined &&
+                  (target === version ? (
+                    <Badge size="sm">Active</Badge>
+                  ) : (
+                    action("Roll back pointer", rollback.bind(null, target), rollbackDisabled)
+                  ))}
               </li>
             ))}
           </ul>
