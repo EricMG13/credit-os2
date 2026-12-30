@@ -24,12 +24,13 @@ export type StoreDiagnostic = {
 
 type BackupSnapshot = { id: string; createdAt: string; verified: boolean };
 
-export type MaintenanceStatus = {
-  stores: StoreDiagnostic[];
-  backups: BackupSnapshot[];
-  lastVerifiedBackup: { id: string; verifiedAt: string } | null;
-  authorityState: { complete: boolean; revision?: string | null } | null;
+export type MaintenanceMetadata = {
+  backups?: BackupSnapshot[];
+  lastVerifiedBackup?: { id: string; verifiedAt: string } | null;
+  authorityState?: { complete: boolean; revision?: string | null } | null;
 };
+
+export type MaintenanceStatus = MaintenanceMetadata & { stores: StoreDiagnostic[] };
 
 export type MaintenanceAction =
   "backup" | "integrity-check" | "restore-drill" | "wal-checkpoint" | "gc" | "doctor";
@@ -38,7 +39,7 @@ export type MaintenanceReceipt = { message?: string; status?: string; log?: stri
 
 type ScheduledJob = { name: string; schedule: string; next_run_at?: string };
 type JobLog = { name: string; at: string; status: string; message?: string };
-export type MaintenanceJobs = { schedule: ScheduledJob[]; logs: JobLog[] };
+export type MaintenanceJobs = MaintenanceMetadata & { schedule: ScheduledJob[]; logs: JobLog[] };
 
 export type MaintenanceReply<T> = { kind: "ready"; value: T } | { kind: "unavailable" };
 
@@ -67,20 +68,30 @@ function readBackup(value: unknown): BackupSnapshot | null {
   return id && createdAt ? { id, createdAt, verified: value.verified } : null;
 }
 
-function readStatus(body: unknown): MaintenanceStatus {
-  const { stores, backups, lastVerifiedBackup, authorityState } = isRecord(body) ? body : {};
-  const backupRows: unknown[] = Array.isArray(backups) ? backups : [];
-  const lastId = isRecord(lastVerifiedBackup) ? opsText(lastVerifiedBackup.id) : null;
-  const verifiedAt = isRecord(lastVerifiedBackup) ? opsText(lastVerifiedBackup.verifiedAt) : null;
-  return {
-    stores: readStores(stores),
-    backups: backupRows.map(readBackup).filter((backup) => backup !== null),
-    lastVerifiedBackup: lastId && verifiedAt ? { id: lastId, verifiedAt } : null,
-    authorityState:
+function readMetadata(body: Record<string, unknown>): MaintenanceMetadata {
+  const { backups, lastVerifiedBackup, authorityState } = body;
+  const metadata: MaintenanceMetadata = {};
+  if (backups !== undefined) {
+    const rows: unknown[] = Array.isArray(backups) ? backups : [];
+    metadata.backups = rows.map(readBackup).filter((backup) => backup !== null);
+  }
+  if (lastVerifiedBackup !== undefined) {
+    const lastId = isRecord(lastVerifiedBackup) ? opsText(lastVerifiedBackup.id) : null;
+    const verifiedAt = isRecord(lastVerifiedBackup) ? opsText(lastVerifiedBackup.verifiedAt) : null;
+    metadata.lastVerifiedBackup = lastId && verifiedAt ? { id: lastId, verifiedAt } : null;
+  }
+  if (authorityState !== undefined) {
+    metadata.authorityState =
       isRecord(authorityState) && typeof authorityState.complete === "boolean"
         ? { complete: authorityState.complete, revision: opsText(authorityState.revision) }
-        : null,
-  };
+        : null;
+  }
+  return metadata;
+}
+
+function readStatus(body: unknown): MaintenanceStatus {
+  const record = isRecord(body) ? body : {};
+  return { stores: readStores(record.stores), ...readMetadata(record) };
 }
 
 function readText(value: unknown): string | undefined {
@@ -135,6 +146,7 @@ function readJobs(body: unknown): MaintenanceJobs {
   return {
     schedule: readRows(body.schedule, readScheduleRow),
     logs: readRows(body.logs, readLogRow),
+    ...readMetadata(body),
   };
 }
 

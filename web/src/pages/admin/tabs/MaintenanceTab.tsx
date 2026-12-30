@@ -12,6 +12,7 @@ import AdminTabFrame from "../AdminTabFrame";
 import type {
   MaintenanceAction,
   MaintenanceJobs,
+  MaintenanceMetadata,
   MaintenanceReceipt,
   MaintenanceReply,
   MaintenanceStatus,
@@ -302,7 +303,13 @@ function JobTables({ schedule, logs }: MaintenanceJobs) {
   );
 }
 
-function OperationsPanel({ status }: { status: RequestState<MaintenanceStatus> }) {
+function OperationsPanel({
+  metadata,
+  refreshing,
+}: {
+  metadata: MaintenanceMetadata;
+  refreshing: boolean;
+}) {
   const headingId = useId();
   const dialogId = useId();
   const descriptionId = useId();
@@ -314,11 +321,10 @@ function OperationsPanel({ status }: { status: RequestState<MaintenanceStatus> }
   const [lastOperation, setLastOperation] = useState<Operation | null>(null);
   const { state, run } = useMaintenanceRequest<MaintenanceReceipt>();
 
-  const metadata = status.kind === "ready" ? status.value : null;
-  const backups = metadata?.backups.filter(({ verified }) => verified) ?? [];
+  const backups = metadata.backups?.filter(({ verified }) => verified) ?? [];
   const selectedBackup = backups.find(({ id }) => id === selectedBackupId)?.id ?? "";
-  const lastBackup = metadata?.lastVerifiedBackup;
-  const authority = metadata?.authorityState;
+  const lastBackup = metadata.lastVerifiedBackup;
+  const authority = metadata.authorityState;
 
   return (
     <section aria-labelledby={headingId} className={PANEL}>
@@ -391,7 +397,7 @@ function OperationsPanel({ status }: { status: RequestState<MaintenanceStatus> }
             isLoading={state.kind === "loading" && operation === lastOperation}
             isDisabled={
               (state.kind === "loading" && operation !== lastOperation) ||
-              (operation === RESTORE_DRILL && status.kind === "loading")
+              (operation === RESTORE_DRILL && refreshing)
             }
             onPress={() => {
               if (operation === RESTORE_DRILL) setRestoreBackupId(selectedBackup);
@@ -518,6 +524,23 @@ function OperationsPanel({ status }: { status: RequestState<MaintenanceStatus> }
 export default function MaintenanceTab() {
   const status = useMaintenanceRequest<MaintenanceStatus>();
   const jobs = useMaintenanceRequest<MaintenanceJobs>();
+  const [metadata, setMetadata] = useState<MaintenanceMetadata>({});
+
+  async function loadWithMetadata<T extends MaintenanceMetadata>(
+    load: () => Promise<MaintenanceReply<T>>,
+  ) {
+    const reply = await load();
+    if (reply.kind === "ready") {
+      const { backups, lastVerifiedBackup, authorityState } = reply.value;
+      setMetadata((previous) => ({
+        backups: backups ?? previous.backups,
+        lastVerifiedBackup:
+          lastVerifiedBackup === undefined ? previous.lastVerifiedBackup : lastVerifiedBackup,
+        authorityState: authorityState === undefined ? previous.authorityState : authorityState,
+      }));
+    }
+    return reply;
+  }
 
   return (
     <AdminTabFrame
@@ -530,19 +553,22 @@ export default function MaintenanceTab() {
           loadLabel="Load maintenance status"
           refreshLabel="Refresh"
           loadingLabel="Checking SQLite stores…"
-          load={getMaintenanceStatus}
+          load={() => loadWithMetadata(getMaintenanceStatus)}
           request={status}
           primary
         >
           {({ stores }) => <StoreTable stores={stores} />}
         </ReadPanel>
-        <OperationsPanel status={status.state} />
+        <OperationsPanel
+          metadata={metadata}
+          refreshing={status.state.kind === "loading" || jobs.state.kind === "loading"}
+        />
         <ReadPanel
           title="Automated jobs"
           loadLabel="Load job history"
           refreshLabel="Refresh jobs"
           loadingLabel="Loading job schedule and logs…"
-          load={getMaintenanceJobs}
+          load={() => loadWithMetadata(getMaintenanceJobs)}
           request={jobs}
           className="xl:col-span-2"
         >

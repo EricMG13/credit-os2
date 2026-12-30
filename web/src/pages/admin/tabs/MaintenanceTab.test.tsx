@@ -75,8 +75,7 @@ it("shows unknown backup and authority state when the server omits metadata", as
   expect(operations.getAllByText("Unknown — not reported by server")).toHaveLength(2);
 });
 
-const verifiedBackupStatus = {
-  stores,
+const verifiedBackupMetadata = {
   backups: [
     { id: "backup-17", createdAt: "2026-12-22T01:00:00Z", verified: true },
     { id: "backup-23", createdAt: "2026-12-23T01:00:00Z", verified: true },
@@ -85,6 +84,7 @@ const verifiedBackupStatus = {
   lastVerifiedBackup: { id: "backup-23", verifiedAt: "2026-12-23T01:05:00Z" },
   authorityState: { complete: true, revision: "authority-6" },
 };
+const verifiedBackupStatus = { stores, ...verifiedBackupMetadata };
 
 it("offers verified backups and shows the latest verification and authority revision", async () => {
   vi.stubGlobal(
@@ -109,6 +109,42 @@ it("offers verified backups and shows the latest verification and authority revi
   expect(operations.getByText("Authority reconciliation").nextElementSibling).toHaveTextContent(
     "Complete · Revision authority-6",
   );
+});
+
+it.each([
+  { label: "all metadata", status: { stores }, jobs: verifiedBackupMetadata },
+  {
+    label: "only authority metadata",
+    status: { ...verifiedBackupStatus, authorityState: { complete: false } },
+    jobs: { authorityState: verifiedBackupStatus.authorityState },
+  },
+])("uses job history that reports $label", async ({ status, jobs }) => {
+  const { backups, lastVerifiedBackup, authorityState } = verifiedBackupStatus;
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(status))
+    .mockResolvedValueOnce(Response.json(jobs));
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+
+  click("Load maintenance status");
+  await screen.findByRole("table", { name: "SQLite stores" });
+  click("Load job history");
+  await screen.findByText("No recent job logs returned.");
+
+  const operations = within(screen.getByRole("region", { name: "Maintenance operations" }));
+  const selector = operations.getByRole("combobox", { name: "Backup snapshot" });
+  expect(selector).toBeEnabled();
+  for (const { id } of backups.filter(({ verified }) => verified)) {
+    expect(within(selector).getByRole("option", { name: id })).toBeInTheDocument();
+  }
+  expect(operations.getByText("Last verified backup").nextElementSibling).toHaveTextContent(
+    `${lastVerifiedBackup.id} · 23 Dec 2026, 01:05 UTC`,
+  );
+  expect(operations.getByText("Authority reconciliation").nextElementSibling).toHaveTextContent(
+    `Complete · Revision ${authorityState.revision}`,
+  );
+  expect(fetcher).toHaveBeenLastCalledWith(`${BASE}/jobs`, { cache: "no-store" });
 });
 
 it("waits for a status refresh before starting a drill and drops unavailable choices", async () => {
