@@ -8,36 +8,31 @@ import ntpath
 import os
 import re
 import stat
-import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from itertools import islice
+from os.path import samestat
 from pathlib import Path, PurePosixPath
+from stat import S_IFDIR, S_IFMT, S_IFREG, S_ISDIR, S_ISLNK, S_ISREG
+from tempfile import TemporaryDirectory
 from types import MappingProxyType
 from typing import Any, BinaryIO
 
 MANIFEST_NAME = "sealed-archive-manifest.json"
 SCHEMA_VERSION = 1
 _RUNS, _PORTFOLIOS = "_engine/runs", "_engine/reference_portfolios/runs"
-_EDITIONS = "editions"
-_RECEIPT = "delivery.json"
+_EDITIONS, _RECEIPT = "editions", "delivery.json"
 _RESPONSE, _REQUEST = ".response.md", ".request.json"
 _REVIEW, _SIGNAL = ".review.json", ".signal_authority.json"
 _SHA = re.compile(r"[0-9a-f]{64}")
 _NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 _HANDOFF = re.compile(r"(requests/([A-Z0-9-]+)/[0-9a-f]{64}/[1-9][0-9]*)\.response\.md")
-_MAX_GROUPS = 1_000
-_MAX_ENTRIES = 10_000
-_MAX_DEPTH = 64
-_MAX_JSON = 16 << 20
-_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_MAX_GROUPS, _MAX_ENTRIES, _MAX_DEPTH, _MAX_JSON = 1_000, 10_000, 64, 16 << 20
+_NOFOLLOW, _DIRECTORY = getattr(os, "O_NOFOLLOW", 0), getattr(os, "O_DIRECTORY", 0)
 _DIR_FLAGS = (
-    os.O_DIRECTORY | os.O_NOFOLLOW
-    if os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY") and _NOFOLLOW
-    else 0
+    (_DIRECTORY and _NOFOLLOW and _DIRECTORY | _NOFOLLOW) if os.open in os.supports_dir_fd else 0
 )
-_Entry = dict[str, str | int]
-_Manifest = dict[str, Any]
+_Record = dict[str, Any]
 _GROUPS = (("runs", _RUNS, "run_folder"), ("reference_portfolios", _PORTFOLIOS, "run_id"))
 
 
@@ -45,7 +40,7 @@ class SealedArchiveError(RuntimeError):
     """Incomplete, invalid or unsafe archive."""
 
 
-def _require(condition: bool, message: str) -> None:
+def _require(condition: object, message: str) -> None:
     if not condition:
         raise SealedArchiveError(message)
 
@@ -58,12 +53,13 @@ def _archive_errors() -> Iterator[None]:
         raise SealedArchiveError("The sealed archive could not be read or written.") from error
 
 
-def _segment(value: object, *, identifier: bool = False) -> str:
-    if not isinstance(value, str) or value in {"", ".", ".."} or {"/", "\\"}.intersection(value):
-        raise SealedArchiveError("Invalid archive path segment.")
-    valid_id = not identifier or (".." not in value and _NAME.fullmatch(value) is not None)
-    _require(valid_id and not ntpath.isreserved(value), "Invalid archive path segment.")
-    return value
+def _segment(name: str, *, identifier: bool = False) -> str:
+    valid = (
+        isinstance(name, str) and name not in {"", ".", ".."} and not {"/", "\\"}.intersection(name)
+    )
+    _require(valid and not ntpath.isreserved(name), "Invalid archive path segment.")
+    _require(not identifier or (".." not in name and _NAME.fullmatch(name)), "Invalid identifier.")
+    return name
 
 
 def _digest(value: object) -> str:
@@ -78,14 +74,15 @@ def _at(parent: int | None) -> dict[str, int]:
 
 def _entry(path: Path, parent: int | None = None) -> os.stat_result | None:
     try:
-        info = (
-            path.lstat() if parent is None else os.stat(path, dir_fd=parent, follow_symlinks=False)
-        )
+        if parent is None:
+            info = path.lstat()
+        else:
+            info = os.stat(path, dir_fd=parent, follow_symlinks=False)
     except FileNotFoundError:
         return None
-    reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-    linked = stat.S_ISLNK(info.st_mode) or reparse or getattr(info, "st_reparse_tag", 0)
-    _require(not linked, "Links are not accepted.")
+    attrs = getattr(info, "st_file_attributes", 0)
+    reparse = attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT or getattr(info, "st_reparse_tag", 0)
+    _require(not (S_ISLNK(info.st_mode) or reparse), "Links are not accepted.")
     return info
 
 
@@ -96,41 +93,33 @@ def _directory(path: Path, *, create: bool = False) -> bool:
             if not create:
                 return False
             folder.mkdir(mode=0o700)
-        elif not stat.S_ISDIR(info.st_mode):
+        elif not S_ISDIR(info.st_mode):
             raise SealedArchiveError("Expected an archive directory.")
     return True
 
 
-def _children(folder: Path, *, optional: bool = False) -> list[Path]:
-    if not _directory(folder):
-        _require(optional, "A required archive directory is missing.")
-        return []
-    with os.scandir(folder) as entries:
-        children = [folder / _segment(entry.name) for entry in islice(entries, _MAX_ENTRIES + 1)]
-    _require(len(children) <= _MAX_ENTRIES, "Archive directory entry limit exceeded.")
-    return sorted(children)
-
-
 @contextmanager
-def _reader(path: Path, parent: int | None = None) -> Iterator[BinaryIO]:
+def _reader(
+    path: Path, parent: int | None = None, identity: os.stat_result | None = None
+) -> Iterator[BinaryIO]:
     before = _entry(path, parent) if parent is not None or _directory(path.parent) else None
-    if before is None or not stat.S_ISREG(before.st_mode):
+    if before is None or not S_ISREG(before.st_mode):
         raise SealedArchiveError("A required regular archive file is missing.")
+    _require(identity is None or samestat(before, identity), "Restore file changed.")
     flags = _NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
-    with open(path, "rb", opener=lambda p, mode: os.open(p, mode | flags, **_at(parent))) as stream:
-        _require(os.path.samestat(before, os.fstat(stream.fileno())), "Archive file changed.")
+    with open(path, "rb", opener=lambda p, m: os.open(p, m | flags, **_at(parent))) as stream:
+        _require(samestat(before, os.fstat(stream.fileno())), "Archive file changed.")
         yield stream
 
 
 def _writer(path: Path, dir_fd: int | None = None) -> BinaryIO:
-    return open(
-        path, "xb", opener=lambda p, flags: os.open(p, flags | _NOFOLLOW, 0o600, **_at(dir_fd))
-    )
+    return open(path, "xb", opener=lambda p, f: os.open(p, f | _NOFOLLOW, 0o600, **_at(dir_fd)))
 
 
-def _copy(reader: BinaryIO, writer: BinaryIO | None, limit: int | None = None) -> tuple[str, int]:
-    digest = hashlib.sha256()
-    size = 0
+def _copy(
+    reader: BinaryIO, writer: BinaryIO | None = None, limit: int | None = None
+) -> tuple[str, int]:
+    digest, size = hashlib.sha256(), 0
     while chunk := reader.read(1 << 20):
         size += len(chunk)
         _require(limit is None or size <= limit, "Archive JSON exceeds its size limit.")
@@ -148,9 +137,9 @@ def _strict_json(pairs: list[tuple[str, Any]] | str) -> dict[str, Any]:
     return result
 
 
-def _object(value: object) -> dict[str, Any]:
+def _object(value: object) -> _Record:
     if not isinstance(value, dict):
-        raise SealedArchiveError("Archive evidence must be a JSON object.")
+        raise SealedArchiveError("Expected a JSON object.")
     return value
 
 
@@ -164,12 +153,11 @@ def _json(path: Path, pin: str | None = None) -> dict[str, Any]:
 
 class _Inventory:
     def __init__(self, root: Path, stage: Path | None) -> None:
-        self.root, self.stage = root, stage
+        self.root, self.stage, self.scanned = root, stage, 0
         self.paths: dict[str, PurePosixPath] = {}
-        self.files: list[_Entry] = []
-        self.scanned = 0
+        self.files: list[_Record] = []
 
-    def take(self, relative: str, *, pin: str | None = None, source: Path | None = None) -> _Entry:
+    def take(self, relative: str, pin: str | None = None, source: Path | None = None) -> _Record:
         key = relative.casefold()
         _require(key not in self.paths and len(self.paths) < _MAX_ENTRIES, "Invalid inventory.")
         self.paths[key] = PurePosixPath(relative)
@@ -182,25 +170,42 @@ class _Inventory:
             writer = stack.enter_context(_writer(target)) if target is not None else None
             digest, size = _copy(reader, writer, limit)
         _require(pin is None or digest == pin, "An archive file differs from its pinned digest.")
-        entry: _Entry = {"path": relative, "sha256": digest, "bytes": size}
-        self.files.append(entry)
+        key_name = "file" if source is not None else "path"
+        self.files.append(entry := {key_name: relative, "sha256": digest, "bytes": size})
         return entry
 
     def json(self, relative: str, pin: str | None = None) -> dict[str, Any]:
-        record = self.take(relative, pin=pin)
-        return _json((self.stage or self.root) / relative, str(record["sha256"]))
+        pin = self.take(relative, pin)["sha256"]
+        return _json((self.stage or self.root) / relative, pin)
 
-    def children(self, relative: str, *, optional: bool = False) -> list[Path]:
-        children = _children(self.root / relative, optional=optional)
-        self.scanned += len(children)
-        _require(self.scanned <= _MAX_ENTRIES, "Archive traversal entry limit exceeded.")
-        return children
+    def children(self, path: Path, *, optional: bool = False, count: bool = True) -> list[Path]:
+        if not _directory(path):
+            _require(optional, "A required archive directory is missing.")
+            return []
+        limit = _MAX_ENTRIES - self.scanned if count else _MAX_ENTRIES
+        with os.scandir(path) as scan:
+            paths = sorted(path / _segment(entry.name) for entry in islice(scan, limit + 1))
+        _require(len(paths) <= limit, "Archive traversal entry limit exceeded.")
+        self.scanned += len(paths) if count else 0
+        return paths
+
+    def walk(self, path: Path, *, count: bool = True) -> Iterator[tuple[Path, int]]:
+        pending = [path]
+        while pending:
+            for child in self.children(pending.pop(), count=count):
+                if (info := _entry(child)) is None:
+                    raise SealedArchiveError("Missing archive entry.")
+                kind = S_IFMT(info.st_mode)
+                yield child, kind
+                if kind == S_IFDIR:
+                    pending.append(child)
 
     def _receipt(self, folder: str, *, exact: bool) -> None:
         pins = _object(self.json(f"{folder}/{_RECEIPT}").get("files"))
         _require(len(pins) <= _MAX_ENTRIES and _RECEIPT not in pins, "Invalid receipt inventory.")
-        if exact and {p.name for p in self.children(folder)} != pins.keys() | {_RECEIPT}:
-            raise SealedArchiveError("Delivery inventory differs from receipt.")
+        if exact:
+            names = {p.name for p in self.children(self.root / folder)}
+            _require(names == pins.keys() | {_RECEIPT}, "Delivery inventory differs from receipt.")
         for name, digest in pins.items():
             self.take(f"{folder}/{_segment(name)}", pin=_digest(digest))
 
@@ -209,11 +214,11 @@ class _Inventory:
         self.json(stem + _SIGNAL, _digest(review.get("signal_authority_sha256")))
         digest = review.get("response_sha256")
         _require(response_pin is None or digest == response_pin, "Review response pin mismatch.")
-        if response_pin is not None or _entry(self.root / (stem + _RESPONSE)) is not None:
-            pin = _digest(digest) if "response_sha256" in review else None
-            self.take(stem + _RESPONSE, pin=pin)
-        if response_pin is not None or _entry(self.root / (stem + _REQUEST)) is not None:
-            self.json(stem + _REQUEST)
+        response, request = stem + _RESPONSE, stem + _REQUEST
+        if response_pin is not None or _entry(self.root / response) is not None:
+            self.take(response, _digest(digest) if "response_sha256" in review else None)
+        if response_pin is not None or _entry(self.root / request) is not None:
+            self.json(request)
 
     def _handoffs(self, folder: str, pins: dict[str, Any]) -> None:
         _require(len(pins) <= _MAX_GROUPS, "Archive handoff limit exceeded.")
@@ -228,61 +233,51 @@ class _Inventory:
             self._attempt(stem, _digest(entry.get("sha256")))
             selected.add(stem)
         news = f"{folder}/requests/CP-NEWS"
-        fingerprints = self.children(news, optional=True)
-        _require(bool(fingerprints) or _entry(self.root / news) is None, "Empty CP-NEWS directory.")
+        fingerprints = self.children(self.root / news, optional=True)
+        _require(fingerprints or _entry(self.root / news) is None, "Empty CP-NEWS directory.")
         for fingerprint in fingerprints:
             evidence = f"{news}/{_digest(fingerprint.name)}"
-            attempts = {
-                p.name.removesuffix(suffix)
-                for p in self.children(evidence)
-                for suffix in (_RESPONSE, _REQUEST, _REVIEW, _SIGNAL)
-                if p.name.endswith(suffix)
-            }
-            if not attempts or any(not re.fullmatch(r"[1-9][0-9]*", name) for name in attempts):
-                raise SealedArchiveError("Invalid or empty CP-NEWS attempt inventory.")
+            suffixes = (_RESPONSE, _REQUEST, _REVIEW, _SIGNAL)
+            names = (p.name for p in self.children(self.root / evidence))
+            attempts = {name.rsplit(".", 2)[0] for name in names if name.endswith(suffixes)}
+            valid = attempts and all(re.fullmatch(r"[1-9][0-9]*", name) for name in attempts)
+            _require(valid, "Invalid or empty CP-NEWS attempt inventory.")
             for stem in sorted({f"{evidence}/{name}" for name in attempts} - selected):
                 self._attempt(stem)
 
     def _run(self, name: str, digest: str) -> dict[str, Any]:
-        folder = f"{_RUNS}/{name}"
-        start = len(self.files)
+        folder, start = f"{_RUNS}/{name}", len(self.files)
         seal = self.json(f"{folder}/delivery-{digest}.json", digest)
         if _entry(self.root / folder / _RECEIPT) is not None:
             self._receipt(folder, exact=False)
-        for subfolder in self.children(f"{folder}/deliveries", optional=True):
-            if (info := _entry(subfolder)) is not None and stat.S_ISDIR(info.st_mode):
+        for subfolder in self.children(self.root / folder / "deliveries", optional=True):
+            if (info := _entry(subfolder)) is not None and S_ISDIR(info.st_mode):
                 self._receipt(f"{folder}/deliveries/{subfolder.name}", exact=True)
         self._handoffs(folder, _object(seal.get("handoffs")))
         return {"run_folder": name, "delivery_digest": digest, "files": self.files[start:]}
 
     def _portfolio(self, run_id: str) -> dict[str, Any]:
-        root = f"{_PORTFOLIOS}/{run_id}"
-        start, pending = len(self.files), [root]
-        while pending:
-            for path in self.children(pending.pop()):
-                relative = path.relative_to(self.root).as_posix()
-                if (info := _entry(path)) is not None and stat.S_ISDIR(info.st_mode):
-                    pending.append(relative)
-                else:
-                    self.take(relative)
+        folder, start = Path(_PORTFOLIOS, run_id), len(self.files)
+        for path, kind in self.walk(self.root / folder):
+            if kind != S_IFDIR:
+                self.take(path.relative_to(self.root).as_posix())
         if self.stage is not None:
-            _directory(self.stage / root, create=True)
+            _directory(self.stage / folder, create=True)
         return {"run_id": run_id, "files": self.files[start:]}
 
-    def _editions(self, folder: Path) -> list[_Entry]:
+    def _editions(self, folder: Path) -> list[_Record]:
         start = len(self.files)
-        for path in _children(folder.absolute()):
+        for path in self.children(folder.absolute(), count=False):
             _entry(path)
-            if not path.name.endswith(".html"):
+            if path.name.endswith(".html"):
+                name = _segment(path.name, identifier=True)
+                pin = path.stem if _SHA.fullmatch(path.stem) else None
+                self.take(f"{_EDITIONS}/{name}", pin, path)
+            else:
                 _require(self.stage is not None, "Unexpected archived edition entry.")
-                continue
-            name = _segment(path.name, identifier=True)
-            pin = path.stem if _SHA.fullmatch(path.stem) else None
-            row = self.take(f"{_EDITIONS}/{name}", pin=pin, source=path)
-            row["file"] = row.pop("path")
         return self.files[start:]
 
-    def collect(self, runs: Mapping[str, str], ids: Sequence[str], html: Path | None) -> _Manifest:
+    def collect(self, runs: Mapping[str, str], ids: Sequence[str], html: Path | None) -> _Record:
         _require(len(runs) + len(ids) <= _MAX_GROUPS, "Archive run limit exceeded.")
         for names in (runs, ids):
             unique = {_segment(name, identifier=True).casefold() for name in names}
@@ -298,13 +293,11 @@ class _Inventory:
         files = {*self.paths.values(), PurePosixPath(MANIFEST_NAME)}
         dirs = {PurePosixPath(_PORTFOLIOS, run_id) for run_id in ids}
         dirs |= {parent for path in files | dirs for parent in path.parents}
-        expected = dict.fromkeys(dirs, stat.S_IFDIR) | dict.fromkeys(files, stat.S_IFREG)
+        expected = dict.fromkeys(dirs, S_IFDIR) | dict.fromkeys(files, S_IFREG)
         del expected[PurePosixPath(".")]
-        for folder in sorted(dirs):
-            for path in _children(self.root / folder):
-                kind = stat.S_IFMT(info.st_mode) if (info := _entry(path)) is not None else -1
-                relative = PurePosixPath(path.relative_to(self.root).as_posix())
-                _require(kind == expected.pop(relative, None), "Unexpected archive entry.")
+        for path, kind in self.walk(self.root, count=False):
+            relative = PurePosixPath(path.relative_to(self.root).as_posix())
+            _require(kind == expected.pop(relative, None), "Unexpected entry.")
         _require(not expected, "Missing archive entry.")
 
 
@@ -320,7 +313,7 @@ def archive_sealed_files(
     """Publish the archive as one directory after all pinned artifacts are checked."""
     root, destination = root.absolute(), destination.absolute()
     _require(_directory(destination.parent) and _entry(destination) is None, "Invalid destination.")
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+    with TemporaryDirectory(dir=destination.parent) as temporary:
         stage = Path(temporary) / "archive"
         stage.mkdir(mode=0o700)
         manifest = _Inventory(root, stage).collect(runs, reference_portfolio_runs, editions_dir)
@@ -335,13 +328,14 @@ def archive_sealed_files(
 
 def _index(rows: object, key: str) -> dict[str, dict[str, Any]]:
     files = key in {"file", "path"}
-    if not isinstance(rows, list) or len(rows) > (_MAX_ENTRIES if files else _MAX_GROUPS):
-        raise SealedArchiveError("Invalid archive manifest collection.")
+    limit = _MAX_ENTRIES if files else _MAX_GROUPS
+    if not isinstance(rows, list) or len(rows) > limit:
+        raise SealedArchiveError("Invalid manifest collection.")
     index = {}
     for row in map(_object, rows):
         name = row.get(key)
         if not isinstance(name, str) or name in index:
-            raise SealedArchiveError("Invalid or duplicate archive manifest entry.")
+            raise SealedArchiveError("Invalid or duplicate manifest entry.")
         _require(not files or type(row.get("bytes")) is int, "Invalid archive file size.")
         index[name] = row if files else {**row, "files": _index(row.get("files"), "path")}
     return index
@@ -401,14 +395,12 @@ class _Restore:
             if current is None and known is None and rollback is None:
                 os.mkdir(name, 0o700, **_at(parent))
                 current = _entry(name, parent)
-                if current is not None and stat.S_ISDIR(current.st_mode):
+                if current is not None and S_ISDIR(current.st_mode):
                     self.undo.callback(self._remove_created, folder, current)
-            if (
-                current is None
-                or not stat.S_ISDIR(current.st_mode)
-                or not (os.path.samestat(current, known) if known is not None else rollback is None)
-            ):
+            if current is None or not S_ISDIR(current.st_mode):
                 raise SealedArchiveError("The restore directory changed.")
+            matches = samestat(current, known) if known is not None else rollback is None
+            _require(matches, "The restore directory changed.")
             self.identities[folder] = current
             if _DIR_FLAGS:
                 parent = self._open_dir(folder, name, parent, rollback)
@@ -422,7 +414,7 @@ class _Restore:
         with ExitStack() as trial:
             fd = os.open(name, _DIR_FLAGS, dir_fd=parent)
             trial.callback(os.close, fd)
-            _require(os.path.samestat(self.identities[folder], os.fstat(fd)), "Directory changed.")
+            _require(samestat(self.identities[folder], os.fstat(fd)), "Directory changed.")
             trial.pop_all()
         if rollback is None:
             self.chain[folder] = fd
@@ -436,11 +428,11 @@ class _Restore:
             name = _relative(path, parent)
             current = _entry(name, parent)
             if current is not None:
-                _require(os.path.samestat(identity, current), "An undo entry was replaced.")
-                remove = os.rmdir if stat.S_ISDIR(identity.st_mode) else os.unlink
+                _require(samestat(identity, current), "An undo entry was replaced.")
+                remove = os.rmdir if S_ISDIR(identity.st_mode) else os.unlink
                 remove(name, **_at(parent))
 
-    def group(self, archive: Path, target: Path, prefix: str, entries: list[_Manifest]) -> None:
+    def group(self, archive: Path, target: Path, prefix: str, entries: list[_Record]) -> None:
         fd = self._dir(target)
         with os.scandir(target if fd is None else fd) as scan:
             _require(next(scan, None) is None, "Restore requires clean target directories.")
@@ -457,11 +449,8 @@ class _Restore:
                     self.undo.callback(self._remove_created, output, identity)
                     _copy(reader, writer)
             self._dir(output.parent)
-            with _reader(name, parent) as saved:
-                _require(
-                    os.path.samestat(identity, os.fstat(saved.fileno())), "Restore file changed."
-                )
-                match = _copy(saved, None) == (entry["sha256"], entry["bytes"])
+            with _reader(name, parent, identity) as saved:
+                match = _copy(saved) == (entry["sha256"], entry["bytes"])
                 _require(match, "Restore digest mismatch.")
             self._dir(output.parent)
 
@@ -477,8 +466,7 @@ def restore_sealed_archive(
         opened.callback(restore.trim)
         archive_dir, root = archive_dir.absolute(), root.absolute()
         editions = manifest["editions"]
-        if editions and editions_dir is None:
-            raise SealedArchiveError("Restore requires an explicit editions directory.")
+        _require(not editions or editions_dir is not None, "Missing restore editions directory.")
         for group, prefix, key in _GROUPS:
             for row in manifest[group]:
                 relative = f"{prefix}/{row[key]}"
