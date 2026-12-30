@@ -241,12 +241,18 @@ jobs:
             done < "$tmp_diff"
             if [[ "$run_all" == true || ! -s "$tmp_diff" ]]; then
               selected=()
+              add_apps_script
               for path in web/scripts/iq-proof-*.mjs; do
                 [[ -e "$path" ]] || continue
                 if is_valid_script "${path#web/scripts/}"; then
                   add_script "${path#web/scripts/}"
                 fi
               done
+            fi
+          else
+            if [[ -L web/scripts || -e web/scripts ]] || git cat-file -e "$BASE:web/scripts" 2>/dev/null; then
+              echo "missing or invalid web/scripts directory" >&2
+              exit 1
             fi
           fi
           if (( ${#selected[@]} == 0 )); then
