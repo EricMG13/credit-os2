@@ -261,18 +261,11 @@ def test_a_citation_of_a_page_past_the_ocr_cap_is_not_flagged(
 def test_marked_ocr_is_checked_per_table_cell(task: SimpleNamespace) -> None:
     """`read by OCR` in another cell on the same row must not excuse an unmarked citation cell."""
     expected = (f"{ISSUE} Unmarked citations: line 1 ({NAME}, page 2).",)
-    assert (
-        cpos_launch._ocr_citation_issues(
-            task, f"| read by OCR | Net debt | 4,003.0 | {NAME}, page 2 |"
-        )
-        == expected
-    )
-    assert (
-        cpos_launch._ocr_citation_issues(
-            task, f"| Net debt | 4,003.0 | {NAME}, page 2 | Other.pdf, page 1; read by OCR |"
-        )
-        == expected
-    )
+    for row in (
+        f"| read by OCR | Net debt | 4,003.0 | {NAME}, page 2 |",
+        f"| Net debt | 4,003.0 | {NAME}, page 2 | Other.pdf, page 1; read by OCR |",
+    ):
+        assert cpos_launch._ocr_citation_issues(task, row) == expected
     assert (
         cpos_launch._ocr_citation_issues(
             task, f"| Net debt | 4,003.0 | {NAME}, page 2; read by OCR |"
@@ -341,17 +334,10 @@ def test_table_row_source_citations_of_ocr_pages_are_flagged(
         "| --- | --- | --- | --- |\n"
         "| Net debt | 4,003.0 | a.pdf | page 1 |"
     )
-    assert cpos_launch._ocr_citation_issues(task, table) == (
-        f"{base} Unmarked citations: line 3 (page 1).",
-    )
-    backtick_table = (
-        "| Metric | Value | source_id | Page |\n"
-        "| --- | --- | --- | --- |\n"
-        "| Net debt | 4,003.0 | `a.pdf` | page 1 |"
-    )
-    assert cpos_launch._ocr_citation_issues(task, backtick_table) == (
-        f"{base} Unmarked citations: line 3 (page 1).",
-    )
+    for tbl in (table, table.replace("a.pdf", "`a.pdf`")):
+        assert cpos_launch._ocr_citation_issues(task, tbl) == (
+            f"{base} Unmarked citations: line 3 (page 1).",
+        )
 
 
 def test_ocr_citation_matches_credit_os_chips_scan_on_mixed_and_stray_keys(
@@ -396,17 +382,10 @@ def test_ocr_citation_matches_credit_os_chips_scan_on_mixed_and_stray_keys(
 def test_ocr_added_filter_decorative_vs_quant_variants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    dec_ar = (
-        "Air Canada Corporate Presentation",
-        "Cover 4 Divider 8",
-        "HQ Mühlenplatz 9 Lucerne 2",
-        "Annual Report 2025",
-    )
-    decorative = (
-        *(("Annual Report 2025", o) for o in dec_ar),
-        ("Allwyn AG Q2 2026 Results 27 August 2026", "O2 2026 Results 2/ August 2026"),
-        ("Allwyn AG Q1 2026 Presentation", "QO1 2026 Presentation"),
-    )
+    dec_ar = ("Air Canada Corporate Presentation", "Cover 4 Divider 8", "Annual Report 2025")
+    decorative = [("Annual Report 2025", o) for o in (*dec_ar, "HQ Mühlenplatz 9 Lucerne 2")]
+    decorative += [("Allwyn AG Q2 2026 Results 27 August 2026", "O2 2026 Results 2/ August 2026")]
+    decorative += [("Allwyn AG Q1 2026 Presentation", "QO1 2026 Presentation"), ("S", "try 2")]
     for native, ocr_text in decorative:
         page = f"{native}\n\n[{preparation.OCR_ADDED_MARK}: ok]\n{ocr_text}"
         assert cpos_launch._ocr_added_has_new_figure(page) is False, ocr_text
@@ -415,34 +394,25 @@ def test_ocr_added_filter_decorative_vs_quant_variants(
         pdf = _blank_image_pdf(1000, 700, text=native)
         assert cpos_launch._ocr_pages(SimpleNamespace(prior_issues=None, sources={NAME: pdf})) == {}
 
-    s1 = ("EBITDA5mm", "debt€5", "USD5", "5 BRL", "R$5", "Cash \uffe55", "Margin +5 pp")
-    s2 = ("Debt 5 bln", "5 usd", "Fr. 5")
-    quant = (
-        *(("Summary", o) for o in (*s1, *s2)),
-        ("Annual Report 2025", CHART_OCR),
-        ("Target 25%", "Coupon 1,25%"),
-        ("Ref €1.250 and 5m", "Debt €1.250,5m"),
-        ("Footer page 1", "Margin .5"),
-        ("EBITDA ($bn)\nPage 1", "Q1 4\nQ2 6\nQ3 7\nQ4 9"),
-        ("Net leverage (x)\n2025", "4"),
-        ("Page 12", "FCF \u201312"),
-        ("Ref ID 1234", "Debt 1,234"),
-        ("Ref 042", "Debt 42"),
-        ("Ref 8%", "Coupon 6 3/8%"),
-        ("Tax 7%", "Coupon 5-7%"),
-        ("Page 250", "Debt 1 250"),
-        ("Note 5", "-5"),
-        ("Q1 2026", "O2 2026"),
-        ("Code 07", "EBITDA 7"),
-        (
-            "Margin 15%; Debt $80; Leverage 13x; Rate 11.0%; US$50; Sales 11bn; Line 8",
-            "5% $8 3x 1.0% US$5 1bn -5% ($5m) \u22125 5 EUR",
-        ),
-    )
-    for native, ocr_text in quant:
-        assert cpos_launch._ocr_added_has_new_figure(
-            f"{native}\n\n[{preparation.OCR_ADDED_MARK}: ok]\n{ocr_text}"
-        ) is True, ocr_text
+    s = (
+        "EBITDA5mm|debt€5|USD5|5 BRL|R$5|Cash \uffe55|Margin +5 pp|Debt 5 bln|5 usd|Fr. 5|"
+        "5 $m|5 US$m|5 £bn|5 kEUR|5 MEUR|5 percent|5 turns|5 pts|5 p.a.|5 sfr|5 fr."
+    ).split("|")
+    hdrs = ("Net leverage (x)", "H ($m)", "H (EURm)", "H (in $m)", "DSCR", "LTV", "Tier")
+    q = [("Annual Report 2025", CHART_OCR), ("Target 25%", "Coupon 1,25%"), ("Note 5", "-5")]
+    q += [("Ref €1.250 and 5m", "Debt €1.250,5m"), ("Footer page 1", "Margin .5")]
+    q += [("EBITDA ($bn)\nPage 1", "Q1 4\nQ2 6\nQ3 7\nQ4 9"), ("Page 12", "FCF \u201312")]
+    q += [("Ref ID 1234", "Debt 1,234"), ("Ref 042", "Debt 42"), ("Ref 8%", "Coupon 6 3/8%")]
+    q += [("Tax 7%", "Coupon 5-7%"), ("Page 250", "Debt 1 250"), ("Page 5", "EBITDA 5")]
+    q += [("Code 07", "EBITDA 7")] + [(f"{h}\n2025", "4") for h in hdrs]
+    q += [("Q2 2025 and FY 2026", "O2 2026")] + [("Q1 2026", f"{x}2 2026") for x in ("O", "Q")]
+    q += [("Q2 2026", f"{p} 2026") for p in ("USD O2", "OO2", "QQ2", "OQ2")]
+    q += [("Summary", o) for o in s]
+    n1 = "Margin 15%; Debt $80; Leverage 13x; Rate 11.0%; US$50; Sales 11bn; Line 8"
+    q += [(n1, "5% $8 3x 1.0% US$5 1bn -5% ($5m) \u22125 5 EUR")]
+    for native, ocr_text in q:
+        page = f"{native}\n\n[{preparation.OCR_ADDED_MARK}: ok]\n{ocr_text}"
+        assert cpos_launch._ocr_added_has_new_figure(page) is True, ocr_text
     assert cpos_launch._ocr_added_has_new_figure(f"N\n\n[{preparation.OCR_ADDED_MARK}: bad\nCover")
 
 
@@ -467,27 +437,27 @@ def test_ocr_diagnostics_and_whole_doc_inventory(
     _mock_ocr(monkeypatch, "Net debt 4,003.0 2025\n")
     fp = _text_stream(FOOTER)
     t_short = SimpleNamespace(prior_issues=None, sources={"a.pdf": _make_pdf([fp, b""])})
-    s00 = "| ID | Scope | C |\n| --- | --- | --- |\n| S00 | Search corpus | a.pdf, pages 1–5 |\n"
-    sup = "| Scope | Docs |\n| --- | --- |\n| Supplied issuer documents | a.pdf, pages 1–5 |\n"
-    h_log, h_cap = "## Findings\n\n### Search log\n\n", "## Findings\n\n### Capital structure\n\n"
-    assert len(chk(t_short, f"{h_log}{s00.replace('1–5', '1-2')}")) == 1
+    hdr, pg = "| S | V | C |\n| --- | --- | --- |\n", "a.pdf, pages 1–5"
+    s00 = f"{hdr}| S00 | Search corpus | {pg} |\n"
+    sup = f"{hdr}| Supplied issuer documents and prior analyses | 9M 2025 | {pg} |\n"
+    f_h3, sl = "## Findings\n\n### ", "### Search log\n\n"
+    h_log, h_cap = f"## Findings\n\n{sl}", f"{f_h3}Capital structure\n\n"
+    assert len(chk(t_short, f"{h_log}{s00.replace(pg, 'a.pdf, pages 1-2')}")) == 1
     t5 = SimpleNamespace(prior_issues=None, sources={"a.pdf": _make_pdf([fp, fp, b"", fp, fp])})
-    assert chk(t5, f"{h_log}{s00}") == ()
-    assert chk(t5, f"## Findings\n\n### Search coverage\n\n{sup}") == ()
-    for bad in (
-        f"{h_log}{s00.replace('1–5', '1–3')}",
-        f"## Sources\n\n{s00}",
-        f" ## Sources\n\n### Search log\n\n{s00}",
-        f"## Findings\n\n### Source coverage and period fit\n\n{s00}",
-        f"## Findings\n\n### Analytical appendix\n\n#### Key findings\n\n{s00}",
-        f"{h_cap}| D | Pages searched |\n| --- | --- |\n| USD 4m | a.pdf, pages 1–5 |",
-        f"{h_log}| S | Claim | C |\n| --- | --- | --- |\n"
-        "| Supplied issuer documents | $4m | a.pdf, pages 1–5 |",
-        f"{h_log}| S | Basis |\n| --- | --- |\n"
-        "| Supplied issuer documents | Basis: a.pdf, pages 1–5. |",
-        f"{h_log}{s00.replace('S00', '**S00**')}",
-        f"{h_log}{s00.rstrip()} ; a.pdf, page 3 |\n",
-        f"## Sources\n\n```\n## Findings\n### Search log\n```\n\n{s00}",
-        f"## Findings\n\n### Key findings\n\n<!--\n### Search log\n-->\n\n{s00}",
-    ):
+    assert chk(t5, f"{h_log}{s00}") == () and chk(t5, f"{f_h3}Search coverage\n\n{sup}") == ()
+    claims = "4m|4b|4k|4 tn|4 mln|4 mio|4 bln|4 pct|4 percent|4 basis points|4 times".split("|")
+    claims += "4 US$|Fr. 4|4.5 x|EURm 4|4,003|4.2|$4m|Basis: ok|**Basis:** ok|basis: ok".split("|")
+    h3s = ("Key findings", "Bottom line", "Analytical appendix", "Source coverage and period fit")
+    h_subs = ("Source coverage and period fit", "Analytical appendix\n\n#### Key findings")
+    h_subs += ("Search log\n\n##### Search log", *(f"{h3}\n\n#### Search log" for h3 in h3s))
+    bad_docs = [f"{h_log}{s00.replace('1–5', '1–3')}", f"## Sources\n\n{s00}"]
+    bad_docs += [f" ## Sources\n\n{sl}{s00}", f"{h_log}{s00.replace('S00', '**S00**')}"]
+    bad_docs += [f"{h_log}{s00.rstrip()} ; a.pdf, page 3 |\n"]
+    bad_docs += [f"{f_h3}{h}\n\n{s00}" for h in h_subs]
+    bad_docs += [f"{h_cap}| D | Pages searched |\n| --- | --- |\n| USD 4m | {pg} |"]
+    sup_r = f"{h_log}{hdr}| Supplied issuer documents"
+    bad_docs += [f"{sup_r} extra | ok | {pg} |\n", *(f"{sup_r} | {c} | {pg} |\n" for c in claims)]
+    bad_docs += [f"## Sources\n\n```\n## Findings\n{sl}```\n\n{s00}"]
+    bad_docs += [f"{f_h3}Key findings\n\n<!--\n{sl}-->\n\n{s00}"]
+    for bad in bad_docs:
         assert len(chk(t5, bad)) == 1, bad

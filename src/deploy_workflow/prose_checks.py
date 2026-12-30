@@ -3020,7 +3020,6 @@ class _TableBlock:
     held: list[_Figure]
     currency_text: str
     noted: list[_Figure]
-    currencies: frozenset[str]
 
 
 def _visible_tables(lines: list[tuple[int, str]]) -> list[_Visible]:
@@ -3055,21 +3054,23 @@ def _is_excluded_lead_state(headings: Mapping[int, str]) -> bool:
     )
 
 
+def _is_table_line(text: str) -> bool:
+    stripped = text.lstrip(" ")
+    return len(text) - len(stripped) <= 3 and stripped.startswith("|")
+
+
 def _is_gfm_separator_line(line: str) -> bool:
-    cells = _cells(line) if line.lstrip().startswith("|") else []
+    cells = _cells(line) if _is_table_line(line) else []
     return bool(cells) and all(re.fullmatch(r":?-+:?", cell) for cell in cells)
 
 
 def _build_table_block(rows: list[str]) -> _TableBlock | None:
-    if not rows or not (held := _held_figures([_stated(line) for line in rows])):
+    if len(rows) < 3 or not _is_gfm_separator_line(rows[1]):
+        return None
+    if not (held := _held_figures([_stated(line) for line in rows])):
         return None
     currency_text = "\n".join(rows)
-    return _TableBlock(
-        held,
-        currency_text,
-        _figures(currency_text),
-        frozenset(c for f in held if (c := f.ccy or f.currency)),
-    )
+    return _TableBlock(held, currency_text, _figures(currency_text))
 
 
 def _table_and_calc_held(text: str) -> tuple[_TableBlock, ...]:
@@ -3097,7 +3098,7 @@ def _table_and_calc_held(text: str) -> tuple[_TableBlock, ...]:
         elif (
             line.number in excluded
             or _is_excluded_lead_state(headings)
-            or not line.text.lstrip().startswith("|")
+            or not _is_table_line(line.text)
         ):
             flush()
         else:
@@ -3127,42 +3128,60 @@ def _unit_family(figure: _Figure) -> str | None:
     return "amount" if unit in _SCALE_EXP or (unit is None and _held_ccy(figure)) else unit
 
 
-def _same_magnitude(figure: _Figure, other: _Figure) -> bool:
-    if _scaled_decimal(figure) == _scaled_decimal(other):
-        return True
-    fig_scale, other_scale = _fig_scale(figure), _fig_scale(other)
-    if (fig_scale is None) != (other_scale is None):
-        return (
-            Decimal(figure.number) == Decimal(other.number)
-            and _unit_family(figure) == "amount"
-            and _unit_family(other) == "amount"
+def _scale_exp_of(figure: _Figure) -> int | None:
+    scale = _fig_scale(figure)
+    if scale is not None:
+        return _SCALE_EXP[scale]
+    return 0 if _effective_unit(figure) is None else None
+
+
+def _scaled_match(figure: _Figure, other: _Figure) -> bool:
+    f_exp, o_exp = _scale_exp_of(figure), _scale_exp_of(other)
+    if f_exp is None or o_exp is None:
+        return False
+    fig_val, other_val = Decimal(figure.number), Decimal(other.number)
+    if other_val != 0 and fig_val == 0:
+        return False
+    shift = o_exp - f_exp
+    size = len(other.number) + abs(shift) + figure.raw_places + 8
+    with localcontext(Context(prec=size, Emax=max(size, 999))):
+        exact = other_val.scaleb(shift)
+        if fig_val == exact:
+            return True
+        return (f_exp - figure.raw_places) >= (o_exp - other.raw_places) and fig_val in (
+            exact.quantize(Decimal(1).scaleb(-figure.raw_places), ROUND_HALF_UP),
+            exact.quantize(Decimal(1).scaleb(-figure.raw_places), ROUND_HALF_EVEN),
         )
-    keep = fig_scale is not None
-    norm = figure._replace(
-        negative=other.negative,
-        bracketed=other.bracketed,
-        currency=other.currency,
-        ccy=other.ccy,
-        unit=figure.unit if keep else other.unit,
-        inferred_scale=figure.inferred_scale if keep else other.inferred_scale,
-        inferred_unit=figure.inferred_unit if keep else other.inferred_unit,
-        duration=figure.duration if keep else other.duration,
+
+
+def _raw_match(figure: _Figure, other: _Figure) -> bool:
+    fig_val, other_val = Decimal(figure.number), Decimal(other.number)
+    if fig_val == other_val:
+        return True
+    if figure.raw_places >= other.raw_places or (other_val != 0 and fig_val == 0):
+        return False
+    return _matches_quantized(
+        other_val, fig_val, figure.raw_places, len(other.number) + figure.raw_places + 8
     )
-    return _fidelity_problem(norm, [other], allow_rounding=True) is None
 
 
 def _contradicts_figure(figure: _Figure, other: _Figure) -> bool:
-    if not (_same_magnitude(figure, other) or _same_magnitude(other, figure)):
+    scaled = _scaled_match(figure, other) or _scaled_match(other, figure)
+    raw = _raw_match(figure, other) or _raw_match(other, figure)
+    if not (scaled or raw):
         return False
     fig_ccy, other_ccy = _held_ccy(figure), _held_ccy(other)
     fig_unit, other_unit = _unit_family(figure), _unit_family(other)
+    dropped_scale = (
+        raw
+        and not scaled
+        and (_fig_scale(figure) is None) != (_fig_scale(other) is None)
+        and fig_unit == other_unit == "amount"
+    )
     return (
         figure.negative != other.negative
         or (fig_ccy is not None and other_ccy is not None and not _ccy_agree(fig_ccy, other_ccy))
-        or (
-            (_fig_scale(figure) is None) != (_fig_scale(other) is None)
-            and Decimal(figure.number) == Decimal(other.number)
-        )
+        or dropped_scale
         or (fig_unit is not None and other_unit is not None and fig_unit != other_unit)
     )
 
@@ -3190,11 +3209,12 @@ def _table_block_matches(figure: _Figure, block: _TableBlock) -> bool:
         or _held_only_in(figure, block.held, block.noted) is not None
     ):
         return False
-    if figure.currency is None or any(
-        h.currency is not None and _ccy_agree(figure.ccy, h.currency) for h in matches
-    ):
-        return True
-    return not block.currencies or any(_ccy_agree(figure.ccy, c) for c in block.currencies)
+    fig_ccy = _held_ccy(figure)
+    if fig_ccy is not None:
+        return any(h.ccy is not None and _ccy_agree(fig_ccy, h.ccy) for h in matches)
+    if figure.currency is not None:
+        return any(h.currency == figure.currency for h in matches)
+    return True
 
 
 def _lead_year_problem(lead: str, body_text: str) -> str | None:
@@ -3227,9 +3247,7 @@ def _non_year_figures(text: str) -> list[_Figure]:
     return [fig for fig in _figures(text, passage=True) if not _is_bare_prose_year(fig)]
 
 
-def _lead_problem(
-    paragraph: list[_Line], blocks: Sequence[_TableBlock] = ()
-) -> str | None:
+def _lead_problem(paragraph: list[_Line], blocks: Sequence[_TableBlock] = ()) -> str | None:
     first, *body = paragraph
     if not first.text.startswith(_LEAD + " "):
         return "start the paragraph with a separate `Lead: …` line"

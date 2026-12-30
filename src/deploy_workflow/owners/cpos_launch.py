@@ -3211,38 +3211,54 @@ def _cpnews_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
 
 
 _OCR_SPLIT = re.compile(r"[^\s|]+")
-_OCR_ISO_LIST = (
-    "usd|eur|cad|gbp|chf|aud|jpy|sek|nok|dkk|pln|czk|cny|rmb|hkd|sgd|nzd|"
-    "mxn|brl|inr|krw|zar|huf|ron|try|twd"
+_OCR_SCALE_SFX = r"k|m|mm|mn|mio|mln|b|bn|bln|t|tn"
+_OCR_ISO_CI = (
+    "usd|eur|cad|gbp|chf|aud|jpy|sek|nok|dkk|pln|czk|cny|rmb|hkd|sgd|"
+    "nzd|mxn|brl|inr|krw|zar|huf|ron|twd"
 )
+_OCR_ISO_ALL = "|".join(sorted(CURRENCY_CODES | {"RMB", "BGN"}))
+_OCR_ISO_TOK = (
+    rf"(?:(?:{_OCR_SCALE_SFX})?(?-i:{_OCR_ISO_ALL})(?:{_OCR_SCALE_SFX})?"
+    rf"|(?i:{_OCR_ISO_CI})(?:{_OCR_SCALE_SFX})?)"
+)
+_OCR_SYM_CCY = rf"(?:[$€£¥₹\uffe5]|(?:[A-Za-z]{{1,3}})\$)(?:{_OCR_SCALE_SFX})?"
 _OCR_UNIT = re.compile(
-    rf"^(?:%|pct|pp|bps?|basis|points?|percentage|x|times|k|m|mm|mn|mio|mln|b|bn|bln|t|tn|"
-    rf"thousand|million|billion|trillion|years?|yrs?|months?|mos?|days?|notches?|"
-    rf"(?:{_OCR_ISO_LIST})(?:k|m|mm|mn|b|bn|t|tn)?)$",
+    rf"^(?:%|pct|pp|bps?|basis|points?|percentage|x|times|{_OCR_SCALE_SFX}|"
+    r"thousand|million|billion|trillion|years?|yrs?|months?|mos?|days?|notches?|"
+    rf"percent|turns?|pts?|p\.a\.?|dollars?|euros?|pounds?|sfr|fr\.?|{_OCR_ISO_TOK})$",
     re.IGNORECASE,
 )
-_OCR_CCY = re.compile(
-    r"^(?:[-+\u2212\u2013\u2014]|[$€£¥₹\uffe5]|(?:US|CA|C|A|HK|NZ|S|R|MX)\$)$", re.IGNORECASE
-)
+_OCR_CCY = re.compile(rf"^(?:[-+\u2212\u2013\u2014]|{_OCR_SYM_CCY})$", re.IGNORECASE)
 _OCR_FRACTION = re.compile(r"^\d+/\d+%?$")
-_OCR_QUARTER_TYPO = re.compile(r"^[qQoO]{1,2}([1-4])$")
+_OCR_QUARTER_TYPO = re.compile(r"^(?:o|qo)([1-4])$", re.IGNORECASE)
 _OCR_HEADER_UNIT_CUE = re.compile(
-    r"\(\s*(?:%|x|bps|years?|months?|[$€£¥₹]|(?:usd|eur|cad|gbp|chf)\b[^)]{0,15})\s*\)"
-    r"|\b(?:leverage|ebitda|coupon|tenor|margin|spread|yield|capex|revenue|debt|fcf)\b",
+    rf"\(\s*(?:in\s+)?(?:%|x|bps|years?|months?|{_OCR_SYM_CCY}|{_OCR_ISO_TOK}"
+    rf"(?:\s+(?:{_OCR_SCALE_SFX}|(?:thousand|million|billion|trillion)s?))?)\s*\)"
+    r"|\b(?:leverage|ebitda|coupon|tenor|margin|spread|yield|capex|revenue|debt|fcf"
+    r"|dscr|ltv|interest\s+coverage|multiple|cash|liquidity|net\s+sales"
+    r"|operating\s+profit|net\s+income|tier)\b",
     re.IGNORECASE,
 )
 _INVENTORY_H3_CF = frozenset(
     {"search log", "search coverage", "source coverage and gaps", "evidence search log"}
 )
+_INVENTORY_LABELS_CF = frozenset(
+    {"supplied issuer documents", "supplied issuer documents and prior analyses"}
+)
+_INVENTORY_BASIS_RE = re.compile(r"^\s*\*{0,2}basis\s*:", re.IGNORECASE)
 _INVENTORY_FINANCIAL_RE = re.compile(
-    rf"(?:[$€£¥₹\uffe5]\s*[-\u2212]?\d|\b(?:{_OCR_ISO_LIST})\s*[-\u2212]?\d"
-    rf"|\d\s*(?:{_OCR_ISO_LIST})\b|\d\s*%|\d+x\b|\d\s*bps?\b|\bbps\b"
-    rf"|\d\s*(?:thousand|million|billion|trillion|mm|mn|bn)\b)",
+    rf"(?:{_OCR_SYM_CCY}\s*[-\u2212]?\d|\d\s*{_OCR_SYM_CCY}"
+    rf"|(?:^|[^A-Za-z]){_OCR_ISO_TOK}\s*[-\u2212]?\d|\d\s*{_OCR_ISO_TOK}(?![A-Za-z])"
+    rf"|\b(?:sfr|fr\.?)\s*[-\u2212]?\d|\d\s*(?:sfr|fr\.?)(?![A-Za-z])|\d\s*%"
+    r"|\d\s*(?:pct|percent|bps?|basis\s+points?|x|times|dollars?|euros?|pounds?"
+    r"|(?-i:m)|b|k|tn|mln|mio|bln|mm|mn|bn|thousand|million|billion|trillion)\b"
+    r"|\bbps\b|\d{1,3}(?:,\d{3})+|\d+\.\d+)",
     re.IGNORECASE,
 )
 
 
-class _OcrContext(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class _OcrContext:
     index: KeyIndex
     ocr_pages: Mapping[str, frozenset[int]]
     page_counts: Mapping[str, int]
@@ -3257,22 +3273,18 @@ class _OcrSegment(NamedTuple):
 
 def _clean_ocr_token(raw: str) -> str:
     tok = raw.lstrip("\"'“‘«„[{")
-    while tok:
-        if tok[-1] in ",;:?!\"'”’»„/" or (tok[-1] == "." and not re.search(r"\d\.\.$", tok)):
-            tok = tok[:-1]
-        elif (tok[-1] == ")" and tok.count(")") > tok.count("(")) or (
-            tok[-1] == "]" and tok.count("]") > tok.count("[")
-        ):
-            tok = tok[:-1]
-        else:
-            break
+    while tok and (
+        tok[-1] in ",;:?!\"'”’»„/"
+        or (tok[-1] == "." and not re.search(r"\d\.\.$", tok))
+        or (tok[-1] == ")" and tok.count(")") > tok.count("("))
+        or (tok[-1] == "]" and tok.count("]") > tok.count("["))
+    ):
+        tok = tok[:-1]
     return tok
 
 
 def _ocr_cue(tok: str) -> bool:
-    return bool(
-        tok and (_OCR_CCY.fullmatch(tok) or _OCR_UNIT.fullmatch(tok) or tok in {"Fr", "SFr"})
-    )
+    return bool(tok and (_OCR_CCY.fullmatch(tok) or _OCR_UNIT.fullmatch(tok)))
 
 
 def _join_ocr_token(tokens: Sequence[str], idx: int) -> tuple[bool, str]:
@@ -3297,13 +3309,14 @@ def _extract_ocr_tokens(
     for idx, tok in enumerate(tokens):
         if not re.search(r"\d", tok):
             continue
+        prev_t = tokens[idx - 1] if idx > 0 else ""
         next_t = tokens[idx + 1] if idx + 1 < len(tokens) else ""
         if (
             skip_quarter_for is not None
+            and not _ocr_cue(prev_t)
             and (qm := _OCR_QUARTER_TYPO.fullmatch(tok)) is not None
             and re.fullmatch(r"20\d\d", next_t)
-            and re.search(rf"\bq{qm[1]}\b", skip_quarter_for, re.IGNORECASE) is not None
-            and re.search(rf"\b{next_t}\b", skip_quarter_for) is not None
+            and re.search(rf"\bq{qm[1]}\s+{next_t}\b", skip_quarter_for, re.IGNORECASE) is not None
         ):
             continue
         is_b1, item = _join_ocr_token(tokens, idx)
@@ -3324,12 +3337,10 @@ def _ocr_added_has_new_figure(page_text: str) -> bool:
     ocr_added = rest.split("]", 1)[1]
     nat_sig, nat_b1, nat_plain = _extract_ocr_tokens(native)
     ocr_sig, ocr_b1, _ = _extract_ocr_tokens(ocr_added, skip_quarter_for=native)
-    if ocr_sig - (nat_sig | nat_plain):
+    if ocr_sig - (nat_sig | nat_plain) or (ocr_b1 and _OCR_HEADER_UNIT_CUE.search(ocr_added)):
         return True
     new_b1 = ocr_b1 - nat_b1 - nat_plain
-    return len(new_b1) >= 3 or bool(
-        new_b1 and (_OCR_HEADER_UNIT_CUE.search(native) or _OCR_HEADER_UNIT_CUE.search(ocr_added))
-    )
+    return len(new_b1) >= 3 or bool(new_b1 and _OCR_HEADER_UNIT_CUE.search(native))
 
 
 def _ocr_pages_and_counts(task: HandoffTask) -> tuple[dict[str, frozenset[int]], dict[str, int]]:
@@ -3421,14 +3432,21 @@ def _update_ocr_headings(line: str, headings: dict[int, str]) -> None:
         headings[level] = re.sub(r"[ \t]+#+[ \t]*$", "", title).strip().casefold()
 
 
-def _is_inventory_row(cells: Sequence[str], h2: str, sub: str) -> bool:
-    if h2 != "findings" or sub not in _INVENTORY_H3_CF or len(cells) < 2:
+def _is_inventory_row(cells: Sequence[str], headings: Mapping[int, str]) -> bool:
+    if (
+        headings.get(2, "") != "findings"
+        or headings.get(3, "") not in _INVENTORY_H3_CF
+        or any(lvl in headings for lvl in (4, 5, 6))
+        or len(cells) < 2
+    ):
         return False
     first = cells[0].strip()
     is_inv = (
         first == "S00" and "search corpus" in cells[1].strip().casefold()
-    ) or first.casefold().startswith("supplied issuer documents")
-    return is_inv and not any(_INVENTORY_FINANCIAL_RE.search(cell) for cell in cells)
+    ) or first.casefold() in _INVENTORY_LABELS_CF
+    return is_inv and not any(
+        _INVENTORY_FINANCIAL_RE.search(cell) or _INVENTORY_BASIS_RE.match(cell) for cell in cells
+    )
 
 
 def _ocr_segments(lines: Sequence[str], source_names: Mapping[str, str]) -> Iterator[_OcrSegment]:
@@ -3456,8 +3474,7 @@ def _ocr_segments(lines: Sequence[str], source_names: Mapping[str, str]) -> Iter
         if all(_TABLE_SEP.fullmatch(c) for c in cells):
             continue
         row_src = _row_source(cells, headers, source_names)
-        sub = next((headings[lvl] for lvl in range(6, 2, -1) if lvl in headings), "")
-        inv = _is_inventory_row(cells, headings.get(2, ""), sub)
+        inv = _is_inventory_row(cells, headings)
         for col_index, cell in enumerate(cells):
             yield _OcrSegment(line_no, cell, row_src if col_index > 0 else None, inv)
 
