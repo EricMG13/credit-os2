@@ -6,7 +6,7 @@ import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 
@@ -16,8 +16,10 @@ from tools.verify_release_rollback import RollbackInputs, main, verify_release_r
 _N1 = "1" * 40
 _COLUMNS = "origin_state,origin_cause,revision_id,restore_generation,pending_marker,create_result"
 _TABLES = ["screen_app_refs", "baselines", "notifications", "market_cut_over", "market_matched"]
-_FAMILIES = dict(chat=1, iq1b=1, iq1bfork=1, iq1bqueue=4, thesis=2, iq2chat=2) | dict(
-    iq2workbench=8, iq2stepholds=1, iq2notes=1, publications=2, monitoring=1, scenarios=1
+_FAMILIES = (
+    {"chat": 1, "iq1b": 1, "iq1bfork": 1, "iq1bqueue": 4, "thesis": 2, "iq2chat": 2}
+    | {"iq2workbench": 8, "iq2stepholds": 1, "iq2notes": 1, "publications": 2}
+    | {"monitoring": 1, "scenarios": 1}
 )
 _KEYS = (
     'revoked_grants:[7,"issuer"]',
@@ -36,7 +38,7 @@ def _bundle(path: Path, commit: str, link: object, *, fault: str = "") -> str:
     if fault == "inner":
         files["src/example.py"] = b"value = 2\n"
     files["bundle-manifest.json"] = json.dumps({"source_commit": commit, "files": hashes}).encode()
-    with ZipFile(path, "w") as archive:
+    with ZipFile(path, "w", ZIP_DEFLATED) as archive:
         for name, data in files.items():
             archive.writestr(name, data)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -45,32 +47,10 @@ def _bundle(path: Path, commit: str, link: object, *, fault: str = "") -> str:
     return digest
 
 
-def _store(path: Path, version: int, meta: str) -> None:
-    path.parent.mkdir(exist_ok=True)
-    with closing(sqlite3.connect(path)) as db, db:
-        if meta != "meta":
-            db.execute(f"PRAGMA user_version = {version}")
-        if meta == "meta":
-            db.execute("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT)")
-            db.execute("INSERT INTO meta VALUES ('schema_version', ?)", (str(version),))
-        elif meta == "schema_meta":
-            db.execute("CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT)")
-            db.execute("INSERT INTO schema_meta VALUES ('schema_version', ?)", (str(version),))
-        if path.name == "iq.db":
-            db.executemany(
-                "INSERT INTO meta VALUES (?, ?)",
-                ((f"{key}_schema_version", version) for key, version in _FAMILIES.items()),
-            )
-        if path.name == "host_private.db":
-            db.execute("CREATE TABLE host_restore_state(singleton, generation, authority_revision)")
-            db.execute("INSERT INTO host_restore_state VALUES (1, 2, 'tuesday')")
-            db.execute("CREATE TABLE visible(item TEXT PRIMARY KEY)")
-
-
 @pytest.fixture
 def release(tmp_path: Path) -> RollbackInputs:
     root = tmp_path / "stores"
-    root.mkdir()
+    (root / "_engine").mkdir(parents=True)
     stores: dict[str, dict[str, object]] = {}
     for name, version, meta in (
         ("accounts.db", 4, "meta"),
@@ -81,8 +61,22 @@ def release(tmp_path: Path) -> RollbackInputs:
         ("signal.db", 15, "meta"),
         ("shared_catalog.db", 1, "schema_meta"),
     ):
-        _store(root / name, version, meta)
+        with closing(sqlite3.connect(root / name)) as db, db:
+            if meta != "meta":
+                db.execute(f"PRAGMA user_version = {version}")
+            if meta:
+                db.execute(f"CREATE TABLE {meta}(key TEXT PRIMARY KEY, value TEXT)")
+                db.execute(f"INSERT INTO {meta} VALUES ('schema_version', ?)", (str(version),))
         stores[name] = {"max_version": version}
+    with closing(sqlite3.connect(root / "host_private.db")) as db, db:
+        db.execute("CREATE TABLE host_restore_state(singleton, generation, authority_revision)")
+        db.execute("INSERT INTO host_restore_state VALUES (1, 2, 'tuesday')")
+        db.execute("CREATE TABLE visible(item TEXT PRIMARY KEY)")
+    with closing(sqlite3.connect(root / "iq.db")) as db, db:
+        db.executemany(
+            "INSERT INTO meta VALUES (?, ?)",
+            ((f"{key}_schema_version", version) for key, version in _FAMILIES.items()),
+        )
     stores["iq.db"].update(journal_mode="delete", families=_FAMILIES)
     for table in ("watchlists", "screens"):
         tables = [table, "save_operations", *(_TABLES if table == "screens" else [])]
@@ -92,22 +86,19 @@ def release(tmp_path: Path) -> RollbackInputs:
             for extra in tables[2:]:
                 db.execute(f"CREATE TABLE {extra}(id)")
         stores[f"{table}.db"] = {"required_columns": _COLUMNS.split(","), "required_tables": tables}
-    spec = tmp_path / "compat.json"
-    fields = ["revoked_grants", "withdrawn_notes", "revoked_desk_memberships"]
-    spec.write_text(json.dumps(dict(source_commit=_N1, stores=stores, supported_r6_fields=fields)))
-    authority = tmp_path / "authority.json"
-    pins = dict(authority_revision="tuesday", restore_generation=2, dated_at="2025-12-02T00:00:00Z")
-    authority.write_text(
-        json.dumps(
-            dict(
-                pins,
-                reconciliation_complete=True,
-                revoked_grants=[{"actor_id": 7, "issuer_id": "issuer"}],
-                withdrawn_notes=[42],
-                revoked_desk_memberships=[{"actor_id": 7, "desk_id": "desk"}],
-            )
-        )
-    )
+    spec, authority = tmp_path / "compat.json", tmp_path / "authority.json"
+    fields = [key.split(":", 1)[0] for key in _KEYS]
+    spec_data = {"source_commit": _N1, "stores": stores, "supported_r6_fields": fields}
+    spec.write_text(json.dumps(spec_data))
+    pins = {"authority_revision": "tuesday", "restore_generation": 2}
+    revocations = {
+        "dated_at": "2025-12-02T00:00:00Z",
+        "reconciliation_complete": True,
+        "revoked_grants": [{"actor_id": 7, "issuer_id": "issuer"}],
+        "withdrawn_notes": [42],
+        "revoked_desk_memberships": [{"actor_id": 7, "desk_id": "desk"}],
+    }
+    authority.write_text(json.dumps(pins | revocations))
     previous, candidate = tmp_path / "old.zip", tmp_path / "new.zip"
     digest = _bundle(previous, _N1, None)
     _bundle(candidate, "2" * 40, {"name": previous.name, "sha256": digest})
@@ -122,23 +113,46 @@ def _probe(scratch: Path, authority: Authority) -> dict[str, str]:
     return {key: "allowed" if key in visible else "denied" for key in _KEYS}
 
 
-def test_pass(release: RollbackInputs, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_probe_json(release: RollbackInputs, monkeypatch: pytest.MonkeyPatch) -> None:
     host = release.stores_dir / "host_private.db"
     before = host.read_bytes()
     assert verify_release_rollback(release, reader_probe=_probe).passed
     assert host.read_bytes() == before
+
+    def digest(pairs: list[tuple[str, str]]) -> str:
+        return hashlib.sha256(json.dumps(sorted(pairs), separators=(",", ":")).encode()).hexdigest()
+
+    stores = json.loads(release.n1_compat_spec.read_bytes())["stores"]
+    pairs = [
+        (name, digest([("", hashlib.sha256((release.stores_dir / name).read_bytes()).hexdigest())]))
+        for name in stores
+    ]
+    pins = {"source_commit": _N1, "restore_generation": 2, "authority_revision": "tuesday"}
+    record = pins | {
+        "stores_sha256": digest(pairs),
+        "authority_sha256": hashlib.sha256(release.authority.read_bytes()).hexdigest(),
+        "outcomes": dict.fromkeys(_KEYS, "denied"),
+    }
     receipt = release.authority.with_name("observations.json")
-    outcomes = dict.fromkeys(_KEYS, "denied")
-    record = dict(source_commit=_N1, restore_generation=2, authority_revision="tuesday")
-    receipt.write_text(json.dumps(dict(record, outcomes=outcomes)))
+    receipt.write_text(json.dumps(record))
     argv = ["verify_release_rollback.py", "--json", "--reader-probe-json", str(receipt)]
     for flag, path in vars(release).items():
         argv.extend([f"--{flag.replace('_', '-')}", str(path)])
     monkeypatch.setattr(sys, "argv", argv)
     assert main() == 0
-    del outcomes[_KEYS[0]]
-    receipt.write_text(json.dumps(dict(record, outcomes=outcomes)))
+    receipt.write_text(json.dumps(record | {"outcomes": dict.fromkeys(_KEYS[1:], "denied")}))
     assert main() == 1
+    receipt.write_text(json.dumps(record))
+    with closing(sqlite3.connect(host)) as db, db:
+        db.execute("INSERT INTO visible VALUES ('changed since observation')")
+    assert main() == 1
+    result = verify_release_rollback(release, reader_probe_json=receipt)
+    assert result.reason_code == "n1_revocation_enforcement_failed"
+
+
+def test_oversized_bundle_member(release: RollbackInputs, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tools.verify_release_rollback._MEMBER_LIMIT", 9, raising=False)
+    assert verify_release_rollback(release, reader_probe=_probe).reason_code == "digest_mismatch"
 
 
 @pytest.mark.parametrize("fault", ["outer", "inner", "link"])
