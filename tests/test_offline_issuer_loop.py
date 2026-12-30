@@ -324,12 +324,14 @@ def test_partial_scan_corrupt_json(tmp_path: Path, monkeypatch: Any) -> None:
     assert by_id["iss2"]["candidate"]["complete"] is True and by_id["iss2"]["regressions"] == []
 
 
-def test_format_error_and_partial_scan_symlinks(tmp_path: Path) -> None:
+def test_format_error_and_partial_scan_symlinks(tmp_path: Path, monkeypatch: Any) -> None:
     assert oil._format_error(OSError()) == "OSError"
-    secret = f"{Path.home()}/dir sk-abcdefghij\nnext\tline  " + ("x" * 260)
+    fake_home = tmp_path / "fake-home"
+    monkeypatch.setenv("HOME", str(fake_home))
+    secret = f"{fake_home}/dir sk-abcdefghij\nnext\tline  " + ("x" * 260)
     formatted = oil._format_error(RuntimeError(secret))
     assert "\n" not in formatted and "sk-abcdefghij" not in formatted
-    assert str(Path.home()) not in formatted and "[REDACTED]" in formatted
+    assert str(fake_home) not in formatted and "~" in formatted and "[REDACTED]" in formatted
     assert len(formatted) == 240 and formatted.endswith("...")
 
     out = tmp_path / "out"
@@ -343,6 +345,94 @@ def test_format_error_and_partial_scan_symlinks(tmp_path: Path) -> None:
     assert spec.scan_json is None and spec.scan_error and "symlink" in spec.scan_error
 
     (out / "iss1-signature-scan.json").unlink()
-    (out / "iss1").symlink_to(tmp_path / "real-run")
+    real_run = _make_run(tmp_path / "real-run", issues=["Basis line"])
+    (out / "iss1").symlink_to(real_run)
     spec2 = oil._collect_partial_artifacts(item, ns, {}, RuntimeError("boom"))
     assert spec2.scan_json is None and spec2.scan_error and "symlink" in spec2.scan_error
+    scored2 = oil.score_run(spec2)
+    assert not scored2["complete"] and scored2["expected_modules"] == 0
+    assert scored2["modules_with_requests"] == 0 and scored2["issue_counts"] == {}
+    assert scored2["execution_error"] == "boom" and scored2["scan_error"] == spec2.scan_error
+    assert {"incomplete_run", "execution_error", "signature_scan_failed"} <= set(
+        oil.evaluate_regressions(scored2, None)
+    )
+    bare = oil.score_run(oil.ScoreSpec("iss1", out / "iss1"))
+    assert "Refusing symlink run_dir" in bare["execution_error"]
+    assert oil._pick_completion(out / "iss1") == {}
+    assert oil.offline_loop_checks.pick_completion(out / "iss1") == {}
+
+
+def test_read_requests_skips_symlinks(tmp_path: Path) -> None:
+    ext = _make_run(tmp_path / "ext", issues=["Basis line"])
+    (rd1 := tmp_path / "rd1").mkdir()
+    (rd1 / "requests").symlink_to(ext / "requests")
+    assert oil._read_requests(rd1)["modules_with_requests"] == 0
+    ((rd2 := tmp_path / "rd2") / "requests").mkdir(parents=True)
+    (rd2 / "requests" / "CP-1").symlink_to(ext / "requests" / "CP-1")
+    (hp := rd2 / "requests" / "CP-2" / ("b" * 64)).mkdir(parents=True)
+    (hp / "1.response.md").write_text("# CP-2\n", encoding="utf-8")
+    (hp / "1.review.json").symlink_to(ext / "requests/CP-1" / ("a" * 64) / "1.review.json")
+    (rd2 / "requests/CP-2/symhash").symlink_to(ext / "requests/CP-1" / ("a" * 64))
+    res = oil._read_requests(rd2)
+    assert res["attempts_by_module"] == {"CP-2": 1} and res["issue_counts"] == {}
+
+
+def test_corrupt_artifacts_do_not_abort_score_manifest(tmp_path: Path, capsys: Any) -> None:
+    r1 = _make_run(tmp_path / "c1")
+    for rel in (
+        "workflow.json",
+        "deliveries/d1/report-view.json",
+        f"requests/CP-1/{'a' * 64}/1.review.json",
+    ):
+        (r1 / rel).write_text("{bad", encoding="utf-8")
+    (tmp_path / "c1/run-logs/driver-log.jsonl").write_text("123\n{bad\n", encoding="utf-8")
+    _wj(sr1 := tmp_path / "sr1" / "second-reading.json", {"sources": []})
+    (sr1.parent / "pack.json").write_text("{bad", encoding="utf-8")
+    (sr_bad := tmp_path / "sr_bad").mkdir()
+    (sr_bad / "second-reading.json").write_text("{bad", encoding="utf-8")
+    assert oil.summarize_second_reading(sr_bad, sr_errs := []) == {"status": "missing"}
+    assert "second-reading.json" in sr_errs[0]
+    r2 = _make_run(tmp_path / "c2")
+    iss1 = {"issuer_id": "iss1", "existing_run_dir": str(r1), "second_reading_dir": str(sr1.parent)}
+    iss2 = {"issuer_id": "iss2", "existing_run_dir": str(r2)}
+    _wj(m := tmp_path / "m.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [iss1, iss2]})
+    assert _sc(m, out := tmp_path / "out") == 1
+    assert "Warning:" in capsys.readouterr().err
+    card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
+    by_id = {row["issuer_id"]: row for row in card["issuers"]}
+    errs = "\n".join(by_id["iss1"]["candidate"]["artifact_errors"])
+    tags = ("workflow.json", "report-view.json", "1.review.json", "driver-log.jsonl", "pack.json")
+    assert all(tag in errs for tag in tags)
+    assert {"incomplete_run", "corrupt_artifact"} <= set(by_id["iss1"]["regressions"])
+    assert by_id["iss2"]["candidate"]["complete"] is True and by_id["iss2"]["regressions"] == []
+    assert "iss1 (artifact)" in (out / "scorecard.md").read_text(encoding="utf-8")
+
+
+def test_partial_second_reading_guards_and_stderr_redaction(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    (ctx := tmp_path / "ctx.json").write_text("{}", encoding="utf-8")
+    (src := tmp_path / "src").mkdir()
+    (pdf := src / "doc.pdf").write_bytes(b"%PDF-1.4\n")
+    (out := tmp_path / "out").mkdir()
+    ns = oil.argparse.Namespace(out=out, second_reading="auto", manifest=tmp_path / "m.json")
+    item = {"issuer_id": "iss1", "context_path": str(ctx), "sources_dir": str(src)}
+    (out / "iss1-second-reading").symlink_to(tmp_path / "target-sr")
+    assert oil._maybe_partial_second_reading(item, ns, {}) is True
+    assert "Refusing symlink D1119 path" in capsys.readouterr().err
+    (out / "iss1-second-reading").unlink()
+    (out / "iss1-second-reading").mkdir()
+    (out / "iss1-second-reading" / "second-reading.json").symlink_to(tmp_path / "target.json")
+    assert oil._maybe_partial_second_reading(item, ns, {}) is True
+    assert "Refusing symlink D1119 path" in capsys.readouterr().err
+    monkeypatch.setattr(oil, "_real_files", lambda _p: (_ for _ in ()).throw(OSError("gone")))
+    assert oil._maybe_partial_second_reading(item, ns, {}) is False
+    assert "partial D1119 failed for iss1: gone" in capsys.readouterr().err
+    monkeypatch.setattr(
+        oil,
+        "_run_cap",
+        lambda cmd, env=None, cwd=None: subprocess.CompletedProcess(cmd, 1, "", "sk-secret123456"),
+    )
+    oil._run_second_reading("iss1", ctx, [pdf], out / "sr-out", {})
+    err = capsys.readouterr().err
+    assert "D1119 failed for iss1:" in err and "sk-secret123456" not in err and "[REDACTED]" in err

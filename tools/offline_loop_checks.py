@@ -112,6 +112,8 @@ def safe_run_file(run_dir: Path, rel: str | Path) -> Path | None:
 
 def pick_completion(run_dir: Path) -> Obj:
     """Select the newest valid `cpos-markdown-delivery/1` completion record."""
+    if run_dir.is_symlink() or not run_dir.is_dir():
+        return {}
     valid: list[tuple[int, str, Obj]] = []
     for path in sorted(run_dir.glob("completed-*.json")):
         w = f"warning: skipping invalid completion marker {path.name}"

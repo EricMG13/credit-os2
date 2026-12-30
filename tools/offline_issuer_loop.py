@@ -103,10 +103,35 @@ def classify_issue(text: str) -> str:
     return next((cat for cat, hit in checks if hit), "other")
 
 
+_SCORE_ERRORS = (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError)
+_RUN_ERRORS = (*_SCORE_ERRORS, RuntimeError)
+
+
+def _record_err(errors: list[str], label: str, detail: BaseException | str) -> None:
+    msg = f"{label}: {_format_error(detail)}"
+    print(f"Warning: {msg}", file=sys.stderr)
+    errors.append(msg)
+
+
 def _load_json(path: Path) -> dict[str, Any]:
     if not isinstance(raw := json.loads(path.read_text(encoding="utf-8")), dict):
         raise TypeError(f"Expected JSON object in {path}")
     return raw
+
+
+def _safe_load_json(
+    path: Path | None, errors: list[str], label: str, *, optional: bool = False
+) -> dict[str, Any]:
+    if path is None or (optional and not path.is_file() and not path.is_symlink()):
+        return {}
+    if path.is_symlink():
+        _record_err(errors, label, f"Refusing symlink: {path}")
+        return {}
+    try:
+        return _load_json(path)
+    except _SCORE_ERRORS as exc:
+        _record_err(errors, label, exc)
+        return {}
 
 
 def _run_cap(
@@ -119,34 +144,43 @@ def _sum_int(items: list[dict[str, Any]], key: str) -> int:
     return sum(int(m.get(key) or 0) for m in items)
 
 
-def summarize_second_reading(pack_dir: Path | None) -> dict[str, Any]:
-    """Summarize D1119 `second-reading.json` cross-checked against `pack.json`."""
-    if pack_dir is None or not (sr_path := pack_dir / "second-reading.json").is_file():
-        return {"status": "not_provided" if pack_dir is None else "missing"}
-    has_pack = (pack_path := pack_dir / "pack.json").is_file()
-    fb_map = {
+def _pack_fallback_map(pack_path: Path, errs: list[str]) -> tuple[bool, dict[str, set[str]]]:
+    if not pack_path.is_file() and not pack_path.is_symlink():
+        return False, {}
+    n_err = len(errs)
+    doc = _safe_load_json(pack_path, errs, "pack.json")
+    if len(errs) > n_err or not isinstance(srcs := doc.get("sources"), list):
+        return len(errs) == n_err, {}
+    return True, {
         str(s.get("source_id") or ""): {
             str(it.get("locator") or "")
-            for it in s.get("coverage") or []
+            for it in (s.get("coverage") if isinstance(s.get("coverage"), list) else ())
             if isinstance(it, dict) and str(it.get("limitation") or "").startswith(OCR_MARK)
         }
-        for s in (_load_json(pack_path).get("sources") or [] if has_pack else [])
+        for s in srcs
         if isinstance(s, dict)
     }
-    sources = [s for s in _load_json(sr_path).get("sources") or [] if isinstance(s, dict)]
+
+
+def _count_sr_pages(
+    sources: list[dict[str, Any]], fb_map: dict[str, set[str]], has_pack: bool
+) -> dict[str, Any]:
     c: Counter[str] = Counter()
     for src in sources:
         fb = fb_map.get(str(src.get("source_id") or ""), set())
         c["nc"] += int(bool(src.get("not_checked")))
-        c["nr"] += len(src.get("not_read") or [])
-        for page in [p for p in src.get("pages") or [] if isinstance(p, dict)]:
+        c["nr"] += len(nr) if isinstance(nr := src.get("not_read"), list) else 0
+        pages = src.get("pages")
+        for page in pages if isinstance(pages, list) else ():
+            if not isinstance(page, dict):
+                continue
             c["pg"] += 1
-            keys = list(ocr.keys()) if isinstance(ocr := page.get("ocr_only"), dict) else []
+            keys = list(ocr) if isinstance(ocr := page.get("ocr_only"), dict) else []
             noise = sum(1 for k in keys if DOT_LEADER_NOISE.fullmatch(str(k)))
             c["noise"] += noise
             if has_pack and str(page.get("locator") or "") in fb:
                 c["fb"] += 1
-            elif bool(page.get("parser_empty")) and len(keys) > noise:
+            elif page.get("parser_empty") and len(keys) > noise:
                 c["unrec" if has_pack else "unv"] += 1
     return {
         "status": "checked",
@@ -159,6 +193,29 @@ def summarize_second_reading(pack_dir: Path | None) -> dict[str, Any]:
         "not_checked_sources": c["nc"],
         "noise_filtered_figures": c["noise"],
     }
+
+
+def summarize_second_reading(
+    pack_dir: Path | None, errors: list[str] | None = None
+) -> dict[str, Any]:
+    """Summarize D1119 `second-reading.json` cross-checked against `pack.json`."""
+    if pack_dir is None:
+        return {"status": "not_provided"}
+    errs = errors if errors is not None else []
+    if pack_dir.is_symlink():
+        _record_err(errs, "second-reading", f"Refusing symlink dir: {pack_dir}")
+        return {"status": "missing"}
+    sr_path = pack_dir / "second-reading.json"
+    if not sr_path.is_file() and not sr_path.is_symlink():
+        return {"status": "missing"}
+    n_err = len(errs)
+    sr_doc = _safe_load_json(sr_path, errs, "second-reading.json")
+    if len(errs) > n_err:
+        return {"status": "missing"}
+    has_pack, fb_map = _pack_fallback_map(pack_dir / "pack.json", errs)
+    raw_sr = sr_doc.get("sources")
+    sources = [s for s in (raw_sr if isinstance(raw_sr, list) else ()) if isinstance(s, dict)]
+    return _count_sr_pages(sources, fb_map, has_pack)
 
 
 def parse_signature_scan(data: dict[str, Any]) -> dict[str, Any]:
@@ -187,38 +244,92 @@ def parse_signature_scan(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _read_requests(run_dir: Path) -> dict[str, Any]:
-    att: dict[str, int] = {}
-    ic: Counter[str] = Counter()
-    fp = a3 = 0
-    if (req_root := run_dir / "requests").is_dir():
-        for md in sorted(p for p in req_root.iterdir() if p.is_dir()):
-            g = md.glob
-            nums = [int(s) for p in g("*/*.response.md") if (s := p.name.split(".")[0]).isdigit()]
-            revs = sorted(p for p in g("*/*.review.json") if p.name[:-12].isdigit())
-            iss = [str(x) for rp in revs for x in (_load_json(rp).get("issues") or [])]
-            ic.update(classify_issue(x) for x in iss)
-            if (n := max(nums, default=0)) > 0:
-                att[md.name], fp, a3 = n, fp + int(n == 1 and not iss), a3 + int(n >= 3)
+def _req_out(att: dict[str, int], fp: int, a3: int, ic: dict[str, int]) -> dict[str, Any]:
     return {
         "modules_with_requests": len(att),
         "attempts_by_module": att,
         "first_pass_count": fp,
         "first_pass_rate": round(fp / len(att), 4) if att else 0.0,
         "attempt_3_count": a3,
-        "issue_counts": dict(ic),
+        "issue_counts": ic,
     }
 
 
-def _read_driver_log(log_dir: Path | None) -> dict[str, Any]:
+def _safe_glob(md: Path, pat: str) -> list[Path]:
+    return sorted(
+        p for p in md.glob(pat) if not p.parent.is_symlink() and not p.is_symlink() and p.is_file()
+    )
+
+
+def _read_module_requests(md: Path, errs: list[str]) -> tuple[int, list[str]]:
+    resps = _safe_glob(md, "*/*.response.md")
+    nums = [int(s) for p in resps if (s := p.name.split(".")[0]).isdigit()]
+    revs = [p for p in _safe_glob(md, "*/*.review.json") if p.name[:-12].isdigit()]
+    iss: list[str] = []
+    for rp in revs:
+        raw_iss = _safe_load_json(rp, errs, f"{md.name}/{rp.name}").get("issues")
+        if isinstance(raw_iss, list):
+            iss.extend(str(x) for x in raw_iss)
+    return max(nums, default=0), iss
+
+
+def _read_requests(run_dir: Path, errors: list[str] | None = None) -> dict[str, Any]:
+    req_root = run_dir / "requests"
+    if run_dir.is_symlink() or req_root.is_symlink() or not req_root.is_dir():
+        return _req_out({}, 0, 0, {})
+    errs = errors if errors is not None else []
+    att: dict[str, int] = {}
+    ic: Counter[str] = Counter()
+    fp = a3 = 0
+    for md in sorted(p for p in req_root.iterdir() if not p.is_symlink() and p.is_dir()):
+        n, iss = _read_module_requests(md, errs)
+        ic.update(classify_issue(x) for x in iss)
+        if n > 0:
+            att[md.name], fp, a3 = n, fp + int(n == 1 and not iss), a3 + int(n >= 3)
+    return _req_out(att, fp, a3, dict(ic))
+
+
+def _parse_driver_lines(
+    log_dir: Path | None, errs: list[str]
+) -> tuple[bool, list[dict[str, Any]]]:
+    lp = log_dir / "driver-log.jsonl" if log_dir else None
+    if log_dir is not None and (log_dir.is_symlink() or (lp is not None and lp.is_symlink())):
+        _record_err(errs, "driver-log.jsonl", f"Refusing symlink path: {lp or log_dir}")
+        return False, []
+    if not (lp and lp.is_file()):
+        return False, []
+    try:
+        lines = lp.read_text("utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        _record_err(errs, "driver-log.jsonl", exc)
+        return True, []
+    recs: list[dict[str, Any]] = []
+    for idx, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            _record_err(errs, f"driver-log.jsonl:{idx}", exc)
+            continue
+        if isinstance(row, dict):
+            recs.append(row)
+        else:
+            _record_err(errs, f"driver-log.jsonl:{idx}", "expected JSON object")
+    return True, recs
+
+
+def _read_driver_log(log_dir: Path | None, errors: list[str] | None = None) -> dict[str, Any]:
     def _num(val: Any) -> float | None:
         return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else None
 
-    lp = log_dir / "driver-log.jsonl" if log_dir else None
-    present = bool(lp and lp.is_file())
-    lines = lp.read_text("utf-8").splitlines() if present and lp else []
-    recs = [json.loads(x) for x in lines if x.strip()]
-    rep_recs = [r for r in recs if int(r.get("attempt") or 0) > 1]
+    errs = errors if errors is not None else []
+    present, recs = _parse_driver_lines(log_dir, errs)
+    rep_recs = [
+        r
+        for r in recs
+        if isinstance(a := r.get("attempt"), int) and not isinstance(a, bool) and a > 1
+    ]
     rep_w = [w for r in rep_recs if (w := _num(r.get("wall_seconds"))) is not None]
     st = [v for r in recs if (v := _num(r.get("started_at_seconds"))) is not None]
     en = [v for r in recs if (v := _num(r.get("ended_at_seconds"))) is not None]
@@ -238,14 +349,19 @@ def _read_signature_scan(
     run_dir: Path, scan_json: Path | None, allow_cached: bool
 ) -> dict[str, Any]:
     if scan_json is not None:
+        if scan_json.is_symlink():
+            raise ValueError(f"Refusing symlink signature scan: {scan_json}")
         return parse_signature_scan(_load_json(scan_json))
     if allow_cached:
         p1 = run_dir.parent / f"{run_dir.name}-signature-scan.json"
         p2 = run_dir / "signature-scan.json"
         for cand in (p1, p2):
+            if cand.is_symlink():
+                raise ValueError(f"Refusing symlink signature scan: {cand}")
             if cand.is_file():
                 return parse_signature_scan(_load_json(cand))
-    if not (run_dir / "requests").is_dir():
+    req_root = run_dir / "requests"
+    if req_root.is_symlink() or not req_root.is_dir():
         return parse_signature_scan({})
     cmd = [sys.executable, str(QA_SCAN), str(run_dir)]
     if (proc := _run_cap(cmd, sanitized_env())).returncode not in (0, 3):
@@ -262,47 +378,97 @@ def _expected_modules(wf: dict[str, Any]) -> int:
 
 
 def _pick_completion(run_dir: Path) -> dict[str, Any]:
-    return offline_loop_checks.pick_completion(run_dir)
+    return {} if run_dir.is_symlink() else offline_loop_checks.pick_completion(run_dir)
+
+
+def _empty_run_row(
+    spec: ScoreSpec, execution_error: str | None = None, scan_error: str | None = None
+) -> dict[str, Any]:
+    req = _req_out({}, 0, 0, {})
+    out: dict[str, Any] = {
+        "issuer_id": spec.issuer_id,
+        "run_dir": str(spec.run_dir),
+        "expected_modules": 0,
+        "complete": False,
+        "completed_modules": 0,
+        "cp_forecast_published": None,
+        "forecast_failure": None,
+        "delivery_blocks": 0,
+        "delivery_unplaced": 0,
+        "delivery_call": [],
+        **req,
+        **offline_loop_checks.split_issue_counts(req["issue_counts"]),
+        "driver": _read_driver_log(None),
+        "signature": parse_signature_scan({}),
+        "second_reading": summarize_second_reading(None),
+        "golden_facts": offline_loop_checks.check_golden_facts(spec.run_dir, None),
+    }
+    if execution_error is not None:
+        out["execution_error"] = execution_error
+    if scan_error is not None:
+        out["scan_error"] = scan_error
+    return out
+
+
+def _score_signature(spec: ScoreSpec) -> tuple[dict[str, Any], str | None]:
+    if spec.scan_error is not None:
+        return parse_signature_scan({}), spec.scan_error
+    try:
+        return _read_signature_scan(spec.run_dir, spec.scan_json, spec.allow_cached_scan), None
+    except _RUN_ERRORS as exc:
+        err = _format_error(exc)
+        print(f"Warning: signature scan failed for {spec.issuer_id}: {err}", file=sys.stderr)
+        return parse_signature_scan({}), err
 
 
 def score_run(spec: ScoreSpec) -> dict[str, Any]:
     """Compute full offline metrics for a single run folder."""
-    wf = _load_json(wfp) if (wfp := spec.run_dir / "workflow.json").is_file() else {}
+    if spec.run_dir.is_symlink():
+        err = spec.execution_error or _format_error(f"Refusing symlink run_dir: {spec.run_dir}")
+        print(f"Warning: {err}", file=sys.stderr)
+        return _empty_run_row(spec, err, spec.scan_error)
+    errors: list[str] = []
+    wf = _safe_load_json(spec.run_dir / "workflow.json", errors, "workflow.json", optional=True)
     comp = _pick_completion(spec.run_dir)
     expected = _expected_modules(wf)
     completed_mods = len(mods) if isinstance(mods := comp.get("modules"), dict) else 0
     deliv = offline_loop_checks.resolve_delivery_dir(spec.run_dir, comp)
     rvp = offline_loop_checks.delivery_file(deliv, "report-view.json", spec.run_dir)
-    rv = _load_json(rvp) if rvp is not None else {}
-    req = _read_requests(spec.run_dir)
-    gf = offline_loop_checks.check_golden_facts(spec.run_dir, spec.golden_facts_path)
-    if spec.scan_error is not None:
-        sig = parse_signature_scan({})
-    else:
-        sig = _read_signature_scan(spec.run_dir, spec.scan_json, spec.allow_cached_scan)
-    out: dict[str, Any] = {
-        "issuer_id": spec.issuer_id,
-        "run_dir": str(spec.run_dir),
+    rv = _safe_load_json(rvp, errors, "report-view.json", optional=True)
+    req = _read_requests(spec.run_dir, errors)
+    sig, scan_err = _score_signature(spec)
+    blocks, unplaced = rv.get("blocks"), rv.get("unplaced")
+    out = _empty_run_row(spec, spec.execution_error, scan_err)
+    out.update({
         "expected_modules": expected,
         "complete": bool(comp) and expected > 0 and completed_mods >= expected,
         "completed_modules": completed_mods,
         "cp_forecast_published": comp.get("cp_forecast_published") if comp else None,
         "forecast_failure": comp.get("forecast_failure"),
-        "delivery_blocks": len(rv.get("blocks") or []),
-        "delivery_unplaced": len(rv.get("unplaced") or []),
+        "delivery_blocks": len(blocks) if isinstance(blocks, list) else 0,
+        "delivery_unplaced": len(unplaced) if isinstance(unplaced, list) else 0,
         "delivery_call": rv.get("call") or [],
         **req,
         **offline_loop_checks.split_issue_counts(req["issue_counts"]),
-        "driver": _read_driver_log(spec.log_dir),
+        "driver": _read_driver_log(spec.log_dir, errors),
         "signature": sig,
-        "second_reading": summarize_second_reading(spec.second_reading_dir),
-        "golden_facts": gf,
-    }
-    if spec.execution_error is not None:
-        out["execution_error"] = spec.execution_error
-    if spec.scan_error is not None:
-        out["scan_error"] = spec.scan_error
+        "second_reading": summarize_second_reading(spec.second_reading_dir, errors),
+        "golden_facts": offline_loop_checks.check_golden_facts(
+            spec.run_dir, spec.golden_facts_path
+        ),
+    })
+    if errors:
+        out["artifact_errors"] = errors
     return out
+
+
+def _safe_score_run(spec: ScoreSpec) -> dict[str, Any]:
+    try:
+        return score_run(spec)
+    except _RUN_ERRORS as exc:
+        err = spec.execution_error or _format_error(exc)
+        print(f"Warning: scoring failed for {spec.issuer_id}: {err}", file=sys.stderr)
+        return _empty_run_row(spec, err, spec.scan_error)
 
 
 def evaluate_regressions(cand: dict[str, Any], base: dict[str, Any] | None) -> list[str]:
@@ -331,9 +497,21 @@ def evaluate_regressions(cand: dict[str, Any], base: dict[str, Any] | None) -> l
         (gf.get("status") == "missing", "golden_facts_missing"),
         (int(gf.get("failed") or 0) > 0, "golden_facts_failed"),
         (bool(cand.get("execution_error")), "execution_error"),
+        (bool(cand.get("artifact_errors")), "corrupt_artifact"),
         (bool(cand.get("scan_error")), "signature_scan_failed"),
     )
     return [*reasons, *(label for hit, label in checks if hit)]
+
+
+def _format_issuer_errors(issuer_id: str, cand: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    if err := cand.get("execution_error"):
+        lines.append(f"- `{issuer_id}`: {err}")
+    if scan_err := cand.get("scan_error"):
+        lines.append(f"- `{issuer_id}` (scan): {scan_err}")
+    for art_err in cand.get("artifact_errors") or ():
+        lines.append(f"- `{issuer_id}` (artifact): {art_err}")
+    return lines
 
 
 def _render_scorecard_md(sc: dict[str, Any]) -> str:
@@ -356,8 +534,7 @@ def _render_scorecard_md(sc: dict[str, Any]) -> str:
     err_lines: list[str] = []
     for r in sc["issuers"]:
         c, s, sr = r["candidate"], r["candidate"]["signature"], r["candidate"]["second_reading"]
-        if err_msg := c.get("execution_error"):
-            err_lines.append(f"- `{r['issuer_id']}`: {err_msg}")
+        err_lines.extend(_format_issuer_errors(str(r["issuer_id"]), c))
         gf = c["golden_facts"]
         gf_txt = f"{gf['passed']}/{gf['checked']}" if gf["status"] == "ok" else "missing"
         if gf["status"] == "not_provided":
@@ -446,11 +623,11 @@ def _score_one(
     gf_path = _resolve_gf_path(item, manifest_dir or Path.cwd())
     if ovr is not None and not ovr.golden_facts_path:
         ovr = replace(ovr, golden_facts_path=gf_path)
-    cand = score_run(ovr or ScoreSpec(iid, cdir, logs, sr_dir, None, allow_cached, gf_path))
+    cand = _safe_score_run(ovr or ScoreSpec(iid, cdir, logs, sr_dir, None, allow_cached, gf_path))
     base = None
     if rb := item.get("baseline_run_dir"):
         b_logs = _logs(Path(rb), item.get("baseline_log_dir"))
-        base = score_run(ScoreSpec(iid, Path(rb), b_logs, None, None, allow_cached))
+        base = _safe_score_run(ScoreSpec(iid, Path(rb), b_logs, None, None, allow_cached))
     deltas = None
     if base is not None:
         cs, bs = cand["signature"], base["signature"]
@@ -533,7 +710,8 @@ def _run_second_reading(
         cmd = [sys.executable, "-m", "deploy_workflow.context", "prepare", *src_args]
         cmd += _flags(context=staged, root=root, run_id=f"{issuer_id}-sr", destination=sr_dir)
         if (proc := _run_cap(cmd, env=env)).returncode != 0:
-            print(f"Warning: D1119 failed for {issuer_id}: {proc.stderr.strip()}", file=sys.stderr)
+            err_txt = _format_error(proc.stderr)
+            print(f"Warning: D1119 failed for {issuer_id}: {err_txt}", file=sys.stderr)
 
 
 def _build_commands(
@@ -660,14 +838,21 @@ def _maybe_partial_second_reading(
     iid = str(item["issuer_id"])
     ctx, src = Path(item["context_path"]), Path(item["sources_dir"])
     sr_dir = args.out / f"{iid}-second-reading"
-    pdfs = [p for p in _real_files(src) if p.suffix.lower() == ".pdf"]
-    sr_expected = bool(pdfs) and args.second_reading in ("on", "auto")
-    if sr_expected and not (sr_dir / "second-reading.json").is_file():
-        try:
-            _run_second_reading(iid, ctx, pdfs, sr_dir, env)
-        except (OSError, RuntimeError) as sr_exc:
-            msg = f"Warning: partial D1119 failed for {iid}: {_format_error(sr_exc)}"
-            print(msg, file=sys.stderr)
+    sr_json = sr_dir / "second-reading.json"
+    sr_expected = False
+    try:
+        if src.is_symlink():
+            raise OSError(f"Refusing symlink sources_dir: {src}")
+        pdfs = [p for p in _real_files(src) if p.suffix.lower() == ".pdf"]
+        sr_expected = bool(pdfs) and args.second_reading in ("on", "auto")
+        if sr_expected:
+            if sr_dir.is_symlink() or sr_json.is_symlink():
+                raise OSError(f"Refusing symlink D1119 path: {sr_dir}")
+            if not sr_json.is_file():
+                _run_second_reading(iid, ctx, pdfs, sr_dir, env)
+    except (OSError, RuntimeError) as sr_exc:
+        msg = f"Warning: partial D1119 failed for {iid}: {_format_error(sr_exc)}"
+        print(msg, file=sys.stderr)
     return sr_expected
 
 
