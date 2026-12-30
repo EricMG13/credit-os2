@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, Unpack, cast, get_args
 from deploy_workflow.accounts import entitlements, sessions, store
 from deploy_workflow.iq import app_roster, app_store, claims_policy, install
 from deploy_workflow.iq.workbench_schema import has_table
-from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE, open_host_private
+from deploy_workflow.storage_core.host_private import HOST_PRIVATE_FILE
 from deploy_workflow.storage_core.publications import (
     Clearance,
     CoverageOwnerDto,
@@ -50,10 +50,14 @@ def _open_accounts(path: Path) -> sqlite3.Connection:
     return store.open_db(path.absolute().parent, create=False)
 
 
-def _open_private(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
+def _open_private(
+    path: Path, *, shared_root: Path | None = None, read_only: bool = False
+) -> sqlite3.Connection:
     if path.name != HOST_PRIVATE_FILE:
         raise ValueError("expected the host-private database path")
-    return entitlements.open_host_private(path.absolute().parent, read_only=read_only)
+    return entitlements.open_host_private(
+        path.absolute().parent, shared_root=shared_root, read_only=read_only
+    )
 
 
 def _user_id(value: object) -> int:
@@ -273,14 +277,20 @@ def handle_desk_roster_get(
     actor = _admin(principal)
     if actor is None:
         return 403, {"error": "forbidden"}
-    private = host_private_db_path.absolute().parent
     try:
-        with closing(open_host_private(private, shared_root=shared_root, read_only=True)) as db:
+        with closing(
+            _open_private(host_private_db_path, shared_root=shared_root, read_only=True)
+        ) as db:
             return 200, app_roster.get_desk_roster(
                 db, actor=actor, authority=authority, now=authority.now
             )
     except app_store.AppError as error:
         return error.status, {"error": error.code}
+
+
+class _DeskPost(TypedDict):
+    payload: Mapping[str, object]
+    accounts_dir: NotRequired[Path | None]
 
 
 def handle_desk_roster_post(
@@ -289,11 +299,12 @@ def handle_desk_roster_post(
     host_private_db_path: Path,
     shared_root: Path,
     authority: "Authority",
-    payload: Mapping[str, object],
+    **options: Unpack[_DeskPost],
 ) -> Response:
     actor = _admin(principal)
     if actor is None:
         return 403, {"error": "forbidden"}
+    payload = options["payload"]
     fields = {
         "desk_id": str,
         "account_id": int,
@@ -307,9 +318,8 @@ def handle_desk_roster_post(
         "app_roster._RosterUpdate",
         {**payload, "actor": actor, "authority": authority, "now": authority.now},
     )
-    private = host_private_db_path.absolute().parent
     try:
-        with closing(open_host_private(private, shared_root=shared_root, read_only=False)) as db:
+        with closing(_open_private(host_private_db_path, shared_root=shared_root)) as db:
             return 200, app_roster.update_desk_roster(db, **request)
     except app_store.AppError as error:
         return error.status, {"error": error.code}
@@ -321,19 +331,15 @@ def handle_desk_defaults_get(
     actor = _admin(principal)
     if actor is None:
         return 403, {"error": "forbidden"}
-    private = host_private_db_path.absolute().parent
     try:
-        with closing(open_host_private(private, shared_root=shared_root, read_only=True)) as db:
+        with closing(
+            _open_private(host_private_db_path, shared_root=shared_root, read_only=True)
+        ) as db:
             return 200, app_roster.list_desk_defaults(
                 db, actor=actor, authority=authority, now=authority.now
             )
     except app_store.AppError as error:
         return error.status, {"error": error.code}
-
-
-class _DeskDefaultPost(TypedDict):
-    payload: Mapping[str, object]
-    accounts_dir: NotRequired[Path | None]
 
 
 def handle_desk_defaults_post(
@@ -342,7 +348,7 @@ def handle_desk_defaults_post(
     host_private_db_path: Path,
     shared_root: Path,
     authority: "Authority",
-    **options: Unpack[_DeskDefaultPost],
+    **options: Unpack[_DeskPost],
 ) -> Response:
     actor = _admin(principal)
     if actor is None:
@@ -358,9 +364,8 @@ def handle_desk_defaults_post(
         "app_roster._DefaultUpdate",
         {**payload, "actor": actor, "authority": authority, "now": authority.now},
     )
-    private = host_private_db_path.absolute().parent
     try:
-        with closing(open_host_private(private, shared_root=shared_root, read_only=False)) as db:
+        with closing(_open_private(host_private_db_path, shared_root=shared_root)) as db:
             return 200, app_roster.set_desk_default(
                 db,
                 sharing_enabled=sharing_enabled,

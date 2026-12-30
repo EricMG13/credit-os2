@@ -466,7 +466,9 @@ class _SignalReplies(service.Handler):
             return
         router = self.auth_routes
         if router is not None:
-            defer = routes_apps.defer_session_renewal(path, self.command)
+            defer = routes_apps.defer_session_renewal(path, self.command) or (
+                path == _DESK_DEFAULTS and self.command == "POST"
+            )
             self.account, token, self.renewed = auth_gate.check_and_renew(
                 self,
                 router.accounts,
@@ -829,8 +831,8 @@ def _admin_desk_reply(
     outside = routes_data_sources.authority_outside(
         handler.accounts, root, host, routes.shared_catalog_dir
     )
-    authority = read_authority(outside=outside)
     if payload is None:
+        authority = read_authority(outside=outside)
         read = (
             routes_admin_users.handle_desk_roster_get
             if path == _DESK_ROSTER
@@ -840,22 +842,17 @@ def _admin_desk_reply(
             read(principal, host_private_db_path=db, shared_root=root, authority=authority)
         )
     with routes_admin._live_admin_mutation(handler, principal) as live:
-        if path == _DESK_ROSTER:
-            return _admin_reply(
-                routes_admin_users.handle_desk_roster_post(
-                    live,
-                    host_private_db_path=db,
-                    shared_root=root,
-                    authority=authority,
-                    payload=payload,
-                )
-            )
+        post = (
+            routes_admin_users.handle_desk_roster_post
+            if path == _DESK_ROSTER
+            else routes_admin_users.handle_desk_defaults_post
+        )
         return _admin_reply(
-            routes_admin_users.handle_desk_defaults_post(
+            post(
                 live,
                 host_private_db_path=db,
                 shared_root=root,
-                authority=authority,
+                authority=read_authority(outside=outside),
                 payload=payload,
                 accounts_dir=handler.accounts,
             )
@@ -1061,6 +1058,7 @@ def _prepare_reply(handler: _SignalReplies, reply: http_base.Reply) -> http_base
         and handler.accounts is not None
         and reply.status != 404
         and reply.status < 500
+        and (reply.status, reply.body) != (409, {"error": "sharing_held_pending_d04a"})
     ):
         renewed = auth_gate.renew(handler, handler.accounts, deferred)
     if renewed is not None and handler.accounts is not None and reply.status < 500:

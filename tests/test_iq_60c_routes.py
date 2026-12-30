@@ -12,7 +12,19 @@ from urllib.parse import SplitResult
 import pytest
 from account_fixtures import make_account
 from test_iq_60a_catalogue import GRANT, STAMP
-from test_iq_60a_routes import APPS, ITEM, UNAVAILABLE, Live, _create, _operation, app, host, live
+from test_iq_60a_routes import (
+    APPS,
+    DATA_VERSION,
+    ITEM,
+    SESSION_TIMES,
+    UNAVAILABLE,
+    Live,
+    _create,
+    _operation,
+    app,
+    host,
+    live,
+)
 from test_iq_60b_preview import _approve
 from test_p4_01e_wiring import _request
 
@@ -113,6 +125,33 @@ def test_ex_60c_07_admin_hold_and_withdrawal(
         },
     )
     assert host.execute("SELECT status FROM app_desk_defaults").fetchall() == [("withdrawn",)]
+
+
+@pytest.mark.parametrize("path", [SHARES, DEFAULTS])
+def test_sharing_hold_does_not_renew_aged_session(
+    live: Live, admin: str, app: dict[str, Any], path: str
+) -> None:
+    assert live.call("POST", APPS, _create(app))[0] == 201
+    token = live.owner if path == SHARES else admin
+    share = {"recipientId": live.other_id, "deskId": DESK, "expectedRosterRev": 0}
+    with closing(store.open_db(live.accounts)) as db:
+        now = datetime.now(UTC)
+        actor = sessions.session_account(db, token, now=now)
+        assert actor is not None
+        aged = sessions.mint_session(db, actor.id, now=now - 2 * sessions.REFRESH_AFTER)
+        assert sessions.refresh_due(db, aged, now=now)
+        before = db.execute(SESSION_TIMES).fetchall()
+        version = db.execute(DATA_VERSION).fetchone()
+        post = partial(live.request, "POST", path, token=aged)
+        status, headers, raw = post(share if path == SHARES else DEFAULT)
+        assert (status, json.loads(raw)) == (409, HELD)
+        assert db.execute(SESSION_TIMES).fetchall() == before
+        assert db.execute(DATA_VERSION).fetchone() == version
+        assert "Set-Cookie" not in headers
+        if path == DEFAULTS:
+            status, headers, _ = post(DEFAULT | {"status": "withdrawn"})
+            assert status == 200 and "Set-Cookie" in headers
+            assert not sessions.refresh_due(db, aged, now=datetime.now(UTC))
 
 
 def test_preview_blocks_both_admin_mutations(
