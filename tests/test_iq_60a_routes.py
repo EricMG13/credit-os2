@@ -243,7 +243,7 @@ def test_live_drift_over_http(live: Live, host: Connection, app: dict) -> None:
     assert result["migrationPreview"] == expected
     status, result = live.call("GET", ITEM)
     assert status == 200 and result["liveStatus"] == "unverified_migration_required"
-    assert result["migrationPreview"] == expected and result["definition"] == app
+    assert "migrationPreview" not in result and result["definition"] == app
 
 
 def test_private_connector_refusals_are_byte_identical(live: Live, host: Connection, app: dict):
