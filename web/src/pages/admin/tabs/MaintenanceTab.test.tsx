@@ -26,6 +26,7 @@ async function confirmOperation(name: string, decision = "Confirm") {
   fireEvent.click(await screen.findByRole("button", { name }));
   const dialog = await screen.findByRole("dialog", { name });
   fireEvent.click(within(dialog).getByRole("button", { name: decision }));
+  expect(screen.queryByRole("dialog", { name })).toBeNull();
 }
 
 it("loads the nine stores only on request and refreshes from the server", async () => {
@@ -459,7 +460,10 @@ it("refreshes backup metadata before allowing a newly verified backup to be sele
   expect(dialog.getByText("backup-23")).toBeVisible();
 });
 
-it("accepts a 500-character reason and refuses an overlong value without truncation", async () => {
+it.each([
+  { label: "ASCII", reason: "r".repeat(500), overlong: "r".repeat(501) },
+  { label: "Unicode", reason: `${"r".repeat(499)}😀`, overlong: `${"r".repeat(500)}😀` },
+])("enforces the 500-character limit for $label reasons", async ({ reason, overlong }) => {
   const fetcher = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ message: "Restore drill completed." }));
@@ -472,8 +476,6 @@ it("accepts a 500-character reason and refuses an overlong value without truncat
   const submit = dialog.getByRole("button", { name: "Run restore drill" });
   expect(field).not.toHaveAttribute("maxlength");
   expect(field).toHaveAccessibleDescription("Maximum 500 characters.");
-  const reason = "r".repeat(500);
-  const overlong = `${reason}x`;
   fireEvent.change(field, { target: { value: overlong } });
   fireEvent.click(submit);
   expect(await dialog.findByText("Enter a reason of 500 characters or fewer.")).toBeVisible();

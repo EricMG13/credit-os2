@@ -20,7 +20,7 @@ from typing import Any, BinaryIO
 
 from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthorityRevoked
 from deploy_workflow.library_index import REPORT_KIND
-from deploy_workflow.owners.cpos_history import verify_legacy_attempt
+from deploy_workflow.owners.cpos_history import run_signal_authority, verify_legacy_attempt
 
 MANIFEST_NAME = "sealed-archive-manifest.json"
 SCHEMA_VERSION = 1
@@ -370,6 +370,11 @@ class _Inventory:
         relative, pins = _completed_receipt(completion, receipts)
         _check_completion_handoffs(completion, _object(seal.get("handoffs")), pins)
         _json((self.stage or self.root) / relative / "view.json", _digest(pins.get("view.json")))
+        if current:
+            try:
+                run_signal_authority((self.stage or self.root) / folder, manifest_sha=digest)
+            except SignalAuthorityRevoked as error:
+                raise SealedArchiveError("Invalid run signal authority.") from error
 
     def _portfolio(self, run_id: str) -> dict[str, Any]:
         folder, start = Path(_PORTFOLIOS, run_id), len(self.files)

@@ -9,19 +9,28 @@ from pathlib import Path
 
 type _Entry = int | str | tuple[int, str] | datetime
 type _Query = tuple[str, str]
+type _OptionalQuery = tuple[str, str, tuple[str, ...]]
 
 _HOST = "host_private.db"
 _DISABLED_CHECKS = (
     ("accounts.db", "SELECT 1 FROM accounts WHERE id = ? AND disabled = 0"),
     ("accounts.db", "SELECT 1 FROM sessions WHERE account_id = ?"),
+    ("accounts.db", "SELECT 1 FROM invites WHERE account_id = ?", ("invites",)),
+    (
+        "accounts.db",
+        (
+            "SELECT 1 FROM sign_in_attempts WHERE bucket IN"
+            " (SELECT 'p:dev:' || token_hash FROM devices WHERE account_id = ?)"
+        ),
+        ("devices", "sign_in_attempts"),
+    ),
+    ("accounts.db", "SELECT 1 FROM devices WHERE account_id = ?", ("devices",)),
     (_HOST, "SELECT 1 FROM deal_entitlements WHERE user_id = ?"),
     (_HOST, "SELECT 1 FROM user_feature_grants WHERE user_id = ? AND enabled = 1"),
     (_HOST, "SELECT 1 FROM desk_roster WHERE account_id = ? AND status = 'active'"),
 )
-_MATCHES: dict[str, tuple[_Query, ...]] = {
-    "revoked_grants": (
-        (_HOST, "SELECT 1 FROM deal_entitlements WHERE issuer_id IN (?, ?) AND user_id = ?"),
-    ),
+_MATCHES: dict[str, tuple[_Query | _OptionalQuery, ...]] = {
+    "revoked_grants": (),
     "revoked_feature_grants": (
         (
             _HOST,
@@ -88,12 +97,18 @@ _PAIR_KEYS = {
 }
 
 
+def _canonical_issuer_key(issuer: str) -> str:
+    if issuer[:3].casefold() == "id:":
+        return issuer[3:].casefold()
+    if issuer[:5].casefold() == "name:":
+        return "name:" + issuer[5:].casefold()
+    return issuer if ":" in issuer else issuer.casefold()
+
+
 def _issuer_keys(issuer: str) -> set[str]:
-    prefix = issuer[:3].casefold()
-    original = issuer[3:] if prefix == "id:" else issuer
-    if prefix == "id:" or ":" not in issuer or issuer[:5].casefold() == "name:":
-        return {original, original.casefold()}
-    return {original}
+    # The verifier expects the same keys emitted by external_authority._issuer_grants.
+    original = issuer[3:] if issuer[:3].casefold() == "id:" else issuer
+    return {original, _canonical_issuer_key(issuer)}
 
 
 def _entries(field: str, raw: object) -> Iterator[_Entry]:
@@ -114,10 +129,25 @@ def _open(stores: Path, name: str) -> sqlite3.Connection:
     return sqlite3.connect((stores / name).as_uri() + "?mode=ro", uri=True)
 
 
-def _accessible(stores: Path, query: _Query, params: tuple[int | str, ...]) -> bool:
-    name, sql = query
+def _accessible(
+    stores: Path, query: _Query | _OptionalQuery, params: tuple[int | str, ...]
+) -> bool:
+    name, sql = query[0], query[1]
     with closing(_open(stores, name)) as db:
+        if len(query) == 3:
+            tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema")}
+            if not tables.issuperset(query[2]):
+                return False
         return db.execute(sql, params).fetchone() is not None
+
+
+def _has_issuer_grant(stores: Path, actor: int, issuer: str) -> bool:
+    key = _canonical_issuer_key(issuer)
+    with closing(_open(stores, _HOST)) as db:
+        rows = db.execute("SELECT issuer_id FROM deal_entitlements WHERE user_id = ?", (actor,))
+        return any(
+            isinstance(stored, str) and _canonical_issuer_key(stored) == key for (stored,) in rows
+        )
 
 
 def _contains_older(stores: Path, query: _Query, cutoff: datetime) -> bool:
@@ -126,20 +156,22 @@ def _contains_older(stores: Path, query: _Query, cutoff: datetime) -> bool:
         return any(datetime.fromisoformat(stamp) < cutoff for (stamp,) in db.execute(sql))
 
 
-def _params(field: str, entry: _Entry) -> tuple[int | str, ...]:
+def _params(entry: _Entry) -> tuple[int | str, ...]:
     if isinstance(entry, tuple):
-        actor, key = entry
-        return (key, f"id:{key}", actor) if field == "revoked_grants" else entry
+        return entry
     if isinstance(entry, (int, str)):
         return (entry,)
-    raise ValueError("A row revocation requires an identifier")
+    raise TypeError("A row revocation requires an identifier")
 
 
 def _outcomes(stores: Path, authority: Mapping[str, object]) -> Iterator[tuple[str, _Entry, bool]]:
     for field, queries in _MATCHES.items():
         for entry in _entries(field, authority.get(field, [])):
-            params = _params(field, entry)
-            yield field, entry, any(_accessible(stores, query, params) for query in queries)
+            if field == "revoked_grants" and isinstance(entry, tuple):
+                yield field, entry, _has_issuer_grant(stores, *entry)
+            else:
+                params = _params(entry)
+                yield field, entry, any(_accessible(stores, query, params) for query in queries)
     for field, queries in _CUTOFFS.items():
         stamp = authority.get(field)
         if isinstance(stamp, str):

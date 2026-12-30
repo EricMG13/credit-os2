@@ -45,14 +45,16 @@ const region = (scope, name) => scope.getByRole("region", { name, exact: true })
 const secrets = new Set();
 const counters = { unexpectedBrowserErrors: 0, horizontalOverflow: 0, tokenLeaks: 0 };
 
-function countTokenLeaks(output) {
-  for (const token of secrets) {
-    if (output.includes(token)) counters.tokenLeaks++;
+function countTokenLeaks(output, tokens) {
+  let count = 0;
+  for (const token of tokens) {
+    if (output.includes(token)) count++;
   }
+  return count;
 }
 
 function checkNoTokens(output, location) {
-  countTokenLeaks(output);
+  counters.tokenLeaks += countTokenLeaks(output, secrets);
   assert.equal(counters.tokenLeaks, 0, `Session token in ${location}`);
 }
 
@@ -165,29 +167,66 @@ async function checkBrowserResponse(request) {
   }
 }
 
+function serializeConsoleArgument(value) {
+  const seen = new WeakSet();
+  const json = JSON.stringify(value, (_key, current) => {
+    if (typeof current === "object" && current !== null) {
+      if (seen.has(current)) return "[Circular]";
+      seen.add(current);
+    }
+    if (current instanceof Error) {
+      const record = { name: current.name, message: current.message, stack: current.stack };
+      if ("cause" in current) record.cause = current.cause;
+      return { ...record, ...current };
+    }
+    if (typeof current === "bigint") return String(current);
+    if (current instanceof Map) return Array.from(current.entries());
+    if (current instanceof Set) return Array.from(current.values());
+    return current;
+  });
+  return json === undefined ? String(value) : json;
+}
+
+function verifyConsoleSerialization() {
+  const causeToken = "synthetic-cause-token";
+  const propertyToken = "synthetic-property-token";
+  const error = new Error("Synthetic console error", { cause: { nested: causeToken } });
+  error.extra = propertyToken;
+  error.self = error;
+
+  const serialized = serializeConsoleArgument(error);
+  const record = JSON.parse(serialized);
+  assert.deepEqual(record.cause, { nested: causeToken });
+  assert.equal(record.extra, propertyToken);
+  assert.equal(record.self, "[Circular]");
+  assert.equal(
+    countTokenLeaks(serialized, [causeToken, propertyToken]),
+    2,
+    "Console leak detector missed a synthetic token",
+  );
+}
+
 async function inspectConsoleMessage(message) {
   for (const arg of message.args()) {
+    let inspectionFailure;
     try {
-      const serialized = await arg.evaluate((value) => {
-        const seen = new WeakSet();
-        const json = JSON.stringify(value, (_key, current) => {
-          if (typeof current === "object" && current !== null) {
-            if (seen.has(current)) return "[Circular]";
-            seen.add(current);
-          }
-          if (current instanceof Error) {
-            return { name: current.name, message: current.message, stack: current.stack };
-          }
-          if (typeof current === "bigint") return String(current);
-          if (current instanceof Map) return Array.from(current.entries());
-          if (current instanceof Set) return Array.from(current.values());
-          return current;
-        });
-        return json === undefined ? String(value) : json;
-      });
+      const serialized = await arg.evaluate(serializeConsoleArgument);
       checkNoTokens(serialized, "browser console argument");
+    } catch (error) {
+      inspectionFailure = { error };
+      throw error;
     } finally {
-      await arg.dispose().catch(() => {});
+      try {
+        await arg.dispose();
+      } catch (error) {
+        if (inspectionFailure) {
+          throw new AggregateError(
+            [inspectionFailure.error, error],
+            "Console argument inspection and disposal failed",
+          );
+        }
+        throw error;
+      }
     }
   }
 }
@@ -201,25 +240,27 @@ async function withPage(browser, viewport, options, journey) {
   page.setDefaultTimeout(10000);
   const errors = [];
   const pendingChecks = [];
-  page.on("requestfinished", (request) => {
+  function onRequestFinished(request) {
     if (!/^https?:/u.test(request.url())) return;
-    // Read while the response is available, then surface failures in the journey.
+    // Read while the response is available, then surface failures before closing the context.
     pendingChecks.push(checkBrowserResponse(request).catch((error) => ({ error })));
-  });
+  }
   function recordError(message) {
     counters.unexpectedBrowserErrors++;
     errors.push(message);
   }
   page.on("pageerror", (error) => {
-    countTokenLeaks(error.message);
+    counters.tokenLeaks += countTokenLeaks(error.message, secrets);
     recordError(`pageerror: ${error.message}`);
   });
-  page.on("console", (message) => {
+  function onConsole(message) {
     const content = message.text();
-    countTokenLeaks(content);
+    counters.tokenLeaks += countTokenLeaks(content, secrets);
     if (message.type() === "error") recordError(`console.error: ${content}`);
     pendingChecks.push(inspectConsoleMessage(message).catch((error) => ({ error })));
-  });
+  }
+  page.on("requestfinished", onRequestFinished);
+  page.on("console", onConsole);
   const checks = {
     assertOffline() {
       assert.equal(counters.tokenLeaks, 0, "Session token in browser diagnostics");
@@ -227,13 +268,23 @@ async function withPage(browser, viewport, options, journey) {
     },
   };
   await runGuarded(async () => {
-    await journey(page);
-    let firstFailure;
-    for (let i = 0; i < pendingChecks.length; i++) {
-      const failure = await pendingChecks[i];
-      firstFailure ??= failure;
+    const failures = [];
+    try {
+      await journey(page);
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      page.off("console", onConsole);
+      page.off("requestfinished", onRequestFinished);
+      for (let i = 0; i < pendingChecks.length; i++) {
+        const failure = await pendingChecks[i];
+        if (failure) failures.push(failure.error);
+      }
     }
-    if (firstFailure) throw firstFailure.error;
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) {
+      throw new AggregateError(failures, "Page journey or browser inspections failed");
+    }
     await context.close();
   }, [guard, checks]);
 }
@@ -503,6 +554,7 @@ async function offline(page, seed, modifiedEdition, artifacts, cell) {
 }
 
 async function run() {
+  verifyConsoleSerialization();
   const revision = proofRevision(project);
   assert.equal(process.env.CREDIT_OS_PROOF_SHA ?? revision, revision, "Hosted proof revision");
   const base = path.join(project, "proof-artifacts");
@@ -582,11 +634,22 @@ async function run() {
   return message;
 }
 
+function formatFailure(error) {
+  const diagnostic = String(error?.stack ?? error);
+  if (error instanceof AggregateError) {
+    return [diagnostic, ...error.errors.map(formatFailure)].join("\n");
+  }
+  if (error instanceof SuppressedError) {
+    return [diagnostic, formatFailure(error.error), formatFailure(error.suppressed)].join("\n");
+  }
+  return diagnostic;
+}
+
 try {
   console.log(await run());
 } catch (error) {
   // Browser assertion failures can quote response data. Never forward credentials to CI logs.
-  let diagnostic = String(error.stack ?? error);
+  let diagnostic = formatFailure(error);
   for (const token of secrets) diagnostic = diagnostic.replaceAll(token, "[session token removed]");
   console.error(diagnostic);
   process.exitCode = 1;

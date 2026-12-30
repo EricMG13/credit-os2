@@ -505,7 +505,7 @@ function OperationsPanel({
           onSend={({ text }) => {
             const reason = text.reason?.trim();
             if (!reason) return Promise.resolve(RESTORE_REASON_REQUIRED);
-            if (reason.length > RESTORE_REASON_LIMIT) {
+            if (Array.from(reason).length > RESTORE_REASON_LIMIT) {
               return Promise.resolve(RESTORE_REASON_TOO_LONG);
             }
             setLastOperation(RESTORE_DRILL);

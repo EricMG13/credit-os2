@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from sqlite3 import Row, connect
+from sqlite3 import IntegrityError, Row, connect
 
 import pytest
 import test_ae8_storage_isolation_backup_answer_key as ae8
@@ -38,6 +38,10 @@ _ACCOUNT_ROWS = """INSERT INTO accounts
     (id, identity_key, display_name, email, profile_type, created_at)
     VALUES (21,'test:a','Enabled','a@example.test','analyst','2026-01-01T00:00:00Z'),
            (22,'test:b','Disabled','b@example.test','analyst','2026-01-01T00:00:00Z');"""
+_DISABLED_SIGN_IN_ROWS = """INSERT INTO sessions VALUES ('session',22,'','','');
+INSERT INTO invites VALUES (22,X'01',X'02','','');
+INSERT INTO devices VALUES ('device',22,'');
+INSERT INTO sign_in_attempts VALUES ('p:dev:device',1,'',NULL);"""
 _HOST_ROWS = """UPDATE schema_meta SET value='1' WHERE key='desk_roster_rev';
 INSERT INTO desk_roster VALUES ('credit',1,'active',1,1,'Monday'),
     ('credit',21,'active',1,1,'Monday'),('credit',22,'active',1,1,'Monday'),
@@ -179,6 +183,21 @@ INSERT INTO app_shares VALUES ('disabled','a',1,22,'credit',1,1,'active',NULL,'M
         assert ae8._rows(stores[HOST], revision) == [("2",)]
 
 
+def test_reconcile_removes_canonical_issuer_grants(stores: Paths) -> None:
+    _sql(
+        stores[HOST],
+        """INSERT INTO deal_entitlements VALUES
+           ('Acme',21,'private_read',NULL,''), ('ID:Acme',21,'private_read',NULL,''),
+           ('ID:Acme',23,'private_read',NULL,''), ('vendor:Acme',21,'private_read',NULL,''),
+           ('vendor:acme',21,'private_read',NULL,''), ('NAME:Acme',21,'private_read',NULL,'');""",
+    )
+    revoked = frozenset({(21, "acme"), (21, "vendor:acme"), (21, "name:acme")})
+    reconciler.reconcile(stores, replace(AUTH, revoked_grants=revoked))
+    assert ae8._rows(
+        stores[HOST], "SELECT issuer_id,user_id FROM deal_entitlements ORDER BY issuer_id"
+    ) == [("ID:Acme", 23), ("vendor:Acme", 21)]
+
+
 def test_restore_enforces_session_and_feature_revocations(stores: Paths, tmp_path: Path) -> None:
     now = datetime(2026, 1, 7, 12, tzinfo=UTC)
     account_path = stores["accounts.db"]
@@ -278,13 +297,32 @@ def test_same_generation_invalidates_only_stale_previews(stores: Paths) -> None:
     ) == [("retained", "projected"), ("stale", "invalidated")]
 
 
-@pytest.mark.parametrize("name", ["accounts.db", "iq.db", "screens.db"])
+@pytest.mark.parametrize(
+    ("name", "fault"),
+    [
+        ("accounts.db", "omitted"),
+        ("iq.db", "omitted"),
+        ("screens.db", "omitted"),
+        ("iq.db", "missing"),
+        ("screens.db", "missing"),
+        ("screens.db", "invalid-preview"),
+        (CATALOG, "rejected-delete"),
+    ],
+)
 @pytest.mark.parametrize("restoring", [True, False])
-def test_revocation_write_failure_preserves_host_generation(
-    stores: Paths, name: str, restoring: bool
+def test_revocation_write_failure_preserves_stores(
+    stores: Paths, name: str, fault: str, restoring: bool
 ) -> None:
-    _sql(stores["accounts.db"], _ACCOUNT_ROWS)
+    _sql(stores["accounts.db"], _ACCOUNT_ROWS + _DISABLED_SIGN_IN_ROWS)
     _sql(stores[IQ], _IQ_ROWS)
+    _sql(
+        stores[CATALOG],
+        """INSERT INTO fts_signal VALUES ('item','issuer',17,1,1,'news','Title','Excerpt');
+           INSERT INTO public_lib_facts
+               (issuer_id,run_folder,run_digest,module,metric_key,period,lifecycle,
+                source_locator,updated_at)
+           VALUES ('issuer','run','digest','CP-2','metric','2025','revoked','','');""",
+    )
     authority = replace(
         AUTH,
         revision="AR-new",
@@ -292,13 +330,47 @@ def test_revocation_write_failure_preserves_host_generation(
         disabled_accounts=frozenset({22}),
         withdrawn_notes=frozenset({"41"}),
         invalidated_previews_before=AUTH.now,
+        revoked_signal_sources=frozenset({"17"}),
     )
-    supplied = {key: value for key, value in stores.items() if key != name}
-    with pytest.raises(auth.AuthorityUnavailableError):
+    supplied = dict(stores)
+    if fault == "omitted":
+        del supplied[name]
+    elif fault == "missing":
+        absent = stores[name].parent / "absent"
+        absent.mkdir()
+        supplied[name] = absent / name
+    elif fault == "invalid-preview":
+        _sql(
+            stores[name],
+            """INSERT INTO screens (id,owner,record,shared,desk_default,created_at,updated_at)
+               VALUES ('invalid',22,'{}',0,0,'','');
+               INSERT INTO screen_app_refs VALUES ('invalid',22,'ref',1,1,'not a timestamp');""",
+        )
+    else:
+        _sql(
+            stores[name],
+            """CREATE TRIGGER reject_fact_delete BEFORE DELETE ON public_lib_facts
+               BEGIN SELECT RAISE(ABORT, 'rejected fact deletion'); END;""",
+        )
+    error = IntegrityError if fault == "rejected-delete" else auth.AuthorityUnavailableError
+    with pytest.raises(error):
         reconciler.reconcile(supplied, authority, restoring=restoring)
+    _assert_revocation_rows_unchanged(stores)
+
+
+def _assert_revocation_rows_unchanged(stores: Paths) -> None:
     state = "SELECT generation, authority_revision FROM host_restore_state"
     assert ae8._rows(stores[HOST], state) == [(2, "AR-2")]
-    assert ae8._rows(stores["accounts.db"], "SELECT disabled FROM accounts WHERE id=22") == [(0,)]
+    assert ae8._rows(stores[CATALOG], "SELECT source_id FROM fts_signal") == [(17,)]
+    assert ae8._rows(stores[CATALOG], "SELECT lifecycle FROM public_lib_facts") == [("revoked",)]
+    accounts = stores["accounts.db"]
+    assert ae8._rows(accounts, "SELECT disabled FROM accounts WHERE id=22") == [(0,)]
+    assert ae8._rows(accounts, "SELECT token_hash FROM sessions WHERE account_id=22") == [
+        ("session",)
+    ]
+    assert ae8._rows(accounts, "SELECT account_id FROM invites") == [(22,)]
+    assert ae8._rows(accounts, "SELECT token_hash FROM devices") == [("device",)]
+    assert ae8._rows(accounts, "SELECT bucket FROM sign_in_attempts") == [("p:dev:device",)]
     assert ae8._rows(stores[IQ], "SELECT status FROM research_notes WHERE idea_id=41") == [
         ("published",)
     ]

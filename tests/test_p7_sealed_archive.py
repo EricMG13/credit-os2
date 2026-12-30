@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from test_iq_70a_sealed_archive import HANDOFF, RUN, SELECTED, populate, sha
+from test_iq_70a_sealed_archive import HANDOFF, NEWS, RUN, SELECTED, populate, sha
 
 from deploy_workflow import library_index
 from deploy_workflow.owners import cpos_history
@@ -16,7 +16,7 @@ _LEGACY_HANDOFF = b"Legacy handoff"
 
 
 def _sealed_handoff(fault: str) -> dict[str, bytes]:
-    signal = json.dumps(_SIGNAL).encode()
+    signal = b"{}" if fault == "invalid_signal" else json.dumps(_SIGNAL).encode()
     files = {
         SELECTED + ".response.md": b"md",
         SELECTED + ".request.json": b"{}",
@@ -26,6 +26,9 @@ def _sealed_handoff(fault: str) -> dict[str, bytes]:
     }
     if fault != "missing_signal":
         files[SELECTED + ".signal_authority.json"] = signal
+    if fault == "invalid_news_signal":
+        files[NEWS + ".signal_authority.json"] = b"{}"
+        files[NEWS + ".review.json"] = json.dumps({"signal_authority_sha256": sha(b"{}")}).encode()
     return files
 
 
@@ -91,8 +94,11 @@ def _completed_run(
     seal = json.dumps(seal_record).encode()
     digest = sha(seal)
     delivery = f"{RUN}/deliveries/completed"
+    receipt_signal = _SIGNAL_SEAL
+    if fault == "receipt_signal":
+        receipt_signal = _SIGNAL_SEAL | {"signal_authority": _SIGNAL | {"signal_store_id": "other"}}
     receipt = json.dumps(
-        {"files": {name: sha(raw) for name, raw in outputs.items()}, **_SIGNAL_SEAL}
+        {"files": {name: sha(raw) for name, raw in outputs.items()}, **receipt_signal}
     ).encode()
     workflow = b'{"run": {"issuer_id": "issuer"}}'
     completion = {
@@ -143,6 +149,35 @@ def test_refuses_invalid_completion_before_archive_publication(tmp_path: Path, f
     with pytest.raises(archive.SealedArchiveError):
         archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
     assert not bundle.exists()
+
+
+@pytest.mark.parametrize("fault", ["invalid_signal", "invalid_news_signal", "receipt_signal"])
+def test_archive_refuses_invalid_run_signal_authority(tmp_path: Path, fault: str) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _, _ = _completed_run(source, fault)
+    with pytest.raises(archive.SealedArchiveError, match="Invalid run signal authority"):
+        archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    assert not bundle.exists()
+
+
+@pytest.mark.parametrize("fault", ["invalid_signal", "invalid_news_signal", "receipt_signal"])
+def test_verify_refuses_invalid_run_signal_authority(tmp_path: Path, fault: str) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, name, _ = _completed_run(source)
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs={"r1": digest})
+    (bundle / RUN / name).unlink()
+    _completed_run(bundle, fault)
+    rows = []
+    for path in (bundle / RUN).rglob("*"):
+        if path.is_file():
+            raw = path.read_bytes()
+            rows.append(
+                {"path": path.relative_to(bundle).as_posix(), "sha256": sha(raw), "bytes": len(raw)}
+            )
+    manifest["runs"][0]["files"] = rows
+    (bundle / archive.MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(archive.SealedArchiveError, match="Invalid run signal authority"):
+        archive.verify_sealed_archive(bundle)
 
 
 def test_restore_refuses_archive_whose_completion_was_removed(tmp_path: Path) -> None:

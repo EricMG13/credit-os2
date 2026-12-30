@@ -366,7 +366,7 @@ def _journal_header_mode(path: Path, *, isolated: bool) -> str | None:
         try:
             return "delete" if db.execute("PRAGMA journal_mode").fetchone() == ("delete",) else None
         except sqlite3.OperationalError as error:
-            if error.sqlite_errorcode == sqlite3.SQLITE_CANTOPEN:
+            if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_CANTOPEN:
                 # The pager refuses WAL with locking disabled before opening any sidecars.
                 return "wal"
             raise

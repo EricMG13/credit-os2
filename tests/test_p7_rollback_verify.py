@@ -31,8 +31,47 @@ _READER = Path(__file__).resolve().parents[1] / "src" / "n1_rollback_reader.py"
 _ACCOUNT = """INSERT INTO accounts
     (id,identity_key,display_name,email,profile_type,created_at)
     VALUES (7,'test:reader','Reader','reader@example.test','reader','2025-12-01T00:00:00Z');"""
+_DISABLED_ACCOUNT = _ACCOUNT + "UPDATE accounts SET disabled = 1 WHERE id = 7;"
 _PROBE_CASES = (
     ("disabled_accounts", [7], "accounts.db", _ACCOUNT),
+    (
+        "disabled_accounts",
+        [7],
+        "accounts.db",
+        _DISABLED_ACCOUNT + "INSERT INTO invites VALUES (7,X'01',X'02','','');",
+    ),
+    (
+        "disabled_accounts",
+        [7],
+        "accounts.db",
+        _DISABLED_ACCOUNT + "INSERT INTO devices VALUES ('hash',7,'');",
+    ),
+    (
+        "disabled_accounts",
+        [7],
+        "accounts.db",
+        _DISABLED_ACCOUNT
+        + """INSERT INTO devices VALUES ('hash',7,'');
+             INSERT INTO sign_in_attempts VALUES ('p:dev:hash',1,'',NULL);""",
+    ),
+    (
+        "revoked_grants",
+        [{"actor_id": 7, "issuer_id": "acme"}],
+        "host_private.db",
+        "INSERT INTO deal_entitlements VALUES ('Acme',7,'private_read',NULL,'');",
+    ),
+    (
+        "revoked_grants",
+        [{"actor_id": 7, "issuer_id": "acme"}],
+        "host_private.db",
+        "INSERT INTO deal_entitlements VALUES ('ID:Acme',7,'private_read',NULL,'');",
+    ),
+    (
+        "revoked_grants",
+        [{"actor_id": 7, "issuer_id": "NaMe:Acme"}],
+        "host_private.db",
+        "INSERT INTO deal_entitlements VALUES ('name:ACME',7,'private_read',NULL,'');",
+    ),
     (
         "invalidated_sessions_before",
         "2025-12-02T01:00:00+01:00",
