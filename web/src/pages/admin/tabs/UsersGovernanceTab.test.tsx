@@ -100,3 +100,135 @@ it.each([
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
   expect(screen.queryByRole("button", { name: "Review change" })).toBeNull();
 });
+
+const rosterPath = "/admin/api/desk-roster";
+const defaultsPath = "/admin/api/desk-defaults";
+const at = "2026-12-30T12:00:00Z";
+const desk = { desk_id: "credit" };
+const member = { ...desk, account_id: 2, roster_rev: 2, updated_by: 1, updated_at: at };
+const deskDefault = { ...desk, app_id: "credit-app", approved_version: 1 };
+const defaultRow = { ...deskDefault, approved_by: 1, reason: "Desk review", updated_at: at };
+const remove = { ...desk, account_id: 2, action: "remove", expected_roster_rev: 2 };
+
+async function openDesk(overrides: Record<string, () => Response> = {}) {
+  const fetch = stub({
+    [`GET ${rosterPath}`]: () =>
+      Response.json({
+        rosterRev: 2,
+        members: [
+          { ...member, status: "active" },
+          { ...member, account_id: 7, status: "removed" },
+        ],
+        audit: [
+          {
+            ...desk,
+            audit_id: 9,
+            account_id: 2,
+            action: "add",
+            roster_rev: 2,
+            reason: "Joined credit desk",
+            actor_id: 1,
+            recorded_at: at,
+          },
+        ],
+      }),
+    [`GET ${defaultsPath}`]: () =>
+      Response.json({ rosterRev: 2, defaults: [{ ...defaultRow, status: "active" }] }),
+    ...overrides,
+  });
+  render(<UsersGovernanceTab />);
+  press("Desk roster & defaults");
+  expect(fetch).not.toHaveBeenCalled();
+  press("Load directory & governance");
+  expect(await screen.findByText("Roster rev 2")).toBeVisible();
+  return fetch;
+}
+
+function edit(form: HTMLElement, name: RegExp, value: string) {
+  fireEvent.change(within(form).getByLabelText(name), { target: { value } });
+}
+
+function posted(fetch: ReturnType<typeof stub>, path: string) {
+  return fetch.mock.calls.flatMap(([url, init]) => {
+    if (url !== path || init?.method !== "POST" || typeof init.body !== "string") return [];
+    const body: unknown = JSON.parse(init.body);
+    return [body];
+  });
+}
+
+it("shows the roster, desk defaults and membership audit after loading", async () => {
+  await openDesk();
+  const members = within(screen.getByRole("grid", { name: "Desk memberships" }));
+  expect(members.getByText("Sam Analyst (s@x.test)")).toBeVisible();
+  expect(members.getByText("Active")).toBeVisible();
+  expect(members.getByText("Account 7")).toBeVisible();
+  expect(members.getByText("Removed")).toBeVisible();
+  expect(screen.getByText("credit-app")).toBeVisible();
+  expect(screen.getByText("Joined credit desk")).toBeVisible();
+});
+
+it("requires a roster reason, refreshes revocations and reports a stale revision", async () => {
+  let rev = 2;
+  const removed = { deskId: "credit", accountId: 2, action: "remove", status: "removed" };
+  const fetch = await openDesk({
+    [`GET ${rosterPath}`]: () => {
+      const status = rev === 2 ? "active" : "removed";
+      return Response.json({ rosterRev: rev, members: [{ ...member, status }], audit: [] });
+    },
+    [`POST ${rosterPath}`]: () =>
+      rev === 2
+        ? Response.json({ ...removed, rosterRev: ++rev, revokedShares: 2 })
+        : Response.json({ error: "stale_roster_rev" }, { status: 409 }),
+  });
+  press("Remove");
+  const form = screen.getByRole("form", { name: "Desk membership" });
+  edit(form, /^Roster reason/, "  ");
+  fireEvent.submit(form);
+  expect(posted(fetch, rosterPath)).toHaveLength(0);
+  edit(form, /^Roster reason/, " Desk transfer ");
+  fireEvent.submit(form);
+  expect(await screen.findByText("Roster rev 3")).toBeVisible();
+  expect(screen.getByText(/Revoked shares: 2/)).toBeVisible();
+  expect(posted(fetch, rosterPath)).toEqual([{ ...remove, reason: "Desk transfer" }]);
+  edit(form, /^Action$/, "add");
+  edit(form, /^Roster reason/, "Rejoin desk");
+  fireEvent.submit(form);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Refresh roster");
+  expect(posted(fetch, rosterPath)[1]).toEqual({
+    ...remove,
+    action: "add",
+    reason: "Rejoin desk",
+    expected_roster_rev: 3,
+  });
+  expect(screen.queryByText(/Roster updated/)).toBeNull();
+});
+
+it("explains the D04a activation hold and allows an existing default to be withdrawn", async () => {
+  let status = "active";
+  const receipt = { deskId: "credit", appId: "credit-app", approvedVersion: 1, rosterRev: 2 };
+  const fetch = await openDesk({
+    [`GET ${defaultsPath}`]: () =>
+      Response.json({ rosterRev: 2, defaults: [{ ...defaultRow, status }] }),
+    [`POST ${defaultsPath}`]: () =>
+      status === "active"
+        ? Response.json({ error: "sharing_held_pending_d04a" }, { status: 409 })
+        : Response.json({ ...receipt, status }),
+  });
+  const getForm = () => screen.getByRole("form", { name: "Desk default" });
+  edit(getForm(), /^Desk ID/, "credit");
+  edit(getForm(), /^App ID/, "credit-app");
+  edit(getForm(), /^Version/, "1");
+  edit(getForm(), /^Default reason/, "Approve after review");
+  fireEvent.submit(getForm());
+  expect(await screen.findByRole("alert")).toHaveTextContent(/held pending D04a approval/i);
+  expect(screen.queryByText("Desk default approved.")).toBeNull();
+  press("Withdraw");
+  edit(getForm(), /^Default reason/, "Retired");
+  status = "withdrawn";
+  fireEvent.submit(getForm());
+  expect(await screen.findByText("Withdrawn")).toBeVisible();
+  expect(posted(fetch, defaultsPath)).toEqual([
+    { ...deskDefault, status: "active", reason: "Approve after review" },
+    { ...deskDefault, status: "withdrawn", reason: "Retired" },
+  ]);
+});

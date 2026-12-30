@@ -5,6 +5,7 @@ import { Input } from "@/components/base/input/input";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { stamp } from "../../connected/runFigures";
 import AdminTabFrame from "../AdminTabFrame";
+import DeskRosterSection from "./DeskRosterSection";
 import {
   accountActions,
   failureMessage,
@@ -25,9 +26,15 @@ type Pending = {
 };
 type SectionProps = { data: Directory; stage: (change: Pending) => void };
 type Row = { key: string | number; cells: ReactNode[] };
-type SheetProps = { title: string; headers: string[]; rows: Row[] | string };
+export type SheetProps = { title: string; headers: string[]; rows: Row[] | string };
 
-const sections = ["Accounts & invites", "Access & entitlements", "Coverage owners", "Audit log"];
+const sections = [
+  "Accounts & invites",
+  "Access & entitlements",
+  "Coverage owners",
+  "Desk roster & defaults",
+  "Audit log",
+];
 const profiles: Record<Profile, string> = { reader: "Reader", analyst: "Analyst", admin: "Admin" };
 const statuses = {
   active: "Active",
@@ -504,6 +511,9 @@ export default function UsersGovernanceTab() {
           )}
           {section === "Coverage owners" && (
             <IssuerAccess data={data} coverage stage={setPending} />
+          )}
+          {section === "Desk roster & defaults" && (
+            <DeskRosterSection accounts={data.accounts} Sheet={Sheet} />
           )}
           {section === "Audit log" && <Audit data={data} />}
         </div>
