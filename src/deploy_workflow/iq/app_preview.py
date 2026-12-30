@@ -197,23 +197,81 @@ def _median(values: list[Decimal]) -> str:
         return str(median(values))
 
 
-def _cohort_median(rows: Sequence[_Payload]) -> str | None:
+def _cohort_value(row: _Payload) -> Decimal | None:
+    if row["status"] in ("missing", "incompatible", "not_recorded"):
+        return None
+    try:
+        return cohort_compare._exact(row.get("valueText"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _exclusion_reason(
+    row: _Payload, chosen: tuple[str | None, ...], included: dict[str, Decimal]
+) -> str | None:
+    if row["status"] == "not_recorded":
+        return "not_recorded"
+    if row["status"] == "incompatible":
+        return "incompatible_schema"
+    if _cohort_value(row) is None:
+        return "missing_value"
+    dimension = tuple(row.get(key) for key in _DIMENSIONS)
+    if dimension == chosen:
+        return None if _issuer_key(row["issuerId"]) in included else "conflicting_values"
+    if dimension[0] == chosen[0]:
+        return "dimension_mismatch"
+    return "period_mismatch" if dimension[1:] == chosen[1:] else "period_and_dimension_mismatch"
+
+
+def _cohort_analysis(rows: Sequence[_Payload]) -> tuple[str | None, _Payload, list[str]]:
     groups: dict[tuple[str | None, ...], dict[str, set[Decimal]]] = {}
     for row in rows:
-        try:
-            value = cohort_compare._exact(row["valueText"])
-        except ValueError:
-            continue
-        if value is not None:
-            dimension = tuple(row[k] for k in _DIMENSIONS)
+        if (value := _cohort_value(row)) is not None:
+            dimension = tuple(row.get(key) for key in _DIMENSIONS)
             issuer = _issuer_key(row["issuerId"])
             groups.setdefault(dimension, {}).setdefault(issuer, set()).add(value)
-    cohorts = [
-        [next(iter(values)) for values in group.values() if len(values) == 1]
-        for group in groups.values()
-    ]
-    comparable = [values for values in cohorts if len(values) >= 3]
-    return _median(comparable[0]) if len(comparable) == 1 else None
+    comparable = []
+    for dimension, group in groups.items():
+        included = {
+            issuer: next(iter(values)) for issuer, values in group.items() if len(values) == 1
+        }
+        if len(included) >= 3:
+            comparable.append((dimension, included))
+    total = len({_issuer_key(row["issuerId"]) for row in rows})
+    basis: _Payload = dict.fromkeys(_DIMENSIONS[:4])
+    basis.update(totalIssuerCount=total, includedIssuerCount=0, excludedCount=len(rows))
+    basis["exclusions"] = []
+    if len(comparable) != 1:
+        warnings = ["Cohort median requires at least 3 comparable issuers."]
+        if comparable:
+            warnings.append(
+                "Multiple comparable period or dimension groups present; "
+                "bind a period to calculate a single median."
+            )
+        return None, basis, warnings
+    chosen, included = comparable[0]
+    excluded = {}
+    for row in rows:
+        if reason := _exclusion_reason(row, chosen, included):
+            issuer, period = row["issuerId"], row.get("period")
+            key = issuer, period, reason
+            excluded[key] = {"issuerId": issuer, "period": period, "reason": reason}
+    count = len(excluded)
+    basis.update(zip(_DIMENSIONS[:4], chosen[:4], strict=True))
+    basis.update(
+        includedIssuerCount=len(included), excludedCount=count, exclusions=list(excluded.values())
+    )
+    midpoint = _median(list(included.values()))
+    if not excluded:
+        return midpoint, basis, []
+    reasons = ", ".join(sorted({reason.replace("_", " ") for _, _, reason in excluded}))
+    period_label = f"period {chosen[0]}" if chosen[0] is not None else "period not recorded"
+    observations_label = "observation" if count == 1 else "observations"
+    warning = (
+        f"Cohort median uses {len(included)} of {total} issuers ({period_label}); "
+        f"excluded {count} {observations_label}: {reasons}."
+    )
+    return midpoint, basis, [warning]
 
 
 def _run(
@@ -242,9 +300,8 @@ def _run(
         status = "sparse" if any(row["status"] == "not_recorded" for row in rows) else "available"
         result: _Payload = {"blockId": name, "status": status, "rows": rows, "warnings": []}
         if block["kind"] == "comparison":
-            result["cohortMedian"] = midpoint = _cohort_median(rows)
-            if midpoint is None:
-                result["warnings"] = ["Cohort median requires at least 3 comparable issuers."]
+            midpoint, basis, warnings = _cohort_analysis(rows)
+            result.update(cohortMedian=midpoint, calculationBasis=basis, warnings=warnings)
         results[name] = result
     incomplete = any(block["status"] == "unavailable" for block in results.values())
     return {

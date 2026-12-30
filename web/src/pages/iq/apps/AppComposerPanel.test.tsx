@@ -19,7 +19,7 @@ const catalogue = {
 const label = "Unavailable under current access.";
 const unavailable = { status: "unavailable", message: label, rows: [], warnings: [] };
 const rows = [
-  { issuerId: "a", valueText: "385", unit: "bp" },
+  { issuerId: "a", valueText: "385", unit: "bp", period: "2026" },
   { issuerId: "b", valueText: null, status: "missing" },
   { issuerId: "c", valueText: "125", currency: "USD", scale: "millions", unit: "USD" },
   { issuerId: "d", valueText: "" },
@@ -27,7 +27,23 @@ const rows = [
 ].map((row) => ({ displayText: null, status: "fresh", ...row }));
 const src = { status: "available", blockId: "src", warnings: [], rows };
 const sparse = { issuerId: "issuer_sparse", status: "not_recorded", displayText: "Not recorded" };
-const cmp = { status: "sparse", blockId: "cmp", rows: [sparse], cohortMedian: "220", warnings: [] };
+const cmp = {
+  status: "sparse",
+  blockId: "cmp",
+  rows: [sparse],
+  cohortMedian: "220",
+  warnings: [],
+  calculationBasis: {
+    includedIssuerCount: 3,
+    totalIssuerCount: 4,
+    period: "2026",
+    unit: "bp",
+    scale: "1",
+    currency: "USD",
+    excludedCount: 1,
+    exclusions: [{ issuerId: "issuer_prior", period: "2025", reason: "period_mismatch" }],
+  },
+};
 const restrictedBlocks = [{ ...unavailable, blockId: "Dogwood conn_dogwood oas_bps" }, unavailable];
 const previewReply = (restricted: boolean) => ({
   modelCalls: 0,
@@ -100,11 +116,15 @@ it("previews reordered blocks, redacts restricted results, and reloads for a new
   expect(values).toEqual(["Not recorded", "385 bp", "—", "USD 125 millions", "", ""]);
   for (const text of ["Complete", "Cohort median: 220", "Not recorded"])
     expect(screen.getByText(text)).toBeVisible();
+  expect(source.getByText("2026")).toBeVisible();
+  expect(source.getByText("Basis: 3 of 4 issuers (2026)")).toBeVisible();
+  expect(source.getByText("issuer_prior (2025): period mismatch")).toBeVisible();
   fireEvent.click(screen.getByRole("checkbox", { name: "Simulate restricted viewer" }));
   expect(screen.queryByText("Cohort median: 220")).toBeNull();
   click("Run preview");
   expect(await screen.findByText("Not complete")).toBeVisible();
   expect(screen.getByText(label)).toBeVisible();
+  expect(screen.queryByText(/Basis:|period mismatch|2026|2025/)).toBeNull();
   expect(screen.getByRole("form", { name: "App composer" })).not.toHaveTextContent(
     /dogwood|oas_bps/i,
   );

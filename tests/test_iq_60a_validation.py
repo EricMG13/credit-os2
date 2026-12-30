@@ -103,6 +103,31 @@ def test_comparison_includes_its_own_pin_dimension(app, catalogue):
     ]
 
 
+@pytest.mark.parametrize("through_timeline", [False, True])
+def test_comparison_preserves_evidence_dimensions(app, catalogue, through_timeline):
+    ctx, m1, m2, cmp = app["blocks"]
+    link = _block("link", "evidence_link", 3, "series,block:m1,observation_series")
+    chain = [ctx, m1, m2, link]
+    if through_timeline:
+        link.update(capabilityPin=m1["capabilityPin"], inputBindings=[])
+        chain.append(_block("timeline", "timeline", 4, "evidence,block:link,evidence_ref"))
+    source = chain[-1]["blockId"]
+    table = _block("table", "cited_table", 5, f"evidence,block:{source},evidence_ref")
+    inputs = "left,block:table,comparison_table right,block:m2,observation_series"
+    cmp.update(_block("cmp", "comparison", 6, inputs))
+    app["blocks"] = [*chain, table, cmp]
+    assert validator.validate_app_definition(app, catalogue).valid
+    assert not validator.validate_app_for_preview(app, catalogue).blocking_refusals
+    if through_timeline:
+        cmp["inputBindings"].pop()
+        cmp["capabilityPin"] = m2["capabilityPin"]
+    m2["capabilityPin"].update(fieldId="lev_x", schemaSha256=_B)
+    path = f"blocks[{len(app['blocks']) - 1}]"
+    assert _refuse(app, catalogue, "incompatible_dimension").path == path
+    refusals = validator.validate_app_for_preview(app, catalogue).blocking_refusals
+    assert [(r.code, r.path) for r in refusals] == [("incompatible_dimension", path)]
+
+
 def _refuse(app: dict, catalogue: validator.AppCatalogue, code: str) -> validator.ValidationRefusal:
     result = validator.validate_app_definition(app, catalogue)
     assert not result.valid and result.refusals[0].code == code

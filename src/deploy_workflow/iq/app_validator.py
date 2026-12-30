@@ -103,6 +103,7 @@ _INPUTS = _ISSUER_COHORT | {"period_ref"}
 _SERIES = _ISSUER_COHORT | {"observation_series"}
 _TABLE = frozenset({"observation_series", "comparison_table"})
 _EVIDENCE = frozenset({"evidence_ref"})
+_ROW_PORTS = _TABLE | _EVIDENCE
 _TEXT = _EVIDENCE | {"comparison_table", "scenario_ref"}
 BLOCK_PORT_CONTRACT = {
     "context_selector": (_INPUTS, "cohort_ref", "forbidden"),
@@ -361,6 +362,10 @@ def _dimensions(field: CapabilityField | HistoricalCapability) -> tuple[str | No
     return (field.unit, field.scale, field.currency, field.period_kind, field.value_kind)
 
 
+def _pin_dimensions(output: str, field: CapabilityField | None) -> set[tuple[str | None, ...]]:
+    return {_dimensions(field)} if field is not None and output in _ROW_PORTS else set()
+
+
 def _pin(
     pin: object, path: str, catalogue: AppCatalogue, policy: str, *, permit: _Permit | None = None
 ) -> CapabilityField | None:
@@ -421,10 +426,9 @@ def _bind(block: _Object, path: str, ports: dict[str, _Port], catalogue: AppCata
     output, dimensions = _bound_port(block, path, ports)
     policy = BLOCK_PORT_CONTRACT[block["kind"]][2]
     field = _pin(block["capabilityPin"], f"{path}.capabilityPin", catalogue, policy)
-    if field is not None and output in _TABLE:
-        dimensions.add(_dimensions(field))
+    dimensions.update(_pin_dimensions(output, field))
     _require(block["kind"] != "comparison" or len(dimensions) <= 1, "incompatible_dimension", path)
-    ports[f"block:{block['blockId']}"] = output, dimensions if output in _TABLE else set()
+    ports[f"block:{block['blockId']}"] = output, dimensions if output in _ROW_PORTS else set()
 
 
 def _redacted_pin(pin: object) -> bool:
@@ -524,8 +528,7 @@ def _preview_blocks(
             field = _pin(
                 block["capabilityPin"], f"{path}.capabilityPin", catalogue, policy, permit=permit
             )
-            if field is not None and output in _TABLE:
-                dimensions.add(_dimensions(field))
+            dimensions.update(_pin_dimensions(output, field))
             _require(
                 block["kind"] != "comparison" or len(dimensions) <= 1,
                 "incompatible_dimension",
@@ -538,7 +541,7 @@ def _preview_blocks(
                 migrations.extend(error.preview)
             else:
                 refusals.append(error.refusal)
-        ports[f"block:{name}"] = output, dimensions if output in _TABLE else set()
+        ports[f"block:{name}"] = output, dimensions if output in _ROW_PORTS else set()
         try:
             _preview_method(block["methodRef"], f"{path}.methodRef", catalogue)
         except _Refused as error:

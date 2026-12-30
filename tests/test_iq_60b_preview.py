@@ -67,6 +67,53 @@ def test_cohort_read_only(host, app):
         raises(AppRefused, _preview, host, (issuer,), definition=app).match("^invalid_request$")
 
 
+def test_cohort_discloses_mixed_period_basis(host, app):
+    for issuer, value in zip(ISSUERS, ("180", "220", "260"), strict=True):
+        _record(host, issuer, value)
+    _record(host, "issuer_prior", period="2025")
+    bound = (*ISSUERS, "issuer_prior")
+    comparison = _preview(host, bound, definition=app)["blocks"][-1]
+    assert comparison["cohortMedian"] == "220"
+    periods = dict.fromkeys(ISSUERS, "2026") | {"issuer_prior": "2025"}
+    assert {row["issuerId"]: row["period"] for row in comparison["rows"]} == periods
+    assert comparison["calculationBasis"] == {
+        "includedIssuerCount": 3,
+        "totalIssuerCount": 4,
+        "period": "2026",
+        "unit": "bp",
+        "scale": "1",
+        "currency": "USD",
+        "excludedCount": 1,
+        "exclusions": [{"issuerId": "issuer_prior", "period": "2025", "reason": "period_mismatch"}],
+    }
+    assert comparison["warnings"] == [
+        "Cohort median uses 3 of 4 issuers (period 2026); excluded 1 observation: period mismatch."
+    ]
+    for issuer in ISSUERS[:2]:
+        _record(host, issuer, obs=f"{issuer}_prior", period="2025")
+    ambiguous = _preview(host, bound, definition=app)["blocks"][-1]
+    assert ambiguous["cohortMedian"] is None
+    assert ambiguous["calculationBasis"]["includedIssuerCount"] == 0
+    assert any("Multiple comparable period or dimension groups" in w for w in ambiguous["warnings"])
+
+
+def test_cohort_discloses_sparse_and_conflicting_issuers(host, app):
+    for issuer in ISSUERS:
+        _record(host, issuer)
+    _record(host, "issuer_conflict")
+    _record(host, "issuer_conflict", "260", obs="conflicting_observation")
+    bound = (*ISSUERS, "issuer_conflict", "issuer_sparse")
+    comparison = _preview(host, bound, definition=app)["blocks"][-1]
+    assert (comparison["status"], comparison["cohortMedian"]) == ("sparse", "180")
+    basis = comparison["calculationBasis"]
+    counts = ("includedIssuerCount", "totalIssuerCount", "excludedCount")
+    assert tuple(basis[key] for key in counts) == (3, 5, 2)
+    assert basis["exclusions"] == [
+        {"issuerId": "issuer_conflict", "period": "2026", "reason": "conflicting_values"},
+        {"issuerId": "issuer_sparse", "period": None, "reason": "not_recorded"},
+    ]
+
+
 @mark.parametrize("version", [1, 2])
 def test_saved_switch_sparse_cutoff_and_latest_revision(host, app, version):
     app["defaultCutoffPolicy"] = "accepted_utc_inclusive"

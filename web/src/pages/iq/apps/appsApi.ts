@@ -121,7 +121,18 @@ type PreviewRow = Record<"issuerId" | "status", string> & {
   valueText: string | null;
   displayText?: string | null;
 } & Partial<Record<"period" | "unit" | "scale" | "currency" | "definition", string | null>>;
-type PreviewRows = { rows: PreviewRow[]; warnings: string[]; cohortMedian?: string | null };
+type CohortCalculationBasis = {
+  includedIssuerCount: number;
+  totalIssuerCount: number;
+  excludedCount: number;
+  exclusions: { issuerId: string; period: string | null; reason: string }[];
+} & Record<"period" | "unit" | "scale" | "currency", string | null>;
+type PreviewRows = {
+  rows: PreviewRow[];
+  warnings: string[];
+  cohortMedian?: string | null;
+  calculationBasis?: CohortCalculationBasis | null;
+};
 type UnavailableBlock = { status: "unavailable"; message: string; rows: []; warnings: [] };
 type AvailableBlock = PreviewRows & { status: "available" | "sparse"; blockId: string };
 type PreviewBlock = UnavailableBlock | AvailableBlock;

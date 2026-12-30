@@ -480,7 +480,7 @@ function SourcePreview({ result, blockOrder }: { result: AppPreview; blockOrder:
   const byId = new Map(available.map((block) => [block.blockId, block]));
   const ordered = [...new Set([...blockOrder, ...byId.keys()])].flatMap((id) => byId.get(id) ?? []);
   return (
-    <section aria-label="Source Preview" className="grid gap-2">
+    <section aria-label="Source Preview" className="grid min-w-0 gap-2">
       <h3 className="font-semibold">Source Preview</h3>
       <p role="status">Model calls: {result.modelCalls}</p>
       {badge(result.completionLabel)}
@@ -489,20 +489,33 @@ function SourcePreview({ result, blockOrder }: { result: AppPreview; blockOrder:
         <p key={field}>{`${field}: ${before ?? "—"} → ${after ?? "—"}`}</p>
       ))}
       {unavailable && <p>{unavailable.message}</p>}
-      {ordered.map((block) => (
-        <div key={block.blockId} className="border-t border-border-hairline pt-2">
-          <h4 className="font-medium">{block.blockId}</h4>
+      {ordered.map(({ blockId, rows, cohortMedian, calculationBasis: basis, warnings }) => (
+        <div key={blockId} className="min-w-0 wrap-anywhere border-t border-border-hairline pt-2">
+          <h4 className="font-medium">{blockId}</h4>
           <ul>
-            {block.rows.map((row, index) => (
+            {rows.map((row, index) => (
               <li key={index} className="flex flex-wrap items-center gap-2">
                 <span>{row.issuerId}</span>
                 <span>{previewValue(row)}</span>
+                {row.period && <span>{row.period}</span>}
                 {badge(row.status.replaceAll("_", " "))}
               </li>
             ))}
           </ul>
-          {block.cohortMedian != null && <p>Cohort median: {block.cohortMedian}</p>}
-          {block.warnings.map((warning) => (
+          {cohortMedian != null && <p>Cohort median: {cohortMedian}</p>}
+          {basis && (
+            <p>
+              Basis: {basis.includedIssuerCount} of {basis.totalIssuerCount} issuers
+              {basis.period && ` (${basis.period})`}
+            </p>
+          )}
+          {basis?.exclusions.map(({ issuerId, period, reason }) => (
+            <p key={JSON.stringify([issuerId, period, reason])} className="break-words">
+              {issuerId}
+              {period && ` (${period})`}: {reason.replaceAll("_", " ")}
+            </p>
+          ))}
+          {warnings.map((warning) => (
             <p key={warning}>{warning}</p>
           ))}
         </div>
