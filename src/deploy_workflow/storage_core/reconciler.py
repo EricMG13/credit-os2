@@ -15,7 +15,7 @@ from .fact_publisher import (
     _signal_is_current,
 )
 from .host_private import purge_iq_retention
-from .protocols import TrustZone
+from .protocols import StoreError, TrustZone
 
 _RUN_SQL = {
     "host_private": (
@@ -30,6 +30,12 @@ _RUN_SQL = {
         "SELECT rowid, issuer_id, run_folder, run_digest FROM fts_public_passages",
         "DELETE FROM fts_public_passages WHERE rowid = ?",
     ),
+}
+_ROSTER_REVISION_PROBES = {
+    "desk_roster": "SELECT 1 FROM desk_roster LIMIT 1",
+    "desk_roster_audit": "SELECT 1 FROM desk_roster_audit LIMIT 1",
+    "app_shares": "SELECT 1 FROM app_shares LIMIT 1",
+    "app_desk_defaults": "SELECT 1 FROM app_desk_defaults LIMIT 1",
 }
 
 
@@ -96,6 +102,7 @@ def _reconcile_restore(db: sqlite3.Connection, auth: Authority, *, restoring: bo
         db.execute("DELETE FROM iq_starter_handles")
         db.execute("DELETE FROM iq_operation_capabilities")
     _reconcile_connector_state(db, auth, same_generation=same_generation)
+    _reconcile_app_state(db, auth, same_generation=same_generation)
     purge_iq_retention(db, auth.now)
     sql = "INSERT OR REPLACE INTO host_restore_state VALUES (1, ?, ?)"
     db.execute(sql, (auth.generation, auth.revision))
@@ -116,3 +123,65 @@ def _reconcile_connector_state(
     db.executemany(sql, ((updated_at, connector) for connector in auth.suspended_connectors))
     if not same_generation:
         db.execute("UPDATE connector_state SET invalidation_seq = invalidation_seq + 1")
+
+
+def _reconcile_app_state(db: sqlite3.Connection, auth: Authority, *, same_generation: bool) -> None:
+    """Invalidate app access within the caller's restore transaction."""
+    if same_generation:
+        return
+    tables = {
+        name
+        for (name,) in db.execute(
+            "SELECT name FROM sqlite_schema WHERE type = 'table'"
+            " AND name IN ('app_state', 'app_screen_refs', 'app_shares', 'app_desk_defaults',"
+            " 'desk_roster', 'desk_roster_audit', 'schema_meta')"
+        )
+    }
+    if "schema_meta" in tables and tables & _ROSTER_REVISION_PROBES.keys():
+        _bump_desk_roster_rev(db, tables)
+    updated_at = (auth.now.isoformat(),)
+    if "app_state" in tables:
+        db.execute("UPDATE app_state SET invalidation_seq = invalidation_seq + 1")
+    if "app_screen_refs" in tables:
+        db.execute(
+            "UPDATE app_screen_refs SET projection_state = 'invalidated', updated_at = ?",
+            updated_at,
+        )
+    if "app_shares" in tables:
+        db.execute(
+            "UPDATE app_shares SET status = 'revoked', revoked_reason = 'restore_generation_bump',"
+            " updated_at = ? WHERE status = 'active'",
+            updated_at,
+        )
+    if "app_desk_defaults" in tables:
+        db.execute(
+            "UPDATE app_desk_defaults SET status = 'withdrawn', updated_at = ?"
+            " WHERE status = 'active'",
+            updated_at,
+        )
+    if "desk_roster" in tables:
+        db.execute(
+            "UPDATE desk_roster SET status = 'removed', updated_at = ? WHERE status = 'active'",
+            updated_at,
+        )
+
+
+def _bump_desk_roster_rev(db: sqlite3.Connection, tables: set[str]) -> None:
+    row = db.execute("SELECT value FROM schema_meta WHERE key = 'desk_roster_rev'").fetchone()
+    if row is None and any(
+        db.execute(query).fetchone() is not None
+        for table, query in _ROSTER_REVISION_PROBES.items()
+        if table in tables
+    ):
+        raise StoreError("Invalid desk roster revision.")
+    value = "0" if row is None else row[0]
+    if not isinstance(value, str) or not value.isascii() or not value.isdecimal():
+        raise StoreError("Invalid desk roster revision.")
+    try:
+        revision = str(int(value) + 1)
+    except ValueError as error:
+        raise StoreError("Invalid desk roster revision.") from error
+    db.execute(
+        "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('desk_roster_rev', ?)",
+        (revision,),
+    )

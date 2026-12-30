@@ -15,6 +15,7 @@ from test_ae8_storage_isolation_backup_answer_key import _make_nine
 from test_ae8_storage_isolation_backup_answer_key import (
     local_appdata as local_appdata,  # noqa: PLC0414
 )
+from test_iq_50a_schema_migration import _write_authority
 from test_p2_08_admin_spend import _seed_unknown_hold
 from web_serving import serving, write_web_folder
 
@@ -22,6 +23,7 @@ import react_frontend
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.iq import outbound_policy
 from deploy_workflow.iq.chat_store import ChatStore
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
 from react_frontend import Server
 from react_frontend.iq_evidence_tools import EVIDENCE_TOOL_NAMES
 
@@ -34,11 +36,21 @@ GOVERNANCE = (
     "/admin/api/users/feature-grants",
     "/admin/api/users/coverage-owners",
     "/admin/api/users/deal-entitlements",
+    "/admin/api/desk-roster",
+    "/admin/api/desk-defaults",
 )
 CONNECTORS = "/admin/api/data/connectors"
 IMPACT = CONNECTORS + "/source/impact-preview"
 REPAIR = CONNECTORS + "/source/repair"
-OBJECT_POSTS = (*GOVERNANCE, "/admin/api/data/batch-approve-figi", SETTLE, REVOKE, REPAIR)
+TEMPLATE_WITHDRAWAL = "/admin/api/app-templates/tpl-rv-challenge/withdrawal"
+OBJECT_POSTS = (
+    *GOVERNANCE,
+    "/admin/api/data/batch-approve-figi",
+    SETTLE,
+    REVOKE,
+    REPAIR,
+    TEMPLATE_WITHDRAWAL,
+)
 ADMIN_METHODS = {
     SPEND: "GET",
     CAP_PATH: "PUT",
@@ -50,7 +62,7 @@ ADMIN_METHODS = {
     IMPACT: "GET",
     "/admin/api/users/audit-log": "GET",
     **dict.fromkeys(GOVERNANCE, "GET, POST"),
-    **dict.fromkeys(OBJECT_POSTS[3:], "POST"),
+    **dict.fromkeys(OBJECT_POSTS[len(GOVERNANCE) :], "POST"),
     **{MAINT + name: "GET" for name in ("status", "jobs", "doctor")},
     **{
         MAINT + name: "POST"
@@ -85,8 +97,11 @@ def _cookie(folder: Path, role: str) -> str:
 
 
 @pytest.fixture
-def app(tmp_path: Path) -> Iterator[tuple[Server, str, str]]:
+def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Server, str, str]]:
     zones = _make_nine(tmp_path)
+    authority = tmp_path / "authority.json"
+    _write_authority(authority, dated_at="2025-01-01T00:00:00Z", revoked_grants=[])
+    monkeypatch.setenv(AUTHORITY_ENV, str(authority))
     web = write_web_folder(tmp_path / "web")
     admin, reader = (_cookie(zones.accounts_dir, role) for role in ("admin", "reader"))
     with (

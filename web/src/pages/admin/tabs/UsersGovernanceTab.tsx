@@ -1,10 +1,11 @@
-import { useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
+import { useCallback, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import { DataTable } from "@/components/application/table/data-table";
 import { Button, type ButtonProps } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { stamp } from "../../connected/runFigures";
 import AdminTabFrame from "../AdminTabFrame";
+import DeskRoster from "./DeskRosterSection";
 import {
   accountActions,
   failureMessage,
@@ -25,9 +26,15 @@ type Pending = {
 };
 type SectionProps = { data: Directory; stage: (change: Pending) => void };
 type Row = { key: string | number; cells: ReactNode[] };
-type SheetProps = { title: string; headers: string[]; rows: Row[] | string };
+export type SheetProps = { title: string; headers: string[]; rows: Row[] | string };
 
-const sections = ["Accounts & invites", "Access & entitlements", "Coverage owners", "Audit log"];
+const sections = [
+  "Accounts & invites",
+  "Access & entitlements",
+  "Coverage owners",
+  "Desk roster & defaults",
+  "Audit log",
+];
 const profiles: Record<Profile, string> = { reader: "Reader", analyst: "Analyst", admin: "Admin" };
 const statuses = {
   active: "Active",
@@ -385,11 +392,21 @@ export default function UsersGovernanceTab() {
   const [section, setSection] = useState("Accounts & invites");
   const [data, setData] = useState<Directory | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rosterBusy, setRosterBusy] = useState(false);
   const locked = useRef(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
-  const blocked = busy || pending !== null || issued !== null;
+  const clearDirectory = useCallback((message: string) => {
+    setData(null);
+    setPending(null);
+    setIssued(null);
+    setBusy(false);
+    setRosterBusy(false);
+    setError(message);
+  }, []);
+  const directoryBlocked = busy || pending !== null || issued !== null;
+  const blocked = directoryBlocked || rosterBusy;
   async function run(action?: Action) {
     if (locked.current) return;
     locked.current = true;
@@ -404,14 +421,13 @@ export default function UsersGovernanceTab() {
       reading = true;
       setData(await loadDirectory());
     } catch (failure) {
-      const denied = permissionDenied(failure);
-      if (reading || denied) setData(null);
-      if (denied) {
-        setPending(null);
-        setIssued(null);
+      if (permissionDenied(failure)) {
+        clearDirectory(failureMessage(failure));
+        return;
       }
+      if (reading) setData(null);
       setError(
-        reading && action && !denied
+        reading && action
           ? "Change accepted. Refresh the directory to see the current records."
           : failureMessage(failure),
       );
@@ -492,7 +508,7 @@ export default function UsersGovernanceTab() {
         />
       )}
       {data && (
-        <div className="grid min-w-0 gap-4 tabular-nums" inert={blocked}>
+        <div className="grid min-w-0 gap-4 tabular-nums" inert={directoryBlocked}>
           {section === "Accounts & invites" && (
             <Accounts data={data} stage={setPending} issue={start} />
           )}
@@ -504,6 +520,14 @@ export default function UsersGovernanceTab() {
           )}
           {section === "Coverage owners" && (
             <IssuerAccess data={data} coverage stage={setPending} />
+          )}
+          {section === "Desk roster & defaults" && (
+            <DeskRoster
+              accounts={data.accounts}
+              Sheet={Sheet}
+              onBusyChange={setRosterBusy}
+              onPermissionDenied={clearDirectory}
+            />
           )}
           {section === "Audit log" && <Audit data={data} />}
         </div>

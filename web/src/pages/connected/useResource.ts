@@ -27,9 +27,14 @@ export function asSentence(text: string) {
 
 export function useResource<T>(
   load: (signal: AbortSignal) => Promise<T>,
-  options?: { keepPreviousValue?: boolean },
+  options?: {
+    keepPreviousValue?: boolean;
+    clearOnRetry?: boolean;
+    onError?: (failure: unknown) => void;
+  },
 ) {
   const keepPreviousValue = options?.keepPreviousValue ?? false;
+  const { clearOnRetry = false, onError } = options ?? {};
   const [prevLoad, setPrevLoad] = useState(() => load);
   const [value, setValue] = useState<T | undefined>(undefined);
   const [error, setError] = useState("");
@@ -60,20 +65,22 @@ export function useResource<T>(
         if (controller.signal.aborted) return;
         setError(errorText(failure));
         setUnreachable(isUnreachable(failure));
+        onError?.(failure);
       },
     );
     return () => {
       if (active.current === controller) active.current = null;
       controller.abort();
     };
-  }, [load, attempt]);
+  }, [load, attempt, onError]);
 
   const retry = useCallback(() => {
     active.current?.abort();
+    if (clearOnRetry) setValue(undefined);
     setError("");
     setUnreachable(false);
     setAttempt((count) => count + 1);
-  }, []);
+  }, [clearOnRetry]);
 
   return {
     value: loadChanged && !keepPreviousValue ? undefined : value,

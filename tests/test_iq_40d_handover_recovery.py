@@ -78,7 +78,7 @@ def test_v2_restore_upgrades_without_replacing_receipts(tmp_path: Path) -> None:
     backup(live.files(), destination)
     restore(destination, target.files())
     with closing(host_private.open_host_private(target.private_dir)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (4,)
+        assert db.execute("PRAGMA user_version").fetchone() == (6,)
         assert db.execute("SELECT * FROM note_publications").fetchall() == [(41, "original")]
         with pytest.raises(sqlite3.IntegrityError, match="^note publication is immutable$"):
             db.execute("DELETE FROM note_publications")
@@ -96,7 +96,11 @@ def test_v2_receipt_markers_are_migration_only(tmp_path: Path, upgrade: bool) ->
     with closing(host_private.open_host_private(folder)) as host, host:
         triggers = host.execute("SELECT name FROM sqlite_schema WHERE type='trigger'")
         assert {name for (name,) in triggers} == (
-            host_private._TRIGGERS | host_private._V3_TRIGGERS | host_private._V4_TRIGGERS
+            host_private._TRIGGERS
+            | host_private._V3_TRIGGERS
+            | host_private._V4_TRIGGERS
+            | host_private._V5_TRIGGERS
+            | host_private._V6_TRIGGERS
         )
         assert host.execute(_MARKERS).fetchall() == expected
         host.execute("INSERT INTO note_publications VALUES (42, 'later')")
@@ -473,7 +477,7 @@ def test_v2_restored_lineage_remains_monitored_and_publishable(
         assert service.project_lineage_chronology(iq, host, root) == {}
         assert iq.total_changes == host.total_changes == 0
     with _stores(wave) as (iq, host):
-        assert host.execute("PRAGMA user_version").fetchone() == (4,)
+        assert host.execute("PRAGMA user_version").fetchone() == (6,)
         assert not host.execute(_ORDER, (root,)).fetchall()
         sync = service.reconcile_lineage_chronology
         ctx = jobs.MonitoringContext(iq, host, wave.root, wave.deps.clock, sync)
