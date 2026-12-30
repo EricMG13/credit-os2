@@ -93,20 +93,26 @@ def reconcile(
     if restoring and authority is not None and not is_reconciliation_complete(authority):
         raise AuthorityUnavailableError(_UNAVAILABLE)
     with ExitStack() as stack:
-        host = _open_catalog_writer(stack, files, "host_private")
-        shared = _open_catalog_writer(stack, files, "shared_catalog")
+        sources = _open_source_stores(stack, files, authority) if authority is not None else {}
+        _begin_source_transactions(sources)
         library = stack.enter_context(closing(_authority_db(files, "library.db")))
         signal = stack.enter_context(closing(_authority_db(files, "signal.db")))
-        sources = _open_source_stores(stack, files, authority) if authority is not None else {}
         iq = sources.get("iq.db")
         if iq is None:
             iq = stack.enter_context(closing(_authority_db(files, "iq.db")))
             iq.execute("BEGIN")
-        for db in (shared, host):
-            db.execute("BEGIN IMMEDIATE")
-        _begin_source_transactions(sources)
         library.execute("BEGIN")
         signal.execute("BEGIN")
+
+        for name in ("host_private.db", "shared_catalog.db"):
+            if (path := files.get(name)) is None or path.name != name or not path.is_file():
+                raise StoreError("The projection store is unavailable.")
+        # Writable catalog opens can commit schema upgrades before reconciliation starts.
+        host = stack.enter_context(closing(_catalog_db(files, "host_private", read_only=False)))
+        shared = stack.enter_context(closing(_catalog_db(files, "shared_catalog", read_only=False)))
+        for db in (shared, host):
+            stack.enter_context(db)
+            db.execute("BEGIN IMMEDIATE")
         if authority is not None:
             _reconcile_restore(host, authority, restoring=restoring, sources=sources)
         runs = _LiveRuns(files, library)
@@ -125,18 +131,6 @@ def _open_writer(stack: ExitStack, path: Path) -> sqlite3.Connection:
     db.execute("PRAGMA foreign_keys = ON")
     db.row_factory = sqlite3.Row
     return db
-
-
-def _open_catalog_writer(
-    stack: ExitStack, files: Mapping[str, Path], zone: TrustZone
-) -> sqlite3.Connection:
-    name = f"{zone}.db"
-    path = files.get(name)
-    if path is None or path.name != name:
-        raise StoreError("The projection store is unavailable.")
-    # Check schema and trust-zone permissions without initialization or migration writes.
-    _catalog_db(files, zone).close()
-    return _open_writer(stack, path)
 
 
 def _older_rows(rows: sqlite3.Cursor, cutoff: datetime) -> Iterator[tuple[object, ...]]:
