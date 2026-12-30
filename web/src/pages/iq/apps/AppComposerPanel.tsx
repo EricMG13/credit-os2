@@ -64,8 +64,7 @@ function Composer() {
   const [mutating, onBusyChange] = useState(false);
   const [restricted, setRestricted] = useState(false);
   const [preview, setPreview] = useState<AppPreview>();
-  const transition = useTransition();
-  const [busy, startTransition] = transition;
+  const [busy, startTransition] = useTransition();
   const [message, setMessage] = useState<{ text: string; error?: true }>();
 
   const base = saved?.definition ?? DRAFT;
@@ -266,7 +265,7 @@ function Composer() {
       </fieldset>
     </form>
   );
-  const sharing = { app: saved ?? null, onReloadApp: loadApp, transition, onBusyChange };
+  const sharing = { app: saved ?? null, onReloadApp: loadApp, composerBusy: busy, onBusyChange };
   return (
     <>
       <div role="group" aria-label="App views" className="flex flex-wrap gap-2 p-2">

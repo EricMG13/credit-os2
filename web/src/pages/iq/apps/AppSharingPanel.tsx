@@ -1,4 +1,4 @@
-import { type useTransition, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
@@ -7,11 +7,11 @@ import { useResource } from "../../connected/useResource";
 import * as api from "./appsApi";
 import type { SavedApp } from "./appsApi";
 
-type SharingProps = {
-  app: SavedApp | null;
+type SharingProps<App = SavedApp> = {
+  app: App;
   onReloadApp: (appId: string, signal: AbortSignal) => Promise<void>;
   onBusyChange: (mutating: boolean) => void;
-  transition: ReturnType<typeof useTransition>;
+  composerBusy?: boolean;
 };
 type Notice = { text: string; error?: true };
 type Run = (request: (signal: AbortSignal) => Promise<Notice>) => void;
@@ -40,44 +40,53 @@ function refusal(error: unknown) {
   return "The app request could not be completed.";
 }
 
-export function AppSharingPanel({ app, ...props }: SharingProps) {
+export function AppSharingPanel({ app, ...props }: SharingProps<SavedApp | null>) {
   if (!app) return <p className="p-3 text-small">Save or open an app first.</p>;
   return <SharingDetails key={`${app.appId}:${app.accessRole ?? "owner"}`} app={app} {...props} />;
 }
 
-function SharingDetails(props: SharingProps & { app: SavedApp }) {
-  const { app, onReloadApp, onBusyChange, transition } = props;
+function SharingDetails({ app, onReloadApp, onBusyChange, composerBusy }: SharingProps) {
   const { appId, accessRole = "owner", liveStatus, rev } = app;
   const [rollbackRev, setRollbackRev] = useState(0);
   const version = rev >= rollbackRev ? app.version : undefined;
-  const [busy, startTransition] = transition;
+  const heading = version === undefined ? appId : `${appId} v${String(version)}`;
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>();
   const [held, setHeld] = useState(false);
-  const lifetime = useRef<AbortController | null>(null);
+  const lifetime = useRef<{ signal: AbortSignal; busy: boolean }>(null);
   useEffect(() => {
     const controller = new AbortController();
-    lifetime.current = controller;
-    return controller.abort.bind(controller);
-  }, []);
+    lifetime.current = { signal: controller.signal, busy: false };
+    return () => {
+      controller.abort();
+      onBusyChange(false);
+    };
+  }, [onBusyChange]);
 
   const run: Run = (request) => {
-    const signal = lifetime.current?.signal;
-    if (busy || !signal || signal.aborted) return;
-    setNotice(undefined);
+    const active = lifetime.current;
+    if (composerBusy || !active || active.busy || active.signal.aborted) return;
+    active.busy = true;
+    setBusy(true);
     onBusyChange(true);
-    startTransition(async () => {
+    setNotice(undefined);
+    void (async () => {
       try {
-        const result = await request(signal);
-        if (!signal.aborted) setNotice(result);
+        const result = await request(active.signal);
+        if (!active.signal.aborted) setNotice(result);
       } catch (error) {
-        if (signal.aborted) return;
+        if (active.signal.aborted) return;
         if (error instanceof RequestError && error.status === 409 && error.message === HOLD_CODE)
           setHeld(true);
         else setNotice({ error: true, text: refusal(error) });
       } finally {
-        onBusyChange(false);
+        if (!active.signal.aborted) {
+          active.busy = false;
+          setBusy(false);
+          onBusyChange(false);
+        }
       }
-    });
+    })();
   };
 
   function rollback(targetVersion: number) {
@@ -102,9 +111,7 @@ function SharingDetails(props: SharingProps & { app: SavedApp }) {
       className="grid max-h-96 gap-4 overflow-auto border-t border-border-hairline bg-surface-card p-3 text-small"
     >
       <header className="flex flex-wrap items-center gap-2">
-        <h3 className="wrap-anywhere font-semibold">
-          {version === undefined ? appId : `${appId} v${String(version)}`}
-        </h3>
+        <h3 className="wrap-anywhere font-semibold">{heading}</h3>
         <Badge size="sm">{accessRole}</Badge>
         {version !== undefined && (
           <Badge size="sm" color={liveStatus === "current" ? "success" : "warning"}>
@@ -119,19 +126,18 @@ function SharingDetails(props: SharingProps & { app: SavedApp }) {
           event.preventDefault();
           const newAppId = read(new FormData(event.currentTarget), "newAppId");
           run(async () => {
-            const operationId = crypto.randomUUID();
-            const result = await api.cloneApp(appId, { newAppId, operationId });
-            return { text: `Cloned to ${result.appId} v${String(result.version)}` };
+            const copy = await api.cloneApp(appId, { newAppId, operationId: crypto.randomUUID() });
+            return { text: `Cloned to ${copy.appId} v${String(copy.version)}` };
           });
         }}
       >
         <Input className="max-w-56" label="New private app ID" name="newAppId" isRequired />
-        <Button type="submit" size="sm" color="secondary" isDisabled={busy}>
+        <Button type="submit" size="sm" color="secondary" isDisabled={busy || composerBusy}>
           Clone to private copy
         </Button>
       </form>
       {accessRole === "owner" && (
-        <OwnerControls {...{ appId, version, busy, held, run, rollback }} />
+        <OwnerControls {...{ appId, version, busy: busy || !!composerBusy, held, run, rollback }} />
       )}
     </section>
   );
@@ -156,7 +162,6 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
   const [invalidShare, setInvalidShare] = useState(false);
   const shares = useResource(useMemo(() => api.listAppShares.bind(null, appId), [appId]));
   const versions = useResource(useMemo(() => api.listAppVersions.bind(null, appId), [appId]));
-  const canRollback = !busy && version !== undefined;
   function mutateShare(request: () => Promise<unknown>, text: string) {
     run(async (signal) => {
       await request();
@@ -164,9 +169,9 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
       return { text };
     });
   }
-  function revoke(shareId: string) {
+  const revoke = (shareId: string) => {
     mutateShare(() => api.revokeAppShare(appId, shareId), "Share revoked.");
-  }
+  };
   return (
     <>
       <section className="grid gap-2 border-t border-border-hairline pt-3">
@@ -183,7 +188,13 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
                 </span>
                 <Badge size="sm">{share.status}</Badge>
                 {share.status === "active" &&
-                  action("Revoke", revoke.bind(null, share.shareId), busy)}
+                  action(
+                    "Revoke",
+                    () => {
+                      revoke(share.shareId);
+                    },
+                    busy,
+                  )}
               </li>
             ))}
           </ul>
@@ -229,7 +240,13 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
                 {target === version ? (
                   <Badge size="sm">Active</Badge>
                 ) : (
-                  action("Roll back pointer", rollback.bind(null, target), !canRollback)
+                  action(
+                    "Roll back pointer",
+                    () => {
+                      rollback(target);
+                    },
+                    busy || version === undefined,
+                  )
                 )}
               </li>
             ))}
