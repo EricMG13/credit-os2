@@ -394,7 +394,8 @@ def test_read_requests_skips_symlinks(tmp_path: Path) -> None:
         oil._read_signature_scan(rd1, None, False)
     row1 = {"issuer_id": "s1", "existing_run_dir": str(rd1)}
     _wj(m1 := tmp_path / "m1.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [row1]})
-    assert oil.main(["score", "--manifest", str(m1), "--out", str(out1 := tmp_path / "o1")]) == 1
+    out1 = tmp_path / "o1"
+    assert oil.main(["score", "--manifest", str(m1), "--out", str(out1)]) == 1
     regs1 = json.loads((out1 / "scorecard.json").read_text("utf-8"))["issuers"][0]["regressions"]
     assert {"corrupt_artifact", "signature_scan_failed"} <= set(regs1)
 
@@ -452,7 +453,8 @@ def test_non_list_json_fields_record_artifact_errors(tmp_path: Path) -> None:
     _wj(r_bad / "deliveries/d1/report-view.json", rv_bad)
     row_bad = {"issuer_id": "b", "existing_run_dir": str(r_bad)}
     _wj(mb := tmp_path / "mb.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [row_bad]})
-    assert _sc(mb, ob := tmp_path / "ob") == 1
+    ob = tmp_path / "ob"
+    assert _sc(mb, ob) == 1
     row_b = json.loads((ob / "scorecard.json").read_text("utf-8"))["issuers"][0]
     art_b = "\n".join(row_b["candidate"]["artifact_errors"])
     assert all(f"expected list for {k}" in art_b for k in ("issues", "blocks", "unplaced"))
@@ -464,7 +466,8 @@ def test_non_list_json_fields_record_artifact_errors(tmp_path: Path) -> None:
     _wj(r_ok / "deliveries/d1/report-view.json", {"blocks": None, "unplaced": None, "call": None})
     row_ok = {"issuer_id": "o", "existing_run_dir": str(r_ok)}
     _wj(mo := tmp_path / "mo.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [row_ok]})
-    assert _sc(mo, oo := tmp_path / "oo") == 0
+    oo = tmp_path / "oo"
+    assert _sc(mo, oo) == 0
     cand_o = json.loads((oo / "scorecard.json").read_text("utf-8"))["issuers"][0]["candidate"]
     assert "artifact_errors" not in cand_o
     assert cand_o["delivery_call"] == []
@@ -489,7 +492,8 @@ def test_corrupt_artifacts_do_not_abort_score_manifest(tmp_path: Path, capsys: A
     iss1 = {"issuer_id": "iss1", "existing_run_dir": str(r1), "second_reading_dir": str(sr1.parent)}
     iss2 = {"issuer_id": "iss2", "existing_run_dir": str(r2)}
     _wj(m := tmp_path / "m.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [iss1, iss2]})
-    assert _sc(m, out := tmp_path / "out") == 1
+    out = tmp_path / "out"
+    assert _sc(m, out) == 1
     assert "Warning:" in capsys.readouterr().err
     card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
     by_id = {row["issuer_id"]: row for row in card["issuers"]}
