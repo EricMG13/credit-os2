@@ -8,7 +8,8 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import pytest
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
+from p7_storage_fixtures import make_current_stores as _make_nine
+from test_ae8_storage_isolation_backup_answer_key import _zones
 from test_coverage_service import _publication
 from test_iq_50a_registry_rights import DEFINITION, FIELD, _change, _checks
 from test_iq_50a_schema_migration import _write_authority

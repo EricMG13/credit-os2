@@ -2,12 +2,15 @@
 
 import hashlib
 import json
+import multiprocessing
 import os
 import re
 import shutil
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import ExitStack, closing, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -332,6 +335,31 @@ _READ_ERRORS = {
 }
 
 
+def _read_sqlite_header(path: Path) -> bytes:
+    fd = regular_open(path, os.O_RDONLY | flags("O_NONBLOCK"))
+    with os.fdopen(fd, "rb", buffering=0) as stream:
+        info = os.fstat(fd)
+        if info.st_nlink != 1 or not os.path.samestat(info, path.lstat()):
+            raise StoreError("The SQLite store path changed.")
+        return stream.read(20)
+
+
+def _journal_header_mode(path: Path, *, isolated: bool) -> str | None:
+    if os.name == "posix" and not isolated:
+        # Closing a raw descriptor in this process can drop SQLite's POSIX file locks.
+        context = multiprocessing.get_context("spawn")
+        try:
+            with ProcessPoolExecutor(max_workers=1, mp_context=context) as executor:
+                header = executor.submit(_read_sqlite_header, path).result()
+        except BrokenProcessPool as error:
+            raise StoreError("The store header could not be read.") from error
+    else:
+        header = _read_sqlite_header(path)
+    if header[:16] != b"SQLite format 3\x00":
+        return None
+    return {b"\x01\x01": "delete", b"\x02\x02": "wal"}.get(header[18:20])
+
+
 def _open_ro(
     store: str, path: Path, stack: ExitStack, *, isolated: bool
 ) -> tuple[sqlite3.Connection, str] | HealthFinding:
@@ -346,24 +374,23 @@ def _open_ro(
         kind = "WAL store" if active_wal else "WAL shared memory"
         detail = f"Active {kind} requires an isolated quiesced snapshot."
         return _closed(store, "snapshot_inconsistent", detail)
-    uri = path.as_uri() + "?mode=ro"
-    # Use SQLite's VFS for the main file so closing the probe preserves other local locks.
-    db = stack.enter_context(closing(sqlite3.connect(uri + "&immutable=1", uri=True)))
-    raw = db.serialize()
-    mode = {b"\x01\x01": "delete", b"\x02\x02": "wal"}.get(raw[18:20])
+    mode = _journal_header_mode(path, isolated=isolated)
     if mode is None:
         return _closed(store, *_INTEGRITY_FAILED)
     if mode == "wal" and journal.exists(follow_symlinks=False) and journal.lstat().st_size:
         return _closed(store, *_HOT_JOURNAL)
     if has_wal and mode != "wal":
         return _closed(store, "snapshot_inconsistent", "WAL sidecar does not match the store mode.")
+    read_path = path
     if active_wal:
         scratch = Path(stack.enter_context(TemporaryDirectory()))
-        (scratch / path.name).write_bytes(raw)
+        read_path = scratch / path.name
+        shutil.copyfile(path, read_path)
         shutil.copyfile(wal, scratch / wal.name)
-        uri = (scratch / path.name).as_uri() + "?mode=ro"
-    if active_wal or mode == "delete":
-        db = stack.enter_context(closing(sqlite3.connect(uri, uri=True, timeout=0.0)))
+    uri = read_path.as_uri() + "?mode=ro"
+    if mode == "wal" and not active_wal:
+        uri += "&immutable=1"
+    db = stack.enter_context(closing(sqlite3.connect(uri, uri=True, timeout=0.0)))
     db.execute("BEGIN")
     db.execute("SELECT 1 FROM main.sqlite_schema LIMIT 1").fetchone()
     return db, mode

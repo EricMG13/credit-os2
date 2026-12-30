@@ -61,8 +61,10 @@ function IntegritySummary({ health }: { health: K12HealthSummary }) {
       ({ revisionId, reason }) => `Edition · ${revisionId} — ${reason}`,
     ),
     ...health.ftsLag.map(({ index, reason }) => `Search index · ${index} — ${reason}`),
-    ...health.pendingMarkers.map(
-      ({ store, kind, count }) => `Pending markers · ${store} — ${kind} (${String(count)})`,
+    ...health.pendingMarkers.map(({ store, kind, count, reason }) =>
+      count === null
+        ? `Pending marker check · ${store} — ${kind}${reason ? ` (${reason})` : ""}`
+        : `Pending markers · ${store} — ${kind} (${String(count)})`,
     ),
   ];
 

@@ -7,7 +7,7 @@ import shutil
 import sqlite3
 from collections.abc import Mapping
 from contextlib import ExitStack, closing
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Unpack
 from unittest.mock import Mock
@@ -96,6 +96,66 @@ def test_w2_e03_overview_health(app: AdminApp, monkeypatch: pytest.MonkeyPatch) 
     assert "screens.db" in {row["store"] for row in health["schemaMismatches"]}
     assert not app.files["screens.db"].with_name("screens.db-shm").exists()
     assert [row["kind"] for row in health["pendingMarkers"]] == ["pending_marker_table_missing"]
+
+
+def test_pending_marker_check_failure_projects_null_count_and_reason() -> None:
+    finding = ops_health.HealthFinding(
+        "screens.db", "pending_marker_check_failed", "degraded", "screens"
+    )
+    report = ops_health.HealthReport("degraded", frozenset(), (finding,))
+    assert routes_admin_ops.project_k12_health(report)["pendingMarkers"] == [
+        {
+            "store": "screens.db",
+            "kind": "pending_marker_check_failed",
+            "count": None,
+            "reason": "screens",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"restore_generation": 1 << 63},
+        {"disabled_accounts": [1 << 63]},
+        {"revoked_grants": [{"actor_id": 1 << 63, "issuer_id": "issuer"}]},
+        {"revoked_desk_memberships": [{"actor_id": 1 << 63, "desk_id": "credit"}]},
+        {"revoked_feature_grants": [{"actor_id": 1 << 63, "feature": "iq_workspace_preview"}]},
+    ],
+)
+def test_oversized_authority_integer_records_failed_restore_drill(
+    app: AdminApp, invalid: dict[str, object]
+) -> None:
+    app.backup()
+    _write_authority(app.authority, reconciliation_complete=True, **invalid)
+    before = _live_pins(app)
+    status, receipt = app.request("POST", DRILL, {"reason": "Verify oversized authority IDs"})
+    assert (status, receipt["ok"], receipt["status"]) == (500, False, "failed")
+    assert receipt["message"] == "Could not complete restore-drill."
+    assert _live_pins(app) == before
+    sql = """SELECT target, reason, json_extract(after_json, '$.status')
+             FROM adm_audit_log WHERE action = 'maintenance_job' AND target = 'restore-drill'"""
+    assert _rows(app.files["host_private.db"], sql) == [
+        ("restore-drill", "Verify oversized authority IDs", "failed")
+    ]
+
+
+def test_failed_restore_drill_keeps_its_failure_when_audit_is_unavailable(
+    app: AdminApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    selected = app.backup()
+    (selected / "manifest.json").write_text("{}")
+    audit = Mock(return_value=False)
+    monkeypatch.setattr(routes_admin_ops, "_record_maintenance", audit)
+    status, receipt = app.request("POST", DRILL, {"reason": "Verify failed audit"})
+    assert audit.call_args.args[3]["status"] == "failed"
+    assert status == 500
+    assert receipt == {
+        "ok": False,
+        "status": "failed",
+        "message": "Could not complete restore-drill.",
+        "log": "The maintenance history could not be updated.",
+    }
 
 
 @pytest.mark.parametrize("during_copy", [False, True], ids=["before-health", "during-copy"])
@@ -360,7 +420,9 @@ def test_w2_e04_status_and_restore_drill(app: AdminApp, monkeypatch: pytest.Monk
         shutil.copytree(older, copy)
     verify = Mock(wraps=backup_stores._verify_copy)
     monkeypatch.setattr(backup_stores, "_verify_copy", verify)
+    before_verification = datetime.now(UTC)
     metadata = app.get(MAINT + "status")
+    after_verification = datetime.now(UTC)
     assert verify.call_count == 585
     verify.reset_mock()
     assert app.get(MAINT + "status") == metadata and verify.call_count == 9
@@ -369,7 +431,10 @@ def test_w2_e04_status_and_restore_drill(app: AdminApp, monkeypatch: pytest.Monk
     assert all(row["verified"] is True for row in metadata["backups"])
     created = datetime.strptime(newer.name.split("-")[1], "%Y%m%dT%H%M%S%fZ").isoformat() + "+00:00"
     assert metadata["backups"][0] == {"id": newer.name, "verified": True, "createdAt": created}
-    assert metadata["lastVerifiedBackup"] == {"id": newer.name, "verifiedAt": created}
+    verified = metadata["lastVerifiedBackup"]
+    assert verified["id"] == newer.name and verified["verifiedAt"] != created
+    verified_at = datetime.fromisoformat(verified["verifiedAt"])
+    assert before_verification <= verified_at <= after_verification
     assert metadata["authorityState"] == {"complete": True, "revision": "original"}
     monkeypatch.setattr(backup_stores, "restore", restore := Mock(wraps=backup_stores.restore))
     assert (before := _live_pins(app))[1] == [(7, "original")]
@@ -448,6 +513,10 @@ def test_w2_e04_post_reconcile_failure(app: AdminApp, monkeypatch: pytest.Monkey
         status, receipt = app.request("POST", DRILL, {"reason": "Check audit failure"})
         assert audit.call_args.args[3]["status"] == "ok"
         assert (status, receipt["ok"], receipt["status"]) == (500, False, "failed")
+        assert receipt["error"] == "restore_drill_audit_failed"
+        assert receipt["message"] == (
+            "The restore drill completed, but its audit record could not be saved."
+        )
         assert _live_pins(app) == before
     sync_directory = backup_stores._sync_directory
     advanced = []

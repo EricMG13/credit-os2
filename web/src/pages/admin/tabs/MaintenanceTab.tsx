@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog, Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
@@ -26,7 +26,10 @@ const HEADING = "text-h4 font-semibold text-text-primary";
 const SECONDARY = "text-small text-text-small-strong";
 const UNAVAILABLE = "Not enabled on this server.";
 const UNKNOWN = "Unknown — not reported by server";
+const PERMISSION_DENIED = "Maintenance requires a signed-in Admin account.";
 const RESTORE_REASON_REQUIRED = "Enter a reason.";
+const RESTORE_REASON_LIMIT = 500;
+const RESTORE_REASON_TOO_LONG = "Enter a reason of 500 characters or fewer.";
 
 const STORE_BADGES = {
   healthy: ["Healthy", "bg-pastel-green-fill text-pastel-green-ink"],
@@ -73,42 +76,59 @@ const OPERATIONS = [
 type Operation = (typeof OPERATIONS)[number];
 type RequestState<T> =
   | (MaintenanceReply<T> & { seq: number })
-  | { kind: "idle" | "loading" }
+  | { kind: "idle" }
+  | { kind: "loading"; seq: number }
   | { kind: "error"; message: string };
 
-function useMaintenanceRequest<T>(nextSeq?: () => number) {
+type MaintenanceLoad<T> = (signal: AbortSignal) => Promise<MaintenanceReply<T>>;
+type RequestScope = {
+  begin: () => { seq: number; signal: AbortSignal; isCurrent: () => boolean };
+  deny: () => void;
+};
+
+function useMaintenanceRequest<T>({ begin, deny }: RequestScope) {
   const [state, setState] = useState<RequestState<T>>({ kind: "idle" });
-  const localSeqRef = useRef(0);
   const inFlight = useRef<number | null>(null);
 
-  async function run(load: () => Promise<MaintenanceReply<T>>) {
-    if (!nextSeq && inFlight.current !== null) {
+  function reset() {
+    inFlight.current = null;
+    setState({ kind: "idle" });
+  }
+
+  async function run(
+    load: MaintenanceLoad<T>,
+    { replace = false, onReady }: { replace?: boolean; onReady?: () => void } = {},
+  ) {
+    if (!replace && inFlight.current !== null) {
       return "A maintenance request is already in progress.";
     }
-    const seq = nextSeq?.() ?? ++localSeqRef.current;
+    const { seq, signal, isCurrent } = begin();
     inFlight.current = seq;
-    setState({ kind: "loading" });
+    setState({ kind: "loading", seq });
     let result: RequestState<T>;
     try {
-      result = { ...(await load()), seq };
+      result = { ...(await load(signal)), seq };
     } catch (failure) {
+      if (!isCurrent()) return null;
+      if (failure instanceof RequestError && (failure.status === 401 || failure.status === 403)) {
+        deny();
+        return null;
+      }
       const message =
-        failure instanceof RequestError && (failure.status === 401 || failure.status === 403)
-          ? "Maintenance requires a signed-in Admin account."
-          : !(failure instanceof RequestError) && failure instanceof Error
-            ? failure.message
-            : "The maintenance request failed. Try again.";
+        !(failure instanceof RequestError) && failure instanceof Error
+          ? failure.message
+          : "The maintenance request failed. Try again.";
       result = { kind: "error", message };
     }
-    if (inFlight.current === seq) {
-      inFlight.current = null;
-      setState(result);
-    }
+    if (!isCurrent() || inFlight.current !== seq) return null;
+    inFlight.current = null;
+    setState(result);
+    if (result.kind === "ready") onReady?.();
     if (result.kind === "error") return result.message;
     return result.kind === "ready" ? null : UNAVAILABLE;
   }
 
-  return { state, run };
+  return { state, run, reset };
 }
 
 function RequestFeedback({
@@ -156,7 +176,7 @@ function ReadPanel<T>({
   loadLabel: string;
   refreshLabel: string;
   loadingLabel: string;
-  load: () => Promise<MaintenanceReply<T>>;
+  load: MaintenanceLoad<T>;
   request: ReturnType<typeof useMaintenanceRequest<T>>;
   children: (value: T) => ReactNode;
   className?: string;
@@ -313,10 +333,18 @@ function JobTables({ schedule, logs }: MaintenanceJobs) {
 
 function OperationsPanel({
   metadata,
+  missingBackup,
+  missingAuthority,
   refreshing,
+  request,
+  refreshAfterBackup,
 }: {
   metadata: MaintenanceMetadata;
+  missingBackup: string;
+  missingAuthority: string;
   refreshing: boolean;
+  request: ReturnType<typeof useMaintenanceRequest<MaintenanceReceipt>>;
+  refreshAfterBackup: () => void;
 }) {
   const headingId = useId();
   const dialogId = useId();
@@ -327,12 +355,22 @@ function OperationsPanel({
   const [restoreBackupId, setRestoreBackupId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Operation | null>(null);
   const [lastOperation, setLastOperation] = useState<Operation | null>(null);
-  const { state, run } = useMaintenanceRequest<MaintenanceReceipt>();
+  const { state, run } = request;
 
   const backups = metadata.backups?.filter(({ verified }) => verified) ?? [];
   const selectedBackup = backups.find(({ id }) => id === selectedBackupId)?.id ?? "";
   const lastBackup = metadata.lastVerifiedBackup;
   const authority = metadata.authorityState;
+  const lastBackupPlaceholder = lastBackup === null ? "No verified backup" : missingBackup;
+  const authorityPlaceholder = authority === null ? "Unavailable" : missingAuthority;
+  const backupPlaceholder =
+    missingBackup === UNKNOWN ? "No verified backups reported by server" : missingBackup;
+  const defaultOption =
+    backups.length > 0
+      ? "Use server default"
+      : metadata.backups === undefined
+        ? backupPlaceholder
+        : "No verified backups";
 
   return (
     <section aria-labelledby={headingId} className={PANEL}>
@@ -348,7 +386,7 @@ function OperationsPanel({
                 <code>{lastBackup.id}</code> · {stamp(lastBackup.verifiedAt)}
               </>
             ) : (
-              UNKNOWN
+              lastBackupPlaceholder
             )}
           </dd>
         </div>
@@ -366,7 +404,7 @@ function OperationsPanel({
                 ) : null}
               </>
             ) : (
-              UNKNOWN
+              authorityPlaceholder
             )}
           </dd>
         </div>
@@ -378,15 +416,13 @@ function OperationsPanel({
         <select
           id={backupId}
           className="min-h-8 w-full min-w-0 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary outline-focus-ring focus-visible:outline-2 disabled:bg-surface-subtle disabled:text-text-disabled"
-          disabled={backups.length === 0}
+          disabled={refreshing || backups.length === 0}
           value={selectedBackup}
           onChange={(event) => {
             setSelectedBackupId(event.currentTarget.value);
           }}
         >
-          <option value="">
-            {backups.length === 0 ? "No verified backups reported by server" : "Use server default"}
-          </option>
+          <option value="">{defaultOption}</option>
           {backups.map(({ id }) => (
             <option key={id} value={id}>
               {id}
@@ -457,15 +493,25 @@ function OperationsPanel({
             )
           }
           fields={[
-            { key: "reason", kind: "text", label: "Reason", missing: RESTORE_REASON_REQUIRED },
+            {
+              key: "reason",
+              kind: "text",
+              label: "Reason",
+              hint: "Maximum 500 characters.",
+              maxLength: RESTORE_REASON_LIMIT,
+              missing: RESTORE_REASON_REQUIRED,
+            },
           ]}
           action="Run restore drill"
           onSend={({ text }) => {
             const reason = text.reason?.trim();
             if (!reason) return Promise.resolve(RESTORE_REASON_REQUIRED);
+            if (reason.length > RESTORE_REASON_LIMIT) {
+              return Promise.resolve(RESTORE_REASON_TOO_LONG);
+            }
             setLastOperation(RESTORE_DRILL);
-            return run(() =>
-              runMaintenanceAction("restore-drill", {
+            return run((signal) =>
+              runMaintenanceAction("restore-drill", signal, {
                 reason,
                 ...(restoreBackupId ? { backupId: restoreBackupId } : {}),
               }),
@@ -514,7 +560,9 @@ function OperationsPanel({
                     onPress={() => {
                       setLastOperation(selected);
                       setSelected(null);
-                      void run(() => runMaintenanceAction(selected.action));
+                      void run((signal) => runMaintenanceAction(selected.action, signal), {
+                        onReady: selected.action === "backup" ? refreshAfterBackup : undefined,
+                      });
                     }}
                   >
                     Confirm
@@ -530,10 +578,46 @@ function OperationsPanel({
 }
 
 export default function MaintenanceTab() {
-  const metadataSeq = useRef(0);
-  const nextSeq = () => ++metadataSeq.current;
-  const status = useMaintenanceRequest<MaintenanceStatus>(nextSeq);
-  const jobs = useMaintenanceRequest<MaintenanceJobs>(nextSeq);
+  const sequence = useRef(0);
+  const generation = useRef(0);
+  // Requests share a signal so a denial aborts all requests in the generation.
+  const controller = useRef<AbortController | null>(null);
+  const [denied, setDenied] = useState(false);
+  const [backupRefreshAfter, setBackupRefreshAfter] = useState(0);
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+    },
+    [],
+  );
+
+  function begin() {
+    if (!controller.current || controller.current.signal.aborted) {
+      controller.current = new AbortController();
+    }
+    const startedIn = generation.current;
+    const { signal } = controller.current;
+    return {
+      seq: ++sequence.current,
+      signal,
+      isCurrent: () => generation.current === startedIn && !signal.aborted,
+    };
+  }
+
+  function deny() {
+    generation.current++;
+    controller.current?.abort();
+    status.reset();
+    jobs.reset();
+    action.reset();
+    setBackupRefreshAfter(0);
+    setDenied(true);
+  }
+
+  const scope = { begin, deny };
+  const status = useMaintenanceRequest<MaintenanceStatus>(scope);
+  const jobs = useMaintenanceRequest<MaintenanceJobs>(scope);
+  const action = useMaintenanceRequest<MaintenanceReceipt>(scope);
   const statusReady = status.state.kind === "ready" ? status.state : undefined;
   const jobsReady = jobs.state.kind === "ready" ? jobs.state : undefined;
   const [newer, older] =
@@ -542,8 +626,22 @@ export default function MaintenanceTab() {
       : [statusReady, jobsReady];
 
   function latestField<K extends keyof MaintenanceMetadata>(key: K): MaintenanceMetadata[K] {
-    const value = newer?.value[key];
-    return value === undefined ? older?.value[key] : value;
+    const after = key === "authorityState" ? 0 : backupRefreshAfter;
+    const value = newer && newer.seq > after ? newer.value[key] : undefined;
+    return value === undefined && older && older.seq > after ? older.value[key] : value;
+  }
+
+  const statusLoading = status.state.kind === "loading";
+  const jobsLoading = jobs.state.kind === "loading" ? jobs.state.seq : 0;
+  const refreshing = statusLoading || jobsLoading > backupRefreshAfter;
+  const unreadCopy =
+    status.state.kind === "idle" && jobs.state.kind === "idle"
+      ? "Not loaded yet"
+      : "Metadata unavailable";
+
+  function missingCopy(loading: boolean, loaded: boolean) {
+    if (loading) return "Loading…";
+    return loaded ? UNKNOWN : unreadCopy;
   }
 
   return (
@@ -551,38 +649,64 @@ export default function MaintenanceTab() {
       title="Maintenance"
       description="Check the server’s SQLite stores, run maintenance, and review automated jobs."
     >
-      <div className="grid gap-4 xl:grid-cols-2">
-        <ReadPanel
-          title="Store diagnostics"
-          loadLabel="Load maintenance status"
-          refreshLabel="Refresh"
-          loadingLabel="Checking SQLite stores…"
-          load={getMaintenanceStatus}
-          request={status}
-          primary
-        >
-          {({ stores }) => <StoreTable stores={stores} />}
-        </ReadPanel>
-        <OperationsPanel
-          metadata={{
-            backups: latestField("backups"),
-            lastVerifiedBackup: latestField("lastVerifiedBackup"),
-            authorityState: latestField("authorityState"),
-          }}
-          refreshing={status.state.kind === "loading" || jobs.state.kind === "loading"}
-        />
-        <ReadPanel
-          title="Automated jobs"
-          loadLabel="Load job history"
-          refreshLabel="Refresh jobs"
-          loadingLabel="Loading job schedule and logs…"
-          load={getMaintenanceJobs}
-          request={jobs}
-          className="xl:col-span-2"
-        >
-          {(jobs) => <JobTables {...jobs} />}
-        </ReadPanel>
-      </div>
+      {denied ? (
+        <div className={PANEL}>
+          <p role="alert" className="text-small text-error-text">
+            {PERMISSION_DENIED}
+          </p>
+          <Button
+            size="sm"
+            color="secondary"
+            className={BUTTON}
+            onPress={() => {
+              setDenied(false);
+              void status.run(getMaintenanceStatus);
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : (
+        <div className="grid gap-4 xl:grid-cols-2">
+          <ReadPanel
+            title="Store diagnostics"
+            loadLabel="Load maintenance status"
+            refreshLabel="Refresh"
+            loadingLabel="Checking SQLite stores…"
+            load={getMaintenanceStatus}
+            request={status}
+            primary
+          >
+            {({ stores }) => <StoreTable stores={stores} />}
+          </ReadPanel>
+          <OperationsPanel
+            metadata={{
+              backups: latestField("backups"),
+              lastVerifiedBackup: latestField("lastVerifiedBackup"),
+              authorityState: latestField("authorityState"),
+            }}
+            missingBackup={missingCopy(refreshing, (newer?.seq ?? 0) > backupRefreshAfter)}
+            missingAuthority={missingCopy(statusLoading || jobsLoading > 0, newer !== undefined)}
+            refreshing={refreshing}
+            request={action}
+            refreshAfterBackup={() => {
+              setBackupRefreshAfter(sequence.current);
+              void status.run(getMaintenanceStatus, { replace: true });
+            }}
+          />
+          <ReadPanel
+            title="Automated jobs"
+            loadLabel="Load job history"
+            refreshLabel="Refresh jobs"
+            loadingLabel="Loading job schedule and logs…"
+            load={getMaintenanceJobs}
+            request={jobs}
+            className="xl:col-span-2"
+          >
+            {(jobs) => <JobTables {...jobs} />}
+          </ReadPanel>
+        </div>
+      )}
     </AdminTabFrame>
   );
 }

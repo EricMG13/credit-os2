@@ -18,6 +18,8 @@ from tempfile import TemporaryDirectory
 from types import MappingProxyType
 from typing import Any, BinaryIO
 
+from deploy_workflow.library_index import REPORT_KIND
+
 MANIFEST_NAME = "sealed-archive-manifest.json"
 SCHEMA_VERSION = 1
 _RUNS, _PORTFOLIOS = "_engine/runs", "_engine/reference_portfolios/runs"
@@ -25,6 +27,7 @@ _EDITIONS, _RECEIPT = "editions", "delivery.json"
 _RESPONSE, _REQUEST = ".response.md", ".request.json"
 _REVIEW, _SIGNAL = ".review.json", ".signal_authority.json"
 _SHA = re.compile(r"[0-9a-f]{64}")
+_COMPLETION = re.compile(r"completed-([0-9a-f]{64})\.json")
 _NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
 _HANDOFF = re.compile(r"(requests/([A-Z0-9-]+)/[0-9a-f]{64}/[1-9][0-9]*)\.response\.md")
 _MAX_GROUPS, _MAX_ENTRIES, _MAX_DEPTH, _MAX_JSON = 1_000, 10_000, 64, 16 << 20
@@ -151,6 +154,33 @@ def _json(path: Path, pin: str | None = None) -> dict[str, Any]:
     return _object(json.loads(raw, object_pairs_hook=_strict_json, parse_constant=_strict_json))
 
 
+def _completed_receipt(
+    completion: _Record, receipts: Mapping[str, tuple[str, _Record]]
+) -> tuple[str, _Record]:
+    receipt_sha = completion.get("delivery_sha256")
+    by_receipt = isinstance(receipt_sha, str) and _SHA.fullmatch(receipt_sha) is not None
+    stated = _digest(receipt_sha if by_receipt else completion.get("report_sha256"))
+    for folder, (digest, pins) in receipts.items():
+        if (digest if by_receipt else pins.get("report.html")) == stated:
+            return folder, pins
+    raise SealedArchiveError("No archived delivery matches the completion record.")
+
+
+def _check_completion_handoffs(completion: _Record, handoffs: _Record, pins: _Record) -> None:
+    modules = _object(completion.get("modules"))
+    execution = _object(completion.get("module_execution"))
+    _require(
+        modules and modules.keys() == handoffs.keys() == execution.keys(),
+        "Completion and delivery name different handoffs.",
+    )
+    for module, path in modules.items():
+        handoff = _object(handoffs[module])
+        _require(
+            path == handoff.get("path") and pins.get(f"{module}.md") == handoff.get("sha256"),
+            "Completion handoff does not match the archived delivery.",
+        )
+
+
 class _Inventory:
     def __init__(self, root: Path, stage: Path | None) -> None:
         self.root, self.stage, self.scanned = root, stage, 0
@@ -200,7 +230,8 @@ class _Inventory:
                 if kind == S_IFDIR:
                     pending.append(child)
 
-    def _receipt(self, folder: str, *, exact: bool) -> None:
+    def _receipt(self, folder: str, *, exact: bool) -> tuple[str, _Record]:
+        start = len(self.files)
         pins = _object(self.json(f"{folder}/{_RECEIPT}").get("files"))
         _require(len(pins) <= _MAX_ENTRIES and _RECEIPT not in pins, "Invalid receipt inventory.")
         if exact:
@@ -208,6 +239,7 @@ class _Inventory:
             _require(names == pins.keys() | {_RECEIPT}, "Delivery inventory differs from receipt.")
         for name, digest in pins.items():
             self.take(f"{folder}/{_segment(name)}", pin=_digest(digest))
+        return self.files[start]["sha256"], pins
 
     def _attempt(self, stem: str, response_pin: str | None = None) -> None:
         review = self.json(stem + _REVIEW)
@@ -250,11 +282,48 @@ class _Inventory:
         seal = self.json(f"{folder}/delivery-{digest}.json", digest)
         if _entry(self.root / folder / _RECEIPT) is not None:
             self._receipt(folder, exact=False)
+        receipts: dict[str, tuple[str, _Record]] = {}
         for subfolder in self.children(self.root / folder / "deliveries", optional=True):
             if (info := _entry(subfolder)) is not None and S_ISDIR(info.st_mode):
-                self._receipt(f"{folder}/deliveries/{subfolder.name}", exact=True)
+                relative = f"{folder}/deliveries/{subfolder.name}"
+                receipt = self._receipt(relative, exact=True)
+                if not subfolder.name.startswith("."):
+                    receipts[relative] = receipt
         self._handoffs(folder, _object(seal.get("handoffs")))
+        self._completion(folder, digest, seal, receipts)
         return {"run_folder": name, "delivery_digest": digest, "files": self.files[start:]}
+
+    def _completion(
+        self,
+        folder: str,
+        digest: str,
+        seal: Mapping[str, object],
+        receipts: Mapping[str, tuple[str, _Record]],
+    ) -> None:
+        records = [
+            (entry.name, match[1])
+            for entry in self.children(self.root / folder)
+            if (match := _COMPLETION.fullmatch(entry.name))
+        ]
+        # Early evidence-only seals have no CP-OS run identity or completion.
+        current = "run" in seal
+        if not records and not current:
+            return
+        _require(len(records) == 1, "Expected one sealed run completion record.")
+        [(name, pin)] = records
+        completion = self.json(f"{folder}/{name}", pin)
+        _require(
+            completion.get("delivery_manifest_sha256") == digest,
+            "Completion names a different delivery manifest.",
+        )
+        if current:
+            kind = "cpos-handoff-snapshot/1" if seal.get("layout") is None else REPORT_KIND
+            _require(completion.get("kind") == kind, "Completion kind differs from the seal.")
+        if current or "workflow_sha256" in completion:
+            self.json(f"{folder}/workflow.json", _digest(completion.get("workflow_sha256")))
+        relative, pins = _completed_receipt(completion, receipts)
+        _check_completion_handoffs(completion, _object(seal.get("handoffs")), pins)
+        _json((self.stage or self.root) / relative / "view.json", _digest(pins.get("view.json")))
 
     def _portfolio(self, run_id: str) -> dict[str, Any]:
         folder, start = Path(_PORTFOLIOS, run_id), len(self.files)

@@ -38,7 +38,8 @@ from .coverage_engine.authz import Principal
 _LOG = logging.getLogger(__name__)
 _MAINTENANCE_LOCK = threading.Lock()
 _BACKUP_CACHE_LOCK = threading.Lock()
-_VERIFIED_BACKUP_CACHE: OrderedDict[tuple[object, ...], bool] = OrderedDict()
+_Verification = tuple[bool, str | None]
+_VERIFIED_BACKUP_CACHE: OrderedDict[tuple[object, ...], _Verification] = OrderedDict()
 _BACKUP_CACHE_LIMIT = 64
 _MAX_APPROVAL_BODY = 16 * 1024
 _MAX_AUTHORITY_BYTES = 16 * 1024 * 1024
@@ -141,12 +142,10 @@ def _snapshot_live_store(name: str, path: Path, scratch: Path) -> Path:
     sidecars = tuple(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))
     target = scratch / Path(name).name
     before = None if any(p.exists(follow_symlinks=False) for p in sidecars) else _file_stamp(path)
-    confirmed_wal = False
     try:
         with closing(backup_stores._open(path, "ro&immutable=1")) as probe:
-            if probe.serialize()[18:20] != b"\x02\x02":
+            if ops_health._journal_header_mode(path, isolated=False) != "wal":
                 return path
-            confirmed_wal = True
             if before is not None:
                 _write_wal_snapshot(probe, target)
                 if (
@@ -154,15 +153,14 @@ def _snapshot_live_store(name: str, path: Path, scratch: Path) -> Path:
                     and _file_stamp(path) == before
                 ):
                     return target
-    except (sqlite3.Error, StoreError):
-        # Retry with a normal read-only connection after the immutable probe closes.
-        pass
+    except (sqlite3.Error, StoreError) as error:
+        _LOG.debug("Retrying K12 snapshot with a read-only connection (%s)", type(error).__name__)
     _check_database_paths(path)
     _file_stamp(path)
     if journal.exists(follow_symlinks=False):
         return path
     with closing(backup_stores._open(path, "ro", 0.5)) as reader:
-        if not confirmed_wal and reader.execute("PRAGMA journal_mode").fetchone() != ("wal",):
+        if reader.execute("PRAGMA journal_mode").fetchone() != ("wal",):
             return path
         return _write_wal_snapshot(reader, target)
 
@@ -260,8 +258,14 @@ def project_k12_health(
         elif code.startswith("fts_"):
             fts.append({"index": _ops_text(code), "reason": reason})
         elif code.startswith("pending_"):
-            store, count = _ops_text(finding.store), finding.count or 0
-            markers.append({"store": store, "kind": _ops_text(code), "count": count})
+            marker: dict[str, object] = {
+                "store": _ops_text(finding.store),
+                "kind": _ops_text(code),
+                "count": finding.count,
+            }
+            if finding.count is None:
+                marker["reason"] = reason
+            markers.append(marker)
         elif code == "authority_unreconciled":
             complete = False
     return {
@@ -396,7 +400,7 @@ def _backup_file_state(path: Path) -> tuple[int, int, int, int, int, str]:
     return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size, str(path)
 
 
-def _verified_manifest(folder: Path, *, cache: bool = True) -> bool:
+def _verified_manifest(folder: Path, *, cache: bool = True) -> _Verification:
     from tools import backup_stores
 
     try:
@@ -416,8 +420,8 @@ def _verified_manifest(folder: Path, *, cache: bool = True) -> bool:
         if any(map(backup_stores._has_sidecars, stores.values())):
             raise StoreError("Backup copies must have no sidecars.")
         with _BACKUP_CACHE_LOCK:
-            if key in _VERIFIED_BACKUP_CACHE:
-                return True
+            if (verified := _VERIFIED_BACKUP_CACHE.get(key)) is not None:
+                return verified
         for name, (path, digest) in copies.items():
             backup_stores._verify_copy(path, digest, iq=name == "iq.db")
         with closing(backup_stores._open(stores[HOST_PRIVATE_FILE], "ro&immutable=1")) as host:
@@ -442,13 +446,14 @@ def _verified_manifest(folder: Path, *, cache: bool = True) -> bool:
             raise StoreError("The backup failed the K12 health check.")
     except (OSError, sqlite3.Error, StoreError, ValueError, RecursionError) as error:
         _LOG.warning("Maintenance backup manifest unavailable (%s)", type(error).__name__)
-        return False
+        return False, None
+    verified = (True, datetime.now(UTC).isoformat())
     if cache:
         with _BACKUP_CACHE_LOCK:
-            _VERIFIED_BACKUP_CACHE[key] = True
+            verified = _VERIFIED_BACKUP_CACHE.setdefault(key, verified)
             if len(_VERIFIED_BACKUP_CACHE) > _BACKUP_CACHE_LIMIT:
                 _VERIFIED_BACKUP_CACHE.popitem(last=False)
-    return True
+    return verified
 
 
 def _backup_candidates(backup_dir: Path) -> list[tuple[datetime, Path]]:
@@ -474,7 +479,7 @@ def _backup_candidates(backup_dir: Path) -> list[tuple[datetime, Path]]:
     return sorted(backups, key=lambda item: (item[0], item[1].name), reverse=True)
 
 
-def _backups(backup_dir: Path) -> list[tuple[datetime, Path, bool]]:
+def _backups(backup_dir: Path) -> list[tuple[datetime, Path, _Verification]]:
     return [
         (at, path, _verified_manifest(path, cache=index < _BACKUP_CACHE_LIMIT))
         for index, (at, path) in enumerate(_backup_candidates(backup_dir))
@@ -516,10 +521,10 @@ def handle_admin_maintenance_status_get(
         backups = _backups(backup_dir)
         reply.body["backups"] = [
             {"id": folder.name, "createdAt": created.isoformat(), "verified": verified}
-            for created, folder, verified in backups
+            for created, folder, (verified, _) in backups
         ]
         reply.body["lastVerifiedBackup"] = next(
-            ({"id": p.name, "verifiedAt": at.isoformat()} for at, p, ok in backups if ok), None
+            ({"id": p.name, "verifiedAt": at} for _, p, (ok, at) in backups if ok), None
         )
     if host_private_dir is not None:
         reply.body["authorityState"] = _authority_state(host_private_dir, authority)
@@ -706,7 +711,7 @@ def _backup_or_restore(
     if selected_backup is not None:
         if backup_dir is None:
             raise StoreError("A backup directory is not configured.")
-        if not _verified_manifest(selected_backup):
+        if not _verified_manifest(selected_backup)[0]:
             raise StoreError("Selected backup failed verification.")
     # Keep restored private copies inside the configured private folder, also on Windows.
     with TemporaryDirectory(prefix="credit-os-restore-", dir=private.parent) as scratch:
@@ -716,7 +721,7 @@ def _backup_or_restore(
             backup_stores.backup(files, backup_dir)
         else:
             backup_dir = selected_backup or next(
-                (p for _, p in _backup_candidates(backup_dir) if _verified_manifest(p)), None
+                (p for _, p in _backup_candidates(backup_dir) if _verified_manifest(p)[0]), None
             )
         if backup_dir is None:
             raise StoreError("No verified backup is available.")
@@ -775,6 +780,29 @@ def _execute_maintenance(
     return "ok", f"Completed {action} on the configured stores.", log
 
 
+def _audited_maintenance_receipt(
+    action: str,
+    zones: _Zones,
+    account_id: int,
+    reason: str | None,
+    outcome: tuple[_Status, str, str],
+) -> _AdminResult:
+    status, message, log = outcome
+    drill_succeeded = action == "restore-drill" and status != "failed"
+    recorded = _record_maintenance(
+        zones, action, account_id, {"status": status, "message": message}, reason
+    )
+    if not recorded:
+        log = f"{log}\nThe maintenance history could not be updated.".strip()
+    if drill_succeeded and not recorded:
+        message = "The restore drill completed, but its audit record could not be saved."
+        return 500, {
+            **_maintenance_receipt("failed", message, log),
+            "error": "restore_drill_audit_failed",
+        }
+    return (500 if status == "failed" else 200), _maintenance_receipt(status, message, log)
+
+
 def handle_admin_maintenance_action_post(
     principal: Principal,
     *,
@@ -803,13 +831,7 @@ def handle_admin_maintenance_action_post(
     if not _MAINTENANCE_LOCK.acquire(blocking=False):
         return 409, {"error": "maintenance_in_progress"}
     try:
-        status, message, log = _execute_maintenance(action, zones, backup_dir, selected)
-        outcome = {"status": status, "message": message}
-        if not _record_maintenance(zones, action, account.id, outcome, reason):
-            log = f"{log}\nThe maintenance history could not be updated.".strip()
-            if action == "restore-drill":
-                status = "failed"
-                message = "The restore drill completed, but its audit record could not be saved."
+        outcome = _execute_maintenance(action, zones, backup_dir, selected)
+        return _audited_maintenance_receipt(action, zones, account.id, reason, outcome)
     finally:
         _MAINTENANCE_LOCK.release()
-    return (500 if status == "failed" else 200), _maintenance_receipt(status, message, log)

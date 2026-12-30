@@ -5,12 +5,11 @@ import json
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from p7_storage_fixtures import make_current_stores
 from pytest import CaptureFixture, MonkeyPatch, fixture, mark
-from test_ae8_storage_isolation_backup_answer_key import _make_nine
 from test_iq_70a_ops_health import _sql
 
-from deploy_workflow.inbox.layout import Layout
-from react_frontend import _open_iq, market
+from tools.build_work_pc_bundle import _write_bundle
 from tools.verify_release_rollback import RollbackInputs, main, verify_release_rollback
 
 _N1 = "1" * 40
@@ -28,29 +27,58 @@ _KEYS = (
     'withdrawn_notes:"42"',
     'revoked_desk_memberships:[7,"desk"]',
 )
-_READER = b"""import json
-import sqlite3
-from contextlib import closing
-
-def probe_revocations(stores_dir, authority):
-    outcomes = {}
-    for field, name, fields, sql in (
-        ("revoked_grants", "host_private.db", ("actor_id", "issuer_id"),
-         "SELECT 1 FROM deal_entitlements WHERE user_id=? AND issuer_id=?"),
-        ("withdrawn_notes", "iq.db", (),
-         "SELECT 1 FROM research_notes WHERE idea_id=? AND status!='withdrawn' "
-         "AND idea_id NOT IN (SELECT note_id FROM pub_withdrawals)"),
-        ("revoked_desk_memberships", "host_private.db", ("actor_id", "desk_id"),
-         "SELECT 1 FROM desk_roster WHERE account_id=? AND desk_id=? AND status='active'"),
-    ):
-        with closing(sqlite3.connect((stores_dir / name).as_uri() + "?mode=ro", uri=True)) as db:
-            for entry in authority[field]:
-                values = tuple(entry[key] for key in fields) if fields else (str(entry),)
-                payload = values if fields else values[0]
-                key = field + ":" + json.dumps(payload, separators=(",", ":"))
-                outcomes[key] = "allowed" if db.execute(sql, values).fetchone() else "denied"
-    return outcomes
-"""
+_READER = Path(__file__).resolve().parents[1] / "src" / "n1_rollback_reader.py"
+_ACCOUNT = """INSERT INTO accounts
+    (id,identity_key,display_name,email,profile_type,created_at)
+    VALUES (7,'test:reader','Reader','reader@example.test','reader','2025-12-01T00:00:00Z');"""
+_PROBE_CASES = (
+    ("disabled_accounts", [7], "accounts.db", _ACCOUNT),
+    (
+        "invalidated_sessions_before",
+        "2025-12-02T01:00:00+01:00",
+        "accounts.db",
+        _ACCOUNT
+        + """INSERT INTO sessions VALUES ('hash',7,'2025-12-02T01:00:00+02:00',
+                  '2025-12-02T01:00:00+02:00','2025-12-31T00:00:00Z');""",
+    ),
+    (
+        "invalidated_previews_before",
+        "2025-12-02T00:00:00Z",
+        "screens.db",
+        """INSERT INTO screens (id,owner,record,shared,desk_default,created_at,updated_at)
+           VALUES ('s',7,'{}',0,0,'','');
+           INSERT INTO screen_app_refs VALUES ('s',7,'ref',1,1,'2025-12-01T23:59:00Z');""",
+    ),
+    (
+        "withdrawn_notes",
+        [42],
+        "iq.db",
+        """INSERT INTO ideas VALUES (42,7,'Note','[]','published',1,'','');
+           INSERT INTO research_notes (idea_id,note_kind,mnpi_label,owner_id,status,
+               created_at,updated_at) VALUES (42,'note','public',7,'published','','');""",
+    ),
+    (
+        "revoked_feature_grants",
+        [{"actor_id": 7, "feature": "IQ_WORKSPACE_PREVIEW"}],
+        "host_private.db",
+        "INSERT INTO user_feature_grants VALUES (7,'iq_workspace_preview',1,NULL,'');",
+    ),
+    (
+        "revoked_signal_sources",
+        ["17"],
+        "shared_catalog.db",
+        "INSERT INTO fts_signal VALUES ('item','issuer',17,1,1,'news','Title','Excerpt');",
+    ),
+    (
+        "suspended_connectors",
+        ["connector"],
+        "host_private.db",
+        """INSERT INTO connector_versions VALUES ('connector',1,'Connector','Operator','',
+             'macro','[]',NULL,printf('%064d',0),'[]','[]',1,'as_of_date','{}',1,'');
+           INSERT INTO connector_state (connector_id,active_version,status,updated_at)
+             VALUES ('connector',1,'approved','');""",
+    ),
+)
 
 
 def _bundle(
@@ -80,9 +108,7 @@ def _bundle(
 @fixture
 def release(tmp_path: Path, monkeypatch: MonkeyPatch) -> RollbackInputs:
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    zones = _make_nine(tmp_path)
-    market.Desk(zones.root)._connect().close()
-    assert _open_iq(zones.accounts_dir, Layout(zones.root), None)[1] is not None
+    zones = make_current_stores(tmp_path)
     root = tmp_path / "stores"
     (root / "_engine").mkdir(parents=True)
     for name, path in zones.files().items():
@@ -112,7 +138,7 @@ def release(tmp_path: Path, monkeypatch: MonkeyPatch) -> RollbackInputs:
     }
     authority.write_text(json.dumps(authority_data))
     previous, candidate = tmp_path / "old.zip", tmp_path / "new.zip"
-    digest = _bundle(previous, _N1, None, reader=_READER)
+    digest = _bundle(previous, _N1, None, reader=_READER.read_bytes())
     _bundle(candidate, "2" * 40, {"name": previous.name, "sha256": digest})
     inputs = RollbackInputs(candidate, previous, root, spec, authority)
     argv = ["verify_release_rollback.py", "--json"]
@@ -155,8 +181,50 @@ def test_live_and_receipt(release: RollbackInputs) -> None:
     assert verify_release_rollback(release).reason_code == "incompatible_schema_downgrade"
 
 
+def test_work_pc_bundle_includes_rollback_reader(tmp_path: Path) -> None:
+    name = "src/n1_rollback_reader.py"
+    raw = _READER.read_bytes()
+    source, output = tmp_path / "source.zip", tmp_path / "release.zip"
+    (tmp_path / "web" / "dist").mkdir(parents=True)
+    with ZipFile(source, "w") as archive:
+        archive.writestr(name, raw)
+    with ZipFile(source) as archive:
+        _write_bundle(archive, tmp_path, output, _N1, None)
+    with ZipFile(output) as archive:
+        assert archive.read(name) == raw
+        manifest = json.loads(archive.read("bundle-manifest.json"))
+        assert manifest["files"][name] == hashlib.sha256(raw).hexdigest()
+
+
+@mark.parametrize(("field", "value", "store", "seed"), _PROBE_CASES)
+def test_bundled_reader_checks_remaining_revocation_surfaces(
+    release: RollbackInputs, field: str, value: object, store: str, seed: str
+) -> None:
+    spec = json.loads(release.n1_compat_spec.read_bytes())
+    if field not in spec["supported_r6_fields"]:
+        spec["supported_r6_fields"].append(field)
+    release.n1_compat_spec.write_text(json.dumps(spec))
+    authority = json.loads(release.authority.read_bytes())
+    authority[field] = value
+    release.authority.write_text(json.dumps(authority))
+    assert verify_release_rollback(release).passed
+    _sql(release.stores_dir / store, seed)
+    assert verify_release_rollback(release).reason_code == "n1_revocation_enforcement_failed"
+
+
 @mark.parametrize(
-    "fault", ["outer", "inner", "link", "rollback-array", "prior", "size", "no-reader", "allow"]
+    "fault",
+    [
+        "outer",
+        "inner",
+        "link",
+        "rollback-array",
+        "prior",
+        "size",
+        "no-reader",
+        "bad-reader",
+        "allow",
+    ],
 )
 def test_cli_refuses_invalid_release(
     release: RollbackInputs, fault: str, monkeypatch: MonkeyPatch, capsys: CaptureFixture[str]
@@ -167,6 +235,9 @@ def test_cli_refuses_invalid_release(
     if fault in {"prior", "no-reader"}:
         prior = {"name": "older.zip", "sha256": "x" * 64}
         _bundle(previous, _N1, prior if fault == "prior" else None)
+    if fault == "bad-reader":
+        reader = b"def probe_revocations(stores, authority):\n raise KeyError('broken reader')\n"
+        _bundle(previous, _N1, None, reader=reader)
     if fault == "allow":
         sql = "INSERT INTO deal_entitlements VALUES ('issuer',7,'private_read',NULL,'')"
         _sql(release.stores_dir / "host_private.db", sql)
@@ -176,6 +247,7 @@ def test_cli_refuses_invalid_release(
     expected = {
         "link": "missing_rollback_link",
         "no-reader": "n1_revocation_enforcement_failed",
+        "bad-reader": "n1_revocation_enforcement_failed",
         "allow": "n1_revocation_enforcement_failed",
     }.get(fault, "digest_mismatch")
     assert json.loads(capsys.readouterr().out)["reason_code"] == expected

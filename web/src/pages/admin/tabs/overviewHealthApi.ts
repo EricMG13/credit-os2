@@ -24,7 +24,7 @@ export type K12HealthSummary = {
   schemaMismatches: { store: string; reason: string }[];
   missingEditions: { revisionId: string; reason: string }[];
   ftsLag: { index: string; reason: string }[];
-  pendingMarkers: { store: string; kind: string; count: number }[];
+  pendingMarkers: { store: string; kind: string; count: number | null; reason?: string }[];
 };
 
 export type OverviewHealth = {
@@ -77,11 +77,22 @@ function readK12Health(value: unknown): K12HealthSummary | null {
       index: detailText(index),
       reason: detailText(reason),
     })),
-    pendingMarkers: detailRows(value.pendingMarkers).flatMap(({ store, kind, count }) =>
-      typeof count === "number" && Number.isSafeInteger(count) && count >= 0
-        ? [{ store: detailText(store), kind: detailText(kind), count }]
-        : [],
-    ),
+    pendingMarkers: detailRows(value.pendingMarkers).flatMap(({ store, kind, count, reason }) => {
+      if (
+        count !== null &&
+        !(typeof count === "number" && Number.isSafeInteger(count) && count >= 0)
+      ) {
+        return [];
+      }
+      return [
+        {
+          store: detailText(store),
+          kind: detailText(kind),
+          count,
+          reason: count === null ? (opsText(reason) ?? undefined) : undefined,
+        },
+      ];
+    }),
   };
 }
 

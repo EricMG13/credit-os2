@@ -4,16 +4,20 @@ import hashlib
 import json
 import shutil
 from contextlib import closing
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from sqlite3 import Row, connect
 
 import pytest
 import test_ae8_storage_isolation_backup_answer_key as ae8
+from p7_storage_fixtures import make_current_stores
 from test_iq_40a_publication_authority import ProofKey
 from test_iq_70a_ops_health import AUTH, CATALOG, HOST, IQ, MARKET, Paths, _sql, stores
 
+from deploy_workflow.accounts import entitlements, sessions
+from deploy_workflow.accounts.screens import Store as ScreenStore
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.iq import edition_rights, notes, thesis
 from deploy_workflow.iq import publication_authority as publication
@@ -44,7 +48,8 @@ _IQ_ROWS = """INSERT INTO ideas VALUES (41,1,'Withdrawn note','[]','published',1
     INSERT INTO research_notes (idea_id,note_kind,mnpi_label,owner_id,status,created_at,updated_at)
         VALUES (41, 'note', 'public', 1, 'published', 'Monday', 'Monday'),
                (42, 'note', 'private', 1, 'published', 'Monday', 'Monday');
-    INSERT INTO thesis_versions VALUES (42, 42, 1, 'Edition text', '["id:issuer"]', 'Monday');
+    INSERT INTO thesis_versions VALUES (41, 41, 1, 'Public edition', '["id:issuer"]', 'Monday'),
+        (42, 42, 1, 'Edition text', '["id:issuer"]', 'Monday');
     INSERT INTO pub_operations VALUES ('edition',42,1,1,'[21]',0,'','','','[]','{}','[]',
         'receipt_recorded','Monday','Monday','Monday');"""
 
@@ -79,11 +84,22 @@ def _seed_signal(root: Path, path: Path) -> tuple[int, int]:
     return source_ids[0], source_ids[1]
 
 
+def _assert_public_edition(iq_path: Path, host_path: Path, *, visible: bool) -> None:
+    reader = notes.PublicationReader(23, ())
+    with closing(connect(iq_path)) as iq, closing(connect(host_path)) as host:
+        iq.row_factory = Row
+        note = notes._note(iq, 41)
+        assert note is not None
+        assert note.status == ("published" if visible else "withdrawn")
+        assert notes.publication_visible(host, note, ("id:issuer",), reader, None) is visible
+
+
 def test_w2_e01_reconcile_tuesday_revocations(
     stores: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _sql(stores[HOST], _HOST_ROWS)
     _sql(stores[IQ], _IQ_ROWS)
+    _assert_public_edition(stores[IQ], stores[HOST], visible=True)
     revoked, retained = _seed_signal(ae8._zones(tmp_path).root, stores[CATALOG])
     key, now = ProofKey(), datetime.now(UTC)
     activation, config = key.envelope([1], [21]), key.config
@@ -110,6 +126,7 @@ def test_w2_e01_reconcile_tuesday_revocations(
     assert ae8._rows(db, shares) == [("revoked", "restore_generation_bump")]
     assert ae8._rows(db, "SELECT note_id FROM fts_notes") == [("42",)]
     assert ae8._rows(files[CATALOG], "SELECT source_id FROM fts_signal") == [(retained,)]
+    _assert_public_edition(files[IQ], db, visible=False)
     with closing(connect(files[IQ])) as iq, closing(connect(db)) as host:
         assert publication.active_grant(host, config=config, now=now) is None
         host.execute("DELETE FROM adm_settings WHERE key = ?", (publication.ACTIVATION_KEY,))
@@ -138,12 +155,14 @@ def test_same_generation_revokes_shares_and_bumps_roster(stores: Paths, tmp_path
     extra = """INSERT INTO desk_roster VALUES ('other', 1, 'active', 1, 1, 'Monday'),
                ('other', 23, 'active', 1, 1, 'Monday');
 INSERT INTO app_shares VALUES ('disabled','a',1,22,'credit',1,1,'active',NULL,'Monday','Monday'),
+    ('disabled-owner','a',22,23,'credit',1,1,'active',NULL,'Monday','Monday'),
     ('retained','a',1,23,'other',1,1,'active',NULL,'Monday','Monday');"""
     _sql(stores[HOST], _HOST_ROWS + extra)
     authority = auth.read_authority(authority_path=_authority(tmp_path / "tuesday.json"))
     shares = "SELECT share_id,status,revoked_reason FROM app_shares ORDER BY share_id"
     expected = [
         ("disabled", "revoked", "account_disabled"),
+        ("disabled-owner", "revoked", "account_disabled"),
         ("retained", "active", None),
         ("share", "revoked", "roster_member_removed"),
     ]
@@ -152,6 +171,100 @@ INSERT INTO app_shares VALUES ('disabled','a',1,22,'credit',1,1,'active',NULL,'M
         reconciler.reconcile(stores, authority)
         assert ae8._rows(stores[HOST], shares) == expected
         assert ae8._rows(stores[HOST], revision) == [("2",)]
+
+
+def test_restore_enforces_session_and_feature_revocations(stores: Paths, tmp_path: Path) -> None:
+    now = datetime(2026, 1, 7, 12, tzinfo=UTC)
+    account_path = stores["accounts.db"]
+    _sql(
+        account_path,
+        """INSERT INTO accounts
+           (id, identity_key, display_name, email, profile_type, created_at)
+           VALUES (21,'test:a','Enabled','a@example.test','analyst','2026-01-01T00:00:00Z'),
+                  (22,'test:b','Disabled','b@example.test','analyst','2026-01-01T00:00:00Z');""",
+    )
+    with closing(connect(account_path)) as db:
+        db.row_factory = Row
+        stale = sessions.mint_session(db, 21, now=now - timedelta(hours=1))
+        boundary = sessions.mint_session(db, 21, now=now)
+        newer = sessions.mint_session(db, 21, now=now + timedelta(hours=1))
+        disabled = sessions.mint_session(db, 22, now=now)
+        # Textually later than the cutoff, but earlier as an instant.
+        with db:
+            db.execute(
+                "UPDATE sessions SET created_at = '2026-01-07T13:00:00+02:00'"
+                " WHERE created_at = '2026-01-07T11:00:00+00:00'"
+            )
+        assert all(sessions.session_account(db, token, now=now) for token in (stale, disabled))
+    _sql(
+        stores[HOST],
+        """INSERT INTO user_feature_grants VALUES
+           (21,'iq_workspace_preview',1,1,'Monday'),
+           (21,'credit_snapshot',1,1,'Monday'),
+           (22,'credit_snapshot',1,1,'Monday');""",
+    )
+    archive = tmp_path / "backup"
+    backup(stores, archive)
+    authority_path = _authority(tmp_path / "tuesday.json")
+    wire = json.loads(authority_path.read_bytes())
+    wire["invalidated_sessions_before"] = now.isoformat()
+    wire["revoked_feature_grants"] = [{"actor_id": 21, "feature": "IQ_WORKSPACE_PREVIEW"}]
+    authority_path.write_text(json.dumps(wire))
+    files = ae8._zones(tmp_path / "restored").files()
+    restore(archive, files, authority_path=authority_path)
+    with closing(connect(files["accounts.db"])) as db, closing(connect(files[HOST])) as host:
+        db.row_factory = Row
+        assert sessions.session_account(db, stale, now=now) is None
+        assert sessions.session_account(db, disabled, now=now) is None
+        assert db.execute("SELECT disabled FROM accounts WHERE id=22").fetchone()[0] == 1
+        assert all(sessions.session_account(db, token, now=now) for token in (boundary, newer))
+        assert not entitlements.has_feature(host, 21, "iq_workspace_preview")
+        assert entitlements.has_feature(host, 21, "credit_snapshot")
+        assert not entitlements.has_feature(host, 22, "credit_snapshot")
+
+
+def test_same_generation_invalidates_only_stale_previews(stores: Paths) -> None:
+    _sql(
+        stores[HOST],
+        """INSERT INTO app_screen_refs VALUES
+           ('a','stale',1,'old',1,1,'projected','2026-01-07T13:00:00+02:00'),
+           ('a','retained',1,'new',1,2,'projected','2026-01-07T12:00:00Z');""",
+    )
+    screens_path = stores["screens.db"]
+    _sql(
+        screens_path,
+        """INSERT INTO screens (id,owner,record,shared,desk_default,created_at,updated_at)
+           VALUES ('stale',1,'{}',0,0,'',''), ('retained',1,'{}',0,0,'','');
+           INSERT INTO screen_app_refs VALUES
+           ('stale',1,'old',1,1,'2026-01-07T13:00:00+02:00'),
+           ('retained',1,'new',1,2,'2026-01-07T12:00:00Z');""",
+    )
+    cutoff = datetime(2026, 1, 7, 12, tzinfo=UTC)
+    authority = replace(AUTH, now=cutoff, invalidated_previews_before=cutoff)
+    screens = ScreenStore(screens_path.parent)
+    assert screens.get_app_ref("stale") is not None
+    reconciler.reconcile(stores, authority)
+    assert screens.get_app_ref("stale") is None
+    assert screens.get_app_ref("retained") is not None
+    assert ae8._rows(
+        stores[HOST], "SELECT screen_id,projection_state FROM app_screen_refs ORDER BY screen_id"
+    ) == [("retained", "projected"), ("stale", "invalidated")]
+
+
+@pytest.mark.parametrize("name", ["accounts.db", "iq.db", "screens.db"])
+def test_revocation_write_failure_preserves_host_generation(stores: Paths, name: str) -> None:
+    authority = replace(
+        AUTH,
+        generation=3,
+        disabled_accounts=frozenset({22}),
+        withdrawn_notes=frozenset({"41"}),
+        invalidated_previews_before=AUTH.now,
+    )
+    with pytest.raises(auth.AuthorityUnavailableError):
+        reconciler.reconcile(
+            {key: value for key, value in stores.items() if key != name}, authority, restoring=True
+        )
+    assert ae8._rows(stores[HOST], "SELECT generation FROM host_restore_state") == [(2,)]
 
 
 @pytest.mark.parametrize(
@@ -239,7 +352,7 @@ def test_w2_e02_restore_health_and_rollback(
     incomplete = json.dumps(json.loads(original) | {"reconciliation_complete": False}).encode()
     unbound = damage.startswith("unbound")
     if unbound:
-        stores = ae8._make_nine(tmp_path / "unbound").files()
+        stores = make_current_stores(tmp_path / "unbound").files()
     if damage == "unbound_schema":
         _sql(stores[MARKET], _DAMAGE_SQL["market"][1])
     editions = stores[HOST].parent / "editions"

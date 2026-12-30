@@ -8,7 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
+from p7_storage_fixtures import make_current_stores as _make_nine
+from test_ae8_storage_isolation_backup_answer_key import _zones
 
 from deploy_workflow.storage_core import _open_sqlite, reconciler
 from deploy_workflow.storage_core import host_private as host

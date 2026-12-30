@@ -1,10 +1,12 @@
 """Discard stale projections after an authority transition or isolated restore."""
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
+from . import _check_database_paths, _checked_local_folder
 from .external_authority import Authority, AuthorityUnavailableError, is_reconciliation_complete
 from .fact_publisher import (
     _authority_db,
@@ -37,6 +39,7 @@ _ROSTER_REVISION_PROBES = {
     "app_shares": "SELECT 1 FROM app_shares LIMIT 1",
     "app_desk_defaults": "SELECT 1 FROM app_desk_defaults LIMIT 1",
 }
+_UNAVAILABLE = "The library cannot be read right now."
 
 
 def _purge_search(
@@ -85,7 +88,7 @@ def reconcile(
 ) -> None:
     """Recheck current authorities and, on restore, rebind the host to the new generation."""
     if restoring and authority is not None and not is_reconciliation_complete(authority):
-        raise AuthorityUnavailableError("The library cannot be read right now.")
+        raise AuthorityUnavailableError(_UNAVAILABLE)
     zones: tuple[TrustZone, ...] = ("shared_catalog", "host_private")
     for zone in zones:
         with (
@@ -95,18 +98,96 @@ def reconcile(
         ):
             db.execute("BEGIN IMMEDIATE")
             library.execute("BEGIN")
+            if zone == "host_private" and authority is not None:
+                _reconcile_restore(db, authority, files=files, restoring=restoring)
             _purge_search(db, files, zone, authority)
             _purge_run_rows(db, _LiveRuns(files, library), zone)
-            if zone == "host_private" and authority is not None:
-                _reconcile_restore(db, authority, restoring=restoring)
 
 
-def _reconcile_restore(db: sqlite3.Connection, auth: Authority, *, restoring: bool = False) -> None:
+def _older_rows(rows: sqlite3.Cursor, cutoff: datetime) -> Iterator[tuple[object, ...]]:
+    for *keys, updated_at in rows:
+        try:
+            older = datetime.fromisoformat(updated_at) < cutoff
+        except (TypeError, ValueError) as error:
+            raise AuthorityUnavailableError(_UNAVAILABLE) from error
+        if older:
+            yield tuple(keys)
+
+
+def _reconcile_accounts(db: sqlite3.Connection, auth: Authority) -> None:
+    db.execute("DELETE FROM sessions WHERE 0")
+    disabled = [(actor,) for actor in auth.disabled_accounts]
+    db.executemany("UPDATE accounts SET disabled = 1 WHERE id = ?", disabled)
+    db.executemany("DELETE FROM sessions WHERE account_id = ?", disabled)
+    if (cutoff := auth.invalidated_sessions_before) is not None:
+        rows = db.execute("SELECT token_hash, created_at FROM sessions")
+        db.executemany("DELETE FROM sessions WHERE token_hash = ?", list(_older_rows(rows, cutoff)))
+
+
+def _withdraw_notes(db: sqlite3.Connection, auth: Authority) -> None:
+    from deploy_workflow.iq.notes import _set_status
+
+    db.execute("UPDATE research_notes SET status = status WHERE 0")
+    rows = db.execute("SELECT idea_id FROM research_notes WHERE status != 'withdrawn'")
+    for idea_id in [key for (key,) in rows if str(key) in auth.withdrawn_notes]:
+        _set_status(db, idea_id, "withdrawn", auth.now.isoformat())
+
+
+def _purge_screen_previews(db: sqlite3.Connection, auth: Authority) -> None:
+    if (cutoff := auth.invalidated_previews_before) is not None:
+        db.execute("DELETE FROM screen_app_refs WHERE 0")
+        rows = db.execute("SELECT screen_id, updated_at FROM screen_app_refs")
+        db.executemany(
+            "DELETE FROM screen_app_refs WHERE screen_id = ?", list(_older_rows(rows, cutoff))
+        )
+
+
+def _reconcile_store(
+    path: Path | None,
+    apply: Callable[[sqlite3.Connection, Authority], None],
+    auth: Authority,
+    *,
+    required: bool,
+) -> None:
+    if path is None:
+        if required:
+            raise AuthorityUnavailableError(_UNAVAILABLE)
+        return
+    try:
+        path = _checked_local_folder(path.parent) / path.name
+        _check_database_paths(path)
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True)) as db, db:
+            db.execute("PRAGMA foreign_keys = ON")
+            db.execute("BEGIN IMMEDIATE")
+            apply(db, auth)
+    except (OSError, sqlite3.Error, StoreError, TypeError, ValueError) as error:
+        raise AuthorityUnavailableError(_UNAVAILABLE) from error
+
+
+def _reconcile_source_stores(
+    files: Mapping[str, Path], auth: Authority, *, restoring: bool
+) -> None:
+    if auth.disabled_accounts or auth.invalidated_sessions_before is not None:
+        _reconcile_store(files.get("accounts.db"), _reconcile_accounts, auth, required=restoring)
+    if auth.withdrawn_notes:
+        _reconcile_store(files.get("iq.db"), _withdraw_notes, auth, required=restoring)
+    if auth.invalidated_previews_before is not None:
+        _reconcile_store(files.get("screens.db"), _purge_screen_previews, auth, required=restoring)
+
+
+def _reconcile_restore(
+    db: sqlite3.Connection,
+    auth: Authority,
+    *,
+    files: Mapping[str, Path] | None = None,
+    restoring: bool = False,
+) -> None:
     previous = db.execute("SELECT generation FROM host_restore_state").fetchone()
     generation = -1 if previous is None else previous[0]
     same_generation = generation == auth.generation
     if auth.generation < generation or (restoring and same_generation):
-        raise AuthorityUnavailableError("The library cannot be read right now.")
+        raise AuthorityUnavailableError(_UNAVAILABLE)
+    _reconcile_source_stores(files or {}, auth, restoring=restoring)
     db.executemany(
         "DELETE FROM deal_entitlements WHERE user_id = ?"
         " AND (issuer_id = ? OR issuer_id = 'id:' || ?)",
@@ -116,6 +197,7 @@ def _reconcile_restore(db: sqlite3.Connection, auth: Authority, *, restoring: bo
         db.execute("DELETE FROM iq_starter_handles")
         db.execute("DELETE FROM iq_operation_capabilities")
     _reconcile_connector_state(db, auth, same_generation=same_generation)
+    _invalidate_host_previews(db, auth)
     _reconcile_app_state(db, auth, same_generation=same_generation)
     _purge_host_revocations(db, auth, same_generation=same_generation)
     purge_iq_retention(db, auth.now)
@@ -126,14 +208,27 @@ def _reconcile_restore(db: sqlite3.Connection, auth: Authority, *, restoring: bo
 def _purge_host_revocations(db: sqlite3.Connection, auth: Authority, same_generation: bool) -> None:
     tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     disabled = [(actor,) for actor in auth.disabled_accounts]
-    if "deal_entitlements" in tables:
-        db.executemany("DELETE FROM deal_entitlements WHERE user_id = ?", disabled)
+    db.executemany("DELETE FROM deal_entitlements WHERE user_id = ?", disabled)
+    db.executemany("DELETE FROM user_feature_grants WHERE user_id = ?", disabled)
+    db.executemany(
+        "DELETE FROM user_feature_grants WHERE user_id = ? AND feature = ?",
+        auth.revoked_feature_grants,
+    )
+    _purge_roster_and_shares(db, auth, tables, same_generation)
+
+
+def _purge_roster_and_shares(
+    db: sqlite3.Connection, auth: Authority, tables: set[str], same_generation: bool
+) -> None:
     if "desk_roster" in tables:
         revoked = db.executemany(
             "DELETE FROM desk_roster WHERE account_id = ? AND desk_id = ?",
             auth.revoked_desk_memberships,
         ).rowcount
-        removed = db.executemany("DELETE FROM desk_roster WHERE account_id = ?", disabled).rowcount
+        removed = db.executemany(
+            "DELETE FROM desk_roster WHERE account_id = ?",
+            ((actor,) for actor in auth.disabled_accounts),
+        ).rowcount
         # A generation change already advances the revision in _reconcile_app_state.
         if same_generation and (revoked > 0 or removed > 0) and "schema_meta" in tables:
             _bump_desk_roster_rev(db, tables)
@@ -141,8 +236,8 @@ def _purge_host_revocations(db: sqlite3.Connection, auth: Authority, same_genera
         updated_at = auth.now.isoformat()
         db.executemany(
             "UPDATE app_shares SET status = 'revoked', revoked_reason = 'account_disabled',"
-            " updated_at = ? WHERE recipient_id = ? AND status = 'active'",
-            ((updated_at, actor) for actor in auth.disabled_accounts),
+            " updated_at = ? WHERE (owner_id = ? OR recipient_id = ?) AND status = 'active'",
+            ((updated_at, actor, actor) for actor in auth.disabled_accounts),
         )
         sql = """UPDATE app_shares SET status = 'revoked', revoked_reason = 'roster_member_removed',
                  updated_at = ? WHERE desk_id = ? AND status = 'active'
@@ -150,10 +245,20 @@ def _purge_host_revocations(db: sqlite3.Connection, auth: Authority, same_genera
         db.executemany(
             sql, ((updated_at, desk, actor, actor) for actor, desk in auth.revoked_desk_memberships)
         )
-    if "fts_notes" in tables and auth.withdrawn_notes:
-        rows = db.execute("SELECT rowid, note_id FROM fts_notes")
-        withdrawn = [(rowid,) for rowid, note in rows if str(note) in auth.withdrawn_notes]
-        db.executemany("DELETE FROM fts_notes WHERE rowid = ?", withdrawn)
+
+
+def _invalidate_host_previews(db: sqlite3.Connection, auth: Authority) -> None:
+    if (cutoff := auth.invalidated_previews_before) is None:
+        return
+    rows = db.execute(
+        "SELECT app_id, screen_id, updated_at FROM app_screen_refs"
+        " WHERE projection_state != 'invalidated'"
+    )
+    db.executemany(
+        "UPDATE app_screen_refs SET projection_state = 'invalidated', updated_at = ?"
+        " WHERE app_id = ? AND screen_id = ?",
+        [(auth.now.isoformat(), *keys) for keys in _older_rows(rows, cutoff)],
+    )
 
 
 def _reconcile_connector_state(

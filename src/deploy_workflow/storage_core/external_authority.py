@@ -13,7 +13,7 @@ from tempfile import NamedTemporaryFile
 from .protocols import StoreError
 
 AUTHORITY_ENV = "CREDIT_OS_IQ_AUTHORITY"
-_MAX_GENERATION = 2**63 - 1
+_MAX_SQLITE_INT = (1 << 63) - 1
 _UNAVAILABLE = "The library cannot be read right now."
 _OFFSET_SUFFIX = re.compile(
     r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3])(?:(?::[0-5][0-9]){1,2}|(?:[0-5][0-9]){1,2})?)\Z"
@@ -114,7 +114,7 @@ def _parse_authority(raw: dict[str, object], now: datetime) -> Authority:
     revision, generation = raw["authority_revision"], raw["restore_generation"]
     if not isinstance(revision, str) or not revision or type(generation) is not int:
         raise ValueError
-    if not 0 <= generation <= _MAX_GENERATION or now.utcoffset() is None:
+    if not 0 <= generation <= _MAX_SQLITE_INT or now.utcoffset() is None:
         raise ValueError
     dated = raw["dated_at"]
     if not isinstance(dated, str) or datetime.fromisoformat(dated) > now:
@@ -154,7 +154,7 @@ def _entries(value: object) -> list[object]:
 
 
 def _positive_int(value: object) -> int:
-    if type(value) is not int or value <= 0:
+    if type(value) is not int or not 1 <= value <= _MAX_SQLITE_INT:
         raise ValueError
     return value
 
@@ -225,8 +225,8 @@ def _issuer_grants(value: object) -> frozenset[tuple[int, str]]:
     for grant in _entries(value):
         if not isinstance(grant, dict):
             raise TypeError
-        actor, issuer = grant["actor_id"], grant["issuer_id"]
-        if type(actor) is not int or not isinstance(issuer, str):
+        actor, issuer = _positive_int(grant["actor_id"]), grant["issuer_id"]
+        if not isinstance(issuer, str):
             raise ValueError
         normalized = issuer_grant_key(issuer)
         if not normalized:
@@ -245,7 +245,7 @@ def advance_generation(outside: Iterable[Path], *, authority_path: Path | None =
         lock.mkdir(mode=0o700)
         try:
             _, raw, current = _read(None, outside, path)
-            if current.generation == _MAX_GENERATION:
+            if current.generation == _MAX_SQLITE_INT:
                 raise AuthorityUnavailableError(_UNAVAILABLE)
             raw["restore_generation"] = current.generation + 1
             with NamedTemporaryFile(dir=path.parent, delete=False) as stream:

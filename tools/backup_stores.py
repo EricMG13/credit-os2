@@ -559,8 +559,50 @@ def _verify_restored_health(
         if finding.reads_closed or finding.code == "edition_integrity_failed"
     ]
     unbound = authority is None and blocking == [("host_private.db", "authority_unreconciled")]
-    if blocking and not unbound:
+    if blocking and not unbound and not _legacy_unbound_restore(paths, authority, blocking):
         raise StoreError("Restored files failed the post-reconciliation health check.")
+
+
+def _legacy_unbound_restore(
+    paths: Mapping[str, Path], authority: Authority | None, blocking: list[tuple[str, str]]
+) -> bool:
+    """Accept the pre-K12 offline backup format with its exact IQ and market schemas."""
+    if authority is not None or set(blocking) != {
+        ("host_private.db", "authority_unreconciled"),
+        ("iq.db", "schema_mismatch"),
+        ("_engine/market.sqlite", "schema_mismatch"),
+    }:
+        return False
+    from deploy_workflow.iq import chat_schema, notes_schema, step_holds_schema, thesis
+    from deploy_workflow.iq import store as iq_store
+    from react_frontend import market_history
+
+    families = (chat_schema.CHAT, thesis.FAMILY, step_holds_schema.FAMILY, notes_schema.FAMILY)
+    statements = (*iq_store._STATEMENTS, *(sql for family in families for sql in family.ddl))
+    with closing(_open(paths["iq.db"], "ro&immutable=1")) as iq:
+        keys = dict(iq.execute("SELECT key, value FROM meta"))
+        expected = {
+            "schema_version": str(iq_store.SCHEMA_VERSION),
+            "schema_hash": iq_store._SCHEMA_HASH,
+        }
+        for family in families:
+            expected[family.version_key] = str(family.version)
+            expected[family.hash_key] = family.sha256
+        if not expected.items() <= keys.items() or not _matches_legacy_schema(iq, statements):
+            return False
+    with closing(_open(paths["_engine/market.sqlite"], "ro&immutable=1")) as market:
+        return market.execute("PRAGMA user_version").fetchone() == (0,) and _matches_legacy_schema(
+            market, market_history.HISTORY_TABLES
+        )
+
+
+def _matches_legacy_schema(db: sqlite3.Connection, statements: tuple[str, ...]) -> bool:
+    schema = """SELECT type, name, tbl_name, sql FROM sqlite_schema
+                WHERE tbl_name NOT GLOB 'sqlite_*' ORDER BY type, name"""
+    with closing(sqlite3.connect(":memory:")) as reference:
+        for statement in statements:
+            reference.execute(statement)
+        return bool(db.execute(schema).fetchall() == reference.execute(schema).fetchall())
 
 
 def _restore_verified(

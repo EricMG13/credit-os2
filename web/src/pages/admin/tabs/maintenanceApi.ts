@@ -159,31 +159,41 @@ async function callMaintenance<T>(
     const body = await request<unknown>(`${BASE}/${endpoint}`, init);
     return { kind: "ready", value: read(body) };
   } catch (failure) {
-    if (failure instanceof RequestError && (failure.status === 404 || failure.status === 501)) {
-      return { kind: "unavailable" };
+    if (failure instanceof RequestError) {
+      if (failure.status === 404 || failure.status === 501) return { kind: "unavailable" };
+      if (
+        endpoint === "restore-drill" &&
+        failure.status === 500 &&
+        failure.message === "restore_drill_audit_failed"
+      ) {
+        throw new Error(
+          "The restore drill completed, but its audit record could not be saved. Reconcile the maintenance history before retrying.",
+        );
+      }
     }
     throw failure;
   }
 }
 
-export function getMaintenanceStatus() {
-  return callMaintenance("status", readStatus);
+export function getMaintenanceStatus(signal: AbortSignal) {
+  return callMaintenance("status", readStatus, { signal });
 }
 
-export function getMaintenanceJobs() {
-  return callMaintenance("jobs", readJobs);
+export function getMaintenanceJobs(signal: AbortSignal) {
+  return callMaintenance("jobs", readJobs, { signal });
 }
 
 export function runMaintenanceAction(
   action: MaintenanceAction,
+  signal: AbortSignal,
   payload?: { reason?: string; backupId?: string },
 ) {
-  if (action === "doctor") return callMaintenance(action, readReceipt);
+  if (action === "doctor") return callMaintenance(action, readReceipt, { signal });
   const body = payload
     ? {
         reason: payload.reason?.trim(),
         ...(payload.backupId ? { backup_id: payload.backupId } : {}),
       }
     : {};
-  return callMaintenance(action, readReceipt, postJson(body));
+  return callMaintenance(action, readReceipt, { ...postJson(body), signal });
 }

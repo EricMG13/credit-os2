@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import MaintenanceTab from "./MaintenanceTab";
 
 const BASE = "/admin/api/maintenance";
+const requestOptions = { cache: "no-store", signal: expect.any(AbortSignal) as unknown };
 const stores = {
   "accounts.db": "healthy",
   "watchlists.db": "not_configured",
@@ -55,7 +56,7 @@ it("loads the nine stores only on request and refreshes from the server", async 
   ]) {
     expect(table.getByRole("row", { name })).toBeVisible();
   }
-  expect(fetcher).toHaveBeenNthCalledWith(1, `${BASE}/status`, { cache: "no-store" });
+  expect(fetcher).toHaveBeenNthCalledWith(1, `${BASE}/status`, requestOptions);
 
   click("Refresh");
   expect(await screen.findByRole("row", { name: "iq.db Private Healthy" })).toBeVisible();
@@ -63,13 +64,21 @@ it("loads the nine stores only on request and refreshes from the server", async 
 });
 
 it("shows unknown backup and authority state when the server omits metadata", async () => {
-  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ stores })));
+  const status = pendingReply();
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockReturnValueOnce(status.promise));
   render(<MaintenanceTab />);
-  click("Load maintenance status");
-  await screen.findByRole("table", { name: "SQLite stores" });
-
   const operations = within(screen.getByRole("region", { name: "Maintenance operations" }));
   const selector = operations.getByRole("combobox", { name: "Backup snapshot" });
+  expect(operations.getAllByText("Not loaded yet")).toHaveLength(3);
+  expect(selector).toHaveDisplayValue("Not loaded yet");
+
+  click("Load maintenance status");
+  expect(operations.getAllByText("Loading…")).toHaveLength(3);
+  expect(selector).toHaveDisplayValue("Loading…");
+  expect(operations.getByRole("button", { name: "Restore drill" })).toBeDisabled();
+  status.resolve(Response.json({ stores }));
+  await screen.findByRole("table", { name: "SQLite stores" });
+
   expect(selector).toBeDisabled();
   expect(selector).toHaveDisplayValue("No verified backups reported by server");
   expect(operations.getAllByText("Unknown — not reported by server")).toHaveLength(2);
@@ -85,6 +94,14 @@ const verifiedBackupMetadata = {
   authorityState: { complete: true, revision: "authority-6" },
 };
 const verifiedBackupStatus = { stores, ...verifiedBackupMetadata };
+
+function pendingReply() {
+  let finish!: (response: Response) => void;
+  const promise = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  return { promise, resolve: finish };
+}
 
 it("offers verified backups and shows the latest verification and authority revision", async () => {
   vi.stubGlobal(
@@ -144,7 +161,7 @@ it.each([
   expect(operations.getByText("Authority reconciliation").nextElementSibling).toHaveTextContent(
     `Complete · Revision ${authorityState.revision}`,
   );
-  expect(fetcher).toHaveBeenLastCalledWith(`${BASE}/jobs`, { cache: "no-store" });
+  expect(fetcher).toHaveBeenLastCalledWith(`${BASE}/jobs`, requestOptions);
 });
 
 it("waits for a status refresh before starting a drill and drops unavailable choices", async () => {
@@ -190,7 +207,10 @@ it.each([200, 500])("clears prior status metadata after an HTTP %s refresh", asy
   if (status === 200) await screen.findByRole("table", { name: "SQLite stores" });
   else expect(await screen.findByRole("alert")).toHaveTextContent(/maintenance request failed/);
   expect(operations.getByRole("combobox", { name: "Backup snapshot" })).toBeDisabled();
-  expect(operations.getAllByText("Unknown — not reported by server")).toHaveLength(2);
+  const expected = status === 200 ? "Unknown — not reported by server" : "Metadata unavailable";
+  for (const label of ["Last verified backup", "Authority reconciliation"]) {
+    expect(operations.getByText(label).nextElementSibling?.textContent).toBe(expected);
+  }
 });
 
 it("keeps newer jobs metadata when an older status response finishes later", async () => {
@@ -215,7 +235,7 @@ it("keeps newer jobs metadata when an older status response finishes later", asy
 
   expect(screen.getByRole("combobox", { name: "Backup snapshot" })).toBeDisabled();
   expect(screen.getByText("Last verified backup").nextElementSibling).toHaveTextContent(
-    "Unknown — not reported by server",
+    "No verified backup",
   );
   expect(screen.getByText("Incomplete")).toBeVisible();
 });
@@ -267,7 +287,7 @@ it.each([
   expect(screen.queryByRole("dialog", { name: "Restore drill" })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(backupId ? 2 : 1);
   expect(fetcher).toHaveBeenLastCalledWith(`${BASE}/restore-drill`, {
-    cache: "no-store",
+    ...requestOptions,
     method: "POST",
     body,
     headers: { "Content-Type": "application/json" },
@@ -290,6 +310,215 @@ it.each([401, 403])("reports HTTP %s and allows a fresh status request", async (
   click("Retry");
   expect(await screen.findByRole("table", { name: "SQLite stores" })).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+function expectPermissionDenied() {
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    /^Maintenance requires a signed-in Admin account\.$/,
+  );
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("backup-23")).toBeNull();
+  expect(screen.queryByText("authority-6")).toBeNull();
+  expect(screen.queryByText("Maintenance operations")).toBeNull();
+}
+
+it("clears loaded status and closes an open restore dialog when jobs are forbidden", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(verifiedBackupStatus))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+
+  click("Load maintenance status");
+  await screen.findByRole("row", { name: "accounts.db Private Healthy" });
+  await screen.findByRole("option", { name: "backup-23" });
+  expect(screen.getByText("authority-6")).toBeVisible();
+  fireEvent.change(screen.getByRole("combobox", { name: "Backup snapshot" }), {
+    target: { value: "backup-23" },
+  });
+  const jobs = screen.getByRole("button", { name: "Load job history" });
+  click("Restore drill");
+  const dialog = await screen.findByRole("dialog", { name: "Restore drill" });
+  expect(within(dialog).getByText("backup-23")).toBeVisible();
+  fireEvent.click(jobs);
+
+  await screen.findByRole("alert");
+  expect(fetcher).toHaveBeenLastCalledWith(`${BASE}/jobs`, requestOptions);
+  expectPermissionDenied();
+});
+
+it("aborts outstanding requests and ignores their responses after a successful retry", async () => {
+  const olderStatus = pendingReply();
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockReturnValueOnce(olderStatus.promise)
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ stores, backups: [] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+
+  click("Load maintenance status");
+  click("Load job history");
+  await screen.findByRole("alert");
+  expectPermissionDenied();
+  const signal = fetcher.mock.calls[0]?.[1]?.signal;
+  expect(signal?.aborted).toBe(true);
+  expect(fetcher.mock.calls[1]?.[1]?.signal).toBe(signal);
+
+  click("Retry");
+  await screen.findByRole("table", { name: "SQLite stores" });
+  expect(fetcher.mock.calls[2]?.[1]?.signal?.aborted).toBe(false);
+  await act(async () => {
+    olderStatus.resolve(Response.json(verifiedBackupStatus));
+    await olderStatus.promise;
+  });
+  expect(screen.queryByRole("option", { name: "backup-23" })).toBeNull();
+  expect(screen.queryByText("authority-6")).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Backup snapshot" })).toBeDisabled();
+});
+
+it.each([401, 403])("clears all panels when a drill returns HTTP %s", async (status) => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(verifiedBackupStatus))
+    .mockResolvedValueOnce(
+      Response.json({ schedule: [{ name: "Daily backup", schedule: "Daily" }] }),
+    )
+    .mockResolvedValueOnce(Response.json({ message: "SQLite FTS5 is available." }))
+    .mockResolvedValueOnce(new Response(null, { status }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+
+  click("Load maintenance status");
+  await screen.findByRole("table", { name: "SQLite stores" });
+  click("Load job history");
+  await screen.findByRole("table", { name: "Job schedule" });
+  await confirmOperation("Environment doctor");
+  expect(await screen.findByText("SQLite FTS5 is available.")).toBeVisible();
+  click("Restore drill");
+  const dialog = within(await screen.findByRole("dialog", { name: "Restore drill" }));
+  fireEvent.change(dialog.getByRole("textbox", { name: /^Reason/ }), {
+    target: { value: "Quarterly recovery check" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Run restore drill" }));
+
+  await screen.findByRole("alert");
+  expectPermissionDenied();
+  expect(screen.queryByText("Daily backup")).toBeNull();
+  expect(screen.queryByText("SQLite FTS5 is available.")).toBeNull();
+  expect(fetcher).toHaveBeenLastCalledWith(`${BASE}/restore-drill`, {
+    ...requestOptions,
+    method: "POST",
+    body: '{"reason":"Quarterly recovery check"}',
+    headers: { "Content-Type": "application/json" },
+  });
+});
+
+it("refreshes backup metadata before allowing a newly verified backup to be selected", async () => {
+  const jobs = pendingReply();
+  const refresh = pendingReply();
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ stores, backups: [], lastVerifiedBackup: null }))
+    .mockReturnValueOnce(jobs.promise)
+    .mockResolvedValueOnce(Response.json({ message: "Backup integrity verified." }))
+    .mockReturnValueOnce(refresh.promise);
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+
+  click("Load maintenance status");
+  await screen.findByRole("table", { name: "SQLite stores" });
+  const selector = screen.getByRole("combobox", { name: "Backup snapshot" });
+  const restore = screen.getByRole("button", { name: "Restore drill" });
+  expect(selector).toBeDisabled();
+  click("Load job history");
+  await confirmOperation("Quiesced backup");
+  expect(await screen.findByText("Backup integrity verified.")).toBeVisible();
+  expect(fetcher).toHaveBeenNthCalledWith(4, `${BASE}/status`, requestOptions);
+  expect(selector).toBeDisabled();
+  expect(selector).toHaveDisplayValue("Loading…");
+  expect(restore).toBeDisabled();
+
+  refresh.resolve(Response.json(verifiedBackupStatus));
+  await screen.findByRole("option", { name: "backup-23" });
+  expect(selector).toBeEnabled();
+  expect(screen.getByText("Last verified backup").nextElementSibling).toHaveTextContent(
+    "backup-23 · 23 Dec 2026, 01:05 UTC",
+  );
+  jobs.resolve(Response.json({ backups: [], lastVerifiedBackup: null }));
+  await screen.findByText("No recent job logs returned.");
+  expect(selector).toBeEnabled();
+  fireEvent.change(selector, { target: { value: "backup-23" } });
+  expect(selector).toHaveValue("backup-23");
+  click("Restore drill");
+  const dialog = within(await screen.findByRole("dialog", { name: "Restore drill" }));
+  expect(dialog.getByText("backup-23")).toBeVisible();
+});
+
+it("accepts a 500-character reason and refuses an overlong value without truncation", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ message: "Restore drill completed." }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<MaintenanceTab />);
+  click("Restore drill");
+
+  const dialog = within(await screen.findByRole("dialog", { name: "Restore drill" }));
+  const field = dialog.getByRole("textbox", { name: /^Reason/ });
+  const submit = dialog.getByRole("button", { name: "Run restore drill" });
+  expect(field).toHaveAttribute("maxlength", "500");
+  expect(field).toHaveAccessibleDescription("Maximum 500 characters.");
+  const reason = "r".repeat(500);
+  const overlong = `${reason}x`;
+  fireEvent.change(field, { target: { value: overlong } });
+  fireEvent.click(submit);
+  expect(await dialog.findByText("Enter a reason of 500 characters or fewer.")).toBeVisible();
+  expect(field).toHaveValue(overlong);
+  expect(fetcher).not.toHaveBeenCalled();
+
+  fireEvent.change(field, { target: { value: reason } });
+  fireEvent.click(submit);
+  expect(await screen.findByText("Restore drill completed.")).toBeVisible();
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(`${BASE}/restore-drill`, {
+    ...requestOptions,
+    method: "POST",
+    body: JSON.stringify({ reason }),
+    headers: { "Content-Type": "application/json" },
+  });
+});
+
+it.each([
+  {
+    error: "restore_drill_audit_failed",
+    expected:
+      "The restore drill completed, but its audit record could not be saved. Reconcile the maintenance history before retrying.",
+  },
+  { error: "/var/private/iq.db locked", expected: "The maintenance request failed. Try again." },
+])("shows only the safe restore-drill failure message for $error", async ({ error, expected }) => {
+  const reply = Response.json(
+    { ok: false, status: "failed", error, message: "Raw server error", log: "/var/private/iq.db" },
+    { status: 500 },
+  );
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(reply));
+  const { baseElement } = render(<MaintenanceTab />);
+  click("Restore drill");
+  const dialog = within(await screen.findByRole("dialog", { name: "Restore drill" }));
+  fireEvent.change(dialog.getByRole("textbox", { name: /^Reason/ }), {
+    target: { value: "Quarterly recovery check" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Run restore drill" }));
+
+  expect(await dialog.findByText(expected, { exact: true })).toBeVisible();
+  expect(baseElement).not.toHaveTextContent(
+    /\/var\/private|Raw server error|restore_drill_audit_failed/,
+  );
+  if (error === "restore_drill_audit_failed") {
+    expect(screen.queryByText("The maintenance request failed. Try again.")).toBeNull();
+  }
 });
 
 it("shows a safe alert for an HTTP 500 response", async () => {
@@ -327,8 +556,9 @@ it.each(operationCases)(
   async (label, endpoint, method, status, message) => {
     const fetcher = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({ message, log: "Verification complete." }))
-      .mockResolvedValueOnce(new Response(null, { status }));
+      .mockResolvedValueOnce(Response.json({ message, log: "Verification complete." }));
+    if (endpoint === "backup") fetcher.mockResolvedValueOnce(Response.json({ stores }));
+    fetcher.mockResolvedValueOnce(new Response(null, { status }));
     vi.stubGlobal("fetch", fetcher);
     render(<MaintenanceTab />);
 
@@ -342,19 +572,23 @@ it.each(operationCases)(
       `${BASE}/${endpoint}`,
       method === "POST"
         ? {
-            cache: "no-store",
+            ...requestOptions,
             method: "POST",
             body: "{}",
             headers: { "Content-Type": "application/json" },
           }
-        : { cache: "no-store" },
+        : requestOptions,
     );
+    if (endpoint === "backup") {
+      expect(fetcher).toHaveBeenNthCalledWith(2, `${BASE}/status`, requestOptions);
+      expect(await screen.findByRole("table", { name: "SQLite stores" })).toBeVisible();
+    }
 
     await confirmOperation(label);
     expect(await screen.findByRole("alert")).toHaveTextContent("Not enabled on this server");
     expect(screen.queryByText(message)).toBeNull();
     expect(screen.queryByText("Verification complete.")).toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenCalledTimes(endpoint === "backup" ? 3 : 2);
   },
 );
 
@@ -403,5 +637,5 @@ it("distinguishes empty job history from returned schedules and logs", async () 
   const logs = within(screen.getByRole("table", { name: "Recent job logs" }));
   const loggedJob = `Daily backup ${timestamp} Succeeded Stores verified`;
   expect(logs.getByRole("row", { name: loggedJob })).toBeVisible();
-  expect(fetcher).toHaveBeenNthCalledWith(2, `${BASE}/jobs`, { cache: "no-store" });
+  expect(fetcher).toHaveBeenNthCalledWith(2, `${BASE}/jobs`, requestOptions);
 });

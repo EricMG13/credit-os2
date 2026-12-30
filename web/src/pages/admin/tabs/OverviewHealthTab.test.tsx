@@ -229,6 +229,39 @@ it.each([
   expect(warnings).toHaveTextContent("Pending markers · watchlists.db — save operations (3)");
 });
 
+it("shows a failed marker check separately from a numeric marker count", async () => {
+  stubHealth(
+    Response.json({
+      k12Health: {
+        status: "degraded",
+        pendingMarkers: [
+          {
+            store: "watchlists.db",
+            kind: "pending_marker_check_failed",
+            count: null,
+            reason: "watchlists",
+          },
+          { store: "iq.db", kind: "pending_feedback", count: 0 },
+          { store: "signal.db", kind: "negative count", count: -1 },
+          { store: "accounts.db", kind: "fractional count", count: 1.5 },
+        ],
+      },
+    }),
+    Response.json({}),
+  );
+  render(<OverviewHealthTab>{null}</OverviewHealthTab>);
+  fireEvent.click(screen.getByRole("button", { name: "Load health status" }));
+
+  const warnings = await screen.findByRole("group", { name: "Integrity warnings" });
+  const items = within(warnings).getAllByRole("listitem");
+  expect(items).toHaveLength(2);
+  expect(items[0]).toHaveTextContent(
+    "Pending marker check · watchlists.db — pending_marker_check_failed (watchlists)",
+  );
+  expect(items[0]).not.toHaveTextContent("(0)");
+  expect(items[1]).toHaveTextContent("Pending markers · iq.db — pending_feedback (0)");
+});
+
 it("filters forbidden copy out of every integrity string field", async () => {
   stubHealth(
     Response.json({

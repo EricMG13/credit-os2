@@ -13,7 +13,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import test_iq_chat_http_wiring as wiring
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
+from p7_storage_fixtures import make_current_stores as _make_nine
+from test_ae8_storage_isolation_backup_answer_key import _zones
 from test_iq_30b_keep_compare import MEMBERS, UNAVAILABLE, _sealed_comparison_body
 from test_iq_50a_observations import NOW, POLICY, SAMPLE, _approve, _draft
 from test_iq_50a_registry_rights import DEFINITION, _change

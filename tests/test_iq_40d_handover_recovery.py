@@ -14,7 +14,8 @@ from unittest.mock import Mock
 
 import pytest
 import test_iq_40d_docs_and_rights as documents
-from test_ae8_storage_isolation_backup_answer_key import _make_nine, _zones
+from p7_storage_fixtures import make_current_stores as _make_nine
+from test_ae8_storage_isolation_backup_answer_key import _zones
 from test_iq_10b_e2e_controls import Wave
 from test_iq_40a_publication_authority import _create, _host
 from test_iq_40a_resolver_and_publish import _activate, _deal, _other_id, _save

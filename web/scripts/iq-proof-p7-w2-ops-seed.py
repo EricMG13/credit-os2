@@ -62,9 +62,7 @@ def _refuse_provider(_request: runtime.ClientRequest) -> runtime.IqClient:
     raise RuntimeError("Provider invocation in the Admin Ops proof")
 
 
-def _prepare(zones: Zones, authority_file: Path, tokens_file: Path) -> None:
-    if authority_file.resolve() == tokens_file.resolve():
-        raise ValueError("The authority and session files must be distinct")
+def _prepare(zones: Zones, authority_file: Path) -> None:
     resolved = tuple(folder.resolve() for folder in zones)
     if any(a.is_relative_to(b) or b.is_relative_to(a) for a, b in combinations(resolved, 2)):
         raise ValueError("The proof needs disjoint store directories")
@@ -76,9 +74,10 @@ def _prepare(zones: Zones, authority_file: Path, tokens_file: Path) -> None:
             raise ValueError("The proof needs empty 0700 store directories")
     if any(_is_inside(a, b) or _is_inside(b, a) for a, b in combinations(zones, 2)):
         raise ValueError("The proof store directories alias each other")
-    for file in (authority_file, tokens_file):
-        if file.exists(follow_symlinks=False) or any(_is_inside(file, folder) for folder in zones):
-            raise ValueError("The proof files must be new and outside the store directories")
+    if authority_file.exists(follow_symlinks=False) or any(
+        _is_inside(authority_file, folder) for folder in zones
+    ):
+        raise ValueError("The authority file must be new and outside the store directories")
 
 
 def _write_private_json(path: Path, value: object) -> None:
@@ -144,8 +143,11 @@ def _host_pins(private: Path) -> list[tuple[object, ...]]:
         return db.execute(sql).fetchall()
 
 
-def _serve(zones: Zones, authority_file: Path, tokens_file: Path) -> None:
-    _prepare(zones, authority_file, tokens_file)
+def _serve(zones: Zones, authority_file: Path) -> None:
+    mode = os.fstat(3).st_mode
+    if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)):
+        raise RuntimeError("The Admin Ops seed requires a session pipe on fd 3")
+    _prepare(zones, authority_file)
     now = datetime.now(UTC)
     _write_private_json(
         authority_file,
@@ -174,7 +176,8 @@ def _serve(zones: Zones, authority_file: Path, tokens_file: Path) -> None:
     ) as server:
         if _host_pins(zones.private) != initial_host_pins:
             raise ValueError("Unexpected initial host restore pins")
-        _write_private_json(tokens_file, tokens)
+        with os.fdopen(3, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(tokens) + "\n")
         ready = {
             "baseUrl": f"http://127.0.0.1:{server.server_address[1]}/",
             "authorityPath": str(authority_file),
@@ -203,14 +206,14 @@ def main() -> None:
     """Start the real HTTP server without starting the scheduler or Signal feed loop."""
     parser = argparse.ArgumentParser(description=__doc__)
     store_flags = ("root", "accounts-dir", "host-private-dir", "shared-catalog-dir")
-    for flag in (*store_flags, "authority-file", "tokens-file"):
+    for flag in (*store_flags, "authority-file"):
         parser.add_argument(f"--{flag}", type=lambda value: Path(value).absolute(), required=True)
     args = parser.parse_args()
     os.umask(0o077)
     sys.addaudithook(_loopback_only)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     zones = Zones(args.root, args.accounts_dir, args.host_private_dir, args.shared_catalog_dir)
-    _serve(zones, args.authority_file, args.tokens_file)
+    _serve(zones, args.authority_file)
 
 
 if __name__ == "__main__":

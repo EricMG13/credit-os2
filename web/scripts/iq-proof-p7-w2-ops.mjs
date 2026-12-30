@@ -6,6 +6,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { text as readStream } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { expect } from "playwright/test";
@@ -32,6 +33,10 @@ const stores = [
   "shared_catalog.db",
 ];
 const authorityRevision = "AR-W2-PROOF";
+const signalWarning = {
+  index: "fts_signal_authority_unavailable",
+  reason: "Authority unavailable.",
+};
 const marker = "proof-pending-marker";
 const reason = "Wave 2 integrated restore verification";
 const overviewApi = "/admin/api/overview";
@@ -47,11 +52,22 @@ const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const at = (seed, route) => new URL(route, seed.baseUrl).href;
 const origin = (seed) => ({ Origin: new URL(seed.baseUrl).origin });
 const secrets = new Set();
+const counters = { unexpectedBrowserErrors: 0, horizontalOverflow: 0, tokenLeaks: 0 };
 
-function checkNoDetails(body, details, label, kind = "Admin detail") {
-  for (const detail of details) assert.ok(!body.includes(detail), `${kind} in ${label}`);
+function checkNoDetails(body, details, label) {
+  for (const detail of details) assert.ok(!body.includes(detail), `Admin detail in ${label}`);
 }
-const checkNoTokens = (body, label) => checkNoDetails(body, secrets, label, "Session token");
+
+function countTokenLeaks(body) {
+  for (const token of secrets) {
+    if (body.includes(token)) counters.tokenLeaks++;
+  }
+}
+
+function checkNoTokens(body, label) {
+  countTokenLeaks(body);
+  assert.equal(counters.tokenLeaks, 0, `Session token in ${label}`);
+}
 
 function parseJson(body, label) {
   try {
@@ -72,16 +88,15 @@ async function startSeed(resources, workspace) {
   for (const key of ["PATH", "LANG", "TMPDIR"]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
-  const tokensFile = path.join(workspace, "sessions.json");
   const authorityFile = path.join(workspace, "authority.json");
   const script = fileURLToPath(new URL("./iq-proof-p7-w2-ops-seed.py", import.meta.url));
-  const args = [script, "--tokens-file", tokensFile, "--authority-file", authorityFile];
+  const args = [script, "--authority-file", authorityFile];
   const folders = ["root", "accounts-dir", "host-private-dir", "shared-catalog-dir"];
   for (const folder of folders) args.push(`--${folder}`, path.join(workspace, folder));
   const child = spawn(path.join(project, ".venv", "bin", "python"), args, {
     cwd: project,
     env,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "pipe", "pipe"],
   });
   let stdout = "";
   let stderr = "";
@@ -105,9 +120,13 @@ async function startSeed(resources, workspace) {
   const lines = createInterface({ input: child.stdout });
   let timer;
   let ready;
+  let tokens;
   try {
-    const line = await Promise.race([
-      new Promise((resolve) => lines.once("line", resolve)),
+    const [line, sessionLine] = await Promise.race([
+      Promise.all([
+        new Promise((resolve) => lines.once("line", resolve)),
+        readStream(child.stdio[3]),
+      ]),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error("Admin Ops seed timed out")), 30000);
       }),
@@ -115,19 +134,21 @@ async function startSeed(resources, workspace) {
         throw new Error(`Admin Ops seed exited before readiness (${code})`);
       }),
     ]);
+    tokens = parseJson(sessionLine, "session pipe");
     ready = parseJson(line, "seed readiness");
   } finally {
     clearTimeout(timer);
     lines.close();
     child.stdout.resume();
   }
-  const tokens = parseJson(await privateFile(tokensFile), "session file");
   for (const role of ["admin", "analyst", "reader"]) {
     const token = tokens?.[role];
     assert.ok(typeof token === "string" && /^[\w-]{43}$/u.test(token), `Missing ${role} session`);
     secrets.add(token);
   }
   assert.equal(secrets.size, 3, "Each proof role needs its own session");
+  checkNoTokens(stdout, "seed stdout");
+  checkNoTokens(stderr, "seed stderr");
   assert.match(ready?.baseUrl, /^http:\/\/127\.0\.0\.1:[1-9]\d*\/$/u);
   assert.equal(ready.authorityPath, authorityFile);
   assert.equal(ready.authorityRevision, authorityRevision);
@@ -153,6 +174,18 @@ async function startSeed(resources, workspace) {
   };
 }
 
+async function checkBrowserResponse(request) {
+  const response = await request.response();
+  assert.ok(response, "Missing completed browser HTTP response");
+  checkNoTokens(response.url(), "browser HTTP response URL");
+  checkNoTokens(JSON.stringify(await response.allHeaders()), "browser HTTP response headers");
+  const status = response.status();
+  const bodyAvailable = request.method() !== "HEAD" && status !== 204 && status !== 205;
+  if (bodyAvailable && (status < 300 || status >= 400)) {
+    checkNoTokens(await response.body(), "browser HTTP response body");
+  }
+}
+
 async function withPage(browser, viewport, journey) {
   await using resources = new AsyncDisposableStack();
   const context = await browser.newContext({ viewport, serviceWorkers: "block" });
@@ -160,29 +193,52 @@ async function withPage(browser, viewport, journey) {
   const guard = await installOfflineGuard(context);
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
-  const diagnostics = [];
   const errors = [];
-  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+  const responseChecks = [];
+  page.on("requestfinished", (request) => {
+    if (!/^https?:/u.test(request.url())) return;
+    // Read while the response is available, then surface failures in the journey.
+    responseChecks.push(checkBrowserResponse(request).catch((error) => ({ error })));
+  });
+  function recordError(message) {
+    counters.unexpectedBrowserErrors++;
+    errors.push(message);
+  }
+  page.on("pageerror", (error) => {
+    countTokenLeaks(error.message);
+    recordError(`pageerror: ${error.message}`);
+  });
   page.on("console", (message) => {
-    diagnostics.push(message.text());
-    if (message.type() === "error") errors.push(`console.error: ${message.text()}`);
+    const content = message.text();
+    countTokenLeaks(content);
+    if (message.type() === "error") recordError(`console.error: ${content}`);
   });
   const checks = {
     assertOffline() {
-      checkNoTokens(diagnostics.join("\n"), "browser console");
+      assert.equal(counters.tokenLeaks, 0, "Session token in browser diagnostics");
       assert.deepEqual(errors, [], "Unexpected browser errors");
     },
   };
   await runGuarded(async () => {
     await journey(page);
+    for (const check of responseChecks) {
+      const failure = await check;
+      if (failure) throw failure.error;
+    }
     await context.close();
   }, [guard, checks]);
 }
 
+async function checkedBody(response, label) {
+  checkNoTokens(JSON.stringify(response.headers()), `${label} response headers`);
+  const body = await response.text();
+  checkNoTokens(body, `${label} response body`);
+  return body;
+}
+
 async function checkedJson(response, status, label, privateDetails = []) {
   assert.equal(response.status(), status, label);
-  const body = await response.text();
-  checkNoTokens(body, label);
+  const body = await checkedBody(response, label);
   checkNoDetails(body, privateDetails, label);
   return parseJson(body, label);
 }
@@ -201,13 +257,15 @@ async function goto(page, seed, route) {
   const response = await page.goto(at(seed, route));
   assert.equal(response?.status(), 200, route);
   await park(page);
-  return response;
+  return checkedBody(response, route);
 }
 
 async function checkPage(page, label) {
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  if (!fits) counters.horizontalOverflow++;
   assert.ok(fits, `${label}: horizontal overflow`);
-  checkNoTokens(await page.content(), label);
+  checkNoTokens(await page.content(), `${label} rendered HTML`);
+  checkNoTokens(await page.locator("body").innerText(), `${label} page text`);
   const values = await page
     .locator("input, textarea, select")
     .evaluateAll((fields) => fields.map((field) => field.value));
@@ -217,6 +275,7 @@ async function checkPage(page, label) {
 async function shot(artifacts, page, name) {
   await park(page);
   await checkPage(page, name);
+  assert.equal(counters.unexpectedBrowserErrors, 0, "Unexpected browser errors before capture");
   const bytes = await page.screenshot({ animations: "disabled" });
   assert.ok(bytes.length > 8, `Missing screenshot bytes for ${name}`);
   checkNoTokens(bytes, name);
@@ -236,15 +295,13 @@ async function deny(page, seed, role, artifacts, cell) {
     if (!signedIn) {
       const response = await page.request.get(at(seed, route), { maxRedirects: 0 });
       assert.ok([302, 303].includes(response.status()), `${route} must redirect`);
-      assert.equal(await response.text(), "", "Signed-out redirect body");
+      assert.equal(await checkedBody(response, route), "", "Signed-out redirect body");
     }
-    const response = await goto(page, seed, route);
+    const returned = await goto(page, seed, route);
     assert.equal(new URL(page.url()).pathname, signedIn ? route : "/sign-in");
     if (signedIn) await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
     else await expect(page.getByLabel("Work email", { exact: true })).toBeVisible();
-    const returned = await response.text();
     const label = `${role} ${tab}`;
-    checkNoTokens(returned, `${label} response`);
     checkNoDetails(returned, details, `${label} response`);
     checkNoDetails(await page.locator("body").innerText(), details, `${label} page text`);
     checkNoDetails(await page.content(), privateDetails, `${label} rendered HTML`);
@@ -286,7 +343,7 @@ async function overview(page, seed, artifacts, cell) {
   assert.equal(health.authorityRevision, authorityRevision);
   assert.deepEqual(health.schemaMismatches, []);
   assert.deepEqual(health.missingEditions, []);
-  assert.ok(Array.isArray(health.ftsLag));
+  assert.deepEqual(health.ftsLag, [signalWarning]);
   assert.deepEqual(health.pendingMarkers, [
     { store: "watchlists.db", kind: "pending_watchlists", count: 1 },
   ]);
@@ -296,6 +353,8 @@ async function overview(page, seed, artifacts, cell) {
   await expect(exactText(integrity, "Healthy")).toHaveCount(0);
   const reconciliation = `Authority reconciliation: Complete · Revision ${authorityRevision}`;
   await expect(exactText(integrity, reconciliation)).toBeVisible();
+  const fts = `Search index · ${signalWarning.index} — ${signalWarning.reason}`;
+  await expect(exactText(integrity, fts)).toBeVisible();
   const pending = "Pending markers · watchlists.db — pending_watchlists (1)";
   await expect(integrity.getByRole("listitem").filter({ hasText: pending })).toBeVisible();
   await expect(exactText(panel, "Unknown — not reported by server")).toHaveCount(0);
@@ -319,15 +378,44 @@ async function createBackup(page, seed) {
 async function maintenance(page, seed, artifacts, cell) {
   const tab = "Maintenance";
   const { panel, data } = await loadTab(page, seed, tab, "Load maintenance status", statusApi);
-  assert.deepEqual(Object.keys(data.stores).sort(), [...stores].sort());
-  assert.ok(Array.isArray(data.backups) && data.backups.length >= 1);
+  assert.deepEqual(data.stores, Object.fromEntries(stores.map((store) => [store, "healthy"])));
+  assert.ok(Array.isArray(data.backups));
+  assert.equal(data.backups.length, 1);
   const [backup] = data.backups;
   assert.equal(backup.verified, true);
   assert.match(backup.id, /^backup-[A-Za-z0-9._-]+$/u);
   assert.ok(Number.isFinite(Date.parse(backup.createdAt)), "Backup creation timestamp");
-  assert.deepEqual(data.lastVerifiedBackup, { id: backup.id, verifiedAt: backup.createdAt });
+  const { verifiedAt } = data.lastVerifiedBackup;
+  assert.deepEqual(data.lastVerifiedBackup, { id: backup.id, verifiedAt });
+  assert.equal(typeof verifiedAt, "string");
+  assert.match(verifiedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/u);
+  const verifiedTime = Date.parse(verifiedAt);
+  assert.ok(verifiedTime >= Date.parse(backup.createdAt), "Backup verification timestamp");
+  assert.equal(new Date(verifiedTime).toISOString().slice(0, 19), verifiedAt.slice(0, 19));
   assert.deepEqual(data.authorityState, { complete: true, revision: authorityRevision });
+  const diagnostics = panel.getByRole("table", { name: "SQLite stores", exact: true });
+  await expect(diagnostics.getByRole("rowheader")).toHaveCount(stores.length);
+  for (const [index, store] of stores.entries()) {
+    const zone = index < 5 ? "Private" : "Shared";
+    const row = diagnostics.getByRole("row", { name: `${store} ${zone} Healthy`, exact: true });
+    await expect(row).toBeVisible();
+  }
   const operations = region(panel, "Maintenance operations");
+  const stamp = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(verifiedTime);
+  await expect(
+    exactText(operations, "Last verified backup").locator("xpath=following-sibling::dd"),
+  ).toHaveText(`${backup.id} · ${stamp} UTC`);
+  await expect(
+    exactText(operations, "Authority reconciliation").locator("xpath=following-sibling::dd"),
+  ).toHaveText(`Complete · Revision ${authorityRevision}`);
   const selector = operations.getByRole("combobox", { name: "Backup snapshot", exact: true });
   await expect(selector).toBeEnabled();
   await expect(selector.getByRole("option", { name: backup.id, exact: true })).toHaveCount(1);
@@ -376,7 +464,14 @@ async function maintenance(page, seed, artifacts, cell) {
   await expect(operations.locator("p").filter({ hasText: message })).toBeVisible();
   await result.scrollIntoViewIfNeeded();
   screenshots.push(await shot(artifacts, page, `${cell}-restore-receipt`));
-  return { backup, invalidRestorePosts, restoreStatus: response.status(), receipt, screenshots };
+  return {
+    backup,
+    lastVerifiedBackup: data.lastVerifiedBackup,
+    invalidRestorePosts,
+    restoreStatus: response.status(),
+    receipt,
+    screenshots,
+  };
 }
 
 async function run() {
@@ -427,7 +522,12 @@ async function run() {
     overview.screenshot,
     ...maintenance.screenshots,
   ]);
-  assert.ok(new Set(screenshots).size >= 20, "Expected at least 20 distinct checked screenshots");
+  assert.equal(screenshots.length, 32, "Expected 32 checked screenshots");
+  assert.equal(new Set(screenshots).size, 32, "Expected 32 distinct checked screenshots");
+  const seedCounts = await seed.finish();
+  assert.equal(counters.unexpectedBrowserErrors, 0, "Unexpected browser errors");
+  assert.equal(counters.horizontalOverflow, 0, "Horizontal overflow");
+  assert.equal(counters.tokenLeaks, 0, "Session token leaks");
   const receipt = {
     revision,
     browser: `chrome ${browserVersion}`,
@@ -436,10 +536,8 @@ async function run() {
     authoritySha256: seed.authoritySha256,
     appProxyAttempts,
     chromeBackgroundProxyBlocks: proxy.attempts.length - appProxyAttempts,
-    unexpectedBrowserErrors: 0,
-    horizontalOverflow: 0,
-    tokenLeaks: 0,
-    ...(await seed.finish()),
+    ...counters,
+    ...seedCounts,
     viewports: cells,
   };
   const proof = JSON.stringify(receipt, null, 2) + "\n";
@@ -450,6 +548,7 @@ async function run() {
   await writeFile(proofPath, proof);
   assert.equal(digest(await readFile(proofPath)), sha256, "Retained proof.json SHA-256");
   const checksum = JSON.stringify({ file: "proof.json", sha256 }) + "\n";
+  checkNoTokens(checksum, "proof checksum");
   await writeFile(path.join(artifacts.directory, "proof.sha256.json"), checksum);
   const destination = path.join(output, `p7-w2-ops-${path.basename(artifacts.directory).slice(3)}`);
   const relative = path.relative(project, destination);

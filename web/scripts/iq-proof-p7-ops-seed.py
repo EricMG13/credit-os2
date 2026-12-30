@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import signal
+import stat
 import sys
 from contextlib import closing
 from datetime import UTC, datetime
@@ -145,6 +146,9 @@ def _edition(target: Path, at: str) -> None:
 
 
 def _serve(args: argparse.Namespace) -> None:
+    mode = os.fstat(3).st_mode
+    if not (stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode)):
+        raise RuntimeError("The Admin ops seed requires a session pipe on fd 3")
     root, accounts, private, catalog = (
         Path(folder).resolve()
         for folder in (args.root, args.accounts_dir, args.host_private_dir, args.shared_catalog_dir)
@@ -170,9 +174,8 @@ def _serve(args: argparse.Namespace) -> None:
         shared_catalog_dir=catalog,
         iq_client_factory=_refuse_provider,
     ) as server:
-        fd = os.open(args.tokens_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as output:
-            json.dump(tokens, output)
+        with os.fdopen(3, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(tokens) + "\n")
         ready = {
             "endpoint": f"http://127.0.0.1:{server.server_address[1]}/",
             "folder": FOLDER,
@@ -191,7 +194,6 @@ def main() -> None:
         "--accounts-dir",
         "--host-private-dir",
         "--shared-catalog-dir",
-        "--tokens-file",
         "--snapshot-html",
     ):
         parser.add_argument(flag, type=Path, required=True)

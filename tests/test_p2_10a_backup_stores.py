@@ -12,13 +12,58 @@ from stat import S_IMODE
 from types import ModuleType
 
 import pytest
-from test_ae8_storage_isolation_backup_answer_key import _digests, _make_nine, _rows
+from p7_storage_fixtures import make_current_stores
+from test_ae8_storage_isolation_backup_answer_key import _digests, _rows
 
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 from tools import backup_stores
 from tools.backup_stores import backup, restore
 
 _RECONCILER = "deploy_workflow.storage_core.reconciler"
+_RESTORE_ROWS = {
+    "accounts.db": (
+        "INSERT INTO meta VALUES ('restore_test', ?)",
+        "SELECT value FROM meta WHERE key='restore_test'",
+    ),
+    "watchlists.db": (
+        "INSERT INTO watchlists (id, owner, name, kind, items, shared, desk_default, preset,"
+        " created_at, updated_at) VALUES ('restore_test',1,?,'issuers','[]',0,0,0,'','')",
+        "SELECT name FROM watchlists WHERE id='restore_test'",
+    ),
+    "screens.db": (
+        "INSERT INTO screens (id, owner, record, shared, desk_default, created_at, updated_at)"
+        " VALUES ('restore_test',1,?,0,0,'','')",
+        "SELECT record FROM screens WHERE id='restore_test'",
+    ),
+    "iq.db": (
+        "INSERT INTO meta VALUES ('restore_test', ?)",
+        "SELECT value FROM meta WHERE key='restore_test'",
+    ),
+    "host_private.db": (
+        "INSERT INTO schema_meta VALUES ('restore_test', ?)",
+        "SELECT value FROM schema_meta WHERE key='restore_test'",
+    ),
+    "library.db": (
+        "INSERT INTO meta VALUES ('restore_test', ?)",
+        "SELECT value FROM meta WHERE key='restore_test'",
+    ),
+    "_engine/market.sqlite": (
+        "INSERT INTO reads (id, read_at, path) VALUES (1, '', ?)",
+        "SELECT path FROM reads WHERE id=1",
+    ),
+    "signal.db": (
+        "INSERT INTO meta VALUES ('restore_test', ?)",
+        "SELECT value FROM meta WHERE key='restore_test'",
+    ),
+    "shared_catalog.db": (
+        "INSERT INTO schema_meta VALUES ('restore_test', ?)",
+        "SELECT value FROM schema_meta WHERE key='restore_test'",
+    ),
+}
+
+
+def _restored_rows(files: Mapping[str, Path], *, mode: str = "ro") -> dict[str, list[object]]:
+    return {name: _rows(path, _RESTORE_ROWS[name][1], mode) for name, path in files.items()}
 
 
 def _paths(base: Path) -> dict[str, Path]:
@@ -281,11 +326,14 @@ def test_restore_installs_fresh_stores_and_reconciles_before_return(
 ) -> None:
     if os.name == "nt":
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    live = _make_nine(tmp_path / "live").files()
+    live = make_current_stores(tmp_path / "live").files()
     host = "host_private.db"
-    marker = "SELECT value FROM schema_meta WHERE key='restore_test'"
-    with closing(sqlite3.connect(live[host])) as db, db:
-        db.execute("INSERT INTO schema_meta VALUES ('restore_test', 'host_private.db')")
+    values = {name: name for name in live}
+    values["screens.db"] = json.dumps({"name": "screens.db"})
+    expected = {name: [(value,)] for name, value in values.items()}
+    for name, (insert, _) in _RESTORE_ROWS.items():
+        with closing(sqlite3.connect(live[name])) as db, db:
+            db.execute(insert, (values[name],))
     destination = tmp_path / "backup"
     manifest = backup(live, destination)
     targets = _paths(tmp_path.resolve() / "restore")
@@ -293,6 +341,7 @@ def test_restore_installs_fresh_stores_and_reconciles_before_return(
 
     def reconcile(files: Mapping[str, Path], authority: object, *, restoring: bool) -> None:
         assert files == targets and authority is None and restoring
+        assert _restored_rows(files) == expected
         assert all(_digests(path) == _digests(live[name]) for name, path in files.items())
         reconciled.append(True)
         with closing(sqlite3.connect(files[host])) as db, db:
@@ -306,7 +355,7 @@ def test_restore_installs_fresh_stores_and_reconciles_before_return(
 
     if reconcile_succeeds:
         assert restore(destination, targets) == manifest
-        assert _rows(targets[host], marker) == []
+        assert _restored_rows(targets) == expected | {host: []}
         if os.name == "posix":
             assert S_IMODE(targets["host_private.db"].parent.stat().st_mode) == 0o700
             assert S_IMODE(targets["host_private.db"].stat().st_mode) == 0o600
@@ -315,6 +364,6 @@ def test_restore_installs_fresh_stores_and_reconciles_before_return(
             restore(destination, targets)
         assert not any(path.exists() for path in targets.values())
     assert reconciled == [True]
-    assert _rows(live[host], marker) == [(host,)]
-    original = destination / manifest["stores"][host]["file"]
-    assert _rows(original, marker, "ro&immutable=1") == [(host,)]
+    assert _restored_rows(live) == expected
+    archived = {name: destination / manifest["stores"][name]["file"] for name in live}
+    assert _restored_rows(archived, mode="ro&immutable=1") == expected

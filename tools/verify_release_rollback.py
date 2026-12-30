@@ -4,11 +4,12 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import logging
 import re
 import shutil
 import sqlite3
 import sys
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -24,6 +25,7 @@ from deploy_workflow.accounts.watchlists import _JOURNAL_FIELDS
 from deploy_workflow.storage_core import external_authority as ar
 from deploy_workflow.storage_core.ops_health import STORE_SCHEMA_CHECKS, evaluate_ops_health
 
+_LOG = logging.getLogger(__name__)
 _TEXT_LIMIT, _MEMBER_LIMIT, _ARCHIVE_LIMIT = 16 * 1024**2, 256 * 1024**2, 1024**3
 _COMMIT, _MANIFEST, _ROLLBACK = "SOURCE-COMMIT.txt", "bundle-manifest.json", "rollback.json"
 _READER = "src/n1_rollback_reader.py"
@@ -295,7 +297,11 @@ def _key(field: str, entry: _Revocation) -> str:
 
 
 def _run_isolated_n1_probe(scratch: Path, reader: bytes) -> object:
-    """Run the trusted bundle's standalone probe, which returns outcomes keyed by _key."""
+    """Run the trusted bundle's probe in-process against scratch copies of the stores.
+
+    Checksums and the rollback link establish consistency of the supplied ZIPs.
+    The caller establishes their provenance before supplying executable code.
+    """
     if not reader:
         raise _Refused(Reason.PROBE)
     authority = _decode(_read_small(scratch.parent / "authority.json"))
@@ -314,6 +320,12 @@ def _run_isolated_n1_probe(scratch: Path, reader: bytes) -> object:
         if not callable(probe) or getattr(probe, "__module__", None) != module_name:
             raise _Refused(Reason.PROBE)
         return probe(scratch, authority)
+    except _Refused:
+        raise
+    except Exception as error:
+        # Bundled code can raise arbitrary exceptions. Fail the proof without printing its data.
+        _LOG.warning("N-1 reader refused verification (%s)", type(error).__name__)
+        raise _Refused(Reason.PROBE) from error
     finally:
         sys.modules.pop(module_name, None)
 
@@ -335,7 +347,6 @@ def _confirm_denials(outcomes: object, required: set[str]) -> None:
 def verify_release_rollback(
     inputs: RollbackInputs,
     *,
-    reader_probe: Callable[[Path, ar.Authority], Mapping[str, str]] | None = None,
     reader_probe_json: Path | None = None,
 ) -> RollbackVerificationResult:
     """Verify bundles, compatibility and Tuesday reader denials offline."""
@@ -359,11 +370,7 @@ def verify_release_rollback(
                 raise _Refused(Reason.UNSUPPORTED)
             required = {_key(field, entry) for field, entry in _revocations(auth)}
             stage = Reason.PROBE
-            if reader_probe is None:
-                outcomes = _run_isolated_n1_probe(scratch, reader)
-            else:
-                outcomes = reader_probe(scratch, auth)
-            _confirm_denials(outcomes, required)
+            _confirm_denials(_run_isolated_n1_probe(scratch, reader), required)
             if reader_probe_json is not None:
                 pins = (commit, auth.generation, auth.revision, stores_sha256, authority_sha256)
                 _confirm_denials(_observations(reader_probe_json, pins), required)
