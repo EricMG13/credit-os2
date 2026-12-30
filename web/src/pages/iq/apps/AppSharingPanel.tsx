@@ -156,8 +156,9 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
     shares.retry();
     return message;
   };
-  const revoke = (shareId: string) =>
+  const revoke = (shareId: string) => {
     run(() => api.revokeAppShare(appId, shareId), refresh("Share revoked."));
+  };
   return (
     <>
       <section className="grid gap-2 border-t border-border-hairline pt-3">

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppComposerPanel } from "./AppComposerPanel";
 import { AppSharingPanel } from "./AppSharingPanel";
@@ -63,6 +63,7 @@ afterEach(() => {
 });
 
 it("keeps the D04a hold explicit, revokes a share, and reloads the rolled-back app", async () => {
+  const { title } = definition;
   let current = app;
   let currentShare = share;
   const fetch = fixture((path, method) => {
@@ -84,7 +85,7 @@ it("keeps the D04a hold explicit, revokes a share, and reloads the rolled-back a
     }
     const replies: Record<string, unknown> = {
       "/connected/iq/app-catalogue": { capabilities: [], methods: [], blockKinds: [] },
-      [APPS]: { apps: [{ ...app, title: definition.title }] },
+      [APPS]: { apps: [{ ...app, title }] },
       [APP]: current,
       [SHARES]: { shares: [currentShare] },
       [VERSIONS]: { versions: [1, 2].map((version) => ({ version, definition, createdAt: "" })) },
@@ -93,9 +94,9 @@ it("keeps the D04a hold explicit, revokes a share, and reloads the rolled-back a
   });
 
   render(<AppComposerPanel />);
-  await screen.findByRole("option", { name: definition.title });
+  await screen.findByRole("option", { name: title });
   fill(/^Saved apps/, app.appId);
-  await screen.findByDisplayValue(definition.title);
+  await waitFor(() => expect(screen.getByRole("textbox", { name: /^Title/ })).toHaveValue(title));
   click("Sharing & Versions");
   expect(screen.getByText("current")).toBeVisible();
   expect(await screen.findByText("Recipient 17 · Desk credit · v2")).toBeVisible();
@@ -117,11 +118,11 @@ it("keeps the D04a hold explicit, revokes a share, and reloads the rolled-back a
   expect(await screen.findByText("obsolete_capability_schema")).toBeVisible();
   expect(screen.getByRole("heading", { name: "review v1" })).toBeVisible();
   expect(fetch.mock.calls.filter(([path]) => path === APP)).toHaveLength(2);
-  const write = fetch.mock.calls.find(([path]) => path === `${APP}/rollback-pointer`);
-  expect(JSON.parse(String(write?.[1]?.body)) as unknown).toEqual({
+  const raw = fetch.mock.calls.find(([path]) => path === `${APP}/rollback-pointer`)?.[1]?.body;
+  expect(JSON.parse(typeof raw === "string" ? raw : "null") as unknown).toEqual({
     targetVersion: 1,
     expectedRev: 6,
-    operationId: expect.any(String),
+    operationId: expect.any(String) as unknown,
   });
 });
 
@@ -158,9 +159,10 @@ it.each(["shared", "desk_default"] as const)("lets %s clone privately", async (a
   expect(await screen.findByText("Cloned to personal v1")).toBeVisible();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledWith(`${APP}/clone`, expect.objectContaining({ method: "POST" }));
-  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)) as unknown).toEqual({
+  const raw = fetch.mock.calls[0]?.[1]?.body;
+  expect(JSON.parse(typeof raw === "string" ? raw : "null") as unknown).toEqual({
     newAppId: "personal",
-    operationId: expect.any(String),
+    operationId: expect.any(String) as unknown,
   });
 });
 
