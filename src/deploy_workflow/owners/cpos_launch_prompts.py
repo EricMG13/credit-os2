@@ -1209,7 +1209,12 @@ DEEP_DEBATE_BLOCK = (
     "The user explicitly asks for a full debate (source `context`, "
     "module_options.cp6_deep_debate). Deep Debate Mode is ON.\n\n"
 )
+SOURCES_PROVENANCE_CONTRACT = "Sources provenance contract v1"
 SOURCES_RULES = (
+    f"{SOURCES_PROVENANCE_CONTRACT}. In `## Sources` pair every supplied non-audit upstream "
+    "handoff's stable producer module code and exact sha256 on one row or list item. "
+    "Do not use `input-<n>` or `input-<n>/...` "
+    "unless they are exact supplied issuer filenames. "
     "Write issuer sources in `## Sources` as a table with the columns "
     "`Source | Document | Document date | sha256 | Use`. Source is the exact file name as "
     "supplied. Document describes it in plain words. Document date is its stated filing or "
