@@ -135,18 +135,18 @@ def test_pending_authority_does_not_complete_reconciliation(
     assert authority.invalidated_sessions_before is None
     assert authority.invalidated_previews_before is None
     assert authority.reconciliation_complete is completion
-    assert not is_reconciliation_complete(authority, expected_generation=7, expected_revision="ar-1")
+    assert not is_reconciliation_complete(
+        authority, expected_generation=7, expected_revision="ar-1"
+    )
 
 
 def test_advance_generation_preserves_wire_values_and_parsed_fields(tmp_path: Path) -> None:
     record = _LEGACY | _EXTENDED | {"additional_metadata": {"opaque": ["leave as entered"]}}
     path = _write(tmp_path / "authority.json", record)
     original = _read(path)
-
     advanced = advance_generation((tmp_path / "backup",), authority_path=path)
     assert advanced.generation == 8
     assert json.loads(path.read_text(encoding="utf-8")) == record | {"restore_generation": 8}
-
     reread = _read(path)
     assert reread.generation == 8
     for field in _EXTENDED:
