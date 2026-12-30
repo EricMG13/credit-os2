@@ -26,6 +26,7 @@ _LEGACY: dict[str, object] = {
     "revoked_grants": [{"actor_id": 17, "issuer_id": "ID:ACME"}],
     "suspended_connectors": ["Retired"],
 }
+_LEGACY_JSON_PREFIX = json.dumps(_LEGACY)[:-1]
 _EXTENDED: dict[str, object] = {
     "disabled_accounts": [21, 17, 21],
     "revoked_feature_grants": [{"actor_id": 17, "feature": "STRAẞE"}],
@@ -115,6 +116,12 @@ def test_full_authority_is_normalized_and_bound_to_restore_state(tmp_path: Path)
     assert not is_reconciliation_complete(
         authority, expected_generation=7, expected_revision="ar-1p"
     )
+
+
+@pytest.mark.parametrize("boolean_pin", [True, False])
+def test_reconciliation_rejects_boolean_generations(boolean_pin: bool) -> None:
+    authority = Authority("ar-1", int(boolean_pin), _NOW, frozenset(), reconciliation_complete=True)
+    assert not is_reconciliation_complete(authority, expected_generation=boolean_pin)
 
 
 @pytest.mark.parametrize("completion", [None, False])
@@ -215,7 +222,15 @@ def test_invalid_values_fail_closed(tmp_path: Path, field: str, invalid: object)
 @pytest.mark.parametrize("field", ["invalidated_sessions_before", "invalidated_previews_before"])
 @pytest.mark.parametrize(
     "invalid",
-    [True, 1, "", "2026-01-07T10:00:00", "2026-01-07T14:00:01+02:00", "0001-01-01T00:00:00+01:00"],
+    [
+        True,
+        1,
+        "",
+        "2026-01-07T10:00:00",
+        "2026-01-07T14:00:01+02:00",
+        "0001-01-01T00:00:00+01:00",
+        "2026-01-07T13:30:00+01:60",
+    ],
 )
 def test_invalid_timestamps_fail_closed(tmp_path: Path, field: str, invalid: object) -> None:
     path = _write(tmp_path / "authority.json", _LEGACY | _EXTENDED | {field: invalid})
@@ -248,7 +263,19 @@ def test_missing_authority_does_not_expose_os_error(tmp_path: Path) -> None:
     assert path.name not in "".join(traceback.format_exception(caught.value))
 
 
-@pytest.mark.parametrize("content", ["{", "[]"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "{",
+        "[]",
+        _LEGACY_JSON_PREFIX + ',"disabled_accounts":[17,true],"disabled_accounts":[21]}',
+        _LEGACY_JSON_PREFIX + ',"reconciliation_complete":false,"reconciliation_complete":true}',
+        _LEGACY_JSON_PREFIX + ',"metadata":{"key":false,"key":true}}',
+        _LEGACY_JSON_PREFIX + ',"metadata":[NaN]}',
+        _LEGACY_JSON_PREFIX + ',"metadata":[Infinity]}',
+        _LEGACY_JSON_PREFIX + ',"metadata":[-Infinity]}',
+    ],
+)
 def test_rejects_malformed_authority_record(tmp_path: Path, content: str) -> None:
     path = tmp_path / "authority.json"
     path.write_text(content, encoding="utf-8")

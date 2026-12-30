@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from .protocols import StoreError
 AUTHORITY_ENV = "CREDIT_OS_IQ_AUTHORITY"
 _MAX_GENERATION = 2**63 - 1
 _UNAVAILABLE = "The library cannot be read right now."
+_OFFSET_SUFFIX = re.compile(r"(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?)\Z")
 
 
 class AuthorityUnavailableError(StoreError):
@@ -48,9 +50,13 @@ def is_reconciliation_complete(
 ) -> bool:
     """Require a completed authority record matching any supplied restore pins."""
     return (
-        authority is not None
+        isinstance(authority, Authority)
         and authority.reconciliation_complete is True
-        and (expected_generation is None or authority.generation == expected_generation)
+        and type(authority.generation) is int
+        and (
+            expected_generation is None
+            or (type(expected_generation) is int and authority.generation == expected_generation)
+        )
         and (expected_revision is None or authority.revision == expected_revision)
     )
 
@@ -79,13 +85,27 @@ def _read(
         path = path.resolve(strict=True)
         if not path.is_file() or any(path.is_relative_to(root.resolve()) for root in outside):
             raise ValueError
-        raw: object = json.loads(path.read_text(encoding="utf-8"))
+        content = path.read_text(encoding="utf-8")
+        raw: object = json.loads(
+            content, object_pairs_hook=_unique_json_object, parse_constant=_reject_json_constant
+        )
         if not isinstance(raw, dict):
             raise TypeError
         now = clock() if clock is not None else datetime.now(UTC)
         return path, raw, _parse_authority(raw, now)
     except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
         raise AuthorityUnavailableError(_UNAVAILABLE) from None
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
+def _reject_json_constant(_: str) -> None:
+    raise ValueError
 
 
 def _parse_authority(raw: dict[str, object], now: datetime) -> Authority:
@@ -170,7 +190,9 @@ def _optional_timestamp(value: object, now: datetime) -> datetime | None:
         return None
     if not isinstance(value, str):
         raise TypeError
-    stamp = datetime.fromisoformat(value)
+    if _OFFSET_SUFFIX.search(value) is None:
+        raise ValueError
+    stamp = datetime.fromisoformat(value[:-1] + "Z" if value.endswith("z") else value)
     if stamp.utcoffset() is None:
         raise ValueError
     stamp = stamp.astimezone(UTC)
@@ -227,7 +249,7 @@ def advance_generation(outside: Iterable[Path], *, authority_path: Path | None =
             with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
                 temp = Path(stream.name)
                 try:
-                    stream.write(json.dumps(raw).encode())
+                    stream.write(json.dumps(raw, allow_nan=False).encode())
                     stream.flush()
                     shutil.copymode(path, temp)
                     os.fsync(stream.fileno())
@@ -244,5 +266,5 @@ def advance_generation(outside: Iterable[Path], *, authority_path: Path | None =
             return _read(None, outside, path)[2]
         finally:
             lock.rmdir()
-    except (OSError, RecursionError):
+    except (OSError, RecursionError, ValueError):
         raise AuthorityUnavailableError(_UNAVAILABLE) from None
