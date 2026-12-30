@@ -8,7 +8,7 @@ import * as api from "./appsApi";
 import type { InstantiateTemplateRequest, StarterTemplate } from "./appsApi";
 
 type Props = {
-  onOpenApp: (appId: string, signal: AbortSignal, heldClauses?: string[]) => Promise<void>;
+  onOpenApp: (id: string, title: string, signal: AbortSignal, clauses: string[]) => Promise<void>;
   onOpenSafeAlternative: (label: string) => void;
   onBusyChange: (busy: boolean) => void;
   busy?: boolean;
@@ -24,8 +24,15 @@ const REFUSALS: Partial<Record<string, string>> = {
   "503 unavailable": "Starter templates are currently unavailable. Try again later.",
 };
 const CARD = "grid content-start gap-2 rounded-md border border-border-hairline p-3";
+const PANEL =
+  "grid max-h-96 gap-3 overflow-auto border-t border-border-hairline bg-surface-card p-3 text-small";
 const SECONDARY = { size: "sm", color: "secondary" } as const;
 const aborted = (signal: AbortSignal) => signal.aborted;
+const badge = (label: string, color: "warning" | "gray" = "warning") => (
+  <Badge size="sm" color={color}>
+    {label}
+  </Badge>
+);
 
 const newAppId = (templateId: string) =>
   `${templateId.slice(0, 31)}-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
@@ -39,9 +46,7 @@ export function TemplateHolds({ clauses }: { clauses: string[] }) {
   if (!clauses.length) return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Badge size="sm" color="warning">
-        Held clauses (K3, 40D K9a)
-      </Badge>
+      {badge("Held clauses (K3, 40D K9a)")}
       <span className="wrap-anywhere">{clauses.join(", ")}</span>
     </div>
   );
@@ -85,7 +90,7 @@ export function AppTemplatesPanel(props: Props) {
         : { operationId, appId: newAppId(template.templateId) };
       const { app, heldClauses } = await api.instantiateAppTemplate(template.templateId, body);
       if (aborted(signal)) return;
-      await onOpenApp(app.appId, signal, heldClauses);
+      await onOpenApp(app.appId, body.title ?? template.title, signal, heldClauses);
       if (!aborted(signal)) setCustom(undefined);
     } catch (failure) {
       if (aborted(signal)) return;
@@ -106,10 +111,7 @@ export function AppTemplatesPanel(props: Props) {
   };
   const disabled = busy || submitting;
   return (
-    <section
-      aria-label="Starter templates"
-      className="grid max-h-96 gap-3 overflow-auto border-t border-border-hairline bg-surface-card p-3 text-small"
-    >
+    <section aria-label="Starter templates" className={PANEL}>
       {onboarding && (
         <section aria-label="App onboarding" className={`${CARD} bg-surface-subtle`}>
           <h3 className="font-semibold">Get started with apps</h3>
@@ -144,14 +146,8 @@ export function AppTemplatesPanel(props: Props) {
                 <h3 className="font-semibold">{title}</h3>
                 <p>{purpose}</p>
                 <div className="flex flex-wrap gap-2">
-                  <Badge size="sm" color="gray">
-                    {methodId} · {methodVersion}
-                  </Badge>
-                  {needsReview && (
-                    <Badge size="sm" color="warning">
-                      Requalification required
-                    </Badge>
-                  )}
+                  {badge(`${methodId} · ${methodVersion}`, "gray")}
+                  {needsReview && badge("Requalification required")}
                 </div>
                 <TemplateHolds clauses={heldClauses} />
                 <div className="flex flex-wrap gap-2">

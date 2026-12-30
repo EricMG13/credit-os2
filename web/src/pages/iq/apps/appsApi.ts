@@ -76,37 +76,27 @@ export type AppShare = Record<"shareId" | "appId" | "deskId", string> &
     revokedReason: string | null;
   };
 type AppReceipt = AppRevision & { replayed: boolean };
-export type StarterTemplate = MethodRef & {
-  templateId: string;
-  title: string;
-  purpose: string;
-  heldClauses: string[];
-  qualificationStatus: "verified" | "unverified_requalification_required";
-};
-export type QualificationExample = {
-  templateId: string;
-  title: string;
-  methodId: string;
+export type StarterTemplate = MethodRef &
+  Record<"templateId" | "title" | "purpose", string> & {
+    heldClauses: string[];
+    qualificationStatus: "verified" | "unverified_requalification_required";
+  };
+export type QualificationExample = Record<
+  "templateId" | "title" | "methodId" | "heldReason",
+  string
+> & {
   status: "unavailable_held";
   activationAllowed: boolean;
-  heldReason: string;
   safeAlternative: { templateId: string; mode: string; label: string };
 };
 export type AppTemplatesResponse = {
   templates: StarterTemplate[];
   qualificationExamples: QualificationExample[];
 };
-export type InstantiateTemplateRequest = {
-  appId: string;
-  operationId: string;
-  title?: string;
-  purpose?: string;
-  suggestedText?: string;
-};
-export type InstantiateTemplateResponse = {
+export type InstantiateTemplateRequest = Record<"appId" | "operationId", string> &
+  Partial<Pick<AppDefinition, "title" | "purpose" | "suggestedText">>;
+export type InstantiateTemplateResponse = Pick<StarterTemplate, "templateId" | "heldClauses"> & {
   app: AppReceipt;
-  templateId: string;
-  heldClauses: string[];
 };
 type ScreenReceipt = AppReceipt & { screenId: string; refToken: string };
 type WriteRequest = { expectedRev: number; operationId: string };

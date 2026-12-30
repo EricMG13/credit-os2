@@ -49,9 +49,9 @@ const SAFE_TRIAL_DEFINITION: AppDefinition = {
   ],
 };
 const VIEWS = ["Composer", "Templates", "Trial-3 Grid", "Sharing & Versions"] as const;
+const TRIAL_NOTE = "border-t border-border-hairline bg-surface-subtle p-3 text-small";
 const RELOAD_FAILURE =
   "Rolled back app, but failed to reload its live state. Reopen it from Saved apps.";
-const CREATE_RELOAD_FAILURE = "The app was created. Reopen it from Saved apps to load it.";
 const LIVE_LABELS = {
   obsolete_capability_schema: "Obsolete capability schema",
   unverified_migration_required: "Unverified migration required",
@@ -60,17 +60,18 @@ const LIVE_LABELS = {
 
 export function AppComposerPanel({ viewerId }: { viewerId?: number }) {
   const [revision, setRevision] = useState(0);
-  const mutationLock = useRef(false);
-  const [mutating, setMutating] = useState(false);
-  const onBusyChange = useCallback((busy: boolean) => {
-    mutationLock.current = busy;
-    setMutating(busy);
+  const sync = useRef({ locked: false, pending: false });
+  const onMutationLock = useCallback((busy: boolean) => {
+    sync.current.locked = busy;
+    if (busy || !sync.current.pending) return false;
+    sync.current.pending = false;
+    return true;
   }, []);
   useEffect(() => {
     const revalidate = (event: Event) => {
-      if (mutationLock.current) return;
-      if (event.type === "focus" || document.visibilityState === "visible")
-        setRevision((n) => n + 1);
+      if (event.type !== "focus" && document.visibilityState !== "visible") return;
+      if (sync.current.locked) sync.current.pending = true;
+      else setRevision((n) => n + 1);
     };
     window.addEventListener("focus", revalidate);
     document.addEventListener("visibilitychange", revalidate);
@@ -80,16 +81,18 @@ export function AppComposerPanel({ viewerId }: { viewerId?: number }) {
     };
   }, []);
   const key = `${String(viewerId ?? "")}:${String(revision)}`;
-  return <Composer key={key} mutating={mutating} onBusyChange={onBusyChange} />;
+  return <Composer key={key} onMutationLock={onMutationLock} />;
 }
 
-type ComposerProps = { mutating: boolean; onBusyChange: (busy: boolean) => void };
-function Composer({ mutating, onBusyChange }: ComposerProps) {
+function Composer({ onMutationLock }: { onMutationLock: (busy: boolean) => boolean }) {
   const catalogue = useResource(api.getAppCatalogue);
   const listing = useResource(api.listApps);
+  const refreshCatalogue = catalogue.retry;
+  const refreshApps = listing.retry;
   const form = useRef<HTMLFormElement>(null);
   const [draftKey, setDraftKey] = useState(0);
   const [saved, setSaved] = useState<SavedApp>();
+  const [createdApps, setCreatedApps] = useState<Record<string, string>>({});
   const [title, setTitle] = useState(DRAFT.title);
   const [blocks, setBlocks] = useState<AppBlock[]>([]);
   const [view, setView] = useState<(typeof VIEWS)[number]>("Composer");
@@ -99,8 +102,20 @@ function Composer({ mutating, onBusyChange }: ComposerProps) {
   const [templateHolds, setTemplateHolds] = useState(() => new Map<string, string[]>());
   const [restricted, setRestricted] = useState(false);
   const [preview, setPreview] = useState<AppPreview>();
+  const [mutating, setMutating] = useState(false);
   const [busy, startTransition] = useTransition();
   const [message, setMessage] = useState<{ text: string; error?: true }>();
+  const onBusyChange = useCallback(
+    (busy: boolean) => {
+      setMutating(busy);
+      if (onMutationLock(busy)) {
+        setPreview(undefined);
+        refreshCatalogue();
+        refreshApps();
+      }
+    },
+    [onMutationLock, refreshCatalogue, refreshApps],
+  );
 
   const base = saved?.definition ?? DRAFT;
   const definition = useMemo(() => ({ ...base, title, blocks }), [base, title, blocks]);
@@ -108,13 +123,12 @@ function Composer({ mutating, onBusyChange }: ComposerProps) {
     return <p role="alert">Apps could not be loaded.</p>;
   if (!catalogue.value || !listing.value) return <p role="status">Loading apps…</p>;
   const id = saved?.appId;
-  const newIssueReview =
+  const heldClauses =
     definition.subjectType === "instrument" &&
     definition.outputType === "evidence_brief" &&
-    definition.blocks.some((block) => block.methodRef?.methodId === "frame-question");
-  const heldClauses = newIssueReview
-    ? ["K3_REAL_DEAL_FIELDS", "K9A_EXECUTED_REPLACEMENT"]
-    : (templateHolds.get(id ?? "") ?? []);
+    definition.blocks.some((block) => block.methodRef?.methodId === "frame-question")
+      ? ["K3_REAL_DEAL_FIELDS", "K9A_EXECUTED_REPLACEMENT"]
+      : (templateHolds.get(id ?? "") ?? []);
   const readOnly = saved?.accessRole === "shared" || saved?.accessRole === "desk_default";
   const disabled = { save: !blocks.length || readOnly, attach: !saved || readOnly };
   const saveLabel = saved ? "Save version" : "Save as app";
@@ -122,7 +136,8 @@ function Composer({ mutating, onBusyChange }: ComposerProps) {
     source.fields.map((field) => ({ source, field })),
   );
   const apps = listing.value.apps.filter(({ status }) => status === "private");
-  const appTitles = Object.fromEntries(apps.map(({ appId, title }): Option => [appId, title]));
+  const listedTitles = Object.fromEntries(apps.map(({ appId, title }) => [appId, title]));
+  const appTitles = { ...createdApps, ...listedTitles };
   if (id) appTitles[id] = base.title;
   const fieldOptions = fields.map(({ source, field }, i): Option => [
     String(i),
@@ -146,33 +161,23 @@ function Composer({ mutating, onBusyChange }: ComposerProps) {
     setMessage(undefined);
     clear();
   }
-  async function loadApp(id: string, rollbackSignal?: AbortSignal) {
-    const app = await api.getApp(id, rollbackSignal).catch((error: unknown) => {
-      if (!rollbackSignal || rollbackSignal.aborted) throw error;
+  async function loadApp(id: string, signal?: AbortSignal, createFailure?: string) {
+    const app = await api.getApp(id, signal).catch((error: unknown) => {
+      if (!signal || signal.aborted) throw error;
       reset();
-      setMessage({ error: true, text: RELOAD_FAILURE });
-      throw error;
+      setMessage({ error: true, text: createFailure ?? RELOAD_FAILURE });
+      if (!createFailure) throw error;
     });
-    if (rollbackSignal?.aborted) return;
-    openApp(app);
-  }
-  function openApp(app: SavedApp) {
+    if (!app || signal?.aborted) return;
     const ordered = [...app.definition.blocks].sort((a, b) => a.order - b.order);
     reset({ ...app, definition: { ...app.definition, blocks: ordered } });
   }
-  async function openInstantiatedApp(appId: string, signal: AbortSignal, clauses: string[] = []) {
-    if (clauses.length) setTemplateHolds((holds) => new Map(holds).set(appId, clauses));
-    listing.retry();
-    try {
-      const app = await api.getApp(appId, signal);
-      if (signal.aborted) return;
-      openApp(app);
-    } catch {
-      if (signal.aborted) return;
-      reset();
-      setMessage({ error: true, text: CREATE_RELOAD_FAILURE });
-    }
-    setView("Composer");
+  async function openCreated(id: string, title: string, signal: AbortSignal, clauses: string[]) {
+    setCreatedApps((created) => ({ ...created, [id]: title }));
+    if (clauses.length) setTemplateHolds((holds) => new Map(holds).set(id, clauses));
+    refreshApps();
+    await loadApp(id, signal, "The app was created. Reopen it from Saved apps to load it.");
+    if (!signal.aborted) setView("Composer");
   }
   function selectApp(id: string) {
     clear();
@@ -346,6 +351,7 @@ function Composer({ mutating, onBusyChange }: ComposerProps) {
               setView(label);
               if (label === "Sharing & Versions") setSharingOpened(true);
               if (label === "Templates") setTemplatesOpened(true);
+              if (label === "Trial-3 Grid") setSafeAlternativeLabel("");
             }}
           >
             {label}
@@ -359,7 +365,7 @@ function Composer({ mutating, onBusyChange }: ComposerProps) {
           <AppTemplatesPanel
             busy={busy}
             onBusyChange={onBusyChange}
-            onOpenApp={openInstantiatedApp}
+            onOpenApp={openCreated}
             onOpenSafeAlternative={(label) => {
               setSafeAlternativeLabel(label);
               setView("Trial-3 Grid");
@@ -369,16 +375,11 @@ function Composer({ mutating, onBusyChange }: ComposerProps) {
       )}
       <div hidden={view !== "Trial-3 Grid"}>
         {safeAlternativeLabel && (
-          <p
-            role="status"
-            className="border-t border-border-hairline bg-surface-subtle p-3 text-small"
-          >
+          <p role="status" className={TRIAL_NOTE}>
             {safeAlternativeLabel}. LL-2 remains held.
           </p>
         )}
-        <TrialGridPanel
-          definition={safeAlternativeLabel && !blocks.length ? SAFE_TRIAL_DEFINITION : definition}
-        />
+        <TrialGridPanel definition={safeAlternativeLabel ? SAFE_TRIAL_DEFINITION : definition} />
       </div>
       {sharingOpened && (
         <div hidden={view !== "Sharing & Versions"}>
