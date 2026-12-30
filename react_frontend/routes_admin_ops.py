@@ -29,6 +29,9 @@ from deploy_workflow.storage_core import external_authority as auth
 from deploy_workflow.storage_core.analytics_proj import InvalidMetricTimestamp, summarize_operations
 from deploy_workflow.storage_core.host_private import (
     HOST_PRIVATE_FILE,
+    _check_no_acl,
+    _check_owner_only,
+    _check_windows_folder,
     _is_inside,
     open_host_private,
 )
@@ -215,20 +218,23 @@ def _published_editions(host: Path, folder: Path) -> dict[str, tuple[str, int]] 
     return expected
 
 
-def _private_snapshot_root(store_paths: _Zones) -> Path | None:
-    host = store_paths.get(HOST_PRIVATE_FILE)
-    accounts = store_paths.get("accounts.db")
+def _open_private_snapshot_dir(stack: ExitStack, store_paths: _Zones) -> Path | None:
     shared = store_paths.get("shared_catalog.db")
-    for candidate in (host, accounts):
-        if candidate is None:
-            continue
+    for name in (HOST_PRIVATE_FILE, "accounts.db"):
+        candidate = store_paths.get(name)
         try:
-            parent = candidate.parent
-            if not parent.is_dir():
+            if candidate is None or not candidate.parent.is_dir():
                 continue
-            folder = _checked_local_folder(parent)
-            if shared is None or not _is_inside(folder, shared.parent.resolve()):
-                return folder
+            folder = _checked_local_folder(candidate.parent)
+            if shared is not None and _is_inside(folder, shared.parent.resolve()):
+                continue
+            if os.name == "nt":
+                _check_windows_folder(folder)
+            elif os.name == "posix":
+                _check_owner_only(folder.lstat(), "The K12 snapshot folder must be private.")
+                _check_no_acl(folder)
+            scratch = stack.enter_context(TemporaryDirectory(prefix="credit-os-k12-", dir=folder))
+            return Path(scratch)
         except (OSError, StoreError):
             continue
     return None
@@ -242,15 +248,15 @@ def evaluate_live_k12_health(
 ) -> ops_health.HealthReport:
     paths = _store_paths(store_paths)
     refused = refused_stores or {}
-    scratch_root = _private_snapshot_root(store_paths)
-    if scratch_root is None:
-        return _live_health_report(None, {}, list(paths), False, refused)
     failed_snapshots: list[str] = []
-    with TemporaryDirectory(prefix="credit-os-k12-", dir=scratch_root) as folder:
+    with ExitStack() as stack:
+        folder = _open_private_snapshot_dir(stack, store_paths)
+        if folder is None:
+            return _live_health_report(None, {}, list(paths), False, refused)
         snap_paths: dict[str, Path] = {}
         for name, path in paths.items():
             try:
-                snap_paths[name] = _snapshot_live_store(name, path, Path(folder))
+                snap_paths[name] = _snapshot_live_store(name, path, folder)
             except (OSError, sqlite3.Error, StoreError, ValueError) as error:
                 failed_snapshots.append(name)
                 _LOG.warning("K12 snapshot unavailable for %s (%s)", name, type(error).__name__)

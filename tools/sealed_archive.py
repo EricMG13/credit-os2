@@ -21,8 +21,10 @@ from tempfile import TemporaryDirectory
 from types import MappingProxyType
 from typing import Any, BinaryIO
 
+from pydantic import TypeAdapter
+
 from deploy_vii.contracts import Run
-from deploy_workflow.changes import PRIOR_PREFIX
+from deploy_workflow.changes import PRIOR_PREFIX, PriorRun, prior_sources
 from deploy_workflow.handoff_contract import LegacySignalOrigin, SignalAuthorityRevoked
 from deploy_workflow.inbox.runs import _load as _load_inbox_record
 from deploy_workflow.inbox.runs import name_key
@@ -41,7 +43,9 @@ from deploy_workflow.library_index import (
     sent_request,
     verified_delivery,
 )
+from deploy_workflow.owners.cpos import HandoffPlan
 from deploy_workflow.owners.cpos_history import (
+    HistoryPin,
     _handoff_attempt_authority,
     _receipt_signal_authority,
     run_signal_authority,
@@ -75,6 +79,7 @@ _DIR_FLAGS = (
 _Record = dict[str, Any]
 _Receipt = tuple[str, _Record]
 _FileIdentity = tuple[os.stat_result, str, int]
+_PRIOR_RUNS: TypeAdapter[tuple[HistoryPin, ...]] = TypeAdapter(tuple[HistoryPin, ...])
 _GROUPS = (("runs", _RUNS, "run_folder"), ("reference_portfolios", _PORTFOLIOS, "run_id"))
 
 
@@ -252,6 +257,22 @@ def _confined_path(value: object) -> str:
 def _pin_parts(entry: object) -> tuple[str, str]:
     pin = _object(entry)
     return _confined_path(pin.get("path")), _digest(pin.get("sha256"))
+
+
+def _workflow_prior(workflow: _Record, sources: _Record) -> PriorRun | None:
+    record = workflow.get("prior")
+    if record is None:
+        return None
+    try:
+        prior = PriorRun.model_validate_json(json.dumps(record))
+    except ValueError as error:
+        raise SealedArchiveError("Invalid pinned prior run.") from error
+    declared = {_confined_path(name) for name in sources if name.startswith(PRIOR_PREFIX)}
+    _require(
+        declared == prior_sources(prior).keys(),
+        "Prior source names differ from the pinned prior run.",
+    )
+    return prior
 
 
 def _same_case_kind(run: _Record, expected: str | None, label: str) -> str | None:
@@ -475,6 +496,9 @@ def _check_completion_handoffs(
 ) -> _Record:
     modules = _object(completion.get("modules"))
     execution = _object(completion.get("module_execution"))
+    _require(
+        not snapshot or "live-provider" not in execution.values(), "Invalid snapshot run scope."
+    )
     delivered, produced = handoffs.keys(), modules.keys()
     valid_modules = delivered <= produced if snapshot else delivered == produced
     _require(
@@ -626,6 +650,7 @@ class _Inventory:
     def _workflow_inputs(self, folder: str, workflow: _Record) -> None:
         source_record = workflow.get("sources")
         sources = {} if source_record is None else _object(source_record)
+        prior = _workflow_prior(workflow, sources)
         for name, entry in sources.items():
             self._content_input(folder, entry, source_name=name)
         for name, entry in _object(workflow.get("source_text_pins", {})).items():
@@ -645,9 +670,9 @@ class _Inventory:
             _require(path == f"inputs/{digest}", "Invalid valuation market pin path.")
             self._take_if_new(f"{folder}/{path}", digest)
         self._news_pack(folder, sources.get(_NEWS_PACK))
-        self._rv_snapshots(folder, workflow)
+        self._rv_snapshots(folder, workflow, prior)
 
-    def _rv_snapshots(self, folder: str, workflow: _Record) -> None:
+    def _rv_snapshots(self, folder: str, workflow: _Record, prior: PriorRun | None) -> None:
         entries = workflow.get("rv_snapshot_pins", [])
         if not isinstance(entries, list):
             raise SealedArchiveError("Invalid RV snapshot pins.")
@@ -663,6 +688,15 @@ class _Inventory:
             pins.append(pin)
         if pins:
             try:
+                prior_runs = _PRIOR_RUNS.validate_json(json.dumps(workflow.get("prior_runs", [])))
+                # Reuse the history validator with only the fields it reads from a recorded plan.
+                plan = HandoffPlan.model_construct(
+                    run=Run.model_validate_json(json.dumps(workflow.get("run"))),
+                    prior=prior,
+                    prior_runs=prior_runs,
+                    rv_snapshot_pins=tuple(pins),
+                )
+                plan.rv_pins_match_history()
                 verify_pinned_rv_snapshots((self.stage or self.root) / folder, pins)
             except ValueError as error:
                 raise SealedArchiveError(str(error)) from error

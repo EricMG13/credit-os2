@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Barrier
 from typing import Any, NamedTuple, Unpack
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 from test_ae8_storage_isolation_backup_answer_key import _rows, _zones, local_appdata
@@ -165,15 +165,75 @@ def test_w2_e03_overview_keeps_snapshots_private(
     assert list(shared_dir.glob("credit-os-k12-*")) == []
 
 
+@pytest.mark.parametrize("block_accounts", [False, True], ids=["host-only", "both"])
+def test_w2_e03_overview_handles_unwritable_snapshot_dirs(
+    app: AdminApp, monkeypatch: pytest.MonkeyPatch, block_accounts: bool
+) -> None:
+    host_dir = app.files["host_private.db"].parent.resolve()
+    accounts_dir = app.files["accounts.db"].parent.resolve()
+    shared_dir = app.files["shared_catalog.db"].parent
+    monkeypatch.setattr(tempfile, "tempdir", str(shared_dir))
+
+    def make_scratch(*, prefix: str, dir: Path | None = None) -> tempfile.TemporaryDirectory[str]:
+        if dir == host_dir or (block_accounts and dir == accounts_dir):
+            raise PermissionError("Snapshot directory is unwritable")
+        return tempfile.TemporaryDirectory(prefix=prefix, dir=dir)
+
+    scratch = Mock(side_effect=make_scratch)
+    monkeypatch.setattr(routes_admin_ops, "TemporaryDirectory", scratch)
+
+    body = app.get(OVERVIEW)
+
+    assert scratch.call_args_list == [
+        call(prefix="credit-os-k12-", dir=host_dir),
+        call(prefix="credit-os-k12-", dir=accounts_dir),
+    ]
+    assert list(shared_dir.glob("credit-os-k12-*")) == []
+    assert list(accounts_dir.glob("credit-os-k12-*")) == []
+    health = body["k12Health"]
+    store_names = {name.removeprefix("_engine/") for name in app.files}
+    statuses = {row["name"]: row["status"] for row in body["stores"]}
+    if block_accounts:
+        assert health["status"] == "unhealthy"
+        assert health["authorityComplete"] is False
+        findings = {row["store"]: row["reason"] for row in health["schemaMismatches"]}
+        assert findings == dict.fromkeys(app.files, "Private snapshot directory unavailable.")
+        assert statuses == dict.fromkeys(store_names, "unavailable")
+    else:
+        assert health["schemaMismatches"] == []
+        assert health["authorityComplete"] is True
+        assert statuses == dict.fromkeys(store_names, "healthy")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX directory permissions")
+def test_w2_e03_overview_skips_nonprivate_snapshot_directory(
+    app: AdminApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host_dir = app.files["host_private.db"].parent
+    accounts_dir = app.files["accounts.db"].parent.resolve()
+    scratch = Mock(wraps=tempfile.TemporaryDirectory)
+    monkeypatch.setattr(routes_admin_ops, "TemporaryDirectory", scratch)
+
+    host_dir.chmod(0o755)
+    try:
+        body = app.get(OVERVIEW)
+    finally:
+        host_dir.chmod(0o700)
+
+    scratch.assert_called_once_with(prefix="credit-os-k12-", dir=accounts_dir)
+    assert body["k12Health"]["schemaMismatches"] == []
+    assert list(accounts_dir.glob("credit-os-k12-*")) == []
+
+
 @pytest.mark.parametrize("inside_shared", [False, True], ids=["missing", "shared"])
 def test_w2_e03_without_private_snapshot_root_closes_stores(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside_shared: bool
 ) -> None:
     shared_dir = tmp_path / "shared"
     private_dir = shared_dir / "nested" if inside_shared else tmp_path / "missing"
-    shared_dir.mkdir()
+    shared_dir.mkdir(mode=0o700)
     if inside_shared:
-        private_dir.mkdir()
+        private_dir.mkdir(mode=0o700)
     monkeypatch.setattr(tempfile, "tempdir", str(shared_dir))
     scratch = Mock(side_effect=AssertionError("Overview must not create a scratch directory"))
     monkeypatch.setattr(routes_admin_ops, "TemporaryDirectory", scratch)

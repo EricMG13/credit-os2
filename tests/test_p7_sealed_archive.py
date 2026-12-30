@@ -276,7 +276,7 @@ def _completed_run(
 
 
 def _snapshot_run(
-    root: Path, *, legacy: bool, view_has_run: bool = True
+    root: Path, *, legacy: bool, view_has_run: bool = True, answered: bool = False
 ) -> tuple[str, dict[str, object], dict[str, bytes]]:
     delivered = ("CP-1", "CP-1A", "CP-2")
     handoffs = {
@@ -288,6 +288,9 @@ def _snapshot_run(
         for module in ("CP-0", *delivered)
         for path, data in _sealed_handoff("").items()
     }
+    if answered:
+        files, handoffs["CP-1"], _ = _answered_handoff(_SNAPSHOT_RUN)
+        attempts.update(files)
     cp0 = HANDOFF["path"].replace("/CP-1/", "/CP-0/")
     seal: dict[str, object] = {
         "run": _SNAPSHOT_RUN,
@@ -1210,6 +1213,61 @@ def test_restored_history_reopens_pinned_prior_and_rv_snapshots(tmp_path: Path) 
     assert (folder / _RV_SNAPSHOT).read_bytes() == files[_RV_SNAPSHOT]
 
 
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("wrong-cutoff", "expected one current pin matching the run cutoff"),
+        ("missing-prior", "prior pins must cover every admitted prior and cutoff"),
+    ],
+)
+def test_archive_and_verify_refuse_rv_pins_that_disagree_with_history(
+    tmp_path: Path, fault: str, reason: str
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, files = _history_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    for root in (source, bundle):
+        folder = root / RUN
+        pins = json.loads((folder / "workflow.json").read_bytes())["rv_snapshot_pins"]
+        if fault == "wrong-cutoff":
+            cutoff = "2026-12-31"
+            artifact = json.loads(files[_RV_SNAPSHOT]) | {"requestedAsOf": cutoff}
+            raw = json.dumps(artifact).encode()
+            (folder / _RV_SNAPSHOT).write_bytes(raw)
+            pins[0].update(requested_as_of=cutoff, content_sha256=sha(raw))
+        else:
+            pins.pop()
+        _rewrite_run_records(folder, digest, workflow={"rv_snapshot_pins": pins})
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
+@pytest.mark.parametrize("missing", [True, False], ids=["missing", "unexpected"])
+def test_archive_and_verify_refuse_prior_source_names_that_disagree_with_history(
+    tmp_path: Path, missing: bool
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, _ = _history_run(source)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    raw = b"Prior CP-2 handoff"
+    for root in (source, bundle):
+        folder = root / RUN
+        workflow = json.loads((folder / "workflow.json").read_bytes())
+        if missing:
+            workflow["prior"]["modules"].append("CP-2")
+            workflow["prior"]["handoff_sha256"]["CP-2"] = sha(raw)
+        else:
+            path = "prior/CP-2.md"
+            workflow["sources"][path] = {"path": path, "sha256": sha(raw)}
+            populate(folder, {path: raw, f"inputs/{sha(raw)}": raw})
+        _rewrite_run_records(folder, digest, workflow=workflow)
+    _relist_archive_files(bundle, manifest)
+    reason = "Prior source names differ from the pinned prior run"
+    _assert_archive_and_verify_refuse(source, bundle, runs, reason)
+
+
 def test_archive_and_verify_refuse_rv_snapshot_with_inconsistent_pin_date(tmp_path: Path) -> None:
     source, bundle = tmp_path / "source", tmp_path / "archive"
     digest, _ = _history_run(source)
@@ -1432,6 +1490,27 @@ def test_archive_and_verify_refuse_invalid_snapshot_scope(
     manifest["runs"][0]["delivery_digest"] = changed
     _relist_archive_files(bundle, manifest)
     _assert_archive_and_verify_refuse(source, bundle, {"r1": changed}, reason)
+
+
+def test_archive_and_verify_refuse_live_snapshot_module_without_run_execution(
+    tmp_path: Path,
+) -> None:
+    source, bundle = tmp_path / "source", tmp_path / "archive"
+    digest, expected, _ = _snapshot_run(source, legacy=False, answered=True)
+    runs = {"r1": digest}
+    manifest = archive.archive_sealed_files(root=source, destination=bundle, runs=runs)
+    execution = cast(dict[str, str], expected["module_execution"]) | {"CP-1": "live-provider"}
+    workflow = json.dumps({"run": _SNAPSHOT_RUN}).encode()
+    for root in (source, bundle):
+        folder = root / RUN
+        (folder / "workflow.json").write_bytes(workflow)
+        _rewrite_run_records(
+            folder,
+            digest,
+            completion={"workflow_sha256": sha(workflow), "module_execution": execution},
+        )
+    _relist_archive_files(bundle, manifest)
+    _assert_archive_and_verify_refuse(source, bundle, runs, "Invalid snapshot run scope")
 
 
 @pytest.mark.parametrize("record", ["workflow", "seal"])
