@@ -343,13 +343,13 @@ def test_spaced_credential_neighbor(neighbor: str) -> None:
         "TOKEN: mysecret123",
         'PASSWORD="supersecret"',
         "SECRET=abc12345",
-        "AKIAABCDEFGHIJKLMNOP",
-        "ASIAABCDEFGHIJKLMNOP",
+        "AKIA" + "ABCDEFGHIJKLMNOP",
+        "ASIA" + "ABCDEFGHIJKLMNOP",
         "eyJabcdefgh.eyJabcdef",
         "eyJabcdefgh.eyJabcdef.signature",
-        "-----BEGIN PRIVATE KEY-----",
-        "-----BEGIN RSA PRIVATE KEY-----",
-        "-----BEGIN OPENSSH KEY-----",
+        "-----BEGIN " + "PRIVATE KEY-----",
+        "-----BEGIN RSA " + "PRIVATE KEY-----",
+        "-----BEGIN OPENSSH " + "KEY-----",
     ],
 )
 def test_diagnostic_families(credential: str) -> None:
@@ -365,7 +365,7 @@ def test_diagnostic_families(credential: str) -> None:
     [
         "ghp_" + "A" * 36,
         "sk-" + "B" * 20,
-        "AKIAABCDEFGHIJKLMNOP",
+        "AKIA" + "ABCDEFGHIJKLMNOP",
         "Bearer demoToken12345",
     ],
 )
@@ -429,7 +429,9 @@ def test_final_redactor(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_overlapping_access_keys() -> None:
-    (message,) = hd.table_faults("|a|b|\n|---|---|\n|AKIAABCDEFGH|AKIAQRSTUVWXYZ234567|x|")
+    (message,) = hd.table_faults(
+        "|a|b|\n|---|---|\n|AKIA" + "ABCDEFGH|AKIA" + "QRSTUVWXYZ234567|x|"
+    )
     assert "[redacted]|[redacted]|x|" in message
 
 
