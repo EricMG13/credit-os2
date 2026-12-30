@@ -72,7 +72,6 @@ function fixture(reply?: Reply) {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
-
 function renderGallery() {
   const onOpenApp = vi.fn();
   const props = { onOpenApp, onOpenSafeAlternative: vi.fn(), onBusyChange: vi.fn() };
@@ -99,7 +98,6 @@ async function openTemplates() {
   fireEvent.click(await screen.findByRole("button", { name: "Templates" }));
   await screen.findByRole("heading", { name: relativeValue.title });
 }
-
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -127,7 +125,6 @@ it("loads the three starters and dismisses the onboarding without a request", as
   const requests = fetch.mock.calls.map(([path, init]) => [path, init?.method ?? "GET"]);
   expect(requests).toEqual([[templatePath, "GET"]]);
 });
-
 it.each(gallery.templates)("opens $title as a private app in Composer", async (template) => {
   const customize = template === newIssue;
   const title = customize ? "Financing decision" : template.title;
@@ -183,7 +180,6 @@ it.each(gallery.templates)("opens $title as a private app in Composer", async (t
     expect(screen.getByText(heldClauses.join(", "))).toBeVisible();
   }
 });
-
 it("disables a method awaiting requalification while keeping other starters usable", async () => {
   const drift = { ...relativeValue, qualificationStatus: "unverified_requalification_required" };
   const response = Response.json({ ...gallery, templates: [drift, newIssue, earnings] });
@@ -198,7 +194,6 @@ it("disables a method awaiting requalification while keeping other starters usab
   }
   expect(fetch).toHaveBeenCalledTimes(1);
 });
-
 it("uses the generic grid for the held LL-2 even with an incomplete draft", async () => {
   const fields = [{ fieldId: "spread", label: "Spread", schemaSha256: "a".repeat(64) }];
   const catalogue = Response.json({
@@ -232,7 +227,6 @@ it("uses the generic grid for the held LL-2 even with an incomplete draft", asyn
     { definition: { title: "", blocks: [{ kind: "metric" }] } },
   ]);
 });
-
 it("fails closed when the starter template list is unavailable", async () => {
   const fetch = fixture(() => refusal(503, "unavailable"));
   renderGallery();
@@ -242,7 +236,6 @@ it("fails closed when the starter template list is unavailable", async () => {
   expect(screen.queryAllByRole("article")).toHaveLength(0);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
-
 it.each([
   [409, "template_withdrawn", "has been withdrawn"],
   [409, "app_exists", "app ID is already in use"],
@@ -260,7 +253,6 @@ it.each([
   expect(onOpenApp).not.toHaveBeenCalled();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
-
 it("recovers from dual post-create failures and defers focus through save and attach", async () => {
   const old = { ...receipt, appId: "old-app", title: "Old app" };
   let listReads = 0;
@@ -295,10 +287,11 @@ it("recovers from dual post-create failures and defers focus through save and at
   expect(savedApps()).toHaveValue("");
   expect(screen.getByRole("option", { name: relativeValue.title })).toHaveValue(appId);
   fireEvent.change(savedApps(), { target: { value: appId } });
-  expect(await screen.findByDisplayValue(relativeValue.title)).toBeVisible();
+  await waitFor(() => {
+    expect(screen.getByLabelText(/^Title/)).toHaveValue(relativeValue.title);
+  });
   expect(appReads).toBe(2);
   expect(writes(fetch)).toHaveLength(1);
-
   const form = screen.getByRole("form", { name: "App composer" });
   fireEvent.click(button("Save version"));
   refocus();
@@ -308,10 +301,9 @@ it("recovers from dual post-create failures and defers focus through save and at
   save.finish(Response.json({ ...receipt, rev: 2, version: 2 }));
   expect(await screen.findByText("Saved version 2.")).toBeVisible();
   expect(savedApps()).toHaveValue(appId);
-
   fireEvent.change(screen.getByLabelText("Screen ID"), { target: { value: "screen-1" } });
   fireEvent.click(button("Attach to screen"));
-  fireEvent.visibilityChange(document);
+  fireEvent(document, new Event("visibilitychange"));
   expect(screen.getByRole("form", { name: "App composer" })).toBe(form);
   fireEvent.click(button("Attach to screen"));
   expect(writes(fetch)).toHaveLength(3);
@@ -326,7 +318,6 @@ it("recovers from dual post-create failures and defers focus through save and at
   expect(button("Attach to screen")).toBeDisabled();
   expect(appReads).toBe(2);
 });
-
 it.each([false, true])("defers focus during writes (viewer changed: %s)", async (switchViewer) => {
   const write = pendingResponse();
   const reload = pendingResponse();

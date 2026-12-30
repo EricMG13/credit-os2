@@ -121,8 +121,18 @@ function Composer({ onRevalidate }: { onRevalidate: () => void }) {
     },
     [refreshCatalogue, refreshApps],
   );
-  const onSharingBusy = useMemo(() => setLock.bind(null, "sharing"), [setLock]);
-  const onTemplatesBusy = useMemo(() => setLock.bind(null, "templates"), [setLock]);
+  const onSharingBusy = useCallback(
+    (busy: boolean) => {
+      setLock("sharing", busy);
+    },
+    [setLock],
+  );
+  const onTemplatesBusy = useCallback(
+    (busy: boolean) => {
+      setLock("templates", busy);
+    },
+    [setLock],
+  );
 
   const base = saved?.definition ?? DRAFT;
   const definition = useMemo(() => ({ ...base, title, blocks }), [base, title, blocks]);
@@ -151,13 +161,12 @@ function Composer({ onRevalidate }: { onRevalidate: () => void }) {
   const fields = catalogue.value.capabilities.flatMap((source) =>
     source.fields.map((field) => ({ source, field })),
   );
-  const appTitles = { ...createdApps };
-  for (const { appId, title, status } of apps) {
-    if (status === "private") appTitles[appId] = title;
-    else delete appTitles[appId];
-  }
-  if (id && archived) delete appTitles[id];
-  else if (id) appTitles[id] = base.title;
+  const archivedIds = new Set(apps.filter((a) => a.status !== "private").map((a) => a.appId));
+  if (id && archived) archivedIds.add(id);
+  const titles = Object.entries(createdApps);
+  for (const { appId, title } of apps) titles.push([appId, title]);
+  if (id) titles.push([id, base.title]);
+  const appTitles = Object.fromEntries(titles.filter(([appId]) => !archivedIds.has(appId)));
   const fieldOptions = fields.map(({ source, field }, i): Option => [
     String(i),
     `${source.connectorId} · ${field.label}`,
