@@ -167,16 +167,20 @@ def _snapshot_live_store(name: str, path: Path, scratch: Path) -> Path:
         return _write_wal_snapshot(reader, target)
 
 
-def _published_editions(host: Path, folder: Path) -> dict[str, tuple[str, int]]:
+def _published_editions(host: Path, folder: Path) -> dict[str, tuple[str, int]] | None:
+    digests: list[str] = []
     try:
         with ExitStack() as stack:
             opened = ops_health._open_ro(HOST_PRIVATE_FILE, host, stack, isolated=False)
             if isinstance(opened, ops_health.HealthFinding):
-                return {}
-            digests = [str(digest) for (digest,) in opened[0].execute(_PUBLISHED_DIGESTS)]
+                return None
+            for (digest,) in opened[0].execute(_PUBLISHED_DIGESTS):
+                if not isinstance(digest, str):
+                    return None
+                digests.append(digest)
     except (OSError, sqlite3.Error, StoreError, ValueError) as error:
         _LOG.warning("Published edition references unavailable (%s)", type(error).__name__)
-        return {}
+        return None
     expected = {f"{digest}.html": (digest, 0) for digest in digests}
     for name, (digest, _) in expected.items():
         if re.fullmatch(r"[0-9a-f]{64}", digest):
@@ -200,31 +204,43 @@ def evaluate_live_k12_health(
         host = store_paths.get(HOST_PRIVATE_FILE)
         editions = host.parent / "editions" if host else None
         host_snapshot_failed = HOST_PRIVATE_FILE in failed_snapshots
-        expected = {}
+        expected: dict[str, tuple[str, int]] | None = {}
         if editions and not host_snapshot_failed:
             expected = _published_editions(snap_paths[HOST_PRIVATE_FILE], editions)
         report = ops_health.evaluate_ops_health(
             snap_paths,
             authority,
             editions_dir=editions,
-            expected_editions=expected,
+            expected_editions=expected or {},
             library_is_public_authority=True,
             allow_live_iq_wal=True,
         )
     detail = "Live WAL snapshot failed; isolated copy required."
+    schema_failures = {f.store for f in report.findings if _SCHEMA_FINDINGS.fullmatch(f.code)}
     extra = [
         ops_health._closed(name, "snapshot_inconsistent", detail)
         for name in failed_snapshots
-        if name not in report.reads_closed_stores
+        if name not in schema_failures
     ]
     if host_snapshot_failed and not any(
         f.code == "authority_unreconciled" for f in report.findings
     ):
         extra.append(ops_health._closed(HOST_PRIVATE_FILE, "authority_unreconciled", detail))
+    if expected is None:
+        extra.append(
+            ops_health.HealthFinding(
+                store=HOST_PRIVATE_FILE,
+                code="edition_integrity_failed",
+                severity="unhealthy",
+                detail="Published edition references could not be verified.",
+                revision_id="Unavailable",
+            )
+        )
     if extra:
+        closed = report.reads_closed_stores.union(f.store for f in extra if f.reads_closed)
         return ops_health.HealthReport(
             status="unhealthy",
-            reads_closed_stores=report.reads_closed_stores | frozenset(f.store for f in extra),
+            reads_closed_stores=closed,
             findings=(*report.findings, *extra),
         )
     return report

@@ -247,8 +247,9 @@ def test_w2_e03_snapshot_copy_failure(
     assert {"name": "accounts.db", "status": store_status} in body["stores"]
 
 
+@pytest.mark.parametrize("authority_configured", [True, False])
 def test_w2_e03_host_snapshot_failure_marks_authority_incomplete(
-    app: AdminApp, monkeypatch: pytest.MonkeyPatch
+    app: AdminApp, monkeypatch: pytest.MonkeyPatch, authority_configured: bool
 ) -> None:
     _publish(app, "a" * 64)
     baseline = app.get(OVERVIEW)["k12Health"]
@@ -256,6 +257,8 @@ def test_w2_e03_host_snapshot_failure_marks_authority_incomplete(
     assert baseline["missingEditions"] == [
         {"revisionId": "revision-7", "reason": "Edition file is missing."}
     ]
+    if not authority_configured:
+        monkeypatch.delenv(AUTHORITY_ENV)
     assert not backup_stores._has_sidecars(app.files["host_private.db"])
     write = routes_admin_ops._write_wal_snapshot
 
@@ -308,6 +311,28 @@ def test_w2_e03_published_content_health(app: AdminApp, kind: str) -> None:
     status, _, raw = _request(app.server, "GET", OVERVIEW, app.admin)
     assert status == 200 and b"opaque-id" not in raw
     assert (health := json.loads(raw)["k12Health"])["status"] == "unhealthy" and health[key] == rows
+
+
+@pytest.mark.parametrize("invalid_digest", ["CAST(X'FF' AS TEXT)", "X'FF'"], ids=["text", "blob"])
+def test_w2_e03_published_edition_lookup_failure_is_unhealthy(
+    app: AdminApp, invalid_digest: str
+) -> None:
+    baseline = app.get(OVERVIEW)
+    assert {"name": "host_private.db", "status": "healthy"} in baseline["stores"]
+    assert baseline["k12Health"]["status"] == "degraded"
+    assert baseline["k12Health"]["missingEditions"] == []
+    _publish(app, "a" * 64)
+    _sql(app.files["host_private.db"], f"UPDATE deliv_revisions SET html_sha256 = {invalid_digest}")
+
+    status, body = app.request("GET", OVERVIEW)
+    assert status == 200
+    assert (health := body["k12Health"])["status"] == "unhealthy"
+    assert health["missingEditions"] == [
+        {
+            "revisionId": "Unavailable",
+            "reason": "Published edition references could not be verified.",
+        }
+    ]
 
 
 def _live_pins(app: AdminApp) -> tuple[bytes, list[object]]:
@@ -458,11 +483,11 @@ def test_w2_e04_restored_editions_checked_after_manifest_verification(
         )
 
     payload = {"reason": "Check published editions", "backup_id": selected.name}
+    manifest = selected / "manifest.json"
     restore = backup_stores.restore
     restored = []
 
     def restore_after_manifest_change(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        manifest = selected / "manifest.json"
         metadata = json.loads(manifest.read_bytes())
         del metadata["editions"]
         manifest.write_text(json.dumps(metadata), encoding="utf-8")
@@ -473,4 +498,5 @@ def test_w2_e04_restored_editions_checked_after_manifest_verification(
     before = _live_pins(app)
     monkeypatch.setattr(backup_stores, "restore", restore_after_manifest_change)
     status, receipt = app.request("POST", DRILL, payload)
-    assert (status, receipt["status"], len(restored), _live_pins(app)) == (500, "failed", 1, before)
+    assert "editions" not in json.loads(manifest.read_bytes())
+    assert (status, receipt["status"], len(restored), _live_pins(app)) == (500, "failed", 0, before)

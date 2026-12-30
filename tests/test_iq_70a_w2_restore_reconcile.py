@@ -1,5 +1,6 @@
 """FX-19 restore observations from the frozen Wave 2 examples."""
 
+import hashlib
 import json
 import shutil
 from contextlib import closing
@@ -265,6 +266,8 @@ def test_w2_e02_restore_health_and_rollback(
         return
     refused = damage in {"incomplete", "completion_withdrawn"}
     message = "library cannot be read" if refused else "post-reconciliation health check"
+    if damage == "wal_journal":
+        message = "Restored host_private.db could not be opened for edition verification"
     with pytest.raises(auth.AuthorityUnavailableError if refused else StoreError, match=message):
         run_restore()
     assert path.read_bytes() == (incomplete if damage == "completion_withdrawn" else original)
@@ -275,6 +278,62 @@ def _assert_rolled_back(files: Paths) -> None:
     for path in files.values():
         assert not any(Path(f"{path}{tail}").exists() for tail in ("", "-wal", "-shm", "-journal"))
     assert not (files[HOST].parent / "editions").exists()
+
+
+def test_restore_rolls_back_if_published_edition_digest_is_a_blob(
+    stores: Paths, tmp_path: Path
+) -> None:
+    digest = hashlib.sha256(_HTML).hexdigest()
+    editions = stores[HOST].parent / "editions"
+    editions.mkdir(mode=0o700)
+    (editions / f"{digest}.html").write_bytes(_HTML)
+    sql = f"""INSERT INTO deliv_revisions VALUES ('revision-7','i','run','digest',1,
+             'public','','published',0,1,NULL,'{{}}',CAST('{digest}' AS BLOB),'')"""
+    _sql(stores[HOST], sql)
+    archive, targets = tmp_path / "backup", ae8._zones(tmp_path / "restored").files()
+    backup(stores, archive)
+    assert (archive / "editions" / f"{digest}.html").read_bytes() == _HTML
+    authority = _authority(tmp_path / "ar.json")
+    original = authority.read_bytes()
+
+    with pytest.raises(StoreError, match="Restored published edition digest is invalid"):
+        restore(archive, targets, authority_path=authority)
+
+    _assert_rolled_back(targets)
+    assert authority.read_bytes() == original
+    assert auth.read_authority(authority_path=authority).generation == 2
+
+
+@pytest.mark.parametrize("omit_all", [True, False], ids=["no-manifest-key", "partial-manifest"])
+def test_restore_rolls_back_if_manifest_omits_a_published_edition(
+    stores: Paths, tmp_path: Path, omit_all: bool
+) -> None:
+    digest = hashlib.sha256(_HTML).hexdigest()
+    name = f"{digest}.html"
+    editions = stores[HOST].parent / "editions"
+    editions.mkdir(mode=0o700)
+    (editions / name).write_bytes(_HTML)
+    (editions / _EDITION).write_bytes(b"Another archived edition")
+    sql = f"""INSERT INTO deliv_revisions VALUES ('revision-7','i','run','digest',1,
+             'public','','published',0,1,NULL,'{{}}','{digest}','')"""
+    _sql(stores[HOST], sql)
+    archive, targets = tmp_path / "backup", ae8._zones(tmp_path / "restored").files()
+    metadata = backup(stores, archive)
+    manifest = archive / "manifest.json"
+    entries = metadata.pop("editions")
+    assert {entry["file"] for entry in entries} == {f"editions/{name}", f"editions/{_EDITION}"}
+    if not omit_all:
+        metadata["editions"] = [entry for entry in entries if entry["file"] != f"editions/{name}"]
+    manifest.write_text(json.dumps(metadata), encoding="utf-8")
+    authority = _authority(tmp_path / "ar.json")
+    original = authority.read_bytes()
+
+    with pytest.raises(StoreError, match="Restored published editions are incomplete"):
+        restore(archive, targets, authority_path=authority)
+
+    _assert_rolled_back(targets)
+    assert authority.read_bytes() == original
+    assert auth.read_authority(authority_path=authority).generation == 2
 
 
 @pytest.mark.parametrize("revision_changes", [1, 3])

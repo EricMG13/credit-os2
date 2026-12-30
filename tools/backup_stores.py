@@ -507,16 +507,49 @@ def _stage_editions(
     return stage
 
 
+def _published_edition_digests(host_private: Path) -> set[str]:
+    message = "Restored published edition digest is invalid."
+    with ExitStack() as stack:
+        opened = ops_health._open_ro("host_private.db", host_private, stack, isolated=True)
+        if isinstance(opened, ops_health.HealthFinding):
+            raise StoreError(
+                "Restored host_private.db could not be opened for edition verification."
+            )
+        db = opened[0]
+        db.text_factory = bytes
+        rows = db.execute(
+            "SELECT DISTINCT html_sha256, typeof(html_sha256) "
+            "FROM deliv_revisions WHERE state = 'published'"
+        ).fetchall()
+
+    digests: set[str] = set()
+    for raw, kind in rows:
+        if kind != b"text" or not isinstance(raw, bytes):
+            raise StoreError(message)
+        try:
+            digest = raw.decode("ascii")
+        except UnicodeDecodeError as error:
+            raise StoreError(message) from error
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise StoreError(message)
+        digests.add(digest)
+    return digests
+
+
 def _verify_restored_health(
     paths: Mapping[str, Path],
     authority: Authority | None,
     editions: list[tuple[str, str, int]],
 ) -> None:
+    expected = {name: (digest, size) for name, digest, size in editions}
+    published = _published_edition_digests(paths["host_private.db"])
+    if any(expected.get(f"{digest}.html", ("", -1))[0] != digest for digest in published):
+        raise StoreError("Restored published editions are incomplete.")
     report = ops_health.evaluate_ops_health(
         paths,
         authority=authority,
         editions_dir=paths["host_private.db"].parent / _EDITIONS if editions else None,
-        expected_editions={name: (digest, size) for name, digest, size in editions},
+        expected_editions=expected,
         check_fts=False,
         isolated_snapshot=True,
     )
