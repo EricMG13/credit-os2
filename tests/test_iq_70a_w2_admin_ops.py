@@ -4,10 +4,12 @@ import hashlib
 import json
 import os
 import shutil
-from contextlib import closing
+import sqlite3
+from collections.abc import Mapping
+from contextlib import ExitStack, closing
 from datetime import datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Unpack
 from unittest.mock import Mock
 
 import pytest
@@ -17,7 +19,9 @@ from test_iq_70a_ops_health import _sql
 from test_p4_01e_wiring import MAINT, _request
 from test_p4_01e_wiring import app as admin_server
 
-from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV
+from deploy_workflow.storage_core import ops_health
+from deploy_workflow.storage_core.external_authority import AUTHORITY_ENV, Authority
+from deploy_workflow.storage_core.protocols import StoreError
 from react_frontend import Server, routes_admin_ops
 from tools import backup_stores
 
@@ -94,10 +98,198 @@ def test_w2_e03_overview_health(app: AdminApp, monkeypatch: pytest.MonkeyPatch) 
     assert [row["kind"] for row in health["pendingMarkers"]] == ["pending_marker_table_missing"]
 
 
+@pytest.mark.parametrize("during_copy", [False, True], ids=["before-health", "during-copy"])
+def test_w2_e03_concurrent_wal_open_does_not_fail_overview(
+    app: AdminApp, during_copy: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = app.files["accounts.db"].resolve()
+    wal, shm = (live.with_name(live.name + suffix) for suffix in ("-wal", "-shm"))
+    assert not wal.exists() and not shm.exists()
+    evaluate = ops_health.evaluate_ops_health
+    progress = backup_stores._backup_progress
+    finding_codes: list[str] = []
+    opened_live = False
+    open_store = Mock(wraps=backup_stores._open)
+    monkeypatch.setattr(backup_stores, "_open", open_store)
+
+    with ExitStack() as connections:
+
+        def open_live() -> None:
+            nonlocal opened_live
+            assert not wal.exists() and not shm.exists()
+            db = connections.enter_context(closing(sqlite3.connect(live, check_same_thread=False)))
+            assert db.execute("SELECT 1 FROM main.sqlite_schema LIMIT 1").fetchone() == (1,)
+            assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+            assert shm.exists()
+            opened_live = True
+
+        def open_on_progress(status: int, remaining: int, total: int) -> None:
+            progress(status, remaining, total)
+            if not opened_live:
+                open_live()
+
+        def evaluate_with_live_connection(
+            store_paths: Mapping[str, Path],
+            authority: Authority | None = None,
+            **options: Unpack[ops_health.EvaluateOptions],
+        ) -> ops_health.HealthReport:
+            if not during_copy:
+                open_live()
+            report = evaluate(store_paths, authority, **options)
+            finding_codes.extend(finding.code for finding in report.findings)
+            return report
+
+        if during_copy:
+            monkeypatch.setattr(backup_stores, "_backup_progress", open_on_progress)
+        monkeypatch.setattr(ops_health, "evaluate_ops_health", evaluate_with_live_connection)
+        status, body = app.request("GET", OVERVIEW)
+        assert status == 200
+        assert body["k12Health"]["schemaMismatches"] == []
+        assert "snapshot_inconsistent" not in finding_codes
+        assert opened_live and shm.exists()
+
+    modes = [call.args[1] for call in open_store.call_args_list if call.args[0] == live]
+    assert modes == (["ro&immutable=1", "ro"] if during_copy else ["ro&immutable=1"])
+
+
 def _publish(app: AdminApp, digest: str, revision: str = "'revision-7'") -> None:
     sql = f"""INSERT INTO deliv_revisions VALUES ({revision},'i','run','digest',1,
              'public','','published',0,1,NULL,'{{}}','{digest}','')"""
     _sql(app.files["host_private.db"], sql)
+
+
+def test_w2_e03_checkpoint_during_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    live = tmp_path.resolve() / "accounts.db"
+    query = "SELECT value FROM sample ORDER BY value"
+    _sql(live, "PRAGMA journal_mode=WAL; CREATE TABLE sample(value); INSERT INTO sample VALUES (1)")
+    open_store = backup_stores._open
+    modes = []
+
+    def open_during_checkpoint(path: Path, mode: str, timeout: float = 5.0) -> sqlite3.Connection:
+        db = open_store(path, mode, timeout)
+        modes.append(mode)
+        if mode == "ro&immutable=1":
+            assert db.execute(query).fetchall() == [(1,)]
+            with closing(sqlite3.connect(live, autocommit=True)) as writer:
+                writer.execute("INSERT INTO sample VALUES (2)")
+                assert writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0)
+            assert not backup_stores._has_sidecars(live)
+        return db
+
+    monkeypatch.setattr(backup_stores, "_open", open_during_checkpoint)
+    snapshot = routes_admin_ops._snapshot_live_store("snapshot.db", live, tmp_path)
+    assert modes == ["ro&immutable=1", "ro"]
+    assert snapshot == tmp_path / "snapshot.db"
+    assert _rows(snapshot, query, "ro&immutable=1") == [(1,), (2,)]
+
+
+def test_w2_e03_wal_journal_remains_visible(app: AdminApp, monkeypatch: pytest.MonkeyPatch) -> None:
+    live = app.files["accounts.db"]
+    evaluate = routes_admin_ops.evaluate_live_k12_health
+
+    def evaluate_with_journal(*args: Any, **kwargs: Any) -> ops_health.HealthReport:
+        assert not backup_stores._has_sidecars(live)
+        live.with_name("accounts.db-journal").write_bytes(b"nonempty rollback journal")
+        return evaluate(*args, **kwargs)
+
+    monkeypatch.setattr(routes_admin_ops, "evaluate_live_k12_health", evaluate_with_journal)
+    health = app.get(OVERVIEW)["k12Health"]
+    assert health["status"] == "unhealthy"
+    assert health["schemaMismatches"] == [
+        {"store": "accounts.db", "reason": "Hot rollback journal requires recovery."}
+    ]
+
+
+def test_w2_e03_retries_after_immutable_open_error(
+    app: AdminApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = app.files["accounts.db"].resolve()
+    open_store = backup_stores._open
+    modes: list[str] = []
+
+    def open_with_probe_error(path: Path, mode: str, timeout: float = 5.0) -> sqlite3.Connection:
+        if path == live:
+            modes.append(mode)
+            if mode == "ro&immutable=1":
+                raise sqlite3.DatabaseError("Immutable probe failed.")
+        return open_store(path, mode, timeout)
+
+    monkeypatch.setattr(backup_stores, "_open", open_with_probe_error)
+    health = app.get(OVERVIEW)["k12Health"]
+    assert modes == ["ro&immutable=1", "ro"]
+    assert health["schemaMismatches"] == []
+
+
+@pytest.mark.parametrize("fail_retry", [False, True])
+def test_w2_e03_snapshot_copy_failure(
+    app: AdminApp, monkeypatch: pytest.MonkeyPatch, fail_retry: bool
+) -> None:
+    assert not backup_stores._has_sidecars(app.files["accounts.db"])
+    write = routes_admin_ops._write_wal_snapshot
+    attempts = 0
+
+    def write_with_failure(reader: sqlite3.Connection, target: Path) -> Path:
+        nonlocal attempts
+        if target.name == "accounts.db":
+            attempts += 1
+            if attempts == 1 or fail_retry:
+                raise StoreError("Scratch copy failed.")
+        return write(reader, target)
+
+    monkeypatch.setattr(routes_admin_ops, "_write_wal_snapshot", write_with_failure)
+    body = app.get(OVERVIEW)
+    assert attempts == 2
+    reason = "Live WAL snapshot failed; isolated copy required."
+    findings = [{"store": "accounts.db", "reason": reason}] if fail_retry else []
+    assert body["k12Health"]["status"] == ("unhealthy" if fail_retry else "degraded")
+    assert body["k12Health"]["schemaMismatches"] == findings
+    store_status = "unavailable" if fail_retry else "healthy"
+    assert {"name": "accounts.db", "status": store_status} in body["stores"]
+
+
+def test_w2_e03_host_snapshot_failure_marks_authority_incomplete(
+    app: AdminApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _publish(app, "a" * 64)
+    baseline = app.get(OVERVIEW)["k12Health"]
+    assert baseline["authorityComplete"] is True
+    assert baseline["missingEditions"] == [
+        {"revisionId": "revision-7", "reason": "Edition file is missing."}
+    ]
+    assert not backup_stores._has_sidecars(app.files["host_private.db"])
+    write = routes_admin_ops._write_wal_snapshot
+
+    def write_with_host_error(reader: sqlite3.Connection, target: Path) -> Path:
+        if target.name == "host_private.db":
+            raise StoreError("Host snapshot copy failed.")
+        return write(reader, target)
+
+    monkeypatch.setattr(routes_admin_ops, "_write_wal_snapshot", write_with_host_error)
+    health = app.get(OVERVIEW)["k12Health"]
+    assert health["status"] == "unhealthy"
+    assert health["authorityComplete"] is False
+    assert "host_private.db" in {row["store"] for row in health["schemaMismatches"]}
+    assert health["missingEditions"] == []
+
+
+def test_w2_e03_recheck_live_paths_before_wal_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    live = tmp_path.resolve() / "accounts.db"
+    open_store = backup_stores._open
+
+    def open_then_link(path: Path, mode: str, timeout: float = 5.0) -> sqlite3.Connection:
+        db = open_store(path, mode, timeout)
+        if mode == "ro&immutable=1":
+            os.link(live, live.with_suffix(".alias"))
+        return db
+
+    with closing(sqlite3.connect(live)) as writer:
+        writer.executescript("PRAGMA journal_mode=WAL; CREATE TABLE sample(value)")
+        assert live.with_name("accounts.db-wal").exists()
+        monkeypatch.setattr(backup_stores, "_open", open_then_link)
+        with pytest.raises(StoreError, match="regular file"):
+            routes_admin_ops._snapshot_live_store("snapshot.db", live, tmp_path)
 
 
 @pytest.mark.parametrize("kind", ["library", "text", "blob"])
@@ -213,6 +405,14 @@ def test_w2_e04_default_skips_unverified_backup(
     before = _live_pins(app)
     assert app.request("POST", DRILL, {"reason": "verify", "backup_id": None})[0] == 200
     assert restore.call_args.args[0] == verified.resolve() and _live_pins(app) == before
+    restore.reset_mock()
+    status, receipt = app.request("POST", DRILL, {"reason": "verify", "backup_id": unverified.name})
+    assert (status, receipt["ok"], receipt["status"]) == (500, False, "failed")
+    restore.assert_not_called()
+    assert _live_pins(app) == before
+    query = """SELECT reason, json_extract(after_json, '$.status')
+               FROM adm_audit_log WHERE target = 'restore-drill' ORDER BY id"""
+    assert _rows(app.files["host_private.db"], query) == [("verify", "ok"), ("verify", "failed")]
 
 
 def test_w2_e04_post_reconcile_failure(app: AdminApp, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -240,3 +440,37 @@ def test_w2_e04_post_reconcile_failure(app: AdminApp, monkeypatch: pytest.Monkey
     monkeypatch.setattr(backup_stores, "_sync_directory", fail_after_reconciliation)
     status, receipt = app.request("POST", DRILL, {"reason": "Failed drill"})
     assert (status, receipt["status"], advanced, _live_pins(app)) == (500, "failed", [7], before)
+
+
+def test_w2_e04_restored_editions_checked_after_manifest_verification(
+    app: AdminApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = b"<html>Published report</html>"
+    digest = hashlib.sha256(content).hexdigest()
+    edition = app.files["host_private.db"].parent / "editions" / f"{digest}.html"
+    edition.parent.mkdir(mode=0o700)
+    edition.write_bytes(content)
+    _publish(app, digest)
+    selected = app.backup()
+    with pytest.raises(StoreError, match="A backup directory is not configured"):
+        routes_admin_ops._backup_or_restore(
+            "restore-drill", app.files, None, selected_backup=selected
+        )
+
+    payload = {"reason": "Check published editions", "backup_id": selected.name}
+    restore = backup_stores.restore
+    restored = []
+
+    def restore_after_manifest_change(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        manifest = selected / "manifest.json"
+        metadata = json.loads(manifest.read_bytes())
+        del metadata["editions"]
+        manifest.write_text(json.dumps(metadata), encoding="utf-8")
+        result = restore(*args, **kwargs)
+        restored.append(result)
+        return result
+
+    before = _live_pins(app)
+    monkeypatch.setattr(backup_stores, "restore", restore_after_manifest_change)
+    status, receipt = app.request("POST", DRILL, payload)
+    assert (status, receipt["status"], len(restored), _live_pins(app)) == (500, "failed", 1, before)

@@ -1,5 +1,6 @@
 """Host handlers for authenticated Admin analytics, identity review, and store health."""
 
+import hashlib
 import json
 import logging
 import os
@@ -108,26 +109,62 @@ def _ops_text(value: object) -> str:
     return value if value.strip() and not _FORBIDDEN_COPY.search(value) else "Unavailable"
 
 
-def _snapshot_live_store(name: str, path: Path, scratch: Path) -> Path:
+def _file_stamp(path: Path) -> tuple[int, int, int, int, int]:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise StoreError("Store path is not a standalone regular file.")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _write_wal_snapshot(reader: sqlite3.Connection, target: Path) -> Path:
     from tools import backup_stores
 
-    path = _checked_local_folder(path.parent) / path.name
-    _check_database_paths(path)
-    sidecars = (path.with_name(path.name + s) for s in ("-wal", "-shm"))
-    if not any(p.exists(follow_symlinks=False) for p in sidecars):
-        return path
-    with closing(backup_stores._open(path, "ro&immutable=1")) as probe:
-        if probe.serialize()[18:20] != b"\x02\x02":
-            return path
-    target = scratch / Path(name).name
-    reader = backup_stores._open(path, "ro", 0.5)
-    with closing(reader), closing(sqlite3.connect(target)) as writer:
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        target.with_name(target.name + suffix).unlink(missing_ok=True)
+    with closing(sqlite3.connect(target)) as writer:
         reader.backup(writer, progress=backup_stores._backup_progress)
         if writer.execute("PRAGMA journal_mode = wal").fetchone() != ("wal",):
             raise StoreError("The K12 snapshot could not set its journal mode.")
     if backup_stores._has_sidecars(target):
         raise StoreError("The K12 snapshot is not a standalone SQLite file.")
     return target
+
+
+def _snapshot_live_store(name: str, path: Path, scratch: Path) -> Path:
+    from tools import backup_stores
+
+    path = _checked_local_folder(path.parent) / path.name
+    _check_database_paths(path)
+    journal = path.with_name(path.name + "-journal")
+    if journal.exists(follow_symlinks=False):
+        return path
+    sidecars = tuple(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))
+    target = scratch / Path(name).name
+    before = None if any(p.exists(follow_symlinks=False) for p in sidecars) else _file_stamp(path)
+    confirmed_wal = False
+    try:
+        with closing(backup_stores._open(path, "ro&immutable=1")) as probe:
+            if probe.serialize()[18:20] != b"\x02\x02":
+                return path
+            confirmed_wal = True
+            if before is not None:
+                _write_wal_snapshot(probe, target)
+                if (
+                    not any(p.exists(follow_symlinks=False) for p in sidecars)
+                    and _file_stamp(path) == before
+                ):
+                    return target
+    except (sqlite3.Error, StoreError):
+        # Retry with a normal read-only connection after the immutable probe closes.
+        pass
+    _check_database_paths(path)
+    _file_stamp(path)
+    if journal.exists(follow_symlinks=False):
+        return path
+    with closing(backup_stores._open(path, "ro", 0.5)) as reader:
+        if not confirmed_wal and reader.execute("PRAGMA journal_mode").fetchone() != ("wal",):
+            return path
+        return _write_wal_snapshot(reader, target)
 
 
 def _published_editions(host: Path, folder: Path) -> dict[str, tuple[str, int]]:
@@ -151,17 +188,22 @@ def _published_editions(host: Path, folder: Path) -> dict[str, tuple[str, int]]:
 def evaluate_live_k12_health(
     store_paths: _Zones, *, authority: auth.Authority | None = None
 ) -> ops_health.HealthReport:
+    failed_snapshots: list[str] = []
     with TemporaryDirectory(prefix="credit-os-k12-") as folder:
         snap_paths = _store_paths(store_paths)
         for name, path in snap_paths.items():
             try:
                 snap_paths[name] = _snapshot_live_store(name, path, Path(folder))
             except (OSError, sqlite3.Error, StoreError, ValueError) as error:
+                failed_snapshots.append(name)
                 _LOG.warning("K12 snapshot unavailable for %s (%s)", name, type(error).__name__)
         host = store_paths.get(HOST_PRIVATE_FILE)
         editions = host.parent / "editions" if host else None
-        expected = _published_editions(snap_paths[HOST_PRIVATE_FILE], editions) if editions else {}
-        return ops_health.evaluate_ops_health(
+        host_snapshot_failed = HOST_PRIVATE_FILE in failed_snapshots
+        expected = {}
+        if editions and not host_snapshot_failed:
+            expected = _published_editions(snap_paths[HOST_PRIVATE_FILE], editions)
+        report = ops_health.evaluate_ops_health(
             snap_paths,
             authority,
             editions_dir=editions,
@@ -169,6 +211,23 @@ def evaluate_live_k12_health(
             library_is_public_authority=True,
             allow_live_iq_wal=True,
         )
+    detail = "Live WAL snapshot failed; isolated copy required."
+    extra = [
+        ops_health._closed(name, "snapshot_inconsistent", detail)
+        for name in failed_snapshots
+        if name not in report.reads_closed_stores
+    ]
+    if host_snapshot_failed and not any(
+        f.code == "authority_unreconciled" for f in report.findings
+    ):
+        extra.append(ops_health._closed(HOST_PRIVATE_FILE, "authority_unreconciled", detail))
+    if extra:
+        return ops_health.HealthReport(
+            status="unhealthy",
+            reads_closed_stores=report.reads_closed_stores | frozenset(f.store for f in extra),
+            findings=(*report.findings, *extra),
+        )
+    return report
 
 
 def project_k12_health(
@@ -583,6 +642,31 @@ def _store_paths(zones: _Zones) -> dict[str, Path]:
     }
 
 
+def _verify_restored_editions(restored_host: Path, restored_editions: Path) -> None:
+    from tools import backup_stores
+
+    error = "Restored published edition failed verification."
+    with closing(backup_stores._open(restored_host, "ro&immutable=1")) as host:
+        digests = host.execute(_PUBLISHED_DIGESTS).fetchall()
+    if not digests:
+        return
+    try:
+        editions_folder = _checked_local_folder(restored_editions)
+        for (digest,) in digests:
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise StoreError(error)
+            edition = editions_folder / f"{digest}.html"
+            fd = regular_open(edition, os.O_RDONLY | flags("O_NONBLOCK", "O_CLOEXEC"))
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(fd)
+                if info.st_nlink != 1 or not os.path.samestat(info, edition.lstat()):
+                    raise StoreError(error)
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                    raise StoreError(error)
+    except (OSError, StoreError) as cause:
+        raise StoreError(error) from cause
+
+
 def _backup_or_restore(
     action: str,
     zones: _Zones,
@@ -603,6 +687,11 @@ def _backup_or_restore(
         return "Verified backup of all nine stores."
     if (private := files.get(HOST_PRIVATE_FILE)) is None or len(files) != len(_STORES):
         raise StoreError("Exactly the nine SQLite stores are required.")
+    if selected_backup is not None:
+        if backup_dir is None:
+            raise StoreError("A backup directory is not configured.")
+        if not _verified_manifest(selected_backup):
+            raise StoreError("Selected backup failed verification.")
     # Keep restored private copies inside the configured private folder, also on Windows.
     with TemporaryDirectory(prefix="credit-os-restore-", dir=private.parent) as scratch:
         root = Path(scratch)
@@ -619,6 +708,8 @@ def _backup_or_restore(
         drill_auth = _copy_drill_authority(root, outside, authority_path)
         targets = {name: root / _DRILL_PATHS.get(name, f"private/{name}") for name in files}
         backup_stores.restore(_checked_local_folder(backup_dir), targets, authority_path=drill_auth)
+        restored_host = targets[HOST_PRIVATE_FILE]
+        _verify_restored_editions(restored_host, restored_host.parent / "editions")
     return "Backup restored and verified in isolated store paths."
 
 
