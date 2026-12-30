@@ -215,6 +215,37 @@ def test_catalogue_refusals(app: dict, catalogue: validator.AppCatalogue) -> Non
         _refuse(app, replace(catalogue, methods={name: method}), code)
 
 
+@pytest.mark.parametrize("method_block", (2, 3))
+@pytest.mark.parametrize("obsolete", (False, True), ids=("current", "obsolete"))
+def test_unavailable_pin_does_not_hide_method_drift(app, catalogue, method_block, obsolete):
+    method = replace(catalogue.methods["whats-changed"], method_version="MV-2")
+    drift = replace(catalogue, methods={"whats-changed": method})
+    expected = []
+    if obsolete:
+        key = ("conn_rv", "oas_bps")
+        dims = ("decimal", "bp", "1", "USD", "point_in_time", _A)
+        old = validator.HistoricalCapability(key[0], 1, key[1], *dims)
+        current = replace(catalogue.capabilities[key], active_version=2, schema_sha256=_C)
+        drift = replace(drift, capabilities={key: current}, historical={(key[0], 1, key[1]): old})
+        expected.append(("obsolete_capability_schema", "blocks[1].capabilityPin"))
+    m2 = app["blocks"][2]
+    method_ref = m2["methodRef"]
+    m2["methodRef"] = None
+    app["blocks"][method_block]["methodRef"] = method_ref
+    expected.extend(
+        [
+            ("unknown_field", "blocks[2].capabilityPin"),
+            ("method_unverified", f"blocks[{method_block}].methodRef"),
+        ]
+    )
+    message = "Capability or field is unavailable in the approved catalogue."
+    for connector in ("conn_nope", "conn_priv", "conn_draft", "conn_nodisplay"):
+        m2["capabilityPin"]["connectorId"] = connector
+        result = validator.validate_app_definition(app, drift)
+        assert [(ref.code, ref.path) for ref in result.refusals] == expected
+        assert result.refusals[-2].message == message
+
+
 @pytest.mark.parametrize("encoded", (True, False), ids=("nested-encoding", "sql-prefixes"))
 def test_scan_work_is_bounded(app: dict, catalogue: validator.AppCatalogue, encoded: bool) -> None:
     code = "executable_content_forbidden" if encoded else "limit_exceeded"

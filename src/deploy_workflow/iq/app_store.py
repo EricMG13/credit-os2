@@ -334,13 +334,13 @@ def get_app(host: Connection, app_id: str, **scope: Unpack[_Scope]) -> _Result:
     result = validator.validate_app_definition(definition, catalogue)
     if result.valid:
         return dict(app, liveStatus="current")
-    code = result.refusals[0].code
-    status = code if code == "obsolete_capability_schema" else "capability_unavailable"
-    if any(r.code.startswith("method_") for r in result.refusals):
-        status = "unverified_migration_required"
-    if result.migration_preview:
+    codes = {refusal.code for refusal in result.refusals}
+    if next((code for code in codes if code.startswith("method_")), None):
+        return dict(app, liveStatus="unverified_migration_required")
+    if codes == {"obsolete_capability_schema"}:
         app["migrationPreview"] = result.migration_preview[0]
-    return dict(app, liveStatus=status)
+        return dict(app, liveStatus="obsolete_capability_schema")
+    return dict(app, liveStatus="capability_unavailable")
 
 
 def evaluate_app_live_status(host: Connection, app_id: str, **scope: Unpack[_Scope]) -> _Result:
@@ -371,7 +371,12 @@ def list_app_versions(host: Connection, app_id: str, **scope: Unpack[_Scope]) ->
 
 
 def resolve_screen_app_ref(
-    host: Connection, screens: Store, screen_id: str, **scope: Unpack[_Scope]
+    host: Connection,
+    screens: Store,
+    screen_id: str,
+    *,
+    expected_owner: int | None = None,
+    **scope: Unpack[_Scope],
 ) -> dict[str, object] | None:
     """Read a projected screen attachment under the viewer's current app access."""
     from deploy_workflow.iq import app_sharing
@@ -380,6 +385,8 @@ def resolve_screen_app_ref(
     ref = screens.get_app_ref(screen_id)
     if ref is None:
         return None
+    if expected_owner is not None and ref["owner"] != expected_owner:
+        return {"status": "unavailable"}
     with nullcontext() if host.in_transaction else _read_snapshot(host):
         sql = """SELECT app_id FROM app_screen_refs WHERE screen_id=:screenId AND owner_id=:owner
             AND ref_token=:refToken AND projected_version=:appVersion
@@ -390,6 +397,8 @@ def resolve_screen_app_ref(
         try:
             app = app_sharing.open_shared_or_owned_app(host, row[0], **scope)
         except (AppNotFound, AppForbidden):
+            return {"status": "unavailable"}
+        if app["version"] != ref["appVersion"] or app["status"] == "archived":
             return {"status": "unavailable"}
     return {
         "status": "resolved",

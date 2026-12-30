@@ -436,15 +436,22 @@ def _validate_blocks(
     paths = {name: f"blocks[{i}]" for i, name in enumerate(blocks)}
     refusals: list[ValidationRefusal] = []
     migrations: list[_Object] = []
+    pin_refused = False
     for name in order:
         block, path = blocks[name], paths[name]
         try:
             _bind(block, path, ports, catalogue)
         except _Refused as error:
-            refusals.append(error.refusal)
-            if error.refusal.code != "obsolete_capability_schema":
-                break
-            migrations.extend(preview for preview in error.preview if preview not in migrations)
+            if not pin_refused:
+                refusals.append(error.refusal)
+                code = error.refusal.code
+                if error.preview:
+                    migrations.extend(item for item in error.preview if item not in migrations)
+                elif code in {"unknown_field", "unapproved_operation", "capability_unavailable"}:
+                    # Preserve the first blocking pin refusal while checking subsequent methods.
+                    pin_refused = True
+                else:
+                    break
             ports[f"block:{name}"] = BLOCK_PORT_CONTRACT[block["kind"]][1], set()
         try:
             _preview_method(block["methodRef"], f"{path}.methodRef", catalogue)

@@ -1546,7 +1546,11 @@ def _create_screen(
 
 
 def _attached_app(
-    handler: http_base.Handler, store: store_mod.Store, actor: account_store.Account, screen_id: str
+    handler: http_base.Handler,
+    store: store_mod.Store,
+    actor: account_store.Account,
+    screen_id: str,
+    expected_owner: int,
 ) -> dict[str, object] | None:
     unavailable: dict[str, object] = {"status": "unavailable"}
     try:
@@ -1564,7 +1568,13 @@ def _attached_app(
         authority = read_authority(outside=outside)
         with closing(open_host_private(host, shared_root=root, read_only=True)) as db:
             return app_store.resolve_screen_app_ref(
-                db, store, screen_id, actor=actor, authority=authority, now=authority.now
+                db,
+                store,
+                screen_id,
+                expected_owner=expected_owner,
+                actor=actor,
+                authority=authority,
+                now=authority.now,
             )
     except (app_store.AppError, StorageError, sqlite3.Error, OSError) as error:
         _LOGGER.warning("Screen app attachment unavailable (%s)", type(error).__name__)
@@ -1583,7 +1593,8 @@ def _individual_reply(
         raise http_base.refuse(404, "no such screen")
     if handler.command == "GET":
         found = _get_screen(store, request, screen_id)
-        if (attachment := _attached_app(handler, store, account, screen_id)) is not None:
+        attachment = _attached_app(handler, store, account, screen_id, found["owner"])
+        if attachment is not None:
             found["attachedApp"] = attachment
         return http_base.Reply(200, found)
     if handler.command == "PUT":

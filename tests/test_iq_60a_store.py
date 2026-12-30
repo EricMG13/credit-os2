@@ -18,6 +18,7 @@ from test_iq_60a_routes import APPS, ITEM, Live, live
 from test_iq_60a_schema_migration import _seed_screens
 
 from deploy_workflow.accounts.screens import Store
+from deploy_workflow.iq import app_roster, app_sharing
 from deploy_workflow.iq import app_store as store
 from deploy_workflow.storage_core import external_authority
 from deploy_workflow.storage_core.host_private import open_host_private
@@ -114,6 +115,30 @@ def test_live_drift(host, app):
         host.execute(METHOD, ("MV-2", fixture.STAMP))
     result = store.get_app(host, A, **SCOPE)
     assert result["liveStatus"] == "unverified_migration_required" and result["definition"] == app
+    assert "migrationPreview" not in result
+
+
+def test_suspended_pin_suppresses_migration_preview(host, app):
+    app["blocks"][2]["capabilityPin"]["connectorId"] = "conn_second"
+    with host:
+        fixture._version(host, "conn_second", audience=fixture.PRIVATE)
+        fixture._field(host, "conn_second")
+        fixture._state(host, "conn_second")
+        host.execute(fixture.GRANT, ("acme", fixture.ALICE.id, fixture.STAMP))
+    _create(host, app)
+    with host:
+        fixture._version(host, "conn_rv", 2)
+        fixture._field(host, "conn_rv", 2, digest="c" * 64, scale="100")
+        fixture._state(host, "conn_rv", 2)
+        fixture._state(host, "conn_second", status="suspended")
+    assert store.evaluate_app_live_status(host, A, **SCOPE) == {
+        "liveStatus": "capability_unavailable",
+    }
+    with host:
+        host.execute(METHOD, ("MV-2", fixture.STAMP))
+    assert store.evaluate_app_live_status(host, A, **SCOPE) == {
+        "liveStatus": "unverified_migration_required"
+    }
 
 
 def _screens(folder):
@@ -155,8 +180,9 @@ def test_attached_app_requires_projected_fence_and_viewer_access(host, app, tmp_
         "liveStatus": "current",
         "accessRole": "owner",
     }
-    assert resolve(**SCOPE) == expected
+    assert resolve(expected_owner=fixture.ALICE.id, **SCOPE) == expected
     unavailable = {"status": "unavailable"}
+    assert resolve(expected_owner=BOB.id, **SCOPE) == unavailable
     assert resolve(**(SCOPE | {"actor": BOB})) == unavailable
     update = "UPDATE app_screen_refs SET projection_state=?, projection_seq=?"
     for state, seq in (("pending", 1), ("invalidated", 1), ("projected", 2)):
@@ -165,6 +191,57 @@ def test_attached_app_requires_projected_fence_and_viewer_access(host, app, tmp_
         writes = host.total_changes
         assert resolve(**SCOPE) == unavailable
         assert host.total_changes == writes
+
+
+@pytest.mark.parametrize("archive", [False, True], ids=["superseded", "archived"])
+def test_owner_attachment_requires_current_active_version(host, app, tmp_path, archive):
+    screens = _screens(tmp_path)
+    _create(host, app)
+    _project(host, screens)
+    if archive:
+        store.archive_app(host, A, **_request("archive", 2))
+    else:
+        edited = app | {"title": "New perspective"}
+        store.save_app_version(host, A, definition=edited, **_request("save", 2))
+    assert store.resolve_screen_app_ref(host, screens, "screen_1", **SCOPE) == {
+        "status": "unavailable",
+    }
+
+
+@pytest.mark.parametrize("granted,projected", [(1, 2), (2, 1)])
+def test_shared_attachment_requires_exact_granted_version(host, app, tmp_path, granted, projected):
+    screens = _screens(tmp_path)
+    _create(host, app)
+    _project(host, screens)
+    edited = app | {"title": "New perspective"}
+    store.save_app_version(host, A, definition=edited, **_request("save", 2))
+    if projected == 2:
+        _project(host, screens, expected_rev=3, operation_id="project-v2")
+    ref = screens.get_app_ref("screen_1")
+    assert ref is not None and ref["appVersion"] == projected
+    desk = {"desk_id": "DESK-1", "reason": "Roster review", "action": "add"}
+    admin = SCOPE | {"actor": replace(fixture.ALICE, id=99, profile_type="admin")}
+    for rev, account in enumerate((fixture.ALICE, BOB)):
+        app_roster.update_desk_roster(
+            host, account_id=account.id, expected_roster_rev=rev, **desk, **admin
+        )
+    share = app_sharing.share_app(
+        host,
+        A,
+        desk_id="DESK-1",
+        recipient_id=BOB.id,
+        granted_version=granted,
+        expected_roster_rev=2,
+        recipients={BOB.id: BOB},
+        sharing_enabled=True,
+        **SCOPE,
+    )
+    assert share["grantedVersion"] == granted
+    viewer = SCOPE | {"actor": BOB}
+    assert app_sharing.open_shared_or_owned_app(host, A, **viewer)["version"] == granted
+    assert store.resolve_screen_app_ref(host, screens, "screen_1", **viewer) == {
+        "status": "unavailable",
+    }
 
 
 def test_screen_get_resolves_live_attachment(live: Live, host, app, monkeypatch):
