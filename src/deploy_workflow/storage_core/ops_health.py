@@ -6,13 +6,13 @@ import os
 import re
 import sqlite3
 import stat
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypedDict, Unpack
 
-from . import _check_database_paths, _checked_local_folder, _inspect_schema, shared_catalog
+from . import _check_database_paths, _checked_local_folder, shared_catalog
 from . import host_private as host
 from .external_authority import Authority, is_reconciliation_complete, issuer_grant_key
 from .protocols import StoreError
@@ -20,7 +20,11 @@ from .protocols import StoreError
 _Status = Literal["healthy", "degraded", "unhealthy"]
 _HOST = host.HOST_PRIVATE_FILE
 _CATALOG = shared_catalog.SHARED_CATALOG_FILE
+_CATALOG_VERSION = shared_catalog.SHARED_CATALOG_SCHEMA_VERSION
 _LIBRARY = "library.db"
+_MARKET = "_engine/market.sqlite"
+_Check = Callable[[sqlite3.Connection], bool]
+_IndexAuthority = Mapping[str, str | tuple[str, int, int]]
 
 
 @dataclass(frozen=True)
@@ -48,63 +52,44 @@ class GrantCheckResult:
     detail: str = ""
 
 
-# Pinned to 2d7899aac. Shape digests cover SQLite catalog rows and market column definitions.
+# Pinned to 2d7899aac. The parity test initializes the same schemas through the store openers.
 _ACCOUNTS_META = ("4", "b8435766e4aae816f700471a008a9dc30aab672dda7aa04effbfb654f41b56a1")
 _SIGNAL_META = ("15", "5aaa8e34ebc82949a73c527ac381d5ab5925f8dcc236e1a9211f5ca9852b8408")
 _IQ_META = ("2", "53c417d0328fee30cb62cdf3e1a9891659828b2e696845eeec8d5476b8d7be78")
-IQ_FAMILIES = {
-    "chat": (1, "ff118d2715b25c229a4202f49efc71c3a8d949b428e70a4e1683fd3bc00e829b"),
-    "iq1b": (1, "5295ccd97a97a1486c478808eb4798b7038c440a86454b1efdc004ec3c6e41be"),
-    "iq1bfork": (1, "43f191e1924f3f861d062b73bc7839ea225aecbec69f5c795ac01396fdc0021d"),
-    "iq1bqueue": (4, "c0bd1bd1eb823ff28cacbbbfe53a0f609434e1b78e69dd768dc1df03a3aaacf9"),
-    "thesis": (2, "4b377b297d666563c35bc5dc3f2987aed598a92fc7cc8b14a849ce25e2b909c5"),
-    "iq2chat": (2, "f037650fdf44c6adc25399b682f6525d40bdecae5211bc236a9f9fe396156b27"),
-    "iq2workbench": (8, "0bf5a6583e4d429b98bfc9f0b0abb4af24e731ddc46bc6f6135bf521135c0540"),
-    "iq2stepholds": (1, "9fa71e6a3c20b516c1a87d4fc72d24773495792a4a3224c05bf4f6dd4931df68"),
-    "iq2notes": (1, "906258a042ecb87cfb71b13958719f62a60c2b827c1fdab260d58fdc025a6bca"),
-    "publications": (2, "c8dc40e816647653063795722b714f6d1eec69ce62d1bffb88668f46d4347180"),
-    "monitoring": (1, "aca9e08e8530b3ee4d6eb73da63eb5fcb3a72f3243ccdf5cc1dd780e051b5b2e"),
-    "scenarios": (1, "233352e72e5f272e4a5b5837d10add2fde2efcd100c16f8577ce08476de7adb6"),
+_IQ_FAMILIES_DIGEST = "ef2dc2afdc62242b05e6bd124e7706dcf0f20869fa4bf3f65bf98572ab7e6eb7"
+_SCHEMA_DIGESTS = {
+    "accounts.db": "f814951a0036f914ae37bab675320e67001ea257cdffb6277103f5deaba7f696",
+    "watchlists.db": "05126dbafb7c51e7330e6ed55f2d5a0eb1abf85cccc91816dc7845f3a547f46b",
+    "screens.db": "e9f67eb5c67b7f7548540ed3a726957f81f39e8487ed9e7fcc47911e116b6129",
+    "iq.db": "c0addc78b25f195f0d21cd06e5b7202fc32dd6ce627fbba8be990e69cd746415",
+    _HOST: "c137be436e8732a59956250fd229bac0a5d24898f6627256588b2227b6d38ffd",
+    _LIBRARY: "9a3609c4e6fa151e182a0e98fba2aa306a7dd0ebdd1dfffc53639945df73a7af",
+    _MARKET: "a1bc8b506e59007b78f1e24f0f645e78fe5ab392c33381279185a181dfb841b2",
+    "signal.db": "eb9cdac5ffd144db13ff614eec54980bacc66fa6d03a048f12c2b39c49c9914c",
+    _CATALOG: "be49c0f93babda653ea9e060b68b14b5e1cbd3d2e09bbb08011d3e1b07bf42b3",
 }
-_IQ_BASE = set("meta topics topic_moves inputs run_marks theme_claims theme_drawn".split())
-_IQ_SHAPE = "166deb3e2de32eeb4ff6ce01533c81cacb77e1de01b0c300ef7652bb386709ff"
-_MARKET_TABLES = """
-    aliases check_runs figi_checks identifiers mapping name_inputs options pinned_signal_file
-    pinned_signal_identities pinned_signal_state reads rv_history_indices rv_history_instruments
-    rv_history_meta rv_snapshots state store_compaction store_compaction_mark tabs
-""".split()
-_MARKET_VERSION = 2
-_MARKET_SHAPE = "a6e34160c2e870784a54a74afce073a807ce077b04649d1012976f91ce9667e7"
 _LIBRARY_META = {"made_by": "credit-os-library/1", "schema_version": "1"}
-_LIBRARY_TABLES = {"runs", "run_payloads", "evidence_documents", "run_cache"}
-_COVERAGE_COLUMNS = set(
-    "origin_state origin_cause revision_id restore_generation pending_marker create_result".split()
+# The initializer applies these independent ALTERs in set iteration order.
+_COVERAGE_ADDITION = re.compile(
+    r", (?:origin_state TEXT CHECK\(origin_state IN \('neutral', 'derived'\)\)"
+    r"|(?:origin_cause|revision_id|pending_marker|create_result) TEXT|restore_generation INTEGER)"
 )
-_SCREEN_TABLES = "screens screen_app_refs baselines notifications market_cut_over market_matched"
-_HOST_VERSION = host.HOST_PRIVATE_SCHEMA_VERSION
-_HOST_TABLES = host._V6_TABLES | host._MIGRATIONS[-1][0]
-_HOST_TRIGGERS = host._V6_TRIGGERS | host._MIGRATIONS[-1][1]
-
-
-def _tables(db: sqlite3.Connection) -> set[str]:
-    return {name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
 
 
 def _meta(db: sqlite3.Connection) -> dict[str, str]:
     return dict(db.execute("SELECT key, value FROM meta"))
 
 
-def _coverage_schema(db: sqlite3.Connection, table: str, tables: str) -> bool:
-    column_query = "SELECT name FROM pragma_table_info(?)"
-    columns = {name for (name,) in db.execute(column_query, (table,))}
-    receipts = {name for (name,) in db.execute(column_query, ("save_operations",))}
-    return set(tables.split()) | {"save_operations"} <= _tables(db) and (
-        _COVERAGE_COLUMNS <= columns and "binding_digest" in receipts
-    )
-
-
-def _shape_digest(shape: object) -> str:
-    return hashlib.sha256(json.dumps(shape).encode()).hexdigest()
+def _schema_digest(db: sqlite3.Connection) -> str:
+    rows = []
+    for kind, name, table, sql in db.execute(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema "
+        "WHERE tbl_name NOT GLOB 'sqlite_*' ORDER BY type, name"
+    ):
+        if kind == "table" and name in {"watchlists", "screens"}:
+            sql = _COVERAGE_ADDITION.sub("", sql) + "".join(sorted(_COVERAGE_ADDITION.findall(sql)))
+        rows.append((kind, name, table, sql))
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
 def _base_meta(meta: Mapping[str, str]) -> tuple[str | None, str | None]:
@@ -112,50 +97,30 @@ def _base_meta(meta: Mapping[str, str]) -> tuple[str | None, str | None]:
 
 
 def _iq_schema(db: sqlite3.Connection) -> bool:
-    meta = _meta(db)
     rows = db.execute(
-        "SELECT type, name, tbl_name, sql FROM sqlite_schema "
-        "WHERE tbl_name NOT GLOB 'sqlite_*' ORDER BY type, name"
-    )
-    return (
-        _base_meta(meta) == _IQ_META
-        and _IQ_BASE <= _tables(db)
-        and all(
-            (meta.get(f"{name}_schema_version"), meta.get(f"{name}_schema_sha256"))
-            == (str(version), digest)
-            for name, (version, digest) in IQ_FAMILIES.items()
-        )
-        and _shape_digest([row for row in rows if row[2] not in _IQ_BASE]) == _IQ_SHAPE
-    )
+        "SELECT key, value FROM meta WHERE key GLOB '*_schema_version' "
+        "OR key GLOB '*_schema_sha256' ORDER BY key"
+    ).fetchall()
+    digest = hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+    return _base_meta(_meta(db)) == _IQ_META and digest == _IQ_FAMILIES_DIGEST
 
 
-def _library_schema(db: sqlite3.Connection) -> bool:
-    return _LIBRARY_META.items() <= _meta(db).items() and _LIBRARY_TABLES <= _tables(db)
+def _version_matches(db: sqlite3.Connection, version: int) -> bool:
+    return db.execute("PRAGMA user_version").fetchone() == (version,) and db.execute(
+        "SELECT value FROM schema_meta WHERE key = 'schema_version'"
+    ).fetchone() == (str(version),)
 
 
-def _market_schema(db: sqlite3.Connection) -> bool:
-    if db.execute("PRAGMA user_version").fetchone() != (_MARKET_VERSION,):
-        return False
-    columns = "SELECT name, type, [notnull], dflt_value, pk FROM pragma_table_info(?) ORDER BY cid"
-    shape = {name: db.execute(columns, (name,)).fetchall() for name in _MARKET_TABLES}
-    return _shape_digest(shape) == _MARKET_SHAPE
-
-
-STORE_SCHEMA_CHECKS: Mapping[str, tuple[str | None, Callable[[sqlite3.Connection], bool]]] = {
+STORE_SCHEMA_CHECKS: Mapping[str, tuple[str | None, _Check | None]] = {
     "accounts.db": ("wal", lambda db: _base_meta(_meta(db)) == _ACCOUNTS_META),
-    "watchlists.db": ("wal", lambda db: _coverage_schema(db, "watchlists", "watchlists")),
-    "screens.db": (None, lambda db: _coverage_schema(db, "screens", _SCREEN_TABLES)),
+    "watchlists.db": ("wal", None),
+    "screens.db": (None, None),
     "iq.db": ("delete", _iq_schema),
-    _HOST: ("wal", lambda db: _inspect_schema(db, _HOST_VERSION, _HOST_TABLES, _HOST_TRIGGERS)),
-    _LIBRARY: ("wal", _library_schema),
-    "_engine/market.sqlite": (None, _market_schema),
+    _HOST: ("wal", lambda db: _version_matches(db, host.HOST_PRIVATE_SCHEMA_VERSION)),
+    _LIBRARY: ("wal", lambda db: _LIBRARY_META.items() <= _meta(db).items()),
+    _MARKET: (None, lambda db: db.execute("PRAGMA user_version").fetchone() == (2,)),
     "signal.db": ("wal", lambda db: _base_meta(_meta(db)) == _SIGNAL_META),
-    _CATALOG: (
-        "wal",
-        lambda db: _inspect_schema(
-            db, shared_catalog.SHARED_CATALOG_SCHEMA_VERSION, shared_catalog._TABLES, frozenset()
-        ),
-    ),
+    _CATALOG: ("wal", lambda db: _version_matches(db, _CATALOG_VERSION)),
 }
 
 
@@ -167,13 +132,10 @@ def _reconciled(db: sqlite3.Connection | None, authority: Authority | None) -> b
         state = db.execute(sql).fetchone()
     except sqlite3.Error:
         return False
-    return (
-        state is not None
-        and type(state[0]) is int
-        and isinstance(state[1], str)
-        and is_reconciliation_complete(
-            authority, expected_generation=state[0], expected_revision=state[1]
-        )
+    if not state or type(state[0]) is not int or not isinstance(state[1], str):
+        return False
+    return is_reconciliation_complete(
+        authority, expected_generation=state[0], expected_revision=state[1]
     )
 
 
@@ -196,14 +158,17 @@ def check_edition_grant(
                 snapshot.callback(host_db.execute, "ROLLBACK")
             if not _reconciled(host_db, authority) or authority is None:
                 return closed
-            actor, key = target["actor_id"], issuer_grant_key(target["issuer_id"])
+            actor, issuer = target["actor_id"], target["issuer_id"]
+            if type(actor) is not int or actor <= 0 or not issuer or issuer != issuer.strip():
+                return closed
+            key = issuer_grant_key(issuer)
             if actor in authority.disabled_accounts or key in authority.revoked_issuers(actor):
                 return closed
-            if not _allows_edition(host_db, actor, key, target["mnpi_label"]):
-                return closed
+            if _allows_edition(host_db, actor, key, target["mnpi_label"]):
+                return GrantCheckResult(False, target["revision_id"])
     except (sqlite3.Error, OverflowError):
         return closed
-    return GrantCheckResult(False, target["revision_id"])
+    return closed
 
 
 def _allows_edition(db: sqlite3.Connection, actor: int, key: str, label: str) -> bool:
@@ -220,32 +185,36 @@ def _allows_edition(db: sqlite3.Connection, actor: int, key: str, label: str) ->
 
 
 def _edition_problem(path: Path, digest: str, size: int) -> str | None:
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    invalid_file = "Edition must be a regular file without links."
     try:
-        _checked_local_folder(path.parent)
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or path.is_junction():
-            return "Edition must be a regular file without links."
-        with path.open("rb") as stream:
-            if os.fstat(stream.fileno()).st_size != size:
+        path = _checked_local_folder(path.parent) / path.name
+        with ExitStack() as stack:
+            fd = os.open(path, os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0))
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                return invalid_file
+            if not nofollow and (not os.path.samestat(info, path.lstat()) or path.is_junction()):
+                return invalid_file
+            if info.st_size != size:
                 return "Edition size does not match."
-            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                return "Edition digest does not match."
+            with open(fd, "rb", closefd=False) as stream:
+                matches = hashlib.file_digest(stream, "sha256").hexdigest() == digest
     except FileNotFoundError:
         return "Edition file is missing."
-    except (OSError, StoreError):
-        return "Edition file could not be read safely."
-    return None
+    except (OSError, StoreError, ValueError):
+        return "Edition could not be read safely as a regular file."
+    return None if matches else "Edition digest does not match."
 
 
 def _edition_findings(
     host: sqlite3.Connection | None, folder: Path, expected: Mapping[str, tuple[str, int]]
 ) -> Iterator[HealthFinding]:
     for name, (digest, size) in expected.items():
-        reason = (
-            _edition_problem(folder / name, digest, size)
-            if re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*\.html", name) and ".." not in name
-            else "Edition filename is invalid."
-        )
+        reason = "Edition filename is invalid."
+        if re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*\.html", name) and ".." not in name:
+            reason = _edition_problem(folder / name, digest, size)
         if reason is None:
             continue
         ids: list[str | None] = []
@@ -268,16 +237,12 @@ def _library_public_runs(db: sqlite3.Connection | None) -> dict[str, str] | None
         meta = _meta(db)
         marker = meta.get("case_kind_checked_by")
         checked = bool(marker) and marker == meta.get("publisher_code_digest")
-        runs = {}
-        for folder, digest, kind in db.execute(
-            "SELECT folder, manifest_sha256, case_kind FROM runs WHERE publication_verified = 1"
-        ):
-            if kind != "public" and (kind is not None or not checked):
-                continue
-            if not isinstance(digest, str) or not digest:
-                return None
-            runs[folder] = digest
-        return runs
+        eligible = (
+            "SELECT folder, manifest_sha256 FROM runs WHERE publication_verified = 1 "
+            "AND (case_kind = 'public' OR (? AND case_kind IS NULL))"
+        )
+        runs: dict[str, str] = dict(db.execute(eligible, (checked,)))
+        return runs if all(isinstance(digest, str) and digest for digest in runs.values()) else None
     except sqlite3.Error:
         return None
 
@@ -285,12 +250,16 @@ def _library_public_runs(db: sqlite3.Connection | None) -> dict[str, str] | None
 def _index_is_current(
     db: sqlite3.Connection,
     sql: str,
-    expected: Mapping[str, Sequence[str | int]],
-    passage_ids: frozenset[str] = frozenset(),
+    expected: _IndexAuthority | None,
+    passage_ids: frozenset[str] | None,
 ) -> bool:
-    missing_keys, missing_ids = set(expected), set(passage_ids)
+    missing_keys, missing_ids = set(expected or ()), set(passage_ids or ())
+    absent = object()
     for row_id, key, *version in db.execute(sql):
-        if key in expected and version != list(expected[key]):
+        observed = version[0] if len(version) == 1 else tuple(version)
+        if expected is not None and (key is None or expected.get(key, absent) != observed):
+            return False
+        if passage_ids is not None and (row_id is None or row_id not in passage_ids):
             return False
         missing_keys.discard(key)
         missing_ids.discard(row_id)
@@ -298,7 +267,6 @@ def _index_is_current(
 
 
 class _HealthInputs(TypedDict, total=False):
-    market_shape_check: Callable[[sqlite3.Connection], bool] | None
     editions_dir: Path | None
     expected_editions: Mapping[str, tuple[str, int]] | None
     check_fts: bool
@@ -313,84 +281,92 @@ def _search_findings(
     public = options.get("expected_public_runs")
     if public is None:
         public = _library_public_runs(library)
+    public_sql = "SELECT passage_id, run_folder, run_digest FROM fts_public_passages"
+    signal_sql = "SELECT NULL, item_id, source_id, ai_epoch, excerpt_epoch FROM fts_signal"
     signal = options.get("expected_signal_items")
-    ids = options.get("expected_passage_ids") or frozenset()
-    probes: tuple[tuple[str, str, Mapping[str, Sequence[str | int]] | None], ...] = (
-        (
-            "public",
-            "SELECT passage_id, run_folder, run_digest FROM fts_public_passages",
-            None if public is None else {folder: (digest,) for folder, digest in public.items()},
-        ),
-        ("signal", "SELECT NULL,item_id,source_id,ai_epoch,excerpt_epoch FROM fts_signal", signal),
-    )
+    probes: tuple[tuple[str, str, _IndexAuthority | None], ...]
+    probes = (("public", public_sql, public), ("signal", signal_sql, signal))
     for index, sql, expected in probes:
+        ids = options.get("expected_passage_ids") if index == "public" else None
         if expected is None:
             yield HealthFinding(
                 _CATALOG, f"fts_{index}_authority_unavailable", "degraded", "Authority unavailable."
             )
-            continue
+            if ids is None:
+                continue
         try:
-            if _index_is_current(db, sql, expected, ids if index == "public" else frozenset()):
+            if _index_is_current(db, sql, expected, ids):
                 continue
             detail = "Index membership or revisions are stale. Rebuild required."
         except sqlite3.Error:
             detail = "Index could not be read."
-        yield HealthFinding(_CATALOG, f"fts_{index}_lag", "unhealthy", detail)
+        yield _closed(_CATALOG, f"fts_{index}_lag", detail)
 
 
-_APP_REFS = "app_screen_refs"
 _MARKERS = (
-    ("watchlists.db", "watchlists", "FROM watchlists WHERE pending_marker IS NOT NULL"),
-    ("screens.db", "screens", "FROM screens WHERE pending_marker IS NOT NULL"),
-    ("iq.db", "pub_operations", "FROM pub_operations WHERE status = 'committed_iq'"),
-    ("iq.db", "monitoring_publish_ops", "FROM monitoring_publish_ops WHERE handover_completed = 0"),
-    ("iq.db", "scenario_transfers", "FROM scenario_transfers WHERE status = 'checkpoint_only'"),
-    (_HOST, _APP_REFS, "FROM app_screen_refs WHERE projection_state IN('pending','invalidated')"),
+    ("watchlists.db", "watchlists", "pending_marker IS NOT NULL"),
+    ("screens.db", "screens", "pending_marker IS NOT NULL"),
+    ("iq.db", "pub_operations", "status = 'committed_iq'"),
+    ("iq.db", "monitoring_publish_ops", "handover_completed = 0"),
+    ("iq.db", "scenario_transfers", "status = 'checkpoint_only'"),
+    (_HOST, "app_screen_refs", "projection_state IN ('pending', 'invalidated')"),
 )
 
 
 def _marker_findings(stores: Mapping[str, sqlite3.Connection]) -> Iterator[HealthFinding]:
+    exists = "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?"
     for store, table, clause in _MARKERS:
         if (db := stores.get(store)) is None:
             continue
         try:
-            if table not in _tables(db):
+            if db.execute(exists, (table,)).fetchone() is None:
                 yield HealthFinding(store, "pending_marker_table_missing", "degraded", table)
-                continue
-            (count,) = db.execute("SELECT COUNT(*) " + clause).fetchone()
+            elif count := db.execute(f"SELECT COUNT(*) FROM {table} WHERE {clause}").fetchone()[0]:
+                yield HealthFinding(store, f"pending_{table}", "degraded", "", count=count)
         except sqlite3.Error:
             yield HealthFinding(store, "pending_marker_check_failed", "degraded", table)
-        else:
-            if count:
-                yield HealthFinding(store, f"pending_{table}", "degraded", "", count=count)
+
+
+def _pragma_passes(db: sqlite3.Connection, pragma: str, expected: list[tuple[str, ...]]) -> bool:
+    try:
+        return db.execute(pragma).fetchmany(2) == expected
+    except sqlite3.Error:
+        return False
+
+
+def _closed(store: str, code: str, detail: str) -> HealthFinding:
+    return HealthFinding(store, code, "unhealthy", detail, True)
 
 
 def _store_findings(
-    paths: Mapping[str, Path],
-    stack: ExitStack,
-    stores: dict[str, sqlite3.Connection],
-    market_shape_check: Callable[[sqlite3.Connection], bool] | None,
+    paths: Mapping[str, Path], stack: ExitStack, stores: dict[str, sqlite3.Connection]
 ) -> Iterator[HealthFinding]:
     for store, (journal, check) in STORE_SCHEMA_CHECKS.items():
         path = paths.get(store)
         if path is None:
-            yield HealthFinding(store, "store_missing", "unhealthy", "Store path missing.", True)
+            yield _closed(store, "store_missing", "Store path missing.")
             continue
-        check_market = market_shape_check if store == "_engine/market.sqlite" else None
         detail = "Required schema does not match."
         try:
             path = _checked_local_folder(path.parent) / path.name
             _check_database_paths(path)
             db = stack.enter_context(closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)))
             db.execute("BEGIN")
-            stores[store] = db
-            if journal is not None and db.execute("PRAGMA journal_mode").fetchone() != (journal,):
-                detail = f"Expected {journal.upper()} journal mode."
-            elif check(db) and (check_market is None or check_market(db)):
+            if not _pragma_passes(db, "PRAGMA quick_check", [("ok",)]):
+                yield _closed(store, "integrity_check_failed", "Quick check failed.")
                 continue
-        except (sqlite3.Error, OSError, StoreError):
+            stores[store] = db
+            if not _pragma_passes(db, "PRAGMA foreign_key_check", []):
+                yield _closed(store, "foreign_key_violation", "Foreign key check failed.")
+            if (
+                (journal is None or db.execute("PRAGMA journal_mode").fetchone() == (journal,))
+                and _schema_digest(db) == _SCHEMA_DIGESTS[store]
+                and (check is None or check(db))
+            ):
+                continue
+        except (sqlite3.Error, OSError, StoreError, ValueError):
             detail = "Required store or schema could not be read."
-        yield HealthFinding(store, "schema_mismatch", "unhealthy", detail, True)
+        yield _closed(store, "schema_mismatch", detail)
 
 
 def evaluate_ops_health(
@@ -401,16 +377,11 @@ def evaluate_ops_health(
     """Evaluate each store in its own read snapshot of the caller-supplied paths."""
     stores: dict[str, sqlite3.Connection] = {}
     with ExitStack() as stack:
-        shape_check = options.get("market_shape_check")
-        findings = list(_store_findings(store_paths, stack, stores, shape_check))
+        findings = list(_store_findings(store_paths, stack, stores))
         findings.extend(_marker_findings(stores))
         host = stores.get(_HOST)
         if not _reconciled(host, authority):
-            findings.append(
-                HealthFinding(
-                    _HOST, "authority_unreconciled", "unhealthy", "Restore authority unknown.", True
-                )
-            )
+            findings.append(_closed(_HOST, "authority_unreconciled", "Restore authority unknown."))
         folder, editions = options.get("editions_dir"), options.get("expected_editions")
         if folder is not None and editions:
             findings.extend(_edition_findings(host, folder, editions))
@@ -418,8 +389,6 @@ def evaluate_ops_health(
             library_closed = any(f.store == _LIBRARY and f.reads_closed for f in findings)
             library = None if library_closed else stores.get(_LIBRARY)
             findings.extend(_search_findings(db, library, options))
-    status: _Status = "healthy"
-    if findings:
-        status = "unhealthy" if any(f.severity == "unhealthy" for f in findings) else "degraded"
+    status: _Status = max((f.severity for f in findings), default="healthy")
     closed = frozenset(f.store for f in findings if f.reads_closed)
     return HealthReport(status, closed, tuple(findings))
