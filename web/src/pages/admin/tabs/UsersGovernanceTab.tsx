@@ -5,7 +5,7 @@ import { Input } from "@/components/base/input/input";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { stamp } from "../../connected/runFigures";
 import AdminTabFrame from "../AdminTabFrame";
-import DeskRosterSection from "./DeskRosterSection";
+import DeskRoster from "./DeskRosterSection";
 import {
   accountActions,
   failureMessage,
@@ -392,11 +392,13 @@ export default function UsersGovernanceTab() {
   const [section, setSection] = useState("Accounts & invites");
   const [data, setData] = useState<Directory | null>(null);
   const [busy, setBusy] = useState(false);
+  const [rosterBusy, setRosterBusy] = useState(false);
   const locked = useRef(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
   const [issued, setIssued] = useState<IssuedInvite | null>(null);
-  const blocked = busy || pending !== null || issued !== null;
+  const directoryBlocked = busy || pending !== null || issued !== null;
+  const blocked = directoryBlocked || rosterBusy;
   async function run(action?: Action) {
     if (locked.current) return;
     locked.current = true;
@@ -499,7 +501,7 @@ export default function UsersGovernanceTab() {
         />
       )}
       {data && (
-        <div className="grid min-w-0 gap-4 tabular-nums" inert={blocked}>
+        <div className="grid min-w-0 gap-4 tabular-nums" inert={directoryBlocked}>
           {section === "Accounts & invites" && (
             <Accounts data={data} stage={setPending} issue={start} />
           )}
@@ -513,7 +515,7 @@ export default function UsersGovernanceTab() {
             <IssuerAccess data={data} coverage stage={setPending} />
           )}
           {section === "Desk roster & defaults" && (
-            <DeskRosterSection accounts={data.accounts} Sheet={Sheet} />
+            <DeskRoster accounts={data.accounts} Sheet={Sheet} onBusyChange={setRosterBusy} />
           )}
           {section === "Audit log" && <Audit data={data} />}
         </div>

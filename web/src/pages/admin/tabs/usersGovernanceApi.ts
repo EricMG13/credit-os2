@@ -46,7 +46,7 @@ const isMember = record({
   updated_by: isId,
   updated_at: isText,
 });
-const isRosterAudit = record({
+const isAuditRow = record({
   ...memberKey,
   audit_id: isId,
   action: isRosterAction,
@@ -62,11 +62,7 @@ const isDeskDefault = record({
   reason: isText,
   updated_at: isText,
 });
-const isRoster = record({
-  rosterRev: isCount,
-  members: list(isMember),
-  audit: list(isRosterAudit),
-});
+const isRoster = record({ rosterRev: isCount, members: list(isMember), audit: list(isAuditRow) });
 const isDeskDefaults = record({ rosterRev: isCount, defaults: list(isDeskDefault) });
 type RosterUpdate = Pick<Checked<typeof isMember>, "desk_id" | "account_id"> & {
   action: Checked<typeof isRosterAction>;
@@ -74,11 +70,7 @@ type RosterUpdate = Pick<Checked<typeof isMember>, "desk_id" | "account_id"> & {
   reason: string;
 };
 type DefaultUpdate = Omit<Checked<typeof isDeskDefault>, "approved_by" | "updated_at">;
-const isRosterReceipt = record({
-  status: isMemberStatus,
-  rosterRev: isCount,
-  revokedShares: isCount,
-});
+const isRosterPost = record({ status: isMemberStatus, rosterRev: isCount, revokedShares: isCount });
 const isDefaultReceipt = record({ status: isDefaultStatus, rosterRev: isCount });
 
 async function checkedDeskReply<T>(path: string, check: Check<T>, init?: RequestInit) {
@@ -89,13 +81,9 @@ async function checkedDeskReply<T>(path: string, check: Check<T>, init?: Request
 export const loadDeskRoster = () => checkedDeskReply(rosterPath, isRoster);
 export const loadDeskDefaults = () => checkedDeskReply(defaultsPath, isDeskDefaults);
 export const updateDeskRoster = (payload: RosterUpdate) =>
-  checkedDeskReply(rosterPath, isRosterReceipt, postJson(payload));
+  checkedDeskReply(rosterPath, isRosterPost, postJson(payload));
 export const setDeskDefault = (payload: DefaultUpdate) =>
   checkedDeskReply(defaultsPath, isDefaultReceipt, postJson(payload));
-
-function deskConflict(error: unknown, code: string) {
-  return error instanceof RequestError && error.status === 409 && error.message === code;
-}
 
 const isProfile = oneOf("reader", "analyst", "admin");
 const isClearance = oneOf("private_read", "private_write", "owner");
@@ -144,9 +132,10 @@ export function permissionDenied(error: unknown): boolean {
 }
 export function failureMessage(error: unknown): string {
   if (permissionDenied(error)) return "Permission denied. Sign in with an Admin account.";
-  if (deskConflict(error, "stale_roster_rev"))
+  const conflict = error instanceof RequestError && error.status === 409 && error.message;
+  if (conflict === "stale_roster_rev")
     return "The roster revision changed. Refresh roster before trying again.";
-  if (deskConflict(error, "sharing_held_pending_d04a"))
+  if (conflict === "sharing_held_pending_d04a")
     return "Activating desk defaults is held pending D04a approval. You can still withdraw existing defaults and view the roster.";
   if (error instanceof RequestError && [400, 409, 422].includes(error.status))
     return `The server refused this change: ${error.message}.`;

@@ -18,12 +18,21 @@ import {
 const editor = { method: "post", className: "flex flex-wrap items-end gap-3 text-small" };
 const input = { className: "max-w-36", isRequired: true };
 const reason = { ...input, name: "reason", maxLength: 200, pattern: ".*\\S.*" };
+const versionInput = { ...input, inputMode: "numeric", pattern: "[1-9][0-9]*" } as const;
+const selectClass = "min-h-10 rounded-ds-sm border border-border-control bg-surface-card px-2";
 type DeskData = Awaited<ReturnType<typeof loadDeskData>>;
 type Draft<T> = T & { key: number };
 
 async function loadDeskData() {
-  const [roster, defaults] = await Promise.all([loadDeskRoster(), loadDeskDefaults()]);
-  return { roster, defaults: defaults.defaults };
+  const [roster, defaults] = await Promise.allSettled([loadDeskRoster(), loadDeskDefaults()]);
+  return {
+    roster: roster.status === "fulfilled" ? roster.value : null,
+    rosterError:
+      roster.status === "rejected" ? `Desk roster: ${failureMessage(roster.reason)}` : null,
+    defaults: defaults.status === "fulfilled" ? defaults.value : null,
+    defaultsError:
+      defaults.status === "rejected" ? `Desk defaults: ${failureMessage(defaults.reason)}` : null,
+  };
 }
 
 function field(form: FormData, key: string) {
@@ -31,25 +40,14 @@ function field(form: FormData, key: string) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function focusReason(input: HTMLInputElement | null) {
-  input?.focus();
-}
-
-function Reason({ label, staged }: { label: string; staged: boolean }) {
-  return <Input {...reason} label={label} ref={staged ? focusReason : undefined} />;
-}
+const focusReason = (input: HTMLInputElement | null) => input?.focus();
 
 type PickerProps = { label: string; name: string; value: string; children: ReactNode };
 function Picker({ label, name, value, children }: PickerProps) {
   return (
     <label className="grid gap-1">
       {label}
-      <select
-        name={name}
-        defaultValue={value}
-        required
-        className="min-h-10 rounded-ds-sm border border-border-control bg-surface-card px-2"
-      >
+      <select name={name} defaultValue={value} required className={selectClass}>
         {children}
       </select>
     </label>
@@ -59,54 +57,50 @@ function Picker({ label, name, value, children }: PickerProps) {
 export default function DeskRosterSection({
   accounts,
   Sheet,
+  onBusyChange,
 }: {
   accounts: Account[];
   Sheet: ComponentType<SheetProps>;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [data, setData] = useState<DeskData | null>(null);
   const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [{ error, notice }, setFeedback] = useState<{ error?: string; notice?: string }>({});
   const locked = useRef(false);
-  const [member, setMember] = useState<Draft<DeskData["roster"]["members"][number]>>();
-  const [deskDefault, setDefault] = useState<Draft<DeskData["defaults"][number]>>();
+  const [member, setMember] = useState<Draft<NonNullable<DeskData["roster"]>["members"][number]>>();
+  const [deskDefault, setDefault] =
+    useState<Draft<NonNullable<DeskData["defaults"]>["defaults"][number]>>();
+  const { roster, rosterError, defaults, defaultsError } = data ?? {};
 
   useEffect(() => {
     let active = true;
-    void loadDeskData().then(
-      (snapshot) => {
-        if (!active) return;
-        setData(snapshot);
-        setBusy(false);
-      },
-      (failure: unknown) => {
-        if (!active) return;
-        setError(failureMessage(failure));
-        setBusy(false);
-      },
-    );
+    void loadDeskData().then((snapshot) => {
+      if (!active) return;
+      setData(snapshot);
+      setBusy(false);
+    });
     return () => {
       active = false;
+      onBusyChange?.(false);
     };
-  }, []);
+  }, [onBusyChange]);
 
   async function refresh(change?: () => Promise<string>) {
     if (locked.current || busy) return;
     locked.current = true;
+    if (change) onBusyChange?.(true);
     setBusy(true);
-    setError("");
-    setNotice("");
-    let reading = !change;
+    setFeedback({});
     try {
-      if (change) setNotice(await change());
-      reading = true;
+      if (change) setFeedback({ notice: await change() });
       setData(await loadDeskData());
     } catch (failure) {
-      if (reading || permissionDenied(failure)) setData(null);
-      setError(failureMessage(failure));
+      if (permissionDenied(failure)) setData(null);
+      setFeedback({ error: failureMessage(failure) });
     } finally {
       locked.current = false;
       setBusy(false);
+      if (change) onBusyChange?.(false);
     }
   }
 
@@ -118,7 +112,8 @@ export default function DeskRosterSection({
     const desk_id = field(form, "desk");
     const account_id = Number(field(form, "account"));
     const action = field(form, "action");
-    if (!data || !reason || !desk_id || account_id < 1 || !Number.isSafeInteger(account_id)) return;
+    const validAccount = Number.isSafeInteger(account_id) && account_id > 0;
+    if (!roster || !reason || !desk_id || !validAccount) return;
     if (action !== "add" && action !== "remove") return;
     void refresh(async () => {
       const result = await updateDeskRoster({
@@ -126,7 +121,7 @@ export default function DeskRosterSection({
         account_id,
         action,
         reason,
-        expected_roster_rev: data.roster.rosterRev,
+        expected_roster_rev: roster.rosterRev,
       });
       element.reset();
       return "Roster updated. Revoked shares: " + String(result.revokedShares) + ".";
@@ -142,7 +137,7 @@ export default function DeskRosterSection({
     const app_id = field(form, "app");
     const approved_version = Number(field(form, "version"));
     const status = field(form, "status");
-    if (!reason || !desk_id || !app_id || approved_version < 1) return;
+    if (!defaults || !reason || !desk_id || !app_id || approved_version < 1) return;
     if (!Number.isSafeInteger(approved_version) || (status !== "active" && status !== "withdrawn"))
       return;
     void refresh(async () => {
@@ -153,8 +148,10 @@ export default function DeskRosterSection({
   }
 
   const names = new Map(accounts.map((a) => [a.id, a.display_name + " (" + a.email + ")"]));
+  const rosterRev = roster?.rosterRev ?? defaults?.rosterRev;
+  const version = deskDefault?.approved_version.toString();
   const button = { size: "sm" as const, isDisabled: busy };
-  const rowAction = (label: string, onPress: () => void) => (
+  const actionButton = (label: string, onPress: () => void) => (
     <Button key={label} {...button} color="secondary" onPress={onPress}>
       {label}
     </Button>
@@ -162,24 +159,22 @@ export default function DeskRosterSection({
   return (
     <>
       <div className="flex items-center gap-3">
-        {data && <Badge className="tabular-nums">Roster rev {data.roster.rosterRev}</Badge>}
-        <Button {...button} color="secondary" onPress={() => void refresh()}>
-          Refresh roster
-        </Button>
+        {rosterRev !== undefined && <Badge className="tabular-nums">Roster rev {rosterRev}</Badge>}
+        {actionButton("Refresh roster", () => void refresh())}
       </div>
       {notice && <p role="status">{notice}</p>}
-      {error && (
-        <p role="alert" className="text-small text-error-text">
-          {error}
+      {[error, rosterError, defaultsError].filter(Boolean).map((message) => (
+        <p key={message} role="alert" className="text-small text-error-text">
+          {message}
         </p>
-      )}
+      ))}
       {busy && <p role="status">Contacting the server…</p>}
-      {data && (
-        <div className="grid min-w-0 gap-4">
+      {roster && (
+        <>
           <Sheet
             title="Desk memberships"
             headers={["Desk ID", "Account", "Status", "Rev", "Updated", "Action"]}
-            rows={data.roster.members.map((row) => ({
+            rows={roster.members.map((row) => ({
               key: JSON.stringify([row.desk_id, row.account_id]),
               cells: [
                 row.desk_id,
@@ -188,7 +183,7 @@ export default function DeskRosterSection({
                 row.roster_rev,
                 stamp(row.updated_at),
                 row.status === "active" &&
-                  rowAction("Remove", () => {
+                  actionButton("Remove", () => {
                     setMember((prior) => ({ ...row, key: (prior?.key ?? 0) + 1 }));
                   }),
               ],
@@ -211,15 +206,19 @@ export default function DeskRosterSection({
               <option value="add">Add</option>
               <option value="remove">Remove</option>
             </Picker>
-            <Reason label="Roster reason" staged={Boolean(member)} />
+            <Input {...reason} label="Roster reason" ref={member && focusReason} />
             <Button {...button} type="submit">
               Save membership
             </Button>
           </form>
+        </>
+      )}
+      {defaults && (
+        <>
           <Sheet
             title="Desk defaults"
             headers={["Desk ID", "App ID", "Version", "Status", "Reason", "Action"]}
-            rows={data.defaults.map((row) => ({
+            rows={defaults.defaults.map((row) => ({
               key: JSON.stringify([row.desk_id, row.app_id]),
               cells: [
                 row.desk_id,
@@ -228,7 +227,7 @@ export default function DeskRosterSection({
                 row.status === "active" ? "Active" : "Withdrawn",
                 row.reason,
                 row.status === "active" &&
-                  rowAction("Withdraw", () => {
+                  actionButton("Withdraw", () => {
                     setDefault((prior) => ({ ...row, key: (prior?.key ?? 0) + 1 }));
                   }),
               ],
@@ -237,40 +236,35 @@ export default function DeskRosterSection({
           <form {...editor} key={deskDefault?.key} aria-label="Desk default" onSubmit={saveDefault}>
             <Input {...input} label="Desk ID" name="desk" defaultValue={deskDefault?.desk_id} />
             <Input {...input} label="App ID" name="app" defaultValue={deskDefault?.app_id} />
-            <Input
-              {...input}
-              label="Version"
-              name="version"
-              inputMode="numeric"
-              pattern="[1-9][0-9]*"
-              defaultValue={deskDefault ? String(deskDefault.approved_version) : undefined}
-            />
+            <Input {...versionInput} label="Version" name="version" defaultValue={version} />
             <Picker label="Status" name="status" value={deskDefault ? "withdrawn" : "active"}>
               <option value="active">Approve</option>
               <option value="withdrawn">Withdraw</option>
             </Picker>
-            <Reason label="Default reason" staged={Boolean(deskDefault)} />
+            <Input {...reason} label="Default reason" ref={deskDefault && focusReason} />
             <Button {...button} type="submit">
               Save desk default
             </Button>
           </form>
-          <Sheet
-            title="Desk roster audit log"
-            headers={["Audit ID", "Desk ID", "Account ID", "Action", "Rev", "Reason", "Recorded"]}
-            rows={data.roster.audit.map((row) => ({
-              key: String(row.audit_id),
-              cells: [
-                row.audit_id,
-                row.desk_id,
-                row.account_id,
-                row.action === "add" ? "Add" : "Remove",
-                row.roster_rev,
-                row.reason,
-                stamp(row.recorded_at),
-              ],
-            }))}
-          />
-        </div>
+        </>
+      )}
+      {roster && (
+        <Sheet
+          title="Desk roster audit log"
+          headers={["Audit ID", "Desk ID", "Account ID", "Action", "Rev", "Reason", "Recorded"]}
+          rows={roster.audit.map((row) => ({
+            key: String(row.audit_id),
+            cells: [
+              row.audit_id,
+              row.desk_id,
+              row.account_id,
+              row.action === "add" ? "Add" : "Remove",
+              row.roster_rev,
+              row.reason,
+              stamp(row.recorded_at),
+            ],
+          }))}
+        />
       )}
     </>
   );
