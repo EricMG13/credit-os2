@@ -249,11 +249,10 @@ def score_run(spec: ScoreSpec) -> dict[str, Any]:
     expected = _expected_modules(wf)
     completed_mods = len(mods) if isinstance(mods := comp.get("modules"), dict) else 0
     deliv = offline_loop_checks.resolve_delivery_dir(spec.run_dir, comp)
-    rvp = offline_loop_checks.safe_run_file(
-        spec.run_dir, deliv.relative_to(spec.run_dir) / "report-view.json"
-    ) if deliv is not None else None
+    rvp = offline_loop_checks.delivery_file(deliv, "report-view.json", spec.run_dir)
     rv = _load_json(rvp) if rvp is not None else {}
     req = _read_requests(spec.run_dir)
+    gf = offline_loop_checks.check_golden_facts(spec.run_dir, spec.golden_facts_path)
     return {
         "issuer_id": spec.issuer_id,
         "run_dir": str(spec.run_dir),
@@ -270,9 +269,7 @@ def score_run(spec: ScoreSpec) -> dict[str, Any]:
         "driver": _read_driver_log(spec.log_dir),
         "signature": _read_signature_scan(spec.run_dir, spec.scan_json, spec.allow_cached_scan),
         "second_reading": summarize_second_reading(spec.second_reading_dir),
-        "golden_facts": offline_loop_checks.check_golden_facts(
-            spec.run_dir, spec.golden_facts_path
-        ),
+        "golden_facts": gf,
     }
 
 
@@ -326,18 +323,18 @@ def _render_scorecard_md(sc: dict[str, Any]) -> str:
     for r in sc["issuers"]:
         c, s, sr = r["candidate"], r["candidate"]["signature"], r["candidate"]["second_reading"]
         gf = c["golden_facts"]
-        gf_txt = f"{gf['passed']}/{gf['checked']}" if gf["status"] == "ok" else (
-            "-" if gf["status"] == "not_provided" else "missing"
-        )
+        gf_txt = f"{gf['passed']}/{gf['checked']}" if gf["status"] == "ok" else "missing"
+        if gf["status"] == "not_provided":
+            gf_txt = "-"
         unv = int(sr.get("parser_empty_ocr_unverified") or 0)
         s3_nc += int(s["S3_not_checked"])
         s5_in += int(s["S5_not_supplied_with_input"])
         sr_gaps += int(sr.get("not_read_pages") or 0) + int(sr.get("not_checked_sources") or 0)
         sr_unv += unv
         unrec = sr.get("parser_empty_unrecovered_with_ocr_figures", "-")
-        d1119 = "missing" if sr.get("status") == "missing" else (
-            f"{unrec} ({unv} unv)" if unv else str(unrec)
-        )
+        d1119 = f"{unrec} ({unv} unv)" if unv else str(unrec)
+        if sr.get("status") == "missing":
+            d1119 = "missing"
         sr_miss += int(sr.get("status") == "missing")
         v = int(s["S6_mismatch_count"])
         s6 = ("invalid" if v < 0 else str(v)) if s["S6_present"] else "n/a"
@@ -393,7 +390,10 @@ def load_manifest(manifest_path: Path) -> dict[str, Any]:
 
 
 def _score_one(
-    item: dict[str, Any], out_dir: Path, ovr: ScoreSpec | None, allow_cached: bool,
+    item: dict[str, Any],
+    out_dir: Path,
+    ovr: ScoreSpec | None,
+    allow_cached: bool,
     manifest_dir: Path | None = None,
 ) -> dict[str, Any]:
     def _logs(d: Path, val: Any) -> Path | None:
@@ -513,7 +513,10 @@ def _build_commands(
 
 
 def _execute_issuer(
-    item: dict[str, Any], out_dir: Path, args: argparse.Namespace, env: dict[str, str]
+    item: dict[str, Any],
+    out_dir: Path,
+    args: argparse.Namespace,
+    env: dict[str, str],
 ) -> ScoreSpec:
     iid, ctx, src = str(item["issuer_id"]), Path(item["context_path"]), Path(item["sources_dir"])
     run_dir, log_dir = out_dir / iid, out_dir / f"{iid}-logs"
@@ -539,7 +542,8 @@ def _execute_issuer(
     if sr_expected := bool(pdfs) and args.second_reading in ("on", "auto"):
         _run_second_reading(iid, ctx, pdfs, sr_dir, env)
     gf_p = _resolve_gf_path(item, args.manifest.parent)
-    return ScoreSpec(iid, run_dir, log_dir, sr_dir if sr_expected else None, scan_path, False, gf_p)
+    sr_out = sr_dir if sr_expected else None
+    return ScoreSpec(iid, run_dir, log_dir, sr_out, scan_path, False, gf_p)
 
 
 def _preflight_for_run(args: argparse.Namespace) -> int | None:
@@ -620,8 +624,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "preflight":
             rep = offline_loop_checks.run_preflight(
-                codex_bin=args.codex_bin, driver_path=args.driver,
-                skip_codex_exec=args.skip_codex_exec, json_out=args.json_out,
+                codex_bin=args.codex_bin,
+                driver_path=args.driver,
+                skip_codex_exec=args.skip_codex_exec,
+                json_out=args.json_out,
             )
             print(offline_loop_checks.format_preflight_summary(rep))
             return 0 if rep["ok"] else 1

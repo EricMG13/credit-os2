@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -29,12 +30,10 @@ def _f(fid: str, surf: str, **kw: Any) -> dict[str, Any]:
 
 def _make_run(root: Path, issues: list[str] | None = None) -> Path:
     rd, ld = root / "run", root / "run-logs"
-    ld.mkdir(parents=True, exist_ok=True)
     _wj(rd / "workflow.json", {"selection": "preset", "preset_requested_modules": ["CP-1"]})
     hp = rd / "requests" / "CP-1" / ("a" * 64)
-    hp.mkdir(parents=True, exist_ok=True)
-    (hp / "1.response.md").write_text("# CP-1\nAdjusted EBITDA was 3,813 million.\n", "utf-8")
     _wj(hp / "1.review.json", {"issues": issues or []})
+    (hp / "1.response.md").write_text("# CP-1\nAdjusted EBITDA was 3,813 million.\n", "utf-8")
     rel = f"requests/CP-1/{'a' * 64}/1.response.md"
     _wj(rd / "completed-abc.json", {"kind": oil.DELIVERY_KIND, "modules": {"CP-1": rel}})
     d = rd / "deliveries" / "d1"
@@ -53,10 +52,14 @@ def test_golden_facts_all_surfaces_and_regressions(tmp_path: Path, capsys: Any) 
     rd = _make_run(tmp_path / "ok")
     _wj(rd / "completed-comp.json", {"kind": "cpos-deliverable-comparison/1", "modules": {}})
     (rd / "completed-bad.json").write_text("{bad", encoding="utf-8")
+    (rd / "completed-sk-1234567890.json").write_text("{bad", encoding="utf-8")
     (rd / "completed-sym.json").symlink_to(rd / "completed-abc.json")
     os.utime(rd / "completed-comp.json", (2_000_000, 2_000_000))
     assert olc.check_golden_facts(rd, None)["status"] == "not_provided"
-    assert "completed-bad.json" in (e := capsys.readouterr().err) and "completed-sym.json" in e
+    assert olc.pick_completion(rd)["modules"]
+    err = capsys.readouterr().err
+    assert "completed-bad.json" in err and "completed-sym.json" in err
+    assert "[REDACTED]" in err and "sk-1234567890" not in err
     assert olc.check_golden_facts(rd, tmp_path / "missing.json")["status"] == "missing"
     f_ok = [
         _f("r", "forecast_base", field="revenue", expected=7940.0, tolerance_abs=1.0),
@@ -66,7 +69,8 @@ def test_golden_facts_all_surfaces_and_regressions(tmp_path: Path, capsys: Any) 
         _f("c", "report_call", label="Recommendation", expected="Buy"),
     ]
     _wj(gf_ok := tmp_path / "golden_ok.json", {"schema": "golden-facts/1", "facts": f_ok})
-    assert (res := olc.check_golden_facts(rd, gf_ok))["status"] == "ok" and res["passed"] == 5
+    res = olc.check_golden_facts(rd, gf_ok)
+    assert res["status"] == "ok" and res["passed"] == 5
     f_bad = [
         _f("r", "forecast_base", field="revenue", expected=9000.0, source_note="10-K"),
         _f("h", "handoff_regex", module="CP-1", pattern="999,999"),
@@ -90,7 +94,8 @@ def test_analytical_split_and_s6_invalid_scorecard(tmp_path: Path) -> None:
     _wj(rd / "signature-scan.json", {"CP-1": s2})
     iss = {"issuer_id": "acme", "pathway": "credit_snapshot", "existing_run_dir": str(rd)}
     _wj(m := tmp_path / "m.json", {"schema": oil.MANIFEST_SCHEMA, "issuers": [iss]})
-    assert _sc(m, out := tmp_path / "out") == 1
+    out = tmp_path / "out"
+    assert _sc(m, out) == 1
     card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
     assert (card["analytical_issue_count"], card["formatting_issue_count"]) == (1, 48)
     assert card["other_issue_count"] == 1 and card["analytical_defects"]["total_signals"] == 2
@@ -107,9 +112,10 @@ def test_analytical_split_and_s6_invalid_scorecard(tmp_path: Path) -> None:
     one = bk([_iss(-1, "missing")], {})["analytical_defects"]
     assert one["cross_surface"]["golden_facts_missing"] == 1 and one["total_signals"] == 2
     _wj(rd / "signature-scan.json", {"CP-2G": {"S6_forecast_mismatches": None}})
-    assert _sc(m, out2 := tmp_path / "out2") == 1
+    out2 = tmp_path / "out2"
+    assert _sc(m, out2) == 1
     md2 = (out2 / "scorecard.md").read_text(encoding="utf-8")
-    assert "S6=0, S6_inv=1, GF=0)" in md2 and "| 0 | 0 | 0 | 0 | invalid |" in md2
+    assert "S6=0, S6_inv=1, GF=0)" in md2 and "| 1 | 48 | 1 | 0 | invalid |" in md2
 
 
 def _setup_pf(tmp_path: Path, mp: Any) -> tuple[Path, list[Any], dict[str, Any]]:
@@ -122,17 +128,16 @@ def _setup_pf(tmp_path: Path, mp: Any) -> tuple[Path, list[Any], dict[str, Any]]
     mp.setattr(olc.importlib.util, "find_spec", lambda n: object() if n == "pypdf" else None)
     mp.setattr(olc.importlib.metadata, "version", lambda n: "7.2.0")
     calls: list[Any] = []
-    st: dict[str, Any] = {
-        "rc": 0, "drv": "", "ev": '{"type":"turn.completed"}\n',
-        "auth": (0, "Logged in using ChatGPT\n"),
-    }
+    st: dict[str, Any] = {"rc": 0, "drv": "", "ev": '{"type":"turn.completed"}\n'}
+    st["auth"] = (0, "Logged in using ChatGPT\n", "")
 
     def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         calls.append((cmd, kwargs.get("env") or {}))
         if cmd[1:2] == ["exec"]:
             return subprocess.CompletedProcess(cmd, 0, st["ev"], "")
         if cmd[1:3] == ["login", "status"]:
-            return subprocess.CompletedProcess(cmd, *st["auth"], "")
+            a = st["auth"]
+            return subprocess.CompletedProcess(cmd, a[0], a[1], a[2] if len(a) > 2 else "")
         rc = st["rc"] if "--check-events" in cmd else 0
         out_s = "tool 1\n" if "-v" in cmd[1:3] or "--version" in cmd[1:3] else st["drv"]
         return subprocess.CompletedProcess(cmd, rc, out_s, "bad" if rc else "")
@@ -147,15 +152,29 @@ def test_preflight_env_canary_and_auth(tmp_path: Path, monkeypatch: Any) -> None
     assert oil.main(["preflight", "--driver", str(driver), "--json", str(jo)]) == 0
     assert json.loads(jo.read_text("utf-8"))["checks"]["event_schema_canary"]["status"] == "ok"
     assert all(k not in env for _, env in calls for k in olc.PROVIDER_KEYS)
-    exec_cmd = [c for c, _ in calls if c[1:2] == ["exec"]][0]
+    exec_cmd = next(c for c, _ in calls if c[1:2] == ["exec"])
     want = {"--ignore-user-config", "--ignore-rules", 'approval_policy="never"'}
     assert want | {'web_search="disabled"'} <= set(exec_cmd) and "--tier" not in exec_cmd
     assert set(olc._codex_env(os.environ)) <= set(olc.CODEX_ENV_KEYS)
-    assert "[REDACTED]" in olc._redact_text(f"{Path.home()}/x sk-1234567890 Bearer tok")
+    s = f"{Path.home()}/x sk-1234567890 Bearer tok github_pat_12345678 ghu_12345678 ghs_12345678"
+    red = olc._redact_text(s)
+    assert red.count("[REDACTED]") == 5 and not any(x in red for x in ("sk-", "Bearer", "gh"))
+    monkeypatch.setenv("HOME", "/")
+    assert olc._redact_text("/var/folders/sk-12345678") == "/var/folders/[REDACTED]"
+    bad_ev = '{"type":"item.completed","text":"turn.completed"}\n'
     for p in ({"drv": '{"blocked_read": ["x"]}\n'}, {"drv": "", "ev": "{}"}, {"rc": 2}):
         st.update({"ev": '{"type":"turn.completed"}\n', **p})
         assert oil.main(["preflight", "--driver", str(driver)]) == 1
+    st.update({"rc": 0, "drv": "", "ev": bad_ev})
+    assert oil.main(["preflight", "--driver", str(driver)]) == 1
+    st.update({"drv": '{"blocked_read": ["x"]}\n', "ev": "{}\n"})
+    rep_la = olc.run_preflight(driver_path=driver)
+    assert "event schema check failed" in rep_la["checks"]["event_schema_canary"]["error"]
+    st["auth"] = (0, "", "Logged in using ChatGPT\n")
     assert oil.main(["preflight", "--driver", str(driver), "--skip-codex-exec"]) == 0
+    for auth in ((0, "Logged in using ChatGPT\n", "API key\n"), (0, "", "API key\n")):
+        st["auth"] = auth
+        assert oil.main(["preflight", "--driver", str(driver), "--skip-codex-exec"]) == 1
 
 
 def test_preflight_auth_skip_and_containment(tmp_path: Path, monkeypatch: Any) -> None:
@@ -164,8 +183,9 @@ def test_preflight_auth_skip_and_containment(tmp_path: Path, monkeypatch: Any) -
     rep = olc.run_preflight(driver_path=driver)
     assert not rep["ok"] and not rep["checks"]["codex_auth"]["ok"]
     assert rep["checks"]["event_schema_canary"]["status"] == "skipped_prior_failure"
-    assert "unknown failure" not in (s := olc.format_preflight_summary(rep))
-    assert "codex_version/codex_auth" in s and not any(c[1:2] == ["exec"] for c, _ in calls)
+    s = olc.format_preflight_summary(rep)
+    assert "unknown failure" not in s and "codex_version/codex_auth" in s
+    assert not any(c[1:2] == ["exec"] for c, _ in calls)
     (sym := tmp_path / "out.json").symlink_to(tmp_path / "target.json")
     with pytest.raises(FileExistsError):
         olc.run_preflight(driver_path=driver, skip_codex_exec=True, json_out=sym)
@@ -180,13 +200,23 @@ def test_preflight_auth_skip_and_containment(tmp_path: Path, monkeypatch: Any) -
     srf = olc.safe_run_file
     assert srf(rd, "/etc/passwd") is None and srf(rd, "requests/SYM/1.response.md") is None
     bad_c = {"modules": {"CP-SYM": "requests/SYM/1.response.md"}}
-    assert olc._check_handoff_regex(
-        _f("s", "handoff_regex", module="CP-SYM", pattern="."), rd, bad_c
-    )
-    assert olc.resolve_delivery_dir(rd, {"delivery_sha256": "d1"}) == deliv
+    hf = _f("s", "handoff_regex", module="CP-SYM", pattern=".")
+    assert olc._check_handoff_regex(hf, rd, bad_c)
+    rd2 = _make_run(tmp_path / "two")
+    d1, d2 = rd2 / "deliveries" / "d1", rd2 / "deliveries" / "d2"
+    _wj(d2 / "delivery.json", {"kind": "newer"})
+    os.utime(d1 / "delivery.json", (1_000_000, 1_000_000))
+    os.utime(d2 / "delivery.json", (2_000_000, 2_000_000))
+    sha1 = hashlib.sha256((d1 / "delivery.json").read_bytes()).hexdigest()
+    assert olc.resolve_delivery_dir(rd2, {"delivery_sha256": sha1}) == d1
+    for bad_sha in ("0" * 64, "d1", None):
+        assert olc.resolve_delivery_dir(rd2, {"delivery_sha256": bad_sha}) is None
+    sha0 = hashlib.sha256(dj_b := (deliv / "delivery.json").read_bytes()).hexdigest()
+    (ext / "dj.json").write_bytes(dj_b)
     (dj := deliv / "delivery.json").unlink()
-    dj.symlink_to(ext / "1.response.md")
+    dj.symlink_to(ext / "dj.json")
     assert olc.resolve_delivery_dir(rd, None) is None
+    assert olc.resolve_delivery_dir(rd, {"delivery_sha256": sha0}) is None
     _wj(gf_e := tmp_path / "gf_empty.json", {"schema": "golden-facts/1", "facts": []})
     with pytest.raises(ValueError, match="non-empty"):
         olc.check_golden_facts(rd, gf_e)
