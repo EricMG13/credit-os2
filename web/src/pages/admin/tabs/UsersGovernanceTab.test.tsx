@@ -108,24 +108,20 @@ const at = "2026-12-30T12:00:00Z";
 const desk = { desk_id: "credit" };
 const rosterEntry = { ...desk, account_id: 2, roster_rev: 2 };
 const member = { ...rosterEntry, updated_by: 1, updated_at: at };
+const members = [
+  { ...member, status: "active" },
+  { ...member, account_id: 7, status: "removed" },
+];
 const audit = { ...rosterEntry, audit_id: 9, action: "add", actor_id: 1, recorded_at: at };
 const deskDefault = { ...desk, app_id: "credit-app", approved_version: 1 };
 const defaultRow = { ...deskDefault, approved_by: 1, reason: "Desk review", updated_at: at };
 const remove = { ...desk, account_id: 2, action: "remove", expected_roster_rev: 2 };
 const defaultsReply = (status = "active") =>
   Response.json({ rosterRev: 2, defaults: [{ ...defaultRow, status }] });
-
-async function openDesk(overrides: Replies = {}) {
+async function openDesk(overrides: Replies = {}, denied = false) {
   const fetch = stub({
     [`GET ${rosterPath}`]: () =>
-      Response.json({
-        rosterRev: 2,
-        members: [
-          { ...member, status: "active" },
-          { ...member, account_id: 7, status: "removed" },
-        ],
-        audit: [{ ...audit, reason: "Joined credit desk" }],
-      }),
+      Response.json({ rosterRev: 2, members, audit: [{ ...audit, reason: "Joined credit desk" }] }),
     [`GET ${defaultsPath}`]: defaultsReply,
     ...overrides,
   });
@@ -133,14 +129,12 @@ async function openDesk(overrides: Replies = {}) {
   press("Desk roster & defaults");
   expect(fetch).not.toHaveBeenCalled();
   press("Load directory & governance");
-  expect(await screen.findByText("Roster rev 2")).toBeVisible();
+  expect(await screen.findByText(denied ? /Permission denied/ : "Roster rev 2")).toBeVisible();
   return fetch;
 }
-
 function edit(form: HTMLElement, name: RegExp, value: string) {
   fireEvent.change(within(form).getByLabelText(name), { target: { value } });
 }
-
 function posted(fetch: ReturnType<typeof stub>, path: string) {
   return fetch.mock.calls.flatMap(([url, init]) => {
     if (url !== path || init?.method !== "POST" || typeof init.body !== "string") return [];
@@ -149,9 +143,14 @@ function posted(fetch: ReturnType<typeof stub>, path: string) {
   });
 }
 
-it.each([200, 501])("shows memberships and audit with defaults HTTP %i", async (status) => {
-  const unavailable = () => Response.json({}, { status });
-  await openDesk(status === 200 ? {} : { [`GET ${defaultsPath}`]: unavailable });
+it.each([200, 403, 501])("applies desk access with defaults HTTP %i", async (status) => {
+  const reply = () => (status === 200 ? defaultsReply() : Response.json({}, { status }));
+  await openDesk({ [`GET ${defaultsPath}`]: reply }, status === 403);
+  if (status === 403) {
+    expect(screen.queryAllByRole("grid", { name: /^Desk / })).toHaveLength(0);
+    expect(screen.queryAllByRole("form", { name: /^Desk / })).toHaveLength(0);
+    return;
+  }
   const members = within(screen.getByRole("grid", { name: "Desk memberships" }));
   expect(members.getByText("Sam Analyst (s@x.test)")).toBeVisible();
   expect(members.getByText("Active")).toBeVisible();

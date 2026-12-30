@@ -22,9 +22,12 @@ const versionInput = { ...input, inputMode: "numeric", pattern: "[1-9][0-9]*" } 
 const selectClass = "min-h-10 rounded-ds-sm border border-border-control bg-surface-card px-2";
 type DeskData = Awaited<ReturnType<typeof loadDeskData>>;
 type Draft<T> = T & { key: number };
-
 async function loadDeskData() {
   const [roster, defaults] = await Promise.allSettled([loadDeskRoster(), loadDeskDefaults()]);
+  for (const result of [roster, defaults]) {
+    if (result.status === "rejected" && permissionDenied(result.reason))
+      return { roster: null, defaults: null, error: failureMessage(result.reason) };
+  }
   return {
     roster: roster.status === "fulfilled" ? roster.value : null,
     rosterError:
@@ -39,7 +42,6 @@ function field(form: FormData, key: string) {
   const value = form.get(key);
   return typeof value === "string" ? value.trim() : "";
 }
-
 const focusReason = (input: HTMLInputElement | null) => input?.focus();
 
 type PickerProps = { label: string; name: string; value: string; children: ReactNode };
@@ -70,7 +72,7 @@ export default function DeskRosterSection({
   const [member, setMember] = useState<Draft<NonNullable<DeskData["roster"]>["members"][number]>>();
   const [deskDefault, setDefault] =
     useState<Draft<NonNullable<DeskData["defaults"]>["defaults"][number]>>();
-  const { roster, rosterError, defaults, defaultsError } = data ?? {};
+  const { roster, rosterError, defaults, defaultsError, error: readError } = data ?? {};
 
   useEffect(() => {
     let active = true;
@@ -92,8 +94,10 @@ export default function DeskRosterSection({
     setBusy(true);
     setFeedback({});
     try {
-      if (change) setFeedback({ notice: await change() });
-      setData(await loadDeskData());
+      const notice = change ? await change() : undefined;
+      const snapshot = await loadDeskData();
+      setData(snapshot);
+      setFeedback(snapshot.error ? {} : { notice });
     } catch (failure) {
       if (permissionDenied(failure)) setData(null);
       setFeedback({ error: failureMessage(failure) });
@@ -112,9 +116,8 @@ export default function DeskRosterSection({
     const desk_id = field(form, "desk");
     const account_id = Number(field(form, "account"));
     const action = field(form, "action");
-    const validAccount = Number.isSafeInteger(account_id) && account_id > 0;
-    if (!roster || !reason || !desk_id || !validAccount) return;
-    if (action !== "add" && action !== "remove") return;
+    if (!roster || !reason || !desk_id || (action !== "add" && action !== "remove")) return;
+    if (!Number.isSafeInteger(account_id) || account_id <= 0) return;
     void refresh(async () => {
       const result = await updateDeskRoster({
         desk_id,
@@ -165,7 +168,7 @@ export default function DeskRosterSection({
         </Button>
       </div>
       {notice && <p role="status">{notice}</p>}
-      {[error, rosterError, defaultsError].filter(Boolean).map((message) => (
+      {[readError ?? error, rosterError, defaultsError].filter(Boolean).map((message) => (
         <p key={message} role="alert" className="text-small text-error-text">
           {message}
         </p>
