@@ -332,7 +332,9 @@ def test_authorized_restore_invalidates_host_claims_and_preserves_screen_fence(
         _seed_screens(db)
         _insert(db, "screen_app_refs", _SCREEN_REF)
     backup_stores.backup(live.files(), destination)
-    _write_authority(authority_path, suspended_connectors=["conn_rv", "retired"])
+    _write_authority(
+        authority_path, suspended_connectors=["conn_rv", "retired"], reconciliation_complete=True
+    )
     backup_stores.restore(destination, drill.files(), authority_path=authority_path)
     auth = external_authority.read_authority(authority_path=authority_path)
     assert auth.generation == 8

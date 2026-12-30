@@ -1,0 +1,317 @@
+"""FX-19 restore observations from the frozen Wave 2 examples."""
+
+import json
+import shutil
+from contextlib import closing
+from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
+from sqlite3 import Row, connect
+
+import pytest
+import test_ae8_storage_isolation_backup_answer_key as ae8
+from test_iq_40a_publication_authority import ProofKey
+from test_iq_70a_ops_health import AUTH, CATALOG, HOST, IQ, MARKET, Paths, _sql, stores
+
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.iq import edition_rights, notes, thesis
+from deploy_workflow.iq import publication_authority as publication
+from deploy_workflow.iq.evidence_resolver import EvidenceConfig
+from deploy_workflow.iq.publication_service import Edition
+from deploy_workflow.signal import store as signal_store
+from deploy_workflow.storage_core import external_authority as auth
+from deploy_workflow.storage_core import ops_health, reconciler
+from deploy_workflow.storage_core.protocols import StoreError
+from tools.backup_stores import backup, restore
+
+__all__ = ["stores"]
+
+local_appdata = ae8.local_appdata
+_EDITION, _HTML = "credit-snapshot.html", b"<!doctype html><title>Monday credit snapshot</title>"
+_health = partial(ops_health.evaluate_ops_health, check_fts=False)
+_HOST_ROWS = """UPDATE schema_meta SET value='1' WHERE key='desk_roster_rev';
+INSERT INTO desk_roster VALUES ('credit',1,'active',1,1,'Monday'),
+    ('credit',21,'active',1,1,'Monday'),('credit',22,'active',1,1,'Monday'),
+    ('other',21,'active',1,1,'Monday');
+INSERT INTO app_shares VALUES ('share','a',1,21,'credit',1,1,'active',NULL,'Monday','Monday');
+INSERT INTO deal_entitlements VALUES ('id:issuer',21,'private_read',1,'Monday'),
+    ('other',22,'private_read',1,'Monday'),('other',23,'private_read',1,'Monday');
+INSERT INTO fts_notes VALUES (41,'id:issuer','public',1,'Withdrawn note','Monday body'),
+    ('42','id:issuer','private',1,'Retained note','Monday body');"""
+_IQ_ROWS = """INSERT INTO ideas VALUES (41,1,'Withdrawn note','[]','published',1,'Monday','Monday'),
+        (42,1,'Retained note','[]','published',1,'Monday','Monday');
+    INSERT INTO research_notes (idea_id,note_kind,mnpi_label,owner_id,status,created_at,updated_at)
+        VALUES (41, 'note', 'public', 1, 'published', 'Monday', 'Monday'),
+               (42, 'note', 'private', 1, 'published', 'Monday', 'Monday');
+    INSERT INTO thesis_versions VALUES (42, 42, 1, 'Edition text', '["id:issuer"]', 'Monday');
+    INSERT INTO pub_operations VALUES ('edition',42,1,1,'[21]',0,'','','','[]','{}','[]',
+        'receipt_recorded','Monday','Monday','Monday');"""
+
+
+def _authority(path: Path, *, complete: bool = True, revoked_source: int | None = None) -> Path:
+    record = {
+        "authority_revision": "AR-1" if complete else "AR-1P",
+        "restore_generation": 2,
+        "dated_at": "2026-01-06T12:00:00+00:00",
+        "reconciliation_complete": complete,
+        "revoked_grants": [{"actor_id": 21, "issuer_id": "ID:ISSUER"}],
+        "disabled_accounts": [22],
+        "revoked_desk_memberships": [{"actor_id": 21, "desk_id": "credit"}],
+        "withdrawn_notes": [41],
+        "revoked_signal_sources": [str(revoked_source)] if revoked_source is not None else [],
+    }
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return path
+
+
+def _seed_signal(root: Path, path: Path) -> tuple[int, int]:
+    source_ids: list[int] = []
+    with closing(signal_store.open_db(root)) as signal, closing(connect(path)) as catalog, catalog:
+        sql = "INSERT INTO fts_signal VALUES (?, 'id:issuer', ?, ?, ?, 'news', ?, '')"
+        for name in ("revoked", "retained"):
+            url = f"https://{name}.example.test/feed"
+            source = signal_store.propose_source(signal, name, "news", url, "owner")
+            signal_store.set_source_state(signal, source, "approved")
+            policy = signal_store.set_source_policy(signal, source, ai_permitted=True)
+            catalog.execute(sql, (name, source, policy["ai_epoch"], policy["excerpt_epoch"], name))
+            source_ids.append(source)
+    return source_ids[0], source_ids[1]
+
+
+def test_w2_e01_reconcile_tuesday_revocations(
+    stores: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sql(stores[HOST], _HOST_ROWS)
+    _sql(stores[IQ], _IQ_ROWS)
+    revoked, retained = _seed_signal(ae8._zones(tmp_path).root, stores[CATALOG])
+    key, now = ProofKey(), datetime.now(UTC)
+    activation, config = key.envelope([1], [21]), key.config
+    with closing(connect(stores[HOST])) as host, host:
+        publication.record_activation(host, activation, actor_id=1, config=config, now=now)
+        assert publication.active_grant(host, config=config, now=now) is not None
+        publication.revoke_activation(host, actor_id=1, now=now)
+        params = (json.dumps(activation), publication.ACTIVATION_KEY)
+        host.execute("UPDATE adm_settings SET value_json=? WHERE key=?", params)
+    archive = tmp_path / "backup"
+    backup(stores, archive)
+    path = _authority(tmp_path / "tuesday.json", revoked_source=revoked)
+    target = ae8._zones(tmp_path / "restored")
+    files = target.files()
+    restore(archive, files, authority_path=path, require_authority=True)
+    authority = auth.read_authority(authority_path=path)
+    assert (authority.generation, authority.revision) == (3, "AR-1")
+    assert _health(files, authority, isolated_snapshot=True).reads_closed_stores == frozenset()
+    db = files[HOST]
+    roster = "SELECT desk_id,account_id,status FROM desk_roster ORDER BY desk_id"
+    shares = "SELECT status,revoked_reason FROM app_shares"
+    assert ae8._rows(db, "SELECT issuer_id,user_id FROM deal_entitlements") == [("other", 23)]
+    assert ae8._rows(db, roster) == [("credit", 1, "removed"), ("other", 21, "removed")]
+    assert ae8._rows(db, shares) == [("revoked", "restore_generation_bump")]
+    assert ae8._rows(db, "SELECT note_id FROM fts_notes") == [("42",)]
+    assert ae8._rows(files[CATALOG], "SELECT source_id FROM fts_signal") == [(retained,)]
+    with closing(connect(files[IQ])) as iq, closing(connect(db)) as host:
+        assert publication.active_grant(host, config=config, now=now) is None
+        host.execute("DELETE FROM adm_settings WHERE key = ?", (publication.ACTIVATION_KEY,))
+        assert publication.active_grant(host, config=config, now=now) is None
+        host.rollback()  # The rights check sees the restored activation and durable revocation.
+        monkeypatch.setenv(auth.AUTHORITY_ENV, str(path))
+        iq.row_factory = Row
+        note, version = notes._note(iq, 42), thesis.latest_version(iq, 42)
+        assert note is not None and version is not None
+        edition = Edition(note, thesis.idea(iq, 42), version)
+        operation = iq.execute("SELECT * FROM pub_operations WHERE note_id = 42").fetchone()
+        assert operation is not None
+        evidence = EvidenceConfig(
+            Layout(target.root), None, (db.parent,), lambda _: False, lambda _: 1
+        )
+        ctx = edition_rights.RightsContext(iq, host, evidence, lambda *_: pytest.fail("Early call"))
+        actions = ("display", "process", "quote", "redistribute", "export")
+        for reason in ("authority_revoked", "authority_unavailable"):
+            rights = edition_rights.source_rights(ctx, edition, operation, recipient_id=21)
+            assert not any(rights[key] for key in actions)
+            assert rights["components"][0]["reasons"] == [reason]
+            monkeypatch.delenv(auth.AUTHORITY_ENV, raising=False)
+
+
+def test_same_generation_revokes_shares_and_bumps_roster(stores: Paths, tmp_path: Path) -> None:
+    extra = """INSERT INTO desk_roster VALUES ('other', 1, 'active', 1, 1, 'Monday'),
+               ('other', 23, 'active', 1, 1, 'Monday');
+INSERT INTO app_shares VALUES ('disabled','a',1,22,'credit',1,1,'active',NULL,'Monday','Monday'),
+    ('retained','a',1,23,'other',1,1,'active',NULL,'Monday','Monday');"""
+    _sql(stores[HOST], _HOST_ROWS + extra)
+    authority = auth.read_authority(authority_path=_authority(tmp_path / "tuesday.json"))
+    shares = "SELECT share_id,status,revoked_reason FROM app_shares ORDER BY share_id"
+    expected = [
+        ("disabled", "revoked", "account_disabled"),
+        ("retained", "active", None),
+        ("share", "revoked", "roster_member_removed"),
+    ]
+    revision = "SELECT value FROM schema_meta WHERE key = 'desk_roster_rev'"
+    for _ in range(2):
+        reconciler.reconcile(stores, authority)
+        assert ae8._rows(stores[HOST], shares) == expected
+        assert ae8._rows(stores[HOST], revision) == [("2",)]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE meta SET value = X'0102' WHERE key = 'chat_schema_sha256'",
+        "INSERT INTO meta (key, value) VALUES (X'0102', 'text')",
+        "INSERT INTO meta (key, value) VALUES ('extra', X'0102')",
+    ],
+)
+def test_w2_e02a_iq_meta_requires_text(stores: Paths, sql: str) -> None:
+    _sql(stores[IQ], sql)
+    report = _health(stores, AUTH)
+    assert (report.status, report.reads_closed_stores) == ("unhealthy", {IQ})
+    assert [f.code for f in report.findings if f.reads_closed] == ["schema_mismatch"]
+
+
+def test_live_iq_accepts_connector_host_marker_but_rejects_extra_table(stores: Paths) -> None:
+    marker = """CREATE TABLE IF NOT EXISTS schema_meta
+                        (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+    INSERT INTO schema_meta VALUES ('connector_host_required', '1');"""
+    _sql(stores[IQ], marker)
+    assert not _health(stores, AUTH).reads_closed_stores
+    _sql(stores[IQ], "PRAGMA journal_mode=WAL")
+    assert _health(stores, AUTH).reads_closed_stores == {IQ}
+    assert not _health(stores, AUTH, allow_live_iq_wal=True).reads_closed_stores
+    _sql(stores[IQ], "CREATE TABLE unexpected (id INTEGER PRIMARY KEY)")
+    report = _health(stores, AUTH, allow_live_iq_wal=True)
+    assert report.reads_closed_stores == {IQ}
+    assert [f.code for f in report.findings if f.reads_closed] == ["schema_mismatch"]
+
+
+@pytest.mark.parametrize("lock", ["IMMEDIATE", "EXCLUSIVE"])
+def test_nonempty_journal_uses_sqlite_lock_state(stores: Paths, lock: str) -> None:
+    with closing(connect(stores[IQ])) as writer:
+        writer.execute(f"BEGIN {lock}")
+        writer.execute("UPDATE ideas SET title = 'Uncommitted' WHERE id = 1")
+        assert stores[IQ].with_name("iq.db-journal").stat().st_size > 0
+        report = _health(stores, AUTH)
+        expected = [] if lock == "IMMEDIATE" else ["store_busy"]
+        assert [f.code for f in report.findings if f.reads_closed] == expected
+
+
+_DAMAGE_SQL = {
+    "market": (MARKET, "PRAGMA user_version=1"),
+    "iq_meta": (IQ, "UPDATE meta SET value='invalid' WHERE key='schema_version'"),
+    "host_meta": (HOST, "UPDATE schema_meta SET value='0' WHERE key='schema_version'"),
+}
+
+
+def _damage_files(paths, record, edition, damage):
+    if damage in _DAMAGE_SQL:
+        store, sql = _DAMAGE_SQL[damage]
+        _sql(paths[store], sql)
+    elif damage == "edition":
+        edition.write_bytes(b"Changed after reconciliation")
+    elif damage in {"missing_editions", "cleanup"}:
+        shutil.rmtree(edition.parent)
+        if damage == "cleanup":
+            edition.parent.write_bytes(b"An editions path that rmtree cannot traverse")
+    elif damage == "wal_journal":
+        host = paths[HOST]
+        wal_seed = "PRAGMA wal_autocheckpoint=0; INSERT INTO schema_meta VALUES('w','1')"
+        with closing(connect(host)) as writer:
+            writer.executescript(wal_seed)
+            assert host.with_suffix(".db-wal").stat().st_size > 0
+            host.with_suffix(".db-journal").write_bytes(b"Unexpected rollback journal")
+            report = _health(paths, record, isolated_snapshot=True)
+            assert (report.status, report.reads_closed_stores) == ("unhealthy", {HOST})
+            assert any(f.code == "hot_journal_present" for f in report.findings)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    tuple(_DAMAGE_SQL)
+    + ("unbound", "unbound_schema", "wal_journal", "cleanup", "edition")
+    + ("missing_editions", "incomplete", "completion_withdrawn"),
+)
+def test_w2_e02_restore_health_and_rollback(
+    stores: Paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    monkeypatch.delenv(auth.AUTHORITY_ENV, raising=False)
+    path = _authority(tmp_path / "ar.json", complete=damage != "incomplete")
+    original = path.read_bytes()
+    incomplete = json.dumps(json.loads(original) | {"reconciliation_complete": False}).encode()
+    unbound = damage.startswith("unbound")
+    if unbound:
+        stores = ae8._make_nine(tmp_path / "unbound").files()
+    if damage == "unbound_schema":
+        _sql(stores[MARKET], _DAMAGE_SQL["market"][1])
+    editions = stores[HOST].parent / "editions"
+    editions.mkdir(mode=0o700)
+    (editions / _EDITION).write_bytes(_HTML)
+    archive, files = tmp_path / "backup", ae8._zones(tmp_path / "restored").files()
+    backup(stores, archive)
+    run_restore = partial(restore, archive, files, authority_path=None if unbound else path)
+    restored_edition = files[HOST].parent / "editions" / _EDITION
+    reconcile = reconciler.reconcile
+
+    def damage_after_reconcile(paths, record, *, restoring):
+        reconcile(paths, record, restoring=restoring)
+        assert all(path.is_file() for path in paths.values())
+        assert restored_edition.read_bytes() == _HTML
+        if damage == "completion_withdrawn":
+            path.write_bytes(incomplete)
+        _damage_files(paths, record, restored_edition, damage)
+
+    monkeypatch.setattr(reconciler, "reconcile", damage_after_reconcile)
+    if damage == "unbound":
+        run_restore()
+        assert _health(files, isolated_snapshot=True).reads_closed_stores == {HOST}
+        return
+    refused = damage in {"incomplete", "completion_withdrawn"}
+    message = "library cannot be read" if refused else "post-reconciliation health check"
+    with pytest.raises(auth.AuthorityUnavailableError if refused else StoreError, match=message):
+        run_restore()
+    assert path.read_bytes() == (incomplete if damage == "completion_withdrawn" else original)
+    _assert_rolled_back(files)
+
+
+def _assert_rolled_back(files: Paths) -> None:
+    for path in files.values():
+        assert not any(Path(f"{path}{tail}").exists() for tail in ("", "-wal", "-shm", "-journal"))
+    assert not (files[HOST].parent / "editions").exists()
+
+
+@pytest.mark.parametrize("revision_changes", [1, 3])
+def test_restore_retries_from_original_backup(stores, tmp_path, monkeypatch, revision_changes):
+    _sql(stores[HOST], _HOST_ROWS)
+    archive, files = tmp_path / "backup", ae8._zones(tmp_path / "restored").files()
+    backup(stores, archive)
+    path = _authority(tmp_path / "ar.json")
+    winning = dict(json.loads(path.read_bytes()), disabled_accounts=[])
+    winning["revoked_grants"] = [{"actor_id": 23, "issuer_id": "other"}]
+    reconcile = reconciler.reconcile
+    grants = "SELECT user_id FROM deal_entitlements ORDER BY user_id"
+    revisions = []
+
+    def reconcile_then_update(paths, record, *, restoring):
+        assert restoring and record.generation == 3
+        assert ae8._rows(paths[HOST], grants) == [(21,), (22,), (23,)]
+        reconcile(paths, record, restoring=restoring)
+        revisions.append(record.revision)
+        if len(revisions) == 1:
+            assert ae8._rows(paths[HOST], grants) == [(23,)]
+        if len(revisions) <= revision_changes:
+            next_revision = dict(winning, authority_revision=f"AR-win-{len(revisions)}")
+            path.write_text(json.dumps(next_revision))
+
+    monkeypatch.setattr(reconciler, "reconcile", reconcile_then_update)
+    run_restore = partial(restore, archive, files, authority_path=path)
+    if revision_changes == 3:
+        with pytest.raises(auth.AuthorityUnavailableError):
+            run_restore()
+        _assert_rolled_back(files)
+        expected = (2, "AR-win-3", ["AR-1", "AR-win-1", "AR-win-2"])
+    else:
+        run_restore()
+        assert ae8._rows(files[HOST], grants) == [(21,), (22,)]
+        state = "SELECT generation,authority_revision FROM host_restore_state"
+        assert ae8._rows(files[HOST], state) == [(3, "AR-win-1")]
+        expected = (3, "AR-win-1", ["AR-1", "AR-win-1"])
+    current = auth.read_authority(authority_path=path)
+    assert (current.generation, current.revision, revisions) == expected

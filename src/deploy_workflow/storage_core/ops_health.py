@@ -60,6 +60,7 @@ _ACCOUNTS_META = ("4", "b8435766e4aae816f700471a008a9dc30aab672dda7aa04effbfb654
 _SIGNAL_META = ("15", "5aaa8e34ebc82949a73c527ac381d5ab5925f8dcc236e1a9211f5ca9852b8408")
 _IQ_META = ("2", "53c417d0328fee30cb62cdf3e1a9891659828b2e696845eeec8d5476b8d7be78")
 _IQ_FAMILIES_DIGEST = "ef2dc2afdc62242b05e6bd124e7706dcf0f20869fa4bf3f65bf98572ab7e6eb7"
+_IQ_CONNECTOR_DIGEST = "22c493fb2f9041b210bcd7d69f769e3785ecc94720fa758c6805e82254022310"
 _META_SQL = "SELECT key, value FROM meta"
 _SCHEMA_DIGESTS = {
     "accounts.db": "f814951a0036f914ae37bab675320e67001ea257cdffb6277103f5deaba7f696",
@@ -102,11 +103,18 @@ def _schema_digest(db: sqlite3.Connection, *, market: bool = False) -> str:
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
+def _schema_matches(db: sqlite3.Connection, store: str) -> bool:
+    digest = _schema_digest(db, market=store == _MARKET)
+    return digest == _SCHEMA_DIGESTS[store] or (store == "iq.db" and digest == _IQ_CONNECTOR_DIGEST)
+
+
 def _meta_matches(db: sqlite3.Connection, version: tuple[str, str], *, iq: bool = False) -> bool:
     meta: dict[str, str] = dict(db.execute(_META_SQL))
     base_matches = (meta.get("schema_version"), meta.get("schema_hash")) == version
     if not base_matches or not iq:
         return base_matches
+    if not all(isinstance(key, str) and isinstance(value, str) for key, value in meta.items()):
+        return False
     suffixes = ("_schema_version", "_schema_sha256")
     rows = sorted((key, value) for key, value in meta.items() if key.endswith(suffixes))
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest() == _IQ_FAMILIES_DIGEST
@@ -242,6 +250,7 @@ class EvaluateOptions(TypedDict, total=False):
     expected_signal_items: Mapping[str, tuple[str, int, int]] | None
     library_is_public_authority: bool
     isolated_snapshot: bool
+    allow_live_iq_wal: bool
 
 
 def _search_findings(
@@ -296,7 +305,7 @@ def _closed(store: str, code: str, detail: str) -> HealthFinding:
 
 
 _HOT_JOURNAL = ("hot_journal_present", "Hot rollback journal requires recovery.")
-_UNREADABLE = ("schema_mismatch", "Required store or schema could not be read.")
+_INTEGRITY_FAILED = ("integrity_check_failed", "Store failed SQLite integrity checks.")
 _READ_ERRORS = {
     sqlite3.SQLITE_READONLY_ROLLBACK: _HOT_JOURNAL,
     sqlite3.SQLITE_BUSY: ("store_busy", "Store is locked by an active writer."),
@@ -308,9 +317,9 @@ def _open_ro(
 ) -> tuple[sqlite3.Connection, str] | HealthFinding:
     path = _checked_local_folder(path.parent) / path.name
     _check_database_paths(path)
+    if not path.exists(follow_symlinks=False):
+        return _closed(store, "store_missing", "Store file missing.")
     wal, shm, journal = (path.with_name(path.name + s) for s in ("-wal", "-shm", "-journal"))
-    if journal.exists(follow_symlinks=False) and journal.stat(follow_symlinks=False).st_size:
-        return _closed(store, *_HOT_JOURNAL)
     has_wal = wal.exists(follow_symlinks=False)
     active_wal = has_wal and wal.stat(follow_symlinks=False).st_size > 0
     if not isolated and (active_wal or shm.exists(follow_symlinks=False)):
@@ -322,8 +331,12 @@ def _open_ro(
     db = stack.enter_context(closing(sqlite3.connect(uri + "&immutable=1", uri=True)))
     raw = db.serialize()
     mode = {b"\x01\x01": "delete", b"\x02\x02": "wal"}.get(raw[18:20])
-    if mode is None or (has_wal and mode != "wal"):
-        return _closed(store, *_UNREADABLE)
+    if mode is None:
+        return _closed(store, *_INTEGRITY_FAILED)
+    if mode == "wal" and journal.exists(follow_symlinks=False) and journal.lstat().st_size:
+        return _closed(store, *_HOT_JOURNAL)
+    if has_wal and mode != "wal":
+        return _closed(store, "snapshot_inconsistent", "WAL sidecar does not match the store mode.")
     if active_wal:
         scratch = Path(stack.enter_context(TemporaryDirectory()))
         (scratch / path.name).write_bytes(raw)
@@ -337,8 +350,9 @@ def _open_ro(
 
 
 def _store_findings(
-    paths: Mapping[str, Path], stack: ExitStack, stores: _OpenStores, isolated: bool
+    paths: Mapping[str, Path], stack: ExitStack, stores: _OpenStores, options: EvaluateOptions
 ) -> Iterator[HealthFinding]:
+    isolated = options.get("isolated_snapshot") is True
     for store, (journal, check) in STORE_SCHEMA_CHECKS.items():
         if (path := paths.get(store)) is None:
             yield _closed(store, "store_missing", "Store path missing.")
@@ -355,15 +369,17 @@ def _store_findings(
             stores[store] = db
             if not _pragma_passes(db, "PRAGMA foreign_key_check", []):
                 yield _closed(store, "foreign_key_violation", "Foreign key check failed.")
+            if store == "iq.db" and options.get("allow_live_iq_wal", False):
+                journal = None  # _open_ro has already limited mode to WAL or DELETE.
             if not (
                 (journal is None or journal == mode)
-                and _schema_digest(db, market=store == _MARKET) == _SCHEMA_DIGESTS[store]
+                and _schema_matches(db, store)
                 and (check is None or check(db))
             ):
                 yield _closed(store, "schema_mismatch", "Required schema does not match.")
-        except (sqlite3.Error, OSError, StoreError, ValueError) as error:
+        except (sqlite3.Error, OSError, StoreError, TypeError, ValueError) as error:
             code = getattr(error, "sqlite_errorcode", 0)
-            yield _closed(store, *_READ_ERRORS.get(code, _UNREADABLE))
+            yield _closed(store, *_READ_ERRORS.get(code, _INTEGRITY_FAILED))
 
 
 def evaluate_ops_health(
@@ -371,11 +387,13 @@ def evaluate_ops_health(
     authority: Authority | None = None,
     **options: Unpack[EvaluateOptions],
 ) -> HealthReport:
-    """Evaluate stable journal modes. isolated_snapshot certifies quiesced WAL copies."""
+    """Evaluate store health, with opt-in WAL for live IQ.
+
+    Use isolated_snapshot only for quiesced copies of stores with active WAL sidecars.
+    """
     stores: _OpenStores = {}
     with ExitStack() as stack:
-        isolated = options.get("isolated_snapshot") is True
-        findings = list(_store_findings(store_paths, stack, stores, isolated))
+        findings = list(_store_findings(store_paths, stack, stores, options))
         findings.extend(_marker_findings(stores))
         host = stores.get(_HOST)
         if not _reconciled(host, authority):

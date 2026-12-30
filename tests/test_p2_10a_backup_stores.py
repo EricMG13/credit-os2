@@ -12,6 +12,7 @@ from stat import S_IMODE
 from types import ModuleType
 
 import pytest
+from test_ae8_storage_isolation_backup_answer_key import _digests, _make_nine, _rows
 
 from deploy_workflow.storage_core.protocols import StoreError, TrustZoneViolation
 from tools import backup_stores
@@ -276,21 +277,26 @@ def test_restore_does_not_overwrite_a_live_store(live: dict[str, Path], tmp_path
 
 @pytest.mark.parametrize("reconcile_succeeds", [True, False])
 def test_restore_installs_fresh_stores_and_reconciles_before_return(
-    live: dict[str, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reconcile_succeeds: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reconcile_succeeds: bool
 ) -> None:
+    if os.name == "nt":
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    live = _make_nine(tmp_path / "live").files()
+    host = "host_private.db"
+    marker = "SELECT value FROM schema_meta WHERE key='restore_test'"
+    with closing(sqlite3.connect(live[host])) as db, db:
+        db.execute("INSERT INTO schema_meta VALUES ('restore_test', 'host_private.db')")
     destination = tmp_path / "backup"
     manifest = backup(live, destination)
     targets = _paths(tmp_path.resolve() / "restore")
     reconciled = []
 
-    def reconcile(files: Mapping[str, Path]) -> None:
-        assert files == targets
-        assert {name: _values(path) for name, path in files.items()} == {
-            name: [name] for name in targets
-        }
+    def reconcile(files: Mapping[str, Path], authority: object, *, restoring: bool) -> None:
+        assert files == targets and authority is None and restoring
+        assert all(_digests(path) == _digests(live[name]) for name, path in files.items())
         reconciled.append(True)
-        with closing(sqlite3.connect(files["host_private.db"])) as db, db:
-            db.execute("DELETE FROM records")
+        with closing(sqlite3.connect(files[host])) as db, db:
+            db.execute("DELETE FROM schema_meta WHERE key='restore_test'")
         if not reconcile_succeeds:
             raise StoreError("Reconciliation failed.")
 
@@ -300,7 +306,7 @@ def test_restore_installs_fresh_stores_and_reconciles_before_return(
 
     if reconcile_succeeds:
         assert restore(destination, targets) == manifest
-        assert _values(targets["host_private.db"]) == []
+        assert _rows(targets[host], marker) == []
         if os.name == "posix":
             assert S_IMODE(targets["host_private.db"].parent.stat().st_mode) == 0o700
             assert S_IMODE(targets["host_private.db"].stat().st_mode) == 0o600
@@ -309,6 +315,6 @@ def test_restore_installs_fresh_stores_and_reconciles_before_return(
             restore(destination, targets)
         assert not any(path.exists() for path in targets.values())
     assert reconciled == [True]
-    assert _values(live["host_private.db"]) == ["host_private.db"]
-    original = destination / manifest["stores"]["host_private.db"]["file"]
-    assert _values(original) == ["host_private.db"]
+    assert _rows(live[host], marker) == [(host,)]
+    original = destination / manifest["stores"][host]["file"]
+    assert _rows(original, marker, "ro&immutable=1") == [(host,)]

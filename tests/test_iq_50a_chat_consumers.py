@@ -666,10 +666,16 @@ def _restore_suspended(case, private, tmp_path):
         "iq.db": case.iq_path,
         "host_private.db": private / "host_private.db",
     }
+    with closing(sqlite3.connect(case.iq_path)) as iq:
+        iq.execute("PRAGMA journal_mode=DELETE")
     target, archived = _zones(tmp_path / "drill"), tmp_path / "backup"
     backup(files, archived)
     authority = private.parent / "authority.json"
-    _write_authority(authority, suspended_connectors=[SAMPLE.connector_id, "retired"])
+    _write_authority(
+        authority,
+        suspended_connectors=[SAMPLE.connector_id, "retired"],
+        reconciliation_complete=True,
+    )
     restore(archived, target.files(), authority_path=authority)
     assert read_authority(authority_path=authority).generation == 8
     _write_authority(authority, restore_generation=8, revoked_grants=[])

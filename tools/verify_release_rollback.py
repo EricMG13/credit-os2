@@ -31,10 +31,16 @@ _SCHEMA_VERSION = "SELECT value FROM meta WHERE key='schema_version'"
 _ADDITIVE = {"watchlists.db", "screens.db"}
 _USER_VERSION = {"host_private.db", "shared_catalog.db", "_engine/market.sqlite"}
 _R6_FIELDS = (
-    "revoked_grants disabled_accounts invalidated_sessions_before invalidated_previews_before "
-    "withdrawn_notes revoked_desk_memberships suspended_connectors revoked_feature_grants "
-    "revoked_signal_sources"
-).split()
+    "revoked_grants",
+    "disabled_accounts",
+    "invalidated_sessions_before",
+    "invalidated_previews_before",
+    "withdrawn_notes",
+    "revoked_desk_memberships",
+    "suspended_connectors",
+    "revoked_feature_grants",
+    "revoked_signal_sources",
+)
 _INPUT_ERRORS = (OSError, EOFError, ValueError, TypeError, RuntimeError, ImportError, SyntaxError)
 type _Revocation = int | str | tuple[int, str] | datetime
 type _BundleLink = dict[str, object] | None

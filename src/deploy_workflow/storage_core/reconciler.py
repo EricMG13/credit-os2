@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
 
-from .external_authority import Authority, AuthorityUnavailableError
+from .external_authority import Authority, AuthorityUnavailableError, is_reconciliation_complete
 from .fact_publisher import (
     _authority_db,
     _catalog_db,
@@ -39,7 +39,13 @@ _ROSTER_REVISION_PROBES = {
 }
 
 
-def _purge_search(db: sqlite3.Connection, files: Mapping[str, Path], zone: TrustZone) -> None:
+def _purge_search(
+    db: sqlite3.Connection,
+    files: Mapping[str, Path],
+    zone: TrustZone,
+    auth: Authority | None = None,
+) -> None:
+    revoked_sources: frozenset[str] = frozenset()
     if zone == "host_private":
         authority, current = "iq.db", _note_is_current
         select, delete = "SELECT rowid, * FROM fts_notes", "DELETE FROM fts_notes WHERE rowid = ?"
@@ -47,9 +53,15 @@ def _purge_search(db: sqlite3.Connection, files: Mapping[str, Path], zone: Trust
         authority, current = "signal.db", _signal_is_current
         select = "SELECT rowid, source_id, ai_epoch, excerpt_epoch, kind, excerpt FROM fts_signal"
         delete = "DELETE FROM fts_signal WHERE rowid = ?"
+        revoked_sources = auth.revoked_signal_sources if auth is not None else frozenset()
     with closing(_authority_db(files, authority)) as live:
         live.execute("BEGIN")
-        stale = [(row[0],) for row in db.execute(select) if not current(live, row)]
+        stale = [
+            (row[0],)
+            for row in db.execute(select)
+            if (revoked_sources and str(row["source_id"]) in revoked_sources)
+            or not current(live, row)
+        ]
     db.executemany(delete, stale)
 
 
@@ -72,6 +84,8 @@ def reconcile(
     files: Mapping[str, Path], authority: Authority | None = None, *, restoring: bool = False
 ) -> None:
     """Recheck current authorities and, on restore, rebind the host to the new generation."""
+    if restoring and authority is not None and not is_reconciliation_complete(authority):
+        raise AuthorityUnavailableError("The library cannot be read right now.")
     zones: tuple[TrustZone, ...] = ("shared_catalog", "host_private")
     for zone in zones:
         with (
@@ -81,7 +95,7 @@ def reconcile(
         ):
             db.execute("BEGIN IMMEDIATE")
             library.execute("BEGIN")
-            _purge_search(db, files, zone)
+            _purge_search(db, files, zone, authority)
             _purge_run_rows(db, _LiveRuns(files, library), zone)
             if zone == "host_private" and authority is not None:
                 _reconcile_restore(db, authority, restoring=restoring)
@@ -103,9 +117,43 @@ def _reconcile_restore(db: sqlite3.Connection, auth: Authority, *, restoring: bo
         db.execute("DELETE FROM iq_operation_capabilities")
     _reconcile_connector_state(db, auth, same_generation=same_generation)
     _reconcile_app_state(db, auth, same_generation=same_generation)
+    _purge_host_revocations(db, auth, same_generation=same_generation)
     purge_iq_retention(db, auth.now)
     sql = "INSERT OR REPLACE INTO host_restore_state VALUES (1, ?, ?)"
     db.execute(sql, (auth.generation, auth.revision))
+
+
+def _purge_host_revocations(db: sqlite3.Connection, auth: Authority, same_generation: bool) -> None:
+    tables = {name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    disabled = [(actor,) for actor in auth.disabled_accounts]
+    if "deal_entitlements" in tables:
+        db.executemany("DELETE FROM deal_entitlements WHERE user_id = ?", disabled)
+    if "desk_roster" in tables:
+        revoked = db.executemany(
+            "DELETE FROM desk_roster WHERE account_id = ? AND desk_id = ?",
+            auth.revoked_desk_memberships,
+        ).rowcount
+        removed = db.executemany("DELETE FROM desk_roster WHERE account_id = ?", disabled).rowcount
+        # A generation change already advances the revision in _reconcile_app_state.
+        if same_generation and (revoked > 0 or removed > 0) and "schema_meta" in tables:
+            _bump_desk_roster_rev(db, tables)
+    if "app_shares" in tables:
+        updated_at = auth.now.isoformat()
+        db.executemany(
+            "UPDATE app_shares SET status = 'revoked', revoked_reason = 'account_disabled',"
+            " updated_at = ? WHERE recipient_id = ? AND status = 'active'",
+            ((updated_at, actor) for actor in auth.disabled_accounts),
+        )
+        sql = """UPDATE app_shares SET status = 'revoked', revoked_reason = 'roster_member_removed',
+                 updated_at = ? WHERE desk_id = ? AND status = 'active'
+                 AND (owner_id = ? OR recipient_id = ?)"""
+        db.executemany(
+            sql, ((updated_at, desk, actor, actor) for actor, desk in auth.revoked_desk_memberships)
+        )
+    if "fts_notes" in tables and auth.withdrawn_notes:
+        rows = db.execute("SELECT rowid, note_id FROM fts_notes")
+        withdrawn = [(rowid,) for rowid, note in rows if str(note) in auth.withdrawn_notes]
+        db.executemany("DELETE FROM fts_notes WHERE rowid = ?", withdrawn)
 
 
 def _reconcile_connector_state(

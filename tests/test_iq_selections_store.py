@@ -283,6 +283,7 @@ def test_nine_store_restore_needs_current_authority(tmp_path, external, monkeypa
                 restore(destination, targets, authority_path=external)
         assert json.loads(external.read_text())["restore_generation"] == 0
         assert not any(path.exists() for path in targets.values())
+        external.write_text(json.dumps(current | {"reconciliation_complete": True}))
         restore(destination, targets, authority_path=external)
         monkeypatch.setenv(authority.AUTHORITY_ENV, str(external))
         with db:
@@ -394,6 +395,8 @@ def test_save_binding_triggers_restore_authority_and_reconcile_runs_before_bump(
     assert _host_private_requires_authority(live.private_dir / host.HOST_PRIVATE_FILE)
     backup(live.files(), dest)
     monkeypatch.delenv(authority.AUTHORITY_ENV)
+    record = json.loads(external.read_text()) | {"reconciliation_complete": True}
+    external.write_text(json.dumps(record))
 
     def boom(*_args, **_kwargs):
         raise RuntimeError("reconcile failed")
@@ -405,19 +408,15 @@ def test_save_binding_triggers_restore_authority_and_reconcile_runs_before_bump(
     assert json.loads(external.read_text())["restore_generation"] == 0
 
     real_reconcile = reconciler.reconcile
-    real_advance = authority.advance_generation
     seen_generations = []
 
-    def trace_reconcile(paths, auth=None, *, restoring=False):
-        seen_generations.append(None if auth is None else auth.generation)
-        return real_reconcile(paths, auth, restoring=restoring)
-
-    def double_advance(outside, *, authority_path=None):
-        real_advance(outside, authority_path=authority_path)
-        return real_advance(outside, authority_path=authority_path)
+    def trace_reconcile(paths, auth, *, restoring):
+        seen_generations.append(auth.generation)
+        real_reconcile(paths, auth, restoring=restoring)
+        if auth.generation == 1:
+            external.write_text(json.dumps(record | {"restore_generation": 1}))
 
     monkeypatch.setattr(reconciler, "reconcile", trace_reconcile)
-    monkeypatch.setattr("tools.backup_stores.advance_generation", double_advance)
     restore(dest, targets, authority_path=external)
     assert seen_generations == [1, 2]
     assert json.loads(external.read_text())["restore_generation"] == 2
