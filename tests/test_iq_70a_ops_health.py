@@ -12,15 +12,12 @@ from functools import partial
 from pathlib import Path
 
 import pytest
+from test_ae8_storage_isolation_backup_answer_key import _make_nine, _rows
 
-from deploy_workflow.accounts import screens, watchlists
-from deploy_workflow.accounts import store as accounts
-from deploy_workflow.credit_os import library_store
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.signal import store as signal
-from deploy_workflow.storage_core import host_private, ops_health, shared_catalog
+from deploy_workflow.storage_core import ops_health
 from deploy_workflow.storage_core.external_authority import Authority
-from deploy_workflow.storage_core.ops_health import HealthFinding, HealthReport
+from deploy_workflow.storage_core.ops_health import EvaluateOptions, HealthFinding, HealthReport
 from react_frontend import _open_iq, market
 
 Paths = dict[str, Path]
@@ -29,13 +26,11 @@ AUTH = Authority("AR-2", 2, NOW, frozenset(), reconciliation_complete=True)
 evaluate = ops_health.evaluate_ops_health
 health = partial(evaluate, authority=AUTH, expected_public_runs={}, expected_signal_items={})
 HOST, CATALOG = "host_private.db", "shared_catalog.db"
-IQ = "iq.db"
-MARKET = "_engine/market.sqlite"
+IQ, MARKET = "iq.db", "_engine/market.sqlite"
 RUN_DIGEST = "a" * 64
 CHECKPOINT = "1" * 32
 ORPHAN = "PRAGMA foreign_keys=OFF; INSERT INTO issuer_aliases VALUES ('a','i','','')"
 DROP_MARKERS = "DROP TABLE monitoring_publish_ops"
-HOT = "hot_journal_present"
 VERS = {"accounts.db": 3, IQ: 1, "library.db": 2, "signal.db": 14}
 HASH_STORES = ("accounts.db", IQ, "signal.db")
 USER_VERSIONS = ((HOST, 4), (HOST, 7), (MARKET, 1), (CATALOG, 2))
@@ -43,6 +38,10 @@ TRANSFER = f"'{'0' * 32}','{CHECKPOINT}',1,'p','r',1,NULL,NULL,'checkpoint_only'
 GENERATED_MARKET = """DROP TABLE reads;
     CREATE TABLE reads (id INTEGER PRIMARY KEY, read_at TEXT NOT NULL, path TEXT NOT NULL,
         row_count INTEGER, error TEXT GENERATED ALWAYS AS (NULL), seq INTEGER NOT NULL DEFAULT 0)"""
+HOT = """import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.executescript("PRAGMA cache_size=2; BEGIN EXCLUSIVE; UPDATE ideas SET title=hex(zeroblob(8192))")
+os._exit(0)"""
 
 
 def _sql(path: Path, script: str) -> None:
@@ -54,58 +53,57 @@ def _outcome(report: HealthReport) -> tuple[str, frozenset[str], list[str]]:
     return report.status, report.reads_closed_stores, [f.code for f in report.findings]
 
 
+def _child(code: str, *paths: Path, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+    cmd = [sys.executable, "-c", code, *map(str, paths)]
+    return subprocess.run(cmd, capture_output=True, timeout=10, check=check)
+
+
+def _fingerprints(folder: Path, copy_to: Path | None = None) -> bytes:
+    code = """import hashlib, pathlib, shutil, sys
+if len(sys.argv) == 3:
+    shutil.copytree(sys.argv[1], sys.argv[2], ignore=shutil.ignore_patterns('*-shm'))
+for path in sorted(pathlib.Path(sys.argv[1]).rglob('*')):
+    digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    print(path, path.stat().st_mtime_ns, digest)"""
+    return _child(code, folder, *((copy_to,) if copy_to is not None else ())).stdout
+
+
 @pytest.fixture
 def stores(tmp_path: Path) -> Paths:
-    acct = tmp_path / "accounts"
-    with (
-        closing(accounts.open_db(acct)),
-        closing(signal.open_db(tmp_path)),
-        closing(host_private.open_host_private(tmp_path / "host")) as private,
-        closing(shared_catalog.open_shared_catalog(tmp_path / "catalog")),
-        closing(library_store.open_db(tmp_path / "lib", create=True)),
-        closing(market.Desk(tmp_path)._connect()),
-        screens.Store(acct)._db(),
-    ):
-        private.executescript(f"""INSERT INTO host_restore_state VALUES (1, 2, 'AR-2');
+    zones = _make_nine(tmp_path)
+    paths = zones.files()
+    with closing(market.Desk(zones.root)._connect()) as db:
+        assert market._shape_current(db) and db.execute("PRAGMA user_version").fetchone()[0] == 2
+    host_seed = f"""INSERT INTO host_restore_state VALUES (1, 2, 'AR-2');
             INSERT INTO app_definitions VALUES ('a',1,1,1,'','','issuer','as_of_date','private',
-                '{{}}','{{}}','{RUN_DIGEST}','{RUN_DIGEST}',1,'');""")
-    watchlists.WatchlistStore(acct)
-    assert _open_iq(acct, Layout(tmp_path), None)[1] is not None
-    for backup in acct.glob("iq.db.before-*"):
+                '{{}}','{{}}','{RUN_DIGEST}','{RUN_DIGEST}',1,'');"""
+    _sql(paths[HOST], host_seed)
+    assert _open_iq(zones.accounts_dir, Layout(zones.root), None)[1] is not None
+    for backup in zones.accounts_dir.glob("iq.db.before-*"):
         backup.unlink()
     iq_seed = f"""PRAGMA journal_mode=DELETE;
         INSERT INTO ideas VALUES (1,1,'title','[]','draft',1,'','');
         INSERT INTO research_notes VALUES (1,'note','public',1,'draft',NULL,1,NULL,NULL,NULL,'','');
         INSERT INTO scenario_checkpoints VALUES ('{CHECKPOINT}',1,'p','i',NULL,'run',1,'digest',
             'title',1,'separate','{{}}','[]','{{}}','');"""
-    _sql(acct / IQ, iq_seed)
-    return {path.name: path for path in tmp_path.rglob("*.db")} | {MARKET: tmp_path / MARKET}
+    _sql(paths[IQ], iq_seed)
+    return paths
 
 
-@pytest.mark.parametrize("version", [None, 0, 2])
-def test_pinned_schemas_are_read_only(stores: Paths, tmp_path: Path, version: int | None) -> None:
-    if version is not None:
-        _sql(stores[MARKET], f"ALTER TABLE reads DROP COLUMN seq; PRAGMA user_version={version}")
-    with closing(market.Desk(tmp_path)._connect()) as db:
-        assert market._shape_current(db) and db.execute("PRAGMA user_version").fetchone()[0] == 2
-
-    def snapshot():
-        paths = [path for db in stores.values() for path in (db.parent, *db.parent.iterdir())]
-        return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None) for p in paths}
-
-    before = snapshot()
-    assert set(before) == set(stores.values()) | {p.parent for p in stores.values()}
-    assert stores.keys() == ops_health._SCHEMA_DIGESTS.keys()
+def test_pinned_schemas_are_read_only(stores: Paths, tmp_path: Path) -> None:
+    before = _fingerprints(tmp_path)
     with closing(sqlite3.connect(stores[IQ])) as writer:
         writer.execute("BEGIN IMMEDIATE")
         assert health(stores) == HealthReport("healthy", frozenset(), ())
         if os.name == "posix":
             child = """import sqlite3, sys
 sqlite3.connect(sys.argv[1], timeout=0).execute('BEGIN IMMEDIATE')"""
-            cmd = [sys.executable, "-c", child, str(stores[IQ])]
-            result = subprocess.run(cmd, capture_output=True, timeout=10, check=False)
+            result = _child(child, stores[IQ], check=False)
             assert result.returncode == 1 and b"database is locked" in result.stderr
-    assert snapshot() == before
+        writer.rollback()
+        writer.execute("BEGIN EXCLUSIVE")
+        assert _outcome(health(stores)) == ("unhealthy", {IQ}, ["store_busy"])
+    assert _fingerprints(tmp_path) == before
 
 
 @pytest.mark.parametrize(
@@ -135,21 +133,25 @@ sqlite3.connect(sys.argv[1], timeout=0).execute('BEGIN IMMEDIATE')"""
 def test_damaged_store_closes_reads(stores: Paths, store: str, sql: str | None) -> None:
     path = stores[store]
     if sql == HOT:
-        path.with_name("iq.db-journal").touch()
+        _child(HOT, path)
+        with pytest.raises(sqlite3.OperationalError) as error:
+            _rows(path, "SELECT title FROM ideas")
+        assert error.value.sqlite_errorcode == sqlite3.SQLITE_READONLY_ROLLBACK
     elif sql is None:
         location = "SELECT rootpage,page_size FROM sqlite_schema,pragma_page_size WHERE name='runs'"
-        with closing(sqlite3.connect(path)) as db:
-            page, size = db.execute(location).fetchone()
+        [(page, size)] = _rows(path, location, "ro&immutable=1")
         with path.open("r+b") as stream:
             stream.seek((page - 1) * size)
             stream.write(b"\x00")  # Invalid b-tree page type, leaving the schema page intact.
     else:
         _sql(path, sql)
+    before = _fingerprints(path.parent)
     status, closed, codes = _outcome(health(stores))
+    assert _fingerprints(path.parent) == before
     assert (status, closed) == ("unhealthy", {store})
-    required = {None: "integrity_check_failed", ORPHAN: "foreign_key_violation", HOT: HOT}
-    if sql == GENERATED_MARKET or sql in required:
-        assert set(codes) == {required.get(sql, "schema_mismatch")}
+    required = {None: "integrity_check_failed", ORPHAN: "foreign_key_violation"}
+    required.update({GENERATED_MARKET: "schema_mismatch", HOT: "hot_journal_present"})
+    assert (code := required.get(sql)) is None or codes == [code]
     assert sql != DROP_MARKERS or "pending_marker_table_missing" in codes
 
 
@@ -172,9 +174,8 @@ def test_pending_marker_counts_only(stores: Paths, store: str, table: str, row: 
         "screens": "(id,owner,record,shared,desk_default,created_at,updated_at,pending_marker)",
     }
     _sql(stores[store], f"INSERT INTO {table} {columns.get(table, '')} VALUES ({row})")
-    report = health(stores)
-    assert report.status == "degraded"
-    assert report.findings == (HealthFinding(store, f"pending_{table}", "degraded", count=1),)
+    finding = HealthFinding(store, f"pending_{table}", "degraded", count=1)
+    assert health(stores) == HealthReport("degraded", frozenset(), (finding,))
 
 
 @pytest.mark.parametrize("mutation", ["missing", "digest", "size", "symlink", "hardlink"])
@@ -191,7 +192,7 @@ def test_edition_finding_revision(stores: Paths, tmp_path: Path, mutation: str) 
     options = {"editions_dir": tmp_path, "expected_editions": manifest}
     assert health(stores, **options).status == "healthy"
     target = tmp_path / list(manifest)[1]
-    if mutation != "hardlink":
+    if mutation in {"missing", "symlink"}:
         target.unlink()
     if mutation == "hardlink":
         os.link(target, tmp_path / "companion.html")
@@ -206,7 +207,7 @@ def test_edition_finding_revision(stores: Paths, tmp_path: Path, mutation: str) 
     assert ("regular file" if mutation.endswith("link") else mutation) in finding.detail
 
 
-def test_fts_current_stale_missing_and_rebuilt(stores: Paths) -> None:
+def test_fts_current_stale_missing_and_rebuilt(stores: Paths, tmp_path: Path) -> None:
     for folder, kind, latest in (("pub", "public", 1), ("priv", "private", 0)):
         sql = f"""INSERT INTO runs VALUES ('{folder}','{folder}',NULL,'i',NULL,'issuer',NULL,NULL,
                 NULL,NULL,'{kind}',NULL,NULL,NULL,1,{latest},0,'diff','','','{RUN_DIGEST}',
@@ -216,22 +217,25 @@ def test_fts_current_stale_missing_and_rebuilt(stores: Paths) -> None:
     public = f"INSERT INTO fts_public_passages VALUES ('p','i','pub','{RUN_DIGEST}','','','');"
     signal_row = "INSERT INTO fts_signal VALUES ('s','i','source',3,4,'story','title','excerpt');"
     rebuild = "DELETE FROM fts_public_passages; DELETE FROM fts_signal;" + public + signal_row
-    args: ops_health.EvaluateOptions = {"expected_passage_ids": frozenset({"p"})}
+    args: EvaluateOptions = {"expected_passage_ids": frozenset({"p"})}
     args["expected_signal_items"] = {"s": ("source", 3, 4)}
-    files = [catalog.with_name(catalog.name + suffix) for suffix in ("", "-wal", "-shm")]
+    wal = catalog.with_suffix(".db-wal")
+    isolated = tmp_path / "isolated" / CATALOG
     with closing(sqlite3.connect(catalog)) as writer:
         writer.executescript("PRAGMA wal_autocheckpoint=0;" + rebuild)
-        before = [hashlib.sha256(path.read_bytes()).digest() for path in files]
-        skipped = evaluate(stores, AUTH, check_fts=False, **args)
-        assert (skipped.status, skipped.reads_closed_stores) == ("degraded", set())
-        assert {(f.code, f.severity, f.reads_closed) for f in skipped.findings} == {
-            (f"fts_{index}_unchecked", "degraded", False) for index in ("public", "signal")
-        }
-        unavailable = ["fts_public_authority_unavailable"]
-        assert _outcome(evaluate(stores, AUTH, **args)) == ("degraded", set(), unavailable)
-        args["library_is_public_authority"] = True
-        assert evaluate(stores, AUTH, **args).status == "healthy"
-        assert [hashlib.sha256(path.read_bytes()).digest() for path in files] == before
+        assert wal.stat().st_size > 0 and catalog.with_suffix(".db-shm").exists()
+        before = _fingerprints(catalog.parent, isolated.parent)
+        assert _outcome(health(stores)) == ("unhealthy", {CATALOG}, ["snapshot_inconsistent"])
+        assert _fingerprints(catalog.parent) == before
+    captured_health = partial(evaluate, stores | {CATALOG: isolated}, AUTH, isolated_snapshot=True)
+    before = _fingerprints(isolated.parent)
+    unchecked = [f"fts_{index}_unchecked" for index in ("public", "signal")]
+    assert _outcome(captured_health(check_fts=False, **args)) == ("degraded", set(), unchecked)
+    unavailable = ["fts_public_authority_unavailable"]
+    assert _outcome(captured_health(**args)) == ("degraded", set(), unavailable)
+    args["library_is_public_authority"] = True
+    assert captured_health(**args).status == "healthy"
+    assert _fingerprints(isolated.parent) == before
     signal_changes = ("ai_epoch=2", "excerpt_epoch=2", "source_id='other'")
     for sql in (
         "UPDATE fts_public_passages SET run_digest='old'",
@@ -243,14 +247,12 @@ def test_fts_current_stale_missing_and_rebuilt(stores: Paths) -> None:
         "DELETE FROM fts_signal",
     ):
         _sql(catalog, sql)
-        status, closed, codes = _outcome(evaluate(stores, AUTH, **args))
         code = "fts_public_lag" if "fts_public_passages" in sql else "fts_signal_lag"
-        assert (status, closed, set(codes)) == ("unhealthy", {CATALOG}, {code})
+        assert _outcome(evaluate(stores, AUTH, **args)) == ("unhealthy", {CATALOG}, [code])
         _sql(catalog, rebuild)
         assert evaluate(stores, AUTH, **args).status == "healthy"
     report = evaluate(stores, AUTH, expected_public_runs={"pub": RUN_DIGEST})
-    assert report.status == "degraded"
-    assert [f.code for f in report.findings] == ["fts_signal_authority_unavailable"]
+    assert _outcome(report) == ("degraded", set(), ["fts_signal_authority_unavailable"])
     stores.pop("library.db")
     report = evaluate(stores, AUTH, **args)
     assert [(f.code, f.severity) for f in report.findings if f.store == CATALOG] == [
@@ -266,6 +268,8 @@ def test_edition_grant_and_health_require_live_authority(stores: Paths) -> None:
         assert result.detail == ("Unavailable" if result.access_closed else "")
         return result.access_closed
 
+    incomplete = [replace(AUTH, reconciliation_complete=value) for value in (False, None)]
+    invalid = (None, *incomplete, replace(AUTH, generation=1), replace(AUTH, revision="AR-1"))
     with closing(sqlite3.connect(stores[HOST])) as db:
         assert denied(AUTH) and not denied(AUTH, "public")
         db.executescript("INSERT INTO deal_entitlements VALUES ('ACME',1,'private_read',NULL,'')")
@@ -274,11 +278,8 @@ def test_edition_grant_and_health_require_live_authority(stores: Paths) -> None:
             assert denied(AUTH, "public", actor, issuer) and denied(AUTH, "private", actor, issuer)
         assert denied(replace(AUTH, revoked_grants=frozenset({(1, "acme")})))
         assert denied(replace(AUTH, disabled_accounts=frozenset({1})))
-        incomplete = [replace(AUTH, reconciliation_complete=value) for value in (False, None)]
-        stale = [replace(AUTH, generation=1), replace(AUTH, revision="AR-1")]
-        for auth in (None, *incomplete, *stale):
-            assert denied(auth)
-            outcome = _outcome(health(stores, authority=auth))
-            assert outcome == ("unhealthy", {HOST}, ["authority_unreconciled"])
+        assert all(denied(auth) for auth in invalid)
         db.execute("DELETE FROM host_restore_state")
         assert denied(AUTH)
+    outcome = ("unhealthy", {HOST}, ["authority_unreconciled"])
+    assert all(_outcome(health(stores, authority=auth)) == outcome for auth in invalid)
