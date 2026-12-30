@@ -11,24 +11,21 @@ type SharingProps<App = SavedApp> = {
   app: App;
   onReloadApp: (appId: string, signal: AbortSignal) => Promise<void>;
   onBusyChange: (mutating: boolean) => void;
-  composerBusy?: boolean;
+  busy?: boolean;
 };
 type Notice = { text: string; error?: true };
-type Run = (request: (signal: AbortSignal) => Promise<Notice>) => void;
+type Run = (request: (signal: AbortSignal) => Promise<string>) => Promise<void>;
 const HOLD_CODE = "sharing_held_pending_d04a";
 const HOLD_NOTICE =
   "Template sharing is currently held pending D04a approval. Existing shares can still be inspected or revoked, and templates can be cloned privately.";
-
 function read(data: FormData, name: string) {
   const value = data.get(name);
   return typeof value === "string" ? value.trim() : "";
 }
-
 function wholeNumber(value: string) {
   const number = Number(value);
   return /^\d+$/.test(value) && Number.isSafeInteger(number) ? number : NaN;
 }
-
 const REFUSALS: Partial<Record<number, string>> = {
   404: "unavailable",
   409: "app_exists",
@@ -45,12 +42,11 @@ export function AppSharingPanel({ app, ...props }: SharingProps<SavedApp | null>
   return <SharingDetails key={`${app.appId}:${app.accessRole ?? "owner"}`} app={app} {...props} />;
 }
 
-function SharingDetails({ app, onReloadApp, onBusyChange, composerBusy }: SharingProps) {
+function SharingDetails({ app, onReloadApp, onBusyChange, busy = false }: SharingProps) {
   const { appId, accessRole = "owner", liveStatus, rev } = app;
   const [rollbackRev, setRollbackRev] = useState(0);
   const version = rev >= rollbackRev ? app.version : undefined;
   const heading = version === undefined ? appId : `${appId} v${String(version)}`;
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>();
   const [held, setHeld] = useState(false);
   const lifetime = useRef<{ signal: AbortSignal; busy: boolean }>(null);
@@ -62,49 +58,36 @@ function SharingDetails({ app, onReloadApp, onBusyChange, composerBusy }: Sharin
       onBusyChange(false);
     };
   }, [onBusyChange]);
-
-  const run: Run = (request) => {
+  const run: Run = async (request) => {
     const active = lifetime.current;
-    if (composerBusy || !active || active.busy || active.signal.aborted) return;
+    if (busy || !active || active.busy || active.signal.aborted) return;
     active.busy = true;
-    setBusy(true);
     onBusyChange(true);
     setNotice(undefined);
-    void (async () => {
-      try {
-        const result = await request(active.signal);
-        if (!active.signal.aborted) setNotice(result);
-      } catch (error) {
-        if (active.signal.aborted) return;
-        if (error instanceof RequestError && error.status === 409 && error.message === HOLD_CODE)
-          setHeld(true);
-        else setNotice({ error: true, text: refusal(error) });
-      } finally {
-        if (!active.signal.aborted) {
-          active.busy = false;
-          setBusy(false);
-          onBusyChange(false);
-        }
-      }
-    })();
+    try {
+      const text = await request(active.signal);
+      if (!active.signal.aborted) setNotice({ text });
+    } catch (error) {
+      if (active.signal.aborted) return;
+      if (error instanceof RequestError && error.status === 409 && error.message === HOLD_CODE)
+        setHeld(true);
+      else setNotice({ error: true, text: refusal(error) });
+    } finally {
+      active.busy = false;
+      if (!active.signal.aborted) onBusyChange(false);
+    }
   };
-
   function rollback(targetVersion: number) {
-    run(async (signal) => {
-      const operationId = crypto.randomUUID();
-      const result = await api.rollbackApp(appId, { targetVersion, expectedRev: rev, operationId });
-      const text = `Rolled back to v${String(result.version)}`;
-      if (signal.aborted) return { text };
-      setRollbackRev(result.rev);
-      try {
+    void run(async (signal) => {
+      const body = { targetVersion, expectedRev: rev, operationId: crypto.randomUUID() };
+      const result = await api.rollbackApp(appId, body);
+      if (!signal.aborted) {
+        setRollbackRev(result.rev);
         await onReloadApp(appId, signal);
-        return { text: `${text}.` };
-      } catch {
-        return { error: true, text: `${text}, but failed to reload live status.` };
       }
+      return `Rolled back to v${String(result.version)}.`;
     });
   }
-
   return (
     <section
       aria-label="Sharing and versions"
@@ -125,49 +108,45 @@ function SharingDetails({ app, onReloadApp, onBusyChange, composerBusy }: Sharin
         onSubmit={(event) => {
           event.preventDefault();
           const newAppId = read(new FormData(event.currentTarget), "newAppId");
-          run(async () => {
+          void run(async () => {
             const copy = await api.cloneApp(appId, { newAppId, operationId: crypto.randomUUID() });
-            return { text: `Cloned to ${copy.appId} v${String(copy.version)}` };
+            return `Cloned to ${copy.appId} v${String(copy.version)}`;
           });
         }}
       >
         <Input className="max-w-56" label="New private app ID" name="newAppId" isRequired />
-        <Button type="submit" size="sm" color="secondary" isDisabled={busy || composerBusy}>
+        <Button type="submit" size="sm" color="secondary" isDisabled={busy}>
           Clone to private copy
         </Button>
       </form>
-      {accessRole === "owner" && (
-        <OwnerControls {...{ appId, version, busy: busy || !!composerBusy, held, run, rollback }} />
-      )}
+      {accessRole === "owner" && <OwnerControls {...{ app, version, busy, held, run, rollback }} />}
     </section>
   );
 }
-
 type OwnerProps = {
-  appId: string;
+  app: SavedApp;
   version: number | undefined;
   busy: boolean;
   held: boolean;
   run: Run;
   rollback: (targetVersion: number) => void;
 };
-
 const action = (label: string, onPress: () => void, disabled: boolean) => (
   <Button size="sm" color="secondary" isDisabled={disabled} onPress={onPress}>
     {label}
   </Button>
 );
-
-function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps) {
+function OwnerControls({ app, version, busy, held, run, rollback }: OwnerProps) {
+  const { appId } = app;
   const [invalidShare, setInvalidShare] = useState(false);
   const shares = useResource(useMemo(() => api.listAppShares.bind(null, appId), [appId]));
-  const versions = useResource(useMemo(() => api.listAppVersions.bind(null, appId), [appId]));
+  const versions = useResource(useMemo(() => api.listAppVersions.bind(null, app.appId), [app]));
   const rollbackDisabled = busy || version === undefined;
   function mutateShare(request: () => Promise<unknown>, text: string) {
-    run(async (signal) => {
+    void run(async (signal) => {
       await request();
       if (!signal.aborted) shares.retry();
-      return { text };
+      return text;
     });
   }
   const revoke = (shareId: string) => {
@@ -200,10 +179,10 @@ function OwnerControls({ appId, version, busy, held, run, rollback }: OwnerProps
           onSubmit={(event) => {
             event.preventDefault();
             const value = read.bind(null, new FormData(event.currentTarget));
-            const version = value("version");
+            const requestedVersion = value("version");
             const recipientId = wholeNumber(value("recipientId"));
             const expectedRosterRev = wholeNumber(value("rosterRev"));
-            const grantedVersion = version ? wholeNumber(version) : undefined;
+            const grantedVersion = requestedVersion ? wholeNumber(requestedVersion) : undefined;
             const deskId = value("deskId");
             const validVersion = grantedVersion === undefined || grantedVersion > 0;
             const valid = !!deskId && recipientId > 0 && expectedRosterRev >= 0 && validVersion;

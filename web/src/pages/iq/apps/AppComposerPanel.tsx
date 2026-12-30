@@ -28,6 +28,8 @@ const DRAFT: AppDefinition = {
 };
 const BLOCK_LIMIT = 12;
 const VIEWS = ["Composer", "Trial-3 Grid", "Sharing & Versions"] as const;
+const RELOAD_FAILURE =
+  "Rolled back app, but failed to reload its live state. Reopen it from Saved apps.";
 const LIVE_LABELS = {
   obsolete_capability_schema: "Obsolete capability schema",
   unverified_migration_required: "Unverified migration required",
@@ -103,9 +105,14 @@ function Composer() {
     setMessage(undefined);
     clear();
   }
-  async function loadApp(id: string, signal?: AbortSignal) {
-    const app = await api.getApp(id, signal);
-    if (signal?.aborted) return;
+  async function loadApp(id: string, rollbackSignal?: AbortSignal) {
+    const app = await api.getApp(id, rollbackSignal).catch((error: unknown) => {
+      if (!rollbackSignal || rollbackSignal.aborted) throw error;
+      reset();
+      setMessage({ error: true, text: RELOAD_FAILURE });
+      throw error;
+    });
+    if (rollbackSignal?.aborted) return;
     const ordered = [...app.definition.blocks].sort((a, b) => a.order - b.order);
     reset({ ...app, definition: { ...app.definition, blocks: ordered } });
   }
@@ -261,11 +268,10 @@ function Composer() {
           <Input className="max-w-48" label="Screen ID" name="screenId" />
           <TaskAction task="attach" label="Attach to screen" run={run} disabled={disabled.attach} />
         </div>
-        {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
       </fieldset>
     </form>
   );
-  const sharing = { app: saved ?? null, onReloadApp: loadApp, composerBusy: busy, onBusyChange };
+  const sharing = { app: saved ?? null, onReloadApp: loadApp, onBusyChange };
   return (
     <>
       <div role="group" aria-label="App views" className="flex flex-wrap gap-2 p-2">
@@ -286,13 +292,14 @@ function Composer() {
           </Button>
         ))}
       </div>
+      {message && <p role={message.error ? "alert" : "status"}>{message.text}</p>}
       {composerForm}
       <div hidden={view !== "Trial-3 Grid"}>
         <TrialGridPanel definition={definition} />
       </div>
       {sharingOpened && (
         <div hidden={view !== "Sharing & Versions"}>
-          <AppSharingPanel {...sharing} />
+          <AppSharingPanel {...sharing} busy={busy || mutating} />
         </div>
       )}
     </>

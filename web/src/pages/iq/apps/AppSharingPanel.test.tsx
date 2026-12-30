@@ -7,6 +7,7 @@ import type { AppShare } from "./appsApi";
 const APPS = "/connected/iq/apps";
 const APP = `${APPS}/review`;
 const SHARES = `${APP}/shares`;
+const VERSIONS = `${APP}/versions`;
 const title = "Issuer review";
 const block = { blockId: "metric", kind: "metric", order: 0, capabilityPin: { unavailable: true } };
 const app = {
@@ -31,14 +32,13 @@ const share: AppShare = {
 const fill = (label: RegExp, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
-
 type Reply = (path: string, method: string) => Response | Promise<Response> | undefined;
 function fixture(reply: Reply, saved: typeof app = app) {
   const defaults: Record<string, unknown> = {
     "/connected/iq/app-catalogue": { capabilities: [], methods: [], blockKinds: [] },
     [APPS]: { apps: [{ ...saved, title }] },
     [APP]: saved,
-    [`${APP}/versions`]: { versions: [{ version: 1 }, { version: 2 }] },
+    [`${APPS}/preview`]: { modelCalls: 0, completionLabel: "Complete", blocks: [] },
   };
   const fetch = vi.fn((path: string, init?: RequestInit) => {
     const response = reply(path, init?.method ?? "GET");
@@ -48,7 +48,6 @@ function fixture(reply: Reply, saved: typeof app = app) {
   vi.stubGlobal("fetch", fetch);
   return fetch;
 }
-
 async function openApp() {
   render(<AppComposerPanel />);
   await screen.findByRole("option", { name: title });
@@ -56,7 +55,6 @@ async function openApp() {
   expect(screen.getByRole("button", { name: "Sharing & Versions" })).toBeEnabled();
   await waitFor(() => expect(screen.getByLabelText(/^Title/)).toHaveValue(title));
 }
-
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -69,6 +67,7 @@ it.each([200, 503])("enforces the hold, revokes, and reloads (%i)", async (statu
   });
   let rolledBack = false;
   let currentShare = share;
+  const versions = [{ version: 1 }, { version: 2 }];
   const receipt = { appId: "review", status: "private", version: 1, rev: 7, replayed: false };
   const fetch = fixture((path, method) => {
     if (path === SHARES && method === "POST")
@@ -83,9 +82,15 @@ it.each([200, 503])("enforces the hold, revokes, and reloads (%i)", async (statu
     }
     if (path === APP && rolledBack) return reload;
     if (path === SHARES) return Response.json({ shares: [currentShare] });
+    if (path === VERSIONS && method === "POST") {
+      versions.push({ version: 3 });
+      return Response.json({ ...receipt, version: 3, rev: 8 });
+    }
+    if (path === VERSIONS) return Response.json({ versions });
   });
-
   await openApp();
+  click("Run preview");
+  await screen.findByText("Model calls: 0");
   click("Sharing & Versions");
   expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled();
   expect(screen.getByText("current")).toBeVisible();
@@ -110,16 +115,25 @@ it.each([200, 503])("enforces the hold, revokes, and reloads (%i)", async (statu
   });
   expect(screen.getByRole("button", { name: "Composer" })).toBeDisabled();
   expect(screen.queryByRole("heading", { name: "review v1" })).toBeNull();
-  const fresh = { ...app, version: 1, rev: 7, liveStatus: "obsolete_capability_schema" };
+  const fresh = { ...app, ...receipt, liveStatus: "obsolete_capability_schema" };
   finishReload(Response.json(fresh, { status }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled());
   if (status === 200) {
     expect(await screen.findByText("obsolete_capability_schema")).toBeVisible();
     expect(screen.getByRole("heading", { name: "review v1" })).toBeVisible();
-  } else {
-    const alert = await screen.findByText("Rolled back to v1, but failed to reload live status.");
-    expect(alert).toHaveAttribute("role", "alert");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Composer" })).toBeEnabled());
     click("Composer");
+    click("Save version");
+    click("Sharing & Versions");
+    expect(await screen.findByText("v3", { exact: true })).toBeVisible();
+  } else {
+    const alert = await screen.findByText(/Rolled back app, but failed to reload its live state/);
+    expect(alert).toHaveAttribute("role", "alert");
+    click("Composer");
+    expect(alert).toBeVisible();
+    expect(screen.getByLabelText(/^Title/)).toHaveValue("");
+    expect(screen.getByRole("list", { name: "Block order" })).toBeEmptyDOMElement();
+    expect(screen.queryByText("Model calls: 0")).toBeNull();
+    expect(screen.getByRole("button", { name: "Run preview" })).toBeDisabled();
     click("Sharing & Versions");
     expect(alert).toBeVisible();
     expect(screen.queryByText("current")).toBeNull();
