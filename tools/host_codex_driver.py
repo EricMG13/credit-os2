@@ -236,6 +236,8 @@ KNOWN_EVENTS = {
 }
 RECONNECT_NOTICE = re.compile(r"^Reconnecting\.\.\. \d+/\d+")
 KNOWN_ITEMS = {"agent_message", "command_execution", "error", "reasoning"}
+KNOWN_TOOL_CALL_TOOLS = frozenset({"exec", "wait"})
+KNOWN_TOOL_CALL_KEYS = frozenset({"id", "type", "tool"})
 TIERS = {"ultrafast": "ultrafast", "fast": "priority"}
 CODEX_ENV = (
     "PATH",
@@ -1561,6 +1563,15 @@ def _event_row(line: str) -> dict[str, Any]:
     return row
 
 
+def _validate_tool_call(item: dict[str, Any]) -> None:
+    extra = sorted(set(item) - KNOWN_TOOL_CALL_KEYS)
+    if extra:
+        raise ValueError(f"unexpected Codex tool_call keys: {', '.join(extra)}")
+    tool = item.get("tool")
+    if not isinstance(tool, str) or tool not in KNOWN_TOOL_CALL_TOOLS:
+        raise ValueError(f"unknown Codex tool_call tool: {tool!r}")
+
+
 def _read_item(
     item: dict[str, Any],
     kind: str,
@@ -1573,6 +1584,9 @@ def _read_item(
         raise TypeError(f"invalid Codex item type: {item_type!r}")
     if "compact" in item_type.lower():
         result.compacted = True
+        return
+    if item_type == "tool_call":
+        _validate_tool_call(item)
         return
     if item_type not in KNOWN_ITEMS:
         raise ValueError(f"unknown Codex item type: {item_type}")
