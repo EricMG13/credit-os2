@@ -581,3 +581,57 @@ def test_probe_work(unit: str, monkeypatch: pytest.MonkeyPatch) -> None:
     row = unit * 2300 + "|"
     redact_diagnostic_text(row)
     assert scanned <= len(row)
+
+
+@pytest.mark.parametrize(
+    ("label", "figure"),
+    [
+        ("Bearer shares", "98765"),
+        ("Risk bearer", "98765"),
+        ("risk-weighted-assets-ratio", "98765"),
+        ("Bearer shares", "12,345"),
+    ],
+)
+def test_fable_m1(label: str, figure: str) -> None:
+    assert [loss["value"] for loss in lost_values(f"| {label} | {figure} |", "")] == [figure]
+
+
+@pytest.mark.parametrize(
+    ("assignment", "expected"),
+    [
+        ("TOKEN= | hunter2", "[redacted]|[redacted]"),
+        (r"PASSWORD=ab\|cd", "[redacted]"),
+        ('TOKEN="ab|cd"', "[redacted]|[redacted]"),
+        (r"https://user:pa\|ss@host", "[redacted]host"),
+        ('TOKEN="abc def', "[redacted]"),
+    ],
+)
+def test_astra_h1_fable_l1(assignment: str, expected: str) -> None:
+    assert redact_diagnostic_text(f"| x | {assignment} |").rstrip(" |") == f"| x | {expected}"
+
+
+def test_astra_h2() -> None:
+    region = "| ASIA | 1250 | 3400 | 5600 | 7800 |"
+    assert redact_diagnostic_text(region) == region
+    row = "| ASIA | 23456723 | 23456723 | 98765 |"
+    assert redact_diagnostic_text(row) == "| [redacted]|[redacted]|[redacted] | 98765 |"
+    test_masked_loss(row, ["98765"])
+
+
+_OPEN_KEYS = [
+    "sk-" + "A" * 20,
+    "sk-proj-" + "A" * 20,
+    "sk-ant-" + "A" * 10,
+    "github_pat_" + "A" * 22,
+    "tvly-" + "A" * 12,
+]
+
+
+@pytest.mark.parametrize("key", _OPEN_KEYS)
+def test_astra_m1(key: str) -> None:
+    test_masked_loss(f"| {key} || 23456723 |", [])
+
+
+@pytest.mark.parametrize("key", [*_OPEN_KEYS, "ghp_" + "Q" * 28, "AKIA23456723"])
+def test_astra_m2(key: str) -> None:
+    test_masked_loss(f"| {key} | 23456723 | 98765 | x |", ["98765"])

@@ -2290,16 +2290,19 @@ def _tracked(
 # Prose checks sit below the model layer. Use conservative prefix matching for
 # loss contexts, where a key can be embedded in a label or an encoded escape.
 _CONTEXT_KEYS = re.compile(
-    r"sk-(?:or|ant|proj)-[A-Za-z0-9_-]{6,}|sk-[A-Za-z0-9_-]{20,}"
+    r"(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2})|(?<=\\[nrtbf])"
+    r"|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\x[0-9A-Fa-f]{2})|(?<=\\U[0-9A-Fa-f]{8}))"
+    r"(?:sk-(?:or|ant|proj)-[A-Za-z0-9_-]{6,}|sk-[A-Za-z0-9_-]{20,}"
     r"|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}"
-    r"|tvly-(?:dev-|prod-)?[A-Za-z0-9_-]{12,}"
+    r"|tvly-(?:dev-|prod-)?[A-Za-z0-9_-]{12,})"
 )
 _DIAGNOSTIC_SEPARATOR = re.compile(r"(?<!\\)\|")
 _RAW_CREDENTIAL = re.compile(
-    r"(?i:https?://)[^:/@\s|]+:[^/@\s|]+@"
+    r"(?i:https?://)[^:/@\s|]+:(?:\\\||[^/@\s|])+@"
     r"""|(?<![A-Za-z0-9_])(?i:["']?[A-Za-z0-9_]*(?:API_KEY|ACCESS_KEY|SECRET_KEY|SECRET|"""
-    r"""TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|AUTH_KEY)["']?\s*[:=]\s*)"""
-    r"""(?:"[^"\r\n|]*"|'[^'\r\n|]*'|`[^`\r\n|]*`|["'`]?[^\s|;]+)"""
+    r"""TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|AUTH_KEY)["']?[ \t]*[:=])[ \t]*(?:\|[ \t]*)?"""
+    r"""(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\x60(?:\\.|[^\x60\\\r\n])*\x60"""
+    r"""|["'\x60][^\r\n|]*|(?:\\\||[^\s|;])+)"""
     r"|-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) [A-Z0-9 ]*KEY)-----"
 )
 _JWT_BODY = re.compile(
@@ -2307,9 +2310,10 @@ _JWT_BODY = re.compile(
     r"(?:eyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]{6,})?|[A-Za-z0-9_-]{2,}\.[A-Za-z0-9_-]{6,})"
 )
 _JWT_RUN = re.compile(r"[A-Za-z0-9_-]+")
+_JWT_CREDENTIAL = re.compile(r"(?<![A-Za-z0-9_-])" + _JWT_BODY.pattern)
 _EXTRA_CREDENTIAL = re.compile(
     r"(?i:Bearer)[ \t]+[A-Za-z0-9._~+/\-=]+"
-    r"|(?<![A-Za-z0-9_-])" + _JWT_BODY.pattern
+    "|" + _JWT_CREDENTIAL.pattern
 )
 _BEARER_VALUE = re.compile(r"[A-Za-z0-9._~+/\-=]+")
 _ACCESS_KEY = re.compile(r"(?=((?:AKIA|ASIA)[0-9A-Z]{16}))")
@@ -2383,7 +2387,7 @@ def _merge_orig_spans(
 
 
 def _pipe_split_spans(
-    text: str, intact: dict[int, int], key_pattern: re.Pattern[str]
+    text: str, intact: dict[int, int], key_pattern: re.Pattern[str], *, tracking: bool
 ) -> list[tuple[int, int]]:
     """Original ``(start, end)`` spans of ``key_pattern`` matches, including across pipes."""
     collapsed, orig_index, pipe_boundaries = _collapse_pipes(text)
@@ -2411,8 +2415,10 @@ def _pipe_split_spans(
             max_end = max(max_end, end)
             collapsed_spans.append((k, end))
 
-    collapsed_spans.extend(_extra_spans(collapsed, pipe_boundaries))
-    collapsed_spans.extend(_split_bearers(collapsed, pipe_boundaries))
+    pattern = _JWT_CREDENTIAL if tracking else _EXTRA_CREDENTIAL
+    collapsed_spans.extend(_extra_spans(collapsed, pipe_boundaries, pattern))
+    if not tracking:
+        collapsed_spans.extend(_split_bearers(collapsed, pipe_boundaries))
     # Filter before merging so a financial neighbor cannot discard a later key.
     candidates = [
         (cs, ce)
@@ -2434,7 +2440,9 @@ def _reject_start(text: str, start: int, intact: dict[int, int]) -> bool:
 
 
 def _keep_candidate(text: str, start: int, end: int, intact: dict[int, int]) -> bool:
-    if text.startswith("ASIA", start) and re.fullmatch(r"ASIA[ \t]*\|[ |\t0-9]+", text[start:end]):
+    if text.startswith("ASIA", start) and re.fullmatch(
+        r"ASIA(?:[ \t]*\|[ \t]*\d{1,5})+[ \t]*", text[start:end]
+    ):
         return False
     return not _reject_start(text, start, intact)
 
@@ -2450,10 +2458,12 @@ def _split_bearers(text: str, boundaries: list[int]) -> Iterator[tuple[int, int]
             yield start - 6, covered
 
 
-def _extra_spans(text: str, boundaries: list[int]) -> list[tuple[int, int]]:
+def _extra_spans(
+    text: str, boundaries: list[int], pattern: re.Pattern[str] = _EXTRA_CREDENTIAL
+) -> list[tuple[int, int]]:
     """Treat each cell start as a fresh token boundary, even inside a previous match."""
     edges = set(boundaries)
-    spans = [match.span() for match in _EXTRA_CREDENTIAL.finditer(text)]
+    spans = [match.span() for match in pattern.finditer(text)]
     for match in _ACCESS_KEY.finditer(text):
         start, end = match.span(1)
         if (start in edges or not start or not text[start - 1].isalnum()) and (
@@ -2486,21 +2496,41 @@ def redact_diagnostic_text(
 
 
 def _tracking_end(text: str, start: int, end: int) -> int:
-    """Keep a figure after a two-cell key, even when diagnostic masking extends over it."""
-    fragment = text[start:end]
-    if fragment.count("|") == 2:
-        first, second, tail = fragment.split("|")
-        if tail.strip().isdigit() and _CONTEXT_KEYS.fullmatch(first.rstrip() + second.strip()):
-            return text.rindex("|", start, end)
+    """Keep figures following a complete key, ignoring empty cells."""
+    non_empty: list[tuple[int, int, str]] = []
+    pos = start
+    for part in _DIAGNOSTIC_SEPARATOR.split(text[start:end]):
+        stop = pos + len(part)
+        if cell := part.strip():
+            non_empty.append((pos, stop, cell))
+        pos = stop + 1
+
+    prefix = ""
+    for _, stop, cell in non_empty:
+        prefix += cell
+        if len(prefix) > 40:
+            break
+        if re.fullmatch(r"gh[pousr]_[A-Za-z0-9]{36}|(?:AKIA|ASIA)[0-9A-Z]{16}", prefix):
+            return stop
+
+    if (
+        len(non_empty) >= 3
+        and non_empty[2][2].isdigit()
+        and _CONTEXT_KEYS.fullmatch(non_empty[0][2] + non_empty[1][2])
+    ):
+        return non_empty[1][1]
     return end
 
 
 def _mask_credentials(text: str, key_pattern: re.Pattern[str], *, tracking: bool) -> str:
     intact = {match.start(): match.end() for match in key_pattern.finditer(text)}
     spans = [*intact.items(), *_extra_spans(text, [])]
-    spans.extend(match.span() for match in _RAW_CREDENTIAL.finditer(text))
+    spans.extend(
+        (match.start(), match.start() + len(match.group().rstrip(" \t")))
+        for match in _RAW_CREDENTIAL.finditer(text)
+    )
     if "|" in text:
-        spans.extend(_pipe_split_spans(text, intact, key_pattern))
+        spans.extend(_pipe_split_spans(text, intact, key_pattern, tracking=tracking))
     merged: list[tuple[int, int]] = []
     for start, end in sorted(spans):
         if merged and start < merged[-1][1]:
