@@ -80,12 +80,32 @@ _COVERAGE_ADDITION = re.compile(
     r"|(?:origin_cause|revision_id|pending_marker|create_result) TEXT|restore_generation INTEGER)"
 )
 _MARKERS = (
-    ("watchlists.db", "watchlists", "pending_marker IS NOT NULL"),
-    ("screens.db", "screens", "pending_marker IS NOT NULL"),
-    ("iq.db", "pub_operations", "status = 'committed_iq'"),
-    ("iq.db", "monitoring_publish_ops", "handover_completed = 0"),
-    ("iq.db", "scenario_transfers", "status = 'checkpoint_only'"),
-    (_HOST, "app_screen_refs", "projection_state IN ('pending', 'invalidated')"),
+    (
+        "watchlists.db",
+        "watchlists",
+        "SELECT COUNT(*) FROM watchlists WHERE pending_marker IS NOT NULL",
+    ),
+    ("screens.db", "screens", "SELECT COUNT(*) FROM screens WHERE pending_marker IS NOT NULL"),
+    (
+        "iq.db",
+        "pub_operations",
+        "SELECT COUNT(*) FROM pub_operations WHERE status = 'committed_iq'",
+    ),
+    (
+        "iq.db",
+        "monitoring_publish_ops",
+        "SELECT COUNT(*) FROM monitoring_publish_ops WHERE handover_completed = 0",
+    ),
+    (
+        "iq.db",
+        "scenario_transfers",
+        "SELECT COUNT(*) FROM scenario_transfers WHERE status = 'checkpoint_only'",
+    ),
+    (
+        _HOST,
+        "app_screen_refs",
+        "SELECT COUNT(*) FROM app_screen_refs WHERE projection_state IN ('pending', 'invalidated')",
+    ),
 )
 
 
@@ -282,13 +302,13 @@ def _search_findings(
 
 def _marker_findings(stores: Mapping[str, sqlite3.Connection]) -> Iterator[HealthFinding]:
     exists = "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?"
-    for store, table, clause in _MARKERS:
+    for store, table, sql in _MARKERS:
         if (db := stores.get(store)) is None:
             continue
         try:
             if db.execute(exists, (table,)).fetchone() is None:
                 yield HealthFinding(store, "pending_marker_table_missing", "degraded", table)
-            elif count := db.execute(f"SELECT COUNT(*) FROM {table} WHERE {clause}").fetchone()[0]:
+            elif count := db.execute(sql).fetchone()[0]:
                 yield HealthFinding(store, f"pending_{table}", "degraded", count=count)
         except sqlite3.Error:
             yield HealthFinding(store, "pending_marker_check_failed", "degraded", table)
