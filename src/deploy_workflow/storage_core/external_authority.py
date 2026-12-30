@@ -67,8 +67,13 @@ def read_authority(
 def _read(
     clock: Callable[[], datetime] | None, outside: Iterable[Path], path: Path | None = None
 ) -> tuple[Path, dict[str, object], Authority]:
+    if path is None:
+        try:
+            path = Path(os.environ[AUTHORITY_ENV])
+        except KeyError as error:
+            raise AuthorityUnavailableError(_UNAVAILABLE) from error
+
     try:
-        path = Path(os.environ[AUTHORITY_ENV]) if path is None else path
         if not path.is_absolute() or path.is_symlink():
             raise ValueError
         path = path.resolve(strict=True)
@@ -76,7 +81,7 @@ def _read(
             raise ValueError
         raw: object = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
-            raise ValueError
+            raise TypeError
         now = clock() if clock is not None else datetime.now(UTC)
         return path, raw, _parse_authority(raw, now)
     except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
@@ -122,7 +127,7 @@ def _parse_authority(raw: dict[str, object], now: datetime) -> Authority:
 
 def _entries(value: object) -> list[object]:
     if not isinstance(value, list):
-        raise ValueError
+        raise TypeError
     return value
 
 
@@ -164,7 +169,7 @@ def _optional_timestamp(value: object, now: datetime) -> datetime | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        raise ValueError
+        raise TypeError
     stamp = datetime.fromisoformat(value)
     if stamp.utcoffset() is None:
         raise ValueError
@@ -195,7 +200,7 @@ def _issuer_grants(value: object) -> frozenset[tuple[int, str]]:
     revoked: set[tuple[int, str]] = set()
     for grant in _entries(value):
         if not isinstance(grant, dict):
-            raise ValueError
+            raise TypeError
         actor, issuer = grant["actor_id"], grant["issuer_id"]
         if type(actor) is not int or not isinstance(issuer, str):
             raise ValueError

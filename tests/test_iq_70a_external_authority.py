@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from deploy_workflow.storage_core.external_authority import (
+    AUTHORITY_ENV,
     Authority,
     AuthorityUnavailableError,
     advance_generation,
@@ -44,6 +45,18 @@ def _write(path: Path, record: dict[str, object]) -> Path:
 
 def _read(path: Path) -> Authority:
     return read_authority(authority_path=path, clock=lambda: _NOW)
+
+
+def test_unset_authority_env_preserves_missing_key_cause(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(AUTHORITY_ENV, raising=False)
+
+    with pytest.raises(AuthorityUnavailableError) as caught:
+        read_authority()
+
+    assert str(caught.value) == _MESSAGE
+    cause = caught.value.__cause__
+    assert isinstance(cause, KeyError)
+    assert cause.args == (AUTHORITY_ENV,)
 
 
 def test_legacy_json_and_positional_authority(tmp_path: Path) -> None:
@@ -108,10 +121,14 @@ def test_full_authority_is_normalized_and_bound_to_restore_state(tmp_path: Path)
 def test_pending_authority_does_not_complete_reconciliation(
     tmp_path: Path, completion: bool | None
 ) -> None:
-    payload = _LEGACY | _EXTENDED | {
-        "invalidated_sessions_before": None,
-        "invalidated_previews_before": None,
-    }
+    payload = (
+        _LEGACY
+        | _EXTENDED
+        | {
+            "invalidated_sessions_before": None,
+            "invalidated_previews_before": None,
+        }
+    )
     if completion is None:
         del payload["reconciliation_complete"]
     else:
