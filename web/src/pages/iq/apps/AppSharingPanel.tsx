@@ -41,7 +41,7 @@ export function AppSharingPanel({ app, ...props }: SharingProps<SavedApp | null>
   if (!app) return <p className="p-3 text-small">Save or open an app first.</p>;
   return <SharingDetails key={`${app.appId}:${app.accessRole ?? "owner"}`} app={app} {...props} />;
 }
-
+const aborted = (signal: AbortSignal) => signal.aborted;
 function SharingDetails({ app, onReloadApp, onBusyChange, busy = false }: SharingProps) {
   const { appId, accessRole = "owner", liveStatus, rev } = app;
   const [rollbackRev, setRollbackRev] = useState(0);
@@ -60,21 +60,21 @@ function SharingDetails({ app, onReloadApp, onBusyChange, busy = false }: Sharin
   }, [onBusyChange]);
   const run: Run = async (request) => {
     const active = lifetime.current;
-    if (busy || !active || active.busy || active.signal.aborted) return;
+    if (busy || !active || active.busy || aborted(active.signal)) return;
     active.busy = true;
     onBusyChange(true);
     setNotice(undefined);
     try {
       const text = await request(active.signal);
-      if (!active.signal.aborted) setNotice({ text });
+      if (!aborted(active.signal)) setNotice({ text });
     } catch (error) {
-      if (active.signal.aborted) return;
+      if (aborted(active.signal)) return;
       if (error instanceof RequestError && error.status === 409 && error.message === HOLD_CODE)
         setHeld(true);
       else setNotice({ error: true, text: refusal(error) });
     } finally {
       active.busy = false;
-      if (!active.signal.aborted) onBusyChange(false);
+      if (!aborted(active.signal)) onBusyChange(false);
     }
   };
   function rollback(targetVersion: number) {

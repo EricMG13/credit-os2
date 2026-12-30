@@ -54,12 +54,12 @@ async function openApp() {
   fill(/^Saved apps/, app.appId);
   expect(screen.getByRole("button", { name: "Sharing & Versions" })).toBeEnabled();
   await waitFor(() => expect(screen.getByLabelText(/^Title/)).toHaveValue(title));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Run preview" })).toBeEnabled());
 }
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
 it.each([200, 503])("enforces the hold, revokes, and reloads (%i)", async (status) => {
   let finishReload: (response: Response) => void = vi.fn();
   const reload = new Promise<Response>((resolve) => {
